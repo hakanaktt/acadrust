@@ -108,6 +108,15 @@ pub struct CompileOptions {
     /// Solids are drawn from the resolved visual style unless this asks for
     /// an isoline wireframe override.
     pub solid_style: SolidStyle,
+    /// Chord tolerance for ACIS solids, regions, bodies, and surfaces, in the
+    /// entity's own drawing units (an insert scale multiplies it).
+    ///
+    /// `None` derives one per solid from its diagonal, which is coarse enough
+    /// for the GPU renderer: it evaluates spheres and tori analytically and
+    /// only falls back to these triangles. An export that keeps the triangles
+    /// should ask for an explicit, finer value. Some surfaces refine further
+    /// on their own, so a coarser request does not always mean fewer facets.
+    pub chord_tolerance: Option<f64>,
 }
 
 impl Default for CompileOptions {
@@ -120,6 +129,7 @@ impl Default for CompileOptions {
             visual_style: VisualStyleRequest::ActiveViewport,
             space: DisplaySpace::Model,
             solid_style: SolidStyle::ShadedWithEdges,
+            chord_tolerance: None,
         }
     }
 }

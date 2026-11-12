@@ -143,11 +143,27 @@ impl Placement {
     }
 }
 
-/// Facet `document`. `tolerance` is a world-space chord error. `None` derives
-/// one from the model diagonal, two thousandths of that diagonal.
+/// Facet `document` with a chord tolerance derived from the model diagonal,
+/// two thousandths of that diagonal.
+#[cfg(test)]
 pub(crate) fn tessellate(document: &SatDocument) -> Tessellation {
+    tessellate_with_tolerance(document, None)
+}
+
+/// Facet `document`. `tolerance` is a chord error in the solid's own drawing
+/// units, before any insert transform. `None`, zero, negative, or non-finite
+/// values derive one from the model diagonal, as [`tessellate`] does.
+/// Individual surfaces may still refine below the requested value, for
+/// example the angular limit on full circles.
+pub(crate) fn tessellate_with_tolerance(
+    document: &SatDocument,
+    tolerance: Option<f64>,
+) -> Tessellation {
     let place = Placement::from_document(document);
-    let tolerance = model_tolerance(document, &place);
+    let tolerance = match tolerance {
+        Some(value) if value.is_finite() && value > 0.0 => value.max(1e-6),
+        _ => model_tolerance(document, &place),
+    };
     let mut edges = HashMap::<usize, Vec<Vector3>>::new();
     let mut tess = Tessellation::new();
     for record in &document.records {
