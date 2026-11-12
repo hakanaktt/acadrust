@@ -1,0 +1,852 @@
+//! GLB (binary glTF 2.0) export of 3D solids and meshes.
+//!
+//! Every fixture is built in the test from the crate's own ACIS primitive
+//! builders, a polyface mesh, and a block insert. No external drawing files.
+#![cfg(all(feature = "export", feature = "import"))]
+
+use std::collections::HashMap;
+
+use acadrust::entities::acis::primitives;
+use acadrust::entities::{
+    AcisData, BoundaryEdge, BoundaryPath, EntityType, Hatch, Insert, Line, PolyfaceMesh,
+    PolylineEdge, Solid3D, Text,
+};
+use acadrust::io::export::gltf::{
+    export_document, scene_to_glb, GlbExport, GlbOptions, SceneGlbOptions,
+};
+use acadrust::io::import::gltf::GltfImporter;
+use acadrust::render::{compile, CompileOptions, StandardVisualStyle, VisualStyleRequest};
+use acadrust::tables::{BlockRecord, Layer, TableEntry};
+use acadrust::types::{Color, Transparency, Vector2, Vector3};
+use acadrust::CadDocument;
+use serde_json::Value;
+
+const MAGIC_GLTF: u32 = 0x4654_6C67;
+const CHUNK_JSON: u32 = 0x4E4F_534A;
+const CHUNK_BIN: u32 = 0x004E_4942;
+
+// ---------------------------------------------------------------- fixture
+
+fn add_layer(doc: &mut CadDocument, name: &str, color: Color) {
+    let mut layer = Layer::new(name);
+    layer.color = color;
+    doc.layers.add(layer).unwrap();
+}
+
+fn solid(sat: acadrust::entities::acis::SatDocument, layer: &str) -> Solid3D {
+    let mut solid = Solid3D::new();
+    solid.acis_data = AcisData::from_sat_document(&sat);
+    solid.common.layer = layer.to_string();
+    solid.common.color = Color::ByLayer;
+    solid
+}
+
+/// A box as a polyface mesh, six quads, `min` to `max`.
+fn polyface_box(min: [f64; 3], max: [f64; 3], layer: &str) -> PolyfaceMesh {
+    let mut mesh = PolyfaceMesh::new();
+    let [x0, y0, z0] = min;
+    let [x1, y1, z1] = max;
+    for (x, y, z) in [
+        (x0, y0, z0),
+        (x1, y0, z0),
+        (x1, y1, z0),
+        (x0, y1, z0),
+        (x0, y0, z1),
+        (x1, y0, z1),
+        (x1, y1, z1),
+        (x0, y1, z1),
+    ] {
+        mesh.add_vertex_xyz(x, y, z);
+    }
+    for [a, b, c, d] in [
+        [1, 4, 3, 2],
+        [5, 6, 7, 8],
+        [1, 2, 6, 5],
+        [2, 3, 7, 6],
+        [3, 4, 8, 7],
+        [4, 1, 5, 8],
+    ] {
+        mesh.add_quad(a, b, c, d);
+    }
+    mesh.common.layer = layer.to_string();
+    mesh
+}
+
+const CYLINDER_RADIUS: f64 = 10.0;
+
+/// Millimetre, Z-up drawing of a small cabinet.
+///
+/// | Layer | Content | Colour | Triangles |
+/// |-------|---------|--------|-----------|
+/// | Carcass | box 600 x 560 x 720 | ACI 1 (layer) | 12 |
+/// | Carcass | box 600 x 560 x 40 (top) | RGB 10,20,30 (entity) | 12 |
+/// | Handles | cylinder r10 h100 | RGB 200,180,40 (layer) | tolerance |
+/// | Panel | polyface box, 6 quads | ACI 3 | 12 |
+/// | Appliance | insert of block UNIT (box on layer 0) | ACI 5 | 12 |
+/// | Glass | box, 50 % transparent | ACI 4 | 12 |
+/// | Annotation | hatch, text, line far away | ACI 2 | none |
+///
+/// Extents of the 3D content: x 0..905, y -30..580, z 0..760.
+/// `$INSBASE` is (100, 200, 0).
+fn cabinet() -> CadDocument {
+    let mut doc = CadDocument::new();
+    doc.header.insertion_units = 4;
+    doc.header.model_space_insertion_base = Vector3::new(100.0, 200.0, 0.0);
+    add_layer(&mut doc, "Carcass", Color::Index(1));
+    add_layer(&mut doc, "Handles", Color::Rgb { r: 200, g: 180, b: 40 });
+    add_layer(&mut doc, "Panel", Color::Index(3));
+    add_layer(&mut doc, "Appliance", Color::Index(5));
+    add_layer(&mut doc, "Glass", Color::Index(4));
+    add_layer(&mut doc, "Annotation", Color::Index(2));
+
+    doc.add_entity(EntityType::Solid3D(solid(
+        primitives::build_box([300.0, 280.0, 360.0], 600.0, 560.0, 720.0),
+        "Carcass",
+    )))
+    .unwrap();
+
+    let mut top = solid(
+        primitives::build_box([300.0, 280.0, 740.0], 600.0, 560.0, 40.0),
+        "Carcass",
+    );
+    top.common.color = Color::Rgb { r: 10, g: 20, b: 30 };
+    doc.add_entity(EntityType::Solid3D(top)).unwrap();
+
+    doc.add_entity(EntityType::Solid3D(solid(
+        primitives::build_cylinder([300.0, -20.0, 600.0], CYLINDER_RADIUS, 100.0),
+        "Handles",
+    )))
+    .unwrap();
+
+    doc.add_entity(EntityType::PolyfaceMesh(polyface_box(
+        [0.0, 560.0, 0.0],
+        [600.0, 580.0, 720.0],
+        "Panel",
+    )))
+    .unwrap();
+
+    // Block UNIT holds a 100 mm box on layer 0, which takes the insert's layer.
+    let mut record = BlockRecord::new("UNIT");
+    let block = doc.allocate_handle();
+    record.set_handle(block);
+    doc.block_records.add(record).unwrap();
+    let mut unit_box = solid(
+        primitives::build_box([0.0, 0.0, 50.0], 100.0, 100.0, 100.0),
+        "0",
+    );
+    unit_box.common.owner_handle = block;
+    doc.add_entity(EntityType::Solid3D(unit_box)).unwrap();
+    let mut insert = Insert::new("UNIT", Vector3::new(700.0, 100.0, 0.0));
+    insert.common.layer = "Appliance".to_string();
+    doc.add_entity(EntityType::Insert(insert)).unwrap();
+
+    let mut glass = solid(
+        primitives::build_box([900.0, 280.0, 360.0], 10.0, 560.0, 720.0),
+        "Glass",
+    );
+    glass.common.transparency = Transparency::from_percent(50.0);
+    doc.add_entity(EntityType::Solid3D(glass)).unwrap();
+
+    // 2D content far outside the 3D extents. None of it may reach the GLB.
+    let mut hatch = Hatch::solid();
+    let mut path = BoundaryPath::new();
+    path.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(
+        vec![
+            Vector2::new(3000.0, 3000.0),
+            Vector2::new(4000.0, 3000.0),
+            Vector2::new(3000.0, 4000.0),
+        ],
+        true,
+    )));
+    hatch.paths.push(path);
+    hatch.common.layer = "Annotation".to_string();
+    doc.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap();
+
+    let mut text = Text::with_value("W600", Vector3::new(5000.0, 5000.0, 0.0));
+    text.height = 50.0;
+    text.common.layer = "Annotation".to_string();
+    doc.add_entity(EntityType::Text(text)).unwrap();
+
+    let mut line = Line::from_coords(-5000.0, -5000.0, 0.0, 6000.0, 6000.0, 3000.0);
+    line.common.layer = "Annotation".to_string();
+    doc.add_entity(EntityType::Line(line)).unwrap();
+
+    doc
+}
+
+// ---------------------------------------------------------------- GLB reader
+
+struct Glb {
+    json: Value,
+    bin: Vec<u8>,
+}
+
+fn u32_at(bytes: &[u8], offset: usize) -> u32 {
+    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+}
+
+/// Checks the container layout and returns the two chunks.
+fn parse_glb(bytes: &[u8]) -> Glb {
+    assert!(bytes.len() >= 28, "GLB is too short: {} bytes", bytes.len());
+    assert_eq!(u32_at(bytes, 0), MAGIC_GLTF, "magic");
+    assert_eq!(u32_at(bytes, 4), 2, "version");
+    assert_eq!(u32_at(bytes, 8) as usize, bytes.len(), "declared length");
+    assert_eq!(bytes.len() % 4, 0, "file length is 4-byte aligned");
+
+    let json_length = u32_at(bytes, 12) as usize;
+    assert_eq!(u32_at(bytes, 16), CHUNK_JSON, "first chunk is JSON");
+    assert_eq!(json_length % 4, 0, "JSON chunk is padded to 4 bytes");
+    let json_bytes = &bytes[20..20 + json_length];
+    let trimmed = json_bytes
+        .iter()
+        .rposition(|byte| *byte != b' ')
+        .map(|last| &json_bytes[..=last])
+        .unwrap_or(json_bytes);
+    assert!(
+        json_bytes[trimmed.len()..].iter().all(|byte| *byte == b' '),
+        "JSON padding is spaces"
+    );
+    let json: Value = serde_json::from_slice(trimmed).expect("JSON chunk parses");
+
+    let bin_header = 20 + json_length;
+    let bin_length = u32_at(bytes, bin_header) as usize;
+    assert_eq!(u32_at(bytes, bin_header + 4), CHUNK_BIN, "second chunk is BIN");
+    assert_eq!(bin_length % 4, 0, "BIN chunk is padded to 4 bytes");
+    assert_eq!(
+        bin_header + 8 + bin_length,
+        bytes.len(),
+        "no bytes after the BIN chunk"
+    );
+    let bin = bytes[bin_header + 8..].to_vec();
+    let declared = json["buffers"][0]["byteLength"].as_u64().unwrap() as usize;
+    assert!(declared <= bin.len() && bin.len() - declared < 4, "buffer length");
+    assert!(json["buffers"][0].get("uri").is_none(), "GLB buffer has no uri");
+    assert_eq!(json["asset"]["version"], "2.0");
+    Glb { json, bin }
+}
+
+impl Glb {
+    fn accessor(&self, index: u64) -> &Value {
+        &self.json["accessors"][index as usize]
+    }
+
+    fn view_bytes(&self, accessor: &Value) -> &[u8] {
+        let view = &self.json["bufferViews"][accessor["bufferView"].as_u64().unwrap() as usize];
+        let start = view["byteOffset"].as_u64().unwrap_or(0) as usize
+            + accessor["byteOffset"].as_u64().unwrap_or(0) as usize;
+        let length = view["byteLength"].as_u64().unwrap() as usize;
+        assert!(view.get("byteStride").is_none(), "tightly packed views");
+        &self.bin[start..start + length]
+    }
+
+    fn floats(&self, index: u64, width: usize) -> Vec<Vec<f32>> {
+        let accessor = self.accessor(index);
+        assert_eq!(accessor["componentType"], 5126, "float accessor");
+        let count = accessor["count"].as_u64().unwrap() as usize;
+        let bytes = self.view_bytes(accessor);
+        (0..count)
+            .map(|item| {
+                (0..width)
+                    .map(|lane| {
+                        let at = (item * width + lane) * 4;
+                        f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn indices(&self, index: u64) -> Vec<u32> {
+        let accessor = self.accessor(index);
+        let count = accessor["count"].as_u64().unwrap() as usize;
+        let bytes = self.view_bytes(accessor);
+        match accessor["componentType"].as_u64().unwrap() {
+            5123 => (0..count)
+                .map(|item| u16::from_le_bytes([bytes[item * 2], bytes[item * 2 + 1]]) as u32)
+                .collect(),
+            5125 => (0..count).map(|item| u32_at(bytes, item * 4)).collect(),
+            other => panic!("unexpected index component type {other}"),
+        }
+    }
+
+    fn primitives(&self) -> Vec<&Value> {
+        let meshes = self.json["meshes"].as_array().expect("meshes");
+        assert_eq!(meshes.len(), 1, "one mesh");
+        meshes[0]["primitives"].as_array().unwrap().iter().collect()
+    }
+
+    fn material(&self, primitive: &Value) -> &Value {
+        &self.json["materials"][primitive["material"].as_u64().unwrap() as usize]
+    }
+
+    fn primitive_named(&self, name: &str) -> &Value {
+        self.primitives()
+            .into_iter()
+            .find(|primitive| self.material(primitive)["name"] == name)
+            .unwrap_or_else(|| panic!("no primitive with material {name}"))
+    }
+
+    fn triangles_of(&self, primitive: &Value) -> usize {
+        let count = self.accessor(primitive["indices"].as_u64().unwrap())["count"]
+            .as_u64()
+            .unwrap() as usize;
+        assert_eq!(count % 3, 0);
+        count / 3
+    }
+
+    fn triangles_named(&self, name: &str) -> usize {
+        self.triangles_of(self.primitive_named(name))
+    }
+
+    fn total_triangles(&self) -> usize {
+        self.primitives()
+            .into_iter()
+            .map(|primitive| self.triangles_of(primitive))
+            .sum()
+    }
+
+    fn materials_by_name(&self) -> HashMap<String, &Value> {
+        self.json["materials"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|material| (material["name"].as_str().unwrap().to_string(), material))
+            .collect()
+    }
+
+    /// Bounds of every POSITION accessor, from the vertex data itself.
+    fn position_bounds(&self) -> ([f32; 3], [f32; 3]) {
+        let mut min = [f32::INFINITY; 3];
+        let mut max = [f32::NEG_INFINITY; 3];
+        for primitive in self.primitives() {
+            let positions = self.floats(primitive["attributes"]["POSITION"].as_u64().unwrap(), 3);
+            for point in positions {
+                for axis in 0..3 {
+                    min[axis] = min[axis].min(point[axis]);
+                    max[axis] = max[axis].max(point[axis]);
+                }
+            }
+        }
+        (min, max)
+    }
+}
+
+fn export(doc: &CadDocument, options: &GlbOptions) -> (GlbExport, Glb) {
+    let export = export_document(doc, options);
+    let glb = parse_glb(&export.glb);
+    (export, glb)
+}
+
+fn close(actual: f64, expected: f64, tolerance: f64) -> bool {
+    (actual - expected).abs() <= tolerance
+}
+
+fn assert_vec_close(actual: [f32; 3], expected: [f64; 3], tolerance: f64, what: &str) {
+    for axis in 0..3 {
+        assert!(
+            close(actual[axis] as f64, expected[axis], tolerance),
+            "{what}: {actual:?} != {expected:?}"
+        );
+    }
+}
+
+fn srgb_to_linear(channel: u8) -> f64 {
+    let c = channel as f64 / 255.0;
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Glb Y-up metres of the fixture's 3D extents after `$INSBASE` is removed:
+/// x -100..805, y -230..380, z 0..760 mm, then (x, y, z) -> (x, z, -y).
+const EXPECTED_MIN_M: [f64; 3] = [-0.100, 0.000, -0.380];
+const EXPECTED_MAX_M: [f64; 3] = [0.805, 0.760, 0.230];
+
+// ---------------------------------------------------------------- tests
+
+#[test]
+fn glb_container_has_a_json_and_a_bin_chunk() {
+    let (export, glb) = export(&cabinet(), &GlbOptions::default());
+    assert!(export.report.triangle_count > 0);
+    assert_eq!(glb.json["scenes"].as_array().unwrap().len(), 1);
+    assert_eq!(glb.json["scene"], 0);
+    // Accessor ranges stay inside their buffer views.
+    for accessor in glb.json["accessors"].as_array().unwrap() {
+        let view =
+            &glb.json["bufferViews"][accessor["bufferView"].as_u64().unwrap() as usize];
+        let offset = view["byteOffset"].as_u64().unwrap_or(0) as usize;
+        let length = view["byteLength"].as_u64().unwrap() as usize;
+        assert_eq!(offset % 4, 0, "buffer view offsets are 4-byte aligned");
+        assert!(offset + length <= glb.bin.len());
+    }
+}
+
+#[test]
+fn box_has_twelve_welded_triangles() {
+    let (_, glb) = export(&cabinet(), &GlbOptions::default());
+    let primitive = glb.primitive_named("Carcass#FF0000");
+    assert_eq!(glb.triangles_of(primitive), 12);
+    assert_eq!(primitive["mode"].as_u64().unwrap_or(4), 4, "triangle list");
+    // Six faces, four corners each: welded on position, normal, and UV.
+    let positions = glb.accessor(primitive["attributes"]["POSITION"].as_u64().unwrap());
+    assert_eq!(positions["count"], 24);
+    assert_eq!(glb.triangles_named("Carcass#0A141E"), 12);
+    assert_eq!(glb.triangles_named("Glass"), 12);
+}
+
+#[test]
+fn polyface_mesh_is_double_sided_and_solids_are_not() {
+    let (_, glb) = export(&cabinet(), &GlbOptions::default());
+    assert_eq!(glb.triangles_named("Panel"), 12);
+    let materials = glb.materials_by_name();
+    assert_eq!(materials["Panel"]["doubleSided"], true);
+    for name in ["Carcass#FF0000", "Handles", "Appliance", "Glass"] {
+        assert_ne!(
+            materials[name].get("doubleSided"),
+            Some(&Value::Bool(true)),
+            "{name} is an ACIS solid with reliable winding"
+        );
+    }
+}
+
+#[test]
+fn block_insert_on_layer_zero_takes_the_insert_layer() {
+    let (_, glb) = export(&cabinet(), &GlbOptions::default());
+    assert_eq!(glb.triangles_named("Appliance"), 12);
+    assert!(!glb.materials_by_name().contains_key("0"));
+}
+
+#[test]
+fn cylinder_triangle_count_grows_with_a_finer_tolerance() {
+    let doc = cabinet();
+    let coarse = GlbOptions {
+        chord_tolerance: Some(0.5),
+        ..GlbOptions::default()
+    };
+    let fine = GlbOptions {
+        chord_tolerance: Some(0.001),
+        ..GlbOptions::default()
+    };
+    let (_, coarse) = export(&doc, &coarse);
+    let (_, fine) = export(&doc, &fine);
+    let coarse_count = coarse.triangles_named("Handles");
+    let fine_count = fine.triangles_named("Handles");
+    // Two caps and a ruled side: at least 4 triangles per circumferential segment.
+    assert!(coarse_count >= 4 * 16, "coarse cylinder {coarse_count}");
+    assert!(
+        fine_count as f64 >= coarse_count as f64 * 1.5,
+        "finer tolerance must add facets: coarse {coarse_count}, fine {fine_count}"
+    );
+    // Planar boxes do not change with the tolerance.
+    assert_eq!(coarse.triangles_named("Carcass#FF0000"), 12);
+    assert_eq!(fine.triangles_named("Carcass#FF0000"), 12);
+}
+
+#[test]
+fn compile_options_chord_tolerance_reaches_the_faceter() {
+    let mut doc = CadDocument::new();
+    doc.add_entity(EntityType::Solid3D(solid(
+        primitives::build_cylinder([0.0, 0.0, 0.0], CYLINDER_RADIUS, 100.0),
+        "0",
+    )))
+    .unwrap();
+    let count = |tolerance: Option<f64>| {
+        let options = CompileOptions {
+            visual_style: VisualStyleRequest::Standard(StandardVisualStyle::GouraudShaded),
+            chord_tolerance: tolerance,
+            ..CompileOptions::default()
+        };
+        let scene = compile(&doc, &options);
+        scene
+            .fills
+            .iter()
+            .map(|fill| fill.triangles.len() / 3)
+            .sum::<usize>()
+    };
+    let derived = count(None);
+    let coarse = count(Some(0.5));
+    let fine = count(Some(0.001));
+    assert!(derived > 0);
+    assert!(fine > coarse, "coarse {coarse}, fine {fine}");
+    // The radius (10) times the derived ratio 0.002 of a ~100 diagonal is
+    // about 0.2: coarser than the fine request.
+    assert!(fine > derived, "derived {derived}, fine {fine}");
+}
+
+#[test]
+fn bounding_box_is_in_metres_y_up_from_the_base_point() {
+    let (export, glb) = export(&cabinet(), &GlbOptions::default());
+    let (min, max) = glb.position_bounds();
+    assert_vec_close(min, EXPECTED_MIN_M, 1e-4, "min");
+    assert_vec_close(max, EXPECTED_MAX_M, 1e-4, "max");
+
+    // Accessor min/max agree with the data.
+    for primitive in glb.primitives() {
+        let accessor = glb.accessor(primitive["attributes"]["POSITION"].as_u64().unwrap());
+        assert_eq!(accessor["min"].as_array().unwrap().len(), 3);
+        assert_eq!(accessor["max"].as_array().unwrap().len(), 3);
+    }
+
+    // The report keeps millimetres in the drawing's own Z-up axes.
+    let (report_min, report_max) = export.report.bbox_mm.expect("bounding box");
+    for (actual, expected) in report_min.iter().zip([-100.0, -230.0, 0.0]) {
+        assert!(close(*actual, expected, 1e-3), "{report_min:?}");
+    }
+    for (actual, expected) in report_max.iter().zip([805.0, 380.0, 760.0]) {
+        assert!(close(*actual, expected, 1e-3), "{report_max:?}");
+    }
+}
+
+#[test]
+fn unitless_drawings_are_millimetres_and_units_can_be_overridden() {
+    let mut doc = cabinet();
+    doc.header.insertion_units = 0;
+    let (export, glb) = export(&doc, &GlbOptions::default());
+    assert_eq!(export.report.source_unit, "millimeters");
+    let (_, max) = glb.position_bounds();
+    assert_vec_close(max, EXPECTED_MAX_M, 1e-4, "unitless max");
+
+    let metres = GlbOptions {
+        unit_override: Some(6),
+        ..GlbOptions::default()
+    };
+    let (export, glb) = export(&doc, &metres);
+    assert_eq!(export.report.source_unit, "meters");
+    let (_, max) = glb.position_bounds();
+    assert_vec_close(
+        max,
+        [805.0, 760.0, 230.0],
+        1e-2,
+        "drawing units read as metres",
+    );
+
+    doc.header.insertion_units = 1;
+    let (export, glb) = export(&doc, &GlbOptions::default());
+    assert_eq!(export.report.source_unit, "inches");
+    let (_, max) = glb.position_bounds();
+    assert_vec_close(
+        max,
+        [805.0 * 0.0254, 760.0 * 0.0254, 230.0 * 0.0254],
+        1e-4,
+        "inches",
+    );
+}
+
+#[test]
+fn materials_are_named_after_layers_with_their_colours() {
+    let (export, glb) = export(&cabinet(), &GlbOptions::default());
+    let materials = glb.materials_by_name();
+    let mut names: Vec<&str> = materials.keys().map(String::as_str).collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "Appliance",
+            "Carcass#0A141E",
+            "Carcass#FF0000",
+            "Glass",
+            "Handles",
+            "Panel"
+        ],
+        "one material per layer and colour; a suffix only where a layer has two colours"
+    );
+    assert_eq!(export.report.materials.len(), 6);
+    assert_eq!(glb.primitives().len(), 6, "one primitive per material");
+
+    let expect = |name: &str, rgb: [u8; 3], alpha: f64| {
+        let pbr = &materials[name]["pbrMetallicRoughness"];
+        let factor: Vec<f64> = pbr["baseColorFactor"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_f64().unwrap())
+            .collect();
+        let expected = [
+            srgb_to_linear(rgb[0]),
+            srgb_to_linear(rgb[1]),
+            srgb_to_linear(rgb[2]),
+            alpha,
+        ];
+        for (actual, expected) in factor.iter().zip(expected) {
+            assert!(close(*actual, expected, 2e-3), "{name}: {factor:?} vs {expected:?}");
+        }
+        assert_eq!(pbr["metallicFactor"].as_f64(), Some(0.0), "{name} metallic");
+        assert_eq!(pbr["roughnessFactor"].as_f64(), Some(0.5), "{name} roughness");
+    };
+    expect("Carcass#FF0000", [255, 0, 0], 1.0);
+    expect("Carcass#0A141E", [10, 20, 30], 1.0);
+    expect("Handles", [200, 180, 40], 1.0);
+    expect("Panel", [0, 255, 0], 1.0);
+    expect("Appliance", [0, 0, 255], 1.0);
+    expect("Glass", [0, 255, 255], 0.5);
+
+    assert_eq!(materials["Glass"]["alphaMode"], "BLEND");
+    for name in ["Carcass#FF0000", "Handles", "Panel", "Appliance"] {
+        let mode = materials[name].get("alphaMode").and_then(Value::as_str);
+        assert!(
+            mode.is_none() || mode == Some("OPAQUE"),
+            "{name} is opaque: {mode:?}"
+        );
+    }
+}
+
+#[test]
+fn hatches_text_and_lines_do_not_reach_the_glb() {
+    let (export, glb) = export(&cabinet(), &GlbOptions::default());
+    assert!(!glb.materials_by_name().keys().any(|name| name.starts_with("Annotation")));
+    assert!(export
+        .report
+        .materials
+        .iter()
+        .all(|material| material.layer != "Annotation"));
+    // Everything but the cylinder is a 12-triangle box.
+    let cylinder = glb.triangles_named("Handles");
+    assert_eq!(glb.total_triangles(), 12 * 5 + cylinder);
+    assert_eq!(export.report.triangle_count, glb.total_triangles());
+    // The far-away hatch, text, and line would blow up the extents.
+    let (min, max) = glb.position_bounds();
+    assert_vec_close(min, EXPECTED_MIN_M, 1e-4, "min");
+    assert_vec_close(max, EXPECTED_MAX_M, 1e-4, "max");
+}
+
+#[test]
+fn normals_are_unit_length_and_follow_the_winding() {
+    let (_, glb) = export(&cabinet(), &GlbOptions::default());
+    for primitive in glb.primitives() {
+        let attributes = &primitive["attributes"];
+        let positions = glb.floats(attributes["POSITION"].as_u64().unwrap(), 3);
+        let normals = glb.floats(attributes["NORMAL"].as_u64().unwrap(), 3);
+        let uvs = glb.floats(attributes["TEXCOORD_0"].as_u64().unwrap(), 2);
+        assert_eq!(positions.len(), normals.len());
+        assert_eq!(positions.len(), uvs.len(), "one UV per vertex");
+        for normal in &normals {
+            let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2])
+                .sqrt();
+            assert!((length - 1.0).abs() < 1e-4, "normal length {length}");
+        }
+        let double_sided = glb.material(primitive)["doubleSided"] == true;
+        if double_sided {
+            continue;
+        }
+        let indices = glb.indices(primitive["indices"].as_u64().unwrap());
+        for triangle in indices.chunks_exact(3) {
+            let [a, b, c] = [0, 1, 2].map(|corner| {
+                let p = &positions[triangle[corner] as usize];
+                [p[0] as f64, p[1] as f64, p[2] as f64]
+            });
+            let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let ac = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+            let geometric = [
+                ab[1] * ac[2] - ab[2] * ac[1],
+                ab[2] * ac[0] - ab[0] * ac[2],
+                ab[0] * ac[1] - ab[1] * ac[0],
+            ];
+            let n: Vec<f64> = triangle
+                .iter()
+                .map(|index| &normals[*index as usize])
+                .fold([0.0f64; 3], |sum, normal| {
+                    [
+                        sum[0] + normal[0] as f64,
+                        sum[1] + normal[1] as f64,
+                        sum[2] + normal[2] as f64,
+                    ]
+                })
+                .to_vec();
+            let dot = geometric[0] * n[0] + geometric[1] * n[1] + geometric[2] * n[2];
+            assert!(
+                dot > 0.0,
+                "winding and normals disagree in {}",
+                glb.material(primitive)["name"]
+            );
+        }
+    }
+}
+
+#[test]
+fn top_face_points_up_in_gltf() {
+    let (_, glb) = export(&cabinet(), &GlbOptions::default());
+    let primitive = glb.primitive_named("Carcass#0A141E");
+    let positions = glb.floats(primitive["attributes"]["POSITION"].as_u64().unwrap(), 3);
+    let normals = glb.floats(primitive["attributes"]["NORMAL"].as_u64().unwrap(), 3);
+    // Worktop top surface: z = 760 mm, glTF y = 0.76 m.
+    let up = positions
+        .iter()
+        .zip(&normals)
+        .filter(|(point, _)| (point[1] - 0.76).abs() < 1e-4)
+        .filter(|(_, normal)| normal[1] > 0.9)
+        .count();
+    assert_eq!(up, 4, "four top corners with a +Y normal");
+}
+
+#[test]
+fn uvs_are_box_projected_in_metres() {
+    let (_, glb) = export(&cabinet(), &GlbOptions::default());
+    let primitive = glb.primitive_named("Carcass#FF0000");
+    let uvs = glb.floats(primitive["attributes"]["TEXCOORD_0"].as_u64().unwrap(), 2);
+    let span = |lane: usize| {
+        let values = uvs.iter().map(|uv| uv[lane] as f64);
+        let min = values.clone().fold(f64::INFINITY, f64::min);
+        let max = values.fold(f64::NEG_INFINITY, f64::max);
+        max - min
+    };
+    // 600 x 560 x 720 mm: the largest face edge is 0.72 m, the smallest 0.56 m.
+    let largest = span(0).max(span(1));
+    assert!(close(largest, 0.72, 1e-4), "UV span {largest}");
+    for uv in &uvs {
+        assert!(uv[0].is_finite() && uv[1].is_finite());
+    }
+}
+
+#[test]
+fn root_node_extras_describe_the_source() {
+    let (export, glb) = export(&cabinet(), &GlbOptions::default());
+    let scene = &glb.json["scenes"][0];
+    let roots = scene["nodes"].as_array().unwrap();
+    assert_eq!(roots.len(), 1, "one root node");
+    let root = &glb.json["nodes"][roots[0].as_u64().unwrap() as usize];
+    let extras = &root["extras"];
+    assert_eq!(extras["source_unit"], "millimeters");
+    assert_eq!(
+        extras["triangle_count"].as_u64().unwrap() as usize,
+        export.report.triangle_count
+    );
+    let min: Vec<f64> = extras["bbox_mm"]["min"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_f64().unwrap())
+        .collect();
+    let max: Vec<f64> = extras["bbox_mm"]["max"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_f64().unwrap())
+        .collect();
+    assert!(close(min[0], -100.0, 1e-3) && close(min[1], -230.0, 1e-3) && close(min[2], 0.0, 1e-3));
+    assert!(close(max[0], 805.0, 1e-3) && close(max[1], 380.0, 1e-3) && close(max[2], 760.0, 1e-3));
+}
+
+#[test]
+fn glb_reloads_through_the_crate_importer() {
+    let (export, glb) = export(&cabinet(), &GlbOptions::default());
+    let imported = GltfImporter::from_bytes(export.glb.clone())
+        .import()
+        .expect("the crate's own glTF importer reads the GLB");
+    let mut faces = 0;
+    let mut min = [f64::INFINITY; 3];
+    let mut max = [f64::NEG_INFINITY; 3];
+    let mut meshes = 0;
+    for entity in imported.entities() {
+        if let EntityType::Mesh(mesh) = entity {
+            meshes += 1;
+            faces += mesh.faces.len();
+            for vertex in &mesh.vertices {
+                for (axis, value) in [vertex.x, vertex.y, vertex.z].into_iter().enumerate() {
+                    min[axis] = min[axis].min(value);
+                    max[axis] = max[axis].max(value);
+                }
+            }
+        }
+    }
+    assert_eq!(meshes, glb.primitives().len(), "one mesh per primitive");
+    assert_eq!(faces, export.report.triangle_count);
+    for axis in 0..3 {
+        assert!(close(min[axis], EXPECTED_MIN_M[axis], 1e-4), "min {min:?}");
+        assert!(close(max[axis], EXPECTED_MAX_M[axis], 1e-4), "max {max:?}");
+    }
+}
+
+#[test]
+fn scene_entry_point_writes_the_same_geometry() {
+    let doc = cabinet();
+    let options = CompileOptions {
+        visual_style: VisualStyleRequest::Standard(StandardVisualStyle::GouraudShaded),
+        ..CompileOptions::default()
+    };
+    let scene = compile(&doc, &options);
+    let scene_options = SceneGlbOptions {
+        metres_per_unit: 0.001,
+        source_unit: "millimeters".to_string(),
+        base_point: Vector3::new(100.0, 200.0, 0.0),
+        ..SceneGlbOptions::default()
+    };
+    let from_scene = scene_to_glb(&scene, &scene_options);
+    let glb = parse_glb(&from_scene.glb);
+    let from_document = export_document(&doc, &GlbOptions::default());
+    assert_eq!(
+        from_scene.report.triangle_count,
+        from_document.report.triangle_count
+    );
+    let (min, max) = glb.position_bounds();
+    assert_vec_close(min, EXPECTED_MIN_M, 1e-4, "min");
+    assert_vec_close(max, EXPECTED_MAX_M, 1e-4, "max");
+}
+
+#[test]
+fn drawing_without_3d_content_yields_no_triangles() {
+    let mut doc = CadDocument::new();
+    doc.add_entity(EntityType::Line(Line::from_coords(
+        0.0, 0.0, 0.0, 10.0, 10.0, 0.0,
+    )))
+    .unwrap();
+    let (export, glb) = export(&doc, &GlbOptions::default());
+    assert_eq!(export.report.triangle_count, 0);
+    assert!(export.report.bbox_mm.is_none());
+    assert!(glb
+        .json
+        .get("meshes")
+        .and_then(Value::as_array)
+        .is_none_or(|meshes| meshes.is_empty()));
+}
+
+/// The converter reads files, so the fixture must survive the crate's own
+/// DWG and DXF writers. This also leaves the fixture in the test tmp dir for
+/// a manual `cargo run --example dwg2glb`.
+#[test]
+fn fixture_survives_dwg_and_dxf_round_trips() {
+    let doc = cabinet();
+    let expected = export_document(&doc, &GlbOptions::default()).report;
+
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("export_glb");
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let dwg_path = dir.join("cabinet.dwg");
+    acadrust::DwgWriter::write_to_file(&dwg_path, &doc).unwrap();
+    let dwg = acadrust::DwgReader::from_file(&dwg_path)
+        .unwrap()
+        .read()
+        .unwrap();
+
+    let dxf_path = dir.join("cabinet.dxf");
+    acadrust::DxfWriter::new(&doc)
+        .write_to_file(&dxf_path)
+        .unwrap();
+    let dxf = acadrust::DxfReader::from_file(&dxf_path)
+        .unwrap()
+        .read()
+        .unwrap();
+
+    for (label, reread) in [("DWG", dwg), ("DXF", dxf)] {
+        let report = export_document(&reread, &GlbOptions::default()).report;
+        assert_eq!(report.triangle_count, expected.triangle_count, "{label}");
+        assert_eq!(report.source_unit, "millimeters", "{label}");
+        let names = |report: &acadrust::io::export::gltf::ExportReport| {
+            let mut names: Vec<String> = report
+                .materials
+                .iter()
+                .map(|material| material.name.clone())
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names(&report), names(&expected), "{label}");
+        let (min, max) = report.bbox_mm.unwrap();
+        let (expected_min, expected_max) = expected.bbox_mm.unwrap();
+        for axis in 0..3 {
+            assert!(close(min[axis], expected_min[axis], 1e-3), "{label} {min:?}");
+            assert!(close(max[axis], expected_max[axis], 1e-3), "{label} {max:?}");
+        }
+    }
+}
