@@ -912,3 +912,45 @@ fn fixture_survives_dwg_and_dxf_round_trips() {
         }
     }
 }
+
+#[test]
+fn report_json_lists_skipped_and_fallback_entities() {
+    use acadrust::render::{EntityRef, FallbackEntry, ResolvedVisualStyle, Scene, SkippedEntity};
+    use acadrust::types::Handle;
+
+    let source = |value: u64| EntityRef {
+        handle: Handle::new(value),
+        insert_path: vec![Handle::new(0x2A)],
+    };
+    let scene = Scene {
+        strokes: Vec::new(),
+        fills: Vec::new(),
+        glyphs: Vec::new(),
+        pictures: Vec::new(),
+        fallbacks: vec![FallbackEntry {
+            kind: "ProxyEntity".to_string(),
+            source: source(0x1F),
+        }],
+        skipped: vec![SkippedEntity {
+            kind: "Solid3D".to_string(),
+            reason: "ACIS data could not be parsed".to_string(),
+            source: source(0x20),
+        }],
+        visual_style: ResolvedVisualStyle::from_standard(StandardVisualStyle::GouraudShaded),
+        model_lineweight_px_per_mm: 8.0,
+        sheet_units_per_mm: 0.0,
+    };
+    let export = scene_to_glb(&scene, &SceneGlbOptions::default());
+    assert_eq!(export.report.triangle_count, 0);
+    let report: Value = serde_json::from_str(&export.report.to_json()).unwrap();
+    assert_eq!(report["skipped"][0]["kind"], "Solid3D");
+    assert_eq!(
+        report["skipped"][0]["reason"],
+        "ACIS data could not be parsed"
+    );
+    assert_eq!(report["skipped"][0]["source"]["handle"], "20");
+    assert_eq!(report["skipped"][0]["source"]["insert_path"][0], "2A");
+    assert_eq!(report["fallbacks"][0]["kind"], "ProxyEntity");
+    assert!(report["fallbacks"][0]["reason"].as_str().is_some());
+    assert_eq!(report["fallbacks"][0]["source"]["handle"], "1F");
+}

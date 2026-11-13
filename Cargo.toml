@@ -81,6 +81,10 @@ winit = "0.30"
 name = "render_view"
 required-features = ["render"]
 
+[[example]]
+name = "dwg2glb"
+required-features = ["export"]
+
 [profile.release]
 opt-level = 3
 lto = true
