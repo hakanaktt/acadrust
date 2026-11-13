@@ -1186,7 +1186,16 @@ impl<'a> SatCoedge<'a> {
 
 /// Accessor for an `edge` entity record.
 ///
-/// Edge record layout: `edge $<attrib> $<start_vertex> $<end_vertex> $<coedge> $<curve> <sense>`
+/// Edge record layout:
+///
+/// * ACIS 6.0 and later: `edge $<attrib> $<start_vertex> <start_param>
+///   $<end_vertex> <end_param> $<coedge> $<curve> <sense> ...`
+/// * ACIS 4.00: `edge $<attrib> $<start_vertex> $<end_vertex> $<coedge>
+///   $<curve> <sense>`, with no parameter range.
+///
+/// The layout is read from the record itself (a pointer where the start
+/// parameter would be), because some data carries one version's header and
+/// the other's records.
 #[derive(Debug, Clone)]
 pub struct SatEdge<'a> {
     record: &'a SatRecord,
@@ -1202,39 +1211,73 @@ impl<'a> SatEdge<'a> {
         }
     }
 
+    /// True for the ACIS 4.00 layout, which has no parameter range.
+    fn without_parameters(&self) -> bool {
+        self.record.token_pointer(2).is_some()
+    }
+
+    /// Token position of a field that sits `modern` places in, or two places
+    /// earlier in the ACIS 4.00 layout.
+    fn slot(&self, modern: usize) -> usize {
+        if self.without_parameters() {
+            modern - 2
+        } else {
+            modern
+        }
+    }
+
     /// Pointer to the start vertex.
     pub fn start_vertex(&self) -> SatPointer {
         self.record.token_pointer(1).unwrap_or(SatPointer::NULL)
     }
 
-    /// Start parameter along the curve.
+    /// Start parameter along the curve, or 0 for an ACIS 4.00 edge; see
+    /// [`parameters`](Self::parameters).
     pub fn start_param(&self) -> f64 {
-        self.record.token_float(2).unwrap_or(0.0)
+        self.parameters().map_or(0.0, |(start, _)| start)
     }
 
     /// Pointer to the end vertex.
     pub fn end_vertex(&self) -> SatPointer {
-        self.record.token_pointer(3).unwrap_or(SatPointer::NULL)
+        let slot = if self.without_parameters() { 2 } else { 3 };
+        self.record.token_pointer(slot).unwrap_or(SatPointer::NULL)
     }
 
-    /// End parameter along the curve.
+    /// End parameter along the curve, or 0 for an ACIS 4.00 edge; see
+    /// [`parameters`](Self::parameters).
     pub fn end_param(&self) -> f64 {
-        self.record.token_float(4).unwrap_or(0.0)
+        self.parameters().map_or(0.0, |(_, end)| end)
+    }
+
+    /// Start and end parameters along the curve. `None` for an ACIS 4.00
+    /// edge, which stores no range: it runs between its vertices.
+    pub fn parameters(&self) -> Option<(f64, f64)> {
+        if self.without_parameters() {
+            return None;
+        }
+        Some((
+            self.record.token_float(2).unwrap_or(0.0),
+            self.record.token_float(4).unwrap_or(0.0),
+        ))
     }
 
     /// Pointer to the first coedge using this edge.
     pub fn coedge(&self) -> SatPointer {
-        self.record.token_pointer(5).unwrap_or(SatPointer::NULL)
+        self.record
+            .token_pointer(self.slot(5))
+            .unwrap_or(SatPointer::NULL)
     }
 
     /// Pointer to the curve geometry.
     pub fn curve(&self) -> SatPointer {
-        self.record.token_pointer(6).unwrap_or(SatPointer::NULL)
+        self.record
+            .token_pointer(self.slot(6))
+            .unwrap_or(SatPointer::NULL)
     }
 
     /// Edge sense.
     pub fn sense(&self) -> Sense {
-        self.record.token_sense(7)
+        self.record.token_sense(self.slot(7))
     }
 }
 

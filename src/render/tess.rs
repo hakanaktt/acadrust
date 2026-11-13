@@ -2454,13 +2454,66 @@ fn spline_grid_flat(
     true
 }
 
+/// The edge's parameter range on its straight or elliptic curve. ACIS 4.00
+/// edges store none, so it is recovered from the vertices: projected onto a
+/// line, or as angles on an ellipse, the edge running forward along the
+/// curve unless its sense is reversed and a closed edge making a full turn.
+/// `None` for other curves or missing vertices.
+fn edge_parameters(
+    document: &SatDocument,
+    edge: &crate::entities::acis::SatEdge<'_>,
+) -> Option<(f64, f64)> {
+    if let Some(range) = edge.parameters() {
+        return Some(range);
+    }
+    let curve = document.resolve(edge.curve())?;
+    let start = vertex_point(document, edge.start_vertex())?;
+    let end = vertex_point(document, edge.end_vertex())?;
+    if let Some(straight) = SatStraightCurve::from_record(curve) {
+        let root = vec3(straight.root_point());
+        let direction = vec3(straight.direction());
+        let length_squared = direction.length_squared();
+        if length_squared <= 1e-24 {
+            return None;
+        }
+        let along = |point: Vector3| (point - root).dot(&direction) / length_squared;
+        return Some((along(start), along(end)));
+    }
+    if let Some(ellipse) = SatEllipseCurve::from_record(curve) {
+        let center = vec3(ellipse.center());
+        let major = vec3(ellipse.major_axis());
+        let normal = unit(vec3(ellipse.normal())).unwrap_or(Vector3::UNIT_Z);
+        let minor = normal.cross(&major) * ellipse.ratio();
+        if major.length_squared() <= 1e-24 || minor.length_squared() <= 1e-24 {
+            return None;
+        }
+        let angle = |point: Vector3| {
+            let offset = point - center;
+            (offset.dot(&minor) / minor.length_squared())
+                .atan2(offset.dot(&major) / major.length_squared())
+        };
+        let (from, to) = (angle(start), angle(end));
+        let reversed = edge.sense() == Sense::Reversed;
+        let mut sweep = if reversed {
+            -(from - to).rem_euclid(TAU)
+        } else {
+            (to - from).rem_euclid(TAU)
+        };
+        if sweep.abs() < 1e-9 || (start - end).length_squared() <= 1e-12 {
+            sweep = if reversed { -TAU } else { TAU };
+        }
+        return Some((from, from + sweep));
+    }
+    None
+}
+
 fn analytic_edge(
     document: &SatDocument,
     edge: &crate::entities::acis::SatEdge<'_>,
 ) -> Option<Vec<super::scene::Curve>> {
     let curve = document.resolve(edge.curve())?;
-    let t0 = edge.start_param();
-    let t1 = edge.end_param();
+    let (t0, t1) =
+        edge_parameters(document, edge).unwrap_or((edge.start_param(), edge.end_param()));
     if !t0.is_finite() || !t1.is_finite() {
         return None;
     }
@@ -2516,6 +2569,9 @@ fn ellipse_edge_sweep(
     document: &SatDocument,
     edge: &crate::entities::acis::SatEdge<'_>,
 ) -> Option<f64> {
+    if edge.parameters().is_none() {
+        return edge_parameters(document, edge).map(|(start, end)| end - start);
+    }
     let sweep = edge.end_param() - edge.start_param();
     if !sweep.is_finite() {
         return None;
@@ -2547,8 +2603,8 @@ fn sample_edge(
             (None, None) => Vec::new(),
         };
     };
-    let t0 = edge.start_param();
-    let t1 = edge.end_param();
+    let (t0, t1) =
+        edge_parameters(document, edge).unwrap_or((edge.start_param(), edge.end_param()));
     if let Some(straight) = SatStraightCurve::from_record(curve) {
         let root = vec3(straight.root_point());
         let direction = vec3(straight.direction());
@@ -3078,6 +3134,7 @@ fn unit(value: Vector3) -> Option<Vector3> {
 mod tests {
     use super::*;
 
+
     /// The same body with its edges in the ACIS 4.00 layout, `edge $attrib
     /// $start_vertex $end_vertex $coedge $curve sense`: no parameter range.
     /// adekoCAD's window drawings are such files (ODA "ACIS 4.00" SAB).
@@ -3179,7 +3236,6 @@ mod tests {
             }
         }
     }
-
 
     #[test]
     fn full_torus_isoline_curves_are_analytic_and_on_the_surface() {
