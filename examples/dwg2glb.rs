@@ -11,6 +11,8 @@
 //!                       (4 = mm, 5 = cm, 6 = m, 1 = inch); 0 = mm
 //!   --recursive         also convert drawings in subfolders, mirroring them
 //!   --timeout <seconds> give up on one drawing after this long (default 300)
+//!   --resume            keep drawings an earlier run finished (ok or no
+//!                       triangles, same tolerance); redo the rest
 //! ```
 //!
 //! For every drawing it writes `<name>.glb` and `<name>.report.json`
@@ -39,6 +41,8 @@ struct Args {
     output: PathBuf,
     options: GlbOptions,
     recursive: bool,
+    /// Keep drawings an earlier run already finished.
+    resume: bool,
     timeout: Duration,
     /// Internal: convert exactly one drawing to `(out_dir, name)` and exit.
     worker: Option<(PathBuf, String)>,
@@ -48,7 +52,7 @@ fn usage() -> ! {
     eprintln!(
         "usage: dwg2glb <input file or folder> <output folder> \
          [--tolerance <drawing units>] [--units <INSUNITS code>] [--recursive] \
-         [--timeout <seconds>]"
+         [--timeout <seconds>] [--resume]"
     );
     std::process::exit(2);
 }
@@ -57,6 +61,7 @@ fn parse_args() -> Args {
     let mut positional = Vec::new();
     let mut options = GlbOptions::default();
     let mut recursive = false;
+    let mut resume = false;
     let mut timeout = DEFAULT_TIMEOUT;
     let mut worker = false;
     let mut args = std::env::args().skip(1);
@@ -90,6 +95,7 @@ fn parse_args() -> Args {
                 timeout = Duration::from_secs(seconds.max(1));
             }
             "--recursive" => recursive = true,
+            "--resume" => resume = true,
             "--worker" => worker = true,
             "-h" | "--help" => usage(),
             flag if flag.starts_with("--") => {
@@ -112,6 +118,7 @@ fn parse_args() -> Args {
             output: out_dir.clone(),
             options,
             recursive,
+            resume,
             timeout,
             worker: Some((out_dir, name)),
         };
@@ -126,6 +133,7 @@ fn parse_args() -> Args {
         output,
         options,
         recursive,
+        resume,
         timeout,
         worker: None,
     }
@@ -288,6 +296,25 @@ fn run_worker(input: &Path, out_dir: &Path, name: &str, options: &GlbOptions) ->
         write_report(out_dir, name, &report)
     });
     std::process::exit(if written.is_ok() { 0 } else { 3 });
+}
+
+/// With `--resume`: the earlier report for this drawing when it finished
+/// (`ok` with its GLB present, or `no_triangles`) at the same tolerance and
+/// unit override. Failures, crashes, and timeouts are converted again.
+fn finished_report(out_dir: &Path, name: &str, options: &GlbOptions) -> Option<Value> {
+    let text = std::fs::read_to_string(out_dir.join(format!("{name}.report.json"))).ok()?;
+    let report: Value = serde_json::from_str(&text).ok()?;
+    let same_tolerance = report["chord_tolerance"].as_f64() == options.chord_tolerance;
+    let same_units = match options.unit_override {
+        Some(code) => report["insunits"].as_i64() == Some(code as i64),
+        None => true,
+    };
+    let done = match report["status"].as_str()? {
+        "ok" => out_dir.join(format!("{name}.glb")).is_file(),
+        "no_triangles" => true,
+        _ => false,
+    };
+    (done && same_tolerance && same_units).then_some(report)
 }
 
 /// Runs one drawing in a child process, with a time limit.
@@ -512,14 +539,28 @@ fn main() {
         } else {
             base_name.clone()
         };
+        let kept = if args.resume {
+            finished_report(&out_dir, &name, &args.options)
+        } else {
+            None
+        };
         let started = Instant::now();
-        let report = convert_in_child(&args, path, &out_dir, &name);
+        let (report, millis, kept) = match kept {
+            Some(report) => {
+                let millis = report["milliseconds"].as_u64().unwrap_or(0) as u128;
+                (report, millis, true)
+            }
+            None => {
+                let report = convert_in_child(&args, path, &out_dir, &name);
+                (report, started.elapsed().as_millis(), false)
+            }
+        };
         let outcome = Outcome {
             file: relative.display().to_string(),
             report,
-            millis: started.elapsed().as_millis(),
+            millis,
         };
-        let progress = format!("[{}/{total}]", index + 1);
+        let progress = format!("[{}/{total}]{}", index + 1, if kept { " kept" } else { "" });
         if outcome.status() == "ok" {
             println!(
                 "{progress} ok           {}  {} triangles, {} materials, {} skipped, {} fallbacks, {} ms",
