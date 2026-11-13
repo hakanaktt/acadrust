@@ -2463,12 +2463,21 @@ fn edge_parameters(
     document: &SatDocument,
     edge: &crate::entities::acis::SatEdge<'_>,
 ) -> Option<(f64, f64)> {
-    if let Some(range) = edge.parameters() {
-        return Some(range);
+    let start = vertex_point(document, edge.start_vertex());
+    let end = vertex_point(document, edge.end_vertex());
+    if let Some((t0, t1)) = edge.parameters() {
+        // The SAB reader pads ACIS 4.00 edges with exactly 0 in both slots.
+        // Between two distinct vertices that is no range at all. Any other
+        // empty range is left as stored (and such an edge falls back to its
+        // chord).
+        let distinct =
+            matches!((start, end), (Some(a), Some(b)) if (a - b).length_squared() > 1e-12);
+        if !(t0 == 0.0 && t1 == 0.0 && distinct) {
+            return Some((t0, t1));
+        }
     }
     let curve = document.resolve(edge.curve())?;
-    let start = vertex_point(document, edge.start_vertex())?;
-    let end = vertex_point(document, edge.end_vertex())?;
+    let (start, end) = (start?, end?);
     if let Some(straight) = SatStraightCurve::from_record(curve) {
         let root = vec3(straight.root_point());
         let direction = vec3(straight.direction());
@@ -2569,10 +2578,9 @@ fn ellipse_edge_sweep(
     document: &SatDocument,
     edge: &crate::entities::acis::SatEdge<'_>,
 ) -> Option<f64> {
-    if edge.parameters().is_none() {
-        return edge_parameters(document, edge).map(|(start, end)| end - start);
-    }
-    let sweep = edge.end_param() - edge.start_param();
+    let (first, last) =
+        edge_parameters(document, edge).unwrap_or((edge.start_param(), edge.end_param()));
+    let sweep = last - first;
     if !sweep.is_finite() {
         return None;
     }
@@ -3151,7 +3159,7 @@ mod tests {
         document
     }
 
-    /// A zero range between two distinct vertices is no range: every edge
+    /// A 0..0 range between two distinct vertices is no range: every edge
     /// sampled to one point, so a rectangle faceted as one triangle and
     /// window frames as spikes.
     #[test]
