@@ -627,6 +627,124 @@ fn triangulate_cone_loop(
     Some((triangles, normals))
 }
 
+/// Put back ring points that the triangulation left out.
+///
+/// Earcut deletes ring points that are exactly collinear with their
+/// neighbours when it stalls, and emits zero-area ears of three collinear
+/// ring points that the caller then drops. Those points are shared edge
+/// samples, and leaving them out cracks the mesh against the neighbouring
+/// face. Each dropped run lies on a triangle edge between two kept points
+/// of the same ring; that triangle is fanned through the run (from its
+/// opposite corner, or from a new centroid when several of its edges carry
+/// dropped points).
+fn restore_dropped_ring_points(
+    triangles: Vec<[usize; 3]>,
+    rings: &[(usize, usize)],
+    parameters: &mut Vec<(f64, f64)>,
+    sources: &mut Vec<Option<Vector3>>,
+) -> Vec<[usize; 3]> {
+    let mut used = vec![false; parameters.len()];
+    for triangle in &triangles {
+        for &index in triangle {
+            used[index] = true;
+        }
+    }
+    if used.iter().all(|used| *used) {
+        return triangles;
+    }
+    let ring_of = |index: usize| {
+        rings
+            .iter()
+            .copied()
+            .find(|&(start, len)| index >= start && index < start + len)
+    };
+    let on_segment = |point: (f64, f64), a: (f64, f64), b: (f64, f64)| {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let length_squared = dx * dx + dy * dy;
+        if length_squared <= 0.0 {
+            return false;
+        }
+        let t = ((point.0 - a.0) * dx + (point.1 - a.1) * dy) / length_squared;
+        let cross = (point.0 - a.0) * dy - (point.1 - a.1) * dx;
+        t > 1e-12 && t < 1.0 - 1e-12 && cross.abs() <= 1e-9 * length_squared
+    };
+    // Dropped ring points strictly between `a` and `b` along the ring, in
+    // order from `a`, when they all lie on the segment a-b.
+    let dropped_between =
+        |a: usize, b: usize, used: &mut Vec<bool>, parameters: &[(f64, f64)]| -> Vec<usize> {
+            let Some((start, len)) = ring_of(a) else {
+                return Vec::new();
+            };
+            if ring_of(b) != Some((start, len)) {
+                return Vec::new();
+            }
+            let (ia, ib) = (a - start, b - start);
+            for step in [1, len - 1] {
+                let mut run = Vec::new();
+                let mut position = (ia + step) % len;
+                while position != ib && run.len() < len {
+                    let index = start + position;
+                    if used[index] || !on_segment(parameters[index], parameters[a], parameters[b]) {
+                        run.clear();
+                        break;
+                    }
+                    run.push(index);
+                    position = (position + step) % len;
+                }
+                if !run.is_empty() && position == ib {
+                    for &index in &run {
+                        used[index] = true;
+                    }
+                    return run;
+                }
+            }
+            Vec::new()
+        };
+    let mut result = Vec::with_capacity(triangles.len());
+    for triangle in triangles {
+        let runs = [0, 1, 2].map(|side| {
+            dropped_between(
+                triangle[side],
+                triangle[(side + 1) % 3],
+                &mut used,
+                parameters,
+            )
+        });
+        let sides_with_points = runs.iter().filter(|run| !run.is_empty()).count();
+        if sides_with_points == 0 {
+            result.push(triangle);
+            continue;
+        }
+        if sides_with_points == 1 {
+            let side = runs.iter().position(|run| !run.is_empty()).unwrap();
+            let apex = triangle[(side + 2) % 3];
+            let mut chain = vec![triangle[side]];
+            chain.extend(runs[side].iter().copied());
+            chain.push(triangle[(side + 1) % 3]);
+            for pair in chain.windows(2) {
+                result.push([apex, pair[0], pair[1]]);
+            }
+            continue;
+        }
+        let corners = triangle.map(|index| parameters[index]);
+        let centre = parameters.len();
+        parameters.push((
+            (corners[0].0 + corners[1].0 + corners[2].0) / 3.0,
+            (corners[0].1 + corners[1].1 + corners[2].1) / 3.0,
+        ));
+        sources.push(None);
+        let mut polygon = Vec::new();
+        for side in 0..3 {
+            polygon.push(triangle[side]);
+            polygon.extend(runs[side].iter().copied());
+        }
+        for index in 0..polygon.len() {
+            result.push([centre, polygon[index], polygon[(index + 1) % polygon.len()]]);
+        }
+    }
+    result
+}
+
 /// Refine a trimmed parameter polygon without changing its sampled boundaries.
 /// Each inserted interior midpoint is shared by all incident triangles.
 fn triangulate_parameters(
@@ -653,6 +771,7 @@ fn triangulate_parameters(
     let mut flat = Vec::new();
     let mut holes = Vec::new();
     let mut boundary_edges = std::collections::HashSet::new();
+    let mut ring_ranges = Vec::new();
     for index in std::iter::once(outer).chain((0..loops.len()).filter(|&index| index != outer)) {
         let ring = &loops[index];
         if ring.len() < 3 {
@@ -662,6 +781,7 @@ fn triangulate_parameters(
         if start > 0 {
             holes.push(start);
         }
+        ring_ranges.push((start, ring.len()));
         for (offset, &(u, v)) in ring.iter().enumerate() {
             flat.extend([u, v]);
             parameters.push((u, v));
@@ -680,7 +800,6 @@ fn triangulate_parameters(
     if indices.is_empty() {
         return None;
     }
-
     let uv_triangles = indices
         .chunks_exact(3)
         .map(|triangle| [triangle[0], triangle[1], triangle[2]])
@@ -695,6 +814,11 @@ fn triangulate_parameters(
             cross.abs() > 1e-12 * u.max(v).powi(2)
         })
         .collect::<Vec<_>>();
+    // Those zero-area ears are often three collinear ring points, and earcut
+    // also deletes collinear ring points when it stalls. Either way a shared
+    // edge sample is lost, so put each back on the triangle edge spanning it.
+    let uv_triangles =
+        restore_dropped_ring_points(uv_triangles, &ring_ranges, &mut parameters, &mut sources);
     let tolerance = tolerance.abs().max(1e-6);
     let max_vertices = 16_384;
 
