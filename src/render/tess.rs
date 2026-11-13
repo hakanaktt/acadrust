@@ -3348,6 +3348,87 @@ mod tests {
         sat
     }
 
+    /// The (angle, height) loop of a quarter-cylinder fillet stored as a
+    /// spline face in a real rail model (face 9883 of rail 127163140402).
+    /// Most bottom-row heights are 0.19012000000000742, but points 3, 5 and
+    /// 13 read 0.19012000000000745: that 3e-17 makes them reflex, earcut
+    /// stalls and then deletes every exactly collinear point. Those points
+    /// are the neighbours' shared edge samples, so the face left cracks.
+    fn rail_fillet_ring() -> Vec<(f64, f64)> {
+        let low = 0.19012000000000742;
+        let bump = 0.19012000000000745;
+        let high = 2.090120000000006;
+        let angles = [
+            1.5707963267948966,
+            1.6689710972195777,
+            1.7671458676442586,
+            1.8653206380689396,
+            1.9634954084936207,
+            2.061670178918302,
+            2.1598449493429825,
+            2.2580197197676637,
+            2.356194490192345,
+            2.454369260617026,
+            2.552544031041707,
+            2.650718801466388,
+            2.748893571891069,
+            2.84706834231575,
+            2.945243112740431,
+            3.043417883165112,
+            3.141592653589793,
+        ];
+        let mut ring: Vec<(f64, f64)> = angles
+            .iter()
+            .enumerate()
+            .map(|(index, angle)| {
+                (
+                    *angle,
+                    if matches!(index, 3 | 5 | 13) {
+                        bump
+                    } else {
+                        low
+                    },
+                )
+            })
+            .collect();
+        ring.extend(angles.iter().rev().map(|angle| (*angle, high)));
+        ring[32].0 = 1.668971097219578; // as read, one ulp off its bottom twin
+        ring
+    }
+
+    /// Every boundary point of a trimmed face must be a triangle vertex, and
+    /// the triangles must tile the loop exactly in parameter space.
+    #[test]
+    fn trimmed_parameter_triangulation_keeps_collinear_boundary_points() {
+        let ring = rail_fillet_ring();
+        let point_at = |a: f64, h: f64| Vector3::new(0.5 * a.cos(), 0.5 * a.sin(), h);
+        let sources: Vec<Vector3> = ring.iter().map(|&(a, h)| point_at(a, h)).collect();
+        let (parameters, indices, _) =
+            triangulate_parameters(&[ring.clone()], point_at, 0.1, Some(&[sources])).unwrap();
+        let count = ring.len();
+        let used: std::collections::HashSet<usize> = indices.iter().flatten().copied().collect();
+        let unused: Vec<usize> = (0..count).filter(|index| !used.contains(index)).collect();
+        assert!(unused.is_empty(), "boundary points never used: {unused:?}");
+        let area = |a: (f64, f64), b: (f64, f64), c: (f64, f64)| {
+            ((b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)) * 0.5
+        };
+        let ring_area = (0..count)
+            .map(|index| {
+                let (a, b) = (ring[index], ring[(index + 1) % count]);
+                (a.0 * b.1 - b.0 * a.1) * 0.5
+            })
+            .sum::<f64>()
+            .abs();
+        let covered: f64 = indices
+            .iter()
+            .map(|t| area(parameters[t[0]], parameters[t[1]], parameters[t[2]]).abs())
+            .sum();
+        assert!(
+            (covered - ring_area).abs() < 1e-9 * ring_area.max(1.0),
+            "triangles cover {covered}, ring {ring_area}"
+        );
+    }
+
     /// Spline faces of real lift and rail models lost most of their
     /// triangles: their reversed coedges carry p-curves that already run in
     /// the coedge's direction, and reversing them again made the parameter
