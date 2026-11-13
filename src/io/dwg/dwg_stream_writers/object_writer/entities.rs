@@ -5915,7 +5915,9 @@ impl<'a> DwgObjectWriter<'a> {
             self.writer.write_3bit_double(wire.y_axis);
             self.writer.write_3bit_double(wire.z_axis);
             self.writer.write_3bit_double(wire.translation);
-            self.writer.write_3bit_double(wire.scale);
+            // DWG stores one uniform scale (BD). `Wire::scale` keeps three
+            // components for the API; the reader fills all three with it.
+            self.writer.write_bit_double(wire.scale.x);
             self.writer.write_bit(wire.has_rotation);
             self.writer.write_bit(wire.has_reflection);
             self.writer.write_bit(wire.has_shear);
