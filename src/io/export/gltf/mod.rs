@@ -490,11 +490,15 @@ fn build(scene: &Scene, kept: Vec<(&Fill, bool)>, dropped: Dropped, setup: &Setu
                     dot(edge, edge)
                 })
                 .fold(0.0f64, f64::max);
-            if !(length(geometric) > longest * 1e-12) {
+            // Relative test only: a sub-millimetre triangle in metres has a
+            // tiny cross product but is still a real triangle.
+            let doubled_area = length(geometric);
+            if !(doubled_area.is_finite() && doubled_area > 0.0 && doubled_area > longest * 1e-12)
+            {
                 degenerate += 1;
                 continue;
             }
-            let mut face = unit(geometric).expect("non-degenerate triangle");
+            let mut face = geometric.map(|value| value / doubled_area);
             let mut vertex_normals = [0, 1, 2].map(|i| {
                 let n = normals[i];
                 unit(y_up([n.x, n.y, n.z])).unwrap_or(face)
