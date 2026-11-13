@@ -10,33 +10,45 @@
 //!   --units <code>      $INSUNITS code to assume instead of the drawing's
 //!                       (4 = mm, 5 = cm, 6 = m, 1 = inch); 0 = mm
 //!   --recursive         also convert drawings in subfolders, mirroring them
+//!   --timeout <seconds> give up on one drawing after this long (default 300)
 //! ```
 //!
 //! For every drawing it writes `<name>.glb` and `<name>.report.json`
 //! (bounding box, triangle count, materials and layers, every skipped and
 //! fallback entity with its kind and reason, and the fills that were not
-//! exported). A folder run also writes `summary.csv`. A drawing that fails
-//! to read, panics, or yields no triangles is reported and the run goes on.
-//! The process exits with 1 only when no drawing converted.
+//! exported). A folder run also writes `summary.csv`.
+//!
+//! Drawings are converted one at a time, each in its own child process, so a
+//! drawing that fails to read, panics, crashes, runs past the time limit, or
+//! yields no triangles is reported and the run goes on. A file named just
+//! `.dwg` (one drawing per folder) is named after its folder:
+//! `Subs/BUTTERFLY/.dwg` becomes `Subs/BUTTERFLY.glb`. The process exits with
+//! 1 only when no drawing converted.
 
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use acadrust::io::export::gltf::{export_document, GlbExport, GlbOptions};
 use acadrust::{CadDocument, DwgReader, DxfReader};
 use serde_json::{json, Value};
+
+const DEFAULT_TIMEOUT: Duration = Duration::from_secs(300);
 
 struct Args {
     input: PathBuf,
     output: PathBuf,
     options: GlbOptions,
     recursive: bool,
+    timeout: Duration,
+    /// Internal: convert exactly one drawing to `(out_dir, name)` and exit.
+    worker: Option<(PathBuf, String)>,
 }
 
 fn usage() -> ! {
     eprintln!(
         "usage: dwg2glb <input file or folder> <output folder> \
-         [--tolerance <drawing units>] [--units <INSUNITS code>] [--recursive]"
+         [--tolerance <drawing units>] [--units <INSUNITS code>] [--recursive] \
+         [--timeout <seconds>]"
     );
     std::process::exit(2);
 }
@@ -45,6 +57,8 @@ fn parse_args() -> Args {
     let mut positional = Vec::new();
     let mut options = GlbOptions::default();
     let mut recursive = false;
+    let mut timeout = DEFAULT_TIMEOUT;
+    let mut worker = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -67,7 +81,16 @@ fn parse_args() -> Args {
                     usage()
                 }));
             }
+            "--timeout" => {
+                let value = args.next().unwrap_or_else(|| usage());
+                let seconds: u64 = value.parse().unwrap_or_else(|_| {
+                    eprintln!("--timeout needs whole seconds, got {value:?}");
+                    usage()
+                });
+                timeout = Duration::from_secs(seconds.max(1));
+            }
             "--recursive" => recursive = true,
+            "--worker" => worker = true,
             "-h" | "--help" => usage(),
             flag if flag.starts_with("--") => {
                 eprintln!("unknown option {flag}");
@@ -75,6 +98,23 @@ fn parse_args() -> Args {
             }
             _ => positional.push(PathBuf::from(arg)),
         }
+    }
+    if worker {
+        // --worker <input> <out_dir> <name>
+        if positional.len() != 3 {
+            usage();
+        }
+        let name = positional.pop().unwrap().to_string_lossy().to_string();
+        let out_dir = positional.pop().unwrap();
+        let input = positional.pop().unwrap();
+        return Args {
+            input,
+            output: out_dir.clone(),
+            options,
+            recursive,
+            timeout,
+            worker: Some((out_dir, name)),
+        };
     }
     if positional.len() != 2 {
         usage();
@@ -86,14 +126,54 @@ fn parse_args() -> Args {
         output,
         options,
         recursive,
+        timeout,
+        worker: None,
+    }
+}
+
+/// `"dwg"` or `"dxf"`, from the file name. A file named just `.dwg` counts:
+/// Rust treats it as a hidden file without an extension, but some model
+/// libraries store one drawing per folder under exactly that name.
+fn drawing_extension(path: &Path) -> Option<&'static str> {
+    let name = path.file_name()?.to_str()?.to_ascii_lowercase();
+    if name.ends_with(".dwg") {
+        Some("dwg")
+    } else if name.ends_with(".dxf") {
+        Some("dxf")
+    } else {
+        None
     }
 }
 
 fn is_drawing(path: &Path) -> bool {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .map(|extension| matches!(extension.to_ascii_lowercase().as_str(), "dwg" | "dxf"))
-        .unwrap_or(false)
+    drawing_extension(path).is_some()
+}
+
+/// Output folder (relative to the output root) and base name for a drawing.
+/// `Subs/BUTTERFLY/.dwg` has no name of its own, so it is named after its
+/// folder and written one level up: `Subs/BUTTERFLY.glb`.
+fn output_place(path: &Path, relative: &Path) -> (PathBuf, String) {
+    let file_name = relative
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let stem = if drawing_extension(relative).is_some() {
+        // The name ends with the ASCII ".dwg" / ".dxf", so this is a char boundary.
+        file_name[..file_name.len() - 4].to_string()
+    } else {
+        file_name.clone()
+    };
+    let parent = relative.parent().unwrap_or(Path::new("")).to_path_buf();
+    if !stem.is_empty() {
+        return (parent, stem);
+    }
+    let folder = path
+        .parent()
+        .and_then(Path::file_name)
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| "drawing".to_string());
+    let dir = parent.parent().unwrap_or(Path::new("")).to_path_buf();
+    (dir, folder)
 }
 
 fn collect(dir: &Path, recursive: bool, found: &mut Vec<PathBuf>) -> std::io::Result<()> {
@@ -114,25 +194,13 @@ fn collect(dir: &Path, recursive: bool, found: &mut Vec<PathBuf>) -> std::io::Re
 }
 
 fn read_drawing(path: &Path) -> Result<CadDocument, String> {
-    let dxf = path
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .is_some_and(|extension| extension.eq_ignore_ascii_case("dxf"));
+    let dxf = drawing_extension(path) == Some("dxf");
     let result = if dxf {
         DxfReader::from_file(path).and_then(|reader| reader.read())
     } else {
         DwgReader::from_file(path).and_then(|mut reader| reader.read())
     };
     result.map_err(|error| error.to_string())
-}
-
-/// One drawing's outcome, for the console and `summary.csv`.
-struct Outcome {
-    file: String,
-    status: &'static str,
-    export: Option<GlbExport>,
-    error: String,
-    millis: u128,
 }
 
 fn convert(path: &Path, options: &GlbOptions) -> (Option<GlbExport>, Result<(), String>) {
@@ -166,18 +234,18 @@ fn panic_text(panic: &Box<dyn std::any::Any + Send>) -> String {
         .unwrap_or_else(|| "unknown panic".to_string())
 }
 
-fn report_json(source: &Path, outcome: &Outcome) -> Value {
-    let mut value = match &outcome.export {
+fn report_json(source: &Path, export: Option<&GlbExport>, status: &str, error: &str) -> Value {
+    let mut value = match export {
         Some(export) => serde_json::from_str(&export.report.to_json()).expect("report JSON"),
         None => json!({}),
     };
     let object = value.as_object_mut().expect("report object");
     object.insert("file".to_string(), json!(source.display().to_string()));
-    object.insert("status".to_string(), json!(outcome.status));
-    if !outcome.error.is_empty() {
-        object.insert("error".to_string(), json!(outcome.error));
+    object.insert("status".to_string(), json!(status));
+    if !error.is_empty() {
+        object.insert("error".to_string(), json!(error));
     }
-    if let Some(export) = &outcome.export {
+    if let Some(export) = export {
         let mut layers: Vec<&str> = export
             .report
             .materials
@@ -188,8 +256,133 @@ fn report_json(source: &Path, outcome: &Outcome) -> Value {
         layers.dedup();
         object.insert("layers".to_string(), json!(layers));
     }
-    object.insert("milliseconds".to_string(), json!(outcome.millis as u64));
     value
+}
+
+fn write_report(out_dir: &Path, name: &str, report: &Value) -> std::io::Result<()> {
+    let text = serde_json::to_string_pretty(report).expect("report JSON");
+    std::fs::write(out_dir.join(format!("{name}.report.json")), text)
+}
+
+/// Converts one drawing in this process and writes its outputs. The parent
+/// runs this in a child process, so a hang or a hard crash costs one
+/// drawing, not the run.
+fn run_worker(input: &Path, out_dir: &Path, name: &str, options: &GlbOptions) -> ! {
+    std::panic::set_hook(Box::new(|_| {}));
+    let started = Instant::now();
+    let (export, result) = convert(input, options);
+    let (status, error) = match (&export, result) {
+        (_, Err(error)) => ("failed", error),
+        (Some(export), Ok(())) if export.report.triangle_count == 0 => {
+            ("no_triangles", "no 3D faces to export".to_string())
+        }
+        (Some(_), Ok(())) => ("ok", String::new()),
+        (None, Ok(())) => ("failed", "no export".to_string()),
+    };
+    let mut report = report_json(input, export.as_ref(), status, &error);
+    report["milliseconds"] = json!(started.elapsed().as_millis() as u64);
+    let written = std::fs::create_dir_all(out_dir).and_then(|()| {
+        if let (Some(export), "ok") = (&export, status) {
+            std::fs::write(out_dir.join(format!("{name}.glb")), &export.glb)?;
+        }
+        write_report(out_dir, name, &report)
+    });
+    std::process::exit(if written.is_ok() { 0 } else { 3 });
+}
+
+/// Runs one drawing in a child process, with a time limit.
+fn convert_in_child(args: &Args, input: &Path, out_dir: &Path, name: &str) -> Value {
+    let report_path = out_dir.join(format!("{name}.report.json"));
+    let glb_path = out_dir.join(format!("{name}.glb"));
+    let _ = std::fs::remove_file(&report_path);
+    let _ = std::fs::remove_file(&glb_path);
+    if let Err(error) = std::fs::create_dir_all(out_dir) {
+        return report_json(
+            input,
+            None,
+            "failed",
+            &format!("cannot write output: {error}"),
+        );
+    }
+    let exe = match std::env::current_exe() {
+        Ok(exe) => exe,
+        Err(error) => return report_json(input, None, "failed", &error.to_string()),
+    };
+    let mut command = std::process::Command::new(exe);
+    command
+        .arg("--worker")
+        .arg(input)
+        .arg(out_dir)
+        .arg(name)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    if let Some(tolerance) = args.options.chord_tolerance {
+        command.arg("--tolerance").arg(tolerance.to_string());
+    }
+    if let Some(units) = args.options.unit_override {
+        command.arg("--units").arg(units.to_string());
+    }
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            return report_json(
+                input,
+                None,
+                "failed",
+                &format!("cannot start worker: {error}"),
+            )
+        }
+    };
+    let started = Instant::now();
+    let exit = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) if started.elapsed() >= args.timeout => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let report = report_json(
+                    input,
+                    None,
+                    "failed",
+                    &format!("worker wait failed: {error}"),
+                );
+                let _ = write_report(out_dir, name, &report);
+                return report;
+            }
+        }
+    };
+    let report = match exit {
+        None => {
+            let _ = std::fs::remove_file(&glb_path);
+            report_json(
+                input,
+                None,
+                "timeout",
+                &format!("stopped after {} s", args.timeout.as_secs()),
+            )
+        }
+        Some(status) => match std::fs::read_to_string(&report_path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        {
+            Some(report) => return report,
+            None => report_json(
+                input,
+                None,
+                "crashed",
+                &format!("worker exited with {status} before writing a report"),
+            ),
+        },
+    };
+    let _ = write_report(out_dir, name, &report);
+    report
 }
 
 fn csv_field(text: &str) -> String {
@@ -200,37 +393,59 @@ fn csv_field(text: &str) -> String {
     }
 }
 
+/// One drawing's outcome, for the console and `summary.csv`.
+struct Outcome {
+    file: String,
+    report: Value,
+    millis: u128,
+}
+
+impl Outcome {
+    fn status(&self) -> &str {
+        self.report["status"].as_str().unwrap_or("failed")
+    }
+
+    fn error(&self) -> &str {
+        self.report["error"].as_str().unwrap_or("")
+    }
+
+    fn count(&self, key: &str) -> usize {
+        self.report[key].as_array().map_or(0, Vec::len)
+    }
+}
+
 fn summary_row(outcome: &Outcome) -> String {
-    let mut fields = vec![outcome.file.clone(), outcome.status.to_string()];
-    match &outcome.export {
-        Some(export) => {
-            let report = &export.report;
-            let (min, max) = report.bbox_mm.unwrap_or(([0.0; 3], [0.0; 3]));
-            let mut layers: Vec<&str> = report
-                .materials
-                .iter()
-                .map(|material| material.layer.as_str())
-                .collect();
-            layers.sort_unstable();
-            layers.dedup();
-            let dropped: usize = report.dropped.iter().map(|entry| entry.fills).sum();
-            fields.extend([
-                report.triangle_count.to_string(),
-                report.materials.len().to_string(),
-                layers.join(";"),
-                report.source_unit.clone(),
-                format!("{:.3}", max[0] - min[0]),
-                format!("{:.3}", max[1] - min[1]),
-                format!("{:.3}", max[2] - min[2]),
-                report.skipped.len().to_string(),
-                report.fallbacks.len().to_string(),
-                dropped.to_string(),
-            ]);
-        }
-        None => fields.extend(std::iter::repeat_n(String::new(), 10)),
+    let report = &outcome.report;
+    let mut fields = vec![outcome.file.clone(), outcome.status().to_string()];
+    if report.get("triangle_count").is_some() {
+        let corner =
+            |which: &str, axis: usize| report["bbox_mm"][which][axis].as_f64().unwrap_or(0.0);
+        let size = |axis: usize| format!("{:.3}", corner("max", axis) - corner("min", axis));
+        let layers: Vec<&str> = report["layers"]
+            .as_array()
+            .map(|layers| layers.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let dropped: u64 = report["dropped"]
+            .as_array()
+            .map(|entries| entries.iter().filter_map(|e| e["fills"].as_u64()).sum())
+            .unwrap_or(0);
+        fields.extend([
+            report["triangle_count"].as_u64().unwrap_or(0).to_string(),
+            outcome.count("materials").to_string(),
+            layers.join(";"),
+            report["source_unit"].as_str().unwrap_or("").to_string(),
+            size(0),
+            size(1),
+            size(2),
+            outcome.count("skipped").to_string(),
+            outcome.count("fallbacks").to_string(),
+            dropped.to_string(),
+        ]);
+    } else {
+        fields.extend(std::iter::repeat_n(String::new(), 10));
     }
     fields.push(outcome.millis.to_string());
-    fields.push(outcome.error.clone());
+    fields.push(outcome.error().to_string());
     fields
         .iter()
         .map(|field| csv_field(field))
@@ -240,6 +455,9 @@ fn summary_row(outcome: &Outcome) -> String {
 
 fn main() {
     let args = parse_args();
+    if let Some((out_dir, name)) = &args.worker {
+        run_worker(&args.input, out_dir, name, &args.options);
+    }
     let files = if args.input.is_dir() {
         let mut files = Vec::new();
         if let Err(error) = collect(&args.input, args.recursive, &mut files) {
@@ -270,70 +488,55 @@ fn main() {
             .unwrap_or_default()
     };
 
+    let places: Vec<(PathBuf, String)> = files
+        .iter()
+        .map(|path| output_place(path, path.strip_prefix(&root).unwrap_or(path)))
+        .collect();
     // `oven.dwg` and `oven.dxf` side by side would both become `oven.glb`.
     // Those keep their extension in the output name: `oven.dwg.glb`.
-    let mut stem_uses = std::collections::HashMap::<String, usize>::new();
-    for path in &files {
-        let key = path.with_extension("").to_string_lossy().to_lowercase();
-        *stem_uses.entry(key).or_default() += 1;
+    let mut name_uses = std::collections::HashMap::<String, usize>::new();
+    for (dir, name) in &places {
+        let key = dir.join(name).to_string_lossy().to_lowercase();
+        *name_uses.entry(key).or_default() += 1;
     }
 
     let mut outcomes = Vec::new();
-    for path in &files {
+    let total = files.len();
+    for (index, (path, (dir, base_name))) in files.iter().zip(&places).enumerate() {
         let relative = path.strip_prefix(&root).unwrap_or(path);
-        let out_dir = args.output.join(relative.parent().unwrap_or(Path::new("")));
-        let shared_stem = stem_uses[&path.with_extension("").to_string_lossy().to_lowercase()] > 1;
-        let name_source = if shared_stem {
-            relative.file_name().map(Path::new)
+        let out_dir = args.output.join(dir);
+        let shared = name_uses[&dir.join(base_name).to_string_lossy().to_lowercase()] > 1;
+        let name = if shared {
+            let extension = drawing_extension(path).unwrap_or("dwg");
+            format!("{base_name}.{extension}")
         } else {
-            relative.file_stem().map(Path::new)
+            base_name.clone()
         };
-        let name = name_source
-            .map(|name| name.to_string_lossy().to_string())
-            .unwrap_or_else(|| "drawing".to_string());
         let started = Instant::now();
-        let (export, result) = convert(path, &args.options);
-        let millis = started.elapsed().as_millis();
-        let (status, error) = match (&export, result) {
-            (_, Err(error)) => ("failed", error),
-            (Some(export), Ok(())) if export.report.triangle_count == 0 => {
-                ("no_triangles", "no 3D faces to export".to_string())
-            }
-            (Some(_), Ok(())) => ("ok", String::new()),
-            (None, Ok(())) => ("failed", "no export".to_string()),
-        };
-        let mut outcome = Outcome {
+        let report = convert_in_child(&args, path, &out_dir, &name);
+        let outcome = Outcome {
             file: relative.display().to_string(),
-            status,
-            export,
-            error,
-            millis,
+            report,
+            millis: started.elapsed().as_millis(),
         };
-
-        let written = std::fs::create_dir_all(&out_dir).and_then(|()| {
-            if let (Some(export), "ok") = (&outcome.export, outcome.status) {
-                std::fs::write(out_dir.join(format!("{name}.glb")), &export.glb)?;
-            }
-            let report =
-                serde_json::to_string_pretty(&report_json(path, &outcome)).expect("report JSON");
-            std::fs::write(out_dir.join(format!("{name}.report.json")), report)
-        });
-        if let Err(error) = written {
-            outcome.status = "failed";
-            outcome.error = format!("cannot write output: {error}");
-        }
-
-        match &outcome.export {
-            Some(export) if outcome.status == "ok" => println!(
-                "ok           {}  {} triangles, {} materials, {} skipped, {} fallbacks, {} ms",
+        let progress = format!("[{}/{total}]", index + 1);
+        if outcome.status() == "ok" {
+            println!(
+                "{progress} ok           {}  {} triangles, {} materials, {} skipped, {} fallbacks, {} ms",
                 outcome.file,
-                export.report.triangle_count,
-                export.report.materials.len(),
-                export.report.skipped.len(),
-                export.report.fallbacks.len(),
+                outcome.report["triangle_count"].as_u64().unwrap_or(0),
+                outcome.count("materials"),
+                outcome.count("skipped"),
+                outcome.count("fallbacks"),
                 outcome.millis
-            ),
-            _ => println!("{:<12} {}  {}", outcome.status, outcome.file, outcome.error),
+            );
+        } else {
+            println!(
+                "{progress} {:<12} {}  {}",
+                outcome.status(),
+                outcome.file,
+                outcome.error()
+            );
         }
         outcomes.push(outcome);
     }
@@ -355,7 +558,7 @@ fn main() {
 
     let converted = outcomes
         .iter()
-        .filter(|outcome| outcome.status == "ok")
+        .filter(|outcome| outcome.status() == "ok")
         .count();
     println!(
         "{converted} of {} drawings converted into {}",
