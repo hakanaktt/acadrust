@@ -2804,4 +2804,174 @@ mod tests {
             center.x.abs() > 1.0 || center.y.abs() > 1.0
         }));
     }
+
+    /// A 10 mm cube as a planar body, with one edge's curve and parameters
+    /// replaced. Returns the document and that edge's two vertices.
+    ///
+    /// The replaced edge is the second edge record: (3, 2) of the bottom face.
+    /// It is not the first coedge of that face's loop, so the loop already
+    /// holds points when it is reached, which is where an empty sample used
+    /// to be indexed.
+    fn cube_with_replaced_edge(
+        curve: impl FnOnce(&mut SatDocument, Vector3, Vector3) -> i32,
+        start_param: f64,
+        end_param: f64,
+    ) -> (SatDocument, Vector3, Vector3) {
+        use crate::entities::acis::{SatEdge, SatPointer, SatToken};
+        let vertices = [
+            [0.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [10.0, 10.0, 0.0],
+            [0.0, 10.0, 0.0],
+            [0.0, 0.0, 10.0],
+            [10.0, 0.0, 10.0],
+            [10.0, 10.0, 10.0],
+            [0.0, 10.0, 10.0],
+        ];
+        let faces = vec![
+            vec![0, 3, 2, 1],
+            vec![4, 5, 6, 7],
+            vec![0, 1, 5, 4],
+            vec![1, 2, 6, 5],
+            vec![2, 3, 7, 6],
+            vec![3, 0, 4, 7],
+        ];
+        let mut sat =
+            crate::entities::acis::primitives::build_planar_body(&vertices, &faces).unwrap();
+        let edge_index = sat
+            .records
+            .iter()
+            .enumerate()
+            .filter(|(_, record)| record.entity_type == "edge")
+            .nth(1)
+            .map(|(index, _)| index)
+            .unwrap();
+        let (start, end) = {
+            let edge = SatEdge::from_record(&sat.records[edge_index]).unwrap();
+            (
+                vertex_point(&sat, edge.start_vertex()).unwrap(),
+                vertex_point(&sat, edge.end_vertex()).unwrap(),
+            )
+        };
+        let curve = curve(&mut sat, start, end);
+        let record = sat.record_mut(edge_index).unwrap();
+        record.tokens[2] = SatToken::Float(start_param);
+        record.tokens[4] = SatToken::Float(end_param);
+        record.tokens[6] = SatToken::Pointer(SatPointer::new(curve));
+        (sat, start, end)
+    }
+
+    fn total_area(tess: &Tessellation) -> f64 {
+        tess.triangles
+            .chunks_exact(3)
+            .map(|triangle| triangle_area(&triangle[0], &triangle[1], &triangle[2]))
+            .sum()
+    }
+
+    /// Exact B-spline on the straight segment from `start` to `end`, offset by
+    /// `offset`, with the parameter domain [0, 1].
+    fn segment_spline(sat: &mut SatDocument, start: Vector3, end: Vector3, offset: Vector3) -> i32 {
+        let a = start + offset;
+        let b = end + offset;
+        let middle = (a + b) * 0.5;
+        sat.add_spline_curve(
+            false,
+            2,
+            false,
+            &[(0.0, 3), (1.0, 3)],
+            &[
+                [a.x, a.y, a.z],
+                [middle.x, middle.y, middle.z],
+                [b.x, b.y, b.z],
+            ],
+            None,
+            1.0e-9,
+        )
+    }
+
+    /// Real SAB solids store some spline edges with `t = [0, 0]` although the
+    /// two vertices are millimetres apart. The faceter used to give such an
+    /// edge no points and then index into it.
+    #[test]
+    fn spline_edge_without_a_parameter_range_is_found_from_its_vertices() {
+        let (sat, start, end) = cube_with_replaced_edge(
+            |sat, start, end| segment_spline(sat, start, end, Vector3::ZERO),
+            0.0,
+            0.0,
+        );
+        let tess = tessellate(&sat);
+        assert!(!tess.triangles.is_empty());
+        assert!(
+            (total_area(&tess) - 600.0).abs() < 1e-6,
+            "area {}",
+            total_area(&tess)
+        );
+        // The edge still runs between its two vertices.
+        let reaches = |target: Vector3| {
+            tess.triangles
+                .iter()
+                .any(|point| (*point - target).length() < 1e-9)
+        };
+        assert!(reaches(start) && reaches(end));
+    }
+
+    /// When the vertices are not on the spline, the edge is the straight chord
+    /// between them, which keeps the faces closed.
+    #[test]
+    fn spline_edge_off_its_vertices_falls_back_to_the_chord() {
+        let (sat, _, _) = cube_with_replaced_edge(
+            |sat, start, end| segment_spline(sat, start, end, Vector3::new(0.0, 0.0, 5.0)),
+            0.0,
+            0.0,
+        );
+        let tess = tessellate(&sat);
+        assert!(
+            (total_area(&tess) - 600.0).abs() < 1e-6,
+            "area {}",
+            total_area(&tess)
+        );
+    }
+
+    /// An ellipse edge with no sweep between distinct vertices cannot be
+    /// sampled either. It also falls back to the chord.
+    #[test]
+    fn ellipse_edge_without_a_sweep_falls_back_to_the_chord() {
+        let (sat, _, _) = cube_with_replaced_edge(
+            |sat, start, end| {
+                let center = (start + end) * 0.5;
+                let major = (end - start) * 0.5;
+                sat.add_ellipse_curve(
+                    [center.x, center.y, center.z],
+                    [0.0, 0.0, 1.0],
+                    [major.x, major.y, major.z],
+                    1.0,
+                )
+            },
+            1.0,
+            1.0,
+        );
+        let tess = tessellate(&sat);
+        assert!(
+            (total_area(&tess) - 600.0).abs() < 1e-6,
+            "area {}",
+            total_area(&tess)
+        );
+    }
+
+    #[test]
+    fn spline_parameter_of_a_point_on_the_curve() {
+        let control = [
+            [0.0, 0.0, 0.0, 1.0],
+            [5.0, 10.0, 0.0, 1.0],
+            [10.0, 0.0, 0.0, 1.0],
+        ];
+        let knots = [0.0, 0.0, 0.0, 2.0, 2.0, 2.0];
+        for parameter in [0.0, 0.3, 1.0, 1.7, 2.0] {
+            let point = de_boor(2, &knots, &control, parameter);
+            let (found, distance) =
+                spline_parameter_of(2, &knots, &control, point).expect("projection");
+            assert!(distance < 1e-9, "distance {distance} at {parameter}");
+            assert!((found - parameter).abs() < 1e-6, "{found} vs {parameter}");
+        }
+    }
 }
