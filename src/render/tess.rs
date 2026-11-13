@@ -3134,6 +3134,59 @@ fn unit(value: Vector3) -> Option<Vector3> {
 mod tests {
     use super::*;
 
+    /// The same body with every edge's parameter range set to 0..0. The SAB
+    /// reader pads ACIS 4.00 edges this way (the adekoCAD windows read with
+    /// a 4.0 header and `0.0` in both parameter slots).
+    fn with_zero_edge_ranges(mut document: SatDocument) -> SatDocument {
+        use crate::entities::acis::SatToken;
+        for record in &mut document.records {
+            if record.is_a("edge") {
+                for slot in [2, 4] {
+                    if let Some(token @ SatToken::Float(_)) = record.tokens.get_mut(slot) {
+                        *token = SatToken::Float(0.0);
+                    }
+                }
+            }
+        }
+        document
+    }
+
+    /// A zero range between two distinct vertices is no range: every edge
+    /// sampled to one point, so a rectangle faceted as one triangle and
+    /// window frames as spikes.
+    #[test]
+    fn zero_edge_ranges_facet_like_stored_ones() {
+        let area = |triangles: &[Vector3]| -> f64 {
+            triangles
+                .chunks_exact(3)
+                .map(|t| (t[1] - t[0]).cross(&(t[2] - t[0])).length() / 2.0)
+                .sum()
+        };
+        for (name, document) in [
+            (
+                "box",
+                crate::entities::acis::primitives::build_box([1.0, 2.0, 3.0], 50.0, 0.4, 108.0),
+            ),
+            (
+                "wedge",
+                crate::entities::acis::primitives::build_wedge([0.0, 0.0, 0.0], 40.0, 20.0, 10.0),
+            ),
+            (
+                "cylinder",
+                crate::entities::acis::primitives::build_cylinder([5.0, -3.0, 2.0], 10.0, 30.0),
+            ),
+        ] {
+            let stored = tessellate(&document);
+            let zeroed = tessellate(&with_zero_edge_ranges(document));
+            assert_eq!(
+                zeroed.triangles.len(),
+                stored.triangles.len(),
+                "{name}: triangle count"
+            );
+            let (a, b) = (area(&zeroed.triangles), area(&stored.triangles));
+            assert!((a - b).abs() <= b * 1e-9, "{name}: area {a} vs {b}");
+        }
+    }
 
     /// The same body with its edges in the ACIS 4.00 layout, `edge $attrib
     /// $start_vertex $end_vertex $coedge $curve sense`: no parameter range.
