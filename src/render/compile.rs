@@ -5253,7 +5253,7 @@ fn closed_chain(points: &[Vector3]) -> Option<Vec<Vector3>> {
     Some(chain)
 }
 
-fn kind_of(entity: &EntityType) -> &'static str {
+pub(crate) fn kind_of(entity: &EntityType) -> &'static str {
     match entity {
         EntityType::Point(_) => "Point",
         EntityType::Line(_) => "Line",

@@ -93,7 +93,15 @@ fn cabinet() -> CadDocument {
     doc.header.insertion_units = 4;
     doc.header.model_space_insertion_base = Vector3::new(100.0, 200.0, 0.0);
     add_layer(&mut doc, "Carcass", Color::Index(1));
-    add_layer(&mut doc, "Handles", Color::Rgb { r: 200, g: 180, b: 40 });
+    add_layer(
+        &mut doc,
+        "Handles",
+        Color::Rgb {
+            r: 200,
+            g: 180,
+            b: 40,
+        },
+    );
     add_layer(&mut doc, "Panel", Color::Index(3));
     add_layer(&mut doc, "Appliance", Color::Index(5));
     add_layer(&mut doc, "Glass", Color::Index(4));
@@ -109,7 +117,11 @@ fn cabinet() -> CadDocument {
         primitives::build_box([300.0, 280.0, 740.0], 600.0, 560.0, 40.0),
         "Carcass",
     );
-    top.common.color = Color::Rgb { r: 10, g: 20, b: 30 };
+    top.common.color = Color::Rgb {
+        r: 10,
+        g: 20,
+        b: 30,
+    };
     doc.add_entity(EntityType::Solid3D(top)).unwrap();
 
     doc.add_entity(EntityType::Solid3D(solid(
@@ -144,7 +156,7 @@ fn cabinet() -> CadDocument {
         primitives::build_box([900.0, 280.0, 360.0], 10.0, 560.0, 720.0),
         "Glass",
     );
-    glass.common.transparency = Transparency::from_percent(50.0);
+    glass.common.transparency = Transparency::from_percent(0.5);
     doc.add_entity(EntityType::Solid3D(glass)).unwrap();
 
     // 2D content far outside the 3D extents. None of it may reach the GLB.
@@ -207,10 +219,23 @@ fn parse_glb(bytes: &[u8]) -> Glb {
         "JSON padding is spaces"
     );
     let json: Value = serde_json::from_slice(trimmed).expect("JSON chunk parses");
+    assert_eq!(json["asset"]["version"], "2.0");
 
     let bin_header = 20 + json_length;
+    if json.get("buffers").is_none() {
+        // A GLB without geometry has no buffer, so no BIN chunk either.
+        assert_eq!(bin_header, bytes.len(), "no BIN chunk without a buffer");
+        return Glb {
+            json,
+            bin: Vec::new(),
+        };
+    }
     let bin_length = u32_at(bytes, bin_header) as usize;
-    assert_eq!(u32_at(bytes, bin_header + 4), CHUNK_BIN, "second chunk is BIN");
+    assert_eq!(
+        u32_at(bytes, bin_header + 4),
+        CHUNK_BIN,
+        "second chunk is BIN"
+    );
     assert_eq!(bin_length % 4, 0, "BIN chunk is padded to 4 bytes");
     assert_eq!(
         bin_header + 8 + bin_length,
@@ -219,9 +244,14 @@ fn parse_glb(bytes: &[u8]) -> Glb {
     );
     let bin = bytes[bin_header + 8..].to_vec();
     let declared = json["buffers"][0]["byteLength"].as_u64().unwrap() as usize;
-    assert!(declared <= bin.len() && bin.len() - declared < 4, "buffer length");
-    assert!(json["buffers"][0].get("uri").is_none(), "GLB buffer has no uri");
-    assert_eq!(json["asset"]["version"], "2.0");
+    assert!(
+        declared <= bin.len() && bin.len() - declared < 4,
+        "buffer length"
+    );
+    assert!(
+        json["buffers"][0].get("uri").is_none(),
+        "GLB buffer has no uri"
+    );
     Glb { json, bin }
 }
 
@@ -331,7 +361,7 @@ impl Glb {
     }
 }
 
-fn export(doc: &CadDocument, options: &GlbOptions) -> (GlbExport, Glb) {
+fn run_export(doc: &CadDocument, options: &GlbOptions) -> (GlbExport, Glb) {
     let export = export_document(doc, options);
     let glb = parse_glb(&export.glb);
     (export, glb)
@@ -368,14 +398,13 @@ const EXPECTED_MAX_M: [f64; 3] = [0.805, 0.760, 0.230];
 
 #[test]
 fn glb_container_has_a_json_and_a_bin_chunk() {
-    let (export, glb) = export(&cabinet(), &GlbOptions::default());
+    let (export, glb) = run_export(&cabinet(), &GlbOptions::default());
     assert!(export.report.triangle_count > 0);
     assert_eq!(glb.json["scenes"].as_array().unwrap().len(), 1);
     assert_eq!(glb.json["scene"], 0);
     // Accessor ranges stay inside their buffer views.
     for accessor in glb.json["accessors"].as_array().unwrap() {
-        let view =
-            &glb.json["bufferViews"][accessor["bufferView"].as_u64().unwrap() as usize];
+        let view = &glb.json["bufferViews"][accessor["bufferView"].as_u64().unwrap() as usize];
         let offset = view["byteOffset"].as_u64().unwrap_or(0) as usize;
         let length = view["byteLength"].as_u64().unwrap() as usize;
         assert_eq!(offset % 4, 0, "buffer view offsets are 4-byte aligned");
@@ -385,7 +414,7 @@ fn glb_container_has_a_json_and_a_bin_chunk() {
 
 #[test]
 fn box_has_twelve_welded_triangles() {
-    let (_, glb) = export(&cabinet(), &GlbOptions::default());
+    let (_, glb) = run_export(&cabinet(), &GlbOptions::default());
     let primitive = glb.primitive_named("Carcass#FF0000");
     assert_eq!(glb.triangles_of(primitive), 12);
     assert_eq!(primitive["mode"].as_u64().unwrap_or(4), 4, "triangle list");
@@ -398,7 +427,7 @@ fn box_has_twelve_welded_triangles() {
 
 #[test]
 fn polyface_mesh_is_double_sided_and_solids_are_not() {
-    let (_, glb) = export(&cabinet(), &GlbOptions::default());
+    let (_, glb) = run_export(&cabinet(), &GlbOptions::default());
     assert_eq!(glb.triangles_named("Panel"), 12);
     let materials = glb.materials_by_name();
     assert_eq!(materials["Panel"]["doubleSided"], true);
@@ -413,7 +442,7 @@ fn polyface_mesh_is_double_sided_and_solids_are_not() {
 
 #[test]
 fn block_insert_on_layer_zero_takes_the_insert_layer() {
-    let (_, glb) = export(&cabinet(), &GlbOptions::default());
+    let (_, glb) = run_export(&cabinet(), &GlbOptions::default());
     assert_eq!(glb.triangles_named("Appliance"), 12);
     assert!(!glb.materials_by_name().contains_key("0"));
 }
@@ -429,8 +458,8 @@ fn cylinder_triangle_count_grows_with_a_finer_tolerance() {
         chord_tolerance: Some(0.001),
         ..GlbOptions::default()
     };
-    let (_, coarse) = export(&doc, &coarse);
-    let (_, fine) = export(&doc, &fine);
+    let (_, coarse) = run_export(&doc, &coarse);
+    let (_, fine) = run_export(&doc, &fine);
     let coarse_count = coarse.triangles_named("Handles");
     let fine_count = fine.triangles_named("Handles");
     // Two caps and a ruled side: at least 4 triangles per circumferential segment.
@@ -477,7 +506,7 @@ fn compile_options_chord_tolerance_reaches_the_faceter() {
 
 #[test]
 fn bounding_box_is_in_metres_y_up_from_the_base_point() {
-    let (export, glb) = export(&cabinet(), &GlbOptions::default());
+    let (export, glb) = run_export(&cabinet(), &GlbOptions::default());
     let (min, max) = glb.position_bounds();
     assert_vec_close(min, EXPECTED_MIN_M, 1e-4, "min");
     assert_vec_close(max, EXPECTED_MAX_M, 1e-4, "max");
@@ -503,7 +532,7 @@ fn bounding_box_is_in_metres_y_up_from_the_base_point() {
 fn unitless_drawings_are_millimetres_and_units_can_be_overridden() {
     let mut doc = cabinet();
     doc.header.insertion_units = 0;
-    let (export, glb) = export(&doc, &GlbOptions::default());
+    let (export, glb) = run_export(&doc, &GlbOptions::default());
     assert_eq!(export.report.source_unit, "millimeters");
     let (_, max) = glb.position_bounds();
     assert_vec_close(max, EXPECTED_MAX_M, 1e-4, "unitless max");
@@ -512,7 +541,7 @@ fn unitless_drawings_are_millimetres_and_units_can_be_overridden() {
         unit_override: Some(6),
         ..GlbOptions::default()
     };
-    let (export, glb) = export(&doc, &metres);
+    let (export, glb) = run_export(&doc, &metres);
     assert_eq!(export.report.source_unit, "meters");
     let (_, max) = glb.position_bounds();
     assert_vec_close(
@@ -523,7 +552,7 @@ fn unitless_drawings_are_millimetres_and_units_can_be_overridden() {
     );
 
     doc.header.insertion_units = 1;
-    let (export, glb) = export(&doc, &GlbOptions::default());
+    let (export, glb) = run_export(&doc, &GlbOptions::default());
     assert_eq!(export.report.source_unit, "inches");
     let (_, max) = glb.position_bounds();
     assert_vec_close(
@@ -536,7 +565,7 @@ fn unitless_drawings_are_millimetres_and_units_can_be_overridden() {
 
 #[test]
 fn materials_are_named_after_layers_with_their_colours() {
-    let (export, glb) = export(&cabinet(), &GlbOptions::default());
+    let (export, glb) = run_export(&cabinet(), &GlbOptions::default());
     let materials = glb.materials_by_name();
     let mut names: Vec<&str> = materials.keys().map(String::as_str).collect();
     names.sort_unstable();
@@ -570,10 +599,17 @@ fn materials_are_named_after_layers_with_their_colours() {
             alpha,
         ];
         for (actual, expected) in factor.iter().zip(expected) {
-            assert!(close(*actual, expected, 2e-3), "{name}: {factor:?} vs {expected:?}");
+            assert!(
+                close(*actual, expected, 2e-3),
+                "{name}: {factor:?} vs {expected:?}"
+            );
         }
         assert_eq!(pbr["metallicFactor"].as_f64(), Some(0.0), "{name} metallic");
-        assert_eq!(pbr["roughnessFactor"].as_f64(), Some(0.5), "{name} roughness");
+        assert_eq!(
+            pbr["roughnessFactor"].as_f64(),
+            Some(0.5),
+            "{name} roughness"
+        );
     };
     expect("Carcass#FF0000", [255, 0, 0], 1.0);
     expect("Carcass#0A141E", [10, 20, 30], 1.0);
@@ -594,8 +630,11 @@ fn materials_are_named_after_layers_with_their_colours() {
 
 #[test]
 fn hatches_text_and_lines_do_not_reach_the_glb() {
-    let (export, glb) = export(&cabinet(), &GlbOptions::default());
-    assert!(!glb.materials_by_name().keys().any(|name| name.starts_with("Annotation")));
+    let (export, glb) = run_export(&cabinet(), &GlbOptions::default());
+    assert!(!glb
+        .materials_by_name()
+        .keys()
+        .any(|name| name.starts_with("Annotation")));
     assert!(export
         .report
         .materials
@@ -613,7 +652,7 @@ fn hatches_text_and_lines_do_not_reach_the_glb() {
 
 #[test]
 fn normals_are_unit_length_and_follow_the_winding() {
-    let (_, glb) = export(&cabinet(), &GlbOptions::default());
+    let (_, glb) = run_export(&cabinet(), &GlbOptions::default());
     for primitive in glb.primitives() {
         let attributes = &primitive["attributes"];
         let positions = glb.floats(attributes["POSITION"].as_u64().unwrap(), 3);
@@ -622,8 +661,8 @@ fn normals_are_unit_length_and_follow_the_winding() {
         assert_eq!(positions.len(), normals.len());
         assert_eq!(positions.len(), uvs.len(), "one UV per vertex");
         for normal in &normals {
-            let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2])
-                .sqrt();
+            let length =
+                (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
             assert!((length - 1.0).abs() < 1e-4, "normal length {length}");
         }
         let double_sided = glb.material(primitive)["doubleSided"] == true;
@@ -666,7 +705,7 @@ fn normals_are_unit_length_and_follow_the_winding() {
 
 #[test]
 fn top_face_points_up_in_gltf() {
-    let (_, glb) = export(&cabinet(), &GlbOptions::default());
+    let (_, glb) = run_export(&cabinet(), &GlbOptions::default());
     let primitive = glb.primitive_named("Carcass#0A141E");
     let positions = glb.floats(primitive["attributes"]["POSITION"].as_u64().unwrap(), 3);
     let normals = glb.floats(primitive["attributes"]["NORMAL"].as_u64().unwrap(), 3);
@@ -682,26 +721,43 @@ fn top_face_points_up_in_gltf() {
 
 #[test]
 fn uvs_are_box_projected_in_metres() {
-    let (_, glb) = export(&cabinet(), &GlbOptions::default());
+    let (_, glb) = run_export(&cabinet(), &GlbOptions::default());
     let primitive = glb.primitive_named("Carcass#FF0000");
     let uvs = glb.floats(primitive["attributes"]["TEXCOORD_0"].as_u64().unwrap(), 2);
-    let span = |lane: usize| {
-        let values = uvs.iter().map(|uv| uv[lane] as f64);
-        let min = values.clone().fold(f64::INFINITY, f64::min);
-        let max = values.fold(f64::NEG_INFINITY, f64::max);
-        max - min
-    };
-    // 600 x 560 x 720 mm: the largest face edge is 0.72 m, the smallest 0.56 m.
-    let largest = span(0).max(span(1));
-    assert!(close(largest, 0.72, 1e-4), "UV span {largest}");
+    let normals = glb.floats(primitive["attributes"]["NORMAL"].as_u64().unwrap(), 3);
     for uv in &uvs {
         assert!(uv[0].is_finite() && uv[1].is_finite());
+    }
+    // UVs come from world position, so compare spans face by face. The box is
+    // 600 x 560 x 720 mm: glTF X 0.60 m, Y (drawing Z) 0.72 m, Z 0.56 m.
+    let mut faces: HashMap<[i32; 3], Vec<[f32; 2]>> = HashMap::new();
+    for (uv, normal) in uvs.iter().zip(&normals) {
+        let key = [0, 1, 2].map(|axis| normal[axis].round() as i32);
+        faces.entry(key).or_default().push([uv[0], uv[1]]);
+    }
+    assert_eq!(faces.len(), 6, "six flat faces");
+    let span = |values: &[[f32; 2]], lane: usize| {
+        let lane = values.iter().map(|uv| uv[lane] as f64);
+        lane.clone().fold(f64::NEG_INFINITY, f64::max) - lane.fold(f64::INFINITY, f64::min)
+    };
+    for (normal, values) in &faces {
+        let mut spans = [span(values, 0), span(values, 1)];
+        spans.sort_by(f64::total_cmp);
+        let expected = match normal {
+            [_, 0, 0] => [0.56, 0.72],
+            [0, _, 0] => [0.56, 0.60],
+            _ => [0.60, 0.72],
+        };
+        assert!(
+            close(spans[0], expected[0], 1e-4) && close(spans[1], expected[1], 1e-4),
+            "face {normal:?}: UV spans {spans:?}, expected {expected:?} (1 UV = 1 m)"
+        );
     }
 }
 
 #[test]
 fn root_node_extras_describe_the_source() {
-    let (export, glb) = export(&cabinet(), &GlbOptions::default());
+    let (export, glb) = run_export(&cabinet(), &GlbOptions::default());
     let scene = &glb.json["scenes"][0];
     let roots = scene["nodes"].as_array().unwrap();
     assert_eq!(roots.len(), 1, "one root node");
@@ -730,7 +786,7 @@ fn root_node_extras_describe_the_source() {
 
 #[test]
 fn glb_reloads_through_the_crate_importer() {
-    let (export, glb) = export(&cabinet(), &GlbOptions::default());
+    let (export, glb) = run_export(&cabinet(), &GlbOptions::default());
     let imported = GltfImporter::from_bytes(export.glb.clone())
         .import()
         .expect("the crate's own glTF importer reads the GLB");
@@ -791,7 +847,7 @@ fn drawing_without_3d_content_yields_no_triangles() {
         0.0, 0.0, 0.0, 10.0, 10.0, 0.0,
     )))
     .unwrap();
-    let (export, glb) = export(&doc, &GlbOptions::default());
+    let (export, glb) = run_export(&doc, &GlbOptions::default());
     assert_eq!(export.report.triangle_count, 0);
     assert!(export.report.bbox_mm.is_none());
     assert!(glb
@@ -845,8 +901,14 @@ fn fixture_survives_dwg_and_dxf_round_trips() {
         let (min, max) = report.bbox_mm.unwrap();
         let (expected_min, expected_max) = expected.bbox_mm.unwrap();
         for axis in 0..3 {
-            assert!(close(min[axis], expected_min[axis], 1e-3), "{label} {min:?}");
-            assert!(close(max[axis], expected_max[axis], 1e-3), "{label} {max:?}");
+            assert!(
+                close(min[axis], expected_min[axis], 1e-3),
+                "{label} {min:?}"
+            );
+            assert!(
+                close(max[axis], expected_max[axis], 1e-3),
+                "{label} {max:?}"
+            );
         }
     }
 }
