@@ -330,7 +330,7 @@ fn loop_polyline(
             break;
         };
         if let Some(index) = coedge.edge().index() {
-            if let Some(edge) = edges.get(&index) {
+            if let Some(edge) = edges.get(&index).filter(|edge| !edge.is_empty()) {
                 let mut edge = edge.clone();
                 if coedge.sense() == Sense::Reversed {
                     edge.reverse();
@@ -2025,7 +2025,7 @@ fn analytic_edge(
         let (degree, knots, control) = spline.bspline_in(document)?;
         let mut points = Vec::with_capacity(control.len());
         let mut weights = Vec::with_capacity(control.len());
-        for [x, y, z, weight] in control {
+        for &[x, y, z, weight] in &control {
             let weight = if weight.is_finite() && weight > 1e-12 {
                 weight
             } else {
@@ -2034,7 +2034,7 @@ fn analytic_edge(
             points.push(Vector3::new(x / weight, y / weight, z / weight));
             weights.push(weight);
         }
-        let (start, end) = spline_edge_parameters(document, edge, degree, &knots)?;
+        let (start, end) = spline_edge_parameters(document, edge, degree, &knots, &control)?;
         let curves =
             super::curves::nurbs_curves_range(degree, &points, &weights, &knots, start, end);
         if !curves.is_empty() {
@@ -2086,18 +2086,20 @@ fn sample_edge(
         let direction = vec3(straight.direction());
         return sample_parameter(t0, t1, tolerance, |parameter| root + direction * parameter);
     }
+    // An ellipse or spline edge whose parameter range cannot be recovered
+    // falls through to the chord between its vertices below, so every face
+    // that uses it still gets a closed boundary.
     if let Some(ellipse) = SatEllipseCurve::from_record(curve) {
-        let Some(sweep) = ellipse_edge_sweep(document, edge) else {
-            return Vec::new();
-        };
-        if sweep.abs() >= TAU - 1e-8 {
-            return sample_parameter_with_turn(t0, t0 + sweep, tolerance, 0.08, |parameter| {
+        if let Some(sweep) = ellipse_edge_sweep(document, edge) {
+            if sweep.abs() >= TAU - 1e-8 {
+                return sample_parameter_with_turn(t0, t0 + sweep, tolerance, 0.08, |parameter| {
+                    ellipse_point(&ellipse, parameter)
+                });
+            }
+            return sample_parameter(t0, t0 + sweep, tolerance, |parameter| {
                 ellipse_point(&ellipse, parameter)
             });
         }
-        return sample_parameter(t0, t0 + sweep, tolerance, |parameter| {
-            ellipse_point(&ellipse, parameter)
-        });
     }
     if let Some(spline) = SatIntCurve::from_record(curve) {
         if let Some((degree, knots, control)) = spline.bspline_in(document) {
@@ -2105,12 +2107,16 @@ fn sample_edge(
             // shared boundary vertices consumed by face triangulation, so
             // keep them sufficiently dense for neighboring curved faces to
             // remain watertight.
-            let Some((t0, t1)) = spline_edge_parameters(document, edge, degree, &knots) else {
-                return Vec::new();
-            };
-            return sample_parameter_with_turn(t0, t1, tolerance.min(0.05), 0.08, |parameter| {
-                de_boor(degree, &knots, &control, parameter)
-            });
+            if let Some((t0, t1)) = spline_edge_parameters(document, edge, degree, &knots, &control)
+            {
+                return sample_parameter_with_turn(
+                    t0,
+                    t1,
+                    tolerance.min(0.05),
+                    0.08,
+                    |parameter| de_boor(degree, &knots, &control, parameter),
+                );
+            }
         }
     }
     match (start, end) {
@@ -2120,11 +2126,19 @@ fn sample_edge(
     }
 }
 
+/// Parameter range of a spline edge.
+///
+/// The stored range is used when it is not empty. Some SAB solids store an
+/// empty range (`t = [0, 0]`) for an open edge between distinct vertices;
+/// the range is then recovered by projecting both vertices onto the curve.
+/// `None` means the edge cannot be placed on its curve, and the caller falls
+/// back to the chord between the vertices.
 fn spline_edge_parameters(
     document: &SatDocument,
     edge: &crate::entities::acis::SatEdge<'_>,
     degree: usize,
     knots: &[f64],
+    control: &[[f64; 4]],
 ) -> Option<(f64, f64)> {
     let t0 = edge.start_param();
     let t1 = edge.end_param();
@@ -2136,12 +2150,80 @@ fn spline_edge_parameters(
     }
     let start = vertex_point(document, edge.start_vertex())?;
     let end = vertex_point(document, edge.end_vertex())?;
-    if (start - end).length_squared() > 1e-12 {
-        return None;
+    let chord = (start - end).length();
+    if chord * chord > 1e-12 {
+        // Vertices must lie on the curve to within a small fraction of the
+        // edge, or the projection is not this edge.
+        let limit = (chord * 1e-3).max(1e-6);
+        let (from, from_distance) = spline_parameter_of(degree, knots, control, start)?;
+        let (to, to_distance) = spline_parameter_of(degree, knots, control, end)?;
+        return (from_distance <= limit && to_distance <= limit && (to - from).abs() > 1e-12)
+            .then_some((from, to));
     }
     let domain_start = *knots.get(degree)?;
     let domain_end = *knots.get(knots.len().checked_sub(degree + 1)?)?;
     (domain_end - domain_start > 1e-12).then_some((domain_start, domain_end))
+}
+
+/// Curve parameter nearest `point` on a clamped B-spline, and the distance.
+/// A dense scan of the domain picks the closest sample, and a golden-section
+/// search refines it between the neighbouring samples.
+fn spline_parameter_of(
+    degree: usize,
+    knots: &[f64],
+    control: &[[f64; 4]],
+    point: Vector3,
+) -> Option<(f64, f64)> {
+    let low = *knots.get(degree)?;
+    let high = *knots.get(knots.len().checked_sub(degree + 1)?)?;
+    if !(high - low > 1e-12) || control.is_empty() {
+        return None;
+    }
+    let distance = |parameter: f64| (de_boor(degree, knots, control, parameter) - point).length();
+    const SAMPLES: usize = 512;
+    let step = (high - low) / SAMPLES as f64;
+    let (best, _) = (0..=SAMPLES)
+        .map(|index| {
+            let parameter = low + step * index as f64;
+            (parameter, distance(parameter))
+        })
+        .fold((low, f64::INFINITY), |best, sample| {
+            if sample.1 < best.1 {
+                sample
+            } else {
+                best
+            }
+        });
+    let mut a = (best - step).max(low);
+    let mut b = (best + step).min(high);
+    let ratio = (5f64.sqrt() - 1.0) * 0.5;
+    let mut c = b - (b - a) * ratio;
+    let mut d = a + (b - a) * ratio;
+    let (mut fc, mut fd) = (distance(c), distance(d));
+    for _ in 0..80 {
+        if fc < fd {
+            b = d;
+            d = c;
+            fd = fc;
+            c = b - (b - a) * ratio;
+            fc = distance(c);
+        } else {
+            a = c;
+            c = d;
+            fc = fd;
+            d = a + (b - a) * ratio;
+            fd = distance(d);
+        }
+    }
+    let refined = (a + b) * 0.5;
+    let refined_distance = distance(refined);
+    // The scan sample may already be exact (for example a domain end).
+    let best_distance = distance(best);
+    Some(if best_distance <= refined_distance {
+        (best, best_distance)
+    } else {
+        (refined, refined_distance)
+    })
 }
 
 fn vertex_point(
