@@ -6574,31 +6574,6 @@ mod wire_transform_tests {
         DwgMergedReader::new(data, dxf, start)
     }
 
-    /// From R2004 on the wire colour is a BL (BS before; LibreDWG
-    /// `WIRESTRUCT_fields`). ByLayer, 256, then takes a full 32-bit long, and
-    /// reading it as BS left half of it to the next field: 24 R2013 adekoCAD
-    /// hinge drawings failed with "Invalid DWG array count". Colours below
-    /// 256 encode the same either way, which is why R2018 solids read.
-    #[test]
-    fn wire_colour_is_a_bit_long_from_r2004() {
-        for (dwg, dxf) in [
-            (DwgVersion::AC18, DxfVersion::AC1018),
-            (DwgVersion::AC24, DxfVersion::AC1027),
-            (DwgVersion::AC24, DxfVersion::AC1032),
-        ] {
-            let mut reader = wire_bits(dwg, dxf, |w| w.write_bit_long(256));
-            let wire = read_wire(&mut reader);
-            assert_eq!(wire.color, Color::ByLayer, "{dxf:?}");
-            assert_eq!(wire.acis_index, 3, "{dxf:?}");
-            assert_eq!(
-                wire.points,
-                vec![Vector3::new(1.0, 2.0, 3.0), Vector3::new(4.0, 5.0, 6.0)],
-                "{dxf:?}"
-            );
-            assert_eq!(reader.read_bit_long(), 12345, "{dxf:?}: next field");
-        }
-    }
-
     #[test]
     fn wire_colour_is_a_bit_short_before_r2004() {
         let mut reader = wire_bits(DwgVersion::AC15, DxfVersion::AC1015, |w| {

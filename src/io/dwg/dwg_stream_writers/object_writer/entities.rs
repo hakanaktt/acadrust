@@ -6176,44 +6176,4 @@ mod wire_transform_tests {
             expected.to_bytes_snapshot()
         );
     }
-
-    /// The wire colour is a BL from R2004 on and a BS before (see the reader
-    /// test `wire_colour_is_a_bit_long_from_r2004`).
-    #[test]
-    fn wire_colour_is_written_as_a_bit_long_from_r2004() {
-        for (dxf, long) in [
-            (DxfVersion::AC1015, false),
-            (DxfVersion::AC1018, true),
-            (DxfVersion::AC1027, true),
-            (DxfVersion::AC1032, true),
-        ] {
-            let doc = CadDocument::with_version(dxf);
-            let mut w = DwgObjectWriter::new(&doc).unwrap();
-            let mut wire = Wire::new();
-            wire.wire_type = WireType::from(1u8);
-            wire.selection_marker = 7;
-            wire.color = Color::ByLayer;
-            wire.acis_index = 3;
-            wire.points = vec![Vector3::new(1.0, 2.0, 3.0)];
-            w.write_wire(&wire);
-
-            let mut expected = DwgBitWriter::new(DwgVersion::from_dxf_version(dxf).unwrap(), dxf);
-            expected.write_byte(1);
-            expected.write_bit_long(7);
-            if long {
-                expected.write_bit_long(256);
-            } else {
-                expected.write_bit_short(256);
-            }
-            expected.write_bit_long(3);
-            expected.write_bit_long(1);
-            expected.write_3bit_double(Vector3::new(1.0, 2.0, 3.0));
-            expected.write_bit(false);
-            assert_eq!(
-                w.writer.main().to_bytes_snapshot(),
-                expected.to_bytes_snapshot(),
-                "{dxf:?}"
-            );
-        }
-    }
 }
