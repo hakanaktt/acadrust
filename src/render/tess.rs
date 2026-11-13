@@ -2971,6 +2971,175 @@ mod tests {
         )
     }
 
+    /// A cylinder whose side face is one loop of four coedges: bottom circle,
+    /// seam up, top circle, seam down. Open CAD Studio and other modelers
+    /// write cylinders this way; `build_cylinder` uses two ring loops.
+    fn seamed_cylinder(radius: f64, height: f64) -> SatDocument {
+        use crate::entities::acis::{SatPointer, SatToken, Sidedness};
+        let ptr = SatPointer::new;
+        let tau = TAU;
+        let mut sat = SatDocument::new_body();
+        let p0 = sat.add_point(radius, 0.0, 0.0);
+        let p1 = sat.add_point(radius, 0.0, height);
+        let surf_bot = sat.add_plane_surface([0.0; 3], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]);
+        let surf_top = sat.add_plane_surface([0.0, 0.0, height], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+        let surf_side =
+            sat.add_cone_surface([0.0; 3], [0.0, 0.0, 1.0], [radius, 0.0, 0.0], 1.0, 1.0, 0.0);
+        let crv_bot = sat.add_ellipse_curve([0.0; 3], [0.0, 0.0, -1.0], [radius, 0.0, 0.0], 1.0);
+        let crv_top =
+            sat.add_ellipse_curve([0.0, 0.0, height], [0.0, 0.0, 1.0], [radius, 0.0, 0.0], 1.0);
+        let crv_seam = sat.add_straight_curve([radius, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        let v0 = sat.add_vertex(SatPointer::NULL, ptr(p0));
+        let v1 = sat.add_vertex(SatPointer::NULL, ptr(p1));
+        let e_bot = sat.add_edge(
+            ptr(v0),
+            0.0,
+            ptr(v0),
+            tau,
+            SatPointer::NULL,
+            ptr(crv_bot),
+            Sense::Forward,
+        );
+        let e_top = sat.add_edge(
+            ptr(v1),
+            0.0,
+            ptr(v1),
+            tau,
+            SatPointer::NULL,
+            ptr(crv_top),
+            Sense::Forward,
+        );
+        let e_seam = sat.add_edge(
+            ptr(v0),
+            0.0,
+            ptr(v1),
+            height,
+            SatPointer::NULL,
+            ptr(crv_seam),
+            Sense::Forward,
+        );
+        let base = sat.records.len() as i32;
+        let co = |i: i32| ptr(base + i);
+        let loop_base = base + 6;
+        let face_base = base + 9;
+        let shell = base + 12;
+        let lump = base + 13;
+        // Caps: one single-coedge loop each.
+        sat.add_coedge(
+            co(0),
+            co(0),
+            co(2),
+            ptr(e_bot),
+            Sense::Forward,
+            ptr(loop_base),
+        );
+        sat.add_coedge(
+            co(1),
+            co(1),
+            co(4),
+            ptr(e_top),
+            Sense::Forward,
+            ptr(loop_base + 1),
+        );
+        // Side: bottom circle, seam up, top circle, seam down.
+        sat.add_coedge(
+            co(3),
+            co(5),
+            co(0),
+            ptr(e_bot),
+            Sense::Reversed,
+            ptr(loop_base + 2),
+        );
+        sat.add_coedge(
+            co(4),
+            co(2),
+            co(5),
+            ptr(e_seam),
+            Sense::Forward,
+            ptr(loop_base + 2),
+        );
+        sat.add_coedge(
+            co(5),
+            co(3),
+            co(1),
+            ptr(e_top),
+            Sense::Reversed,
+            ptr(loop_base + 2),
+        );
+        sat.add_coedge(
+            co(2),
+            co(4),
+            co(3),
+            ptr(e_seam),
+            Sense::Reversed,
+            ptr(loop_base + 2),
+        );
+        sat.add_loop(SatPointer::NULL, co(0), ptr(face_base));
+        sat.add_loop(SatPointer::NULL, co(1), ptr(face_base + 1));
+        sat.add_loop(SatPointer::NULL, co(2), ptr(face_base + 2));
+        for (index, surface) in [surf_bot, surf_top, surf_side].into_iter().enumerate() {
+            let next = if index < 2 {
+                ptr(face_base + index as i32 + 1)
+            } else {
+                SatPointer::NULL
+            };
+            sat.add_face(
+                next,
+                ptr(loop_base + index as i32),
+                ptr(shell),
+                ptr(surface),
+                Sense::Forward,
+                Sidedness::Single,
+            );
+        }
+        sat.add_shell(ptr(face_base), ptr(lump));
+        sat.add_lump(ptr(shell), ptr(0));
+        if let Some(body) = sat.record_mut(0) {
+            body.tokens[1] = SatToken::Pointer(ptr(lump));
+        }
+        sat.complete_brep_links();
+        sat
+    }
+
+    /// A seamed cylinder side used to go through the trimmed-surface path,
+    /// whose refinement ignores the requested tolerance (it is capped at
+    /// 0.1 % of the radius) and split long seam-to-seam slivers up to sixteen
+    /// times: about 25 000 triangles for a 50 x 100 cylinder at any tolerance.
+    /// It is a ruled band between two parallels, like the two-ring cylinder.
+    #[test]
+    fn seamed_cylinder_side_is_ruled_like_a_two_ring_cylinder() {
+        let (radius, height) = (50.0, 100.0);
+        for tolerance in [0.5, 0.1] {
+            let seamed =
+                tessellate_with_tolerance(&seamed_cylinder(radius, height), Some(tolerance));
+            let rings = tessellate_with_tolerance(
+                &crate::entities::acis::primitives::build_cylinder([0.0; 3], radius, height),
+                Some(tolerance),
+            );
+            let seamed_count = seamed.triangles.len() / 3;
+            let rings_count = rings.triangles.len() / 3;
+            assert!(rings_count > 0);
+            assert!(
+                seamed_count <= rings_count + rings_count / 10 + 4,
+                "tolerance {tolerance}: seamed {seamed_count} triangles, two rings {rings_count}"
+            );
+            // Closed surface area: side plus two caps, within the chord error.
+            let expected = TAU * radius * height + 2.0 * PI * radius * radius;
+            let area = total_area(&seamed);
+            assert!(
+                (area - expected).abs() < expected * 0.01,
+                "area {area} vs {expected}"
+            );
+            // Every side vertex lies on the cylinder.
+            for point in &seamed.triangles {
+                if point.z > 1e-9 && point.z < height - 1e-9 {
+                    let r = (point.x * point.x + point.y * point.y).sqrt();
+                    assert!((r - radius).abs() < 1e-6, "off the surface: {point:?}");
+                }
+            }
+        }
+    }
+
     /// Real SAB solids store some spline edges with `t = [0, 0]` although the
     /// two vertices are millimetres apart. The faceter used to give such an
     /// edge no points and then index into it.
