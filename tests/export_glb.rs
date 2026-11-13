@@ -1297,9 +1297,9 @@ fn close_gaps_leaves_a_small_face_alone() {
     assert_eq!(report.open_edges_after, 4);
 }
 
-/// A thread is thousands of tiny unsewn faces within one limit of each
-/// other (Screw 4x30: 191,677 open edges in one solid). The repair must not
-/// compare every open edge with every other one.
+/// Fine detail such as a thread puts thousands of open edges within one
+/// limit of each other. The repair must not compare every open edge with
+/// every other one.
 #[test]
 fn close_gaps_stays_fast_on_many_unsewn_faces() {
     // 80 x 80 separate 0.1 mm squares, each shrunk by 1 micron so no two

@@ -7,7 +7,9 @@
 //! (drawing units), and neither moves or removes an existing triangle:
 //!
 //! 1. Fill. Each hole is ear-clipped, shortest new edge first, and kept only
-//!    if every new edge is within `limit`.
+//!    if every new edge is within `limit`. A loop of open edges is a hole
+//!    only if it lies outside the triangles along it; the outline of a small
+//!    unsewn face lies inside them and is left alone.
 //! 2. Bridge. Each remaining open edge with an open edge running the other
 //!    way within `limit` (the far side of a crack) gets a fan to the nearest
 //!    points over there, through the far side's samples in between, shaded
@@ -135,10 +137,12 @@ fn segment_projection(point: Vector3, a: Vector3, b: Vector3) -> (f64, f64) {
     (t, (a + direction * t - point).length())
 }
 
-/// Spatial hash of open edges, cell size `limit`. Edges that would span
-/// too many cells are kept in a list checked for every query.
+/// Spatial hash of open edges. Edges that would span too many cells are
+/// kept in a list checked for every query.
 struct EdgeGrid {
     cell: f64,
+    /// How many rings of cells cover `limit` around a query.
+    reach: i64,
     cells: HashMap<[i64; 3], Vec<usize>>,
     long: Vec<usize>,
 }
@@ -152,9 +156,25 @@ impl EdgeGrid {
         ]
     }
 
-    fn new(points: &[Vector3], edges: &[(usize, usize, usize, usize)], cell: f64) -> Self {
+    /// Cells about as large as a typical open edge (between `limit` / 8 and
+    /// `limit`), so a query near dense samples sees few candidates.
+    fn new(points: &[Vector3], edges: &[(usize, usize, usize, usize)], limit: f64) -> Self {
+        let mut lengths: Vec<f64> = edges
+            .iter()
+            .map(|&(_, _, a, b)| (points[b] - points[a]).length())
+            .collect();
+        let median = if lengths.is_empty() {
+            limit
+        } else {
+            let middle = lengths.len() / 2;
+            *lengths
+                .select_nth_unstable_by(middle, |x, y| x.total_cmp(y))
+                .1
+        };
+        let cell = median.clamp(limit / 8.0, limit);
         let mut grid = Self {
             cell,
+            reach: (limit / cell).ceil() as i64 + 1,
             cells: HashMap::new(),
             long: Vec::new(),
         };
@@ -180,24 +200,60 @@ impl EdgeGrid {
         grid
     }
 
-    fn near(&self, point: Vector3) -> Vec<usize> {
+    /// Visit candidate edges ring by ring of cells around `point`, nearest
+    /// rings first. `visit` returns the best distance found so far; the
+    /// search stops once no unvisited cell can hold anything nearer.
+    fn search(&self, point: Vector3, mut visit: impl FnMut(usize) -> f64) {
+        let mut best = f64::INFINITY;
+        for &index in &self.long {
+            best = best.min(visit(index));
+        }
         let centre = self.key(point);
-        let mut found = self.long.clone();
-        for dx in -1..=1 {
-            for dy in -1..=1 {
-                for dz in -1..=1 {
-                    if let Some(list) =
-                        self.cells
-                            .get(&[centre[0] + dx, centre[1] + dy, centre[2] + dz])
-                    {
-                        found.extend(list);
+        for ring in 0..=self.reach {
+            for dx in -ring..=ring {
+                for dy in -ring..=ring {
+                    let edge = dx.abs() == ring || dy.abs() == ring;
+                    let mut dz = -ring;
+                    while dz <= ring {
+                        if let Some(list) =
+                            self.cells
+                                .get(&[centre[0] + dx, centre[1] + dy, centre[2] + dz])
+                        {
+                            for &index in list {
+                                best = best.min(visit(index));
+                            }
+                        }
+                        // Inside the ring only its two z faces are new.
+                        dz += if edge || ring == 0 { 1 } else { 2 * ring };
                     }
                 }
             }
+            // Cells beyond this ring are at least `ring` cells away.
+            if best <= ring as f64 * self.cell {
+                break;
+            }
         }
-        found.sort_unstable();
-        found.dedup();
-        found
+    }
+}
+
+/// Unit direction from a triangle's side into the triangle, in its plane.
+fn inward(mesh: &Mesh, triangle: usize, side: usize) -> Vector3 {
+    let corners = mesh.triangles[triangle];
+    let (pa, pb, pc) = (
+        mesh.points[corners[side]],
+        mesh.points[corners[(side + 1) % 3]],
+        mesh.points[corners[(side + 2) % 3]],
+    );
+    let along = pb - pa;
+    let length_squared = along.length_squared();
+    if length_squared <= 0.0 {
+        return Vector3::ZERO;
+    }
+    let across = (pc - pa) - along * ((pc - pa).dot(&along) / length_squared);
+    if across.length_squared() > 0.0 {
+        across.normalize()
+    } else {
+        Vector3::ZERO
     }
 }
 
@@ -258,21 +314,7 @@ fn bridge(mesh: &mut Mesh, limit: f64) -> usize {
     // in the triangle's plane. A crack's far side lies the other way.
     let inward: Vec<Vector3> = open
         .iter()
-        .map(|&(triangle, side, a, b)| {
-            let c = mesh.triangles[triangle][(side + 2) % 3];
-            let (pa, pb, pc) = (mesh.points[a], mesh.points[b], mesh.points[c]);
-            let along = pb - pa;
-            let length_squared = along.length_squared();
-            if length_squared <= 0.0 {
-                return Vector3::ZERO;
-            }
-            let across = (pc - pa) - along * ((pc - pa).dot(&along) / length_squared);
-            if across.length_squared() > 0.0 {
-                across.normalize()
-            } else {
-                Vector3::ZERO
-            }
-        })
+        .map(|&(triangle, side, _, _)| inward(mesh, triangle, side))
         .collect();
     // Where both sides sample one curve, their chords cross and every other
     // lens of the crack lies slightly inside; allow that much.
@@ -284,27 +326,30 @@ fn bridge(mesh: &mut Mesh, limit: f64) -> usize {
         let (_, _, a, b) = open[own];
         let direction = mesh.points[b] - mesh.points[a];
         let mut best: Option<(f64, usize, Vector3)> = None;
-        for index in grid.near(point) {
+        grid.search(point, |index| {
+            let found = best.map_or(f64::INFINITY, |(d, _, _)| d);
             let (_, _, c, d) = open[index];
             if index == own || c == a || c == b || d == a || d == b {
-                continue;
+                return found;
             }
             let (pc, pd) = (mesh.points[c], mesh.points[d]);
             if (pd - pc).dot(&direction) >= 0.0 {
-                continue;
+                return found;
             }
             let (t, distance) = segment_projection(point, pc, pd);
             let across = pc + (pd - pc) * t;
             // Each side must lie outside the other's triangle, or the bridge
             // would fold over surface that is already there.
             if distance <= limit
-                && best.map_or(true, |(d, _, _)| distance < d)
+                && distance < found
                 && outside(across, own)
                 && outside(point, index)
             {
                 best = Some((distance, index, across));
+                return distance;
             }
-        }
+            found
+        });
         best.map(|(_, index, point)| (index, point))
     };
     // The far side of each open edge, for both its ends.
@@ -400,7 +445,9 @@ fn bridge(mesh: &mut Mesh, limit: f64) -> usize {
     covered
 }
 
-/// Ear-clip each hole whose new edges all fit within `limit`.
+/// Ear-clip each hole whose new edges all fit within `limit`. Loops that lie
+/// inside their own triangles (face outlines) and loops of more than 1024
+/// points are left alone.
 fn fill_holes(mesh: &mut Mesh, limit: f64) -> usize {
     let open = mesh.open_edges();
     // The hole runs against its neighbours: edge a->b is walked b->a.
@@ -439,8 +486,34 @@ fn fill_holes(mesh: &mut Mesh, limit: f64) -> usize {
             }
         }
     }
+    let own: HashMap<(usize, usize), (usize, usize)> = open
+        .iter()
+        .map(|&(triangle, side, a, b)| ((a, b), (triangle, side)))
+        .collect();
     let mut filled = 0;
     for mut ring in loops {
+        // The outline of a face is a loop too, walked the same way. A hole
+        // lies outside the triangles along it; a face lies inside them.
+        let n = ring.len();
+        if n > 1024 {
+            continue;
+        }
+        let centre = ring
+            .iter()
+            .fold(Vector3::ZERO, |sum, &v| sum + mesh.points[v])
+            * (1.0 / n as f64);
+        let outside = (0..n)
+            .filter(|&i| {
+                let (u, w) = (ring[i], ring[(i + 1) % n]);
+                let Some(&(triangle, side)) = own.get(&(w, u)) else {
+                    return false;
+                };
+                (centre - mesh.points[w]).dot(&inward(mesh, triangle, side)) <= 0.0
+            })
+            .count();
+        if outside * 2 <= n {
+            continue;
+        }
         let mut added: Vec<[usize; 3]> = Vec::new();
         let mut ok = true;
         while ring.len() > 3 {
