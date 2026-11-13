@@ -12,7 +12,8 @@ use acadrust::entities::{
     PolylineEdge, Solid3D, Text,
 };
 use acadrust::io::export::gltf::{
-    export_document, scene_to_glb, GlbExport, GlbOptions, SceneGlbOptions,
+    assemble_glb, export_document, export_document_by_entity, gltf_translation, scene_to_glb,
+    AssemblyNode, GlbExport, GlbOptions, SceneGlbOptions,
 };
 use acadrust::io::import::gltf::GltfImporter;
 use acadrust::render::{compile, CompileOptions, StandardVisualStyle, VisualStyleRequest};
@@ -1369,4 +1370,173 @@ fn close_gaps_fills_a_small_hole() {
         },
     );
     assert_eq!(glb_open_edges(&parse_glb(&too_small.glb)), 8);
+}
+
+// ---------------------------------------------------------------- assemblies
+
+/// Triangles of one mesh of an assembled GLB.
+fn mesh_triangles(glb: &Glb, mesh: usize) -> usize {
+    glb.json["meshes"][mesh]["primitives"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|primitive| glb.triangles_of(primitive))
+        .sum()
+}
+
+fn node_named<'a>(glb: &'a Glb, name: &str) -> (usize, &'a Value) {
+    glb.json["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .find(|(_, node)| node["name"] == name)
+        .unwrap_or_else(|| panic!("no node named {name}"))
+}
+
+/// Hardware parts are drawn as several solids in one drawing (a drawer
+/// runner's cabinet, middle and drawer members), and an animation needs them
+/// apart. Each top-level entity that has faces gets its own GLB, and
+/// together they hold exactly what the whole drawing exports.
+#[test]
+fn export_by_entity_writes_one_glb_per_top_level_entity() {
+    let doc = cabinet();
+    let whole = export_document(&doc, &GlbOptions::default());
+    let parts = export_document_by_entity(&doc, &GlbOptions::default());
+    // Carcass, top, handle, panel, appliance insert, glass.
+    assert_eq!(parts.len(), 6);
+    let mut handles: Vec<u64> = parts.iter().map(|(handle, _)| handle.value()).collect();
+    handles.sort_unstable();
+    handles.dedup();
+    assert_eq!(handles.len(), 6, "one GLB per entity");
+    let mut total = 0;
+    for (handle, part) in &parts {
+        let glb = parse_glb(&part.glb);
+        assert!(glb.total_triangles() > 0, "entity {handle:?} has faces");
+        assert_eq!(glb.total_triangles(), part.report.triangle_count);
+        total += part.report.triangle_count;
+    }
+    assert_eq!(total, whole.report.triangle_count);
+    // Every part keeps the drawing's frame: same base point and units.
+    for (_, part) in &parts {
+        assert_eq!(part.report.base_point, whole.report.base_point);
+        assert_eq!(part.report.metres_per_unit, 0.001);
+    }
+}
+
+/// An assembly is one GLB with a node per group and part: a door or drawer
+/// node moves its parts together. Parts keep their meshes and their source
+/// description; identical materials are written once.
+#[test]
+fn assembly_nests_parts_under_named_nodes() {
+    let doc = cabinet();
+    let parts = export_document_by_entity(&doc, &GlbOptions::default());
+    let carcass = &parts[0].1;
+    let top = &parts[1].1;
+    let root = AssemblyNode {
+        name: "cabinet".to_string(),
+        children: vec![
+            AssemblyNode {
+                name: "carcass".to_string(),
+                children: vec![AssemblyNode {
+                    name: "body".to_string(),
+                    glb: Some(carcass.glb.clone()),
+                    ..AssemblyNode::default()
+                }],
+                ..AssemblyNode::default()
+            },
+            AssemblyNode {
+                name: "door".to_string(),
+                translation: gltf_translation(Vector3::new(100.0, 20.0, 30.0), 0.001),
+                children: vec![AssemblyNode {
+                    name: "top".to_string(),
+                    glb: Some(top.glb.clone()),
+                    extras: Some(serde_json::json!({ "followDoor": true })),
+                    ..AssemblyNode::default()
+                }],
+                ..AssemblyNode::default()
+            },
+        ],
+        ..AssemblyNode::default()
+    };
+    let glb = parse_glb(&assemble_glb(&root).expect("assembles"));
+
+    let (root_index, root_node) = node_named(&glb, "cabinet");
+    assert_eq!(
+        glb.json["scenes"][0]["nodes"],
+        serde_json::json!([root_index])
+    );
+    let child_names: Vec<&str> = root_node["children"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|index| {
+            glb.json["nodes"][index.as_u64().unwrap() as usize]["name"]
+                .as_str()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(child_names, ["carcass", "door"]);
+
+    // Drawing (100, 20, 30) mm is glTF (0.1, 0.03, -0.02) m.
+    let (_, door) = node_named(&glb, "door");
+    let translation: Vec<f64> = door["translation"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_f64().unwrap())
+        .collect();
+    for (got, want) in translation.iter().zip([0.1, 0.03, -0.02]) {
+        assert!((got - want).abs() < 1e-12, "{translation:?}");
+    }
+    assert!(door.get("mesh").is_none(), "groups have no mesh");
+
+    let (_, body) = node_named(&glb, "body");
+    let (_, top_node) = node_named(&glb, "top");
+    assert_eq!(
+        mesh_triangles(&glb, body["mesh"].as_u64().unwrap() as usize),
+        carcass.report.triangle_count
+    );
+    assert_eq!(
+        mesh_triangles(&glb, top_node["mesh"].as_u64().unwrap() as usize),
+        top.report.triangle_count
+    );
+    assert_eq!(glb.json["meshes"].as_array().unwrap().len(), 2);
+    assert_eq!(top_node["extras"]["followDoor"], true);
+    assert_eq!(top_node["extras"]["source"]["metres_per_unit"], 0.001);
+
+    // Carcass and top are both on layer Carcass but differ in colour, so two
+    // materials; assembling the same part twice adds none.
+    assert_eq!(glb.json["materials"].as_array().unwrap().len(), 2);
+    let twice = AssemblyNode {
+        name: "pair".to_string(),
+        children: vec![
+            AssemblyNode {
+                name: "a".to_string(),
+                glb: Some(carcass.glb.clone()),
+                ..AssemblyNode::default()
+            },
+            AssemblyNode {
+                name: "b".to_string(),
+                glb: Some(carcass.glb.clone()),
+                ..AssemblyNode::default()
+            },
+        ],
+        ..AssemblyNode::default()
+    };
+    let pair = parse_glb(&assemble_glb(&twice).unwrap());
+    assert_eq!(pair.json["materials"].as_array().unwrap().len(), 1);
+    assert_eq!(pair.json["meshes"].as_array().unwrap().len(), 2);
+}
+
+/// Bytes that are not a GLB written by this module are an error, not a
+/// panic or a broken file.
+#[test]
+fn assembly_rejects_a_part_that_is_not_a_glb() {
+    let root = AssemblyNode {
+        name: "broken".to_string(),
+        glb: Some(b"not a glb".to_vec()),
+        ..AssemblyNode::default()
+    };
+    assert!(assemble_glb(&root).is_err());
 }
