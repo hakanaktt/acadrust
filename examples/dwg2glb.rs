@@ -9,6 +9,8 @@
 //!                       (default: the renderer's derived tolerance)
 //!   --units <code>      $INSUNITS code to assume instead of the drawing's
 //!                       (4 = mm, 5 = cm, 6 = m, 1 = inch); 0 = mm
+//!   --close-gaps <units> cover seams and fill holes narrower than this, in
+//!                       drawing units, in solids whose faces were never sewn
 //!   --recursive         also convert drawings in subfolders, mirroring them
 //!   --timeout <seconds> give up on one drawing after this long (default 300)
 //!   --resume            keep drawings an earlier run finished (ok or no
@@ -51,7 +53,7 @@ struct Args {
 fn usage() -> ! {
     eprintln!(
         "usage: dwg2glb <input file or folder> <output folder> \
-         [--tolerance <drawing units>] [--units <INSUNITS code>] [--recursive] \
+         [--tolerance <drawing units>] [--units <INSUNITS code>] [--close-gaps <drawing units>] [--recursive] \
          [--timeout <seconds>] [--resume]"
     );
     std::process::exit(2);
@@ -78,6 +80,18 @@ fn parse_args() -> Args {
                     usage();
                 }
                 options.chord_tolerance = Some(tolerance);
+            }
+            "--close-gaps" => {
+                let value = args.next().unwrap_or_else(|| usage());
+                let limit: f64 = value.parse().unwrap_or_else(|_| {
+                    eprintln!("--close-gaps needs a number, got {value:?}");
+                    usage()
+                });
+                if !(limit.is_finite() && limit > 0.0) {
+                    eprintln!("--close-gaps must be positive, got {limit}");
+                    usage();
+                }
+                options.close_gaps = Some(limit);
             }
             "--units" => {
                 let value = args.next().unwrap_or_else(|| usage());
@@ -305,6 +319,7 @@ fn finished_report(out_dir: &Path, name: &str, options: &GlbOptions) -> Option<V
     let text = std::fs::read_to_string(out_dir.join(format!("{name}.report.json"))).ok()?;
     let report: Value = serde_json::from_str(&text).ok()?;
     let same_tolerance = report["chord_tolerance"].as_f64() == options.chord_tolerance;
+    let same_gaps = report["gap_repair"]["limit"].as_f64() == options.close_gaps;
     let same_units = match options.unit_override {
         Some(code) => report["insunits"].as_i64() == Some(code as i64),
         None => true,
@@ -314,7 +329,7 @@ fn finished_report(out_dir: &Path, name: &str, options: &GlbOptions) -> Option<V
         "no_triangles" => true,
         _ => false,
     };
-    (done && same_tolerance && same_units).then_some(report)
+    (done && same_tolerance && same_units && same_gaps).then_some(report)
 }
 
 /// Runs one drawing in a child process, with a time limit.
@@ -349,6 +364,9 @@ fn convert_in_child(args: &Args, input: &Path, out_dir: &Path, name: &str) -> Va
     }
     if let Some(units) = args.options.unit_override {
         command.arg("--units").arg(units.to_string());
+    }
+    if let Some(limit) = args.options.close_gaps {
+        command.arg("--close-gaps").arg(limit.to_string());
     }
     let mut child = match command.spawn() {
         Ok(child) => child,
@@ -452,6 +470,12 @@ fn summary_row(outcome: &Outcome) -> String {
             .as_array()
             .map(|layers| layers.iter().filter_map(Value::as_str).collect())
             .unwrap_or_default();
+        let gap_count = |key: &str| {
+            report["gap_repair"][key]
+                .as_u64()
+                .map(|value| value.to_string())
+                .unwrap_or_default()
+        };
         let dropped: u64 = report["dropped"]
             .as_array()
             .map(|entries| entries.iter().filter_map(|e| e["fills"].as_u64()).sum())
@@ -467,9 +491,11 @@ fn summary_row(outcome: &Outcome) -> String {
             outcome.count("skipped").to_string(),
             outcome.count("fallbacks").to_string(),
             dropped.to_string(),
+            gap_count("open_edges_before"),
+            gap_count("open_edges_after"),
         ]);
     } else {
-        fields.extend(std::iter::repeat_n(String::new(), 10));
+        fields.extend(std::iter::repeat_n(String::new(), 12));
     }
     fields.push(outcome.millis.to_string());
     fields.push(outcome.error().to_string());
@@ -585,7 +611,7 @@ fn main() {
     if args.input.is_dir() {
         let mut csv = String::from(
             "file,status,triangles,materials,layers,source_unit,size_x_mm,size_y_mm,size_z_mm,\
-             skipped,fallbacks,dropped_fills,milliseconds,error\n",
+             skipped,fallbacks,dropped_fills,open_edges_before_repair,open_edges_after_repair,milliseconds,error\n",
         );
         for outcome in &outcomes {
             csv.push_str(&summary_row(outcome));

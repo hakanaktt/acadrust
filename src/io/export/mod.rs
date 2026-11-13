@@ -20,5 +20,6 @@
 pub mod gltf;
 
 pub use gltf::{
-    export_document, scene_to_glb, ExportReport, GlbExport, GlbOptions, SceneGlbOptions,
+    export_document, scene_to_glb, ExportReport, GapRepairReport, GlbExport, GlbOptions,
+    SceneGlbOptions,
 };

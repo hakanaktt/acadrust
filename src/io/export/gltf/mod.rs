@@ -28,6 +28,10 @@
 //! * The root node's `extras` carry the source unit, the bounding box in
 //!   millimetres in the drawing's own Z-up axes (relative to `$INSBASE`), and
 //!   the triangle count.
+//! * Optional gap repair ([`GlbOptions::close_gaps`]): solids whose faces were
+//!   never sewn leave cracks along their seams. Holes whose new edges all fit
+//!   within the limit are filled, and remaining open edges are bridged to the
+//!   far side of a crack within the limit. Wider openings stay as they are.
 
 use std::collections::{HashMap, HashSet};
 
@@ -39,6 +43,8 @@ use crate::render::{
     StandardVisualStyle, VisualStyleRequest,
 };
 use crate::types::{Handle, Vector3};
+
+mod repair;
 
 const GLB_MAGIC: u32 = 0x4654_6C67; // "glTF"
 const GLB_VERSION: u32 = 2;
@@ -68,6 +74,10 @@ pub struct GlbOptions {
     /// `$INSUNITS` code to use instead of the drawing's own, for drawings
     /// whose header is wrong. `0` (unitless) is read as millimetres.
     pub unit_override: Option<i16>,
+    /// Close gaps narrower than this, in drawing units: cover open seams
+    /// between unsewn faces and fill small holes. `None` writes the faceted
+    /// shells as they are. See [`GapRepairReport`].
+    pub close_gaps: Option<f64>,
 }
 
 /// Options for [`scene_to_glb`], which has no document to read them from.
@@ -86,6 +96,8 @@ pub struct SceneGlbOptions {
     pub double_sided_sources: HashSet<Handle>,
     /// Chord tolerance the scene was compiled with, for the report only.
     pub chord_tolerance: Option<f64>,
+    /// As [`GlbOptions::close_gaps`].
+    pub close_gaps: Option<f64>,
 }
 
 impl Default for SceneGlbOptions {
@@ -97,6 +109,7 @@ impl Default for SceneGlbOptions {
             base_point: Vector3::ZERO,
             double_sided_sources: HashSet::new(),
             chord_tolerance: None,
+            close_gaps: None,
         }
     }
 }
@@ -127,6 +140,24 @@ pub struct DroppedFills {
     pub triangles: usize,
 }
 
+/// What the optional gap repair did, summed over all solids.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GapRepairReport {
+    /// Widest gap closed, in drawing units.
+    pub limit: f64,
+    /// Open edges in the faceted solids before the repair, and those left
+    /// neither filled nor bridged: wider than the limit, or an open sheet in
+    /// the source.
+    pub open_edges_before: usize,
+    pub open_edges_after: usize,
+    /// Open edges covered by a bridge to the far side of a crack.
+    pub edges_bridged: usize,
+    /// Small holes filled.
+    pub holes_filled: usize,
+    /// Solids that had open edges before the repair.
+    pub solids_repaired: usize,
+}
+
 /// What [`export_document`] or [`scene_to_glb`] wrote, and what it left out.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExportReport {
@@ -154,6 +185,8 @@ pub struct ExportReport {
     /// Entities the scene compiler drew as an extents stand-in. Their stand-in
     /// is strokes only, so nothing of them reaches the GLB.
     pub fallbacks: Vec<FallbackEntry>,
+    /// Set when [`GlbOptions::close_gaps`] was used.
+    pub gap_repair: Option<GapRepairReport>,
 }
 
 /// A written GLB file and its report.
@@ -225,6 +258,7 @@ pub fn export_document(doc: &CadDocument, options: &GlbOptions) -> GlbExport {
         insunits: code,
         base_point: doc.header.model_space_insertion_base,
         chord_tolerance: options.chord_tolerance,
+        close_gaps: options.close_gaps,
     };
     let mut dropped = Dropped::default();
     let mut kept = Vec::new();
@@ -261,6 +295,7 @@ pub fn scene_to_glb(scene: &Scene, options: &SceneGlbOptions) -> GlbExport {
         insunits: options.insunits,
         base_point: options.base_point,
         chord_tolerance: options.chord_tolerance,
+        close_gaps: options.close_gaps,
     };
     let mut dropped = Dropped::default();
     let mut kept = Vec::new();
@@ -296,6 +331,7 @@ struct Setup {
     insunits: i16,
     base_point: Vector3,
     chord_tolerance: Option<f64>,
+    close_gaps: Option<f64>,
 }
 
 #[derive(Default)]
@@ -442,6 +478,14 @@ fn build(scene: &Scene, kept: Vec<(&Fill, bool)>, dropped: Dropped, setup: &Setu
     let mut slot_of: HashMap<MaterialKey, usize> = HashMap::new();
     let mut degenerate = 0usize;
     let mut bbox: Option<(V3, V3)> = None;
+    let mut gap_repair = setup.close_gaps.map(|limit| GapRepairReport {
+        limit,
+        open_edges_before: 0,
+        open_edges_after: 0,
+        edges_bridged: 0,
+        holes_filled: 0,
+        solids_repaired: 0,
+    });
 
     for (fill, double_sided) in kept {
         let key = MaterialKey {
@@ -465,10 +509,27 @@ fn build(scene: &Scene, kept: Vec<(&Fill, bool)>, dropped: Dropped, setup: &Setu
         let primitive = &mut primitives[slot];
         primitive.double_sided |= double_sided;
 
-        for (corners, normals) in fill
-            .triangles
+        let repaired;
+        let (fill_triangles, fill_normals) = match gap_repair.as_mut() {
+            Some(summary) => {
+                let (triangles, normals, stats) =
+                    repair::close_gaps(&fill.triangles, &fill.normals, summary.limit);
+                summary.open_edges_before += stats.open_edges_before;
+                summary.open_edges_after += stats.open_edges_after;
+                summary.edges_bridged += stats.edges_bridged;
+                summary.holes_filled += stats.holes_filled;
+                if stats.open_edges_before > 0 {
+                    summary.solids_repaired += 1;
+                }
+                repaired = (triangles, normals);
+                (repaired.0.as_slice(), repaired.1.as_slice())
+            }
+            None => (fill.triangles.as_slice(), fill.normals.as_slice()),
+        };
+
+        for (corners, normals) in fill_triangles
             .chunks_exact(3)
-            .zip(fill.normals.chunks_exact(3))
+            .zip(fill_normals.chunks_exact(3))
         {
             let drawing: [V3; 3] = [0, 1, 2].map(|i| {
                 let p = corners[i];
@@ -493,8 +554,7 @@ fn build(scene: &Scene, kept: Vec<(&Fill, bool)>, dropped: Dropped, setup: &Setu
             // Relative test only: a sub-millimetre triangle in metres has a
             // tiny cross product but is still a real triangle.
             let doubled_area = length(geometric);
-            if !(doubled_area.is_finite() && doubled_area > 0.0 && doubled_area > longest * 1e-12)
-            {
+            if !(doubled_area.is_finite() && doubled_area > 0.0 && doubled_area > longest * 1e-12) {
                 degenerate += 1;
                 continue;
             }
@@ -560,6 +620,7 @@ fn build(scene: &Scene, kept: Vec<(&Fill, bool)>, dropped: Dropped, setup: &Setu
         materials,
         dropped: dropped.into_report(),
         degenerate_triangles: degenerate,
+        gap_repair,
         skipped: scene.skipped.clone(),
         fallbacks: scene.fallbacks.clone(),
     };
@@ -877,6 +938,14 @@ impl ExportReport {
                 "triangles": d.triangles,
             })).collect::<Vec<_>>(),
             "degenerate_triangles": self.degenerate_triangles,
+            "gap_repair": self.gap_repair.map(|g| json!({
+                "limit": g.limit,
+                "open_edges_before": g.open_edges_before,
+                "open_edges_after": g.open_edges_after,
+                "edges_bridged": g.edges_bridged,
+                "holes_filled": g.holes_filled,
+                "solids_repaired": g.solids_repaired,
+            })),
             "skipped": self.skipped.iter().map(|s| json!({
                 "kind": s.kind,
                 "reason": s.reason,

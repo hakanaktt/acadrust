@@ -1138,17 +1138,88 @@ fn glb_open_edges(glb: &Glb) -> usize {
     open
 }
 
+/// Total triangle area of the written GLB, in square metres.
+fn glb_area(glb: &Glb) -> f64 {
+    let mut area = 0.0;
+    for primitive in glb.primitives() {
+        let positions = glb.floats(primitive["attributes"]["POSITION"].as_u64().unwrap(), 3);
+        let indices = glb.indices(primitive["indices"].as_u64().unwrap());
+        for t in indices.chunks_exact(3) {
+            let [a, b, c] = [0, 1, 2].map(|k| {
+                let v = &positions[t[k] as usize];
+                [v[0] as f64, v[1] as f64, v[2] as f64]
+            });
+            let (u, v) = (
+                [b[0] - a[0], b[1] - a[1], b[2] - a[2]],
+                [c[0] - a[0], c[1] - a[1], c[2] - a[2]],
+            );
+            let n = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
+            area += (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt() / 2.0;
+        }
+    }
+    area
+}
+
+/// Whether a drawing point (mm, Z-up) lies on one of the GLB's triangles.
+fn covered(glb: &Glb, point: [f64; 3]) -> bool {
+    let p = [point[0] / 1000.0, point[2] / 1000.0, -point[1] / 1000.0];
+    let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cross = |a: [f64; 3], b: [f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    for primitive in glb.primitives() {
+        let positions = glb.floats(primitive["attributes"]["POSITION"].as_u64().unwrap(), 3);
+        let indices = glb.indices(primitive["indices"].as_u64().unwrap());
+        for t in indices.chunks_exact(3) {
+            let [a, b, c] = [0, 1, 2].map(|k| {
+                let v = &positions[t[k] as usize];
+                [v[0] as f64, v[1] as f64, v[2] as f64]
+            });
+            let n = cross(sub(b, a), sub(c, a));
+            let area2 = dot(n, n);
+            if area2 <= 0.0 || dot(n, sub(p, a)).abs() / area2.sqrt() > 1e-8 {
+                continue;
+            }
+            let inside = [(a, b), (b, c), (c, a)]
+                .iter()
+                .all(|&(u, v)| dot(cross(sub(v, u), sub(p, u)), n) >= -1e-12 * area2);
+            if inside {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Unsewn faces leave hairline cracks with misaligned samples (the Alexis
 /// handles: 60 of 106 edges in one solid have a single face, and the gap at
-/// the inner turn reaches 1.15 mm). With `close_gaps` the writer stitches
-/// such seams so the solid is closed.
+/// the inner turn reaches 1.15 mm). With `close_gaps` the writer covers such
+/// seams: every point of the crack lies on a triangle, and no open edge of
+/// the solid is left uncovered.
+///
+/// (The red version of this test asked for a topologically closed result
+/// via stitched points. On real seams, where several open chains meet,
+/// stitching left more open edges than it closed, so the repair bridges
+/// cracks instead and the test checks coverage.)
 #[test]
-fn close_gaps_stitches_a_seam_between_unsewn_faces() {
+fn close_gaps_covers_a_seam_between_unsewn_faces() {
     let scene = scene_of(vec![solid_fill(box_with_loose_lid(0.01))]);
     let plain = scene_to_glb(&scene, &SceneGlbOptions::default());
+    let plain_glb = parse_glb(&plain.glb);
+    assert!(glb_open_edges(&plain_glb) > 0, "the fixture has a seam");
+    let crack = |x: f64| [x, 0.0, 10.005];
     assert!(
-        glb_open_edges(&parse_glb(&plain.glb)) > 0,
-        "the fixture has a seam"
+        !covered(&plain_glb, crack(3.0)),
+        "the fixture's crack is open"
     );
 
     let repaired = scene_to_glb(
@@ -1159,7 +1230,11 @@ fn close_gaps_stitches_a_seam_between_unsewn_faces() {
         },
     );
     let glb = parse_glb(&repaired.glb);
-    assert_eq!(glb_open_edges(&glb), 0, "seam left open");
+    for step in 1..100 {
+        let x = step as f64 * 0.1;
+        assert!(covered(&glb, crack(x)), "crack open at x = {x}");
+        assert!(covered(&glb, [10.0, x, 10.005]), "crack open at y = {x}");
+    }
     let report = repaired
         .report
         .gap_repair
@@ -1167,8 +1242,16 @@ fn close_gaps_stitches_a_seam_between_unsewn_faces() {
         .expect("gap repair report");
     assert!(report.open_edges_before > 0);
     assert_eq!(report.open_edges_after, 0);
-    assert!(report.points_inserted > 0);
-    // Stitching does not move the box: same extents within the gap.
+    assert!(report.edges_bridged > 0);
+    // The crack is covered once: the added area is the band between the
+    // walls and the lid (4 sides x 10 mm x 0.01 mm), not twice that.
+    let added = glb_area(&glb) - glb_area(&plain_glb);
+    let band = 4.0 * 0.010 * 0.000_01;
+    assert!(
+        (added - band).abs() < band * 0.05,
+        "added {added} m2 for a {band} m2 crack"
+    );
+    // The repair does not move the box: same extents within the gap.
     let (min, max) = glb.position_bounds();
     assert_vec_close(min, [0.0, 0.0, -0.010], 1e-6, "min");
     assert_vec_close(max, [0.010, 0.01001, 0.0], 1e-6, "max");
