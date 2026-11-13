@@ -954,3 +954,62 @@ fn report_json_lists_skipped_and_fallback_entities() {
     assert!(report["fallbacks"][0]["reason"].as_str().is_some());
     assert_eq!(report["fallbacks"][0]["source"]["handle"], "1F");
 }
+
+/// Sub-micron triangles have a cross product below any fixed absolute
+/// threshold once converted to metres, but they are still real triangles.
+/// Real connector drawings contain such facets; they must not panic.
+#[test]
+fn tiny_triangles_are_written_without_panicking() {
+    use acadrust::render::{
+        DrawPath, EntityRef, Fill, LightingModel, ResolvedVisualStyle, Scene, Style,
+    };
+    use acadrust::types::Handle;
+
+    // 0.0005 mm legs: in metres the doubled area is 2.5e-13.
+    let leg = 0.0005;
+    let fill = Fill {
+        triangles: vec![
+            Vector3::new(0.0, 0.0, 0.0),
+            Vector3::new(leg, 0.0, 0.0),
+            Vector3::new(0.0, leg, 0.0),
+        ],
+        style: Style {
+            layer: "Tiny".to_string(),
+            aci7: false,
+            rgb: [200, 200, 200],
+            opacity: 1.0,
+            lineweight_mm: 0.0,
+            cosmetic: true,
+            sheet: false,
+        },
+        source: EntityRef {
+            handle: Handle::new(0x40),
+            insert_path: Vec::new(),
+        },
+        path: DrawPath::Dedicated,
+        background: false,
+        vertex_rgb: Vec::new(),
+        normals: vec![Vector3::new(0.0, 0.0, 1.0); 3],
+        lighting: LightingModel::Phong,
+        analytic: None,
+    };
+    let scene = Scene {
+        strokes: Vec::new(),
+        fills: vec![fill],
+        glyphs: Vec::new(),
+        pictures: Vec::new(),
+        fallbacks: Vec::new(),
+        skipped: Vec::new(),
+        visual_style: ResolvedVisualStyle::from_standard(StandardVisualStyle::GouraudShaded),
+        model_lineweight_px_per_mm: 8.0,
+        sheet_units_per_mm: 0.0,
+    };
+    let export = scene_to_glb(&scene, &SceneGlbOptions::default());
+    assert_eq!(export.report.triangle_count, 1);
+    assert_eq!(export.report.degenerate_triangles, 0);
+    let glb = parse_glb(&export.glb);
+    let primitive = glb.primitive_named("Tiny");
+    let normals = glb.floats(primitive["attributes"]["NORMAL"].as_u64().unwrap(), 3);
+    // Drawing +Z is glTF +Y.
+    assert!(normals.iter().all(|normal| normal[1] > 0.99), "{normals:?}");
+}
