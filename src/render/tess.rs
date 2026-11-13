@@ -750,6 +750,68 @@ fn polygon_area(points: &[Vector3]) -> f64 {
     area * 0.5
 }
 
+/// Split a single cone or cylinder loop that is really two parallels joined
+/// by rulings, as modelers write a seamed side face: bottom circle (or arc),
+/// seam, top circle, seam back. Returns the run of points at the lowest
+/// height and the run at the highest height. Any other loop, for example one
+/// with a slanted or curved trim, returns `None`.
+fn split_seamed_loop(
+    points: &[Vector3],
+    frame: &ConeFrame,
+) -> Option<(Vec<Vector3>, Vec<Vector3>)> {
+    let mut points = points.to_vec();
+    if points.len() >= 2 && (points[0] - *points.last()?).length_squared() <= 1e-16 {
+        points.pop();
+    }
+    let count = points.len();
+    if count < 4 {
+        return None;
+    }
+    let heights: Vec<f64> = points.iter().map(|point| frame.height(*point)).collect();
+    let low = heights.iter().copied().fold(f64::INFINITY, f64::min);
+    let high = heights.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let span = high - low;
+    if !(span > 1e-8) {
+        return None;
+    }
+    let eps = span * 1e-6;
+    // 0: on the low parallel, 1: on the high one, 2: on a seam in between.
+    let class: Vec<u8> = heights
+        .iter()
+        .map(|height| {
+            if (height - low).abs() <= eps {
+                0
+            } else if (height - high).abs() <= eps {
+                1
+            } else {
+                2
+            }
+        })
+        .collect();
+    let start =
+        (0..count).find(|&index| class[index] == 0 && class[(index + count - 1) % count] != 0)?;
+    let mut index = start;
+    let take_run = |wanted: u8, index: &mut usize| {
+        let mut run = Vec::new();
+        while class[*index % count] == wanted && run.len() < count {
+            run.push(points[*index % count]);
+            *index += 1;
+        }
+        run
+    };
+    let low_run = take_run(0, &mut index);
+    while class[index % count] == 2 && index - start < count {
+        index += 1;
+    }
+    let high_run = take_run(1, &mut index);
+    while class[index % count] == 2 && index - start < count {
+        index += 1;
+    }
+    // One low run and one high run must account for the whole loop.
+    (index - start == count && low_run.len() >= 2 && high_run.len() >= 2)
+        .then_some((low_run, high_run))
+}
+
 fn facet_cone(
     cone: &SatConeSurface<'_>,
     loops: &[Vec<Vector3>],
@@ -790,6 +852,10 @@ fn facet_cone(
             let (triangles, normals) = triangulate_plane(&rings, normal);
             tess.triangles.extend(triangles);
             tess.normals.extend(normals);
+        } else if let Some((low, high)) = split_seamed_loop(&rings[0], &frame) {
+            // Two parallels joined by rulings: the same ruled band as a
+            // two-ring face, spaced by the boundary's chord sampling.
+            push_ruled(&low, &high, &frame, flip, tess);
         } else {
             if let Some((triangles, normals)) =
                 triangulate_cone_loop(&rings[0], &frame, flip, tolerance)
