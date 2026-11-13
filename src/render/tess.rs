@@ -3167,6 +3167,135 @@ mod tests {
         sat
     }
 
+    /// A single flat 10 x 10 spline-surface face with p-curves. Its loop is
+    /// (0,0) -> (10,0) -> (10,10) -> (0,10). The last two edges are stored
+    /// the other way round, so their coedges are `Reversed`. With
+    /// `pcurves_follow_coedges` their p-curves already run in the coedge's
+    /// direction, as in AutoCAD-written lift and rail models; otherwise they
+    /// run in the edge's direction.
+    fn spline_square(pcurves_follow_coedges: bool) -> SatDocument {
+        use crate::entities::acis::{SatPointer, SatToken, Sidedness};
+        let ptr = SatPointer::new;
+        let mut sat = SatDocument::new_body();
+        let surface = sat.add_spline_surface(
+            false,
+            false,
+            1,
+            1,
+            false,
+            false,
+            &[(0.0, 2), (10.0, 2)],
+            &[(0.0, 2), (10.0, 2)],
+            &[
+                [0.0, 0.0, 0.0],
+                [10.0, 0.0, 0.0],
+                [0.0, 10.0, 0.0],
+                [10.0, 10.0, 0.0],
+            ],
+            None,
+            1.0e-9,
+        );
+        let corners = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+        let vertices: Vec<i32> = corners
+            .iter()
+            .map(|[x, y]| {
+                let point = sat.add_point(*x, *y, 0.0);
+                sat.add_vertex(SatPointer::NULL, ptr(point))
+            })
+            .collect();
+        // Edge k runs from `from` to `to`; edges 2 and 3 are stored reversed.
+        let spans = [(0, 1, false), (1, 2, false), (3, 2, true), (0, 3, true)];
+        let mut edges = Vec::new();
+        let mut pcurves = Vec::new();
+        for &(from, to, reversed) in &spans {
+            let [x0, y0] = corners[from];
+            let [x1, y1] = corners[to];
+            let length = ((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)).sqrt();
+            let curve = sat
+                .add_straight_curve([x0, y0, 0.0], [(x1 - x0) / length, (y1 - y0) / length, 0.0]);
+            edges.push(sat.add_edge(
+                ptr(vertices[from]),
+                0.0,
+                ptr(vertices[to]),
+                length,
+                SatPointer::NULL,
+                ptr(curve),
+                Sense::Forward,
+            ));
+            let (a, b) = if reversed && pcurves_follow_coedges {
+                (corners[to], corners[from])
+            } else {
+                (corners[from], corners[to])
+            };
+            pcurves.push(sat.add_pcurve(
+                false,
+                1,
+                false,
+                &[(0.0, 2), (1.0, 2)],
+                &[a, b],
+                None,
+                1.0e-9,
+                surface,
+                (0.0, 0.0),
+            ));
+        }
+        let base = sat.records.len() as i32;
+        let co = |i: i32| ptr(base + (i + 4) % 4);
+        let (loop_index, face, shell, lump) = (base + 4, base + 5, base + 6, base + 7);
+        for k in 0..4 {
+            let sense = if spans[k as usize].2 {
+                Sense::Reversed
+            } else {
+                Sense::Forward
+            };
+            let index = sat.add_coedge(
+                co(k + 1),
+                co(k - 1),
+                SatPointer::NULL,
+                ptr(edges[k as usize]),
+                sense,
+                ptr(loop_index),
+            );
+            let record = sat.record_mut(index as usize).unwrap();
+            *record.tokens.last_mut().unwrap() = SatToken::Pointer(ptr(pcurves[k as usize]));
+        }
+        sat.add_loop(SatPointer::NULL, co(0), ptr(face));
+        sat.add_face(
+            SatPointer::NULL,
+            ptr(loop_index),
+            ptr(shell),
+            ptr(surface),
+            Sense::Forward,
+            Sidedness::Single,
+        );
+        sat.add_shell(ptr(face), ptr(lump));
+        sat.add_lump(ptr(shell), ptr(0));
+        if let Some(body) = sat.record_mut(0) {
+            body.tokens[1] = SatToken::Pointer(ptr(lump));
+        }
+        sat.complete_brep_links();
+        sat
+    }
+
+    /// Spline faces of real lift and rail models lost most of their
+    /// triangles: their reversed coedges carry p-curves that already run in
+    /// the coedge's direction, and reversing them again made the parameter
+    /// loop zigzag, so earcut found only a few triangles. The p-curve order
+    /// must follow the loop whichever way the p-curve is stored.
+    #[test]
+    fn spline_face_loop_is_continuous_for_either_pcurve_direction() {
+        for follow in [false, true] {
+            let sat = spline_square(follow);
+            let tess = tessellate_with_tolerance(&sat, Some(0.1));
+            let area = total_area(&tess);
+            assert!(
+                (area - 100.0).abs() < 1e-6,
+                "p-curves follow coedges: {follow}: area {area}, {} triangles",
+                tess.triangles.len() / 3
+            );
+        }
+    }
+
     /// A seamed cylinder side used to go through the trimmed-surface path,
     /// whose refinement ignores the requested tolerance (it is capped at
     /// 0.1 % of the radius) and split long seam-to-seam slivers up to sixteen
