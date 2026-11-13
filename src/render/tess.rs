@@ -3520,6 +3520,39 @@ mod tests {
         ring
     }
 
+    /// Spline normals from derivatives can point the wrong way at a few
+    /// triangles (collapsed corners, patch borders). Flipping those triangles
+    /// one by one broke the winding against their neighbours: a real rail had
+    /// 894 same-direction edges before orientation and 17 429 after. A face
+    /// keeps one consistent winding, chosen by its normals as a whole, and a
+    /// normal that opposes its triangle is replaced by the triangle's own.
+    #[test]
+    fn orientation_keeps_a_face_consistent_when_some_normals_are_wrong() {
+        let up = Vector3::UNIT_Z;
+        let centre = Vector3::new(0.0, 0.0, 0.0);
+        let rim = [
+            Vector3::new(2.0, 0.0, 0.0),
+            Vector3::new(0.0, 2.0, 0.0),
+            Vector3::new(-2.0, 0.0, 0.0),
+            Vector3::new(0.0, -2.0, 0.0),
+        ];
+        let mut tess = Tessellation::new();
+        for k in 0..3 {
+            // Counter-clockwise from +Z; the last triangle's normals are wrong.
+            tess.triangles.extend([centre, rim[k], rim[k + 1]]);
+            let normal = if k == 2 { -up } else { up };
+            tess.normals.extend([normal; 3]);
+        }
+        orient_triangles(&mut tess);
+        for (index, triangle) in tess.triangles.chunks_exact(3).enumerate() {
+            let geometric = (triangle[1] - triangle[0]).cross(&(triangle[2] - triangle[0]));
+            assert!(geometric.z > 0.0, "triangle {index} was flipped");
+        }
+        for normal in &tess.normals {
+            assert!(normal.z > 0.99, "normal not repaired: {normal:?}");
+        }
+    }
+
     /// Every boundary point of a trimmed face must be a triangle vertex, and
     /// the triangles must tile the loop exactly in parameter space.
     #[test]
