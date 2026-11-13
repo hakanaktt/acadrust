@@ -1013,3 +1013,216 @@ fn tiny_triangles_are_written_without_panicking() {
     // Drawing +Z is glTF +Y.
     assert!(normals.iter().all(|normal| normal[1] > 0.99), "{normals:?}");
 }
+
+// ---------------------------------------------------------------- gap repair
+
+/// One solid's fill, as the scene compiler would emit it.
+fn solid_fill(triangles: Vec<Vector3>) -> acadrust::render::Fill {
+    use acadrust::render::{DrawPath, EntityRef, Fill, LightingModel, Style};
+    let normals = triangles
+        .chunks_exact(3)
+        .flat_map(|t| {
+            let n = (t[1] - t[0]).cross(&(t[2] - t[0])).normalize();
+            [n, n, n]
+        })
+        .collect();
+    Fill {
+        triangles,
+        style: Style {
+            layer: "Part".to_string(),
+            aci7: false,
+            rgb: [180, 180, 180],
+            opacity: 1.0,
+            lineweight_mm: 0.0,
+            cosmetic: true,
+            sheet: false,
+        },
+        source: EntityRef {
+            handle: acadrust::types::Handle::new(0x50),
+            insert_path: Vec::new(),
+        },
+        path: DrawPath::Dedicated,
+        background: false,
+        vertex_rgb: Vec::new(),
+        normals,
+        lighting: LightingModel::Phong,
+        analytic: None,
+    }
+}
+
+fn scene_of(fills: Vec<acadrust::render::Fill>) -> acadrust::render::Scene {
+    use acadrust::render::{ResolvedVisualStyle, Scene};
+    Scene {
+        strokes: Vec::new(),
+        fills,
+        glyphs: Vec::new(),
+        pictures: Vec::new(),
+        fallbacks: Vec::new(),
+        skipped: Vec::new(),
+        visual_style: ResolvedVisualStyle::from_standard(StandardVisualStyle::GouraudShaded),
+        model_lineweight_px_per_mm: 8.0,
+        sheet_units_per_mm: 0.0,
+    }
+}
+
+/// Fan of a convex polygon (counter-clockwise seen from outside) from its
+/// first point.
+fn fan(polygon: &[Vector3]) -> Vec<Vector3> {
+    (1..polygon.len() - 1)
+        .flat_map(|i| [polygon[0], polygon[i], polygon[i + 1]])
+        .collect()
+}
+
+/// `count` + 1 points from `a` to `b`.
+fn run(a: Vector3, b: Vector3, count: usize) -> Vec<Vector3> {
+    (0..=count)
+        .map(|i| a + (b - a) * (i as f64 / count as f64))
+        .collect()
+}
+
+/// A 10 mm box whose four walls and floor form one shell and whose lid is a
+/// separate face `lift` above the walls' top edges. The walls sample each
+/// top edge with 4 segments and the lid with 3, as two unsewn ACIS faces
+/// would, so the seam has misaligned points as well as a gap.
+fn box_with_loose_lid(lift: f64) -> Vec<Vector3> {
+    let p = |x: f64, y: f64, z: f64| Vector3::new(x, y, z);
+    let corners = [
+        p(0.0, 0.0, 0.0),
+        p(10.0, 0.0, 0.0),
+        p(10.0, 10.0, 0.0),
+        p(0.0, 10.0, 0.0),
+    ];
+    let mut triangles = fan(&[corners[0], corners[3], corners[2], corners[1]]);
+    for side in 0..4 {
+        let (a, b) = (corners[side], corners[(side + 1) % 4]);
+        let top = |q: Vector3| p(q.x, q.y, 10.0);
+        // Seen from outside: a, b, then the top edge from b back to a.
+        let mut wall = vec![a, b];
+        wall.extend(run(top(b), top(a), 4));
+        triangles.extend(fan(&wall));
+    }
+    let lid_z = 10.0 + lift;
+    let lid_corners = corners.map(|c| p(c.x, c.y, lid_z));
+    let mut lid = vec![p(5.0, 5.0, lid_z)];
+    for side in 0..4 {
+        let points = run(lid_corners[side], lid_corners[(side + 1) % 4], 3);
+        lid.extend(&points[..3]);
+    }
+    lid.push(lid[1]);
+    triangles.extend(fan(&lid));
+    triangles
+}
+
+/// Open edges of the written GLB, welding vertices by exact position.
+fn glb_open_edges(glb: &Glb) -> usize {
+    let mut open = 0;
+    for primitive in glb.primitives() {
+        let positions = glb.floats(primitive["attributes"]["POSITION"].as_u64().unwrap(), 3);
+        let indices = glb.indices(primitive["indices"].as_u64().unwrap());
+        let key = |i: u32| {
+            positions[i as usize]
+                .iter()
+                .map(|v| v.to_bits())
+                .collect::<Vec<_>>()
+        };
+        let mut count: HashMap<(Vec<u32>, Vec<u32>), usize> = HashMap::new();
+        for t in indices.chunks_exact(3) {
+            for k in 0..3 {
+                let (a, b) = (key(t[k]), key(t[(k + 1) % 3]));
+                let edge = if a < b { (a, b) } else { (b, a) };
+                *count.entry(edge).or_default() += 1;
+            }
+        }
+        open += count.values().filter(|&&c| c == 1).count();
+    }
+    open
+}
+
+/// Unsewn faces leave hairline cracks with misaligned samples (the Alexis
+/// handles: 60 of 106 edges in one solid have a single face, and the gap at
+/// the inner turn reaches 1.15 mm). With `close_gaps` the writer stitches
+/// such seams so the solid is closed.
+#[test]
+fn close_gaps_stitches_a_seam_between_unsewn_faces() {
+    let scene = scene_of(vec![solid_fill(box_with_loose_lid(0.01))]);
+    let plain = scene_to_glb(&scene, &SceneGlbOptions::default());
+    assert!(
+        glb_open_edges(&parse_glb(&plain.glb)) > 0,
+        "the fixture has a seam"
+    );
+
+    let repaired = scene_to_glb(
+        &scene,
+        &SceneGlbOptions {
+            close_gaps: Some(0.05),
+            ..SceneGlbOptions::default()
+        },
+    );
+    let glb = parse_glb(&repaired.glb);
+    assert_eq!(glb_open_edges(&glb), 0, "seam left open");
+    let report = repaired
+        .report
+        .gap_repair
+        .as_ref()
+        .expect("gap repair report");
+    assert!(report.open_edges_before > 0);
+    assert_eq!(report.open_edges_after, 0);
+    assert!(report.points_inserted > 0);
+    // Stitching does not move the box: same extents within the gap.
+    let (min, max) = glb.position_bounds();
+    assert_vec_close(min, [0.0, 0.0, -0.010], 1e-6, "min");
+    assert_vec_close(max, [0.010, 0.01001, 0.0], 1e-6, "max");
+}
+
+/// A gap wider than the limit is a real opening and stays open.
+#[test]
+fn close_gaps_leaves_wider_openings_alone() {
+    let scene = scene_of(vec![solid_fill(box_with_loose_lid(1.0))]);
+    let plain = scene_to_glb(&scene, &SceneGlbOptions::default());
+    let repaired = scene_to_glb(
+        &scene,
+        &SceneGlbOptions {
+            close_gaps: Some(0.05),
+            ..SceneGlbOptions::default()
+        },
+    );
+    assert_eq!(repaired.report.triangle_count, plain.report.triangle_count);
+    assert_eq!(
+        glb_open_edges(&parse_glb(&repaired.glb)),
+        glb_open_edges(&parse_glb(&plain.glb))
+    );
+}
+
+/// A small hole with nothing on the other side (the ends of the Alexis
+/// crescent) is filled when every new edge fits within the limit.
+#[test]
+fn close_gaps_fills_a_small_hole() {
+    let p = |x: f64, y: f64| Vector3::new(x, y, 0.0);
+    // A 10 x 10 plate with a 0.5 x 0.5 hole: four trapezoids around it.
+    let outer = [p(0.0, 0.0), p(10.0, 0.0), p(10.0, 10.0), p(0.0, 10.0)];
+    let inner = [p(4.75, 4.75), p(5.25, 4.75), p(5.25, 5.25), p(4.75, 5.25)];
+    let mut triangles = Vec::new();
+    for side in 0..4 {
+        let next = (side + 1) % 4;
+        triangles.extend(fan(&[outer[side], outer[next], inner[next], inner[side]]));
+    }
+    let scene = scene_of(vec![solid_fill(triangles)]);
+    let small = scene_to_glb(
+        &scene,
+        &SceneGlbOptions {
+            close_gaps: Some(1.0),
+            ..SceneGlbOptions::default()
+        },
+    );
+    // Only the plate's outer rim is left open.
+    assert_eq!(glb_open_edges(&parse_glb(&small.glb)), 4);
+    assert_eq!(small.report.gap_repair.as_ref().unwrap().holes_filled, 1);
+    let too_small = scene_to_glb(
+        &scene,
+        &SceneGlbOptions {
+            close_gaps: Some(0.25),
+            ..SceneGlbOptions::default()
+        },
+    );
+    assert_eq!(glb_open_edges(&parse_glb(&too_small.glb)), 8);
+}
