@@ -3078,6 +3078,109 @@ fn unit(value: Vector3) -> Option<Vector3> {
 mod tests {
     use super::*;
 
+    /// The same body with its edges in the ACIS 4.00 layout, `edge $attrib
+    /// $start_vertex $end_vertex $coedge $curve sense`: no parameter range.
+    /// adekoCAD's window drawings are such files (ODA "ACIS 4.00" SAB).
+    fn with_v400_edges(mut document: SatDocument) -> SatDocument {
+        for record in &mut document.records {
+            if record.is_a("edge") && record.token_pointer(2).is_none() {
+                let tokens = std::mem::take(&mut record.tokens);
+                record.tokens = [0, 1, 3, 5, 6, 7]
+                    .into_iter()
+                    .filter_map(|index| tokens.get(index).cloned())
+                    .collect();
+            }
+        }
+        document
+    }
+
+    #[test]
+    fn v400_edges_resolve_their_vertices_and_curve() {
+        let document = with_v400_edges(crate::entities::acis::primitives::build_box(
+            [1.0, 2.0, 3.0],
+            50.0,
+            0.4,
+            108.0,
+        ));
+        let mut edges = 0;
+        for record in &document.records {
+            let Some(edge) = crate::entities::acis::SatEdge::from_record(record) else {
+                continue;
+            };
+            edges += 1;
+            for vertex in [edge.start_vertex(), edge.end_vertex()] {
+                assert!(
+                    document.resolve(vertex).is_some_and(|r| r.is_a("vertex")),
+                    "vertex pointer of a v400 edge"
+                );
+            }
+            assert!(
+                document
+                    .resolve(edge.curve())
+                    .is_some_and(|r| r.is_a("straight-curve")),
+                "curve pointer of a v400 edge"
+            );
+            assert!(
+                document
+                    .resolve(edge.coedge())
+                    .is_some_and(|r| r.is_a("coedge")),
+                "coedge pointer of a v400 edge"
+            );
+        }
+        assert_eq!(edges, 12);
+    }
+
+    /// Without a parameter range every edge collapsed to one point: a
+    /// rectangle became one triangle, and larger faces became spikes far
+    /// outside the solid (the adekoCAD windows).
+    #[test]
+    fn v400_edges_facet_like_modern_ones() {
+        let area = |triangles: &[Vector3]| -> f64 {
+            triangles
+                .chunks_exact(3)
+                .map(|t| (t[1] - t[0]).cross(&(t[2] - t[0])).length() / 2.0)
+                .sum()
+        };
+        let bounds = |triangles: &[Vector3]| {
+            triangles
+                .iter()
+                .fold(([f64::MAX; 3], [f64::MIN; 3]), |(lo, hi), p| {
+                    (
+                        [lo[0].min(p.x), lo[1].min(p.y), lo[2].min(p.z)],
+                        [hi[0].max(p.x), hi[1].max(p.y), hi[2].max(p.z)],
+                    )
+                })
+        };
+        for (name, document) in [
+            (
+                "box",
+                crate::entities::acis::primitives::build_box([1.0, 2.0, 3.0], 50.0, 0.4, 108.0),
+            ),
+            (
+                "cylinder",
+                crate::entities::acis::primitives::build_cylinder([5.0, -3.0, 2.0], 10.0, 30.0),
+            ),
+        ] {
+            let modern = tessellate(&document);
+            let old = tessellate(&with_v400_edges(document));
+            assert_eq!(
+                old.triangles.len(),
+                modern.triangles.len(),
+                "{name}: triangle count"
+            );
+            let (a, b) = (area(&old.triangles), area(&modern.triangles));
+            assert!((a - b).abs() <= b * 1e-9, "{name}: area {a} vs {b}");
+            let ((lo, hi), (mlo, mhi)) = (bounds(&old.triangles), bounds(&modern.triangles));
+            for k in 0..3 {
+                assert!(
+                    (lo[k] - mlo[k]).abs() < 1e-9 && (hi[k] - mhi[k]).abs() < 1e-9,
+                    "{name}: bounds"
+                );
+            }
+        }
+    }
+
+
     #[test]
     fn full_torus_isoline_curves_are_analytic_and_on_the_surface() {
         let document = crate::entities::acis::primitives::build_torus([0.0; 3], 6.0, 1.5);
