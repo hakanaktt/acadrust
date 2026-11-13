@@ -32,6 +32,10 @@
 //!   never sewn leave cracks along their seams. Holes whose new edges all fit
 //!   within the limit are filled, and remaining open edges are bridged to the
 //!   far side of a crack within the limit. Wider openings stay as they are.
+//! * Parts and assemblies: [`export_document_by_entity`] writes one GLB per
+//!   top-level entity in the drawing's frame, and [`assemble_glb`] places
+//!   such GLBs under a tree of named nodes ([`AssemblyNode`]) so a door or
+//!   drawer group can be moved as one.
 
 use std::collections::{HashMap, HashSet};
 
@@ -44,7 +48,10 @@ use crate::render::{
 };
 use crate::types::{Handle, Vector3};
 
+mod assembly;
 mod repair;
+
+pub use assembly::{assemble_glb, AssemblyError, AssemblyNode};
 
 const GLB_MAGIC: u32 = 0x4654_6C67; // "glTF"
 const GLB_VERSION: u32 = 2;
@@ -249,6 +256,61 @@ pub fn export_compile_options(options: &GlbOptions) -> CompileOptions {
 /// normals, for example) is dropped. A fill whose source cannot be found is
 /// written double-sided.
 pub fn export_document(doc: &CadDocument, options: &GlbOptions) -> GlbExport {
+    let (scene, setup) = compile_for_export(doc, options);
+    let mut dropped = Dropped::default();
+    let mut kept = Vec::new();
+    for fill in &scene.fills {
+        match classify(doc, fill) {
+            Ok(double_sided) => kept.push((fill, double_sided)),
+            Err((label, reason)) => dropped.add(label, reason, fill),
+        }
+    }
+    build(kept, dropped, &setup, &scene.skipped, &scene.fallbacks)
+}
+
+/// As [`export_document`], but one GLB per top-level entity that has faces
+/// (an insert counts as one entity with everything in its block), in the
+/// order the entities are drawn. Every part keeps the drawing's frame: the
+/// same units and `$INSBASE` origin, so parts placed at the origin line up
+/// as in the drawing. Each part's report lists only its own dropped fills;
+/// skipped and fallback entities are left to [`export_document`].
+pub fn export_document_by_entity(
+    doc: &CadDocument,
+    options: &GlbOptions,
+) -> Vec<(Handle, GlbExport)> {
+    let (scene, setup) = compile_for_export(doc, options);
+    let mut parts: Vec<(Handle, Vec<(&Fill, bool)>, Dropped)> = Vec::new();
+    let mut slot: HashMap<Handle, usize> = HashMap::new();
+    for fill in &scene.fills {
+        let handle = fill.source.selection_handle();
+        let index = *slot.entry(handle).or_insert_with(|| {
+            parts.push((handle, Vec::new(), Dropped::default()));
+            parts.len() - 1
+        });
+        match classify(doc, fill) {
+            Ok(double_sided) => parts[index].1.push((fill, double_sided)),
+            Err((label, reason)) => parts[index].2.add(label, reason, fill),
+        }
+    }
+    parts
+        .into_iter()
+        .filter(|(_, kept, _)| !kept.is_empty())
+        .map(|(handle, kept, dropped)| (handle, build(kept, dropped, &setup, &[], &[])))
+        .filter(|(_, part)| part.report.triangle_count > 0)
+        .collect()
+}
+
+/// A point in drawing units as a glTF translation: metres, Y-up, as the
+/// writer places vertices. Use it for [`AssemblyNode::translation`].
+pub fn gltf_translation(point: Vector3, metres_per_unit: f64) -> [f64; 3] {
+    y_up([
+        point.x * metres_per_unit,
+        point.y * metres_per_unit,
+        point.z * metres_per_unit,
+    ])
+}
+
+fn compile_for_export(doc: &CadDocument, options: &GlbOptions) -> (Scene, Setup) {
     let code = options.unit_override.unwrap_or(doc.header.insertion_units);
     let (metres_per_unit, unit) = insunits_metres(code).unwrap_or((0.001, "millimeters"));
     let scene = render::compile(doc, &export_compile_options(options));
@@ -260,27 +322,23 @@ pub fn export_document(doc: &CadDocument, options: &GlbOptions) -> GlbExport {
         chord_tolerance: options.chord_tolerance,
         close_gaps: options.close_gaps,
     };
-    let mut dropped = Dropped::default();
-    let mut kept = Vec::new();
-    for fill in &scene.fills {
-        let kind = doc.get_entity(fill.source.handle).map(render::entity_kind);
-        let label = kind.unwrap_or("unknown");
-        if let Some(reason) = unwritable(fill) {
-            dropped.add(label, reason, fill);
-            continue;
-        }
-        match kind {
-            Some(kind) if SOLID_KINDS.contains(&kind) => kept.push((fill, false)),
-            Some(kind) if MESH_KINDS.contains(&kind) => kept.push((fill, true)),
-            Some(_) => dropped.add(
-                label,
-                "lit fill from an entity that is not a solid or mesh",
-                fill,
-            ),
-            None => kept.push((fill, true)),
-        }
+    (scene, setup)
+}
+
+/// Whether a fill is written double-sided, or why it is dropped (entity
+/// kind label, reason).
+fn classify(doc: &CadDocument, fill: &Fill) -> Result<bool, (&'static str, &'static str)> {
+    let kind = doc.get_entity(fill.source.handle).map(render::entity_kind);
+    let label = kind.unwrap_or("unknown");
+    if let Some(reason) = unwritable(fill) {
+        return Err((label, reason));
     }
-    build(&scene, kept, dropped, &setup)
+    match kind {
+        Some(kind) if SOLID_KINDS.contains(&kind) => Ok(false),
+        Some(kind) if MESH_KINDS.contains(&kind) => Ok(true),
+        Some(_) => Err((label, "lit fill from an entity that is not a solid or mesh")),
+        None => Ok(true),
+    }
 }
 
 /// Write the lit fills of an already compiled `scene` as GLB.
@@ -307,7 +365,7 @@ pub fn scene_to_glb(scene: &Scene, options: &SceneGlbOptions) -> GlbExport {
         let double_sided = options.double_sided_sources.contains(&fill.source.handle);
         kept.push((fill, double_sided));
     }
-    build(scene, kept, dropped, &setup)
+    build(kept, dropped, &setup, &scene.skipped, &scene.fallbacks)
 }
 
 /// Why a fill cannot be written, whatever its source.
@@ -471,7 +529,13 @@ fn box_uv(point: V3, face_normal: V3) -> [f32; 2] {
     [u as f32, v as f32]
 }
 
-fn build(scene: &Scene, kept: Vec<(&Fill, bool)>, dropped: Dropped, setup: &Setup) -> GlbExport {
+fn build(
+    kept: Vec<(&Fill, bool)>,
+    dropped: Dropped,
+    setup: &Setup,
+    skipped: &[SkippedEntity],
+    fallbacks: &[FallbackEntry],
+) -> GlbExport {
     let base = [setup.base_point.x, setup.base_point.y, setup.base_point.z];
     let scale = setup.metres_per_unit;
     let mut primitives: Vec<Primitive> = Vec::new();
@@ -621,8 +685,8 @@ fn build(scene: &Scene, kept: Vec<(&Fill, bool)>, dropped: Dropped, setup: &Setu
         dropped: dropped.into_report(),
         degenerate_triangles: degenerate,
         gap_repair,
-        skipped: scene.skipped.clone(),
-        fallbacks: scene.fallbacks.clone(),
+        skipped: skipped.to_vec(),
+        fallbacks: fallbacks.to_vec(),
     };
     let glb = write_glb(&primitives, &report);
     GlbExport { glb, report }
@@ -872,13 +936,17 @@ fn write_glb(primitives: &[Primitive], report: &ExportReport) -> Vec<u8> {
     }
     node.insert("extras".to_string(), Value::Object(extras));
     root.insert("nodes".to_string(), json!([Value::Object(node)]));
+    glb_container(&Value::Object(root), writer.bin)
+}
 
-    let mut json_bytes =
-        serde_json::to_vec(&Value::Object(root)).expect("glTF JSON is always serializable");
+/// The GLB container: header, JSON chunk padded with spaces, and a BIN chunk
+/// padded with zeros when there is binary data.
+fn glb_container(root: &Value, bin: Vec<u8>) -> Vec<u8> {
+    let mut json_bytes = serde_json::to_vec(root).expect("glTF JSON is always serializable");
     while json_bytes.len() % 4 != 0 {
         json_bytes.push(b' ');
     }
-    let mut bin = writer.bin;
+    let mut bin = bin;
     while bin.len() % 4 != 0 {
         bin.push(0);
     }
