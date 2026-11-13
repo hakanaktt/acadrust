@@ -1437,7 +1437,8 @@ pub fn read_spline(
         }
     }
 
-    if scenario != 1 && !closed && fit_points.len() >= 3 && fit_points.first() == fit_points.last() {
+    if scenario != 1 && !closed && fit_points.len() >= 3 && fit_points.first() == fit_points.last()
+    {
         closed = true;
     }
 
@@ -6550,5 +6551,62 @@ mod wire_transform_tests {
         assert_eq!(wire.translation, Vector3::new(10.0, 20.0, 30.0));
         assert!(wire.has_rotation && !wire.has_reflection && !wire.has_shear);
         assert_eq!(reader.read_bit_long(), 12345, "the next field is intact");
+    }
+
+    /// One wire without a transform, its colour written as `colour`.
+    fn wire_bits(
+        dwg: DwgVersion,
+        dxf: DxfVersion,
+        colour: impl Fn(&mut DwgMergedWriter),
+    ) -> DwgMergedReader {
+        let mut writer = DwgMergedWriter::new(dwg, dxf);
+        writer.write_byte(1); // wire type
+        writer.write_bit_long(7); // selection marker
+        colour(&mut writer);
+        writer.write_bit_long(3); // ACIS index
+        writer.write_bit_long(2); // two points
+        writer.write_3bit_double(Vector3::new(1.0, 2.0, 3.0));
+        writer.write_3bit_double(Vector3::new(4.0, 5.0, 6.0));
+        writer.write_bit(false); // no transform
+        writer.write_bit_long(12345); // whatever follows the wire
+        let data = writer.merge();
+        let start = writer.handle_start_bits();
+        DwgMergedReader::new(data, dxf, start)
+    }
+
+    /// From R2004 on the wire colour is a BL (BS before; LibreDWG
+    /// `WIRESTRUCT_fields`). ByLayer, 256, then takes a full 32-bit long, and
+    /// reading it as BS left half of it to the next field: 24 R2013 adekoCAD
+    /// hinge drawings failed with "Invalid DWG array count". Colours below
+    /// 256 encode the same either way, which is why R2018 solids read.
+    #[test]
+    fn wire_colour_is_a_bit_long_from_r2004() {
+        for (dwg, dxf) in [
+            (DwgVersion::AC18, DxfVersion::AC1018),
+            (DwgVersion::AC24, DxfVersion::AC1027),
+            (DwgVersion::AC24, DxfVersion::AC1032),
+        ] {
+            let mut reader = wire_bits(dwg, dxf, |w| w.write_bit_long(256));
+            let wire = read_wire(&mut reader);
+            assert_eq!(wire.color, Color::ByLayer, "{dxf:?}");
+            assert_eq!(wire.acis_index, 3, "{dxf:?}");
+            assert_eq!(
+                wire.points,
+                vec![Vector3::new(1.0, 2.0, 3.0), Vector3::new(4.0, 5.0, 6.0)],
+                "{dxf:?}"
+            );
+            assert_eq!(reader.read_bit_long(), 12345, "{dxf:?}: next field");
+        }
+    }
+
+    #[test]
+    fn wire_colour_is_a_bit_short_before_r2004() {
+        let mut reader = wire_bits(DwgVersion::AC15, DxfVersion::AC1015, |w| {
+            w.write_bit_short(256)
+        });
+        let wire = read_wire(&mut reader);
+        assert_eq!(wire.color, Color::ByLayer);
+        assert_eq!(wire.acis_index, 3);
+        assert_eq!(reader.read_bit_long(), 12345, "next field");
     }
 }
