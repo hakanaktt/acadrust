@@ -6507,3 +6507,45 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod wire_transform_tests {
+    use super::*;
+    use crate::io::dwg::dwg_stream_writers::merged_writer::DwgMergedWriter;
+    use crate::io::dwg::dwg_version::DwgVersion;
+    use crate::types::DxfVersion;
+
+    /// A 3DSOLID wire with a transform stores its scale as one BD, as
+    /// AutoCAD writes it. Reading three BDs there ate the next wire's bits;
+    /// real R2018 solids with an isoline cache then failed with "Invalid DWG
+    /// array count".
+    #[test]
+    fn wire_transform_scale_is_a_single_double() {
+        let mut writer = DwgMergedWriter::new(DwgVersion::AC24, DxfVersion::AC1032);
+        writer.write_byte(1); // wire type
+        writer.write_bit_long(7); // selection marker
+        writer.write_bit_short(256); // colour
+        writer.write_bit_long(3); // ACIS index
+        writer.write_bit_long(1); // one point
+        writer.write_3bit_double(Vector3::new(1.0, 2.0, 3.0));
+        writer.write_bit(true); // transform present
+        writer.write_3bit_double(Vector3::UNIT_X);
+        writer.write_3bit_double(Vector3::UNIT_Y);
+        writer.write_3bit_double(Vector3::UNIT_Z);
+        writer.write_3bit_double(Vector3::new(10.0, 20.0, 30.0));
+        writer.write_bit_double(2.5); // scale
+        writer.write_bit(true); // rotation
+        writer.write_bit(false); // reflection
+        writer.write_bit(false); // shear
+        writer.write_bit_long(12345); // whatever follows the wire
+        let data = writer.merge();
+        let start = writer.handle_start_bits();
+        let mut reader = DwgMergedReader::new(data, DxfVersion::AC1032, start);
+
+        let wire = read_wire(&mut reader);
+        assert_eq!(wire.scale, Vector3::new(2.5, 2.5, 2.5));
+        assert_eq!(wire.translation, Vector3::new(10.0, 20.0, 30.0));
+        assert!(wire.has_rotation && !wire.has_reflection && !wire.has_shear);
+        assert_eq!(reader.read_bit_long(), 12345, "the next field is intact");
+    }
+}

@@ -6109,3 +6109,60 @@ mod tests {
         assert_eq!(cell_main_stream(DxfVersion::AC1015, &cell), r.to_bytes_snapshot());
     }
 }
+
+#[cfg(test)]
+mod wire_transform_tests {
+    use super::*;
+    use crate::document::CadDocument;
+    use crate::entities::solid3d::{Wire, WireType};
+    use crate::io::dwg::dwg_stream_writers::bit_writer::DwgBitWriter;
+    use crate::io::dwg::DwgVersion;
+    use crate::types::DxfVersion;
+
+    /// The wire transform's scale is one BD in DWG (see the reader test of
+    /// the same name). Writing three BDs produced records AutoCAD and this
+    /// crate's own reader cannot follow.
+    #[test]
+    fn wire_transform_scale_is_written_as_one_double() {
+        let doc = CadDocument::with_version(DxfVersion::AC1032);
+        let mut w = DwgObjectWriter::new(&doc).unwrap();
+        let mut wire = Wire::new();
+        wire.wire_type = WireType::from(1u8);
+        wire.selection_marker = 7;
+        wire.color = Color::ByLayer;
+        wire.acis_index = 3;
+        wire.points = vec![Vector3::new(1.0, 2.0, 3.0)];
+        wire.has_transform = true;
+        wire.x_axis = Vector3::UNIT_X;
+        wire.y_axis = Vector3::UNIT_Y;
+        wire.z_axis = Vector3::UNIT_Z;
+        wire.translation = Vector3::new(10.0, 20.0, 30.0);
+        wire.scale = Vector3::new(2.5, 2.5, 2.5);
+        wire.has_rotation = true;
+        w.write_wire(&wire);
+
+        let mut expected = DwgBitWriter::new(
+            DwgVersion::from_dxf_version(DxfVersion::AC1032).unwrap(),
+            DxfVersion::AC1032,
+        );
+        expected.write_byte(1);
+        expected.write_bit_long(7);
+        expected.write_bit_short(256);
+        expected.write_bit_long(3);
+        expected.write_bit_long(1);
+        expected.write_3bit_double(Vector3::new(1.0, 2.0, 3.0));
+        expected.write_bit(true);
+        expected.write_3bit_double(Vector3::UNIT_X);
+        expected.write_3bit_double(Vector3::UNIT_Y);
+        expected.write_3bit_double(Vector3::UNIT_Z);
+        expected.write_3bit_double(Vector3::new(10.0, 20.0, 30.0));
+        expected.write_bit_double(2.5);
+        expected.write_bit(true);
+        expected.write_bit(false);
+        expected.write_bit(false);
+        assert_eq!(
+            w.writer.main().to_bytes_snapshot(),
+            expected.to_bytes_snapshot()
+        );
+    }
+}
