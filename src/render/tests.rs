@@ -3626,12 +3626,15 @@ fn explicit_chord_tolerance_applies_to_trimmed_spheres() {
     use crate::entities::acis::Sense;
     let rings = vec![vec![sphere_latitude(2.4, false)]];
     let sat = sphere_face_with_trims(&rings, Sense::Forward);
+    // 0.004 is 0.1 % of the radius: the old cap made every request this fine.
     let fine = super::tess::tessellate_with_tolerance(&sat, Some(0.004));
-    let coarse = super::tess::tessellate_with_tolerance(&sat, Some(0.05));
+    // Coarse, yet inside the 0.03 sag that `sphere_mesh_area_and_centroid`
+    // allows for this sphere.
+    let coarse = super::tess::tessellate_with_tolerance(&sat, Some(0.025));
     let (fine_count, coarse_count) = (fine.triangles.len() / 3, coarse.triangles.len() / 3);
     assert!(
         coarse_count * 3 < fine_count,
-        "tolerance 0.05 gave {coarse_count} triangles, 0.004 gave {fine_count}"
+        "tolerance 0.025 gave {coarse_count} triangles, 0.004 gave {fine_count}"
     );
     let (area, _) = sphere_mesh_area_and_centroid(&coarse, false);
     let expected = std::f64::consts::TAU * 4.0 * (4.0 - 2.4);

@@ -62,6 +62,10 @@ struct Placement {
     linear: Matrix3,
     normal_map: Matrix3,
     translation: Vector3,
+    /// The caller asked for this chord tolerance. Faces then use it as
+    /// given; a derived tolerance is also capped relative to each curved
+    /// face's radius, which the renderer relies on.
+    explicit_tolerance: bool,
 }
 
 impl Placement {
@@ -94,6 +98,7 @@ impl Placement {
             linear,
             normal_map,
             translation: Vector3::new(translation[0], translation[1], translation[2]),
+            explicit_tolerance: false,
         }
     }
 
@@ -164,9 +169,12 @@ pub(crate) fn tessellate_with_tolerance(
     document: &SatDocument,
     tolerance: Option<f64>,
 ) -> Tessellation {
-    let place = Placement::from_document(document);
+    let mut place = Placement::from_document(document);
     let tolerance = match tolerance {
-        Some(value) if value.is_finite() && value > 0.0 => value.max(1e-6),
+        Some(value) if value.is_finite() && value > 0.0 => {
+            place.explicit_tolerance = true;
+            value.max(1e-6)
+        }
         _ => model_tolerance(document, &place),
     };
     let mut edges = HashMap::<usize, Vec<Vector3>>::new();
@@ -1203,7 +1211,11 @@ fn facet_cone(
     tess: &mut Tessellation,
 ) {
     let frame = ConeFrame::from_surface(cone, place);
-    let tolerance = tolerance.min(frame.major.length().max(frame.minor.length()) * 0.001);
+    let tolerance = if place.explicit_tolerance {
+        tolerance
+    } else {
+        tolerance.min(frame.major.length().max(frame.minor.length()) * 0.001)
+    };
     let mut rings = Vec::new();
     let mut apices = Vec::new();
     for loop_ in loops {
@@ -1583,7 +1595,11 @@ fn facet_sphere(
         .map(|value| value * value)
         .sum::<f64>()
         .sqrt();
-    let tolerance = tolerance.min(radius * placement_stretch * 0.001);
+    let tolerance = if place.explicit_tolerance {
+        tolerance
+    } else {
+        tolerance.min(radius * placement_stretch * 0.001)
+    };
     let step = chord_step(radius * placement_stretch, tolerance);
     let columns = (TAU / step).ceil().max(8.0) as usize;
     let rows = (PI / step).ceil().max(4.0) as usize;
@@ -1692,7 +1708,11 @@ fn facet_trimmed_sphere(
         .iter()
         .map(|row| row.iter().map(|value| value * value).sum::<f64>().sqrt())
         .fold(0.0_f64, f64::max);
-    let tolerance = tolerance.min(radius * stretch * 0.001);
+    let tolerance = if place.explicit_tolerance {
+        tolerance
+    } else {
+        tolerance.min(radius * stretch * 0.001)
+    };
 
     // A stereographic chart centered on the trim avoids the sphere's
     // longitude seam and remains regular at either original pole.
