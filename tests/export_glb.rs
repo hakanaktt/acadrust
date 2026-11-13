@@ -1276,6 +1276,67 @@ fn close_gaps_leaves_wider_openings_alone() {
     );
 }
 
+/// The outline of a small face is a loop of open edges too, but it is not a
+/// hole: filling it would lay the face's own back over it (the screws and
+/// rails, whose faces are unsewn and smaller than the limit).
+#[test]
+fn close_gaps_leaves_a_small_face_alone() {
+    let p = |x: f64, y: f64| Vector3::new(x, y, 0.0);
+    let face = fan(&[p(0.0, 0.0), p(1.0, 0.0), p(1.0, 1.0), p(0.0, 1.0)]);
+    let scene = scene_of(vec![solid_fill(face)]);
+    let repaired = scene_to_glb(
+        &scene,
+        &SceneGlbOptions {
+            close_gaps: Some(2.0),
+            ..SceneGlbOptions::default()
+        },
+    );
+    assert_eq!(repaired.report.triangle_count, 2);
+    let report = repaired.report.gap_repair.as_ref().unwrap();
+    assert_eq!(report.holes_filled, 0);
+    assert_eq!(report.open_edges_after, 4);
+}
+
+/// A thread is thousands of tiny unsewn faces within one limit of each
+/// other (Screw 4x30: 191,677 open edges in one solid). The repair must not
+/// compare every open edge with every other one.
+#[test]
+fn close_gaps_stays_fast_on_many_unsewn_faces() {
+    // 80 x 80 separate 0.1 mm squares, each shrunk by 1 micron so no two
+    // share a point: 25,600 open edges, every one next to a crack.
+    let mut triangles = Vec::new();
+    for i in 0..80 {
+        for j in 0..80 {
+            let (x, y) = (i as f64 * 0.1, j as f64 * 0.1);
+            let p = |dx: f64, dy: f64| Vector3::new(x + dx, y + dy, 0.0);
+            triangles.extend(fan(&[
+                p(0.001, 0.001),
+                p(0.099, 0.001),
+                p(0.099, 0.099),
+                p(0.001, 0.099),
+            ]));
+        }
+    }
+    let scene = scene_of(vec![solid_fill(triangles)]);
+    let (done, wait) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let repaired = scene_to_glb(
+            &scene,
+            &SceneGlbOptions {
+                close_gaps: Some(2.0),
+                ..SceneGlbOptions::default()
+            },
+        );
+        let _ = done.send(repaired.report.gap_repair.unwrap());
+    });
+    let report = wait
+        .recv_timeout(std::time::Duration::from_secs(30))
+        .expect("gap repair took longer than 30 s");
+    assert_eq!(report.open_edges_before, 4 * 80 * 80);
+    assert_eq!(report.holes_filled, 0);
+    assert!(report.edges_bridged > 0);
+}
+
 /// A small hole with nothing on the other side (the ends of the Alexis
 /// crescent) is filled when every new edge fits within the limit.
 #[test]
