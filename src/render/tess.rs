@@ -362,6 +362,66 @@ fn loop_polyline(
 /// parameter triangulator. This keeps every trimmed spline face on the exact
 /// same sampled boundary as adjacent faces, while the p-curves provide the
 /// surface parameters needed to evaluate the interior.
+/// Which p-curve segments of one loop to reverse so that each starts where
+/// the previous one ends. `segments` holds each coedge's p-curve samples in
+/// stored order and whether the coedge is reversed.
+///
+/// The coedge sense alone is tried first and kept when it already closes the
+/// loop. Otherwise the first segment is tried both ways and each following
+/// segment takes the orientation whose start is nearest the previous end;
+/// the choice with the smaller total gap wins.
+fn parameter_segment_flips(segments: &[(Vec<(f64, f64)>, Vec<Vector3>, bool)]) -> Vec<bool> {
+    let ends = |index: usize, flip: bool| {
+        let uv = &segments[index].0;
+        let (first, last) = (uv[0], uv[uv.len() - 1]);
+        if flip {
+            (last, first)
+        } else {
+            (first, last)
+        }
+    };
+    let gap = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs().max((a.1 - b.1).abs());
+    let total_gap = |flips: &[bool]| {
+        (0..flips.len())
+            .map(|index| {
+                let next = (index + 1) % flips.len();
+                gap(ends(index, flips[index]).1, ends(next, flips[next]).0)
+            })
+            .sum::<f64>()
+    };
+    let by_sense: Vec<bool> = segments.iter().map(|segment| segment.2).collect();
+    let scale = segments
+        .iter()
+        .flat_map(|segment| segment.0.iter())
+        .fold(0.0f64, |scale, (u, v)| scale.max(u.abs()).max(v.abs()))
+        .max(1.0);
+    let sense_gap = total_gap(&by_sense);
+    if segments.len() < 3 || sense_gap <= scale * 1e-9 {
+        return by_sense;
+    }
+    let greedy = |first: bool| {
+        let mut flips = vec![first];
+        for index in 1..segments.len() {
+            let previous_end = ends(index - 1, flips[index - 1]).1;
+            let keep = gap(ends(index, false).0, previous_end);
+            let turn = gap(ends(index, true).0, previous_end);
+            flips.push(turn < keep);
+        }
+        flips
+    };
+    let (forward, backward) = (greedy(false), greedy(true));
+    let best = if total_gap(&forward) <= total_gap(&backward) {
+        forward
+    } else {
+        backward
+    };
+    if total_gap(&best) < sense_gap {
+        best
+    } else {
+        by_sense
+    }
+}
+
 fn spline_face_parameters(
     document: &SatDocument,
     face: &SatFace<'_>,
@@ -374,8 +434,7 @@ fn spline_face_parameters(
         let loop_ = SatLoop::from_record(loop_record)?;
         let start = loop_.first_coedge();
         let mut cursor = start;
-        let mut parameter_ring: Vec<(f64, f64)> = Vec::new();
-        let mut boundary_ring: Vec<Vector3> = Vec::new();
+        let mut segments: Vec<(Vec<(f64, f64)>, Vec<Vector3>, bool)> = Vec::new();
         let mut guard = 0;
         while !cursor.is_null() && guard < 256 {
             let coedge_record = document.resolve(cursor)?;
@@ -387,16 +446,33 @@ fn spline_face_parameters(
             }
             let pcurve_record = document.resolve(coedge.pcurve())?;
             let pcurve = SatPCurve::from_record(pcurve_record)?;
-            let mut uv = pcurve.sample_in(document, edge_points.len().saturating_sub(1).max(1));
+            let uv = pcurve.sample_in(document, edge_points.len().saturating_sub(1).max(1));
             if uv.len() < 2 || uv.len() != edge_points.len() {
                 return None;
             }
             let mut boundary = edge_points.clone();
-            // Edge samples are oriented from the edge's start vertex. A
-            // reversed coedge walks both the 3-D edge and its p-curve back.
-            if coedge.sense() == Sense::Reversed {
-                uv.reverse();
+            // Edge samples are oriented from the edge's start vertex, so a
+            // reversed coedge walks the 3-D edge back.
+            let reversed = coedge.sense() == Sense::Reversed;
+            if reversed {
                 boundary.reverse();
+            }
+            segments.push((uv, boundary, reversed));
+            cursor = coedge.next();
+            if cursor == start {
+                break;
+            }
+            guard += 1;
+        }
+        // P-curves are stored in edge direction by some writers and in
+        // coedge direction by others, so their order comes from continuity
+        // around the loop rather than from the coedge sense alone.
+        let flips = parameter_segment_flips(&segments);
+        let mut parameter_ring: Vec<(f64, f64)> = Vec::new();
+        let mut boundary_ring: Vec<Vector3> = Vec::new();
+        for ((mut uv, mut boundary, _), flip) in segments.into_iter().zip(flips) {
+            if flip {
+                uv.reverse();
             }
             if parameter_ring
                 .last()
@@ -410,11 +486,6 @@ fn spline_face_parameters(
             }
             parameter_ring.extend(uv);
             boundary_ring.extend(boundary);
-            cursor = coedge.next();
-            if cursor == start {
-                break;
-            }
-            guard += 1;
         }
         if parameter_ring.len() >= 2
             && parameter_ring
