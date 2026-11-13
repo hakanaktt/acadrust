@@ -36,6 +36,10 @@ pub(crate) struct Tessellation {
     pub surface: Option<super::scene::CurvedSurface>,
     /// Number of faces visited. Used to decide whether `surface` covers the mesh.
     face_count: u32,
+    /// Triangle index range of each faceted face, in order, and whether its
+    /// normals are estimated from spline derivatives. `orient_triangles`
+    /// orients each range as one surface.
+    face_ranges: Vec<(usize, usize, bool)>,
 }
 
 impl Tessellation {
@@ -49,6 +53,7 @@ impl Tessellation {
             isoline_curves: Vec::new(),
             surface: None,
             face_count: 0,
+            face_ranges: Vec::new(),
         }
     }
 }
@@ -188,7 +193,13 @@ pub(crate) fn tessellate_with_tolerance(
         let Some(face) = SatFace::from_record(record) else {
             continue;
         };
+        let first = tess.triangles.len() / 3;
         facet_face(document, &face, &edges, &place, tolerance, &mut tess);
+        let derivative_normals = document
+            .resolve(face.surface())
+            .is_some_and(|surface| SatSplineSurface::from_record(surface).is_some());
+        tess.face_ranges
+            .push((first, tess.triangles.len() / 3, derivative_normals));
     }
     orient_triangles(&mut tess);
     // A surface descriptor stands in for the whole triangle fill. Only trust it
@@ -203,19 +214,195 @@ pub(crate) fn tessellate_with_tolerance(
 /// loops may be listed in either direction, and a mixed winding makes a
 /// double-sided conceptual pass shade alternating triangles as if they were
 /// back faces.
+///
+/// Faces with exact normals (planes, cones, spheres, tori) orient each
+/// triangle by its own normals, which also turns a folded triangle back.
+///
+/// Spline faces estimate normals from derivatives, and a few of those point
+/// the wrong way (collapsed corners, patch borders). Flipping their triangles
+/// one by one broke the winding against the neighbours, so a spline face is
+/// oriented by connectivity instead: triangles that share an edge are made
+/// to wind the same way, and each connected patch takes the direction its
+/// normals agree with as a whole, weighted by area. A normal that still
+/// opposes its triangle is then replaced by the triangle's own normal where
+/// the triangle lies the same way as its neighbours.
+///
+/// Without recorded face ranges, all triangles count as one spline face.
 fn orient_triangles(tess: &mut Tessellation) {
-    for (triangle, normals) in tess
-        .triangles
-        .chunks_exact_mut(3)
-        .zip(tess.normals.chunks_exact_mut(3))
-    {
-        let geometric = (triangle[1] - triangle[0]).cross(&(triangle[2] - triangle[0]));
-        let normal = normals[0] + normals[1] + normals[2];
-        if geometric.dot(&normal) < 0.0 {
-            triangle.swap(1, 2);
-            normals.swap(1, 2);
+    let count = tess.triangles.len() / 3;
+    let ranges = if tess.face_ranges.is_empty() {
+        vec![(0, count, true)]
+    } else {
+        tess.face_ranges.clone()
+    };
+    for (first, last, derivative_normals) in ranges {
+        let (first, last) = (first.min(count), last.min(count));
+        if !derivative_normals {
+            for index in first..last {
+                let triangle = &mut tess.triangles[index * 3..index * 3 + 3];
+                let normals = &mut tess.normals[index * 3..index * 3 + 3];
+                let geometric = (triangle[1] - triangle[0]).cross(&(triangle[2] - triangle[0]));
+                if geometric.dot(&(normals[0] + normals[1] + normals[2])) < 0.0 {
+                    triangle.swap(1, 2);
+                    normals.swap(1, 2);
+                }
+            }
+            continue;
+        }
+        let flips = consistent_face_flips(
+            &tess.triangles[first * 3..last * 3],
+            &tess.normals[first * 3..last * 3],
+        );
+        for (offset, flip) in flips.into_iter().enumerate() {
+            if flip {
+                let index = first + offset;
+                tess.triangles[index * 3..index * 3 + 3].swap(1, 2);
+                tess.normals[index * 3..index * 3 + 3].swap(1, 2);
+            }
+        }
+        repair_opposing_normals(
+            &tess.triangles[first * 3..last * 3],
+            &mut tess.normals[first * 3..last * 3],
+        );
+    }
+}
+
+/// Replace vertex normals that oppose their triangle when the triangle lies
+/// the same way as its edge neighbours: then the geometry is right and the
+/// normal is a bad derivative. A triangle that opposes its neighbours is a
+/// fold in the triangulation; its normals are the surface's and stay.
+fn repair_opposing_normals(triangles: &[Vector3], normals: &mut [Vector3]) {
+    let count = triangles.len() / 3;
+    let own: Vec<Option<Vector3>> = (0..count)
+        .map(|index| {
+            let triangle = &triangles[index * 3..index * 3 + 3];
+            unit((triangle[1] - triangle[0]).cross(&(triangle[2] - triangle[0])))
+        })
+        .collect();
+    let needs_repair: Vec<usize> = (0..count)
+        .filter(|&index| {
+            own[index].is_some_and(|own| {
+                normals[index * 3..index * 3 + 3]
+                    .iter()
+                    .any(|normal| normal.dot(&own) < 0.0)
+            })
+        })
+        .collect();
+    if needs_repair.is_empty() {
+        return;
+    }
+    let key = |point: Vector3| [point.x.to_bits(), point.y.to_bits(), point.z.to_bits()];
+    let mut by_edge: HashMap<([u64; 3], [u64; 3]), Vec<usize>> = HashMap::new();
+    for index in 0..count {
+        for side in 0..3 {
+            let (a, b) = (
+                key(triangles[index * 3 + side]),
+                key(triangles[index * 3 + (side + 1) % 3]),
+            );
+            by_edge
+                .entry(if a < b { (a, b) } else { (b, a) })
+                .or_default()
+                .push(index);
         }
     }
+    for index in needs_repair {
+        let Some(own_normal) = own[index] else {
+            continue;
+        };
+        let mut neighbours = Vector3::ZERO;
+        for side in 0..3 {
+            let (a, b) = (
+                key(triangles[index * 3 + side]),
+                key(triangles[index * 3 + (side + 1) % 3]),
+            );
+            let edge = if a < b { (a, b) } else { (b, a) };
+            for &other in by_edge.get(&edge).map(Vec::as_slice).unwrap_or(&[]) {
+                if other != index {
+                    if let Some(normal) = own[other] {
+                        neighbours = neighbours + normal;
+                    }
+                }
+            }
+        }
+        // No neighbours to judge by: trust the triangle's own orientation.
+        if neighbours.length_squared() > 1e-24 && neighbours.dot(&own_normal) <= 0.0 {
+            continue;
+        }
+        for normal in &mut normals[index * 3..index * 3 + 3] {
+            if normal.dot(&own_normal) < 0.0 {
+                *normal = own_normal;
+            }
+        }
+    }
+}
+
+/// Which triangles of one face to flip so that edge-connected triangles wind
+/// the same way and each connected patch agrees with its normals overall.
+fn consistent_face_flips(triangles: &[Vector3], normals: &[Vector3]) -> Vec<bool> {
+    let count = triangles.len() / 3;
+    let key = |point: Vector3| [point.x.to_bits(), point.y.to_bits(), point.z.to_bits()];
+    // Directed edge -> triangles that contain it in that direction.
+    let mut directed: HashMap<([u64; 3], [u64; 3]), Vec<usize>> = HashMap::new();
+    for index in 0..count {
+        for side in 0..3 {
+            let a = key(triangles[index * 3 + side]);
+            let b = key(triangles[index * 3 + (side + 1) % 3]);
+            directed.entry((a, b)).or_default().push(index);
+        }
+    }
+    let agreement = |index: usize| {
+        let triangle = &triangles[index * 3..index * 3 + 3];
+        let geometric = (triangle[1] - triangle[0]).cross(&(triangle[2] - triangle[0]));
+        geometric.dot(&(normals[index * 3] + normals[index * 3 + 1] + normals[index * 3 + 2]))
+    };
+    // `relative[t]`: flip t relative to its patch's seed.
+    let mut relative: Vec<Option<bool>> = vec![None; count];
+    let mut flips = vec![false; count];
+    for seed in 0..count {
+        if relative[seed].is_some() {
+            continue;
+        }
+        relative[seed] = Some(false);
+        let mut patch = vec![seed];
+        let mut cursor = 0;
+        while cursor < patch.len() {
+            let current = patch[cursor];
+            cursor += 1;
+            let flipped = relative[current].unwrap();
+            for side in 0..3 {
+                let mut a = key(triangles[current * 3 + side]);
+                let mut b = key(triangles[current * 3 + (side + 1) % 3]);
+                if flipped {
+                    std::mem::swap(&mut a, &mut b);
+                }
+                // A neighbour that winds consistently holds (b, a) unflipped,
+                // or (a, b) when it is itself flipped.
+                for (edge, flip_neighbour) in [((b, a), false), ((a, b), true)] {
+                    for &other in directed.get(&edge).map(Vec::as_slice).unwrap_or(&[]) {
+                        if other != current && relative[other].is_none() {
+                            relative[other] = Some(flip_neighbour);
+                            patch.push(other);
+                        }
+                    }
+                }
+            }
+        }
+        let score: f64 = patch
+            .iter()
+            .map(|&index| {
+                let value = agreement(index);
+                if relative[index].unwrap() {
+                    -value
+                } else {
+                    value
+                }
+            })
+            .sum();
+        for &index in &patch {
+            flips[index] = relative[index].unwrap() ^ (score < 0.0);
+        }
+    }
+    flips
 }
 
 fn facet_face(
