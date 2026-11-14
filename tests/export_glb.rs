@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use acadrust::entities::acis::primitives;
 use acadrust::entities::{
-    AcisData, BoundaryEdge, BoundaryPath, EntityType, Hatch, Insert, Line, PolyfaceMesh,
+    AcisData, BoundaryEdge, BoundaryPath, EntityType, Face3D, Hatch, Insert, Line, PolyfaceMesh,
     PolylineEdge, Solid3D, Text,
 };
 use acadrust::io::export::gltf::{
@@ -1799,4 +1799,103 @@ fn material_xdata_is_ignored_without_the_option() {
         .materials
         .iter()
         .all(|material| material.adeko_material.is_none()));
+}
+
+// ---------------------------------------------------------------- 3DFACE
+
+/// Millimetre drawing of loose 3D faces, as mirror and furniture models
+/// are built.
+///
+/// | Face | Layer | Corners | Triangles |
+/// |------|-------|---------|-----------|
+/// | upright quad 100 x 200 in x-z, fourth edge invisible | Glass (ACI 4) | 4 | 2 |
+/// | triangle (fourth corner = third) | Glass | 3 | 1 |
+/// | quad tagged ADE_MATERIAL "Ayna" | Glass | 4 | 2 |
+/// | collapsed face, all corners on one point | Glass | 4 | 0 |
+fn loose_faces() -> CadDocument {
+    let mut doc = CadDocument::new();
+    doc.header.insertion_units = 4;
+    add_layer(&mut doc, "Glass", Color::Index(4));
+    let point = Vector3::new;
+    let mut quad = Face3D::new(
+        point(0.0, 0.0, 0.0),
+        point(100.0, 0.0, 0.0),
+        point(100.0, 0.0, 200.0),
+        point(0.0, 0.0, 200.0),
+    );
+    quad.invisible_edges.set_fourth_invisible(true);
+    quad.common.layer = "Glass".to_string();
+    doc.add_entity(EntityType::Face3D(quad)).unwrap();
+
+    let mut triangle = Face3D::triangle(
+        point(200.0, 0.0, 0.0),
+        point(300.0, 0.0, 0.0),
+        point(200.0, 0.0, 100.0),
+    );
+    triangle.common.layer = "Glass".to_string();
+    doc.add_entity(EntityType::Face3D(triangle)).unwrap();
+
+    let mut tagged = Face3D::new(
+        point(400.0, 0.0, 0.0),
+        point(500.0, 0.0, 0.0),
+        point(500.0, 50.0, 0.0),
+        point(400.0, 50.0, 0.0),
+    );
+    tagged.common.layer = "Glass".to_string();
+    named(&mut tagged.common, "ADE_MATERIAL", "Ayna");
+    doc.add_entity(EntityType::Face3D(tagged)).unwrap();
+
+    let p = point(600.0, 0.0, 0.0);
+    let mut collapsed = Face3D::new(p, p, p, p);
+    collapsed.common.layer = "Glass".to_string();
+    doc.add_entity(EntityType::Face3D(collapsed)).unwrap();
+    doc
+}
+
+#[test]
+fn face3d_entities_are_written_as_double_sided_triangles() {
+    let (export, glb) = run_export(&loose_faces(), &GlbOptions::default());
+    assert_eq!(
+        export.report.triangle_count, 5,
+        "2 + 1 + 2, the collapsed face adds none"
+    );
+    assert!(
+        export.report.dropped.iter().all(|d| d.kind != "Face3D"),
+        "no 3DFACE is dropped: {:?}",
+        export.report.dropped
+    );
+    let materials = glb.materials_by_name();
+    assert_eq!(
+        materials["Glass"]["doubleSided"], true,
+        "3DFACE winding is not reliable"
+    );
+    assert_eq!(glb.triangles_named("Glass"), 5);
+
+    // Every normal is a unit vector perpendicular to its face: the upright
+    // faces lie in the drawing's x-z plane, so glTF z; the tagged one is
+    // flat, so glTF y.
+    let primitive = glb.primitive_named("Glass");
+    let normals = glb.floats(primitive["attributes"]["NORMAL"].as_u64().unwrap(), 3);
+    for normal in &normals {
+        let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+        assert!((length - 1.0).abs() < 1e-5, "unit normal {normal:?}");
+        assert!(
+            normal[0].abs() < 1e-5 && (normal[1].abs() > 0.99999 || normal[2].abs() > 0.99999),
+            "face normal {normal:?}"
+        );
+    }
+    let (min, max) = glb.position_bounds();
+    assert_vec_close(min, [0.0, 0.0, -0.05], 1e-6, "min");
+    assert_vec_close(max, [0.5, 0.2, 0.0], 1e-6, "max");
+}
+
+#[test]
+fn face3d_entities_take_material_names_from_xdata() {
+    let (export, glb) = run_export(&loose_faces(), &material_xdata(&["ADE_MATERIAL"]));
+    assert_eq!(export.report.triangle_count, 5);
+    assert_eq!(glb.triangles_named("Glass"), 3);
+    assert_eq!(glb.triangles_named("Ayna"), 2);
+    let materials = glb.materials_by_name();
+    assert_eq!(materials["Ayna"]["extras"]["adekoMaterial"], "Ayna");
+    assert_eq!(materials["Ayna"]["doubleSided"], true);
 }
