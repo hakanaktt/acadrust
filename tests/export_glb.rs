@@ -19,6 +19,7 @@ use acadrust::io::import::gltf::GltfImporter;
 use acadrust::render::{compile, CompileOptions, StandardVisualStyle, VisualStyleRequest};
 use acadrust::tables::{BlockRecord, Layer, TableEntry};
 use acadrust::types::{Color, Transparency, Vector2, Vector3};
+use acadrust::xdata::{ExtendedDataRecord, XDataValue};
 use acadrust::CadDocument;
 use serde_json::Value;
 
@@ -1539,4 +1540,260 @@ fn assembly_rejects_a_part_that_is_not_a_glb() {
         ..AssemblyNode::default()
     };
     assert!(assemble_glb(&root).is_err());
+}
+
+// ------------------------------------------------- material names from XDATA
+
+/// An XDATA record for `app`, the way adekoCAD tags a material.
+fn tag(common: &mut acadrust::entities::EntityCommon, app: &str, values: Vec<XDataValue>) {
+    let mut record = ExtendedDataRecord::new(app);
+    for value in values {
+        record.add_value(value);
+    }
+    common.extended_data.add_record(record);
+}
+
+fn named(common: &mut acadrust::entities::EntityCommon, app: &str, name: &str) {
+    tag(common, app, vec![XDataValue::String(name.to_string())]);
+}
+
+fn add_block(doc: &mut CadDocument, name: &str) -> acadrust::types::Handle {
+    let mut record = BlockRecord::new(name);
+    let block = doc.allocate_handle();
+    record.set_handle(block);
+    doc.block_records.add(record).unwrap();
+    block
+}
+
+/// A 100 mm box (12 triangles) with its low corner at `x`.
+fn cube(x: f64, layer: &str) -> Solid3D {
+    solid(
+        primitives::build_box([x + 50.0, 50.0, 50.0], 100.0, 100.0, 100.0),
+        layer,
+    )
+}
+
+/// Millimetre drawing of tagged parts.
+///
+/// | Part | Layer (colour) | XDATA | Expected material |
+/// |------|----------------|-------|-------------------|
+/// | box at x 0 | Steel (ACI 1) | ADE_MATERIAL "inox2" | inox2 |
+/// | box at x 200 | Steel (ACI 1) | ADE_MATERIAL "Steel Glossy" | Steel Glossy |
+/// | box at x 400 | Steel (ACI 1) | none | Steel (untagged) |
+/// | box at x 600 | Trim (ACI 3) | ADE_MATERIAL "inox2" | inox2 (merged) |
+/// | insert of BLACK at x 800, block box untagged | Steel | insert: "Smeg_parlak_siyah_renk" | Smeg_parlak_siyah_renk |
+/// | insert of OWN at x 1000, block box "Teka_beyaz" | Steel | insert: "ignored" | Teka_beyaz |
+/// | box at x 1200 | Steel | OTHER_APP: int, then "Bej Kahve" | Bej Kahve (second app) |
+/// | box at x 1400 | Steel | ADE_MATERIAL "  " (blank), OTHER_APP "Siyah (renkler)" | Siyah (category dropped) |
+fn tagged_parts() -> CadDocument {
+    let mut doc = CadDocument::new();
+    doc.header.insertion_units = 4;
+    add_layer(&mut doc, "Steel", Color::Index(1));
+    add_layer(&mut doc, "Trim", Color::Index(3));
+
+    let mut a = cube(0.0, "Steel");
+    named(&mut a.common, "ADE_MATERIAL", "inox2");
+    doc.add_entity(EntityType::Solid3D(a)).unwrap();
+    let mut b = cube(200.0, "Steel");
+    named(&mut b.common, "ADE_MATERIAL", "Steel Glossy");
+    doc.add_entity(EntityType::Solid3D(b)).unwrap();
+    doc.add_entity(EntityType::Solid3D(cube(400.0, "Steel")))
+        .unwrap();
+    let mut d = cube(600.0, "Trim");
+    named(&mut d.common, "ADE_MATERIAL", "inox2");
+    doc.add_entity(EntityType::Solid3D(d)).unwrap();
+
+    let black = add_block(&mut doc, "BLACK");
+    let mut inner = cube(0.0, "0");
+    inner.common.owner_handle = black;
+    doc.add_entity(EntityType::Solid3D(inner)).unwrap();
+    let mut insert = Insert::new("BLACK", Vector3::new(800.0, 0.0, 0.0));
+    insert.common.layer = "Steel".to_string();
+    named(&mut insert.common, "ADE_MATERIAL", "Smeg_parlak_siyah_renk");
+    doc.add_entity(EntityType::Insert(insert)).unwrap();
+
+    let own = add_block(&mut doc, "OWN");
+    let mut inner = cube(0.0, "0");
+    inner.common.owner_handle = own;
+    named(&mut inner.common, "ADE_MATERIAL", "Teka_beyaz");
+    doc.add_entity(EntityType::Solid3D(inner)).unwrap();
+    let mut insert = Insert::new("OWN", Vector3::new(1000.0, 0.0, 0.0));
+    insert.common.layer = "Steel".to_string();
+    named(&mut insert.common, "ADE_MATERIAL", "ignored");
+    doc.add_entity(EntityType::Insert(insert)).unwrap();
+
+    let mut g = cube(1200.0, "Steel");
+    tag(
+        &mut g.common,
+        "OTHER_APP",
+        vec![
+            XDataValue::Integer32(10601),
+            XDataValue::String("Bej Kahve".to_string()),
+        ],
+    );
+    doc.add_entity(EntityType::Solid3D(g)).unwrap();
+
+    let mut h = cube(1400.0, "Steel");
+    named(&mut h.common, "ADE_MATERIAL", "  ");
+    named(&mut h.common, "OTHER_APP", "Siyah (renkler)");
+    doc.add_entity(EntityType::Solid3D(h)).unwrap();
+    doc
+}
+
+/// The same drawing with every XDATA record removed.
+fn untagged(mut doc: CadDocument) -> CadDocument {
+    for entity in doc.entities_mut() {
+        entity.common_mut().extended_data.clear();
+    }
+    doc
+}
+
+fn material_xdata(apps: &[&str]) -> GlbOptions {
+    GlbOptions {
+        material_xdata: apps.iter().map(|app| app.to_string()).collect(),
+        ..GlbOptions::default()
+    }
+}
+
+#[test]
+fn material_xdata_names_materials_after_the_tagged_string() {
+    let (export, glb) = run_export(
+        &tagged_parts(),
+        &material_xdata(&["ADE_MATERIAL", "OTHER_APP"]),
+    );
+    let materials = glb.materials_by_name();
+    let mut names: Vec<&str> = materials.keys().map(String::as_str).collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "Bej Kahve",
+            "Siyah",
+            "Smeg_parlak_siyah_renk",
+            "Steel",
+            "Steel Glossy",
+            "Teka_beyaz",
+            "inox2",
+        ],
+        "one material per tagged name; the untagged box keeps its layer name"
+    );
+    assert_eq!(glb.primitives().len(), 7, "one primitive per material");
+    assert_eq!(
+        glb.triangles_named("inox2"),
+        24,
+        "both inox2 boxes, two layers"
+    );
+    assert_eq!(glb.triangles_named("Steel Glossy"), 12);
+    assert_eq!(glb.triangles_named("Steel"), 12);
+    assert_eq!(glb.total_triangles(), 8 * 12);
+    assert!(!materials.contains_key("ignored"), "the entity's own tag wins");
+
+    let extras = &materials["Steel Glossy"]["extras"];
+    assert_eq!(extras["layer"], "Steel");
+    assert_eq!(extras["rgb"], "#FF0000");
+    assert_eq!(extras["adekoMaterial"], "Steel Glossy");
+    assert_eq!(extras["adekoMaterialSource"], "ADE_MATERIAL");
+    assert_eq!(
+        materials["Smeg_parlak_siyah_renk"]["extras"]["adekoMaterialSource"],
+        "ADE_MATERIAL"
+    );
+    assert_eq!(
+        materials["Bej Kahve"]["extras"]["adekoMaterialSource"],
+        "OTHER_APP"
+    );
+    assert_eq!(
+        materials["Siyah"]["extras"]["adekoMaterialSource"],
+        "OTHER_APP"
+    );
+    let plain = materials["Steel"]["extras"].as_object().unwrap();
+    assert!(!plain.contains_key("adekoMaterial"));
+    assert!(!plain.contains_key("adekoMaterialSource"));
+
+    let reported: HashMap<&str, Option<&str>> = export
+        .report
+        .materials
+        .iter()
+        .map(|m| (m.name.as_str(), m.adeko_material.as_deref()))
+        .collect();
+    assert_eq!(reported["inox2"], Some("inox2"));
+    assert_eq!(reported["Steel"], None);
+    let report: Value = serde_json::from_str(&export.report.to_json()).unwrap();
+    for entry in report["materials"].as_array().unwrap() {
+        let expected = if entry["name"] == "Steel" {
+            Value::Null
+        } else {
+            entry["name"].clone()
+        };
+        assert_eq!(entry["adeko_material"], expected, "{entry}");
+    }
+}
+
+/// Apps are tried in the listed order, each over the entity and then its
+/// inserts from the innermost outwards, before the next app is tried.
+#[test]
+fn material_xdata_tries_apps_in_order_over_the_insert_chain() {
+    let mut doc = CadDocument::new();
+    doc.header.insertion_units = 4;
+    add_layer(&mut doc, "Steel", Color::Index(1));
+    let mut both = cube(0.0, "Steel");
+    named(&mut both.common, "ADE_MATERIAL", "first");
+    named(&mut both.common, "OTHER_APP", "second");
+    doc.add_entity(EntityType::Solid3D(both)).unwrap();
+    // OUTER holds an insert of INNER; INNER holds a box tagged by OTHER_APP only.
+    let inner_block = add_block(&mut doc, "INNER");
+    let mut deep = cube(0.0, "0");
+    deep.common.owner_handle = inner_block;
+    named(&mut deep.common, "OTHER_APP", "deep other");
+    doc.add_entity(EntityType::Solid3D(deep)).unwrap();
+    let outer_block = add_block(&mut doc, "OUTER");
+    let mut inner_insert = Insert::new("INNER", Vector3::new(0.0, 0.0, 0.0));
+    inner_insert.common.owner_handle = outer_block;
+    named(&mut inner_insert.common, "ADE_MATERIAL", "inner insert");
+    doc.add_entity(EntityType::Insert(inner_insert)).unwrap();
+    let mut outer_insert = Insert::new("OUTER", Vector3::new(500.0, 0.0, 0.0));
+    outer_insert.common.layer = "Steel".to_string();
+    named(&mut outer_insert.common, "ADE_MATERIAL", "outer insert");
+    doc.add_entity(EntityType::Insert(outer_insert)).unwrap();
+
+    let names = |apps: &[&str]| {
+        let (_, glb) = run_export(&doc, &material_xdata(apps));
+        let mut names: Vec<String> = glb.materials_by_name().into_keys().collect();
+        names.sort_unstable();
+        names
+    };
+    assert_eq!(
+        names(&["ADE_MATERIAL", "OTHER_APP"]),
+        ["first", "inner insert"]
+    );
+    assert_eq!(
+        names(&["OTHER_APP", "ADE_MATERIAL"]),
+        ["deep other", "second"]
+    );
+    assert_eq!(names(&["OTHER_APP"]), ["deep other", "second"]);
+}
+
+#[test]
+fn material_xdata_leaves_untagged_drawings_byte_identical() {
+    let plain = untagged(tagged_parts());
+    let before = export_document(&plain, &GlbOptions::default());
+    let with_flag = export_document(&plain, &material_xdata(&["ADE_MATERIAL", "OTHER_APP"]));
+    assert_eq!(
+        before.glb, with_flag.glb,
+        "no tags: same bytes with the option"
+    );
+    let cabinet_before = export_document(&cabinet(), &GlbOptions::default());
+    let cabinet_after = export_document(&cabinet(), &material_xdata(&["ADE_MATERIAL"]));
+    assert_eq!(cabinet_before.glb, cabinet_after.glb);
+}
+
+#[test]
+fn material_xdata_is_ignored_without_the_option() {
+    let tagged = export_document(&tagged_parts(), &GlbOptions::default());
+    let plain = export_document(&untagged(tagged_parts()), &GlbOptions::default());
+    assert_eq!(tagged.glb, plain.glb, "default output does not read XDATA");
+    assert!(tagged
+        .report
+        .materials
+        .iter()
+        .all(|material| material.adeko_material.is_none()));
 }
