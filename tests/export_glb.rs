@@ -1686,7 +1686,10 @@ fn material_xdata_names_materials_after_the_tagged_string() {
     assert_eq!(glb.triangles_named("Steel Glossy"), 12);
     assert_eq!(glb.triangles_named("Steel"), 12);
     assert_eq!(glb.total_triangles(), 8 * 12);
-    assert!(!materials.contains_key("ignored"), "the entity's own tag wins");
+    assert!(
+        !materials.contains_key("ignored"),
+        "the entity's own tag wins"
+    );
 
     let extras = &materials["Steel Glossy"]["extras"];
     assert_eq!(extras["layer"], "Steel");

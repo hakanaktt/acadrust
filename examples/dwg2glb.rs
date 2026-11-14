@@ -14,7 +14,12 @@
 //!   --recursive         also convert drawings in subfolders, mirroring them
 //!   --timeout <seconds> give up on one drawing after this long (default 300)
 //!   --resume            keep drawings an earlier run finished (ok or no
-//!                       triangles, same tolerance); redo the rest
+//!                       triangles, same options); redo the rest
+//!   --material-xdata <APP>[,<APP>...]
+//!                       name materials after a string in these XDATA
+//!                       applications, first listed first (for adekoCAD:
+//!                       ADE_MATERIAL,GRX_MATERIAL_0); see
+//!                       GlbOptions::material_xdata
 //! ```
 //!
 //! For every drawing it writes `<name>.glb` and `<name>.report.json`
@@ -54,7 +59,7 @@ fn usage() -> ! {
     eprintln!(
         "usage: dwg2glb <input file or folder> <output folder> \
          [--tolerance <drawing units>] [--units <INSUNITS code>] [--close-gaps <drawing units>] [--recursive] \
-         [--timeout <seconds>] [--resume]"
+         [--timeout <seconds>] [--resume] [--material-xdata <APP>[,<APP>...]]"
     );
     std::process::exit(2);
 }
@@ -92,6 +97,19 @@ fn parse_args() -> Args {
                     usage();
                 }
                 options.close_gaps = Some(limit);
+            }
+            "--material-xdata" => {
+                let value = args.next().unwrap_or_else(|| usage());
+                options.material_xdata = value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|app| !app.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                if options.material_xdata.is_empty() {
+                    eprintln!("--material-xdata needs an XDATA application name");
+                    usage();
+                }
             }
             "--units" => {
                 let value = args.next().unwrap_or_else(|| usage());
@@ -320,6 +338,11 @@ fn finished_report(out_dir: &Path, name: &str, options: &GlbOptions) -> Option<V
     let report: Value = serde_json::from_str(&text).ok()?;
     let same_tolerance = report["chord_tolerance"].as_f64() == options.chord_tolerance;
     let same_gaps = report["gap_repair"]["limit"].as_f64() == options.close_gaps;
+    let apps: Vec<&str> = report["material_xdata"]
+        .as_array()
+        .map(|apps| apps.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let same_xdata = apps == options.material_xdata;
     let same_units = match options.unit_override {
         Some(code) => report["insunits"].as_i64() == Some(code as i64),
         None => true,
@@ -329,7 +352,7 @@ fn finished_report(out_dir: &Path, name: &str, options: &GlbOptions) -> Option<V
         "no_triangles" => true,
         _ => false,
     };
-    (done && same_tolerance && same_units && same_gaps).then_some(report)
+    (done && same_tolerance && same_units && same_gaps && same_xdata).then_some(report)
 }
 
 /// Runs one drawing in a child process, with a time limit.
@@ -367,6 +390,11 @@ fn convert_in_child(args: &Args, input: &Path, out_dir: &Path, name: &str) -> Va
     }
     if let Some(limit) = args.options.close_gaps {
         command.arg("--close-gaps").arg(limit.to_string());
+    }
+    if !args.options.material_xdata.is_empty() {
+        command
+            .arg("--material-xdata")
+            .arg(args.options.material_xdata.join(","));
     }
     let mut child = match command.spawn() {
         Ok(child) => child,

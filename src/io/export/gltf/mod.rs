@@ -18,6 +18,10 @@
 //!   with the opacity as alpha (`alphaMode: BLEND` below 1). Metallic is 0,
 //!   roughness 0.5. Fills from mesh entities make their material
 //!   `doubleSided`, because their winding is not reliable.
+//! * Optional material names from XDATA ([`GlbOptions::material_xdata`]):
+//!   fills tagged with a name (adekoCAD's `ADE_MATERIAL`) share one material
+//!   per name, named after it, with `extras.adekoMaterial` and
+//!   `extras.adekoMaterialSource`. Untagged fills are named as above.
 //! * Coordinates are metres. Drawing units come from `$INSUNITS` (unitless is
 //!   read as millimetres) unless [`GlbOptions::unit_override`] says
 //!   otherwise. `$INSBASE` becomes the origin. The drawing's Z-up axes become
@@ -47,6 +51,7 @@ use crate::render::{
     StandardVisualStyle, VisualStyleRequest,
 };
 use crate::types::{Handle, Vector3};
+use crate::xdata::XDataValue;
 
 mod assembly;
 mod repair;
@@ -85,6 +90,17 @@ pub struct GlbOptions {
     /// between unsewn faces and fill small holes. `None` writes the faceted
     /// shells as they are. See [`GapRepairReport`].
     pub close_gaps: Option<f64>,
+    /// XDATA applications to read a material name from, in priority order.
+    /// For each listed application the fill's source entity is asked first,
+    /// then the inserts it sits in, innermost first; the first non-blank
+    /// string value of the application's record is the name, without a
+    /// trailing ` (category)` (`Steel (metal)` is `Steel`). Named fills go
+    /// to one glTF material per name, named exactly so whatever the layer,
+    /// colour, and opacity of the fills (those of the first fill are kept),
+    /// with `extras.adekoMaterial` and `extras.adekoMaterialSource` (the
+    /// application). Empty, the default, reads no XDATA: the output is the
+    /// same as without this option.
+    pub material_xdata: Vec<String>,
 }
 
 /// Options for [`scene_to_glb`], which has no document to read them from.
@@ -135,6 +151,11 @@ pub struct MaterialReport {
     pub double_sided: bool,
     pub triangle_count: usize,
     pub vertex_count: usize,
+    /// Material name read from XDATA ([`GlbOptions::material_xdata`]); the
+    /// glTF material is named after it.
+    pub adeko_material: Option<String>,
+    /// XDATA application the name came from.
+    pub adeko_material_source: Option<String>,
 }
 
 /// Fills that were not written, grouped by source kind and reason.
@@ -194,6 +215,8 @@ pub struct ExportReport {
     pub fallbacks: Vec<FallbackEntry>,
     /// Set when [`GlbOptions::close_gaps`] was used.
     pub gap_repair: Option<GapRepairReport>,
+    /// As [`GlbOptions::material_xdata`].
+    pub material_xdata: Vec<String>,
 }
 
 /// A written GLB file and its report.
@@ -261,7 +284,11 @@ pub fn export_document(doc: &CadDocument, options: &GlbOptions) -> GlbExport {
     let mut kept = Vec::new();
     for fill in &scene.fills {
         match classify(doc, fill) {
-            Ok(double_sided) => kept.push((fill, double_sided)),
+            Ok(double_sided) => kept.push(Kept {
+                fill,
+                double_sided,
+                tag: material_tag(doc, &fill.source, &options.material_xdata),
+            }),
             Err((label, reason)) => dropped.add(label, reason, fill),
         }
     }
@@ -279,7 +306,7 @@ pub fn export_document_by_entity(
     options: &GlbOptions,
 ) -> Vec<(Handle, GlbExport)> {
     let (scene, setup) = compile_for_export(doc, options);
-    let mut parts: Vec<(Handle, Vec<(&Fill, bool)>, Dropped)> = Vec::new();
+    let mut parts: Vec<(Handle, Vec<Kept>, Dropped)> = Vec::new();
     let mut slot: HashMap<Handle, usize> = HashMap::new();
     for fill in &scene.fills {
         let handle = fill.source.selection_handle();
@@ -288,7 +315,11 @@ pub fn export_document_by_entity(
             parts.len() - 1
         });
         match classify(doc, fill) {
-            Ok(double_sided) => parts[index].1.push((fill, double_sided)),
+            Ok(double_sided) => parts[index].1.push(Kept {
+                fill,
+                double_sided,
+                tag: material_tag(doc, &fill.source, &options.material_xdata),
+            }),
             Err((label, reason)) => parts[index].2.add(label, reason, fill),
         }
     }
@@ -321,6 +352,7 @@ fn compile_for_export(doc: &CadDocument, options: &GlbOptions) -> (Scene, Setup)
         base_point: doc.header.model_space_insertion_base,
         chord_tolerance: options.chord_tolerance,
         close_gaps: options.close_gaps,
+        material_xdata: options.material_xdata.clone(),
     };
     (scene, setup)
 }
@@ -341,6 +373,60 @@ fn classify(doc: &CadDocument, fill: &Fill) -> Result<bool, (&'static str, &'sta
     }
 }
 
+/// A material name from XDATA, and the application it came from.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct MaterialTag {
+    name: String,
+    app: String,
+}
+
+/// The material name of a fill, as [`GlbOptions::material_xdata`] reads it.
+fn material_tag(
+    doc: &CadDocument,
+    source: &render::EntityRef,
+    apps: &[String],
+) -> Option<MaterialTag> {
+    for app in apps {
+        let chain = std::iter::once(&source.handle).chain(source.insert_path.iter().rev());
+        for handle in chain {
+            let Some(entity) = doc.get_entity(*handle) else {
+                continue;
+            };
+            let Some(record) = entity.common().extended_data.get_record(app) else {
+                continue;
+            };
+            let name = record.values.iter().find_map(|value| match value {
+                XDataValue::String(text) if !text.trim().is_empty() => {
+                    Some(without_category(text).to_string())
+                }
+                _ => None,
+            });
+            if let Some(name) = name {
+                return Some(MaterialTag {
+                    name,
+                    app: app.clone(),
+                });
+            }
+        }
+    }
+    None
+}
+
+/// `name` without a trailing ` (category)`, as in `Steel (metal)`.
+fn without_category(name: &str) -> &str {
+    match name.rfind(" (") {
+        Some(at) if name.ends_with(')') && !name[..at].trim().is_empty() => &name[..at],
+        _ => name,
+    }
+}
+
+/// A fill to write, whether its material is double-sided, and its XDATA name.
+struct Kept<'a> {
+    fill: &'a Fill,
+    double_sided: bool,
+    tag: Option<MaterialTag>,
+}
+
 /// Write the lit fills of an already compiled `scene` as GLB.
 ///
 /// Every fill with normals is written, so compile with a shaded visual style
@@ -354,6 +440,7 @@ pub fn scene_to_glb(scene: &Scene, options: &SceneGlbOptions) -> GlbExport {
         base_point: options.base_point,
         chord_tolerance: options.chord_tolerance,
         close_gaps: options.close_gaps,
+        material_xdata: Vec::new(),
     };
     let mut dropped = Dropped::default();
     let mut kept = Vec::new();
@@ -363,7 +450,11 @@ pub fn scene_to_glb(scene: &Scene, options: &SceneGlbOptions) -> GlbExport {
             continue;
         }
         let double_sided = options.double_sided_sources.contains(&fill.source.handle);
-        kept.push((fill, double_sided));
+        kept.push(Kept {
+            fill,
+            double_sided,
+            tag: None,
+        });
     }
     build(kept, dropped, &setup, &scene.skipped, &scene.fallbacks)
 }
@@ -390,6 +481,7 @@ struct Setup {
     base_point: Vector3,
     chord_tolerance: Option<f64>,
     close_gaps: Option<f64>,
+    material_xdata: Vec<String>,
 }
 
 #[derive(Default)]
@@ -435,6 +527,23 @@ struct MaterialKey {
     layer: String,
     rgb: [u8; 3],
     alpha: u8,
+    tag: Option<MaterialTag>,
+}
+
+impl MaterialKey {
+    /// The key fills are grouped by: a named fill joins every fill of the
+    /// same name, whatever its layer, colour, and opacity.
+    fn group(&self) -> MaterialKey {
+        match &self.tag {
+            Some(tag) => MaterialKey {
+                layer: String::new(),
+                rgb: [0; 3],
+                alpha: 0,
+                tag: Some(tag.clone()),
+            },
+            None => self.clone(),
+        }
+    }
 }
 
 struct Primitive {
@@ -530,7 +639,7 @@ fn box_uv(point: V3, face_normal: V3) -> [f32; 2] {
 }
 
 fn build(
-    kept: Vec<(&Fill, bool)>,
+    kept: Vec<Kept>,
     dropped: Dropped,
     setup: &Setup,
     skipped: &[SkippedEntity],
@@ -551,13 +660,19 @@ fn build(
         solids_repaired: 0,
     });
 
-    for (fill, double_sided) in kept {
+    for Kept {
+        fill,
+        double_sided,
+        tag,
+    } in kept
+    {
         let key = MaterialKey {
             layer: fill.style.layer.clone(),
             rgb: fill.style.rgb,
             alpha: opacity_step(fill.style.opacity),
+            tag,
         };
-        let slot = *slot_of.entry(key.clone()).or_insert_with(|| {
+        let slot = *slot_of.entry(key.group()).or_insert_with(|| {
             primitives.push(Primitive {
                 key,
                 opacity: fill.style.opacity.clamp(0.0, 1.0),
@@ -669,6 +784,8 @@ fn build(
             double_sided: primitive.double_sided,
             triangle_count: primitive.indices.len() / 3,
             vertex_count: primitive.positions.len(),
+            adeko_material: primitive.key.tag.as_ref().map(|tag| tag.name.clone()),
+            adeko_material_source: primitive.key.tag.as_ref().map(|tag| tag.app.clone()),
         })
         .collect();
 
@@ -687,16 +804,19 @@ fn build(
         gap_repair,
         skipped: skipped.to_vec(),
         fallbacks: fallbacks.to_vec(),
+        material_xdata: setup.material_xdata.clone(),
     };
     let glb = write_glb(&primitives, &report);
     GlbExport { glb, report }
 }
 
-/// Layer name, then `#RRGGBB` where a layer has several colours, then
-/// `@NN%` where names still collide (one colour, several opacities).
+/// The XDATA name where there is one. Otherwise the layer name, then
+/// `#RRGGBB` where a layer has several colours, then `@NN%` where names
+/// still collide (one colour, several opacities), among the unnamed
+/// materials only.
 fn material_names(primitives: &[Primitive]) -> Vec<String> {
     let mut colours: HashMap<&str, HashSet<[u8; 3]>> = HashMap::new();
-    for primitive in primitives {
+    for primitive in primitives.iter().filter(|p| p.key.tag.is_none()) {
         colours
             .entry(primitive.key.layer.as_str())
             .or_default()
@@ -706,7 +826,9 @@ fn material_names(primitives: &[Primitive]) -> Vec<String> {
         .iter()
         .map(|primitive| {
             let layer = &primitive.key.layer;
-            if colours[layer.as_str()].len() > 1 {
+            if let Some(tag) = &primitive.key.tag {
+                tag.name.clone()
+            } else if colours[layer.as_str()].len() > 1 {
                 let [r, g, b] = primitive.key.rgb;
                 format!("{layer}#{r:02X}{g:02X}{b:02X}")
             } else {
@@ -715,13 +837,17 @@ fn material_names(primitives: &[Primitive]) -> Vec<String> {
         })
         .collect();
     let mut uses: HashMap<&str, usize> = HashMap::new();
-    for name in &base {
-        *uses.entry(name.as_str()).or_default() += 1;
+    for (name, primitive) in base.iter().zip(primitives) {
+        if primitive.key.tag.is_none() {
+            *uses.entry(name.as_str()).or_default() += 1;
+        }
     }
     base.iter()
         .zip(primitives)
         .map(|(name, primitive)| {
-            if uses[name.as_str()] > 1 {
+            if primitive.key.tag.is_some() {
+                name.clone()
+            } else if uses[name.as_str()] > 1 {
                 let percent = (primitive.key.alpha as f64 / 255.0 * 100.0).round();
                 format!("{name}@{percent}%")
             } else {
@@ -878,13 +1004,16 @@ fn write_glb(primitives: &[Primitive], report: &ExportReport) -> Vec<u8> {
         if material.double_sided {
             gltf_material.insert("doubleSided".to_string(), json!(true));
         }
-        gltf_material.insert(
-            "extras".to_string(),
-            json!({
-                "layer": material.layer,
-                "rgb": format!("#{r:02X}{g:02X}{b:02X}"),
-            }),
-        );
+        let mut extras = json!({
+            "layer": material.layer,
+            "rgb": format!("#{r:02X}{g:02X}{b:02X}"),
+        });
+        if let (Some(name), Some(app)) = (&material.adeko_material, &material.adeko_material_source)
+        {
+            extras["adekoMaterial"] = json!(name);
+            extras["adekoMaterialSource"] = json!(app);
+        }
+        gltf_material.insert("extras".to_string(), extras);
         materials.push(Value::Object(gltf_material));
     }
 
@@ -997,6 +1126,8 @@ impl ExportReport {
                     "double_sided": m.double_sided,
                     "triangle_count": m.triangle_count,
                     "vertex_count": m.vertex_count,
+                    "adeko_material": m.adeko_material,
+                    "adeko_material_source": m.adeko_material_source,
                 })
             }).collect::<Vec<_>>(),
             "dropped": self.dropped.iter().map(|d| json!({
@@ -1006,6 +1137,7 @@ impl ExportReport {
                 "triangles": d.triangles,
             })).collect::<Vec<_>>(),
             "degenerate_triangles": self.degenerate_triangles,
+            "material_xdata": self.material_xdata,
             "gap_repair": self.gap_repair.map(|g| json!({
                 "limit": g.limit,
                 "open_edges_before": g.open_edges_before,
