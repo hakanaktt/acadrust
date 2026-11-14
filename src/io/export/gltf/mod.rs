@@ -50,6 +50,7 @@ use crate::types::{Handle, Vector3};
 
 mod assembly;
 mod repair;
+pub mod split;
 
 pub use assembly::{assemble_glb, AssemblyError, AssemblyNode};
 
