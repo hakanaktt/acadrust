@@ -74,6 +74,8 @@ const MODE_TRIANGLES: u32 = 4;
 const SOLID_KINDS: &[&str] = &["Solid3D", "Region", "Body", "Surface"];
 /// Entity kinds whose face winding comes from user-ordered vertices.
 const MESH_KINDS: &[&str] = &["Mesh", "PolyfaceMesh", "PolygonMesh"];
+/// Entity kind of loose 3D faces, which the scene compiler draws unlit.
+const FACE_KIND: &str = "Face3D";
 
 /// Options for [`export_document`].
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -274,7 +276,8 @@ pub fn export_compile_options(options: &GlbOptions) -> CompileOptions {
 /// Compile model space of `doc` and write its 3D faces as GLB.
 ///
 /// Fills are classified by their source entity: ACIS kinds are written
-/// single-sided, mesh kinds double-sided. A lit fill whose source is some
+/// single-sided, mesh kinds and 3DFACEs double-sided (a 3DFACE, drawn unlit by
+/// the scene compiler, takes the normal of each of its triangles). A lit fill whose source is some
 /// other known entity (a hatch cut by an insert clip boundary picks up
 /// normals, for example) is dropped. A fill whose source cannot be found is
 /// written double-sided.
@@ -284,9 +287,10 @@ pub fn export_document(doc: &CadDocument, options: &GlbOptions) -> GlbExport {
     let mut kept = Vec::new();
     for fill in &scene.fills {
         match classify(doc, fill) {
-            Ok(double_sided) => kept.push(Kept {
+            Ok((double_sided, flat)) => kept.push(Kept {
                 fill,
                 double_sided,
+                flat,
                 tag: material_tag(doc, &fill.source, &options.material_xdata),
             }),
             Err((label, reason)) => dropped.add(label, reason, fill),
@@ -315,9 +319,10 @@ pub fn export_document_by_entity(
             parts.len() - 1
         });
         match classify(doc, fill) {
-            Ok(double_sided) => parts[index].1.push(Kept {
+            Ok((double_sided, flat)) => parts[index].1.push(Kept {
                 fill,
                 double_sided,
+                flat,
                 tag: material_tag(doc, &fill.source, &options.material_xdata),
             }),
             Err((label, reason)) => parts[index].2.add(label, reason, fill),
@@ -357,19 +362,25 @@ fn compile_for_export(doc: &CadDocument, options: &GlbOptions) -> (Scene, Setup)
     (scene, setup)
 }
 
-/// Whether a fill is written double-sided, or why it is dropped (entity
-/// kind label, reason).
-fn classify(doc: &CadDocument, fill: &Fill) -> Result<bool, (&'static str, &'static str)> {
+/// Whether a fill is written double-sided and whether it is a flat 3DFACE
+/// fill without normals (written with its face normals), or why it is
+/// dropped (entity kind label, reason).
+fn classify(doc: &CadDocument, fill: &Fill) -> Result<(bool, bool), (&'static str, &'static str)> {
     let kind = doc.get_entity(fill.source.handle).map(render::entity_kind);
     let label = kind.unwrap_or("unknown");
-    if let Some(reason) = unwritable(fill) {
+    // The scene compiler draws a 3DFACE unlit, as AutoCAD flat-shades it.
+    // It is still a real face in space, so it is written with the normal of
+    // each triangle, double-sided because its corner order is the user's.
+    let flat = kind == Some(FACE_KIND) && fill.normals.is_empty();
+    if let Some(reason) = unwritable(fill, flat) {
         return Err((label, reason));
     }
     match kind {
-        Some(kind) if SOLID_KINDS.contains(&kind) => Ok(false),
-        Some(kind) if MESH_KINDS.contains(&kind) => Ok(true),
+        _ if flat => Ok((true, true)),
+        Some(kind) if SOLID_KINDS.contains(&kind) => Ok((false, false)),
+        Some(kind) if MESH_KINDS.contains(&kind) => Ok((true, false)),
         Some(_) => Err((label, "lit fill from an entity that is not a solid or mesh")),
-        None => Ok(true),
+        None => Ok((true, false)),
     }
 }
 
@@ -424,6 +435,8 @@ fn without_category(name: &str) -> &str {
 struct Kept<'a> {
     fill: &'a Fill,
     double_sided: bool,
+    /// A 3DFACE fill without normals: each triangle gets its face normal.
+    flat: bool,
     tag: Option<MaterialTag>,
 }
 
@@ -445,7 +458,7 @@ pub fn scene_to_glb(scene: &Scene, options: &SceneGlbOptions) -> GlbExport {
     let mut dropped = Dropped::default();
     let mut kept = Vec::new();
     for fill in &scene.fills {
-        if let Some(reason) = unwritable(fill) {
+        if let Some(reason) = unwritable(fill, false) {
             dropped.add("unknown", reason, fill);
             continue;
         }
@@ -453,17 +466,19 @@ pub fn scene_to_glb(scene: &Scene, options: &SceneGlbOptions) -> GlbExport {
         kept.push(Kept {
             fill,
             double_sided,
+            flat: false,
             tag: None,
         });
     }
     build(kept, dropped, &setup, &scene.skipped, &scene.fallbacks)
 }
 
-/// Why a fill cannot be written, whatever its source.
-fn unwritable(fill: &Fill) -> Option<&'static str> {
-    if fill.normals.is_empty() {
-        Some("unlit fill (hatch, wipeout, 2D solid, wide polyline, 3D face)")
-    } else if fill.normals.len() != fill.triangles.len() {
+/// Why a fill cannot be written, whatever its source. A `flat` fill (a
+/// 3DFACE) needs no normals.
+fn unwritable(fill: &Fill, flat: bool) -> Option<&'static str> {
+    if fill.normals.is_empty() && !flat {
+        Some("unlit fill (hatch, wipeout, 2D solid, wide polyline)")
+    } else if !flat && fill.normals.len() != fill.triangles.len() {
         Some("normal count does not match the vertices")
     } else if fill.background {
         Some("background fill")
@@ -663,6 +678,7 @@ fn build(
     for Kept {
         fill,
         double_sided,
+        flat,
         tag,
     } in kept
     {
@@ -689,7 +705,13 @@ fn build(
         primitive.double_sided |= double_sided;
 
         let repaired;
+        let face_normals;
         let (fill_triangles, fill_normals) = match gap_repair.as_mut() {
+            // Zero normals: every vertex takes its triangle's face normal.
+            _ if flat => {
+                face_normals = vec![Vector3::ZERO; fill.triangles.len()];
+                (fill.triangles.as_slice(), face_normals.as_slice())
+            }
             Some(summary) => {
                 let (triangles, normals, stats) =
                     repair::close_gaps(&fill.triangles, &fill.normals, summary.limit);
