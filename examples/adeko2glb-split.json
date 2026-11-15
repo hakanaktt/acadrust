@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "products": {
+    "Blum Legrabox Pure M": {
+      "note": "The cabinet-side drawing of every length has the cabinet profile, the intermediate carrier and the drawer runner united into one solid (one body, lump and shell). Coordinates are the part drawing's (mm, Z up). Measured contacts: carrier top on the runner's underside at z 10.525; the runner's front block sits on the carrier nose and on the profile lip at z 6.735 and meets the full-height carrier at y 49; the profile lip (x 29.2..31) reaches into the carrier's underside (z 5.105) from y 16.5..41 up to the profile's rear end (profile_end). The lip is kept whole to 6.735, the carrier gets the groove. The other solid (damper housing, flush on the runner's outer side) is written whole as 'unit'.",
+      "members": ["profile", "carrier", "runner"],
+      "others": "unit",
+      "tolerance": 1e-5,
+      "heal": 0.05,
+      "planes": [
+        { "axis": "z", "at": 10.525 },
+        { "axis": "z", "at": 6.735 },
+        { "axis": "z", "at": 5.105 },
+        { "axis": "y", "at": 49 },
+        { "axis": "x", "at": 29.2 },
+        { "axis": "x", "at": 31 },
+        { "axis": "y", "at": "profile_end" }
+      ],
+      "assign": [
+        { "member": "profile", "note": "side wall and its hooks", "min": [-1e9, -1e9, -1e9], "max": [8, 1e9, 1e9] },
+        { "member": "profile", "note": "catch bracket under the flange, its tab and pin", "min": [43.5, 75, -5], "max": [51, 1e9, 13] },
+        { "member": "profile", "note": "lip, inside the carrier's groove", "min": [29.2, -1e9, 5.105], "max": [31, "profile_end", 6.735] },
+        { "member": "profile", "note": "flange", "min": [-1e9, -1e9, -1e9], "max": [1e9, 1e9, 3.3] },
+        { "member": "runner", "note": "channel above the carrier", "min": [-1e9, -1e9, 10.525], "max": [1e9, 1e9, 1e9] },
+        { "member": "runner", "note": "front block", "min": [-1e9, -1e9, 6.735], "max": [1e9, 49, 1e9] },
+        { "member": "runner", "note": "outer leg", "min": [38.4, -1e9, 6.7], "max": [1e9, 1e9, 1e9] },
+        { "member": "runner", "note": "front block, outer part under the drawer side", "min": [43.5, -1e9, -1e9], "max": [1e9, 75, 1e9] },
+        { "member": "profile", "note": "lip below the carrier", "min": [-1e9, -1e9, -1e9], "max": [35.5, 1e9, 5.105] },
+        { "member": "carrier", "min": [18, -1e9, 3.3], "max": [43, 1e9, 10.525] }
+      ],
+      "default": "runner",
+      "parts": {
+        "2375622": { "note": "270", "vars": { "profile_end": 251.5 } },
+        "3551699": { "note": "300", "vars": { "profile_end": 280.5 } },
+        "3572710": { "note": "350", "vars": { "profile_end": 297.5 } },
+        "4584771": { "note": "400", "vars": { "profile_end": 313.5 } },
+        "4610802": { "note": "450", "vars": { "profile_end": 304 } },
+        "5722072": { "note": "500", "vars": { "profile_end": 329.5 } },
+        "5799990": { "note": "550", "vars": { "profile_end": 367 } }
+      }
+    }
+  }
+}

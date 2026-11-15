@@ -85,6 +85,10 @@ required-features = ["render"]
 name = "dwg2glb"
 required-features = ["export"]
 
+[[example]]
+name = "adeko2glb"
+required-features = ["export"]
+
 [profile.release]
 opt-level = 3
 lto = true
