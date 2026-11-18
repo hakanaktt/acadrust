@@ -40,6 +40,10 @@ pub(crate) struct Tessellation {
     /// normals are estimated from spline derivatives. `orient_triangles`
     /// orients each range as one surface.
     face_ranges: Vec<(usize, usize, bool)>,
+    /// Per-face outcome, in face order, for audits: surface type, loops the
+    /// face declares, loops that resolved to a polyline, triangles emitted.
+    #[cfg(test)]
+    pub(crate) face_audit: Vec<(String, usize, usize, usize)>,
 }
 
 impl Tessellation {
@@ -54,6 +58,8 @@ impl Tessellation {
             surface: None,
             face_count: 0,
             face_ranges: Vec::new(),
+            #[cfg(test)]
+            face_audit: Vec::new(),
         }
     }
 }
@@ -203,6 +209,44 @@ pub(crate) fn tessellate_with_tolerance(
         };
         let first = tess.triangles.len() / 3;
         facet_face(document, &face, &edges, &place, tolerance, &mut tess);
+        #[cfg(test)]
+        {
+            let kind = document
+                .resolve(face.surface())
+                .map(|surface| match SatSplineSurface::from_record(surface) {
+                    Some(spline) => {
+                        let name = spline
+                            .definition_tokens(document)
+                            .and_then(|tokens| {
+                                tokens.iter().filter_map(|t| t.as_ident()).find(|i| {
+                                    !matches!(
+                                        *i,
+                                        "{" | "forward" | "reversed" | "forward_v" | "reversed_v"
+                                    )
+                                })
+                            })
+                            .unwrap_or("?")
+                            .to_string();
+                        let decoded = spline.bspline(document).is_some()
+                            || spline.offset_in(document).is_some();
+                        let trimmed = spline_face_parameters(document, &face, &edges).is_some();
+                        format!("spline-surface/{name}/decoded={decoded}/pcurves={trimmed}")
+                    }
+                    None => surface.entity_type.clone(),
+                })
+                .unwrap_or_default();
+            let pointers = face_loops(document, &face);
+            let resolved = pointers
+                .iter()
+                .filter(|pointer| loop_polyline(document, **pointer, &edges).len() >= 3)
+                .count();
+            tess.face_audit.push((
+                kind,
+                pointers.len(),
+                resolved,
+                tess.triangles.len() / 3 - first,
+            ));
+        }
         let derivative_normals = document
             .resolve(face.surface())
             .is_some_and(|surface| SatSplineSurface::from_record(surface).is_some());
@@ -210,6 +254,7 @@ pub(crate) fn tessellate_with_tolerance(
             .push((first, tess.triangles.len() / 3, derivative_normals));
     }
     orient_triangles(&mut tess);
+    orient_closed_shell(&mut tess);
     // A surface descriptor stands in for the whole triangle fill. Only trust it
     // when there is exactly one face; a mixed solid keeps its per-face mesh.
     if tess.face_count != 1 {
@@ -272,6 +317,71 @@ fn orient_triangles(tess: &mut Tessellation) {
             &tess.triangles[first * 3..last * 3],
             &mut tess.normals[first * 3..last * 3],
         );
+    }
+}
+
+/// Turn a closed shell that encloses negative volume outward, winding and
+/// normals together.
+///
+/// Some drawings store whole solids inside out (every face's normal and
+/// loops pointing into the material). CAD viewers light both sides, so it
+/// never shows there, but a single-sided export culls every face seen from
+/// outside. A shell counts as closed when nearly all of its triangle edges
+/// are shared (sampled face boundaries are shared bit for bit); open sheets
+/// and regions are left as they are.
+fn orient_closed_shell(tess: &mut Tessellation) {
+    // A lone face closing on itself (a reversed sphere, a void) means what it
+    // says; only a solid's shell of several faces is judged as a whole.
+    let count = tess.triangles.len() / 3;
+    if count < 4 || tess.face_ranges.iter().filter(|(a, b, _)| b > a).count() < 2 {
+        return;
+    }
+    let volume: f64 = tess
+        .triangles
+        .chunks_exact(3)
+        .map(|t| t[0].dot(&t[1].cross(&t[2])) / 6.0)
+        .sum();
+    if !(volume < 0.0) {
+        return;
+    }
+    let (low, high) = tess.triangles.iter().fold(
+        (
+            Vector3::new(f64::MAX, f64::MAX, f64::MAX),
+            Vector3::new(f64::MIN, f64::MIN, f64::MIN),
+        ),
+        |(l, h), p| {
+            (
+                Vector3::new(l.x.min(p.x), l.y.min(p.y), l.z.min(p.z)),
+                Vector3::new(h.x.max(p.x), h.y.max(p.y), h.z.max(p.z)),
+            )
+        },
+    );
+    let diagonal = (high - low).length();
+    if volume.abs() <= 1e-9 * diagonal.powi(3) {
+        return;
+    }
+    let key = |p: Vector3| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+    let mut uses = HashMap::<([u64; 3], [u64; 3]), u32>::new();
+    for t in tess.triangles.chunks_exact(3) {
+        for side in 0..3 {
+            let (a, b) = (key(t[side]), key(t[(side + 1) % 3]));
+            *uses.entry(if a < b { (a, b) } else { (b, a) }).or_default() += 1;
+        }
+    }
+    let open = uses.values().filter(|&&n| n == 1).count();
+    if open * 20 > uses.len() {
+        return;
+    }
+    for (corners, normals) in tess
+        .triangles
+        .chunks_exact_mut(3)
+        .zip(tess.normals.chunks_exact_mut(3))
+    {
+        corners.swap(1, 2);
+        normals.swap(1, 2);
+        for normal in normals {
+            *normal = *normal * -1.0;
+        }
     }
 }
 
@@ -477,8 +587,279 @@ fn facet_face(
             } else {
                 facet_spline(&patch, sense, place, tolerance, tess);
             }
+        } else {
+            // Procedural splines that save no fitted net (rolling-ball blends,
+            // revolutions written with `nullbs`) would otherwise leave a hole.
+            facet_procedural(
+                document,
+                face,
+                &loops,
+                edges,
+                spline.revolution_in(document),
+                place,
+                tolerance,
+                tess,
+            );
         }
     }
+}
+
+/// Facet a face whose surface has no fitted B-spline net.
+///
+/// A surface of revolution is evaluated exactly in its p-curve parameters.
+/// Any other surface, or a revolution whose parameters do not reproduce the
+/// face boundary, is filled from the boundary alone: interior points are
+/// interpolated from the boundary samples (inverse distance in the p-curve
+/// parameters when the face has them, else in the boundary's best-fit plane).
+/// The face then lies on its true edges, sharing them with its neighbours,
+/// with an approximate interior instead of a hole.
+///
+/// ACIS runs a face's outer loop anticlockwise about the face's outward
+/// normal, so the boundary's Newell normal orients the result.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn facet_procedural(
+    document: &SatDocument,
+    face: &SatFace<'_>,
+    loops: &[Vec<Vector3>],
+    edges: &HashMap<usize, Vec<Vector3>>,
+    revolution: Option<((usize, Vec<f64>, Vec<[f64; 4]>), [f64; 3], [f64; 3])>,
+    place: &Placement,
+    tolerance: f64,
+    tess: &mut Tessellation,
+) {
+    let rings = loops
+        .iter()
+        .filter(|ring| ring.len() >= 3)
+        .collect::<Vec<_>>();
+    let Some(outer) = rings
+        .iter()
+        .max_by(|a, b| polygon_area(a).total_cmp(&polygon_area(b)))
+    else {
+        return;
+    };
+    let Some(reference) = unit(newell(outer)) else {
+        return;
+    };
+    let extent = rings
+        .iter()
+        .flat_map(|ring| ring.iter())
+        .fold(None::<(Vector3, Vector3)>, |bounds, point| {
+            Some(match bounds {
+                None => (*point, *point),
+                Some((low, high)) => (
+                    Vector3::new(low.x.min(point.x), low.y.min(point.y), low.z.min(point.z)),
+                    Vector3::new(
+                        high.x.max(point.x),
+                        high.y.max(point.y),
+                        high.z.max(point.z),
+                    ),
+                ),
+            })
+        })
+        .map_or(0.0, |(low, high)| (high - low).length());
+
+    let pcurves = spline_face_parameters(document, face, edges);
+    let exact = match (&revolution, &pcurves) {
+        (Some((profile, root, axis)), Some((parameters, boundaries))) => revolution_mapping(
+            profile, *root, *axis, parameters, boundaries, place, tolerance, extent,
+        ),
+        _ => None,
+    };
+
+    let (parameters, boundaries, point_at): (_, _, Box<dyn Fn(f64, f64) -> Vector3>) =
+        if let (Some(evaluate), Some((parameters, boundaries))) = (exact, pcurves.clone()) {
+            (parameters, boundaries, evaluate)
+        } else {
+            let (parameters, boundaries) = match pcurves {
+                Some(found) => found,
+                None => {
+                    let east = plane_axis(reference);
+                    let north = reference.cross(&east);
+                    let parameters = rings
+                        .iter()
+                        .map(|ring| {
+                            ring.iter()
+                                .map(|point| (point.dot(&east), point.dot(&north)))
+                                .collect::<Vec<_>>()
+                        })
+                        .collect::<Vec<_>>();
+                    (
+                        parameters,
+                        rings.iter().map(|ring| (*ring).clone()).collect(),
+                    )
+                }
+            };
+            let pairs = parameters
+                .iter()
+                .flatten()
+                .copied()
+                .zip(boundaries.iter().flatten().copied())
+                .collect::<Vec<_>>();
+            // An affine map of the parameters fitted to the boundary carries
+            // the interior; only what the boundary departs from it is
+            // interpolated, so a flat face stays exactly flat.
+            let base = affine_fit(&pairs);
+            let samples = pairs
+                .iter()
+                .map(|&((u, v), point)| ((u, v), point - base(u, v)))
+                .collect::<Vec<_>>();
+            let interpolate = move |u: f64, v: f64| {
+                let mut sum = Vector3::ZERO;
+                let mut weight = 0.0;
+                for &((su, sv), offset) in &samples {
+                    let distance = (su - u).powi(2) + (sv - v).powi(2);
+                    if distance <= 1e-24 {
+                        return base(u, v) + offset;
+                    }
+                    let w = 1.0 / distance;
+                    sum = sum + offset * w;
+                    weight += w;
+                }
+                if weight > 0.0 {
+                    base(u, v) + sum / weight
+                } else {
+                    base(u, v)
+                }
+            };
+            (
+                parameters,
+                boundaries,
+                Box::new(interpolate) as Box<dyn Fn(f64, f64) -> Vector3>,
+            )
+        };
+
+    let Some((uv, indices, sources)) =
+        triangulate_parameters(&parameters, &point_at, tolerance, Some(&boundaries))
+    else {
+        return;
+    };
+    let span = uv.iter().fold(
+        (f64::INFINITY, f64::NEG_INFINITY),
+        |(low, high), &(u, v)| (low.min(u.min(v)), high.max(u.max(v))),
+    );
+    let step = ((span.1 - span.0).abs() * 1e-4).max(1e-9);
+    let normal_at = |u: f64, v: f64, fallback: Vector3| {
+        let du = point_at(u + step, v) - point_at(u - step, v);
+        let dv = point_at(u, v + step) - point_at(u, v - step);
+        unit(du.cross(&dv)).unwrap_or(fallback)
+    };
+    let mut triangles = Vec::with_capacity(indices.len() * 3);
+    let mut normals = Vec::with_capacity(indices.len() * 3);
+    let mut agreement = 0.0;
+    for triangle in &indices {
+        let corners = triangle
+            .map(|index| sources[index].unwrap_or_else(|| point_at(uv[index].0, uv[index].1)));
+        let geometric = (corners[1] - corners[0]).cross(&(corners[2] - corners[0]));
+        let fallback = unit(geometric).unwrap_or(reference);
+        for (slot, &index) in triangle.iter().enumerate() {
+            let normal = normal_at(uv[index].0, uv[index].1, fallback);
+            agreement += normal.dot(&reference) * geometric.length();
+            triangles.push(corners[slot]);
+            normals.push(normal);
+        }
+    }
+    // One sign for the whole face: the side its loop says is outward.
+    if agreement < 0.0 {
+        for normal in &mut normals {
+            *normal = *normal * -1.0;
+        }
+    }
+    tess.triangles.extend(triangles);
+    tess.normals.extend(normals);
+}
+
+/// Least-squares affine map `(u, v) → point` through the given pairs; the
+/// mean point where the parameters are degenerate (collinear or one point).
+fn affine_fit(pairs: &[((f64, f64), Vector3)]) -> impl Fn(f64, f64) -> Vector3 + Clone {
+    let count = pairs.len().max(1) as f64;
+    let (mu, mv) = pairs.iter().fold((0.0, 0.0), |(a, b), &((u, v), _)| {
+        (a + u / count, b + v / count)
+    });
+    let mean = pairs.iter().fold(Vector3::ZERO, |sum, &(_, p)| sum + p) / count;
+    let (mut suu, mut suv, mut svv) = (0.0, 0.0, 0.0);
+    let (mut su, mut sv) = (Vector3::ZERO, Vector3::ZERO);
+    for &((u, v), point) in pairs {
+        let (du, dv) = (u - mu, v - mv);
+        let dp = point - mean;
+        suu += du * du;
+        suv += du * dv;
+        svv += dv * dv;
+        su = su + dp * du;
+        sv = sv + dp * dv;
+    }
+    let det = suu * svv - suv * suv;
+    let scale = (suu + svv).max(1e-300);
+    let (a, b) = if det.abs() > 1e-12 * scale * scale {
+        ((su * svv - sv * suv) / det, (sv * suu - su * suv) / det)
+    } else {
+        (Vector3::ZERO, Vector3::ZERO)
+    };
+    move |u: f64, v: f64| mean + a * (u - mu) + b * (v - mv)
+}
+
+/// The world-space evaluator of a surface of revolution in the face's
+/// p-curve parameters, if one of its parameter conventions reproduces the
+/// face boundary: profile parameter and angle in either order, the angle
+/// turning either way about the axis.
+#[allow(clippy::too_many_arguments)]
+fn revolution_mapping(
+    profile: &(usize, Vec<f64>, Vec<[f64; 4]>),
+    root: [f64; 3],
+    axis: [f64; 3],
+    parameters: &[Vec<(f64, f64)>],
+    boundaries: &[Vec<Vector3>],
+    place: &Placement,
+    tolerance: f64,
+    extent: f64,
+) -> Option<Box<dyn Fn(f64, f64) -> Vector3>> {
+    let (degree, knots, control) = profile.clone();
+    let root = vec3((root[0], root[1], root[2]));
+    let axis = unit(vec3((axis[0], axis[1], axis[2])))?;
+    let linear = place.linear;
+    let translation = place.translation;
+    let make = move |swap: bool, turn: f64| {
+        let (knots, control) = (knots.clone(), control.clone());
+        move |u: f64, v: f64| {
+            let (along, angle) = if swap { (v, u) } else { (u, v) };
+            let point = de_boor(
+                degree,
+                &knots,
+                &control,
+                along.clamp(knot_start(&knots, degree), knot_end(&knots, degree)),
+            ) - root;
+            let (sin, cos) = (angle * turn).sin_cos();
+            let rotated =
+                point * cos + axis.cross(&point) * sin + axis * (axis.dot(&point) * (1.0 - cos));
+            linear * (rotated + root) + translation
+        }
+    };
+    let samples = parameters
+        .iter()
+        .flatten()
+        .zip(boundaries.iter().flatten())
+        .step_by(1)
+        .collect::<Vec<_>>();
+    if samples.is_empty() {
+        return None;
+    }
+    let mut best: Option<(f64, bool, f64)> = None;
+    for swap in [false, true] {
+        for turn in [1.0, -1.0] {
+            let evaluate = make(swap, turn);
+            let error = samples
+                .iter()
+                .map(|(&(u, v), point)| (evaluate(u, v) - **point).length())
+                .fold(0.0, f64::max);
+            if best.map_or(true, |(e, _, _)| error < e) {
+                best = Some((error, swap, turn));
+            }
+        }
+    }
+    let (error, swap, turn) = best?;
+    // P-curve and edge samples pair by count, not by arc length, so allow a
+    // few chords' worth of slack before giving up on the exact surface.
+    (error <= (tolerance * 8.0).max(extent * 0.02))
+        .then(|| Box::new(make(swap, turn)) as Box<dyn Fn(f64, f64) -> Vector3>)
 }
 
 fn face_loops(
@@ -2473,7 +2854,18 @@ fn edge_parameters(
         let distinct =
             matches!((start, end), (Some(a), Some(b)) if (a - b).length_squared() > 1e-12);
         if !(t0 == 0.0 && t1 == 0.0 && distinct) {
-            return Some((t0, t1));
+            let curve = document.resolve(edge.curve());
+            let at = |parameter: f64| -> Option<Vector3> {
+                let curve = curve?;
+                if let Some(straight) = SatStraightCurve::from_record(curve) {
+                    return Some(
+                        vec3(straight.root_point()) + vec3(straight.direction()) * parameter,
+                    );
+                }
+                SatEllipseCurve::from_record(curve)
+                    .map(|ellipse| ellipse_point(&ellipse, parameter))
+            };
+            return Some(curve_range(document, edge, (t0, t1), at));
         }
     }
     let curve = document.resolve(edge.curve())?;
@@ -2514,6 +2906,42 @@ fn edge_parameters(
         return Some((from, from + sweep));
     }
     None
+}
+
+/// The curve parameters of a stored edge range, in edge order.
+///
+/// ACIS stores the range in the edge's own direction. When the edge runs
+/// against its curve (`reversed`), edge parameter `s` is curve parameter
+/// `-s`, so the stored `[s0, s1]` is the curve span `-s0 → -s1`. Some writers
+/// store the curve span itself instead; the reading whose ends land on the
+/// edge's vertices wins, and without vertices the ACIS rule is taken.
+fn curve_range(
+    document: &SatDocument,
+    edge: &crate::entities::acis::SatEdge<'_>,
+    (t0, t1): (f64, f64),
+    at: impl Fn(f64) -> Option<Vector3>,
+) -> (f64, f64) {
+    if edge.sense() != Sense::Reversed {
+        return (t0, t1);
+    }
+    let negated = (-t0, -t1);
+    let start = vertex_point(document, edge.start_vertex());
+    let end = vertex_point(document, edge.end_vertex());
+    let miss = |(from, to): (f64, f64)| -> Option<f64> {
+        let mut total = 0.0;
+        let mut any = false;
+        for (vertex, parameter) in [(start, from), (end, to)] {
+            if let Some(vertex) = vertex {
+                total += (at(parameter)? - vertex).length();
+                any = true;
+            }
+        }
+        any.then_some(total)
+    };
+    match (miss((t0, t1)), miss(negated)) {
+        (Some(stored), Some(flipped)) if stored < flipped => (t0, t1),
+        _ => negated,
+    }
 }
 
 fn analytic_edge(
@@ -2565,8 +2993,12 @@ fn analytic_edge(
             weights.push(weight);
         }
         let (start, end) = spline_edge_parameters(document, edge, degree, &knots, &control)?;
-        let curves =
-            super::curves::nurbs_curves_range(degree, &points, &weights, &knots, start, end);
+        let curves = domain_spans(&knots, degree, start, end)
+            .into_iter()
+            .flat_map(|(from, to)| {
+                super::curves::nurbs_curves_range(degree, &points, &weights, &knots, from, to)
+            })
+            .collect::<Vec<_>>();
         if !curves.is_empty() {
             return Some(curves);
         }
@@ -2646,7 +3078,14 @@ fn sample_edge(
                     t1,
                     tolerance.min(0.05),
                     0.08,
-                    |parameter| de_boor(degree, &knots, &control, parameter),
+                    |parameter| {
+                        de_boor(
+                            degree,
+                            &knots,
+                            &control,
+                            wrap_parameter(&knots, degree, parameter),
+                        )
+                    },
                 );
             }
         }
@@ -2678,7 +3117,9 @@ fn spline_edge_parameters(
         return None;
     }
     if (t1 - t0).abs() > 1e-12 {
-        return Some((t0, t1));
+        return Some(curve_range(document, edge, (t0, t1), |parameter| {
+            Some(de_boor(degree, knots, control, parameter))
+        }));
     }
     let start = vertex_point(document, edge.start_vertex())?;
     let end = vertex_point(document, edge.end_vertex())?;
@@ -2689,12 +3130,70 @@ fn spline_edge_parameters(
         let limit = (chord * 1e-3).max(1e-6);
         let (from, from_distance) = spline_parameter_of(degree, knots, control, start)?;
         let (to, to_distance) = spline_parameter_of(degree, knots, control, end)?;
-        return (from_distance <= limit && to_distance <= limit && (to - from).abs() > 1e-12)
-            .then_some((from, to));
+        if !(from_distance <= limit && to_distance <= limit && (to - from).abs() > 1e-12) {
+            return None;
+        }
+        // On a closed curve the edge runs in its own direction from `from` to
+        // `to`, across the seam when needed: forward edges increase the curve
+        // parameter, reversed ones decrease it. Without this the complement
+        // of the edge would be taken whenever the vertices straddle the seam.
+        let low = *knots.get(degree)?;
+        let high = *knots.get(knots.len().checked_sub(degree + 1)?)?;
+        let period = high - low;
+        let closed = period > 1e-12
+            && (de_boor(degree, knots, control, low) - de_boor(degree, knots, control, high))
+                .length()
+                <= limit;
+        let to = match edge.sense() {
+            Sense::Forward if closed && to < from => to + period,
+            Sense::Reversed if closed && to > from => to - period,
+            _ => to,
+        };
+        return Some((from, to));
     }
     let domain_start = *knots.get(degree)?;
     let domain_end = *knots.get(knots.len().checked_sub(degree + 1)?)?;
     (domain_end - domain_start > 1e-12).then_some((domain_start, domain_end))
+}
+
+/// `parameter` brought into a closed spline's domain. A seam-crossing edge
+/// range from [`spline_edge_parameters`] may run past either end.
+fn wrap_parameter(knots: &[f64], degree: usize, parameter: f64) -> f64 {
+    let (Some(&low), Some(&high)) = (
+        knots.get(degree),
+        knots
+            .len()
+            .checked_sub(degree + 1)
+            .and_then(|index| knots.get(index)),
+    ) else {
+        return parameter;
+    };
+    let period = high - low;
+    if period <= 1e-12 || (low - 1e-12..=high + 1e-12).contains(&parameter) {
+        return parameter;
+    }
+    low + (parameter - low).rem_euclid(period)
+}
+
+/// A seam-crossing range split into in-domain pieces, in edge order.
+fn domain_spans(knots: &[f64], degree: usize, start: f64, end: f64) -> Vec<(f64, f64)> {
+    let (Some(&low), Some(&high)) = (
+        knots.get(degree),
+        knots
+            .len()
+            .checked_sub(degree + 1)
+            .and_then(|index| knots.get(index)),
+    ) else {
+        return vec![(start, end)];
+    };
+    let period = high - low;
+    if end > high + 1e-12 && period > 1e-12 {
+        vec![(start, high), (low, end - period)]
+    } else if end < low - 1e-12 && period > 1e-12 {
+        vec![(start, low), (high, end + period)]
+    } else {
+        vec![(start, end)]
+    }
 }
 
 /// Curve parameter nearest `point` on a clamped B-spline, and the distance.
@@ -3141,6 +3640,249 @@ fn unit(value: Vector3) -> Option<Vector3> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every edge rewritten in its equivalent reversed form: vertices
+    /// swapped, sense reversed, parameter range negated (ACIS stores a
+    /// reversed edge's range as the negated curve range, `[-t1, -t0]`).
+    fn with_reversed_edges(mut document: SatDocument) -> SatDocument {
+        use crate::entities::acis::SatToken;
+        for record in &mut document.records {
+            if !record.is_a("edge") || record.tokens.len() < 8 {
+                continue;
+            }
+            let (Some(SatToken::Float(t0)), Some(SatToken::Float(t1))) =
+                (record.tokens.get(2).cloned(), record.tokens.get(4).cloned())
+            else {
+                continue;
+            };
+            record.tokens.swap(1, 3);
+            record.tokens[2] = SatToken::Float(-t1);
+            record.tokens[4] = SatToken::Float(-t0);
+            record.tokens[7] = SatToken::Ident("reversed".to_string());
+        }
+        document
+    }
+
+    fn edge_samples(document: &SatDocument) -> Vec<Vec<Vector3>> {
+        document
+            .records
+            .iter()
+            .filter_map(crate::entities::acis::SatEdge::from_record)
+            .map(|edge| sample_edge(document, &edge, 0.01))
+            .collect()
+    }
+
+    /// A closed degree-1 spline around the square A B C D A (parameters 0..4)
+    /// and one edge on it from `from` to `to`, with no stored range (the
+    /// ACIS 4.00 SAB padding), so the range comes from the vertices.
+    fn closed_square_edge(from: [f64; 3], to: [f64; 3], sense: Sense) -> SatDocument {
+        use crate::entities::acis::SatPointer;
+        let ptr = SatPointer::new;
+        let mut sat = SatDocument::new_body();
+        let curve = sat.add_spline_curve(
+            false,
+            1,
+            true,
+            &[(0.0, 2), (1.0, 1), (2.0, 1), (3.0, 1), (4.0, 2)],
+            &[
+                [0.0, 0.0, 0.0],
+                [10.0, 0.0, 0.0],
+                [10.0, 10.0, 0.0],
+                [0.0, 10.0, 0.0],
+                [0.0, 0.0, 0.0],
+            ],
+            None,
+            1.0e-9,
+        );
+        let p0 = sat.add_point(from[0], from[1], from[2]);
+        let p1 = sat.add_point(to[0], to[1], to[2]);
+        let v0 = sat.add_vertex(SatPointer::NULL, ptr(p0));
+        let v1 = sat.add_vertex(SatPointer::NULL, ptr(p1));
+        sat.add_edge(
+            ptr(v0),
+            0.0,
+            ptr(v1),
+            0.0,
+            SatPointer::NULL,
+            ptr(curve),
+            sense,
+        );
+        sat
+    }
+
+    #[test]
+    fn closed_spline_edges_wrap_across_the_seam_in_their_own_direction() {
+        let passes = |points: &[Vector3], corner: Vector3| {
+            points.iter().any(|point| (*point - corner).length() < 0.01)
+        };
+        let corner_d = Vector3::new(0.0, 10.0, 0.0);
+        let corner_a = Vector3::new(0.0, 0.0, 0.0);
+        // Forward from C (t = 2) to B (t = 1) runs C D A B, across the seam.
+        let forward = closed_square_edge([10.0, 10.0, 0.0], [10.0, 0.0, 0.0], Sense::Forward);
+        let samples = edge_samples(&forward).remove(0);
+        assert!(
+            passes(&samples, corner_d) && passes(&samples, corner_a),
+            "{samples:?}"
+        );
+        assert!((samples[0] - Vector3::new(10.0, 10.0, 0.0)).length() < 1e-6);
+        assert!((*samples.last().unwrap() - Vector3::new(10.0, 0.0, 0.0)).length() < 1e-6);
+        // Reversed from B (t = 1) to C (t = 2) runs backwards: B A D C.
+        let reversed = closed_square_edge([10.0, 0.0, 0.0], [10.0, 10.0, 0.0], Sense::Reversed);
+        let samples = edge_samples(&reversed).remove(0);
+        assert!(
+            passes(&samples, corner_d) && passes(&samples, corner_a),
+            "{samples:?}"
+        );
+        assert!((samples[0] - Vector3::new(10.0, 0.0, 0.0)).length() < 1e-6);
+        // The analytic edge spans the same three sides.
+        let edge = forward
+            .records
+            .iter()
+            .find_map(crate::entities::acis::SatEdge::from_record)
+            .unwrap();
+        let curves = analytic_edge(&forward, &edge).unwrap();
+        let length: f64 = curves
+            .iter()
+            .map(|curve| {
+                let points = super::super::curves::sample_curve(curve, 64);
+                points
+                    .windows(2)
+                    .map(|pair| (pair[1] - pair[0]).length())
+                    .sum::<f64>()
+            })
+            .sum();
+        assert!((length - 30.0).abs() < 1e-3, "analytic length {length}");
+    }
+
+    /// A box whose top face sits on a blend surface this faceter cannot
+    /// evaluate (no fitted net), like adekoCAD's rolling-ball fillets.
+    fn box_with_unreadable_top() -> SatDocument {
+        use crate::entities::acis::SatToken;
+        let mut document =
+            crate::entities::acis::primitives::build_box([0.0, 0.0, 0.0], 40.0, 20.0, 10.0);
+        let top = document
+            .records
+            .iter()
+            .filter_map(SatFace::from_record)
+            .find_map(|face| {
+                let surface = document.resolve(face.surface())?;
+                let plane = SatPlaneSurface::from_record(surface)?;
+                (plane.normal().2 > 0.5).then(|| surface.index)
+            })
+            .unwrap();
+        let record = document
+            .records
+            .iter_mut()
+            .find(|r| r.index == top)
+            .unwrap();
+        record.entity_type = "spline-surface".to_string();
+        record.tokens = ["forward", "{", "rbblnsur", "nullbs", "}"]
+            .into_iter()
+            .map(|token| SatToken::Ident(token.to_string()))
+            .collect();
+        document
+    }
+
+    fn signed_volume(tess: &Tessellation) -> f64 {
+        tess.triangles
+            .chunks_exact(3)
+            .map(|t| t[0].dot(&t[1].cross(&t[2])) / 6.0)
+            .sum()
+    }
+
+    #[test]
+    fn closed_shells_stored_inside_out_are_turned_outward() {
+        let box_ = crate::entities::acis::primitives::build_box([3.0, 4.0, 5.0], 40.0, 20.0, 10.0);
+        let mut tess = tessellate_with_tolerance(&box_, Some(0.05));
+        let outward = signed_volume(&tess);
+        assert!((outward - 8000.0).abs() < 1e-6, "{outward}");
+        // The same shell, stored inside out: every face wound and lit inward.
+        for (corners, normals) in tess
+            .triangles
+            .chunks_exact_mut(3)
+            .zip(tess.normals.chunks_exact_mut(3))
+        {
+            corners.swap(1, 2);
+            normals.swap(1, 2);
+            for normal in normals {
+                *normal = *normal * -1.0;
+            }
+        }
+        assert!(signed_volume(&tess) < 0.0);
+        orient_closed_shell(&mut tess);
+        assert!((signed_volume(&tess) - 8000.0).abs() < 1e-6);
+        for (corners, normals) in tess
+            .triangles
+            .chunks_exact(3)
+            .zip(tess.normals.chunks_exact(3))
+        {
+            let geometric = (corners[1] - corners[0]).cross(&(corners[2] - corners[0]));
+            assert!(normals.iter().all(|n| n.dot(&geometric) > 0.0));
+        }
+    }
+
+    #[test]
+    fn open_sheets_keep_their_winding() {
+        // A single square face: no enclosed volume, nothing to turn.
+        let mut tess = Tessellation::new();
+        let (a, b, c, d) = (
+            Vector3::new(0.0, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(1.0, 1.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+        );
+        let down = Vector3::new(0.0, 0.0, -1.0);
+        tess.triangles.extend([a, c, b, a, d, c]);
+        tess.normals.extend([down; 6]);
+        let before = tess.triangles.clone();
+        orient_closed_shell(&mut tess);
+        assert_eq!(tess.triangles, before);
+    }
+
+    #[test]
+    fn faces_on_unreadable_surfaces_are_filled_from_their_boundary() {
+        let document = box_with_unreadable_top();
+        let tess = tessellate_with_tolerance(&document, Some(0.05));
+        // The top face is not a hole: the box keeps its full area.
+        let area = total_area(&tess);
+        let expected = 2.0 * (40.0 * 20.0 + 40.0 * 10.0 + 20.0 * 10.0);
+        assert!((area - expected).abs() < 1e-6, "area {area} vs {expected}");
+        // And it faces outward, up, like the plane it replaced.
+        let mut up = 0.0;
+        for (corners, normals) in tess
+            .triangles
+            .chunks_exact(3)
+            .zip(tess.normals.chunks_exact(3))
+        {
+            if corners.iter().all(|p| (p.z - 5.0).abs() < 1e-9) {
+                let geometric = (corners[1] - corners[0]).cross(&(corners[2] - corners[0]));
+                assert!(geometric.z > 0.0, "top triangle winds downward");
+                assert!(normals.iter().all(|n| n.z > 0.99), "{normals:?}");
+                up += geometric.z * 0.5;
+            }
+        }
+        assert!((up - 800.0).abs() < 1e-6, "top area {up}");
+    }
+
+    #[test]
+    fn reversed_edges_sample_their_own_curve_span_backwards() {
+        for document in [
+            crate::entities::acis::primitives::build_box([1.0, 2.0, 3.0], 50.0, 20.0, 10.0),
+            crate::entities::acis::primitives::build_cylinder([5.0, -3.0, 1.0], 12.0, 30.0),
+        ] {
+            let forward = edge_samples(&document);
+            let reversed = edge_samples(&with_reversed_edges(document));
+            assert_eq!(forward.len(), reversed.len());
+            for (expected, actual) in forward.iter().zip(&reversed) {
+                let mut expected = expected.clone();
+                expected.reverse();
+                assert_eq!(expected.len(), actual.len());
+                for (e, a) in expected.iter().zip(actual) {
+                    assert!((*e - *a).length() < 1e-6, "{e:?} vs {a:?}");
+                }
+            }
+        }
+    }
 
     /// The same body with every edge's parameter range set to 0..0. The SAB
     /// reader pads ACIS 4.00 edges this way (the adekoCAD windows read with
@@ -4155,5 +4897,125 @@ mod tests {
             assert!(distance < 1e-9, "distance {distance} at {parameter}");
             assert!((found - parameter).abs() < 1e-6, "{found} vs {parameter}");
         }
+    }
+}
+
+/// Face audit over a folder of drawings. Not a regular test: run with
+/// `ACADRUST_TESS_AUDIT=<folder>` and `--ignored`; writes one line per
+/// suspicious face to `<folder>/../tess-audit.tsv`.
+#[cfg(test)]
+mod audit {
+    use super::*;
+    use crate::entities::EntityType;
+
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(read) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in read.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path
+                .to_string_lossy()
+                .to_ascii_lowercase()
+                .ends_with(".dwg")
+            {
+                out.push(path);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn audit_folder() {
+        let Ok(root) = std::env::var("ACADRUST_TESS_AUDIT") else {
+            return;
+        };
+        let root = std::path::PathBuf::from(root);
+        let mut files = Vec::new();
+        walk(&root, &mut files);
+        files.sort();
+        let mut lines =
+            vec!["file\thandle\tface\tsurface\tdeclared\tresolved\ttriangles\tissue".to_string()];
+        let mut totals = std::collections::BTreeMap::<String, usize>::new();
+        for file in &files {
+            let Ok(mut reader) = crate::io::dwg::DwgReader::from_file(file) else {
+                continue;
+            };
+            let Ok(document) = reader.read() else {
+                continue;
+            };
+            for entity in document.entities() {
+                let data = match entity {
+                    EntityType::Solid3D(e) => &e.acis_data,
+                    EntityType::Region(e) => &e.acis_data,
+                    EntityType::Body(e) => &e.acis_data,
+                    EntityType::Surface(e) => &e.acis_data,
+                    _ => continue,
+                };
+                let Some(sat) = data.parse() else { continue };
+                let tess = tessellate_with_tolerance(&sat, Some(0.05));
+                // Winding versus stored normals, and the shell's signed volume.
+                let mut volume = 0.0;
+                let mut against = 0usize;
+                for (corners, normals) in tess
+                    .triangles
+                    .chunks_exact(3)
+                    .zip(tess.normals.chunks_exact(3))
+                {
+                    let (a, b, c) = (corners[0], corners[1], corners[2]);
+                    volume += a.dot(&b.cross(&c)) / 6.0;
+                    let face = (b - a).cross(&(c - a));
+                    if face.dot(&(normals[0] + normals[1] + normals[2])) < 0.0 {
+                        against += 1;
+                    }
+                }
+                let count = tess.triangles.len() / 3;
+                if count > 0 && (volume < 0.0 || against * 20 > count) {
+                    let issue = if volume < 0.0 {
+                        "inside-out"
+                    } else {
+                        "winding-vs-normal"
+                    };
+                    *totals.entry(format!("{issue}\tsolid")).or_default() += 1;
+                    lines.push(format!(
+                        "{}\t{:X}\t-\tsolid\t{count}\t{against}\t{volume:.3}\t{issue}",
+                        file.strip_prefix(&root).unwrap_or(file).display(),
+                        entity.common().handle.value(),
+                    ));
+                }
+                for (index, (kind, declared, resolved, triangles)) in
+                    tess.face_audit.iter().enumerate()
+                {
+                    let curved_full = (kind.contains("sphere") || kind.contains("torus"))
+                        && *declared > 0
+                        && *resolved == 0
+                        && *triangles > 0;
+                    let issue = if *triangles == 0 {
+                        "no-triangles"
+                    } else if curved_full {
+                        "trimmed-face-drawn-whole"
+                    } else if *resolved < *declared {
+                        "loop-dropped"
+                    } else {
+                        continue;
+                    };
+                    *totals.entry(format!("{issue}\t{kind}")).or_default() += 1;
+                    lines.push(format!(
+                        "{}\t{:X}\t{index}\t{kind}\t{declared}\t{resolved}\t{triangles}\t{issue}",
+                        file.strip_prefix(&root).unwrap_or(file).display(),
+                        entity.common().handle.value(),
+                    ));
+                }
+            }
+        }
+        lines.push(String::new());
+        for (key, count) in &totals {
+            lines.push(format!("TOTAL\t{key}\t{count}"));
+        }
+        let target = std::path::PathBuf::from(std::env::var("ACADRUST_TESS_AUDIT_OUT").unwrap());
+        std::fs::write(&target, lines.join("\n")).unwrap();
+        eprintln!("{} files, report {}", files.len(), target.display());
     }
 }

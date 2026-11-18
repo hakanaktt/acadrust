@@ -2006,6 +2006,46 @@ impl<'a> SatSplineSurface<'a> {
         decode_spline_definition(document, self.definition_tokens(document)?)
     }
 
+    /// A surface of revolution (`rot_spl_sur`, `rotsur`): its profile as a
+    /// B-spline (degree, knots, homogeneous control points), the axis root
+    /// point, and the axis direction. Such definitions often save no fitted
+    /// spline (`nullbs`), so [`bspline`](Self::bspline) cannot read them.
+    pub fn revolution_in(
+        &self,
+        document: &SatDocument,
+    ) -> Option<((usize, Vec<f64>, Vec<[f64; 4]>), [f64; 3], [f64; 3])> {
+        let tokens = scalar_tokens(self.definition_tokens(document)?);
+        let name = tokens
+            .iter()
+            .position(|t| matches!(t.as_ident(), Some("rot_spl_sur" | "rotsur")))?;
+        let open = (name..tokens.len()).find(|&i| tokens[i].as_ident() == Some("{"))?;
+        let close = block_close(&tokens, open)?;
+        let profile = scalar_tokens(subtype_definition(document, &tokens, open)?);
+        let curve = decode_bspline_curve(&profile)?;
+        // The axis follows the profile block, after the profile's interval
+        // when one is saved (`I` unset, or `F` and a bound, per end).
+        let mut index = close + 1;
+        for _ in 0..2 {
+            match tokens.get(index).and_then(SatToken::as_ident) {
+                Some("I") => index += 1,
+                Some("F") => index += 2,
+                _ => break,
+            }
+        }
+        let read3 = |i: usize| -> Option<[f64; 3]> {
+            Some([
+                tokens.get(i)?.as_float()?,
+                tokens.get(i + 1)?.as_float()?,
+                tokens.get(i + 2)?.as_float()?,
+            ])
+        };
+        let root = read3(index)?;
+        let axis = read3(index + 3)?;
+        let length = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+        (root.iter().all(|v| v.is_finite()) && length.is_finite() && length > 1e-12)
+            .then_some((curve, root, axis))
+    }
+
     pub fn offset_in(&self, document: &SatDocument) -> Option<(SatBSplineSurface, f64)> {
         let tokens = self.definition_tokens(document)?;
         // `off_spl_sur` in ASM files, `offsur` in ACIS 7 ones.
