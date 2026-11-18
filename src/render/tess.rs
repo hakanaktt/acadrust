@@ -2132,8 +2132,11 @@ fn facet_trimmed_sphere(
     // The negative axis of an oriented circular trim lies on its removed
     // side, including circular holes. Put the chart singularity there so a
     // large cap cannot be mistaken for its bounded, smaller complement.
+    // ACIS orients loops about the face normal, so a reversed face's trims
+    // run the other way about the sphere's outward direction. (The rings are
+    // in the body's own frame, where the loops were written.)
     let circular_axes = radial_loops.iter().filter_map(|ring| {
-        let axis = unit(newell(ring))?;
+        let axis = oriented(unit(newell(ring))?, sense);
         let height = ring[0].dot(&axis);
         ring.iter()
             .all(|p| (p.dot(&axis) - height).abs() < 1e-8)

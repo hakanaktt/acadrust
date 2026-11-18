@@ -2376,13 +2376,19 @@ fn sphere_face_with_trims(
             .collect();
         let base = sat.records.len() as i32;
         let loop_index = base + edges.len() as i32;
+        // ACIS runs a loop anticlockwise about the face normal, which a
+        // reversed face turns over: the same trim is then walked backwards.
+        let reversed = sense == Sense::Reversed;
         for (i, edge) in edges.iter().enumerate() {
+            let next = base + ((i + 1) % edges.len()) as i32;
+            let previous = base + ((i + edges.len() - 1) % edges.len()) as i32;
+            let (next, previous) = if reversed { (previous, next) } else { (next, previous) };
             sat.add_coedge(
-                SatPointer::new(base + ((i + 1) % edges.len()) as i32),
-                SatPointer::new(base + ((i + edges.len() - 1) % edges.len()) as i32),
+                SatPointer::new(next),
+                SatPointer::new(previous),
                 SatPointer::NULL,
                 SatPointer::new(*edge),
-                Sense::Forward,
+                if reversed { Sense::Reversed } else { Sense::Forward },
                 SatPointer::new(loop_index),
             );
         }
