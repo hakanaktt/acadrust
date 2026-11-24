@@ -85,6 +85,10 @@ required-features = ["render"]
 name = "dwg2glb"
 required-features = ["export"]
 
+[[example]]
+name = "meshconv"
+required-features = ["import", "export"]
+
 [profile.release]
 opt-level = 3
 lto = true

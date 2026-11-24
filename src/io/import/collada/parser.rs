@@ -24,6 +24,10 @@ pub struct ColladaScene {
     pub materials: HashMap<String, ColladaMaterial>,
     /// Visual-scene nodes (geometry instances with transforms).
     pub nodes: Vec<ColladaNode>,
+    /// `<asset><unit meter>`, when given.
+    pub unit_meter: Option<f64>,
+    /// `<asset><up_axis>` (`X_UP`, `Y_UP`, `Z_UP`), when given.
+    pub up_axis: Option<String>,
 }
 
 /// A single mesh geometry extracted from `<library_geometries>`.
@@ -69,6 +73,8 @@ pub struct ColladaNode {
     pub transform: [f64; 16],
     /// Material bindings: symbol → material id.
     pub material_bindings: HashMap<String, String>,
+    /// Names of the enclosing `<node>` elements, outermost first.
+    pub ancestors: Vec<String>,
 }
 
 /// Parse a COLLADA XML document from a buffered reader.
@@ -80,6 +86,8 @@ pub fn parse_collada<R: BufRead>(reader: R) -> Result<ColladaScene> {
         geometries: Vec::new(),
         materials: HashMap::new(),
         nodes: Vec::new(),
+        unit_meter: None,
+        up_axis: None,
     };
 
     // Effect id → diffuse colour (effects are referenced by materials)
@@ -129,7 +137,22 @@ pub fn parse_collada<R: BufRead>(reader: R) -> Result<ColladaScene> {
                     b"visual_scene" => {
                         parse_visual_scene(&mut xml, &mut scene.nodes)?;
                     }
+                    b"up_axis" => {
+                        let mut depth = 1u32;
+                        let text = read_text_content(&mut xml, &mut depth)?;
+                        scene.up_axis = Some(text.trim().to_string());
+                    }
+                    b"unit" => {
+                        scene.unit_meter =
+                            attr_string(&e, b"meter").and_then(|v| v.trim().parse().ok());
+                    }
                     _ => {}
+                }
+            }
+            Ok(Event::Empty(ref e)) => {
+                let name = e.name();
+                if local_name(name.as_ref()) == b"unit" {
+                    scene.unit_meter = attr_string(e, b"meter").and_then(|v| v.trim().parse().ok());
                 }
             }
             Ok(Event::Eof) => break,
@@ -162,6 +185,7 @@ pub fn parse_collada<R: BufRead>(reader: R) -> Result<ColladaScene> {
                 geometry_url: format!("#{}", geom.id),
                 transform: IDENTITY,
                 material_bindings: HashMap::new(),
+                ancestors: Vec::new(),
             });
         }
     }
@@ -628,8 +652,10 @@ fn parse_visual_scene<R: BufRead>(xml: &mut Reader<R>, nodes: &mut Vec<ColladaNo
                 let name = e.name();
                 let local = local_name(name.as_ref());
                 if local == b"node" {
-                    let name = attr_string(e, b"name").unwrap_or_default();
-                    nodes.extend(parse_node(xml, &name, &mut depth, IDENTITY)?);
+                    let name = attr_string(e, b"name")
+                        .or_else(|| attr_string(e, b"id"))
+                        .unwrap_or_default();
+                    nodes.extend(parse_node(xml, &name, &mut depth, IDENTITY, &[])?);
                 }
             }
             Ok(Event::End(_)) => {
@@ -658,6 +684,7 @@ fn parse_node<R: BufRead>(
     name: &str,
     depth: &mut u32,
     parent: [f64; 16],
+    ancestors: &[String],
 ) -> Result<Vec<ColladaNode>> {
     // Transform elements are folded as they appear. A child node inherits the
     // transforms seen so far; this node's own geometry uses the full list.
@@ -685,9 +712,13 @@ fn parse_node<R: BufRead>(
                         parse_instance_geometry_bindings(xml, depth, &mut material_bindings)?;
                     }
                     b"node" => {
-                        let child_name = attr_string(e, b"name").unwrap_or_default();
+                        let child_name = attr_string(e, b"name")
+                            .or_else(|| attr_string(e, b"id"))
+                            .unwrap_or_default();
                         let child_parent = mul_matrix(&parent, &local);
-                        instances.extend(parse_node(xml, &child_name, depth, child_parent)?);
+                        let mut path = ancestors.to_vec();
+                        path.push(name.to_string());
+                        instances.extend(parse_node(xml, &child_name, depth, child_parent, &path)?);
                     }
                     _ => {}
                 }
@@ -718,6 +749,7 @@ fn parse_node<R: BufRead>(
             geometry_url,
             transform: mul_matrix(&parent, &local),
             material_bindings,
+            ancestors: ancestors.to_vec(),
         });
     }
     Ok(instances)
@@ -844,6 +876,9 @@ fn local_name(full: &[u8]) -> &[u8] {
 fn attr_string(e: &quick_xml::events::BytesStart<'_>, key: &[u8]) -> Option<String> {
     for attr in e.attributes().flatten() {
         if attr.key.as_ref() == key {
+            if let Ok(value) = attr.unescape_value() {
+                return Some(value.into_owned());
+            }
             return String::from_utf8(attr.value.to_vec()).ok();
         }
     }

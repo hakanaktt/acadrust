@@ -309,6 +309,31 @@ pub fn export_document_by_entity(
     doc: &CadDocument,
     options: &GlbOptions,
 ) -> Vec<(Handle, GlbExport)> {
+    export_document_parts(doc, options).parts
+}
+
+/// What [`export_document_parts`] wrote.
+#[derive(Debug, Clone)]
+pub struct PartsExport {
+    /// As [`export_document_by_entity`].
+    pub parts: Vec<(Handle, GlbExport)>,
+    /// Fills dropped from entities that wrote no triangles; the dropped
+    /// fills of written parts are in their own reports.
+    pub dropped: Vec<DroppedFills>,
+    /// Entities the scene compiler skipped, as in [`ExportReport::skipped`].
+    pub skipped: Vec<SkippedEntity>,
+    /// Entities drawn as an extents stand-in, as in [`ExportReport::fallbacks`].
+    pub fallbacks: Vec<FallbackEntry>,
+    /// As [`ExportReport::source_unit`], [`ExportReport::insunits`], and
+    /// [`ExportReport::metres_per_unit`], for drawings with no part.
+    pub source_unit: String,
+    pub insunits: i16,
+    pub metres_per_unit: f64,
+}
+
+/// As [`export_document_by_entity`], from one compile, also returning the
+/// skipped and fallback entities of the whole drawing.
+pub fn export_document_parts(doc: &CadDocument, options: &GlbOptions) -> PartsExport {
     let (scene, setup) = compile_for_export(doc, options);
     let mut parts: Vec<(Handle, Vec<Kept>, Dropped)> = Vec::new();
     let mut slot: HashMap<Handle, usize> = HashMap::new();
@@ -328,12 +353,30 @@ pub fn export_document_by_entity(
             Err((label, reason)) => parts[index].2.add(label, reason, fill),
         }
     }
-    parts
-        .into_iter()
-        .filter(|(_, kept, _)| !kept.is_empty())
-        .map(|(handle, kept, dropped)| (handle, build(kept, dropped, &setup, &[], &[])))
-        .filter(|(_, part)| part.report.triangle_count > 0)
-        .collect()
+    let mut dropped_elsewhere = Vec::new();
+    let mut written = Vec::new();
+    for (handle, kept, dropped) in parts {
+        if kept.is_empty() {
+            dropped_elsewhere.extend(dropped.into_report());
+            continue;
+        }
+        let part = build(kept, dropped, &setup, &[], &[]);
+        if part.report.triangle_count > 0 {
+            written.push((handle, part));
+        } else {
+            dropped_elsewhere.extend(part.report.dropped);
+        }
+    }
+    let parts = written;
+    PartsExport {
+        parts,
+        dropped: dropped_elsewhere,
+        skipped: scene.skipped.clone(),
+        fallbacks: scene.fallbacks.clone(),
+        source_unit: setup.source_unit.clone(),
+        insunits: setup.insunits,
+        metres_per_unit: setup.metres_per_unit,
+    }
 }
 
 /// A point in drawing units as a glTF translation: metres, Y-up, as the

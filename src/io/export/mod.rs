@@ -20,7 +20,7 @@
 pub mod gltf;
 
 pub use gltf::{
-    assemble_glb, export_document, export_document_by_entity, gltf_translation, scene_to_glb,
-    AssemblyError, AssemblyNode, ExportReport, GapRepairReport, GlbExport, GlbOptions,
-    SceneGlbOptions,
+    assemble_glb, export_document, export_document_by_entity, export_document_parts,
+    gltf_translation, scene_to_glb, AssemblyError, AssemblyNode, ExportReport, GapRepairReport,
+    GlbExport, GlbOptions, PartsExport, SceneGlbOptions,
 };
