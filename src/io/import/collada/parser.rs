@@ -778,6 +778,9 @@ fn parse_instance_geometry_bindings<R: BufRead>(
     depth: &mut u32,
     bindings: &mut HashMap<String, String>,
 ) -> Result<()> {
+    // Nesting below <instance_geometry>: only its own end tag stops the loop
+    // (bind_material / technique_common close first).
+    let mut open = 0u32;
     let mut buf = Vec::new();
 
     loop {
@@ -796,6 +799,7 @@ fn parse_instance_geometry_bindings<R: BufRead>(
             }
             Ok(Event::Start(ref e)) => {
                 *depth += 1;
+                open += 1;
                 let name = e.name();
                 let local = local_name(name.as_ref());
                 if local == b"instance_material" {
@@ -809,7 +813,10 @@ fn parse_instance_geometry_bindings<R: BufRead>(
             }
             Ok(Event::End(_)) => {
                 *depth -= 1;
-                break;
+                if open == 0 {
+                    break;
+                }
+                open -= 1;
             }
             Ok(Event::Eof) => break,
             Err(e) => {
@@ -1019,5 +1026,24 @@ mod tests {
         assert_eq!(col[1], 5.0);
         assert_eq!(col[2], 9.0);
         assert_eq!(col[3], 13.0);
+    }
+
+    /// A second child after a child with `<bind_material>` keeps its parent's
+    /// transform (the binding parser used to stop at `</technique_common>`).
+    #[test]
+    fn sibling_after_bound_instance_keeps_parent_transform() {
+        let bound = r##"<instance_geometry url="#geom0"><bind_material><technique_common><instance_material symbol="mat_sym" target="#material0"/></technique_common></bind_material></instance_geometry>"##;
+        let scene_xml = format!(
+            r##"<library_visual_scenes><visual_scene id="S"><node name="Parent"><translate>100 0 0</translate><node name="A">{bound}</node><node name="B"><translate>1000 0 0</translate>{bound}</node></node></visual_scene></library_visual_scenes>"##
+        );
+        let start = SAMPLE_DAE.find("<library_visual_scenes>").unwrap();
+        let end = SAMPLE_DAE.find("</library_visual_scenes>").unwrap() + "</library_visual_scenes>".len();
+        let dae = format!("{}{}{}", &SAMPLE_DAE[..start], scene_xml, &SAMPLE_DAE[end..]);
+        let scene = parse_collada(BufReader::new(dae.as_bytes())).unwrap();
+        let a = scene.nodes.iter().find(|n| n.name == "A").unwrap();
+        let b = scene.nodes.iter().find(|n| n.name == "B").unwrap();
+        assert!((a.transform[12] - 100.0).abs() < 1e-12);
+        assert!((b.transform[12] - 1100.0).abs() < 1e-12, "B x = {}", b.transform[12]);
+        assert_eq!(b.ancestors, vec!["Parent".to_string()]);
     }
 }

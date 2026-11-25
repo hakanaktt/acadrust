@@ -448,11 +448,12 @@ impl Scene {
             }
             mesh.groups.retain(|g| !g.triangles.is_empty());
         }
+        let node_count = self.nodes.len();
         for node in &mut self.nodes {
             if node.mesh.map_or(false, |m| m >= self.meshes.len()) {
                 node.mesh = None;
             }
-            if node.parent.map_or(false, |p| p >= self.nodes.len()) {
+            if node.parent.map_or(false, |p| p >= node_count) {
                 node.parent = None;
             }
         }

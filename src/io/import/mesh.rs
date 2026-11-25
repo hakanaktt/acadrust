@@ -48,7 +48,7 @@ impl TriangleAssembler {
         }
     }
 
-    pub(super) fn with_triangle_capacity(merge: bool, tolerance: f64, triangles: usize) -> Self {
+    pub(crate) fn with_triangle_capacity(merge: bool, tolerance: f64, triangles: usize) -> Self {
         let mut assembler = Self::new(merge, tolerance);
         assembler.faces.reserve(triangles);
         assembler.vertices.reserve(if merge {
@@ -61,7 +61,7 @@ impl TriangleAssembler {
 
     /// Adds one triangle. Non-finite corners are ignored. Welded corners that
     /// collapse to a line or a point are ignored as well.
-    pub(super) fn push_triangle(&mut self, a: Vector3, b: Vector3, c: Vector3) {
+    pub(crate) fn push_triangle(&mut self, a: Vector3, b: Vector3, c: Vector3) {
         if !is_finite(a) || !is_finite(b) || !is_finite(c) {
             return;
         }
@@ -82,7 +82,7 @@ impl TriangleAssembler {
         }
     }
 
-    pub(super) fn finish(self) -> Mesh {
+    pub(crate) fn finish(self) -> Mesh {
         let mut mesh = Mesh::new();
         mesh.vertices = self.vertices;
         mesh.faces = self.faces;
