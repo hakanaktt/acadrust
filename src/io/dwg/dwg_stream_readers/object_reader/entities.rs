@@ -2996,8 +2996,9 @@ pub fn read_viewport(
         0
     };
 
-    // Status/UCS data (read for all versions)
-    let frozen_layer_count = reader.read_bit_long();
+    // Status/UCS data (read for all versions). The frozen layer handles
+    // follow in the handle stream, so the count is checked like any other.
+    let frozen_layer_count = reader.read_count();
     let status_flags = reader.read_bit_long();
     let style_sheet = reader.read_variable_text();
     let render_mode = reader.read_byte();

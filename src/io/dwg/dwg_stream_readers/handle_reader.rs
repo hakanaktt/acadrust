@@ -150,11 +150,17 @@ fn read_smc(data: &[u8]) -> Result<(i64, usize)> {
         }
     }
 
-    let signed_value = value as i64;
-    if (last_byte & 0x40) != 0 {
-        Ok((-signed_value, i))
+    // A negative magnitude of 2^63 is i64::MIN; a positive one does not fit.
+    let signed_value = if (last_byte & 0x40) != 0 {
+        0i64.checked_sub_unsigned(value)
     } else {
-        Ok((signed_value, i))
+        i64::try_from(value).ok()
+    };
+    match signed_value {
+        Some(signed_value) => Ok((signed_value, i)),
+        None => Err(DxfError::InvalidFormat(format!(
+            "AcDb:Handles: an offset of magnitude {value} does not fit in an i64"
+        ))),
     }
 }
 
