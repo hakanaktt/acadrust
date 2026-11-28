@@ -748,16 +748,11 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
             // A closed edge (flag 1) is read with a copy of its first
             // vertex last.
             let closed = flags & 1 != 0;
-            // A composed build's reserved lot-line slot carries no record
-            // (add_parcel_without_segment; the record is the file's
-            // parcel-segment set's to carry): the container's own edge
-            // holds the shape, the closed flag the closure.
             let kind = match dxf(*h).as_deref() {
                 Some("AECC_ALIGNMENT") => MemberKind::Alignment,
                 Some("AECC_FEATURE_LINE") => MemberKind::FeatureLine,
                 Some("AECC_PARCEL_SEGMENT") => MemberKind::LotLine { closed },
                 Some("AECC_PROFILE") => MemberKind::Profile,
-                None => MemberKind::LotLine { closed },
                 _ => return None,
             };
             let run = if closed { &run[..run.len() - 1] } else { &run[..] };
@@ -1811,43 +1806,53 @@ pub fn add_parcel(doc: &mut CadDocument, site: Handle, vertices: &[Vector2], lay
 /// carries (Align-2: the parcel boundary IS the file's single segment,
 /// 1 parcel, 1 record; Assembly-1a: 102 records for 56 parcels whose
 /// faces those 102 bound — only 3 rings are single lot lines; Parcel-2C:
-/// 30 records for 11 parcels; Labels-Parcels: 55 for 54). Write the
-/// parcel-segment set first: when one of its records carries this ring
-/// (its extents rectangle equal to it, the created-from-object shape —
-/// Align-2's), the parcel's edge slot in the container adopts that
-/// record, the shape the oracle itself stores; when none does, the slot
-/// keeps the boundary's reserved handle, which carries no record (the
-/// application reads the faces from the container, the lot lines from
-/// the records). Returns the parcel.
-pub fn add_parcel_without_segment(doc: &mut CadDocument, site: Handle, vertices: &[Vector2], layer: Option<&str>) -> Result<Handle, DxfError> {
+/// 30 records for 11 parcels; Labels-Parcels: 55 for 54).
+///
+/// `record` is the parcel-segment record the parcel's edge slot in the
+/// container adopts — a structural link the caller owns (the handle
+/// [`add_parcel_segment_record`] returned, or one from its manifest), not
+/// a geometric guess: bounding rectangles match records they do not
+/// identify. It must be a parcel segment of `site`'s own container and
+/// carry the edge id the container gives the parcel's slot
+/// ([`add_parcel_segment_record`]'s `edge` = the parcel's member position,
+/// 1-based) — the record keeps the edge id it was written with, and a slot
+/// pointing at a record that disagrees with its position is refused. The
+/// parcel itself is always written. Returns the parcel.
+pub fn add_parcel_without_segment(doc: &mut CadDocument, site: Handle, record: Handle, vertices: &[Vector2], layer: Option<&str>) -> Result<Handle, DxfError> {
     let points: Vec<(Vector2, f64)> = vertices.iter().map(|p| (*p, 0.0)).collect();
-    // The site's own container: the record a ring adopts must be one of
-    // this site's lot lines.
+    // The site's own container: the adopted record must be one of this
+    // site's lot lines.
     let (container, _, _, _, _) = members_of(doc, site)?;
-    let adopting = doc.entities().find_map(|e| {
-        let EntityType::Extended(x) = e else { return None };
-        let ExtendedEntityData::Arch(a) = &x.data else { return None };
-        if a.dxf_name != "AECC_PARCEL_SEGMENT" || !a.typed_handles().iter().any(|r| r.0 == container.value()) {
-            return None;
-        }
-        let g = a.parcel_segment_geometry()?;
-        (ring_is_the_extents(&g.corners, vertices)).then_some(x.common.handle)
-    });
-    let (_, parcels) = add_lot_line_on(doc, site, &points, true, false, layer, adopting.map(|h| h.value()), |_, common, _, _| Ok(common.handle))?;
-    parcels.into_iter().next().ok_or_else(|| invalid("the lot line closes no face"))
-}
-
-/// Whether a closed lot line's `vertices` are, as a ring (either
-/// direction, from any start), exactly the extents rectangle `corners`
-/// stores (low, low-right, high, high-left).
-fn ring_is_the_extents(corners: &[Vector2; 4], vertices: &[Vector2]) -> bool {
-    if vertices.len() != 4 || vertices.iter().any(|p| !p.x.is_finite() || !p.y.is_finite()) {
-        return false;
+    let adopts = match doc.get_entity(record) {
+        Some(EntityType::Extended(x)) => match &x.data {
+            ExtendedEntityData::Arch(a) => a.dxf_name == "AECC_PARCEL_SEGMENT" && a.typed_handles().iter().any(|r| r.0 == container.value()),
+            _ => false,
+        },
+        _ => false,
+    };
+    if !adopts {
+        return Err(invalid("the record is not a parcel segment of this site"));
     }
-    let eq = |a: &Vector2, b: &Vector2| a.x == b.x && a.y == b.y;
-    (0..4).any(|sh| {
-        (0..4).all(|k| eq(&corners[(sh + k) % 4], &vertices[k])) || (0..4).all(|k| eq(&corners[(sh + 4 - k) % 4], &vertices[k]))
-    })
+    // The edge ids must agree before anything is written: the adopted
+    // record keeps the edge id it was written with, the container gives
+    // the parcel's slot its position (the member count + 1, as `record`
+    // gets it in [`join_site`]). A record whose edge id disagrees with
+    // the slot it is adopted into would read back as another member's
+    // boundary — refuse instead of writing the slot.
+    let (_, members, _, _, _) = members_of(doc, site)?;
+    let own = match doc.get_entity(record) {
+        Some(EntityType::Extended(x)) => match &x.data {
+            ExtendedEntityData::Arch(a) => a.parcel_segment_edge(),
+            _ => None,
+        },
+        _ => None,
+    }
+    .ok_or_else(|| invalid("the adopted record's edge id cannot be read"))?;
+    if own != members.len() as i32 + 1 {
+        return Err(invalid("the adopted record's edge id does not match its slot in the container"));
+    }
+    let (_, parcels) = add_lot_line_on(doc, site, &points, true, false, layer, Some(record.value()), |_, _, _, _| Ok(record))?;
+    parcels.into_iter().next().ok_or_else(|| invalid("the lot line closes no face"))
 }
 
 /// Adds a lot line (a parcel segment) through `vertices` on `site`, each
@@ -2132,26 +2137,24 @@ mod tests {
         assert_eq!(count_arch(&doc, "AECC_PARCEL"), base + 1);
         // add_parcel_without_segment: the composed build's form — the
         // closed lot line still joins the container and makes the face,
-        // but no boundary record is written for it (the file's
-        // parcel-segment set carries the records; E-1).
+        // and its slot adopts a record the caller names. With nothing to
+        // adopt it refuses: the member handle may not sit in the
+        // container's edge slot with no record behind it (no dangling
+        // reference), and a handle that is not a parcel segment of this
+        // site is no structural link to adopt.
         let mut doc = drawing();
         let s = add_site(&mut doc, "Site", "").unwrap();
-        let base = count_arch(&doc, "AECC_PARCEL");
-        let parcel = add_parcel_without_segment(&mut doc, s, &ring, None).unwrap();
-        assert_eq!(count_arch(&doc, "AECC_PARCEL_SEGMENT"), 0);
-        assert_eq!(count_arch(&doc, "AECC_PARCEL"), base + 1);
-        // No record carries the ring, so the boundary's reserved slot
-        // carries no record either: this shape is the composed build's for
-        // boundaries the parcel-segment set does not carry, and the site
-        // does not read back member-wise until its set carries them (see
-        // the composed test).
-        let path = std::env::temp_dir().join(format!("civil-parcel-silent-{}.dwg", std::process::id()));
-        DwgWriter::write_to_file(&path, &doc).unwrap();
-        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
-        assert_eq!(count_arch(&back, "AECC_PARCEL_SEGMENT"), 0);
-        assert_eq!(count_arch(&back, "AECC_PARCEL"), count_arch(&doc, "AECC_PARCEL"));
-        let _ = parcel;
+        let not_a_segment = add_parcel(&mut doc, s, &ring, None).unwrap();
+        assert!(add_parcel_without_segment(&mut doc, s, not_a_segment, &ring, None).is_err());
+        let never_allocated = Handle::new(0xFFFF);
+        assert!(add_parcel_without_segment(&mut doc, s, never_allocated, &ring, None).is_err());
+        // A parcel segment of another site is not this site's lot line.
+        let s2 = add_site(&mut doc, "Site 2", "").unwrap();
+        let other_site = add_parcel_segment_record(&mut doc, s2, 1, None, None).unwrap();
+        assert!(add_parcel_without_segment(&mut doc, s, other_site, &ring, None).is_err());
+        // The site's own record (add_parcel's boundary) and Site 2's: the
+        // refused joins wrote nothing.
+        assert_eq!(count_arch(&doc, "AECC_PARCEL_SEGMENT"), 2);
     }
 
     #[test]
@@ -2170,7 +2173,7 @@ mod tests {
         let s = add_site(&mut doc, "Site", "").unwrap();
         let base = count_arch(&doc, "AECC_PARCEL");
         let record = add_parcel_segment_record(&mut doc, s, 1, Some(&geometry), None).unwrap();
-        let parcel = add_parcel_without_segment(&mut doc, s, &ring, None).unwrap();
+        let parcel = add_parcel_without_segment(&mut doc, s, record, &ring, None).unwrap();
         assert_eq!(count_arch(&doc, "AECC_PARCEL_SEGMENT"), 1);
         assert_eq!(count_arch(&doc, "AECC_PARCEL"), base + 1);
         // The container's one edge slot points at the adopted record, and
@@ -2197,6 +2200,35 @@ mod tests {
         assert_eq!(back_record_handle, record);
         let (_, members, parcels, _, _) = members_of(&mut back, s).unwrap();
         assert_eq!((members.len(), parcels), (1, vec![parcel.value()]));
+    }
+
+    #[test]
+    fn a_record_written_for_another_slot_is_refused() {
+        // The adopted record keeps the edge id it was written with; the
+        // container gives the parcel's slot its member position. A record
+        // whose edge id disagrees with the slot it would be adopted into
+        // is refused before anything is written (the composed test is the
+        // agreeing case: edge 1, first member).
+        let v = Vector2::new;
+        let ring = [v(0.0, 0.0), v(100.0, 0.0), v(100.0, 50.0), v(0.0, 50.0)];
+        let mut doc = drawing();
+        let s = add_site(&mut doc, "Site", "").unwrap();
+        let record = add_parcel_segment_record(&mut doc, s, 2, None, None).unwrap();
+        assert!(add_parcel_without_segment(&mut doc, s, record, &ring, None).is_err());
+        // Nothing was written for the refused join: the parcel count is
+        // the site's own only, and the container still reads back.
+        let base = count_arch(&doc, "AECC_PARCEL");
+        assert_eq!(count_arch(&doc, "AECC_PARCEL_SEGMENT"), 1);
+        let (_, members, _, _, _) = members_of(&mut doc, s).unwrap();
+        assert!(members.is_empty());
+        // A record written for the slot it takes (edge 1, first member)
+        // composes.
+        let record = add_parcel_segment_record(&mut doc, s, 1, None, None).unwrap();
+        let parcel = add_parcel_without_segment(&mut doc, s, record, &ring, None).unwrap();
+        assert_eq!(count_arch(&doc, "AECC_PARCEL"), base + 1);
+        let (_, members, parcels, _, _) = members_of(&mut doc, s).unwrap();
+        assert_eq!(members.len(), 1);
+        assert_eq!(parcels, vec![parcel.value()]);
     }
 
     #[test]

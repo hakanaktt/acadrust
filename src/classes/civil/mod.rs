@@ -1530,8 +1530,14 @@ impl ArchEntityData {
     }
 
     /// The edge id a parcel-segment record carries in its site container's
-    /// arrangement (the second BL after the head's tag and residual bits).
-    pub fn parcel_segment_edge(&self) -> Option<u32> {
+    /// arrangement (the second BL after the head's tag and residual bits):
+    ///
+    /// ```text
+    /// BL 80, BL 0, BL 80, BL 80, BL 0, BL 0x10025F04 (the schema), 6 bits
+    ///   (010010, a keyed class head without keys), 128 zero bits, BL 0,
+    ///   BL edge
+    /// ```
+    pub fn parcel_segment_edge(&self) -> Option<i32> {
         if self.dxf_name != "AECC_PARCEL_SEGMENT" {
             return None;
         }
@@ -1541,10 +1547,10 @@ impl ArchEntityData {
             (b.bit_long()? == want).then_some(())?;
         }
         (b.bit_long()? as u32 == parcel_segments::SCHEMA).then_some(())?;
-        b.skip(6)?;
+        (b.bits_value(6)? == 0b010010).then_some(())?;
         b.skip(128)?;
         (b.bit_long()? == 0).then_some(())?;
-        u32::try_from(b.bit_long()?).ok()
+        b.bit_long()
     }
 
     /// The references a grading entity (`AECC_GRADING`) record
