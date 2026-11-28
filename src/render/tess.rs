@@ -1238,11 +1238,11 @@ fn triangulate_cone_loop(
         return None;
     }
 
-    let (parameters, indices, sources) = triangulate_parameters(
+    let (parameters, indices, sources) = triangulate_in_lengths(
         &[parameters],
-        |angle, height| frame.point_at(angle, height),
+        &|angle, height| frame.point_at(angle, height),
         tolerance,
-        Some(&[points.to_vec()]),
+        &[points.to_vec()],
     )?;
     let mut triangles = Vec::with_capacity(indices.len() * 3);
     let mut normals = Vec::with_capacity(indices.len() * 3);
@@ -1504,10 +1504,11 @@ fn triangulate_parameters(
     // edge sample is lost, so put each back on the triangle edge spanning it.
     let uv_triangles =
         restore_dropped_ring_points(uv_triangles, &ring_ranges, &mut parameters, &mut sources);
+    let mut uv_triangles = uv_triangles;
+    orient_uv_ccw(&parameters, &mut uv_triangles);
+    delaunay_flip_interior(&parameters, &mut uv_triangles, &boundary_edges);
     let tolerance = tolerance.abs().max(1e-6);
     let max_vertices = 16_384;
-
-    let mut uv_triangles = uv_triangles;
 
     // Split only interior edges, sharing every inserted midpoint between the
     // incident triangles so the refined mesh remains conforming.
@@ -1529,7 +1530,15 @@ fn triangulate_parameters(
                 let curved_midpoint = point_at((u0 + u1) * 0.5, (h0 + h1) * 0.5);
                 let chord_midpoint = (world[side] + world[(side + 1) % 3]) * 0.5;
                 let error = (curved_midpoint - chord_midpoint).length();
-                if !boundary_edges.contains(&key) && error > tolerance {
+                let va = curved_midpoint - world[side];
+                let vb = world[(side + 1) % 3] - curved_midpoint;
+                let denom = va.length() * vb.length();
+                let turn = if denom <= 1e-12 {
+                    0.0
+                } else {
+                    (va.dot(&vb) / denom).clamp(-1.0, 1.0).acos()
+                };
+                if !boundary_edges.contains(&key) && (error > tolerance || (error > 1e-4 && turn > 0.25)) {
                     split_edges.insert(key);
                 }
                 let length_squared = (u1 - u0).powi(2) + (h1 - h0).powi(2);
@@ -1596,10 +1605,129 @@ fn triangulate_parameters(
                 }
             }
         }
+        orient_uv_ccw(&parameters, &mut refined);
+        delaunay_flip_interior(&parameters, &mut refined, &boundary_edges);
         uv_triangles = refined;
     }
 
     Some((parameters, uv_triangles, sources))
+}
+
+fn orient2d(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> f64 {
+    (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
+}
+
+fn orient_uv_ccw(parameters: &[(f64, f64)], triangles: &mut [[usize; 3]]) {
+    for tri in triangles {
+        if orient2d(parameters[tri[0]], parameters[tri[1]], parameters[tri[2]]) < 0.0 {
+            tri.swap(1, 2);
+        }
+    }
+}
+
+/// Flip interior non-Delaunay edges to eliminate sliver fans from earcut or
+/// collinear boundary restoration while keeping all boundary edges fixed.
+fn delaunay_flip_interior(
+    parameters: &[(f64, f64)],
+    triangles: &mut Vec<[usize; 3]>,
+    boundary_edges: &std::collections::HashSet<(usize, usize)>,
+) {
+    if triangles.len() < 2 {
+        return;
+    }
+    let incircle = |pa: (f64, f64), pb: (f64, f64), pc: (f64, f64), pd: (f64, f64)| -> (f64, f64) {
+        let ax = pa.0 - pd.0;
+        let ay = pa.1 - pd.1;
+        let bx = pb.0 - pd.0;
+        let by = pb.1 - pd.1;
+        let cx = pc.0 - pd.0;
+        let cy = pc.1 - pd.1;
+        let scale = ax.abs().max(ay.abs()).max(bx.abs()).max(by.abs()).max(cx.abs()).max(cy.abs());
+        let az = ax * ax + ay * ay;
+        let bz = bx * bx + by * by;
+        let cz = cx * cx + cy * cy;
+        let det = ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx);
+        (det, scale)
+    };
+
+    let max_flips = triangles.len() * 16;
+    let mut flips = 0usize;
+    loop {
+        let mut by_edge: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+        for (ti, tri) in triangles.iter().enumerate() {
+            for s in 0..3 {
+                by_edge
+                    .entry(edge_key(tri[s], tri[(s + 1) % 3]))
+                    .or_default()
+                    .push(ti);
+            }
+        }
+        let mut flipped_any = false;
+        let mut keys: Vec<(usize, usize)> = by_edge.keys().copied().collect();
+        keys.sort_unstable();
+        for (u, v) in keys {
+            if flips >= max_flips {
+                return;
+            }
+            if boundary_edges.contains(&(u, v)) {
+                continue;
+            }
+            let Some(list) = by_edge.get(&(u, v)) else {
+                continue;
+            };
+            if list.len() != 2 {
+                continue;
+            }
+            let (t1, t2) = (list[0], list[1]);
+            let tri1 = triangles[t1];
+            let tri2 = triangles[t2];
+            let Some(s1) = (0..3).find(|&s| {
+                (tri1[s] == u && tri1[(s + 1) % 3] == v) || (tri1[s] == v && tri1[(s + 1) % 3] == u)
+            }) else {
+                continue;
+            };
+            let (a, b, c) = (tri1[s1], tri1[(s1 + 1) % 3], tri1[(s1 + 2) % 3]);
+            let Some(s2) = (0..3).find(|&s| tri2[s] == b && tri2[(s + 1) % 3] == a) else {
+                continue;
+            };
+            let d = tri2[(s2 + 2) % 3];
+            if c == d || by_edge.get(&edge_key(c, d)).is_some_and(|v| !v.is_empty()) {
+                continue;
+            }
+            let (pa, pb, pc, pd) = (parameters[a], parameters[b], parameters[c], parameters[d]);
+            let (det, scale) = incircle(pa, pb, pc, pd);
+            if scale <= 1e-12 {
+                continue;
+            }
+            let eps_area = 1e-12 * scale * scale;
+            if orient2d(pa, pd, pc) <= eps_area || orient2d(pb, pc, pd) <= eps_area {
+                continue;
+            }
+            if det <= 1e-10 * scale * scale * scale * scale {
+                continue;
+            }
+            // Replace t1=[a,b,c], t2=[b,a,d] with [a,d,c] and [b,c,d] (both CCW)
+            for s in 0..3 {
+                if let Some(v) = by_edge.get_mut(&edge_key(tri1[s], tri1[(s + 1) % 3])) {
+                    v.retain(|&x| x != t1);
+                }
+                if let Some(v) = by_edge.get_mut(&edge_key(tri2[s], tri2[(s + 1) % 3])) {
+                    v.retain(|&x| x != t2);
+                }
+            }
+            triangles[t1] = [a, d, c];
+            triangles[t2] = [b, c, d];
+            for s in 0..3 {
+                by_edge.entry(edge_key(triangles[t1][s], triangles[t1][(s + 1) % 3])).or_default().push(t1);
+                by_edge.entry(edge_key(triangles[t2][s], triangles[t2][(s + 1) % 3])).or_default().push(t2);
+            }
+            flips += 1;
+            flipped_any = true;
+        }
+        if !flipped_any {
+            break;
+        }
+    }
 }
 
 fn edge_key(first: usize, second: usize) -> (usize, usize) {
@@ -1780,7 +1908,7 @@ fn push_ruled(
     tess: &mut Tessellation,
 ) {
     let left = angled_ring(first, frame);
-    let right = angled_ring(second, frame);
+    let mut right = angled_ring(second, frame);
     if left.len() < 2 || right.len() < 2 {
         return;
     }
@@ -1791,6 +1919,14 @@ fn push_ruled(
             rotate_angular_ring(&right, start),
         )
     } else {
+        let left_mid = 0.5 * (left[0].0 + left.last().unwrap().0);
+        let right_mid = 0.5 * (right[0].0 + right.last().unwrap().0);
+        let shift = ((left_mid - right_mid) / TAU).round() * TAU;
+        if shift != 0.0 {
+            for (angle, _) in &mut right {
+                *angle += shift;
+            }
+        }
         (left, right)
     };
     let mut i = 0;
@@ -2501,6 +2637,17 @@ fn facet_trimmed_torus(
     let north = axis.cross(&east);
     let major = torus.major_radius().abs();
     let minor = torus.minor_radius().abs();
+    let stretch = place
+        .linear
+        .m
+        .iter()
+        .map(|row| row.iter().map(|value| value * value).sum::<f64>().sqrt())
+        .fold(0.0_f64, f64::max);
+    let tolerance = if place.explicit_tolerance {
+        tolerance
+    } else {
+        tolerance.min((minor * stretch * 0.002).max(1e-4))
+    };
     let point_at = |u: f64, v: f64| {
         let radial = east * u.cos() + north * u.sin();
         place.point(center + radial * (major + minor * v.cos()) + axis * (minor * v.sin()))
@@ -2771,7 +2918,7 @@ fn facet_trimmed_torus(
         }
     }
     let Some((parameters, indices, sources)) =
-        triangulate_parameters(&parameters, point_at, tolerance, Some(&boundaries))
+        triangulate_in_lengths(&parameters, &point_at, tolerance, &boundaries)
     else {
         return;
     };
@@ -2852,6 +2999,26 @@ fn facet_trimmed_spline(
         facet_spline(patch, sense, place, tolerance, tess);
         return;
     }
+    let tolerance = if place.explicit_tolerance {
+        tolerance
+    } else {
+        let mut min = Vector3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+        let mut max = Vector3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for p in boundaries.iter().flatten() {
+            min.x = min.x.min(p.x);
+            min.y = min.y.min(p.y);
+            min.z = min.z.min(p.z);
+            max.x = max.x.max(p.x);
+            max.y = max.y.max(p.y);
+            max.z = max.z.max(p.z);
+        }
+        let diag = (max - min).length();
+        if diag.is_finite() && diag > 1e-9 {
+            tolerance.min((diag * 0.002).max(1e-4))
+        } else {
+            tolerance
+        }
+    };
     let at = |u: f64, v: f64| place.point(eval_spline(patch, u, v));
     let normal_at = |u: f64, v: f64| spline_normal_at(patch, u, v, u0, u1, v0, v1, sense, place);
     for group in parameter_regions(parameters) {
@@ -2926,6 +3093,27 @@ fn facet_spline(
     if u1 <= u0 || v1 <= v0 {
         return;
     }
+    let tolerance = if place.explicit_tolerance {
+        tolerance
+    } else {
+        let mut min = Vector3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+        let mut max = Vector3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for cp in &patch.control_points {
+            let p = place.point(cartesian(*cp));
+            min.x = min.x.min(p.x);
+            min.y = min.y.min(p.y);
+            min.z = min.z.min(p.z);
+            max.x = max.x.max(p.x);
+            max.y = max.y.max(p.y);
+            max.z = max.z.max(p.z);
+        }
+        let diag = (max - min).length();
+        if diag.is_finite() && diag > 1e-9 {
+            tolerance.min((diag * 0.002).max(1e-4))
+        } else {
+            tolerance
+        }
+    };
     let mut divisions = 4usize;
     while divisions < 64 && !spline_grid_flat(patch, u0, u1, v0, v1, divisions, tolerance) {
         divisions *= 2;
@@ -5444,6 +5632,200 @@ mod tests {
                 spline_parameter_of(2, &knots, &control, point).expect("projection");
             assert!(distance < 1e-9, "distance {distance} at {parameter}");
             assert!((found - parameter).abs() < 1e-6, "{found} vs {parameter}");
+        }
+    }
+
+    #[test]
+    fn trimmed_spline_hole_wall_has_no_chord_fans() {
+        let r = 2.25;
+        let h = 1.2;
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let arc = [
+            (r, 0.0, 1.0),
+            (r, r, s),
+            (0.0, r, 1.0),
+            (-r, r, s),
+            (-r, 0.0, 1.0),
+        ];
+        let mut control_points = Vec::with_capacity(10);
+        for &z in &[0.0, h] {
+            for &(x, y, w) in &arc {
+                control_points.push([x * w, y * w, z * w, w]);
+            }
+        }
+        let patch = SatBSplineSurface {
+            rational: true,
+            degree_u: 2,
+            degree_v: 1,
+            u_closure: None,
+            v_closure: None,
+            u_singularity: None,
+            v_singularity: None,
+            u_knots: vec![0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0],
+            v_knots: vec![0.0, 0.0, 1.0, 1.0],
+            control_count_u: 5,
+            control_count_v: 2,
+            control_points,
+            fit_tolerance: None,
+        };
+        let n = 16usize;
+        let mut ring_uv = Vec::with_capacity(2 * (n + 1));
+        for i in 0..=n {
+            ring_uv.push((i as f64 / n as f64, 0.0));
+        }
+        for i in (0..=n).rev() {
+            ring_uv.push((i as f64 / n as f64, 1.0));
+        }
+        let boundary: Vec<Vector3> = ring_uv
+            .iter()
+            .map(|&(u, v)| eval_spline(&patch, u, v))
+            .collect();
+        let place = Placement {
+            linear: Matrix3::identity(),
+            normal_map: Matrix3::identity(),
+            translation: Vector3::ZERO,
+            explicit_tolerance: false,
+        };
+        let mut tess = Tessellation::new();
+        facet_trimmed_spline(
+            &patch,
+            &[ring_uv],
+            &[boundary.clone()],
+            Sense::Forward,
+            &place,
+            1.0,
+            &mut tess,
+        );
+        assert!(!tess.triangles.is_empty());
+        for point in &boundary {
+            assert!(
+                tess.triangles.iter().any(|p| (*p - *point).length() < 1e-9),
+                "boundary sample dropped: {point:?}"
+            );
+        }
+        for tri in tess.triangles.chunks_exact(3) {
+            let angles: Vec<f64> = tri.iter().map(|p| p.y.atan2(p.x)).collect();
+            let mut max_dtheta = 0.0_f64;
+            for k in 0..3 {
+                let mut d = (angles[(k + 1) % 3] - angles[k]).abs();
+                if d > PI {
+                    d = TAU - d;
+                }
+                max_dtheta = max_dtheta.max(d);
+            }
+            assert!(
+                max_dtheta <= 20.0_f64.to_radians(),
+                "chord fan across hole wall: max_dtheta={:.1} deg, tri={tri:?}",
+                max_dtheta.to_degrees()
+            );
+            let centroid = (tri[0] + tri[1] + tri[2]) / 3.0;
+            let cr = centroid.x.hypot(centroid.y);
+            assert!(
+                (cr - r).abs() <= 0.05,
+                "triangle centroid flattened off cylinder: r={cr:.3} vs {r}"
+            );
+        }
+    }
+
+    #[test]
+    fn push_ruled_open_arc_crossing_pi_does_not_fan() {
+        let frame = ConeFrame {
+            center: Vector3::ZERO,
+            axis: Vector3::UNIT_Z,
+            major: Vector3::UNIT_X * 2.25,
+            minor: Vector3::UNIT_Y * 2.25,
+            sin_half: 0.0,
+            cos_half: 1.0,
+            radius: 2.25,
+        };
+        let n = 16usize;
+        // Open ~86 deg arc crossing +/- pi: first runs forward 3.0..4.5, second runs backward 4.5..3.0
+        // (same arc, as in a seamed/reversed loop: angled_ring yields [3.0..4.5] vs [-3.28..-1.78]).
+        let first: Vec<Vector3> = (0..=n)
+            .map(|i| frame.point_at(3.0 + 1.5 * i as f64 / n as f64, 0.0))
+            .collect();
+        let second: Vec<Vector3> = (0..=n)
+            .rev()
+            .map(|i| frame.point_at(3.0 + 1.5 * i as f64 / n as f64, 1.2))
+            .collect();
+        let mut tess = Tessellation::new();
+        push_ruled(&first, &second, &frame, false, &mut tess);
+        assert!(!tess.triangles.is_empty());
+        for tri in tess.triangles.chunks_exact(3) {
+            let a0 = frame.angle(tri[0]);
+            let angles: Vec<f64> = tri
+                .iter()
+                .map(|p| unwrap_angle(frame.angle(*p), a0))
+                .collect();
+            let span = angles.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+                - angles.iter().copied().fold(f64::INFINITY, f64::min);
+            assert!(
+                span <= 20.0_f64.to_radians(),
+                "open arc push_ruled fanned across pi: span={:.1} deg",
+                span.to_degrees()
+            );
+        }
+    }
+
+    #[test]
+    fn triangulate_cone_loop_elongated_has_no_chord_fans() {
+        let frame = ConeFrame {
+            center: Vector3::ZERO,
+            axis: Vector3::UNIT_Z,
+            major: Vector3::UNIT_X * 2.25,
+            minor: Vector3::UNIT_Y * 2.25,
+            sin_half: 0.0,
+            cos_half: 1.0,
+            radius: 2.25,
+        };
+        let n = 16usize;
+        let mut boundary = (0..=n)
+            .map(|i| frame.point_at(PI * i as f64 / n as f64, 0.0))
+            .collect::<Vec<_>>();
+        boundary.push(frame.point_at(PI, 0.6));
+        boundary.extend(
+            (0..=n)
+                .rev()
+                .map(|i| frame.point_at(PI * i as f64 / n as f64, 1.2)),
+        );
+        boundary.push(frame.point_at(0.0, 0.6));
+
+        let (triangles, _) = triangulate_cone_loop(&boundary, &frame, false, 0.1).unwrap();
+        assert!(!triangles.is_empty());
+        for tri in triangles.chunks_exact(3) {
+            let a0 = frame.angle(tri[0]);
+            let angles: Vec<f64> = tri
+                .iter()
+                .map(|p| unwrap_angle(frame.angle(*p), a0))
+                .collect();
+            let span = angles.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+                - angles.iter().copied().fold(f64::INFINITY, f64::min);
+            assert!(
+                span <= 25.0_f64.to_radians(),
+                "cone loop chord fan: span={:.1} deg",
+                span.to_degrees()
+            );
+        }
+    }
+
+    #[test]
+    fn triangulate_parameters_delaunay_removes_sliver_fans() {
+        // Test directly with rail_fillet_ring on a R=2.25 quarter cylinder
+        let ring = rail_fillet_ring();
+        let point_at = |a: f64, h: f64| Vector3::new(2.25 * a.cos(), 2.25 * a.sin(), h);
+        let sources: Vec<Vector3> = ring.iter().map(|&(a, h)| point_at(a, h)).collect();
+        let (parameters, indices, _) =
+            triangulate_in_lengths(&[ring], &point_at, 1.0, &[sources]).unwrap();
+        assert!(!indices.is_empty());
+        for tri in &indices {
+            let angles: Vec<f64> = tri.iter().map(|&idx| parameters[idx].0).collect();
+            let span = angles.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+                - angles.iter().copied().fold(f64::INFINITY, f64::min);
+            assert!(
+                span <= 20.0_f64.to_radians(),
+                "sliver fan remains after delaunay/turn refinement: span={:.1} deg",
+                span.to_degrees()
+            );
         }
     }
 }

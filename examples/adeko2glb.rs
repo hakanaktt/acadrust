@@ -811,6 +811,14 @@ fn main() {
             .filter(|v: &f64| *v > 0.0);
         args.drain(i..(i + 2).min(args.len()));
     }
+    let mut chord_tolerance = None;
+    if let Some(i) = args.iter().position(|a| a == "--tolerance") {
+        chord_tolerance = args
+            .get(i + 1)
+            .and_then(|v| v.parse().ok())
+            .filter(|v: &f64| v.is_finite() && *v > 0.0);
+        args.drain(i..(i + 2).min(args.len()));
+    }
     let mut rules = Value::Null;
     if let Some(i) = args.iter().position(|a| a == "--split-rules") {
         let path = PathBuf::from(args.get(i + 1).expect("--split-rules <file>"));
@@ -829,6 +837,7 @@ fn main() {
         let mut ctx = Ctx {
             subs: family_dir.join("Subs"),
             options: GlbOptions {
+                chord_tolerance,
                 close_gaps,
                 ..GlbOptions::default()
             },
