@@ -2376,13 +2376,19 @@ fn sphere_face_with_trims(
             .collect();
         let base = sat.records.len() as i32;
         let loop_index = base + edges.len() as i32;
+        // ACIS runs a loop anticlockwise about the face normal, which a
+        // reversed face turns over: the same trim is then walked backwards.
+        let reversed = sense == Sense::Reversed;
         for (i, edge) in edges.iter().enumerate() {
+            let next = base + ((i + 1) % edges.len()) as i32;
+            let previous = base + ((i + edges.len() - 1) % edges.len()) as i32;
+            let (next, previous) = if reversed { (previous, next) } else { (next, previous) };
             sat.add_coedge(
-                SatPointer::new(base + ((i + 1) % edges.len()) as i32),
-                SatPointer::new(base + ((i + edges.len() - 1) % edges.len()) as i32),
+                SatPointer::new(next),
+                SatPointer::new(previous),
                 SatPointer::NULL,
                 SatPointer::new(*edge),
-                Sense::Forward,
+                if reversed { Sense::Reversed } else { Sense::Forward },
                 SatPointer::new(loop_index),
             );
         }
@@ -3613,4 +3619,33 @@ fn constructed_aec_window_draws_the_frame_and_glazing() {
     assert!(scene.strokes.len() >= 8);
     let (_, max) = scene.bounds_min_max().expect("bounds");
     assert!(max.z >= 1500.0 - 1e-6);
+}
+
+/// Sphere corner blends of 0.3 to 0.7 mm in real lift models came out as
+/// 2 600 to 3 700 folded triangles each at an export tolerance of 0.1 mm:
+/// the trimmed-sphere path caps any tolerance at 0.1 % of the radius. That
+/// cap protects the renderer's derived tolerance; an explicitly requested
+/// chord tolerance must apply as given, so a coarser request yields fewer
+/// facets while the cap stays on the sphere and keeps its area.
+#[test]
+fn explicit_chord_tolerance_applies_to_trimmed_spheres() {
+    use crate::entities::acis::Sense;
+    let rings = vec![vec![sphere_latitude(2.4, false)]];
+    let sat = sphere_face_with_trims(&rings, Sense::Forward);
+    // 0.004 is 0.1 % of the radius: the old cap made every request this fine.
+    let fine = super::tess::tessellate_with_tolerance(&sat, Some(0.004));
+    // Coarse, yet inside the 0.03 sag that `sphere_mesh_area_and_centroid`
+    // allows for this sphere.
+    let coarse = super::tess::tessellate_with_tolerance(&sat, Some(0.025));
+    let (fine_count, coarse_count) = (fine.triangles.len() / 3, coarse.triangles.len() / 3);
+    assert!(
+        coarse_count * 3 < fine_count,
+        "tolerance 0.025 gave {coarse_count} triangles, 0.004 gave {fine_count}"
+    );
+    let (area, _) = sphere_mesh_area_and_centroid(&coarse, false);
+    let expected = std::f64::consts::TAU * 4.0 * (4.0 - 2.4);
+    assert!(
+        (area - expected).abs() < expected * 0.02,
+        "cap area {area}, expected {expected}"
+    );
 }

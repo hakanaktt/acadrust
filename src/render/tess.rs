@@ -36,6 +36,14 @@ pub(crate) struct Tessellation {
     pub surface: Option<super::scene::CurvedSurface>,
     /// Number of faces visited. Used to decide whether `surface` covers the mesh.
     face_count: u32,
+    /// Triangle index range of each faceted face, in order, and whether its
+    /// normals are estimated from spline derivatives. `orient_triangles`
+    /// orients each range as one surface.
+    face_ranges: Vec<(usize, usize, bool)>,
+    /// Per-face outcome, in face order, for audits: surface type, loops the
+    /// face declares, loops that resolved to a polyline, triangles emitted.
+    #[cfg(test)]
+    pub(crate) face_audit: Vec<(String, usize, usize, usize)>,
 }
 
 impl Tessellation {
@@ -49,6 +57,9 @@ impl Tessellation {
             isoline_curves: Vec::new(),
             surface: None,
             face_count: 0,
+            face_ranges: Vec::new(),
+            #[cfg(test)]
+            face_audit: Vec::new(),
         }
     }
 }
@@ -57,6 +68,10 @@ struct Placement {
     linear: Matrix3,
     normal_map: Matrix3,
     translation: Vector3,
+    /// The caller asked for this chord tolerance. Faces then use it as
+    /// given; a derived tolerance is also capped relative to each curved
+    /// face's radius, which the renderer relies on.
+    explicit_tolerance: bool,
 }
 
 impl Placement {
@@ -89,6 +104,7 @@ impl Placement {
             linear,
             normal_map,
             translation: Vector3::new(translation[0], translation[1], translation[2]),
+            explicit_tolerance: false,
         }
     }
 
@@ -143,11 +159,30 @@ impl Placement {
     }
 }
 
-/// Facet `document`. `tolerance` is a world-space chord error. `None` derives
-/// one from the model diagonal, two thousandths of that diagonal.
+/// Facet `document` with a chord tolerance derived from the model diagonal,
+/// two thousandths of that diagonal.
+#[cfg(test)]
 pub(crate) fn tessellate(document: &SatDocument) -> Tessellation {
-    let place = Placement::from_document(document);
-    let tolerance = model_tolerance(document, &place);
+    tessellate_with_tolerance(document, None)
+}
+
+/// Facet `document`. `tolerance` is a chord error in the solid's own drawing
+/// units, before any insert transform. `None`, zero, negative, or non-finite
+/// values derive one from the model diagonal, as [`tessellate`] does.
+/// Individual surfaces may still refine below the requested value, for
+/// example the angular limit on full circles.
+pub(crate) fn tessellate_with_tolerance(
+    document: &SatDocument,
+    tolerance: Option<f64>,
+) -> Tessellation {
+    let mut place = Placement::from_document(document);
+    let tolerance = match tolerance {
+        Some(value) if value.is_finite() && value > 0.0 => {
+            place.explicit_tolerance = true;
+            value.max(1e-6)
+        }
+        _ => model_tolerance(document, &place),
+    };
     let mut edges = HashMap::<usize, Vec<Vector3>>::new();
     let mut tess = Tessellation::new();
     for record in &document.records {
@@ -172,9 +207,54 @@ pub(crate) fn tessellate(document: &SatDocument) -> Tessellation {
         let Some(face) = SatFace::from_record(record) else {
             continue;
         };
+        let first = tess.triangles.len() / 3;
         facet_face(document, &face, &edges, &place, tolerance, &mut tess);
+        #[cfg(test)]
+        {
+            let kind = document
+                .resolve(face.surface())
+                .map(|surface| match SatSplineSurface::from_record(surface) {
+                    Some(spline) => {
+                        let name = spline
+                            .definition_tokens(document)
+                            .and_then(|tokens| {
+                                tokens.iter().filter_map(|t| t.as_ident()).find(|i| {
+                                    !matches!(
+                                        *i,
+                                        "{" | "forward" | "reversed" | "forward_v" | "reversed_v"
+                                    )
+                                })
+                            })
+                            .unwrap_or("?")
+                            .to_string();
+                        let decoded = spline.bspline(document).is_some()
+                            || spline.offset_in(document).is_some();
+                        let trimmed = spline_face_parameters(document, &face, &edges).is_some();
+                        format!("spline-surface/{name}/decoded={decoded}/pcurves={trimmed}")
+                    }
+                    None => surface.entity_type.clone(),
+                })
+                .unwrap_or_default();
+            let pointers = face_loops(document, &face);
+            let resolved = pointers
+                .iter()
+                .filter(|pointer| loop_polyline(document, **pointer, &edges).len() >= 3)
+                .count();
+            tess.face_audit.push((
+                kind,
+                pointers.len(),
+                resolved,
+                tess.triangles.len() / 3 - first,
+            ));
+        }
+        let derivative_normals = document
+            .resolve(face.surface())
+            .is_some_and(|surface| SatSplineSurface::from_record(surface).is_some());
+        tess.face_ranges
+            .push((first, tess.triangles.len() / 3, derivative_normals));
     }
     orient_triangles(&mut tess);
+    orient_closed_shell(&mut tess);
     // A surface descriptor stands in for the whole triangle fill. Only trust it
     // when there is exactly one face; a mixed solid keeps its per-face mesh.
     if tess.face_count != 1 {
@@ -187,19 +267,314 @@ pub(crate) fn tessellate(document: &SatDocument) -> Tessellation {
 /// loops may be listed in either direction, and a mixed winding makes a
 /// double-sided conceptual pass shade alternating triangles as if they were
 /// back faces.
+///
+/// Faces with exact normals (planes, cones, spheres, tori) orient each
+/// triangle by its own normals, which also turns a folded triangle back.
+///
+/// Spline faces estimate normals from derivatives, and a few of those point
+/// the wrong way (collapsed corners, patch borders). Flipping their triangles
+/// one by one broke the winding against the neighbours, so a spline face is
+/// oriented by connectivity instead: triangles that share an edge are made
+/// to wind the same way, and each connected patch takes the direction its
+/// normals agree with as a whole, weighted by area. A normal that still
+/// opposes its triangle is then replaced by the triangle's own normal where
+/// the triangle lies the same way as its neighbours.
+///
+/// Without recorded face ranges, all triangles count as one spline face.
 fn orient_triangles(tess: &mut Tessellation) {
-    for (triangle, normals) in tess
+    let count = tess.triangles.len() / 3;
+    let ranges = if tess.face_ranges.is_empty() {
+        vec![(0, count, true)]
+    } else {
+        tess.face_ranges.clone()
+    };
+    for (first, last, derivative_normals) in ranges {
+        let (first, last) = (first.min(count), last.min(count));
+        if !derivative_normals {
+            for index in first..last {
+                let triangle = &mut tess.triangles[index * 3..index * 3 + 3];
+                let normals = &mut tess.normals[index * 3..index * 3 + 3];
+                let geometric = (triangle[1] - triangle[0]).cross(&(triangle[2] - triangle[0]));
+                if geometric.dot(&(normals[0] + normals[1] + normals[2])) < 0.0 {
+                    triangle.swap(1, 2);
+                    normals.swap(1, 2);
+                }
+            }
+            continue;
+        }
+        let flips = consistent_face_flips(
+            &tess.triangles[first * 3..last * 3],
+            &tess.normals[first * 3..last * 3],
+        );
+        for (offset, flip) in flips.into_iter().enumerate() {
+            if flip {
+                let index = first + offset;
+                tess.triangles[index * 3..index * 3 + 3].swap(1, 2);
+                tess.normals[index * 3..index * 3 + 3].swap(1, 2);
+            }
+        }
+        repair_opposing_normals(
+            &tess.triangles[first * 3..last * 3],
+            &mut tess.normals[first * 3..last * 3],
+        );
+    }
+}
+
+/// Turn a shell whose faces point into its material outward, winding and
+/// normals together.
+///
+/// Some drawings store whole solids inside out (every face's normal and
+/// loops pointing into the material). CAD viewers light both sides, so it
+/// never shows there, but a single-sided export culls every face seen from
+/// outside. The largest triangles each cast a ray along their normal: from
+/// a surface facing out it leaves the solid and crosses the shell an even
+/// number of times, from one facing in it crosses an odd number. A clear
+/// majority of odd counts turns the shell. Unlike a signed volume this holds
+/// for shells with small gaps (a rod missing its end caps) and with faces
+/// meeting in T-junctions; an open sheet's rays mostly meet nothing, so it
+/// is left as it is.
+fn orient_closed_shell(tess: &mut Tessellation) {
+    // A lone face closing on itself (a reversed sphere, a void) means what it
+    // says; only a solid's shell of several faces is judged as a whole.
+    let count = tess.triangles.len() / 3;
+    if count < 4 || tess.face_ranges.iter().filter(|(a, b, _)| b > a).count() < 2 {
+        return;
+    }
+    let (inward, outward) = facing_votes(&tess.triangles);
+    if inward < 3 || inward <= outward * 2 {
+        return;
+    }
+    for (corners, normals) in tess
         .triangles
         .chunks_exact_mut(3)
         .zip(tess.normals.chunks_exact_mut(3))
     {
-        let geometric = (triangle[1] - triangle[0]).cross(&(triangle[2] - triangle[0]));
-        let normal = normals[0] + normals[1] + normals[2];
-        if geometric.dot(&normal) < 0.0 {
-            triangle.swap(1, 2);
-            normals.swap(1, 2);
+        corners.swap(1, 2);
+        normals.swap(1, 2);
+        for normal in normals {
+            *normal = *normal * -1.0;
         }
     }
+}
+
+/// Ray-parity votes of the largest triangles: (facing in, facing out). See
+/// [`orient_closed_shell`].
+pub(crate) fn facing_votes(triangles: &[Vector3]) -> (usize, usize) {
+    let count = triangles.len() / 3;
+    let (low, high) = triangles.iter().fold(
+        (
+            Vector3::new(f64::MAX, f64::MAX, f64::MAX),
+            Vector3::new(f64::MIN, f64::MIN, f64::MIN),
+        ),
+        |(l, h), p| {
+            (
+                Vector3::new(l.x.min(p.x), l.y.min(p.y), l.z.min(p.z)),
+                Vector3::new(h.x.max(p.x), h.y.max(p.y), h.z.max(p.z)),
+            )
+        },
+    );
+    let diagonal = (high - low).length();
+    if !(diagonal > 0.0) {
+        return (0, 0);
+    }
+    let mut largest = (0..count)
+        .map(|index| {
+            let t = &triangles[index * 3..index * 3 + 3];
+            (index, (t[1] - t[0]).cross(&(t[2] - t[0])).length())
+        })
+        .filter(|&(_, area)| area > 0.0)
+        .collect::<Vec<_>>();
+    largest.sort_by(|a, b| b.1.total_cmp(&a.1));
+    // A fixed tilt keeps rays off the axis-aligned edges they would graze.
+    let tilt = Vector3::new(0.0123, 0.0071, 0.0167);
+    let (mut inward, mut outward) = (0usize, 0usize);
+    for &(index, _) in largest.iter().take(24) {
+        let t = &triangles[index * 3..index * 3 + 3];
+        let Some(normal) = unit((t[1] - t[0]).cross(&(t[2] - t[0]))) else {
+            continue;
+        };
+        let Some(direction) = unit(normal + tilt) else {
+            continue;
+        };
+        let origin = (t[0] + t[1] + t[2]) / 3.0 + normal * (diagonal * 1e-7);
+        let mut hits = 0usize;
+        for other in 0..count {
+            if other == index {
+                continue;
+            }
+            let o = &triangles[other * 3..other * 3 + 3];
+            if ray_hits_triangle(origin, direction, o[0], o[1], o[2]) {
+                hits += 1;
+            }
+        }
+        if hits % 2 == 1 {
+            inward += 1;
+        } else {
+            outward += 1;
+        }
+    }
+    (inward, outward)
+}
+
+/// Möller–Trumbore: does the ray from `origin` along `direction` cross the
+/// triangle at a positive distance?
+fn ray_hits_triangle(origin: Vector3, direction: Vector3, a: Vector3, b: Vector3, c: Vector3) -> bool {
+    let (e1, e2) = (b - a, c - a);
+    let p = direction.cross(&e2);
+    let det = e1.dot(&p);
+    if det.abs() < 1e-14 * e1.length() * e2.length() {
+        return false;
+    }
+    let inverse = 1.0 / det;
+    let s = origin - a;
+    let u = s.dot(&p) * inverse;
+    if !(0.0..=1.0).contains(&u) {
+        return false;
+    }
+    let q = s.cross(&e1);
+    let v = direction.dot(&q) * inverse;
+    if v < 0.0 || u + v > 1.0 {
+        return false;
+    }
+    e2.dot(&q) * inverse > 0.0
+}
+
+/// Replace vertex normals that oppose their triangle when the triangle lies
+/// the same way as its edge neighbours: then the geometry is right and the
+/// normal is a bad derivative. A triangle that opposes its neighbours is a
+/// fold in the triangulation; its normals are the surface's and stay.
+fn repair_opposing_normals(triangles: &[Vector3], normals: &mut [Vector3]) {
+    let count = triangles.len() / 3;
+    let own: Vec<Option<Vector3>> = (0..count)
+        .map(|index| {
+            let triangle = &triangles[index * 3..index * 3 + 3];
+            unit((triangle[1] - triangle[0]).cross(&(triangle[2] - triangle[0])))
+        })
+        .collect();
+    let needs_repair: Vec<usize> = (0..count)
+        .filter(|&index| {
+            own[index].is_some_and(|own| {
+                normals[index * 3..index * 3 + 3]
+                    .iter()
+                    .any(|normal| normal.dot(&own) < 0.0)
+            })
+        })
+        .collect();
+    if needs_repair.is_empty() {
+        return;
+    }
+    let key = |point: Vector3| [point.x.to_bits(), point.y.to_bits(), point.z.to_bits()];
+    let mut by_edge: HashMap<([u64; 3], [u64; 3]), Vec<usize>> = HashMap::new();
+    for index in 0..count {
+        for side in 0..3 {
+            let (a, b) = (
+                key(triangles[index * 3 + side]),
+                key(triangles[index * 3 + (side + 1) % 3]),
+            );
+            by_edge
+                .entry(if a < b { (a, b) } else { (b, a) })
+                .or_default()
+                .push(index);
+        }
+    }
+    for index in needs_repair {
+        let Some(own_normal) = own[index] else {
+            continue;
+        };
+        let mut neighbours = Vector3::ZERO;
+        for side in 0..3 {
+            let (a, b) = (
+                key(triangles[index * 3 + side]),
+                key(triangles[index * 3 + (side + 1) % 3]),
+            );
+            let edge = if a < b { (a, b) } else { (b, a) };
+            for &other in by_edge.get(&edge).map(Vec::as_slice).unwrap_or(&[]) {
+                if other != index {
+                    if let Some(normal) = own[other] {
+                        neighbours = neighbours + normal;
+                    }
+                }
+            }
+        }
+        // No neighbours to judge by: trust the triangle's own orientation.
+        if neighbours.length_squared() > 1e-24 && neighbours.dot(&own_normal) <= 0.0 {
+            continue;
+        }
+        for normal in &mut normals[index * 3..index * 3 + 3] {
+            if normal.dot(&own_normal) < 0.0 {
+                *normal = own_normal;
+            }
+        }
+    }
+}
+
+/// Which triangles of one face to flip so that edge-connected triangles wind
+/// the same way and each connected patch agrees with its normals overall.
+fn consistent_face_flips(triangles: &[Vector3], normals: &[Vector3]) -> Vec<bool> {
+    let count = triangles.len() / 3;
+    let key = |point: Vector3| [point.x.to_bits(), point.y.to_bits(), point.z.to_bits()];
+    // Directed edge -> triangles that contain it in that direction.
+    let mut directed: HashMap<([u64; 3], [u64; 3]), Vec<usize>> = HashMap::new();
+    for index in 0..count {
+        for side in 0..3 {
+            let a = key(triangles[index * 3 + side]);
+            let b = key(triangles[index * 3 + (side + 1) % 3]);
+            directed.entry((a, b)).or_default().push(index);
+        }
+    }
+    let agreement = |index: usize| {
+        let triangle = &triangles[index * 3..index * 3 + 3];
+        let geometric = (triangle[1] - triangle[0]).cross(&(triangle[2] - triangle[0]));
+        geometric.dot(&(normals[index * 3] + normals[index * 3 + 1] + normals[index * 3 + 2]))
+    };
+    // `relative[t]`: flip t relative to its patch's seed.
+    let mut relative: Vec<Option<bool>> = vec![None; count];
+    let mut flips = vec![false; count];
+    for seed in 0..count {
+        if relative[seed].is_some() {
+            continue;
+        }
+        relative[seed] = Some(false);
+        let mut patch = vec![seed];
+        let mut cursor = 0;
+        while cursor < patch.len() {
+            let current = patch[cursor];
+            cursor += 1;
+            let flipped = relative[current].unwrap();
+            for side in 0..3 {
+                let mut a = key(triangles[current * 3 + side]);
+                let mut b = key(triangles[current * 3 + (side + 1) % 3]);
+                if flipped {
+                    std::mem::swap(&mut a, &mut b);
+                }
+                // A neighbour that winds consistently holds (b, a) unflipped,
+                // or (a, b) when it is itself flipped.
+                for (edge, flip_neighbour) in [((b, a), false), ((a, b), true)] {
+                    for &other in directed.get(&edge).map(Vec::as_slice).unwrap_or(&[]) {
+                        if other != current && relative[other].is_none() {
+                            relative[other] = Some(flip_neighbour);
+                            patch.push(other);
+                        }
+                    }
+                }
+            }
+        }
+        let score: f64 = patch
+            .iter()
+            .map(|&index| {
+                let value = agreement(index);
+                if relative[index].unwrap() {
+                    -value
+                } else {
+                    value
+                }
+            })
+            .sum();
+        for &index in &patch {
+            flips[index] = relative[index].unwrap() ^ (score < 0.0);
+        }
+    }
+    flips
 }
 
 fn facet_face(
@@ -266,8 +641,279 @@ fn facet_face(
             } else {
                 facet_spline(&patch, sense, place, tolerance, tess);
             }
+        } else {
+            // Procedural splines that save no fitted net (rolling-ball blends,
+            // revolutions written with `nullbs`) would otherwise leave a hole.
+            facet_procedural(
+                document,
+                face,
+                &loops,
+                edges,
+                spline.revolution_in(document),
+                place,
+                tolerance,
+                tess,
+            );
         }
     }
+}
+
+/// Facet a face whose surface has no fitted B-spline net.
+///
+/// A surface of revolution is evaluated exactly in its p-curve parameters.
+/// Any other surface, or a revolution whose parameters do not reproduce the
+/// face boundary, is filled from the boundary alone: interior points are
+/// interpolated from the boundary samples (inverse distance in the p-curve
+/// parameters when the face has them, else in the boundary's best-fit plane).
+/// The face then lies on its true edges, sharing them with its neighbours,
+/// with an approximate interior instead of a hole.
+///
+/// ACIS runs a face's outer loop anticlockwise about the face's outward
+/// normal, so the boundary's Newell normal orients the result.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+fn facet_procedural(
+    document: &SatDocument,
+    face: &SatFace<'_>,
+    loops: &[Vec<Vector3>],
+    edges: &HashMap<usize, Vec<Vector3>>,
+    revolution: Option<((usize, Vec<f64>, Vec<[f64; 4]>), [f64; 3], [f64; 3])>,
+    place: &Placement,
+    tolerance: f64,
+    tess: &mut Tessellation,
+) {
+    let rings = loops
+        .iter()
+        .filter(|ring| ring.len() >= 3)
+        .collect::<Vec<_>>();
+    let Some(outer) = rings
+        .iter()
+        .max_by(|a, b| polygon_area(a).total_cmp(&polygon_area(b)))
+    else {
+        return;
+    };
+    let Some(reference) = unit(newell(outer)) else {
+        return;
+    };
+    let extent = rings
+        .iter()
+        .flat_map(|ring| ring.iter())
+        .fold(None::<(Vector3, Vector3)>, |bounds, point| {
+            Some(match bounds {
+                None => (*point, *point),
+                Some((low, high)) => (
+                    Vector3::new(low.x.min(point.x), low.y.min(point.y), low.z.min(point.z)),
+                    Vector3::new(
+                        high.x.max(point.x),
+                        high.y.max(point.y),
+                        high.z.max(point.z),
+                    ),
+                ),
+            })
+        })
+        .map_or(0.0, |(low, high)| (high - low).length());
+
+    let pcurves = spline_face_parameters(document, face, edges);
+    let exact = match (&revolution, &pcurves) {
+        (Some((profile, root, axis)), Some((parameters, boundaries))) => revolution_mapping(
+            profile, *root, *axis, parameters, boundaries, place, tolerance, extent,
+        ),
+        _ => None,
+    };
+
+    let (parameters, boundaries, point_at): (_, _, Box<dyn Fn(f64, f64) -> Vector3>) =
+        if let (Some(evaluate), Some((parameters, boundaries))) = (exact, pcurves.clone()) {
+            (parameters, boundaries, evaluate)
+        } else {
+            let (parameters, boundaries) = match pcurves {
+                Some(found) => found,
+                None => {
+                    let east = plane_axis(reference);
+                    let north = reference.cross(&east);
+                    let parameters = rings
+                        .iter()
+                        .map(|ring| {
+                            ring.iter()
+                                .map(|point| (point.dot(&east), point.dot(&north)))
+                                .collect::<Vec<_>>()
+                        })
+                        .collect::<Vec<_>>();
+                    (
+                        parameters,
+                        rings.iter().map(|ring| (*ring).clone()).collect(),
+                    )
+                }
+            };
+            let pairs = parameters
+                .iter()
+                .flatten()
+                .copied()
+                .zip(boundaries.iter().flatten().copied())
+                .collect::<Vec<_>>();
+            // An affine map of the parameters fitted to the boundary carries
+            // the interior; only what the boundary departs from it is
+            // interpolated, so a flat face stays exactly flat.
+            let base = affine_fit(&pairs);
+            let samples = pairs
+                .iter()
+                .map(|&((u, v), point)| ((u, v), point - base(u, v)))
+                .collect::<Vec<_>>();
+            let interpolate = move |u: f64, v: f64| {
+                let mut sum = Vector3::ZERO;
+                let mut weight = 0.0;
+                for &((su, sv), offset) in &samples {
+                    let distance = (su - u).powi(2) + (sv - v).powi(2);
+                    if distance <= 1e-24 {
+                        return base(u, v) + offset;
+                    }
+                    let w = 1.0 / distance;
+                    sum = sum + offset * w;
+                    weight += w;
+                }
+                if weight > 0.0 {
+                    base(u, v) + sum / weight
+                } else {
+                    base(u, v)
+                }
+            };
+            (
+                parameters,
+                boundaries,
+                Box::new(interpolate) as Box<dyn Fn(f64, f64) -> Vector3>,
+            )
+        };
+
+    let Some((uv, indices, sources)) =
+        triangulate_in_lengths(&parameters, &point_at, tolerance, &boundaries)
+    else {
+        return;
+    };
+    let span = uv.iter().fold(
+        (f64::INFINITY, f64::NEG_INFINITY),
+        |(low, high), &(u, v)| (low.min(u.min(v)), high.max(u.max(v))),
+    );
+    let step = ((span.1 - span.0).abs() * 1e-4).max(1e-9);
+    let normal_at = |u: f64, v: f64, fallback: Vector3| {
+        let du = point_at(u + step, v) - point_at(u - step, v);
+        let dv = point_at(u, v + step) - point_at(u, v - step);
+        unit(du.cross(&dv)).unwrap_or(fallback)
+    };
+    let mut triangles = Vec::with_capacity(indices.len() * 3);
+    let mut normals = Vec::with_capacity(indices.len() * 3);
+    let mut agreement = 0.0;
+    for triangle in &indices {
+        let corners = triangle
+            .map(|index| sources[index].unwrap_or_else(|| point_at(uv[index].0, uv[index].1)));
+        let geometric = (corners[1] - corners[0]).cross(&(corners[2] - corners[0]));
+        let fallback = unit(geometric).unwrap_or(reference);
+        for (slot, &index) in triangle.iter().enumerate() {
+            let normal = normal_at(uv[index].0, uv[index].1, fallback);
+            agreement += normal.dot(&reference) * geometric.length();
+            triangles.push(corners[slot]);
+            normals.push(normal);
+        }
+    }
+    // One sign for the whole face: the side its loop says is outward.
+    if agreement < 0.0 {
+        for normal in &mut normals {
+            *normal = *normal * -1.0;
+        }
+    }
+    tess.triangles.extend(triangles);
+    tess.normals.extend(normals);
+}
+
+/// Least-squares affine map `(u, v) → point` through the given pairs; the
+/// mean point where the parameters are degenerate (collinear or one point).
+fn affine_fit(pairs: &[((f64, f64), Vector3)]) -> impl Fn(f64, f64) -> Vector3 + Clone {
+    let count = pairs.len().max(1) as f64;
+    let (mu, mv) = pairs.iter().fold((0.0, 0.0), |(a, b), &((u, v), _)| {
+        (a + u / count, b + v / count)
+    });
+    let mean = pairs.iter().fold(Vector3::ZERO, |sum, &(_, p)| sum + p) / count;
+    let (mut suu, mut suv, mut svv) = (0.0, 0.0, 0.0);
+    let (mut su, mut sv) = (Vector3::ZERO, Vector3::ZERO);
+    for &((u, v), point) in pairs {
+        let (du, dv) = (u - mu, v - mv);
+        let dp = point - mean;
+        suu += du * du;
+        suv += du * dv;
+        svv += dv * dv;
+        su = su + dp * du;
+        sv = sv + dp * dv;
+    }
+    let det = suu * svv - suv * suv;
+    let scale = (suu + svv).max(1e-300);
+    let (a, b) = if det.abs() > 1e-12 * scale * scale {
+        ((su * svv - sv * suv) / det, (sv * suu - su * suv) / det)
+    } else {
+        (Vector3::ZERO, Vector3::ZERO)
+    };
+    move |u: f64, v: f64| mean + a * (u - mu) + b * (v - mv)
+}
+
+/// The world-space evaluator of a surface of revolution in the face's
+/// p-curve parameters, if one of its parameter conventions reproduces the
+/// face boundary: profile parameter and angle in either order, the angle
+/// turning either way about the axis.
+#[allow(clippy::too_many_arguments)]
+fn revolution_mapping(
+    profile: &(usize, Vec<f64>, Vec<[f64; 4]>),
+    root: [f64; 3],
+    axis: [f64; 3],
+    parameters: &[Vec<(f64, f64)>],
+    boundaries: &[Vec<Vector3>],
+    place: &Placement,
+    tolerance: f64,
+    extent: f64,
+) -> Option<Box<dyn Fn(f64, f64) -> Vector3>> {
+    let (degree, knots, control) = profile.clone();
+    let root = vec3((root[0], root[1], root[2]));
+    let axis = unit(vec3((axis[0], axis[1], axis[2])))?;
+    let linear = place.linear;
+    let translation = place.translation;
+    let make = move |swap: bool, turn: f64| {
+        let (knots, control) = (knots.clone(), control.clone());
+        move |u: f64, v: f64| {
+            let (along, angle) = if swap { (v, u) } else { (u, v) };
+            let point = de_boor(
+                degree,
+                &knots,
+                &control,
+                along.clamp(knot_start(&knots, degree), knot_end(&knots, degree)),
+            ) - root;
+            let (sin, cos) = (angle * turn).sin_cos();
+            let rotated =
+                point * cos + axis.cross(&point) * sin + axis * (axis.dot(&point) * (1.0 - cos));
+            linear * (rotated + root) + translation
+        }
+    };
+    let samples = parameters
+        .iter()
+        .flatten()
+        .zip(boundaries.iter().flatten())
+        .step_by(1)
+        .collect::<Vec<_>>();
+    if samples.is_empty() {
+        return None;
+    }
+    let mut best: Option<(f64, bool, f64)> = None;
+    for swap in [false, true] {
+        for turn in [1.0, -1.0] {
+            let evaluate = make(swap, turn);
+            let error = samples
+                .iter()
+                .map(|(&(u, v), point)| (evaluate(u, v) - **point).length())
+                .fold(0.0, f64::max);
+            if best.map_or(true, |(e, _, _)| error < e) {
+                best = Some((error, swap, turn));
+            }
+        }
+    }
+    let (error, swap, turn) = best?;
+    // P-curve and edge samples pair by count, not by arc length, so allow a
+    // few chords' worth of slack before giving up on the exact surface.
+    (error <= (tolerance * 8.0).max(extent * 0.02))
+        .then(|| Box::new(make(swap, turn)) as Box<dyn Fn(f64, f64) -> Vector3>)
 }
 
 fn face_loops(
@@ -314,7 +960,7 @@ fn loop_polyline(
             break;
         };
         if let Some(index) = coedge.edge().index() {
-            if let Some(edge) = edges.get(&index) {
+            if let Some(edge) = edges.get(&index).filter(|edge| !edge.is_empty()) {
                 let mut edge = edge.clone();
                 if coedge.sense() == Sense::Reversed {
                     edge.reverse();
@@ -346,6 +992,66 @@ fn loop_polyline(
 /// parameter triangulator. This keeps every trimmed spline face on the exact
 /// same sampled boundary as adjacent faces, while the p-curves provide the
 /// surface parameters needed to evaluate the interior.
+/// Which p-curve segments of one loop to reverse so that each starts where
+/// the previous one ends. `segments` holds each coedge's p-curve samples in
+/// stored order and whether the coedge is reversed.
+///
+/// The coedge sense alone is tried first and kept when it already closes the
+/// loop. Otherwise the first segment is tried both ways and each following
+/// segment takes the orientation whose start is nearest the previous end;
+/// the choice with the smaller total gap wins.
+fn parameter_segment_flips(segments: &[(Vec<(f64, f64)>, Vec<Vector3>, bool)]) -> Vec<bool> {
+    let ends = |index: usize, flip: bool| {
+        let uv = &segments[index].0;
+        let (first, last) = (uv[0], uv[uv.len() - 1]);
+        if flip {
+            (last, first)
+        } else {
+            (first, last)
+        }
+    };
+    let gap = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs().max((a.1 - b.1).abs());
+    let total_gap = |flips: &[bool]| {
+        (0..flips.len())
+            .map(|index| {
+                let next = (index + 1) % flips.len();
+                gap(ends(index, flips[index]).1, ends(next, flips[next]).0)
+            })
+            .sum::<f64>()
+    };
+    let by_sense: Vec<bool> = segments.iter().map(|segment| segment.2).collect();
+    let scale = segments
+        .iter()
+        .flat_map(|segment| segment.0.iter())
+        .fold(0.0f64, |scale, (u, v)| scale.max(u.abs()).max(v.abs()))
+        .max(1.0);
+    let sense_gap = total_gap(&by_sense);
+    if segments.len() < 3 || sense_gap <= scale * 1e-9 {
+        return by_sense;
+    }
+    let greedy = |first: bool| {
+        let mut flips = vec![first];
+        for index in 1..segments.len() {
+            let previous_end = ends(index - 1, flips[index - 1]).1;
+            let keep = gap(ends(index, false).0, previous_end);
+            let turn = gap(ends(index, true).0, previous_end);
+            flips.push(turn < keep);
+        }
+        flips
+    };
+    let (forward, backward) = (greedy(false), greedy(true));
+    let best = if total_gap(&forward) <= total_gap(&backward) {
+        forward
+    } else {
+        backward
+    };
+    if total_gap(&best) < sense_gap {
+        best
+    } else {
+        by_sense
+    }
+}
+
 fn spline_face_parameters(
     document: &SatDocument,
     face: &SatFace<'_>,
@@ -358,8 +1064,7 @@ fn spline_face_parameters(
         let loop_ = SatLoop::from_record(loop_record)?;
         let start = loop_.first_coedge();
         let mut cursor = start;
-        let mut parameter_ring: Vec<(f64, f64)> = Vec::new();
-        let mut boundary_ring: Vec<Vector3> = Vec::new();
+        let mut segments: Vec<(Vec<(f64, f64)>, Vec<Vector3>, bool)> = Vec::new();
         let mut guard = 0;
         while !cursor.is_null() && guard < 256 {
             let coedge_record = document.resolve(cursor)?;
@@ -371,16 +1076,33 @@ fn spline_face_parameters(
             }
             let pcurve_record = document.resolve(coedge.pcurve())?;
             let pcurve = SatPCurve::from_record(pcurve_record)?;
-            let mut uv = pcurve.sample_in(document, edge_points.len().saturating_sub(1).max(1));
+            let uv = pcurve.sample_in(document, edge_points.len().saturating_sub(1).max(1));
             if uv.len() < 2 || uv.len() != edge_points.len() {
                 return None;
             }
             let mut boundary = edge_points.clone();
-            // Edge samples are oriented from the edge's start vertex. A
-            // reversed coedge walks both the 3-D edge and its p-curve back.
-            if coedge.sense() == Sense::Reversed {
-                uv.reverse();
+            // Edge samples are oriented from the edge's start vertex, so a
+            // reversed coedge walks the 3-D edge back.
+            let reversed = coedge.sense() == Sense::Reversed;
+            if reversed {
                 boundary.reverse();
+            }
+            segments.push((uv, boundary, reversed));
+            cursor = coedge.next();
+            if cursor == start {
+                break;
+            }
+            guard += 1;
+        }
+        // P-curves are stored in edge direction by some writers and in
+        // coedge direction by others, so their order comes from continuity
+        // around the loop rather than from the coedge sense alone.
+        let flips = parameter_segment_flips(&segments);
+        let mut parameter_ring: Vec<(f64, f64)> = Vec::new();
+        let mut boundary_ring: Vec<Vector3> = Vec::new();
+        for ((mut uv, mut boundary, _), flip) in segments.into_iter().zip(flips) {
+            if flip {
+                uv.reverse();
             }
             if parameter_ring
                 .last()
@@ -394,11 +1116,6 @@ fn spline_face_parameters(
             }
             parameter_ring.extend(uv);
             boundary_ring.extend(boundary);
-            cursor = coedge.next();
-            if cursor == start {
-                break;
-            }
-            guard += 1;
         }
         if parameter_ring.len() >= 2
             && parameter_ring
@@ -521,11 +1238,11 @@ fn triangulate_cone_loop(
         return None;
     }
 
-    let (parameters, indices, sources) = triangulate_parameters(
+    let (parameters, indices, sources) = triangulate_in_lengths(
         &[parameters],
-        |angle, height| frame.point_at(angle, height),
+        &|angle, height| frame.point_at(angle, height),
         tolerance,
-        Some(&[points.to_vec()]),
+        &[points.to_vec()],
     )?;
     let mut triangles = Vec::with_capacity(indices.len() * 3);
     let mut normals = Vec::with_capacity(indices.len() * 3);
@@ -538,6 +1255,179 @@ fn triangulate_cone_loop(
         }
     }
     Some((triangles, normals))
+}
+
+/// Put back ring points that the triangulation left out.
+///
+/// Earcut deletes ring points that are exactly collinear with their
+/// neighbours when it stalls, and emits zero-area ears of three collinear
+/// ring points that the caller then drops. Those points are shared edge
+/// samples, and leaving them out cracks the mesh against the neighbouring
+/// face. Each dropped run lies on a triangle edge between two kept points
+/// of the same ring; that triangle is fanned through the run (from its
+/// opposite corner, or from a new centroid when several of its edges carry
+/// dropped points).
+fn restore_dropped_ring_points(
+    triangles: Vec<[usize; 3]>,
+    rings: &[(usize, usize)],
+    parameters: &mut Vec<(f64, f64)>,
+    sources: &mut Vec<Option<Vector3>>,
+) -> Vec<[usize; 3]> {
+    let mut used = vec![false; parameters.len()];
+    for triangle in &triangles {
+        for &index in triangle {
+            used[index] = true;
+        }
+    }
+    if used.iter().all(|used| *used) {
+        return triangles;
+    }
+    let ring_of = |index: usize| {
+        rings
+            .iter()
+            .copied()
+            .find(|&(start, len)| index >= start && index < start + len)
+    };
+    let on_segment = |point: (f64, f64), a: (f64, f64), b: (f64, f64)| {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let length_squared = dx * dx + dy * dy;
+        if length_squared <= 0.0 {
+            return false;
+        }
+        let t = ((point.0 - a.0) * dx + (point.1 - a.1) * dy) / length_squared;
+        let cross = (point.0 - a.0) * dy - (point.1 - a.1) * dx;
+        t > 1e-12 && t < 1.0 - 1e-12 && cross.abs() <= 1e-9 * length_squared
+    };
+    // Dropped ring points strictly between `a` and `b` along the ring, in
+    // order from `a`, when they all lie on the segment a-b.
+    let dropped_between =
+        |a: usize, b: usize, used: &mut Vec<bool>, parameters: &[(f64, f64)]| -> Vec<usize> {
+            let Some((start, len)) = ring_of(a) else {
+                return Vec::new();
+            };
+            if ring_of(b) != Some((start, len)) {
+                return Vec::new();
+            }
+            let (ia, ib) = (a - start, b - start);
+            for step in [1, len - 1] {
+                let mut run = Vec::new();
+                let mut position = (ia + step) % len;
+                while position != ib && run.len() < len {
+                    let index = start + position;
+                    if used[index] || !on_segment(parameters[index], parameters[a], parameters[b]) {
+                        run.clear();
+                        break;
+                    }
+                    run.push(index);
+                    position = (position + step) % len;
+                }
+                if !run.is_empty() && position == ib {
+                    for &index in &run {
+                        used[index] = true;
+                    }
+                    return run;
+                }
+            }
+            Vec::new()
+        };
+    let mut result = Vec::with_capacity(triangles.len());
+    for triangle in triangles {
+        let runs = [0, 1, 2].map(|side| {
+            dropped_between(
+                triangle[side],
+                triangle[(side + 1) % 3],
+                &mut used,
+                parameters,
+            )
+        });
+        let sides_with_points = runs.iter().filter(|run| !run.is_empty()).count();
+        if sides_with_points == 0 {
+            result.push(triangle);
+            continue;
+        }
+        if sides_with_points == 1 {
+            let side = runs.iter().position(|run| !run.is_empty()).unwrap();
+            let apex = triangle[(side + 2) % 3];
+            let mut chain = vec![triangle[side]];
+            chain.extend(runs[side].iter().copied());
+            chain.push(triangle[(side + 1) % 3]);
+            for pair in chain.windows(2) {
+                result.push([apex, pair[0], pair[1]]);
+            }
+            continue;
+        }
+        let corners = triangle.map(|index| parameters[index]);
+        let centre = parameters.len();
+        parameters.push((
+            (corners[0].0 + corners[1].0 + corners[2].0) / 3.0,
+            (corners[0].1 + corners[1].1 + corners[2].1) / 3.0,
+        ));
+        sources.push(None);
+        let mut polygon = Vec::new();
+        for side in 0..3 {
+            polygon.push(triangle[side]);
+            polygon.extend(runs[side].iter().copied());
+        }
+        for index in 0..polygon.len() {
+            result.push([centre, polygon[index], polygon[(index + 1) % polygon.len()]]);
+        }
+    }
+    result
+}
+
+/// [`triangulate_parameters`] on a surface whose parameters are far from
+/// lengths: a patch ten times longer in 3-D along u than along v, say. The
+/// loops are scaled by the surface's mean speed along each parameter before
+/// earcut, so its ears are reasonably shaped in 3-D instead of slivers that
+/// fold across the curvature (a folded triangle faces backwards and is
+/// culled like a hole). The returned parameters are the surface's own.
+fn triangulate_in_lengths(
+    loops: &[Vec<(f64, f64)>],
+    point_at: &dyn Fn(f64, f64) -> Vector3,
+    tolerance: f64,
+    source_loops: &[Vec<Vector3>],
+) -> Option<(Vec<(f64, f64)>, Vec<[usize; 3]>, Vec<Option<Vector3>>)> {
+    let (mut low, mut high) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+    for &(u, v) in loops.iter().flatten() {
+        low = (low.0.min(u), low.1.min(v));
+        high = (high.0.max(u), high.1.max(v));
+    }
+    let (span_u, span_v) = (high.0 - low.0, high.1 - low.1);
+    let mut speeds = (Vec::new(), Vec::new());
+    if span_u > 0.0 && span_v > 0.0 && span_u.is_finite() && span_v.is_finite() {
+        let (hu, hv) = (span_u * 1e-3, span_v * 1e-3);
+        for i in 0..5 {
+            for j in 0..5 {
+                let u = low.0 + span_u * (i as f64 + 0.5) / 5.0;
+                let v = low.1 + span_v * (j as f64 + 0.5) / 5.0;
+                speeds.0.push((point_at(u + hu, v) - point_at(u - hu, v)).length() / (2.0 * hu));
+                speeds.1.push((point_at(u, v + hv) - point_at(u, v - hv)).length() / (2.0 * hv));
+            }
+        }
+    }
+    let median = |values: &mut Vec<f64>| {
+        values.retain(|value| value.is_finite() && *value > 0.0);
+        values.sort_by(f64::total_cmp);
+        values.get(values.len() / 2).copied()
+    };
+    let (Some(su), Some(sv)) = (median(&mut speeds.0), median(&mut speeds.1)) else {
+        return triangulate_parameters(loops, point_at, tolerance, Some(source_loops));
+    };
+    let scaled = loops
+        .iter()
+        .map(|ring| ring.iter().map(|&(u, v)| (u * su, v * sv)).collect::<Vec<_>>())
+        .collect::<Vec<_>>();
+    let (parameters, indices, sources) = triangulate_parameters(
+        &scaled,
+        |a, b| point_at(a / su, b / sv),
+        tolerance,
+        Some(source_loops),
+    )?;
+    let parameters = parameters
+        .into_iter()
+        .map(|(a, b)| (a / su, b / sv))
+        .collect();
+    Some((parameters, indices, sources))
 }
 
 /// Refine a trimmed parameter polygon without changing its sampled boundaries.
@@ -566,6 +1456,7 @@ fn triangulate_parameters(
     let mut flat = Vec::new();
     let mut holes = Vec::new();
     let mut boundary_edges = std::collections::HashSet::new();
+    let mut ring_ranges = Vec::new();
     for index in std::iter::once(outer).chain((0..loops.len()).filter(|&index| index != outer)) {
         let ring = &loops[index];
         if ring.len() < 3 {
@@ -575,6 +1466,7 @@ fn triangulate_parameters(
         if start > 0 {
             holes.push(start);
         }
+        ring_ranges.push((start, ring.len()));
         for (offset, &(u, v)) in ring.iter().enumerate() {
             flat.extend([u, v]);
             parameters.push((u, v));
@@ -593,7 +1485,6 @@ fn triangulate_parameters(
     if indices.is_empty() {
         return None;
     }
-
     let uv_triangles = indices
         .chunks_exact(3)
         .map(|triangle| [triangle[0], triangle[1], triangle[2]])
@@ -608,10 +1499,16 @@ fn triangulate_parameters(
             cross.abs() > 1e-12 * u.max(v).powi(2)
         })
         .collect::<Vec<_>>();
+    // Those zero-area ears are often three collinear ring points, and earcut
+    // also deletes collinear ring points when it stalls. Either way a shared
+    // edge sample is lost, so put each back on the triangle edge spanning it.
+    let uv_triangles =
+        restore_dropped_ring_points(uv_triangles, &ring_ranges, &mut parameters, &mut sources);
+    let mut uv_triangles = uv_triangles;
+    orient_uv_ccw(&parameters, &mut uv_triangles);
+    delaunay_flip_interior(&parameters, &mut uv_triangles, &boundary_edges);
     let tolerance = tolerance.abs().max(1e-6);
     let max_vertices = 16_384;
-
-    let mut uv_triangles = uv_triangles;
 
     // Split only interior edges, sharing every inserted midpoint between the
     // incident triangles so the refined mesh remains conforming.
@@ -633,7 +1530,15 @@ fn triangulate_parameters(
                 let curved_midpoint = point_at((u0 + u1) * 0.5, (h0 + h1) * 0.5);
                 let chord_midpoint = (world[side] + world[(side + 1) % 3]) * 0.5;
                 let error = (curved_midpoint - chord_midpoint).length();
-                if !boundary_edges.contains(&key) && error > tolerance {
+                let va = curved_midpoint - world[side];
+                let vb = world[(side + 1) % 3] - curved_midpoint;
+                let denom = va.length() * vb.length();
+                let turn = if denom <= 1e-12 {
+                    0.0
+                } else {
+                    (va.dot(&vb) / denom).clamp(-1.0, 1.0).acos()
+                };
+                if !boundary_edges.contains(&key) && (error > tolerance || (error > 1e-4 && turn > 0.25)) {
                     split_edges.insert(key);
                 }
                 let length_squared = (u1 - u0).powi(2) + (h1 - h0).powi(2);
@@ -700,10 +1605,129 @@ fn triangulate_parameters(
                 }
             }
         }
+        orient_uv_ccw(&parameters, &mut refined);
+        delaunay_flip_interior(&parameters, &mut refined, &boundary_edges);
         uv_triangles = refined;
     }
 
     Some((parameters, uv_triangles, sources))
+}
+
+fn orient2d(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> f64 {
+    (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)
+}
+
+fn orient_uv_ccw(parameters: &[(f64, f64)], triangles: &mut [[usize; 3]]) {
+    for tri in triangles {
+        if orient2d(parameters[tri[0]], parameters[tri[1]], parameters[tri[2]]) < 0.0 {
+            tri.swap(1, 2);
+        }
+    }
+}
+
+/// Flip interior non-Delaunay edges to eliminate sliver fans from earcut or
+/// collinear boundary restoration while keeping all boundary edges fixed.
+fn delaunay_flip_interior(
+    parameters: &[(f64, f64)],
+    triangles: &mut Vec<[usize; 3]>,
+    boundary_edges: &std::collections::HashSet<(usize, usize)>,
+) {
+    if triangles.len() < 2 {
+        return;
+    }
+    let incircle = |pa: (f64, f64), pb: (f64, f64), pc: (f64, f64), pd: (f64, f64)| -> (f64, f64) {
+        let ax = pa.0 - pd.0;
+        let ay = pa.1 - pd.1;
+        let bx = pb.0 - pd.0;
+        let by = pb.1 - pd.1;
+        let cx = pc.0 - pd.0;
+        let cy = pc.1 - pd.1;
+        let scale = ax.abs().max(ay.abs()).max(bx.abs()).max(by.abs()).max(cx.abs()).max(cy.abs());
+        let az = ax * ax + ay * ay;
+        let bz = bx * bx + by * by;
+        let cz = cx * cx + cy * cy;
+        let det = ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx);
+        (det, scale)
+    };
+
+    let max_flips = triangles.len() * 16;
+    let mut flips = 0usize;
+    loop {
+        let mut by_edge: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+        for (ti, tri) in triangles.iter().enumerate() {
+            for s in 0..3 {
+                by_edge
+                    .entry(edge_key(tri[s], tri[(s + 1) % 3]))
+                    .or_default()
+                    .push(ti);
+            }
+        }
+        let mut flipped_any = false;
+        let mut keys: Vec<(usize, usize)> = by_edge.keys().copied().collect();
+        keys.sort_unstable();
+        for (u, v) in keys {
+            if flips >= max_flips {
+                return;
+            }
+            if boundary_edges.contains(&(u, v)) {
+                continue;
+            }
+            let Some(list) = by_edge.get(&(u, v)) else {
+                continue;
+            };
+            if list.len() != 2 {
+                continue;
+            }
+            let (t1, t2) = (list[0], list[1]);
+            let tri1 = triangles[t1];
+            let tri2 = triangles[t2];
+            let Some(s1) = (0..3).find(|&s| {
+                (tri1[s] == u && tri1[(s + 1) % 3] == v) || (tri1[s] == v && tri1[(s + 1) % 3] == u)
+            }) else {
+                continue;
+            };
+            let (a, b, c) = (tri1[s1], tri1[(s1 + 1) % 3], tri1[(s1 + 2) % 3]);
+            let Some(s2) = (0..3).find(|&s| tri2[s] == b && tri2[(s + 1) % 3] == a) else {
+                continue;
+            };
+            let d = tri2[(s2 + 2) % 3];
+            if c == d || by_edge.get(&edge_key(c, d)).is_some_and(|v| !v.is_empty()) {
+                continue;
+            }
+            let (pa, pb, pc, pd) = (parameters[a], parameters[b], parameters[c], parameters[d]);
+            let (det, scale) = incircle(pa, pb, pc, pd);
+            if scale <= 1e-12 {
+                continue;
+            }
+            let eps_area = 1e-12 * scale * scale;
+            if orient2d(pa, pd, pc) <= eps_area || orient2d(pb, pc, pd) <= eps_area {
+                continue;
+            }
+            if det <= 1e-10 * scale * scale * scale * scale {
+                continue;
+            }
+            // Replace t1=[a,b,c], t2=[b,a,d] with [a,d,c] and [b,c,d] (both CCW)
+            for s in 0..3 {
+                if let Some(v) = by_edge.get_mut(&edge_key(tri1[s], tri1[(s + 1) % 3])) {
+                    v.retain(|&x| x != t1);
+                }
+                if let Some(v) = by_edge.get_mut(&edge_key(tri2[s], tri2[(s + 1) % 3])) {
+                    v.retain(|&x| x != t2);
+                }
+            }
+            triangles[t1] = [a, d, c];
+            triangles[t2] = [b, c, d];
+            for s in 0..3 {
+                by_edge.entry(edge_key(triangles[t1][s], triangles[t1][(s + 1) % 3])).or_default().push(t1);
+                by_edge.entry(edge_key(triangles[t2][s], triangles[t2][(s + 1) % 3])).or_default().push(t2);
+            }
+            flips += 1;
+            flipped_any = true;
+        }
+        if !flipped_any {
+            break;
+        }
+    }
 }
 
 fn edge_key(first: usize, second: usize) -> (usize, usize) {
@@ -734,6 +1758,68 @@ fn polygon_area(points: &[Vector3]) -> f64 {
     area * 0.5
 }
 
+/// Split a single cone or cylinder loop that is really two parallels joined
+/// by rulings, as modelers write a seamed side face: bottom circle (or arc),
+/// seam, top circle, seam back. Returns the run of points at the lowest
+/// height and the run at the highest height. Any other loop, for example one
+/// with a slanted or curved trim, returns `None`.
+fn split_seamed_loop(
+    points: &[Vector3],
+    frame: &ConeFrame,
+) -> Option<(Vec<Vector3>, Vec<Vector3>)> {
+    let mut points = points.to_vec();
+    if points.len() >= 2 && (points[0] - *points.last()?).length_squared() <= 1e-16 {
+        points.pop();
+    }
+    let count = points.len();
+    if count < 4 {
+        return None;
+    }
+    let heights: Vec<f64> = points.iter().map(|point| frame.height(*point)).collect();
+    let low = heights.iter().copied().fold(f64::INFINITY, f64::min);
+    let high = heights.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let span = high - low;
+    if !(span > 1e-8) {
+        return None;
+    }
+    let eps = span * 1e-6;
+    // 0: on the low parallel, 1: on the high one, 2: on a seam in between.
+    let class: Vec<u8> = heights
+        .iter()
+        .map(|height| {
+            if (height - low).abs() <= eps {
+                0
+            } else if (height - high).abs() <= eps {
+                1
+            } else {
+                2
+            }
+        })
+        .collect();
+    let start =
+        (0..count).find(|&index| class[index] == 0 && class[(index + count - 1) % count] != 0)?;
+    let mut index = start;
+    let take_run = |wanted: u8, index: &mut usize| {
+        let mut run = Vec::new();
+        while class[*index % count] == wanted && run.len() < count {
+            run.push(points[*index % count]);
+            *index += 1;
+        }
+        run
+    };
+    let low_run = take_run(0, &mut index);
+    while class[index % count] == 2 && index - start < count {
+        index += 1;
+    }
+    let high_run = take_run(1, &mut index);
+    while class[index % count] == 2 && index - start < count {
+        index += 1;
+    }
+    // One low run and one high run must account for the whole loop.
+    (index - start == count && low_run.len() >= 2 && high_run.len() >= 2)
+        .then_some((low_run, high_run))
+}
+
 fn facet_cone(
     cone: &SatConeSurface<'_>,
     loops: &[Vec<Vector3>],
@@ -743,7 +1829,11 @@ fn facet_cone(
     tess: &mut Tessellation,
 ) {
     let frame = ConeFrame::from_surface(cone, place);
-    let tolerance = tolerance.min(frame.major.length().max(frame.minor.length()) * 0.001);
+    let tolerance = if place.explicit_tolerance {
+        tolerance
+    } else {
+        tolerance.min(frame.major.length().max(frame.minor.length()) * 0.001)
+    };
     let mut rings = Vec::new();
     let mut apices = Vec::new();
     for loop_ in loops {
@@ -774,6 +1864,10 @@ fn facet_cone(
             let (triangles, normals) = triangulate_plane(&rings, normal);
             tess.triangles.extend(triangles);
             tess.normals.extend(normals);
+        } else if let Some((low, high)) = split_seamed_loop(&rings[0], &frame) {
+            // Two parallels joined by rulings: the same ruled band as a
+            // two-ring face, spaced by the boundary's chord sampling.
+            push_ruled(&low, &high, &frame, flip, tess);
         } else {
             if let Some((triangles, normals)) =
                 triangulate_cone_loop(&rings[0], &frame, flip, tolerance)
@@ -814,7 +1908,7 @@ fn push_ruled(
     tess: &mut Tessellation,
 ) {
     let left = angled_ring(first, frame);
-    let right = angled_ring(second, frame);
+    let mut right = angled_ring(second, frame);
     if left.len() < 2 || right.len() < 2 {
         return;
     }
@@ -825,6 +1919,14 @@ fn push_ruled(
             rotate_angular_ring(&right, start),
         )
     } else {
+        let left_mid = 0.5 * (left[0].0 + left.last().unwrap().0);
+        let right_mid = 0.5 * (right[0].0 + right.last().unwrap().0);
+        let shift = ((left_mid - right_mid) / TAU).round() * TAU;
+        if shift != 0.0 {
+            for (angle, _) in &mut right {
+                *angle += shift;
+            }
+        }
         (left, right)
     };
     let mut i = 0;
@@ -1119,7 +2221,11 @@ fn facet_sphere(
         .map(|value| value * value)
         .sum::<f64>()
         .sqrt();
-    let tolerance = tolerance.min(radius * placement_stretch * 0.001);
+    let tolerance = if place.explicit_tolerance {
+        tolerance
+    } else {
+        tolerance.min(radius * placement_stretch * 0.001)
+    };
     let step = chord_step(radius * placement_stretch, tolerance);
     let columns = (TAU / step).ceil().max(8.0) as usize;
     let rows = (PI / step).ceil().max(4.0) as usize;
@@ -1228,7 +2334,11 @@ fn facet_trimmed_sphere(
         .iter()
         .map(|row| row.iter().map(|value| value * value).sum::<f64>().sqrt())
         .fold(0.0_f64, f64::max);
-    let tolerance = tolerance.min(radius * stretch * 0.001);
+    let tolerance = if place.explicit_tolerance {
+        tolerance
+    } else {
+        tolerance.min(radius * stretch * 0.001)
+    };
 
     // A stereographic chart centered on the trim avoids the sphere's
     // longitude seam and remains regular at either original pole.
@@ -1267,8 +2377,11 @@ fn facet_trimmed_sphere(
     // The negative axis of an oriented circular trim lies on its removed
     // side, including circular holes. Put the chart singularity there so a
     // large cap cannot be mistaken for its bounded, smaller complement.
+    // ACIS orients loops about the face normal, so a reversed face's trims
+    // run the other way about the sphere's outward direction. (The rings are
+    // in the body's own frame, where the loops were written.)
     let circular_axes = radial_loops.iter().filter_map(|ring| {
-        let axis = unit(newell(ring))?;
+        let axis = oriented(unit(newell(ring))?, sense);
         let height = ring[0].dot(&axis);
         ring.iter()
             .all(|p| (p.dot(&axis) - height).abs() < 1e-8)
@@ -1524,6 +2637,17 @@ fn facet_trimmed_torus(
     let north = axis.cross(&east);
     let major = torus.major_radius().abs();
     let minor = torus.minor_radius().abs();
+    let stretch = place
+        .linear
+        .m
+        .iter()
+        .map(|row| row.iter().map(|value| value * value).sum::<f64>().sqrt())
+        .fold(0.0_f64, f64::max);
+    let tolerance = if place.explicit_tolerance {
+        tolerance
+    } else {
+        tolerance.min((minor * stretch * 0.002).max(1e-4))
+    };
     let point_at = |u: f64, v: f64| {
         let radial = east * u.cos() + north * u.sin();
         place.point(center + radial * (major + minor * v.cos()) + axis * (minor * v.sin()))
@@ -1571,7 +2695,126 @@ fn facet_trimmed_torus(
     if windings.iter().any(|&(u, v)| u.abs() > PI || v.abs() > PI) {
         // A periodic band has two winding trims. Join them on a grid instead
         // of earcutting long, thin triangles across a full revolution.
-        if parameters.len() != 2 {
+        let winds = |w: (f64, f64)| w.0.abs() > PI || w.1.abs() > PI;
+        let bands = (0..parameters.len())
+            .filter(|&index| winds(windings[index]))
+            .collect::<Vec<_>>();
+        if bands.len() != 2 {
+            return;
+        }
+        if parameters.len() > 2 {
+            // Holes in the band: cut it open along a seam that misses them
+            // and triangulate the strip with its holes.
+            let swap = windings[bands[0]].1.abs() > PI;
+            let order = |(u, v): (f64, f64)| if swap { (v, u) } else { (u, v) };
+            let rings = parameters
+                .iter()
+                .map(|ring| ring.iter().map(|&p| order(p)).collect::<Vec<_>>())
+                .collect::<Vec<_>>();
+            let holes = (0..rings.len())
+                .filter(|index| !bands.contains(index))
+                .collect::<Vec<_>>();
+            let base = rings[bands[0]][0].0;
+            let placed = (0..32).find_map(|step| {
+                let start = base + TAU * step as f64 / 32.0;
+                let mut placed = Vec::new();
+                for &index in &holes {
+                    let ring = &rings[index];
+                    let mean = ring.iter().map(|p| p.0).sum::<f64>() / ring.len() as f64;
+                    let shift = (start + PI - mean) / TAU;
+                    let shift = shift.round() * TAU;
+                    let moved = ring.iter().map(|&(u, v)| (u + shift, v)).collect::<Vec<_>>();
+                    if moved.iter().any(|p| p.0 <= start + 1e-9 || p.0 >= start + TAU - 1e-9) {
+                        return None;
+                    }
+                    placed.push(moved);
+                }
+                Some((start, placed))
+            });
+            let Some((start, placed)) = placed else {
+                return;
+            };
+            let left = periodic_parameter_ring(&rings[bands[0]], &boundaries[bands[0]], start);
+            let mut right = periodic_parameter_ring(&rings[bands[1]], &boundaries[bands[1]], start);
+            let shift = ((left[0].1 - right[0].1) / TAU).round() * TAU;
+            for (_, v, _) in &mut right {
+                *v += shift;
+            }
+            let (low, high) = {
+                let l = left.iter().map(|p| p.1).sum::<f64>() / left.len() as f64;
+                let r = right.iter().map(|p| p.1).sum::<f64>() / right.len() as f64;
+                (l.min(r), l.max(r))
+            };
+            // The two cut edges cross the band; boundary edges are never
+            // split, so give them their own samples, the same on both sides.
+            let world_radius = if swap { major } else { minor }
+                * place
+                    .linear
+                    .m
+                    .iter()
+                    .flatten()
+                    .map(|value| value * value)
+                    .sum::<f64>()
+                    .sqrt();
+            let cut = |u: f64, from: f64, to: f64| {
+                let step = chord_step(world_radius.max(1e-12), tolerance * 0.5);
+                let count = ((to - from).abs() / step).ceil().max(1.0) as usize;
+                (1..count)
+                    .map(|index| {
+                        let v = from + (to - from) * index as f64 / count as f64;
+                        let (a, b) = order((u, v));
+                        (u, v, point_at(a, b))
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let (left_end, right_end) = (*left.last().unwrap(), *right.last().unwrap());
+            let outer = left
+                .iter()
+                .copied()
+                .chain(cut(start + TAU, left_end.1, right_end.1))
+                .chain(right.iter().rev().copied())
+                .chain(cut(start, right[0].1, left[0].1))
+                .collect::<Vec<_>>();
+            let mut loops = vec![outer.iter().map(|&(u, v, _)| (u, v)).collect::<Vec<_>>()];
+            let mut sources = vec![outer.iter().map(|&(_, _, point)| point).collect::<Vec<_>>()];
+            for (ring, &index) in placed.into_iter().zip(&holes) {
+                let mean = ring.iter().map(|p| p.1).sum::<f64>() / ring.len() as f64;
+                let shift = (((low + high) * 0.5 - mean) / TAU).round() * TAU;
+                loops.push(ring.into_iter().map(|(u, v)| (u, v + shift)).collect());
+                sources.push(boundaries[index].clone());
+            }
+            // Triangulate in lengths, not angles: a full turn round the major
+            // circle against a fraction of the minor one makes earcut's ears
+            // long slivers that pleat across the curvature.
+            let (scale_along, scale_across) = if swap {
+                (minor.max(1e-12), major.max(1e-12))
+            } else {
+                (major.max(1e-12), minor.max(1e-12))
+            };
+            let loops = loops
+                .into_iter()
+                .map(|ring| {
+                    ring.into_iter()
+                        .map(|(a, b)| (a * scale_along, b * scale_across))
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>();
+            let unscale = |(a, b): (f64, f64)| order((a / scale_along, b / scale_across));
+            let surface = |a: f64, b: f64| {
+                let (u, v) = unscale((a, b));
+                point_at(u, v)
+            };
+            let Some((uv, indices, points)) =
+                triangulate_parameters(&loops, surface, tolerance, Some(&sources))
+            else {
+                return;
+            };
+            for triangle in indices {
+                emit(triangle.map(|index| {
+                    let (u, v) = unscale(uv[index]);
+                    (u, v, points[index].unwrap_or_else(|| point_at(u, v)))
+                }));
+            }
             return;
         }
         let swap = windings[0].1.abs() > PI;
@@ -1675,7 +2918,7 @@ fn facet_trimmed_torus(
         }
     }
     let Some((parameters, indices, sources)) =
-        triangulate_parameters(&parameters, point_at, tolerance, Some(&boundaries))
+        triangulate_in_lengths(&parameters, &point_at, tolerance, &boundaries)
     else {
         return;
     };
@@ -1756,6 +2999,26 @@ fn facet_trimmed_spline(
         facet_spline(patch, sense, place, tolerance, tess);
         return;
     }
+    let tolerance = if place.explicit_tolerance {
+        tolerance
+    } else {
+        let mut min = Vector3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+        let mut max = Vector3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for p in boundaries.iter().flatten() {
+            min.x = min.x.min(p.x);
+            min.y = min.y.min(p.y);
+            min.z = min.z.min(p.z);
+            max.x = max.x.max(p.x);
+            max.y = max.y.max(p.y);
+            max.z = max.z.max(p.z);
+        }
+        let diag = (max - min).length();
+        if diag.is_finite() && diag > 1e-9 {
+            tolerance.min((diag * 0.002).max(1e-4))
+        } else {
+            tolerance
+        }
+    };
     let at = |u: f64, v: f64| place.point(eval_spline(patch, u, v));
     let normal_at = |u: f64, v: f64| spline_normal_at(patch, u, v, u0, u1, v0, v1, sense, place);
     for group in parameter_regions(parameters) {
@@ -1768,7 +3031,7 @@ fn facet_trimmed_spline(
             .map(|&index| boundaries[index].clone())
             .collect::<Vec<_>>();
         let Some((parameters, indices, sources)) =
-            triangulate_parameters(&rings, at, tolerance, Some(&source_rings))
+            triangulate_in_lengths(&rings, &at, tolerance, &source_rings)
         else {
             continue;
         };
@@ -1830,6 +3093,27 @@ fn facet_spline(
     if u1 <= u0 || v1 <= v0 {
         return;
     }
+    let tolerance = if place.explicit_tolerance {
+        tolerance
+    } else {
+        let mut min = Vector3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+        let mut max = Vector3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for cp in &patch.control_points {
+            let p = place.point(cartesian(*cp));
+            min.x = min.x.min(p.x);
+            min.y = min.y.min(p.y);
+            min.z = min.z.min(p.z);
+            max.x = max.x.max(p.x);
+            max.y = max.y.max(p.y);
+            max.z = max.z.max(p.z);
+        }
+        let diag = (max - min).length();
+        if diag.is_finite() && diag > 1e-9 {
+            tolerance.min((diag * 0.002).max(1e-4))
+        } else {
+            tolerance
+        }
+    };
     let mut divisions = 4usize;
     while divisions < 64 && !spline_grid_flat(patch, u0, u1, v0, v1, divisions, tolerance) {
         divisions *= 2;
@@ -1970,13 +3254,122 @@ fn spline_grid_flat(
     true
 }
 
+/// The edge's parameter range on its straight or elliptic curve. ACIS 4.00
+/// edges store none, so it is recovered from the vertices: projected onto a
+/// line, or as angles on an ellipse, the edge running forward along the
+/// curve unless its sense is reversed and a closed edge making a full turn.
+/// `None` for other curves or missing vertices.
+fn edge_parameters(
+    document: &SatDocument,
+    edge: &crate::entities::acis::SatEdge<'_>,
+) -> Option<(f64, f64)> {
+    let start = vertex_point(document, edge.start_vertex());
+    let end = vertex_point(document, edge.end_vertex());
+    if let Some((t0, t1)) = edge.parameters() {
+        // The SAB reader pads ACIS 4.00 edges with exactly 0 in both slots.
+        // Between two distinct vertices that is no range at all. Any other
+        // empty range is left as stored (and such an edge falls back to its
+        // chord).
+        let distinct =
+            matches!((start, end), (Some(a), Some(b)) if (a - b).length_squared() > 1e-12);
+        if !(t0 == 0.0 && t1 == 0.0 && distinct) {
+            let curve = document.resolve(edge.curve());
+            let at = |parameter: f64| -> Option<Vector3> {
+                let curve = curve?;
+                if let Some(straight) = SatStraightCurve::from_record(curve) {
+                    return Some(
+                        vec3(straight.root_point()) + vec3(straight.direction()) * parameter,
+                    );
+                }
+                SatEllipseCurve::from_record(curve)
+                    .map(|ellipse| ellipse_point(&ellipse, parameter))
+            };
+            return Some(curve_range(document, edge, (t0, t1), at));
+        }
+    }
+    let curve = document.resolve(edge.curve())?;
+    let (start, end) = (start?, end?);
+    if let Some(straight) = SatStraightCurve::from_record(curve) {
+        let root = vec3(straight.root_point());
+        let direction = vec3(straight.direction());
+        let length_squared = direction.length_squared();
+        if length_squared <= 1e-24 {
+            return None;
+        }
+        let along = |point: Vector3| (point - root).dot(&direction) / length_squared;
+        return Some((along(start), along(end)));
+    }
+    if let Some(ellipse) = SatEllipseCurve::from_record(curve) {
+        let center = vec3(ellipse.center());
+        let major = vec3(ellipse.major_axis());
+        let normal = unit(vec3(ellipse.normal())).unwrap_or(Vector3::UNIT_Z);
+        let minor = normal.cross(&major) * ellipse.ratio();
+        if major.length_squared() <= 1e-24 || minor.length_squared() <= 1e-24 {
+            return None;
+        }
+        let angle = |point: Vector3| {
+            let offset = point - center;
+            (offset.dot(&minor) / minor.length_squared())
+                .atan2(offset.dot(&major) / major.length_squared())
+        };
+        let (from, to) = (angle(start), angle(end));
+        let reversed = edge.sense() == Sense::Reversed;
+        let mut sweep = if reversed {
+            -(from - to).rem_euclid(TAU)
+        } else {
+            (to - from).rem_euclid(TAU)
+        };
+        if sweep.abs() < 1e-9 || (start - end).length_squared() <= 1e-12 {
+            sweep = if reversed { -TAU } else { TAU };
+        }
+        return Some((from, from + sweep));
+    }
+    None
+}
+
+/// The curve parameters of a stored edge range, in edge order.
+///
+/// ACIS stores the range in the edge's own direction. When the edge runs
+/// against its curve (`reversed`), edge parameter `s` is curve parameter
+/// `-s`, so the stored `[s0, s1]` is the curve span `-s0 → -s1`. Some writers
+/// store the curve span itself instead; the reading whose ends land on the
+/// edge's vertices wins, and without vertices the ACIS rule is taken.
+fn curve_range(
+    document: &SatDocument,
+    edge: &crate::entities::acis::SatEdge<'_>,
+    (t0, t1): (f64, f64),
+    at: impl Fn(f64) -> Option<Vector3>,
+) -> (f64, f64) {
+    if edge.sense() != Sense::Reversed {
+        return (t0, t1);
+    }
+    let negated = (-t0, -t1);
+    let start = vertex_point(document, edge.start_vertex());
+    let end = vertex_point(document, edge.end_vertex());
+    let miss = |(from, to): (f64, f64)| -> Option<f64> {
+        let mut total = 0.0;
+        let mut any = false;
+        for (vertex, parameter) in [(start, from), (end, to)] {
+            if let Some(vertex) = vertex {
+                total += (at(parameter)? - vertex).length();
+                any = true;
+            }
+        }
+        any.then_some(total)
+    };
+    match (miss((t0, t1)), miss(negated)) {
+        (Some(stored), Some(flipped)) if stored < flipped => (t0, t1),
+        _ => negated,
+    }
+}
+
 fn analytic_edge(
     document: &SatDocument,
     edge: &crate::entities::acis::SatEdge<'_>,
 ) -> Option<Vec<super::scene::Curve>> {
     let curve = document.resolve(edge.curve())?;
-    let t0 = edge.start_param();
-    let t1 = edge.end_param();
+    let (t0, t1) =
+        edge_parameters(document, edge).unwrap_or((edge.start_param(), edge.end_param()));
     if !t0.is_finite() || !t1.is_finite() {
         return None;
     }
@@ -2009,7 +3402,7 @@ fn analytic_edge(
         let (degree, knots, control) = spline.bspline_in(document)?;
         let mut points = Vec::with_capacity(control.len());
         let mut weights = Vec::with_capacity(control.len());
-        for [x, y, z, weight] in control {
+        for &[x, y, z, weight] in &control {
             let weight = if weight.is_finite() && weight > 1e-12 {
                 weight
             } else {
@@ -2018,9 +3411,13 @@ fn analytic_edge(
             points.push(Vector3::new(x / weight, y / weight, z / weight));
             weights.push(weight);
         }
-        let (start, end) = spline_edge_parameters(document, edge, degree, &knots)?;
-        let curves =
-            super::curves::nurbs_curves_range(degree, &points, &weights, &knots, start, end);
+        let (start, end) = spline_edge_parameters(document, edge, degree, &knots, &control)?;
+        let curves = domain_spans(&knots, degree, start, end)
+            .into_iter()
+            .flat_map(|(from, to)| {
+                super::curves::nurbs_curves_range(degree, &points, &weights, &knots, from, to)
+            })
+            .collect::<Vec<_>>();
         if !curves.is_empty() {
             return Some(curves);
         }
@@ -2032,7 +3429,9 @@ fn ellipse_edge_sweep(
     document: &SatDocument,
     edge: &crate::entities::acis::SatEdge<'_>,
 ) -> Option<f64> {
-    let sweep = edge.end_param() - edge.start_param();
+    let (first, last) =
+        edge_parameters(document, edge).unwrap_or((edge.start_param(), edge.end_param()));
+    let sweep = last - first;
     if !sweep.is_finite() {
         return None;
     }
@@ -2063,25 +3462,27 @@ fn sample_edge(
             (None, None) => Vec::new(),
         };
     };
-    let t0 = edge.start_param();
-    let t1 = edge.end_param();
+    let (t0, t1) =
+        edge_parameters(document, edge).unwrap_or((edge.start_param(), edge.end_param()));
     if let Some(straight) = SatStraightCurve::from_record(curve) {
         let root = vec3(straight.root_point());
         let direction = vec3(straight.direction());
         return sample_parameter(t0, t1, tolerance, |parameter| root + direction * parameter);
     }
+    // An ellipse or spline edge whose parameter range cannot be recovered
+    // falls through to the chord between its vertices below, so every face
+    // that uses it still gets a closed boundary.
     if let Some(ellipse) = SatEllipseCurve::from_record(curve) {
-        let Some(sweep) = ellipse_edge_sweep(document, edge) else {
-            return Vec::new();
-        };
-        if sweep.abs() >= TAU - 1e-8 {
-            return sample_parameter_with_turn(t0, t0 + sweep, tolerance, 0.08, |parameter| {
+        if let Some(sweep) = ellipse_edge_sweep(document, edge) {
+            if sweep.abs() >= TAU - 1e-8 {
+                return sample_parameter_with_turn(t0, t0 + sweep, tolerance, 0.08, |parameter| {
+                    ellipse_point(&ellipse, parameter)
+                });
+            }
+            return sample_parameter(t0, t0 + sweep, tolerance, |parameter| {
                 ellipse_point(&ellipse, parameter)
             });
         }
-        return sample_parameter(t0, t0 + sweep, tolerance, |parameter| {
-            ellipse_point(&ellipse, parameter)
-        });
     }
     if let Some(spline) = SatIntCurve::from_record(curve) {
         if let Some((degree, knots, control)) = spline.bspline_in(document) {
@@ -2089,12 +3490,30 @@ fn sample_edge(
             // shared boundary vertices consumed by face triangulation, so
             // keep them sufficiently dense for neighboring curved faces to
             // remain watertight.
-            let Some((t0, t1)) = spline_edge_parameters(document, edge, degree, &knots) else {
-                return Vec::new();
-            };
-            return sample_parameter_with_turn(t0, t1, tolerance.min(0.05), 0.08, |parameter| {
-                de_boor(degree, &knots, &control, parameter)
-            });
+            if let Some((t0, t1)) = spline_edge_parameters(document, edge, degree, &knots, &control)
+            {
+                return sample_parameter_with_turn(
+                    t0,
+                    t1,
+                    tolerance.min(0.05),
+                    0.08,
+                    |parameter| {
+                        de_boor(
+                            degree,
+                            &knots,
+                            &control,
+                            wrap_parameter(&knots, degree, parameter),
+                        )
+                    },
+                );
+            }
+        }
+        // An intcurve saved without its fitted spline: follow one of the
+        // edge's p-curves on its face's surface instead of the chord.
+        if let (Some(start), Some(end)) = (start, end) {
+            if let Some(points) = pcurve_edge_samples(document, edge, start, end, tolerance) {
+                return points;
+            }
         }
     }
     match (start, end) {
@@ -2104,11 +3523,82 @@ fn sample_edge(
     }
 }
 
+/// Samples of an edge along a p-curve of one of its coedges, evaluated on
+/// that coedge's face surface when it is a readable B-spline, from `start`
+/// to `end` (the edge's vertices, kept exactly). `None` when no coedge
+/// offers such a p-curve or its ends miss the vertices.
+fn pcurve_edge_samples(
+    document: &SatDocument,
+    edge: &crate::entities::acis::SatEdge<'_>,
+    start: Vector3,
+    end: Vector3,
+    tolerance: f64,
+) -> Option<Vec<Vector3>> {
+    let first = edge.coedge();
+    let mut cursor = first;
+    for _ in 0..8 {
+        let coedge = SatCoedge::from_record(document.resolve(cursor)?)?;
+        let samples = (|| {
+            let pcurve = SatPCurve::from_record(document.resolve(coedge.pcurve())?)?;
+            let loop_ = SatLoop::from_record(document.resolve(coedge.owner_loop())?)?;
+            let face = SatFace::from_record(document.resolve(loop_.face())?)?;
+            let surface = SatSplineSurface::from_record(document.resolve(face.surface())?)?;
+            let patch = surface.bspline(document)?;
+            let rough = pcurve.sample_in(document, 8);
+            let length: f64 = rough
+                .windows(2)
+                .map(|pair| {
+                    (eval_spline(&patch, pair[1].0, pair[1].1)
+                        - eval_spline(&patch, pair[0].0, pair[0].1))
+                    .length()
+                })
+                .sum();
+            let segments = ((length / tolerance.max(1e-6)).sqrt().ceil() as usize).clamp(8, 256);
+            let mut points = pcurve
+                .sample_in(document, segments)
+                .into_iter()
+                .map(|(u, v)| eval_spline(&patch, u, v))
+                .collect::<Vec<_>>();
+            if points.len() < 2 {
+                return None;
+            }
+            let miss = |a: Vector3, b: Vector3| (a - start).length() + (b - end).length();
+            let (first, last) = (points[0], *points.last()?);
+            if miss(last, first) < miss(first, last) {
+                points.reverse();
+            }
+            let limit = ((start - end).length() * 0.05).max(tolerance * 4.0).max(1e-6);
+            if miss(points[0], *points.last()?) > limit {
+                return None;
+            }
+            points[0] = start;
+            *points.last_mut()? = end;
+            Some(points)
+        })();
+        if samples.is_some() {
+            return samples;
+        }
+        cursor = coedge.partner();
+        if cursor.is_null() || cursor == first {
+            break;
+        }
+    }
+    None
+}
+
+/// Parameter range of a spline edge.
+///
+/// The stored range is used when it is not empty. Some SAB solids store an
+/// empty range (`t = [0, 0]`) for an open edge between distinct vertices;
+/// the range is then recovered by projecting both vertices onto the curve.
+/// `None` means the edge cannot be placed on its curve, and the caller falls
+/// back to the chord between the vertices.
 fn spline_edge_parameters(
     document: &SatDocument,
     edge: &crate::entities::acis::SatEdge<'_>,
     degree: usize,
     knots: &[f64],
+    control: &[[f64; 4]],
 ) -> Option<(f64, f64)> {
     let t0 = edge.start_param();
     let t1 = edge.end_param();
@@ -2116,16 +3606,144 @@ fn spline_edge_parameters(
         return None;
     }
     if (t1 - t0).abs() > 1e-12 {
-        return Some((t0, t1));
+        return Some(curve_range(document, edge, (t0, t1), |parameter| {
+            Some(de_boor(degree, knots, control, parameter))
+        }));
     }
     let start = vertex_point(document, edge.start_vertex())?;
     let end = vertex_point(document, edge.end_vertex())?;
-    if (start - end).length_squared() > 1e-12 {
-        return None;
+    let chord = (start - end).length();
+    if chord * chord > 1e-12 {
+        // Vertices must lie on the curve to within a small fraction of the
+        // edge, or the projection is not this edge.
+        let limit = (chord * 1e-3).max(1e-6);
+        let (from, from_distance) = spline_parameter_of(degree, knots, control, start)?;
+        let (to, to_distance) = spline_parameter_of(degree, knots, control, end)?;
+        if !(from_distance <= limit && to_distance <= limit && (to - from).abs() > 1e-12) {
+            return None;
+        }
+        // On a closed curve the edge runs in its own direction from `from` to
+        // `to`, across the seam when needed: forward edges increase the curve
+        // parameter, reversed ones decrease it. Without this the complement
+        // of the edge would be taken whenever the vertices straddle the seam.
+        let low = *knots.get(degree)?;
+        let high = *knots.get(knots.len().checked_sub(degree + 1)?)?;
+        let period = high - low;
+        let closed = period > 1e-12
+            && (de_boor(degree, knots, control, low) - de_boor(degree, knots, control, high))
+                .length()
+                <= limit;
+        let to = match edge.sense() {
+            Sense::Forward if closed && to < from => to + period,
+            Sense::Reversed if closed && to > from => to - period,
+            _ => to,
+        };
+        return Some((from, to));
     }
     let domain_start = *knots.get(degree)?;
     let domain_end = *knots.get(knots.len().checked_sub(degree + 1)?)?;
     (domain_end - domain_start > 1e-12).then_some((domain_start, domain_end))
+}
+
+/// `parameter` brought into a closed spline's domain. A seam-crossing edge
+/// range from [`spline_edge_parameters`] may run past either end.
+fn wrap_parameter(knots: &[f64], degree: usize, parameter: f64) -> f64 {
+    let (Some(&low), Some(&high)) = (
+        knots.get(degree),
+        knots
+            .len()
+            .checked_sub(degree + 1)
+            .and_then(|index| knots.get(index)),
+    ) else {
+        return parameter;
+    };
+    let period = high - low;
+    if period <= 1e-12 || (low - 1e-12..=high + 1e-12).contains(&parameter) {
+        return parameter;
+    }
+    low + (parameter - low).rem_euclid(period)
+}
+
+/// A seam-crossing range split into in-domain pieces, in edge order.
+fn domain_spans(knots: &[f64], degree: usize, start: f64, end: f64) -> Vec<(f64, f64)> {
+    let (Some(&low), Some(&high)) = (
+        knots.get(degree),
+        knots
+            .len()
+            .checked_sub(degree + 1)
+            .and_then(|index| knots.get(index)),
+    ) else {
+        return vec![(start, end)];
+    };
+    let period = high - low;
+    if end > high + 1e-12 && period > 1e-12 {
+        vec![(start, high), (low, end - period)]
+    } else if end < low - 1e-12 && period > 1e-12 {
+        vec![(start, low), (high, end + period)]
+    } else {
+        vec![(start, end)]
+    }
+}
+
+/// Curve parameter nearest `point` on a clamped B-spline, and the distance.
+/// A dense scan of the domain picks the closest sample, and a golden-section
+/// search refines it between the neighbouring samples.
+fn spline_parameter_of(
+    degree: usize,
+    knots: &[f64],
+    control: &[[f64; 4]],
+    point: Vector3,
+) -> Option<(f64, f64)> {
+    let low = *knots.get(degree)?;
+    let high = *knots.get(knots.len().checked_sub(degree + 1)?)?;
+    if !(high - low > 1e-12) || control.is_empty() {
+        return None;
+    }
+    let distance = |parameter: f64| (de_boor(degree, knots, control, parameter) - point).length();
+    const SAMPLES: usize = 512;
+    let step = (high - low) / SAMPLES as f64;
+    let (best, _) = (0..=SAMPLES)
+        .map(|index| {
+            let parameter = low + step * index as f64;
+            (parameter, distance(parameter))
+        })
+        .fold((low, f64::INFINITY), |best, sample| {
+            if sample.1 < best.1 {
+                sample
+            } else {
+                best
+            }
+        });
+    let mut a = (best - step).max(low);
+    let mut b = (best + step).min(high);
+    let ratio = (5f64.sqrt() - 1.0) * 0.5;
+    let mut c = b - (b - a) * ratio;
+    let mut d = a + (b - a) * ratio;
+    let (mut fc, mut fd) = (distance(c), distance(d));
+    for _ in 0..80 {
+        if fc < fd {
+            b = d;
+            d = c;
+            fd = fc;
+            c = b - (b - a) * ratio;
+            fc = distance(c);
+        } else {
+            a = c;
+            c = d;
+            fc = fd;
+            d = a + (b - a) * ratio;
+            fd = distance(d);
+        }
+    }
+    let refined = (a + b) * 0.5;
+    let refined_distance = distance(refined);
+    // The scan sample may already be exact (for example a domain end).
+    let best_distance = distance(best);
+    Some(if best_distance <= refined_distance {
+        (best, best_distance)
+    } else {
+        (refined, refined_distance)
+    })
 }
 
 fn vertex_point(
@@ -2512,6 +4130,652 @@ fn unit(value: Vector3) -> Option<Vector3> {
 mod tests {
     use super::*;
 
+    /// Every edge rewritten in its equivalent reversed form: vertices
+    /// swapped, sense reversed, parameter range negated (ACIS stores a
+    /// reversed edge's range as the negated curve range, `[-t1, -t0]`).
+    fn with_reversed_edges(mut document: SatDocument) -> SatDocument {
+        use crate::entities::acis::SatToken;
+        for record in &mut document.records {
+            if !record.is_a("edge") || record.tokens.len() < 8 {
+                continue;
+            }
+            let (Some(SatToken::Float(t0)), Some(SatToken::Float(t1))) =
+                (record.tokens.get(2).cloned(), record.tokens.get(4).cloned())
+            else {
+                continue;
+            };
+            record.tokens.swap(1, 3);
+            record.tokens[2] = SatToken::Float(-t1);
+            record.tokens[4] = SatToken::Float(-t0);
+            record.tokens[7] = SatToken::Ident("reversed".to_string());
+        }
+        document
+    }
+
+    fn edge_samples(document: &SatDocument) -> Vec<Vec<Vector3>> {
+        document
+            .records
+            .iter()
+            .filter_map(crate::entities::acis::SatEdge::from_record)
+            .map(|edge| sample_edge(document, &edge, 0.01))
+            .collect()
+    }
+
+    /// A closed degree-1 spline around the square A B C D A (parameters 0..4)
+    /// and one edge on it from `from` to `to`, with no stored range (the
+    /// ACIS 4.00 SAB padding), so the range comes from the vertices.
+    fn closed_square_edge(from: [f64; 3], to: [f64; 3], sense: Sense) -> SatDocument {
+        use crate::entities::acis::SatPointer;
+        let ptr = SatPointer::new;
+        let mut sat = SatDocument::new_body();
+        let curve = sat.add_spline_curve(
+            false,
+            1,
+            true,
+            &[(0.0, 2), (1.0, 1), (2.0, 1), (3.0, 1), (4.0, 2)],
+            &[
+                [0.0, 0.0, 0.0],
+                [10.0, 0.0, 0.0],
+                [10.0, 10.0, 0.0],
+                [0.0, 10.0, 0.0],
+                [0.0, 0.0, 0.0],
+            ],
+            None,
+            1.0e-9,
+        );
+        let p0 = sat.add_point(from[0], from[1], from[2]);
+        let p1 = sat.add_point(to[0], to[1], to[2]);
+        let v0 = sat.add_vertex(SatPointer::NULL, ptr(p0));
+        let v1 = sat.add_vertex(SatPointer::NULL, ptr(p1));
+        sat.add_edge(
+            ptr(v0),
+            0.0,
+            ptr(v1),
+            0.0,
+            SatPointer::NULL,
+            ptr(curve),
+            sense,
+        );
+        sat
+    }
+
+    #[test]
+    fn closed_spline_edges_wrap_across_the_seam_in_their_own_direction() {
+        let passes = |points: &[Vector3], corner: Vector3| {
+            points.iter().any(|point| (*point - corner).length() < 0.01)
+        };
+        let corner_d = Vector3::new(0.0, 10.0, 0.0);
+        let corner_a = Vector3::new(0.0, 0.0, 0.0);
+        // Forward from C (t = 2) to B (t = 1) runs C D A B, across the seam.
+        let forward = closed_square_edge([10.0, 10.0, 0.0], [10.0, 0.0, 0.0], Sense::Forward);
+        let samples = edge_samples(&forward).remove(0);
+        assert!(
+            passes(&samples, corner_d) && passes(&samples, corner_a),
+            "{samples:?}"
+        );
+        assert!((samples[0] - Vector3::new(10.0, 10.0, 0.0)).length() < 1e-6);
+        assert!((*samples.last().unwrap() - Vector3::new(10.0, 0.0, 0.0)).length() < 1e-6);
+        // Reversed from B (t = 1) to C (t = 2) runs backwards: B A D C.
+        let reversed = closed_square_edge([10.0, 0.0, 0.0], [10.0, 10.0, 0.0], Sense::Reversed);
+        let samples = edge_samples(&reversed).remove(0);
+        assert!(
+            passes(&samples, corner_d) && passes(&samples, corner_a),
+            "{samples:?}"
+        );
+        assert!((samples[0] - Vector3::new(10.0, 0.0, 0.0)).length() < 1e-6);
+        // The analytic edge spans the same three sides.
+        let edge = forward
+            .records
+            .iter()
+            .find_map(crate::entities::acis::SatEdge::from_record)
+            .unwrap();
+        let curves = analytic_edge(&forward, &edge).unwrap();
+        let length: f64 = curves
+            .iter()
+            .map(|curve| {
+                let points = super::super::curves::sample_curve(curve, 64);
+                points
+                    .windows(2)
+                    .map(|pair| (pair[1] - pair[0]).length())
+                    .sum::<f64>()
+            })
+            .sum();
+        assert!((length - 30.0).abs() < 1e-3, "analytic length {length}");
+    }
+
+    /// A box whose top face sits on a blend surface this faceter cannot
+    /// evaluate (no fitted net), like adekoCAD's rolling-ball fillets.
+    fn box_with_unreadable_top() -> SatDocument {
+        use crate::entities::acis::SatToken;
+        let mut document =
+            crate::entities::acis::primitives::build_box([0.0, 0.0, 0.0], 40.0, 20.0, 10.0);
+        let top = document
+            .records
+            .iter()
+            .filter_map(SatFace::from_record)
+            .find_map(|face| {
+                let surface = document.resolve(face.surface())?;
+                let plane = SatPlaneSurface::from_record(surface)?;
+                (plane.normal().2 > 0.5).then(|| surface.index)
+            })
+            .unwrap();
+        let record = document
+            .records
+            .iter_mut()
+            .find(|r| r.index == top)
+            .unwrap();
+        record.entity_type = "spline-surface".to_string();
+        record.tokens = ["forward", "{", "rbblnsur", "nullbs", "}"]
+            .into_iter()
+            .map(|token| SatToken::Ident(token.to_string()))
+            .collect();
+        document
+    }
+
+    fn signed_volume(tess: &Tessellation) -> f64 {
+        tess.triangles
+            .chunks_exact(3)
+            .map(|t| t[0].dot(&t[1].cross(&t[2])) / 6.0)
+            .sum()
+    }
+
+    #[test]
+    fn closed_shells_stored_inside_out_are_turned_outward() {
+        let box_ = crate::entities::acis::primitives::build_box([3.0, 4.0, 5.0], 40.0, 20.0, 10.0);
+        let mut tess = tessellate_with_tolerance(&box_, Some(0.05));
+        let outward = signed_volume(&tess);
+        assert!((outward - 8000.0).abs() < 1e-6, "{outward}");
+        // The same shell, stored inside out: every face wound and lit inward.
+        for (corners, normals) in tess
+            .triangles
+            .chunks_exact_mut(3)
+            .zip(tess.normals.chunks_exact_mut(3))
+        {
+            corners.swap(1, 2);
+            normals.swap(1, 2);
+            for normal in normals {
+                *normal = *normal * -1.0;
+            }
+        }
+        assert!(signed_volume(&tess) < 0.0);
+        orient_closed_shell(&mut tess);
+        assert!((signed_volume(&tess) - 8000.0).abs() < 1e-6);
+        for (corners, normals) in tess
+            .triangles
+            .chunks_exact(3)
+            .zip(tess.normals.chunks_exact(3))
+        {
+            let geometric = (corners[1] - corners[0]).cross(&(corners[2] - corners[0]));
+            assert!(normals.iter().all(|n| n.dot(&geometric) > 0.0));
+        }
+    }
+
+    #[test]
+    fn inside_out_shells_with_t_junctions_are_still_turned() {
+        // The box inside out, with its top face split so that its edges meet
+        // the side faces' edges in T-junctions (no shared triangle edges
+        // there), as plane faces that drop collinear boundary samples do.
+        let box_ = crate::entities::acis::primitives::build_box([0.0; 3], 40.0, 20.0, 10.0);
+        let mut tess = tessellate_with_tolerance(&box_, Some(0.05));
+        let mut triangles = Vec::new();
+        let mut normals = Vec::new();
+        for (corners, n) in tess.triangles.chunks_exact(3).zip(tess.normals.chunks_exact(3)) {
+            if corners.iter().all(|p| (p.z - 5.0).abs() < 1e-9) {
+                // Split each top triangle at its edge midpoints.
+                let [a, b, c] = [corners[0], corners[1], corners[2]];
+                let (ab, bc, ca) = ((a + b) * 0.5, (b + c) * 0.5, (c + a) * 0.5);
+                for t in [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]] {
+                    triangles.extend(t);
+                    normals.extend([n[0]; 3]);
+                }
+            } else {
+                triangles.extend_from_slice(corners);
+                normals.extend_from_slice(n);
+            }
+        }
+        tess.triangles = triangles;
+        tess.normals = normals;
+        tess.face_ranges = vec![(0, tess.triangles.len() / 3, false), (0, 0, false), (0, 1, false)];
+        for (corners, normals) in tess
+            .triangles
+            .chunks_exact_mut(3)
+            .zip(tess.normals.chunks_exact_mut(3))
+        {
+            corners.swap(1, 2);
+            normals.swap(1, 2);
+            for normal in normals {
+                *normal = *normal * -1.0;
+            }
+        }
+        orient_closed_shell(&mut tess);
+        assert!((signed_volume(&tess) - 8000.0).abs() < 1e-6, "{}", signed_volume(&tess));
+    }
+
+    #[test]
+    fn inside_out_tubes_with_open_ends_are_turned_outward() {
+        // A long square tube, inside out, without its end caps (like a rack's
+        // wire whose end faces were lost): its signed volume says nothing,
+        // yet every face plainly points into the material.
+        let box_ = crate::entities::acis::primitives::build_box([0.0; 3], 200.0, 4.0, 4.0);
+        let mut tess = tessellate_with_tolerance(&box_, Some(0.05));
+        let mut triangles = Vec::new();
+        let mut normals = Vec::new();
+        for (corners, n) in tess.triangles.chunks_exact(3).zip(tess.normals.chunks_exact(3)) {
+            if corners.iter().all(|p| (p.x.abs() - 100.0).abs() < 1e-9) {
+                continue;
+            }
+            triangles.extend([corners[0], corners[2], corners[1]]);
+            normals.extend([n[0] * -1.0, n[2] * -1.0, n[1] * -1.0]);
+        }
+        let count = triangles.len() / 3;
+        tess.triangles = triangles;
+        tess.normals = normals;
+        tess.face_ranges = vec![(0, count / 2, false), (count / 2, count, false)];
+        orient_closed_shell(&mut tess);
+        for (corners, normals) in tess.triangles.chunks_exact(3).zip(tess.normals.chunks_exact(3)) {
+            let centroid = (corners[0] + corners[1] + corners[2]) / 3.0;
+            let outward = Vector3::new(0.0, centroid.y, centroid.z);
+            let geometric = (corners[1] - corners[0]).cross(&(corners[2] - corners[0]));
+            assert!(geometric.dot(&outward) > 0.0, "a side still faces in");
+            assert!(normals.iter().all(|n| n.dot(&outward) > 0.0));
+        }
+    }
+
+    #[test]
+    fn open_sheets_keep_their_winding() {
+        // A single square face: no enclosed volume, nothing to turn.
+        let mut tess = Tessellation::new();
+        let (a, b, c, d) = (
+            Vector3::new(0.0, 0.0, 0.0),
+            Vector3::new(1.0, 0.0, 0.0),
+            Vector3::new(1.0, 1.0, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+        );
+        let down = Vector3::new(0.0, 0.0, -1.0);
+        tess.triangles.extend([a, c, b, a, d, c]);
+        tess.normals.extend([down; 6]);
+        let before = tess.triangles.clone();
+        orient_closed_shell(&mut tess);
+        assert_eq!(tess.triangles, before);
+    }
+
+    #[test]
+    fn torus_band_with_a_hole_is_faceted_around_the_hole() {
+        // A band all the way round a torus (R 6, r 1.5) between v 0.2 and
+        // 1.1, with a round hole in it, like the oven door handle ends.
+        let mut sat = SatDocument::new_body();
+        let index = sat.add_torus_surface([0.0; 3], [0.0, 0.0, 1.0], 6.0, 1.5, [1.0, 0.0, 0.0]);
+        let place = Placement::from_document(&sat);
+        let torus = SatTorusSurface::from_record(
+            sat.records.iter().find(|r| r.index == index).unwrap(),
+        )
+        .unwrap();
+        let at = |u: f64, v: f64| {
+            let radius = 6.0 + 1.5 * v.cos();
+            Vector3::new(radius * u.cos(), radius * u.sin(), 1.5 * v.sin())
+        };
+        let (v0, v1) = (0.2, 1.1);
+        let samples = 96;
+        let lower = (0..samples)
+            .map(|i| at(TAU * i as f64 / samples as f64, v0))
+            .collect::<Vec<_>>();
+        let upper = (0..samples)
+            .rev()
+            .map(|i| at(TAU * i as f64 / samples as f64, v1))
+            .collect::<Vec<_>>();
+        let (hu, hv, hr) = (1.5, 0.65, 0.2);
+        let hole = (0..48)
+            .rev()
+            .map(|i| {
+                let a = TAU * i as f64 / 48.0;
+                at(hu + hr * a.cos(), hv + hr * a.sin())
+            })
+            .collect::<Vec<_>>();
+        let mut tess = Tessellation::new();
+        facet_trimmed_torus(&torus, &[lower, upper, hole], Sense::Forward, &place, 0.05, &mut tess);
+        assert!(!tess.triangles.is_empty(), "the face was dropped");
+        // Covered once: the triangles' parameter area is the band less the
+        // hole, with no overlap and no gap.
+        let angles = |p: Vector3| {
+            let rho = (p.x * p.x + p.y * p.y).sqrt();
+            (p.y.atan2(p.x), p.z.atan2(rho - 6.0))
+        };
+        let mut parameter_area = 0.0;
+        for triangle in tess.triangles.chunks_exact(3) {
+            let [a, b, c] = [triangle[0], triangle[1], triangle[2]].map(angles);
+            let (b, c) = ((unwrap_angle(b.0, a.0), b.1), (unwrap_angle(c.0, a.0), c.1));
+            parameter_area += ((b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)).abs() / 2.0;
+            // Every triangle lies on the torus within a few chord tolerances
+            // (boundary chords are never split).
+            let centroid = (triangle[0] + triangle[1] + triangle[2]) / 3.0;
+            let rho = (centroid.x * centroid.x + centroid.y * centroid.y).sqrt();
+            let off = ((rho - 6.0).hypot(centroid.z) - 1.5).abs();
+            assert!(off < 0.15, "triangle {off} off the torus");
+            assert!(
+                (centroid - at(hu, hv)).length() > 0.15,
+                "triangle in the hole"
+            );
+        }
+        let expected = TAU * (v1 - v0) - std::f64::consts::PI * hr * hr;
+        assert!(
+            (parameter_area - expected).abs() < expected * 0.005,
+            "covers {parameter_area}, expected {expected}"
+        );
+    }
+
+    /// An edge along the diagonal of a twisted bilinear patch (z = u v / 20),
+    /// on an intcurve this reader cannot decode (no fitted spline saved),
+    /// with the diagonal as its p-curve on the patch.
+    fn unreadable_intcurve_on_twisted_patch() -> SatDocument {
+        use crate::entities::acis::{SatPointer, SatToken, Sidedness};
+        let ptr = SatPointer::new;
+        let mut sat = SatDocument::new_body();
+        let surface = sat.add_spline_surface(
+            false,
+            false,
+            1,
+            1,
+            false,
+            false,
+            &[(0.0, 2), (10.0, 2)],
+            &[(0.0, 2), (10.0, 2)],
+            &[
+                [0.0, 0.0, 0.0],
+                [10.0, 0.0, 0.0],
+                [0.0, 10.0, 0.0],
+                [10.0, 10.0, 5.0],
+            ],
+            None,
+            1.0e-9,
+        );
+        let curve = sat.add_spline_curve(
+            false,
+            1,
+            false,
+            &[(0.0, 2), (1.0, 2)],
+            &[[0.0, 0.0, 0.0], [10.0, 10.0, 5.0]],
+            None,
+            1.0e-9,
+        );
+        let record = sat.record_mut(curve as usize).unwrap();
+        record.tokens = vec![
+            SatToken::Pointer(SatPointer::NULL),
+            SatToken::Ident("forward".into()),
+            SatToken::Ident("{".into()),
+            SatToken::Ident("exact_int_cur".into()),
+            SatToken::Ident("nullbs".into()),
+            SatToken::Ident("}".into()),
+        ];
+        let p0 = sat.add_point(0.0, 0.0, 0.0);
+        let p1 = sat.add_point(10.0, 10.0, 5.0);
+        let v0 = sat.add_vertex(SatPointer::NULL, ptr(p0));
+        let v1 = sat.add_vertex(SatPointer::NULL, ptr(p1));
+        let edge = sat.add_edge(ptr(v0), 0.0, ptr(v1), 0.0, SatPointer::NULL, ptr(curve), Sense::Forward);
+        let pcurve = sat.add_pcurve(
+            false,
+            1,
+            false,
+            &[(0.0, 2), (1.0, 2)],
+            &[[0.0, 0.0], [10.0, 10.0]],
+            None,
+            1.0e-9,
+            surface,
+            (0.0, 0.0),
+        );
+        let base = sat.records.len() as i32;
+        let (coedge, loop_index, face) = (base, base + 1, base + 2);
+        let index = sat.add_coedge(
+            ptr(coedge),
+            ptr(coedge),
+            SatPointer::NULL,
+            ptr(edge),
+            Sense::Forward,
+            ptr(loop_index),
+        );
+        let record = sat.record_mut(index as usize).unwrap();
+        *record.tokens.last_mut().unwrap() = SatToken::Pointer(ptr(pcurve));
+        sat.add_loop(SatPointer::NULL, ptr(coedge), ptr(face));
+        sat.add_face(
+            SatPointer::NULL,
+            ptr(loop_index),
+            SatPointer::NULL,
+            ptr(surface),
+            Sense::Forward,
+            Sidedness::Single,
+        );
+        sat
+    }
+
+    #[test]
+    fn unreadable_intcurves_follow_their_pcurve_on_a_neighbouring_face() {
+        let document = unreadable_intcurve_on_twisted_patch();
+        let edge_record = document
+            .records
+            .iter()
+            .find(|r| r.is_a("edge"))
+            .unwrap()
+            .clone();
+        let mut document = document;
+        // Point the edge at its coedge, as complete B-rep links do.
+        let coedge = document.records.iter().find(|r| r.is_a("coedge")).unwrap().index;
+        let edge_index = edge_record.index as usize;
+        document.record_mut(edge_index).unwrap().tokens[5] =
+            crate::entities::acis::SatToken::Pointer(crate::entities::acis::SatPointer::new(coedge));
+        let edge = crate::entities::acis::SatEdge::from_record(
+            document.records.iter().find(|r| r.index as usize == edge_index).unwrap(),
+        )
+        .unwrap();
+        let samples = sample_edge(&document, &edge, 0.01);
+        assert!(samples.len() > 2, "{samples:?}");
+        assert!((samples[0] - Vector3::new(0.0, 0.0, 0.0)).length() < 1e-9);
+        assert!((*samples.last().unwrap() - Vector3::new(10.0, 10.0, 5.0)).length() < 1e-9);
+        for point in &samples {
+            // On the patch: z = x y / 20.
+            assert!((point.z - point.x * point.y / 20.0).abs() < 1e-6, "{point:?}");
+        }
+    }
+
+    #[test]
+    fn faces_on_unreadable_surfaces_are_filled_from_their_boundary() {
+        let document = box_with_unreadable_top();
+        let tess = tessellate_with_tolerance(&document, Some(0.05));
+        // The top face is not a hole: the box keeps its full area.
+        let area = total_area(&tess);
+        let expected = 2.0 * (40.0 * 20.0 + 40.0 * 10.0 + 20.0 * 10.0);
+        assert!((area - expected).abs() < 1e-6, "area {area} vs {expected}");
+        // And it faces outward, up, like the plane it replaced.
+        let mut up = 0.0;
+        for (corners, normals) in tess
+            .triangles
+            .chunks_exact(3)
+            .zip(tess.normals.chunks_exact(3))
+        {
+            if corners.iter().all(|p| (p.z - 5.0).abs() < 1e-9) {
+                let geometric = (corners[1] - corners[0]).cross(&(corners[2] - corners[0]));
+                assert!(geometric.z > 0.0, "top triangle winds downward");
+                assert!(normals.iter().all(|n| n.z > 0.99), "{normals:?}");
+                up += geometric.z * 0.5;
+            }
+        }
+        assert!((up - 800.0).abs() < 1e-6, "top area {up}");
+    }
+
+    #[test]
+    fn reversed_edges_sample_their_own_curve_span_backwards() {
+        for document in [
+            crate::entities::acis::primitives::build_box([1.0, 2.0, 3.0], 50.0, 20.0, 10.0),
+            crate::entities::acis::primitives::build_cylinder([5.0, -3.0, 1.0], 12.0, 30.0),
+        ] {
+            let forward = edge_samples(&document);
+            let reversed = edge_samples(&with_reversed_edges(document));
+            assert_eq!(forward.len(), reversed.len());
+            for (expected, actual) in forward.iter().zip(&reversed) {
+                let mut expected = expected.clone();
+                expected.reverse();
+                assert_eq!(expected.len(), actual.len());
+                for (e, a) in expected.iter().zip(actual) {
+                    assert!((*e - *a).length() < 1e-6, "{e:?} vs {a:?}");
+                }
+            }
+        }
+    }
+
+    /// The same body with every edge's parameter range set to 0..0. The SAB
+    /// reader pads ACIS 4.00 edges this way (the adekoCAD windows read with
+    /// a 4.0 header and `0.0` in both parameter slots).
+    fn with_zero_edge_ranges(mut document: SatDocument) -> SatDocument {
+        use crate::entities::acis::SatToken;
+        for record in &mut document.records {
+            if record.is_a("edge") {
+                for slot in [2, 4] {
+                    if let Some(token @ SatToken::Float(_)) = record.tokens.get_mut(slot) {
+                        *token = SatToken::Float(0.0);
+                    }
+                }
+            }
+        }
+        document
+    }
+
+    /// A 0..0 range between two distinct vertices is no range: every edge
+    /// sampled to one point, so a rectangle faceted as one triangle and
+    /// window frames as spikes.
+    #[test]
+    fn zero_edge_ranges_facet_like_stored_ones() {
+        let area = |triangles: &[Vector3]| -> f64 {
+            triangles
+                .chunks_exact(3)
+                .map(|t| (t[1] - t[0]).cross(&(t[2] - t[0])).length() / 2.0)
+                .sum()
+        };
+        for (name, document) in [
+            (
+                "box",
+                crate::entities::acis::primitives::build_box([1.0, 2.0, 3.0], 50.0, 0.4, 108.0),
+            ),
+            (
+                "wedge",
+                crate::entities::acis::primitives::build_wedge([0.0, 0.0, 0.0], 40.0, 20.0, 10.0),
+            ),
+            (
+                "cylinder",
+                crate::entities::acis::primitives::build_cylinder([5.0, -3.0, 2.0], 10.0, 30.0),
+            ),
+        ] {
+            let stored = tessellate(&document);
+            let zeroed = tessellate(&with_zero_edge_ranges(document));
+            assert_eq!(
+                zeroed.triangles.len(),
+                stored.triangles.len(),
+                "{name}: triangle count"
+            );
+            let (a, b) = (area(&zeroed.triangles), area(&stored.triangles));
+            assert!((a - b).abs() <= b * 1e-9, "{name}: area {a} vs {b}");
+        }
+    }
+
+    /// The same body with its edges in the ACIS 4.00 layout, `edge $attrib
+    /// $start_vertex $end_vertex $coedge $curve sense`: no parameter range.
+    /// adekoCAD's window drawings are such files (ODA "ACIS 4.00" SAB).
+    fn with_v400_edges(mut document: SatDocument) -> SatDocument {
+        for record in &mut document.records {
+            if record.is_a("edge") && record.token_pointer(2).is_none() {
+                let tokens = std::mem::take(&mut record.tokens);
+                record.tokens = [0, 1, 3, 5, 6, 7]
+                    .into_iter()
+                    .filter_map(|index| tokens.get(index).cloned())
+                    .collect();
+            }
+        }
+        document
+    }
+
+    #[test]
+    fn v400_edges_resolve_their_vertices_and_curve() {
+        let document = with_v400_edges(crate::entities::acis::primitives::build_box(
+            [1.0, 2.0, 3.0],
+            50.0,
+            0.4,
+            108.0,
+        ));
+        let mut edges = 0;
+        for record in &document.records {
+            let Some(edge) = crate::entities::acis::SatEdge::from_record(record) else {
+                continue;
+            };
+            edges += 1;
+            for vertex in [edge.start_vertex(), edge.end_vertex()] {
+                assert!(
+                    document.resolve(vertex).is_some_and(|r| r.is_a("vertex")),
+                    "vertex pointer of a v400 edge"
+                );
+            }
+            assert!(
+                document
+                    .resolve(edge.curve())
+                    .is_some_and(|r| r.is_a("straight-curve")),
+                "curve pointer of a v400 edge"
+            );
+            assert!(
+                document
+                    .resolve(edge.coedge())
+                    .is_some_and(|r| r.is_a("coedge")),
+                "coedge pointer of a v400 edge"
+            );
+        }
+        assert_eq!(edges, 12);
+    }
+
+    /// Without a parameter range every edge collapsed to one point: a
+    /// rectangle became one triangle, and larger faces became spikes far
+    /// outside the solid (the adekoCAD windows).
+    #[test]
+    fn v400_edges_facet_like_modern_ones() {
+        let area = |triangles: &[Vector3]| -> f64 {
+            triangles
+                .chunks_exact(3)
+                .map(|t| (t[1] - t[0]).cross(&(t[2] - t[0])).length() / 2.0)
+                .sum()
+        };
+        let bounds = |triangles: &[Vector3]| {
+            triangles
+                .iter()
+                .fold(([f64::MAX; 3], [f64::MIN; 3]), |(lo, hi), p| {
+                    (
+                        [lo[0].min(p.x), lo[1].min(p.y), lo[2].min(p.z)],
+                        [hi[0].max(p.x), hi[1].max(p.y), hi[2].max(p.z)],
+                    )
+                })
+        };
+        for (name, document) in [
+            (
+                "box",
+                crate::entities::acis::primitives::build_box([1.0, 2.0, 3.0], 50.0, 0.4, 108.0),
+            ),
+            (
+                "cylinder",
+                crate::entities::acis::primitives::build_cylinder([5.0, -3.0, 2.0], 10.0, 30.0),
+            ),
+        ] {
+            let modern = tessellate(&document);
+            let old = tessellate(&with_v400_edges(document));
+            assert_eq!(
+                old.triangles.len(),
+                modern.triangles.len(),
+                "{name}: triangle count"
+            );
+            let (a, b) = (area(&old.triangles), area(&modern.triangles));
+            assert!((a - b).abs() <= b * 1e-9, "{name}: area {a} vs {b}");
+            let ((lo, hi), (mlo, mhi)) = (bounds(&old.triangles), bounds(&modern.triangles));
+            for k in 0..3 {
+                assert!(
+                    (lo[k] - mlo[k]).abs() < 1e-9 && (hi[k] - mhi[k]).abs() < 1e-9,
+                    "{name}: bounds"
+                );
+            }
+        }
+    }
+
     #[test]
     fn full_torus_isoline_curves_are_analytic_and_on_the_surface() {
         let document = crate::entities::acis::primitives::build_torus([0.0; 3], 6.0, 1.5);
@@ -2787,5 +5051,914 @@ mod tests {
             let center = (triangle[0] + triangle[1] + triangle[2]) / 3.0;
             center.x.abs() > 1.0 || center.y.abs() > 1.0
         }));
+    }
+
+    /// A 10 mm cube as a planar body, with one edge's curve and parameters
+    /// replaced. Returns the document and that edge's two vertices.
+    ///
+    /// The replaced edge is the second edge record: (3, 2) of the bottom face.
+    /// It is not the first coedge of that face's loop, so the loop already
+    /// holds points when it is reached, which is where an empty sample used
+    /// to be indexed.
+    fn cube_with_replaced_edge(
+        curve: impl FnOnce(&mut SatDocument, Vector3, Vector3) -> i32,
+        start_param: f64,
+        end_param: f64,
+    ) -> (SatDocument, Vector3, Vector3) {
+        use crate::entities::acis::{SatEdge, SatPointer, SatToken};
+        let vertices = [
+            [0.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [10.0, 10.0, 0.0],
+            [0.0, 10.0, 0.0],
+            [0.0, 0.0, 10.0],
+            [10.0, 0.0, 10.0],
+            [10.0, 10.0, 10.0],
+            [0.0, 10.0, 10.0],
+        ];
+        let faces = vec![
+            vec![0, 3, 2, 1],
+            vec![4, 5, 6, 7],
+            vec![0, 1, 5, 4],
+            vec![1, 2, 6, 5],
+            vec![2, 3, 7, 6],
+            vec![3, 0, 4, 7],
+        ];
+        let mut sat =
+            crate::entities::acis::primitives::build_planar_body(&vertices, &faces).unwrap();
+        let edge_index = sat
+            .records
+            .iter()
+            .enumerate()
+            .filter(|(_, record)| record.entity_type == "edge")
+            .nth(1)
+            .map(|(index, _)| index)
+            .unwrap();
+        let (start, end) = {
+            let edge = SatEdge::from_record(&sat.records[edge_index]).unwrap();
+            (
+                vertex_point(&sat, edge.start_vertex()).unwrap(),
+                vertex_point(&sat, edge.end_vertex()).unwrap(),
+            )
+        };
+        let curve = curve(&mut sat, start, end);
+        let record = sat.record_mut(edge_index).unwrap();
+        record.tokens[2] = SatToken::Float(start_param);
+        record.tokens[4] = SatToken::Float(end_param);
+        record.tokens[6] = SatToken::Pointer(SatPointer::new(curve));
+        (sat, start, end)
+    }
+
+    fn total_area(tess: &Tessellation) -> f64 {
+        tess.triangles
+            .chunks_exact(3)
+            .map(|triangle| triangle_area(&triangle[0], &triangle[1], &triangle[2]))
+            .sum()
+    }
+
+    /// Exact B-spline on the straight segment from `start` to `end`, offset by
+    /// `offset`, with the parameter domain [0, 1].
+    fn segment_spline(sat: &mut SatDocument, start: Vector3, end: Vector3, offset: Vector3) -> i32 {
+        let a = start + offset;
+        let b = end + offset;
+        let middle = (a + b) * 0.5;
+        sat.add_spline_curve(
+            false,
+            2,
+            false,
+            &[(0.0, 3), (1.0, 3)],
+            &[
+                [a.x, a.y, a.z],
+                [middle.x, middle.y, middle.z],
+                [b.x, b.y, b.z],
+            ],
+            None,
+            1.0e-9,
+        )
+    }
+
+    /// A cylinder whose side face is one loop of four coedges: bottom circle,
+    /// seam up, top circle, seam down. Open CAD Studio and other modelers
+    /// write cylinders this way; `build_cylinder` uses two ring loops.
+    fn seamed_cylinder(radius: f64, height: f64) -> SatDocument {
+        use crate::entities::acis::{SatPointer, SatToken, Sidedness};
+        let ptr = SatPointer::new;
+        let tau = TAU;
+        let mut sat = SatDocument::new_body();
+        let p0 = sat.add_point(radius, 0.0, 0.0);
+        let p1 = sat.add_point(radius, 0.0, height);
+        let surf_bot = sat.add_plane_surface([0.0; 3], [0.0, 0.0, -1.0], [1.0, 0.0, 0.0]);
+        let surf_top = sat.add_plane_surface([0.0, 0.0, height], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]);
+        let surf_side =
+            sat.add_cone_surface([0.0; 3], [0.0, 0.0, 1.0], [radius, 0.0, 0.0], 1.0, 1.0, 0.0);
+        let crv_bot = sat.add_ellipse_curve([0.0; 3], [0.0, 0.0, -1.0], [radius, 0.0, 0.0], 1.0);
+        let crv_top =
+            sat.add_ellipse_curve([0.0, 0.0, height], [0.0, 0.0, 1.0], [radius, 0.0, 0.0], 1.0);
+        let crv_seam = sat.add_straight_curve([radius, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        let v0 = sat.add_vertex(SatPointer::NULL, ptr(p0));
+        let v1 = sat.add_vertex(SatPointer::NULL, ptr(p1));
+        let e_bot = sat.add_edge(
+            ptr(v0),
+            0.0,
+            ptr(v0),
+            tau,
+            SatPointer::NULL,
+            ptr(crv_bot),
+            Sense::Forward,
+        );
+        let e_top = sat.add_edge(
+            ptr(v1),
+            0.0,
+            ptr(v1),
+            tau,
+            SatPointer::NULL,
+            ptr(crv_top),
+            Sense::Forward,
+        );
+        let e_seam = sat.add_edge(
+            ptr(v0),
+            0.0,
+            ptr(v1),
+            height,
+            SatPointer::NULL,
+            ptr(crv_seam),
+            Sense::Forward,
+        );
+        let base = sat.records.len() as i32;
+        let co = |i: i32| ptr(base + i);
+        let loop_base = base + 6;
+        let face_base = base + 9;
+        let shell = base + 12;
+        let lump = base + 13;
+        // Caps: one single-coedge loop each.
+        sat.add_coedge(
+            co(0),
+            co(0),
+            co(2),
+            ptr(e_bot),
+            Sense::Forward,
+            ptr(loop_base),
+        );
+        sat.add_coedge(
+            co(1),
+            co(1),
+            co(4),
+            ptr(e_top),
+            Sense::Forward,
+            ptr(loop_base + 1),
+        );
+        // Side: bottom circle, seam up, top circle, seam down.
+        sat.add_coedge(
+            co(3),
+            co(5),
+            co(0),
+            ptr(e_bot),
+            Sense::Reversed,
+            ptr(loop_base + 2),
+        );
+        sat.add_coedge(
+            co(4),
+            co(2),
+            co(5),
+            ptr(e_seam),
+            Sense::Forward,
+            ptr(loop_base + 2),
+        );
+        sat.add_coedge(
+            co(5),
+            co(3),
+            co(1),
+            ptr(e_top),
+            Sense::Reversed,
+            ptr(loop_base + 2),
+        );
+        sat.add_coedge(
+            co(2),
+            co(4),
+            co(3),
+            ptr(e_seam),
+            Sense::Reversed,
+            ptr(loop_base + 2),
+        );
+        sat.add_loop(SatPointer::NULL, co(0), ptr(face_base));
+        sat.add_loop(SatPointer::NULL, co(1), ptr(face_base + 1));
+        sat.add_loop(SatPointer::NULL, co(2), ptr(face_base + 2));
+        for (index, surface) in [surf_bot, surf_top, surf_side].into_iter().enumerate() {
+            let next = if index < 2 {
+                ptr(face_base + index as i32 + 1)
+            } else {
+                SatPointer::NULL
+            };
+            sat.add_face(
+                next,
+                ptr(loop_base + index as i32),
+                ptr(shell),
+                ptr(surface),
+                Sense::Forward,
+                Sidedness::Single,
+            );
+        }
+        sat.add_shell(ptr(face_base), ptr(lump));
+        sat.add_lump(ptr(shell), ptr(0));
+        if let Some(body) = sat.record_mut(0) {
+            body.tokens[1] = SatToken::Pointer(ptr(lump));
+        }
+        sat.complete_brep_links();
+        sat
+    }
+
+    /// A single flat 10 x 10 spline-surface face with p-curves. Its loop is
+    /// (0,0) -> (10,0) -> (10,10) -> (0,10). The last two edges are stored
+    /// the other way round, so their coedges are `Reversed`. With
+    /// `pcurves_follow_coedges` their p-curves already run in the coedge's
+    /// direction, as in AutoCAD-written lift and rail models; otherwise they
+    /// run in the edge's direction.
+    fn spline_square(pcurves_follow_coedges: bool) -> SatDocument {
+        use crate::entities::acis::{SatPointer, SatToken, Sidedness};
+        let ptr = SatPointer::new;
+        let mut sat = SatDocument::new_body();
+        let surface = sat.add_spline_surface(
+            false,
+            false,
+            1,
+            1,
+            false,
+            false,
+            &[(0.0, 2), (10.0, 2)],
+            &[(0.0, 2), (10.0, 2)],
+            &[
+                [0.0, 0.0, 0.0],
+                [10.0, 0.0, 0.0],
+                [0.0, 10.0, 0.0],
+                [10.0, 10.0, 0.0],
+            ],
+            None,
+            1.0e-9,
+        );
+        let corners = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
+        let vertices: Vec<i32> = corners
+            .iter()
+            .map(|[x, y]| {
+                let point = sat.add_point(*x, *y, 0.0);
+                sat.add_vertex(SatPointer::NULL, ptr(point))
+            })
+            .collect();
+        // Edge k runs from `from` to `to`; edges 2 and 3 are stored reversed.
+        let spans = [(0, 1, false), (1, 2, false), (3, 2, true), (0, 3, true)];
+        let mut edges = Vec::new();
+        let mut pcurves = Vec::new();
+        for &(from, to, reversed) in &spans {
+            let [x0, y0] = corners[from];
+            let [x1, y1] = corners[to];
+            let length = ((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)).sqrt();
+            let curve = sat
+                .add_straight_curve([x0, y0, 0.0], [(x1 - x0) / length, (y1 - y0) / length, 0.0]);
+            edges.push(sat.add_edge(
+                ptr(vertices[from]),
+                0.0,
+                ptr(vertices[to]),
+                length,
+                SatPointer::NULL,
+                ptr(curve),
+                Sense::Forward,
+            ));
+            let (a, b) = if reversed && pcurves_follow_coedges {
+                (corners[to], corners[from])
+            } else {
+                (corners[from], corners[to])
+            };
+            pcurves.push(sat.add_pcurve(
+                false,
+                1,
+                false,
+                &[(0.0, 2), (1.0, 2)],
+                &[a, b],
+                None,
+                1.0e-9,
+                surface,
+                (0.0, 0.0),
+            ));
+        }
+        let base = sat.records.len() as i32;
+        let co = |i: i32| ptr(base + (i + 4) % 4);
+        let (loop_index, face, shell, lump) = (base + 4, base + 5, base + 6, base + 7);
+        for k in 0..4 {
+            let sense = if spans[k as usize].2 {
+                Sense::Reversed
+            } else {
+                Sense::Forward
+            };
+            let index = sat.add_coedge(
+                co(k + 1),
+                co(k - 1),
+                SatPointer::NULL,
+                ptr(edges[k as usize]),
+                sense,
+                ptr(loop_index),
+            );
+            let record = sat.record_mut(index as usize).unwrap();
+            *record.tokens.last_mut().unwrap() = SatToken::Pointer(ptr(pcurves[k as usize]));
+        }
+        sat.add_loop(SatPointer::NULL, co(0), ptr(face));
+        sat.add_face(
+            SatPointer::NULL,
+            ptr(loop_index),
+            ptr(shell),
+            ptr(surface),
+            Sense::Forward,
+            Sidedness::Single,
+        );
+        sat.add_shell(ptr(face), ptr(lump));
+        sat.add_lump(ptr(shell), ptr(0));
+        if let Some(body) = sat.record_mut(0) {
+            body.tokens[1] = SatToken::Pointer(ptr(lump));
+        }
+        sat.complete_brep_links();
+        sat
+    }
+
+    /// The (angle, height) loop of a quarter-cylinder fillet stored as a
+    /// spline face in a real rail model (face 9883 of rail 127163140402).
+    /// Most bottom-row heights are 0.19012000000000742, but points 3, 5 and
+    /// 13 read 0.19012000000000745: that 3e-17 makes them reflex, earcut
+    /// stalls and then deletes every exactly collinear point. Those points
+    /// are the neighbours' shared edge samples, so the face left cracks.
+    fn rail_fillet_ring() -> Vec<(f64, f64)> {
+        let low = 0.19012000000000742;
+        let bump = 0.19012000000000745;
+        let high = 2.090120000000006;
+        let angles = [
+            1.5707963267948966,
+            1.6689710972195777,
+            1.7671458676442586,
+            1.8653206380689396,
+            1.9634954084936207,
+            2.061670178918302,
+            2.1598449493429825,
+            2.2580197197676637,
+            2.356194490192345,
+            2.454369260617026,
+            2.552544031041707,
+            2.650718801466388,
+            2.748893571891069,
+            2.84706834231575,
+            2.945243112740431,
+            3.043417883165112,
+            3.141592653589793,
+        ];
+        let mut ring: Vec<(f64, f64)> = angles
+            .iter()
+            .enumerate()
+            .map(|(index, angle)| {
+                (
+                    *angle,
+                    if matches!(index, 3 | 5 | 13) {
+                        bump
+                    } else {
+                        low
+                    },
+                )
+            })
+            .collect();
+        ring.extend(angles.iter().rev().map(|angle| (*angle, high)));
+        ring[32].0 = 1.668971097219578; // as read, one ulp off its bottom twin
+        ring
+    }
+
+    /// Spline normals from derivatives can point the wrong way at a few
+    /// triangles (collapsed corners, patch borders). Flipping those triangles
+    /// one by one broke the winding against their neighbours: a real rail had
+    /// 894 same-direction edges before orientation and 17 429 after. A face
+    /// keeps one consistent winding, chosen by its normals as a whole, and a
+    /// normal that opposes its triangle is replaced by the triangle's own.
+    #[test]
+    fn orientation_keeps_a_face_consistent_when_some_normals_are_wrong() {
+        let up = Vector3::UNIT_Z;
+        let centre = Vector3::new(0.0, 0.0, 0.0);
+        let rim = [
+            Vector3::new(2.0, 0.0, 0.0),
+            Vector3::new(0.0, 2.0, 0.0),
+            Vector3::new(-2.0, 0.0, 0.0),
+            Vector3::new(0.0, -2.0, 0.0),
+        ];
+        let mut tess = Tessellation::new();
+        for k in 0..3 {
+            // Counter-clockwise from +Z; the last triangle's normals are wrong.
+            tess.triangles.extend([centre, rim[k], rim[k + 1]]);
+            let normal = if k == 2 { -up } else { up };
+            tess.normals.extend([normal; 3]);
+        }
+        orient_triangles(&mut tess);
+        for (index, triangle) in tess.triangles.chunks_exact(3).enumerate() {
+            let geometric = (triangle[1] - triangle[0]).cross(&(triangle[2] - triangle[0]));
+            assert!(geometric.z > 0.0, "triangle {index} was flipped");
+        }
+        for normal in &tess.normals {
+            assert!(normal.z > 0.99, "normal not repaired: {normal:?}");
+        }
+    }
+
+    /// Every boundary point of a trimmed face must be a triangle vertex, and
+    /// the triangles must tile the loop exactly in parameter space.
+    #[test]
+    fn trimmed_parameter_triangulation_keeps_collinear_boundary_points() {
+        let ring = rail_fillet_ring();
+        let point_at = |a: f64, h: f64| Vector3::new(0.5 * a.cos(), 0.5 * a.sin(), h);
+        let sources: Vec<Vector3> = ring.iter().map(|&(a, h)| point_at(a, h)).collect();
+        let (parameters, indices, _) =
+            triangulate_parameters(&[ring.clone()], point_at, 0.1, Some(&[sources])).unwrap();
+        let count = ring.len();
+        let used: std::collections::HashSet<usize> = indices.iter().flatten().copied().collect();
+        let unused: Vec<usize> = (0..count).filter(|index| !used.contains(index)).collect();
+        assert!(unused.is_empty(), "boundary points never used: {unused:?}");
+        let area = |a: (f64, f64), b: (f64, f64), c: (f64, f64)| {
+            ((b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0)) * 0.5
+        };
+        let ring_area = (0..count)
+            .map(|index| {
+                let (a, b) = (ring[index], ring[(index + 1) % count]);
+                (a.0 * b.1 - b.0 * a.1) * 0.5
+            })
+            .sum::<f64>()
+            .abs();
+        let covered: f64 = indices
+            .iter()
+            .map(|t| area(parameters[t[0]], parameters[t[1]], parameters[t[2]]).abs())
+            .sum();
+        assert!(
+            (covered - ring_area).abs() < 1e-9 * ring_area.max(1.0),
+            "triangles cover {covered}, ring {ring_area}"
+        );
+    }
+
+    /// Spline faces of real lift and rail models lost most of their
+    /// triangles: their reversed coedges carry p-curves that already run in
+    /// the coedge's direction, and reversing them again made the parameter
+    /// loop zigzag, so earcut found only a few triangles. The p-curve order
+    /// must follow the loop whichever way the p-curve is stored.
+    #[test]
+    fn spline_face_loop_is_continuous_for_either_pcurve_direction() {
+        for follow in [false, true] {
+            let sat = spline_square(follow);
+            let tess = tessellate_with_tolerance(&sat, Some(0.1));
+            let area = total_area(&tess);
+            assert!(
+                (area - 100.0).abs() < 1e-6,
+                "p-curves follow coedges: {follow}: area {area}, {} triangles",
+                tess.triangles.len() / 3
+            );
+        }
+    }
+
+    /// A seamed cylinder side used to go through the trimmed-surface path,
+    /// whose refinement ignores the requested tolerance (it is capped at
+    /// 0.1 % of the radius) and split long seam-to-seam slivers up to sixteen
+    /// times: about 25 000 triangles for a 50 x 100 cylinder at any tolerance.
+    /// It is a ruled band between two parallels, like the two-ring cylinder.
+    #[test]
+    fn seamed_cylinder_side_is_ruled_like_a_two_ring_cylinder() {
+        let (radius, height) = (50.0, 100.0);
+        for tolerance in [0.5, 0.1] {
+            let seamed =
+                tessellate_with_tolerance(&seamed_cylinder(radius, height), Some(tolerance));
+            let rings = tessellate_with_tolerance(
+                &crate::entities::acis::primitives::build_cylinder([0.0; 3], radius, height),
+                Some(tolerance),
+            );
+            let seamed_count = seamed.triangles.len() / 3;
+            let rings_count = rings.triangles.len() / 3;
+            assert!(rings_count > 0);
+            assert!(
+                seamed_count <= rings_count + rings_count / 10 + 4,
+                "tolerance {tolerance}: seamed {seamed_count} triangles, two rings {rings_count}"
+            );
+            // Closed surface area: side plus two caps, within the chord error.
+            let expected = TAU * radius * height + 2.0 * PI * radius * radius;
+            let area = total_area(&seamed);
+            assert!(
+                (area - expected).abs() < expected * 0.01,
+                "area {area} vs {expected}"
+            );
+            // Every side vertex lies on the cylinder.
+            for point in &seamed.triangles {
+                if point.z > 1e-9 && point.z < height - 1e-9 {
+                    let r = (point.x * point.x + point.y * point.y).sqrt();
+                    assert!((r - radius).abs() < 1e-6, "off the surface: {point:?}");
+                }
+            }
+        }
+    }
+
+    /// Real SAB solids store some spline edges with `t = [0, 0]` although the
+    /// two vertices are millimetres apart. The faceter used to give such an
+    /// edge no points and then index into it.
+    #[test]
+    fn spline_edge_without_a_parameter_range_is_found_from_its_vertices() {
+        let (sat, start, end) = cube_with_replaced_edge(
+            |sat, start, end| segment_spline(sat, start, end, Vector3::ZERO),
+            0.0,
+            0.0,
+        );
+        let tess = tessellate(&sat);
+        assert!(!tess.triangles.is_empty());
+        assert!(
+            (total_area(&tess) - 600.0).abs() < 1e-6,
+            "area {}",
+            total_area(&tess)
+        );
+        // The edge still runs between its two vertices.
+        let reaches = |target: Vector3| {
+            tess.triangles
+                .iter()
+                .any(|point| (*point - target).length() < 1e-9)
+        };
+        assert!(reaches(start) && reaches(end));
+    }
+
+    /// When the vertices are not on the spline, the edge is the straight chord
+    /// between them, which keeps the faces closed.
+    #[test]
+    fn spline_edge_off_its_vertices_falls_back_to_the_chord() {
+        let (sat, _, _) = cube_with_replaced_edge(
+            |sat, start, end| segment_spline(sat, start, end, Vector3::new(0.0, 0.0, 5.0)),
+            0.0,
+            0.0,
+        );
+        let tess = tessellate(&sat);
+        assert!(
+            (total_area(&tess) - 600.0).abs() < 1e-6,
+            "area {}",
+            total_area(&tess)
+        );
+    }
+
+    /// An ellipse edge with no sweep between distinct vertices cannot be
+    /// sampled either. It also falls back to the chord.
+    #[test]
+    fn ellipse_edge_without_a_sweep_falls_back_to_the_chord() {
+        let (sat, _, _) = cube_with_replaced_edge(
+            |sat, start, end| {
+                let center = (start + end) * 0.5;
+                let major = (end - start) * 0.5;
+                sat.add_ellipse_curve(
+                    [center.x, center.y, center.z],
+                    [0.0, 0.0, 1.0],
+                    [major.x, major.y, major.z],
+                    1.0,
+                )
+            },
+            1.0,
+            1.0,
+        );
+        let tess = tessellate(&sat);
+        assert!(
+            (total_area(&tess) - 600.0).abs() < 1e-6,
+            "area {}",
+            total_area(&tess)
+        );
+    }
+
+    #[test]
+    fn spline_parameter_of_a_point_on_the_curve() {
+        let control = [
+            [0.0, 0.0, 0.0, 1.0],
+            [5.0, 10.0, 0.0, 1.0],
+            [10.0, 0.0, 0.0, 1.0],
+        ];
+        let knots = [0.0, 0.0, 0.0, 2.0, 2.0, 2.0];
+        for parameter in [0.0, 0.3, 1.0, 1.7, 2.0] {
+            let point = de_boor(2, &knots, &control, parameter);
+            let (found, distance) =
+                spline_parameter_of(2, &knots, &control, point).expect("projection");
+            assert!(distance < 1e-9, "distance {distance} at {parameter}");
+            assert!((found - parameter).abs() < 1e-6, "{found} vs {parameter}");
+        }
+    }
+
+    #[test]
+    fn trimmed_spline_hole_wall_has_no_chord_fans() {
+        let r = 2.25;
+        let h = 1.2;
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let arc = [
+            (r, 0.0, 1.0),
+            (r, r, s),
+            (0.0, r, 1.0),
+            (-r, r, s),
+            (-r, 0.0, 1.0),
+        ];
+        let mut control_points = Vec::with_capacity(10);
+        for &z in &[0.0, h] {
+            for &(x, y, w) in &arc {
+                control_points.push([x * w, y * w, z * w, w]);
+            }
+        }
+        let patch = SatBSplineSurface {
+            rational: true,
+            degree_u: 2,
+            degree_v: 1,
+            u_closure: None,
+            v_closure: None,
+            u_singularity: None,
+            v_singularity: None,
+            u_knots: vec![0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0],
+            v_knots: vec![0.0, 0.0, 1.0, 1.0],
+            control_count_u: 5,
+            control_count_v: 2,
+            control_points,
+            fit_tolerance: None,
+        };
+        let n = 16usize;
+        let mut ring_uv = Vec::with_capacity(2 * (n + 1));
+        for i in 0..=n {
+            ring_uv.push((i as f64 / n as f64, 0.0));
+        }
+        for i in (0..=n).rev() {
+            ring_uv.push((i as f64 / n as f64, 1.0));
+        }
+        let boundary: Vec<Vector3> = ring_uv
+            .iter()
+            .map(|&(u, v)| eval_spline(&patch, u, v))
+            .collect();
+        let place = Placement {
+            linear: Matrix3::identity(),
+            normal_map: Matrix3::identity(),
+            translation: Vector3::ZERO,
+            explicit_tolerance: false,
+        };
+        let mut tess = Tessellation::new();
+        facet_trimmed_spline(
+            &patch,
+            &[ring_uv],
+            &[boundary.clone()],
+            Sense::Forward,
+            &place,
+            1.0,
+            &mut tess,
+        );
+        assert!(!tess.triangles.is_empty());
+        for point in &boundary {
+            assert!(
+                tess.triangles.iter().any(|p| (*p - *point).length() < 1e-9),
+                "boundary sample dropped: {point:?}"
+            );
+        }
+        for tri in tess.triangles.chunks_exact(3) {
+            let angles: Vec<f64> = tri.iter().map(|p| p.y.atan2(p.x)).collect();
+            let mut max_dtheta = 0.0_f64;
+            for k in 0..3 {
+                let mut d = (angles[(k + 1) % 3] - angles[k]).abs();
+                if d > PI {
+                    d = TAU - d;
+                }
+                max_dtheta = max_dtheta.max(d);
+            }
+            assert!(
+                max_dtheta <= 20.0_f64.to_radians(),
+                "chord fan across hole wall: max_dtheta={:.1} deg, tri={tri:?}",
+                max_dtheta.to_degrees()
+            );
+            let centroid = (tri[0] + tri[1] + tri[2]) / 3.0;
+            let cr = centroid.x.hypot(centroid.y);
+            assert!(
+                (cr - r).abs() <= 0.05,
+                "triangle centroid flattened off cylinder: r={cr:.3} vs {r}"
+            );
+        }
+    }
+
+    #[test]
+    fn push_ruled_open_arc_crossing_pi_does_not_fan() {
+        let frame = ConeFrame {
+            center: Vector3::ZERO,
+            axis: Vector3::UNIT_Z,
+            major: Vector3::UNIT_X * 2.25,
+            minor: Vector3::UNIT_Y * 2.25,
+            sin_half: 0.0,
+            cos_half: 1.0,
+            radius: 2.25,
+        };
+        let n = 16usize;
+        // Open ~86 deg arc crossing +/- pi: first runs forward 3.0..4.5, second runs backward 4.5..3.0
+        // (same arc, as in a seamed/reversed loop: angled_ring yields [3.0..4.5] vs [-3.28..-1.78]).
+        let first: Vec<Vector3> = (0..=n)
+            .map(|i| frame.point_at(3.0 + 1.5 * i as f64 / n as f64, 0.0))
+            .collect();
+        let second: Vec<Vector3> = (0..=n)
+            .rev()
+            .map(|i| frame.point_at(3.0 + 1.5 * i as f64 / n as f64, 1.2))
+            .collect();
+        let mut tess = Tessellation::new();
+        push_ruled(&first, &second, &frame, false, &mut tess);
+        assert!(!tess.triangles.is_empty());
+        for tri in tess.triangles.chunks_exact(3) {
+            let a0 = frame.angle(tri[0]);
+            let angles: Vec<f64> = tri
+                .iter()
+                .map(|p| unwrap_angle(frame.angle(*p), a0))
+                .collect();
+            let span = angles.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+                - angles.iter().copied().fold(f64::INFINITY, f64::min);
+            assert!(
+                span <= 20.0_f64.to_radians(),
+                "open arc push_ruled fanned across pi: span={:.1} deg",
+                span.to_degrees()
+            );
+        }
+    }
+
+    #[test]
+    fn triangulate_cone_loop_elongated_has_no_chord_fans() {
+        let frame = ConeFrame {
+            center: Vector3::ZERO,
+            axis: Vector3::UNIT_Z,
+            major: Vector3::UNIT_X * 2.25,
+            minor: Vector3::UNIT_Y * 2.25,
+            sin_half: 0.0,
+            cos_half: 1.0,
+            radius: 2.25,
+        };
+        let n = 16usize;
+        let mut boundary = (0..=n)
+            .map(|i| frame.point_at(PI * i as f64 / n as f64, 0.0))
+            .collect::<Vec<_>>();
+        boundary.push(frame.point_at(PI, 0.6));
+        boundary.extend(
+            (0..=n)
+                .rev()
+                .map(|i| frame.point_at(PI * i as f64 / n as f64, 1.2)),
+        );
+        boundary.push(frame.point_at(0.0, 0.6));
+
+        let (triangles, _) = triangulate_cone_loop(&boundary, &frame, false, 0.1).unwrap();
+        assert!(!triangles.is_empty());
+        for tri in triangles.chunks_exact(3) {
+            let a0 = frame.angle(tri[0]);
+            let angles: Vec<f64> = tri
+                .iter()
+                .map(|p| unwrap_angle(frame.angle(*p), a0))
+                .collect();
+            let span = angles.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+                - angles.iter().copied().fold(f64::INFINITY, f64::min);
+            assert!(
+                span <= 25.0_f64.to_radians(),
+                "cone loop chord fan: span={:.1} deg",
+                span.to_degrees()
+            );
+        }
+    }
+
+    #[test]
+    fn triangulate_parameters_delaunay_removes_sliver_fans() {
+        // Test directly with rail_fillet_ring on a R=2.25 quarter cylinder
+        let ring = rail_fillet_ring();
+        let point_at = |a: f64, h: f64| Vector3::new(2.25 * a.cos(), 2.25 * a.sin(), h);
+        let sources: Vec<Vector3> = ring.iter().map(|&(a, h)| point_at(a, h)).collect();
+        let (parameters, indices, _) =
+            triangulate_in_lengths(&[ring], &point_at, 1.0, &[sources]).unwrap();
+        assert!(!indices.is_empty());
+        for tri in &indices {
+            let angles: Vec<f64> = tri.iter().map(|&idx| parameters[idx].0).collect();
+            let span = angles.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+                - angles.iter().copied().fold(f64::INFINITY, f64::min);
+            assert!(
+                span <= 20.0_f64.to_radians(),
+                "sliver fan remains after delaunay/turn refinement: span={:.1} deg",
+                span.to_degrees()
+            );
+        }
+    }
+}
+
+/// Face audit over a folder of drawings. Not a regular test: run with
+/// `ACADRUST_TESS_AUDIT=<folder>` and `--ignored`; writes one line per
+/// suspicious face to `<folder>/../tess-audit.tsv`.
+#[cfg(test)]
+mod audit {
+    use super::*;
+    use crate::entities::EntityType;
+
+    fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(read) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in read.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path
+                .to_string_lossy()
+                .to_ascii_lowercase()
+                .ends_with(".dwg")
+            {
+                out.push(path);
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn audit_folder() {
+        let Ok(root) = std::env::var("ACADRUST_TESS_AUDIT") else {
+            return;
+        };
+        let root = std::path::PathBuf::from(root);
+        let mut files = Vec::new();
+        walk(&root, &mut files);
+        files.sort();
+        let mut lines =
+            vec!["file\thandle\tface\tsurface\tdeclared\tresolved\ttriangles\tissue".to_string()];
+        let mut totals = std::collections::BTreeMap::<String, usize>::new();
+        for file in &files {
+            let Ok(mut reader) = crate::io::dwg::DwgReader::from_file(file) else {
+                continue;
+            };
+            let Ok(document) = reader.read() else {
+                continue;
+            };
+            for entity in document.entities() {
+                let data = match entity {
+                    EntityType::Solid3D(e) => &e.acis_data,
+                    EntityType::Region(e) => &e.acis_data,
+                    EntityType::Body(e) => &e.acis_data,
+                    EntityType::Surface(e) => &e.acis_data,
+                    _ => continue,
+                };
+                let Some(sat) = data.parse() else { continue };
+                let tess = tessellate_with_tolerance(&sat, Some(0.05));
+                // Winding versus stored normals, and the shell's signed volume.
+                let mut volume = 0.0;
+                let mut against = 0usize;
+                for (corners, normals) in tess
+                    .triangles
+                    .chunks_exact(3)
+                    .zip(tess.normals.chunks_exact(3))
+                {
+                    let (a, b, c) = (corners[0], corners[1], corners[2]);
+                    volume += a.dot(&b.cross(&c)) / 6.0;
+                    let face = (b - a).cross(&(c - a));
+                    if face.dot(&(normals[0] + normals[1] + normals[2])) < 0.0 {
+                        against += 1;
+                    }
+                }
+                let count = tess.triangles.len() / 3;
+                let (inward, outward) = facing_votes(&tess.triangles);
+                let inside_out = inward >= 3 && inward > outward * 2;
+                if count > 0 && (inside_out || against * 20 > count) {
+                    let issue = if inside_out {
+                        "inside-out"
+                    } else {
+                        "winding-vs-normal"
+                    };
+                    *totals.entry(format!("{issue}\tsolid")).or_default() += 1;
+                    let key = |p: Vector3| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+                    let mut uses = HashMap::<([u64; 3], [u64; 3]), u32>::new();
+                    for t in tess.triangles.chunks_exact(3) {
+                        for side in 0..3 {
+                            let (a, b) = (key(t[side]), key(t[(side + 1) % 3]));
+                            *uses.entry(if a < b { (a, b) } else { (b, a) }).or_default() += 1;
+                        }
+                    }
+                    let open = uses.values().filter(|&&n| n == 1).count() as f64
+                        / uses.len().max(1) as f64;
+                    let faces = tess.face_ranges.len();
+                    lines.push(format!(
+                        "{}\t{:X}\t-\tsolid faces={faces} open={open:.3}\t{count}\t{against}\t{volume:.3}\t{issue}",
+                        file.strip_prefix(&root).unwrap_or(file).display(),
+                        entity.common().handle.value(),
+                    ));
+                }
+                for (index, (kind, declared, resolved, triangles)) in
+                    tess.face_audit.iter().enumerate()
+                {
+                    let curved_full = (kind.contains("sphere") || kind.contains("torus"))
+                        && *declared > 0
+                        && *resolved == 0
+                        && *triangles > 0;
+                    let issue = if *triangles == 0 {
+                        "no-triangles"
+                    } else if curved_full {
+                        "trimmed-face-drawn-whole"
+                    } else if *resolved < *declared {
+                        "loop-dropped"
+                    } else {
+                        continue;
+                    };
+                    *totals.entry(format!("{issue}\t{kind}")).or_default() += 1;
+                    lines.push(format!(
+                        "{}\t{:X}\t{index}\t{kind}\t{declared}\t{resolved}\t{triangles}\t{issue}",
+                        file.strip_prefix(&root).unwrap_or(file).display(),
+                        entity.common().handle.value(),
+                    ));
+                }
+            }
+        }
+        lines.push(String::new());
+        for (key, count) in &totals {
+            lines.push(format!("TOTAL\t{key}\t{count}"));
+        }
+        let target = std::path::PathBuf::from(std::env::var("ACADRUST_TESS_AUDIT_OUT").unwrap());
+        std::fs::write(&target, lines.join("\n")).unwrap();
+        eprintln!("{} files, report {}", files.len(), target.display());
     }
 }

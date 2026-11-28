@@ -19,6 +19,12 @@ mod surface_history;
 #[cfg(feature = "import")]
 pub mod import;
 
+#[cfg(feature = "export")]
+pub mod export;
+
+#[cfg(feature = "import")]
+pub mod interchange;
+
 pub use dwg::{DwgReader, DwgWriter};
 pub use dxf::{DxfReader, DxfWriter};
 pub use read::{

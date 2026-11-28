@@ -733,7 +733,7 @@ fn read_glb_u32(cursor: &mut impl Read) -> Result<u32> {
 }
 
 /// Simple base64 decoder (standard alphabet, no padding required).
-fn base64_decode(input: &str) -> Result<Vec<u8>> {
+pub(crate) fn base64_decode(input: &str) -> Result<Vec<u8>> {
     const DECODE: [u8; 128] = {
         let mut t = [255u8; 128];
         let mut i = 0u8;

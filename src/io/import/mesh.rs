@@ -10,12 +10,12 @@ use crate::entities::mesh::{Mesh, MeshFace};
 use crate::types::Vector3;
 
 /// Column-major identity matrix.
-pub(super) const IDENTITY: [f64; 16] = [
+pub(crate) const IDENTITY: [f64; 16] = [
     1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
 ];
 
 /// Welds triangle corners into a [`Mesh`].
-pub(super) struct TriangleAssembler {
+pub(crate) struct TriangleAssembler {
     merge: bool,
     tolerance: f64,
     inv_tol: f64,
@@ -48,7 +48,7 @@ impl TriangleAssembler {
         }
     }
 
-    pub(super) fn with_triangle_capacity(merge: bool, tolerance: f64, triangles: usize) -> Self {
+    pub(crate) fn with_triangle_capacity(merge: bool, tolerance: f64, triangles: usize) -> Self {
         let mut assembler = Self::new(merge, tolerance);
         assembler.faces.reserve(triangles);
         assembler.vertices.reserve(if merge {
@@ -61,7 +61,7 @@ impl TriangleAssembler {
 
     /// Adds one triangle. Non-finite corners are ignored. Welded corners that
     /// collapse to a line or a point are ignored as well.
-    pub(super) fn push_triangle(&mut self, a: Vector3, b: Vector3, c: Vector3) {
+    pub(crate) fn push_triangle(&mut self, a: Vector3, b: Vector3, c: Vector3) {
         if !is_finite(a) || !is_finite(b) || !is_finite(c) {
             return;
         }
@@ -82,7 +82,7 @@ impl TriangleAssembler {
         }
     }
 
-    pub(super) fn finish(self) -> Mesh {
+    pub(crate) fn finish(self) -> Mesh {
         let mut mesh = Mesh::new();
         mesh.vertices = self.vertices;
         mesh.faces = self.faces;
@@ -125,7 +125,7 @@ impl TriangleAssembler {
 ///
 /// A triangle with an index past `positions` is dropped instead of being
 /// pinned to the origin.
-pub(super) fn mesh_from_indexed(
+pub(crate) fn mesh_from_indexed(
     positions: &[[f64; 3]],
     triangles: &[[usize; 3]],
     scale: f64,
@@ -200,7 +200,7 @@ fn neighbor_keys(key: (i64, i64, i64)) -> impl Iterator<Item = (i64, i64, i64)> 
 }
 
 /// Multiplies two column-major 4×4 matrices. `a * b` applies `b` first.
-pub(super) fn mul_matrix(a: &[f64; 16], b: &[f64; 16]) -> [f64; 16] {
+pub(crate) fn mul_matrix(a: &[f64; 16], b: &[f64; 16]) -> [f64; 16] {
     let mut out = [0.0; 16];
     for col in 0..4 {
         for row in 0..4 {
@@ -213,7 +213,7 @@ pub(super) fn mul_matrix(a: &[f64; 16], b: &[f64; 16]) -> [f64; 16] {
     out
 }
 
-pub(super) fn transform_point(matrix: &[f64; 16], x: f64, y: f64, z: f64) -> Vector3 {
+pub(crate) fn transform_point(matrix: &[f64; 16], x: f64, y: f64, z: f64) -> Vector3 {
     Vector3::new(
         matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12],
         matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13],
@@ -221,14 +221,14 @@ pub(super) fn transform_point(matrix: &[f64; 16], x: f64, y: f64, z: f64) -> Vec
     )
 }
 
-pub(super) fn is_identity(matrix: &[f64; 16]) -> bool {
+pub(crate) fn is_identity(matrix: &[f64; 16]) -> bool {
     matrix
         .iter()
         .zip(IDENTITY.iter())
         .all(|(value, identity)| (value - identity).abs() < 1e-15)
 }
 
-pub(super) fn translation_matrix(x: f64, y: f64, z: f64) -> [f64; 16] {
+pub(crate) fn translation_matrix(x: f64, y: f64, z: f64) -> [f64; 16] {
     let mut matrix = IDENTITY;
     matrix[12] = x;
     matrix[13] = y;
@@ -236,7 +236,7 @@ pub(super) fn translation_matrix(x: f64, y: f64, z: f64) -> [f64; 16] {
     matrix
 }
 
-pub(super) fn scale_matrix(x: f64, y: f64, z: f64) -> [f64; 16] {
+pub(crate) fn scale_matrix(x: f64, y: f64, z: f64) -> [f64; 16] {
     let mut matrix = IDENTITY;
     matrix[0] = x;
     matrix[5] = y;
@@ -245,7 +245,7 @@ pub(super) fn scale_matrix(x: f64, y: f64, z: f64) -> [f64; 16] {
 }
 
 /// Rotation about an arbitrary axis. `degrees` follows the right-hand rule.
-pub(super) fn rotation_axis_angle(ax: f64, ay: f64, az: f64, degrees: f64) -> [f64; 16] {
+pub(crate) fn rotation_axis_angle(ax: f64, ay: f64, az: f64, degrees: f64) -> [f64; 16] {
     let len = (ax * ax + ay * ay + az * az).sqrt();
     if !len.is_finite() || len == 0.0 {
         return IDENTITY;
@@ -276,7 +276,7 @@ pub(super) fn rotation_axis_angle(ax: f64, ay: f64, az: f64, degrees: f64) -> [f
 }
 
 /// FBX-style Euler XYZ: scale, then X, Y, Z, then translation.
-pub(super) fn trs_euler_xyz(
+pub(crate) fn trs_euler_xyz(
     translation: [f64; 3],
     rotation_deg: [f64; 3],
     scale: [f64; 3],
@@ -299,7 +299,7 @@ pub(super) fn trs_euler_xyz(
 }
 
 /// glTF node matrix from translation, quaternion `(x, y, z, w)`, and scale.
-pub(super) fn matrix_from_trs(
+pub(crate) fn matrix_from_trs(
     translation: [f64; 3],
     quaternion: [f64; 4],
     scale: [f64; 3],
@@ -338,7 +338,7 @@ pub(super) fn matrix_from_trs(
     ]
 }
 
-pub(super) fn transform_positions(positions: &[[f64; 3]], matrix: &[f64; 16]) -> Vec<[f64; 3]> {
+pub(crate) fn transform_positions(positions: &[[f64; 3]], matrix: &[f64; 16]) -> Vec<[f64; 3]> {
     positions
         .iter()
         .map(|position| {

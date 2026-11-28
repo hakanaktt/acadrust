@@ -30,7 +30,7 @@ pub mod collada;
 pub mod color_mapping;
 pub mod fbx;
 pub mod gltf;
-mod mesh;
+pub(crate) mod mesh;
 pub mod obj;
 pub mod stl;
 
@@ -141,14 +141,14 @@ pub fn import_file(path: impl AsRef<Path>, config: &ImportConfig) -> Result<CadD
     }
 }
 
-pub(super) fn read_path_bytes(path: &Path) -> Result<Vec<u8>> {
+pub(crate) fn read_path_bytes(path: &Path) -> Result<Vec<u8>> {
     let mut file = std::fs::File::open(path).map_err(|error| {
         DxfError::ImportError(format!("Cannot open '{}': {}", path.display(), error))
     })?;
     read_reader_bytes(&mut file, &format!("'{}'", path.display()))
 }
 
-pub(super) fn read_reader_bytes<R: Read>(mut reader: R, label: &str) -> Result<Vec<u8>> {
+pub(crate) fn read_reader_bytes<R: Read>(mut reader: R, label: &str) -> Result<Vec<u8>> {
     let mut data = Vec::new();
     reader
         .read_to_end(&mut data)
@@ -157,7 +157,7 @@ pub(super) fn read_reader_bytes<R: Read>(mut reader: R, label: &str) -> Result<V
 }
 
 /// Joins `reference` onto `base_dir` when the reference stays inside that directory.
-pub(super) fn resolve_relative(base_dir: &Path, reference: &str) -> Result<PathBuf> {
+pub(crate) fn resolve_relative(base_dir: &Path, reference: &str) -> Result<PathBuf> {
     if reference.is_empty() || reference.contains('\0') {
         return Err(DxfError::ImportError(
             "Import reference is empty".to_string(),
@@ -180,7 +180,7 @@ pub(super) fn resolve_relative(base_dir: &Path, reference: &str) -> Result<PathB
 }
 
 /// Decodes a `%HH` URI path. `+` is left unchanged.
-pub(super) fn percent_decode(input: &str) -> Result<String> {
+pub(crate) fn percent_decode(input: &str) -> Result<String> {
     let bytes = input.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;

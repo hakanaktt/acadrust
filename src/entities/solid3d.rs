@@ -71,7 +71,8 @@ pub struct Wire {
     pub has_shear: bool,
     /// Transform has reflection.
     pub has_reflection: bool,
-    /// Transform scale factors.
+    /// Transform scale. DWG stores one uniform factor, so the reader sets all
+    /// three components to it and the writer writes `x`.
     pub scale: Vector3,
     /// Transform translation.
     pub translation: Vector3,

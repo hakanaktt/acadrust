@@ -1186,7 +1186,16 @@ impl<'a> SatCoedge<'a> {
 
 /// Accessor for an `edge` entity record.
 ///
-/// Edge record layout: `edge $<attrib> $<start_vertex> $<end_vertex> $<coedge> $<curve> <sense>`
+/// Edge record layout:
+///
+/// * ACIS 6.0 and later: `edge $<attrib> $<start_vertex> <start_param>
+///   $<end_vertex> <end_param> $<coedge> $<curve> <sense> ...`
+/// * ACIS 4.00: `edge $<attrib> $<start_vertex> $<end_vertex> $<coedge>
+///   $<curve> <sense>`, with no parameter range.
+///
+/// The layout is read from the record itself (a pointer where the start
+/// parameter would be), because some data carries one version's header and
+/// the other's records.
 #[derive(Debug, Clone)]
 pub struct SatEdge<'a> {
     record: &'a SatRecord,
@@ -1202,39 +1211,73 @@ impl<'a> SatEdge<'a> {
         }
     }
 
+    /// True for the ACIS 4.00 layout, which has no parameter range.
+    fn without_parameters(&self) -> bool {
+        self.record.token_pointer(2).is_some()
+    }
+
+    /// Token position of a field that sits `modern` places in, or two places
+    /// earlier in the ACIS 4.00 layout.
+    fn slot(&self, modern: usize) -> usize {
+        if self.without_parameters() {
+            modern - 2
+        } else {
+            modern
+        }
+    }
+
     /// Pointer to the start vertex.
     pub fn start_vertex(&self) -> SatPointer {
         self.record.token_pointer(1).unwrap_or(SatPointer::NULL)
     }
 
-    /// Start parameter along the curve.
+    /// Start parameter along the curve, or 0 for an ACIS 4.00 edge; see
+    /// [`parameters`](Self::parameters).
     pub fn start_param(&self) -> f64 {
-        self.record.token_float(2).unwrap_or(0.0)
+        self.parameters().map_or(0.0, |(start, _)| start)
     }
 
     /// Pointer to the end vertex.
     pub fn end_vertex(&self) -> SatPointer {
-        self.record.token_pointer(3).unwrap_or(SatPointer::NULL)
+        let slot = if self.without_parameters() { 2 } else { 3 };
+        self.record.token_pointer(slot).unwrap_or(SatPointer::NULL)
     }
 
-    /// End parameter along the curve.
+    /// End parameter along the curve, or 0 for an ACIS 4.00 edge; see
+    /// [`parameters`](Self::parameters).
     pub fn end_param(&self) -> f64 {
-        self.record.token_float(4).unwrap_or(0.0)
+        self.parameters().map_or(0.0, |(_, end)| end)
+    }
+
+    /// Start and end parameters along the curve. `None` for an ACIS 4.00
+    /// edge, which stores no range: it runs between its vertices.
+    pub fn parameters(&self) -> Option<(f64, f64)> {
+        if self.without_parameters() {
+            return None;
+        }
+        Some((
+            self.record.token_float(2).unwrap_or(0.0),
+            self.record.token_float(4).unwrap_or(0.0),
+        ))
     }
 
     /// Pointer to the first coedge using this edge.
     pub fn coedge(&self) -> SatPointer {
-        self.record.token_pointer(5).unwrap_or(SatPointer::NULL)
+        self.record
+            .token_pointer(self.slot(5))
+            .unwrap_or(SatPointer::NULL)
     }
 
     /// Pointer to the curve geometry.
     pub fn curve(&self) -> SatPointer {
-        self.record.token_pointer(6).unwrap_or(SatPointer::NULL)
+        self.record
+            .token_pointer(self.slot(6))
+            .unwrap_or(SatPointer::NULL)
     }
 
     /// Edge sense.
     pub fn sense(&self) -> Sense {
-        self.record.token_sense(7)
+        self.record.token_sense(self.slot(7))
     }
 }
 
@@ -1961,6 +2004,46 @@ impl<'a> SatSplineSurface<'a> {
     /// Decode the final `nubs`/`nurbs` block into a complete control net.
     pub fn bspline(&self, document: &SatDocument) -> Option<SatBSplineSurface> {
         decode_spline_definition(document, self.definition_tokens(document)?)
+    }
+
+    /// A surface of revolution (`rot_spl_sur`, `rotsur`): its profile as a
+    /// B-spline (degree, knots, homogeneous control points), the axis root
+    /// point, and the axis direction. Such definitions often save no fitted
+    /// spline (`nullbs`), so [`bspline`](Self::bspline) cannot read them.
+    pub fn revolution_in(
+        &self,
+        document: &SatDocument,
+    ) -> Option<((usize, Vec<f64>, Vec<[f64; 4]>), [f64; 3], [f64; 3])> {
+        let tokens = scalar_tokens(self.definition_tokens(document)?);
+        let name = tokens
+            .iter()
+            .position(|t| matches!(t.as_ident(), Some("rot_spl_sur" | "rotsur")))?;
+        let open = (name..tokens.len()).find(|&i| tokens[i].as_ident() == Some("{"))?;
+        let close = block_close(&tokens, open)?;
+        let profile = scalar_tokens(subtype_definition(document, &tokens, open)?);
+        let curve = decode_bspline_curve(&profile)?;
+        // The axis follows the profile block, after the profile's interval
+        // when one is saved (`I` unset, or `F` and a bound, per end).
+        let mut index = close + 1;
+        for _ in 0..2 {
+            match tokens.get(index).and_then(SatToken::as_ident) {
+                Some("I") => index += 1,
+                Some("F") => index += 2,
+                _ => break,
+            }
+        }
+        let read3 = |i: usize| -> Option<[f64; 3]> {
+            Some([
+                tokens.get(i)?.as_float()?,
+                tokens.get(i + 1)?.as_float()?,
+                tokens.get(i + 2)?.as_float()?,
+            ])
+        };
+        let root = read3(index)?;
+        let axis = read3(index + 3)?;
+        let length = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+        (root.iter().all(|v| v.is_finite()) && length.is_finite() && length > 1e-12)
+            .then_some((curve, root, axis))
     }
 
     pub fn offset_in(&self, document: &SatDocument) -> Option<(SatBSplineSurface, f64)> {

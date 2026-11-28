@@ -1437,7 +1437,8 @@ pub fn read_spline(
         }
     }
 
-    if scenario != 1 && !closed && fit_points.len() >= 3 && fit_points.first() == fit_points.last() {
+    if scenario != 1 && !closed && fit_points.len() >= 3 && fit_points.first() == fit_points.last()
+    {
         closed = true;
     }
 
@@ -5344,6 +5345,12 @@ pub(crate) fn read_inline_acis_entity(
     Some(data)
 }
 
+/// The wire colour inside a 3DSOLID record is a BS for some producers in
+/// R2004+ (AutoCAD; the issue #129 drawings) and a BL for others (ODA: the
+/// AC1027 adekoCAD hinge parts store ByLayer as a full 32-bit long). The
+/// two agree for 0..255, so only the record as a whole tells them apart:
+/// it is parsed with BS first, and with BL when that runs into an error.
+/// When neither parses cleanly, the BS reading and its error stand.
 fn read_acis_entity_impl(
     reader: &mut DwgMergedReader,
     version: DwgVersion,
@@ -5352,6 +5359,48 @@ fn read_acis_entity_impl(
     allow_extra: bool,
     inline_layout: bool,
     inline_end: Option<i64>,
+) -> Option<AcisEntityData> {
+    let body = |reader: &mut DwgMergedReader, wide_colour: bool| {
+        read_acis_entity_body(
+            reader,
+            version,
+            dxf_version,
+            has_ds_data,
+            allow_extra,
+            inline_layout,
+            inline_end,
+            wide_colour,
+        )
+    };
+    if !version.r2004_plus() {
+        return body(reader, false);
+    }
+    let mut narrow = reader.clone();
+    let narrow_data = body(&mut narrow, false);
+    if !narrow.has_error() && narrow_data.is_some() {
+        *reader = narrow;
+        return narrow_data;
+    }
+    let mut wide = reader.clone();
+    let wide_data = body(&mut wide, true);
+    if !wide.has_error() && wide_data.is_some() {
+        *reader = wide;
+        return wide_data;
+    }
+    *reader = narrow;
+    narrow_data
+}
+
+#[allow(clippy::too_many_arguments)]
+fn read_acis_entity_body(
+    reader: &mut DwgMergedReader,
+    version: DwgVersion,
+    dxf_version: DxfVersion,
+    has_ds_data: bool,
+    allow_extra: bool,
+    inline_layout: bool,
+    inline_end: Option<i64>,
+    wide_colour: bool,
 ) -> Option<AcisEntityData> {
     // R2013+ moved modeler data into AcDs and removed the leading
     // `acis_empty` bit from the entity record.  The first bit after common
@@ -5529,7 +5578,7 @@ fn read_acis_entity_impl(
         if isoline_present {
             let num_wires = safe_count(reader.read_bit_long(), reader);
             for _ in 0..num_wires {
-                wires.push(read_wire(reader));
+                wires.push(read_wire(reader, wide_colour));
             }
         }
 
@@ -5555,7 +5604,7 @@ fn read_acis_entity_impl(
                 let num_sw = safe_count(reader.read_bit_long(), reader);
                 sil_wires.reserve(num_sw as usize);
                 for _ in 0..num_sw {
-                    sil_wires.push(read_wire(reader));
+                    sil_wires.push(read_wire(reader, wide_colour));
                 }
             }
             silhouettes.push(Silhouette {
@@ -5972,12 +6021,17 @@ pub fn read_surface(
 
 /// Read a single wire struct from the DWG stream.
 /// Field order/types per LibreDWG `Dwg_3DSOLID_wire`:
-/// RC type, BLd selection_marker, BS color, BLd acis_index, BL num_points,
+/// RC type, BLd selection_marker, BS color (BL for some producers), BLd acis_index, BL num_points,
 /// 3BD points…, B transform_present [+ axes/translation/scale/flags].
-fn read_wire(reader: &mut DwgMergedReader) -> Wire {
+fn read_wire(reader: &mut DwgMergedReader, wide_colour: bool) -> Wire {
     let wire_type_raw = reader.read_byte();
     let selection_marker = reader.read_bit_long();
-    let color_val = reader.read_bit_short();
+    // BS, or BL for producers that write it so (see `read_acis_entity_impl`).
+    let color_val = if wide_colour {
+        reader.read_bit_long()
+    } else {
+        i32::from(reader.read_bit_short())
+    };
     let acis_index = reader.read_bit_long();
     let num_pts = safe_count(reader.read_bit_long(), reader);
     let mut pts = Vec::with_capacity(num_pts as usize);
@@ -5994,7 +6048,10 @@ fn read_wire(reader: &mut DwgMergedReader) -> Wire {
         y_axis = reader.read_3bit_double();
         z_axis = reader.read_3bit_double();
         translation = reader.read_3bit_double();
-        scale = reader.read_3bit_double();
+        // One uniform BD, not 3BD: AutoCAD's R2018 isoline wire caches only
+        // decode to their silhouette / material / revision tail this way.
+        let uniform = reader.read_bit_double();
+        scale = Vector3::new(uniform, uniform, uniform);
         has_rotation = reader.read_bit();
         has_reflection = reader.read_bit();
         has_shear = reader.read_bit();
@@ -6505,5 +6562,79 @@ mod tests {
             missing_reader.check_error().is_err()
                 || missing_reader.position_in_bits() != missing_end
         );
+    }
+}
+
+#[cfg(test)]
+mod wire_transform_tests {
+    use super::*;
+    use crate::io::dwg::dwg_stream_writers::merged_writer::DwgMergedWriter;
+    use crate::io::dwg::dwg_version::DwgVersion;
+    use crate::types::DxfVersion;
+
+    /// A 3DSOLID wire with a transform stores its scale as one BD, as
+    /// AutoCAD writes it. Reading three BDs there ate the next wire's bits;
+    /// real R2018 solids with an isoline cache then failed with "Invalid DWG
+    /// array count".
+    #[test]
+    fn wire_transform_scale_is_a_single_double() {
+        let mut writer = DwgMergedWriter::new(DwgVersion::AC24, DxfVersion::AC1032);
+        writer.write_byte(1); // wire type
+        writer.write_bit_long(7); // selection marker
+        writer.write_bit_short(256); // colour
+        writer.write_bit_long(3); // ACIS index
+        writer.write_bit_long(1); // one point
+        writer.write_3bit_double(Vector3::new(1.0, 2.0, 3.0));
+        writer.write_bit(true); // transform present
+        writer.write_3bit_double(Vector3::UNIT_X);
+        writer.write_3bit_double(Vector3::UNIT_Y);
+        writer.write_3bit_double(Vector3::UNIT_Z);
+        writer.write_3bit_double(Vector3::new(10.0, 20.0, 30.0));
+        writer.write_bit_double(2.5); // scale
+        writer.write_bit(true); // rotation
+        writer.write_bit(false); // reflection
+        writer.write_bit(false); // shear
+        writer.write_bit_long(12345); // whatever follows the wire
+        let data = writer.merge();
+        let start = writer.handle_start_bits();
+        let mut reader = DwgMergedReader::new(data, DxfVersion::AC1032, start);
+
+        let wire = read_wire(&mut reader, false);
+        assert_eq!(wire.scale, Vector3::new(2.5, 2.5, 2.5));
+        assert_eq!(wire.translation, Vector3::new(10.0, 20.0, 30.0));
+        assert!(wire.has_rotation && !wire.has_reflection && !wire.has_shear);
+        assert_eq!(reader.read_bit_long(), 12345, "the next field is intact");
+    }
+
+    /// One wire without a transform, its colour written as `colour`.
+    fn wire_bits(
+        dwg: DwgVersion,
+        dxf: DxfVersion,
+        colour: impl Fn(&mut DwgMergedWriter),
+    ) -> DwgMergedReader {
+        let mut writer = DwgMergedWriter::new(dwg, dxf);
+        writer.write_byte(1); // wire type
+        writer.write_bit_long(7); // selection marker
+        colour(&mut writer);
+        writer.write_bit_long(3); // ACIS index
+        writer.write_bit_long(2); // two points
+        writer.write_3bit_double(Vector3::new(1.0, 2.0, 3.0));
+        writer.write_3bit_double(Vector3::new(4.0, 5.0, 6.0));
+        writer.write_bit(false); // no transform
+        writer.write_bit_long(12345); // whatever follows the wire
+        let data = writer.merge();
+        let start = writer.handle_start_bits();
+        DwgMergedReader::new(data, dxf, start)
+    }
+
+    #[test]
+    fn wire_colour_is_a_bit_short_before_r2004() {
+        let mut reader = wire_bits(DwgVersion::AC15, DxfVersion::AC1015, |w| {
+            w.write_bit_short(256)
+        });
+        let wire = read_wire(&mut reader, false);
+        assert_eq!(wire.color, Color::ByLayer);
+        assert_eq!(wire.acis_index, 3);
+        assert_eq!(reader.read_bit_long(), 12345, "next field");
     }
 }

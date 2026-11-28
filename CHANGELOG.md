@@ -1,5 +1,20 @@
 ## Changelog
 
+### Unreleased
+
+- **Interchange scene (`io::interchange`, feature `import`)** - A neutral
+  mesh scene (named nodes in a hierarchy, shared meshes with normals, UVs,
+  and material groups, PBR materials, unit and up axis) read straight from
+  STL, OBJ (+MTL), FBX, COLLADA, and glTF / GLB, without a `CadDocument` in
+  between, and written to GLB, glTF (+`.bin`), OBJ (+MTL), binary STL,
+  COLLADA, and ASCII FBX 7.4. With `export`, DWG / DXF go through the GLB
+  export, one node per block insert and one per layer.
+  `scene_to_document` builds a `CadDocument` from a scene.
+- **`meshconv` example** - Any of the formats above to any writable one,
+  with `--units`, `--up`, `--tolerance`, `--progress`, and a JSON report.
+- **`export_document_parts`** - One compile, one GLB per top-level entity,
+  plus the drawing's skipped and fallback entities.
+
 ### 0.6.8
 
 - **Symbol names (issue #237)** - Names are compared as AutoCAD compares

@@ -56,6 +56,7 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         pattern_scale: 1.0,
         viewport_frozen: HashSet::new(),
         solid_style: options.solid_style,
+        chord_tolerance: options.chord_tolerance,
         active_transform: Transform::identity(),
     };
     compiler.walk_block(&block, &Frame::model(), &Transform::identity(), &[]);
@@ -107,6 +108,8 @@ struct Compiler<'a> {
     pattern_scale: f64,
     viewport_frozen: HashSet<Handle>,
     solid_style: super::SolidStyle,
+    /// ACIS chord tolerance from [`CompileOptions::chord_tolerance`](super::CompileOptions::chord_tolerance).
+    chord_tolerance: Option<f64>,
     /// Transform of the entity currently being emitted. This lets helpers
     /// that receive already-world-space points still inherit insert scale.
     active_transform: Transform,
@@ -1865,7 +1868,7 @@ impl Compiler<'_> {
             self.fallback(entity, frame, source);
             return;
         };
-        let tess = super::tess::tessellate(&document);
+        let tess = super::tess::tessellate_with_tolerance(&document, self.chord_tolerance);
         if tess.triangles.is_empty() && tess.edges.is_empty() && tess.edge_curves.is_empty() {
             self.fallback(entity, frame, source);
             return;
@@ -5250,7 +5253,7 @@ fn closed_chain(points: &[Vector3]) -> Option<Vec<Vector3>> {
     Some(chain)
 }
 
-fn kind_of(entity: &EntityType) -> &'static str {
+pub(crate) fn kind_of(entity: &EntityType) -> &'static str {
     match entity {
         EntityType::Point(_) => "Point",
         EntityType::Line(_) => "Line",

@@ -40,7 +40,7 @@ DXF, use `DxfWriter::new_binary(&doc)`.
 |---------|---------|------|
 | `parallel` | Yes | Rayon parallelism for native DWG reading and writing |
 | `serde` | No | `Serialize` and `Deserialize` implementations for document types |
-| `import` | No | STL, COLLADA, OBJ, glTF/GLB, and FBX importers |
+| `import` | No | STL, COLLADA, OBJ, glTF/GLB, and FBX importers; the `io::interchange` mesh scene and its GLB, glTF, OBJ, STL, COLLADA, and ASCII FBX writers |
 
 Enable optional features as needed:
 

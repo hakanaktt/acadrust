@@ -33,7 +33,7 @@ use super::{read_path_bytes, read_reader_bytes, ImportConfig};
 
 /// An FBX property value.
 #[derive(Debug, Clone)]
-enum FbxProp {
+pub(crate) enum FbxProp {
     Ignored,
     I16(i16),
     I32(i32),
@@ -47,29 +47,29 @@ enum FbxProp {
 
 /// An FBX node.
 #[derive(Debug, Clone)]
-struct FbxNode {
-    name: String,
-    properties: Vec<FbxProp>,
-    children: Vec<FbxNode>,
+pub(crate) struct FbxNode {
+    pub(crate) name: String,
+    pub(crate) properties: Vec<FbxProp>,
+    pub(crate) children: Vec<FbxNode>,
 }
 
 impl FbxNode {
-    fn child(&self, name: &str) -> Option<&FbxNode> {
+    pub(crate) fn child(&self, name: &str) -> Option<&FbxNode> {
         self.children.iter().find(|c| c.name == name)
     }
 
-    fn children_named(&self, name: &str) -> Vec<&FbxNode> {
+    pub(crate) fn children_named(&self, name: &str) -> Vec<&FbxNode> {
         self.children.iter().filter(|c| c.name == name).collect()
     }
 
-    fn prop_str(&self, index: usize) -> Option<&str> {
+    pub(crate) fn prop_str(&self, index: usize) -> Option<&str> {
         self.properties.get(index).and_then(|p| match p {
             FbxProp::Str(s) => Some(s.as_str()),
             _ => None,
         })
     }
 
-    fn prop_i64(&self, index: usize) -> Option<i64> {
+    pub(crate) fn prop_i64(&self, index: usize) -> Option<i64> {
         self.properties.get(index).and_then(|p| match p {
             FbxProp::I64(v) => Some(*v),
             FbxProp::I32(v) => Some(*v as i64),
@@ -78,7 +78,7 @@ impl FbxNode {
         })
     }
 
-    fn prop_f64(&self, index: usize) -> Option<f64> {
+    pub(crate) fn prop_f64(&self, index: usize) -> Option<f64> {
         self.properties
             .get(index)
             .and_then(|property| match property {
@@ -91,14 +91,14 @@ impl FbxNode {
             })
     }
 
-    fn prop_f64_array(&self, index: usize) -> Option<&Vec<f64>> {
+    pub(crate) fn prop_f64_array(&self, index: usize) -> Option<&Vec<f64>> {
         self.properties.get(index).and_then(|p| match p {
             FbxProp::ArrayF64(v) => Some(v),
             _ => None,
         })
     }
 
-    fn prop_i32_array(&self, index: usize) -> Option<&Vec<i32>> {
+    pub(crate) fn prop_i32_array(&self, index: usize) -> Option<&Vec<i32>> {
         self.properties.get(index).and_then(|p| match p {
             FbxProp::ArrayI32(v) => Some(v),
             _ => None,
@@ -117,10 +117,10 @@ struct FbxGeometry {
 }
 
 #[derive(Debug)]
-struct FbxMaterialInfo {
-    id: i64,
-    name: String,
-    diffuse: [f32; 3],
+pub(crate) struct FbxMaterialInfo {
+    pub(crate) id: i64,
+    pub(crate) name: String,
+    pub(crate) diffuse: [f32; 3],
 }
 
 struct FbxModel {
@@ -305,11 +305,11 @@ impl FbxImporter {
 
 const FBX_MAGIC: &[u8; 21] = b"Kaydara FBX Binary  \0";
 
-fn is_binary_fbx(data: &[u8]) -> bool {
+pub(crate) fn is_binary_fbx(data: &[u8]) -> bool {
     data.len() >= 27 && data[..21] == *FBX_MAGIC
 }
 
-fn parse_binary_fbx(data: &[u8]) -> Result<Vec<FbxNode>> {
+pub(crate) fn parse_binary_fbx(data: &[u8]) -> Result<Vec<FbxNode>> {
     if !is_binary_fbx(data) {
         return Err(DxfError::ImportError("Not a binary FBX file".to_string()));
     }
@@ -557,7 +557,7 @@ fn read_array_bool(data: &[u8], cursor: &mut Cursor<&[u8]>) -> Result<FbxProp> {
 
 // ─── ASCII FBX parser ────────────────────────────────────────────────────
 
-fn parse_ascii_fbx(data: &[u8]) -> Result<Vec<FbxNode>> {
+pub(crate) fn parse_ascii_fbx(data: &[u8]) -> Result<Vec<FbxNode>> {
     let text = String::from_utf8_lossy(data);
     let mut chars = text.chars().peekable();
     let mut nodes = Vec::new();
@@ -880,7 +880,7 @@ fn extract_geometry(node: &FbxNode) -> Option<FbxGeometry> {
     })
 }
 
-fn extract_material(node: &FbxNode) -> Option<FbxMaterialInfo> {
+pub(crate) fn extract_material(node: &FbxNode) -> Option<FbxMaterialInfo> {
     let id = node.prop_i64(0)?;
     let raw_name = node.prop_str(1).unwrap_or("material");
     let name = raw_name
@@ -964,7 +964,7 @@ fn build_fbx_mesh(
     }
 }
 
-fn model_local_matrix(node: &FbxNode) -> [f64; 16] {
+pub(crate) fn model_local_matrix(node: &FbxNode) -> [f64; 16] {
     let mut translation = [0.0; 3];
     let mut rotation = [0.0; 3];
     let mut scale = [1.0; 3];
