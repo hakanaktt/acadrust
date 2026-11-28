@@ -1749,6 +1749,122 @@ const STATION_CAPTURES: &[StationCapture] = &[
 ];
 
 
+    /// Every station-type record re-encodes bit for bit through the
+    /// station writer's typed fields (the whole record — header, labels,
+    /// settings, class run — round-trips from its decoded values).
+    #[test]
+    fn oracle_station_type_label_groups_round_trip_bit_exact_through_the_writer() {
+        use crate::classes::civil::{ClassRun, StationLabelGroup, StationLabelGroupKind};
+        assert_eq!(STATION_CAPTURES.len(), 60);
+        for cap in STATION_CAPTURES {
+            let data = hex_bytes(cap.raw);
+            let (start, end) = (cap.offset, cap.offset + cap.bits);
+            let record = record_full(&data, start, end)
+                .unwrap_or_else(|| panic!("{} {} {}: does not read", cap.file, cap.handle, cap.dxf));
+            let kind = match cap.dxf {
+                "AECC_VALIGNMENT_STATION_LABEL_GROUP" => StationLabelGroupKind::Station,
+                "AECC_VALIGNMENT_MINOR_STATION_LABEL_GROUP" => StationLabelGroupKind::MinorStation,
+                "AECC_VALIGNMENT_HAGEOMPOINT_LABEL_GROUP" => StationLabelGroupKind::HAGeomPoint,
+                other => panic!("unexpected dxf {other}"),
+            };
+            let group = StationLabelGroup {
+                kind,
+                tag: record.tag,
+                tag_bits: record.tag_bits,
+                guid: record.guid,
+                word: record.word,
+                bits: record.bits,
+                class_word: record.class_word,
+                labels: record.labels.clone(),
+                keys: record.settings.keys.clone(),
+                words: record.settings.words,
+                doubles: record.settings.doubles,
+                stagger: record.settings.stagger,
+                class_run: ClassRun { bytes: record.residual.clone(), bits: record.residual_bits },
+            };
+            let out = group.encoded();
+            let nbits = end - start;
+            assert!(out.len() * 8 >= nbits, "{} {}: re-encode too short", cap.file, cap.handle);
+            for i in 0..nbits {
+                let got = (out[i / 8] >> (7 - (i % 8))) & 1;
+                let want = (data[(start + i) / 8] >> (7 - ((start + i) % 8))) & 1;
+                assert_eq!(got, want, "bit {i} of {} {}", cap.file, cap.handle);
+            }
+        }
+    }
+
+    /// A station-type record written through the entity writer from its
+    /// decoded values decodes again as the same record (one minimal-form
+    /// capture per class; the created entity's class body equals the
+    /// capture's bit for bit).
+    #[test]
+    fn a_written_station_type_group_decodes_as_its_record() {
+        use crate::classes::civil::{add_profile, add_profile_view, ensure_civil, ClassRun, StationLabelGroup, StationLabelGroupKind};
+        use crate::io::dwg::{DwgReader, DwgWriter};
+        use crate::types::{DxfVersion, Vector2};
+        use crate::CadDocument;
+        for (file, handle, kind) in [
+            ("Assembly-2a.dwg", "0x1043", StationLabelGroupKind::Station),
+            ("Assembly-2a.dwg", "0x1044", StationLabelGroupKind::MinorStation),
+            ("Profile-6A.dwg", "0x1f87", StationLabelGroupKind::HAGeomPoint),
+        ] {
+            let cap = STATION_CAPTURES
+                .iter()
+                .find(|c| c.file == file && c.handle == handle)
+                .unwrap_or_else(|| panic!("{file} {handle}: no capture"));
+            let data = hex_bytes(cap.raw);
+            let (start, end) = (cap.offset, cap.offset + cap.bits);
+            let record = record_full(&data, start, end).expect("the capture decodes");
+            let kind_of_dxf = match cap.dxf {
+                "AECC_VALIGNMENT_STATION_LABEL_GROUP" => StationLabelGroupKind::Station,
+                "AECC_VALIGNMENT_MINOR_STATION_LABEL_GROUP" => StationLabelGroupKind::MinorStation,
+                _ => StationLabelGroupKind::HAGeomPoint,
+            };
+            assert_eq!(kind, kind_of_dxf);
+            let group = StationLabelGroup {
+                kind,
+                tag: record.tag,
+                tag_bits: record.tag_bits,
+                guid: record.guid,
+                word: record.word,
+                bits: record.bits,
+                class_word: record.class_word,
+                labels: record.labels.clone(),
+                keys: record.settings.keys.clone(),
+                words: record.settings.words,
+                doubles: record.settings.doubles,
+                stagger: record.settings.stagger,
+                class_run: ClassRun { bytes: record.residual.clone(), bits: record.residual_bits },
+            };
+            let mut doc = CadDocument::new();
+            doc.version = DxfVersion::AC1032;
+            ensure_civil(&mut doc).unwrap();
+            let al = crate::classes::civil::add_alignment(&mut doc, "AL-P", &[Vector2::new(0.0, 0.0), Vector2::new(2000.0, 0.0)], None).unwrap();
+            let prof = add_profile(&mut doc, al, "PF-P", &[Vector2::new(0.0, 600.0), Vector2::new(200.0, 640.0), Vector2::new(2000.0, 636.0)], &[0.0], None).unwrap();
+            let view = add_profile_view(&mut doc, al, "PV-P", Vector2::new(0.0, 0.0), None).unwrap();
+            let style = crate::classes::civil::add_point_label_style(&mut doc, "STATION LABEL", |_| {}).unwrap();
+            crate::classes::civil::add_valignment_station_label_group(&mut doc, prof, style, view, None, &group).expect("the group writes");
+            let path = std::env::temp_dir().join(format!("rt_station_pin_{:?}_{}.dwg", kind, std::process::id()));
+            DwgWriter::write_to_file(&path, &doc).unwrap();
+            let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+            let _ = std::fs::remove_file(&path);
+            let written = back
+                .entities()
+                .find_map(|e| match e {
+                    crate::entities::EntityType::Extended(x) => match &x.data {
+                        crate::entities::ExtendedEntityData::Arch(a) => (a.dxf_name == cap.dxf).then(|| a.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("{:?}: the written group is missing", kind));
+            assert_eq!(written.decode().strings[0], kind.class_text());
+            let back_record = written.label_group_record()
+                .unwrap_or_else(|| panic!("{:?}: the written group does not decode", kind));
+            assert_eq!(back_record, record, "{file} {handle}: the written record differs");
+        }
+    }
+
     /// Every station-type record the corpus carries (the #724 sweep's 60
     /// refusals) reads by the shared label grammar: header, keyed labels
     /// with their overrides, settings, the class's own run carried
