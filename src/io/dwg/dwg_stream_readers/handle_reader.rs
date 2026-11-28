@@ -342,4 +342,21 @@ mod tests {
             assert_eq!(handles, [5, 8]);
         }
     }
+
+    /// Nine continuation bytes and a final byte of 0x41: magnitude 2^63,
+    /// negative, which is exactly i64::MIN.
+    #[test]
+    fn an_offset_of_minus_two_to_the_63_reads_as_i64_min() {
+        let mut bytes = vec![0x80; 9];
+        bytes.push(0x41);
+        assert_eq!(read_smc(&bytes).unwrap(), (i64::MIN, 10));
+    }
+
+    /// The same magnitude, positive, does not fit in an i64.
+    #[test]
+    fn a_positive_offset_of_two_to_the_63_is_an_error() {
+        let mut bytes = vec![0x80; 9];
+        bytes.push(0x01);
+        assert!(read_smc(&bytes).is_err());
+    }
 }
