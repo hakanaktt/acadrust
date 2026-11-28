@@ -89,6 +89,10 @@ required-features = ["export"]
 name = "meshconv"
 required-features = ["import", "export"]
 
+[[example]]
+name = "adeko2glb"
+required-features = ["export"]
+
 [profile.release]
 opt-level = 3
 lto = true
