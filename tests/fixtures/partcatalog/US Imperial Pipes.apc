@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Fixture: the Circular Pipes chapter of the installed
+     "US Imperial Pipes.apc" (C3D 2027 enu), trimmed to the semantic gate's
+     family. Structure and values verbatim; other chapters and parts removed
+     for test use only. -->
+<pXML id="16C49365-B844-484b-92CE-9A8ACE681B57" version="1.0" name="US Imperial Pipes" xml:lang="en" xmlns:xlink="http://www.w3.org/1999/xlink">
+	<Desc>US Imperial Pipe Catalog</Desc>
+	<DefaultLinearUnits>inch</DefaultLinearUnits>
+	<Chapter name="Circular Pipes">Circular Pipes
+		<Desc>Circular Pipes</Desc>
+		<Part name="AeccCircularConcretePipe_Imperial" id="30921980-2D9B-493A-88C5-6D10AEA8B835">
+			<Desc>Concrete Pipe</Desc>
+			<Images>
+				<Image>
+					<URL xlink:title="Concrete Pipe" xlink:href="Circular Pipes\AeccCircularConcretePipe_Imperial.bmp" xlink:show="embed" xlink:actuate="onLoad"/>
+				</Image>
+			</Images>
+			<TableRef>
+				<URL xlink:href="Circular Pipes\AeccCircularConcretePipe_Imperial.xml"/>
+			</TableRef>
+			<Extrinsics>
+				<Extrinsic name="AeccPartSearchAttribList">
+					<AeccPartSearchAttribList domain="Pipe_Domain" part_type="Pipe" part_subtype="Undefined" part_shape="SweptShape_Circular" placeholder="False" hidepart="False"/>
+				</Extrinsic>
+			</Extrinsics>
+		</Part>
+	</Chapter>
+</pXML>
