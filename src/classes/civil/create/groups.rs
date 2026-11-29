@@ -105,7 +105,10 @@ pub enum QueryConstant {
 /// live-attested 2026-11-29: `PointGroupQueryParserException`
 /// "Unsupported property name found" at the NOT), and parentheses nest:
 /// each parenthesis beyond the one a comparison can carry is stored as
-/// the application's empty-text comparison (PQ02 D4, PQ04).
+/// the application's empty-text comparison — a sentinel record (value
+/// type 7, flags 0xff, no comparison, no leaf, a `0011111` marker in the
+/// tail bits of the record before it; byte-verified against an
+/// application save, 2026-11-29).
 #[derive(Clone, Debug, PartialEq)]
 pub enum QueryExpression {
     Compare(PointAttribute, Comparison, QueryConstant),
@@ -613,7 +616,7 @@ fn read_query(doc: &CadDocument, query: Handle) -> Option<PointQuery> {
     let seven = b.bits_value(7)?;
     let s = o.decode().strings;
     if custom {
-        (seven == 0).then_some(())?;
+        (seven == 0 || seven == 31).then_some(())?;
         return read_custom_query(&mut b, s.get(2..2 + k)?, k).map(PointQuery::Custom);
     }
     let texts = s.get(2..2 + k)?;
@@ -1308,15 +1311,21 @@ fn constant_text(c: &QueryConstant) -> String {
 
 /// Query statement of a custom query (PQ01 to PQ03): after the tag `BL 0,
 /// BL 0`, the bits 01010, `BL` the number of comparisons (byte form) and
-/// seven zero bits; then a record per comparison in the order of the
-/// query text: the attribute's header, its number bit, opens and closes
-/// parentheses, the comparison code byte, the joint byte (0 first, 1 AND,
-/// 3 OR, 2 a NOT opening the query) and seven zero bits; then the leaves
-/// in the same order: header, number bit, attribute id, the constant
-/// (`BL` number, `BD` elevation, none for a pattern) and seven zero bits
-/// but after the last. The texts list the constants, then the expression's
-/// nodes in pre-order (AND, OR; NOT and PARENS each with an empty text;
-/// a comparison as in the standard queries, a pattern after its leaf).
+/// seven zero bits — `0011111` when the first comparison is a sentinel —
+/// then a record per comparison in the order of the query text: the
+/// attribute's header, its number bit, opens and closes parentheses, the
+/// comparison code byte, the joint byte (0 first, 1 AND, 3 OR, 2 a NOT
+/// opening the query) and seven zero bits — `0011111` when the next
+/// record is a sentinel. A sentinel record (a parenthesis beyond the one
+/// a comparison can carry, the application's empty-text comparison; PQ02
+/// D4, PQ04) has the header value type 7, flags 0xff, class 0, number
+/// bit 0, code 0 and joint 0, and no leaf. Otherwise the leaves follow in
+/// the same order: header, number bit, attribute id, the constant (`BL`
+/// number, `BD` elevation, none for a pattern) and seven zero bits but
+/// after the last. The texts list the constants ("" for a sentinel), then
+/// the expression's nodes in pre-order (AND, OR; NOT and PARENS each with
+/// an empty text; a comparison as in the standard queries, a pattern
+/// after its leaf).
 fn write_custom_query(doc: &mut CadDocument, handle: Handle, outer: Handle, tag: i32, title: &str, e: &QueryExpression, case_sensitive: bool) -> Result<(), DxfError> {
     let terms = custom_terms(e)?;
     let tree = parse_terms(&terms).ok_or_else(|| invalid("custom query cannot be written"))?;
@@ -1355,38 +1364,40 @@ fn write_custom_query(doc: &mut CadDocument, handle: Handle, outer: Handle, tag:
             w.write_bit_long(0);
             bits(w, if case_sensitive { "01011" } else { "01010" });
             bl_byte(w, terms.len() as u8);
-            bits(w, "0000000");
-            for t in &terms {
-                let a = attribute(t.attribute);
-                head(w, a);
-                w.write_bit(a.number);
+            // Seven tail bits: the application marks a following
+            // empty-text comparison with 0011111 (byte-verified against
+            // an application save, 2026-11-29).
+            bits(w, if terms.first().is_some_and(|t| t.empty) { "0011111" } else { "0000000" });
+            for (i, t) in terms.iter().enumerate() {
+                let next_empty = terms.get(i + 1).is_some_and(|t| t.empty);
+                if t.empty {
+                    // The sentinel comparison: value type 7, flags 0xff,
+                    // no comparison, no joint, no leaf.
+                    bits(w, &format!("{:03b}{:08b}{:08b}{:04b}{:03b}", 7u8, 0xffu8, 0xffu8, 0u8, 0u8));
+                    w.write_bit(false);
+                } else {
+                    let a = attribute(t.attribute);
+                    head(w, a);
+                    w.write_bit(a.number);
+                }
                 w.write_bit(t.open);
                 w.write_bit(t.close);
-                bits(w, &format!("{:08b}{:08b}0000000", if t.empty { Comparison::Equal.code().0 } else { t.comparison.code().0 }, t.joint));
+                bits(w, &format!("{:08b}{:08b}{}", if t.empty { 0 } else { t.comparison.code().0 }, t.joint, if next_empty { "0011111" } else { "0000000" }));
             }
-            for (i, t) in terms.iter().enumerate() {
+            let mut first_leaf = true;
+            for t in terms.iter().filter(|t| !t.empty) {
                 let a = attribute(t.attribute);
+                if !first_leaf {
+                    bits(w, "0000000");
+                }
+                first_leaf = false;
                 head(w, a);
                 w.write_bit(a.number);
                 w.write_bit_long(a.id);
-                if t.empty {
-                    // An empty-text comparison still occupies its leaf
-                    // slot: numeric attributes carry the zero constant,
-                    // pattern leaves none.
-                    match t.attribute {
-                        PointAttribute::Number => w.write_bit_long(0),
-                        PointAttribute::Elevation => w.write_bit_double(0.0),
-                        _ => {}
-                    }
-                } else {
-                    match &t.constant {
-                        QueryConstant::Number(n) => w.write_bit_long(*n as i32),
-                        QueryConstant::Elevation(z) => w.write_bit_double(*z),
-                        QueryConstant::Pattern(_) => {}
-                    }
-                }
-                if i + 1 < terms.len() {
-                    bits(w, "0000000");
+                match &t.constant {
+                    QueryConstant::Number(n) => w.write_bit_long(*n as i32),
+                    QueryConstant::Elevation(z) => w.write_bit_double(*z),
+                    QueryConstant::Pattern(_) => {}
                 }
             }
         },
@@ -1395,39 +1406,56 @@ fn write_custom_query(doc: &mut CadDocument, handle: Handle, outer: Handle, tag:
 }
 
 /// A custom query's expression from its records (after the head) and its
-/// constant texts.
+/// constant texts. Empty-text comparisons arrive as the application's
+/// sentinel records (value type 7, flags 0xff, no comparison code and no
+/// leaf; the record or head before one carries the 0011111 marker —
+/// byte-verified against an application save, 2026-11-29).
 fn read_custom_query(b: &mut Bits, texts: &[String], k: usize) -> Option<QueryExpression> {
-    let header = |b: &mut Bits| -> Option<PointAttribute> {
+    let header = |b: &mut Bits| -> Option<(Option<PointAttribute>, bool)> {
         let (value_type, flags) = (b.bits_value(3)?, b.bits_value(8)?);
-        (b.bits_value(8)? == 0 && b.bits_value(4)? == 0).then_some(())?;
+        let z8 = b.bits_value(8)?;
+        let z4 = b.bits_value(4)?;
         let class = b.bits_value(3)?;
-        ATTRIBUTES.into_iter().find(|a| {
+        if (value_type, flags, z8, z4, class) == (7, 0xff, 0xff, 0, 0) {
+            return Some((None, true));
+        }
+        (z8 == 0 && z4 == 0).then_some(())?;
+        let a = ATTRIBUTES.into_iter().find(|a| {
             let x = attribute(*a);
             (x.value_type, x.flags, x.class) == (value_type, flags, class)
-        })
+        })?;
+        Some((Some(a), false))
     };
     let mut terms = Vec::with_capacity(k);
     for i in 0..k {
-        let a = header(b)?;
-        (b.bit()? == attribute(a).number).then_some(())?;
+        let (a, empty) = header(b)?;
+        let num = b.bit()?;
         let (open, close) = (b.bit()?, b.bit()?);
         let code = b.bits_value(8)?;
         let joint = b.bits_value(8)?;
-        (b.bits_value(7)? == 0 && [0, 1, 2, 3].contains(&joint)).then_some(())?;
+        let tail = b.bits_value(7)?;
+        (tail == 0 || tail == 31).then_some(())?;
+        (tail == 0 || i + 1 < k).then_some(())?;
         let comparison = Comparison::ALL.into_iter().find(|c| c.code().0 == code)?;
-        let empty = texts.get(i).is_some_and(|t| t.is_empty());
-        terms.push(Term { attribute: a, comparison, constant: QueryConstant::Number(0), joint, open, close, empty });
+        (if empty { a.is_none() && code == 0 && !num } else { a.is_some() && num == attribute(a.unwrap()).number }).then_some(())?;
+        terms.push(Term { attribute: a.unwrap_or(PointAttribute::Number), comparison, constant: QueryConstant::Number(0), joint, open, close, empty });
     }
+    let mut leaf = 0usize;
     for (i, t) in terms.iter_mut().enumerate() {
-        (header(b)? == t.attribute && b.bit()? == attribute(t.attribute).number && b.bit_long()? == attribute(t.attribute).id).then_some(())?;
-        t.constant = match t.attribute {
+        if t.empty {
+            continue;
+        }
+        if leaf > 0 {
+            (b.bits_value(7)? == 0).then_some(())?;
+        }
+        leaf += 1;
+        let a = t.attribute;
+        (header(b)?.0.as_ref() == Some(&a) && b.bit()? == attribute(a).number && b.bit_long()? == attribute(a).id).then_some(())?;
+        t.constant = match a {
             PointAttribute::Number => QueryConstant::Number(u32::try_from(b.bit_long()?).ok()?),
             PointAttribute::Elevation => QueryConstant::Elevation(b.bit_double()?),
             _ => QueryConstant::Pattern(texts.get(i)?.clone()),
         };
-        if i + 1 < k {
-            (b.bits_value(7)? == 0).then_some(())?;
-        }
     }
     parse_terms(&terms)
 }
@@ -1505,6 +1533,87 @@ mod tests {
         let t = custom_terms(&e).unwrap();
         assert_eq!(t.iter().map(|t| (t.empty, t.joint, t.open, t.close)).collect::<Vec<_>>(), vec![(true, 0, true, false), (false, 0, true, false), (false, 3, false, true), (false, 1, false, true)]);
         assert_eq!(parse_terms(&t).unwrap(), e);
+    }
+
+    /// The written records carry the application's own sentinel encoding
+    /// for the empty-text comparisons: a sentinel record (value type 7,
+    /// flags 0xff, no comparison, no leaf) and the 0011111 marker in the
+    /// seven tail bits of the record or head before one — byte-verified
+    /// against application saves of `((PointNumber>=2))` and
+    /// `(PointNumber>=2 AND (PointNumber<=3))` (2026-11-29).
+    #[test]
+    fn nested_parentheses_write_the_application_sentinels() {
+        let cmp = |c, v| QueryExpression::Compare(PointAttribute::Number, c, QueryConstant::Number(v));
+        // (head marker, records: (real, number bit, open, close, code, joint, tail), constant)
+        let cases = [
+            (
+                QueryExpression::Parens(Box::new(QueryExpression::Parens(Box::new(cmp(Comparison::GreaterOrEqual, 2))))),
+                31u8,
+                [(false, false, true, false, 0u8, 0u8, 0u8), (true, true, true, true, 5, 0, 31), (false, false, false, true, 0, 0, 0)],
+                2u8,
+            ),
+            (
+                QueryExpression::Parens(Box::new(QueryExpression::And(Box::new(cmp(Comparison::GreaterOrEqual, 2)), Box::new(QueryExpression::Parens(Box::new(cmp(Comparison::LessOrEqual, 3))))))),
+                0,
+                [(true, true, true, false, 5, 0, 0), (true, true, true, true, 6, 1, 31), (false, false, false, true, 0, 0, 0)],
+                3u8,
+            ),
+        ];
+        let mut doc = CadDocument::new();
+        doc.version = crate::types::DxfVersion::AC1032;
+        crate::classes::civil::add_cogo_point(&mut doc, Some(1), crate::types::Vector3::new(0.0, 0.0, 0.0), None, None, None).unwrap();
+        for (i, (e, _, _, _)) in cases.iter().enumerate() {
+            add_point_group_query(&mut doc, &format!("Q{i}"), None, &PointQuery::Custom(e.clone())).unwrap();
+        }
+        let path = std::env::temp_dir().join(format!("rq-sentinel-{}.dwg", std::process::id()));
+        crate::DwgWriter::write_to_file(&path, &doc).unwrap();
+        let mut back = crate::DwgReader::from_file(&path).unwrap().read().unwrap();
+        let _ = std::fs::remove_file(&path);
+        let mut statements: Vec<_> = back.objects.values().filter_map(|o| match o {
+            crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_QUERY_STATEMENT" => Some(a.clone()),
+            _ => None,
+        }).collect();
+        statements.sort_by_key(|s| s.handle.value());
+        for (i, (_, head_marker, records, cst)) in cases.iter().enumerate() {            let title = format!("Point Group Query - Q{i}");
+            let st = statements.iter().find(|s| s.decode().strings.first() == Some(&title)).unwrap_or_else(|| panic!("query Q{i} missing"));
+            let (data, start, end) = fields_of(st).unwrap();
+            let mut b = Bits::new(data, start, end);
+            let _tag = b.bit_long().unwrap();
+            (b.bit_long().unwrap() == 0 && b.bit_long().unwrap() == 0).then_some(()).unwrap();
+            let mut head5 = 0u8;
+            for j in 0..5 {
+                head5 |= (b.bit().unwrap() as u8) << j;
+            }
+            assert_eq!(head5, 10, "Q{i}: custom head bits (01010)");
+            assert_eq!(b.bit_long().unwrap(), 3, "Q{i}: three comparison records");
+            assert_eq!(b.bits_value(7).unwrap(), *head_marker, "Q{i}: head marker");
+            for (record, (real, num, open, close, code, joint, tail)) in records.iter().enumerate() {
+                let header = if *real {
+                    format!("001{:08b}{}000", 0x50u8, "0".repeat(12))
+                } else {
+                    format!("111{:08b}{:08b}{}000", 0xffu8, 0xffu8, "0".repeat(4))
+                };
+                let mut bits_read = String::new();
+                for _ in 0..26 {
+                    bits_read.push(if b.bit().unwrap() { '1' } else { '0' });
+                }
+                assert_eq!(bits_read, header, "Q{i} record {record}: header");
+                assert_eq!(b.bit().unwrap(), *num, "Q{i} record {record}: number bit");
+                assert_eq!((b.bit().unwrap(), b.bit().unwrap()), (*open, *close), "Q{i} record {record}: parentheses");
+                assert_eq!(b.bits_value(8).unwrap(), *code, "Q{i} record {record}: comparison code");
+                assert_eq!(b.bits_value(8).unwrap(), *joint, "Q{i} record {record}: joint");
+                assert_eq!(b.bits_value(7).unwrap(), *tail, "Q{i} record {record}: tail marker");
+            }
+            // The leaves: one per real comparison (the first and the
+            // second), seven zero bits between, none after the last.
+            let mut got = String::new();
+            while b.pos < end {
+                got.push(if b.bit().unwrap() { '1' } else { '0' });
+            }
+            let leaf = |c: u8| format!("001010100000000000000000001010001001101{:08b}", c);
+            let expected = if i == 0 { leaf(*cst) } else { format!("{}0000000{}", leaf(2), leaf(*cst)) };
+            assert_eq!(got, expected, "Q{i}: leaf section");
+        }
     }
 
     /// A case-sensitive query sets the statement's flag and matches case
