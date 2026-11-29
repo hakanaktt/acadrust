@@ -238,6 +238,25 @@ fn assert_named(versions: &[DxfVersion], kinds: &[Kind], names: Names) {
     }
 }
 
+/// A book colour whose index field is a colour index carries no names and
+/// reads as it always did: an index (5), ByLayer (0x0100, the bit that also
+/// flags a colour name) and None (0x0101).
+#[test]
+fn a_book_color_with_a_color_index_reads_as_before() {
+    let cases = [
+        (INDEX, Color::from_index(INDEX as i16)),
+        (0x0100, Color::ByLayer),
+        (0x0101, Color::None),
+    ];
+    for version in [DxfVersion::AC1018].into_iter().chain(R2007_PLUS) {
+        for kind in [Kind::Line, Kind::Text] {
+            for (index, color) in cases {
+                assert_read(version, BOOK_COLOR | index, Names::Text, kind, color);
+            }
+        }
+    }
+}
+
 #[test]
 fn r2004_book_color_names_in_the_main_stream_are_read() {
     assert_named(

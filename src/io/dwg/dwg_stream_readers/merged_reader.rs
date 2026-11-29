@@ -17,7 +17,9 @@
 //!
 //! Based on the reference `DwgMergedReader`.
 
-use crate::io::dwg::dwg_stream_readers::bit_reader::DwgBitReader;
+use crate::io::dwg::dwg_stream_readers::bit_reader::{
+    en_color_names, DwgBitReader, EN_BOOK_NAME, EN_COLOR_NAME,
+};
 use crate::io::dwg::dwg_version::DwgVersion;
 use crate::types::{Color, DxfVersion, Vector2, Vector3};
 
@@ -456,8 +458,33 @@ impl DwgMergedReader {
         }
         color
     }
+    /// Read an entity color (ENC), and past the colour name and book name a
+    /// DBCOLOR reference flags, so the fields after the colour are read from
+    /// their place. The names are not kept.
     pub fn read_en_color(&mut self) -> (Color, crate::types::Transparency, bool) {
-        self.main.read_en_color()
+        let (word, color, has_book) = self.main.read_en_color_value();
+        let names = en_color_names(word);
+        for flag in [EN_COLOR_NAME, EN_BOOK_NAME] {
+            if names & flag != 0 {
+                self.read_en_color_name();
+            }
+        }
+        (color, self.main.read_en_transparency(word), has_book)
+    }
+
+    /// One name of a DBCOLOR reference: variable text, except in an R2007+
+    /// record without a string stream, where it can only be 8-bit text in the
+    /// main stream.
+    fn read_en_color_name(&mut self) -> String {
+        if self
+            .text
+            .as_ref()
+            .is_some_and(|text| !text.has_text_stream())
+        {
+            self.main.read_legacy_text()
+        } else {
+            self.read_variable_text()
+        }
     }
     pub fn read_color_by_index(&mut self) -> Color {
         self.main.read_color_by_index()
