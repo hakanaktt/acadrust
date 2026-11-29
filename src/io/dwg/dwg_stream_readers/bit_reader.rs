@@ -12,6 +12,26 @@ use crate::io::dwg::dwg_version::DwgVersion;
 use crate::types::{Color, DxfVersion, Transparency, Vector2, Vector3};
 use std::sync::Arc;
 
+/// R2004+ ENC colour word of a DBCOLOR reference (0x4000): a colour name
+/// follows the word as text, like the name the CMC colour byte flags with
+/// `& 1` (ODA §2.11 documents that flag for CMC only). See [`en_color_names`].
+pub(crate) const EN_COLOR_NAME: u16 = 0x0100;
+/// R2004+ ENC colour word of a DBCOLOR reference: a book name follows the word
+/// (after the colour name, if any), like the CMC colour byte's `& 2`.
+pub(crate) const EN_BOOK_NAME: u16 = 0x0200;
+
+/// The names an R2004+ ENC colour word says follow it: [`EN_COLOR_NAME`] and
+/// [`EN_BOOK_NAME`] of a DBCOLOR reference (0x4000). The two bits also lie in
+/// the colour index field, so a word whose low 13 bits are a colour index
+/// (0 to 257; ByLayer is 0x0100 and None 0x0101) says none follow.
+pub(crate) fn en_color_names(word: u16) -> u16 {
+    if word & 0x4000 == 0 || word & 0x1FFF <= 257 {
+        0
+    } else {
+        word & (EN_COLOR_NAME | EN_BOOK_NAME)
+    }
+}
+
 /// Bit-level reader for the DWG binary format.
 ///
 /// Reads bits from a byte buffer using MSB-first packing within each byte.
@@ -918,20 +938,31 @@ impl DwgBitReader {
                 decode_mif(String::from_utf16_lossy(&utf16).replace('\0', ""))
             }
         } else {
-            // Pre-R2007: BS length + encoded bytes
-            let length = self.read_bit_short();
-            if length <= 0 {
-                return String::new();
-            }
-            let bytes = self.read_bytes(length as usize);
-            let (decoded, _, _) = self.encoding.decode(&bytes);
-            // Legacy strings may embed CIF \U+XXXX escapes for characters
-            // outside the code page — decode them into Unicode chars.
-            crate::io::dxf::code_page::decode_legacy_escapes_in(
-                &decoded.replace('\0', ""),
-                self.encoding,
-            )
+            self.read_legacy_text()
         }
+    }
+
+    /// Read 8-bit text (T): BS length + bytes in the drawing's code page, the
+    /// form of variable text before R2007.
+    pub(crate) fn read_legacy_text(&mut self) -> String {
+        let length = self.read_bit_short();
+        if length <= 0 {
+            return String::new();
+        }
+        let bytes = self.read_bytes(length as usize);
+        let (decoded, _, _) = self.encoding.decode(&bytes);
+        // Legacy strings may embed CIF \U+XXXX escapes for characters
+        // outside the code page — decode them into Unicode chars.
+        crate::io::dxf::code_page::decode_legacy_escapes_in(
+            &decoded.replace('\0', ""),
+            self.encoding,
+        )
+    }
+
+    /// Whether this reader has a separate R2007+ string stream to read text
+    /// from.
+    pub(crate) fn has_text_stream(&self) -> bool {
+        self.text_stream_pos >= 0
     }
 
     /// Read variable text without poisoning the stream when an optional value
@@ -1042,10 +1073,22 @@ impl DwgBitReader {
     /// specification: the packed color is BL, and a DBCOLOR reference suppresses
     /// that BL. Transparency follows the packed color when both are present.
     /// The caller reads the optional DBCOLOR handle from the handle stream.
+    ///
+    /// This reader does not read the colour-book names a DBCOLOR reference
+    /// can flag ([`en_color_names`]): they are text, which R2007+ records keep
+    /// in a separate stream. `DwgMergedReader::read_en_color` reads them.
     pub fn read_en_color(&mut self) -> (Color, Transparency, bool) {
+        let (word, color, has_book) = self.read_en_color_value();
+        (color, self.read_en_transparency(word), has_book)
+    }
+
+    /// The colour part of an ENC record: the R2004+ colour word (0 before
+    /// R2004), the colour, and whether it refers to a DBCOLOR. The name flags
+    /// a word carries ([`en_color_names`]) are not part of its colour index.
+    pub(crate) fn read_en_color_value(&mut self) -> (u16, Color, bool) {
         let word = self.read_bit_short();
         if self.dxf_version < DxfVersion::AC1018 {
-            return (Color::from_index(word), Transparency::BY_LAYER, false);
+            return (0, Color::from_index(word), false);
         }
 
         let word = word as u16;
@@ -1060,15 +1103,22 @@ impl DwgBitReader {
                 0xC8 => Color::None,
                 _ => Color::from_true_color_value(packed as i32),
             }
+        } else if has_book {
+            Color::from_index((word & 0x1FFF & !en_color_names(word)) as i16)
         } else {
             Color::from_index((word & 0x1FFF) as i16)
         };
-        let transparency = if word & 0x2000 != 0 {
+        (word, color, has_book)
+    }
+
+    /// The transparency of an ENC record, present when its colour word has
+    /// 0x2000; it follows the colour.
+    pub(crate) fn read_en_transparency(&mut self, word: u16) -> Transparency {
+        if word & 0x2000 != 0 {
             Transparency::from_alpha_value(self.read_bit_long() as u32)
         } else {
             Transparency::BY_LAYER
-        };
-        (color, transparency, has_book)
+        }
     }
 
     /// Read a color by index (BS → Color).
