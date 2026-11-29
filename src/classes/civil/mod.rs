@@ -1639,12 +1639,17 @@ impl ArchObject {
     /// at all — the `BL 0x80000001` gate word never occurs in the
     /// record; after the elevation-point table (whose entries carry the
     /// parcel-site point form 15) the container lists interaction
-    /// records (kind 0 elements, frames unmapped) and the walk refuses
-    /// there: Labels-Parcels `Site` (54 parcels), Parcel-1C/1D/2A/2B/2C.
-    /// The stored pieces' geometry agrees with the lot lines' own
-    /// coordinates (56 bit-exact coordinate hits against the
-    /// Parcel-2C manifest), so the graph's absence is a recorded form,
-    /// not missing data.
+    /// records (kind 0 elements) and the walk refuses there:
+    /// Labels-Parcels `Site` (54 parcels), Parcel-1C/1D/2A/2B/2C. Each
+    /// record opens `BL id, BL 0, BL id, BL piece` — one per lot line,
+    /// `id` the graph containers' edge id in the same slot order, and
+    /// `piece` the settings tree's command node the piece is attributed
+    /// to (see [`topology::INTERACTION_PIECE_NODES`]; the tail of the
+    /// record, its `0xC0DE0127` marker and raw coordinate doubles
+    /// included, is unmapped). The stored pieces' geometry agrees with
+    /// the lot lines' own coordinates (56 bit-exact coordinate hits
+    /// against the Parcel-2C manifest), so the graph's absence is a
+    /// recorded form, not missing data.
     pub fn feature_line_topology(&self) -> Option<Topology> {
         if !self.dxf_name.eq_ignore_ascii_case("AECC_FEATURE_STYLE") {
             return None;
