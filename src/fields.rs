@@ -3036,7 +3036,7 @@ impl CadDocument {
                 // The text sits where its alignment puts it inside the margins:
                 // the cell's, column's or row's own, else the table style's.
                 let side = |p: P, of: fn(&crate::entities::table::CellStyle) -> f64, table: f64| {
-                    styled(p).map(of).filter(|m| *m > 0.0).unwrap_or(table)
+                    styled(p).map(of).filter(|m| *m >= 0.0).unwrap_or(table)
                 };
                 let left = side(P::MARGIN_LEFT, |s| s.margin_left, margin);
                 let right = side(P::MARGIN_RIGHT, |s| s.margin_right, margin);
