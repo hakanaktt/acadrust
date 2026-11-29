@@ -286,6 +286,54 @@ pub(super) fn group_point_kinds(data: &[u8], start: usize, end: usize) -> Option
     Some(kinds)
 }
 
+/// One geometry point reference of a geometry point label group's
+/// labels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct GeometryPointRef {
+    /// The geometry point's index (key `0x0100D61E`).
+    pub index: i32,
+    /// The label-set property id the label is anchored to (key
+    /// `0x0100D068`). The corpus carries `0x0200D004`, `0x0200D005`,
+    /// `0x0400D053` and `0x0400D054` only: the two curve point types get
+    /// two labels each (a `0x0400D053` with flag 0 and a `0x0400D054`
+    /// with flag 1), the two end types one label each (`0x0200D004` /
+    /// `0x0200D005`, which label swaps which point per drawing).
+    pub property: u32,
+    /// The 0/1 value of the label's double key `0x0200D61D`: 0 on a
+    /// `D004`/`D053` label, 1 on a `D005`/`D054` label.
+    pub flag: f64,
+}
+
+/// The labels' geometry point references of a geometry point label
+/// group, in record order (the point-index `0x0100D61E`, property-id
+/// `0x0100D068` and flag `0x0200D61D` keys, the keys the #733 round left
+/// unnamed). Labels that carry none of the keys are skipped.
+pub(super) fn geometry_point_refs(data: &[u8], start: usize, end: usize) -> Option<Vec<GeometryPointRef>> {
+    const POINT_INDEX: u32 = 0x0100_D61E;
+    const PROPERTY_ID: u32 = 0x0100_D068;
+    const FLAG: u32 = 0x0200_D61D;
+    Some(
+        labels(data, start, end)?
+            .iter()
+            .filter_map(|label| {
+                let mut index = None;
+                let mut property = None;
+                let mut flag = 0.0;
+                for (k, v, _) in &label.keys {
+                    match (*k, v) {
+                        (POINT_INDEX, KeyValue::Long(i)) => index = Some(*i),
+                        (PROPERTY_ID, KeyValue::Long(p)) => property = Some(*p as u32),
+                        (FLAG, KeyValue::Double(d)) => flag = *d,
+                        _ => {}
+                    }
+                }
+                Some(GeometryPointRef { index: index?, property: property?, flag })
+            })
+            .collect(),
+    )
+}
+
 /// Where a single station elevation or profile projection label is
 /// anchored, from its settings: [`settings`], BD x, BD y, 3 bits, then
 /// (profile projection labels) BL 80, BL 80, BL 0x04BE0000.
@@ -1051,5 +1099,57 @@ const STATION_CAPTURES: &[StationCapture] = &[
             }
             assert_eq!(labelled_entity_ids(&data, start, end), Some(Vec::new()));
         }
+    }
+
+    /// The geometry point references the labels carry, pinned across the
+    /// corpus: every six-label group matches one of the two signatures
+    /// (the 31 standard records; Assembly-2a/2b/2c, where the two end
+    /// types' labels swap their property ids), the zero-label groups
+    /// carry none. Curve point types 2 and 4 get two labels each (a
+    /// `D053` with flag 0, a `D054` with flag 1); the end types 1 and 5
+    /// one label each (`D004`/`D005`).
+    #[test]
+    fn geometry_point_label_refs_pin() {
+        const CURVE: [(i32, u32, f64); 4] = [
+            (2, 0x0400_D053, 0.0),
+            (2, 0x0400_D054, 1.0),
+            (4, 0x0400_D053, 0.0),
+            (4, 0x0400_D054, 1.0),
+        ];
+        const ENDS: [(i32, u32, f64); 2] = [(1, 0x0200_D004, 0.0), (5, 0x0200_D005, 1.0)];
+        // the swapped form keeps each property id's flag: `D004` carries
+        // flag 0 and `D005` flag 1 on whichever point type they label.
+        const ENDS_SWAPPED: [(i32, u32, f64); 2] = [(1, 0x0200_D005, 1.0), (5, 0x0200_D004, 0.0)];
+        let mut standard = 0;
+        let mut swapped = 0;
+        let mut empty = 0;
+        for cap in STATION_CAPTURES.iter().filter(|c| c.dxf == "AECC_VALIGNMENT_HAGEOMPOINT_LABEL_GROUP") {
+            let data = hex_bytes(cap.raw);
+            let (start, end) = (cap.offset, cap.offset + cap.bits);
+            let mut refs: Vec<(i32, u32, f64)> = geometry_point_refs(&data, start, end)
+                .expect("reads")
+                .into_iter()
+                .map(|r| (r.index, r.property, r.flag))
+                .collect();
+            refs.sort_by(|a, b| (a.0, a.1, a.2.total_cmp(&b.2)).cmp(&(b.0, b.1, b.2.total_cmp(&a.2))));
+            if refs.is_empty() {
+                empty += 1;
+                assert_eq!(cap.labels, 0, "{} {}", cap.file, cap.handle);
+                continue;
+            }
+            let mut expected: Vec<(i32, u32, f64)> = Vec::new();
+            let swapped_file = cap.file.starts_with("Assembly-2");
+            expected.extend_from_slice(&CURVE);
+            expected.extend_from_slice(if swapped_file { &ENDS_SWAPPED } else { &ENDS });
+            expected.sort_by(|a, b| (a.0, a.1, a.2.total_cmp(&b.2)).cmp(&(b.0, b.1, b.2.total_cmp(&a.2))));
+
+            assert_eq!(refs, expected, "{} {}", cap.file, cap.handle);
+            if swapped_file {
+                swapped += 1;
+            } else {
+                standard += 1;
+            }
+        }
+        assert_eq!((standard, swapped, empty), (31, 3, 9));
     }
 }
