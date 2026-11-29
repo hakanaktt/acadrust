@@ -721,6 +721,12 @@ fn add_surface(doc: &mut CadDocument, props: &SurfaceProperties, definitions: &[
     write_surface(doc, common, &props.name, &props.description, definitions, auto_rebuild, &tin, &hidden, snapshot.as_ref().map(|(t, h)| (t, h.as_slice())), style)
 }
 
+/// Adds a TIN surface whose stored triangulation is `triangles` over
+/// `vertices`, as given (not re-triangulated).
+pub fn add_tin_surface_from_triangles(_doc: &mut CadDocument, _name: &str, _vertices: &[Vector3], _triangles: &[[usize; 3]], _hidden: &[bool], _layer: Option<&str>) -> Result<Handle, DxfError> {
+    Err(invalid("not implemented"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -972,5 +978,165 @@ mod tests {
                 assert_eq!(a.tin_snapshot().unwrap().triangles.len(), 0);
             }
         }
+    }
+
+    /// The surface `h` of `doc` read back through a DWG round trip.
+    fn read_back(doc: &CadDocument, h: Handle, tag: &str) -> (crate::classes::civil::TinSurface, Option<crate::classes::civil::TinSurface>) {
+        let path = std::env::temp_dir().join(format!("civil-tin-{tag}-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        let _ = std::fs::remove_file(&path);
+        let Some(crate::entities::EntityType::Extended(x)) = back.get_entity(h) else { panic!() };
+        let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+        (a.tin_surface().unwrap(), a.tin_snapshot())
+    }
+
+    /// The visible triangles as sorted plan-position triples, any rotation.
+    fn drawn_set(tin: &crate::classes::civil::TinSurface) -> std::collections::BTreeSet<[(u64, u64, u64); 3]> {
+        tin.visible_triangles()
+            .map(|t| {
+                let mut k = t.map(|p| (p.x.to_bits(), p.y.to_bits(), p.z.to_bits()));
+                k.sort();
+                k
+            })
+            .collect()
+    }
+
+    fn given_set(vertices: &[Vector3], triangles: &[[usize; 3]], hidden: &[bool]) -> std::collections::BTreeSet<[(u64, u64, u64); 3]> {
+        triangles
+            .iter()
+            .zip(hidden)
+            .filter(|(_, h)| !**h)
+            .map(|(t, _)| {
+                let mut k = t.map(|i| (vertices[i].x.to_bits(), vertices[i].y.to_bits(), vertices[i].z.to_bits()));
+                k.sort();
+                k
+            })
+            .collect()
+    }
+
+    /// Every edge has the triangle across it as its neighbour, except the
+    /// four edges of the bounding corners' rectangle: the stored
+    /// triangulation covers the rectangle with no gap.
+    fn assert_covers_the_corners(tin: &crate::classes::civil::TinSurface) {
+        let mut by_edge = std::collections::HashMap::new();
+        for (t, tri) in tin.triangles.iter().enumerate() {
+            for k in 0..3 {
+                assert!(by_edge.insert((tri.vertices[k], tri.vertices[(k + 1) % 3]), t as i32).is_none(), "an edge is used twice in one direction");
+            }
+        }
+        let mut hull = 0;
+        for tri in &tin.triangles {
+            for k in 0..3 {
+                let (a, b) = (tri.vertices[k], tri.vertices[(k + 1) % 3]);
+                let across = *by_edge.get(&(b, a)).unwrap_or(&-1);
+                assert_eq!(tri.neighbors[k], across);
+                if across == -1 {
+                    assert!(a < 4 && b < 4, "a hull edge off the corner rectangle");
+                    hull += 1;
+                }
+            }
+            let [a, b, c] = tri.vertices.map(|v| tin.vertices[v as usize].position);
+            assert!(orient(a, b, c) > 0.0, "a triangle is not counter-clockwise");
+        }
+        assert_eq!(hull, 4);
+        // Triangles that use a corner are hidden.
+        assert!(tin.triangles.iter().filter(|t| t.vertices.iter().any(|v| *v < 4)).all(|t| t.flags & 1 != 0));
+    }
+
+    /// A surface given by its triangles keeps them exactly, even where the
+    /// Delaunay triangulation of its points would choose the other
+    /// diagonal; the snapshot holds the same triangulation, so a rebuild
+    /// starts from the given triangles.
+    #[test]
+    fn given_triangles_are_kept_exactly() {
+        let mut doc = drawing();
+        // A flat rhombus: Delaunay takes the short diagonal (1-3), the
+        // given surface the long one (0-2).
+        let v = [Vector3::new(0.0, 0.0, 1.0), Vector3::new(10.0, -1.0, 2.0), Vector3::new(20.0, 0.0, 3.0), Vector3::new(10.0, 1.0, 4.0)];
+        let t = [[0, 1, 2], [0, 2, 3]];
+        let h = add_tin_surface_from_triangles(&mut doc, "FSL", &v, &t, &[false, false], None).unwrap();
+        let (tin, snapshot) = read_back(&doc, h, "faces");
+        assert_eq!(drawn_set(&tin), given_set(&v, &t, &[false, false]));
+        assert_eq!(tin.vertices.len(), 4 + v.len());
+        assert_covers_the_corners(&tin);
+        let snapshot = snapshot.expect("a snapshot");
+        assert_eq!(snapshot.vertices, tin.vertices);
+        assert_eq!(snapshot.triangles, tin.triangles);
+    }
+
+    /// A non-convex surface with a hole and a triangle given hidden: the
+    /// drawn set is the visible given triangles; the given hidden one
+    /// stays in the triangulation, hidden; the fill around the surface
+    /// and in the hole is hidden.
+    #[test]
+    fn holes_and_hidden_triangles_are_kept() {
+        let mut doc = drawing();
+        // A 3 x 3 grid of unit cells, 4 x 4 vertices; the middle cell is a
+        // hole (no faces) and the top-right cell is missing (non-convex).
+        let v: Vec<Vector3> = (0..4).flat_map(|j| (0..4).map(move |i| Vector3::new(i as f64 * 5.0, j as f64 * 5.0, (i * j) as f64))).collect();
+        let at = |i: usize, j: usize| j * 4 + i;
+        let mut t = Vec::new();
+        for j in 0..3 {
+            for i in 0..3 {
+                if (i, j) == (1, 1) || (i, j) == (2, 2) {
+                    continue;
+                }
+                t.push([at(i, j), at(i + 1, j), at(i + 1, j + 1)]);
+                t.push([at(i, j), at(i + 1, j + 1), at(i, j + 1)]);
+            }
+        }
+        let mut hidden = vec![false; t.len()];
+        hidden[0] = true;
+        let h = add_tin_surface_from_triangles(&mut doc, "EG", &v, &t, &hidden, None).unwrap();
+        let (tin, _) = read_back(&doc, h, "holes");
+        assert_eq!(drawn_set(&tin), given_set(&v, &t, &hidden));
+        assert_covers_the_corners(&tin);
+        // The given hidden triangle is stored, hidden.
+        let key = |p: Vector3| (p.x.to_bits(), p.y.to_bits());
+        let want: std::collections::BTreeSet<_> = t[0].iter().map(|i| key(v[*i])).collect();
+        assert!(tin.triangles.iter().any(|tr| tr.flags & 1 != 0 && tr.vertices.iter().map(|i| key(tin.vertices[*i as usize].position)).collect::<std::collections::BTreeSet<_>>() == want));
+        // Nothing visible inside the hole.
+        assert!(!tin.visible_triangles().any(|tr| {
+            let (x, y) = ((tr[0].x + tr[1].x + tr[2].x) / 3.0, (tr[0].y + tr[1].y + tr[2].y) / 3.0);
+            x > 5.0 && x < 10.0 && y > 5.0 && y < 10.0
+        }));
+    }
+
+    /// Points no triangle uses are left out; the indices of the triangles
+    /// follow.
+    #[test]
+    fn unused_points_are_left_out() {
+        let mut doc = drawing();
+        let v = [Vector3::new(99.0, 99.0, 0.0), Vector3::new(0.0, 0.0, 0.0), Vector3::new(10.0, 0.0, 1.0), Vector3::new(50.0, 50.0, 0.0), Vector3::new(0.0, 10.0, 2.0)];
+        let t = [[1, 2, 4]];
+        let h = add_tin_surface_from_triangles(&mut doc, "S", &v, &t, &[false], None).unwrap();
+        let (tin, _) = read_back(&doc, h, "unused");
+        assert_eq!(tin.vertices.len(), 4 + 3);
+        assert_eq!(drawn_set(&tin), given_set(&v, &t, &[false]));
+        assert_covers_the_corners(&tin);
+    }
+
+    /// Bad input is refused and adds nothing.
+    #[test]
+    fn bad_triangles_are_refused() {
+        let v = [Vector3::new(0.0, 0.0, 0.0), Vector3::new(10.0, 0.0, 1.0), Vector3::new(0.0, 10.0, 2.0), Vector3::new(10.0, 10.0, 3.0), Vector3::new(5.0, 0.0, 9.0), Vector3::new(0.0, 0.0, 5.0)];
+        let refused = |t: &[[usize; 3]], hidden: &[bool]| {
+            let mut doc = drawing();
+            let before = doc.entities().count();
+            let r = add_tin_surface_from_triangles(&mut doc, "S", &v, t, hidden, None);
+            assert_eq!(doc.entities().count(), before);
+            r.is_err()
+        };
+        assert!(refused(&[], &[]), "no triangles");
+        assert!(refused(&[[0, 1, 2]], &[]), "hidden flags do not match");
+        assert!(refused(&[[0, 1, 7]], &[false]), "index out of range");
+        assert!(refused(&[[0, 2, 1]], &[false]), "clockwise");
+        assert!(refused(&[[0, 4, 1]], &[false]), "degenerate");
+        assert!(refused(&[[0, 1, 2], [0, 1, 3]], &[false, false]), "overlapping triangles");
+        assert!(refused(&[[0, 1, 2], [5, 1, 2]], &[false, false]), "two points at one plan position");
+        let nan = [Vector3::new(f64::NAN, 0.0, 0.0), v[1], v[2]];
+        let mut doc = drawing();
+        assert!(add_tin_surface_from_triangles(&mut doc, "S", &nan, &[[0, 1, 2]], &[false], None).is_err(), "not finite");
     }
 }
