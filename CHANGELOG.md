@@ -2,6 +2,34 @@
 
 ### Unreleased
 
+### 0.6.9
+
+- **Display compiler and renderer (`render`, feature `render`)** - `compile`
+  turns a `CadDocument` into a camera-independent `Scene`, resolving visual
+  style, layer colour, linetype, and block inserts. Every built-in AutoCAD
+  visual style has a recipe in `StandardVisualStyle`; viewport render modes
+  and named `VisualStyle` objects select them. `Renderer` draws the scene
+  with wgpu, natively and in WebAssembly. ACIS solids, regions, bodies, and
+  surfaces are faceted from their B-rep, including trimmed curved surfaces.
+  Text whose SHX or TrueType file is missing is drawn with the built-in
+  single-stroke font `acadrust.shx` (`assets/fonts`).
+- **GLB export (`io::export::gltf`, feature `export`)** - `export_document`
+  writes the lit fills of a compiled scene (solids, regions, bodies,
+  surfaces, meshes, polyface and polygon meshes) as binary glTF 2.0: one
+  material per layer, colour, and opacity, metre units, Y up, box-projected
+  UVs, and an `ExportReport` of every dropped or fallback entity.
+  `GlbOptions::material_xdata` names materials after a string in the given
+  XDATA applications (`extras.xdataMaterial`, `extras.xdataMaterialSource`).
+  `export_document_by_entity` and `assemble_glb` build node trees, and
+  `split` cuts a fused solid into members along planes.
+- **`dwg2glb`, `render_view`, and `solidtoglb` examples** - `dwg2glb`
+  converts a drawing or a folder of drawings to GLB with a JSON report per
+  drawing; `render_view` is a native pan-and-zoom viewer with entity
+  picking; `solidtoglb` assembles a hardware library's part drawings into
+  one GLB per product variant, with optional member split rules.
+- **Browser viewer (`web/`)** - A WebAssembly harness for the renderer that
+  uses the same compile and draw path as the native viewer. It is not
+  published.
 - **Interchange scene (`io::interchange`, feature `import`)** - A neutral
   mesh scene (named nodes in a hierarchy, shared meshes with normals, UVs,
   and material groups, PBR materials, unit and up axis) read straight from

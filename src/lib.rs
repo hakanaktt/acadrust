@@ -28,10 +28,12 @@
 //! | `parallel` | Yes | Rayon parallelism for native DWG reading and writing. |
 //! | `serde` | No | Enables `serde::Serialize` and `serde::Deserialize` implementations. |
 //! | `import` | No | Enables STL, COLLADA, OBJ, glTF/GLB, and FBX importers. |
+//! | `render` | No | Enables the display compiler and wgpu renderer (`render`). |
+//! | `export` | No | Enables GLB export of 3D solids and meshes (`io::export`); implies `render`. |
 //!
 //! ```toml
 //! [dependencies]
-//! acadrust = { version = "0.6.8", features = ["serde", "import"] }
+//! acadrust = { version = "0.6.9", features = ["serde", "import"] }
 //! ```
 //!
 //! Use `default-features = false` to omit acadrust's Rayon dependency and run
@@ -39,7 +41,7 @@
 //!
 //! ```toml
 //! [dependencies]
-//! acadrust = { version = "0.6.8", default-features = false }
+//! acadrust = { version = "0.6.9", default-features = false }
 //! ```
 //!
 //! Cargo features are additive, so another dependency can enable `parallel`.
