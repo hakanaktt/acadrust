@@ -994,20 +994,43 @@ impl ArchEntityData {
         bits.bit_long()
     }
 
-    /// Name and description of a feature line.
+    /// Name and description of a feature line. Records the application
+    /// itself left unnamed read `("", "")` — the name slot is genuinely
+    /// empty there, not a missed read: the corpus's 30
+    /// `AECC_FEATURE_LINE` records (Grading-3/3A/4/5/6/7/8,
+    /// Assembly-3a) all keep one text form
+    ///
+    /// ```text
+    /// "AeccImpFeatureLine", description, second reserved text, name
+    /// ```
+    ///
+    /// with both middle texts empty on every record and the name empty
+    /// on 25 of them (Grading-3A's 12, Grading-3's "ABC 1"/"ABC
+    /// 2"/"CDEF 1", Assembly-3a's "Existing Road EOP" and Grading-6's
+    /// line are the named five); the text stream holds exactly these
+    /// four strings, so nothing is left unread. Which of the two middle
+    /// slots carries the description and which a created-by name the
+    /// corpus cannot tell — both empty throughout (the record precedents
+    /// that do carry a created-by name — the surface's, the alignment's —
+    /// store it before the name too, never after).
     pub fn feature_line_name(&self) -> Option<(String, String)> {
         if self.dxf_name != "AECC_FEATURE_LINE" {
             return None;
         }
-        // The class name, the description twice, then the name; without a
-        // description only the name.
+        // The record opens with its schema's class name (as
+        // [`Self::face_name`] gates on "AeccImpFace"); past it the
+        // description, the second reserved text, and the name sit in
+        // fixed slots. A record without the class-name head, or with an
+        // empty name slot, reads as unnamed — never a scan past the
+        // slots.
         let strings = self.decode().strings;
-        let texts: Vec<&String> = strings.iter().skip(1).filter(|s| !s.is_empty()).collect();
-        Some(match texts.as_slice() {
-            [description, _, name, ..] => ((*name).clone(), (*description).clone()),
-            [name] => ((*name).clone(), String::new()),
-            _ => (String::new(), String::new()),
-        })
+        (strings.first().map(String::as_str) == Some("AeccImpFeatureLine"))
+            .then(|| {
+                (
+                    strings.get(3).cloned().unwrap_or_default(),
+                    strings.get(1).cloned().unwrap_or_default(),
+                )
+            })
     }
 
     /// Name and description of a site or parcel (`AECC_PARCEL`).
