@@ -42,6 +42,19 @@
 //! references (see `add_grading_minimal`), so [`add_grading_group_named`]
 //! writes the empty-membership group — the state the application's own
 //! create-empty flow stores (Grading-6.dwg's `Grading Group 1`).
+//!
+//! Adopted in the reference application end to end (2026-11-29, Civil 3D
+//! 2027): the written records open without a message, audit 0 null-or-
+//! erased references, and both records load as first-class managed
+//! `AeccDbGradingGroup`s (`IsAProxy=False`, the group's name readable
+//! through the API verbatim). One application save keeps the head name
+//! tag's flag bit, the texts, the null parcel slot and the tree's member
+//! triple, renumbers the name tag (1 → 11014 in the leg; the tree's
+//! member entry and the group head keep agreeing) and normalizes the
+//! create-form body — the byte-form word becomes 0x40, the `BL 0x80`
+//! word and its terminator are folded into a longer zero run, giving the
+//! application's 195-bit empty-group resave form (the reader's
+//! adopted-form fixture).
 
 use super::super::bits::Bits;
 use super::support::*;

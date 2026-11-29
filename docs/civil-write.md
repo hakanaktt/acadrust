@@ -4052,6 +4052,16 @@ positive one no record of the drawing uses; the tree's member entry and
 the group head carry the same tag). Member gradings stay unwritten: no
 writer of this crate produces a grading with verified references (§3p).
 
+Adopted end to end (2026-11-29, the leg the writer shipped with): open
+without a message, audit 0, both records managed `AeccDbGradingGroup`s
+with the group's name readable through the API verbatim; one
+application save renumbers the name tag (the tree's entry and the group
+head keep agreeing) and normalizes the create-form body to the
+application's 195-bit empty-group resave form (byte-form 0x40 word,
+longer zero run, same class tail — the reader's adopted-form fixture).
+The head flag bit, texts, parcel slot and tree member triple survive
+the save unchanged.
+
 ## 3p. The minimal grading entity (the adopt-test writer)
 
 `add_grading_minimal` writes an `AECC_GRADING` entity whose unmapped
