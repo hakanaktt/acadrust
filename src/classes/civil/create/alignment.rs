@@ -1329,6 +1329,17 @@ pub(super) fn write_alignment_of(doc: &mut CadDocument, common: EntityCommon, na
     if !(1..256).contains(&edge) {
         return Err(invalid("the alignment's edge id is out of range"));
     }
+    // The application's stored record keeps every element id inside a byte
+    // (every recorded alignment stays at or under 71; the writer's own
+    // app-verified ceiling is the 8-bit form, id 255). A chain whose ids
+    // leave that form is written as a record the application erases on
+    // load — the audit reports it as a null-or-erased reference, and a
+    // 256-id chain leaves the open itself stuck — so it is refused here
+    // instead (the Quantities-6 "Existing Road - Southeast" best-fit
+    // source walk, whose 746 stroked segments the application discarded).
+    if elements.iter().any(|e| e.id > 255) {
+        return Err(invalid("the alignment's element ids must stay in 1..=255 (the application's stored record); a longer chain is a record the application erases"));
+    }
     let curves = elements.iter().filter(|e| !matches!(e.kind, AlignmentElementKind::FixedLine { .. })).count();
     let first_id = elements.iter().map(|e| i32::from(e.id)).min().unwrap_or(1);
     let start = offset.map_or(0.0, |o| o.range.0);
@@ -1901,6 +1912,15 @@ pub fn add_alignment_of_kind(doc: &mut CadDocument, name: &str, vertices: &[Vect
         return Err(invalid("an alignment needs one curve per inner vertex"));
     }
     let elements = elements(vertices, curves);
+    // The application's stored record keeps element ids in a byte (the
+    // rebuilt carriers verify at most 128; the recorded corpus reaches
+    // 71). A chain beyond that form is a record the application erases on
+    // load — the audit reports it as a null-or-erased reference (the
+    // Quantities-6 "Existing Road - Southeast" best-fit source walk, 746
+    // stroked segments) — so it is refused before anything is written.
+    if elements.iter().any(|e| e.id > 255) {
+        return Err(invalid("the alignment's element ids must stay in 1..=255 (the application's stored record); a longer chain is a record the application erases"));
+    }
     let path = solve(vertices, curves, &elements).ok_or_else(|| invalid("a curve has no turn or is not positive, or the curves do not fit on the lines"))?;
     let layer = layer.unwrap_or("0");
     let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
@@ -3035,5 +3055,49 @@ mod tests {
             let tolerance = if shape == SpiralShape::JapaneseCubic { 1e-4 } else { 1e-6 };
             assert!((start.x - x).abs() < tolerance, "{shape:?} {}", start.x - x);
         }
+    }
+
+    #[test]
+    fn an_element_chain_beyond_the_applications_byte_ids_is_refused() {
+        // The application's stored record keeps element ids in a byte: a
+        // rebuilt alignment whose chain leaves that form comes back as a
+        // record the application erases on load (the Quantities-6
+        // "Existing Road - Southeast" best-fit source walk — 746 stroked
+        // segments written, the application's own census kept 5 of 6 and
+        // the audit reported 1 nullOrErasedReference; a 256-id chain even
+        // left the open stuck). The writer refuses such a chain instead
+        // of writing a record the application discards; the app-verified
+        // ceiling is the 8-bit id form (the rebuilt carriers stay at or
+        // under 128 ids, the recorded corpus at 71).
+        let zigzag = |n: usize| -> (Vec<Vector2>, Vec<VertexCurve>) {
+            let vertices: Vec<Vector2> = (0..n).map(|i| Vector2::new(i as f64 * 10.0, if i % 2 == 0 { 0.0 } else { 1.0 })).collect();
+            let curves = vec![VertexCurve::None; n - 2];
+            (vertices, curves)
+        };
+        // 257 vertices = 256 segments = ids 1..=256: refused.
+        let (vertices, curves) = zigzag(257);
+        let mut doc = drawing();
+        let error = add_alignment_with_curves(&mut doc, "AL1", &vertices, &curves, None).unwrap_err();
+        assert!(error.to_string().contains("1..=255"), "{error}");
+        // 256 vertices = 255 segments = ids 1..=255: the byte's ceiling
+        // stands and round trips.
+        let (vertices, curves) = zigzag(256);
+        let mut doc = drawing();
+        let handle = add_alignment_with_curves(&mut doc, "AL1", &vertices, &curves, None).unwrap();
+        let path = std::env::temp_dir().join(format!("civil-alignment-byte-ids-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        let _ = std::fs::remove_file(&path);
+        let a = match back.get_entity(handle) {
+            Some(crate::entities::EntityType::Extended(x)) => match &x.data {
+                crate::entities::ExtendedEntityData::Arch(a) => a.clone(),
+                _ => panic!(),
+            },
+            _ => panic!(),
+        };
+        let elements = a.alignment_elements().unwrap();
+        assert_eq!(elements.len(), 255);
+        assert_eq!(elements.iter().map(|e| e.id).max(), Some(255));
+        assert_eq!(elements.iter().map(|e| e.id).min(), Some(1));
     }
 }
