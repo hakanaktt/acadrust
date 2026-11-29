@@ -130,7 +130,9 @@ fn tree_members(doc: &CadDocument, tree: Handle) -> Option<TreeMembers> {
     }
     (b.bit_long()? == 0).then_some(())?;
     let typed = o.typed_handles();
-    (typed.len() >= n && typed.last()? == &(0, 4)).then_some(())?;
+    // The members, then the null: a reference past them is no record of
+    // this form, and rewriting it would drop that reference.
+    (typed.len() == n + 1 && typed.last()? == &(0, 4)).then_some(())?;
     let members: Vec<(u32, u64)> = tags.into_iter().zip(typed[..n].iter().map(|t| t.0)).collect();
     let record = o.grading_group()?;
     let GradingGroupRecord::Tree(tree) = record else { return None };
@@ -181,7 +183,7 @@ pub fn add_grading_group_named(doc: &mut CadDocument, name: &str) -> Result<Hand
     if name.is_empty() {
         return Err(invalid("the grading group needs a name"));
     }
-    let root = ensure_civil(doc)?;
+    ensure_civil(doc)?;
     let tree = match root_node(doc, KEY_GRADING_GROUPS) {
         Some(handle) => handle,
         None => add_grading_group_tree(doc)?,
@@ -190,7 +192,6 @@ pub fn add_grading_group_named(doc: &mut CadDocument, name: &str) -> Result<Hand
         let t = tree_members(doc, tree).ok_or_else(|| invalid("the grading group tree record cannot be read"))?;
         (t.members, t.names)
     };
-    let owner = object(doc, tree).map(|o| o.owner).unwrap_or(root);
     // A fresh tag: the smallest positive one no record of the drawing uses.
     let used = used_name_tags(doc);
     let tag = (1u32..).find(|t| !used.contains(t)).ok_or_else(|| invalid("no free grading group name tag"))?;
@@ -218,7 +219,8 @@ pub fn add_grading_group_named(doc: &mut CadDocument, name: &str) -> Result<Hand
     refs.push(soft_pointer(0));
     let mut strings = vec![String::new()];
     strings.extend(names);
-    put_object(doc, "AECC_GRADING_GROUP", tree, owner, Vec::new(), |w| {
+    // The tree record keeps its owner, reactors and extension dictionary.
+    rewrite_object(doc, tree, |w| {
         w.write_bit_long(KEY_GRADING_GROUPS);
         w.write_bit_long(members.len() as i32);
         for m in &members {

@@ -600,7 +600,11 @@ pub fn add_tin_surface_with_hidden(doc: &mut CadDocument, name: &str, definition
     let snapshots: Vec<usize> = definitions.iter().enumerate().filter(|(_, d)| matches!(d.operation, TinOperation::Kind40(_))).map(|(i, _)| i).collect();
     let snapshot = match snapshots.as_slice() {
         [] => None,
-        [k] => Some(built(&resolved[..*k]).map_err(|_| invalid("a snapshot needs a surface of three or more points before it"))?),
+        [k] => {
+            let (mut tin, mut hidden) = built(&resolved[..*k]).map_err(|_| invalid("a snapshot needs a surface of three or more points before it"))?;
+            mark_hidden(&mut tin, &mut hidden, hidden_tris);
+            Some((tin, hidden))
+        }
         _ => return Err(invalid("a surface holds one snapshot")),
     };
     let layer = layer.unwrap_or("0");

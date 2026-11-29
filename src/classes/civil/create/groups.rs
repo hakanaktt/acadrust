@@ -1427,6 +1427,7 @@ fn read_custom_query(b: &mut Bits, texts: &[String], k: usize) -> Option<QueryEx
         Some((Some(a), false))
     };
     let mut terms = Vec::with_capacity(k);
+    let mut tails = Vec::with_capacity(k);
     for i in 0..k {
         let (a, empty) = header(b)?;
         let num = b.bit()?;
@@ -1436,10 +1437,16 @@ fn read_custom_query(b: &mut Bits, texts: &[String], k: usize) -> Option<QueryEx
         let tail = b.bits_value(7)?;
         (tail == 0 || tail == 31).then_some(())?;
         (tail == 0 || i + 1 < k).then_some(())?;
-        let comparison = Comparison::ALL.into_iter().find(|c| c.code().0 == code)?;
+        [0, 1, 2, 3].contains(&joint).then_some(())?;
+        // A sentinel carries no comparison code (0); it stands for the
+        // empty text's equality the writer turned into it.
+        let comparison = if empty { Comparison::Equal } else { Comparison::ALL.into_iter().find(|c| c.code().0 == code)? };
         (if empty { a.is_none() && code == 0 && !num } else { a.is_some() && num == attribute(a.unwrap()).number }).then_some(())?;
         terms.push(Term { attribute: a.unwrap_or(PointAttribute::Number), comparison, constant: QueryConstant::Number(0), joint, open, close, empty });
+        tails.push(tail);
     }
+    // The 0011111 marker sits exactly on the records a sentinel follows.
+    (0..k.saturating_sub(1)).all(|i| (tails[i] == 31) == terms[i + 1].empty).then_some(())?;
     let mut leaf = 0usize;
     for (i, t) in terms.iter_mut().enumerate() {
         if t.empty {

@@ -269,9 +269,7 @@ fn edges(data: &[u8], pos: usize, end: usize, nodes: &[(i32, Vector2, f64)]) -> 
 
 /// An edge's body after its slot tag and id: flags, the vertex run (a
 /// closed edge ends with a copy of its first vertex), the edge's
-/// elevation-point keys and the three closing lists. Shared by the
-/// shipped edges reader and the corridor-target site's single edge (see
-/// [`auto_feature_line_edge_vertices`]).
+/// elevation-point keys and the three closing lists.
 fn edge_body(bits: &mut Bits, nodes: &[(i32, Vector2, f64)]) -> Option<(Vec<TopologyVertex>, i32)> {
     // Edge flags: bit 1 marks a closed edge (a lot line around a
     // parcel), whose last vertex starts the segment back to the first.
@@ -333,33 +331,6 @@ fn edge_body(bits: &mut Bits, nodes: &[(i32, Vector2, f64)]) -> Option<(Vec<Topo
         }
     }
     Some((run, edge_flags))
-}
-
-/// The one edge of a corridor-target site container, read from the auto
-/// feature line (`AECC_AUTO_FEATURE_LINE`) that references it: the
-/// container's edges area opens `BL 1, BL 1` (Corridor-2a/2b — the
-/// form's only two samples, byte-identical), words the shipped edges
-/// grammar refuses (slots >= next free, and the slot's own edge id
-/// outside `1..next_free`), so [`topology`] returns `None` — the
-/// corridor round's named residual. From the auto feature line route the
-/// two head words are read unnamed and the single slot must carry
-/// exactly the referencing line's edge id; everything after (the edge's
-/// vertices, its elevation-point list, the three closing lists, the face
-/// list) must parse under the shipped grammars bit-exact or the read is
-/// `None` — one deterministic interpretation, total validation, no scan.
-pub(super) fn auto_feature_line_edge_vertices(data: &[u8], start: usize, end: usize, edge: i32) -> Option<Vec<TopologyVertex>> {
-    let t = elevation_keys(data, start, end)?;
-    let mut bits = Bits::new(data, elements(data, t.after, end)?, end);
-    (bits.bit_long()? as u32 == 0x8000_0001).then_some(())?;
-    let (nodes, after, _) = node_list(data, bits.pos, end)?;
-    let mut bits = Bits::new(data, after, end);
-    bits.bit_long()?;
-    bits.bit_long()?;
-    (bits.bit_long()? == 0).then_some(())?;
-    (bits.bit_long()? == edge).then_some(())?;
-    let (run, _) = edge_body(&mut bits, &nodes)?;
-    face_list(data, bits.pos, end)?;
-    Some(run)
 }
 
 /// The face list at `pos`: `BL next free id, BL count, per face {BL id,

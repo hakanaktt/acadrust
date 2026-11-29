@@ -1064,11 +1064,9 @@ pub fn feature_line_vertices(doc: &CadDocument, feature_line: Handle) -> Option<
 /// corridor-target site container — the PIs with their elevations and
 /// the bulge of the segment starting at each (see [`FeatureLineVertex`];
 /// the corridor edge is arc + 3 tangents over 5 nodes, the arc's bulge
-/// on its first vertex). The corridor container's edges head is the
-/// `BL 1, BL 1` form the general topology reader refuses, so this routes
-/// through the auto feature line's own read
-/// ([`crate::classes::civil::ArchObject::corridor_edge_vertices`])
-/// instead of [`feature_line_vertices`]'s topology route. `None` when the
+/// on its first vertex), read through the container's topology as
+/// [`feature_line_vertices`] does
+/// ([`crate::classes::civil::ArchObject::corridor_edge_vertices`]). `None` when the
 /// record is not an auto feature line, its container or edge cannot be
 /// read, or the container keeps no edge with its id.
 pub fn auto_feature_line_vertices(doc: &CadDocument, feature_line: Handle) -> Option<Vec<FeatureLineVertex>> {
@@ -1802,7 +1800,9 @@ pub fn add_parcel(doc: &mut CadDocument, site: Handle, vertices: &[Vector2], lay
 /// (every parcel's label moves into what is left of its face); the
 /// function returns the parcels made. Without a face the ring closes (the
 /// ring already lies on the site's members), no parcel is made and the
-/// error is [`add_parcel`]'s. The parcels take the site's parcel style and
+/// list is empty — the lot line is still on the site, so this is no
+/// error: an error here would leave the caller a written member it was
+/// told failed. The parcels take the site's parcel style and
 /// the drawing's default parcel area label style — the application's
 /// create-form constants the other parcel writers carry (WC64: the site
 /// "Property", its parcels "Basic").
@@ -1814,9 +1814,6 @@ pub fn add_parcel(doc: &mut CadDocument, site: Handle, vertices: &[Vector2], lay
 pub fn add_parcel_meeting(doc: &mut CadDocument, site: Handle, vertices: &[Vector2], layer: Option<&str>) -> Result<Vec<Handle>, DxfError> {
     let points: Vec<(Vector2, f64)> = vertices.iter().map(|p| (*p, 0.0)).collect();
     let (_, parcels) = add_lot_line_on(doc, site, &points, true, true, layer)?;
-    if parcels.is_empty() {
-        return Err(invalid("the lot line closes no face"));
-    }
     Ok(parcels)
 }
 

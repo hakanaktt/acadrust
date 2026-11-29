@@ -927,7 +927,9 @@ fn key_exact(bits: &mut Bits) -> Option<(u32, KeyValue)> {
         0x0E => {
             (bits.bit_short()? == 0).then_some(())?;
             let color = bits.bit_long()? as u32;
-            bits.bits_value(8)?;
+            // The CMC flags byte the writer writes as zero: a record carrying
+            // another value is no lossless decode.
+            (bits.bits_value(8)? == 0).then_some(())?;
             KeyValue::Color(color)
         }
         0x13 | 0x16 => {

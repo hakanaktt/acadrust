@@ -1526,7 +1526,7 @@ pub(super) fn write_alignment_of(doc: &mut CadDocument, common: EntityCommon, na
     // 256-id chain leaves the open itself stuck — so it is refused here
     // instead (the Quantities-6 "Existing Road - Southeast" best-fit
     // source walk, whose 746 stroked segments the application discarded).
-    if elements.iter().any(|e| e.id > 255) {
+    if elements.iter().any(|e| !(1..=255).contains(&e.id)) {
         return Err(invalid("the alignment's element ids must stay in 1..=255 (the application's stored record); a longer chain is a record the application erases"));
     }
     let curves = elements.iter().filter(|e| !matches!(e.kind, AlignmentElementKind::FixedLine { .. })).count();
@@ -2107,7 +2107,7 @@ pub fn add_alignment_of_kind(doc: &mut CadDocument, name: &str, vertices: &[Vect
     // load — the audit reports it as a null-or-erased reference (the
     // Quantities-6 "Existing Road - Southeast" best-fit source walk, 746
     // stroked segments) — so it is refused before anything is written.
-    if elements.iter().any(|e| e.id > 255) {
+    if elements.iter().any(|e| !(1..=255).contains(&e.id)) {
         return Err(invalid("the alignment's element ids must stay in 1..=255 (the application's stored record); a longer chain is a record the application erases"));
     }
     let path = solve(vertices, curves, &elements).ok_or_else(|| invalid("a curve has no turn or is not positive, or the curves do not fit on the lines"))?;

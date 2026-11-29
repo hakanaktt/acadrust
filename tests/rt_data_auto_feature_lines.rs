@@ -106,7 +106,7 @@ const CORRIDOR_CONTAINER: &str = "650084c1aa2f812a481d20320300200010083a0a808014
     c20210982a07";
 
 #[test]
-fn the_corridor_site_container_s_edges_head_stays_refused() {
+fn the_corridor_site_container_s_count_form_edges_head_reads() {
     let mut o = acadrust::classes::arch::ArchObject::new(
         "AECC_FEATURE_STYLE",
         Handle::new(0x1306),
@@ -118,7 +118,10 @@ fn the_corridor_site_container_s_edges_head_stays_refused() {
             .collect(),
     );
     o.raw_dwg_handle_bits = 75;
-    assert!(o.topology().is_none(), "the BL 1, BL 1 edges head refuses (the corridor round's named residual)");
+    // The `BL 1, BL 1` count-form head (one edge, id 3) reads through the
+    // general topology reader.
+    let topology = o.topology().expect("the count-form edges head reads");
+    assert_eq!(topology.edge_ids, vec![3]);
 }
 
 /// The corridor feature line's points: the live-API harvest (D010 bridge

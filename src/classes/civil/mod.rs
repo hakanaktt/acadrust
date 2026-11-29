@@ -1763,23 +1763,16 @@ impl ArchObject {
         topology::topology(data, start, end)
     }
 
-    /// The vertices of one edge of a corridor-target site container
-    /// (`AECC_FEATURE_STYLE`), read from the auto feature line
-    /// (`AECC_AUTO_FEATURE_LINE`) that names it: the corridor form's
-    /// edges-area head `BL 1, BL 1` (Corridor-2a/2b, the form's only two
-    /// samples) refuses [`Self::topology`], so this is the auto
-    /// feature line's own route — the two head words unnamed, the single
-    /// slot keyed by the referencing line's edge id, every following
-    /// structure validated under the shipped grammars (see
-    /// `topology::auto_feature_line_edge_vertices`). `None` when the
-    /// record is not a container, the head or graph does not read, or the
-    /// container keeps no edge with `edge`'s id.
+    /// The vertices of the edge with id `edge` in a site container
+    /// (`AECC_FEATURE_STYLE`) — the corridor-target containers an auto
+    /// feature line (`AECC_AUTO_FEATURE_LINE`) names included, whose
+    /// count-form edges head [`Self::topology`] reads. `None` when the
+    /// record is not a container, its topology does not read, or it keeps
+    /// no edge with `edge`'s id.
     pub fn corridor_edge_vertices(&self, edge: i32) -> Option<Vec<TopologyVertex>> {
-        if !self.dxf_name.eq_ignore_ascii_case("AECC_FEATURE_STYLE") {
-            return None;
-        }
-        let (data, start, end) = self.main_stream()?;
-        topology::auto_feature_line_edge_vertices(data, start, end, edge)
+        let topology = self.topology()?;
+        let index = topology.edge_ids.iter().position(|id| *id == edge)?;
+        topology.edges.into_iter().nth(index)
     }
 
     /// The feature-line topology of a site container
