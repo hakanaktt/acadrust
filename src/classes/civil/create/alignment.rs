@@ -597,6 +597,81 @@ fn curb_curve(curve: CurbReturnCurve, sweep: f64) -> Option<(Vec<Vector2>, Vec<f
     }
 }
 
+/// A road's fixed arc beside one of its line elements: the geometry a
+/// curb return's lead pieces store when the overlap reaches past the
+/// line into the arc (the application's rebuilt curb returns keep the
+/// arc's points, Intersection-Edit-Corridor NE, NW).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct LeadArc {
+    start: Vector2,
+    end: Vector2,
+    length: f64,
+    center: Vector2,
+    radius: f64,
+    /// Angle of the start point and the signed sweep (left positive).
+    angle0: f64,
+    sweep: f64,
+}
+
+impl LeadArc {
+    /// Solve from the three stored points; `None` when they do not make
+    /// a distinct arc.
+    fn of(start: Vector2, mid: Vector2, end: Vector2) -> Option<Self> {
+        let twice = |p: Vector2, q: Vector2| Vector2::new(2.0 * (q.x - p.x), 2.0 * (q.y - p.y));
+        let (m0, m1) = (twice(start, mid), twice(mid, end));
+        let den = m0.x * m1.y - m0.y * m1.x;
+        (den.abs() > 1e-12).then_some(())?;
+        let (r0, r1) = (mid.length_squared() - start.length_squared(), end.length_squared() - mid.length_squared());
+        let center = Vector2::new((r0 * m1.y - r1 * m0.y) / den, (r1 * m0.x - r0 * m1.x) / den);
+        let radius = start.distance(&center);
+        (radius > 1e-12 && radius.is_finite()).then_some(())?;
+        let angle = |p: Vector2| (p.y - center.y).atan2(p.x - center.x);
+        let (a0, am, a1) = (angle(start), angle(mid), angle(end));
+        let tau = std::f64::consts::TAU;
+        let (to_mid, to_end) = ((am - a0).rem_euclid(tau), (a1 - am).rem_euclid(tau));
+        // The middle point decides the arc's side; the far ends its reach.
+        let (s0, s1) = ((start - center).cross(&(mid - center)), (mid - center).cross(&(end - center)));
+        (s0 * s1 > 0.0).then_some(())?;
+        let sweep = if s0 > 0.0 {
+            to_mid + to_end
+        } else {
+            -((a0 - am).rem_euclid(tau) + (am - a1).rem_euclid(tau))
+        };
+        (sweep.abs() > 1e-12).then_some(())?;
+        Some(LeadArc { start, end, length: radius * sweep.abs(), center, radius, angle0: a0, sweep })
+    }
+
+    /// The point at the arc length `s` from its start.
+    fn point_at(&self, s: f64) -> Vector2 {
+        let t = self.angle0 + self.sweep * (s / self.length);
+        Vector2::new(self.center.x + self.radius * t.cos(), self.center.y + self.radius * t.sin())
+    }
+
+    /// The same arc about the same center at the radius `r` (the arc a
+    /// line offset from this one continues): same angles, its own length.
+    fn at_radius(&self, r: f64) -> Option<Self> {
+        (r > 1e-9).then_some(())?;
+        let at = |t: f64| Vector2::new(self.center.x + r * t.cos(), self.center.y + r * t.sin());
+        Some(LeadArc { radius: r, length: r * self.sweep.abs(), start: at(self.angle0), end: at(self.angle0 + self.sweep), ..*self })
+    }
+}
+
+/// The fixed arcs of an alignment's elements, for the curb-return lead
+/// pieces.
+fn lead_arcs(doc: &CadDocument, alignment: Handle) -> Vec<LeadArc> {
+    let Some(a) = super::sample_lines::arch(doc, alignment).filter(|a| a.dxf_name == "AECC_ALIGNMENT") else {
+        return Vec::new();
+    };
+    a.alignment_elements()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|e| match e.kind {
+            AlignmentElementKind::FixedArc { start, mid, end } => LeadArc::of(start, mid, end),
+            _ => None,
+        })
+        .collect()
+}
+
 /// [`add_curb_return`] with any curve group: an arc, three arcs (CG01,
 /// CG07) or a spiral-curve-spiral of any spiral shape (CG02, CG06, CG08; CG09,
 /// CS01, CS02). The three arcs are
@@ -616,6 +691,11 @@ pub fn add_curb_return_with(doc: &mut CadDocument, name: &str, incoming: Handle,
     }
     let lines = |h| super::intersection::lines(doc, h).ok_or_else(|| invalid("a road is not an alignment this crate solves"));
     let (la, lb) = (lines(incoming)?, lines(outgoing)?);
+    // The fixed arcs beside the roads' lines, for lead pieces past the
+    // lines (one-arc groups only; the application keeps the arc's points
+    // there, Intersection-Edit-Corridor NE, NW).
+    let leads = matches!(curve, CurbReturnCurve::Arc(_));
+    let (arcs_in, arcs_out) = if leads { (lead_arcs(doc, incoming), lead_arcs(doc, outgoing)) } else { (Vec::new(), Vec::new()) };
     let unit = |v: Vector2| v * (1.0 / v.length());
     let left = |u: Vector2| Vector2::new(-u.y, u.x);
     let cross = |a: Vector2, b: Vector2| a.x * b.y - a.y * b.x;
@@ -641,28 +721,79 @@ pub fn add_curb_return_with(doc: &mut CadDocument, name: &str, incoming: Handle,
             let e = shape.0[shape.0.len() - 1];
             let (tangent, tangent_out) = (e.x - e.y * sweep.cos() / sweep.sin(), e.y / sweep.sin());
             let (len_a, len_b) = (pa.distance(&qa), pb.distance(&qb));
-            // The overlaps lie on the line elements.
+            // The overlaps lie on the line elements; they may reach past a
+            // line's end into the fixed arc that continues it.
             let along_in = t1 - tangent - overlaps.0;
             let along_out = t2 + if forward { tangent_out + overlaps.1 } else { -(tangent_out + overlaps.1) };
+            let arc_in = if leads {
+                arcs_in
+                    .iter()
+                    .find(|a| a.end.distance(&pa) <= 1e-9)
+                    .and_then(|a| a.at_radius(a.radius + if a.sweep > 0.0 { offset_in } else { -offset_in }))
+                    .map(|mut a| {
+                        a.end = pa + left(d1) * -offset_in;
+                        a
+                    })
+            } else {
+                None
+            };
+            let arc_out = if leads {
+                arcs_out
+                    .iter()
+                    .find(|a| if forward { a.start.distance(&qb) <= 1e-9 } else { a.end.distance(&pb) <= 1e-9 })
+                    .and_then(|a| a.at_radius(a.radius + if a.sweep > 0.0 { offset_out } else { -offset_out }))
+                    .map(|mut a| {
+                        if forward {
+                            a.start = qb + left(d2) * -offset_out;
+                        } else {
+                            a.end = pb + left(d2) * -offset_out;
+                        }
+                        a
+                    })
+            } else {
+                None
+            };
+            let in_room = arc_in.as_ref().map_or(0.0, |a| a.length);
+            let out_room = arc_out.as_ref().map_or(0.0, |a| a.length);
             let inside = |t: f64, len: f64| t >= -1e-9 && t <= len + 1e-9;
-            if sa.is_nan() || sb.is_nan() || turn.abs() < 1e-12 || !inside(along_in, len_a) || !inside(t1 - tangent, len_a) || !inside(t1, len_a) || !inside(along_out, len_b) || !inside(t2 + if forward { tangent_out } else { -tangent_out }, len_b) {
+            let out_ok = if forward { along_out <= len_b + out_room + 1e-9 } else { along_out >= -out_room - 1e-9 };
+            if sa.is_nan() || sb.is_nan() || turn.abs() < 1e-12 || along_in < -in_room - 1e-9 || along_in > len_a + 1e-9 || !inside(t1 - tangent, len_a) || !inside(t1, len_a) || !out_ok || !inside(t2 + if forward { tangent_out } else { -tangent_out }, len_b) {
                 continue;
             }
-            found = Some((sa, pa, d1, sb, pb, d2, travel, x, t1, turn, sweep, tangent, tangent_out, shape));
+            found = Some((sa, pa, d1, sb, pb, d2, travel, x, t1, turn, sweep, tangent, tangent_out, shape, arc_in, arc_out, len_b, t2));
             break;
         }
         if found.is_some() {
             break;
         }
     }
-    let (sa, pa, d1, sb, pb, d2, travel, x, t1, turn, sweep, tangent, tangent_out, (joins, turns, curve_length)) = found.ok_or_else(|| invalid("the offset lines do not meet on line elements of both roads with room for the curve and the overlaps"))?;
+    let (sa, pa, d1, sb, pb, d2, travel, x, t1, turn, sweep, tangent, tangent_out, (joins, turns, curve_length), arc_in, arc_out, len_b, t2) = found.ok_or_else(|| invalid("the offset lines do not meet on line elements of both roads with room for the curve and the overlaps"))?;
+    // How much of each overlap lies on the road's arc, not its line.
+    let along_in = t1 - tangent - overlaps.0;
+    let over_in = (-along_in).max(0.0);
+    let along_out = t2 + if forward { tangent_out + overlaps.1 } else { -(tangent_out + overlaps.1) };
+    let over_out = if forward { (along_out - len_b).max(0.0) } else { (-along_out).max(0.0) };
+    let (arc_in, over_in) = match arc_in {
+        Some(a) if over_in > 1e-9 => (Some(a), over_in),
+        _ => (None, 0.0),
+    };
+    let (arc_out, over_out) = match arc_out {
+        Some(a) if over_out > 1e-9 => (Some(a), over_out),
+        _ => (None, 0.0),
+    };
     let right = turn < 0.0;
     let turn_sign = if right { -1.0 } else { 1.0 };
     let dir = if forward { 1.0 } else { -1.0 };
     let t_in = x - d1 * tangent;
     let t_out = x + travel * tangent_out;
-    let start = t_in - d1 * overlaps.0;
-    let end = t_out + travel * overlaps.1;
+    // A lead's first or last point: on the road's arc when the overlap
+    // reaches it, else on the line.
+    let start = arc_in.map_or_else(|| t_in - d1 * overlaps.0, |a| a.point_at(a.length - over_in));
+    let end = match (arc_out, forward) {
+        (Some(a), true) => a.point_at(over_out),
+        (Some(a), false) => a.point_at(a.length - over_out),
+        (None, _) => t_out + travel * overlaps.1,
+    };
     let arc_end = overlaps.0 + curve_length;
     // A point of the curve's own frame (a left turn along +x) in the drawing.
     let world = |p: Vector2| t_in + d1 * p.x + left(d1) * (p.y * turn_sign);
@@ -671,7 +802,9 @@ pub fn add_curb_return_with(doc: &mut CadDocument, name: &str, incoming: Handle,
     // tangent point, the outgoing one's in station order.
     let (in_end, in_start) = (sa + t1 - tangent, sa + t1 - tangent - overlaps.0);
     let s_out = |p: Vector2| sb + (p - pb).dot(&d2);
-    let (out_a, out_b) = (s_out(t_out), s_out(end));
+    // A lead that ends on the road's arc keeps its station from the line's
+    // end plus the arc stretch (a projection would leave the arc).
+    let (out_a, out_b) = (s_out(t_out), if arc_out.is_some() { sb + along_out } else { s_out(end) });
     let (out_start, out_end) = (out_a.min(out_b), out_a.max(out_b));
     let eps_in = (in_start + overlaps.0 / 1000.0) - in_start;
     let eps_out = (out_start + overlaps.1 / 1000.0) - out_start;
@@ -709,12 +842,68 @@ pub fn add_curb_return_with(doc: &mut CadDocument, name: &str, incoming: Handle,
     let line = |id, previous, next, start, end| AlignmentElement { id, previous, next, kind: AlignmentElementKind::FixedLine { start, end } };
     let bulge = |t: f64| Some(turn_sign * (t / 4.0).tan());
     let (elements, path, spiral_out, text): (Vec<AlignmentElement>, Vec<PathPoint>, _, _) = match curve {
-        CurbReturnCurve::Arc(radius) => (
-            vec![line(1, 0, 2, start, t_in), AlignmentElement { id: 2, previous: 1, next: 3, kind: AlignmentElementKind::FreeArc { radius } }, line(3, 2, 0, t_out, end)],
-            vec![(start, None), (t_in, bulge(sweep)), (t_out, None), (end, None)],
-            None,
-            None,
-        ),
+        CurbReturnCurve::Arc(radius) => {
+            if arc_in.is_none() && arc_out.is_none() {
+                (
+                    vec![line(1, 0, 2, start, t_in), AlignmentElement { id: 2, previous: 1, next: 3, kind: AlignmentElementKind::FreeArc { radius } }, line(3, 2, 0, t_out, end)],
+                    vec![(start, None), (t_in, bulge(sweep)), (t_out, None), (end, None)],
+                    None,
+                    None,
+                )
+            } else {
+                // The overlap reaches past a road's line into its fixed
+                // arc: the arc's stretch joins the chain with the arc's
+                // points (the application's rebuilt curb returns,
+                // Intersection-Edit-Corridor NE, NW).
+                let mut kinds: Vec<AlignmentElementKind> = Vec::new();
+                let mut path: Vec<PathPoint> = Vec::new();
+                match arc_in {
+                    Some(a) => {
+                        kinds.push(AlignmentElementKind::FixedArc { start: a.point_at(a.length - over_in), mid: a.point_at(a.length - over_in / 2.0), end: a.end });
+                        path.push((a.point_at(a.length - over_in), Some(((a.sweep * over_in / a.length) / 4.0).tan())));
+                        kinds.push(AlignmentElementKind::FixedLine { start: a.end, end: t_in });
+                        path.push((a.end, None));
+                    }
+                    None => {
+                        kinds.push(AlignmentElementKind::FixedLine { start, end: t_in });
+                        path.push((start, None));
+                    }
+                }
+                kinds.push(AlignmentElementKind::FreeArc { radius });
+                path.push((t_in, bulge(sweep)));
+                match (arc_out, forward) {
+                    (Some(a), true) => {
+                        kinds.push(AlignmentElementKind::FixedLine { start: t_out, end: a.start });
+                        path.push((t_out, None));
+                        kinds.push(AlignmentElementKind::FixedArc { start: a.start, mid: a.point_at(over_out / 2.0), end: a.point_at(over_out) });
+                        path.push((a.start, Some(((a.sweep * over_out / a.length) / 4.0).tan())));
+                    }
+                    (Some(a), false) => {
+                        kinds.push(AlignmentElementKind::FixedLine { start: t_out, end: a.end });
+                        path.push((t_out, None));
+                        kinds.push(AlignmentElementKind::FixedArc { start: a.end, mid: a.point_at(a.length - over_out / 2.0), end: a.point_at(a.length - over_out) });
+                        path.push((a.end, Some(((-a.sweep * over_out / a.length) / 4.0).tan())));
+                    }
+                    (None, _) => {
+                        kinds.push(AlignmentElementKind::FixedLine { start: t_out, end });
+                        path.push((t_out, None));
+                    }
+                }
+                path.push((end, None));
+                let count = kinds.len();
+                let elements = kinds
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, kind)| AlignmentElement {
+                        id: (i + 1) as i16,
+                        previous: i as i16,
+                        next: if i + 1 < count { (i + 2) as i16 } else { 0 },
+                        kind,
+                    })
+                    .collect();
+                (elements, path, None, None)
+            }
+        }
         CurbReturnCurve::ThreeCentered { first, middle, last } => {
             let mut path = vec![(start, None)];
             path.extend(joins[..3].iter().zip(&turns).map(|(p, t)| (world(*p), bulge(*t))));
@@ -3035,5 +3224,70 @@ mod tests {
             let tolerance = if shape == SpiralShape::JapaneseCubic { 1e-4 } else { 1e-6 };
             assert!((start.x - x).abs() < tolerance, "{shape:?} {}", start.x - x);
         }
+    }
+
+    /// The overlap of a curb return reaches past its road's line into the
+    /// road's fixed arc (the application's rebuilt curb returns keep the
+    /// arc's points there, Intersection-Edit-Corridor NE, NW): the chain
+    /// gains the arc's stretch, ending at the road's stored junction
+    /// point, and the other lead keeps its line.
+    #[test]
+    fn curb_return_leads_follow_the_roads_arcs() {
+        let mut doc = drawing();
+        let v = Vector2::new;
+        let a = add_alignment_with_curves(&mut doc, "A", &[v(0.0, 0.0), v(130.0, 0.0), v(220.0, -30.0)], &[VertexCurve::Arc(60.0)], None).unwrap();
+        let b = add_alignment(&mut doc, "B", &[v(190.0, -200.0), v(190.0, 200.0)], None).unwrap();
+        let oa = add_offset_alignment(&mut doc, a, "OA", -10.0, None, None).unwrap();
+        let ob = add_offset_alignment(&mut doc, b, "OB", -10.0, None, None).unwrap();
+        // The curb return runs on the offset alignments (the roads of an
+        // intersection's curb returns), a little further out than they are.
+        let cr = add_curb_return(&mut doc, "CR", oa, -2.0, ob, -2.0, true, 10.0, (30.0, 5.0), None).unwrap();
+        let path = std::env::temp_dir().join(format!("civil-curb-leads-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        let _ = std::fs::remove_file(&path);
+        let read = |h: Handle| match back.get_entity(h) {
+            Some(crate::entities::EntityType::Extended(x)) => match &x.data {
+                crate::entities::ExtendedEntityData::Arch(r) => r.clone(),
+                _ => panic!(),
+            },
+            _ => panic!(),
+        };
+        // The road's own chain: line, fixed arc, line.
+        let road = read(oa);
+        let els = road.alignment_elements().unwrap();
+        let AlignmentElementKind::FixedArc { start: arc_start, end: junction, .. } = els[1].kind else { panic!() };
+        assert!(arc_start.distance(&junction) > 1.0);
+        let ob_line = read(ob).alignment_elements().unwrap();
+        let AlignmentElementKind::FixedLine { start: ob0, .. } = ob_line[0].kind else { panic!() };
+        // The curb return's chain: the road's arc stretch, a line, the
+        // corner arc, a line.
+        let r = read(cr);
+        assert_eq!(r.alignment_connected_inputs(), Some([oa.value(), ob.value()]));
+        let e = r.alignment_elements().unwrap();
+        assert_eq!(e.iter().map(|e| e.id).collect::<Vec<_>>(), [1, 2, 3, 4]);
+        let AlignmentElementKind::FixedArc { start, mid, end } = e[0].kind else { panic!() };
+        // The lead arc ends a curb-return offset past the road's junction
+        // and lies on the arc at that offset (its radius grew by them:
+        // 72 about the vertex arc's center).
+        assert!((end.distance(&junction) - 2.0).abs() < 1e-9, "{end:?} {junction:?}");
+        let center = v(120.26334038989722, -60.0);
+        for p in [start, mid, end] {
+            assert!((p.distance(&center) - 72.0).abs() < 1e-9, "{p:?}");
+        }
+        // The lead pieces together span the overlap: the arc stretch plus
+        // the line to the curve's tangent point is the overlap long. The
+        // arc turns with the road (right, a negative bulge's sweep).
+        let angle = |p: Vector2| (p.y - center.y).atan2(p.x - center.x);
+        let sweep = angle(end) - angle(start);
+        let arc_length = 72.0 * sweep.abs();
+        let AlignmentElementKind::FixedLine { start: s, end: t } = e[1].kind else { panic!() };
+        assert!(s.distance(&end) < 1e-9);
+        assert!((arc_length + t.distance(&s) - 30.0).abs() < 1e-9, "{} {} ", arc_length, t.distance(&s));
+        let AlignmentElementKind::FreeArc { radius } = e[2].kind else { panic!() };
+        assert_eq!(radius, 10.0);
+        // The other lead keeps its line on the road.
+        let AlignmentElementKind::FixedLine { end: out, .. } = e[3].kind else { panic!() };
+        assert!(out.distance(&ob0) > 0.0 && (out.x - (ob0.x - 2.0)).abs() < 1e-9, "{out:?} {ob0:?}");
     }
 }

@@ -882,8 +882,17 @@ line of `overlap_in` along the incoming road's offset line (negative to
 its left), a free arc of `radius` fitted between the lines, and a line of
 `overlap_out` along the outgoing road's offset line (negative to the left
 of its stationing), run along the outgoing road's stationing (`forward`)
-or against it. The parents get no anchors. The record is an alignment of
-those three elements whose type block is `BL 3` and the connection block:
+or against it. When a lead's overlap reaches past its road's line element
+into a fixed arc that continues it (the road keeps its start, middle and
+end), the lead gains that arc's stretch before (incoming) or after
+(outgoing) the line: a fixed arc through the points the arc takes at the
+lead's offset, ending (incoming) or starting (outgoing) at the offset
+line's junction with the arc, its elements then the arc, the line, the
+free arc and the other lead (ids in chain order; the application's rebuilt
+curb returns keep the arc's points the same way, Intersection-Edit-Corridor
+NE and NW). The parents get no
+anchors. The record is an alignment of those elements whose type block is
+`BL 3` and the connection block:
 
 ```text
 side (incoming, then outgoing): [B backward (outgoing only), B ...],
