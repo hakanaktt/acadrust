@@ -356,9 +356,13 @@ pub struct StormWaterComponentVersions {
     pub class: String,
     /// The `AECC_ENTITY_COMPONENT_VERSIONS` record's handle.
     pub record: crate::types::Handle,
+    /// The application-version text the 2027-form record writes between the
+    /// two empty strings and the component groups (recorded: `2027.2.0`);
+    /// the 2026 form writes nothing there.
+    pub app_version: Option<String>,
     /// Per component: the family name and the three version texts the
-    /// record writes. Empty when the record's text layout is not the
-    /// recorded one (unmapped, not guessed).
+    /// record writes. Empty when the record's text layout is not one of
+    /// the two recorded ones (unmapped, not guessed).
     pub components: Vec<(String, [String; 3])>,
 }
 
@@ -426,13 +430,14 @@ pub fn stormwater_component_versions(doc: &CadDocument) -> Vec<StormWaterCompone
     d.entries
         .iter()
         .map(|(class, record)| {
-            let components = match doc.objects.get(record) {
+            let (app_version, components) = match doc.objects.get(record) {
                 Some(crate::objects::ObjectType::Arch(a)) => versions_of(a),
-                _ => Vec::new(),
+                _ => (None, Vec::new()),
             };
             StormWaterComponentVersions {
                 class: class.clone(),
                 record: *record,
+                app_version,
                 components,
             }
         })
@@ -458,18 +463,26 @@ fn named_entry(doc: &CadDocument, key: &str) -> Option<crate::types::Handle> {
 
 /// The versioned component names of an `AECC_ENTITY_COMPONENT_VERSIONS`
 /// record: the text stream runs the class prefix, two empty strings, then
-/// four texts per component. A record of any other layout is unmapped.
-fn versions_of(a: &crate::classes::arch::ArchObject) -> Vec<(String, [String; 3])> {
+/// four texts per component. The 2027 form writes one more text — the
+/// application's own version (recorded `2027.2.0`, per drawing
+/// `variants2027.dwg`) — between the empties and the groups; the 2026 form
+/// writes nothing there. A record of any other layout is unmapped.
+fn versions_of(a: &crate::classes::arch::ArchObject) -> (Option<String>, Vec<(String, [String; 3])>) {
     let strings = a.decode().strings;
     let Some(rest) = strings.strip_prefix(["AeccImpEntityComponentVersions".to_string(), String::new(), String::new()].as_slice()) else {
-        return Vec::new();
+        return (None, Vec::new());
     };
-    if rest.len() % 4 != 0 {
-        return Vec::new();
-    }
-    rest.chunks_exact(4)
+    let (app_version, groups) = match rest.len() % 4 {
+        0 => (None, rest),
+        // One leading text over the groups: the application version.
+        1 => (Some(rest[0].clone()), &rest[1..]),
+        _ => return (None, Vec::new()),
+    };
+    let components = groups
+        .chunks_exact(4)
         .map(|c| (c[0].clone(), [c[1].clone(), c[2].clone(), c[3].clone()]))
-        .collect()
+        .collect();
+    (app_version, components)
 }
 
 #[cfg(test)]
@@ -747,6 +760,8 @@ mod tests {
         assert_eq!(pond_versions.components.len(), 10);
         assert_eq!(pond_versions.components[0].0, "Component0");
         assert_eq!(pond_versions.components[0].1, ["1.0.0".to_string(), "1.0.0".into(), "1.0.0".into()]);
+        // The written records use the 2026 form: no application-version text.
+        assert!(versions.iter().all(|v| v.app_version.is_none()));
         assert!(versions.iter().all(|v| !v.components.is_empty()));
 
         let schemas = stormwater_schema_root(&back);
@@ -805,5 +820,49 @@ mod tests {
         assert_eq!(versions.len(), 1);
         assert_eq!(versions[0].class, "AeccDbPond");
         assert!(versions[0].components.is_empty());
+    }
+
+    /// The 2027 versions-record form: the prefix, two empties, the
+    /// application's version text, then four texts per component (recorded
+    /// from `variants2027.dwg`, the user's 2027-native drawing: 44 texts,
+    /// ten pond components, application version `2027.2.0`).
+    #[test]
+    fn reads_the_2027_versions_form_with_its_application_version() {
+        let mut doc = drawing();
+        let nod = doc.header.named_objects_dict_handle;
+        let table = doc.allocate_handle();
+        let record = doc.allocate_handle();
+        let mut strings = vec![
+            "AeccImpEntityComponentVersions".to_string(),
+            String::new(),
+            String::new(),
+            "2027.2.0".into(),
+        ];
+        for family in ["AnalysisComponent_BasicAnalysisParameters", "AnalysisComponent_DepthAreaVolumeTable"] {
+            strings.push(family.into());
+            strings.push("1.0.0".into());
+            strings.push("1.0.0".into());
+            strings.push("1.0.0".into());
+        }
+        put_plain_object(&mut doc, "AECC_ENTITY_COMPONENT_VERSIONS", record, nod, vec![], |w| {
+            w.write_bit_short(80);
+            w.write_bit(true);
+            w.write_bit(false);
+        }, Body { refs: vec![], strings }).unwrap();
+        let mut d = Dictionary::new();
+        d.handle = table;
+        d.owner = nod;
+        d.add_entry("AeccDbPond", record);
+        doc.objects.insert(table, ObjectType::Dictionary(d));
+        match doc.objects.get_mut(&nod) {
+            Some(ObjectType::Dictionary(n)) => n.add_entry("AECC_ENTITY_COMPONENT_VERSIONS", table),
+            _ => panic!("no named objects dictionary"),
+        }
+        let versions = stormwater_component_versions(&doc);
+        assert_eq!(versions.len(), 1);
+        assert_eq!(versions[0].app_version.as_deref(), Some("2027.2.0"));
+        assert_eq!(versions[0].components.len(), 2);
+        assert_eq!(versions[0].components[0].0, "AnalysisComponent_BasicAnalysisParameters");
+        assert_eq!(versions[0].components[1].1, ["1.0.0".to_string(), "1.0.0".into(), "1.0.0".into()]);
     }
 }
