@@ -642,18 +642,24 @@ texts:   "Point Group Query - <name>", "", the k constants, then the
 The tree the texts list is the one the application reads from the text:
 NOT before AND before OR, left to right (`a OR b AND c` is `a OR (b AND
 c)`; `a AND b AND c` is `(a AND b) AND c`). The application refuses `AND
-NOT` and `OR NOT` ("Unsupported property name found") and other
-operators ("Invalid operator found"); a query opening with two
-parentheses gets an extra record and an empty constant (PQ02 D4): the
-application keeps each parenthesis beyond one per comparison as a
-comparison with an empty text, and lists such queries so itself (PQ04:
-`((PointNumber>=2))` reads back as `(''  (PointNumber>=2)  '')`, a
-comparison closing two parentheses gains a trailing `''`); they are
-neither read nor written; names are kept in lower case; the custom query
+NOT` and `OR NOT` ("Unsupported property name found"; live re-attested
+2026-11-29 on a written carrier: `PointGroupQueryParserException` at the
+NOT, `Position` 21/22) and other operators ("Invalid operator found"); a
+query opening with two parentheses gets an extra record and an empty
+constant (PQ02 D4): the application keeps each parenthesis beyond one per
+comparison as a comparison with an empty text, and lists such queries so
+itself (PQ04: `((PointNumber>=2))` reads back as `(''  (PointNumber>=2)
+'')`, a comparison closing two parentheses gains a trailing `''`);
+live-attested 2026-11-29 through `CustomPointGroupQuery.QueryString` +
+`SetQuery`: the forms set, list and evaluate (members as the expression
+reads). acadrust reads and writes them: each parenthesis beyond the one a
+comparison can carry is an extra comparison of the wrapped attribute with
+an empty constant text (leading for an opening parenthesis, trailing for
+a closing one) and an empty text; a NOT elsewhere stays refused. Names
+are kept in lower case; the custom query
 names are PointNumber, PointElevation, RawDescription, FullDescription and
 Name. The writer puts an OR under an AND or NOT and an AND under a NOT in
-parentheses and refuses a NOT elsewhere and a comparison opening or
-closing two parentheses; every query of PQ01 to PQ03 reads and is written
+parentheses; every query of PQ01 to PQ03 reads and is written
 back bit for bit. E-PQ1 (a new drawing, six points, seven custom groups:
 parentheses, a leading NOT before a comparison and a group, an OR put in
 parentheses, name, raw and full description patterns, precedence without
@@ -4358,7 +4364,8 @@ Corridors are listed in §3i-a.
 | point groups | number ranges (`2-6`) | yes | as a number list | the application stores the range as its numbers |
 | point groups | overrides: point style, label style, fixed elevation, raw description; locked points; classifications applied (none, all, one) | yes | yes | §3 (point groups) |
 | point groups | custom queries: AND, OR, parentheses, a leading NOT over number, elevation, descriptions and name | yes | yes | §3 (custom queries) |
-| point groups | custom queries with a comparison opening or closing two parentheses | no | no | the application stores the extra parenthesis as an empty-text comparison and shows it in its own query text (PQ02 D4, PQ04); not written |
+| point groups | custom queries with parentheses beyond one per comparison (nested, doubled) | yes | yes | the application stores each extra parenthesis as an empty-text comparison and lists/answers the query (PQ02 D4, PQ04; live re-attested 2026-11-29 through `CustomPointGroupQuery.QueryString`/`SetQuery`); acadrust writes and reads the empty-text comparisons |
+| point groups | custom queries with `AND NOT` / `OR NOT` | no | no | the application's own query text refuses them (`PointGroupQueryParserException` "Unsupported property name found", live-attested 2026-11-29; the record's joint byte holds AND/OR **or** NOT, not both) |
 | point groups | case-sensitive matching of description patterns (standard and custom queries) | yes | yes | §3 (point groups; PC01) |
 | point groups | case-sensitive matching of name patterns, elevation and description overrides from a property or extended data | partly | no | not sampled |
 | TIN surfaces | points added to the surface | yes | yes | §3c |

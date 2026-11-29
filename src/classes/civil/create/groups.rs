@@ -101,8 +101,11 @@ pub enum QueryConstant {
 
 /// A custom point group query. AND binds tighter than OR and NOT tighter
 /// than both, as the application reads them; a NOT may only open the
-/// query (the application refuses `AND NOT` and `OR NOT`), and no
-/// comparison may open or close two parentheses.
+/// query (the application's query text refuses `AND NOT` and `OR NOT`,
+/// live-attested 2026-11-29: `PointGroupQueryParserException`
+/// "Unsupported property name found" at the NOT), and parentheses nest:
+/// each parenthesis beyond the one a comparison can carry is stored as
+/// the application's empty-text comparison (PQ02 D4, PQ04).
 #[derive(Clone, Debug, PartialEq)]
 pub enum QueryExpression {
     Compare(PointAttribute, Comparison, QueryConstant),
@@ -1129,7 +1132,11 @@ impl QueryExpression {
 /// One comparison of a custom query as its records store it, in the
 /// order of the query text: what joins it to the one before (0 none, 1
 /// AND, 3 OR; 2 a NOT opening the query) and whether it opens or closes
-/// parentheses.
+/// parentheses. An `empty` term is the application's empty-text
+/// comparison: a pure parenthesis level the application stores as a
+/// comparison of the wrapped attribute with an empty constant text (one
+/// record per parenthesis beyond the one a comparison can carry; PQ02
+/// D4, PQ04).
 #[derive(Clone, Debug, PartialEq)]
 struct Term {
     attribute: PointAttribute,
@@ -1138,10 +1145,13 @@ struct Term {
     joint: u8,
     open: bool,
     close: bool,
+    empty: bool,
 }
 
 /// The comparisons of a custom query (an OR under an AND or NOT and an
-/// AND under a NOT are put in parentheses).
+/// AND under a NOT are put in parentheses; a parenthesis beyond the one
+/// a comparison can carry becomes an empty-text comparison of the
+/// wrapped attribute).
 fn custom_terms(e: &QueryExpression) -> Result<Vec<Term>, DxfError> {
     fn walk(e: &QueryExpression, joint: &mut Option<u8>, open: &mut bool, out: &mut Vec<Term>) -> Result<(), DxfError> {
         let parens = |e: &QueryExpression| QueryExpression::Parens(Box::new(e.clone()));
@@ -1160,7 +1170,7 @@ fn custom_terms(e: &QueryExpression) -> Result<Vec<Term>, DxfError> {
                     (PointAttribute::Name, QueryConstant::Pattern(t)) => QueryConstant::Pattern(t.to_lowercase()),
                     _ => v.clone(),
                 };
-                out.push(Term { attribute: *a, comparison: *c, constant, joint: joint.take().unwrap_or(0), open: std::mem::take(open), close: false });
+                out.push(Term { attribute: *a, comparison: *c, constant, joint: joint.take().unwrap_or(0), open: std::mem::take(open), close: false, empty: false });
             }
             QueryExpression::And(a, b) | QueryExpression::Or(a, b) => {
                 let and = matches!(e, QueryExpression::And(..));
@@ -1186,8 +1196,15 @@ fn custom_terms(e: &QueryExpression) -> Result<Vec<Term>, DxfError> {
                 }
             }
             QueryExpression::Parens(x) => {
+                // The wrapped expression's attribute: what the empty
+                // comparisons of the extra parentheses carry.
+                let attribute = first_attribute(x);
                 if *open {
-                    return Err(invalid("a custom query comparison opens two parentheses"));
+                    // A parenthesis beyond the one this comparison could
+                    // carry opens as its own empty-text comparison (the
+                    // application stores each extra parenthesis so; PQ02
+                    // D4, PQ04).
+                    out.push(Term { attribute, comparison: Comparison::Equal, constant: QueryConstant::Number(0), joint: joint.take().unwrap_or(0), open: true, close: false, empty: true });
                 }
                 *open = true;
                 let first = out.len();
@@ -1195,9 +1212,10 @@ fn custom_terms(e: &QueryExpression) -> Result<Vec<Term>, DxfError> {
                 let grew = out.len() > first;
                 let last = out.last_mut().filter(|_| grew).ok_or_else(|| invalid("empty parentheses"))?;
                 if last.close {
-                    return Err(invalid("a custom query comparison closes two parentheses"));
+                    out.push(Term { attribute, comparison: Comparison::Equal, constant: QueryConstant::Number(0), joint: 0, open: false, close: true, empty: true });
+                } else {
+                    last.close = true;
                 }
-                last.close = true;
             }
         }
         Ok(())
@@ -1210,10 +1228,28 @@ fn custom_terms(e: &QueryExpression) -> Result<Vec<Term>, DxfError> {
     Ok(out)
 }
 
+/// The attribute of an expression's first comparison (the attribute the
+/// application's empty-text comparisons of its parentheses carry).
+fn first_attribute(e: &QueryExpression) -> PointAttribute {
+    match e {
+        QueryExpression::Compare(a, ..) => *a,
+        QueryExpression::And(a, _) | QueryExpression::Or(a, _) | QueryExpression::Not(a) | QueryExpression::Parens(a) => first_attribute(a),
+    }
+}
+
 /// The expression the comparisons read as: NOT before AND before OR,
-/// left to right (the tree whose nodes the query's texts list).
+/// left to right (the tree whose nodes the query's texts list). The
+/// empty-text comparisons of extra parentheses are pure boundaries:
+/// their open/close bits structure the groups and the terms themselves
+/// are skipped.
 fn parse_terms(terms: &[Term]) -> Option<QueryExpression> {
+    fn skip_empty(t: &[Term], at: &mut usize) {
+        while t.get(*at).is_some_and(|x| x.empty && !x.open) {
+            *at += 1;
+        }
+    }
     fn or(t: &[Term], at: &mut usize) -> Option<QueryExpression> {
+        skip_empty(t, at);
         let mut e = and(t, at)?;
         while t.get(*at).is_some_and(|x| x.joint == 3) {
             e = QueryExpression::Or(Box::new(e), Box::new(and(t, at)?));
@@ -1221,6 +1257,7 @@ fn parse_terms(terms: &[Term]) -> Option<QueryExpression> {
         Some(e)
     }
     fn and(t: &[Term], at: &mut usize) -> Option<QueryExpression> {
+        skip_empty(t, at);
         let mut e = unary(t, at)?;
         while t.get(*at).is_some_and(|x| x.joint == 1) {
             e = QueryExpression::And(Box::new(e), Box::new(unary(t, at)?));
@@ -1242,10 +1279,14 @@ fn parse_terms(terms: &[Term]) -> Option<QueryExpression> {
             inner[depth_end].close = false;
             let mut i = *at;
             let e = or(&inner[..=depth_end], &mut i)?;
+            skip_empty(&inner[..=depth_end], &mut i);
             (i == depth_end + 1).then_some(())?;
             *at = i;
             QueryExpression::Parens(Box::new(e))
         } else {
+            if x.empty {
+                return None;
+            }
             *at += 1;
             QueryExpression::Compare(x.attribute, x.comparison, x.constant.clone())
         };
@@ -1253,6 +1294,7 @@ fn parse_terms(terms: &[Term]) -> Option<QueryExpression> {
     }
     let mut at = 0;
     let e = or(terms, &mut at)?;
+    skip_empty(terms, &mut at);
     (at == terms.len()).then_some(e)
 }
 
@@ -1279,7 +1321,7 @@ fn write_custom_query(doc: &mut CadDocument, handle: Handle, outer: Handle, tag:
     let terms = custom_terms(e)?;
     let tree = parse_terms(&terms).ok_or_else(|| invalid("custom query cannot be written"))?;
     let mut strings = vec![title.to_string(), String::new()];
-    strings.extend(terms.iter().map(|t| constant_text(&t.constant)));
+    strings.extend(terms.iter().map(|t| if t.empty { String::new() } else { constant_text(&t.constant) }));
     fn nodes(e: &QueryExpression, s: &mut Vec<String>) {
         match e {
             QueryExpression::Compare(_, c, v) => {
@@ -1320,17 +1362,28 @@ fn write_custom_query(doc: &mut CadDocument, handle: Handle, outer: Handle, tag:
                 w.write_bit(a.number);
                 w.write_bit(t.open);
                 w.write_bit(t.close);
-                bits(w, &format!("{:08b}{:08b}0000000", t.comparison.code().0, t.joint));
+                bits(w, &format!("{:08b}{:08b}0000000", if t.empty { Comparison::Equal.code().0 } else { t.comparison.code().0 }, t.joint));
             }
             for (i, t) in terms.iter().enumerate() {
                 let a = attribute(t.attribute);
                 head(w, a);
                 w.write_bit(a.number);
                 w.write_bit_long(a.id);
-                match &t.constant {
-                    QueryConstant::Number(n) => w.write_bit_long(*n as i32),
-                    QueryConstant::Elevation(z) => w.write_bit_double(*z),
-                    QueryConstant::Pattern(_) => {}
+                if t.empty {
+                    // An empty-text comparison still occupies its leaf
+                    // slot: numeric attributes carry the zero constant,
+                    // pattern leaves none.
+                    match t.attribute {
+                        PointAttribute::Number => w.write_bit_long(0),
+                        PointAttribute::Elevation => w.write_bit_double(0.0),
+                        _ => {}
+                    }
+                } else {
+                    match &t.constant {
+                        QueryConstant::Number(n) => w.write_bit_long(*n as i32),
+                        QueryConstant::Elevation(z) => w.write_bit_double(*z),
+                        QueryConstant::Pattern(_) => {}
+                    }
                 }
                 if i + 1 < terms.len() {
                     bits(w, "0000000");
@@ -1354,7 +1407,7 @@ fn read_custom_query(b: &mut Bits, texts: &[String], k: usize) -> Option<QueryEx
         })
     };
     let mut terms = Vec::with_capacity(k);
-    for _ in 0..k {
+    for i in 0..k {
         let a = header(b)?;
         (b.bit()? == attribute(a).number).then_some(())?;
         let (open, close) = (b.bit()?, b.bit()?);
@@ -1362,7 +1415,8 @@ fn read_custom_query(b: &mut Bits, texts: &[String], k: usize) -> Option<QueryEx
         let joint = b.bits_value(8)?;
         (b.bits_value(7)? == 0 && [0, 1, 2, 3].contains(&joint)).then_some(())?;
         let comparison = Comparison::ALL.into_iter().find(|c| c.code().0 == code)?;
-        terms.push(Term { attribute: a, comparison, constant: QueryConstant::Number(0), joint, open, close });
+        let empty = texts.get(i).is_some_and(|t| t.is_empty());
+        terms.push(Term { attribute: a, comparison, constant: QueryConstant::Number(0), joint, open, close, empty });
     }
     for (i, t) in terms.iter_mut().enumerate() {
         (header(b)? == t.attribute && b.bit()? == attribute(t.attribute).number && b.bit_long()? == attribute(t.attribute).id).then_some(())?;
@@ -1429,6 +1483,28 @@ mod tests {
         let e = QueryExpression::And(Box::new(n(Comparison::Equal, 1)), Box::new(QueryExpression::Or(Box::new(n(Comparison::Equal, 2)), Box::new(n(Comparison::Equal, 3)))));
         assert_eq!(custom_terms(&e).unwrap().iter().map(|t| (t.open, t.close)).collect::<Vec<_>>(), vec![(false, false), (true, false), (false, true)]);
         assert!(custom_terms(&QueryExpression::And(Box::new(n(Comparison::Equal, 1)), Box::new(QueryExpression::Not(Box::new(n(Comparison::Equal, 2)))))).is_err());
+        // Nested parentheses: each parenthesis beyond the one a comparison
+        // can carry is an empty-text comparison of the wrapped attribute
+        // (PQ02 D4, PQ04). `((n >= 2))`:
+        let e = QueryExpression::Parens(Box::new(QueryExpression::Parens(Box::new(n(Comparison::GreaterOrEqual, 2)))));
+        let t = custom_terms(&e).unwrap();
+        assert_eq!(t.iter().map(|t| (t.empty, t.joint, t.open, t.close)).collect::<Vec<_>>(), vec![(true, 0, true, false), (false, 0, true, true), (true, 0, false, true)]);
+        assert_eq!(parse_terms(&t).unwrap(), e);
+        // `(n >= 2 AND (n <= 3))`: the outer close lands past a comparison
+        // that already closed its own group — a trailing empty comparison.
+        let e = QueryExpression::Parens(Box::new(QueryExpression::And(Box::new(n(Comparison::GreaterOrEqual, 2)), Box::new(QueryExpression::Parens(Box::new(n(Comparison::LessOrEqual, 3)))))));
+        let t = custom_terms(&e).unwrap();
+        assert_eq!(t.iter().map(|t| (t.empty, t.joint, t.open, t.close)).collect::<Vec<_>>(), vec![(false, 0, true, false), (false, 1, true, true), (true, 0, false, true)]);
+        assert_eq!(parse_terms(&t).unwrap(), e);
+        // `((n <= 1 OR n >= 4) AND z > 20)`: the opening pair splits over
+        // an empty comparison and the group's first one.
+        let e = QueryExpression::Parens(Box::new(QueryExpression::And(
+            Box::new(QueryExpression::Parens(Box::new(QueryExpression::Or(Box::new(n(Comparison::LessOrEqual, 1)), Box::new(n(Comparison::GreaterOrEqual, 4)))))),
+            Box::new(z(Comparison::Greater, 20.0)),
+        )));
+        let t = custom_terms(&e).unwrap();
+        assert_eq!(t.iter().map(|t| (t.empty, t.joint, t.open, t.close)).collect::<Vec<_>>(), vec![(true, 0, true, false), (false, 0, true, false), (false, 3, false, true), (false, 1, false, true)]);
+        assert_eq!(parse_terms(&t).unwrap(), e);
     }
 
     /// A case-sensitive query sets the statement's flag and matches case
