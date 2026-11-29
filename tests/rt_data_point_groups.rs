@@ -8,10 +8,15 @@
 //! **stored member list** (`point_group_numbers()`), which the writer
 //! resolves from the query over the points written. The query statement
 //! records (`AECC_QUERY_STATEMENT`) themselves have no public decoder at
-//! this tip, so their bits are not asserted here; queries the writer
-//! refuses (custom queries with a NOT after AND/OR, a comparison opening
-//! or closing two parentheses) are out of scope, as is the application's
-//! member-mark behaviour on files it edits.
+//! this tip, so their bits are not asserted here; the query forms the
+//! application's own query text refuses (`AND NOT`, `OR NOT` —
+//! `PointGroupQueryParserException` "Unsupported property name found",
+//! live-attested 2026-11-29) are out of scope, as is the application's
+//! member-mark behaviour on files it edits. Nested parentheses (the
+//! former "refused" exclusion of #599) are IN: the application stores
+//! each parenthesis beyond one per comparison as an empty-text
+//! comparison and answers them (PQ02 D4, PQ04; live re-attested
+//! 2026-11-29), and the writer/reader now round-trip them.
 
 #[path = "rt_data/mod.rs"]
 mod rt_data;
@@ -164,6 +169,48 @@ fn a_custom_query_selects_its_members() {
 
     let back = rt_data::rt_data_roundtrip(&doc);
     assert_eq!(group_numbers(&back, "Custom"), vec![1, 2]);
+}
+
+#[test]
+fn nested_parentheses_round_trip_as_the_application_stores_them() {
+    // The former #599 exclusion: the application does not refuse these —
+    // it stores each parenthesis beyond one per comparison as an
+    // empty-text comparison (PQ02 D4, PQ04) and answers with the same
+    // members. Codec-side: write → reopen → the same expression, and the
+    // writer's own query resolution matches the expression's.
+    let mut doc = rt_data::rt_data_drawing();
+    four_points(&mut doc);
+    // ((n >= 2)): 2, 3, 4 — every parenthesis of the opening pair on its
+    // own empty-text comparison.
+    let double = PointQuery::Custom(QueryExpression::Parens(Box::new(QueryExpression::Parens(Box::new(
+        QueryExpression::Compare(PointAttribute::Number, Comparison::GreaterOrEqual, QueryConstant::Number(2)),
+    )))));
+    add_point_group_query(&mut doc, "Dbl", None, &double).unwrap();
+    // (n >= 2 AND (n <= 3)): the outer close lands past a comparison
+    // that already closed its own group: 2, 3.
+    let close_two = PointQuery::Custom(QueryExpression::Parens(Box::new(QueryExpression::And(
+        Box::new(QueryExpression::Compare(PointAttribute::Number, Comparison::GreaterOrEqual, QueryConstant::Number(2))),
+        Box::new(QueryExpression::Parens(Box::new(QueryExpression::Compare(
+            PointAttribute::Number,
+            Comparison::LessOrEqual,
+            QueryConstant::Number(3),
+        )))),
+    ))));
+    add_point_group_query(&mut doc, "Cls", None, &close_two).unwrap();
+    // ((n <= 1 OR n >= 4) AND z > 20): nested groups on both sides: 4.
+    let both = PointQuery::Custom(QueryExpression::Parens(Box::new(QueryExpression::And(
+        Box::new(QueryExpression::Parens(Box::new(QueryExpression::Or(
+            Box::new(QueryExpression::Compare(PointAttribute::Number, Comparison::LessOrEqual, QueryConstant::Number(1))),
+            Box::new(QueryExpression::Compare(PointAttribute::Number, Comparison::GreaterOrEqual, QueryConstant::Number(4))),
+        )))),
+        Box::new(QueryExpression::Compare(PointAttribute::Elevation, Comparison::Greater, QueryConstant::Elevation(20.0))),
+    ))));
+    add_point_group_query(&mut doc, "Both", None, &both).unwrap();
+
+    let back = rt_data::rt_data_roundtrip(&doc);
+    assert_eq!(group_numbers(&back, "Dbl"), vec![2, 3, 4]);
+    assert_eq!(group_numbers(&back, "Cls"), vec![2, 3]);
+    assert_eq!(group_numbers(&back, "Both"), vec![4]);
 }
 
 #[test]
