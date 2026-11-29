@@ -161,16 +161,19 @@ fn gravity_network_survives_save_reopen_with_connections() {
     assert_eq!(paired(&back, s2_connectors[0]), p1_connectors[1].value());
     assert_eq!(
         paired(&back, s2_connectors[1]),
-        connectors_of(&back, p2)[1].value()
+        connectors_of(&back, p2)[0].value()
     );
     // The parts the connectors belong to.
     assert_eq!(connector_part(&back, p1_connectors[0]), p1.value());
     assert_eq!(connector_part(&back, s1_connectors[0]), s1.value());
-    // The end-only pipe: two connectors, its start's partner is 0.
+    // The end-only pipe: ONE connector (its connected end; an open end
+    // carries no connector — Quantities-6 PP33/PP34), paired with the
+    // structure's; no connector carries a null pair reference (the
+    // application's audit flags one).
     let p2_connectors = connectors_of(&back, p2);
-    assert_eq!(p2_connectors.len(), 2);
-    assert_eq!(paired(&back, p2_connectors[0]), 0, "open start");
-    assert_eq!(paired(&back, p2_connectors[1]), s2_connectors[1].value(), "connected end");
+    assert_eq!(p2_connectors.len(), 1);
+    assert_eq!(paired(&back, p2_connectors[0]), s2_connectors[1].value(), "connected end");
+    assert_ne!(paired(&back, p2_connectors[0]), 0);
 
     // One part definition per distinct size, keyed by family and size.
     let defs = back
@@ -206,12 +209,13 @@ fn renamed_part_keeps_its_name_and_record() {
     let back = roundtrip(&doc, "part-names");
     assert_eq!(entity(&back, s).decode().strings[6], "Inlet 12");
     assert_eq!(entity(&back, p).decode().strings[6], "Pipe - (10) (1)");
-    // The record is otherwise untouched: ends, position and the
-    // connection survive the rename.
+    // The connection survives the rename: the pipe carries ONE connector
+    // (its connected end — an open end carries none, Quantities-6
+    // PP33/PP34).
     assert_eq!(entity(&back, p).pipe_ends(), Some((v(0.0, 0.0, -2.0), v(50.0, 0.0, -2.0))));
     assert_eq!(entity(&back, s).structure_position(), Some(v(0.0, 0.0, 0.0)));
     let p_conn = connectors_of(&back, p);
-    assert_eq!(p_conn.len(), 2);
+    assert_eq!(p_conn.len(), 1);
     assert_eq!(connector_part(&back, p_conn[0]), p.value());
     // A native entity is not a network part.
     let line = acadrust::entities::Line { common: Default::default(), start: v(0.0, 0.0, 0.0), end: v(1.0, 0.0, 0.0), thickness: 0.0, normal: v(0.0, 0.0, 1.0) };

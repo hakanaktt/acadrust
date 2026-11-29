@@ -664,8 +664,9 @@ fn connectors_of(doc: &CadDocument, part: Handle, structure: bool) -> Option<Vec
 }
 
 /// A connector (`AECC_NETWORK_PART_CONNECTOR`, an entity on the network's
-/// layer) of `part`, paired with the connector `pair` of the part it meets
-/// (0 for an open pipe end):
+/// layer) of `part`, paired with the connector `pair` of the part it
+/// meets — a connector written in the same call (an oracle connector's
+/// pair is never null, Quantities-6: 180/180 paired):
 ///
 /// ```text
 /// CONNECTOR (constant)
@@ -688,12 +689,15 @@ fn write_connector(doc: &mut CadDocument, handle: Handle, layer: &str, pair: u64
 /// given `None` stays open). The pipe must have no connections yet and the
 /// structures must be in its network.
 ///
-/// A connected pipe has two connectors, start then end; a structure has
-/// one per pipe it meets, in the order the pipes were connected. Each
-/// connector is paired with the one of the part it meets; an open end's
-/// connector is paired with none. The structures keep the positions they
-/// have: the application places a connected structure on the lowest pipe
-/// end it meets when the network is edited.
+/// A connected pipe carries one connector per CONNECTED end, start then
+/// end; an open end carries none (an oracle pipe with an open end holds
+/// one connector, Quantities-6 PP33/PP34: writing an open-end connector
+/// made the record carry a null pair reference the application's audit
+/// flags). A structure has one per pipe it meets, in the order the pipes
+/// were connected. Each connector is paired with the one of the part it
+/// meets. The structures keep the positions they have: the application
+/// places a connected structure on the lowest pipe end it meets when the
+/// network is edited.
 pub fn connect_pipe(doc: &mut CadDocument, pipe: Handle, start: Option<Handle>, end: Option<Handle>) -> Result<(), DxfError> {
     let p = arch_entity(doc, pipe).filter(|a| a.dxf_name == "AECC_PIPE").ok_or_else(|| invalid("not a pipe"))?;
     let network = p.typed_handles().get(6).map(|r| r.0);
@@ -714,22 +718,20 @@ pub fn connect_pipe(doc: &mut CadDocument, pipe: Handle, start: Option<Handle>, 
         }
     }
     let layer = doc.get_entity(pipe).map(|e| e.common().layer.clone()).unwrap_or_default();
-    let ends = [doc.allocate_handle(), doc.allocate_handle()];
-    for (own, structure) in ends.into_iter().zip([start, end]) {
-        let pair = match structure {
-            Some(s) => {
-                let other = doc.allocate_handle();
-                write_connector(doc, other, &layer, own.value(), s)?;
-                let mut list = connectors_of(doc, s, true).unwrap_or_default();
-                list.push(other.value());
-                set_connectors(doc, s, true, &list)?;
-                other.value()
-            }
-            None => 0,
-        };
-        write_connector(doc, own, &layer, pair, pipe)?;
+    // One connector on the pipe per connected end, start then end; the
+    // open end writes nothing (no connector, no null pair reference).
+    let mut ends: Vec<u64> = Vec::new();
+    for structure in [start, end].into_iter().flatten() {
+        let own = doc.allocate_handle();
+        let other = doc.allocate_handle();
+        write_connector(doc, other, &layer, own.value(), structure)?;
+        let mut list = connectors_of(doc, structure, true).unwrap_or_default();
+        list.push(other.value());
+        set_connectors(doc, structure, true, &list)?;
+        write_connector(doc, own, &layer, other.value(), pipe)?;
+        ends.push(own.value());
     }
-    set_connectors(doc, pipe, false, &[ends[0].value(), ends[1].value()])
+    set_connectors(doc, pipe, false, &ends)
 }
 
 /// Names a pipe or structure `name` (what the drawing's part list shows).
@@ -838,8 +840,10 @@ mod tests {
         let p1 = add_pipe(&mut doc, n, v(10.0, 20.0, -2.0), v(100.0, 20.0, -3.0)).unwrap();
         assert!(add_pipe(&mut doc, n, v(1.0, 1.0, 1.0), v(1.0, 1.0, 1.0)).is_err());
         assert!(add_pipe(&mut doc, s1, v(0.0, 0.0, 0.0), v(1.0, 0.0, 0.0)).is_err(), "not a network");
-        // Connections: two connectors on the pipe (start, end), one per
-        // pipe on a structure, each paired with the other part's.
+        // Connections: one connector per connected end on the pipe (p1:
+        // start, end — both meet a structure; p2: one — its far end stays
+        // open and carries no connector), one per pipe on a structure,
+        // each paired with the other part's.
         let p2 = add_pipe(&mut doc, n, v(100.0, 20.0, -3.0), v(150.0, 20.0, -4.0)).unwrap();
         assert!(connect_pipe(&mut doc, p1, None, None).is_err());
         assert!(connect_pipe(&mut doc, p1, Some(s1), Some(s1)).is_err());
@@ -871,7 +875,15 @@ mod tests {
         assert_eq!(pair(pair(ends[0])[2])[3], s1.value());
         let at_s2 = connectors_of(&back, s2, true).unwrap();
         assert_eq!(at_s2, vec![pair(ends[1])[2], pair(connectors_of(&back, p2, false).unwrap()[0])[2]]);
-        assert_eq!(pair(connectors_of(&back, p2, false).unwrap()[1])[2], 0, "open end");
+        // An open end carries no connector of its own (Quantities-6
+        // PP33/PP34): p2 holds ONE connector and no connector in the
+        // drawing carries a null pair reference (the application's audit
+        // flags one).
+        let p2_ends = connectors_of(&back, p2, false).unwrap();
+        assert_eq!(p2_ends.len(), 1);
+        assert_ne!(pair(p2_ends[0])[2], 0);
+        assert_ne!(pair(ends[0])[2], 0);
+        assert_ne!(pair(ends[1])[2], 0);
         assert_eq!(arch_entity(&back, s2).unwrap().structure_position(), Some(v(100.0, 20.0, 2.0)));
         // One part definition per size, keyed by it.
         let defs = back.named_objects_dictionary().and_then(|d| d.get(PART_DEFS)).unwrap();
