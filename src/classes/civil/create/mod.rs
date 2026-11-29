@@ -42,6 +42,7 @@ mod support;
 mod templates;
 mod tin;
 mod tin_build;
+mod tin_fill;
 mod tree;
 mod user_properties;
 mod valignment_labels;
