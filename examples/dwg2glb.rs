@@ -17,8 +17,8 @@
 //!                       triangles, same options); redo the rest
 //!   --material-xdata <APP>[,<APP>...]
 //!                       name materials after a string in these XDATA
-//!                       applications, first listed first (for adekoCAD:
-//!                       ADE_MATERIAL,GRX_MATERIAL_0); see
+//!                       applications, first listed first (for example:
+//!                       MAT_NAME,MAT_NAME_ALT); see
 //!                       GlbOptions::material_xdata
 //! ```
 //!

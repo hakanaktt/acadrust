@@ -4244,7 +4244,7 @@ mod tests {
     }
 
     /// A box whose top face sits on a blend surface this faceter cannot
-    /// evaluate (no fitted net), like adekoCAD's rolling-ball fillets.
+    /// evaluate (no fitted net), like rolling-ball fillets.
     fn box_with_unreadable_top() -> SatDocument {
         use crate::entities::acis::SatToken;
         let mut document =
@@ -4621,7 +4621,7 @@ mod tests {
     }
 
     /// The same body with every edge's parameter range set to 0..0. The SAB
-    /// reader pads ACIS 4.00 edges this way (the adekoCAD windows read with
+    /// reader pads ACIS 4.00 edges this way (window drawings read with
     /// a 4.0 header and `0.0` in both parameter slots).
     fn with_zero_edge_ranges(mut document: SatDocument) -> SatDocument {
         use crate::entities::acis::SatToken;
@@ -4676,7 +4676,7 @@ mod tests {
 
     /// The same body with its edges in the ACIS 4.00 layout, `edge $attrib
     /// $start_vertex $end_vertex $coedge $curve sense`: no parameter range.
-    /// adekoCAD's window drawings are such files (ODA "ACIS 4.00" SAB).
+    /// Some window drawings are such files (ODA "ACIS 4.00" SAB).
     fn with_v400_edges(mut document: SatDocument) -> SatDocument {
         for record in &mut document.records {
             if record.is_a("edge") && record.token_pointer(2).is_none() {
@@ -4728,7 +4728,7 @@ mod tests {
 
     /// Without a parameter range every edge collapsed to one point: a
     /// rectangle became one triangle, and larger faces became spikes far
-    /// outside the solid (the adekoCAD windows).
+    /// outside the solid (the window drawings).
     #[test]
     fn v400_edges_facet_like_modern_ones() {
         let area = |triangles: &[Vector3]| -> f64 {

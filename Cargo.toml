@@ -90,7 +90,7 @@ name = "meshconv"
 required-features = ["import", "export"]
 
 [[example]]
-name = "adeko2glb"
+name = "solidtoglb"
 required-features = ["export"]
 
 [profile.release]

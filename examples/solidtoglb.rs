@@ -1,9 +1,9 @@
-//! adeko2glb <Main folder>... <out dir> [--close-gaps <mm>] [--split-rules <file>]
+//! solidtoglb <Main folder>... <out dir> [--close-gaps <mm>] [--split-rules <file>]
 //!
 //! ```text
-//! cargo run --features export --example adeko2glb -- \
-//!   "C:/ProgramData/ADeko/adekoCAD/SYSTEM/Rails/Mains/Blum Legrabox Pure M" <out dir> \
-//!   --split-rules examples/adeko2glb-split.json
+//! cargo run --features export --example solidtoglb -- \
+//!   "<library>/Rails/Mains/<product>" <out dir> \
+//!   --split-rules examples/solidtoglb-split.json
 //! ```
 //!
 //! `--close-gaps` defaults to 2 mm (0 turns it off). `--split-rules` names a
@@ -14,7 +14,7 @@
 //! the rule (`<part>#unit`) instead of their handle. Every other product is
 //! written exactly as without the option.
 //!
-//! One GLB per adekoCAD product variant, built the way adekoCAD assembles it:
+//! One GLB per product variant of a hardware library, assembled from it:
 //! Main/.json -> Sub folders -> part drawings, each at its insertion point.
 //! Node tree per variant:
 //!
@@ -59,7 +59,7 @@ struct Ctx {
 }
 
 /// How to split the fused solid of a product's part drawings into members;
-/// see `examples/adeko2glb-split.json`.
+/// see `examples/solidtoglb-split.json`.
 struct SplitRule {
     members: Vec<String>,
     /// Name given to the part's other solids, which are written whole.
@@ -187,7 +187,7 @@ fn split_part(ctx: &mut Ctx, doc: &acadrust::CadDocument, label: &str) -> Option
     let raw_check = check_mesh(&fill.triangles);
     let (healed, healed_normals, inserted) = heal_cracks(&fill.triangles, &fill.normals, rule.heal);
     let fused_check = check_mesh(&healed);
-    if let Ok(dir) = std::env::var("ADEKO2GLB_DUMP") {
+    if let Ok(dir) = std::env::var("SOLIDTOGLB_DUMP") {
         let dump = |name: &str, tris: &[acadrust::types::Vector3]| {
             let text: String = open_edges(tris)
                 .iter()
@@ -207,7 +207,7 @@ fn split_part(ctx: &mut Ctx, doc: &acadrust::CadDocument, label: &str) -> Option
         &mut assign,
     );
     let rule = ctx.split.as_ref().unwrap();
-    if let Ok(dir) = std::env::var("ADEKO2GLB_DUMP") {
+    if let Ok(dir) = std::env::var("SOLIDTOGLB_DUMP") {
         let text: String = split
             .pieces
             .iter()
@@ -600,7 +600,7 @@ fn sub_parts(ctx: &mut Ctx, sub: &Value, key: &str, base: Vector3) -> (Vec<Assem
 
 /// A hinge's parts split by its own frame, and its door motion.
 ///
-/// The drawings do not share a frame (AD_R hinges are the AD ones turned
+/// The drawings do not share a frame (right-hand hinges are the left-hand ones turned
 /// 90°), and the isFixed flags disagree between families. So the frame is
 /// read from the hardware: the mounting plate (every part but the boss)
 /// lies on the side panel, its thin horizontal axis is the panel normal and
@@ -638,7 +638,7 @@ fn hinge_parts(
             })
         })
     };
-    // Separate arm parts (Blum) stay on the cabinet but are not the plate.
+    // Separate arm parts stay on the cabinet but are not the plate.
     let plate = union(
         &mut parts
             .iter()
@@ -825,7 +825,7 @@ fn main() {
         rules = read_json(&path).unwrap_or_else(|e| panic!("{e}"));
         args.drain(i..i + 2);
     }
-    let out_dir = PathBuf::from(args.pop().expect("usage: adeko2glb <Main folder>... <out dir>"));
+    let out_dir = PathBuf::from(args.pop().expect("usage: solidtoglb <Main folder>... <out dir>"));
     std::fs::create_dir_all(&out_dir).unwrap();
     for main_dir in args.iter().map(PathBuf::from) {
         let main_name = main_dir.file_name().unwrap().to_string_lossy().to_string();

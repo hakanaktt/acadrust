@@ -19,9 +19,9 @@
 //!   roughness 0.5. Fills from mesh entities make their material
 //!   `doubleSided`, because their winding is not reliable.
 //! * Optional material names from XDATA ([`GlbOptions::material_xdata`]):
-//!   fills tagged with a name (adekoCAD's `ADE_MATERIAL`) share one material
-//!   per name, named after it, with `extras.adekoMaterial` and
-//!   `extras.adekoMaterialSource`. Untagged fills are named as above.
+//!   fills tagged with a name share one material
+//!   per name, named after it, with `extras.xdataMaterial` and
+//!   `extras.xdataMaterialSource`. Untagged fills are named as above.
 //! * Coordinates are metres. Drawing units come from `$INSUNITS` (unitless is
 //!   read as millimetres) unless [`GlbOptions::unit_override`] says
 //!   otherwise. `$INSBASE` becomes the origin. The drawing's Z-up axes become
@@ -100,7 +100,7 @@ pub struct GlbOptions {
     /// trailing ` (category)` (`Steel (metal)` is `Steel`). Named fills go
     /// to one glTF material per name, named exactly so whatever the layer,
     /// colour, and opacity of the fills (those of the first fill are kept),
-    /// with `extras.adekoMaterial` and `extras.adekoMaterialSource` (the
+    /// with `extras.xdataMaterial` and `extras.xdataMaterialSource` (the
     /// application). Empty, the default, reads no XDATA: the output is the
     /// same as without this option.
     pub material_xdata: Vec<String>,
@@ -156,9 +156,9 @@ pub struct MaterialReport {
     pub vertex_count: usize,
     /// Material name read from XDATA ([`GlbOptions::material_xdata`]); the
     /// glTF material is named after it.
-    pub adeko_material: Option<String>,
+    pub xdata_material: Option<String>,
     /// XDATA application the name came from.
-    pub adeko_material_source: Option<String>,
+    pub xdata_material_source: Option<String>,
 }
 
 /// Fills that were not written, grouped by source kind and reason.
@@ -850,8 +850,8 @@ fn build(
             double_sided: primitive.double_sided,
             triangle_count: primitive.indices.len() / 3,
             vertex_count: primitive.positions.len(),
-            adeko_material: primitive.key.tag.as_ref().map(|tag| tag.name.clone()),
-            adeko_material_source: primitive.key.tag.as_ref().map(|tag| tag.app.clone()),
+            xdata_material: primitive.key.tag.as_ref().map(|tag| tag.name.clone()),
+            xdata_material_source: primitive.key.tag.as_ref().map(|tag| tag.app.clone()),
         })
         .collect();
 
@@ -1074,10 +1074,10 @@ fn write_glb(primitives: &[Primitive], report: &ExportReport) -> Vec<u8> {
             "layer": material.layer,
             "rgb": format!("#{r:02X}{g:02X}{b:02X}"),
         });
-        if let (Some(name), Some(app)) = (&material.adeko_material, &material.adeko_material_source)
+        if let (Some(name), Some(app)) = (&material.xdata_material, &material.xdata_material_source)
         {
-            extras["adekoMaterial"] = json!(name);
-            extras["adekoMaterialSource"] = json!(app);
+            extras["xdataMaterial"] = json!(name);
+            extras["xdataMaterialSource"] = json!(app);
         }
         gltf_material.insert("extras".to_string(), extras);
         materials.push(Value::Object(gltf_material));
@@ -1192,8 +1192,8 @@ impl ExportReport {
                     "double_sided": m.double_sided,
                     "triangle_count": m.triangle_count,
                     "vertex_count": m.vertex_count,
-                    "adeko_material": m.adeko_material,
-                    "adeko_material_source": m.adeko_material_source,
+                    "xdata_material": m.xdata_material,
+                    "xdata_material_source": m.xdata_material_source,
                 })
             }).collect::<Vec<_>>(),
             "dropped": self.dropped.iter().map(|d| json!({

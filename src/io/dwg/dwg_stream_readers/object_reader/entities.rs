@@ -5347,7 +5347,7 @@ pub(crate) fn read_inline_acis_entity(
 
 /// The wire colour inside a 3DSOLID record is a BS for some producers in
 /// R2004+ (AutoCAD; the issue #129 drawings) and a BL for others (ODA: the
-/// AC1027 adekoCAD hinge parts store ByLayer as a full 32-bit long). The
+/// AC1027 hinge part drawings store ByLayer as a full 32-bit long). The
 /// two agree for 0..255, so only the record as a whole tells them apart:
 /// it is parsed with BS first, and with BL when that runs into an error.
 /// When neither parses cleanly, the BS reading and its error stand.

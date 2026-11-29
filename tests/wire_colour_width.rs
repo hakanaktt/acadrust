@@ -1,6 +1,6 @@
 //! The colour of a 3DSOLID wire is written as a bit-short by some producers
 //! (the issue #129 corpus, AutoCAD) and as a bit-long by others: AC1027
-//! drawings saved through ODA (adekoCAD's AD_R hinge parts) store ByLayer,
+//! drawings saved through ODA (some hinge part drawings) store ByLayer,
 //! 256, as a full 32-bit long. Both must read; see also `tests/issue129.rs`
 //! for the bit-short forms.
 
