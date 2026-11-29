@@ -104,7 +104,9 @@ fn corpus_valignment_station_types_decode() {
 
 /// Every six-label geometry point group's labels carry one of the two
 /// reference signatures the fixture pin names (see
-/// `geometry_point_label_refs_pin`); the zero-label groups carry none.
+/// `geometry_point_label_refs_pin`): two curves' begin and end plus the
+/// alignment's begin and end, in the drawing's own element numbering;
+/// the zero-label groups carry none.
 fn swept_refs(expect_hgeom: usize) {
     let dir = std::env::var("ACADRUST_CIVIL_TUTORIALS_DIR").expect("corpus directory");
     let mut files: Vec<_> = std::fs::read_dir(dir)

@@ -291,24 +291,31 @@ pub(super) fn group_point_kinds(data: &[u8], start: usize, end: usize) -> Option
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct GeometryPointRef {
-    /// The geometry point's index (key `0x0100D61E`).
+    /// The id of the parent alignment's element whose geometry point the
+    /// label anchors (key `0x0100D61E`; the application's 1-based element
+    /// ids — Profile-3A labels elements 1, 2, 4, 5 of L-C-L-C-L, and the
+    /// label at the alignment's begin carries the id of the element that
+    /// starts there, the label at its end the id of the element that
+    /// ends there).
     pub index: i32,
-    /// The label-set property id the label is anchored to (key
-    /// `0x0100D068`). The corpus carries `0x0200D004`, `0x0200D005`,
-    /// `0x0400D053` and `0x0400D054` only: the two curve point types get
-    /// two labels each (a `0x0400D053` with flag 0 and a `0x0400D054`
-    /// with flag 1), the two end types one label each (`0x0200D004` /
-    /// `0x0200D005`, which label swaps which point per drawing).
+    /// Which of that element's geometry points the label anchors (key
+    /// `0x0100D068`): a line element's start `0x0200D004` or end
+    /// `0x0200D005`, a curve element's start `0x0400D053` or end
+    /// `0x0400D054`. The corpus carries only these four values.
     pub property: u32,
-    /// The 0/1 value of the label's double key `0x0200D61D`: 0 on a
-    /// `D004`/`D053` label, 1 on a `D005`/`D054` label.
+    /// 0 for the element's start point, 1 for its end (key `0x0200D61D`;
+    /// perfectly correlated with [`GeometryPointRef::property`]).
     pub flag: f64,
 }
 
 /// The labels' geometry point references of a geometry point label
 /// group, in record order (the point-index `0x0100D61E`, property-id
 /// `0x0100D068` and flag `0x0200D61D` keys, the keys the #733 round left
-/// unnamed). Labels that carry none of the keys are skipped.
+/// unnamed; live-verified against the application's
+/// `ProfileHorizontalGeometryPointLabelGroup` — each curve element gets
+/// two labels, its begin and its end, the alignment's begin and end one
+/// each, and the label stations land on the named elements' geometry
+/// points). Labels that carry none of the keys are skipped.
 pub(super) fn geometry_point_refs(data: &[u8], start: usize, end: usize) -> Option<Vec<GeometryPointRef>> {
     const POINT_INDEX: u32 = 0x0100_D61E;
     const PROPERTY_ID: u32 = 0x0100_D068;
@@ -1102,12 +1109,13 @@ const STATION_CAPTURES: &[StationCapture] = &[
     }
 
     /// The geometry point references the labels carry, pinned across the
-    /// corpus: every six-label group matches one of the two signatures
-    /// (the 31 standard records; Assembly-2a/2b/2c, where the two end
-    /// types' labels swap their property ids), the zero-label groups
-    /// carry none. Curve point types 2 and 4 get two labels each (a
-    /// `D053` with flag 0, a `D054` with flag 1); the end types 1 and 5
-    /// one label each (`D004`/`D005`).
+    /// corpus: every six-label group matches one of the two signatures —
+    /// the same semantic set either way (two curves' begin and end plus
+    /// the alignment's begin and end). The 31 standard records label
+    /// elements 1, 2, 2, 4, 4, 5 (L-C-L-C-L, begin on 1, end on 5);
+    /// Assembly-2a/2b/2c's alignment numbers its elements the other way
+    /// round, so the begin label carries element 5 and the end label
+    /// element 1. The zero-label groups carry no labels.
     #[test]
     fn geometry_point_label_refs_pin() {
         const CURVE: [(i32, u32, f64); 4] = [
@@ -1117,8 +1125,9 @@ const STATION_CAPTURES: &[StationCapture] = &[
             (4, 0x0400_D054, 1.0),
         ];
         const ENDS: [(i32, u32, f64); 2] = [(1, 0x0200_D004, 0.0), (5, 0x0200_D005, 1.0)];
-        // the swapped form keeps each property id's flag: `D004` carries
-        // flag 0 and `D005` flag 1 on whichever point type they label.
+        // the swapped form: the alignment numbers its elements the other
+        // way round, so its begin sits on element 5 and its end on
+        // element 1 (each property id keeps its flag).
         const ENDS_SWAPPED: [(i32, u32, f64); 2] = [(1, 0x0200_D005, 1.0), (5, 0x0200_D004, 0.0)];
         let mut standard = 0;
         let mut swapped = 0;

@@ -715,7 +715,9 @@ impl ArchEntityData {
     }
 
     /// A geometry point label group's labels' geometry point references
-    /// (see [`GeometryPointRef`]); empty on every other class.
+    /// (see [`GeometryPointRef`]): the alignment element each label
+    /// anchors and which of its begin/end the label names; empty on
+    /// every other class.
     pub fn label_geometry_point_refs(&self) -> Vec<GeometryPointRef> {
         if self.dxf_name != "AECC_VALIGNMENT_HAGEOMPOINT_LABEL_GROUP" {
             return Vec::new();
