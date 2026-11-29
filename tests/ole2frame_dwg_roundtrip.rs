@@ -34,17 +34,28 @@ fn pattern(n: usize, seed: u32) -> Vec<u8> {
         .collect()
 }
 
-/// A frame whose data has the DWG wrapper with the frame's corners, a compound file with one
-/// stream (larger than one 4096-byte record) and trailing bytes.
+/// A frame whose data has the 128-byte frame header with the frame's corners and item type
+/// (the u32 at header offset 114: 1 embedded, 0 static), then a compound file with one stream
+/// (larger than one 4096-byte record) and trailing bytes.
 fn framed(object_type: OleObjectType, lock_aspect: u8) -> Ole2Frame {
+    let item_type: u32 = match object_type {
+        OleObjectType::Embedded => 1,
+        OleObjectType::Static => 0,
+        OleObjectType::Link => panic!("a link's item type value is not known"),
+    };
+    let mut extension = pattern(26, 1);
+    extension[16..20].copy_from_slice(&item_type.to_le_bytes());
     let mut ole = Ole2Frame::new();
     ole.upper_left_corner = Vector3::new(10.25, 40.5, 0.0);
     ole.lower_right_corner = Vector3::new(70.125, 5.75, 0.0);
     ole.ole_object_type = object_type;
     ole.lock_aspect = lock_aspect;
+    // A frame turned off the axes: its other two corners are its own.
     ole.envelope = OleFrameEnvelope::Geometry {
-        marker: 0x0080,
-        extension_records: BinaryRecord::split(&pattern(37, 1), 4096),
+        marker: 0x5581,
+        upper_right: Vector3::new(75.5, 39.0, 0.0),
+        lower_left: Vector3::new(4.875, 7.25, 0.0),
+        extension_records: BinaryRecord::split(&extension, 4096),
     };
     let mut root = CompoundStorage::root();
     root.entries.push(CompoundEntry::Stream(CompoundStream {
@@ -63,7 +74,9 @@ fn framed(object_type: OleObjectType, lock_aspect: u8) -> Ole2Frame {
     ole
 }
 
-/// A frame whose data is opaque bytes without the DWG wrapper (kept as they are).
+/// A frame whose data is opaque bytes without the DWG wrapper (kept as they are). Its type
+/// has no field in a DWG record (the record's leading BS is the OLE version), so it reads
+/// back as the default, embedded.
 fn opaque() -> Ole2Frame {
     let mut ole = Ole2Frame::new();
     ole.ole_object_type = OleObjectType::Static;
@@ -88,7 +101,11 @@ fn same_frame(version: DxfVersion, a: &Ole2Frame, b: &Ole2Frame) {
         b.encoded_payload(),
         "{version:?}: the OLE data bytes"
     );
-    assert_eq!(a.ole_object_type, b.ole_object_type, "{version:?}");
+    let object_type = match a.envelope {
+        OleFrameEnvelope::Geometry { .. } => a.ole_object_type,
+        _ => OleObjectType::Embedded,
+    };
+    assert_eq!(b.ole_object_type, object_type, "{version:?}");
     assert_eq!(a.lock_aspect, b.lock_aspect, "{version:?}");
     assert_eq!(a.is_paper_space, b.is_paper_space, "{version:?}");
     assert_eq!(a.upper_left_corner, b.upper_left_corner, "{version:?}");
@@ -127,7 +144,7 @@ fn ole_frames_survive_dxf_to_dwg_to_dxf() {
         let mut doc = CadDocument::with_version(version);
         let h = doc
             .add_entity(EntityType::Ole2Frame(Box::new(framed(
-                OleObjectType::Link,
+                OleObjectType::Static,
                 0,
             ))))
             .unwrap();
@@ -269,4 +286,87 @@ fn damaged_dxf_ole_chunks_do_not_panic() {
     let f = frames(&read);
     assert_eq!(f.len(), 1);
     assert_eq!(f[0].encoded_payload(), vec![0x0A, 0x0B, 0xC0, 0xFF, 0xEE]);
+}
+
+/// OLE data as another CAD wrote it: the same compound file, but with bytes the codec does
+/// not re-create (here the slack after the last stream byte in its sector). Re-encoding it
+/// would change the compound file while the wrapper in front still describes the source one.
+fn foreign_payload() -> Vec<u8> {
+    let mut raw = framed(OleObjectType::Embedded, 0).encoded_payload();
+    let stream = pattern(9000, 2);
+    let at = raw
+        .windows(64)
+        .position(|w| w == &stream[..64])
+        .expect("stream bytes in the payload")
+        + stream.len();
+    let slack = (at
+        - raw
+            .windows(8)
+            .position(|w| w == [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1])
+            .unwrap())
+        % 512;
+    for b in &mut raw[at..at + (512 - slack) % 512] {
+        *b = 0xAB;
+    }
+    raw
+}
+
+#[test]
+fn source_ole_data_is_written_back_verbatim() {
+    let raw = foreign_payload();
+    let mut decoded = Ole2Frame::new();
+    let (ul, lr) = decoded.set_payload(&raw);
+    // Precondition: without the source bytes the codec would write a different compound file.
+    let mut rebuilt = decoded.clone();
+    rebuilt.source_storage = Default::default();
+    assert_ne!(
+        rebuilt.encoded_payload(),
+        raw,
+        "the sample must not re-encode canonically"
+    );
+
+    for version in VERSIONS {
+        let mut doc = CadDocument::with_version(version);
+        let mut ole = decoded.clone();
+        (ole.upper_left_corner, ole.lower_right_corner) = (ul, lr);
+        let kept = doc
+            .add_entity(EntityType::Ole2Frame(Box::new(ole.clone())))
+            .unwrap();
+        // Moving the frame rewrites the corners in the wrapper, not the compound file.
+        ole.upper_left_corner.x += 5.0;
+        ole.lower_right_corner.x += 5.0;
+        let moved = doc
+            .add_entity(EntityType::Ole2Frame(Box::new(ole)))
+            .unwrap();
+        let bytes = DwgWriter::write_to_vec(&doc).unwrap();
+        let read = DwgReader::from_stream(Cursor::new(bytes)).read().unwrap();
+        let data = |h| match read.get_entity(h) {
+            Some(EntityType::Ole2Frame(o)) => o.encoded_payload(),
+            _ => panic!("{version:?}: OLE2FRAME missing"),
+        };
+        assert_eq!(data(kept), raw, "{version:?}: unchanged frame");
+        let moved = data(moved);
+        assert_eq!(
+            moved[135..],
+            raw[135..],
+            "{version:?}: moved frame keeps its compound file"
+        );
+        assert_ne!(
+            moved[..98],
+            raw[..98],
+            "{version:?}: moved frame has new corners"
+        );
+    }
+
+    // Editing the storage falls back to the codec's own encoding.
+    assert!(!decoded.rewrites_source_storage());
+    let mut edited = decoded;
+    edited.storage.trailing_records.clear();
+    assert!(edited.rewrites_source_storage());
+    assert!(!rebuilt.rewrites_source_storage() && !Ole2Frame::new().rewrites_source_storage());
+    assert_eq!(edited.encoded_payload(), {
+        let mut fresh = edited.clone();
+        fresh.source_storage = Default::default();
+        fresh.encoded_payload()
+    });
 }

@@ -26,7 +26,7 @@
 //! }
 //! ```
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Cursor, Read, Seek, SeekFrom};
 use std::path::Path;
@@ -34,13 +34,14 @@ use std::path::Path;
 use byteorder::{LittleEndian, ReadBytesExt};
 
 use crate::error::DxfError;
-use crate::io::dwg::checksum::{apply_magic_sequence, apply_mask};
+use crate::io::dwg::checksum::{adler32_checksum, apply_magic_sequence, apply_mask};
 use crate::io::dwg::decompressor_ac18::decompress_ac18;
 use crate::io::dwg::decompressor_ac21::decompress_ac21;
 use crate::io::dwg::dwg21_metadata::Dwg21CompressedMetadata;
 use crate::io::dwg::dwg_version::DwgVersion;
 use crate::io::dwg::parallel::{map_ordered, worker_count};
 use crate::io::dwg::reed_solomon::reed_solomon_decode;
+use crate::io::dwg::shard_plan::ShardState;
 use crate::io::dwg::size_limits::{
     size_from_file, try_vec_with_capacity, try_zeroed_vec, MAX_DATA_PAGE_SIZE, MAX_SECTION_SIZE,
     MAX_SYSTEM_PAGE_SIZE,
@@ -145,9 +146,15 @@ fn decode_ac21_page(
     block_size: usize,
     compressed_size: u64,
     uncompressed_size: u64,
+    decryption_key: Option<&[u8]>,
 ) -> Result<Vec<u8>, DxfError> {
     let mut compressed_data = try_zeroed_vec(total_size, "AC21 compressed page data")?;
     reed_solomon_decode(encoded, &mut compressed_data, factor, block_size);
+    if let Some(key) = decryption_key {
+        let mut rc4 = crate::io::dwg::security::Rc4::new(key);
+        let decrypt_len = (compressed_size as usize).min(compressed_data.len());
+        rc4.apply(&mut compressed_data[..decrypt_len]);
+    }
     if compressed_size == uncompressed_size {
         compressed_data.truncate(uncompressed_size as usize);
         return Ok(compressed_data);
@@ -312,6 +319,44 @@ pub struct DwgReadOptions {
     /// starts. `None` keeps the previous per-section behaviour.
     #[cfg_attr(feature = "serde", serde(default))]
     pub max_decompressed_bytes: Option<usize>,
+    /// Upper bound on the decompressed size of one section, and on the sum
+    /// of its pages.
+    ///
+    /// `None` uses the default of 1 GiB. A large drawing can exceed it: a
+    /// 424 MB AC1032 file with 10,000 proxy entities carries an
+    /// `AcDb:AcDbObjects` section of about 1.25 GB. Raise it to read such
+    /// files; [`Self::max_decompressed_bytes`] still caps the whole read.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub max_section_bytes: Option<usize>,
+    /// Optional password for decrypting password-protected DWG files.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub password: Option<String>,
+    /// When `true`, attaching an AcDs modeler blob does not parse it to derive
+    /// the entity's `point_of_reference`; that parse is most of the attach
+    /// cost on a drawing with many solids.
+    ///
+    /// The default (`false`) derives the point at load time, as before. When
+    /// set, a solid, region or body whose file stored no wireframe anchor keeps
+    /// `point_of_reference` at the origin and is flagged
+    /// (`AcisData::reference_point_deferred`); `reference_point()` on the
+    /// entity derives the point on request, and moving or transforming the
+    /// entity derives it first. A DWG written back from such a document omits
+    /// the derived anchor that an eager read would have written (the
+    /// wireframe point of a pre-R2013 save, and the inline cache a point
+    /// forces). The DXF reader always derives eagerly.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub defer_solid_reference_point: bool,
+    /// When `true`, entities are read without the verbatim bytes a DWG save
+    /// copies for an unedited entity: `EntityCommon::raw_record`, and the raw
+    /// EED of every XDATA block that decoded into a record. That saves memory
+    /// for read-only use. The model is the same; a DWG written from the
+    /// document re-encodes those entities and their XDATA records instead of
+    /// copying the source bytes. Objects keep their raw data.
+    ///
+    /// The default (`false`) keeps the bytes, so an unedited entity is saved
+    /// byte for byte.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub skip_roundtrip_data: bool,
 }
 
 impl Default for DwgReadOptions {
@@ -321,6 +366,10 @@ impl Default for DwgReadOptions {
             max_mesh_faces: None,
             max_mesh_face_indices: None,
             max_decompressed_bytes: None,
+            max_section_bytes: None,
+            password: None,
+            defer_solid_reference_point: false,
+            skip_roundtrip_data: false,
         }
     }
 }
@@ -355,6 +404,38 @@ impl DwgReadOptions {
         self
     }
 
+    /// Limit the decompressed size of one section (see
+    /// [`Self::max_section_bytes`]).
+    pub fn with_max_section_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_section_bytes = Some(max_bytes);
+        self
+    }
+
+    /// The largest decompressed section size this read accepts.
+    pub(crate) fn section_size_limit(&self) -> usize {
+        self.max_section_bytes.unwrap_or(MAX_SECTION_SIZE)
+    }
+
+    /// Set a password for decrypting password-protected DWG files.
+    pub fn with_password(mut self, password: impl Into<String>) -> Self {
+        self.password = Some(password.into());
+        self
+    }
+
+    /// Skip deriving the reference point of AcDs-backed solids at load time
+    /// (see [`Self::defer_solid_reference_point`]).
+    pub fn with_deferred_solid_reference_point(mut self) -> Self {
+        self.defer_solid_reference_point = true;
+        self
+    }
+
+    /// Read without the bytes kept for a byte-exact re-save
+    /// (see [`Self::skip_roundtrip_data`]).
+    pub fn without_roundtrip_data(mut self) -> Self {
+        self.skip_roundtrip_data = true;
+        self
+    }
+
     /// Budget applied while reading MESH entities.
     pub fn mesh_budget(&self) -> crate::io::dwg::mesh_budget::MeshFaceBudget {
         crate::io::dwg::mesh_budget::MeshFaceBudget::from_system()
@@ -362,333 +443,224 @@ impl DwgReadOptions {
     }
 }
 
-/// Find the first occurrence of `needle` in `haystack` at or after `from`.
-fn find_subsequence(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
-    if needle.is_empty() || haystack.len() < needle.len() {
-        return None;
-    }
-    (from..=haystack.len() - needle.len()).find(|&i| &haystack[i..i + needle.len()] == needle)
+/// Name of the datastore schema whose records hold the modeler bodies.
+const ACDS_MODELER_SCHEMA: &[u8] = b"AcDb3DSolid_ASM_Data";
+/// Every datastore segment opens with this header: `AC D5`, the 6-byte
+/// segment name, u32 segment index, u32 `is_blob01`, u32 `segsize`,
+/// u32 unknown, u32 datastore version, u32 unknown, u32 `data_algn_offset`
+/// and u32 `objdata_algn_offset` (both in 16-byte units from the segment
+/// start), then eight `0x55` bytes.
+const ACDS_SEGMENT_HEADER_LEN: usize = 48;
+/// A `_data_` record whose data is stored in `blob01` pages holds this value
+/// where the data size would be, followed by the page reference.
+const ACDS_BLOB_REFERENCE: u32 = 0xBB10_6BB1;
+/// A `blob01` page: the segment header, then `total_data_size` (u64),
+/// `page_start_offset` (u64), `page_index` (u32), `page_count` (u32) and
+/// `page_data_size` (u64); the page's data follows.
+const BLOB01_FRAME_LEN: usize = 80;
+
+fn le_u32(buf: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(buf.get(at..at.checked_add(4)?)?.try_into().ok()?))
 }
 
-/// First index `>= from` where a SAB blob header magic begins — either
-/// `"ACIS BinaryFile"` or `"ASM BinaryFile"`, whichever comes first. A single
-/// forward scan over `buf` (both magics start with `b'A'`, used as a cheap
-/// first-byte gate), so callers that advance `from` past each match walk the
-/// buffer once in total rather than re-scanning for each magic separately.
-fn find_acds_magic(buf: &[u8], from: usize) -> Option<usize> {
-    const ACIS_MAGIC: &[u8] = b"ACIS BinaryFile";
-    const ASM_MAGIC: &[u8] = b"ASM BinaryFile";
-    let mut i = from;
-    while i < buf.len() {
-        if buf[i] == b'A' {
-            let rest = &buf[i..];
-            if rest.starts_with(ACIS_MAGIC) || rest.starts_with(ASM_MAGIC) {
-                return Some(i);
-            }
+fn le_u64(buf: &[u8], at: usize) -> Option<u64> {
+    Some(u64::from_le_bytes(buf.get(at..at.checked_add(8)?)?.try_into().ok()?))
+}
+
+/// The segments of an AcDs datastore, located through its segment index.
+///
+/// The datastore file header (`jard`) holds, as u32 fields, the segment
+/// index's offset at 24, its entry count at 32, and the segment index of the
+/// schema index (36) and of the data index (40). The segment index (a
+/// `segidx` segment) lists, after its header, one entry per segment index:
+/// u64 offset from the datastore start and u32 size. A free index is all zero.
+struct AcdsSegments<'a> {
+    buf: &'a [u8],
+    index: Vec<(u64, u32)>,
+}
+
+impl<'a> AcdsSegments<'a> {
+    fn read(buf: &'a [u8]) -> Option<Self> {
+        if buf.get(..4)? != b"jard" {
+            return None;
         }
-        i += 1;
+        let at = le_u32(buf, 24)? as usize;
+        let count = le_u32(buf, 32)? as usize;
+        let table = at.checked_add(ACDS_SEGMENT_HEADER_LEN)?;
+        if count > buf.len().saturating_sub(table) / 12 || buf.get(at + 2..at + 8)? != b"segidx" {
+            return None;
+        }
+        let index = (0..count)
+            .map(|entry| {
+                let p = table + 12 * entry;
+                Some((le_u64(buf, p)?, le_u32(buf, p + 8)?))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self { buf, index })
     }
-    None
+
+    /// Segment `id` (its header included), when the index locates a segment
+    /// of that name and index there.
+    fn segment(&self, id: u32, name: &[u8; 6]) -> Option<&'a [u8]> {
+        let &(offset, size) = self.index.get(id as usize)?;
+        let start = usize::try_from(offset).ok()?;
+        let segment = self.buf.get(start..start.checked_add(size as usize)?)?;
+        (segment.get(..2)? == [0xAC, 0xD5]
+            && segment.get(2..8)? == name
+            && le_u32(segment, 8)? == id)
+            .then_some(segment)
+    }
+
+    /// The index of schema `name` in the schema index (`schidx`) segment `id`.
+    /// Its schema names sit at its data alignment offset: u32 count, then the
+    /// names, each NUL-terminated; the i-th name is that of schema i.
+    fn schema(&self, id: u32, name: &[u8]) -> Option<u32> {
+        let segment = self.segment(id, b"schidx")?;
+        let mut at = (le_u32(segment, 32)? as usize).checked_mul(16)?;
+        let count = le_u32(segment, at)?;
+        at += 4;
+        for schema in 0..count {
+            let text = segment.get(at..)?;
+            let len = text.iter().position(|&byte| byte == 0)?;
+            if &text[..len] == name {
+                return Some(schema);
+            }
+            at += len + 1;
+        }
+        None
+    }
 }
 
-/// End-of-body terminator for an Autodesk ShapeManager (ASM) SAB blob, written
-/// as separate tagged tokens: `0E 03 "End" 0E 02 "of" 0E 03 "ASM" 0D 04 "data"`.
-/// This is what ACAD 2013+ / BricsCAD emit.
-const ASM_END_MARKER: &[u8] = b"\x0E\x03End\x0E\x02of\x0E\x03ASM\x0D\x04data";
-/// End-of-body terminator for a classic ACIS SAB blob, written as one tagged
-/// identifier string. This is what acadrust's own `SabWriter` emits, so the
-/// reader must recognise it to round-trip natively-built solids (primitives and
-/// the exact planar/NURBS export), not just ASM bodies read from other apps.
-const ACIS_END_MARKER: &[u8] = b"End-of-ACIS-data";
-/// Native ACIS may split the terminator into tagged identifier components.
-const ACIS_TAGGED_END_MARKER: &[u8] = b"\x0e\x03End\x0e\x02of\x0e\x04ACIS\x0d\x04data";
-
-/// First end-marker (ASM or classic ACIS) in `buf[from..to]`, with its length so
-/// the caller can advance past the whole terminator.
+/// Each modeler body stored in an AcDs datastore, with the handle of the
+/// entity that owns it, read through the datastore's own indexes.
 ///
-/// `to` bounds the search: a SAB body carries only ONE of the two end-marker
-/// families, so the search for the absent one would otherwise run to the end of
-/// the whole (often hundreds-of-MB) AcDs buffer on every call. With thousands of
-/// records that is O(records × buf) — the dominant cost of opening a 3D-heavy
-/// DWG. Callers pass the tightest known upper bound (segment end, next blob, or
-/// the pre-table region) so a missing marker costs one bounded scan, not a full
-/// one. (#203)
-fn find_acds_end(buf: &[u8], from: usize, to: usize) -> Option<(usize, usize)> {
-    let hay = &buf[..to.min(buf.len())];
-    [ASM_END_MARKER, ACIS_END_MARKER, ACIS_TAGGED_END_MARKER]
-        .into_iter()
-        .filter_map(|marker| find_subsequence(hay, marker, from).map(|e| (e, marker.len())))
-        .min_by_key(|(offset, _)| *offset)
-}
-
-/// Each AcDs SAB blob paired with its owning entity handle, read from the
-/// `_data_` record table(s) — authoritative regardless of blob / record / handle
-/// ordering (that ordering diverges in some BIM exports, so guessing it gave one
-/// solid another solid's geometry and body transform).
-///
-/// A record-table `_data_` segment's content (after the 48-byte header) opens
-/// with a `col0 = 0x14` entry; its id is 2 in small files but a high index in
-/// large multi-segment datastores, so match on that content marker, not the id,
-/// and process every such segment. Each 20-byte entry is
-/// `col0(0x14) idx handle data_offset`, where `data_offset` is the cumulative
-/// start of the record's blob in the blob data that follows the table. Record r's
-/// blob therefore lives in `[base + off[r] .. base + off[r+1]]`; locate the SAB
-/// header there and read through its end marker (which can run a few bytes past
-/// `off[r+1]`). Records with an empty range carry no geometry and are skipped.
-/// Empty when there is no such table (the caller then falls back to order-based
-/// attachment).
-fn extract_acds_record_blobs(buf: &[u8], modeler_handles: &HashSet<u64>) -> Vec<(u64, Vec<u8>)> {
-    let rd = |p: usize| -> Option<u32> {
-        buf.get(p..p + 4)
-            .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+/// The data index (`datidx`) holds u32 entry count, u32 unknown, then per
+/// record u32 segment index, u32 entry offset and u32 schema index; a
+/// segment index of 0 is a free record. Only records of the modeler schema
+/// are read. A record's entry in its `_data_` segment, at the entry offset
+/// after the segment header, is u32 entry size (20), u32 unknown, u64 owner
+/// handle and u32 data offset. Its data, at the data offset from the
+/// segment's object-data alignment offset, is a u32 size and that many bytes
+/// of SAB, or a blob reference ([`acds_blob_pages`]). A record that does not
+/// read this way is left out, so its entity keeps no body.
+fn acds_modeler_bodies(buf: &[u8]) -> Vec<(u64, Vec<u8>)> {
+    let Some(segments) = AcdsSegments::read(buf) else {
+        return Vec::new();
     };
-    let marker = [0xACu8, 0xD5, 0x5F, 0x64, 0x61, 0x74, 0x61, 0x5F]; // "\xAC\xD5_data_"
-    let mut out: Vec<(u64, Vec<u8>)> = Vec::new();
-    // Records whose blob is not in the table's own data — handled below from
-    // unclaimed blob segments elsewhere in the datastore. Kept in record order.
-    let mut orphan_handles: Vec<u64> = Vec::new();
-    let mut claimed_starts: HashSet<usize> = HashSet::new();
-    // A large datastore splits its records across several `_data_` segments, so
-    // process every one whose content is a record table (opens with `col0=0x14`).
-    let mut scan = 0;
-    while let Some(i) = buf[scan..].windows(8).position(|w| w == marker) {
-        let seg = scan + i;
-        scan = seg + 8;
-        if rd(seg + 48) != Some(0x14) {
-            continue; // e.g. the empty thumbnail `_data_` segment
-        }
-        // Segment size (RQ at header offset 16) bounds this segment's blob data,
-        // so the last record does not run into the following segment.
-        let seg_size = buf
-            .get(seg + 16..seg + 24)
-            .map_or(0, |b| u64::from_le_bytes(b.try_into().unwrap()) as usize);
-        let seg_end = seg.saturating_add(seg_size).min(buf.len());
-        // Record table: (handle, cumulative data offset) per record.
-        let mut recs: Vec<(u64, usize)> = Vec::new();
-        let mut p = seg + 48;
-        while rd(p) == Some(0x14) {
-            let (Some(handle), Some(off)) = (rd(p + 8), rd(p + 16)) else {
-                break;
-            };
-            recs.push((handle as u64, off as usize));
-            p += 20;
-        }
-        // A single entry can also be the interleaved layout emitted by older
-        // acadrust versions. Use the order-based fallback for those files.
-        if recs.len() < 2 {
-            continue;
-        }
-        let table_end = seg + 48 + recs.len() * 20;
-        let aligned = rd(seg + 36)
-            .and_then(|units| seg.checked_add(units as usize * 16))
-            .filter(|base| *base >= table_end && *base < seg_end);
-        let base = aligned.unwrap_or(table_end);
-        for k in 0..recs.len() {
-            let (handle, off) = recs[k];
-            let region_start = base + off;
-            let region_end = recs.get(k + 1).map_or(seg_end, |&(_, o)| base + o);
-            if region_start >= seg_end || region_end <= region_start {
-                if modeler_handles.contains(&handle) {
-                    orphan_handles.push(handle); // blob lives in an external segment
-                }
-                continue;
-            }
-            let region = &buf[region_start..region_end.min(seg_end)];
-            let Some(mp) = region
-                .windows(14)
-                .position(|w| w == b"ASM BinaryFile")
-                .or_else(|| region.windows(15).position(|w| w == b"ACIS BinaryFile"))
-            else {
-                if modeler_handles.contains(&handle) {
-                    orphan_handles.push(handle); // blob lives in an external segment
-                }
-                continue;
-            };
-            let start = region_start + mp;
-            // This record's blob ends at its region boundary; the end marker can
-            // trail a few bytes past `off[r+1]`, so bound to `region_end` plus a
-            // small slack (clamped to the segment). Bounding to `region_end`, not
-            // `seg_end`, is what makes this linear: a big datastore is often ONE
-            // segment (seg_end ≈ buf.len()), so a per-record scan to seg_end for
-            // the absent marker family is still O(records × buf). (#203)
-            let end_bound = (region_end + ACIS_TAGGED_END_MARKER.len()).min(seg_end);
-            if let Some((end, marker_len)) = find_acds_end(buf, start, end_bound) {
-                claimed_starts.insert(start);
-                out.push((handle, buf[start..end + marker_len].to_vec()));
-            }
-        }
+    let schema = le_u32(buf, 36).and_then(|id| segments.schema(id, ACDS_MODELER_SCHEMA));
+    let data_index = le_u32(buf, 40).and_then(|id| segments.segment(id, b"datidx"));
+    let (Some(schema), Some(data_index)) = (schema, data_index) else {
+        return Vec::new();
+    };
+    let count = le_u32(data_index, ACDS_SEGMENT_HEADER_LEN).unwrap_or(0) as usize;
+    let entries = ACDS_SEGMENT_HEADER_LEN + 8;
+    if count > data_index.len().saturating_sub(entries) / 12 {
+        return Vec::new();
     }
-    // A record can point to an external blob segment before or after its table.
-    // Pair only blobs not already claimed by table offsets, and require an exact
-    // count so stray magic cannot shift the association.
-    if !orphan_handles.is_empty() {
-        let pool: Vec<Vec<u8>> = extract_acds_sab_blob_ranges(buf)
-            .into_iter()
-            .filter(|(start, _)| !claimed_starts.contains(start))
-            .map(|(start, stop)| buf[start..stop].to_vec())
-            .collect();
-        if pool.len() == orphan_handles.len() {
-            out.extend(orphan_handles.into_iter().zip(pool));
-        }
-    }
-    out
-}
-
-/// Extract every SAB (ACIS/ASM binary) blob from a decompressed AcDs section, in
-/// the order they appear — the `_data_` record order, matching the handle list
-/// order they appear.
-///
-/// Each blob runs from its header magic — `"ACIS BinaryFile"` (classic ACIS) or
-/// `"ASM BinaryFile"` (Autodesk ShapeManager, ACAD 2013+) — through its
-/// end-of-body terminator (`End-of-ASM-data` or `End-of-ACIS-data`).
-fn extract_acds_sab_blob_ranges(buf: &[u8]) -> Vec<(usize, usize)> {
-    let mut blobs = Vec::new();
-    let mut pos = 0usize;
-    // A single forward walk: each `find_acds_magic` resumes from `pos`, and the
-    // end-marker search and `pos = stop` advance past the blob just taken, so
-    // the buffer is scanned once overall — not once per blob per magic, which
-    // was quadratic on 3D-heavy files with many SAB bodies (issue #203).
-    while let Some(start) = find_acds_magic(buf, pos) {
-        // A body's end marker precedes the next blob's header magic, so bound
-        // the (possibly-absent) marker search there instead of running to the
-        // end of the whole buffer on every blob — the same O(n²) trap as the
-        // record-table path. (#203)
-        let bound = find_acds_magic(buf, start + 1).unwrap_or(buf.len());
-        match find_acds_end(buf, start, bound) {
-            Some((end, marker_len)) => {
-                let stop = end + marker_len;
-                blobs.push((start, stop));
-                pos = stop;
+    (0..count)
+        .filter_map(|record| {
+            let p = entries + 12 * record;
+            let (segment, entry) = (le_u32(data_index, p)?, le_u32(data_index, p + 4)?);
+            if segment == 0 || le_u32(data_index, p + 8)? != schema {
+                return None;
             }
-            None => break,
-        }
-    }
-    blobs
-}
-
-fn extract_acds_sab_blobs(buf: &[u8]) -> Vec<Vec<u8>> {
-    extract_acds_sab_blob_ranges(buf)
-        .into_iter()
-        .map(|(start, stop)| buf[start..stop].to_vec())
+            acds_record(&segments, segment, entry as usize)
+        })
         .collect()
 }
 
-/// Remove AcDs `blob01` continuation frames embedded at 1 MiB boundaries.
-///
-/// Large ASM bodies are split across storage segments. The decompressed AcDs
-/// byte stream places an 80-byte segment header/continuation descriptor between
-/// consecutive SAB chunks:
-/// `AC D5 "blob01" ... 55×8 ...`. Those bytes belong to the datastore, not the
-/// SAB token stream; leaving them in makes the ACIS decoder fail at 0x0f_ffb0.
-fn strip_acds_blob01_frames(blob: Vec<u8>) -> Vec<u8> {
-    const PREFIX: &[u8] = b"\xAC\xD5blob01";
-    const FRAME_LEN: usize = 80;
-    const PADDING: [u8; 8] = [0x55; 8];
-    let mut clean = Vec::with_capacity(blob.len());
-    let mut cursor = 0usize;
-    let mut scan = 0usize;
-    while let Some(relative) = blob[scan..].windows(PREFIX.len()).position(|w| w == PREFIX) {
-        let start = scan + relative;
-        let valid = start + FRAME_LEN <= blob.len()
-            && blob.get(start + 12..start + 16) == Some(&1u32.to_le_bytes())
-            && blob.get(start + 16..start + 24) == Some(&48u64.to_le_bytes())
-            && blob.get(start + 40..start + 48) == Some(&PADDING);
-        if valid {
-            clean.extend_from_slice(&blob[cursor..start]);
-            cursor = start + FRAME_LEN;
-            scan = cursor;
-        } else {
-            scan = start + 1;
+/// The owner handle and body of the `_data_` record entry `entry` of segment
+/// `segment` (see [`acds_modeler_bodies`]).
+fn acds_record(segments: &AcdsSegments, segment: u32, entry: usize) -> Option<(u64, Vec<u8>)> {
+    let data = segments.segment(segment, b"_data_")?;
+    let at = ACDS_SEGMENT_HEADER_LEN.checked_add(entry)?;
+    if le_u32(data, at)? != 20 {
+        return None;
+    }
+    let handle = le_u64(data, at + 8)?;
+    let value = (le_u32(data, 36)? as usize)
+        .checked_mul(16)?
+        .checked_add(le_u32(data, at + 16)? as usize)?;
+    let size = le_u32(data, value)?;
+    let body = if size == ACDS_BLOB_REFERENCE {
+        acds_blob_pages(segments, data.get(value..)?)?
+    } else {
+        let start = value + 4;
+        data.get(start..start.checked_add(size as usize)?)?.to_vec()
+    };
+    Some((handle, body))
+}
+
+/// The data a `_data_` record keeps in `blob01` pages, from its blob
+/// reference: u32 marker, u64 total data size, u32 page count, u32 size of
+/// the reference after the marker (`32 + 8 * page_count`), u32 page size,
+/// u32 last page size, two u32 unknown, then per page, in order, u32 segment
+/// index and u32 size. Every page must be a `blob01` segment whose frame
+/// agrees: the same total and page count, its own start offset, index and
+/// size. The sizes add up to the total.
+fn acds_blob_pages(segments: &AcdsSegments, reference: &[u8]) -> Option<Vec<u8>> {
+    let total = le_u64(reference, 4)?;
+    let count = le_u32(reference, 12)? as usize;
+    if count == 0 || le_u32(reference, 16)? as usize != 32 + 8 * count {
+        return None;
+    }
+    if total > segments.buf.len() as u64 {
+        return None;
+    }
+    let mut body = Vec::with_capacity(total as usize);
+    for index in 0..count {
+        let id = le_u32(reference, 36 + 8 * index)?;
+        let size = le_u32(reference, 40 + 8 * index)? as usize;
+        let page = segments.segment(id, b"blob01")?;
+        let agrees = le_u32(page, 12) == Some(1)
+            && le_u64(page, 48) == Some(total)
+            && le_u64(page, 56) == Some(body.len() as u64)
+            && le_u32(page, 64) == Some(index as u32)
+            && le_u32(page, 68) == Some(count as u32)
+            && le_u64(page, 72) == Some(size as u64);
+        if !agrees {
+            return None;
         }
+        body.extend_from_slice(page.get(BLOB01_FRAME_LEN..BLOB01_FRAME_LEN.checked_add(size)?)?);
     }
-    if cursor == 0 {
-        return blob;
-    }
-    clean.extend_from_slice(&blob[cursor..]);
-    clean
+    (body.len() as u64 == total).then_some(body)
 }
 
 /// Fill an `AcisData` from a SAB blob and mark it binary v2.
 fn acds_fill(acis: &mut crate::entities::solid3d::AcisData, blob: Vec<u8>) {
-    acis.sab_data = strip_acds_blob01_frames(blob);
+    acis.sab_data = blob;
     acis.sat_data = String::new();
     acis.is_binary = true;
     acis.version = crate::entities::solid3d::AcisVersion::Version2;
 }
 
-/// Apply a SAB blob to a modeler entity, deriving its placement reference point
-/// now that the geometry is available. Returns false for non-modeler entities.
-fn acds_apply(entity: &mut crate::entities::EntityType, blob: Vec<u8>) -> bool {
-    use crate::entities::EntityType;
-    match entity {
-        EntityType::Solid3D(s) => {
-            acds_fill(&mut s.acis_data, blob);
-            // The inline wireframe anchor (bbox centre) is the preferred
-            // reference point; fall back to the SAB placement translation
-            // only when the file carried none.
-            if s.point_of_reference == crate::types::Vector3::ZERO {
-                if let Some(p) = s
-                    .acis_data
-                    .geometry_centre()
-                    .or_else(|| s.acis_data.placement_origin())
-                {
-                    s.point_of_reference = p;
-                }
-            }
-            true
-        }
-        EntityType::Region(r) => {
-            acds_fill(&mut r.acis_data, blob);
-            // The inline wireframe anchor (bbox centre) is the preferred
-            // reference point; fall back to the SAB placement translation
-            // only when the file carried none.
-            if r.point_of_reference == crate::types::Vector3::ZERO {
-                if let Some(p) = r
-                    .acis_data
-                    .geometry_centre()
-                    .or_else(|| r.acis_data.placement_origin())
-                {
-                    r.point_of_reference = p;
-                }
-            }
-            true
-        }
-        EntityType::Body(b) => {
-            acds_fill(&mut b.acis_data, blob);
-            // The inline wireframe anchor (bbox centre) is the preferred
-            // reference point; fall back to the SAB placement translation
-            // only when the file carried none.
-            if b.point_of_reference == crate::types::Vector3::ZERO {
-                if let Some(p) = b
-                    .acis_data
-                    .geometry_centre()
-                    .or_else(|| b.acis_data.placement_origin())
-                {
-                    b.point_of_reference = p;
-                }
-            }
-            true
-        }
-        EntityType::Surface(s) => {
-            acds_fill(&mut s.acis_data, blob);
-            true
-        }
-        _ => false,
-    }
-}
-
-/// Attach handle-paired AcDs SAB blobs (from [`extract_acds_record_blobs`]) to
-/// their owning modeler entities — authoritative, each blob to the entity the
-/// record table named. Returns the number attached.
+/// Attach the AcDs modeler bodies (from [`acds_modeler_bodies`]) to their
+/// owning modeler entities, each body to the entity its record names.
+/// Returns the number attached.
 fn attach_acds_record_blobs(
     document: &mut crate::document::CadDocument,
     record_blobs: Vec<(u64, Vec<u8>)>,
+    defer: bool,
 ) -> usize {
-    document.acis_sab_handles.clear();
+    // Finding a body's reference point parses the whole SAB,
+    // and the blobs are independent: do that for all of them in parallel,
+    // then hand the results to the document in record order.
+    let prepared = super::parallel::map_ordered(record_blobs, |(h, blob)| {
+        let mut acis = crate::entities::solid3d::AcisData::default();
+        acds_fill(&mut acis, blob);
+        // Deferred, the point is derived on request instead, so the SAB is
+        // not parsed here.
+        let centre = if defer {
+            None
+        } else {
+            acis.geometry_centre().or_else(|| acis.placement_origin())
+        };
+        (h, acis, centre)
+    });
     let mut attached = 0usize;
-    for (h, blob) in record_blobs {
+    for (h, acis, centre) in prepared {
         if let Some(entity) = document.get_entity_mut(crate::Handle::new(h)) {
-            if acds_apply(entity, blob) {
+            if acds_apply_prepared(entity, acis, centre, defer) {
                 attached += 1;
             }
         }
@@ -696,49 +668,38 @@ fn attach_acds_record_blobs(
     attached
 }
 
-/// Attach order-extracted AcDs SAB blobs when no record table is parseable: pair
-/// by the object-stream-ordered handle list (`document.acis_sab_handles`), else
-/// positionally in document order. Returns the number attached.
-fn attach_acds_sab_blobs(
-    document: &mut crate::document::CadDocument,
-    blobs: Vec<Vec<u8>>,
-) -> usize {
+/// Apply a body already filled into `acis`, with its reference point already
+/// found, so the expensive part can run off the document. A modeler entity
+/// without a stored anchor takes the body's reference point, or with `defer`
+/// is flagged to derive it on request. Returns false for other entities.
+fn acds_apply_prepared(
+    entity: &mut crate::entities::EntityType,
+    acis: crate::entities::solid3d::AcisData,
+    centre: Option<crate::types::Vector3>,
+    defer: bool,
+) -> bool {
     use crate::entities::EntityType;
-
-    // Fallback A: attach by the object-stream-ordered handle list.
-    let ordered = std::mem::take(&mut document.acis_sab_handles);
-    if !ordered.is_empty() {
-        let mut attached = 0usize;
-        for (handle, blob) in ordered.into_iter().zip(blobs.into_iter()) {
-            if let Some(entity) = document.get_entity_mut(handle) {
-                if acds_apply(entity, blob) {
-                    attached += 1;
-                }
+    let (data, point) = match entity {
+        EntityType::Solid3D(s) => (&mut s.acis_data, Some(&mut s.point_of_reference)),
+        EntityType::Region(r) => (&mut r.acis_data, Some(&mut r.point_of_reference)),
+        EntityType::Body(b) => (&mut b.acis_data, Some(&mut b.point_of_reference)),
+        EntityType::Surface(s) => (&mut s.acis_data, None),
+        _ => return false,
+    };
+    data.sab_data = acis.sab_data;
+    data.sat_data = acis.sat_data;
+    data.is_binary = acis.is_binary;
+    data.version = acis.version;
+    if let Some(point) = point {
+        if *point == crate::types::Vector3::ZERO {
+            if defer {
+                data.reference_point_deferred = true;
+            } else if let Some(centre) = centre {
+                *point = centre;
             }
         }
-        return attached;
     }
-
-    // Fallback B: positional attach in document order.
-    let mut it = blobs.into_iter();
-    let mut attached = 0usize;
-    for entity in document.entities_mut() {
-        // Only consume a blob for ACIS-backed entities, in document order.
-        if matches!(
-            entity,
-            EntityType::Solid3D(_)
-                | EntityType::Region(_)
-                | EntityType::Body(_)
-                | EntityType::Surface(_)
-        ) {
-            let Some(blob) = it.next() else { break };
-            if acds_apply(entity, blob) {
-                attached += 1;
-            }
-            continue;
-        }
-    }
-    attached
+    true
 }
 
 /// Decode a section name from a fixed 64-byte, null-terminated field.
@@ -931,6 +892,10 @@ pub struct DwgReader<R: Read + Seek> {
     /// Decompressed bytes already charged against DwgReadOptions::max_decompressed_bytes in
     /// the current read.
     decompressed_bytes_used: usize,
+    /// State of a [`Self::read_sharded`] call between shards.
+    shard: Option<ShardState>,
+    /// Derived decryption key for password-protected drawings.
+    pub decryption_key: Option<Vec<u8>>,
 }
 
 impl DwgReader<File> {
@@ -956,6 +921,8 @@ impl DwgReader<File> {
             r12_code_page: None,
             pending_diagnostics: Vec::new(),
             decompressed_bytes_used: 0,
+            shard: None,
+            decryption_key: None,
         })
     }
 }
@@ -980,6 +947,8 @@ impl DwgReader<Cursor<memmap2::Mmap>> {
             r12_code_page: None,
             pending_diagnostics: Vec::new(),
             decompressed_bytes_used: 0,
+            shard: None,
+            decryption_key: None,
         })
     }
 }
@@ -1035,6 +1004,8 @@ impl<R: Read + Seek> DwgReader<R> {
             r12_code_page: None,
             pending_diagnostics: Vec::new(),
             decompressed_bytes_used: 0,
+            shard: None,
+            decryption_key: None,
         }
     }
 
@@ -1050,6 +1021,8 @@ impl<R: Read + Seek> DwgReader<R> {
             r12_code_page: None,
             pending_diagnostics: Vec::new(),
             decompressed_bytes_used: 0,
+            shard: None,
+            decryption_key: None,
         }
     }
 
@@ -1058,6 +1031,12 @@ impl<R: Read + Seek> DwgReader<R> {
     /// The callback may run from Rayon worker threads while object records are
     /// decoded, so it must be thread-safe and should only perform cheap atomic
     /// updates.
+    /// Set a password for decrypting password-protected DWG files.
+    pub fn with_password(mut self, password: impl Into<String>) -> Self {
+        self.options.password = Some(password.into());
+        self
+    }
+
     pub fn set_progress_callback(&mut self, progress: std::sync::Arc<dyn Fn(u16) + Send + Sync>) {
         self.progress = Some(progress);
     }
@@ -1067,6 +1046,30 @@ impl<R: Read + Seek> DwgReader<R> {
         if let Some(progress) = &self.progress {
             progress(value.min(1000));
         }
+    }
+
+    /// Ensure the decryption key is derived and verified if the file is password-protected.
+    pub fn ensure_decryption_key(&mut self, info: &DwgFileHeaderInfo) -> Result<(), DxfError> {
+        if self.decryption_key.is_some() {
+            return Ok(());
+        }
+        if !info
+            .section_descriptors
+            .iter()
+            .any(|s| s.name == "AcDb:Security")
+        {
+            return Ok(());
+        }
+        let sec_data = self.get_section_buffer("AcDb:Security", info)?;
+        let sec_info = crate::io::dwg::security::DwgSecurityInfo::parse(&sec_data)?;
+        let Some(pwd) = &self.options.password else {
+            return Err(DxfError::Decryption(
+                "Drawing is password protected; please provide a password".to_string(),
+            ));
+        };
+        let key = sec_info.derive_key(pwd)?;
+        self.decryption_key = Some(key);
+        Ok(())
     }
 
     /// Read the DWG file and reconstruct a `CadDocument`.
@@ -1082,6 +1085,27 @@ impl<R: Read + Seek> DwgReader<R> {
     /// document is returned instead of propagating the error.
     pub fn read(&mut self) -> std::result::Result<crate::document::CadDocument, DxfError> {
         self.read_with_stats().map(|outcome| outcome.document)
+    }
+
+    /// Tell the caller that a page's stored checksum does not match the
+    /// bytes read: the data was damaged after it was written.
+    fn check_page_checksum(
+        &mut self,
+        section: &str,
+        source_offset: Option<u64>,
+        stored: u32,
+        computed: u32,
+    ) {
+        if stored == computed {
+            return;
+        }
+        let message = format!(
+            "{section}: page checksum mismatch at offset {:#X} (stored {stored:#010X}, computed {computed:#010X})",
+            source_offset.unwrap_or(0)
+        );
+        self.notifications
+            .notify(NotificationType::Warning, message.clone());
+        self.report_section_diagnostic("checksum-mismatch", section, source_offset, message);
     }
 
     fn report_section_diagnostic(
@@ -1156,6 +1180,65 @@ impl<R: Read + Seek> DwgReader<R> {
         )
     }
 
+    /// Read the file in shards of at most `max_entities` model-space entity
+    /// records each, passing each shard's document to `each` before the next
+    /// shard is decoded, so only one shard's entities are held at a time.
+    ///
+    /// Every shard is a complete document with the header, classes, tables,
+    /// block records and non-entity objects of the whole file. Model-space
+    /// entities are divided between the shards in the order of the model
+    /// space entity list, and each stays in the same shard as its child
+    /// records (attributes, vertices, faces and sequence end); a shard holds
+    /// more than `max_entities` records only when one entity's children
+    /// exceed the limit. Block contents and paper-space entities are read
+    /// with the first shard.
+    ///
+    /// The handle map and the decompressed object section are read once and
+    /// shared by every shard. A drawing whose model space fits in one shard,
+    /// and a drawing older than R2004, is read as one shard, exactly as
+    /// [`Self::read_with_stats`] reads it.
+    ///
+    /// Returns the number of shards read. An error from `each` stops the read
+    /// and is returned.
+    ///
+    /// ```rust,no_run
+    /// use acadrust::DwgReader;
+    ///
+    /// # fn main() -> acadrust::Result<()> {
+    /// let mut reader = DwgReader::from_file("large.dwg")?;
+    /// let mut entities = 0;
+    /// let shards = reader.read_sharded(10_000, |shard| {
+    ///     entities += shard.document.model_space_entities().count();
+    ///     Ok(())
+    /// })?;
+    /// println!("{entities} model-space entities in {shards} shards");
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn read_sharded<F>(
+        &mut self,
+        max_entities: usize,
+        mut each: F,
+    ) -> std::result::Result<usize, DxfError>
+    where
+        F: FnMut(crate::io::read::ReadOutcome) -> std::result::Result<(), DxfError>,
+    {
+        self.shard = Some(ShardState::new(max_entities));
+        let mut shards = 0;
+        let result = loop {
+            if let Err(error) = self.read_with_stats().and_then(&mut each) {
+                break Err(error);
+            }
+            shards += 1;
+            match self.shard.as_mut() {
+                Some(shard) if shard.index + 1 < shard.count() => shard.index += 1,
+                _ => break Ok(shards),
+            }
+        };
+        self.shard = None;
+        result
+    }
+
     fn read_with_optional_visitor(
         &mut self,
         visit: Option<
@@ -1197,12 +1280,13 @@ impl<R: Read + Seek> DwgReader<R> {
 
         // AC1009/R12 predates the section-map/object-stream model used by the
         // normal DWG reader. Dispatch it to the byte-aligned pre-R13 codec
-        // before attempting the R13+ file-header parser.
+        // before attempting the R13+ file-header parser. AC1006/R10 shares
+        // that layout and is read into an R11/R12 document.
         self.stream.seek(SeekFrom::Start(0))?;
         let mut magic = [0u8; 6];
         self.stream.read_exact(&mut magic)?;
         self.stream.seek(SeekFrom::Start(0))?;
-        if magic == *b"AC1009" || magic == *b"AD1009" {
+        if magic == *b"AC1009" || magic == *b"AD1009" || magic == *b"AC1006" {
             let mut bytes = Vec::new();
             self.stream.read_to_end(&mut bytes)?;
             let mut document = match crate::io::dwg::r12::read_document(
@@ -1231,7 +1315,9 @@ impl<R: Read + Seek> DwgReader<R> {
                         0,
                         0,
                         1,
-                        true,
+                        // The AC1009 read failed as a whole: nothing of
+                        // its record stream reached the document.
+                        false,
                         true,
                         false,
                         diagnostics,
@@ -1275,7 +1361,7 @@ impl<R: Read + Seek> DwgReader<R> {
 
         // 1. Read the DWG file header and section map
         let stage_started = web_time::Instant::now();
-        let info = match self.read_file_header() {
+        let mut info = match self.read_file_header() {
             Ok(info) => info,
             Err(e) if failsafe => {
                 report_read_error(
@@ -1316,6 +1402,26 @@ impl<R: Read + Seek> DwgReader<R> {
                 info.page_records.len(),
             );
         }
+        if info
+            .section_descriptors
+            .iter()
+            .any(|s| s.name == "AcDb:Security")
+        {
+            if let Err(e) = self.ensure_decryption_key(&info) {
+                if !self.options.failsafe {
+                    return Err(e);
+                }
+                report_read_error(
+                    &mut self.notifications,
+                    &mut diagnostics,
+                    "decryption-failed",
+                    ReadStage::FileHeader,
+                    Some("AcDb:Security"),
+                    format!("Failed to decrypt drawing: {}", e),
+                );
+            }
+        }
+
         let dxf_version = crate::types::DxfVersion::parse(&info.version_string)
             .unwrap_or(crate::types::DxfVersion::Unknown);
         self.report_progress(20);
@@ -1412,75 +1518,144 @@ impl<R: Read + Seek> DwgReader<R> {
                 Err(error) => return Err(error),
             }
         }
+        let empty_sparse_dependencies = info.is_ac18_format
+            && info.section_descriptors.iter().any(|s| {
+                s.name == "AcDb:FileDepList"
+                    && s.compressed_size == 8
+                    && s.page_count == 0
+                    && s.pages.is_empty()
+            });
+        if !empty_sparse_dependencies
+            && info
+                .section_descriptors
+                .iter()
+                .any(|s| s.name == "AcDb:FileDepList")
+        {
+            // The section map marks this section 2 ("unknown") where other
+            // sections hold 0; without a password its pages are plain.
+            if self.decryption_key.is_none() {
+                for s in &mut info.section_descriptors {
+                    if s.name == "AcDb:FileDepList" && s.encrypted == 2 {
+                        s.encrypted = 0;
+                    }
+                }
+            }
+            let dependencies =
+                self.get_section_buffer("AcDb:FileDepList", &info)
+                    .and_then(|bytes| {
+                        super::file_dependencies::read(
+                            &bytes,
+                            dxf_version,
+                            crate::io::dxf::code_page::encoding_from_dwg_code_page(info.code_page),
+                        )
+                    });
+            match dependencies {
+                Ok(files) => document.file_dependencies = files,
+                Err(error) if failsafe => report_read_error(
+                    &mut self.notifications,
+                    &mut diagnostics,
+                    "file-dependencies-decode-failed",
+                    ReadStage::Header,
+                    Some("AcDb:FileDepList"),
+                    error.to_string(),
+                ),
+                Err(error) => return Err(error),
+            }
+        }
         self.report_progress(40);
 
-        // 4. Read Handle Map (AcDb:Handles)
-        let mut handles_section_read = false;
-        let handle_map = match self.get_section_buffer("AcDb:Handles", &info) {
-            Ok(handle_buf) => {
-                handles_section_read = true;
-                match crate::io::dwg::dwg_stream_readers::handle_reader::read_handles(&handle_buf) {
-                    Ok(mut hm) => {
-                        // AC15: Handle offsets are absolute file positions.
-                        // Convert to buffer-relative by subtracting the objects
-                        // section base offset.
-                        if info.objects_base_offset != 0 {
-                            let base = info.objects_base_offset;
-                            for offset in hm.values_mut() {
-                                *offset -= base;
+        // 4. Read Handle Map (AcDb:Handles). The later shards of a sharded
+        //    read reuse the handles and object section the first one read.
+        let resumed = self.shard.as_mut().and_then(ShardState::resume);
+        let mut handles_section_read = resumed.is_some();
+        let (cached_objects, handle_count, handle_map) = match resumed {
+            Some((objects, handle_count, handle_map)) => (Some(objects), handle_count, handle_map),
+            None => {
+                let handle_map = match self.get_section_buffer("AcDb:Handles", &info) {
+                    Ok(handle_buf) => {
+                        handles_section_read = true;
+                        match crate::io::dwg::dwg_stream_readers::handle_reader::read_handle_map(
+                            &handle_buf,
+                        ) {
+                            Ok(mut hm) => {
+                                // AC15: Handle offsets are absolute file positions.
+                                // Convert to buffer-relative by subtracting the objects
+                                // section base offset.
+                                if info.objects_base_offset != 0 {
+                                    let base = info.objects_base_offset;
+                                    for offset in hm.values_mut() {
+                                        *offset -= base;
+                                    }
+                                }
+                                hm
+                            }
+                            Err(e) => {
+                                report_read_error(
+                                    &mut self.notifications,
+                                    &mut diagnostics,
+                                    "handles-decode-failed",
+                                    ReadStage::Handles,
+                                    Some("AcDb:Handles"),
+                                    format!("Failed to read handles: {}", e),
+                                );
+                                Default::default()
                             }
                         }
-                        hm
                     }
                     Err(e) => {
                         report_read_error(
                             &mut self.notifications,
                             &mut diagnostics,
-                            "handles-decode-failed",
+                            "handles-extract-failed",
                             ReadStage::Handles,
                             Some("AcDb:Handles"),
-                            format!("Failed to read handles: {}", e),
+                            format!("Failed to extract handles section: {}", e),
                         );
-                        std::collections::HashMap::new()
+                        Default::default()
                     }
-                }
-            }
-            Err(e) => {
-                report_read_error(
-                    &mut self.notifications,
-                    &mut diagnostics,
-                    "handles-extract-failed",
-                    ReadStage::Handles,
-                    Some("AcDb:Handles"),
-                    format!("Failed to extract handles section: {}", e),
-                );
-                std::collections::HashMap::new()
+                };
+                (None, handle_map.len(), handle_map)
             }
         };
         self.report_progress(50);
 
         // 5. Read Objects (AcDb:AcDbObjects) and build document
-        let handle_count = handle_map.len();
         let mut objects_section_read = false;
         let mut record_stream_read = false;
         let mut decoded_source_records = 0usize;
         let mut skipped_source_records = 0usize;
         let objects_started = web_time::Instant::now();
         if !handle_map.is_empty() {
-            match self.get_section_buffer("AcDb:AcDbObjects", &info) {
+            let objects_buf = match cached_objects {
+                Some(objects) => Ok(objects),
+                None => self
+                    .get_section_buffer("AcDb:AcDbObjects", &info)
+                    .map(std::sync::Arc::new),
+            };
+            match objects_buf {
                 Ok(objects_buf) => {
                     objects_section_read = true;
-                    match crate::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader::with_encoding(
-                    objects_buf,
+                    match crate::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader::with_handle_map(
+                    std::sync::Arc::clone(&objects_buf),
                     dxf_version,
                     handle_map,
                     crate::io::dxf::code_page::encoding_from_dwg_code_page(info.code_page),
                 ) {
                     Ok(mut obj_reader) => {
+                        if let Some(shard) =
+                            self.shard.as_mut().filter(|shard| shard.objects.is_none())
+                        {
+                            shard.plan_first(&mut obj_reader, objects_buf, handle_count, &document);
+                        } else {
+                            // The object reader holds the only other copy and
+                            // frees it once every record is decoded.
+                            drop(objects_buf);
+                        }
                         record_stream_read = true;
                         obj_reader.set_mesh_budget(self.options.mesh_budget());
                         let mut builder = crate::io::dwg::dwg_document_builder::DwgDocumentBuilder::new(obj_reader);
                         builder.set_failsafe(failsafe);
+                        builder.set_skip_roundtrip_data(self.options.skip_roundtrip_data);
                         if let Some(progress) = &self.progress {
                             builder.set_progress_callback(progress.clone());
                         }
@@ -1535,36 +1710,31 @@ impl<R: Read + Seek> DwgReader<R> {
         //    Store) section. Extract those blobs and attach them, in document
         //    order, to the modeler-geometry entities that arrived with only a
         //    stub. Files without an AcDs section keep their inline data.
-        if let Ok(acds_buf) = self.get_section_buffer("AcDb:AcDsPrototype_1b", &info) {
-            // Authoritative: the `_data_` record table(s) bind each blob to its
-            // owning handle. When present, attach by handle — the only mapping
-            // that survives BIM exports whose blob/record/handle orders diverge.
-            let modeler_handles: HashSet<u64> = document
-                .entities()
-                .filter(|entity| {
-                    matches!(
-                        entity,
-                        crate::entities::EntityType::Solid3D(_)
-                            | crate::entities::EntityType::Region(_)
-                            | crate::entities::EntityType::Body(_)
-                            | crate::entities::EntityType::Surface(_)
-                    ) && entity.common().has_ds_data
-                })
-                .map(|entity| entity.common().handle.value())
-                .collect();
-            let record_blobs = extract_acds_record_blobs(&acds_buf, &modeler_handles);
-            let attached = if !record_blobs.is_empty() {
-                attach_acds_record_blobs(&mut document, record_blobs)
-            } else {
-                // No parseable record table: magic-scan the blobs and pair by
-                // the object-stream handle list, else positionally.
-                let blobs = extract_acds_sab_blobs(&acds_buf);
-                if blobs.is_empty() {
-                    0
-                } else {
-                    attach_acds_sab_blobs(&mut document, blobs)
+        let acds_buf = match self.get_section_buffer("AcDb:AcDsPrototype_1b", &info) {
+            Ok(acds_buf) => Some(acds_buf),
+            Err(error) => {
+                // Many drawings have no AcDs section; one that has it but
+                // cannot be read loses every SAB blob.
+                if Self::find_section(&info, "AcDb:AcDsPrototype_1b").is_some() {
+                    self.notifications.notify(
+                        NotificationType::Warning,
+                        format!(
+                            "AcDs: section 'AcDb:AcDsPrototype_1b' not read, modeler entities keep no SAB data: {}",
+                            error
+                        ),
+                    );
                 }
-            };
+                None
+            }
+        };
+        if let Some(acds_buf) = acds_buf {
+            // Each record names the handle of the entity that owns its body;
+            // a body whose record does not read is not attached.
+            let attached = attach_acds_record_blobs(
+                &mut document,
+                acds_modeler_bodies(&acds_buf),
+                self.options.defer_solid_reference_point,
+            );
             let fingerprint = super::sab_fingerprint(document.entities().filter_map(|entity| {
                 let acis = match entity {
                     crate::entities::EntityType::Solid3D(entity) => &entity.acis_data,
@@ -1981,6 +2151,30 @@ impl<R: Read + Seek> DwgReader<R> {
             }
         }
 
+        // CRC-16 of every byte before it follows the locator records.
+        if (0..=6).contains(&record_count) {
+            let crc_at = self.stream.stream_position()?;
+            let stored = self.stream.read_u16::<LittleEndian>()?;
+            self.stream.seek(SeekFrom::Start(0))?;
+            let mut bytes = vec![0u8; crc_at as usize];
+            self.stream.read_exact(&mut bytes)?;
+            self.stream.seek(SeekFrom::Start(crc_at + 2))?;
+            let computed = crate::io::dwg::crc::crc16(crate::io::dwg::crc::CRC16_SEED, &bytes);
+            if stored != computed {
+                let message = format!(
+                    "AC15 file header: CRC mismatch (stored {stored:#06X}, computed {computed:#06X})"
+                );
+                self.notifications
+                    .notify(NotificationType::Warning, message.clone());
+                self.report_section_diagnostic(
+                    "checksum-mismatch",
+                    "FileHeader",
+                    Some(crc_at),
+                    message,
+                );
+            }
+        }
+
         // Calculate AcDbObjects position.
         //
         // AcDbObjects is not in the locator table. It occupies the gap between
@@ -2114,11 +2308,11 @@ impl<R: Read + Seek> DwgReader<R> {
         self.stream.seek(SeekFrom::Start(page_map_address))?;
 
         // Read 20-byte system page header (NOT XOR-masked)
-        let _section_type = self.stream.read_i32::<LittleEndian>()?;
+        let section_type = self.stream.read_i32::<LittleEndian>()?;
         let decomp_size = self.stream.read_i32::<LittleEndian>()?;
         let comp_size = self.stream.read_i32::<LittleEndian>()?;
         let compression = self.stream.read_i32::<LittleEndian>()?;
-        let _checksum = self.stream.read_u32::<LittleEndian>()?;
+        let checksum = self.stream.read_u32::<LittleEndian>()?;
 
         // Read compressed data
         if comp_size <= 0 || comp_size > 10_000_000 {
@@ -2142,6 +2336,11 @@ impl<R: Read + Seek> DwgReader<R> {
         self.charge_decompressed_bytes(output_size, "AC18 page map")?;
         let mut compressed = try_zeroed_vec(comp_size as usize, "AC18 page map compressed data")?;
         self.stream.read_exact(&mut compressed)?;
+        let computed = system_page_checksum(
+            [section_type, decomp_size as i32, comp_size, compression],
+            &compressed,
+        );
+        self.check_page_checksum("AC18 page map", Some(page_map_address), checksum, computed);
 
         // Decompress
         let decompressed = if compression == 2 {
@@ -2207,11 +2406,11 @@ impl<R: Read + Seek> DwgReader<R> {
         self.stream.seek(SeekFrom::Start(page_offset as u64))?;
 
         // Read 20-byte system page header (NOT XOR-masked)
-        let _section_type = self.stream.read_i32::<LittleEndian>()?;
+        let section_type = self.stream.read_i32::<LittleEndian>()?;
         let decomp_size = self.stream.read_i32::<LittleEndian>()?;
         let comp_size = self.stream.read_i32::<LittleEndian>()?;
         let compression = self.stream.read_i32::<LittleEndian>()?;
-        let _checksum = self.stream.read_u32::<LittleEndian>()?;
+        let checksum = self.stream.read_u32::<LittleEndian>()?;
 
         // Read compressed data
         if comp_size <= 0 || comp_size > 10_000_000 {
@@ -2236,6 +2435,16 @@ impl<R: Read + Seek> DwgReader<R> {
         let mut compressed =
             try_zeroed_vec(comp_size as usize, "AC18 section map compressed data")?;
         self.stream.read_exact(&mut compressed)?;
+        let computed = system_page_checksum(
+            [section_type, decomp_size as i32, comp_size, compression],
+            &compressed,
+        );
+        self.check_page_checksum(
+            "AC18 section map",
+            Some(page_offset as u64),
+            checksum,
+            computed,
+        );
 
         // Decompress
         let decompressed = if compression == 2 {
@@ -2365,7 +2574,7 @@ impl<R: Read + Seek> DwgReader<R> {
         if compr_len < 0 {
             // Negative ComprLen means data is stored uncompressed (raw).
             // |ComprLen| = raw data length. Copy directly from offset 0x20.
-            let raw_len = (-compr_len) as usize;
+            let raw_len = compr_len.unsigned_abs() as usize;
             let src_start = 32; // offset 0x20 in decoded data
             let copy_len = raw_len
                 .min(0x110)
@@ -2680,6 +2889,7 @@ impl<R: Read + Seek> DwgReader<R> {
             block_size,
             compressed_size,
             uncompressed_size,
+            None,
         )
     }
 
@@ -2705,6 +2915,7 @@ impl<R: Read + Seek> DwgReader<R> {
         info: &DwgFileHeaderInfo,
     ) -> Result<Vec<u8>, DxfError> {
         let failsafe = self.options.failsafe;
+        let max_section = self.options.section_size_limit();
         let perf = std::env::var_os("PERF").is_some();
         let started = web_time::Instant::now();
 
@@ -2830,6 +3041,10 @@ impl<R: Read + Seek> DwgReader<R> {
                 DxfError::Parse(format!("Section '{}' not found in file", section_name))
             })?;
 
+        if section.encrypted != 0 && self.decryption_key.is_none() {
+            self.ensure_decryption_key(info)?;
+        }
+
         // Field 0x00 ("Data size") holds the total section data size.
         // Field 0x08 ("Max size") is the page partition size per spec §5.4.
         // We truncate to the total data size, not the page size.
@@ -2838,7 +3053,7 @@ impl<R: Read + Seek> DwgReader<R> {
         let total_size = size_from_file(
             format_args!("AC21 section '{}' size", section_name),
             section.compressed_size,
-            0..=MAX_SECTION_SIZE,
+            0..=max_section,
         )?;
         let mut page_total = 0u64;
         for page in &section.pages {
@@ -2863,7 +3078,7 @@ impl<R: Read + Seek> DwgReader<R> {
         let page_total = size_from_file(
             format_args!("AC21 section '{}' page total", section_name),
             page_total,
-            0..=MAX_SECTION_SIZE,
+            0..=max_section,
         )?;
         // Charge the larger of the declared section size and the sum of its
         // pages, so a section that declares padding is still budgeted.
@@ -2923,6 +3138,17 @@ impl<R: Read + Seek> DwgReader<R> {
                                 format_args!("AC21 page {}", page.page_number),
                             )?;
                             self.stream.read_exact(&mut bytes)?;
+                            if section.encrypted != 0 {
+                                if let Some(key) = &self.decryption_key {
+                                    let mut rc4 = crate::io::dwg::security::Rc4::new(key);
+                                    rc4.apply(&mut bytes);
+                                } else {
+                                    return Err(DxfError::Decryption(format!(
+                                        "Section '{}' is encrypted but no decryption key is available",
+                                        section_name
+                                    )));
+                                }
+                            }
                             Ok(bytes)
                         })();
                         match read {
@@ -2982,6 +3208,11 @@ impl<R: Read + Seek> DwgReader<R> {
                 });
             }
 
+            let key_ref = if section.encrypted != 0 {
+                self.decryption_key.as_deref()
+            } else {
+                None
+            };
             let decoded = map_ordered(prepared, |page| {
                 let data = match page.payload {
                     PagePayload::Ready(bytes) => Ok(bytes),
@@ -2998,6 +3229,7 @@ impl<R: Read + Seek> DwgReader<R> {
                         block_size,
                         compressed_size,
                         uncompressed_size,
+                        key_ref,
                     )
                     .map_err(|error| error.to_string()),
                     PagePayload::Failed(error) => Err(error),
@@ -3060,6 +3292,7 @@ impl<R: Read + Seek> DwgReader<R> {
         info: &DwgFileHeaderInfo,
     ) -> Result<Vec<u8>, DxfError> {
         let failsafe = self.options.failsafe;
+        let max_section = self.options.section_size_limit();
         let section = info
             .section_descriptors
             .iter()
@@ -3068,11 +3301,15 @@ impl<R: Read + Seek> DwgReader<R> {
                 DxfError::Parse(format!("Section '{}' not found in AC18 file", section_name))
             })?;
 
+        if section.encrypted != 0 && self.decryption_key.is_none() {
+            self.ensure_decryption_key(info)?;
+        }
+
         // compressed_size field actually holds the total uncompressed section data size
         let total_size = size_from_file(
             format_args!("AC18 section '{}' size", section_name),
             section.compressed_size,
-            0..=MAX_SECTION_SIZE,
+            0..=max_section,
         )?;
         let is_compressed = section.encoding == 2;
         let max_page_size = size_from_file(
@@ -3084,8 +3321,24 @@ impl<R: Read + Seek> DwgReader<R> {
         // corrupt header, while a large drawing legitimately spans many pages.
         // Count the page descriptors actually parsed: the declared count is file
         // data, and -1 reads as u64::MAX, which would lift this bound entirely.
+        // Pages of zeros are not stored, and each page is placed at its own
+        // offset with the gaps zero-filled, so a sparse section reaches as far
+        // as its furthest page. The section size limit and the decompressed budget
+        // still bound the allocation.
         let page_count = section.pages.len();
-        let page_capacity = page_count.saturating_mul(max_page_size);
+        let furthest_page_end = section
+            .pages
+            .iter()
+            .map(|page| {
+                usize::try_from(page.offset)
+                    .unwrap_or(usize::MAX)
+                    .saturating_add(max_page_size)
+            })
+            .max()
+            .unwrap_or(0);
+        let page_capacity = page_count
+            .saturating_mul(max_page_size)
+            .max(furthest_page_end);
         if total_size > page_capacity {
             // Some AC1032 writers include a small amount of section padding in the
             // declared size, beyond the sum of the parsed page capacities. Keep the
@@ -3120,7 +3373,7 @@ impl<R: Read + Seek> DwgReader<R> {
             let mut prepared = Vec::with_capacity(page_batch.len());
             for page in page_batch {
                 let page_number = page.page_number as i32;
-                let page_result = (|| -> Result<(usize, Vec<u8>), DxfError> {
+                let page_result = (|| -> Result<(usize, Vec<u8>, [u32; 4]), DxfError> {
                     let &(page_file_offset, _page_total_size) =
                         info.page_records.get(&page_number).ok_or_else(|| {
                             DxfError::Parse(format!(
@@ -3170,12 +3423,46 @@ impl<R: Read + Seek> DwgReader<R> {
                         format_args!("AC18 page {} compressed data", page_number),
                     )?;
                     self.stream.read_exact(&mut compressed)?;
+                    // Header checksum at 0x18 (its header with that field as
+                    // zero, seeded with the data checksum), data checksum at
+                    // 0x1C (the stored data, seed 0).
+                    let stored_header = u32::from_le_bytes(header[0x18..0x1C].try_into().unwrap());
+                    let stored_data = u32::from_le_bytes(header[0x1C..0x20].try_into().unwrap());
+                    let computed_data = adler32_checksum(0, &compressed);
+                    let mut zeroed = header;
+                    zeroed[0x18..0x1C].fill(0);
+                    let computed_header = adler32_checksum(stored_data, &zeroed);
+                    let checksums = [stored_header, computed_header, stored_data, computed_data];
+                    if section.encrypted != 0 {
+                        if let Some(key) = &self.decryption_key {
+                            let mut rc4 = crate::io::dwg::security::Rc4::new(key);
+                            rc4.apply(&mut compressed);
+                        } else {
+                            return Err(DxfError::Decryption(format!(
+                                "Section '{}' is encrypted but no decryption key is available",
+                                section_name
+                            )));
+                        }
+                    }
 
-                    Ok((data_offset as usize, compressed))
+                    Ok((data_offset as usize, compressed, checksums))
                 })();
 
                 match page_result {
-                    Ok(page) => prepared.push(page),
+                    Ok((offset, data, checksums)) => {
+                        // An encrypted page's checksums are not checked: what
+                        // they cover is not settled for that layout.
+                        if section.encrypted == 0 {
+                            let at = info
+                                .page_records
+                                .get(&page_number)
+                                .map(|&(offset, _)| offset as u64);
+                            let name = format!("AC18 section '{section_name}' page {page_number}");
+                            self.check_page_checksum(&name, at, checksums[0], checksums[1]);
+                            self.check_page_checksum(&name, at, checksums[2], checksums[3]);
+                        }
+                        prepared.push((offset, data));
+                    }
                     Err(error) if failsafe => {
                         skipped_pages += 1;
                         let page_offset = info
@@ -3431,10 +3718,19 @@ impl std::fmt::Display for CrcExtractionReport {
     }
 }
 
+/// The checksum of an AC18 system page (page map, section map): Adler-32 of
+/// its 20-byte header with the checksum field as zero, then of its data.
+fn system_page_checksum(header: [i32; 4], data: &[u8]) -> u32 {
+    let mut bytes = [0u8; 20];
+    for (slot, value) in bytes.chunks_exact_mut(4).zip(header) {
+        slot.copy_from_slice(&value.to_le_bytes());
+    }
+    adler32_checksum(adler32_checksum(0, &bytes), data)
+}
+
 #[cfg(test)]
 mod dwg_reader_tests {
-    use super::{extract_acds_record_blobs, section_name_from_field, ACIS_END_MARKER};
-    use std::collections::HashSet;
+    use super::{acds_modeler_bodies, section_name_from_field};
 
     fn field(prefix: &[u8]) -> [u8; 64] {
         let mut b = [0u8; 64];
@@ -3466,66 +3762,406 @@ mod dwg_reader_tests {
         assert_eq!(section_name_from_field(&[0u8; 64]), "");
     }
 
+    use crate::entities::{Body, EntityType, Region, Solid3D};
+    use crate::types::{Transform, Vector3};
+
+    /// The SAB of a body whose two vertex points have the bounding-box centre
+    /// (2, 4, 6).
+    fn centred_sab() -> Vec<u8> {
+        use crate::entities::acis::{SabWriter, SatDocument};
+        let mut sat = SatDocument::new_body();
+        sat.add_point(0.0, 0.0, 0.0);
+        sat.add_point(4.0, 8.0, 12.0);
+        SabWriter::write(&sat)
+    }
+
+    const CENTRE: Vector3 = Vector3 {
+        x: 2.0,
+        y: 4.0,
+        z: 6.0,
+    };
+
+    /// A document with one solid, one region and one body (no anchor stored),
+    /// each given `centred_sab()` through the record-table attach path.
+    fn attached_modelers(defer: bool) -> (crate::document::CadDocument, [crate::Handle; 3]) {
+        let sab = centred_sab();
+        let mut document = crate::document::CadDocument::new();
+        let solid = document
+            .add_entity(EntityType::Solid3D(Solid3D::new()))
+            .unwrap();
+        let region = document
+            .add_entity(EntityType::Region(Region::new()))
+            .unwrap();
+        let body = document.add_entity(EntityType::Body(Body::new())).unwrap();
+        let handles = [solid, region, body];
+        let blobs = handles.iter().map(|h| (h.value(), sab.clone())).collect();
+        assert_eq!(
+            super::attach_acds_record_blobs(&mut document, blobs, defer),
+            3
+        );
+        (document, handles)
+    }
+
+    /// `(point_of_reference, reference_point_deferred, reference_point())` of
+    /// the solid, region and body.
+    fn reference_state(
+        document: &crate::document::CadDocument,
+        handles: &[crate::Handle; 3],
+    ) -> [(Vector3, bool, Vector3); 3] {
+        handles.map(|h| match document.get_entity(h) {
+            Some(EntityType::Solid3D(e)) => (
+                e.point_of_reference,
+                e.acis_data.reference_point_deferred,
+                e.reference_point(),
+            ),
+            Some(EntityType::Region(e)) => (
+                e.point_of_reference,
+                e.acis_data.reference_point_deferred,
+                e.reference_point(),
+            ),
+            Some(EntityType::Body(e)) => (
+                e.point_of_reference,
+                e.acis_data.reference_point_deferred,
+                e.reference_point(),
+            ),
+            other => panic!("expected a modeler entity, got {other:?}"),
+        })
+    }
+
     #[test]
-    fn acds_record_table_recovers_a_trailing_external_blob_segment() {
-        const HEADER_SIZE: usize = 48;
-        const RECORD_SIZE: usize = 20;
-        const RECORDS: usize = 3;
-
-        fn blob(label: u8) -> Vec<u8> {
-            let mut value = b"ASM BinaryFile".to_vec();
-            value.push(label);
-            value.extend_from_slice(ACIS_END_MARKER);
-            value
+    fn acds_attach_derives_the_reference_point_by_default() {
+        let (document, handles) = attached_modelers(false);
+        for (field, deferred, point) in reference_state(&document, &handles) {
+            assert_eq!(field, CENTRE);
+            assert!(!deferred);
+            assert_eq!(point, CENTRE);
         }
+    }
 
-        let external = blob(3);
-        let physical = [(0x91u32, blob(1)), (0x92, blob(2))];
-        let mut offsets = vec![(0x89u32, 0usize)];
-        let mut data = vec![0u8; 44];
-        for (handle, value) in &physical {
-            offsets.push((*handle, data.len()));
-            data.extend_from_slice(value);
+    #[test]
+    fn acds_attach_defers_the_reference_point_when_asked() {
+        let (document, handles) = attached_modelers(true);
+        for (field, deferred, point) in reference_state(&document, &handles) {
+            // The blob was stored but not parsed for a centre; asking derives it.
+            assert_eq!(field, Vector3::ZERO);
+            assert!(deferred);
+            assert_eq!(point, CENTRE);
         }
-
-        let base = HEADER_SIZE + RECORD_SIZE * RECORDS;
-        let segment_size = base + data.len();
-        let external_segment = segment_size;
-        let external_header_size = 64;
-        let mut buffer = vec![0u8; segment_size + external_header_size + external.len()];
-        buffer[..8].copy_from_slice(b"\xAC\xD5_data_");
-        buffer[16..24].copy_from_slice(&(segment_size as u64).to_le_bytes());
-        buffer[external_segment..external_segment + 8].copy_from_slice(b"\xAC\xD5_data_");
-        buffer[external_segment + 16..external_segment + 24]
-            .copy_from_slice(&((external_header_size + external.len()) as u64).to_le_bytes());
-
-        for (index, handle) in [0x89u32, 0x91, 0x92].into_iter().enumerate() {
-            let entry = HEADER_SIZE + index * RECORD_SIZE;
-            let offset = offsets
-                .iter()
-                .find(|(candidate, _)| *candidate == handle)
-                .unwrap()
-                .1;
-            buffer[entry..entry + 4].copy_from_slice(&0x14u32.to_le_bytes());
-            buffer[entry + 8..entry + 12].copy_from_slice(&handle.to_le_bytes());
-            buffer[entry + 16..entry + 20].copy_from_slice(&(offset as u32).to_le_bytes());
+        match document.get_entity(handles[0]) {
+            Some(EntityType::Solid3D(e)) => assert_eq!(e.acis_data.sab_data, centred_sab()),
+            other => panic!("expected a solid, got {other:?}"),
         }
-        buffer[base..segment_size].copy_from_slice(&data);
-        buffer[external_segment + external_header_size..].copy_from_slice(&external);
+    }
 
-        let handles = HashSet::from([0x89u64, 0x91, 0x92]);
-        let extracted = extract_acds_record_blobs(&buffer, &handles);
-        assert_eq!(extracted.len(), RECORDS);
-        for (handle, expected) in physical.into_iter().chain([(0x89, external)]) {
-            assert_eq!(
-                extracted
-                    .iter()
-                    .find(|(candidate, _)| *candidate == handle as u64)
-                    .unwrap()
-                    .1,
-                expected,
+    #[test]
+    fn a_stored_anchor_wins_over_the_deferred_point() {
+        let mut document = crate::document::CadDocument::new();
+        let mut solid = Solid3D::new();
+        solid.point_of_reference = Vector3::new(1.0, 2.0, 3.0);
+        let handle = document.add_entity(EntityType::Solid3D(solid)).unwrap();
+        let blobs = vec![(handle.value(), centred_sab())];
+        assert_eq!(
+            super::attach_acds_record_blobs(&mut document, blobs, true),
+            1
+        );
+        match document.get_entity(handle) {
+            Some(EntityType::Solid3D(e)) => {
+                assert_eq!(e.point_of_reference, Vector3::new(1.0, 2.0, 3.0));
+                assert!(!e.acis_data.reference_point_deferred);
+                assert_eq!(e.reference_point(), Vector3::new(1.0, 2.0, 3.0));
+            }
+            other => panic!("expected a solid, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn moving_a_deferred_modeler_gives_the_moved_centre() {
+        use crate::entities::modification::{transform, translate};
+
+        fn close(a: Vector3, b: Vector3) {
+            assert!(
+                (a.x - b.x).abs() < 1e-9 && (a.y - b.y).abs() < 1e-9 && (a.z - b.z).abs() < 1e-9,
+                "{a:?} != {b:?}"
             );
         }
+        fn apply(document: &mut crate::document::CadDocument, handle: crate::Handle, op: u8) {
+            let offset = Vector3::new(10.0, -3.0, 0.5);
+            let turn = Transform::from_rotation(Vector3::new(0.0, 0.0, 1.0), 0.5)
+                .then(&Transform::from_translation(offset));
+            match document.get_entity_mut(handle) {
+                Some(EntityType::Solid3D(e)) if op == 0 => translate::translate_solid3d(e, offset),
+                Some(EntityType::Solid3D(e)) => transform::transform_solid3d(e, &turn),
+                Some(EntityType::Region(e)) if op == 0 => translate::translate_region(e, offset),
+                Some(EntityType::Region(e)) => transform::transform_region(e, &turn),
+                Some(EntityType::Body(e)) if op == 0 => translate::translate_body(e, offset),
+                Some(EntityType::Body(e)) => transform::transform_body(e, &turn),
+                other => panic!("expected a modeler entity, got {other:?}"),
+            }
+        }
+
+        // op 0 translates, op 1 rotates then translates. The eager read is the
+        // reference: its field is the moved centre.
+        for op in [0u8, 1] {
+            let (mut eager, eager_handles) = attached_modelers(false);
+            let (mut deferred, deferred_handles) = attached_modelers(true);
+            for (e, d) in eager_handles.iter().zip(deferred_handles.iter()) {
+                apply(&mut eager, *e, op);
+                apply(&mut deferred, *d, op);
+            }
+            let want = reference_state(&eager, &eager_handles);
+            let got = reference_state(&deferred, &deferred_handles);
+            for ((want_field, _, _), (field, flag, point)) in want.into_iter().zip(got) {
+                assert_ne!(want_field, CENTRE);
+                assert!(!flag, "a moved entity is resolved");
+                close(field, want_field);
+                close(point, want_field);
+            }
+        }
+    }
+
+    /// The 48-byte segment header: `AC D5`, the name, u32 segment index,
+    /// u32 `is_blob01`, u32 `segsize`, u32 unknown, u32 version, u32 unknown,
+    /// u32 `data_algn_offset`, u32 `objdata_algn_offset`, eight `0x55`.
+    fn segment(
+        name: &[u8; 6],
+        id: u32,
+        is_blob: u32,
+        align: (u32, u32),
+        content: &[u8],
+    ) -> Vec<u8> {
+        let mut seg = vec![0xAC, 0xD5];
+        seg.extend_from_slice(name);
+        for value in [id, is_blob, 0, 0, 1, 0, align.0, align.1] {
+            seg.extend_from_slice(&value.to_le_bytes());
+        }
+        seg.extend_from_slice(&[0x55; 8]);
+        seg.extend_from_slice(content);
+        seg.resize(seg.len().div_ceil(16) * 16, 0x70);
+        let size = seg.len() as u32;
+        seg[16..20].copy_from_slice(&size.to_le_bytes());
+        seg
+    }
+
+    fn words(values: &[u32]) -> Vec<u8> {
+        values.iter().flat_map(|value| value.to_le_bytes()).collect()
+    }
+
+    /// A datastore as saved: the 128-byte `jard` header (segment-index offset
+    /// at 24, entry count at 32, schema-index and data-index segments at 36
+    /// and 40), the segments, then the segment index (segment 1): per index a
+    /// u64 offset and u32 size, a free index all zero.
+    fn datastore(segments: &[(u32, Vec<u8>)], schema_index: u32, data_index: u32) -> Vec<u8> {
+        let count = segments.iter().map(|(id, _)| *id).max().unwrap() as usize + 1;
+        let mut buf = vec![0u8; 128];
+        let mut index = vec![(0u64, 0u32); count];
+        for (id, bytes) in segments {
+            index[*id as usize] = (buf.len() as u64, bytes.len() as u32);
+            buf.extend_from_slice(bytes);
+        }
+        let at = buf.len() as u32;
+        let mut table = Vec::new();
+        for (offset, size) in &index {
+            table.extend_from_slice(&offset.to_le_bytes());
+            table.extend_from_slice(&size.to_le_bytes());
+        }
+        buf.extend_from_slice(&segment(b"segidx", 1, 0, (0, 0), &table));
+        buf[..4].copy_from_slice(b"jard");
+        let fields = [
+            (24, at),
+            (32, count as u32),
+            (36, schema_index),
+            (40, data_index),
+        ];
+        for (field, value) in fields {
+            buf[field..field + 4].copy_from_slice(&value.to_le_bytes());
+        }
+        buf
+    }
+
+    /// A schema index whose names start at its data alignment offset.
+    fn schema_index(id: u32, names: &[&[u8]]) -> Vec<u8> {
+        let mut content = words(&[names.len() as u32, 0]);
+        content.resize(48, 0x73);
+        content.extend_from_slice(&(names.len() as u32).to_le_bytes());
+        for name in names {
+            content.extend_from_slice(name);
+            content.push(0);
+        }
+        segment(b"schidx", id, 0, (6, 0), &content)
+    }
+
+    /// A data index: per record (segment, entry offset, schema).
+    fn data_index(id: u32, records: &[(u32, u32, u32)]) -> Vec<u8> {
+        let mut content = words(&[records.len() as u32, 0]);
+        for (segment, entry, schema) in records {
+            content.extend_from_slice(&words(&[*segment, *entry, *schema]));
+        }
+        segment(b"datidx", id, 0, (0, 0), &content)
+    }
+
+    /// A `_data_` segment: the 20-byte entries (u32 20, u32 1, u64 handle,
+    /// u32 data offset), then the data from the object-data alignment offset.
+    fn data_segment(id: u32, records: &[(u64, Vec<u8>)]) -> Vec<u8> {
+        let table = (records.len() * 20).div_ceil(16) * 16;
+        let mut content = Vec::new();
+        let mut data = Vec::new();
+        for (handle, value) in records {
+            content.extend_from_slice(&words(&[20, 1]));
+            content.extend_from_slice(&handle.to_le_bytes());
+            content.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            data.extend_from_slice(value);
+        }
+        content.resize(table, 0x62);
+        content.extend_from_slice(&data);
+        segment(b"_data_", id, 0, (0, ((48 + table) / 16) as u32), &content)
+    }
+
+    /// Inline data: u32 size, then the bytes.
+    fn inline(body: &[u8]) -> Vec<u8> {
+        let mut value = (body.len() as u32).to_le_bytes().to_vec();
+        value.extend_from_slice(body);
+        value
+    }
+
+    /// A blob reference: marker, u64 total, u32 page count, u32 reference
+    /// size, u32 page size, u32 last page size, two u32, then the pages.
+    fn blob_reference(total: usize, pages: &[(u32, usize)]) -> Vec<u8> {
+        let mut value = words(&[0xBB10_6BB1]);
+        value.extend_from_slice(&(total as u64).to_le_bytes());
+        value.extend_from_slice(&words(&[
+            pages.len() as u32,
+            32 + 8 * pages.len() as u32,
+            pages[0].1 as u32,
+            pages[pages.len() - 1].1 as u32,
+            0,
+            0,
+        ]));
+        for (id, size) in pages {
+            value.extend_from_slice(&words(&[*id, *size as u32]));
+        }
+        value
+    }
+
+    /// A `blob01` page: u64 total, u64 start, u32 index, u32 count, u64 size,
+    /// then the page's data.
+    fn blob_page(
+        id: u32,
+        total: usize,
+        start: usize,
+        index: u32,
+        count: u32,
+        data: &[u8],
+    ) -> Vec<u8> {
+        let mut content = (total as u64).to_le_bytes().to_vec();
+        content.extend_from_slice(&(start as u64).to_le_bytes());
+        content.extend_from_slice(&words(&[index, count]));
+        content.extend_from_slice(&(data.len() as u64).to_le_bytes());
+        content.extend_from_slice(data);
+        let mut page = segment(b"blob01", id, 1, (0, 0), &content);
+        page[16..20].copy_from_slice(&48u32.to_le_bytes());
+        page
+    }
+
+    fn body(label: &[u8]) -> Vec<u8> {
+        let mut value = b"ASM BinaryFile".to_vec();
+        value.extend_from_slice(label);
+        value
+    }
+
+    /// Records are read through the data index, each body paired with the
+    /// handle its own entry names, whatever order the records, segments and
+    /// pages are in. Free records and records of another schema are skipped,
+    /// and a body no record names attaches to nothing.
+    #[test]
+    fn acds_bodies_follow_the_datastore_indexes() {
+        const ASM: u32 = 2;
+        let inline_a = body(b" inline a");
+        let inline_b = body(b" inline b, second data segment");
+        let paged = body(b" split across two blob01 pages");
+        let split = 11;
+        let first = data_segment(
+            7,
+            &[
+                (0x22, inline(b"\x89PNG thumbnail")),
+                (
+                    0xA2,
+                    blob_reference(paged.len(), &[(9, split), (8, paged.len() - split)]),
+                ),
+                (0x91, inline(&inline_a)),
+            ],
+        );
+        let second = data_segment(12, &[(0x95, inline(&inline_b))]);
+        let buf = datastore(
+            &[
+                (
+                    3,
+                    schema_index(
+                        3,
+                        &[
+                            b"AcDb_Thumbnail_Schema",
+                            b"AcDbDs::LegacySchema",
+                            b"AcDb3DSolid_ASM_Data",
+                        ],
+                    ),
+                ),
+                (
+                    4,
+                    data_index(
+                        4,
+                        &[(7, 0, 0), (12, 0, ASM), (0, 0, 0), (7, 20, ASM), (7, 40, ASM)],
+                    ),
+                ),
+                (12, second),
+                (6, segment(b"_data_", 6, 0, (0, 0), &inline(&body(b" stale")))),
+                (8, blob_page(8, paged.len(), split, 1, 2, &paged[split..])),
+                (7, first),
+                (9, blob_page(9, paged.len(), 0, 0, 2, &paged[..split])),
+            ],
+            3,
+            4,
+        );
+        assert_eq!(
+            acds_modeler_bodies(&buf),
+            vec![(0x95, inline_b), (0xA2, paged), (0x91, inline_a)]
+        );
+    }
+
+    /// A record that does not read as the layout says is left out: a page
+    /// whose frame disagrees with the reference, an entry of another size,
+    /// a data index naming a segment that is not `_data_`. The others read.
+    #[test]
+    fn acds_records_that_do_not_read_keep_no_body() {
+        let good = body(b" good");
+        let paged = body(b" one page");
+        let mut odd_entry = data_segment(5, &[(0x31, inline(&good))]);
+        odd_entry[48..52].copy_from_slice(&24u32.to_le_bytes());
+        let buf = datastore(
+            &[
+                (2, schema_index(2, &[b"AcDb3DSolid_ASM_Data"])),
+                (
+                    3,
+                    data_index(3, &[(4, 0, 0), (4, 20, 0), (4, 40, 0), (5, 0, 0), (2, 0, 0)]),
+                ),
+                (
+                    4,
+                    data_segment(
+                        4,
+                        &[
+                            (0x11, inline(&good)),
+                            (0x12, blob_reference(paged.len(), &[(6, paged.len())])),
+                            (0x13, inline(&good)[..8].to_vec()),
+                        ],
+                    ),
+                ),
+                (5, odd_entry),
+                (6, blob_page(6, paged.len() + 1, 0, 0, 1, &paged)),
+            ],
+            2,
+            3,
+        );
+        assert_eq!(acds_modeler_bodies(&buf), vec![(0x11, good)]);
+        // No datastore header: nothing is read.
+        assert!(acds_modeler_bodies(&buf[4..]).is_empty());
     }
 }
 
@@ -3882,11 +4518,19 @@ mod section_recovery_tests {
 /// Ported from CADCraft's DWG bridge (storytold/cadcraft #1051; MIT OR Apache-2.0).
 fn current_style_names(doc: &mut crate::document::CadDocument) {
     let h = doc.header.current_text_style_handle;
-    if let Some(s) = doc.text_styles.iter().find(|s| !h.is_null() && s.handle == h) {
+    if let Some(s) = doc
+        .text_styles
+        .iter()
+        .find(|s| !h.is_null() && s.handle == h)
+    {
         doc.header.current_text_style_name = s.name.clone();
     }
     let h = doc.header.current_dimstyle_handle;
-    if let Some(s) = doc.dim_styles.iter().find(|s| !h.is_null() && s.handle == h) {
+    if let Some(s) = doc
+        .dim_styles
+        .iter()
+        .find(|s| !h.is_null() && s.handle == h)
+    {
         doc.header.current_dimstyle_name = s.name.clone();
     }
 }

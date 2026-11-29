@@ -70,7 +70,7 @@ fn round_trip(version: DxfVersion, edge: &AssocEdgeActionParam) {
 fn four_scalar_arcs_preserve_nonzero_fourth_value() {
     let mut edge = arc();
     edge.curve.push(AssocCurveValue::Real(7.25));
-    for version in [DxfVersion::AC1024, DxfVersion::AC1027, DxfVersion::AC1032] {
+    for version in [DxfVersion::AC1027, DxfVersion::AC1032] {
         round_trip(version, &edge);
     }
 }
@@ -97,54 +97,97 @@ fn ellipse_and_lines_keep_their_layouts() {
 }
 
 #[test]
-fn composite_arc_keeps_four_scalars_and_following_line() {
-    let mut edge = arc();
-    let mut curve = vec![AssocCurveValue::Int(2), AssocCurveValue::Int(11)];
-    curve.extend(edge.curve.clone());
-    curve.push(AssocCurveValue::Real(8.5));
-    curve.push(AssocCurveValue::Int(19));
-    curve.extend(edge.curve[..2].iter().cloned());
-    edge.action_type = 47;
-    edge.subcurve_kind = AssocSubcurveKind::None;
-    edge.curve = curve;
-    for version in [DxfVersion::AC1024, DxfVersion::AC1032] {
+fn composite_arc_keeps_its_scalars_and_following_line() {
+    // A nested arc has the same layout as a terminal one: three scalars
+    // before AC1027, four from AC1027 on.
+    for (version, fourth) in [(DxfVersion::AC1024, None), (DxfVersion::AC1032, Some(8.5))] {
+        let mut edge = arc();
+        let mut curve = vec![AssocCurveValue::Int(2), AssocCurveValue::Int(11)];
+        curve.extend(edge.curve.clone());
+        curve.extend(fourth.map(AssocCurveValue::Real));
+        curve.push(AssocCurveValue::Int(19));
+        curve.extend(edge.curve[..2].iter().cloned());
+        edge.action_type = 47;
+        edge.subcurve_kind = AssocSubcurveKind::None;
+        edge.curve = curve;
         round_trip(version, &edge);
     }
 }
 
-#[test]
-fn incomplete_arcs_are_not_accepted_as_typed_edges() {
-    let mut short = arc();
-    short.curve.pop();
-    let mut nested = arc();
-    nested.action_type = 47;
-    nested.subcurve_kind = AssocSubcurveKind::None;
-    nested
-        .curve
-        .splice(0..0, [AssocCurveValue::Int(1), AssocCurveValue::Int(11)]);
-    for (version, edge) in [
-        (DxfVersion::AC1024, short),
-        (DxfVersion::AC1024, arc()),
-        (DxfVersion::AC1024, nested),
-        (DxfVersion::AC1027, arc()),
-        (DxfVersion::AC1032, arc()),
-    ] {
-        let result = DwgReader::from_stream(Cursor::new(encode(version, &edge))).read_with_stats();
-        // The public reader can preserve a rejected record as opaque data;
-        // that must not mask acceptance as a successfully decoded edge.
-        if let Ok(outcome) = result {
-            assert!(!outcome.document.objects.values().any(|object| matches!(
+fn decoded_edge(version: DxfVersion, edge: &AssocEdgeActionParam) -> Option<AssocEdgeActionParam> {
+    let outcome = DwgReader::from_stream(Cursor::new(encode(version, edge)))
+        .read_with_stats()
+        .ok()?;
+    outcome
+        .document
+        .objects
+        .values()
+        .find_map(|object| match object {
+            ObjectType::Associative(AssociativeObject {
+                data: AssociativeData::EdgeActionParam(value),
+                ..
+            }) => Some(value.clone()),
+            _ => None,
+        })
+}
+
+fn assert_rejected(version: DxfVersion, edge: &AssocEdgeActionParam, what: &str) {
+    let result = DwgReader::from_stream(Cursor::new(encode(version, edge))).read_with_stats();
+    // The public reader can preserve a rejected record as opaque data;
+    // that must not mask acceptance as a successfully decoded edge.
+    if let Ok(outcome) = result {
+        assert!(
+            !outcome.document.objects.values().any(|object| matches!(
                 object,
                 ObjectType::Associative(AssociativeObject {
                     data: AssociativeData::EdgeActionParam(_),
                     ..
                 })
-            )));
-            assert!(
-                outcome.stats.recovered_errors > 0
-                    || outcome.stats.skipped_source_records > 0
-                    || !outcome.stats.diagnostics.is_empty()
-            );
-        }
+            )),
+            "{what}: {version:?} decoded as a typed edge"
+        );
+        assert!(
+            outcome.stats.recovered_errors > 0
+                || outcome.stats.skipped_source_records > 0
+                || !outcome.stats.diagnostics.is_empty(),
+            "{what}: {version:?} reported no error"
+        );
+    }
+}
+
+fn scalar_count(edge: &AssocEdgeActionParam) -> usize {
+    edge.curve
+        .iter()
+        .filter(|item| matches!(item, AssocCurveValue::Real(_)))
+        .count()
+}
+
+/// An arc stores radius, start and end angle before AC1027; AC1027 and later
+/// add a fourth scalar.
+#[test]
+fn arcs_before_ac1027_store_three_scalars() {
+    let edge = arc();
+    assert_eq!(scalar_count(&edge), 3);
+    for version in [DxfVersion::AC1018, DxfVersion::AC1021, DxfVersion::AC1024] {
+        round_trip(version, &edge);
+        let decoded = decoded_edge(version, &edge).expect("typed edge");
+        assert_eq!(scalar_count(&decoded), 3);
+        assert_eq!(decoded.curve, edge.curve);
+    }
+}
+
+#[test]
+fn incomplete_arcs_are_not_accepted_as_typed_edges() {
+    // Fewer scalars than the version stores.
+    let mut two = arc();
+    two.curve.pop();
+    let mut one = two.clone();
+    one.curve.pop();
+    for version in [DxfVersion::AC1024, DxfVersion::AC1027, DxfVersion::AC1032] {
+        assert_rejected(version, &two, "two scalars");
+        assert_rejected(version, &one, "one scalar");
+    }
+    for version in [DxfVersion::AC1027, DxfVersion::AC1032] {
+        assert_rejected(version, &arc(), "three scalars");
     }
 }

@@ -1388,9 +1388,23 @@ impl AssocDimensionReference {
     /// paths). A reference that snaps to no object has none to describe:
     /// AutoCAD writes an `_End` "last point" reference with no objects as
     /// class name, osnap type, object count, distance, point and the
-    /// continuation bit only, in DWG and DXF alike.
-    pub fn stores_main_subentity(osnap_type: u8, object_count: usize) -> bool {
-        osnap_type != 0 && object_count > 0
+    /// continuation bit only, in DWG and DXF alike. Any reference with an
+    /// object stores it, whatever the osnap type: a geometry point reference
+    /// (osnap type 0) names its object's sub-entity too.
+    pub fn stores_main_subentity(_osnap_type: u8, object_count: usize) -> bool {
+        object_count > 0
+    }
+
+    /// Whether an intersection snap stores its intersection objects.
+    pub fn stores_intersection(osnap_type: u8) -> bool {
+        osnap_type == 6 || osnap_type == 11
+    }
+
+    /// Whether the intersection subentity (type, marker, paths) follows the
+    /// intersection objects: as for the main subentity, only when there is
+    /// an object to name.
+    pub fn stores_intersection_subentity(osnap_type: u8, object_count: usize) -> bool {
+        Self::stores_intersection(osnap_type) && object_count > 0
     }
 }
 
@@ -1537,7 +1551,7 @@ pub fn associative_cpp_class_name(name: &str) -> Option<&'static str> {
         "ASSOCDIMDEPENDENCYBODY" => "AcDbAssocDimDependencyBody",
         "ASSOCFACEACTIONPARAM" => "AcDbAssocFaceActionParam",
         "ASSOCVERTEXACTIONPARAM" => "AcDbAssocVertexActionParam",
-        "ASSOCASMBODYACTIONPARAM" => "AcDbAssocAsmbodyActionParam",
+        "ASSOCASMBODYACTIONPARAM" => "AcDbAssocAsmBodyActionParam",
         "ASSOCARRAYMODIFYPARAMETERS" => "AcDbAssocArrayModifyParameters",
         "ASSOCARRAYPATHPARAMETERS" => "AcDbAssocArrayPathParameters",
         "ASSOCARRAYPOLARPARAMETERS" => "AcDbAssocArrayPolarParameters",

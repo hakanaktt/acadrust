@@ -444,6 +444,7 @@ pub fn read_table_style(reader: &mut DwgMergedReader, version: DwgVersion) -> Ta
     let mut value = TableStyle::new("");
     if !version.r2010_plus() {
         value.name = reader.read_variable_text();
+        value.description = value.name.clone();
         value.flow_direction = crate::objects::TableFlowDirection::from(reader.read_bit_short());
         value.flags = crate::objects::TableStyleFlags::from_bits_retain(reader.read_bit_short());
         value.horizontal_margin = reader.read_bit_double();
@@ -458,6 +459,7 @@ pub fn read_table_style(reader: &mut DwgMergedReader, version: DwgVersion) -> Ta
     }
     value.modern_unknown_byte = reader.read_byte();
     value.name = reader.read_variable_text();
+    value.description = value.name.clone();
     value.modern_unknown_long1 = reader.read_bit_long();
     // The R2010+ table style flags (title / header suppressed).
     value.flags =
@@ -468,7 +470,14 @@ pub fn read_table_style(reader: &mut DwgMergedReader, version: DwgVersion) -> Ta
     let modern_style = read_named_table_cell_style(reader);
     value.horizontal_margin = modern_style.cell_style.horizontal_margin;
     value.vertical_margin = modern_style.cell_style.vertical_margin;
-    apply_cell_style_to_row(&mut value.data_row_style, &modern_style.cell_style);
+    // The base "Table" cell style carries the table direction.
+    if modern_style.cell_style.merge_flags & TableCellStyleData::FLOW_UP != 0 {
+        value.flow_direction = crate::objects::TableFlowDirection::Up;
+    }
+    crate::objects::apply_cell_style_to_row(
+        &mut value.data_row_style,
+        &modern_style.cell_style,
+    );
     value.modern_style = Some(modern_style);
     let override_count = safe_count(reader.read_bit_long(), reader).min(64);
     value.modern_overrides.reserve(override_count as usize);
@@ -488,45 +497,9 @@ pub fn read_table_style(reader: &mut DwgMergedReader, version: DwgVersion) -> Ta
             "_DATA" => &mut value.data_row_style,
             _ => continue,
         };
-        apply_cell_style_to_row(row, &style.cell_style);
+        crate::objects::apply_cell_style_to_row(row, &style.cell_style);
     }
     value
-}
-
-fn apply_cell_style_to_row(
-    row: &mut crate::objects::RowCellStyle,
-    style: &crate::objects::TableCellStyleData,
-) {
-    let format = &style.content_format;
-    row.data_type = format.value_data_type;
-    row.unit_type = format.value_unit_type;
-    row.format_string = format.value_format_string.clone();
-    row.alignment = crate::objects::CellAlignment::from(format.cell_alignment as i16);
-    row.text_color = format.content_color;
-    row.text_style_handle = (!format.text_style.is_null()).then_some(format.text_style);
-    row.text_height = format.text_height;
-    // No background color means an unfilled row; the row keeps its default
-    // fill color.
-    row.fill_enabled = style.background_color != crate::types::Color::None;
-    if row.fill_enabled {
-        row.fill_color = style.background_color;
-    }
-    // Grid edges in R2010+ order: top, horizontal inside, bottom, left,
-    // vertical inside, right. The grid's stored flag is set for a hidden
-    // edge, the reverse of what `is_invisible` holds for it.
-    for grid in &style.borders {
-        let mut border = grid.border.clone();
-        border.is_invisible = !border.is_invisible;
-        match grid.index_mask {
-            1 => row.top_border = border,
-            2 => row.horizontal_inside_border = border,
-            4 => row.bottom_border = border,
-            8 => row.left_border = border,
-            16 => row.vertical_inside_border = border,
-            32 => row.right_border = border,
-            _ => {}
-        }
-    }
 }
 
 // ════════════════════════════════════════════════════════════════════════
@@ -1242,12 +1215,36 @@ pub fn read_multileader_style(
     }
 
     let content_type = reader.read_bit_short();
+    crate::io::leader_codes::dwg(
+        reader,
+        content_type,
+        &[0, 1, 2, 3],
+        "read_multileader_style.content_type",
+    );
     let multileader_draw_order = reader.read_bit_short();
+    crate::io::leader_codes::dwg(
+        reader,
+        multileader_draw_order,
+        &[0, 1],
+        "read_multileader_style.multileader_draw_order",
+    );
     let leader_draw_order = reader.read_bit_short();
+    crate::io::leader_codes::dwg(
+        reader,
+        leader_draw_order,
+        &[0, 1],
+        "read_multileader_style.leader_draw_order",
+    );
     let max_leader_points = reader.read_bit_long();
     let first_segment_angle = reader.read_bit_double();
     let second_segment_angle = reader.read_bit_double();
     let path_type = reader.read_bit_short();
+    crate::io::leader_codes::dwg(
+        reader,
+        path_type,
+        &[0, 1, 2],
+        "read_multileader_style.path_type",
+    );
     let line_color = reader.read_cm_color();
     let line_type_handle = reader.read_handle();
     let line_weight = reader.read_bit_long();
@@ -1261,9 +1258,33 @@ pub fn read_multileader_style(
     let default_text = reader.read_variable_text();
     let text_style_handle = reader.read_handle();
     let text_left_attachment = reader.read_bit_short();
+    crate::io::leader_codes::dwg(
+        reader,
+        text_left_attachment,
+        &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+        "read_multileader_style.text_left_attachment",
+    );
     let text_right_attachment = reader.read_bit_short();
+    crate::io::leader_codes::dwg(
+        reader,
+        text_right_attachment,
+        &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+        "read_multileader_style.text_right_attachment",
+    );
     let text_angle_type = reader.read_bit_short();
+    crate::io::leader_codes::dwg(
+        reader,
+        text_angle_type,
+        &[0, 1, 2],
+        "read_multileader_style.text_angle_type",
+    );
     let text_alignment = reader.read_bit_short();
+    crate::io::leader_codes::dwg(
+        reader,
+        text_alignment,
+        &[0, 1, 2],
+        "read_multileader_style.text_alignment",
+    );
     let text_color = reader.read_cm_color();
     let text_height = reader.read_bit_double();
     let text_frame = reader.read_bit();
@@ -1278,6 +1299,12 @@ pub fn read_multileader_style(
     let block_content_rotation = reader.read_bit_double();
     let enable_block_rotation = reader.read_bit();
     let block_content_connection = reader.read_bit_short();
+    crate::io::leader_codes::dwg(
+        reader,
+        block_content_connection,
+        &[0, 1],
+        "read_multileader_style.block_content_connection",
+    );
     let scale_factor = reader.read_bit_double();
     let property_changed = reader.read_bit();
     let is_annotative = reader.read_bit();
@@ -1288,8 +1315,26 @@ pub fn read_multileader_style(
     let mut text_bottom_attachment = 0i16;
     if version.r2010_plus() {
         text_attachment_direction = reader.read_bit_short();
+        crate::io::leader_codes::dwg(
+            reader,
+            text_attachment_direction,
+            &[0, 1],
+            "read_multileader_style.text_attachment_direction",
+        );
         text_top_attachment = reader.read_bit_short();
+        crate::io::leader_codes::dwg(
+            reader,
+            text_top_attachment,
+            &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+            "read_multileader_style.text_top_attachment",
+        );
         text_bottom_attachment = reader.read_bit_short();
+        crate::io::leader_codes::dwg(
+            reader,
+            text_bottom_attachment,
+            &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+            "read_multileader_style.text_bottom_attachment",
+        );
     }
 
     let mut unknown_flag_298 = false;
@@ -1709,9 +1754,9 @@ pub struct GeoDataData {
     pub civil_unknown_flag1: bool,
     pub civil_zero_point1: Vector2,
     pub civil_zero_point2: Vector2,
-    pub civil_unknown_flag2: bool,
     pub civil_north_angle_degrees: f64,
     pub civil_north_angle_radians: f64,
+    pub civil_trailing_words: Vec<u64>,
 }
 
 /// Read the AcDbGeoData object body (after common non-entity data).
@@ -1794,6 +1839,10 @@ pub fn read_geodata(reader: &mut DwgMergedReader) -> GeoDataData {
     if d.version == 1 {
         d.civil_data_present = reader.read_bit();
         d.civil_obsolete_flag = reader.read_bit();
+        // Without civil data the record ends here (#681).
+        if !d.civil_data_present {
+            return d;
+        }
         d.civil_reference_point1 = reader.read_2raw_double();
         d.civil_reference_point2 = reader.read_2raw_double();
         d.civil_unknown1 = reader.read_bit_long();
@@ -1801,7 +1850,6 @@ pub fn read_geodata(reader: &mut DwgMergedReader) -> GeoDataData {
         d.civil_unknown_flag1 = reader.read_bit();
         d.civil_zero_point1 = reader.read_2raw_double();
         d.civil_zero_point2 = reader.read_2raw_double();
-        d.civil_unknown_flag2 = reader.read_bit();
         d.civil_north_angle_degrees = reader.read_bit_double();
         d.civil_north_angle_radians = reader.read_bit_double();
         d.scale_estimation_method = reader.read_bit_long();
@@ -1809,6 +1857,11 @@ pub fn read_geodata(reader: &mut DwgMergedReader) -> GeoDataData {
         d.sea_level_correction = reader.read_bit();
         d.sea_level_elevation = reader.read_bit_double();
         d.coordinate_projection_radius = reader.read_bit_double();
+        // A payload of raw 64-bit words follows in some records; the rest
+        // (under 64 bits) is the byte padding.
+        while reader.main_remaining_bits() >= 64 {
+            d.civil_trailing_words.push(reader.read_raw_double().to_bits());
+        }
     }
     d
 }

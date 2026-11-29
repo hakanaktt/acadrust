@@ -106,7 +106,7 @@ fn finish(decoded: &mut DecodedAec, mut reader: DwgMergedReader, entity: bool) {
     }
 }
 
-fn open_entity(data: &ArchEntityData) -> crate::error::Result<DwgMergedReader> {
+pub(crate) fn open_entity(data: &ArchEntityData) -> crate::error::Result<DwgMergedReader> {
     let raw = data.raw_dwg_data.as_deref().ok_or_else(|| {
         crate::error::DxfError::Parse("architecture entity has no DWG body".into())
     })?;
@@ -119,7 +119,22 @@ fn open_entity(data: &ArchEntityData) -> crate::error::Result<DwgMergedReader> {
     Ok(reader)
 }
 
-fn open_object(object: &ArchObject) -> crate::error::Result<DwgMergedReader> {
+/// Raw bytes of an entity's graphic-image section (the `B`-flagged,
+/// bit-long-long-sized byte block of its common preamble the common
+/// entity reader isolates; empty for an entity without one).
+pub(crate) fn entity_graphic_data(data: &ArchEntityData) -> Option<Vec<u8>> {
+    let raw = data.raw_dwg_data.as_deref()?;
+    let version = data.dwg_source_version.unwrap_or(DxfVersion::AC1032);
+    let objects = DwgObjectReader::new(Vec::new(), version, Default::default()).ok()?;
+    let (type_code, mut reader) = objects.read_raw_record(raw, data.dwg_handle_bits).ok()?;
+    let common = objects.read_common_entity_data(&mut reader, type_code);
+    reader.check_error().ok()?;
+    common.graphic_data.filter(|g| !g.is_empty())
+}
+
+
+
+pub(crate) fn open_object(object: &ArchObject) -> crate::error::Result<DwgMergedReader> {
     let raw = object.raw_dwg_data.as_deref().ok_or_else(|| {
         crate::error::DxfError::Parse("architecture object has no DWG body".into())
     })?;
@@ -148,6 +163,35 @@ fn read_strings(reader: &DwgMergedReader) -> Vec<String> {
     strings
 }
 
+impl ArchObject {
+    /// Class-body references with their reference kind (2 soft owner,
+    /// 3 hard owner, 4 soft pointer, 5 hard pointer), in stream order.
+    pub fn typed_handles(&self) -> Vec<(u64, u8)> {
+        open_object(self).map(|r| read_typed_handles(&r)).unwrap_or_default()
+    }
+}
+
+impl ArchEntityData {
+    /// Class-body references with their reference kind, in stream order.
+    pub fn typed_handles(&self) -> Vec<(u64, u8)> {
+        open_entity(self).map(|r| read_typed_handles(&r)).unwrap_or_default()
+    }
+}
+
+fn read_typed_handles(reader: &DwgMergedReader) -> Vec<(u64, u8)> {
+    let mut reader = reader.clone();
+    let mut handles = Vec::new();
+    while reader.handle_remaining_bits() >= 8 && handles.len() < 10_000 {
+        let remaining = reader.handle_remaining_bits();
+        let (value, kind) = reader.read_typed_handle();
+        if reader.check_error().is_err() || reader.handle_remaining_bits() >= remaining {
+            break;
+        }
+        handles.push((value, kind.code()));
+    }
+    handles
+}
+
 fn read_handles(reader: &DwgMergedReader) -> Vec<u64> {
     let mut reader = reader.clone();
     let mut handles = Vec::new();
@@ -162,7 +206,7 @@ fn read_handles(reader: &DwgMergedReader) -> Vec<u64> {
     handles
 }
 
-fn read_entity_tag(reader: &mut DwgMergedReader) -> (Option<i16>, Option<AecPlacement>) {
+pub(crate) fn read_entity_tag(reader: &mut DwgMergedReader) -> (Option<i16>, Option<AecPlacement>) {
     if reader.read_bit_short() != 80 || !reader.read_bit() || !reader.read_bit() {
         return (None, None);
     }
@@ -216,7 +260,7 @@ fn read_entity_tag(reader: &mut DwgMergedReader) -> (Option<i16>, Option<AecPlac
     )
 }
 
-fn read_object_tag(reader: &mut DwgMergedReader) -> Option<i16> {
+pub(crate) fn read_object_tag(reader: &mut DwgMergedReader) -> Option<i16> {
     if reader.read_bit_short() != 80 || !reader.read_bit() || !reader.read_bit() {
         return None;
     }
