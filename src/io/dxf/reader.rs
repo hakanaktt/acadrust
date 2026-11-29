@@ -393,6 +393,7 @@ impl DxfReader {
         document.synchronize_handle_allocator();
         rehandle_colliding_default_entries(&mut document, &default_entry_handles);
         renumber_proxy_classes(&mut document, &file_classes);
+        add_referenced_missing_layers(&mut document);
         document.resolve_references();
         // Must follow `resolve_references`: handle-less legacy table records
         // (R12 STYLE entries) only receive their handles there, so running this
@@ -994,6 +995,25 @@ fn rewire_dangling_layout_block_records(document: &mut CadDocument) {
         {
             record.layout = layout_handle;
         }
+    }
+}
+
+/// A DXF may put entities on layers its LAYER table does not list; AutoCAD
+/// creates those layers on import. Add each as a default layer so the name
+/// survives a DWG save, where layers are referenced by handle (issue #763).
+fn add_referenced_missing_layers(document: &mut CadDocument) {
+    let mut missing: Vec<String> = Vec::new();
+    for entity in document.entities.iter() {
+        let name = entity.common().layer.trim();
+        if !name.is_empty()
+            && !document.layers.contains(name)
+            && !missing.iter().any(|m| m.eq_ignore_ascii_case(name))
+        {
+            missing.push(name.to_string());
+        }
+    }
+    for name in missing {
+        let _ = document.layers.add(crate::tables::Layer::new(name));
     }
 }
 
