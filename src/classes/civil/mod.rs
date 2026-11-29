@@ -42,7 +42,7 @@ pub use create::{add_empty_tin_surface, add_tin_surface_with, add_assembly, add_
 pub use corridor::{CorridorBaseline, CorridorBoundary, CorridorDefinition, CorridorRegion, CorridorSurfaceDefinition, CurveStations, RegionFrequency, RegionTarget, TargetCurveStations, TargetKind};
 pub use grading::{CriteriaValue, GradingCriteria, GradingEntity, GradingGroup, GradingGroupRecord, GradingGroupTree};
 pub use intersection::IntersectionLayout;
-pub use labels::{parse_format, property, LabelDimensionAnchor, LabelPart, LabelText, LabelGroupRecord, LabelGroupSettings, LabelGroupLabel, LabelNode, LabelProperty, LabelOverride, LabelOverrideBlock, LabelValue};
+pub use labels::{parse_format, property, LabelDimensionAnchor, LabelPart, LabelText, LabelGroupRecord, LabelGroupSettings, LabelGroupLabel, LabelNode, LabelProperty, LabelOverride, LabelOverrideBlock, LabelValue, GeometryPointRef};
 pub use section_bands::{BandKeyValue, SectionDataBandGroup, SectionDataBandLabel};
 pub use label_style::{LabelArrowComponent, LabelBlockComponent, LabelBorder, LabelDraggedState, LabelIteratorComponent, LabelLeader, LabelLineComponent, LabelStyleSettings, LabelTextComponent, LabelTickComponent};
 pub use network::{PartField, PressurePipe, PressurePort};
@@ -712,6 +712,18 @@ impl ArchEntityData {
         }
         let (data, start, end) = self.main_stream()?;
         labels::dimension_anchor(data, start, end)
+    }
+
+    /// A geometry point label group's labels' geometry point references
+    /// (see [`GeometryPointRef`]): the alignment element each label
+    /// anchors and which of its begin/end the label names; empty on
+    /// every other class.
+    pub fn label_geometry_point_refs(&self) -> Vec<GeometryPointRef> {
+        if self.dxf_name != "AECC_VALIGNMENT_HAGEOMPOINT_LABEL_GROUP" {
+            return Vec::new();
+        }
+        let Some((data, start, end)) = self.main_stream() else { return Vec::new() };
+        labels::geometry_point_refs(data, start, end).unwrap_or_default()
     }
 
     /// Ids of the profile entities a profile label group
