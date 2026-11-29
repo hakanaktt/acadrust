@@ -7625,10 +7625,10 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                                 self.writer.write_double(20, row.point.y)?;
                                 self.writer.write_double(30, row.point.z)?;
                             }
-                            DataTableCellType::ObjectId => {
-                                self.writer.write_handle(331, row.handle)?
-                            }
-                            _ => unreachable!("DATATABLE validated above"),
+                            kind => match kind.dxf_handle_code() {
+                                Some(code) => self.writer.write_handle(code, row.handle)?,
+                                None => unreachable!("DATATABLE validated above"),
+                            },
                         }
                     }
                 }

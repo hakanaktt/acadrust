@@ -980,7 +980,7 @@ pub fn read_class_object_data(
                         DataTableCellType::Double => value.real = reader.read_bit_double(),
                         DataTableCellType::Text => value.text = reader.read_variable_text(),
                         DataTableCellType::Point => value.point = reader.read_3bit_double(),
-                        DataTableCellType::ObjectId => {
+                        kind if kind.is_object_id() => {
                             value.handle = Handle::from(reader.read_handle());
                         }
                         _ => return None,

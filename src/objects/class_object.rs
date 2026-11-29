@@ -1183,10 +1183,20 @@ impl DataTableCellType {
     }
 
     pub(crate) fn has_native_codec(self) -> bool {
-        matches!(
-            self,
-            Self::Integer | Self::Double | Self::Text | Self::Point | Self::ObjectId
-        )
+        matches!(self, Self::Integer | Self::Double | Self::Text | Self::Point)
+            || self.is_object_id()
+    }
+
+    /// DXF group code of an object-id cell (DATATABLE reference).
+    pub(crate) fn dxf_handle_code(self) -> Option<i32> {
+        Some(match self {
+            Self::ObjectId => 331,
+            Self::HardOwnerId => 360,
+            Self::SoftOwnerId => 350,
+            Self::HardPointerId => 340,
+            Self::SoftPointerId => 330,
+            _ => return None,
+        })
     }
 }
 

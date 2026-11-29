@@ -6378,10 +6378,10 @@ impl<'a> SectionReader<'a> {
                             DataTableCellType::Double => value.real = fields.f64(section, 40),
                             DataTableCellType::Text => value.text = fields.string(section, 3),
                             DataTableCellType::Point => value.point = fields.point3(section, 10),
-                            DataTableCellType::ObjectId => {
-                                value.handle = fields.handle(section, 331)
-                            }
-                            _ => unreachable!("cell type checked above"),
+                            kind => match kind.dxf_handle_code() {
+                                Some(code) => value.handle = fields.handle(section, code),
+                                None => unreachable!("cell type checked above"),
+                            },
                         }
                         rows.push(value);
                     }
