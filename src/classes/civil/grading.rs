@@ -505,4 +505,31 @@ mod tests {
         let b = group_bits(0x123, "00000000");
         assert_eq!(group_record(&b, 0, b.len() * 8, &[String::from("")], &[0]), None);
     }
+
+    /// The application's resave form of a written empty named group (the
+    /// 2026-11-29 adopt leg: `add_grading_group_named`'s record after the
+    /// application's open + managed save, handle 0x34 of the leg's saved
+    /// target). The name tag — renumbered by the application —, the name
+    /// text and the null parcel slot survive; the body constants
+    /// normalize to a byte-form 0x40 word, a zero run and the class tail
+    /// (195 main bits).
+    #[test]
+    fn reads_the_adopted_form_of_a_written_group() {
+        let b = group_bits(
+            0x8000_2B06,
+            &format!(
+                "10 10 {} {zeros} {tail}",
+                bl_byte(0x40),
+                zeros = "0".repeat(52),
+                tail = "10001000000001101011011101011011110111111001111101001110011101010101000111111"
+            ),
+        );
+        let read = group_record(&b, 0, b.len() * 8, &["PARITY-GGW-2026-11-29".to_string(), String::new()], &[0]).unwrap();
+        let GradingGroupRecord::Group(group) = read else { panic!("not a group") };
+        assert_eq!(group.name, "PARITY-GGW-2026-11-29");
+        assert_eq!(group.name_tag, 0x2B06);
+        assert_eq!(group.creator, None);
+        assert_eq!(group.parcel, None);
+        assert_eq!(group.references, Vec::<u64>::new());
+    }
 }
