@@ -3,7 +3,7 @@
 //! ```text
 //! cargo run --features export --example solidtoglb -- \
 //!   "<library>/Rails/Mains/<product>" <out dir> \
-//!   --split-rules examples/solidtoglb-split.json
+//!   --split-rules <rules.json>
 //! ```
 //!
 //! `--close-gaps` defaults to 2 mm (0 turns it off). `--split-rules` names a
@@ -13,6 +13,21 @@
 //! `<part>#<member>`; the part's other solids keep one node each, named by
 //! the rule (`<part>#unit`) instead of their handle. Every other product is
 //! written exactly as without the option.
+//!
+//! The rules file, keyed by the Main folder's name:
+//!
+//! ```text
+//! { "schemaVersion": 1, "products": { "<product>": {
+//!     "members": ["a", "b"], "others": "unit", "default": "b",
+//!     "tolerance": 1e-5, "heal": 0.05,
+//!     "planes": [{ "axis": "z", "at": 10.5 }, { "axis": "y", "at": "end" }],
+//!     "assign": [{ "member": "a", "min": [x, y, z], "max": [x, y, z] }],
+//!     "parts": { "<part drawing>": { "vars": { "end": 250.0 } } } } } }
+//! ```
+//!
+//! The fused solid is cut by the planes; each piece goes to the first
+//! `assign` box holding its centre, else to `default`. A number may name
+//! one of the part's `vars`. Only the parts listed are split.
 //!
 //! One GLB per product variant of a hardware library, assembled from it:
 //! Main/.json -> Sub folders -> part drawings, each at its insertion point.
@@ -58,8 +73,8 @@ struct Ctx {
     split: Option<SplitRule>,
 }
 
-/// How to split the fused solid of a product's part drawings into members;
-/// see `examples/solidtoglb-split.json`.
+/// How to split the fused solid of a product's part drawings into members
+/// (the rules file format is in the module docs).
 struct SplitRule {
     members: Vec<String>,
     /// Name given to the part's other solids, which are written whole.
