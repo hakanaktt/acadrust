@@ -438,7 +438,11 @@ pub fn add_sample_line_through(doc: &mut CadDocument, group: Handle, name: &str,
     let g = read_group(doc, group).ok_or_else(|| invalid("the group is not one this crate writes"))?;
     let al = arch(doc, Handle::new(g.alignment)).ok_or_else(|| invalid("the group's alignment is missing"))?;
     let start = al.alignment_start_station().ok_or_else(|| invalid("the alignment has no start station"))?;
-    let length: f64 = al.alignment_pieces().iter().map(|(_, p)| p.windows(2).map(|w| w[0].distance(&w[1])).sum::<f64>()).sum();
+    // The length is the elements' length — an arc counts as its arc, not
+    // its chord (Sections-Project-Objects SL19: the group's last line
+    // stands at the alignment's arc length 1729.048573328; the chord sum,
+    // 1729.048554, refused it as off the alignment).
+    let length = super::corridor::alignment_length(al);
     if station_value < start - 1e-9 || station_value > start + length + 1e-9 {
         return Err(invalid("the station is off the alignment"));
     }
@@ -617,5 +621,25 @@ mod tests {
         assert_eq!(s.typed_handles().iter().map(|r| r.0).collect::<Vec<_>>(), vec![0, 0, section_style.value(), a.value(), surface.value()]);
         // A group that samples a source takes no more lines.
         assert!(add_sample_line(&mut doc, g, "SL3", 70.0, 5.0, 5.0, None).is_err());
+    }
+
+    #[test]
+    fn the_last_line_stands_at_the_arcs_length() {
+        // Sections-Project-Objects SL19: the group's last line stands at
+        // the alignment's arc length; the chord sum is shorter and the
+        // station check refused it as off the alignment.
+        let v = Vector2::new;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let al = crate::classes::civil::add_alignment_with_curves(&mut doc, "AL1", &[v(0.0, 0.0), v(100.0, 0.0), v(200.0, 60.0)], &[crate::classes::civil::VertexCurve::Arc(80.0)], None).unwrap();
+        let a = arch(&doc, al).unwrap();
+        let arc = |c: f64, k: f64| if k.abs() < 1e-12 { c } else { 2.0 / k.abs() * (c * k.abs() / 2.0).min(1.0).asin() };
+        let len: f64 = a.alignment_pieces_with_curvature().iter().map(|(_, k, p)| p.windows(2).map(|w| arc(w[0].distance(&w[1]), *k)).sum::<f64>()).sum();
+        let chord: f64 = a.alignment_pieces().iter().map(|(_, p)| p.windows(2).map(|w| w[0].distance(&w[1])).sum::<f64>()).sum();
+        assert!(len - chord > 1e-6);
+        let g = add_sample_line_group(&mut doc, al, "SLG1", None).unwrap();
+        // A line at the arc length stands (the chord sum refused it).
+        add_sample_line(&mut doc, g, "SL1", len, 5.0, 5.0, None).unwrap();
+        assert!(add_sample_line(&mut doc, g, "SL2", len + 1.0, 5.0, 5.0, None).is_err());
     }
 }
