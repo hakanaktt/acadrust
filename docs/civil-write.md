@@ -969,6 +969,38 @@ The spirals the application stores lie within 1e-6 of these (1e-4 for the
 Japanese cubic). The NSW cubic (264) is not written: its length rule is not
 known.
 
+#### Curb return quadrant profiles (the width-shift form)
+
+`add_curb_return_with_profile(..., profile: &CurbReturnProfile, layer)` —
+`add_curb_return_with` with the curb return's quadrant profile, the form
+the application's intersection command writes when its curb return
+profiles setting is on (WC61). The profile (`CurbReturnProfile`: name,
+PVIs, one vertical curve or none per inner PVI, and the two lane offset
+profiles it joins) is written as a curb return profile record listing the
+two lane offset profiles and the curb return (soft), and the curb
+return's record lists it, tied to the curb return's start by its
+identifier (the start anchor, kind 32763). The typed inputs carry the
+width-shift form entire: the offset widths are the curb return's offsets
+(3.500 default, 10.000 widened — the offsets the alignment names keep as
+`-Left-3.500` / `-Left-10.000`), the curb-return radius is the arc
+group's, the plan is the invariant [line, free arc, line] with the arc
+the quarter circle (L = R·pi/2 between perpendicular roads), and the
+profile side is the harvest's N-variant map (W1 default: [tangent,
+tangent, parabola] over the exit region, parabola curve length 10;
+W2 widened: re-solved to [tangent, tangent, parabola, tangent], parabola
+5.170712 then tangent 4.829288; the unwidened quadrant's profile stays
+[tangent, tangent, tangent] — the shift is local to the widened
+quadrant's parameters). The profile must span the curb return (it starts
+at station 0 and ends at the curb return's length) and its curves must
+fit on its tangents; the refusals name the rule. Roundtrip-tested against
+the harvest's decoded W1/W2 records (`rt_align_curb_return_quadrant_
+profiles_round_trip`; the stored records of the drawings themselves
+decode under `ACADRUST_CURB_WIDTHSHIFT_DIR`, test
+`curb_widthshift_records_decode`). The application's own choice of the
+exit parabola's length (when it re-solves the profile over a longer plan
+chain) is not reproduced: the parabola is a typed input, as the harvest's
+records give no rule for it.
+
 Written for CR00's roads the records equal the samples' apart from the
 stamp and the last bits of values (the application's spiral points lie
 up to 1e-11 from the series; its lines start up to 4e-10 apart). E-CG01,

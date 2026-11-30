@@ -863,7 +863,7 @@ fn build_intersection(doc: &mut CadDocument, name: &str, main: Handle, main_prof
                     let cr_name = format!("{name} - {} - Profile", REGION_NAMES[region.quadrant]);
                     let (incoming, outgoing) = (lane(0).2, lane(1).2);
                     let (ph, pid) = profile_ids[g].ok_or_else(|| invalid("no curb return profile handle"))?;
-                    let profile = super::profile::write_curb_return_profile(doc, ph, &pid, h, &cr_name, &pvis, incoming, outgoing, styles.profiles, layer)?;
+                    let profile = super::profile::write_curb_return_profile(doc, ph, &pid, h, &cr_name, &pvis, &vec![super::profile::VerticalCurve::None; pvis.len() - 2], incoming, outgoing, styles.profiles, layer)?;
                     add_action(
                         doc,
                         ActionBody { dxf: "AECC_ASSOC_CURBRETURN_VALIGNMENT_ACTION_BODY", refs: vec![profile], tail: "" },
