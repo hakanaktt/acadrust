@@ -39,10 +39,12 @@
 //!   round's re-read, confirmed bit for bit on all three pins — the
 //!   134-bit stride is exactly 2×66 + 2), the closed figure's closure
 //!   repeat of the first vertex last, then the 19-bit trailer
-//!   `0001011111000000100`. A coordinate that is exactly 0.0 or 1.0
-//!   takes the BD short code (as the application's own writer would);
-//!   the shipped fixed-stride reader does not yet frame such a record —
-//!   it decodes by the stride, not by the count (the #750 theme).
+//!   `0001011111000000100` closing the frame at the stream's end. A
+//!   coordinate that is exactly 0.0 or 1.0 takes the BD short code (as
+//!   the application's own writer would), so the entry stride is not
+//!   fixed — `survey::traverse_2d` decodes the same form: the count as
+//!   `bit_long`, each entry as `bit_double` x, y, z, the frame closing
+//!   on the trailer (the #750 decode-by-count-word point).
 //! * the texts read `AeccImpSvFigure`, ``, ``, name, site (the 5-string
 //!   form; the name is the fourth string — the mapping the live
 //!   application confirmed for the DB dialect) and the handles read
@@ -64,7 +66,7 @@
 
 use super::stormwater::graphic_image;
 use super::support::*;
-use super::super::survey::is_straight_2d;
+use super::super::survey::{is_straight_2d, TRAILER};
 use crate::classes::arch::decode::open_entity;
 use crate::classes::arch::ArchEntityData;
 use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
@@ -79,9 +81,6 @@ use crate::CadDocument;
 /// straight-2D figure ([`context_bits`]).
 const CONTEXT_AT: usize = 216;
 const CONTEXT_BITS: usize = 220;
-/// The straight form's 19-bit trailer, closing every traverse cache (a
-/// 2-bit run then the 17-bit tail the 2D and 3D forms share).
-const TRAILER: &str = "0001011111000000100";
 /// The head's version and schema words — the byte runs `04 5F 02 10` and
 /// `00 00 09 01` as the records store them (little-endian values).
 const HEAD_VERSION: i32 = 0x1002_5F04;
@@ -728,11 +727,9 @@ mod tests {
     #[test]
     fn the_count_word_is_a_bit_long_beyond_the_byte_form() {
         // the review round's overflow: 255+ vertices truncated into a byte
-        // frame the reader refuses. The count word is a BL — the byte form
+        // frame the reader refused. The count word is a BL — the byte form
         // to 255 entries, the long form beyond — so 300 vertices write a
-        // closed record (the shipped fixed-stride reader does not yet
-        // frame the BD short codes such a traverse may carry, so the
-        // record is checked at the bits, not read back)
+        // closed record, and the reader reads it back
         let (mut doc, face, display, style) = setup();
         let vs: Vec<(f64, f64)> = (0..300).map(|i| (100.0 + i as f64, 200.0 + i as f64)).collect();
         let h = add_survey_figure(&mut doc, face, display, style, "MANY", "Survey Site", &vs, None).unwrap();
@@ -750,6 +747,64 @@ mod tests {
         let s = stream_of(&doc, h);
         assert_eq!(&s[500..503], "001");
         assert_eq!(&s[503..511], "00000101");
+    }
+
+    /// Writes `vs` into a fresh drawing (the fixture donor), reads the
+    /// record's geometry back through the shipped reader, writes the
+    /// decoded vertices into another fresh drawing and returns both class
+    /// streams: equal when the roundtrip write -> read -> write is
+    /// bit-exact. The stored traverse ends in the writer's closure repeat
+    /// of the first vertex; the writer appends it again, so the rewrite
+    /// drops it.
+    fn write_read_write(vs: &[(f64, f64)]) -> (String, String) {
+        let (mut doc, face, display, style) = setup();
+        let h = add_survey_figure(&mut doc, face, display, style, "RT", "Survey Site", vs, None).unwrap();
+        let first = class_bits(&doc, h);
+        let EntityType::Extended(x) = doc.get_entity(h).unwrap() else { panic!("entity") };
+        let ExtendedEntityData::Arch(a) = &x.data else { panic!("arch") };
+        let g = a.survey_figure_geometry().expect("the written record reads back");
+        let mut back: Vec<(f64, f64)> = g.vertices.iter().map(|v| (v.x, v.y)).collect();
+        assert_eq!(back[0], *back.last().unwrap(), "the stored closure repeats the first vertex");
+        back.pop(); // the closure repeat: the writer appends it again
+        let (mut doc2, face2, display2, style2) = setup();
+        let h2 = add_survey_figure(&mut doc2, face2, display2, style2, "RT", "Survey Site", &back, None).unwrap();
+        (first, class_bits(&doc2, h2))
+    }
+
+    #[test]
+    fn a_255_plus_vertex_record_roundtrips_bit_exact() {
+        // the #738 holding case: a figure with 255 or more vertices — the
+        // count word in the BL long form, every entry 134 bits here — now
+        // decodes through the shipped reader, and writing the decoded
+        // vertices again reproduces the record bit for bit
+        let vs: Vec<(f64, f64)> = (0..300).map(|i| (100.0 + i as f64, 200.0 + i as f64)).collect();
+        let (first, second) = write_read_write(&vs);
+        if std::env::var("DUMP_BITS").is_ok() {
+            std::fs::write("/tmp/opencode/rf738_reader/first300.txt", &first).unwrap();
+            std::fs::write("/tmp/opencode/rf738_reader/second300.txt", &second).unwrap();
+        }
+        assert_eq!(second, first, "write -> read -> write is bit-exact");
+        assert_eq!(&first[501..503], "00", "the long-form count word");
+    }
+
+    #[test]
+    fn a_zero_one_coordinate_record_roundtrips_bit_exact() {
+        // the other holding case: a 0.0 or 1.0 coordinate takes the BD
+        // short code, so the entries are of unequal width and no stride
+        // arithmetic frames the record — the count word and the trailer
+        // do; the reader decodes it and the rewrite is bit-exact
+        let vs = [(0.0, 1.0), (2.0, 3.0), (4.0, 5.0)];
+        let (first, second) = write_read_write(&vs);
+        if std::env::var("DUMP_BITS").is_ok() {
+            std::fs::write("/tmp/opencode/rf738_reader/first01.txt", &first).unwrap();
+            std::fs::write("/tmp/opencode/rf738_reader/second01.txt", &second).unwrap();
+        }
+        assert_eq!(second, first, "write -> read -> write is bit-exact");
+        // the old fixed-stride frame does not close on this record: the
+        // short codes shrink entries 0 and 3 (the closure repeat) to 6
+        // bits each
+        assert_ne!((first.len() - 530) % 134, 0, "not stride-closable");
+        assert_eq!(&first[511..517], "100110", "entry 0: BD 0.0, BD 1.0, BD z = 0.0");
     }
 
     #[test]

@@ -34,19 +34,16 @@
 //!     bbox solid is the 3D two-ring form (the graphic reader is shared).
 //!   - the **2D form** (figures the application writes against a SQLite
 //!     survey database it created in-session — e.g. TESTFIG1 of the
-//!     2026-11-27 svfig capture, a planar polyline figure): the same count
-//!     word and two 0 bits, then `count` entries of (RD x, RD y) at a
-//!     67-bit stride — z is absent, and the constant 4-bit tag `1000`
-//!     replaces the 3D form's `[00] + RD z + [00]`. The head up to the
-//!     count word is a fixed 503 bits, so the frame closes as
-//!     `count = (class_end - class_start - 530) / 134` with no remainder,
-//!     the count word confirms it, and every entry's `1000` tag re-confirms
-//!     the form; the 17-bit trailer is byte-identical to the 3D form's.
-//!     The three forms' frame arithmetics are mutually exclusive: a
-//!     198-stride stream length is congruent to exactly one of {562, 594}
-//!     modulo 198 (the described head is 32 bits longer), and the 2D anchor
-//!     differs modulo 134 — so each record's frame closes for exactly one
-//!     form.
+//!     2026-11-27 svfig capture, a planar polyline figure): the head runs
+//!     a fixed 501 bits to a **BL count word** (the byte form to 255,
+//!     the long form beyond), then `count` entries of **BD-coded**
+//!     `x`, `y`, `z` — z = 0.0 on the planar records as the short code
+//!     `10`, and a 0.0 or 1.0 coordinate takes its own short code, so
+//!     the entry stride is *not* fixed. The frame closes on the count
+//!     word and the constant 19-bit trailer `0001011111000000100` at
+//!     the stream's end — not by stride arithmetic: exactly `count`
+//!     entries decode and the stream ends exactly on the trailer (the
+//!     trailer is byte-identical to the 3D forms').
 //!
 //! The cache is a display cache: its x/y values sit within the shared
 //! solved-point tolerance of the application's `BaseCurve` vertices
@@ -63,6 +60,11 @@ use crate::entities::{ProxyGraphicRecord, ProxyGraphics};
 use crate::types::Vector3;
 
 use super::bits::Bits;
+
+/// The straight form's 19-bit trailer, closing every 2D traverse cache —
+/// a 2-bit run then the 17-bit tail the 2D and 3D forms share. The frame's
+/// closing word, shared with the writer ([`super::create::survey_figure`]).
+pub(super) const TRAILER: &str = "0001011111000000100";
 
 /// A survey figure (`AECC_SVFIGURE`) of a survey network: the figure a
 /// survey point chain draws, named by its figure name.
@@ -155,12 +157,12 @@ pub(super) fn geometry(
     Some(SurveyFigureGeometry { vertices, min_elevation, max_elevation })
 }
 
-/// Whether the class stream is the straight 2D traverse form: the 2D
-/// frame closes exactly and its count word confirms the division, and no
-/// 3D form claims the stream (the arithmetics are mutually exclusive —
-/// see [`geometry`]). The survey-figure writer gates its context donor
-/// on this: a 3D-form figure at elevation 0 must not pass, its head
-/// running 535 bits to the count word against the 2D form's 503.
+/// Whether the class stream is the straight 2D traverse form: no 3D form
+/// claims the stream, and the 2D frame closes — the count word decodes
+/// and the stream ends exactly on the 19-bit trailer ([`traverse_2d`]).
+/// The survey-figure writer gates its context donor on this: a 3D-form
+/// figure at elevation 0 must not pass, its head running 535 bits to the
+/// count word against the 2D form's 501.
 pub(super) fn is_straight_2d(data: &[u8], start: usize, end: usize) -> bool {
     traverse_3d(data, start, end).is_none()
         && traverse_3d_described(data, start, end).is_none()
@@ -227,30 +229,32 @@ fn traverse_3d_described(data: &[u8], start: usize, end: usize) -> Option<Vec<Ve
         .collect()
 }
 
-/// The 2D form's cache: the head up to the count word is a fixed 503 bits,
-/// so the count word sits at `start + 503` and the entries begin at
-/// `start + 513`; exactly `(end - start - 530) / 134` entries of
-/// `[RD x][00][RD y][1000]` (z absent — a planar figure — and the constant
-/// 4-bit tag confirming the form on every entry). The count word confirms
-/// the division; a frame that does not close exactly, or any tag other
-/// than `1000`, is no 2D traverse (`None`).
+/// The 2D form's cache: the head runs a fixed 501 bits to the count word
+/// — a BL (the byte form to 255, the long form beyond) — then `count`
+/// entries of `BD x, BD y, BD z` (z = 0.0 as the short code `10` on the
+/// capture's planar records; a 0.0 or 1.0 coordinate takes its own short
+/// code, so the entry stride is not fixed), then the constant 19-bit
+/// trailer closing the frame at the stream's end. The frame closes on
+/// the count word and the trailer — not by stride arithmetic: exactly
+/// `count` entries decode and the stream ends exactly on the trailer;
+/// anything else is no 2D traverse (`None`).
 fn traverse_2d(data: &[u8], start: usize, end: usize) -> Option<Vec<Vector3>> {
-    let frame = end.checked_sub(start)?.checked_sub(530)?;
-    let (count, 0) = (frame / 134, frame % 134) else { return None };
+    let mut bits = Bits::new(data, start.checked_add(501)?, end);
+    let count = usize::try_from(bits.bit_long()?).ok()?;
     (count > 0).then_some(())?;
-    let mut bits = Bits::new(data, start + 503, end);
-    // the count word: the stream's own entry count, confirming the anchor
-    (bits.raw_short_byte()? as usize == count).then_some(())?;
-    bits.skip(2)?;
-    (0..count)
-        .map(|_| {
-            let x = bits.raw_double()?;
-            bits.skip(2)?;
-            let y = bits.raw_double()?;
-            (bits.bits_value(4)? == 0b1000).then_some(())?;
-            Some(Vector3::new(x, y, 0.0))
-        })
-        .collect()
+    let mut vertices = Vec::new();
+    for _ in 0..count {
+        let x = bits.bit_double()?;
+        let y = bits.bit_double()?;
+        let z = bits.bit_double()?;
+        vertices.push(Vector3::new(x, y, z));
+    }
+    // the frame closes on the trailer at the stream's end
+    (bits.remaining() == TRAILER.len()).then_some(())?;
+    for expected in TRAILER.bytes() {
+        (bits.bits(1)? == (expected - b'0')).then_some(())?;
+    }
+    Some(vertices)
 }
 
 /// The two ring elevations of the figure's min/max-elevation bbox solid:
@@ -494,11 +498,12 @@ mod tests {
 
     /// The class stream of the capture's app-written 2D figure TESTFIG1
     /// (`state1.dwg`, handle 2647, 2026-11-27 svfig capture): 1200 bits
-    /// (150 bytes), the count word 5 at bit 503, five 134-bit entries
-    /// `[RD x][00][RD y][1000]` (4 vertices + closure) from bit 513, the
-    /// 17-bit trailer — the record's own cache bits; the 503-bit head is
-    /// zero-filled (its pointer slots are unmapped, and the 2D read anchors
-    /// only the cache).
+    /// (150 bytes), the BL count word 5 at bit 501 (code `01`, byte at
+    /// 503), five BD-coded entries (`BD x`, `BD y`, `BD z = 0.0` as code
+    /// `10` — 134 bits each here, since every mantissa is raw) from bit
+    /// 511, the 19-bit trailer — the record's own cache bits; the head is
+    /// zero-filled to the count word's code (its pointer slots are
+    /// unmapped, and the 2D read anchors only the cache).
     fn two_d_cache_bytes() -> (Vec<u8>, usize, usize) {
         let hex = concat!(
             "0000000000000000000000000000000000000000000000000000000000000000",
@@ -507,9 +512,13 @@ mod tests {
             "a0479eff0ca1fd859a01a5a15374004d6a81017672cae64d966801823c875566",
             "fda20470f22f72d5a1d9a0165438d4b6a476a810be04",
         );
-        let data = (0..hex.len() / 2)
+        let mut data = (0..hex.len() / 2)
             .map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).expect("hex"))
-            .collect();
+            .collect::<Vec<u8>>();
+        // the count word's BL code: the byte form `01` at bits [501,503)
+        // (the zero-filled head stood in for the unmapped pointer slots
+        // only; the record's own code bits are the byte form's)
+        data[502 / 8] |= 1 << (7 - 502 % 8);
         (data, 0, 1200)
     }
 
@@ -575,10 +584,122 @@ mod tests {
     }
 
     #[test]
-    fn a_2d_entry_tag_other_than_1000_is_no_traverse() {
+    fn a_corrupt_entry_code_is_no_traverse() {
         let (mut data, start, end) = two_d_cache_bytes();
-        // the first entry's tag at bits 643..647 (1000 -> 1001)
+        // the first entry's BD z code at bits 643..645 (10 -> 11: no BD
+        // code) — the entry does not decode, so neither does the frame
         data[646 / 8] |= 1 << (7 - 646 % 8);
+        assert_eq!(traverse_2d(&data, start, end), None);
+    }
+
+    #[test]
+    fn a_truncated_frame_is_no_traverse() {
+        let (data, start, end) = two_d_cache_bytes();
+        // the count word still decodes and all five entries read, but the
+        // stream no longer ends exactly on the 19-bit trailer
+        assert_eq!(traverse_2d(&data, start, end - 1), None);
+        assert_eq!(traverse_2d(&data, start, end - 2), None);
+    }
+
+    /// Puts a bit string into `data` at bit `pos`, MSB first.
+    fn put_bits(data: &mut [u8], pos: usize, s: &str) {
+        for (i, c) in s.bytes().enumerate() {
+            if c == b'1' {
+                data[(pos + i) / 8] |= 1 << (7 - (pos + i) % 8);
+            }
+        }
+    }
+
+    /// A 64-bit double as its 8 LE bytes, MSB bit first.
+    fn rd_bits(v: f64) -> String {
+        v.to_le_bytes().iter().map(|b| format!("{b:08b}")).collect()
+    }
+
+    /// A 2D class stream in the writer's general form: a zero-filled
+    /// 501-bit head, the BL count word (the byte form to 255, the long
+    /// form beyond), `count` BD-coded `x, y, z` entries (short codes for
+    /// 0.0 / 1.0, raw doubles behind code `00` otherwise) and the 19-bit
+    /// trailer.
+    fn general_2d_bytes(entries: &[(f64, f64, f64)]) -> (Vec<u8>, usize, usize) {
+        let mut s = "0".repeat(501);
+        let count = entries.len() as u32;
+        if entries.len() <= 255 {
+            s.push_str("01");
+            s.push_str(&format!("{count:08b}"));
+        } else {
+            s.push_str("00");
+            s.push_str(&rd_bits_bits(count));
+        }
+        for &(x, y, z) in entries {
+            for v in [x, y, z] {
+                match v {
+                    0.0 => s.push_str("10"),
+                    1.0 => s.push_str("01"),
+                    _ => {
+                        s.push_str("00");
+                        s.push_str(&rd_bits(v));
+                    }
+                }
+            }
+        }
+        s.push_str(TRAILER);
+        let mut data = vec![0u8; s.len().div_ceil(8)];
+        put_bits(&mut data, 0, &s);
+        (data, 0, s.len())
+    }
+
+    /// A u32 as its 4 LE bytes, MSB bit first (the BL long form's value).
+    fn rd_bits_bits(v: u32) -> String {
+        v.to_le_bytes().iter().map(|b| format!("{b:08b}")).collect()
+    }
+
+    #[test]
+    fn reads_the_general_form_with_short_bd_codes() {
+        // a 0.0 / 1.0 coordinate takes the BD short code, so the entries
+        // are of unequal width — no stride arithmetic frames this; the
+        // count word and the trailer do
+        let (data, start, end) = general_2d_bytes(&[
+            (0.0, 1.0, 0.0),
+            (2.0, 3.0, 0.0),
+            (4.0, 0.0, 0.0),
+            (0.0, 1.0, 0.0), // the closure repeat
+        ]);
+        assert_eq!(traverse_3d(&data, start, end), None);
+        let vs = traverse_2d(&data, start, end).expect("the general form decodes");
+        assert_eq!(vs.len(), 4);
+        assert_eq!(vs[0], Vector3::new(0.0, 1.0, 0.0));
+        assert_eq!(vs[1], Vector3::new(2.0, 3.0, 0.0));
+        assert_eq!(vs[2], Vector3::new(4.0, 0.0, 0.0));
+        assert_eq!(vs[3], vs[0]);
+        // the same stream is the straight 2D form for the writer's gate
+        assert!(is_straight_2d(&data, start, end));
+    }
+
+    #[test]
+    fn reads_the_long_form_count_beyond_255() {
+        // 300 vertices + closure: the count word takes the BL long form,
+        // and the frame still closes on the trailer
+        let entries: Vec<(f64, f64, f64)> = (0..301)
+            .map(|i| (100.0 + i as f64, 200.0 + i as f64, 0.0))
+            .collect();
+        let (data, start, end) = general_2d_bytes(&entries);
+        let vs = traverse_2d(&data, start, end).expect("the long-form record decodes");
+        assert_eq!(vs.len(), 301);
+        assert_eq!(vs[0], Vector3::new(100.0, 200.0, 0.0));
+        assert_eq!(vs[300], Vector3::new(400.0, 500.0, 0.0));
+        assert!(is_straight_2d(&data, start, end));
+    }
+
+    #[test]
+    fn a_general_form_count_word_that_contradicts_the_frame_is_no_traverse() {
+        let (mut data, start, end) = general_2d_bytes(&[
+            (0.0, 1.0, 0.0),
+            (2.0, 3.0, 0.0),
+            (0.0, 1.0, 0.0),
+        ]);
+        // the count word's byte at bit 503 (3 -> 4): the fourth entry
+        // reads past the trailer, so the frame does not close
+        data[503 / 8] |= 1 << (7 - 503 % 8);
         assert_eq!(traverse_2d(&data, start, end), None);
     }
 
