@@ -708,6 +708,29 @@ fn write_helpers(doc: &mut CadDocument, profile: Handle) -> Result<[Handle; 7], 
     Ok(handles)
 }
 
+/// The vertical curves' checks shared by the layout and curb return
+/// profile writers: every curve reaches (its values pass) and its
+/// stations before and after its PVI fit on its tangents.
+pub(super) fn check_curves_fit(pvis: &[Vector2], curves: &[VerticalCurve]) -> Result<(), DxfError> {
+    let grade = |i: usize| (pvis[i + 1].y - pvis[i].y) / (pvis[i + 1].x - pvis[i].x);
+    let mut reach = Vec::with_capacity(curves.len());
+    for (j, c) in curves.iter().enumerate() {
+        let r = c.reach(pvis[j + 1], grade(j), grade(j + 1)).ok_or_else(|| invalid("a vertical curve needs positive values (or a point it can pass)"))?;
+        if c.is_some() && grade(j) == grade(j + 1) {
+            return Err(invalid("a curve's grades are equal"));
+        }
+        reach.push(r);
+    }
+    for j in 0..curves.len() {
+        let before = if j == 0 { 0.0 } else { reach[j - 1].1 };
+        let after = reach.get(j + 1).map_or(0.0, |r| r.0);
+        if reach[j].0 + before > pvis[j + 1].x - pvis[j].x || reach[j].1 + after > pvis[j + 2].x - pvis[j + 1].x {
+            return Err(invalid("a curve does not fit on its tangents"));
+        }
+    }
+    Ok(())
+}
+
 /// Adds a layout profile to `alignment` through `pvis` (station,
 /// elevation; stations increasing) on `layer` (layer "0" when `None`),
 /// with a free symmetric parabola of length `curves[j]` at inner PVI
@@ -730,22 +753,7 @@ pub fn add_profile_with_curves(doc: &mut CadDocument, alignment: Handle, name: &
     if curves.len() + 2 != pvis.len() {
         return Err(invalid("a profile needs one curve (or none) per inner PVI"));
     }
-    let grade = |i: usize| (pvis[i + 1].y - pvis[i].y) / (pvis[i + 1].x - pvis[i].x);
-    let mut reach = Vec::with_capacity(curves.len());
-    for (j, c) in curves.iter().enumerate() {
-        let r = c.reach(pvis[j + 1], grade(j), grade(j + 1)).ok_or_else(|| invalid("a vertical curve needs positive values (or a point it can pass)"))?;
-        if c.is_some() && grade(j) == grade(j + 1) {
-            return Err(invalid("a curve's grades are equal"));
-        }
-        reach.push(r);
-    }
-    for j in 0..curves.len() {
-        let before = if j == 0 { 0.0 } else { reach[j - 1].1 };
-        let after = reach.get(j + 1).map_or(0.0, |r| r.0);
-        if reach[j].0 + before > pvis[j + 1].x - pvis[j].x || reach[j].1 + after > pvis[j + 2].x - pvis[j + 1].x {
-            return Err(invalid("a curve does not fit on its tangents"));
-        }
-    }
+    check_curves_fit(pvis, curves)?;
     if name.is_empty() {
         return Err(invalid("a profile needs a name"));
     }
@@ -999,25 +1007,32 @@ fn offset_entities(source: &[(i32, crate::classes::civil::ProfilePiece, [Vector2
 /// Writes the curb return profile `name` at `handle` with the identifier
 /// `id` on the curb return alignment `alignment` (written listing it):
 /// fixed tangents through `pvis`
-/// (station, elevation), joining the offset profiles `incoming` and
+/// (station, elevation), with the vertical curve `curves[j]` at inner PVI
+/// `j + 1` (the application's quadrant profiles keep a parabola over the
+/// exit region: the base form's [tangent, tangent, parabola], and, where
+/// it re-solves the profile over a longer plan chain, [tangent, tangent,
+/// parabola, tangent]), joining the offset profiles `incoming` and
 /// `outgoing` of the lanes it runs along. Its record is a layout
 /// profile's with the class key 0x0400FF80 after 0x0400FE0A, `BL 0x202`
 /// before the five `BD`, its own constant run in place of `END` and the
 /// two offset profiles and the curb return as its last references (soft;
 /// WC61).
 #[allow(clippy::too_many_arguments)]
-pub(super) fn write_curb_return_profile(doc: &mut CadDocument, handle: Handle, id: &[u8; 16], alignment: Handle, name: &str, pvis: &[Vector2], incoming: Handle, outgoing: Handle, style: Option<u64>, layer: Option<&str>) -> Result<Handle, DxfError> {
+pub(super) fn write_curb_return_profile(doc: &mut CadDocument, handle: Handle, id: &[u8; 16], alignment: Handle, name: &str, pvis: &[Vector2], curves: &[VerticalCurve], incoming: Handle, outgoing: Handle, style: Option<u64>, layer: Option<&str>) -> Result<Handle, DxfError> {
     if pvis.len() < 2 || pvis.iter().any(|p| !p.x.is_finite() || !p.y.is_finite()) || pvis.windows(2).any(|w| w[1].x <= w[0].x) {
         return Err(invalid("a curb return profile needs two or more finite PVIs with increasing stations"));
     }
+    if curves.len() + 2 != pvis.len() {
+        return Err(invalid("a curb return profile needs one curve (or none) per inner PVI"));
+    }
+    check_curves_fit(pvis, curves)?;
     let layer = layer.unwrap_or("0");
     let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
     ensure_profile_tree(doc)?;
     let style = match style { Some(s) => s, None => default_style(doc).ok_or_else(|| invalid("drawing has no profile styles"))? };
     let helpers = write_helpers(doc, handle)?;
     let common = EntityCommon { handle, owner_handle: doc.header.model_space_block_handle, layer: layer.into(), layer_handle: Some(layer_handle), ..EntityCommon::default() };
-    let curves = vec![VerticalCurve::None; pvis.len() - 2];
-    write_profile_of(doc, common, name, &parts(pvis, &curves), &helpers, style, alignment, id, None, None, (0.0, 0.0), Some([incoming.value(), outgoing.value()]))
+    write_profile_of(doc, common, name, &parts(pvis, curves), &helpers, style, alignment, id, None, None, (0.0, 0.0), Some([incoming.value(), outgoing.value()]))
 }
 
 /// Writes the layout profile `profile` again as fixed tangents through

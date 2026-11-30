@@ -15,7 +15,7 @@
 
 use acadrust::classes::arch::ArchEntityData;
 use acadrust::classes::civil::{
-    add_alignment, add_alignment_of_kind, add_alignment_with_best_fit_regression, add_alignment_with_curves, add_curb_return, add_curb_return_with, add_design_speeds, add_offset_alignment, add_offset_alignment_with_widenings, add_offset_profile, add_profile, add_profile_entities, add_profile_with_curves, add_station_equations, add_surface_profile, add_tin_surface, ensure_civil, display_station, AlignmentElement, AlignmentElementKind, AlignmentKind, BestFitPoint, BestFitRegression, AlignmentPiece, AlignmentType, CurbReturnCurve, DesignSpeed, ProfileEntity, ProfilePiece, StationEquation, VertexCurve, VerticalCurve, Widening,
+    add_alignment, add_alignment_of_kind, add_alignment_with_best_fit_regression, add_alignment_with_curves, add_curb_return, add_curb_return_with, add_curb_return_with_profile, add_design_speeds, add_offset_alignment, add_offset_alignment_with_widenings, add_offset_profile, add_profile, add_profile_entities, add_profile_with_curves, add_station_equations, add_surface_profile, add_tin_surface, ensure_civil, display_station, AlignmentElement, AlignmentElementKind, AlignmentKind, BestFitPoint, BestFitRegression, AlignmentPiece, AlignmentType, CurbReturnCurve, CurbReturnProfile, DesignSpeed, ProfileEntity, ProfilePiece, StationEquation, VertexCurve, VerticalCurve, Widening,
 };
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::{DwgReader, DwgWriter};
@@ -328,6 +328,144 @@ fn rt_align_curb_returns_round_trip() {
     for want in ["\"CurveType\": 4", "\"CurveRadius\": 10", "\"SpiralInLength\": 6", "\"SpiralOutLength\": 6", "\"SpiralType\": 256", "\"Greater180\": false"] {
         assert!(json.contains(want), "missing {want} in {json}");
     }
+}
+
+/// 4b. Curb return quadrant profiles (the width-shift form, the 2026-11-30
+///     W1/W2 harvest): the plan stays [line, free arc, line] under the width
+///     shift, the arc is the quarter circle (L = R·pi/2), the shift is local
+///     to the widened quadrant, and the widened quadrant's profile re-solves
+///     from [tangent, tangent, parabola] to [tangent, tangent, parabola,
+///     tangent]. The typed profile values are the harvest's decoded W1/W2
+///     records (N-variant map; the plan coordinates differ — different
+///     drawing origin).
+#[test]
+fn rt_align_curb_return_quadrant_profiles_round_trip() {
+    let v = Vector2::new;
+    let mut doc = drawing();
+    // The crossing roads (perpendicular, so the curb return's arc is the
+    // quarter circle) with profiles, offset alignments and lane offset
+    // profiles at the harvest's offsets.
+    let a = add_alignment(&mut doc, "Second Street", &[v(0.0, 0.0), v(200.0, 0.0)], None).unwrap();
+    let b = add_alignment(&mut doc, "First Street", &[v(100.0, -100.0), v(100.0, 100.0)], None).unwrap();
+    let pa = add_profile(&mut doc, a, "PA", &[v(0.0, 46.0), v(100.0, 51.0), v(200.0, 49.0)], &[30.0], None).unwrap();
+    let pb = add_profile(&mut doc, b, "PB", &[v(0.0, 46.0), v(100.0, 50.0), v(200.0, 48.0)], &[30.0], None).unwrap();
+    let slope = -0.02;
+    let lane = |doc: &mut CadDocument, road: Handle, p: Handle, offset: f64, tag: &str| {
+        let off = add_offset_alignment(doc, road, format!("OFF{tag}").as_str(), offset, None, None).unwrap();
+        add_offset_profile(doc, p, off, format!("OP{tag}").as_str(), slope, None).unwrap()
+    };
+    let wide_l = lane(&mut doc, a, pa, -10.0, "-SS-L10");
+    let wide_r = lane(&mut doc, a, pa, 10.0, "-SS-R10");
+    let wide_d = lane(&mut doc, a, pa, 3.5, "-SS-R3.5");
+    let thru_l = lane(&mut doc, b, pb, -3.0, "-FS-L3");
+    let thru_r = lane(&mut doc, b, pb, 3.0, "-FS-R3");
+
+    // W2 (widened): the entering road's offset region at 10.000, curb
+    // return radius 15, the profile re-solved to four pieces over the
+    // longer plan chain. PVI elevations and the parabola's curve length
+    // are the harvest's decoded values; the stations follow our solved
+    // chain (start 0, the entry overlap 10, the arc's end, the length).
+    let arc15 = 15.0f64 * std::f64::consts::FRAC_PI_2;
+    let total15 = 10.0 + arc15 + 10.0;
+    let w2 = CurbReturnProfile {
+        name: "Second Street - First Street - NE - Quadrant - Profile".into(),
+        pvis: vec![v(0.0, 45.74358420161566), v(10.0, 46.243584201615185), v(10.0 + arc15 + 2.5853559936245248, 46.77238989537527), v(total15, 46.27343920654735)],
+        curves: vec![VerticalCurve::None, VerticalCurve::Parabola(5.1707119872490495)],
+        incoming: wide_l,
+        outgoing: thru_l,
+    };
+    let cr_w2 = add_curb_return_with_profile(&mut doc, "Second Street - First Street - NE - Quadrant", a, -10.0, b, -3.0, true, CurbReturnCurve::Arc(15.0), (10.0, 10.0), &w2, None).unwrap();
+
+    // W1 (default) on the unwidened side: offsets 3.000/3.500, radius 10,
+    // the base profile of three pieces. Its SE quadrant is byte-identical
+    // between W1 and W2 — the shift is local to the widened quadrant's
+    // parameters, and this curb return's records carry none of them.
+    let arc10 = 10.0f64 * std::f64::consts::FRAC_PI_2;
+    let total10 = 10.0 + arc10 + 10.0;
+    let w1 = CurbReturnProfile {
+        name: "Second Street - First Street - SE - Quadrant - Profile".into(),
+        pvis: vec![v(0.0, 46.479410288770424), v(10.0, 46.78594515233598), v(10.0 + arc10 + 5.0, 46.62358900040342), v(total10, 46.1235890004043)],
+        curves: vec![VerticalCurve::None, VerticalCurve::Parabola(9.999999999985526)],
+        incoming: thru_r,
+        outgoing: wide_d,
+    };    let cr_w1 = add_curb_return_with_profile(&mut doc, "Second Street - First Street - SE - Quadrant", b, 3.0, a, -3.5, false, CurbReturnCurve::Arc(10.0), (10.0, 10.0), &w1, None).unwrap();
+
+    let back = roundtrip(&doc, "curbprofile");
+
+    // W2's plan: the invariant three-element form, the given radius, the
+    // quarter arc, the entry and exit tangents of 10, and the profile of
+    // four pieces with the exit parabola.
+    let r = arch(&back, cr_w2);
+    assert_eq!(r.alignment_type(), Some(AlignmentType::CurbReturn));
+    let elements = r.alignment_elements().unwrap();
+    assert_eq!(elements.iter().map(|e| e.id).collect::<Vec<_>>(), [1, 2, 3]);
+    let line_of = |e: &AlignmentElement| match &e.kind {
+        AlignmentElementKind::FixedLine { start, end } => Some((*start, *end)),
+        _ => None,
+    };
+    let (in_a, in_b) = line_of(&elements[0]).unwrap();
+    let (out_a, out_b) = line_of(&elements[2]).unwrap();
+    assert!((in_b - in_a).length() - 10.0 < 1e-9);
+    assert!((out_b - out_a).length() - 10.0 < 1e-9);
+    assert!(matches!(elements[1].kind, AlignmentElementKind::FreeArc { radius } if radius == 15.0));
+    // The quarter arc: the tangents meet at a right angle, so the chain's
+    // total is 10 + R·pi/2 + 10 (the application's solver leaves the last
+    // bits: 43.56194490206248).
+    let (d_in, d_out) = (in_b - in_a, out_b - out_a);
+    assert!(d_in.dot(&d_out).abs() / (d_in.length() * d_out.length()) < 1e-12);
+    assert!((total15 - 43.561944902018986).abs() < 1e-9);
+    // The alignment's record lists its quadrant profile (soft pointer and
+    // the start anchor its identifier ties).
+    let prof_w2 = profile_by_name(&back, "Second Street - First Street - NE - Quadrant - Profile");
+    assert!(r.typed_handles().iter().any(|h| h.0 == prof_w2.value()));
+    assert!(r.alignment_anchors().unwrap().iter().any(|a| a.kind == 32763));
+
+    let p = arch(&back, prof_w2);
+    let pieces: Vec<ProfilePiece> = p.profile_pieces().iter().map(|(k, _)| *k).collect();
+    assert_eq!(pieces, [ProfilePiece::Tangent, ProfilePiece::Tangent, ProfilePiece::Parabola, ProfilePiece::Tangent]);
+    let pvis = p.profile_pvis();
+    assert_eq!(pvis.len(), 4);
+    assert_eq!(pvis[2].curve_length.to_bits(), 5.1707119872490495f64.to_bits());
+    assert!((pvis[3].point.x - 43.561944902018986).abs() < 1e-9);
+    // The profile joins the two lane offset profiles and the curb return.
+    let refs: Vec<u64> = p.typed_handles().iter().map(|h| h.0).collect();
+    for want in [wide_l.value(), thru_l.value(), cr_w2.value()] {
+        assert!(refs.contains(&want), "missing {want} in {refs:?}");
+    }
+
+    // W1's plan: radius 10, the same form, and the base profile of three
+    // pieces; the widened quadrant's records name none of its width shift.
+    let r = arch(&back, cr_w1);
+    let elements = r.alignment_elements().unwrap();
+    assert!(matches!(elements[1].kind, AlignmentElementKind::FreeArc { radius } if radius == 10.0));
+    let p = arch(&back, profile_by_name(&back, "Second Street - First Street - SE - Quadrant - Profile"));
+    let pieces: Vec<ProfilePiece> = p.profile_pieces().iter().map(|(k, _)| *k).collect();
+    assert_eq!(pieces, [ProfilePiece::Tangent, ProfilePiece::Tangent, ProfilePiece::Parabola]);
+    let pvis = p.profile_pvis();
+    assert_eq!(pvis[2].curve_length.to_bits(), 9.999999999985526f64.to_bits());
+
+    // The refusals: a profile not spanning its curb return, a curve that
+    // does not fit, and lanes that are not profiles.
+    let short = CurbReturnProfile { pvis: w2.pvis[..3].to_vec(), curves: vec![VerticalCurve::None, VerticalCurve::Parabola(5.1707119872490495)], incoming: wide_l, outgoing: thru_l, name: "short".into() };
+    assert!(add_curb_return_with_profile(&mut doc, "X", a, -10.0, b, -3.0, true, CurbReturnCurve::Arc(15.0), (10.0, 10.0), &short, None).is_err());
+    let steep = CurbReturnProfile { pvis: vec![v(0.0, 0.0), v(10.0, 20.0), v(total15, 0.0)], curves: vec![VerticalCurve::None, VerticalCurve::Parabola(100.0)], incoming: wide_l, outgoing: thru_l, name: "steep".into() };
+    assert!(add_curb_return_with_profile(&mut doc, "Y", a, -10.0, b, -3.0, true, CurbReturnCurve::Arc(15.0), (10.0, 10.0), &steep, None).is_err());
+    let nolane = CurbReturnProfile { incoming: Handle::NULL, outgoing: thru_l, ..w2.clone() };
+    assert!(add_curb_return_with_profile(&mut doc, "Z", a, -10.0, b, -3.0, true, CurbReturnCurve::Arc(15.0), (10.0, 10.0), &nolane, None).is_err());
+}
+
+/// A quadrant profile by name in the reopened drawing.
+fn profile_by_name(doc: &CadDocument, name: &str) -> Handle {
+    for e in doc.entities() {
+        if let EntityType::Extended(x) = e {
+            if let ExtendedEntityData::Arch(a) = &x.data {
+                if a.dxf_name == "AECC_PROFILE" && a.profile_name().as_deref() == Some(name) {
+                    return x.common.handle;
+                }
+            }
+        }
+    }
+    panic!("profile {name} not found");
 }
 
 /// 5. Layout profiles: parabolas by length, K, radius and through a point,

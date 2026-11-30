@@ -773,6 +773,64 @@ fn lead_arcs(doc: &CadDocument, alignment: Handle) -> Vec<LeadArc> {
 /// and keeps its parameters in a text of the record's second key.
 #[allow(clippy::too_many_arguments)]
 pub fn add_curb_return_with(doc: &mut CadDocument, name: &str, incoming: Handle, offset_in: f64, outgoing: Handle, offset_out: f64, forward: bool, curve: CurbReturnCurve, overlaps: (f64, f64), layer: Option<&str>) -> Result<Handle, DxfError> {
+    let solved = solve_curb_return(doc, name, incoming, offset_in, outgoing, offset_out, forward, curve, overlaps)?;
+    write_curb_return(doc, name, solved, None, layer)
+}
+
+/// The quadrant profile of a curb return (see
+/// [`add_curb_return_with_profile`]): its name, its PVIs (station,
+/// elevation; increasing, starting at station 0 and ending at the curb
+/// return's length), the vertical curve at each inner PVI (the
+/// application keeps a parabola over the exit region), and the lane
+/// offset profiles it joins (incoming, outgoing).
+#[derive(Clone, Debug)]
+pub struct CurbReturnProfile {
+    pub name: String,
+    pub pvis: Vec<Vector2>,
+    pub curves: Vec<super::profile::VerticalCurve>,
+    pub incoming: Handle,
+    pub outgoing: Handle,
+}
+
+/// [`add_curb_return_with`] with the curb return's quadrant profile: the
+/// form the application's intersection command writes when its curb
+/// return profiles setting is on (WC61; the width-shift curb-return
+/// harvest, 2026-11-30 — W1 default [tangent, tangent, parabola] over the
+/// exit region, W2's widened quadrant re-solved to [tangent, tangent,
+/// parabola, tangent]). `profile` is written joining the two lane offset
+/// profiles and the curb return's record lists it, tied to the curb
+/// return's start by its identifier. The profile must span the curb
+/// return: it starts at station 0 and ends at the curb return's length;
+/// its curves must fit on its tangents.
+#[allow(clippy::too_many_arguments)]
+pub fn add_curb_return_with_profile(doc: &mut CadDocument, name: &str, incoming: Handle, offset_in: f64, outgoing: Handle, offset_out: f64, forward: bool, curve: CurbReturnCurve, overlaps: (f64, f64), profile: &CurbReturnProfile, layer: Option<&str>) -> Result<Handle, DxfError> {
+    if profile.name.is_empty() {
+        return Err(invalid("a curb return profile needs a name"));
+    }
+    if profile.pvis.len() < 2 || profile.pvis.iter().any(|p| !p.x.is_finite() || !p.y.is_finite()) || profile.pvis.windows(2).any(|w| w[1].x <= w[0].x) {
+        return Err(invalid("a curb return profile needs two or more finite PVIs with increasing stations"));
+    }
+    if profile.curves.len() + 2 != profile.pvis.len() {
+        return Err(invalid("a curb return profile needs one curve (or none) per inner PVI"));
+    }
+    let is_profile = |h: Handle| matches!(doc.get_entity(h), Some(crate::entities::EntityType::Extended(x)) if matches!(&x.data, crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PROFILE"));
+    if !is_profile(profile.incoming) || !is_profile(profile.outgoing) {
+        return Err(invalid("a curb return profile joins two profiles"));
+    }
+    let solved = solve_curb_return(doc, name, incoming, offset_in, outgoing, offset_out, forward, curve, overlaps)?;
+    let tol = 1e-9 * solved.length.max(1.0);
+    if profile.pvis[0].x.abs() > tol || (profile.pvis[profile.pvis.len() - 1].x - solved.length).abs() > tol {
+        return Err(invalid("a curb return profile spans its curb return: it starts at station 0 and ends at the curb return's length"));
+    }
+    super::profile::check_curves_fit(&profile.pvis, &profile.curves)?;
+    write_curb_return(doc, name, solved, Some(profile), layer)
+}
+
+/// Solves a curb return between two roads (see [`add_curb_return`]): the
+/// offset lines' meeting, the curve group's shape, the connection
+/// block's values, the elements and the companion path.
+#[allow(clippy::too_many_arguments)]
+fn solve_curb_return(doc: &CadDocument, name: &str, incoming: Handle, offset_in: f64, outgoing: Handle, offset_out: f64, forward: bool, curve: CurbReturnCurve, overlaps: (f64, f64)) -> Result<SolvedCurbReturn, DxfError> {
     let positive = |v: f64| v.is_finite() && v > 0.0;
     let curve_ok = match curve {
         CurbReturnCurve::Arc(r) => positive(r),
@@ -1025,6 +1083,26 @@ pub fn add_curb_return_with(doc: &mut CadDocument, name: &str, incoming: Handle,
         }
     };
     let connected = Connected { values, right, forward, outside_in: values[0] < 0.0, roads: [incoming.value(), outgoing.value()], curve, spiral_out, text, intersection: None };
+    Ok(SolvedCurbReturn { connected, elements, path, length: total })
+}
+
+/// What solving a curb return produced (see [`solve_curb_return`]): its
+/// connection block, its elements and companion path, and its length
+/// along the chain (the overlaps and the curve's).
+struct SolvedCurbReturn {
+    connected: Connected,
+    elements: Vec<AlignmentElement>,
+    path: Vec<PathPoint>,
+    /// The length along the chain: the overlaps and the curve's.
+    length: f64,
+}
+
+/// Writes the solved curb return as `name`, with the quadrant profile
+/// `profile` when given (written first; the alignment's record lists it,
+/// tied to the curb return's start by its identifier — the application's
+/// intersection command, WC61).
+fn write_curb_return(doc: &mut CadDocument, name: &str, solved: SolvedCurbReturn, profile: Option<&CurbReturnProfile>, layer: Option<&str>) -> Result<Handle, DxfError> {
+    let SolvedCurbReturn { connected, elements, path, .. } = solved;
     let layer = layer.unwrap_or("0");
     let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
     if default_style(doc).is_none() || companion_node(doc).is_none() {
@@ -1041,7 +1119,16 @@ pub fn add_curb_return_with(doc: &mut CadDocument, name: &str, incoming: Handle,
     write_companion(doc, companion, node, tag, handle, &path, &label, false)?;
     add_node_child(doc, node, tag as i32, companion, &label)?;
     let timing = Timing { connected: Some(connected), ..Timing::default() };
-    write_alignment_of(doc, common, name, &elements, style, companion.value(), 1, None, &[], &[], &[], &[], None, AlignmentKind::Centerline, &timing)
+    let (profiles, anchors) = match profile {
+        None => (Vec::new(), Vec::new()),
+        Some(p) => {
+            let ph = doc.allocate_handle();
+            let pid = super::profile::new_identifier(ph.value());
+            super::profile::write_curb_return_profile(doc, ph, &pid, handle, &p.name, &p.pvis, &p.curves, p.incoming, p.outgoing, None, Some(&layer))?;
+            (vec![ph.value()], vec![anchor_at(&elements, 0.0, PROFILE_ANCHOR, pid, 0.0).ok_or_else(|| invalid("the curb return's start cannot be placed"))?])
+        }
+    };
+    write_alignment_of(doc, common, name, &elements, style, companion.value(), 1, None, &profiles, &anchors, &[], &[], None, AlignmentKind::Centerline, &timing)
 }
 
 /// An alignment's station equations and design speeds (station, speed,
