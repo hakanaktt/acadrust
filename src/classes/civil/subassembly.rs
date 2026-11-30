@@ -80,13 +80,15 @@ fn read_at(data: &[u8], pos: usize, end: usize) -> Option<BodyProbe> {
     let point_count = count(&mut bits)?;
     let mut shape = SubassemblyShape::default();
     let mut point_codes = Vec::with_capacity(point_count.min(1024));
-    for _ in 0..point_count {
+    for point in 0..point_count {
         let (codes, first, second) = header_flags(&mut bits)?;
         point_codes.push(codes);
         // A dynamic script's origin point carries flags `(0, 0)` and a raw
         // 32-bit word (0x0202_0000 in every sample) where the code index
-        // would be; the word is carried verbatim.
-        if (first, second) == (false, false) {
+        // would be; the word is carried verbatim. Only the origin point:
+        // on any later point the flags read the standard code index, and
+        // an unchecked word there refuses the standard form.
+        if point == 0 && (first, second) == (false, false) {
             bits.bit_long()?;
         } else {
             (0..64).contains(&bits.bit_long()?).then_some(())?;
@@ -207,24 +209,19 @@ fn body_at(data: &[u8], start: usize, end: usize) -> Option<Body> {
 }
 
 /// A dynamic script's body: the points, then ONE list whose count covers
-/// links and areas. An element is `BL code count, B, B`; flags `10` mark a
-/// link (standard payload), flags `01` an area whose payload is a raw
-/// 32-bit word (bytes `0x0D 0x02 <element index> 0x00` and `0x09 0x02 0 0`
-/// in the samples, carried verbatim) plus an auxiliary payload this crate
-/// does not decode, skipped by pinned length:
+/// links and areas, mixed in any order (DaylightStandard 1B49: area, link,
+/// link, area — its area words carry the element indices 0 and 3). An
+/// element is `BL code count, B, B`, picked by its own flags: `10` marks a
+/// link (the standard payload `BL n`, `n x RL point index`), `01` an area
+/// whose payload is a raw 32-bit word (bytes `0x0D 0x02 <element index>
+/// 0x00` and `0x09 0x02 0 0` in the samples, carried verbatim) plus a
+/// 48-bit auxiliary payload this crate does not decode, skipped by pinned
+/// length; a trailing `BL` closes the list.
 ///
-/// ```text
-/// every area but the last:  word, 48 bits
-/// a 4-area body:            first word, 220 bits — areas 2 and 3, and
-///                           their code texts, sit inside the residual —
-///                           then the last: word, 48 bits
-/// trailing BL closes the list
-/// ```
-///
-/// An area's link indices sit in its residual, so every area reads back
-/// with an empty index list next to its codes.
-// ponytail: the 48- and 220-bit residuals are skipped by length (constant
-// in every sample of their form); read them field by field once they vary.
+/// An area's link indices sit in its skipped payload, so every area reads
+/// back with an empty index list next to its codes.
+// ponytail: the 48-bit payload is skipped by length (constant in every
+// sample of the form); read it field by field once it varies.
 fn mixed_at(data: &[u8], start: usize, end: usize) -> Option<Body> {
     let mut bits = Bits::new(data, start, end);
     let point_count = count(&mut bits)?;
@@ -242,61 +239,26 @@ fn mixed_at(data: &[u8], start: usize, end: usize) -> Option<Body> {
     }
     let element_count = count(&mut bits)?;
     let mut link_codes = Vec::with_capacity(element_count.min(1024));
-    let mut links = 0usize;
-    let first = loop {
+    let mut area_codes = Vec::new();
+    for _ in 0..element_count {
         let (codes, first, second) = header_flags(&mut bits)?;
         if first && !second {
+            // Link: the standard payload.
             link_codes.push(codes);
             shape.links.push(indices(&mut bits, point_count)?);
-            links += 1;
         } else {
+            // Area: a word, then the payload skipped by pinned length.
             (!first && second).then_some(())?;
-            break (codes, bits.pos);
-        }
-    };
-    let (first_codes, first_word) = first;
-    let area_count = element_count.checked_sub(links)?;
-    // Every area: word, 48-bit residual; after the last one the list's
-    // trailing BL.
-    let areas_m1 = |data: &[u8]| -> Option<(usize, Vec<usize>, usize)> {
-        let mut bits = Bits::new(data, first_word, end);
-        let mut codes_list = vec![first_codes];
-        let mut codes = first_codes;
-        (bits.bits_value(2)? == 0).then_some(())?;
-        bits.raw_long()?;
-        bits.skip(48)?;
-        for _ in 1..area_count {
-            let (c, first, second) = header_flags(&mut bits)?;
-            (!first && second).then_some(())?;
-            codes_list.push(c);
-            codes += c;
+            area_codes.push(codes);
             (bits.bits_value(2)? == 0).then_some(())?;
             bits.raw_long()?;
             bits.skip(48)?;
         }
-        bits.bit_long()?;
-        Some((codes, codes_list, bits.pos))
-    };
-    // A 4-area body: the first area's residual is 220 bits (it hides areas
-    // 2 and 3), then the last area reads like an [`areas_m1`] one.
-    let areas_m2 = |data: &[u8]| -> Option<(usize, Vec<usize>, usize)> {
-        (area_count == 4).then_some(())?;
-        let mut bits = Bits::new(data, first_word, end);
-        (bits.bits_value(2)? == 0).then_some(())?;
-        bits.raw_long()?;
-        bits.skip(220)?;
-        let (codes_last, first, second) = header_flags(&mut bits)?;
-        (!first && second).then_some(())?;
-        let codes_list = vec![first_codes, codes_last];
-        (bits.bits_value(2)? == 0).then_some(())?;
-        bits.raw_long()?;
-        bits.skip(48)?;
-        bits.bit_long()?;
-        Some((first_codes + codes_last, codes_list, bits.pos))
-    };
-    let (_, area_codes, after) = areas_m1(data).or_else(|| areas_m2(data))?;
+    }
+    // The list's trailing `BL`.
+    bits.bit_long()?;
     shape.areas = vec![Vec::new(); area_codes.len()];
-    Some((shape, point_codes, link_codes, area_codes, after))
+    Some((shape, point_codes, link_codes, area_codes, bits.pos))
 }
 
 /// Shape from the point list, with codes from `strings`, the record's text
@@ -322,30 +284,13 @@ pub(super) fn find(data: &[u8], start: usize, end: usize, strings: &[String]) ->
 }
 
 /// Input parameters a subassembly stores after its shape, texts taken after
-/// the shape's codes. A mixed-form body (see [`mixed_at`]) hides some of
-/// its area codes inside the first area's residual; their count follows
-/// from the text stream, which keeps exactly one unused text after the
-/// parameter set.
+/// the shape's codes.
 pub(super) fn parameters(data: &[u8], start: usize, end: usize, strings: &[String]) -> Option<Vec<super::parameters::Parameter>> {
     let first = codes_start(strings)?;
-    let landing = shape_at(data, start, end)?;
-    let (points, links, areas, after, hidden) = match read_at(data, landing, end) {
-        Some((_, points, links, areas, Some(after))) => (points, links, areas, after, false),
-        _ => {
-            let (_, points, links, areas, after) = mixed_at(data, landing, end)?;
-            (points, links, areas, after, true)
-        }
-    };
+    let (_, points, links, areas, after) = body_at(data, shape_at(data, start, end)?, end)?;
     let codes: usize = points.iter().chain(&links).chain(&areas).sum();
-    let mut base = first + codes;
-    let mut bits = Bits::new(data, after, end);
-    if hidden {
-        let consumed = super::parameters::text_count(&mut bits)?;
-        base += strings.len().checked_sub(1)?.checked_sub(consumed)?.checked_sub(base)?;
-        bits = Bits::new(data, after, end);
-    }
-    let mut texts = strings.get(base..)?.iter();
-    super::parameters::read(&mut bits, &mut texts)
+    let mut texts = strings.get(first + codes..)?.iter();
+    super::parameters::read(&mut Bits::new(data, after, end), &mut texts)
 }
 
 /// Where a subassembly sits in its assembly.
@@ -550,10 +495,14 @@ mod tests {
     const BASIN_RESIDUAL: &str = "000000000000000000000101000000000000000000000000";
     /// The same, from the last of Basin 1BA4's three areas.
     const BASIN_LAST_RESIDUAL: &str = "000000000000000000000111000000000000000000000000";
-    /// The 220-bit residual of DaylightStandard 1B49's (Corridor-3b.dwg)
-    /// first area — areas 2 and 3, and their code texts, sit inside it.
+    /// DaylightStandard 1B49's (Corridor-3b.dwg) element region after the
+    /// first area's word: its 48-bit payload, then TWO ordinary link
+    /// elements — a header with 3 codes and flags `10`, `BL 2` and
+    /// `RL 0, RL 2`, then the same header, `BL 2` and `RL 2, RL 3`. The
+    /// element-by-element read splits the region exactly there (220 bits =
+    /// 48 + 2 x 86), so the list is area, link, link, area.
     const STANDARD_RESIDUAL: &str = "0000000000000000000000010000000000000000000000000100000011100100000010000000000000000000000000000000000000001000000000000000000000000001000000111001000000100000001000000000000000000000000000000011000000000000000000000000";
-    /// The last area's residual of the same record.
+    /// The last area's 48-bit payload of the same record.
     const STANDARD_LAST_RESIDUAL: &str = "000000000000000000000100000000000000000000000000";
     /// An area's word: `BL(raw)`, bytes 0x0D 0x02 <element index> 0x00.
     fn area_word(index: u32) -> String {
@@ -591,39 +540,45 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_four_area_body() {
-        // Standard-style: 4 areas, the first one's residual hides areas 2
-        // and 3; their code texts are counted from the text stream, which
-        // keeps one unused text behind the parameters.
+    fn reads_the_standard_style_mixed_list() {
+        // Standard-style DaylightStandard 1B49: the list is area, link,
+        // link, area, read element by element out of the record's own
+        // element region — the first area's 48-bit payload, then two
+        // ordinary links verbatim, then the last area. The words carry the
+        // element indices 0 and 3.
         let mut s = PREAMBLE.to_string();
-        s.push_str(&two_points());
         s.push_str(" 01 00000100 ");
-        s.push_str("01 00000001 01 ");
+        // Four points, one code each, (0,0) (1,0) (0,0) (1,0).
+        s.push_str("01 00000001 10 10 10 10 01 00000001 10 10 01 10 01 00000001 10 10 10 10 01 00000001 10 10 01 10 ");
+        s.push_str(" 01 00000100 "); // BL 4 elements
+        s.push_str("01 00000001 01 "); // area 0, one code
         s.push_str(&area_word(0));
         s.push(' ');
-        s.push_str(STANDARD_RESIDUAL);
-        s.push_str(" 01 00000010 01 ");
+        s.push_str(&STANDARD_RESIDUAL[..48]); // its 48-bit payload
+        s.push_str(&STANDARD_RESIDUAL[48..]); // the two links, verbatim
+        s.push_str(" 01 00000010 01 "); // the last area, two codes
         s.push_str(&area_word(3));
         s.push(' ');
         s.push_str(STANDARD_LAST_RESIDUAL);
-        s.push_str(" 10 ");
+        s.push_str(" 10 "); // the list's trailing BL
         s.push_str(PARAMS);
         let b = bits_of(&s);
         let strings = texts(&[
-            "P1Code", "P2Code", "A1Code", "HidCode1", "HidCode2", "A4Code1", "A4Code2", "ParName", "ParDisplay", "ParDesc", "", "END",
+            "P0", "P1", "P2", "P3", "L0a", "L0b", "L0c", "L1a", "L1b", "L1c", "A0", "A3a", "A3b", "ParName", "ParDisplay", "ParDesc", "", "END",
         ]);
         let shape = find(&b, 0, b.len() * 8, &strings).unwrap();
-        assert_eq!(shape.points.len(), 2);
+        assert_eq!(shape.points.len(), 4);
+        assert_eq!(shape.links, vec![vec![0, 2], vec![2, 3]]);
+        // The areas' link indices sit in the skipped payloads.
         assert_eq!(shape.areas, vec![Vec::<u32>::new(), Vec::new()]);
+        assert_eq!(shape.area_codes, vec![vec!["A0".to_string()], vec!["A3a".to_string(), "A3b".to_string()]]);
         let params = parameters(&b, 0, b.len() * 8, &strings).unwrap();
-        // The parameters start behind the hidden code texts: the first one
-        // is the text two behind the last visible area's codes.
         assert_eq!(params[0].name, "ParName");
     }
 
     #[test]
     fn refuses_a_body_whose_residual_does_not_fit() {
-        // One bit short in the last area's residual: neither form reads.
+        // One bit short in the last area's payload: the element-by-element read refuses.
         let mut s = PREAMBLE.to_string();
         s.push_str(&two_points());
         s.push_str(" 01 00000011 ");
@@ -636,7 +591,7 @@ mod tests {
         s.push_str(&area_word(6));
         s.push(' ');
         s.push_str(&BASIN_LAST_RESIDUAL[..47]);
-        // The body ends one bit into the last residual — no parameter set
+        // The body ends one bit into the last payload — no parameter set
         // follows, so the missing bit is past `end`.
         let b = bits_of(&s);
         let strings = texts(&["P1Code", "P2Code", "L1Code", "A1Code", "A2Code1", "A2Code2", "ParName", "ParDisplay", "ParDesc", "", "END"]);
