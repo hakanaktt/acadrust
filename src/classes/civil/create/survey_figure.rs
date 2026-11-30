@@ -90,23 +90,24 @@
 //! satellite. [`add_survey_figure_curved`] writes both records: the figure
 //! in the same straight 2D form over the curve's PIs (the traverse keeps
 //! the PIs and the closure repeat — the capture's curved figure's own 2D
-//! record is exactly this), then the satellite carrying the whole curve
-//! inside the recorded class body (see the survey module's curve-cache
-//! documentation for the recorded form — the record the writer reproduces
-//! bit for bit over the typed PIs and bulge):
+//! record is exactly this), then the satellite carrying the whole curve.
+//! The satellite is a site container at display-cache size — the ordinary
+//! container grammar (see the survey module's curve-cache documentation
+//! and [`crate::classes::civil::topology`]) — and the writer emits its
+//! fields with the bit writer, the way the site container writer does:
+//! the container head (the key words behind the object framing's marker),
+//! the empty elevation-point table and element list, the container gate,
+//! the PIs as the node list (chained by id), the closed traverse as the
+//! single edge with the bulges on its `kind 1` vertices, and the two
+//! faces the closed edge separates. The recorded field values are the
+//! capture's own (the edge flags `0x1_0031`, the point flags `0x812` /
+//! `0x10F_0812` / `0x802` with the arc word `0x10F_0000`, the face flags
+//! `0xE` and the two faces' entry half-edges) — over the capture's PIs
+//! and bulge the emitted record is the captured satellite's class body
+//! bit for bit, and over any vertex count and arc placement the written
+//! satellite reads back through `topology()`.
 //!
-//! ```text
-//! [129-bit head][00][RD v0.x][00][RD v0.y][15-bit run]
-//!               [00][RD v1.x][00][RD v1.y][15-bit run]
-//!               [00][RD v2.x][00][RD v2.y][225-bit run]
-//!               [00][RD bulge][358-bit tail]
-//! ```
-//!
-//! The head's first 18 bits are the version bit-short every object
-//! record opens with; the remaining 111 bits and the three unnamed runs
-//! are pinned constants — byte-identical across the satellite family (the
-//! corpus's straight-cache satellites and the capture's curve cache; the
-//! recorded create-form precedent). The typed fields are the seven cached
+//! The typed fields are the seven cached
 //! doubles and the references: the satellite's first handle is the figure
 //! (the reader's anchor), the owner and the third soft reference are the
 //! site face, and the figure's display-style slots are the satellite's
@@ -156,25 +157,6 @@ const GRAPHIC_WORD: &str = "AeccDbSvFigure (AeccSurvey130)";
 /// The graphic rectangle's inset from the bbox's low corner, in drawing
 /// units (the capture's records: the origin sits 0.1 past the low corner).
 const GRAPHIC_INSET: f64 = 0.1;
-/// The curve-cache satellite's class head after its opening version
-/// bit-short: the recorded 129-bit head word's remaining 111 bits (see
-/// [`add_survey_figure_curved`]). Pinned at the family's recorded value —
-/// byte-identical on the corpus's straight-cache satellites and the
-/// capture's curve cache (the 2026-11-27 svfig capture's CURVED-CAPTURE-1
-/// satellite, read DB-detached 2026-11-29).
-const SATELLITE_HEAD_TAIL: &str = "101010010010000001110100100000001100100000001100000000001000000000000000010000000010000010001000000110100000001";
-/// The satellite's first unnamed 15-bit run (between v0.y and v1.x), at
-/// its recorded value.
-const SATELLITE_RUN_1: &str = "100100100000010";
-/// The satellite's second unnamed 15-bit run (between v1.y and v2.x), at
-/// its recorded value.
-const SATELLITE_RUN_2: &str = "100100100000011";
-/// The satellite's unnamed 225-bit run (between v2.y and the bulge), at
-/// its recorded value.
-const SATELLITE_RUN_225: &str = "100101001000000100100000001100100000001000011000100000000000000010000000001000000111010000001001000001000000000000000000001000000010100000001010000001001000000010000010010000010000000111100000001010000001001000000010100000010";
-/// The satellite's unnamed 358-bit tail (after the bulge), at its
-/// recorded value.
-const SATELLITE_TAIL_358: &str = "1010000000001000001000000000000000000001000000110100000001010000001010101010010000001101000000100100000001010000000101000011100100000001010000000101000000010100000010010000001001000011100100000001010000001101000000010100010010010000000101000000010100000001010000000101000000010100000001010000000101000000010100000001010000000101000000010100000001101010101010";
 
 /// Rounds a double's mantissa to the nearest multiple of 256 ulps (ties
 /// up): the quantization the application's display path applies and the
@@ -363,7 +345,10 @@ pub fn add_survey_figure_curved(
     write_figure_record(
         doc, handle, &context, name, site, &traverse, satellite, figure_style, site_face, layer,
     )?;
-    write_curve_cache_satellite(doc, satellite, handle, site_face, pis, bulge, &display_layers)?;
+    // the curve cache: the PIs as the nodes, the bulge of the segment
+    // that starts at each (the arc at vertex 1)
+    let bulges = [0.0, bulge, 0.0];
+    write_curve_cache_satellite(doc, satellite, handle, site_face, pis, &bulges, &display_layers)?;
     Ok((handle, satellite))
 }
 
@@ -537,17 +522,35 @@ fn write_figure_record(
 }
 
 /// Writes the curve-cache satellite of the figure at `figure`: the
-/// `AECC_FEATURE_STYLE` record whose class body carries the curve
-/// ([`add_survey_figure_curved`]).
+/// `AECC_FEATURE_STYLE` record that carries the curve
+/// ([`add_survey_figure_curved`]). The satellite is a site container at
+/// display-cache size — the ordinary container grammar
+/// ([`crate::classes::civil::topology`]), the forms the site writer
+/// ([`super::site::write_container`]) emits — so the record is written as
+/// its fields, not as pinned runs: the container head (the key words the
+/// class opens with behind the object framing's marker), the empty
+/// elevation-point table and element list, the container gate, the PIs as
+/// the node list (chained by id), the closed traverse as the single edge
+/// (its bulges on the `kind 1` vertices, the edge and point flags the
+/// capture's record carries) and the two faces the closed edge separates.
+/// Over the capture's PIs and bulge this reproduces the captured
+/// satellite's class body bit for bit, and over any vertex count and arc
+/// placement the written satellite reads back through `topology()`.
+///
+/// `bulges` runs with the vertices: the bulge of the segment that starts
+/// at each (0.0 straight). The record stores the `n` vertices; the closed
+/// edge's closing copy of the first vertex is the reader's own append
+/// (`topology` adds it when the last stored vertex carries faces).
 fn write_curve_cache_satellite(
     doc: &mut CadDocument,
     satellite: Handle,
     figure: Handle,
     site_face: Handle,
-    pis: &[(f64, f64)],
-    bulge: f64,
+    vertices: &[(f64, f64)],
+    bulges: &[f64],
     display_layers: &[u64],
 ) -> Result<(), DxfError> {
+    let n = vertices.len();
     put_object(
         doc,
         "AECC_FEATURE_STYLE",
@@ -555,27 +558,96 @@ fn write_curve_cache_satellite(
         site_face,
         vec![],
         |w| {
-            // the recorded 129-bit class head: the version bit-short the
-            // record opens with, then the pinned family word
-            bits(w, SATELLITE_HEAD_TAIL);
-            // three [00][RD x][00][RD y] pairs; the recorded 15-bit runs
-            // close the first two, the recorded 225-bit run the third
-            let pair = |w: &mut DwgMergedWriter, p: (f64, f64)| {
-                bits(w, "00");
-                w.write_raw_double(p.0);
-                bits(w, "00");
-                w.write_raw_double(p.1);
-            };
-            pair(w, pis[0]);
-            bits(w, SATELLITE_RUN_1);
-            pair(w, pis[1]);
-            bits(w, SATELLITE_RUN_2);
-            pair(w, pis[2]);
-            bits(w, SATELLITE_RUN_225);
-            // the bulge, then the recorded 358-bit tail
-            bits(w, "00");
-            w.write_raw_double(bulge);
-            bits(w, SATELLITE_TAIL_358);
+            // the container head behind the object framing's marker word
+            w.write_bit_long(0); // the container key (a site container's)
+            w.write_bit_long(0);
+            w.write_bit_long(0);
+            w.write_bit_long(32);
+            bits(w, "0111010");
+            // the empty elevation-point table and element list
+            w.write_bit_long(1);
+            w.write_bit_long(0);
+            w.write_bit_long(1);
+            w.write_bit_long(0);
+            // the container gate
+            w.write_bit_long(0x8000_0001_u32 as i32);
+            // the node list: the PIs chained by id 1..=n, each closed by
+            // the 010 tag and the next id's BL (0 last)
+            w.write_bit_long(n as i32 + 1);
+            w.write_bit_long(n as i32);
+            w.write_bit_long(1);
+            for (i, p) in vertices.iter().enumerate() {
+                w.write_bit_double(p.0);
+                w.write_bit_double(p.1);
+                w.write_bit_double(0.0); // the 2D form's z
+                bits(w, "010");
+                w.write_bit_long(if i + 1 == n { 0 } else { i as i32 + 2 });
+            }
+            // the single edge: next free id 2, one occupied slot, the
+            // closed feature-line-style edge the capture carries (bit 1
+            // closed, the class word 0x1_0030, the read mark 0x800)
+            w.write_bit_long(2);
+            w.write_bit_long(1);
+            w.write_bit_long(0); // the slot tag
+            w.write_bit_long(1); // the edge's id
+            w.write_bit_long(0x1_0031);
+            // the stored vertices (the closing copy is not stored)
+            w.write_bit_long(n as i32);
+            w.write_bit_long(0);
+            for (i, b) in bulges.iter().enumerate() {
+                let arc = *b != 0.0;
+                // kind: 1 an arc starts here, 0 a line (the last stored
+                // vertex starts the closing segment back to the first)
+                w.write_bit_long(if arc { 1 } else { 0 });
+                // the point flags: the capture's vertices carry the read
+                // mark 0x800, the point's own 2, the follow mark 0x10
+                // while another segment follows and the arc word
+                // 0x10F_0000 on an arc (0x812, 0x10F_0812, 0x802 there)
+                w.write_bit_long(
+                    0x800 | 0x2 | if i + 1 < n { 0x10 } else { 0 } | if arc { 0x10F_0000 } else { 0 },
+                );
+                w.write_bit_long(i as i32 + 1); // the node
+                // the faces on the segment's two sides: the closed edge's
+                // two faces (the reader appends the closing copy from
+                // them)
+                w.write_bit_long(1);
+                w.write_bit_long(2);
+                if arc {
+                    w.write_bit_double(*b);
+                    w.write_bit_long(0);
+                }
+            }
+            // the edge's elevation-point keys and the three closing lists
+            w.write_bit_long(0);
+            w.write_bit_long(0);
+            w.write_bit_long(0);
+            w.write_bit_long(0);
+            // the faces the closed edge separates: the outside face and
+            // the face the figure bounds, each one loop through its entry
+            // half-edge (the capture's recorded entries)
+            w.write_bit_long(3); // the face list's next free id
+            w.write_bit_long(2);
+            for (id, entry) in [(1, 1), (2, n as i32)] {
+                w.write_bit_long(id);
+                w.write_bit_long(id);
+                w.write_bit_long(0xE); // the face flags
+                w.write_bit_long(1); // the loop count
+                w.write_bit_long(entry);
+                w.write_bit_long(1); // the entry's half-edge index
+            }
+            // the container's close: the recorded 8-bit word, the close's
+            // BL words and its final bits — the display-cache form's own
+            // close (byte-identical across the corpus census's satellites
+            // and the capture; the reader reads the topology off the
+            // graph and does not walk it)
+            bits(w, "01000100");
+            w.write_bit_long(0);
+            for _ in 0..12 {
+                w.write_bit_long(1);
+            }
+            w.write_bit_long(0);
+            w.write_bit_long(0);
+            bits(w, "10101010");
         },
         Body {
             refs: vec![
@@ -1406,6 +1478,8 @@ mod tests {
         let max_ry = ring.iter().map(|p| p.y).fold(f64::NEG_INFINITY, f64::max);
         assert!(max_rx >= quantize(max_cx) && max_ry >= quantize(max_cy), "the ring covers the PIs");
         assert!(max_rx > quantize(max_cx) || max_ry > quantize(max_cy), "the arc extends the ring past the PIs");
+    }
+
     /// The written satellite's class body bits (main stream start..end).
     fn satellite_bits(doc: &CadDocument, satellite: Handle) -> String {
         let a = match doc.objects.get(&satellite) {
@@ -1520,6 +1594,48 @@ mod tests {
         let mut expect: Vec<(f64, f64)> = pis.clone();
         expect.push(expect[0]); // the closure repeat
         assert_eq!(g.vertices.iter().map(|v| (v.x, v.y)).collect::<Vec<_>>(), expect);
+    }
+
+    /// The satellite emission is the container grammar, not a pinned
+    /// record: over varied vertex counts and arc placements the written
+    /// satellite reads back through the shipped curve-cache accessor with
+    /// its vertices (the closed edge's closing copy included), bulges and
+    /// figure tie exact — and its class body still closes on the recorded
+    /// close.
+    #[test]
+    fn the_satellite_reads_back_at_varied_vertex_counts_and_arc_placements() {
+        fn round_trip(doc: &mut CadDocument, face: Handle, vs: &[(f64, f64)], bs: &[f64]) {
+            let figure = doc.allocate_handle();
+            let sat = doc.allocate_handle();
+            write_curve_cache_satellite(doc, sat, figure, face, vs, bs, &[]).unwrap();
+            let o = match doc.objects.get(&sat) {
+                Some(crate::objects::ObjectType::Arch(a)) => a.clone(),
+                _ => panic!("satellite object"),
+            };
+            let cache = o.svfigure_curve_cache().unwrap();
+            assert_eq!(cache.figure, figure.value());
+            let mut expect = vs.to_vec();
+            expect.push(vs[0]); // the closed edge's closing copy
+            assert_eq!(cache.vertices.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>(), expect);
+            let mut expect_bulges = bs.to_vec();
+            expect_bulges.push(0.0);
+            assert_eq!(cache.bulges, expect_bulges);
+        }
+        let (mut doc, face, _display, _style) = setup();
+        // four PIs, the arc at vertex 2
+        round_trip(&mut doc, face, &[(0.0, 0.0), (10.0, 0.0), (12.0, 8.0), (4.0, 9.0)], &[0.0, 0.0, -0.35, 0.0]);
+        // six PIs, arcs at the first and at the last stored vertex (the
+        // last one's arc runs the closing segment back to the first)
+        round_trip(
+            &mut doc,
+            face,
+            &[(100.0, 100.0), (110.0, 102.0), (118.0, 108.0), (120.0, 118.0), (112.0, 124.0), (104.0, 120.0)],
+            &[0.4, 0.0, 0.0, 0.0, 0.0, -0.5],
+        );
+        // three straight PIs — no arc at all
+        round_trip(&mut doc, face, &[(0.0, 0.0), (5.0, 0.0), (5.0, 5.0)], &[0.0, 0.0, 0.0]);
+        // two PIs, the arc on the only segment pair
+        round_trip(&mut doc, face, &[(0.0, 0.0), (20.0, 0.0)], &[0.25, 0.25]);
     }
 
     /// The curved figure's class stream is the straight 2D form over the

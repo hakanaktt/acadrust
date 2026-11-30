@@ -4458,14 +4458,20 @@ CURVED-CAPTURE-1 figure + satellite pair pins, both records:
   figure side) instead of a display style;
 - the curve itself in an `AECC_FEATURE_STYLE` (class 739) satellite
   written right after the figure (the next handle — the codec serializes
-  in handle order, so the recorded adjacency holds): the recorded class
-  body (the survey module's curve-cache grammar; the shipped reader
-  decodes the written satellite through its count words) over the pinned
-  family head, runs and tail with the seven typed doubles spliced in
-  (the three PIs and the bulge — writing the capture's values reproduces
-  the captured satellite's class body bit for bit), the figure's handle
-  as the record's first class-body reference (the reader's anchor), the
-  site face as owner and third soft reference and the per-record sixth
+  in handle order, so the recorded adjacency holds). The satellite is a
+  site container at display-cache size — the ordinary container grammar
+  (the survey module's curve-cache read, a thin view over `topology()`) —
+  and the writer emits its fields with the bit writer the way the site
+  container writer does: the container head, the empty elevation-point
+  table and element list, the container gate, the PIs as the node list
+  (chained by id), the closed traverse as the single edge with the bulges
+  on its `kind 1` vertices (the edge and point flags the capture's record
+  carries), and the two faces the closed edge separates. Over the
+  capture's PIs and bulge the emitted class body is the captured
+  satellite's, bit for bit; over any vertex count and arc placement the
+  written satellite reads back through `topology()`. The figure's handle
+  is the record's first class-body reference (the reader's anchor), the
+  site face owner and third soft reference and the per-record sixth
   slot null;
 - the drawing's own display-component layer block: the trailing run of
   hard layer refs every figure satellite of a drawing keeps (a
