@@ -180,18 +180,36 @@ impl Catalog {
     /// an absolute path, a drive letter or URL scheme, a `..` segment —
     /// is refused.
     pub fn table_path(&self, family: &FamilyRef) -> Option<PathBuf> {
-        stays_in_catalog(&family.table).then(|| {
-            let dir = self.path.parent().unwrap_or(Path::new("."));
-            dir.join(family.table.replace('\\', "/"))
-        })
+        resolve_under(self.path.parent().unwrap_or(Path::new(".")), &family.table)
     }
 }
 
-/// Whether a `TableRef`'s URL stays inside the catalog folder: relative
-/// and free of `..` segments (no leading `/` or `\`; a `:` cannot appear
-/// in a relative path, which rules out drive letters and URL schemes).
-fn stays_in_catalog(table: &str) -> bool {
-    !table.is_empty() && !table.starts_with('/') && !table.starts_with('\\') && !table.contains(':') && !table.split(['\\', '/']).any(|seg| seg == "..")
+/// Resolves a `TableRef`'s URL against the manifest's folder, refusing
+/// anything that leaves the catalog folder — identically on every
+/// platform. The URL is split on both separator styles (`\` as the
+/// installed catalogs write it, `/` as pXML and Unix write it) and only
+/// plain in-folder segments are pushed onto the folder, so the result
+/// carries the host's own separators; empty segments (a rooted or UNC
+/// form), `..` (which climbs out) and `:`-bearing segments (a `:` cannot
+/// appear in a relative path — that rules out Windows drive letters and
+/// URL schemes wherever the code runs) are refused. The resolution is
+/// then verified to sit inside the folder by `std::path`'s own
+/// component comparison, so no absolute form can slip through on any
+/// host.
+fn resolve_under(dir: &Path, table: &str) -> Option<PathBuf> {
+    if table.is_empty() || table.starts_with(['/', '\\']) {
+        return None;
+    }
+    let mut path = dir.to_path_buf();
+    for seg in table.split(['\\', '/']) {
+        match seg {
+            "" | ".." => return None,
+            "." => {}
+            s if s.contains(':') => return None,
+            s => path.push(s),
+        }
+    }
+    path.starts_with(dir).then_some(path)
 }
 
 /// The gravity catalogs of a `Pipes Catalog` folder: every `<folder>/<name>
@@ -293,20 +311,22 @@ mod tests {
         assert_eq!((s.domain.as_str(), s.part_type.as_str(), s.part_subtype.as_str()), ("Pipe_Domain", "Pipe", "Undefined"));
         assert_eq!(s.part_shape, "SweptShape_Circular");
         assert!(!s.placeholder && !s.hidepart);
-        // The TableRef resolves under the manifest's folder, separators
-        // normalized.
+        // The TableRef resolves under the manifest's folder, in the
+        // host's own separators.
         assert_eq!(
             c.table_path(f).unwrap(),
-            Path::new("catalogs/Test Pipe Catalog/Round Pipes/TestRoundConcretePipe.xml")
+            Path::new("catalogs").join("Test Pipe Catalog").join("Round Pipes").join("TestRoundConcretePipe.xml")
         );
         // Family lookups by GUID ignore the case the snapshot prints.
         assert!(c.family_by_id("11111111-2222-4333-8444-555555555555".to_ascii_lowercase().as_str()).is_some());
         assert!(c.family("TestEggShapedPipe").is_none());
     }
 
-    /// A `TableRef` that leaves the catalog folder — a `..` segment, an
-    /// absolute path, a drive letter or a URL scheme — resolves to
-    /// nothing.
+    /// A `TableRef` that leaves the catalog folder — a `..` segment in
+    /// either separator style, an absolute path, a drive letter (both
+    /// slash styles), a UNC form or a URL scheme — resolves to nothing;
+    /// an in-folder ref resolves to the same platform-native path in
+    /// either style.
     #[test]
     fn table_refs_outside_the_catalog_folder_are_refused() {
         let table = |url: &str| {
@@ -315,13 +335,27 @@ mod tests {
                 Path::new("catalogs/Test Pipe Catalog.apc"),
             )
             .unwrap();
-            c.table_path(&c.chapters[0].parts[0]).map(|p| p.to_string_lossy().to_string())
+            c.table_path(&c.chapters[0].parts[0])
         };
-        assert_eq!(table(r"Chapter\T.xml").as_deref(), Some("catalogs/Chapter/T.xml"));
+        // In-folder refs, both separator styles, one platform-native
+        // result.
+        let inside = PathBuf::from("catalogs").join("Chapter").join("T.xml");
+        assert_eq!(table(r"Chapter\T.xml"), Some(inside.clone()));
+        assert_eq!(table("Chapter/T.xml"), Some(inside));
+        // The climb-outs, both styles.
+        assert_eq!(table(r"sub\..\T.xml").as_deref(), None);
         assert_eq!(table("sub/../T.xml").as_deref(), None);
+        assert_eq!(table(r"..\outside.xml").as_deref(), None);
         assert_eq!(table("../outside.xml").as_deref(), None);
+        // The rooted forms, both styles, and the empty ref.
         assert_eq!(table("/abs/T.xml").as_deref(), None);
+        assert_eq!(table(r"\abs\T.xml").as_deref(), None);
+        assert_eq!(table(r"\\host\share\T.xml").as_deref(), None);
+        assert_eq!(table(""), None);
+        // The drive letter, both styles, and a URL scheme — refused by
+        // the `:` rule on every host.
         assert_eq!(table(r"C:\Windows\T.xml").as_deref(), None);
+        assert_eq!(table("C:/Windows/T.xml").as_deref(), None);
         assert_eq!(table("http://host/T.xml").as_deref(), None);
     }
 
