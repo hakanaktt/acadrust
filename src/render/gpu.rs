@@ -627,7 +627,17 @@ impl Renderer {
         }
         let built = super::ttf_atlas::build_atlas(&scene.glyphs, view, viewport_px, |path| {
             if !self.ttf_fonts.contains_key(path) {
-                let bytes = std::fs::read(path).ok()?;
+                let in_memory = path
+                    .to_str()
+                    .and_then(|key| key.strip_prefix(super::ttf_atlas::MEMORY_FONT_PREFIX));
+                let bytes = match in_memory {
+                    Some(name) => scene
+                        .fonts
+                        .iter()
+                        .find(|(font, _)| font == name)
+                        .map(|(_, bytes)| bytes.to_vec())?,
+                    None => std::fs::read(path).ok()?,
+                };
                 let font =
                     fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).ok()?;
                 self.ttf_fonts.insert(path.to_path_buf(), font);

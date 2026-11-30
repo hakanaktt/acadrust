@@ -179,6 +179,11 @@ pub struct GlyphRun {
     pub oblique: f64,
     pub backward: bool,
     pub upside_down: bool,
+    /// File name of the font that was resolved, lower case, for example
+    /// `"arial.ttf"`. Look the bytes up in [`Scene::fonts`] or in your own store.
+    pub font: String,
+    /// Path of the font on disk. Empty when the font came from
+    /// [`CompileOptions::font_files`](super::CompileOptions::font_files).
     pub font_path: std::path::PathBuf,
     pub rgb: [u8; 3],
     pub aci7: bool,
@@ -208,6 +213,13 @@ pub struct Scene {
     pub pictures: Vec<Picture>,
     pub fallbacks: Vec<FallbackEntry>,
     pub skipped: Vec<SkippedEntity>,
+    /// TrueType fonts that glyph runs use and that came from
+    /// [`CompileOptions::font_files`](super::CompileOptions::font_files),
+    /// keyed by [`GlyphRun::font`].
+    pub fonts: Vec<(String, std::sync::Arc<[u8]>)>,
+    /// File names of fonts a text style asked for that were found neither in
+    /// `font_files` nor in `font_dirs`. Their text is drawn with the stroke font.
+    pub missing_fonts: Vec<String>,
     pub visual_style: ResolvedVisualStyle,
     /// Provisional model-space pixels per millimetre of lineweight.
     /// Replaced when the AutoCAD lineweight chart is calibrated.
