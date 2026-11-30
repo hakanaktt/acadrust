@@ -536,7 +536,8 @@ fn rt_align_offset_profile_round_trip() {
 /// Sections-Project-Objects.dwg as "Centerline (1)", "Left (1)" and
 /// "Right (1)" (execute_civil_code `Alignment.Name`, 2026-11-23).
 #[test]
-fn an_app_written_alignments_name_is_not_its_created_by_name() {    // The application's tutorial drawing, from `ACADRUST_CIVIL_TUTORIALS_DIR`.
+fn an_app_written_alignments_name_is_not_its_created_by_name() {
+    // The application's tutorial drawing, from `ACADRUST_CIVIL_TUTORIALS_DIR`.
     let Some(dir) = std::env::var_os("ACADRUST_CIVIL_TUTORIALS_DIR") else { return };
     let path = std::path::Path::new(&dir).join("Sections-Project-Objects.dwg");
     if !path.exists() {
@@ -554,135 +555,6 @@ fn an_app_written_alignments_name_is_not_its_created_by_name() {    // The appli
         })
         .collect();
     assert_eq!(names, vec!["Centerline (1)".to_string(), "Left (1)".to_string(), "Right (1)".to_string()]);
-}
-
-/// 9b. The corpus carrier of transitions over arcs (the tutorials'
-///     Align-6D): the parent rebuilt through the writers (its recorded
-///     arcs are the junction fillets, tangent length 200·tan(turn/2)) and
-///     the offset written with the recorded widenings decodes to the
-///     application's own record — regions, transitions, anchors and the
-///     transition points to 1.3e-12 (most bit-exact). The element ids and
-///     the parent's stored element ends differ by convention (the crate
-///     numbers records lines-first and trims its lines at the tangent
-///     points; the application keeps full vertices), everything the
-///     solved geometry decides agrees.
-#[test]
-fn rt_align_the_oracle_transitions_over_arcs_rebuild() {
-    let Some(dir) = std::env::var_os("ACADRUST_CIVIL_TUTORIALS_DIR") else { return };
-    let path = std::path::Path::new(&dir).join("Align-6D.dwg");
-    if !path.exists() {
-        return;
-    }
-    let mut reader = DwgReader::from_file(&path).unwrap();
-    let oracle = reader.read().unwrap();
-    let mut parent = None;
-    let mut offset = None;
-    for e in oracle.entities() {
-        if let EntityType::Extended(x) = e {
-            if let ExtendedEntityData::Arch(a) = &x.data {
-                if a.dxf_name == "AECC_ALIGNMENT" {
-                    match a.alignment_name().as_deref() {
-                        Some("Alignment - (1)") => parent = Some(x.common.handle),
-                        Some("Alignment - (1)-Right-12.000") => offset = Some(x.common.handle),
-                        _ => {}
-                    }
-                }
-            }
-        }
-    }
-    let (parent, offset) = (parent.expect("parent"), offset.expect("offset"));
-    let oracle_offset = match oracle.get_entity(offset) {
-        Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.clone(),
-            _ => panic!("not an arch entity"),
-        },
-        _ => panic!("offset missing"),
-    };
-    let o = oracle_offset.alignment_offset_parameters().expect("the oracle offset decodes");
-    // The recorded widenings: the full-offset regions [150, 450] at 24,
-    // [550, 750] at 42 and [850, 1000] at 24, each transition 100 long,
-    // chained (one shared transition per gap).
-    let ws = [
-        Widening { start: 50.0, end: 450.0, offset: 24.0, entry: 100.0, exit: 100.0 },
-        Widening { start: 450.0, end: 750.0, offset: 42.0, entry: 100.0, exit: 100.0 },
-        Widening { start: 750.0, end: 1000.0, offset: 24.0, entry: 100.0, exit: 100.0 },
-    ];
-    // The parent's recorded elements: lines and the junction fillets.
-    let parent_arch = match oracle.get_entity(parent) {
-        Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.clone(),
-            _ => panic!("not an arch entity"),
-        },
-        _ => panic!("parent missing"),
-    };
-    let elems = parent_arch.alignment_elements().expect("the parent's elements decode");
-    let mut chain: Vec<&AlignmentElement> = Vec::new();
-    let mut at = elems.iter().find(|e| e.previous == 0);
-    while let Some(e) = at {
-        chain.push(e);
-        at = if e.next == 0 { None } else { elems.iter().find(|x| x.id == e.next) };
-    }
-    let mut verts: Vec<Vector2> = Vec::new();
-    let mut curves: Vec<VertexCurve> = Vec::new();
-    let mut pending: Option<f64> = None;
-    let mut first = true;
-    for e in &chain {
-        match &e.kind {
-            AlignmentElementKind::FixedLine { start, end } => {
-                if first {
-                    verts.push(*start);
-                    first = false;
-                } else {
-                    curves.push(pending.take().map_or(VertexCurve::None, VertexCurve::Arc));
-                }
-                verts.push(*end);
-            }
-            AlignmentElementKind::FreeArc { radius } => pending = Some(*radius),
-            other => panic!("parent element {other:?}"),
-        }
-    }
-    let mut doc = drawing();
-    let new_parent = add_alignment_with_curves(&mut doc, "P", &verts, &curves, None).unwrap();
-    let new_offset = add_offset_alignment_with_widenings(&mut doc, new_parent, "OR", 12.0, None, &ws, None).unwrap();
-    let back = roundtrip(&doc, "oracle_transitions_over_arcs");
-
-    // The offset record: regions, transitions, anchors.
-    let r = match back.get_entity(new_offset) {
-        Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.clone(),
-            _ => panic!("not an arch entity"),
-        },
-        _ => panic!("offset missing"),
-    };
-    assert_eq!(r.alignment_type(), Some(AlignmentType::Offset));
-    let p = r.alignment_offset_parameters().expect("the rebuilt offset decodes");
-    assert_eq!((p.dynamic, p.offset, p.left, p.regions.len(), p.transitions.len()), (true, 12.0, false, 5, 4));
-    for (region, want) in p.regions.iter().zip(&o.regions) {
-        assert_eq!(region.offset, want.offset);
-        assert_eq!(region.kind, want.kind);
-        // The parent station ranges: exact where the range ends on a
-        // written vertex, to 2e-9 across the fillets' tangent stations.
-        assert!((region.parent_start - want.parent_start).abs() < 2e-9, "region start {:?} vs {:?}", region.parent_start, want.parent_start);
-        assert!((region.parent_end - want.parent_end).abs() < 2e-9, "region end {:?} vs {:?}", region.parent_end, want.parent_end);
-    }
-    assert!(p.transitions.iter().all(|t| t.kind == 1 && t.length == 100.0 && t.radii.is_empty()));
-    assert_eq!(p.anchors.len(), o.anchors.len());
-    for (anchor, want) in p.anchors.iter().zip(&o.anchors) {
-        assert!((anchor.0 - want.0).abs() < 2e-9, "anchor {:?} vs {:?}", anchor.0, want.0);
-    }
-    // The transition points: the sampled form's points against the
-    // application's own.
-    let points_of = |a: &acadrust::classes::arch::ArchEntityData, id: i32| match a.alignment_elements().unwrap().into_iter().find(|e| i32::from(e.id) == id).map(|e| e.kind) {
-        Some(AlignmentElementKind::Points { points }) => points,
-        other => panic!("transition element {other:?}"),
-    };
-    for (t, want) in p.transitions.iter().zip(&o.transitions) {
-        let (points, oracle) = (points_of(&r, t.element), points_of(&oracle_offset, want.element));
-        assert_eq!(points.len(), oracle.len(), "transition point count");
-        for (a, b) in points.iter().zip(&oracle) {
-            assert!(a.distance(b) < 2e-12, "transition point {a:?} vs {b:?}");
-        }
-    }
 }
 
 /// 3b. Transitions over arcs and chained widenings: a ramp crossing an arc

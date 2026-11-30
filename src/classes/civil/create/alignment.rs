@@ -2244,11 +2244,13 @@ fn write_offset_alignment(doc: &mut CadDocument, parent: Handle, name: &str, off
     for w in widenings {
         let finite = [w.start, w.end, w.entry, w.exit].iter().all(|v| v.is_finite());
         let full_start = w.start + w.entry;
-        let shared = (full_start - cursor).abs() <= tol;
-        // A transition of length 0 is a jump; the crate refuses it (the
-        // application's shared transitions come from chained widenings,
-        // whose ramps have length).
-        if !finite || w.entry <= 0.0 || w.exit <= 0.0 || full_start < cursor - tol || full_start >= w.end - tol || w.end + w.exit >= s1 - tol {
+        // Only a widening after another can share the previous exit, and
+        // only when both ramps have length (a transition of length 0 is a
+        // jump at one station, never shared).
+        let previous_ramp = stretches.last().is_some_and(|st: &Stretch| st.to - st.from > tol);
+        let shared = previous_ramp && w.entry > tol && (full_start - cursor).abs() <= tol;
+        let apart = shared || w.start >= cursor - tol;
+        if !finite || w.entry < 0.0 || w.exit < 0.0 || !apart || full_start >= w.end - tol || w.end + w.exit >= s1 - tol {
             return Err(invalid("widenings must lie apart, in station order, with their transitions inside the range"));
         }
         let mut s = [0usize; 4];
@@ -2287,9 +2289,9 @@ fn write_offset_alignment(doc: &mut CadDocument, parent: Handle, name: &str, off
     for (si, st) in stretches.iter().enumerate() {
         if let Some(to_offset) = st.ramp {
             let (a, b) = (at(st.from, st.offset).ok_or_else(|| invalid("a transition cannot be placed"))?, at(st.to, to_offset).ok_or_else(|| invalid("a transition cannot be placed"))?);
-            // A transition with no length (adjacent widenings share it)
-            // stores nothing.
+            // A transition of length 0 is a jump at one station.
             if st.to - st.from <= tol {
+                pieces.push((si, None, AlignmentElementKind::Points { points: vec![a, b] }, None, a.distance(&b)));
                 continue;
             }
             // The ramp over the parent's elements: the application stores
@@ -2435,7 +2437,7 @@ fn write_offset_alignment(doc: &mut CadDocument, parent: Handle, name: &str, off
     let transitions: Vec<(f64, i32)> = stretches
         .iter()
         .enumerate()
-        .filter(|(_, st)| st.ramp.is_some() && st.to - st.from > tol)
+        .filter(|(_, st)| st.ramp.is_some())
         .map(|(si, st)| (st.to - st.from, ids[pieces.iter().position(|p| p.0 == si).unwrap_or(0)]))
         .collect();
     let mut map: Vec<(i32, Vec<i32>)> = in_range.iter().map(|e| (*e, (0..count).filter(|i| pieces[*i].1 == Some(*e)).map(|i| ids[i]).collect())).collect();
@@ -3093,9 +3095,9 @@ mod tests {
         let v = [Vector2::new(0.0, 0.0), Vector2::new(100.0, 0.0), Vector2::new(200.0, 50.0)];
         let parent = add_alignment_with_curves(&mut doc, "AL1", &v, &[VertexCurve::Arc(169.4427190999918)], None).unwrap();
         let w = |start: f64, end: f64, entry: f64, exit: f64| Widening { start, end, offset: 15.0, entry, exit };
-        // Transitions longer than 0 must lie on one parent line; widenings
-        // keep the offset's side.
-        assert!(add_offset_alignment_with_widenings(&mut doc, parent, "X", 10.0, None, &[w(50.0, 90.0, 20.0, 0.0)], None).is_err());
+        // A transition may cross the parent's arc, and one of length 0 is a
+        // jump; widenings keep the offset's side.
+        assert!(add_offset_alignment_with_widenings(&mut doc, parent, "X0", 10.0, None, &[w(50.0, 90.0, 20.0, 0.0)], None).is_ok());
         assert!(add_offset_alignment_with_widenings(&mut doc, parent, "X", -10.0, None, &[w(20.0, 50.0, 0.0, 0.0)], None).is_err());
         let off = add_offset_alignment_with_widenings(&mut doc, parent, "OFF1", 10.0, None, &[w(20.0, 50.0, 10.0, 10.0)], None).unwrap();
         let path = std::env::temp_dir().join(format!("civil-alignment-widening-{}.dwg", std::process::id()));
