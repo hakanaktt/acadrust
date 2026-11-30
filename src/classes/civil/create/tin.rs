@@ -115,6 +115,29 @@ pub fn default_surface_style(doc: &CadDocument) -> Option<Handle> {
     default_style(doc).map(Handle::new)
 }
 
+/// The surface style a command's settings give a new surface: the
+/// settings node named `command` (`AeccCreateSurface`,
+/// `AeccCreateGradingGroup`, `AeccCreateCropSurface`, ...) and then the
+/// nodes it inherits from (its owners) up to the root, the first surface
+/// style each holds. A node keeps a style only where it overrides the one
+/// above it. `None` when no node gives one (see [`default_surface_style`]).
+pub fn command_surface_style(doc: &CadDocument, command: &str) -> Option<Handle> {
+    let node = |a: &crate::classes::arch::ArchObject| a.dxf_name == "AECC_SETTINGS_NODE";
+    let mut at = doc.objects.values().find_map(|o| match o {
+        crate::objects::ObjectType::Arch(a) if node(a) && a.decode().strings.first().is_some_and(|s| s == command) => Some(a),
+        _ => None,
+    })?;
+    loop {
+        // ponytail: the first surface style of the node; a node with two
+        // surface style settings would need their keys.
+        let style = at.decode().handles.into_iter().find(|h| object(doc, Handle::new(*h)).is_some_and(|o| o.dxf_name == "AECC_SURFACE_STYLE"));
+        if let Some(h) = style {
+            return Some(Handle::new(h));
+        }
+        at = object(doc, at.owner).filter(|a| node(a))?;
+    }
+}
+
 /// What a new surface shows besides its geometry.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SurfaceProperties {
