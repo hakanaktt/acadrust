@@ -168,6 +168,8 @@ fn catalog_form_is_read() {
     assert_eq!(archive.iter().find(|(n, _)| *n == dll.0).map(|(_, d)| d), Some(&dll.1));
     let atc = String::from_utf8(archive.iter().find(|(n, _)| n.ends_with(".atc")).unwrap().1.clone()).unwrap();
     assert!(atc.contains(&format!(r#"Assembly="{part}.dll""#)));
+    // and, like the catalog, without the editor's code part
+    assert!(archive.iter().all(|(n, _)| !n.ends_with(".cdmd")));
     // the category's display name is the stored one; the tool tip (absent
     // in the catalog form) derives from the description and the version
     assert_eq!(back.category_name.as_deref(), Some("Pipes"));

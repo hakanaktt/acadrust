@@ -577,7 +577,7 @@ fn atc_element(pkg: &PktPackage) -> Result<Element, DxfError> {
             Element::new("AeccDbSubassembly")
                 .child(leaf("GeometryGenerateMode", GENERATE_MODE))
                 .child({
-                    let assembly = if pkg.extra_parts.iter().any(|(n, _)| n == &format!("{}.dll", pkg.part)) { format!("{}.dll", pkg.part) } else { format!("{}.xaml", pkg.part) };
+                    let assembly = format!("{}.{}", pkg.part, if compiled(pkg) { "dll" } else { "xaml" });
                     Element::new("DotNetClass").attr("Assembly", &assembly).text(&format!("Subassembly.{}", pkg.name))
                 })
                 .child(leaf("Version", &pkg.version))
@@ -691,6 +691,14 @@ fn extension(name: &str) -> &str {
     name.rsplit('.').next().unwrap_or("")
 }
 
+/// Whether the package carries its compiled workflow (`<id>.dll`), the
+/// installed catalogs' form: its assembly names the `.dll` and it has no
+/// code part.
+fn compiled(pkg: &PktPackage) -> bool {
+    let dll = format!("{}.dll", pkg.part);
+    pkg.extra_parts.iter().any(|(n, _)| *n == dll)
+}
+
 fn content_types(pkg: &PktPackage) -> String {
     let mut exts = vec!["atc", "cfg", "xaml"];
     if pkg.preview_png.is_some() {
@@ -702,7 +710,10 @@ fn content_types(pkg: &PktPackage) -> String {
     for (n, _) in &pkg.extra_parts {
         exts.push(extension(n));
     }
-    exts.extend(["pvd", "emd", "cdmd"]);
+    exts.extend(["pvd", "emd"]);
+    if !compiled(pkg) {
+        exts.push("cdmd");
+    }
     let mut seen = Vec::new();
     let mut out = format!("\u{feff}<?xml version=\"1.0\" encoding=\"utf-8\"?><Types xmlns=\"{TYPES}\">");
     for x in exts {
@@ -730,8 +741,10 @@ fn parts(pkg: &PktPackage) -> Result<Vec<(String, Vec<u8>)>, DxfError> {
         (format!("{p}.xaml"), xaml::write(pkg)?.into_bytes()),
         (format!("{p}.pvd"), doc(pvd_element(pkg))),
         (format!("{p}.emd"), doc(emd_element(pkg))),
-        (format!("{p}.cdmd"), doc(cdmd_element())),
     ];
+    if !compiled(pkg) {
+        out.push((format!("{p}.cdmd"), doc(cdmd_element())));
+    }
     if let Some(png) = &pkg.preview_png {
         out.push((pkg.preview_png_name.clone(), png.clone()));
     }
