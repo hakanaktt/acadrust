@@ -148,7 +148,12 @@ struct Parser<'a> {
     toks: Vec<Tok>,
     at: usize,
     vars: &'a dyn Vars,
+    depth: u32,
 }
+
+/// How deep `expr` may nest (`(...)` levels and `-` chains); a file's
+/// `((((…` or `----…` must refuse, not overflow the stack.
+const DEPTH_LIMIT: u32 = 64;
 
 impl<'a> Parser<'a> {
     fn take(&mut self) -> Result<Tok, DxfError> {
@@ -169,6 +174,16 @@ impl<'a> Parser<'a> {
     }
 
     fn expr(&mut self) -> Result<Value, DxfError> {
+        if self.depth >= DEPTH_LIMIT {
+            return Err(fail("nested too deep"));
+        }
+        self.depth += 1;
+        let out = self.expr_inner();
+        self.depth -= 1;
+        out
+    }
+
+    fn expr_inner(&mut self) -> Result<Value, DxfError> {
         let mut left = self.term()?;
         while let Some(o) = self.op(&["+", "-"]) {
             let right = self.term()?;
@@ -196,14 +211,20 @@ impl<'a> Parser<'a> {
     }
 
     fn unary(&mut self) -> Result<Value, DxfError> {
-        if self.op(&["-"]).is_some() {
+        if self.depth >= DEPTH_LIMIT {
+            return Err(fail("nested too deep"));
+        }
+        self.depth += 1;
+        let out = if self.op(&["-"]).is_some() {
             match self.unary()? {
                 Value::Number(n) => Ok(Value::Number(-n)),
                 v => Err(fail(format!("- of {v}"))),
             }
         } else {
             self.atom()
-        }
+        };
+        self.depth -= 1;
+        out
     }
 
     fn atom(&mut self) -> Result<Value, DxfError> {
@@ -282,7 +303,7 @@ fn call(name: &str, args: &[Value]) -> Result<Value, DxfError> {
 /// Evaluates a part table expression; `$name` resolves through `vars`.
 pub fn eval(text: &str, vars: &dyn Vars) -> Result<Value, DxfError> {
     let toks = tokens(text)?;
-    let mut p = Parser { toks, at: 0, vars };
+    let mut p = Parser { toks, at: 0, vars, depth: 0 };
     let v = p.expr()?;
     if p.at != p.toks.len() {
         return Err(fail("trailing input"));
@@ -356,5 +377,12 @@ mod tests {
         assert!(eval("$WTh + ", &v).is_err());
         assert!(eval("FormatNumber($PID,0) 1", &v).is_err());
         assert!(eval("\"open", &v).is_err());
+        // nesting beyond the depth limit refuses instead of overflowing
+        assert!(eval(&format!("{}1{}", "(".repeat(65), ")".repeat(65)), &v).is_err());
+        assert!(eval(&("-".repeat(65) + "1"), &v).is_err());
+        // a depth the limit allows still evaluates (N parens nest the
+        // innermost expression at level N + 1)
+        assert_eq!(eval(&format!("{}1{}", "(".repeat(31), ")".repeat(31)), &v).unwrap(), Value::Number(1.0));
+        assert_eq!(eval(&("-".repeat(61) + "1"), &v).unwrap(), Value::Number(-1.0));
     }
 }

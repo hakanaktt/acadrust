@@ -3,14 +3,14 @@
 //! per-family part tables.
 //!
 //! ```text
-//! <pXML id="16C49365-…" name="US Imperial Pipes">
+//! <pXML id="12345678-…" name="Test Pipe Catalog">
 //!   <Desc>…</Desc>                 the id is the in-DWG part definition's
 //!   <DefaultLinearUnits>inch</…>   CatID; the manifest sits at the root of
-//!   <Chapter name="Circular Pipes">  the catalog's folder
-//!     <Part name="AeccCircularConcretePipe_Imperial" id="30921980-…">
-//!       <Desc>Concrete Pipe</Desc>
-//!       <Images><URL xlink:href="Circular Pipes\….bmp"/></Images>
-//!       <TableRef><URL xlink:href="Circular Pipes\…xml"/></TableRef>
+//!   <Chapter name="Round Pipes">   the catalog's folder
+//!     <Part name="TestRoundConcretePipe" id="11111111-…">
+//!       <Desc>Test round pipe</Desc>
+//!       <Images><URL xlink:href="Round Pipes\….bmp"/></Images>
+//!       <TableRef><URL xlink:href="Round Pipes\…xml"/></TableRef>
 //!       <Extrinsic name="AeccPartSearchAttribList">
 //!         <AeccPartSearchAttribList domain="Pipe_Domain" part_type="Pipe"
 //!            part_subtype="Undefined" part_shape="SweptShape_Circular"
@@ -48,7 +48,8 @@ pub struct SearchAttribs {
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct FamilyRef {
-    /// The family's name (`AeccCircularConcretePipe_Imperial`, ...).
+    /// The family's name (the manifest `Part`'s, e.g. a hand-written
+    /// test's `TestRoundConcretePipe`).
     pub name: String,
     /// The family's GUID — the in-DWG identity's `PrtID`.
     pub id: String,
@@ -175,13 +176,22 @@ impl Catalog {
     }
 
     /// The part table a family's `TableRef` names, resolved against the
-    /// manifest's folder.
+    /// manifest's folder. A `TableRef` that leaves the catalog folder —
+    /// an absolute path, a drive letter or URL scheme, a `..` segment —
+    /// is refused.
     pub fn table_path(&self, family: &FamilyRef) -> Option<PathBuf> {
-        (!family.table.is_empty()).then(|| {
+        stays_in_catalog(&family.table).then(|| {
             let dir = self.path.parent().unwrap_or(Path::new("."));
             dir.join(family.table.replace('\\', "/"))
         })
     }
+}
+
+/// Whether a `TableRef`'s URL stays inside the catalog folder: relative
+/// and free of `..` segments (no leading `/` or `\`; a `:` cannot appear
+/// in a relative path, which rules out drive letters and URL schemes).
+fn stays_in_catalog(table: &str) -> bool {
+    !table.is_empty() && !table.starts_with('/') && !table.starts_with('\\') && !table.contains(':') && !table.split(['\\', '/']).any(|seg| seg == "..")
 }
 
 /// The gravity catalogs of a `Pipes Catalog` folder: every `<folder>/<name>
@@ -246,15 +256,18 @@ impl CatalogSet {
 mod tests {
     use super::*;
 
+    /// A hand-written manifest (invented catalog, family and part names —
+    /// no installed-catalog content): one chapter with one part. The
+    /// element and attribute vocabulary is the format's grammar.
     const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<pXML id="16C49365-B844-484b-92CE-9A8ACE681B57" version="1.0" name="US Imperial Pipes" xml:lang="en">
-	<Desc>US Imperial Pipe Catalog</Desc>
+<pXML id="12345678-1234-4678-8234-567812345678" version="1.0" name="Test Pipe Catalog" xml:lang="en">
+	<Desc>Hand-written test catalog</Desc>
 	<DefaultLinearUnits>inch</DefaultLinearUnits>
-	<Chapter name="Circular Pipes">Circular Pipes
-		<Part name="AeccCircularConcretePipe_Imperial" id="30921980-2D9B-493A-88C5-6D10AEA8B835">
-			<Desc>Concrete Pipe</Desc>
+	<Chapter name="Round Pipes">Round Pipes
+		<Part name="TestRoundConcretePipe" id="11111111-2222-4333-8444-555555555555">
+			<Desc>Test round pipe</Desc>
 			<TableRef>
-				<URL xlink:href="Circular Pipes\AeccCircularConcretePipe_Imperial.xml"/>
+				<URL xlink:href="Round Pipes\TestRoundConcretePipe.xml"/>
 			</TableRef>
 			<Extrinsics>
 				<Extrinsic name="AeccPartSearchAttribList">
@@ -267,15 +280,15 @@ mod tests {
 
     #[test]
     fn a_manifest_reads_its_chapters_and_families() {
-        let c = Catalog::parse(MANIFEST, Path::new("catalogs/US Imperial Pipes/US Imperial Pipes.apc")).unwrap();
-        assert_eq!(c.id, "16C49365-B844-484b-92CE-9A8ACE681B57");
-        assert_eq!(c.name, "US Imperial Pipes");
+        let c = Catalog::parse(MANIFEST, Path::new("catalogs/Test Pipe Catalog/Test Pipe Catalog.apc")).unwrap();
+        assert_eq!(c.id, "12345678-1234-4678-8234-567812345678");
+        assert_eq!(c.name, "Test Pipe Catalog");
         assert_eq!(c.default_linear_units, "inch");
         assert_eq!(c.chapters.len(), 1);
-        let (ch, f) = c.family("AeccCircularConcretePipe_Imperial").unwrap();
-        assert_eq!(ch.name, "Circular Pipes");
-        assert_eq!(f.id, "30921980-2D9B-493A-88C5-6D10AEA8B835");
-        assert_eq!(f.table, r"Circular Pipes\AeccCircularConcretePipe_Imperial.xml");
+        let (ch, f) = c.family("TestRoundConcretePipe").unwrap();
+        assert_eq!(ch.name, "Round Pipes");
+        assert_eq!(f.id, "11111111-2222-4333-8444-555555555555");
+        assert_eq!(f.table, r"Round Pipes\TestRoundConcretePipe.xml");
         let s = f.search.clone().unwrap();
         assert_eq!((s.domain.as_str(), s.part_type.as_str(), s.part_subtype.as_str()), ("Pipe_Domain", "Pipe", "Undefined"));
         assert_eq!(s.part_shape, "SweptShape_Circular");
@@ -284,11 +297,32 @@ mod tests {
         // normalized.
         assert_eq!(
             c.table_path(f).unwrap(),
-            Path::new("catalogs/US Imperial Pipes/Circular Pipes/AeccCircularConcretePipe_Imperial.xml")
+            Path::new("catalogs/Test Pipe Catalog/Round Pipes/TestRoundConcretePipe.xml")
         );
         // Family lookups by GUID ignore the case the snapshot prints.
-        assert!(c.family_by_id("30921980-2d9b-493a-88c5-6d10aea8b835").is_some());
-        assert!(c.family("AeccEggShapedConcretePipe_Imperial").is_none());
+        assert!(c.family_by_id("11111111-2222-4333-8444-555555555555".to_ascii_lowercase().as_str()).is_some());
+        assert!(c.family("TestEggShapedPipe").is_none());
+    }
+
+    /// A `TableRef` that leaves the catalog folder — a `..` segment, an
+    /// absolute path, a drive letter or a URL scheme — resolves to
+    /// nothing.
+    #[test]
+    fn table_refs_outside_the_catalog_folder_are_refused() {
+        let table = |url: &str| {
+            let c = Catalog::parse(
+                &format!(r#"<pXML id="i" name="n"><Chapter name="c"><Part name="p" id="j"><TableRef><URL xlink:href="{url}"/></TableRef></Part></Chapter></pXML>"#),
+                Path::new("catalogs/Test Pipe Catalog.apc"),
+            )
+            .unwrap();
+            c.table_path(&c.chapters[0].parts[0]).map(|p| p.to_string_lossy().to_string())
+        };
+        assert_eq!(table(r"Chapter\T.xml").as_deref(), Some("catalogs/Chapter/T.xml"));
+        assert_eq!(table("sub/../T.xml").as_deref(), None);
+        assert_eq!(table("../outside.xml").as_deref(), None);
+        assert_eq!(table("/abs/T.xml").as_deref(), None);
+        assert_eq!(table(r"C:\Windows\T.xml").as_deref(), None);
+        assert_eq!(table("http://host/T.xml").as_deref(), None);
     }
 
     #[test]

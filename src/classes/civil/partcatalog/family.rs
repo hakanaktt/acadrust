@@ -4,9 +4,9 @@
 //! ```text
 //! <LandPart desc="Part Table" fixColumn="C1">
 //!   <ColumnConstView ...>            the Part Builder recipe display
-//!     <Recipe>aecc….dwg</Recipe>     the family's parametric DWG
+//!     <Recipe>…recipe.dwg</Recipe>   the family's parametric DWG
 //!   <ColumnUnique name="UUID">       the rows' primary key: one
-//!     <RowUnique id="r2">B5930E3F-…  <RowUnique> per row; its value is the
+//!     <RowUnique id="r2">11111111-…  <RowUnique> per row; its value is the
 //!                                    in-DWG part definition's BTRowID
 //!   <Column name="PID" unit="inch" context="PipeInnerDiameter" …>
 //!     <Row id="r2">18.0000</Row>     one cell per <RowUnique> id
@@ -20,15 +20,19 @@
 //! ```
 //!
 //! A row resolves its columns by role: a `Column` by its `<Row>` cell, a
-//! `ColumnConst` as its constant, a `ColumnConstList` as the picked `<Item>`
-//! (the first one when the row carries no pick — the census's ACMan gate
-//! reads item 0), a `ColumnRangeList` as its Default, and a `ColumnCalc` by
-//! evaluating its expression against the row's resolved columns (see
+//! `ColumnConst` as its constant, a `ColumnConstList` as the picked
+//! `<Item>` (a keyed row carries no pick of its own — [`Row::value`]
+//! refuses the column and [`Row::choices`] names the choices), a
+//! `ColumnRangeList` as its `rangeVal="Default"` item, and a `ColumnCalc`
+//! by evaluating its expression against the row's resolved columns (see
 //! [`expr`]).
 //!
-//! Row GUIDs are reused across family tables (the PVC table and the metric
-//! concrete table share 0C717102-…), so a BTRowID only identifies a row
-//! within the family its own part definition names.
+//! The rows' cells are matched to the `ColumnUnique` keys by the rows'
+//! `id` attributes, not by position; a cell whose id is no `RowUnique`
+//! id, an id used twice, or a row a column leaves out is refused.
+//!
+//! Row GUIDs are reused across family tables, so a BTRowID only
+//! identifies a row within the family its own part definition names.
 
 use super::expr::{self, Vars};
 use crate::classes::civil::pkt::xml::Element;
@@ -136,6 +140,9 @@ pub struct Column {
     /// The column's constant (`Const`), choice values (`Choices`), range
     /// Min/Max/Default (`Range`), or nothing (`Unique`, `Cell`, `Calc`).
     pub values: Vec<Value>,
+    /// `ColumnRangeList` only: each value's `rangeVal` as written (`Min`,
+    /// `Max`, `Default`).
+    pub range_vals: Vec<String>,
     /// `ColumnCalc` only: the expression as written.
     pub expression: String,
 }
@@ -176,6 +183,7 @@ impl Column {
             }
             "ColumnRangeList" => {
                 c.values = Self::items(e, &c)?;
+                c.range_vals = e.elements().map(|i| i.get("rangeVal").unwrap_or_default().to_string()).collect();
                 Role::Range
             }
             "ColumnCalc" => {
@@ -216,7 +224,7 @@ pub struct PartFamily {
     /// cross-product tables (the structure families).
     pub row_ids: Vec<String>,
     /// The `Cell` columns' values, in `columns` order, `row_ids` per column.
-    cells: Vec<Vec<Value>>,
+    cells: Vec<Vec<Option<Value>>>,
 }
 
 impl PartFamily {
@@ -227,6 +235,8 @@ impl PartFamily {
             return Err(fail(format!("root element <{}>, expected <LandPart>", root.name)));
         }
         let mut f = PartFamily::default();
+        let mut row_keys: Vec<String> = Vec::new();
+        let mut raw_cells: Vec<Vec<(String, Value)>> = Vec::new();
         for e in root.elements() {
             match e.name.as_str() {
                 "ColumnConstView" => {
@@ -235,6 +245,13 @@ impl PartFamily {
                     }
                 }
                 "ColumnUnique" => {
+                    for r in e.elements().filter(|r| r.name == "RowUnique") {
+                        let id = r.get("id").ok_or_else(|| fail("a RowUnique without its id"))?.to_string();
+                        if row_keys.contains(&id) {
+                            return Err(fail(format!("duplicate row id {id}")));
+                        }
+                        row_keys.push(id);
+                    }
                     f.row_ids = e.elements().filter(|r| r.name == "RowUnique").map(|r| r.inner_text()).collect();
                     f.columns.push(Column::parse(e)?);
                 }
@@ -243,9 +260,13 @@ impl PartFamily {
                     let cells = e
                         .elements()
                         .filter(|r| r.name == "Row")
-                        .map(|r| Value::parse(&c.data_type, &r.inner_text()).map_err(|e| fail(format!("row {}: {e}", r.get("id").unwrap_or_default()))))
+                        .map(|r| -> Result<(String, Value), DxfError> {
+                            let id = r.get("id").ok_or_else(|| fail(format!("column {} has a Row without its id", c.name)))?.to_string();
+                            let v = Value::parse(&c.data_type, &r.inner_text()).map_err(|e| fail(format!("row {id}: {e}")))?;
+                            Ok((id, v))
+                        })
                         .collect::<Result<Vec<_>, _>>()?;
-                    f.cells.push(cells);
+                    raw_cells.push(cells);
                     f.columns.push(c);
                 }
                 "ColumnConst" | "ColumnConstList" | "ColumnRangeList" | "ColumnCalc" => f.columns.push(Column::parse(e)?),
@@ -253,6 +274,23 @@ impl PartFamily {
                 other => return Err(fail(format!("unknown part table form <{other}>"))),
             }
         }
+        // the cells sit in their columns' rows keyed by the `id` a
+        // `RowUnique` carries: match them by that key, not by position
+        let index: std::collections::HashMap<&str, usize> = row_keys.iter().enumerate().map(|(k, id)| (id.as_str(), k)).collect();
+        f.cells = raw_cells
+            .into_iter()
+            .map(|cells| {
+                let mut out: Vec<Option<Value>> = vec![None; row_keys.len()];
+                for (id, v) in cells {
+                    let k = *index.get(id.as_str()).ok_or_else(|| fail(format!("row id {id} is no RowUnique id")))?;
+                    if out[k].is_some() {
+                        return Err(fail(format!("row id {id} twice")));
+                    }
+                    out[k] = Some(v);
+                }
+                Ok(out)
+            })
+            .collect::<Result<Vec<Vec<_>>, _>>()?;
         f.name = f
             .columns
             .iter()
@@ -266,10 +304,13 @@ impl PartFamily {
             // rows exist but their addresses do not.
             return Err(fail("a Column without a ColumnUnique"));
         }
+        // every row of every `Cell` column carries a cell
         for (k, cells) in f.cells.iter().enumerate() {
-            if !f.row_ids.is_empty() && cells.len() != f.row_ids.len() {
-                let name = f.columns.iter().filter(|c| c.role == Role::Cell).nth(k).map(|c| c.name.as_str()).unwrap_or("?");
-                return Err(fail(format!("column {name} has {} cells for {} rows", cells.len(), f.row_ids.len())));
+            for (n, cell) in cells.iter().enumerate() {
+                if cell.is_none() {
+                    let name = f.columns.iter().filter(|c| c.role == Role::Cell).nth(k).map(|c| c.name.as_str()).unwrap_or("?");
+                    return Err(fail(format!("column {name} lacks row {}", row_keys[n])));
+                }
             }
         }
         Ok(f)
@@ -388,22 +429,28 @@ impl<'a> Row<'a> {
                 let RowAddress::Keyed(row) = &self.address else {
                     return Err(fail(format!("column {} has no cell for a cross-product row", c.name)));
                 };
-                f.cells[k].get(*row).cloned().ok_or_else(|| fail(format!("column {} cell {} missing", c.name, j)))
+                f.cells[k].get(*row).cloned().flatten().ok_or_else(|| fail(format!("column {} cell {} missing", c.name, j)))
             }
             Role::Const => c.values.first().cloned().ok_or_else(|| fail(format!("column {} has no constant", c.name))),
             Role::Choices => {
-                // A keyed row carries no pick: the first item is the
-                // catalog's default.
                 let pick = match &self.address {
                     RowAddress::Picks(picks) => {
                         let k = f.columns.iter().filter(|c| c.role == Role::Choices).position(|x| x.name == name).unwrap_or(0);
                         picks.get(k).copied()
                     }
-                    RowAddress::Keyed(_) => None,
+                    // a keyed row carries no pick of its own; the choices
+                    // sit on the column (see [`Row::choices`])
+                    RowAddress::Keyed(_) => return Err(fail(format!("column {} carries no per-row pick", c.name))),
                 };
-                c.values.get(pick.unwrap_or(0)).cloned().ok_or_else(|| fail(format!("column {} has no choices", c.name)))
+                pick.and_then(|k| c.values.get(k)).cloned().ok_or_else(|| fail(format!("column {} has no such choice", c.name)))
             }
-            Role::Range => c.values.get(2).or_else(|| c.values.first()).cloned().ok_or_else(|| fail(format!("column {} has no range", c.name))),
+            Role::Range => {
+                // the default is the item named `Default`, not the third one
+                let fallback = // a range list without `rangeVal`s keeps the written order
+                    if c.range_vals.iter().any(|r| !r.is_empty()) { None } else if c.values.len() > 2 { Some(2) } else { Some(0) };
+                let k = c.range_vals.iter().position(|r| r.eq_ignore_ascii_case("Default")).or(fallback);
+                k.and_then(|k| c.values.get(k)).cloned().ok_or_else(|| fail(format!("column {} has no Default range", c.name)))
+            }
             Role::Calc => {
                 if seen.iter().any(|s| s == name) {
                     return Err(fail(format!("column {} calculates itself", c.name)));
@@ -424,6 +471,14 @@ impl<'a> Row<'a> {
         self.value(&c.name)
     }
 
+    /// The choices a `ColumnConstList` offers a keyed table's rows: a
+    /// keyed row carries no pick of its own (its [`Row::value`] refuses
+    /// the column), so a definition's replayed value is matched against
+    /// this list. `None` when `name` is no `Choices` column.
+    pub fn choices(&self, name: &str) -> Option<&[Value]> {
+        self.family.column(name).filter(|c| c.role == Role::Choices).map(|c| c.values.as_slice())
+    }
+
     /// The row's part size name: the `Catalog_PartSizeName` column's
     /// calculated text (the in-DWG part definition's `PrtSN`).
     pub fn size_name(&self) -> Result<String, DxfError> {
@@ -442,7 +497,9 @@ struct RowVars<'r, 'a> {
 
 impl Vars for RowVars<'_, '_> {
     fn get(&self, name: &str) -> Option<Value> {
-        (self.row.family.column(name).is_some() && !self.seen.contains(&name.to_string())).then(|| self.row.value(name).ok())?
+        // the chain of `seen` names carries through: a fresh `seen` here
+        // would let `A = $B, B = $A` recurse until the stack overflows
+        (self.row.family.column(name).is_some() && !self.seen.contains(&name.to_string())).then(|| self.row.resolve(name, &mut self.seen.to_vec()).ok())?
     }
 }
 
@@ -450,17 +507,20 @@ impl Vars for RowVars<'_, '_> {
 mod tests {
     use super::*;
 
-    /// The semantic gate's family, trimmed to the gate's row and its
-    /// neighbours (the installed table's values, verbatim).
-    fn concrete_pipe() -> PartFamily {
+    /// A hand-written keyed table (invented GUIDs and names — no
+    /// installed-catalog content): three rows keyed by their
+    /// `ColumnUnique`, two cell columns, a choices list, the name
+    /// constant and the size-name calculation. The element and attribute
+    /// vocabulary is the format's grammar.
+    fn keyed_table() -> PartFamily {
         PartFamily::parse(
             r#"<LandPart desc="Part Table" version="1.0" fixColumn="C1">
   <ColumnUnique desc="Primary Key" datatype="string" name="UUID" visible="0">
-    <RowUnique id="r1">7499EFD3-99D4-406A-856D-9B38F9A53DBF</RowUnique>
-    <RowUnique id="r2">B5930E3F-A457-4877-8037-67F3F4B28A88</RowUnique>
-    <RowUnique id="r3">EB43EF50-9979-4A3C-BB0A-EDAAF48608B8</RowUnique>
+    <RowUnique id="r1">aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1</RowUnique>
+    <RowUnique id="r2">aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2</RowUnique>
+    <RowUnique id="r3">aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3</RowUnique>
   </ColumnUnique>
-  <Column desc="Inner Pipe Diameter" dataType="float" unit="inch" name="PID" id="C1" visible="1" context="PipeInnerDiameter" index="0">
+  <Column desc="Inner Diameter" dataType="float" unit="inch" name="PID" id="C1" visible="1" context="PipeInnerDiameter" index="0">
     <Row id="r1">15.0000</Row>
     <Row id="r2">18.0000</Row>
     <Row id="r3">21.0000</Row>
@@ -470,12 +530,13 @@ mod tests {
     <Row id="r2">2.5000</Row>
     <Row id="r3">2.7500</Row>
   </Column>
-  <ColumnConstList desc="Manning Coefficient" dataType="float" unit="" name="ACMan" id="CCL1" visible="1" context="FlowAnalysis_Manning" index="0">
+  <ColumnConstList desc="Flow Coefficient" dataType="float" unit="" name="ACMan" id="CCL1" visible="1" context="FlowAnalysis_Manning" index="0">
     <Item id="i0">0.0130</Item>
     <Item id="i1">0.0090</Item>
   </ColumnConstList>
-  <ColumnConst desc="Part Name" dataType="string" unit="" name="PrtNm" id="CC3" visible="0" context="Catalog_PartName" index="0">AeccCircularConcretePipe_Imperial</ColumnConst>
-  <ColumnCalc desc="Part Size Name" dataType="string" unit="" name="PrtSN" id="CCA0" visible="1" context="Catalog_PartSizeName" index="0">FormatNumber($PID,0) + " inch Concrete Pipe"</ColumnCalc>
+  <ColumnConst desc="Part Name" dataType="string" unit="" name="PrtNm" id="CC3" visible="0" context="Catalog_PartName" index="0">TestRoundConcretePipe</ColumnConst>
+  <ColumnConst desc="Part Id" dataType="string" unit="" name="PrtID" id="CC4" visible="0" context="Catalog_PartId" index="0">11111111-2222-4333-8444-555555555555</ColumnConst>
+  <ColumnCalc desc="Part Size Name" dataType="string" unit="" name="PrtSN" id="CCA0" visible="1" context="Catalog_PartSizeName" index="0">FormatNumber($PID,0) + " inch Test Pipe"</ColumnCalc>
   <ColumnCalc desc="Body Diameter  1" dataType="float" unit="inch" name="BdyD1" id="CCA1" visible="0" context="BodyGeometry_Diameter" index="1">$PID</ColumnCalc>
 </LandPart>"#,
         )
@@ -483,52 +544,59 @@ mod tests {
     }
 
     #[test]
-    fn keyed_rows_resolve_to_the_catalog_digits() {
-        let f = concrete_pipe();
-        assert_eq!(f.name, "AeccCircularConcretePipe_Imperial");
+    fn keyed_rows_resolve_to_the_table_digits() {
+        let f = keyed_table();
+        assert_eq!(f.name, "TestRoundConcretePipe");
         assert_eq!(f.row_count(), 3);
-        let r = f.row_by_unique("B5930E3F-A457-4877-8037-67F3F4B28A88").unwrap();
-        assert_eq!(r.unique_id(), Some("B5930E3F-A457-4877-8037-67F3F4B28A88"));
-        // The gate, to the digits: f64 equality on every value.
+        let r = f.row_by_unique("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2").unwrap();
+        assert_eq!(r.unique_id(), Some("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2"));
+        // f64 equality on every value a definition replays.
         assert_eq!(r.value("PID").unwrap(), Value::Number(18.0));
         assert_eq!(r.value("WTh").unwrap(), Value::Number(2.5));
-        assert_eq!(r.value("ACMan").unwrap(), Value::Number(0.013));
-        assert_eq!(r.value("PrtNm").unwrap(), Value::Text("AeccCircularConcretePipe_Imperial".into()));
-        assert_eq!(r.size_name().unwrap(), "18 inch Concrete Pipe");
+        assert_eq!(r.value("PrtNm").unwrap(), Value::Text("TestRoundConcretePipe".into()));
+        assert_eq!(r.value("PrtID").unwrap(), Value::Text("11111111-2222-4333-8444-555555555555".into()));
+        assert_eq!(r.size_name().unwrap(), "18 inch Test Pipe");
         assert_eq!(r.context_value("BodyGeometry_Diameter").unwrap(), Value::Number(18.0));
         // Context lookups carry the field's unit story.
         let c = f.column_by_context("PipeInnerDiameter").unwrap();
         assert_eq!((c.unit.as_str(), c.index), ("inch", 0));
         // Neighbouring rows keep their own cells.
-        let r1 = f.row_by_unique("7499EFD3-99D4-406A-856D-9B38F9A53DBF").unwrap();
-        assert_eq!(r1.size_name().unwrap(), "15 inch Concrete Pipe");
-        // A GUID the table does not hold names no row.
-        assert!(f.row_by_unique("1815E08D-5B6A-42B0-8711-3F4839A38301").is_none());
+        let r1 = f.row_by_unique("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1").unwrap();
+        assert_eq!(r1.size_name().unwrap(), "15 inch Test Pipe");
+        // A key the table does not hold names no row.
+        assert!(f.row_by_unique("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1").is_none());
+        // A keyed row carries no pick of its own: the choices column
+        // refuses, and its choices sit on the column.
+        assert!(r.value("ACMan").is_err());
+        assert_eq!(r.choices("ACMan").unwrap(), &[Value::Number(0.013), Value::Number(0.009)]);
+        assert_eq!(r.choices("PID"), None);
     }
 
-    /// The concentric cylinder structure's size set (the installed
-    /// table's lists, trimmed).
-    pub(crate) fn concentric_cylinder() -> PartFamily {
+    /// A hand-written cross-product table (the structure form): its rows
+    /// are the choices columns' cross-product, no `ColumnUnique`. The
+    /// range list writes `Default` first, so the range default is proved
+    /// to be selected by name, not by position.
+    fn cross_table() -> PartFamily {
         PartFamily::parse(
             r#"<LandPart desc="Part Table" version="1.0" fixColumn="C1">
-  <ColumnConstList desc="Inner Structure Diameter" dataType="float" unit="inch" name="SID" id="CCL1" visible="1" context="StructInnerDiameter" index="0">
-    <Item id="i0">48.0000</Item>
-    <Item id="i1">60.0000</Item>
+  <ColumnConstList desc="Inner Diameter" dataType="float" unit="inch" name="SID" id="CCL1" visible="1" context="StructInnerDiameter" index="0">
+    <Item id="i0">40.0000</Item>
+    <Item id="i1">50.0000</Item>
   </ColumnConstList>
   <ColumnConstList desc="Cone Height" dataType="float" unit="inch" name="SCH" id="CCL2" visible="1" context="StructConeHeight" index="0">
-    <Item id="i0">24.0000</Item>
-    <Item id="i1">36.0000</Item>
+    <Item id="i0">20.0000</Item>
+    <Item id="i1">30.0000</Item>
   </ColumnConstList>
   <ColumnConstList desc="Wall Thickness" dataType="float" unit="inch" name="WTh" id="CCL3" visible="1" context="WallThickness" index="0">
     <Item id="i0">5.0000</Item>
   </ColumnConstList>
   <ColumnRangeList desc="Rim to Sump Height" dataType="float" unit="inch" name="SRS" id="CCR1" visible="1" context="StructRimToSumpHeight" index="0">
-    <Item id="i0" rangeVal="Min">12.0000</Item>
-    <Item id="i1" rangeVal="Max">6000.0000</Item>
-    <Item id="i2" rangeVal="Default">60.0000</Item>
+    <Item id="i0" rangeVal="Default">60.0000</Item>
+    <Item id="i1" rangeVal="Min">12.0000</Item>
+    <Item id="i2" rangeVal="Max">600.0000</Item>
   </ColumnRangeList>
-  <ColumnConst desc="Barrel Pipe Clearance" dataType="float" unit="inch" name="SBPC" id="CC11" visible="1" context="StructBarrelPipeClearance" index="0">6.0000</ColumnConst>
-  <ColumnCalc desc="Part Size Name" dataType="string" unit="" name="PrtSN" id="CCA0" visible="1" context="Catalog_PartSizeName" index="0">"Concentric Structure " + FormatNumber($SID,0) + " dia " + FormatNumber($WTh,0) + " wall"</ColumnCalc>
+  <ColumnConst desc="Pipe Clearance" dataType="float" unit="inch" name="SBPC" id="CC11" visible="1" context="StructBarrelPipeClearance" index="0">6.0000</ColumnConst>
+  <ColumnCalc desc="Part Size Name" dataType="string" unit="" name="PrtSN" id="CCA0" visible="1" context="Catalog_PartSizeName" index="0">"Test Structure " + FormatNumber($SID,0) + " dia " + FormatNumber($WTh,0) + " wall"</ColumnCalc>
   <ColumnCalc desc="Structure Diameter" dataType="float" unit="inch" name="SBSD" id="CCA6" visible="1" context="StructDiameter" index="0">$SID + (2.0 * $WTh)</ColumnCalc>
 </LandPart>"#,
         )
@@ -537,31 +605,108 @@ mod tests {
 
     #[test]
     fn cross_product_rows_resolve_their_picks() {
-        let f = concentric_cylinder();
+        let f = cross_table();
         assert_eq!(f.row_count(), 4);
-        // The last `Choices` column counts fastest: SID 48 twice, then 60.
+        // The last `Choices` column counts fastest: SID 40 twice, then 50.
         let names: Vec<String> = f.rows().map(|r| r.size_name().unwrap()).collect();
         assert_eq!(
             names,
             [
-                "Concentric Structure 48 dia 5 wall",
-                "Concentric Structure 48 dia 5 wall",
-                "Concentric Structure 60 dia 5 wall",
-                "Concentric Structure 60 dia 5 wall",
+                "Test Structure 40 dia 5 wall",
+                "Test Structure 40 dia 5 wall",
+                "Test Structure 50 dia 5 wall",
+                "Test Structure 50 dia 5 wall",
             ]
         );
         let rows: Vec<_> = f.rows().collect();
-        assert_eq!(rows[0].value("SID").unwrap(), Value::Number(48.0));
-        assert_eq!(rows[2].value("SID").unwrap(), Value::Number(60.0));
-        // Constants and range defaults resolve for every row.
+        assert_eq!(rows[0].value("SID").unwrap(), Value::Number(40.0));
+        assert_eq!(rows[2].value("SID").unwrap(), Value::Number(50.0));
+        // Constants resolve for every row.
         assert_eq!(rows[2].value("SBPC").unwrap(), Value::Number(6.0));
+        // The range default is the item named `Default`, not the third
+        // one.
         assert_eq!(rows[2].value("SRS").unwrap(), Value::Number(60.0));
-        assert_eq!(rows[2].value("SBSD").unwrap(), Value::Number(70.0));
+        assert_eq!(rows[2].value("SBSD").unwrap(), Value::Number(60.0));
         // A cross-product row has no unique key.
         assert_eq!(rows[0].unique_id(), None);
         // Out-of-range picks name no row.
         assert!(f.row(&RowAddress::Picks(vec![2, 0])).is_none());
         assert!(f.row(&RowAddress::Picks(vec![0])).is_none());
+    }
+
+    /// The rows' cells match their `ColumnUnique` keys by the rows' `id`
+    /// attributes, so a column may write them in any order; unknown,
+    /// duplicate or missing ids are refused.
+    #[test]
+    fn cells_match_rows_by_their_ids() {
+        let f = PartFamily::parse(
+            r#"<LandPart desc="Part Table" version="1.0" fixColumn="C1">
+  <ColumnUnique desc="Primary Key" datatype="string" name="UUID" visible="0">
+    <RowUnique id="r1">aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1</RowUnique>
+    <RowUnique id="r2">aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2</RowUnique>
+  </ColumnUnique>
+  <Column desc="Inner Diameter" dataType="float" unit="inch" name="PID" id="C1" visible="1" context="PipeInnerDiameter" index="0">
+    <Row id="r2">18.0000</Row>
+    <Row id="r1">15.0000</Row>
+  </Column>
+  <ColumnConst desc="Part Name" dataType="string" unit="" name="PrtNm" id="CC3" visible="0">TestRoundConcretePipe</ColumnConst>
+</LandPart>"#,
+        )
+        .unwrap();
+        let r1 = f.row_by_unique("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1").unwrap();
+        assert_eq!(r1.value("PID").unwrap(), Value::Number(15.0));
+        let r2 = f.row_by_unique("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2").unwrap();
+        assert_eq!(r2.value("PID").unwrap(), Value::Number(18.0));
+        // an id no `RowUnique` carries
+        assert!(PartFamily::parse(
+            r#"<LandPart desc="Part Table" version="1.0">
+  <ColumnUnique datatype="string" name="UUID" visible="0"><RowUnique id="r1">aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1</RowUnique></ColumnUnique>
+  <Column dataType="float" unit="inch" name="PID" id="C1" visible="1"><Row id="r9">18.0000</Row></Column>
+</LandPart>"#,
+        )
+        .is_err());
+        // an id a column uses twice
+        assert!(PartFamily::parse(
+            r#"<LandPart desc="Part Table" version="1.0">
+  <ColumnUnique datatype="string" name="UUID" visible="0"><RowUnique id="r1">aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1</RowUnique><RowUnique id="r2">aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2</RowUnique></ColumnUnique>
+  <Column dataType="float" unit="inch" name="PID" id="C1" visible="1"><Row id="r1">15.0000</Row><Row id="r1">18.0000</Row></Column>
+</LandPart>"#,
+        )
+        .is_err());
+        // a row a column leaves out
+        assert!(PartFamily::parse(
+            r#"<LandPart desc="Part Table" version="1.0">
+  <ColumnUnique datatype="string" name="UUID" visible="0"><RowUnique id="r1">aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1</RowUnique><RowUnique id="r2">aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2</RowUnique></ColumnUnique>
+  <Column dataType="float" unit="inch" name="PID" id="C1" visible="1"><Row id="r1">15.0000</Row></Column>
+</LandPart>"#,
+        )
+        .is_err());
+        // a `RowUnique` id used twice
+        assert!(PartFamily::parse(
+            r#"<LandPart desc="Part Table" version="1.0">
+  <ColumnUnique datatype="string" name="UUID" visible="0"><RowUnique id="r1">aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1</RowUnique><RowUnique id="r1">aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2</RowUnique></ColumnUnique>
+  <Column dataType="float" unit="inch" name="PID" id="C1" visible="1"><Row id="r1">15.0000</Row></Column>
+</LandPart>"#,
+        )
+        .is_err());
+    }
+
+    /// Calculated columns that name each other resolve through the chain
+    /// of names already visited: `A = $B, B = $A` refuses instead of
+    /// recursing until the stack overflows.
+    #[test]
+    fn a_cycle_among_calculated_columns_is_refused() {
+        let f = PartFamily::parse(
+            r#"<LandPart desc="Part Table" version="1.0">
+  <ColumnUnique datatype="string" name="UUID" visible="0"><RowUnique id="r1">aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1</RowUnique></ColumnUnique>
+  <ColumnCalc dataType="float" unit="" name="CA" id="K1" visible="0">$CB</ColumnCalc>
+  <ColumnCalc dataType="float" unit="" name="CB" id="K2" visible="0">$CA</ColumnCalc>
+</LandPart>"#,
+        )
+        .unwrap();
+        let r = f.row_by_unique("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1").unwrap();
+        assert!(r.value("CA").is_err());
+        assert!(r.value("CB").is_err());
     }
 
     #[test]
