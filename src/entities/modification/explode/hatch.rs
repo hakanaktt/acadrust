@@ -161,7 +161,7 @@ pub(crate) fn explode_hatch_bounded(hatch: &Hatch, max_parts: usize) -> Option<V
             offset = Vector2::ZERO;
         }
         let origin = line.base_point;
-        let line_count = line_indices(origin, offset, &bounds, max_parts)?;
+        let line_count = line_indices(origin, offset, dir, &bounds, max_parts)?;
         for index in line_count {
             let p = origin + offset * index as f64;
             let intersections = line_intersections(hatch, &splines, p, dir);
@@ -206,19 +206,27 @@ fn normal_basis(normal: Vector3) -> Matrix3 {
 }
 
 /// Scan line indices, or `None` when there would be more than `max_lines`.
+///
+/// Line `k` of a family runs through `origin + k * offset` along `dir`. The
+/// offset may slide along the line as well as across it (brick and stair
+/// patterns, any definition whose file offset has a non-zero delta-x), so
+/// the lines are counted across `dir`: only the part of the offset normal to
+/// the line spaces them.
 fn line_indices(
     origin: Vector2,
     offset: Vector2,
+    dir: Vector2,
     bounds: &Bounds,
     max_lines: usize,
 ) -> Option<Vec<i64>> {
-    if offset.length_squared() < EPS {
+    let normal = Vector2::new(-dir.y, dir.x);
+    let signed_spacing = offset.dot(&normal);
+    if offset.length_squared() < EPS || signed_spacing.abs() <= EPS * offset.length().max(1.0) {
+        // Every line of the family is the same line.
         return Some(vec![0]);
     }
-    let spacing = offset.length();
-    // The projection of all boundary points onto the offset direction gives a
+    // The projection of the boundary extents across the lines gives a
     // tighter range than an arbitrary world-size cap.
-    let normal = offset.normalize();
     let corners = [
         bounds.min,
         Vector2::new(bounds.max.x, bounds.min.y),
@@ -228,12 +236,13 @@ fn line_indices(
     let mut lo = f64::INFINITY;
     let mut hi = f64::NEG_INFINITY;
     for c in corners {
-        let q = (c - origin).dot(&normal);
-        lo = lo.min(q);
-        hi = hi.max(q);
+        let index = (c - origin).dot(&normal) / signed_spacing;
+        lo = lo.min(index);
+        hi = hi.max(index);
     }
-    let first = (lo / spacing).floor() - 2.0;
-    let last = (hi / spacing).ceil() + 2.0;
+    let spacing = signed_spacing.abs();
+    let first = lo.floor() - 2.0;
+    let last = hi.ceil() + 2.0;
     // The indices count from the definition line's base point, which may lie
     // far away from the boundary, so bound the number of lines rather than
     // the index itself.  Degenerate or malformed offsets still produce a
@@ -304,11 +313,17 @@ fn emit_dashes(
     let mut remaining = (dashes[element].abs() - phase).max(0.0);
     // Stops just past `max_parts`; the caller then gives the hatch up.
     while t < tb - EPS && result.len() <= max_parts {
-        let next = (t + remaining).min(tb);
+        let end = t + remaining;
+        let next = end.min(tb);
         let value = dashes[element];
         if value > EPS {
             let basis = normal_basis(hatch.normal);
             emit_line(result, origin + dir * t, origin + dir * next, hatch, &basis);
+        }
+        if end > tb + EPS {
+            // The element runs past the boundary: whatever follows it (a dot
+            // in particular) lies outside.
+            break;
         }
         t = next;
         element = (element + 1) % dashes.len();

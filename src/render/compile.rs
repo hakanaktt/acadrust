@@ -714,7 +714,18 @@ impl Compiler<'_> {
                     return;
                 };
                 if lines.is_empty() {
-                    self.fallback(entity, frame, source);
+                    if !has_drawable_pattern_line(hatch) {
+                        // No usable definition line: the boundary stands in
+                        // for the pattern, reported as approximated.
+                        self.emit_hatch_boundary(hatch, entity, frame, transform, &source);
+                        self.scene.fallbacks.push(FallbackEntry {
+                            kind: kind_of(entity).to_string(),
+                            source,
+                        });
+                    }
+                    // Otherwise no pattern line crosses the boundary (a
+                    // region smaller than the line spacing): AutoCAD draws
+                    // nothing there either.
                     return;
                 }
                 for (index, line) in lines.into_iter().enumerate() {
@@ -723,9 +734,17 @@ impl Compiler<'_> {
                     if index % 1024 == 1023 && self.budget_spent(entity, &source) {
                         return;
                     }
-                    if let EntityType::Line(segment) = line {
-                        let points = world(transform, vec![segment.start, segment.end]);
-                        self.emit_dedicated(&points, entity, frame, source.clone());
+                    match line {
+                        EntityType::Line(segment) => {
+                            let points = world(transform, vec![segment.start, segment.end]);
+                            self.emit_dedicated(&points, entity, frame, source.clone());
+                        }
+                        // The zero-length dashes of a dotted pattern.
+                        EntityType::Point(dot) => {
+                            let points = world(transform, vec![dot.location]);
+                            self.emit_dot(&points, entity, frame, source.clone());
+                        }
+                        _ => {}
                     }
                 }
             }
@@ -3826,6 +3845,19 @@ impl Compiler<'_> {
         }
         self.scene.fallbacks.push(FallbackEntry { kind, source });
     }
+}
+
+/// Whether `hatch` has a definition line its explode can draw (the lines
+/// [`explode_hatch_bounded`](crate::entities::modification::explode::explode_hatch_bounded)
+/// does not skip).
+fn has_drawable_pattern_line(hatch: &crate::entities::Hatch) -> bool {
+    hatch.pattern.lines.iter().any(|line| {
+        line.angle.is_finite()
+            && line.base_point.x.is_finite()
+            && line.base_point.y.is_finite()
+            && line.offset.x.is_finite()
+            && line.offset.y.is_finite()
+    })
 }
 
 fn clip_viewport_depth(
