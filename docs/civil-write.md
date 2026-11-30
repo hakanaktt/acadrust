@@ -4171,6 +4171,27 @@ to it), so the writer refuses non-null references.
 |---|---|
 | the minimal grading (skeleton of Grading-3A.dwg's 13da record, the record's own anchor; E-GW1) in a new drawing | opens without a message; AUDIT 0 null-or-erased references; the API lists a managed `Grading` with the written handle; the application save keeps the skeleton bit for bit and normalizes the counters and run; the saved record re-parses under the grammar |
 | the same with the second anchor (13ea's) and the 744-bit source's skeleton (Grading-4.dwg's c89) | the class streams are the source records' bit for bit (codec gate); not app-checked |
+| the pool-head form (`add_grading_pool_head`: the head emitted from the documented pool constant, below; the class stream bit-identical to the first row's emission — codec gate) | the head's adopt verdict is recorded twice: the first row's 3/3 leg (2026-11-26) and the 2026-11-30 pool leg's control; three donor-head variants of the same emission (heads from Grading-7, Survey-5A — unrelated lineages) adopted 4/4 managed alongside it: open without a message, AUDIT 0, save first-try, fresh reload managed, and every head kept bit-identical through the adopt-save |
+
+The head need not be copied from a source record. The corpus census
+(94 `AECC_GRADING` records, 2026-11-30) shows the record's four
+(4-bit tag : 28-bit value) slots at class bits [132, 269) form a small
+repeating pool — 26/26/28/31 distinct values per slot, 36 distinct
+whole heads — with the `'0001' + 4×(4:28) + '01010'` framing
+validating on 79 of the 94 (the 15 exceptions carry other trailing
+bits and are not emitted). The accept test of 2026-11-30 adopted
+emissions whose heads came from three unrelated lineages as managed
+gradings (the table row above) while keeping every head bit-identical
+through the adopt-save: the application rewrites only the app-owned
+tail — the `BS 16` word, the section counter, the run — and never the
+head. `add_grading_pool_head` writes that verified shape with no
+per-record data: the head is the `GRADING_POOL_HEAD` constant
+(`(0,0)(0,0)(4,0x6000000)(1,0x2469E3C)` — the 13da head of the
+3/3-adopted emission), the section count, counter, run and texts keep
+their recorded emitted values, and the anchor and layer are the only
+inputs. Both references stay null (the gate above applies unchanged).
+The record's solution state remains app-owned — this writer does not
+synthesize it; the application rebuilds it on adopt.
 
 ## 3q. Mass haul lines
 
@@ -4464,6 +4485,7 @@ taken from the records and checked bit for bit against them.
 | gravity pipe networks: every structure and pipe family of the default parts list, every catalog pipe size, structures of any catalog size, connections | partly (part positions, pipe ends, connector counts, part definition fields) | yes (a new drawing gets the default parts list and styles, §3m) | yes (§3m) | not needed (the application recomputes outlines, lengths and extents) | the catalog's body solids |
 | pressure networks: every pipe, elbow, tee, cross and gate valve size of the default catalog (straight and curved pipes), connections | yes (ports: positions, directions, joint sizes, connections; pipe ends and bulge, part positions and rotations) | yes (a new drawing gets the default pressure part list and styles, §3n) | yes (§3n) | not needed | part kinds of other catalogs, the catalog's body solids |
 | gradings: the root group tree | yes (§3o) | yes (the empty form and the empty-membership named group, §3o) | yes (the empty form: opens without a dialog, audit clean, the API reads the record as the grading-group class under its default name, an application save keeps it bit for bit; the named group: this round's adopt leg) | not needed | member gradings (§3o); gradings, mass haul (§6a) |
+| gradings: the minimal entity (the pool-head form) | yes (the skeleton fields, §3p) | yes (the null-reference pool-head form, `add_grading_pool_head`, §3p) | yes (§3p: the 3/3 adopt leg and the 2026-11-30 pool leg, 4/4 managed with the heads kept bit-identical through the adopt-save; the emitted class stream bit-exact against the recorded adopted emission) | not needed (the application rebuilds the record's solution state on adopt) | the solution-state tail (app-owned, rewritten on adopt); non-null references (§3p) |
 | mass haul lines (the create path) | partly (mass haul line and view frame) | yes (§3q) | yes (§3q: managed MassHaulLine, name and style read back, audit 0, save accepted; the app save rewrites only the unnamed head word) | not needed | the view (`AECC_MASS_HAUL_VIEW`) and the update path's 166-vertex display construction (§6a); the line style record |
 | survey figures of the straight 2D database form | yes (name, site, traverse, elevations; §3r) | yes (§3r) | the class stream is bit-exact against the capture's records behind the carried context (§3r); the application-side adopt attempt is recorded in the PR (pending host: the application crashed twice around the attempt — the file's open, audit and census-read all answered before the second crash) | not needed | curved and 3D database-route figures (the bulge and the z values are not projected into the record); open figures (unproven head flags); a drawing without its own survey figure (the database context is not inventable) |
 

@@ -79,6 +79,77 @@ impl GradingSkeleton {
     }
 }
 
+/// The grading head-pool constant: the record's four (4-bit tag :
+/// 28-bit value) slots at class bits [132, 269) — the head of
+/// Grading-3A.dwg's 13DA record as the application wrote it (744/770-bit
+/// corpus, framing-ok `'0001' + 4×(4:28) + '01010'` form).
+///
+/// Why a constant and why this tuple: the corpus census (94
+/// `AECC_GRADING` records, 2026-11-30) shows the head slots form a small
+/// repeating pool (26/26/28/31 distinct values per slot, 36 distinct
+/// whole heads), and the application accept-test (2026-11-30) adopted
+/// emissions carrying this head — and heads from three unrelated
+/// lineages — as managed `AeccDbGrading` records (4/4: open without a
+/// message, audit 0, save first-try, fresh reload managed) while keeping
+/// every head bit-identical through the adopt-save: the application
+/// rewrites only the app-owned tail (the `BS 16` word, the section
+/// counter, the run) and never the head. This tuple is the head of the
+/// recorded 3/3-adopted emission (docs/civil-write.md §3p), so an
+/// emission built on it reproduces a record the application has adopted
+/// bit for bit. The other pool heads stay unshipped: they are recorded
+/// donor evidence, not forms with a direct adopt verdict of their own.
+pub const GRADING_POOL_HEAD: [(u8, u32); 4] = [(0, 0), (0, 0), (4, 0x0600_0000), (1, 0x0246_9E3C)];
+
+/// The framing around the pool slots: the corpus' framing-ok form
+/// (`'0001'` before the four slots, `'01010'` after — 15 of the 94
+/// census records carry other trailing bits and are not emitted).
+const POOL_HEAD_PREFIX: &str = "0001";
+const POOL_HEAD_SUFFIX: &str = "01010";
+
+fn pool_head_bits(head: &[(u8, u32); 4]) -> String {
+    let mut b = String::with_capacity(137);
+    b.push_str(POOL_HEAD_PREFIX);
+    for (tag, value) in head {
+        b.push_str(&format!("{tag:04b}{value:028b}"));
+    }
+    b.push_str(POOL_HEAD_SUFFIX);
+    b
+}
+
+impl GradingSkeleton {
+    /// The source-free skeleton: the documented pool head
+    /// ([`GRADING_POOL_HEAD`]) plus the recorded adopted emission's
+    /// constants — one section, its counter 139, the run (1, 1, 12), the
+    /// recorded three texts. Everything the application rewrites on
+    /// adopt (the counter, the run, the `BS 16` word) keeps its recorded
+    /// emitted value; the anchor is the caller's typed input (pass the
+    /// skeleton to [`add_grading_minimal`], or use
+    /// [`add_grading_pool_head`]).
+    pub fn pool() -> GradingSkeleton {
+        GradingSkeleton {
+            head_bits: pool_head_bits(&GRADING_POOL_HEAD),
+            k: 1,
+            section_counters: vec![139],
+            second_point: None,
+            run: [1, 1, 12],
+            texts: vec![String::new(), String::new(), "<[67326721(2449)]> : <[67112990(2449)]>".into()],
+        }
+    }
+}
+
+/// Adds a minimal grading entity whose head is the documented pool
+/// constant ([`GRADING_POOL_HEAD`]) — the source-free form of
+/// [`add_grading_minimal`]: no per-record data to copy, the anchor and
+/// layer are the only inputs, and both references are null (the
+/// verified form; the application re-points them on save). The
+/// application rewrites the app-owned tail on its first save (the
+/// recorded 770 → 744-bit normalization) and keeps the head and the
+/// mapped skeleton bit for bit; the record's solution state stays
+/// app-owned — this writer does not synthesize it.
+pub fn add_grading_pool_head(doc: &mut CadDocument, anchor: [f64; 3], layer: Option<&str>) -> Result<Handle, DxfError> {
+    add_grading_minimal(doc, Handle::NULL, Handle::NULL, &GradingSkeleton::pool(), anchor, layer)
+}
+
 /// Adds a minimal grading entity: `skeleton` (verbatim from a source
 /// record the application wrote) around the typed `anchor`. This is the
 /// adopt-test writer, verified against the reference application end to
@@ -215,6 +286,95 @@ mod tests {
             1, &[139], None, [1, 1, 12],
         );
         let made = add_grading_minimal(&mut doc, crate::types::Handle::new(0x78), crate::types::Handle::NULL, &skel, [0.0; 3], None);
+        assert!(made.is_err());
+    }
+
+    /// The pool head is the recorded census constant: the framing-ok
+    /// 137-bit form carrying exactly Grading-3A.dwg's 13DA slots
+    /// (0,0)(0,0)(4,0x6000000)(1,0x2469E3C) — the head of the recorded
+    /// 3/3-adopted emission — and the rest of the skeleton is the
+    /// recorded adopted emission's constants.
+    #[test]
+    fn pool_head_is_the_recorded_constant() {
+        let skel = GradingSkeleton::pool();
+        assert!(skel.validate().is_ok());
+        assert_eq!(skel.head_bits.len(), 137);
+        assert_eq!(&skel.head_bits[..4], POOL_HEAD_PREFIX);
+        assert_eq!(&skel.head_bits[132..], POOL_HEAD_SUFFIX);
+        let slots: Vec<(u32, u32)> = (0..4)
+            .map(|i| {
+                let s = &skel.head_bits[4 + 32 * i..36 + 32 * i];
+                (
+                    u32::from_str_radix(&s[..4], 2).unwrap(),
+                    u32::from_str_radix(&s[4..], 2).unwrap(),
+                )
+            })
+            .collect();
+        assert_eq!(slots, GRADING_POOL_HEAD.iter().map(|(t, v)| (u32::from(*t), *v)).collect::<Vec<_>>());
+        // The exact recorded head bits (census record Grading-3A 13DA,
+        // 770-bit form): '0001' + 4×(4:28) + '01010'.
+        assert_eq!(
+            skel.head_bits,
+            "00010000000000000000000000000000000000000000000000000000000000000000010001100000000000000000000000000001001001000110100111100011110001010"
+        );
+        assert_eq!(skel.head_bits, pool_head_bits(&GRADING_POOL_HEAD));
+        // The recorded emission's constants (13DA skeleton).
+        assert_eq!(skel.k, 1);
+        assert_eq!(skel.section_counters, vec![139]);
+        assert_eq!(skel.second_point, None);
+        assert_eq!(skel.run, [1, 1, 12]);
+        assert_eq!(skel.texts.len(), 3);
+    }
+
+    /// The pool-head emission round-trips: the written record's class
+    /// stream decodes with the head region (class bits [132, 269)) bit
+    /// exact against [`GRADING_POOL_HEAD`], and with the recorded 13DA
+    /// anchor the whole stream is bit-identical to the recorded
+    /// 3/3-adopted emission. The tail (the `BS 16` word, the counter,
+    /// the run) is emitted in its recorded form and stays app-owned: the
+    /// application rewrites it on adopt.
+    #[test]
+    fn pool_head_emission_round_trips_bit_exact() {
+        let mut doc = CadDocument::new();
+        doc.version = crate::types::DxfVersion::AC1032;
+        super::super::support::ensure_civil(&mut doc).unwrap();
+        let anchor = [4233.012378452553, 3646.866181775694, 650.6339697023699];
+        let made = add_grading_pool_head(&mut doc, anchor, None).unwrap();
+        let path = std::env::temp_dir().join(format!("civil-grading-pool-{}.dwg", std::process::id()));
+        crate::io::dwg::DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = crate::io::dwg::DwgReader::from_file(&path).unwrap().read().unwrap();
+        let _ = std::fs::remove_file(&path);
+        let mut found = 0;
+        for e in back.entities() {
+            if let crate::entities::EntityType::Extended(x) = e {
+                if let crate::entities::ExtendedEntityData::Arch(a) = &x.data {
+                    if a.dxf_name == "AECC_GRADING" {
+                        found += 1;
+                        assert_eq!(x.common.handle, made);
+                        // Null references: the reader's grading decode
+                        // needs non-null ones, so it is None.
+                        assert!(a.grading().is_none());
+                        let bits = main_bits(a);
+                        assert_eq!(bits.len(), 770);
+                        // The head region is the pool constant, bit exact.
+                        assert_eq!(&bits[132..269], &pool_head_bits(&GRADING_POOL_HEAD)[..]);
+                        // The whole stream is the recorded adopted
+                        // emission's bit for bit.
+                        assert_eq!(bits, expected_stream(&GradingSkeleton::pool().head_bits, anchor));
+                    }
+                }
+            }
+        }
+        assert_eq!(found, 1);
+    }
+
+    /// The pool form inherits the restricted contract: a non-null
+    /// reference is refused on the pool path too.
+    #[test]
+    fn pool_writer_inherits_the_null_reference_gate() {
+        let mut doc = CadDocument::new();
+        doc.version = crate::types::DxfVersion::AC1032;
+        let made = add_grading_minimal(&mut doc, crate::types::Handle::new(0x78), crate::types::Handle::NULL, &GradingSkeleton::pool(), [0.0; 3], None);
         assert!(made.is_err());
     }
 
