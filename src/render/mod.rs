@@ -47,7 +47,8 @@ pub use gpu::{
     render_rgba, render_rgba_with, RenderError, Renderer, RendererConfig, RgbaImage, HIGHLIGHT_RGB,
 };
 pub use scene::{
-    Curve, DrawPath, EntityRef, FallbackEntry, Fill, GlyphRun, Picture, Scene, SkippedEntity, Stroke, Style,
+    Curve, CurvedSurface, DrawPath, EntityRef, FallbackEntry, Fill, GlyphRun, Picture, Scene, SkippedEntity, Stroke,
+    Style,
 };
 pub use stroke_font::{acadrust_shp, acadrust_shx};
 pub use visual_style::{
