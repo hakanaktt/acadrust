@@ -97,8 +97,22 @@ struct LoopGeometry {
 /// API.  A solid or gradient HATCH returns an empty vector, matching native
 /// ACAD EXPLODE (the source object survives).
 pub(super) fn explode_hatch(hatch: &Hatch) -> Vec<EntityType> {
+    explode_hatch_bounded(hatch, MAX_HATCH_PATTERN_LINES).unwrap_or_default()
+}
+
+/// Most pattern lines (LINE and POINT parts) one patterned hatch explodes
+/// into, after AutoCAD's `HPMAXLINES` default. A denser pattern (a tiny
+/// pattern scale over a large boundary) is not generated at all: it would be
+/// solid black at any zoom that shows it, and without a bound one hatch could
+/// emit tens of millions of segments.
+pub(crate) const MAX_HATCH_PATTERN_LINES: usize = 1_000_000;
+
+/// [`explode_hatch`] with an explicit bound: `None` when the pattern needs
+/// more than `max_parts` parts (checked before the scan lines are listed and
+/// while they are walked, so nothing beyond the bound is built).
+pub(crate) fn explode_hatch_bounded(hatch: &Hatch, max_parts: usize) -> Option<Vec<EntityType>> {
     if hatch.is_solid || hatch.gradient_color.enabled || hatch.pattern.lines.is_empty() {
-        return Vec::new();
+        return Some(Vec::new());
     }
 
     let mut bounds = Bounds::empty();
@@ -112,7 +126,7 @@ pub(super) fn explode_hatch(hatch: &Hatch) -> Vec<EntityType> {
         .filter(|l| l.polygon.len() >= 3)
         .collect();
     if loops.is_empty() || !bounds.valid() {
-        return Vec::new();
+        return Some(Vec::new());
     }
 
     // DWG and DXF store the definition lines already rotated by
@@ -147,7 +161,7 @@ pub(super) fn explode_hatch(hatch: &Hatch) -> Vec<EntityType> {
             offset = Vector2::ZERO;
         }
         let origin = line.base_point;
-        let line_count = line_indices(origin, offset, &bounds);
+        let line_count = line_indices(origin, offset, &bounds, max_parts)?;
         for index in line_count {
             let p = origin + offset * index as f64;
             let intersections = line_intersections(hatch, &splines, p, dir);
@@ -172,12 +186,15 @@ pub(super) fn explode_hatch(hatch: &Hatch) -> Vec<EntityType> {
                         &normal_basis(hatch.normal),
                     );
                 } else {
-                    emit_dashes(&mut result, p, dir, ta, tb, &dash_lengths, hatch);
+                    emit_dashes(&mut result, p, dir, ta, tb, &dash_lengths, hatch, max_parts);
+                }
+                if result.len() > max_parts {
+                    return None;
                 }
             }
         }
     }
-    result
+    Some(result)
 }
 
 fn normal_basis(normal: Vector3) -> Matrix3 {
@@ -188,9 +205,15 @@ fn normal_basis(normal: Vector3) -> Matrix3 {
     })
 }
 
-fn line_indices(origin: Vector2, offset: Vector2, bounds: &Bounds) -> Vec<i64> {
+/// Scan line indices, or `None` when there would be more than `max_lines`.
+fn line_indices(
+    origin: Vector2,
+    offset: Vector2,
+    bounds: &Bounds,
+    max_lines: usize,
+) -> Option<Vec<i64>> {
     if offset.length_squared() < EPS {
-        return vec![0];
+        return Some(vec![0]);
     }
     let spacing = offset.length();
     // The projection of all boundary points onto the offset direction gives a
@@ -217,12 +240,15 @@ fn line_indices(origin: Vector2, offset: Vector2, bounds: &Bounds) -> Vec<i64> {
     // finite result.
     let cap = (bounds.diagonal().max(1.0) / spacing).ceil() + 8.0;
     if !(first.is_finite() && last.is_finite() && last - first <= cap) {
-        return Vec::new();
+        return Some(Vec::new());
+    }
+    if last - first > max_lines as f64 {
+        return None;
     }
     // ACAD walks the visible scan lines from the positive offset side
     // toward the negative side (the order is observable in the generated
     // entity handles), so preserve that deterministic ordering.
-    (first as i64..=last as i64).rev().collect()
+    Some((first as i64..=last as i64).rev().collect())
 }
 
 fn emit_line(result: &mut Vec<EntityType>, a: Vector2, b: Vector2, hatch: &Hatch, basis: &Matrix3) {
@@ -253,6 +279,7 @@ fn emit_dashes(
     tb: f64,
     dashes: &[f64],
     hatch: &Hatch,
+    max_parts: usize,
 ) {
     let total: f64 = dashes.iter().map(|d| d.abs()).sum();
     if total <= EPS {
@@ -275,7 +302,8 @@ fn emit_dashes(
         element += 1;
     }
     let mut remaining = (dashes[element].abs() - phase).max(0.0);
-    while t < tb - EPS {
+    // Stops just past `max_parts`; the caller then gives the hatch up.
+    while t < tb - EPS && result.len() <= max_parts {
         let next = (t + remaining).min(tb);
         let value = dashes[element];
         if value > EPS {
