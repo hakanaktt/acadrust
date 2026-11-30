@@ -767,9 +767,10 @@ mod tests {
         def.surfaces.iter_mut().for_each(|s| s.link_codes.reverse());
         def.boundaries[1].corners.push(corner(10.0, 0.0));
         let mut got = arch(&back, c).unwrap().corridor_definition().unwrap();
-        // Each surface takes the default style and the ByLayer render material.
+        // Each surface takes the default style; the render material is the
+        // drawing's ByLayer material, which a new document does not hold.
         for s in &mut got.surfaces {
-            assert!(s.style != 0 && s.render_material != 0);
+            assert!(s.style != 0);
             (s.style, s.render_material) = (0, 0);
         }
         assert_eq!(got, def);
