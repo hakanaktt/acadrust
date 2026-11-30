@@ -238,6 +238,7 @@ mod text;
 pub(crate) use dimensions::explode_dimension_with_style;
 use dimensions::*;
 pub(crate) use hatch::hatch_area;
+pub(crate) use hatch::{explode_hatch_bounded, MAX_HATCH_PATTERN_LINES};
 use leaders::*;
 use meshes::*;
 use modeler::*;
