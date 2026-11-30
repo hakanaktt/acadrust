@@ -27,6 +27,10 @@ pub struct AecPlacement {
     /// The object's extent in its own coordinates, when the record stores
     /// one before the frame (a zero flag byte in the tag).
     pub local_box: Option<AecLocalBox>,
+    /// Bit position in the record's main data stream (as the DWG reader's
+    /// `position_in_bits` counts it) right after the frame, where the
+    /// class-specific fields start.
+    pub body_bit: i64,
 }
 
 /// An Arch entity's extent in its own coordinates: a corner and three edge
@@ -288,6 +292,7 @@ pub(crate) fn read_entity_tag(reader: &mut DwgMergedReader) -> (Option<i16>, Opt
         *axis = read;
     }
     let _tail = reader.read_variable_text();
+    let body_bit = reader.position_in_bits();
     let x_axis = axes[1];
     let y_axis = axes[2];
     let z_axis = axes[3];
@@ -307,6 +312,7 @@ pub(crate) fn read_entity_tag(reader: &mut DwgMergedReader) -> (Option<i16>, Opt
             z_axis,
             rigid,
             local_box,
+            body_bit,
         }),
     )
 }
