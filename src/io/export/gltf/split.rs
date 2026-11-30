@@ -758,7 +758,7 @@ fn cap(tris: &mut Vec<Tri>, plane: &AxisPlane, bit: u64) -> usize {
                 ring_keys.extend(holes[h].iter().copied());
             }
             let coords: Vec<f64> = ring_keys.iter().flat_map(|k| flat(k)).collect();
-            let indices = earcutr::earcut(&coords, &hole_starts, 2).unwrap_or_default();
+            let indices = crate::render::earcut(&coords, &hole_starts);
             if indices.is_empty() {
                 failed += 1;
                 continue;

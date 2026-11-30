@@ -118,7 +118,7 @@ fn triangulate(outer: &[V], holes: &[&[V]]) -> Vec<V> {
             data.push(point.y);
         }
     }
-    let indices = earcutr::earcut(&data, &hole_indices, 2).unwrap_or_default();
+    let indices = crate::render::earcut(&data, &hole_indices);
     let z = outer[0].z;
     indices
         .into_iter()

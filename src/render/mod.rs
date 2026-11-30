@@ -39,6 +39,16 @@ mod text_draw;
 mod ttf_atlas;
 mod visual_style;
 
+/// Triangulates a polygon with holes. `flat` holds x, y pairs and `holes` the vertex
+/// index where each hole starts. Returns triangle vertex indices, empty on failure.
+pub(crate) fn earcut(flat: &[f64], holes: &[usize]) -> Vec<usize> {
+    let vertices = flat.chunks_exact(2).map(|p| [p[0], p[1]]);
+    let holes: Vec<u32> = holes.iter().map(|&h| h as u32).collect();
+    let mut out: Vec<u32> = Vec::new();
+    ::earcut::Earcut::new().earcut(vertices, &holes, &mut out);
+    out.into_iter().map(|i| i as usize).collect()
+}
+
 pub use compile::{glyph_run_strokes, FALLBACK_KINDS};
 #[cfg(feature = "export")]
 pub(crate) use compile::kind_of as entity_kind;

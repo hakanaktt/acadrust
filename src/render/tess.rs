@@ -1192,7 +1192,7 @@ fn triangulate_plane(loops: &[Vec<Vector3>], normal: Vector3) -> (Vec<Vector3>, 
             source.push(*point);
         }
     }
-    let indices = earcutr::earcut(&flat, &holes, 2).unwrap_or_default();
+    let indices = crate::render::earcut(&flat, &holes);
     let triangles = indices
         .into_iter()
         .filter_map(|index| source.get(index).copied())
@@ -1481,7 +1481,7 @@ fn triangulate_parameters(
             boundary_edges.insert(edge_key(start + offset, start + (offset + 1) % ring.len()));
         }
     }
-    let indices = earcutr::earcut(&flat, &holes, 2).ok()?;
+    let indices = crate::render::earcut(&flat, &holes);
     if indices.is_empty() {
         return None;
     }
