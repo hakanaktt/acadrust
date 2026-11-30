@@ -11,7 +11,7 @@ use crate::types::Vector3;
 /// a pixel at any zoom that shows the whole curve, and without a bound a small
 /// `LTSCALE` on a long polyline emits millions of strokes: a continuous line
 /// is also what such a pattern looks like on screen.
-pub(crate) const MAX_PATTERN_REPEATS: f64 = 10_000.0;
+pub(crate) const MAX_PATTERN_REPEATS: f64 = 50_000.0;
 
 /// Whole pattern repeats that fit `length`, or `None` when the pattern is too
 /// dense to draw (see [`MAX_PATTERN_REPEATS`]).
