@@ -390,6 +390,15 @@ fn graph_end(data: &[u8], pos: usize, end: usize) -> Option<usize> {
 /// `elevation_keys`). The parcel-site containers that DO carry the
 /// standard graph (Parcel-1B: 13 edges, Parcel-1E: 82, Parcel-3A: 80)
 /// keep no elements and read through.
+///
+/// The interaction records themselves open
+/// `BL id, BL 0, BL id, BL piece`: `id` is the record's lot line (the
+/// graph containers' edge id space, in the same slot order), and `piece`
+/// is the handle of the settings tree's command node the piece is
+/// attributed to — template-constant across the corpus drawings
+/// ([`INTERACTION_PIECE_NODES`]). After the prefix the record carries a
+/// `0xC0DE0127` marker word and its raw (prefix-less) coordinate
+/// doubles; the tail is unmapped, so a kind-0 record still refuses here.
 fn elements(data: &[u8], pos: usize, end: usize) -> Option<usize> {
     let mut bits = Bits::new(data, pos, end);
     bits.bit_long()?;
@@ -401,11 +410,27 @@ fn elements(data: &[u8], pos: usize, end: usize) -> Option<usize> {
     Some(pos)
 }
 
+/// The settings-tree command nodes an interaction record's `piece` key
+/// resolves to, by handle (2026-11-29 oracle round; the nodes' own
+/// strings name the commands — `AeccModifyParcelLabel`, `importAlignments`,
+/// `AeccLandXmlOut`, `AeccGenerateReport` — and every corpus drawing
+/// carries the same nodes at the same handles, the template's settings
+/// tree). The precise semantics — the command that produced or last
+/// touched the piece — are not confirmed against the application yet.
+pub(super) const INTERACTION_PIECE_NODES: [(u32, &str); 4] = [
+    (0x304, "AeccModifyParcelLabel"),
+    (0x305, "importAlignments"),
+    (0x314, "AeccLandXmlOut"),
+    (0x315, "AeccGenerateReport"),
+];
+
 /// One element:
 ///
 /// ```text
 /// BL id, BL kind (1 a face, 2 a group, 0 a parcel-site interaction
-///   record — its frame unmapped, it refuses), BL id, BL flags, BD, 6 x BL,
+///   record — it opens `BL id, BL piece` (see
+///   [`INTERACTION_PIECE_NODES`]); its tail is unmapped, it refuses),
+/// BL id, BL flags, BD, 6 x BL,
 /// BL (a group: the id of one of its faces),
 /// a face: B 0, B 0, BS 2, the face's body (a modeler binary stream,
 ///   read to its end record), BL 3, BL 0, BL 0, BL 1, BL 0, the face's
@@ -1092,6 +1117,60 @@ mod tests {
         assert!(elements(&data, table.after, end).is_none());
         assert!(topology(&data, 40, end).is_none());
     }
+
+    /// The interaction records' prefix (2026-11-29 oracle round, live-API
+    /// follow-up of the #726 unnamed reference keys): each record opens
+    /// `BL id, BL kind=0, BL id, BL piece` — `id` is the record's lot
+    /// line (the same id space the graph-form containers' edges carry,
+    /// and the same slot order: Parcel-2C's records read 8, 16, 1, 9,
+    /// 17, 2, 18, 3, 19, 4, 20, 5, 13, 6, 14, 7, 15 — Parcel-1B's edge
+    /// list reads 8, 1, 9, 17, 2, 3, 4, 20, 5, 21, 6, 22, 7), and
+    /// `piece` resolves to the settings tree's command nodes, the same
+    /// handles in every drawing of the template (see
+    /// [`INTERACTION_PIECE_NODES`]). What follows the prefix is the
+    /// `0xC0DE0127` marker word and the piece's raw (prefix-less)
+    /// coordinate doubles; the frame's tail is unmapped, so `elements`
+    /// still refuses at the first record.
+    #[test]
+    fn interaction_records_open_with_their_lot_line_and_piece_keys() {
+        const PIECES: [(usize, i32, i32); 17] = [
+            (926, 8, 0x315),
+            (1008, 16, 0x314),
+            (1090, 1, 0x304),
+            (1244, 9, 0x304),
+            (1398, 17, 0x304),
+            (1552, 2, 0x314),
+            (1844, 18, 0x314),
+            (1990, 3, 0x304),
+            (2144, 19, 0x305),
+            (2298, 4, 0x314),
+            (2444, 20, 0x315),
+            (2590, 5, 0x305),
+            (2680, 13, 0x304),
+            (2770, 6, 0x315),
+            (2852, 14, 0x314),
+            (2998, 7, 0x305),
+            (3088, 15, 0x304),
+        ];
+        let data = hex_bytes(PARCEL_2C_SITE);
+        let mut seen = std::collections::BTreeSet::new();
+        for (at, id, piece) in PIECES {
+            let mut bits = Bits::new(&data, at, data.len() * 8);
+            assert_eq!(bits.bit_long(), Some(id), "record id at {at}");
+            assert_eq!(bits.bit_long(), Some(0), "record kind at {at}");
+            assert_eq!(bits.bit_long(), Some(id), "record key at {at}");
+            assert_eq!(bits.bit_long(), Some(piece), "record piece at {at}");
+            assert!(
+                INTERACTION_PIECE_NODES.iter().any(|(h, _)| *h == piece as u32),
+                "piece {piece:#x} at {at} resolves to a known command node"
+            );
+            seen.insert(id);
+        }
+        // 17 of the header's 18 records verified; ids from the same space
+        // the graph-form edges carry.
+        assert_eq!(seen.len(), 17);
+    }
+
 
     /// The graph-form parcel-site container reads: Parcel-1B's 13 lot
     /// lines with the recorded slot order, nodes and faces.
