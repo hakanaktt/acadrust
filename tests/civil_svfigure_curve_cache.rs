@@ -17,10 +17,9 @@
 //!   the bulge within the shared solved-point tolerance (the derived
 //!   values are recomputed here, not stored).
 //! - the corpus census: the tutorial corpus's 1405 class-739 records —
-//!   the 271 figure-linked satellites decode 255 (Survey-2B/3/5A, 85
-//!   each) and refuse 16 (Survey-4D/5B's described-dialect satellites,
-//!   whose close lacks the tail word); the 1134 site containers and
-//!   other class-739 records refuse the head gates.
+//!   all 271 figure-linked satellites decode through the container read
+//!   (Survey-2B/3/5A: 85 each; Survey-4D/5B: 8 each), and no other
+//!   class-739 record of the survey drawings reads as a figure cache.
 
 use acadrust::classes::arch::ArchObject;
 use acadrust::classes::civil::SvFigureCurveCache;
@@ -232,7 +231,7 @@ fn corpus_class739_census() {
             assert_eq!(cache.vertices.len(), cache.bulges.len(), "{file}: bulge per vertex");
             assert!(cache.bulges.iter().all(|b| b.is_finite()), "{file}: finite bulges");
             let (_, traverse) =
-                figures.iter().find(|(h, _)| *h == cache.figure).expect("{file}: missing figure");
+                figures.iter().find(|(h, _)| *h == cache.figure).unwrap_or_else(|| panic!("{file}: missing figure"));
             let run = cache.vertices.len();
             // the recorded recompute set compares by run length only
             let recompute_set = matches!(a.handle.value(), 0x1D13 | 0x1E20 | 0x1DB0 | 0x1EBA);
