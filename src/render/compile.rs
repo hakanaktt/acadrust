@@ -62,7 +62,7 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         budget: options.max_vertices.map(VertexBudget::new),
         model_bounds: Vec::new(),
         measuring: false,
-        unbounded_sources: Vec::new(),
+        decorated_sources: Vec::new(),
         viewport_cull: None,
         model_viewports: 0,
     };
@@ -130,12 +130,13 @@ struct Compiler<'a> {
     /// draws, once per visual style a sheet's viewports use (a style decides
     /// what an entity draws: a face can be one edge in wireframe and a whole
     /// fill when shaded). See [`ModelBounds`].
-    model_bounds: Vec<(super::visual_style::ResolvedVisualStyle, ModelBounds)>,
+    model_bounds: Vec<MeasuredBounds>,
     /// Set while [`Self::measure_model_bounds`] draws into its scratch scene.
     measuring: bool,
-    /// Sources that drew, while measuring, something their extents cannot
-    /// bound (the text and shapes of a complex linetype).
-    unbounded_sources: Vec<EntityRef>,
+    /// Sources that drew, while measuring, a curve with the text or shapes of
+    /// a complex linetype, with how far those reach from the curve (see
+    /// [`Self::decoration_reach`]).
+    decorated_sources: Vec<(EntityRef, f64)>,
     /// Viewport being drawn. Top-level model entities whose extents land
     /// outside its clip boundary are not drawn at all, instead of drawn then
     /// clipped.
@@ -218,6 +219,19 @@ struct ViewportCull {
 /// that insert). Entities that draw nothing are absent; an entity that may
 /// draw outside any box it measures has [`UNBOUNDED`] and is never culled.
 type ModelBounds = HashMap<(Handle, Handle), (Vector3, Vector3)>;
+
+/// Extents measured under one visual style.
+struct MeasuredBounds {
+    visual: super::visual_style::ResolvedVisualStyle,
+    /// Linetype pattern scale while measuring. The text and shapes of a
+    /// complex linetype grow with it.
+    pattern_scale: f64,
+    boxes: ModelBounds,
+    /// For keys whose entities draw complex linetype text or shapes: how far
+    /// those reach beyond the curve, measured under `pattern_scale` with no
+    /// viewport transform.
+    reach: HashMap<(Handle, Handle), f64>,
+}
 
 /// Box of an entity that must not be culled: its centre is not finite, which
 /// the culling test reads as "may be visible".
@@ -351,10 +365,10 @@ impl Compiler<'_> {
         let Some(cull) = &self.viewport_cull else {
             return false;
         };
-        let Some((_, bounds)) = self.model_bounds.get(cull.bounds) else {
+        let Some(measured) = self.model_bounds.get(cull.bounds) else {
             return false;
         };
-        let Some(&(min, max)) = bounds.get(&key) else {
+        let Some(&(min, max)) = measured.boxes.get(&key) else {
             return false;
         };
         // Paper box of the model box: centre mapped, half extents through the
@@ -367,6 +381,28 @@ impl Compiler<'_> {
         let reach_y = cull.axes[0].y.abs() * half.x
             + cull.axes[1].y.abs() * half.y
             + cull.axes[2].y.abs() * half.z;
+        // Complex linetype marks around the curve, in paper units: offsets
+        // and text drawn without a glyph transform keep their measured size
+        // on paper, shapes scale with the viewport. Both grow with the
+        // pattern scale.
+        let decoration = match measured.reach.get(&key) {
+            Some(&reach) => {
+                let viewport_scale = cull
+                    .axes
+                    .iter()
+                    .map(|axis| axis.length())
+                    .fold(0.0, f64::max);
+                let pattern = if measured.pattern_scale.abs() > 1e-12 {
+                    self.pattern_scale.abs() / measured.pattern_scale.abs()
+                } else {
+                    f64::INFINITY
+                };
+                reach * pattern * viewport_scale.max(1.0)
+            }
+            None => 0.0,
+        };
+        let reach_x = reach_x + decoration;
+        let reach_y = reach_y + decoration;
         if !(center.x.is_finite()
             && center.y.is_finite()
             && reach_x.is_finite()
@@ -395,13 +431,19 @@ impl Compiler<'_> {
         if let Some(index) = self
             .model_bounds
             .iter()
-            .position(|(visual, _)| *visual == self.visual)
+            .position(|measured| measured.visual == self.visual)
         {
             return Some(index);
         }
         let mut bounds = HashMap::new();
+        let mut reach: HashMap<(Handle, Handle), f64> = HashMap::new();
         let Some(record) = self.doc.block_records.get("*Model_Space") else {
-            self.model_bounds.push((self.visual.clone(), bounds));
+            self.model_bounds.push(MeasuredBounds {
+                visual: self.visual.clone(),
+                pattern_scale: self.pattern_scale,
+                boxes: bounds,
+                reach,
+            });
             return Some(self.model_bounds.len() - 1);
         };
         let handles = self.ordered_handles(record);
@@ -443,6 +485,7 @@ impl Compiler<'_> {
             self.draw(entity, &Frame::model(), &Transform::identity(), &[]);
             if self.budget.as_ref().is_some_and(|budget| budget.exceeded) {
                 bounds.clear();
+                reach.clear();
                 break;
             }
             if let Some(extent) = scene_extent(&self.scene) {
@@ -453,10 +496,14 @@ impl Compiler<'_> {
             for child in ambiguous {
                 bounds.insert((handle, child), UNBOUNDED);
             }
-            for source in self.unbounded_sources.drain(..) {
-                bounds.insert((handle, handle), UNBOUNDED);
+            for (source, distance) in self.decorated_sources.drain(..) {
+                let mut keys = vec![(handle, handle)];
                 if source.insert_path.first() == Some(&handle) {
-                    bounds.insert((handle, child_of(&source, &owners)), UNBOUNDED);
+                    keys.push((handle, child_of(&source, &owners)));
+                }
+                for key in keys {
+                    let entry = reach.entry(key).or_insert(0.0);
+                    *entry = entry.max(distance);
                 }
             }
             self.scene.strokes.clear();
@@ -468,33 +515,93 @@ impl Compiler<'_> {
         }
         self.stack.remove("*model_space");
         self.measuring = false;
-        self.unbounded_sources.clear();
+        self.decorated_sources.clear();
         self.viewport_frozen = saved_frozen;
         self.fonts.retain(|name, _| known_fonts.contains(name));
         self.scene = saved_scene;
         self.budget = saved_budget;
-        self.model_bounds.push((self.visual.clone(), bounds));
+        self.model_bounds.push(MeasuredBounds {
+            visual: self.visual.clone(),
+            pattern_scale: self.pattern_scale,
+            boxes: bounds,
+            reach,
+        });
         Some(self.model_bounds.len() - 1)
     }
 
     /// While measuring, a curve is drawn continuous: its dashes all lie on
-    /// it. The text and shapes of a complex linetype do not, so their source
-    /// is noted as unbounded instead. Returns the marks to draw with.
+    /// it. The text and shapes of a complex linetype do not, so how far they
+    /// reach from the curve is noted with their source instead. `along`
+    /// gives the curve as a polyline. Returns the marks to draw with.
     fn measured_marks(
         &mut self,
         marks: Vec<super::style::PatternMark>,
+        along: impl FnOnce() -> Vec<Vector3>,
+        entity: &EntityType,
+        frame: &Frame,
         source: &EntityRef,
     ) -> Vec<super::style::PatternMark> {
         if !self.measuring {
             return marks;
         }
-        if marks
-            .iter()
-            .any(|mark| mark.text.is_some() || mark.shape_number.is_some())
-        {
-            self.unbounded_sources.push(source.clone());
+        if marks.iter().any(is_complex_mark) {
+            let distance = self.decoration_reach(&along(), &marks, entity, frame, source);
+            self.decorated_sources.push((source.clone(), distance));
         }
         Vec::new()
+    }
+
+    /// How far the text and shapes of `marks` reach from the point of the
+    /// curve they are placed at: for each mark, the length of its offset plus
+    /// the farthest point of its drawing from the offset anchor (the two scale
+    /// differently with a viewport). Each complex mark is drawn once at the
+    /// start of `points` and removed again. Wherever a mark lands along the
+    /// curve it is the same drawing turned about that point, so the distance
+    /// holds for every repeat.
+    fn decoration_reach(
+        &mut self,
+        points: &[Vector3],
+        marks: &[super::style::PatternMark],
+        entity: &EntityType,
+        frame: &Frame,
+        source: &EntityRef,
+    ) -> f64 {
+        let Some((position, tangent)) = point_along(points, 0.0) else {
+            return 0.0;
+        };
+        let side = Vector3::new(-tangent.y, tangent.x, 0.0);
+        let mut reach: f64 = 0.0;
+        for mark in marks.iter().filter(|mark| is_complex_mark(mark)) {
+            let stroke_from = self.scene.strokes.len();
+            let fill_from = self.scene.fills.len();
+            let glyph_from = self.scene.glyphs.len();
+            self.place_mark(position, tangent, mark, entity, frame, source.clone());
+            let anchor = position + tangent * mark.offset_along + side * mark.offset_perp;
+            let mut drawing: f64 = 0.0;
+            let mut grow = |point: Vector3| drawing = drawing.max((point - anchor).length());
+            for stroke in &self.scene.strokes[stroke_from..] {
+                stroke.points.iter().for_each(|p| grow(*p));
+            }
+            for fill in &self.scene.fills[fill_from..] {
+                fill.triangles.iter().for_each(|p| grow(*p));
+            }
+            for glyph in &self.scene.glyphs[glyph_from..] {
+                if let Some((low, high)) = glyph_extent(glyph) {
+                    for corner in box_corners(low, high) {
+                        grow(corner);
+                    }
+                }
+            }
+            self.scene.strokes.truncate(stroke_from);
+            self.scene.fills.truncate(fill_from);
+            self.scene.glyphs.truncate(glyph_from);
+            reach = reach.max((anchor - position).length() + drawing);
+        }
+        if reach.is_finite() {
+            reach
+        } else {
+            f64::INFINITY
+        }
     }
 
     fn draw(
@@ -2037,7 +2144,7 @@ impl Compiler<'_> {
             &self.visual,
             self.pattern_scale,
         );
-        let marks = self.measured_marks(marks, &source);
+        let marks = self.measured_marks(marks, || points.to_vec(), entity, frame, &source);
         let lengths: Vec<f64> = marks.iter().map(|mark| mark.length).collect();
         emit_chain(
             &mut self.scene.strokes,
@@ -2075,10 +2182,7 @@ impl Compiler<'_> {
         frame: &Frame,
         source: EntityRef,
     ) {
-        if !marks
-            .iter()
-            .any(|mark| mark.text.is_some() || mark.shape_number.is_some())
-        {
+        if !marks.iter().any(is_complex_mark) {
             return;
         }
         let length = super::dash::polyline_length(points);
@@ -2095,64 +2199,77 @@ impl Compiler<'_> {
         for _ in 0..repeats as usize {
             for mark in marks {
                 let span = mark.length.abs() * stretch;
-                if mark.text.is_some() || mark.shape_number.is_some() {
+                if is_complex_mark(mark) {
                     if let Some((position, tangent)) = point_along(points, cursor + span * 0.5) {
-                        let mut angle = if mark.absolute {
-                            mark.rotation
-                        } else {
-                            tangent.y.atan2(tangent.x) + mark.rotation
-                        };
-                        if mark.upright {
-                            let turned = angle.sin().abs();
-                            if angle.cos() < 0.0 && turned < 0.999 {
-                                angle += std::f64::consts::PI;
-                            }
-                        }
-                        let side = Vector3::new(-tangent.y, tangent.x, 0.0);
-                        let anchor =
-                            position + tangent * mark.offset_along + side * mark.offset_perp;
-                        let text = mark.text.clone().unwrap_or_default();
-                        let glyph_transform = self.active_transform.clone();
-                        let shape_scale = if matches!(
-                            self.font_for(mark.style_name.as_ref()),
-                            Some(FaceFont::Shape(_))
-                        ) {
-                            glyph_transform
-                                .apply_rotation(Vector3::UNIT_X)
-                                .length()
-                                .max(1e-9)
-                        } else {
-                            1.0
-                        };
-                        self.draw_label_with_transforms(
-                            &super::text_draw::GlyphLabel {
-                                text: &text,
-                                shape_number: mark.shape_number,
-                                insertion: anchor,
-                                alignment: anchor,
-                                use_alignment: false,
-                                height: mark.scale.abs().max(1e-6) * shape_scale,
-                                rotation: angle,
-                                width_factor: 1.0,
-                                oblique: 0.0,
-                                horizontal: 1,
-                                vertical: 2,
-                                normal: Vector3::UNIT_Z,
-                                backward: false,
-                                upside_down: false,
-                            },
-                            mark.style_name.as_ref(),
-                            entity,
-                            frame,
-                            &Transform::identity(),
-                            &glyph_transform,
-                            source.clone(),
-                        );
+                        self.place_mark(position, tangent, mark, entity, frame, source.clone());
                     }
                 }
                 cursor += span;
             }
         }
+    }
+
+    /// Draw the text or shape of one complex linetype mark for the curve
+    /// point `position` with direction `tangent`.
+    fn place_mark(
+        &mut self,
+        position: Vector3,
+        tangent: Vector3,
+        mark: &super::style::PatternMark,
+        entity: &EntityType,
+        frame: &Frame,
+        source: EntityRef,
+    ) {
+        let mut angle = if mark.absolute {
+            mark.rotation
+        } else {
+            tangent.y.atan2(tangent.x) + mark.rotation
+        };
+        if mark.upright {
+            let turned = angle.sin().abs();
+            if angle.cos() < 0.0 && turned < 0.999 {
+                angle += std::f64::consts::PI;
+            }
+        }
+        let side = Vector3::new(-tangent.y, tangent.x, 0.0);
+        let anchor = position + tangent * mark.offset_along + side * mark.offset_perp;
+        let text = mark.text.clone().unwrap_or_default();
+        let glyph_transform = self.active_transform.clone();
+        let shape_scale = if matches!(
+            self.font_for(mark.style_name.as_ref()),
+            Some(FaceFont::Shape(_))
+        ) {
+            glyph_transform
+                .apply_rotation(Vector3::UNIT_X)
+                .length()
+                .max(1e-9)
+        } else {
+            1.0
+        };
+        self.draw_label_with_transforms(
+            &super::text_draw::GlyphLabel {
+                text: &text,
+                shape_number: mark.shape_number,
+                insertion: anchor,
+                alignment: anchor,
+                use_alignment: false,
+                height: mark.scale.abs().max(1e-6) * shape_scale,
+                rotation: angle,
+                width_factor: 1.0,
+                oblique: 0.0,
+                horizontal: 1,
+                vertical: 2,
+                normal: Vector3::UNIT_Z,
+                backward: false,
+                upside_down: false,
+            },
+            mark.style_name.as_ref(),
+            entity,
+            frame,
+            &Transform::identity(),
+            &glyph_transform,
+            source,
+        );
     }
 
     fn emit_dot(
@@ -2190,7 +2307,13 @@ impl Compiler<'_> {
             &self.visual,
             self.pattern_scale,
         );
-        let marks = self.measured_marks(marks, &source);
+        let marks = self.measured_marks(
+            marks,
+            || curve_polyline(curves, samples),
+            entity,
+            frame,
+            &source,
+        );
         let lengths: Vec<f64> = marks.iter().map(|mark| mark.length).collect();
         emit_curve_chain(
             &mut self.scene.strokes,
@@ -2201,18 +2324,8 @@ impl Compiler<'_> {
             source.clone(),
             DrawPath::Dedicated,
         );
-        if marks
-            .iter()
-            .any(|mark| mark.text.is_some() || mark.shape_number.is_some())
-        {
-            let along = if samples.len() >= 2 {
-                samples.to_vec()
-            } else {
-                curves
-                    .iter()
-                    .flat_map(|curve| sample_curve(curve, 8))
-                    .collect()
-            };
+        if marks.iter().any(is_complex_mark) {
+            let along = curve_polyline(curves, samples);
             self.place_complex(&along, &marks, entity, frame, source);
         }
     }
@@ -5156,6 +5269,24 @@ mod tests {
         assert_eq!(found, Some(expected));
         let _ = std::fs::remove_file(root.join("mini.shx"));
         let _ = std::fs::remove_dir(root);
+    }
+}
+
+/// A linetype mark that draws text or a shape.
+fn is_complex_mark(mark: &super::style::PatternMark) -> bool {
+    mark.text.is_some() || mark.shape_number.is_some()
+}
+
+/// The polyline complex linetype marks are placed along: the chord samples,
+/// or a coarse sampling of the curves when there are none.
+fn curve_polyline(curves: &[Curve], samples: &[Vector3]) -> Vec<Vector3> {
+    if samples.len() >= 2 {
+        samples.to_vec()
+    } else {
+        curves
+            .iter()
+            .flat_map(|curve| sample_curve(curve, 8))
+            .collect()
     }
 }
 

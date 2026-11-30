@@ -346,28 +346,35 @@ fn shaded_viewport_shows_a_face_measured_in_wireframe() {
     assert!(fills > 0, "the shaded face was culled");
 }
 
+/// A line along y = `y` from x = -20 to 20, with a linetype that draws a
+/// text 3 units above the line every 8 units along it.
+fn tagged_line(doc: &mut CadDocument, y: f64) -> Handle {
+    if doc.line_types.get("TAGGED").is_none() {
+        let mut linetype = LineType::new("TAGGED");
+        let mut gap = LineTypeElement::space(4.0);
+        gap.complex = Some(LineTypeComplexData {
+            content: LineTypeComplexContent::Text {
+                text: "G".to_string(),
+            },
+            scale: 1.0,
+            offset: [0.0, 3.0],
+            ..LineTypeComplexData::default()
+        });
+        linetype.elements = vec![LineTypeElement::dash(4.0), gap];
+        linetype.pattern_length = 8.0;
+        doc.line_types.add(linetype).unwrap();
+    }
+    let mut tagged = Line::from_coords(-20.0, y, 0.0, 20.0, y, 0.0);
+    tagged.common.linetype = "TAGGED".to_string();
+    doc.add_entity(EntityType::Line(tagged)).unwrap()
+}
+
 #[test]
 fn text_of_a_complex_linetype_shows_when_its_line_is_outside() {
     let mut doc = CadDocument::new();
     doc.header.quick_text_mode = true;
-    // Text drawn 3 units beside the line, every 8 units along it.
-    let mut linetype = LineType::new("TAGGED");
-    let mut gap = LineTypeElement::space(4.0);
-    gap.complex = Some(LineTypeComplexData {
-        content: LineTypeComplexContent::Text {
-            text: "G".to_string(),
-        },
-        scale: 1.0,
-        offset: [0.0, 3.0],
-        ..LineTypeComplexData::default()
-    });
-    linetype.elements = vec![LineTypeElement::dash(4.0), gap];
-    linetype.pattern_length = 8.0;
-    doc.line_types.add(linetype).unwrap();
     // The line runs just below the window (y = -6), its text inside (y = -3).
-    let mut tagged = Line::from_coords(-20.0, -6.0, 0.0, 20.0, -6.0, 0.0);
-    tagged.common.linetype = "TAGGED".to_string();
-    let tagged = doc.add_entity(EntityType::Line(tagged)).unwrap();
+    let tagged = tagged_line(&mut doc, -6.0);
     sheet(
         &mut doc,
         vec![window(
@@ -382,6 +389,49 @@ fn text_of_a_complex_linetype_shows_when_its_line_is_outside() {
         strokes_from(&scene, tagged) > 0,
         "the linetype text was culled"
     );
+}
+
+#[test]
+fn complex_linetype_far_from_the_window_is_still_culled() {
+    let mut doc = CadDocument::new();
+    doc.header.quick_text_mode = true;
+    // Text 3 units above a line 100 units below the window: neither shows.
+    let tagged = tagged_line(&mut doc, -100.0);
+    // On a layer frozen in every viewport: each viewport that visits the line
+    // records it as frozen, so the records count the visits.
+    let mut layer = acadrust::tables::Layer::new("PIPES");
+    let frozen = doc.allocate_handle();
+    layer.set_handle(frozen);
+    doc.layers.add(layer).unwrap();
+    doc.get_entity_mut(tagged).unwrap().common_mut().layer = "PIPES".to_string();
+    sheet(
+        &mut doc,
+        vec![window(
+            Vector3::ZERO,
+            30.0,
+            20.0,
+            Vector3::new(2.0, 0.0, 0.0),
+        )],
+    );
+    let paper = doc
+        .block_records
+        .get("*Paper_Space")
+        .unwrap()
+        .entity_handles
+        .clone();
+    for handle in paper {
+        if let Some(EntityType::Viewport(viewport)) = doc.get_entity_mut(handle) {
+            viewport.frozen_layers.push(frozen);
+        }
+    }
+    let scene = compile(&doc, &layout());
+    let visits = scene
+        .skipped
+        .iter()
+        .filter(|s| s.source.handle == tagged && s.reason.contains("frozen in this viewport"))
+        .count();
+    // The first viewport draws model space whole; the second culls the line.
+    assert_eq!(visits, 1);
 }
 
 #[test]
