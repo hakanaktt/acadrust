@@ -557,10 +557,43 @@ fn an_app_written_alignments_name_is_not_its_created_by_name() {
     assert_eq!(names, vec!["Centerline (1)".to_string(), "Left (1)".to_string(), "Right (1)".to_string()]);
 }
 
-/// 3b. Transitions over arcs and chained widenings: a ramp crossing an arc
-///     keeps four points (start, the arc's midpoint, the boundary, its
-///     end), and chained widenings share the transition between them —
-///     one ramp joining the two regions' offsets.
+/// The application's parameterless offsets decode Offset through the
+/// type head's parameterless confirm (`BL 0 (m), BL 2 (code)` closing
+/// `BL 2, 2, 2, BL 0, BL 0`), and the drawing's real-form centerline
+/// keeps its honest refusal: its superelevation block carries curves
+/// whose settings template run has no derivable length (see
+/// `real_superelevation` in `alignment.rs`).
+#[test]
+fn the_parameterless_offsets_decode_and_the_real_form_stays_refused() {
+    let Some(dir) = std::env::var_os("ACADRUST_CIVIL_TUTORIALS_DIR") else { return };
+    let path = std::path::Path::new(&dir).join("Sections-Project-Objects.dwg");
+    if !path.exists() {
+        return;
+    }
+    let doc = DwgReader::from_file(&path).unwrap().read().unwrap();
+    let mut types: Vec<(String, Option<AlignmentType>)> = doc
+        .entities()
+        .filter_map(|e| match e {
+            EntityType::Extended(x) => match &x.data {
+                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_ALIGNMENT" => {
+                    a.alignment_name().map(|n| (n, a.alignment_type()))
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    types.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        types,
+        vec![
+            ("Centerline (1)".to_string(), None),
+            ("Left (1)".to_string(), Some(AlignmentType::Offset)),
+            ("Right (1)".to_string(), Some(AlignmentType::Offset)),
+        ]
+    );
+}
+
 #[test]
 fn rt_align_transitions_over_arcs_round_trip() {
     let v = Vector2::new;
