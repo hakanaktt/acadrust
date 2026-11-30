@@ -100,6 +100,10 @@ fn packages_round_trip() {
     p.enum_groups.push(PktEnumGroup { name: "Kinds".into(), items: vec![("A".into(), "A".into(), 301), ("B".into(), "B".into(), 302)] });
     p.defined_variables.push("Used".into());
     p.variables.push(PktVariable { type_name: "x:Double".into(), name: "Used".into(), default: None, read_only: false });
+    // what the package stores for its tool tip and category name is
+    // written back, not replaced with the derived values
+    p.tool_tip = Some("A lane, custom tip".into());
+    p.category_name = Some("My category".into());
     let bytes = write_pkt(&p).unwrap();
     let back = read_pkt(&bytes).unwrap();
     assert_eq!(back, p);
@@ -108,7 +112,8 @@ fn packages_round_trip() {
     let atc = String::from_utf8(zip::read(&bytes).unwrap().into_iter().find(|x| x.0.ends_with(".atc")).unwrap().1).unwrap();
     assert!(atc.contains(r#"<Side DataType="long" TypeInfo="16" DisplayName="Side" Description="Side">0<Enum><Left DisplayName="Left">1</Left><Right DisplayName="Right">0</Right></Enum></Side>"#));
     assert!(atc.contains(r#"<Slope DataType="double" TypeInfo="9" DisplayName="Slope" Description="Lane cross slope">-0.02</Slope>"#));
-    assert!(atc.contains("<ToolTip>A lane\\nVersion: 0.1</ToolTip>"));
+    assert!(atc.contains("<ToolTip>A lane, custom tip</ToolTip>"));
+    assert!(atc.contains(r#"<ItemName>My category</ItemName>"#));
 }
 
 #[test]
@@ -139,6 +144,7 @@ fn catalog_form_is_read() {
             let (a, b) = (s.find("<ToolTip>").unwrap(), s.find("</ToolTip>").unwrap() + "</ToolTip>".len());
             s.replace_range(a..b, "");
             s = s.replace(&format!("<Version>{}</Version>", p.version), "");
+            s = s.replace(r#"<ItemName>Category1</ItemName>"#, r#"<ItemName>Pipes</ItemName>"#);
             s = s.replace(&format!(r#"Assembly="{part}.xaml""#), &format!(r#"Assembly="{part}.dll""#));
             *d = s.into_bytes();
         }
@@ -153,6 +159,25 @@ fn catalog_form_is_read() {
     assert_eq!(back.parameters, p.parameters);
     assert_eq!(back.units, p.units);
     assert_eq!(back.name, p.name);
+    // the compiled workflow is carried verbatim and written back, under
+    // the name the catalog's assembly names
+    let dll = (format!("{part}.dll"), vec![0, 1, 2]);
+    assert_eq!(back.extra_parts, vec![dll.clone()]);
+    let written = write_pkt(&back).unwrap();
+    let archive = zip::read(&written).unwrap();
+    assert_eq!(archive.iter().find(|(n, _)| *n == dll.0).map(|(_, d)| d), Some(&dll.1));
+    let atc = String::from_utf8(archive.iter().find(|(n, _)| n.ends_with(".atc")).unwrap().1.clone()).unwrap();
+    assert!(atc.contains(&format!(r#"Assembly="{part}.dll""#)));
+    // the category's display name is the stored one; the tool tip (absent
+    // in the catalog form) derives from the description and the version
+    assert_eq!(back.category_name.as_deref(), Some("Pipes"));
+    assert_eq!(back.tool_tip, None);
+    assert!(atc.contains(r#"<ItemName>Pipes</ItemName>"#));
+    assert!(atc.contains("<ToolTip>Version: </ToolTip>"));
+    // what was written reads again, still carrying the part
+    let again = read_pkt(&written).unwrap();
+    assert_eq!(again.extra_parts, vec![dll]);
+    assert_eq!(again.category_name, back.category_name);
 }
 
 #[test]

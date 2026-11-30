@@ -24,6 +24,8 @@
 //!            EnumItem (Name, DisplayName, Key); DefinedVariables > string
 //! <id>.cdmd  CodeData > CodeItems (empty in every package seen)
 //! image, help  as given
+//! `<id>.dll`   the installed catalogs' compiled workflow, carried
+//!              verbatim in `extra_parts`
 //! ```
 //!
 //! `<id>` is the package's part name, 32 hexadecimal digits.
@@ -355,6 +357,15 @@ pub struct PktPackage {
     pub help: Option<Vec<u8>>,
     pub help_command: String,
     pub help_data: String,
+    /// Parts the reader does not model, carried verbatim (the installed
+    /// catalogs' compiled workflow `<id>.dll`).
+    pub extra_parts: Vec<(String, Vec<u8>)>,
+    /// The tool tip as the package stores it (`None` derives it from the
+    /// description and the version, as the editor does).
+    pub tool_tip: Option<String>,
+    /// The category's display name as the package stores it (`None` is
+    /// the editor's `Category1`).
+    pub category_name: Option<String>,
     /// Arguments in declaration order (input and output parameters and
     /// targets).
     pub parameters: Vec<PktParameter>,
@@ -556,12 +567,19 @@ fn atc_element(pkg: &PktPackage) -> Result<Element, DxfError> {
         props = props.child(leaf("Description", &pkg.description));
     }
     let help_file = if pkg.help.is_some() { pkg.help_name.as_str() } else { "" };
-    props = props.child(leaf("ToolTip", &tool_tip(pkg))).child(Element::new("Help").child(leaf("HelpFile", help_file)).child(leaf("HelpCommand", &pkg.help_command)).child(leaf("HelpData", &pkg.help_data)));
+    // what the package stores is written back; `None` derives it, as the
+    // editor does from the description and the version
+    let tip = pkg.tool_tip.clone().unwrap_or_else(|| tool_tip(pkg));
+    props = props.child(leaf("ToolTip", &tip)).child(Element::new("Help").child(leaf("HelpFile", help_file)).child(leaf("HelpCommand", &pkg.help_command)).child(leaf("HelpData", &pkg.help_data)));
     let data = Element::new("Data")
         .child(
+            // a package that carries its compiled workflow names it
             Element::new("AeccDbSubassembly")
                 .child(leaf("GeometryGenerateMode", GENERATE_MODE))
-                .child(Element::new("DotNetClass").attr("Assembly", &format!("{}.xaml", pkg.part)).text(&format!("Subassembly.{}", pkg.name)))
+                .child({
+                    let assembly = if pkg.extra_parts.iter().any(|(n, _)| n == &format!("{}.dll", pkg.part)) { format!("{}.dll", pkg.part) } else { format!("{}.xaml", pkg.part) };
+                    Element::new("DotNetClass").attr("Assembly", &assembly).text(&format!("Subassembly.{}", pkg.name))
+                })
                 .child(leaf("Version", &pkg.version))
                 .child(params_element(pkg)?),
         )
@@ -575,7 +593,7 @@ fn atc_element(pkg: &PktPackage) -> Result<Element, DxfError> {
         .child(data);
     Ok(serializer("Category")
         .child(Element::new("ItemID").attr("idValue", &pkg.category_id))
-        .child(Element::new("Properties").child(leaf("ItemName", CATEGORY_NAME)).child(Element::new("Images").child(Element::new("Image").attr("cx", CATEGORY_IMAGE.0).attr("cy", CATEGORY_IMAGE.1))))
+        .child(Element::new("Properties").child(leaf("ItemName", pkg.category_name.as_deref().unwrap_or(CATEGORY_NAME))).child(Element::new("Images").child(Element::new("Image").attr("cx", CATEGORY_IMAGE.0).attr("cy", CATEGORY_IMAGE.1))))
         .child(Element::new("CustomData"))
         .child(Element::new("Source"))
         .child(Element::new("Palettes"))
@@ -586,6 +604,8 @@ fn atc_element(pkg: &PktPackage) -> Result<Element, DxfError> {
 
 fn read_atc(e: &Element, pkg: &mut PktPackage) -> Result<(), DxfError> {
     pkg.category_id = attr(e.first("ItemID").ok_or_else(|| err("catalog id"))?, "idValue")?.to_string();
+    // the category's display name is user-chosen, not derived
+    pkg.category_name = e.first("Properties").and_then(|p| p.first("ItemName")).map(|n| n.inner_text());
     let tools: Vec<&Element> = e.first("Tools").map(|t| t.elements().collect()).unwrap_or_default();
     let [tool] = tools.as_slice() else { return Err(err("a package holds one tool")) };
     pkg.name = attr(tool, "Name")?.to_string();
@@ -593,6 +613,8 @@ fn read_atc(e: &Element, pkg: &mut PktPackage) -> Result<(), DxfError> {
     pkg.stock_tool_id = attr(tool.first("StockToolRef").ok_or_else(|| err("tool kind"))?, "idValue")?.to_string();
     let props = tool.first("Properties").ok_or_else(|| err("tool properties"))?;
     pkg.description = props.first("Description").map(|d| d.inner_text()).unwrap_or_default();
+    // the tool tip the package stores is written back
+    pkg.tool_tip = props.first("ToolTip").map(|t| t.inner_text());
     if let Some(src) = props.first("Images").and_then(|i| i.first("Image")).and_then(|i| i.get("src")) {
         pkg.preview_png_name = src.to_string();
     }
@@ -616,6 +638,15 @@ fn read_atc(e: &Element, pkg: &mut PktPackage) -> Result<(), DxfError> {
     let assembly = attr(class, "Assembly")?;
     let part = assembly.strip_suffix(".xaml").or_else(|| assembly.strip_suffix(".dll"));
     pkg.part = part.ok_or_else(|| err("script part"))?.to_string();
+    // a stored tool tip or category name that matches what the editor
+    // derives is the derived form, so a package written and read back
+    // stays the same
+    if pkg.tool_tip.as_deref() == Some(&tool_tip(pkg)) {
+        pkg.tool_tip = None;
+    }
+    if pkg.category_name.as_deref() == Some(CATEGORY_NAME) {
+        pkg.category_name = None;
+    }
     Ok(())
 }
 
@@ -668,6 +699,9 @@ fn content_types(pkg: &PktPackage) -> String {
     if pkg.help.is_some() {
         exts.push(extension(&pkg.help_name));
     }
+    for (n, _) in &pkg.extra_parts {
+        exts.push(extension(n));
+    }
     exts.extend(["pvd", "emd", "cdmd"]);
     let mut seen = Vec::new();
     let mut out = format!("\u{feff}<?xml version=\"1.0\" encoding=\"utf-8\"?><Types xmlns=\"{TYPES}\">");
@@ -704,6 +738,7 @@ fn parts(pkg: &PktPackage) -> Result<Vec<(String, Vec<u8>)>, DxfError> {
     if let Some(help) = &pkg.help {
         out.push((pkg.help_name.clone(), help.clone()));
     }
+    out.extend(pkg.extra_parts.iter().cloned());
     Ok(out)
 }
 
@@ -715,7 +750,8 @@ pub fn write_pkt(pkg: &PktPackage) -> Result<Vec<u8>, DxfError> {
 /// Reads a package archive. A package whose tool parameters, content
 /// types or code part do not follow from its workflow and settings (none
 /// the package editor writes) is refused.
-pub fn read_pkt(bytes: &[u8]) -> Result<PktPackage, DxfError> {    let archive = zip::read(bytes)?;
+pub fn read_pkt(bytes: &[u8]) -> Result<PktPackage, DxfError> {
+    let archive = zip::read(bytes)?;
     let get = |n: &str| archive.iter().find(|p| p.0 == n).map(|p| p.1.as_slice());
     let doc = |n: &str| -> Result<Element, DxfError> {
         let b = get(n).ok_or_else(|| err(format!("no part {n}")))?;
@@ -769,7 +805,7 @@ pub fn read_pkt(bytes: &[u8]) -> Result<PktPackage, DxfError> {    let archive =
     }
     // the content types list exactly the archive's parts
     let stored_types = doc("[Content_Types].xml")?;
-    let expected_types = xml::parse(&content_types_from(&archive)?).map_err(err)?;
+    let expected_types = xml::parse(&content_types_from(&archive)).map_err(err)?;
     if content_type_pairs(&stored_types) != content_type_pairs(&expected_types) {
         return Err(err("content types do not follow from the parts"));
     }
@@ -780,13 +816,28 @@ pub fn read_pkt(bytes: &[u8]) -> Result<PktPackage, DxfError> {    let archive =
     if archive.len() != expected {
         return Err(err("the package holds parts that are not supported"));
     }
+    // carry the parts the reader does not model (the compiled workflow)
+    // verbatim, so a package read and written back keeps them
+    let modeled = [
+        atc_name,
+        "[Content_Types].xml".to_string(),
+        format!("{p}.cfg"),
+        format!("{p}.xaml"),
+        format!("{p}.pvd"),
+        format!("{p}.emd"),
+        format!("{p}.cdmd"),
+        pkg.preview_png_name.clone(),
+        pkg.help_name.clone(),
+    ];
+    pkg.extra_parts = archive.into_iter().filter(|(n, _)| !modeled.contains(n)).collect();
     Ok(pkg)
 }
 
-/// Removes what [`read_pkt`] re-derives — the tool tip text, the workflow
-/// version leaf — and reduces the script part's name to its stem, so a
-/// catalog that omits or renames them still compares against what the
-/// settings follow from the workflow.
+/// Removes what [`read_pkt`] carries in the package rather than derives —
+/// the tool tip text, the category's display name, the workflow version
+/// leaf — and reduces the script part's name to its stem, so a catalog
+/// that omits or renames them still compares against what the settings
+/// follow from the workflow.
 fn strip_derived(e: Element) -> Element {
     let Element { name, attrs, children } = e;
     // the category's display name is user-chosen, not derived
@@ -843,7 +894,7 @@ fn content_type_pairs(types: &Element) -> Vec<(String, String)> {
 
 /// The content types the archive's parts call for: one `Default` per part
 /// extension (`[Content_Types].xml` itself excepted), empty content types.
-fn content_types_from(archive: &[(String, Vec<u8>)]) -> Result<String, DxfError> {
+fn content_types_from(archive: &[(String, Vec<u8>)]) -> String {
     let mut exts: Vec<&str> = archive
         .iter()
         .filter(|(n, _)| n != "[Content_Types].xml")
@@ -857,7 +908,7 @@ fn content_types_from(archive: &[(String, Vec<u8>)]) -> Result<String, DxfError>
         out.push_str(&format!("<Default Extension=\"{x}\" ContentType=\"\" />"));
     }
     out.push_str("</Types>");
-    Ok(out)
+    out
 }
 
 /// Whether two packages have equal parts: XML parts equal as documents
