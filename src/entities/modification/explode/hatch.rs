@@ -121,6 +121,10 @@ pub(super) fn explode_hatch(hatch: &Hatch) -> Vec<EntityType> {
     // values; 52/41/77 only describe them).  `Hatch::set_pattern_angle` and
     // `set_pattern_scale` keep that invariant, so the lines are used as
     // stored here.
+    // Spline edges are flattened once here: every scan line crosses them, and
+    // evaluating the NURBS again per scan line made a long spline boundary
+    // cost (scan lines x spans) evaluations.
+    let splines = spline_polylines(hatch);
     let mut result = Vec::new();
     for line in &hatch.pattern.lines {
         let dash_lengths: Vec<f64> = line
@@ -146,7 +150,7 @@ pub(super) fn explode_hatch(hatch: &Hatch) -> Vec<EntityType> {
         let line_count = line_indices(origin, offset, &bounds);
         for index in line_count {
             let p = origin + offset * index as f64;
-            let intersections = line_intersections(hatch, p, dir);
+            let intersections = line_intersections(hatch, &splines, p, dir);
             if intersections.len() < 2 {
                 continue;
             }
@@ -509,8 +513,54 @@ fn angle_on_arc(theta: f64, start: f64, end: f64, ccw: bool) -> bool {
     d <= sweep + INTERSECTION_EPS
 }
 
-fn line_intersections(hatch: &Hatch, p: Vector2, d: Vector2) -> Vec<f64> {
+/// Segments per bounding box of a [`SampledSpline`].
+const SPLINE_CHUNK: usize = 32;
+
+/// A spline edge flattened once, with one bounding box per run of
+/// [`SPLINE_CHUNK`] segments so a scan line skips the runs it cannot cross.
+struct SampledSpline {
+    points: Vec<Vector2>,
+    chunks: Vec<Bounds>,
+}
+
+impl SampledSpline {
+    fn new(points: Vec<Vector2>) -> Self {
+        let chunks = (0..points.len().saturating_sub(1))
+            .step_by(SPLINE_CHUNK)
+            .map(|start| {
+                let mut bounds = Bounds::empty();
+                for p in &points[start..(start + SPLINE_CHUNK + 1).min(points.len())] {
+                    bounds.add(*p);
+                }
+                bounds
+            })
+            .collect();
+        Self { points, chunks }
+    }
+}
+
+/// Sampled spline edges, in boundary order (paths, then edges).
+fn spline_polylines(hatch: &Hatch) -> Vec<SampledSpline> {
+    hatch
+        .paths
+        .iter()
+        .flat_map(|path| path.edges.iter())
+        .filter_map(|edge| match edge {
+            BoundaryEdge::Spline(e) => Some(SampledSpline::new(spline_samples(e))),
+            _ => None,
+        })
+        .collect()
+}
+
+/// `splines` holds [`spline_polylines`] of the same hatch.
+fn line_intersections(
+    hatch: &Hatch,
+    splines: &[SampledSpline],
+    p: Vector2,
+    d: Vector2,
+) -> Vec<f64> {
     let mut out = Vec::new();
+    let mut splines = splines.iter();
     for path in &hatch.paths {
         for edge in &path.edges {
             match edge {
@@ -541,7 +591,11 @@ fn line_intersections(hatch: &Hatch, p: Vector2, d: Vector2) -> Vec<f64> {
                     intersect_ellipse_arc(p, d, e, start, end, &mut out);
                 }
                 BoundaryEdge::Polyline(e) => intersect_polyline(p, d, e, &mut out),
-                BoundaryEdge::Spline(e) => intersect_spline(p, d, e, &mut out),
+                BoundaryEdge::Spline(_) => {
+                    if let Some(spline) = splines.next() {
+                        intersect_sampled_spline(p, d, spline, &mut out);
+                    }
+                }
             }
         }
     }
@@ -655,18 +709,34 @@ fn intersect_polyline(p: Vector2, d: Vector2, e: &PolylineEdge, out: &mut Vec<f6
     }
 }
 
-fn intersect_spline(p: Vector2, d: Vector2, e: &SplineEdge, out: &mut Vec<f64>) {
-    let points = spline_samples(e);
-    for pair in points.windows(2) {
-        intersect_line_segment(
-            p,
-            d,
-            &LineEdge {
-                start: pair[0],
-                end: pair[1],
-            },
-            out,
-        );
+fn intersect_sampled_spline(p: Vector2, d: Vector2, spline: &SampledSpline, out: &mut Vec<f64>) {
+    for (index, bounds) in spline.chunks.iter().enumerate() {
+        // All four corners strictly on one side: the line misses this run.
+        let sides = [
+            bounds.min,
+            Vector2::new(bounds.max.x, bounds.min.y),
+            bounds.max,
+            Vector2::new(bounds.min.x, bounds.max.y),
+        ]
+        .map(|corner| d.cross(&(corner - p)));
+        if sides.iter().all(|s| *s > INTERSECTION_EPS)
+            || sides.iter().all(|s| *s < -INTERSECTION_EPS)
+        {
+            continue;
+        }
+        let start = index * SPLINE_CHUNK;
+        let end = (start + SPLINE_CHUNK + 1).min(spline.points.len());
+        for pair in spline.points[start..end].windows(2) {
+            intersect_line_segment(
+                p,
+                d,
+                &LineEdge {
+                    start: pair[0],
+                    end: pair[1],
+                },
+                out,
+            );
+        }
     }
 }
 
