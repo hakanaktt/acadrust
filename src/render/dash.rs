@@ -5,19 +5,36 @@
 
 use crate::types::Vector3;
 
+/// Most pattern repeats fitted along one curve.
+///
+/// A denser pattern is drawn as one continuous run. Its dashes are far below
+/// a pixel at any zoom that shows the whole curve, and without a bound a small
+/// `LTSCALE` on a long polyline emits millions of strokes: a continuous line
+/// is also what such a pattern looks like on screen.
+pub(crate) const MAX_PATTERN_REPEATS: f64 = 10_000.0;
+
+/// Whole pattern repeats that fit `length`, or `None` when the pattern is too
+/// dense to draw (see [`MAX_PATTERN_REPEATS`]).
+pub(crate) fn pattern_repeats(length: f64, period: f64) -> Option<f64> {
+    let repeats = (length / period).round().max(1.0);
+    (repeats <= MAX_PATTERN_REPEATS).then_some(repeats)
+}
+
 /// Signed pattern element. Positive is a dash, negative a gap, zero a dot.
 pub(crate) fn fit_runs(length: f64, elements: &[f64]) -> Vec<Run> {
     if length <= 1e-9 {
         return Vec::new();
     }
     let period: f64 = elements.iter().map(|element| element.abs()).sum();
-    if elements.is_empty() || period <= 1e-12 {
-        return vec![Run::Dash {
-            start: 0.0,
-            end: length,
-        }];
-    }
-    let repeats = (length / period).round().max(1.0);
+    let repeats = match pattern_repeats(length, period) {
+        Some(repeats) if !elements.is_empty() && period > 1e-12 => repeats,
+        _ => {
+            return vec![Run::Dash {
+                start: 0.0,
+                end: length,
+            }]
+        }
+    };
     let stretch = length / (repeats * period);
     let mut runs = Vec::new();
     let mut cursor = 0.0;
