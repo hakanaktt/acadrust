@@ -4396,11 +4396,12 @@ an entity in model space) in the 2D record form the application writes
 against its SQLite survey database (the 2026-11-27 svfig capture's
 app-written records: TESTFIG1 of state1.dwg `0x2647` and LONG-NAME-CAPTURE-…
 of captures.dwg `0x2643`; the 2D record of CURVED-CAPTURE-1 `0x2654` pins
-the same class stream — the arc lives only in the application's object
-model, so a written figure is straight by construction, and curved or 3D
-DB-route figures stay unwritten: the record keeps neither bulges nor the
-z values). `vertices` is the traverse (three or more finite points; the
-record's count word is vertices + 1 and the last entry repeats the first —
+the same class stream — the written figure's own record is straight by
+construction; a curved figure's arc is not projected into the 2D record
+but lives in the curve-cache satellite the curved variant below writes;
+3D database-route figures stay unwritten: the record keeps no z values).
+`vertices` is the traverse (three or more finite points; the record's
+count word is vertices + 1 and the last entry repeats the first —
 the closed figure's closure), `site` the site name the texts keep, and the
 three references the record's handle stream keeps are the site's face
 (`AECC_PARCEL`, an entity record), the figure's display style
@@ -4442,6 +4443,51 @@ also identical across databases is unproven (the one-context-change
 experiment is the named follow-up); the writer never needs the answer,
 since it carries the block from the drawing's own figure.
 
+### 3r-c. The curved variant (the curve-cache satellite)
+
+`add_survey_figure_curved(doc, site_face, figure_style, name, site, pis,
+bulge, layer)` writes a closed curved survey figure over exactly three
+PIs `pis` with the arc's `bulge` at vertex 1 as the pair the capture's
+CURVED-CAPTURE-1 figure + satellite pair pins, both records:
+
+- the figure itself in the same straight 2D record form
+  [`add_survey_figure`](#3r-survey-figures-the-straight-2d-form) writes,
+  over the PIs and their closure repeat — the capture's curved figure's
+  own 2D record is exactly this form — with the record's two display-style
+  slots pointing at the satellite (the association the pair pins on the
+  figure side) instead of a display style;
+- the curve itself in an `AECC_FEATURE_STYLE` (class 739) satellite
+  written right after the figure (the next handle — the codec serializes
+  in handle order, so the recorded adjacency holds): the recorded class
+  body (the survey module's curve-cache grammar; the shipped reader
+  decodes the written satellite through its count words) over the pinned
+  family head, runs and tail with the seven typed doubles spliced in
+  (the three PIs and the bulge — writing the capture's values reproduces
+  the captured satellite's class body bit for bit), the figure's handle
+  as the record's first class-body reference (the reader's anchor), the
+  site face as owner and third soft reference and the per-record sixth
+  slot null;
+- the drawing's own display-component layer block: the trailing run of
+  hard layer refs every figure satellite of a drawing keeps (a
+  per-drawing constant — the capture's curve cache `0x2653` and straight
+  cache `0x1E27` carry it record-identical), donated from the context
+  donor's own satellite (the same one-donor rule the survey-database
+  context head follows). The write refuses on a drawing whose figure
+  satellite carries no such block — the block is not invented.
+
+Evidence: the 2/2-crashing `curved_a.dwg` is record-identical to the
+know-good `adopt_c.dwg` except for the written class-739 satellite, whose
+only substantive delta against the application's own satellites was this
+missing layer block; with the block donated, the fixed file
+(`curved_d.dwg`) opens clean — census, audit and the live `BaseCurve`
+read all answer (the PR's adopt-round comment) — and the written
+satellite decodes through the shipped curve-cache reader. The
+application's save path still drops a foreign-written satellite (the
+satellite-survival investigation ruled out all ten record-level
+variables, including the surgical face-anchor `k3` back-ref the app's
+save re-classifies while deleting the satellite); the record-level
+adopt gate is closed by that evidence, the reopen channel is the
+vendor-internal diagnostics.
 The survey-figure tests pin hand-built synthetic streams (the
 vendor-content ruling, PR #852 review 2026-12-01: the app-capture stream
 extracts and traverse constants PR #738 originally shipped cannot
@@ -4923,7 +4969,7 @@ taken from the records and checked bit for bit against them.
 | gradings: the root group tree | yes (§3o) | yes (the empty form and the empty-membership named group, §3o) | yes (the empty form: opens without a dialog, audit clean, the API reads the record as the grading-group class under its default name, an application save keeps it bit for bit; the named group: this round's adopt leg) | not needed | member gradings (§3o); gradings, mass haul (§6a) |
 | gradings: the minimal entity (the pool-head form) | yes (the skeleton fields, §3p) | yes (the null-reference pool-head form, `add_grading_pool_head`, §3p) | yes (§3p: the 3/3 adopt leg and the 2026-11-30 pool leg, 4/4 managed with the heads kept bit-identical through the adopt-save; the emitted class stream bit-exact against the recorded adopted emission) | not needed (the application rebuilds the record's solution state on adopt) | the solution-state tail (app-owned, rewritten on adopt); non-null references (§3p) |
 | mass haul lines (the create path) | partly (mass haul line and view frame) | yes (§3q) | yes (§3q: managed MassHaulLine, name and style read back, audit 0, save accepted; the app save rewrites only the unnamed head word) | not needed | the view (`AECC_MASS_HAUL_VIEW`) and the update path's full 166-vertex display construction; of its derived doubles, 10/16 ship bit-exactly as named derivations (§3q': zero crossings under the 2⁻⁴⁰ rule, min-line crossings, ±BD shifts) and the curve-vs-shift family (2 stations + 2 ordinates + their +300 shifts) is the isolated, unrecoverable residue; the line style record |
-| survey figures of the straight 2D database form | yes (name, site, traverse, elevations; §3r) | yes (§3r) | the class stream is bit-exact against the capture's records behind the carried context (§3r); the application-side adopt attempt is recorded in the PR (pending host: the application crashed twice around the attempt — the file's open, audit and census-read all answered before the second crash) | not needed | curved and 3D database-route figures (the bulge and the z values are not projected into the record); open figures (unproven head flags); a drawing without its own survey figure (the database context is not inventable) |
+| survey figures of the straight 2D database form | yes (name, site, traverse, elevations; §3r; the curve cache §3r-c) | yes (§3r, the curved satellite pair §3r-c) | the class stream is bit-exact against the capture's records behind the carried context (§3r); the straight figure's save-and-reopen is host-verified — the application keeps the written figure as a first-class managed survey figure (the landing round, 2026-11-30); the curved variant's file class opens clean (the 2/2-crash fix, host-validated on `curved_d.dwg`), the satellite decodes through the shipped curve-cache reader, and the application's save-drop of a foreign-written satellite is closed by evidence (all ten record-level variables ruled out, §3r-c) | not needed | 3D database-route figures (the z values are not projected into the record); open figures (unproven head flags); a drawing without its own survey figure (the database context is not inventable) |
 | stormwater controls: pond (constructible, §3s), underground storage and channel (recorded tails emitted, §3s) | yes (§3s) | yes (§3s; each family with its recorded body tail — pond/storage the 174-bit form, channel the 150-bit form — the context and style writers as staged additions) | the pond constructs host-side as a managed `AECC_POND` row (audit clean) and survives the application's managed SaveAs + reopen at every staged composition — the V7a/V7b/V7c legs (§3s, artifacts `2026-12-01T02-6x_pondv7`); the earlier record-only variants V0–V6 constructed nothing and were dropped by the app save (artifacts `2026-12-01T00-2x_swadopt`); the storage/channel adopt legs are pending host-side (the tails are recorded constants, not proven gates) | not needed | the app's regenerated graphic metafile on its own save (a decode-side gap, not a writer gap); the storage/channel construct legs; payload-correctness of the four default-pond records beyond the default construct; the per-instance key pair (app-private) |
 
 ### 6b. Options per kind
