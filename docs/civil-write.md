@@ -1201,8 +1201,9 @@ anchor at every distinct region or transition end. The ids follow the
 application's: the parent elements' first nominal pieces from 2n + 1, then
 per widening its pieces, the nominal pieces after it, its transitions
 (an exit that reaches the next element leaves the application one id
-short of the samples' numbering; AO32). A transition longer than 0 must
-lie on one parent line (an arc's transition was not sampled). E-O5 to
+short of the samples' numbering; AO32). A transition longer than 0 is
+written the application's way over the arcs it crosses (its sampled
+points above). E-O5 to
 E-O8 (one or three widenings, with and without transitions, one on the
 arc) open and audit clean, list their regions and transitions, and are
 solved again after a nominal offset change.
