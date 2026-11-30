@@ -17,8 +17,10 @@ default = ["parallel"]
 parallel = ["dep:rayon"]
 serde = ["dep:serde", "bitflags/serde", "indexmap/serde"]
 import = ["dep:quick-xml", "dep:serde_json"]
-# Scene compiler plus the wgpu draw path.
-render = ["dep:wgpu", "dep:pollster", "dep:earcutr", "dep:fontdue", "dep:image"]
+# Scene compiler: resolves an entity tree into strokes, fills, and glyphs. No GPU.
+render = ["dep:earcutr", "dep:fontdue", "dep:image"]
+# The wgpu draw path (`Renderer`, `render_rgba`) on top of the compiler.
+gpu = ["render", "dep:wgpu", "dep:pollster"]
 # GLB (binary glTF 2.0) export of 3D solids and meshes, built on the scene compiler.
 export = ["render", "dep:serde_json"]
 
@@ -83,7 +85,7 @@ winit = "0.30"
 
 [[example]]
 name = "render_view"
-required-features = ["render"]
+required-features = ["gpu"]
 
 [[example]]
 name = "dwg2glb"

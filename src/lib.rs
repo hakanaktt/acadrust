@@ -28,7 +28,8 @@
 //! | `parallel` | Yes | Rayon parallelism for native DWG reading and writing. |
 //! | `serde` | No | Enables `serde::Serialize` and `serde::Deserialize` implementations. |
 //! | `import` | No | Enables STL, COLLADA, OBJ, glTF/GLB, and FBX importers. |
-//! | `render` | No | Enables the display compiler and wgpu renderer (`render`). |
+//! | `render` | No | Enables the display compiler (`render`), which has no GPU dependency. |
+//! | `gpu` | No | Adds the wgpu draw path (`Renderer`, `render_rgba`); implies `render`. |
 //! | `export` | No | Enables GLB export of 3D solids and meshes (`io::export`); implies `render`. |
 //!
 //! ```toml

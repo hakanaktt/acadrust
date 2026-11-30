@@ -1,7 +1,8 @@
 //! Display compiler for an AutoCAD-style view of a [`CadDocument`](crate::CadDocument).
 //!
 //! `compile` resolves visual style, layer color, linetype, and block inserts
-//! into a camera-independent [`Scene`]. [`Renderer`] draws that scene with wgpu.
+//! into a camera-independent [`Scene`]. The `gpu` feature adds `Renderer`, which
+//! draws that scene with wgpu.
 //!
 //! Every built-in AutoCAD visual style has a recipe in [`StandardVisualStyle`].
 //! A viewport render mode selects one of the seven classic modes. A named
@@ -23,6 +24,7 @@ mod compile;
 mod curves;
 mod dash;
 mod external;
+#[cfg(feature = "gpu")]
 mod gpu;
 mod hatch_fill;
 mod metafile;
@@ -40,6 +42,7 @@ mod visual_style;
 pub use compile::FALLBACK_KINDS;
 #[cfg(feature = "export")]
 pub(crate) use compile::kind_of as entity_kind;
+#[cfg(feature = "gpu")]
 pub use gpu::{
     render_rgba, render_rgba_with, RenderError, Renderer, RendererConfig, RgbaImage, HIGHLIGHT_RGB,
 };
@@ -119,6 +122,15 @@ pub struct CompileOptions {
     /// should ask for an explicit, finer value. Some surfaces refine further
     /// on their own, so a coarser request does not always mean fewer facets.
     pub chord_tolerance: Option<f64>,
+    /// Compile entities whose layer is off or frozen in the drawing, instead
+    /// of reporting them as skipped. Their `Style::layer` still names the
+    /// layer, so a viewer can toggle it without recompiling.
+    ///
+    /// This only bypasses the drawing-wide off/frozen state, including for
+    /// entities that inherit the layer from an insert. A layer frozen in a
+    /// specific viewport is still honored inside that viewport, and
+    /// entities flagged invisible are still dropped. Defaults to `false`.
+    pub include_hidden_layers: bool,
 }
 
 impl Default for CompileOptions {
@@ -132,6 +144,7 @@ impl Default for CompileOptions {
             space: DisplaySpace::Model,
             solid_style: SolidStyle::ShadedWithEdges,
             chord_tolerance: None,
+            include_hidden_layers: false,
         }
     }
 }
