@@ -59,6 +59,7 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         chord_tolerance: options.chord_tolerance,
         include_hidden_layers: options.include_hidden_layers,
         active_transform: Transform::identity(),
+        budget: options.max_vertices.map(VertexBudget::new),
     };
     compiler.walk_block(&block, &Frame::model(), &Transform::identity(), &[]);
     compiler.scene
@@ -118,6 +119,62 @@ struct Compiler<'a> {
     /// Transform of the entity currently being emitted. This lets helpers
     /// that receive already-world-space points still inherit insert scale.
     active_transform: Transform,
+    /// From [`CompileOptions::max_vertices`](super::CompileOptions::max_vertices).
+    budget: Option<VertexBudget>,
+}
+
+/// Running vertex count against [`CompileOptions::max_vertices`](super::CompileOptions::max_vertices).
+///
+/// Counts are taken incrementally from where the previous check stopped, so
+/// checking before every entity stays linear. Clipping may drop or replace
+/// recent primitives; the count then only over-estimates.
+struct VertexBudget {
+    max: usize,
+    counted: usize,
+    strokes: usize,
+    fills: usize,
+    pictures: usize,
+    exceeded: bool,
+}
+
+impl VertexBudget {
+    fn new(max: usize) -> Self {
+        Self {
+            max,
+            counted: 0,
+            strokes: 0,
+            fills: 0,
+            pictures: 0,
+            exceeded: false,
+        }
+    }
+
+    /// `true` once `scene` holds more than `max` vertices.
+    fn spent(&mut self, scene: &Scene) -> bool {
+        if self.exceeded {
+            return true;
+        }
+        self.strokes = self.strokes.min(scene.strokes.len());
+        self.fills = self.fills.min(scene.fills.len());
+        self.pictures = self.pictures.min(scene.pictures.len());
+        self.counted += scene.strokes[self.strokes..]
+            .iter()
+            .map(|stroke| stroke.points.len())
+            .sum::<usize>()
+            + scene.fills[self.fills..]
+                .iter()
+                .map(|fill| fill.triangles.len())
+                .sum::<usize>()
+            + scene.pictures[self.pictures..]
+                .iter()
+                .map(|picture| picture.triangles.len())
+                .sum::<usize>();
+        self.strokes = scene.strokes.len();
+        self.fills = scene.fills.len();
+        self.pictures = scene.pictures.len();
+        self.exceeded = self.counted > self.max;
+        self.exceeded
+    }
 }
 
 /// A resolved TrueType font. `path` is empty when the bytes came from
@@ -221,6 +278,19 @@ impl Compiler<'_> {
             handle: entity.common().handle,
             insert_path: path.to_vec(),
         };
+        if let Some(budget) = self.budget.as_mut() {
+            let reported = budget.exceeded;
+            if budget.spent(&self.scene) {
+                if !reported {
+                    self.scene.skipped.push(SkippedEntity {
+                        kind: kind_of(entity).to_string(),
+                        reason: super::VERTEX_BUDGET_EXCEEDED.to_string(),
+                        source,
+                    });
+                }
+                return;
+            }
+        }
         let layer = effective_layer_of(entity.common(), frame);
         if !self.include_hidden_layers && layer_is_hidden(self.doc, &layer) {
             self.scene.skipped.push(SkippedEntity {
