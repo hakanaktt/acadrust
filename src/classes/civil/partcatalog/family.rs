@@ -445,10 +445,9 @@ impl<'a> Row<'a> {
                 pick.and_then(|k| c.values.get(k)).cloned().ok_or_else(|| fail(format!("column {} has no such choice", c.name)))
             }
             Role::Range => {
-                // the default is the item named `Default`, not the third one
-                let fallback = // a range list without `rangeVal`s keeps the written order
-                    if c.range_vals.iter().any(|r| !r.is_empty()) { None } else if c.values.len() > 2 { Some(2) } else { Some(0) };
-                let k = c.range_vals.iter().position(|r| r.eq_ignore_ascii_case("Default")).or(fallback);
+                // the default is the item named `Default`; a list without
+                // one has no default
+                let k = c.range_vals.iter().position(|r| r.eq_ignore_ascii_case("Default"));
                 k.and_then(|k| c.values.get(k)).cloned().ok_or_else(|| fail(format!("column {} has no Default range", c.name)))
             }
             Role::Calc => {
