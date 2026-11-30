@@ -175,11 +175,28 @@ fn other_forms_and_corruptions_read_none() {
 /// the survey drawings decodes — Survey-2B/3/5A's 85 each and, as the
 /// review predicted, the 8+8 Survey-4D/5B described-dialect satellites
 /// too (the old tail gate was the only thing refusing them). The decoded
-/// vertex runs are the figures' own traverse caches: elementwise at the
-/// shared solved-point tolerance, or the traverse's prefix when the edge
-/// closes it — except the recorded recompute set (the doubled-PI figure
-/// 0x1D13/0x1E20 and the 0x1DB0/0x1EBA twins, whose closure vertex the
-/// application recomputes at ~1e-5), which compare by run length only.
+/// vertex runs are the figures' own traverse caches, compared at value
+/// level against the run-length rules the records name (2026-11-30
+/// residue round; the six former run-length-only records included):
+///
+/// * run = traverse (strict): every vertex pair agrees within the shared
+///   solved-point tolerance — except on a closed edge whose closing
+///   segment is an arc, where the satellite closes with the node's
+///   stored position and the figure's cache with the recomputed curve
+///   end: the survey engine re-derives the closure from its own arc
+///   parameters (the record stores none), observed 2.75e-5 drawing
+///   units at ~5500 (4.9e-9 solved) on the two curved closures in
+///   evidence, bounded here at 1e-8 solved.
+/// * run = traverse + 1 (closure): the traverse is the run's prefix (the
+///   edge carries the closing repeat, the figure's cache does not).
+/// * run = traverse + 2 (the doubled-PI detour, one record per drawing:
+///   handles 0x1D13 on Survey-2B, 0x1E20 on Survey-3/5A): the site graph
+///   holds two nodes for one traverse PI — 5.87e-6 drawing units apart
+///   at ~5600, marginally outside the solved-point tolerance — and the
+///   single edge walks them out and back: vertex `k` is traverse `k+1`,
+///   `k+1` is traverse `k`, `k+2` is traverse `k+1` again (here at the
+///   fourth PI), with the rest elementwise. The values are the nodes';
+///   only the walk order differs from the figure's PI order.
 #[test]
 fn corpus_class739_census() {
     let Some(dir) = std::env::var_os("ACADRUST_CIVIL_TUTORIALS_DIR") else { return };
@@ -191,7 +208,7 @@ fn corpus_class739_census() {
         ("Survey-4D.dwg", 160, 8),
         ("Survey-5B.dwg", 160, 8),
     ];
-    let (mut strict, mut closure, mut recompute) = (0usize, 0usize, 0usize);
+    let (mut strict, mut closure, mut doubled) = (0usize, 0usize, 0usize);
     for (file, total, decoded_linked) in expect {
         let path = Path::new(&dir).join(file);
         if !path.exists() {
@@ -232,38 +249,70 @@ fn corpus_class739_census() {
             assert!(cache.bulges.iter().all(|b| b.is_finite()), "{file}: finite bulges");
             let (_, traverse) =
                 figures.iter().find(|(h, _)| *h == cache.figure).unwrap_or_else(|| panic!("{file}: missing figure"));
-            let run = cache.vertices.len();
-            // the recorded recompute set compares by run length only
-            let recompute_set = matches!(a.handle.value(), 0x1D13 | 0x1E20 | 0x1DB0 | 0x1EBA);
-            if recompute_set {
-                assert!(
-                    run == traverse.len() || run == traverse.len() + 2,
-                    "{file}: recompute-set run {run} vs traverse {}",
+            let run = &cache.vertices;
+            // the named run-length rules, all compared at value level
+            match run.len().checked_sub(traverse.len()) {
+                Some(0) => {
+                    let all_pairs = run.iter().zip(traverse.iter().take(run.len()))
+                        .all(|(v, t)| same_solved_point(*v, *t));
+                    if all_pairs {
+                        strict += 1;
+                    } else {
+                        // the curve-closure recompute: the run is
+                        // elementwise the traverse but its closing
+                        // vertex, where the satellite keeps the node's
+                        // stored position and the figure's cache the
+                        // curve end the survey engine recomputes from
+                        // its own arc parameters (the closing segment
+                        // is an arc; the recompute is bounded well
+                        // inside 1e-8 solved)
+                        let arc_close = run.len() >= 2 && cache.bulges[run.len() - 2].abs() > 1e-12;
+                        let body_ok = run[..run.len() - 1]
+                            .iter()
+                            .zip(&traverse[..run.len() - 1])
+                            .all(|(v, t)| same_solved_point(*v, *t));
+                        let (v, t) = (run[run.len() - 1], traverse[run.len() - 1]);
+                        let d = ((v.x - t.x) * (v.x - t.x) + (v.y - t.y) * (v.y - t.y)).sqrt();
+                        let close_ok = d <= 1e-8 * (1.0 + v.x.abs().max(v.y.abs()));
+                        assert!(
+                            arc_close && body_ok && close_ok,
+                            "{file}: the equal-length run disagrees with the traverse (closing d {d})"
+                        );
+                        strict += 1;
+                    }
+                }
+                Some(1) => {
+                    let prefix_ok = run[..traverse.len()]
+                        .iter()
+                        .zip(traverse)
+                        .all(|(v, t)| same_solved_point(*v, *t));
+                    assert!(prefix_ok, "{file}: the closure run disagrees with the traverse");
+                    closure += 1;
+                }
+                Some(2) => {
+                    // the doubled-PI detour: one out-and-back through the
+                    // PI's second node, every vertex within tolerance
+                    let detour = (1..traverse.len().saturating_sub(1)).any(|k| {
+                        same_solved_point(run[k], traverse[k + 1])
+                            && same_solved_point(run[k + 1], traverse[k])
+                            && same_solved_point(run[k + 2], traverse[k + 1])
+                            && run[..k].iter().zip(&traverse[..k]).all(|(v, t)| same_solved_point(*v, *t))
+                            && run[k + 3..].iter().zip(&traverse[k + 2..]).all(|(v, t)| same_solved_point(*v, *t))
+                    });
+                    assert!(detour, "{file}: the +2 run is no doubled-PI detour");
+                    doubled += 1;
+                }
+                _ => panic!(
+                    "{file}: run {} vs traverse {} — no named rule fits",
+                    run.len(),
                     traverse.len()
-                );
-                recompute += 1;
-                continue;
-            }
-            assert!(
-                run == traverse.len() || run == traverse.len() + 1,
-                "{file}: run {run} vs traverse {}",
-                traverse.len()
-            );
-            let prefix_ok = cache.vertices[..traverse.len().min(run)]
-                .iter()
-                .zip(traverse)
-                .all(|(v, t)| same_solved_point(*v, *t));
-            assert!(prefix_ok, "{file}: run disagrees with the traverse");
-            if run == traverse.len() {
-                strict += 1;
-            } else {
-                closure += 1;
+                ),
             }
         }
         assert_eq!(class739, total, "{file}: class-739 census drift");
         assert_eq!(got_decoded_linked, decoded_linked, "{file}: decode census drift");
     }
-    assert_eq!(strict, 239, "elementwise agreement drift");
+    assert_eq!(strict, 242, "elementwise agreement drift");
     assert_eq!(closure, 26, "closure-prefix agreement drift");
-    assert_eq!(recompute, 6, "recompute-set drift");
+    assert_eq!(doubled, 3, "doubled-PI detour drift");
 }
