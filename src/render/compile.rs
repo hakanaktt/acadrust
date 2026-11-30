@@ -60,7 +60,9 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         include_hidden_layers: options.include_hidden_layers,
         active_transform: Transform::identity(),
         budget: options.max_vertices.map(VertexBudget::new),
-        model_bounds: None,
+        model_bounds: Vec::new(),
+        measuring: false,
+        unbounded_sources: Vec::new(),
         viewport_cull: None,
         model_viewports: 0,
     };
@@ -124,11 +126,16 @@ struct Compiler<'a> {
     active_transform: Transform,
     /// From [`CompileOptions::max_vertices`](super::CompileOptions::max_vertices).
     budget: Option<VertexBudget>,
-    /// Model-space extents measured once per sheet from what each top-level
-    /// model entity draws: `(h, h)` for the top-level entity `h`, and
-    /// `(insert, child)` for each entity of a top-level insert's block (all
-    /// array cells together). Entities that draw nothing are absent.
-    model_bounds: Option<HashMap<(Handle, Handle), (Vector3, Vector3)>>,
+    /// Model-space extents measured from what each top-level model entity
+    /// draws, once per visual style a sheet's viewports use (a style decides
+    /// what an entity draws: a face can be one edge in wireframe and a whole
+    /// fill when shaded). See [`ModelBounds`].
+    model_bounds: Vec<(super::visual_style::ResolvedVisualStyle, ModelBounds)>,
+    /// Set while [`Self::measure_model_bounds`] draws into its scratch scene.
+    measuring: bool,
+    /// Sources that drew, while measuring, something their extents cannot
+    /// bound (the text and shapes of a complex linetype).
+    unbounded_sources: Vec<EntityRef>,
     /// Viewport being drawn. Top-level model entities whose extents land
     /// outside its clip boundary are not drawn at all, instead of drawn then
     /// clipped.
@@ -196,12 +203,36 @@ impl VertexBudget {
 
 /// A viewport's model-to-paper map and the paper box of its clip boundary.
 struct ViewportCull {
+    /// Index in [`Compiler::model_bounds`] of the extents to test against.
+    bounds: usize,
     to_paper: Transform,
     /// Images of the model axes under the linear part of `to_paper`.
     axes: [Vector3; 3],
     low: Vector2,
     high: Vector2,
 }
+
+/// Extents of top-level model entities: `(h, h)` for the top-level entity
+/// `h`, and `(insert, child)` for each entity of a top-level insert's block
+/// (all array cells together; the attributes of a nested insert count with
+/// that insert). Entities that draw nothing are absent; an entity that may
+/// draw outside any box it measures has [`UNBOUNDED`] and is never culled.
+type ModelBounds = HashMap<(Handle, Handle), (Vector3, Vector3)>;
+
+/// Box of an entity that must not be culled: its centre is not finite, which
+/// the culling test reads as "may be visible".
+const UNBOUNDED: (Vector3, Vector3) = (
+    Vector3 {
+        x: f64::NEG_INFINITY,
+        y: f64::NEG_INFINITY,
+        z: f64::NEG_INFINITY,
+    },
+    Vector3 {
+        x: f64::INFINITY,
+        y: f64::INFINITY,
+        z: f64::INFINITY,
+    },
+);
 
 /// A resolved TrueType font. `path` is empty when the bytes came from
 /// `CompileOptions::font_files`; `name` is the lower-case file name.
@@ -317,7 +348,10 @@ impl Compiler<'_> {
     }
 
     fn measured_outside_viewport(&self, key: (Handle, Handle)) -> bool {
-        let (Some(cull), Some(bounds)) = (&self.viewport_cull, &self.model_bounds) else {
+        let Some(cull) = &self.viewport_cull else {
+            return false;
+        };
+        let Some((_, bounds)) = self.model_bounds.get(cull.bounds) else {
             return false;
         };
         let Some(&(min, max)) = bounds.get(&key) else {
@@ -348,23 +382,29 @@ impl Compiler<'_> {
             || center.y - reach_y > high.y + slack
     }
 
-    /// Measure [`Self::model_bounds`], from the second model viewport of a
-    /// sheet on: draw each top-level model entity alone into a scratch scene
-    /// and keep the extents of what it emitted. Font lookups made here are
-    /// forgotten, so the scene records exactly the fonts of what the
-    /// viewports draw.
-    fn measure_model_bounds(&mut self) {
-        if self.model_bounds.is_some() {
-            return;
+    /// Measure [`Self::model_bounds`] for the current visual style, from the
+    /// second model viewport of a sheet on: draw each top-level model entity
+    /// alone into a scratch scene and keep the extents of what it emitted.
+    /// Returns the index of those extents, `None` while already measuring.
+    /// Font lookups made here are forgotten, so the scene records exactly the
+    /// fonts of what the viewports draw.
+    fn measure_model_bounds(&mut self) -> Option<usize> {
+        if self.measuring {
+            return None;
+        }
+        if let Some(index) = self
+            .model_bounds
+            .iter()
+            .position(|(visual, _)| *visual == self.visual)
+        {
+            return Some(index);
         }
         let mut bounds = HashMap::new();
         let Some(record) = self.doc.block_records.get("*Model_Space") else {
-            self.model_bounds = Some(bounds);
-            return;
+            self.model_bounds.push((self.visual.clone(), bounds));
+            return Some(self.model_bounds.len() - 1);
         };
         let handles = self.ordered_handles(record);
-        // Placeholder: a viewport reached while measuring culls nothing.
-        self.model_bounds = Some(HashMap::new());
         let scratch = Scene {
             strokes: Vec::new(),
             fills: Vec::new(),
@@ -385,10 +425,11 @@ impl Compiler<'_> {
         // Measured with every layer thawed: an entity frozen in the viewport
         // that triggers the measure may show in the next one.
         let saved_frozen = std::mem::take(&mut self.viewport_frozen);
-        // Linetypes off: a pattern does not move a curve's extents, and the
-        // viewport's pattern scale, applied here to model units, would cut
-        // every dashed curve into thousands of strokes for nothing.
-        let saved_linetypes = std::mem::replace(&mut self.visual.linetypes, false);
+        // Curves are measured continuous (see `Self::measured_marks`): dashes
+        // do not move a curve's extents, and the viewport's pattern scale,
+        // applied here to model units, would cut every dashed curve into
+        // thousands of strokes for nothing.
+        self.measuring = true;
         self.stack.insert("*model_space".to_string());
         for handle in handles {
             let Some(entity) = self.doc.get_entity(handle) else {
@@ -407,7 +448,17 @@ impl Compiler<'_> {
             if let Some(extent) = scene_extent(&self.scene) {
                 bounds.insert((handle, handle), extent);
             }
-            child_extents(&self.scene, handle, &mut bounds);
+            let (owners, ambiguous) = attribute_owners(self.doc, entity);
+            child_extents(&self.scene, handle, &owners, &mut bounds);
+            for child in ambiguous {
+                bounds.insert((handle, child), UNBOUNDED);
+            }
+            for source in self.unbounded_sources.drain(..) {
+                bounds.insert((handle, handle), UNBOUNDED);
+                if source.insert_path.first() == Some(&handle) {
+                    bounds.insert((handle, child_of(&source, &owners)), UNBOUNDED);
+                }
+            }
             self.scene.strokes.clear();
             self.scene.fills.clear();
             self.scene.glyphs.clear();
@@ -416,12 +467,34 @@ impl Compiler<'_> {
             self.scene.skipped.clear();
         }
         self.stack.remove("*model_space");
+        self.measuring = false;
+        self.unbounded_sources.clear();
         self.viewport_frozen = saved_frozen;
-        self.visual.linetypes = saved_linetypes;
         self.fonts.retain(|name, _| known_fonts.contains(name));
         self.scene = saved_scene;
         self.budget = saved_budget;
-        self.model_bounds = Some(bounds);
+        self.model_bounds.push((self.visual.clone(), bounds));
+        Some(self.model_bounds.len() - 1)
+    }
+
+    /// While measuring, a curve is drawn continuous: its dashes all lie on
+    /// it. The text and shapes of a complex linetype do not, so their source
+    /// is noted as unbounded instead. Returns the marks to draw with.
+    fn measured_marks(
+        &mut self,
+        marks: Vec<super::style::PatternMark>,
+        source: &EntityRef,
+    ) -> Vec<super::style::PatternMark> {
+        if !self.measuring {
+            return marks;
+        }
+        if marks
+            .iter()
+            .any(|mark| mark.text.is_some() || mark.shape_number.is_some())
+        {
+            self.unbounded_sources.push(source.clone());
+        }
+        Vec::new()
     }
 
     fn draw(
@@ -1060,14 +1133,16 @@ impl Compiler<'_> {
         }
         let saved_cull = self.viewport_cull.take();
         if self.model_viewports > 0 && low.x <= high.x && low.y <= high.y {
-            self.measure_model_bounds();
-            self.viewport_cull = Some(ViewportCull {
-                axes: [Vector3::UNIT_X, Vector3::UNIT_Y, Vector3::UNIT_Z]
-                    .map(|axis| to_paper.apply_rotation(axis)),
-                to_paper: to_paper.clone(),
-                low,
-                high,
-            });
+            if let Some(bounds) = self.measure_model_bounds() {
+                self.viewport_cull = Some(ViewportCull {
+                    bounds,
+                    axes: [Vector3::UNIT_X, Vector3::UNIT_Y, Vector3::UNIT_Z]
+                        .map(|axis| to_paper.apply_rotation(axis)),
+                    to_paper: to_paper.clone(),
+                    low,
+                    high,
+                });
+            }
         }
         self.walk_block("*Model_Space", &Frame::model(), &to_paper, &[]);
         self.model_viewports += 1;
@@ -1962,6 +2037,7 @@ impl Compiler<'_> {
             &self.visual,
             self.pattern_scale,
         );
+        let marks = self.measured_marks(marks, &source);
         let lengths: Vec<f64> = marks.iter().map(|mark| mark.length).collect();
         emit_chain(
             &mut self.scene.strokes,
@@ -2114,6 +2190,7 @@ impl Compiler<'_> {
             &self.visual,
             self.pattern_scale,
         );
+        let marks = self.measured_marks(marks, &source);
         let lengths: Vec<f64> = marks.iter().map(|mark| mark.length).collect();
         emit_curve_chain(
             &mut self.scene.strokes,
@@ -4491,21 +4568,64 @@ fn project_extent(min: Vector3, max: Vector3, axis: Vector3) -> f64 {
     (a - b).abs()
 }
 
+/// The nested insert that owns each attribute handle in the block of `entity`,
+/// a top-level insert. Attributes are drawn with their insert's parent path,
+/// so their primitives name the attribute, not the insert. Nested inserts
+/// whose attributes cannot be told apart (a null or shared handle) are
+/// returned apart: they are never culled.
+fn attribute_owners(
+    doc: &CadDocument,
+    entity: &EntityType,
+) -> (HashMap<Handle, Handle>, Vec<Handle>) {
+    let mut owners = HashMap::new();
+    let mut ambiguous = Vec::new();
+    let EntityType::Insert(insert) = entity else {
+        return (owners, ambiguous);
+    };
+    let Some(record) = doc.block_records.get(&insert.block_name) else {
+        return (owners, ambiguous);
+    };
+    for child in &record.entity_handles {
+        if let Some(EntityType::Insert(nested)) = doc.get_entity(*child) {
+            for attribute in &nested.attributes {
+                let handle = attribute.common.handle;
+                if handle.is_null() {
+                    ambiguous.push(*child);
+                } else if let Some(other) = owners.insert(handle, *child) {
+                    ambiguous.extend([other, *child]);
+                }
+            }
+        }
+    }
+    (owners, ambiguous)
+}
+
+/// Key of the block entity of a top-level insert that drew `source`: the
+/// nested insert that holds it, its own handle, or the insert that owns it
+/// when it is an attribute.
+fn child_of(source: &EntityRef, owners: &HashMap<Handle, Handle>) -> Handle {
+    match source.insert_path.get(1) {
+        Some(nested) => *nested,
+        None => owners.get(&source.handle).copied().unwrap_or(source.handle),
+    }
+}
+
 /// Add to `bounds` the extents of each entity of the block of `top`, a
 /// top-level insert, from the primitives it left in `scene`: keyed
-/// `(top, child)`, where `child` is the block entity the primitive comes from
-/// (itself, or the nested insert that holds it).
+/// `(top, child)`, where `child` is given by [`child_of`].
 fn child_extents(
     scene: &Scene,
     top: Handle,
-    bounds: &mut HashMap<(Handle, Handle), (Vector3, Vector3)>,
+    owners: &HashMap<Handle, Handle>,
+    bounds: &mut ModelBounds,
 ) {
-    let mut add = |source: &EntityRef, point: Vector3| {
+    each_extent_point(scene, |source, point| {
         if source.insert_path.first() != Some(&top) {
             return;
         }
-        let child = source.insert_path.get(1).copied().unwrap_or(source.handle);
-        let entry = bounds.entry((top, child)).or_insert((point, point));
+        let entry = bounds
+            .entry((top, child_of(source, owners)))
+            .or_insert((point, point));
         entry.0 = Vector3::new(
             entry.0.x.min(point.x),
             entry.0.y.min(point.y),
@@ -4516,12 +4636,29 @@ fn child_extents(
             entry.1.y.max(point.y),
             entry.1.z.max(point.z),
         );
-    };
+    });
+}
+
+/// Every point that bounds what `scene` draws, with its source: stroke
+/// samples and the analytic bounds of their curves (a sample can miss an
+/// arc's extremum), fill triangles and the bounds of analytic surfaces, and
+/// glyph boxes.
+fn each_extent_point(scene: &Scene, mut add: impl FnMut(&EntityRef, Vector3)) {
     for stroke in &scene.strokes {
         stroke.points.iter().for_each(|p| add(&stroke.source, *p));
+        for curve in &stroke.curves {
+            let (low, high) = curve_extent(curve);
+            add(&stroke.source, low);
+            add(&stroke.source, high);
+        }
     }
     for fill in &scene.fills {
         fill.triangles.iter().for_each(|p| add(&fill.source, *p));
+        if let Some(surface) = &fill.analytic {
+            let (low, high) = surface_extent(surface);
+            add(&fill.source, low);
+            add(&fill.source, high);
+        }
     }
     for picture in &scene.pictures {
         picture
@@ -4535,6 +4672,58 @@ fn child_extents(
             add(&glyph.source, max);
         }
     }
+}
+
+fn component_min(a: Vector3, b: Vector3) -> Vector3 {
+    Vector3::new(a.x.min(b.x), a.y.min(b.y), a.z.min(b.z))
+}
+
+fn component_max(a: Vector3, b: Vector3) -> Vector3 {
+    Vector3::new(a.x.max(b.x), a.y.max(b.y), a.z.max(b.z))
+}
+
+/// A box holding all of `curve`: the whole ellipse for an elliptic arc, the
+/// control points for a cubic with positive weights (its convex hull), and
+/// [`UNBOUNDED`] for a cubic whose weights give no such guarantee.
+fn curve_extent(curve: &Curve) -> (Vector3, Vector3) {
+    match curve {
+        Curve::Line { start, end } => (component_min(*start, *end), component_max(*start, *end)),
+        Curve::Elliptic { center, u, v, .. } => {
+            // Each coordinate is c + u cos t + v sin t: amplitude |(u, v)|.
+            let reach = Vector3::new(u.x.hypot(v.x), u.y.hypot(v.y), u.z.hypot(v.z));
+            (*center - reach, *center + reach)
+        }
+        Curve::Cubic {
+            p0,
+            p1,
+            p2,
+            p3,
+            weights,
+        } => {
+            if !weights.iter().all(|w| *w > 0.0) {
+                return UNBOUNDED;
+            }
+            (
+                component_min(component_min(*p0, *p1), component_min(*p2, *p3)),
+                component_max(component_max(*p0, *p1), component_max(*p2, *p3)),
+            )
+        }
+    }
+}
+
+/// A box holding all of an analytic surface.
+fn surface_extent(surface: &super::scene::CurvedSurface) -> (Vector3, Vector3) {
+    let (center, reach) = match surface {
+        super::scene::CurvedSurface::Sphere { center, radius, .. } => (*center, radius.abs()),
+        super::scene::CurvedSurface::Torus {
+            center,
+            major,
+            minor,
+            ..
+        } => (*center, major.abs() + minor.abs()),
+    };
+    let reach = Vector3::new(reach, reach, reach);
+    (center - reach, center + reach)
 }
 
 /// Box of a glyph run, with the same generous width estimate as the clip
@@ -4557,33 +4746,15 @@ fn glyph_extent(glyph: &super::scene::GlyphRun) -> Option<(Vector3, Vector3)> {
     Some((min, max))
 }
 
-/// Extents of everything `scene` holds, glyphs by their estimated box.
+/// Extents of everything `scene` holds, glyphs by their estimated box (see
+/// [`each_extent_point`]).
 fn scene_extent(scene: &Scene) -> Option<(Vector3, Vector3)> {
     let mut min = Vector3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
     let mut max = Vector3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
-    let mut add = |point: Vector3| {
-        min = Vector3::new(min.x.min(point.x), min.y.min(point.y), min.z.min(point.z));
-        max = Vector3::new(max.x.max(point.x), max.y.max(point.y), max.z.max(point.z));
-    };
-    scene
-        .strokes
-        .iter()
-        .flat_map(|stroke| &stroke.points)
-        .for_each(|p| add(*p));
-    scene
-        .fills
-        .iter()
-        .flat_map(|fill| &fill.triangles)
-        .for_each(|p| add(*p));
-    scene
-        .pictures
-        .iter()
-        .flat_map(|picture| &picture.triangles)
-        .for_each(|p| add(*p));
-    for (low, high) in scene.glyphs.iter().filter_map(glyph_extent) {
-        add(low);
-        add(high);
-    }
+    each_extent_point(scene, |_, point| {
+        min = component_min(min, point);
+        max = component_max(max, point);
+    });
     (min.x <= max.x).then_some((min, max))
 }
 
