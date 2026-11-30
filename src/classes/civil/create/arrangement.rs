@@ -906,6 +906,49 @@ impl Edge {
     }
 }
 
+/// The arrangement of drawn rings placed WITHOUT arranging them against
+/// each other: each ring is built alone (a closed ring alone makes the
+/// outside face and its one inside face) and the per-ring arrangements
+/// are carried side by side. The drawn rings genuinely overlap as drawn
+/// (Assembly-1a: 56 drawn rings, 233 of 1540 rectangle pairs overlapping,
+/// stored as 56 parcels over 102 records) and the application does not
+/// re-arrange them into cells — the one arrangement of all members would
+/// split every crossing and make the arrangement's cells, not the drawn
+/// parcels. Nodes, edges, half-edges and the nodes' outgoing lists
+/// concatenate in ring order (node ids offset); ring `r`'s inside face is
+/// renumbered `r + 2` (the outside face stays 1 and keeps every ring's
+/// outer entries); each ring's edge vertex faces follow (`2` → `r + 2`).
+pub(super) fn drawn_rings(inputs: &[Input<'_>]) -> Result<Arrangement, &'static str> {
+    let mut out = Arrangement { nodes: Vec::new(), edges: Vec::new(), faces: Vec::new(), face_ids: vec![1], next_face: 2, outgoing: Vec::new(), halves: Vec::new() };
+    for (r, input) in inputs.iter().enumerate() {
+        let face = r as i32 + 2;
+        let a = build(std::slice::from_ref(input))?;
+        if a.faces.len() != 2 || a.face_ids != [1, 2] {
+            return Err("a drawn ring does not close one face");
+        }
+        let o = out.nodes.len() as i32;
+        let node = |n: i32| n + o;
+        let ring = |f: i32| if f <= 1 { f } else { face };
+        out.nodes.extend(a.nodes.iter().copied());
+        out.edges.extend(a.edges.iter().map(|e| Edge {
+            vertices: e.vertices.iter().map(|v| Vertex { node: node(v.node), bulge: v.bulge, inserted: v.inserted, shared: v.shared, faces: (ring(v.faces.0), ring(v.faces.1)), along: v.along }).collect(),
+            loose_start: e.loose_start,
+            crossed: e.crossed,
+        }));
+        if r == 0 {
+            out.faces.push(Face { flags: a.faces[0].flags, entries: a.faces[0].entries.iter().map(|&(n, k)| (node(n), k)).collect(), label: a.faces[0].label, loops: a.faces[0].loops.clone() });
+        } else {
+            out.faces[0].entries.extend(a.faces[0].entries.iter().map(|&(n, k)| (node(n), k)));
+        }
+        out.faces.push(Face { flags: a.faces[1].flags, entries: a.faces[1].entries.iter().map(|&(n, k)| (node(n), k)).collect(), label: a.faces[1].label, loops: a.faces[1].loops.clone() });
+        out.face_ids.push(face);
+        out.outgoing.extend(a.outgoing.iter().map(|list| list.iter().map(|t| t + o).collect()));
+        out.halves.extend(a.halves.iter().map(|((x, y), f)| ((x + o, y + o), ring(*f))));
+        out.next_face = face + 1;
+    }
+    Ok(out)
+}
+
 /// The points of a segment from `p` to `q` with `bulge` other than `q`:
 /// `p` and, along an arc, `n - 1` more points; with `extremes`, also where
 /// the arc reaches its extents.
