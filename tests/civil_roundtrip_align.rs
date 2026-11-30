@@ -594,6 +594,10 @@ fn the_parameterless_offsets_decode_and_the_real_form_stays_refused() {
     );
 }
 
+/// 3b. Transitions over arcs and chained widenings: a ramp crossing an arc
+///     keeps four points (start, the arc's midpoint, the boundary, its
+///     end), and chained widenings share the transition between them —
+///     one ramp joining the two regions' offsets.
 #[test]
 fn rt_align_transitions_over_arcs_round_trip() {
     let v = Vector2::new;

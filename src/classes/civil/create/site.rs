@@ -1903,7 +1903,7 @@ pub fn add_parcel_without_segment(doc: &mut CadDocument, site: Handle, record: H
 /// instead of refusing every ring that touches a placed member.
 pub fn add_parcel_meeting(doc: &mut CadDocument, site: Handle, vertices: &[Vector2], layer: Option<&str>) -> Result<Vec<Handle>, DxfError> {
     let points: Vec<(Vector2, f64)> = vertices.iter().map(|p| (*p, 0.0)).collect();
-    let (_, parcels) = add_lot_line_on(doc, site, &points, true, true, layer)?;
+    let (_, parcels) = add_lot_line_on(doc, site, &points, true, true, layer, None, |doc, common, edge, container| write_lot_line(doc, common, edge, container, None))?;
     Ok(parcels)
 }
 
