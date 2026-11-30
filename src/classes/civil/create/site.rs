@@ -2551,7 +2551,6 @@ mod tests {
         // A record written for another slot (edge 2 for the first ring).
         let wrong = add_parcel_segment_record(&mut doc, s, 2, None, None).unwrap();
         assert!(add_parcel_drawn_rings(&mut doc, s, one, &[wrong], None).is_err());
-        assert_eq!(count_arch(&doc, "AECC_PARCEL"), count_arch(&doc, "AECC_PARCEL"));
         // The site already carries a member: the drawn set is the site's
         // own topology form, placed on an empty container.
         add_lot_line(&mut doc, s, &[(v(-20.0, -20.0), 0.0), (v(-10.0, -10.0), 0.0)], false, None).unwrap();
