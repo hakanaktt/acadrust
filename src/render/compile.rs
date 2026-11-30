@@ -57,6 +57,7 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         viewport_frozen: HashSet::new(),
         solid_style: options.solid_style,
         chord_tolerance: options.chord_tolerance,
+        include_hidden_layers: options.include_hidden_layers,
         active_transform: Transform::identity(),
     };
     compiler.walk_block(&block, &Frame::model(), &Transform::identity(), &[]);
@@ -110,6 +111,8 @@ struct Compiler<'a> {
     solid_style: super::SolidStyle,
     /// ACIS chord tolerance from [`CompileOptions::chord_tolerance`](super::CompileOptions::chord_tolerance).
     chord_tolerance: Option<f64>,
+    /// From [`CompileOptions::include_hidden_layers`](super::CompileOptions::include_hidden_layers).
+    include_hidden_layers: bool,
     /// Transform of the entity currently being emitted. This lets helpers
     /// that receive already-world-space points still inherit insert scale.
     active_transform: Transform,
@@ -185,7 +188,7 @@ impl Compiler<'_> {
             insert_path: path.to_vec(),
         };
         let layer = effective_layer_of(entity.common(), frame);
-        if layer_is_hidden(self.doc, &layer) {
+        if !self.include_hidden_layers && layer_is_hidden(self.doc, &layer) {
             self.scene.skipped.push(SkippedEntity {
                 kind: kind_of(entity).to_string(),
                 reason: format!("layer {layer} is off or frozen"),
