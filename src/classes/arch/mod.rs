@@ -35,7 +35,7 @@ pub use continuous::{
     continuous_wall_outline, continuous_walls, set_continuous_wall, ContinuousWall,
 };
 pub use create::{door, wall, window};
-pub use decode::{AecPlacement, DecodedAec};
+pub use decode::{AecLocalBox, AecPlacement, DecodedAec};
 pub use display::{
     curtain_wall_geometry, grid_geometry, member_geometry, opening_geometry, railing_geometry,
     stair_geometry, CurtainWallGeometry, GridGeometry, MemberGeometry, OpeningGeometry,

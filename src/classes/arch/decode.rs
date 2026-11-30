@@ -1,7 +1,7 @@
 //! Class-independent view of an Arch record.
 //!
 //! Every AEC entity and dictionary object starts with the same tag: marker
-//! 80, two set bits, and the class schema number. Entities then carry a
+//! (50, 60, 70 or 80, by the Arch release that wrote it), two set bits, and the class schema number. Entities then carry a
 //! placement identifier and a 3-axis frame. The text stream holds every
 //! string the class wrote, in order, and the handle stream holds the class
 //! body's references. Callers do not need a per-class layout to read those.
@@ -24,6 +24,18 @@ pub struct AecPlacement {
     pub z_axis: Vector3,
     /// The axes are orthonormal and `z_axis` is world up.
     pub rigid: bool,
+    /// The object's extent in its own coordinates, when the record stores
+    /// one before the frame (a zero flag byte in the tag).
+    pub local_box: Option<AecLocalBox>,
+}
+
+/// An Arch entity's extent in its own coordinates: a corner and three edge
+/// vectors. Place it with [`AecPlacement`] for the drawing-space box.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct AecLocalBox {
+    pub corner: Vector3,
+    pub edges: [Vector3; 3],
 }
 
 /// What can be read from any Arch class without a private schema.
@@ -206,36 +218,74 @@ fn read_handles(reader: &DwgMergedReader) -> Vec<u64> {
     handles
 }
 
+/// The tag's opening marker: 50, 60, 70 or 80. It follows the Arch release
+/// that wrote the record, not the DWG version: AC1024 drawings hold both 60
+/// and 80 records. The record's later markers repeat it.
+fn read_marker(reader: &mut DwgMergedReader) -> Option<i16> {
+    let marker = reader.read_bit_short();
+    matches!(marker, 50 | 60 | 70 | 80).then_some(marker)
+}
+
+/// Three bit doubles, `None` when one is not finite or the stream ran out.
+fn read_point(reader: &mut DwgMergedReader) -> Option<Vector3> {
+    let x = reader.read_bit_double();
+    let y = reader.read_bit_double();
+    let z = reader.read_bit_double();
+    (x.is_finite() && y.is_finite() && z.is_finite() && reader.check_error().is_ok())
+        .then(|| Vector3::new(x, y, z))
+}
+
+/// Shared entity tag, in read order: marker, two set bits, schema, marker,
+/// description, a second marker (51 after a 50), 0, the flag byte and a bit.
+/// A zero flag stores the local box (corner and three edges) and a bit
+/// before the frame. Then the marker, the identifier and the frame.
 pub(crate) fn read_entity_tag(reader: &mut DwgMergedReader) -> (Option<i16>, Option<AecPlacement>) {
-    if reader.read_bit_short() != 80 || !reader.read_bit() || !reader.read_bit() {
+    let Some(marker) = read_marker(reader) else {
+        return (None, None);
+    };
+    if !reader.read_bit() || !reader.read_bit() {
         return (None, None);
     }
     let schema = reader.read_bit_short();
     if reader.check_error().is_err() {
         return (None, None);
     }
-    if reader.read_bit_short() != 80 {
+    if reader.read_bit_short() != marker {
         return (Some(schema), None);
     }
     let _description = reader.read_variable_text();
-    if reader.read_bit_short() != 80
-        || reader.read_bit_short() != 0
-        || reader.read_byte() != 1
-        || reader.read_bit()
-        || reader.read_bit_short() != 80
-    {
+    let second = if marker == 50 { 51 } else { marker };
+    if reader.read_bit_short() != second || reader.read_bit_short() != 0 {
+        return (Some(schema), None);
+    }
+    let flag = reader.read_byte();
+    let _ = reader.read_bit();
+    let local_box = if flag == 0 {
+        let mut points = [Vector3::ZERO; 4];
+        for point in &mut points {
+            let Some(read) = read_point(reader) else {
+                return (Some(schema), None);
+            };
+            *point = read;
+        }
+        let _ = reader.read_bit();
+        Some(AecLocalBox {
+            corner: points[0],
+            edges: [points[1], points[2], points[3]],
+        })
+    } else {
+        None
+    };
+    if reader.read_bit_short() != marker {
         return (Some(schema), None);
     }
     let identifier = reader.read_variable_text();
     let mut axes = [Vector3::ZERO; 4];
     for axis in &mut axes {
-        let x = reader.read_bit_double();
-        let y = reader.read_bit_double();
-        let z = reader.read_bit_double();
-        if !x.is_finite() || !y.is_finite() || !z.is_finite() || reader.check_error().is_err() {
+        let Some(read) = read_point(reader) else {
             return (Some(schema), None);
-        }
-        *axis = Vector3::new(x, y, z);
+        };
+        *axis = read;
     }
     let _tail = reader.read_variable_text();
     let x_axis = axes[1];
@@ -256,12 +306,14 @@ pub(crate) fn read_entity_tag(reader: &mut DwgMergedReader) -> (Option<i16>, Opt
             y_axis,
             z_axis,
             rigid,
+            local_box,
         }),
     )
 }
 
 pub(crate) fn read_object_tag(reader: &mut DwgMergedReader) -> Option<i16> {
-    if reader.read_bit_short() != 80 || !reader.read_bit() || !reader.read_bit() {
+    read_marker(reader)?;
+    if !reader.read_bit() || !reader.read_bit() {
         return None;
     }
     let schema = reader.read_bit_short();

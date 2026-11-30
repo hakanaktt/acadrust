@@ -57,7 +57,7 @@ class. They do not need a wall, door, or window schema. Both return a
 | Field | Entities | Dictionary objects |
 |---|---|---|
 | `dxf_name`, `cpp_class_name`, `kind` | Class identity. Unknown names use `ArchKind::Other`. | Same. |
-| `schema` | The `i16` in the shared tag `80, 1, 1, schema`. | Same tag. |
+| `schema` | The `i16` in the shared tag `marker, 1, 1, schema`. The marker is 50, 60, 70 or 80, set by the Arch release that wrote the record (AC1024 drawings hold both 60 and 80); the later markers repeat it, except 51 after a 50. | Same tag. |
 | `strings` | Every string in the class text stream, in write order. | Same. |
 | `handles` | Class-body handles after the common DWG header. | Same. |
 | `placement` | Origin and three axes when the entity tag continues into a frame. | Always absent. |
@@ -65,10 +65,10 @@ class. They do not need a wall, door, or window schema. Both return a
 
 `schema` is `None` when the record does not open with that tag. The strings,
 handles, and profiles are still returned. `placement` is set for entities that
-continue with the straight-entity frame, including walls, doors, windows,
-stairs, spaces, and slabs in the sample drawings. Some entities, including
-walls in `INTERIOR_OBJECTS.dwg`, stop after the schema tag; their class body
-is not a straight frame, so `placement` stays empty. A rigid placement has
+continue with the frame, in AC1021, AC1024, AC1027 and AC1032. When the tag's
+flag byte is 0, a local box (corner and three edge vectors, the object's
+extent in its own coordinates) comes before the frame and is returned as
+`placement.local_box`. A rigid placement has
 orthonormal axes. Other frames are still reported, with `rigid` set to `false`.
 
 The bytes after the tag are class-specific. Use the typed readers below for
