@@ -54,7 +54,7 @@ pub use sample_lines::{SampleLines, SampleLineVertices, SectionViewGroupPlot};
 pub use section::{MassHaulViewFrame, SectionGeometry, SectionViewFrame};
 pub use style::{DisplayComponent, Marker, ProfileViewAxisStyle, ProfileViewAxisTitle, ProfileViewGrid, ProfileViewGridLines, ProfileViewStyleSettings, ProfileViewTicks, ProfileViewTitle, ViewAxes, ViewAxis};
 pub use subassembly::{AssemblyLayout, Attachment, SubassemblyShape};
-pub use survey::{SurveyFigure, SurveyFigureGeometry};
+pub use survey::{SurveyFigure, SurveyFigureGeometry, SvFigureCurveCache};
 pub use view_frames::{MatchLine, MatchLineGeometry, SheetGeometry, ViewFrame, ViewFrameGeometry};
 pub use topology::{Topology, TopologyVertex};
 pub use tin::{TinBoundaryType, TinBreaklineType, TinDefinition, TinLines, TinOperation, TinSurface, TinTriangle, TinVertex};
@@ -1847,6 +1847,21 @@ impl ArchObject {
             return None;
         }
         self.topology()
+    }
+
+    /// The curve cache a survey figure's class-739 satellite record keeps:
+    /// the figure's cached vertices (each with its outgoing segment's
+    /// bulge), tied to the figure by the record's first body handle. The
+    /// satellite is an ordinary site container, so this is a thin view
+    /// over [`Self::topology`] — the vertices and bulges of its single
+    /// edge (see [`survey::SvFigureCurveCache`]); a container with its
+    /// real multi-edge graph, and every other class, reads `None`.
+    pub fn svfigure_curve_cache(&self) -> Option<SvFigureCurveCache> {
+        if !self.dxf_name.eq_ignore_ascii_case("AECC_FEATURE_STYLE") {
+            return None;
+        }
+        let figure = self.decode().handles.first().copied().filter(|h| *h != 0)?;
+        survey::curve_cache(&self.topology()?, figure)
     }
 
     /// Alignments and feature lines a site container (`AECC_FEATURE_STYLE`)

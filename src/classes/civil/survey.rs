@@ -57,12 +57,31 @@
 //! therefore read verbatim and verified under the shared solved-point
 //! tolerance (user ruling 2026-11-25, amending the D012-1 hold that
 //! predated the completed grammar mapping); nothing is recomputed here.
+//!
+//! ## The curve cache (`AECC_FEATURE_STYLE` satellite records)
+//!
+//! A figure's vertex and bulge cache lives in a satellite record: an
+//! `AECC_FEATURE_STYLE` (class 739) object stored right after the figure in
+//! `AcDb:AcDbObjects`, whose first class-body handle is the figure's
+//! handle. The record is an ordinary site container — the same head (the
+//! key words, the empty elevation-point table, no elements, the
+//! `BL 0x80000001` gate), the same node table, edge area and face list the
+//! container read decodes ([`crate::classes::civil::topology`]) — holding
+//! the figure at display-cache size: its traverse as the single edge, the
+//! nodes carrying the PIs' x/y/z, the arc bulges on the edge's `kind 1`
+//! vertices. There is no second reader: the cache accessor is a thin view
+//! over that grammar (review finding on the first shipped form, which
+//! re-implemented it). The curved figure the seven live values are known
+//! from (the `CURVED-CAPTURE-1` figure of the 2026-11-27 svfig capture
+//! drawing, read DB-detached 2026-11-29) reads through the same path; a
+//! closed edge ends with the copy of its first vertex, as in any container.
 
 use crate::classes::arch::polyline_from_type6;
 use crate::entities::{ProxyGraphicRecord, ProxyGraphics};
 use crate::types::Vector3;
 
 use super::bits::Bits;
+use super::topology::Topology;
 
 /// A survey figure (`AECC_SVFIGURE`) of a survey network: the figure a
 /// survey point chain draws, named by its figure name.
@@ -106,6 +125,51 @@ pub(super) fn figure(strings: &[String]) -> Option<SurveyFigure> {
 /// string.
 pub(super) fn network_name(strings: &[String]) -> Option<String> {
     strings.get(2).filter(|s| !s.is_empty()).cloned()
+}
+
+/// The curve cache a survey figure's class-739 satellite record
+/// (`AECC_FEATURE_STYLE`) keeps: the figure's cached polyline vertices
+/// with the bulge of each vertex's outgoing segment, tied to the figure by
+/// the record's first class-body handle. A straight vertex's bulge is
+/// 0.0; an arc's bulge (`tan(sweep / 4)`, negative clockwise) is exact.
+///
+/// The cached values are bit for bit the live application's `BaseCurve`
+/// PIs and `Bulge` where the two are recorded together (the capture's
+/// `CURVED-CAPTURE-1`: three PIs and the −0.9486951482765585 arc at vertex
+/// 1, read DB-detached 2026-11-29; the arc re-derives the live radius and
+/// center to the solved-point tolerance). See the [module](self)
+/// documentation: the record is an ordinary site container and this is a
+/// view over [`crate::classes::civil::Topology`], not a second decoder.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct SvFigureCurveCache {
+    /// Handle of the figure (`AECC_SVFIGURE`) the cache belongs to.
+    pub figure: u64,
+    /// The cached vertices, in the edge's traverse order (a closed edge
+    /// repeats its first vertex once at the end), exact — the node table's
+    /// `BD x, BD y, BD z` values.
+    pub vertices: Vec<Vector3>,
+    /// Per vertex, the bulge of the segment that starts there, 0.0 on
+    /// straight segments — exact.
+    pub bulges: Vec<f64>,
+}
+
+/// The figure cache of a survey figure's satellite record: the single edge
+/// of the container grammar's topology (see the [module](self)
+/// documentation). `None` unless the record decodes as a topology with
+/// exactly one edge — a site container keeps its real graph, and a record
+/// that is no container at all never reaches here.
+pub(super) fn curve_cache(topology: &Topology, figure: u64) -> Option<SvFigureCurveCache> {
+    (topology.edges.len() == 1).then_some(())?;
+    let edge = &topology.edges[0];
+    Some(SvFigureCurveCache {
+        figure,
+        vertices: edge
+            .iter()
+            .map(|v| Vector3::new(v.point.x, v.point.y, v.z))
+            .collect(),
+        bulges: edge.iter().map(|v| v.bulge).collect(),
+    })
 }
 
 /// Geometry a survey figure record holds: the traverse vertices its class
