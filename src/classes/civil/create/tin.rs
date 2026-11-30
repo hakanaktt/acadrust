@@ -109,6 +109,23 @@ impl Triangulation {
     }
 }
 
+/// The drawing's default surface style (see [`default_style`]); `None` in
+/// a drawing without a surface style collection.
+pub fn default_surface_style(doc: &CadDocument) -> Option<Handle> {
+    default_style(doc).map(Handle::new)
+}
+
+/// What a new surface shows besides its geometry.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SurfaceProperties {
+    pub name: String,
+    pub description: String,
+    /// The surface style; the drawing's default surface style when `None`.
+    pub style: Option<Handle>,
+    /// The layer, which must exist; layer "0" when `None`.
+    pub layer: Option<String>,
+}
+
 /// The drawing's default surface style: the first style of the style
 /// tree's surface style collection.
 pub(super) fn default_style(doc: &CadDocument) -> Option<u64> {
@@ -324,7 +341,7 @@ fn write_operation(w: &mut DwgMergedWriter, operation: &TinOperation, guid: [u8;
 /// texts: "", "", the definitions' names, name, "", ""
 /// ```
 #[allow(clippy::too_many_arguments)]
-pub(super) fn write_surface(doc: &mut CadDocument, common: EntityCommon, name: &str, definitions: &[TinDefinition], auto_rebuild: bool, tin: &Triangulation, hidden: &[bool], snapshot: Option<(&Triangulation, &[bool])>, style: u64) -> Result<Handle, DxfError> {
+pub(super) fn write_surface(doc: &mut CadDocument, common: EntityCommon, name: &str, description: &str, definitions: &[TinDefinition], auto_rebuild: bool, tin: &Triangulation, hidden: &[bool], snapshot: Option<(&Triangulation, &[bool])>, style: u64) -> Result<Handle, DxfError> {
     let byte = |w: &mut DwgMergedWriter, v: u8| bits(w, &format!("{v:08b}"));
     let seed = common.handle.value() ^ tin.vertices.len() as u64;
     let triangulation = |w: &mut DwgMergedWriter, tin: &Triangulation, hidden: &[bool]| {
@@ -368,7 +385,8 @@ pub(super) fn write_surface(doc: &mut CadDocument, common: EntityCommon, name: &
     refs.extend([hard_pointer(0), hard_pointer(style)]);
     let mut strings = vec![String::new(), String::new()];
     strings.extend(definitions.iter().flat_map(|d| d.texts.iter().cloned()));
-    strings.extend([name.to_string(), String::new(), String::new()]);
+    // The name, the description and one empty text.
+    strings.extend([name.to_string(), description.to_string(), String::new()]);
     put_entity(
         doc,
         "AECC_TIN_SURFACE",
@@ -557,6 +575,75 @@ fn mark_hidden(tin: &mut Triangulation, hidden: &mut [bool], tris: &[[Vector3; 3
 /// an imported surface, whose hidden regions are the triangles its
 /// engine's triangulation adds over the imported data's own face list.
 pub fn add_tin_surface_with_hidden(doc: &mut CadDocument, name: &str, definitions: &[TinDefinition], auto_rebuild: bool, layer: Option<&str>, hidden_tris: &[[Vector3; 3]]) -> Result<Handle, DxfError> {
+    let props = SurfaceProperties { name: name.into(), layer: layer.map(String::from), ..SurfaceProperties::default() };
+    add_surface(doc, &props, definitions, auto_rebuild, hidden_tris)
+}
+
+/// Adds a TIN surface built from `definitions` (as
+/// [`add_tin_surface_with`]) with the name, description, style and layer
+/// of `props`. Without definitions it is the empty surface's shell (see
+/// [`add_empty_tin_surface`]).
+pub fn add_tin_surface_with_properties(doc: &mut CadDocument, props: &SurfaceProperties, definitions: &[TinDefinition], auto_rebuild: bool) -> Result<Handle, DxfError> {
+    add_surface(doc, props, definitions, auto_rebuild, &[])
+}
+
+/// Adds a static TIN surface that keeps a copy of `source`'s
+/// triangulation: one snapshot definition (kind 40, value 0) whose
+/// snapshot and the surface's own triangulation are both the copy, as the
+/// application writes a surface extracted from a corridor surface. The
+/// copy keeps every vertex and every triangle not deleted, the hidden ones
+/// hidden; `source` needs its four bounding corners and a triangle.
+pub fn add_tin_surface_copy(doc: &mut CadDocument, props: &SurfaceProperties, source: &crate::classes::civil::TinSurface) -> Result<Handle, DxfError> {
+    // The corners first, as the writer stores them.
+    let corners: Vec<usize> = source.corners.iter().map(|c| *c as usize).collect();
+    if corners.iter().any(|c| *c >= source.vertices.len()) {
+        return Err(invalid("the source surface has no bounding corners"));
+    }
+    let order: Vec<usize> = corners.iter().copied().chain((0..source.vertices.len()).filter(|v| !corners.contains(v))).collect();
+    let mut at = vec![0usize; source.vertices.len()];
+    for (new, old) in order.iter().enumerate() {
+        at[*old] = new;
+    }
+    let mut tin = Triangulation { vertices: order.iter().map(|v| source.vertices[*v].position).collect(), triangles: Vec::new() };
+    let mut hidden = Vec::new();
+    for t in &source.triangles {
+        // A deleted triangle keeps no vertices.
+        if t.vertices.iter().any(|v| *v as usize >= source.vertices.len()) {
+            continue;
+        }
+        tin.triangles.push(t.vertices.map(|v| at[v as usize]));
+        hidden.push(!t.is_visible());
+    }
+    if tin.triangles.is_empty() {
+        return Err(invalid("the source surface has no triangles"));
+    }
+    let snapshot = [TinDefinition { operation: TinOperation::Kind40(0), id: [0; 16], texts: Vec::new(), sources: Vec::new() }];
+    let (common, style) = surface_common(doc, props)?;
+    write_surface(doc, common, &props.name, &props.description, &snapshot, false, &tin, &hidden, Some((&tin, &hidden)), style)
+}
+
+/// The new surface's entity data (handle, owner, layer) and its style.
+fn surface_common(doc: &mut CadDocument, props: &SurfaceProperties) -> Result<(EntityCommon, u64), DxfError> {
+    let layer = props.layer.as_deref().unwrap_or("0");
+    let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
+    if default_style(doc).is_none() {
+        ensure_surface_tree(doc)?;
+    }
+    let style = match props.style {
+        Some(h) => h.value(),
+        None => default_style(doc).ok_or_else(|| invalid("drawing has no surface styles"))?,
+    };
+    let common = EntityCommon {
+        handle: doc.allocate_handle(),
+        owner_handle: doc.header.model_space_block_handle,
+        layer: layer.into(),
+        layer_handle: Some(layer_handle),
+        ..EntityCommon::default()
+    };
+    Ok((common, style))
+}
+
+fn add_surface(doc: &mut CadDocument, props: &SurfaceProperties, definitions: &[TinDefinition], auto_rebuild: bool, hidden_tris: &[[Vector3; 3]]) -> Result<Handle, DxfError> {
     if definitions.len() > 31 {
         return Err(invalid("a surface holds at most 31 definitions"));
     }
@@ -607,20 +694,8 @@ pub fn add_tin_surface_with_hidden(doc: &mut CadDocument, name: &str, definition
         }
         _ => return Err(invalid("a surface holds one snapshot")),
     };
-    let layer = layer.unwrap_or("0");
-    let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
-    if default_style(doc).is_none() {
-        ensure_surface_tree(doc)?;
-    }
-    let style = default_style(doc).ok_or_else(|| invalid("drawing has no surface styles"))?;
-    let common = EntityCommon {
-        handle: doc.allocate_handle(),
-        owner_handle: doc.header.model_space_block_handle,
-        layer: layer.into(),
-        layer_handle: Some(layer_handle),
-        ..EntityCommon::default()
-    };
-    write_surface(doc, common, name, definitions, auto_rebuild, &tin, &hidden, snapshot.as_ref().map(|(t, h)| (t, h.as_slice())), style)
+    let (common, style) = surface_common(doc, props)?;
+    write_surface(doc, common, &props.name, &props.description, definitions, auto_rebuild, &tin, &hidden, snapshot.as_ref().map(|(t, h)| (t, h.as_slice())), style)
 }
 
 #[cfg(test)]
@@ -694,6 +769,45 @@ mod tests {
         let drawn: Vec<_> = tin.visible_triangles().collect();
         assert_eq!(drawn.len(), 1);
         assert!(pts.iter().all(|p| drawn[0].contains(p)));
+    }
+
+    #[test]
+    fn properties_and_copies_round_trip() {
+        let mut doc = drawing();
+        let pts = [Vector3::new(0.0, 0.0, 0.0), Vector3::new(10.0, 0.0, 1.0), Vector3::new(0.0, 10.0, 2.0), Vector3::new(10.0, 10.0, 3.0)];
+        let defs = [TinDefinition { operation: TinOperation::AddPoints(pts.to_vec()), id: [0; 16], texts: Vec::new(), sources: Vec::new() }];
+        let props = SurfaceProperties { name: "EG".into(), description: "Existing ground".into(), ..SurfaceProperties::default() };
+        let h = add_tin_surface_with_properties(&mut doc, &props, &defs, false).unwrap();
+        let empty = add_tin_surface_with_properties(&mut doc, &SurfaceProperties { name: "E".into(), description: "Description".into(), ..props.clone() }, &[], false).unwrap();
+        let read = |doc: &CadDocument, h: Handle| {
+            let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(h) else { panic!() };
+            let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+            a.clone()
+        };
+        let source = read(&doc, h).tin_surface().unwrap();
+        let copy = add_tin_surface_copy(&mut doc, &SurfaceProperties { name: "EG (1)".into(), ..SurfaceProperties::default() }, &source).unwrap();
+        let path = std::env::temp_dir().join(format!("civil-tin-props-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        let _ = std::fs::remove_file(&path);
+        let a = read(&back, h);
+        assert_eq!(a.surface_name().as_deref(), Some("EG"));
+        assert_eq!(a.decode().strings[3], "Existing ground");
+        assert_eq!(read(&back, empty).decode().strings, ["", "", "E", "Description", ""]);
+        let c = read(&back, copy);
+        let (defs, auto) = c.tin_definitions().unwrap();
+        assert!(!auto);
+        assert_eq!(defs.len(), 1);
+        assert!(matches!(defs[0].operation, TinOperation::Kind40(0)));
+        let (tin, snap) = (c.tin_surface().unwrap(), c.tin_snapshot().unwrap());
+        assert_eq!(tin.vertices.len(), source.vertices.len());
+        assert_eq!(snap.triangles.len(), source.triangles.len());
+        let mut drawn: Vec<_> = tin.visible_triangles().collect();
+        let mut want: Vec<_> = source.visible_triangles().collect();
+        let key = |t: &[Vector3; 3]| { let mut k: Vec<_> = t.iter().map(|p| (p.x.to_bits(), p.y.to_bits())).collect(); k.sort(); k };
+        drawn.sort_by_key(key);
+        want.sort_by_key(key);
+        assert_eq!(drawn, want);
     }
 
     #[test]
