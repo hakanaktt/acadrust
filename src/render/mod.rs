@@ -119,6 +119,15 @@ pub struct CompileOptions {
     /// should ask for an explicit, finer value. Some surfaces refine further
     /// on their own, so a coarser request does not always mean fewer facets.
     pub chord_tolerance: Option<f64>,
+    /// Compile entities whose layer is off or frozen in the drawing, instead
+    /// of reporting them as skipped. Their `Style::layer` still names the
+    /// layer, so a viewer can toggle it without recompiling.
+    ///
+    /// This only bypasses the drawing-wide off/frozen state, including for
+    /// entities that inherit the layer from an insert. A layer frozen in a
+    /// specific viewport is still honored inside that viewport, and
+    /// entities flagged invisible are still dropped. Defaults to `false`.
+    pub include_hidden_layers: bool,
 }
 
 impl Default for CompileOptions {
@@ -132,6 +141,7 @@ impl Default for CompileOptions {
             space: DisplaySpace::Model,
             solid_style: SolidStyle::ShadedWithEdges,
             chord_tolerance: None,
+            include_hidden_layers: false,
         }
     }
 }
