@@ -2,9 +2,7 @@
 //! the application stores against a SQLite survey database (the 2026-11-27
 //! svfig capture's app-written records: TESTFIG1, state1.dwg `0x2647`, and
 //! LONG-NAME-CAPTURE-…, captures.dwg `0x2643`; the 2D record of CURVED-
-//! CAPTURE-1 `0x2654` pins the same class stream — the arc lives only in
-//! the application's object model, so a written figure is straight by
-//! construction). The record:
+//! CAPTURE-1 `0x2654` pins the same class stream). The record:
 //!
 //! * the class stream opens with the shared civil head, written here as
 //!   the fields every app-written record carries: `BL 80, 0, 80, 80, 0`,
@@ -81,6 +79,52 @@
 //! svfig capture's `state1.dwg` and `captures.dwg`); without the
 //! variable those tests return and the synthetic fixtures carry the
 //! grammar.
+//! # The curved variant
+//!
+//! A figure the survey database no longer backs keeps its arc in a
+//! satellite record: an `AECC_FEATURE_STYLE` (class 739) object stored
+//! right after the figure, whose first class-body handle is the figure's.
+//! The capture's CURVED-CAPTURE-1 pair pins the association on both sides:
+//! the satellite's first handle is the figure, and the figure's two
+//! display-style slots point at the satellite — the display cache is the
+//! satellite. [`add_survey_figure_curved`] writes both records: the figure
+//! in the same straight 2D form over the curve's PIs (the traverse keeps
+//! the PIs and the closure repeat — the capture's curved figure's own 2D
+//! record is exactly this), then the satellite carrying the whole curve
+//! inside the recorded class body (see the survey module's curve-cache
+//! documentation for the recorded form — the record the writer reproduces
+//! bit for bit over the typed PIs and bulge):
+//!
+//! ```text
+//! [129-bit head][00][RD v0.x][00][RD v0.y][15-bit run]
+//!               [00][RD v1.x][00][RD v1.y][15-bit run]
+//!               [00][RD v2.x][00][RD v2.y][225-bit run]
+//!               [00][RD bulge][358-bit tail]
+//! ```
+//!
+//! The head's first 18 bits are the version bit-short every object
+//! record opens with; the remaining 111 bits and the three unnamed runs
+//! are pinned constants — byte-identical across the satellite family (the
+//! corpus's straight-cache satellites and the capture's curve cache; the
+//! recorded create-form precedent). The typed fields are the seven cached
+//! doubles and the references: the satellite's first handle is the figure
+//! (the reader's anchor), the owner and the third soft reference are the
+//! site face, and the figure's display-style slots are the satellite's
+//! handle. The recorded record's sixth soft slot names a grading-linked
+//! record of the source figure alone and is written as the null handle.
+//! The style's per-drawing display-component layers — the trailing run of
+//! hard refs every figure satellite of a drawing keeps (a per-drawing
+//! constant; the curve cache 0x2653 and the straight cache 0x1E27 of the
+//! capture drawing carry it record-identical) — are donated from the
+//! context donor's own satellite (the same one-donor rule the
+//! survey-database context head follows), and the write refuses on a
+//! drawing whose figure satellite carries no such block: the forensic
+//! round on the 2/2-crashing curved_a.dwg localized the host fault to
+//! the written satellite and this block was its only substantive delta
+//! against the know-good file class. The satellite takes the handle right
+//! after the figure's: the codec serializes objects in handle order, so
+//! the pair keeps the recorded adjacency (the satellite record immediately
+//! after the figure's).
 
 use super::stormwater::graphic_image;
 use super::support::*;
@@ -112,6 +156,25 @@ const GRAPHIC_WORD: &str = "AeccDbSvFigure (AeccSurvey130)";
 /// The graphic rectangle's inset from the bbox's low corner, in drawing
 /// units (the capture's records: the origin sits 0.1 past the low corner).
 const GRAPHIC_INSET: f64 = 0.1;
+/// The curve-cache satellite's class head after its opening version
+/// bit-short: the recorded 129-bit head word's remaining 111 bits (see
+/// [`add_survey_figure_curved`]). Pinned at the family's recorded value —
+/// byte-identical on the corpus's straight-cache satellites and the
+/// capture's curve cache (the 2026-11-27 svfig capture's CURVED-CAPTURE-1
+/// satellite, read DB-detached 2026-11-29).
+const SATELLITE_HEAD_TAIL: &str = "101010010010000001110100100000001100100000001100000000001000000000000000010000000010000010001000000110100000001";
+/// The satellite's first unnamed 15-bit run (between v0.y and v1.x), at
+/// its recorded value.
+const SATELLITE_RUN_1: &str = "100100100000010";
+/// The satellite's second unnamed 15-bit run (between v1.y and v2.x), at
+/// its recorded value.
+const SATELLITE_RUN_2: &str = "100100100000011";
+/// The satellite's unnamed 225-bit run (between v2.y and the bulge), at
+/// its recorded value.
+const SATELLITE_RUN_225: &str = "100101001000000100100000001100100000001000011000100000000000000010000000001000000111010000001001000001000000000000000000001000000010100000001010000001001000000010000010010000010000000111100000001010000001001000000010100000010";
+/// The satellite's unnamed 358-bit tail (after the bulge), at its
+/// recorded value.
+const SATELLITE_TAIL_358: &str = "1010000000001000001000000000000000000001000000110100000001010000001010101010010000001101000000100100000001010000000101000011100100000001010000000101000000010100000010010000001001000011100100000001010000001101000000010100010010010000000101000000010100000001010000000101000000010100000001010000000101000000010100000001010000000101000000010100000001101010101010";
 
 /// Rounds a double's mantissa to the nearest multiple of 256 ulps (ties
 /// up): the quantization the application's display path applies and the
@@ -213,21 +276,11 @@ pub fn add_survey_figure(
             "a survey figure needs a name, a site and three or more finite vertices",
         ));
     }
-    let is_parcel_face = match doc.get_entity(site_face) {
-        Some(EntityType::Extended(x)) => matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PARCEL"),
-        _ => object(doc, site_face).is_some_and(|o| o.dxf_name == "AECC_PARCEL"),
-    };
-    if !is_parcel_face {
-        return Err(invalid("the site face is not a parcel face record"));
-    }
+    check_references(doc, site_face, figure_style)?;
     object(doc, display_style)
         .filter(|o| o.dxf_name == "AECC_FEATURE_STYLE")
         .map(|_| ())
         .ok_or_else(|| invalid("the display style is not a feature style record"))?;
-    object(doc, figure_style)
-        .filter(|o| o.dxf_name == "AECC_SVFIGURE_STYLE")
-        .map(|_| ())
-        .ok_or_else(|| invalid("the figure style is not a survey figure style record"))?;
     let donor = context_donor(doc).ok_or_else(|| {
         invalid(
             "the drawing has no straight-2D survey figure to carry the record's survey-database context: a survey figure joins the drawing's own survey database, and the record keeps the database's id nowhere else",
@@ -236,9 +289,159 @@ pub fn add_survey_figure(
     let context = context_bits(doc, donor)
         .ok_or_else(|| invalid("the drawing's survey figure record has no readable context head"))?;
     let handle = doc.allocate_handle();
+    let mut traverse = vertices.to_vec();
+    traverse.push(vertices[0]); // the closure repeat of the first vertex
+    write_figure_record(
+        doc, handle, &context, name, site, &traverse, display_style, figure_style, site_face, layer,
+    )
+}
+
+/// Adds a closed curved survey figure `name` on survey site `site` over
+/// the curve's three PIs `pis` with the arc's `bulge` (the bulge at vertex
+/// 1 — the arc sits on the v1→v2 segment, as the recorded model keeps it),
+/// returning the figure's and the curve-cache satellite's handles. The
+/// figure record is the same straight 2D form [`add_survey_figure`]
+/// writes, over the PIs and their closure repeat — the capture's curved
+/// figure's own 2D record is exactly this form — and the curve itself
+/// lives in the `AECC_FEATURE_STYLE` satellite written right after it:
+/// the recorded class body over the pinned head and runs with
+/// the typed PIs and bulge, the figure's handle as the record's first
+/// reference, the site face as owner and third reference, the two
+/// display-style slots of the figure's own record pointing at the
+/// satellite (the association the capture's pair pins on both sides — see
+/// the [module](self) documentation), and the drawing's own
+/// display-component layer block donated by the context donor's satellite
+/// (the block whose absence crashed the host on curved_a.dwg). The
+/// drawing must carry a
+/// straight-2D figure to donate the survey-database context, as for the
+/// straight writer. `layer` (layer "0" when `None`) must exist; the
+/// figure style must be a survey figure style record.
+#[allow(clippy::too_many_arguments)]
+pub fn add_survey_figure_curved(
+    doc: &mut CadDocument,
+    site_face: Handle,
+    figure_style: Handle,
+    name: &str,
+    site: &str,
+    pis: &[(f64, f64)],
+    bulge: f64,
+    layer: Option<&str>,
+) -> Result<(Handle, Handle), DxfError> {
+    let finite = pis.iter().all(|p| p.0.is_finite() && p.1.is_finite()) && bulge.is_finite();
+    if name.is_empty() || site.is_empty() || pis.len() != 3 || !finite || bulge == 0.0 {
+        return Err(invalid(
+            "a curved survey figure needs a name, a site, exactly three finite PIs and a non-zero finite bulge",
+        ));
+    }
+    check_references(doc, site_face, figure_style)?;
+    let donor = context_donor(doc).ok_or_else(|| {
+        invalid(
+            "the drawing has no straight-2D survey figure to carry the record's survey-database context: a survey figure joins the drawing's own survey database, and the record keeps the database's id nowhere else",
+        )
+    })?;
+    let context = context_bits(doc, donor)
+        .ok_or_else(|| invalid("the drawing's survey figure record has no readable context head"))?;
+    // the display-component layer block every figure satellite of the
+    // drawing carries (a per-drawing constant; see
+    // [`display_component_layers`]) — donated by the context donor's own
+    // satellite, the same one-donor rule the survey-database context head
+    // follows
+    let display_donor = figure_display_satellite(doc, donor).ok_or_else(|| {
+        invalid(
+            "the drawing's own straight-2D survey figure keeps no display-style satellite record to donate the curve cache's display-component layer block",
+        )
+    })?;
+    let display_layers = display_component_layers(doc, display_donor).ok_or_else(|| {
+        invalid(
+            "the drawing's own figure satellite carries no display-component layer block to donate: every figure satellite of a drawing keeps the same trailing hard layer refs, and the application's loader expects them on written satellites",
+        )
+    })?;
+    let handle = doc.allocate_handle();
+    let satellite = doc.allocate_handle();
+    let mut traverse = pis.to_vec();
+    traverse.push(pis[0]); // the closure repeat of the first PI
+    write_figure_record(
+        doc, handle, &context, name, site, &traverse, satellite, figure_style, site_face, layer,
+    )?;
+    write_curve_cache_satellite(doc, satellite, handle, site_face, pis, bulge, &display_layers)?;
+    Ok((handle, satellite))
+}
+
+/// A figure record's class-739 satellite (its display-style slot): the
+/// second reference in the record's handle stream (a hard pointer — the
+/// recorded association).
+fn figure_display_satellite(doc: &CadDocument, figure: Handle) -> Option<Handle> {
+    let EntityType::Extended(x) = doc.get_entity(figure)? else { return None };
+    let ExtendedEntityData::Arch(a) = &x.data else { return None };
+    let (value, kind) = *a.typed_handles().get(1)?;
+    (kind == 5).then_some(Handle::new(value))
+}
+
+/// The display-component layer block of the drawing's own figure
+/// satellites: the trailing run of hard pointers in a figure-linked
+/// class-739 satellite's references. The block is a per-drawing constant —
+/// every figure satellite of the capture drawing carries the same 18
+/// layer refs in the same order (verified record-exact on the curve
+/// cache 0x2653 and the straight cache 0x1E27 alike) — and the
+/// application's loader expects it on written satellites too: the
+/// crashed curved_a.dwg (2/2 host crashes at open) is record-identical
+/// to the know-good adopt_c.dwg except for the written satellite, whose
+/// only substantive deltas were this missing block.
+fn display_component_layers(doc: &CadDocument, satellite: Handle) -> Option<Vec<u64>> {
+    let object = object(doc, satellite)?;
+    let mut block: Vec<u64> = Vec::new();
+    for (value, kind) in object.typed_handles().into_iter().rev() {
+        if kind != 5 {
+            break;
+        }
+        block.push(value);
+    }
+    block.reverse();
+    (!block.is_empty()).then_some(block)
+}
+
+/// The references both figure forms keep: the site face (a parcel face
+/// record) and the figure style (a survey figure style record).
+fn check_references(
+    doc: &CadDocument,
+    site_face: Handle,
+    figure_style: Handle,
+) -> Result<(), DxfError> {
+    let is_parcel_face = match doc.get_entity(site_face) {
+        Some(EntityType::Extended(x)) => matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PARCEL"),
+        _ => object(doc, site_face).is_some_and(|o| o.dxf_name == "AECC_PARCEL"),
+    };
+    if !is_parcel_face {
+        return Err(invalid("the site face is not a parcel face record"));
+    }
+    object(doc, figure_style)
+        .filter(|o| o.dxf_name == "AECC_SVFIGURE_STYLE")
+        .map(|_| ())
+        .ok_or_else(|| invalid("the figure style is not a survey figure style record"))?;
+    Ok(())
+}
+
+/// Writes the straight 2D figure record over `traverse` (the vertices in
+/// cache order, the closure repeat last) at the pre-allocated `handle`,
+/// with `display` in the record's two display-style slots (the capture's
+/// records point them at the figure's class-739 satellite).
+#[allow(clippy::too_many_arguments)]
+fn write_figure_record(
+    doc: &mut CadDocument,
+    handle: Handle,
+    context: &str,
+    name: &str,
+    site: &str,
+    traverse: &[(f64, f64)],
+    display: Handle,
+    figure_style: Handle,
+    site_face: Handle,
+    layer: Option<&str>,
+) -> Result<Handle, DxfError> {
+    let n = traverse.len();
     let layer = layer.unwrap_or("0");
     let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
-    let (min_x, min_y, max_x, max_y) = vertices.iter().fold(
+    let (min_x, min_y, max_x, max_y) = traverse.iter().fold(
         (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
         |(a, b, c, d), p| (a.min(p.0), b.min(p.1), c.max(p.0), d.max(p.1)),
     );
@@ -290,16 +493,16 @@ pub fn add_survey_figure(
             bits(w, "11");
             // the app-owned context: the survey database's id and the
             // per-figure block, carried from the drawing's own figure
-            bits(w, &context);
+            bits(w, context);
             // the straight form's head tail: eight 0x18 bytes, a single
-            // 0 bit, then the count word — a BL (vertices + 1, the
-            // closure repeat included), byte form to 255 and the long
-            // form beyond
+            // 0 bit, then the count word — a BL (the traverse's entries
+            // including the closure repeat), byte form to 255 and the
+            // long form beyond
             for _ in 0..8 {
                 bits(w, "00011000");
             }
             bits(w, "0");
-            w.write_bit_long(n as i32 + 1);
+            w.write_bit_long(n as i32);
             // the traverse: BD-coded entries — x and y raw behind code
             // 00, z = 0.0 as code 10 — the closure repeat last
             let entry = |w: &mut DwgMergedWriter, p: (f64, f64)| {
@@ -307,17 +510,16 @@ pub fn add_survey_figure(
                 w.write_bit_double(p.1);
                 w.write_bit_double(0.0);
             };
-            for p in vertices {
+            for p in traverse {
                 entry(w, *p);
             }
-            entry(w, vertices[0]);
             bits(w, TRAILER);
         },
         Body {
             refs: vec![
                 soft_pointer(0),
-                hard_pointer(display_style.value()),
-                hard_pointer(display_style.value()),
+                hard_pointer(display.value()),
+                hard_pointer(display.value()),
                 soft_pointer(0),
                 hard_pointer(figure_style.value()),
                 hard_pointer(0),
@@ -330,6 +532,73 @@ pub fn add_survey_figure(
                 name.to_string(),
                 site.to_string(),
             ],
+        },
+    )
+}
+
+/// Writes the curve-cache satellite of the figure at `figure`: the
+/// `AECC_FEATURE_STYLE` record whose class body carries the curve
+/// ([`add_survey_figure_curved`]).
+fn write_curve_cache_satellite(
+    doc: &mut CadDocument,
+    satellite: Handle,
+    figure: Handle,
+    site_face: Handle,
+    pis: &[(f64, f64)],
+    bulge: f64,
+    display_layers: &[u64],
+) -> Result<(), DxfError> {
+    put_object(
+        doc,
+        "AECC_FEATURE_STYLE",
+        satellite,
+        site_face,
+        vec![],
+        |w| {
+            // the recorded 129-bit class head: the version bit-short the
+            // record opens with, then the pinned family word
+            bits(w, SATELLITE_HEAD_TAIL);
+            // three [00][RD x][00][RD y] pairs; the recorded 15-bit runs
+            // close the first two, the recorded 225-bit run the third
+            let pair = |w: &mut DwgMergedWriter, p: (f64, f64)| {
+                bits(w, "00");
+                w.write_raw_double(p.0);
+                bits(w, "00");
+                w.write_raw_double(p.1);
+            };
+            pair(w, pis[0]);
+            bits(w, SATELLITE_RUN_1);
+            pair(w, pis[1]);
+            bits(w, SATELLITE_RUN_2);
+            pair(w, pis[2]);
+            bits(w, SATELLITE_RUN_225);
+            // the bulge, then the recorded 358-bit tail
+            bits(w, "00");
+            w.write_raw_double(bulge);
+            bits(w, SATELLITE_TAIL_358);
+        },
+        Body {
+            refs: vec![
+                // the association: the figure, first (the reader's anchor);
+                // then the recorded stream shape — the site face in the
+                // third and fifth soft slots, the per-record sixth slot
+                // null (nothing in a written drawing determines it; the
+                // recorded record's sixth slot names a grading-linked
+                // record of the source figure alone) — then the drawing's
+                // display-component layer block: the same trailing hard
+                // refs every figure satellite of the drawing keeps, the
+                // block whose absence crashed the host on curved_a.dwg
+                soft_pointer(figure.value()),
+                soft_pointer(0),
+                soft_pointer(site_face.value()),
+                soft_pointer(0),
+                soft_pointer(site_face.value()),
+                soft_pointer(0),
+            ]
+            .into_iter()
+            .chain(display_layers.iter().map(|l| hard_pointer(*l)))
+            .collect(),
+            strings: vec![String::new()],
         },
     )
 }
@@ -525,11 +794,36 @@ mod tests {
         write_donor_ext(doc, face, display, style, "")
     }
 
+    /// A display-style satellite stub carrying `layers` hard refs — the
+    /// drawing-constant display-component block the curved writer donates
+    /// (see [`display_component_layers`]).
+    fn stub_display_satellite(doc: &mut CadDocument, layers: &[Handle]) -> Handle {
+        let handle = doc.allocate_handle();
+        put_object(
+            doc,
+            "AECC_FEATURE_STYLE",
+            handle,
+            Handle::new(0),
+            vec![],
+            |w| w.write_bit_long(0),
+            Body {
+                refs: layers.iter().map(|l| hard_pointer(l.value())).collect(),
+                strings: vec![],
+            },
+        )
+        .unwrap();
+        handle
+    }
+
     fn setup() -> (CadDocument, Handle, Handle, Handle) {
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1032;
         let face = stub_ref(&mut doc, "AECC_PARCEL");
-        let display = stub_ref(&mut doc, "AECC_FEATURE_STYLE");
+        // the display-component layer stubs the donor's satellite carries
+        // (the drawing-constant block the curved writer donates)
+        let l1 = stub_ref(&mut doc, "AECC_FEATURE_STYLE");
+        let l2 = stub_ref(&mut doc, "AECC_FEATURE_STYLE");
+        let display = stub_display_satellite(&mut doc, &[l1, l2]);
         let style = stub_ref(&mut doc, "AECC_SVFIGURE_STYLE");
         write_donor(&mut doc, face, display, style);
         (doc, face, display, style)
@@ -1112,5 +1406,200 @@ mod tests {
         let max_ry = ring.iter().map(|p| p.y).fold(f64::NEG_INFINITY, f64::max);
         assert!(max_rx >= quantize(max_cx) && max_ry >= quantize(max_cy), "the ring covers the PIs");
         assert!(max_rx > quantize(max_cx) || max_ry > quantize(max_cy), "the arc extends the ring past the PIs");
+    /// The written satellite's class body bits (main stream start..end).
+    fn satellite_bits(doc: &CadDocument, satellite: Handle) -> String {
+        let a = match doc.objects.get(&satellite) {
+            Some(crate::objects::ObjectType::Arch(a)) => a,
+            _ => panic!("satellite object"),
+        };
+        let (data, start, end) = a.main_stream().unwrap();
+        (start..end)
+            .map(|i| if data[i / 8] >> (7 - i % 8) & 1 == 1 { '1' } else { '0' })
+            .collect()
+    }
+
+    /// The capture drawing's curve-cache satellite (its cache carries a
+    /// non-zero bulge; the straight-cache satellites' bulges are 0), with
+    /// the seven typed doubles — the curved figure's PIs and the arc's
+    /// bulge — read from the capture record at run time (the
+    /// vendor-content ruling keeps the captured bytes out of the tree;
+    /// the bit-exact comparisons against them run behind
+    /// `ACADRUST_SVFIG_CAPTURES_DIR`).
+    fn capture_curve_inputs(doc: &CadDocument) -> (Handle, Vec<(f64, f64)>, f64) {
+        let (sat, cache) = doc
+            .objects
+            .iter()
+            .find_map(|(h, o)| match o {
+                crate::objects::ObjectType::Arch(a) => a
+                    .svfigure_curve_cache()
+                    .filter(|c| c.bulges.iter().any(|b| *b != 0.0))
+                    .map(|c| (*h, c)),
+                _ => None,
+            })
+            .expect("the capture drawing's curve-cache satellite");
+        let pis: Vec<(f64, f64)> = cache.vertices[..3].iter().map(|p| (p.x, p.y)).collect();
+        assert_eq!(cache.vertices.len(), 4, "the cache's closed traverse is the three PIs + the closure repeat");
+        assert_eq!(cache.bulges, vec![0.0, cache.bulges[1], 0.0, 0.0], "the bulge sits at vertex 1");
+        (sat, pis, cache.bulges[1])
+    }
+
+    /// A made-up bulge for the synthetic curved writes (the recorded
+    /// bulge is a capture value; the figure record is the straight 2D
+    /// form and carries no bulge — only the satellite does).
+    const SYNTH_CURVED_BULGE: f64 = -0.5;
+
+    /// Writing the capture's curved figure over its own PIs and bulge
+    /// reproduces the captured satellite's class body bit for bit, wires
+    /// the pair both ways (the satellite's first handle is the figure, the
+    /// figure's display-style slots are the satellite) and decodes through
+    /// the shipped curve-cache reader.
+    #[test]
+    fn the_curved_writer_reproduces_the_capture_satellite_bit_exact() {
+        let Some(dir) = capture_dir() else { return };
+        let captured = DwgReader::from_file(dir.join("captures.dwg")).unwrap().read().unwrap();
+        let (cap_sat, pis, bulge) = capture_curve_inputs(&captured);
+        let (mut doc, face, _display, style) = setup();
+        let (fig, sat) =
+            add_survey_figure_curved(&mut doc, face, style, "CURVED-NEW", "Survey Site", &pis, bulge, None).unwrap();
+        // the recorded adjacency: the satellite takes the next handle
+        assert_eq!(sat.value(), fig.value() + 1);
+        // the class body is the captured record's, bit for bit
+        assert_eq!(satellite_bits(&doc, sat), satellite_bits(&captured, cap_sat));
+        // the decode: the seven typed values, bit for bit, the figure tie
+        let sat_obj = match doc.objects.get(&sat) {
+            Some(crate::objects::ObjectType::Arch(a)) => a.clone(),
+            _ => panic!("satellite object"),
+        };
+        let cache = sat_obj.svfigure_curve_cache().unwrap();
+        assert_eq!(cache.figure, fig.value());
+        // the closed edge ends with the closing copy of the first vertex
+        let mut expect = pis.clone();
+        expect.push(pis[0]);
+        assert_eq!(cache.vertices.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>(), expect);
+        assert_eq!(cache.bulges, vec![0.0, bulge, 0.0, 0.0]);
+        // the handle stream: the figure first, then the recorded soft
+        // shape over the site face, then the drawing's display-component
+        // layer block (donated from the drawing's own satellite)
+        let refs: Vec<(u64, u8)> = sat_obj.typed_handles();
+        assert_eq!(
+            &refs[..6],
+            &[
+                (fig.value(), 4),
+                (0, 4),
+                (face.value(), 4),
+                (0, 4),
+                (face.value(), 4),
+                (0, 4),
+            ]
+        );
+        let donor_block = match doc.objects.get(&_display) {
+            Some(crate::objects::ObjectType::Arch(a)) => a.typed_handles(),
+            _ => panic!("donor satellite"),
+        };
+        assert!(!donor_block.is_empty());
+        assert_eq!(&refs[6..], &donor_block[..], "the donated display-component block is the drawing's own, hard refs in stream order");
+        assert!(refs[6..].iter().all(|(_, k)| *k == 5));
+        // the figure's record points its display-style slots at the
+        // satellite and keeps the straight 2D form over the PIs
+        let EntityType::Extended(x) = doc.get_entity(fig).unwrap() else { panic!("figure") };
+        let ExtendedEntityData::Arch(a) = &x.data else { panic!("arch") };
+        let fig_refs: Vec<(u64, u8)> = a.typed_handles();
+        assert_eq!(
+            fig_refs,
+            vec![
+                (0, 4),
+                (sat.value(), 5),
+                (sat.value(), 5),
+                (0, 4),
+                (style.value(), 5),
+                (0, 5), // the app's records keep a hard null here (pinned)
+                (face.value(), 5)
+            ]
+        );
+        let g = a.survey_figure_geometry().unwrap();
+        let mut expect: Vec<(f64, f64)> = pis.clone();
+        expect.push(expect[0]); // the closure repeat
+        assert_eq!(g.vertices.iter().map(|v| (v.x, v.y)).collect::<Vec<_>>(), expect);
+    }
+
+    /// The curved figure's class stream is the straight 2D form over the
+    /// PIs: identical to what the straight writer emits over the same
+    /// traverse with the same context donor (the same survey database).
+    #[test]
+    fn the_curved_figure_record_is_the_straight_2d_form_over_the_pis() {
+        let (mut doc, face, display, style) = setup();
+        let (fig, _sat) =
+            add_survey_figure_curved(&mut doc, face, style, "CURVED-NEW", "Survey Site", &SYNTH_CURVED_PIS, SYNTH_CURVED_BULGE, None).unwrap();
+        let straight = add_survey_figure(&mut doc, face, display, style, "STRAIGHT-TWIN", "Survey Site", &SYNTH_CURVED_PIS, None).unwrap();
+        assert_eq!(stream_of(&doc, fig), stream_of(&doc, straight));
+        // the frame closes for the 134-bit stride with the synthetic
+        // curved stream's four entries (three PIs + the closure); the
+        // shared head through the per-figure block's start is the
+        // synthetic curved record's own
+        let stream = stream_of(&doc, fig);
+        assert_eq!(stream.len(), SYNTH_CURVED_STREAM.len());
+        assert_eq!(&stream[..355], &SYNTH_CURVED_STREAM[..355]);
+    }
+
+    /// The written pair survives a save/reopen: the satellite decodes
+    /// through the shipped reader with its class body bit-identical, the
+    /// figure with its traverse.
+    #[test]
+    fn the_written_pair_survives_a_save_reopen() {
+        let (mut doc, face, _display, style) = setup();
+        let (fig, sat) =
+            add_survey_figure_curved(&mut doc, face, style, "CURVED-NEW", "Survey Site", &SYNTH_CURVED_PIS, SYNTH_CURVED_BULGE, None).unwrap();
+        let before = satellite_bits(&doc, sat);
+        let path = std::env::temp_dir().join(format!("civil-svfig-curved-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(satellite_bits(&back, sat), before, "the satellite class body survives");
+        let sat_obj = match back.objects.get(&sat) {
+            Some(crate::objects::ObjectType::Arch(a)) => a.clone(),
+            _ => panic!("satellite object"),
+        };
+        let cache = sat_obj.svfigure_curve_cache().unwrap();
+        assert_eq!(cache.figure, fig.value());
+        assert_eq!(cache.bulges, vec![0.0, SYNTH_CURVED_BULGE, 0.0, 0.0]);
+        let EntityType::Extended(x) = back.get_entity(fig).unwrap() else { panic!("figure") };
+        let ExtendedEntityData::Arch(a) = &x.data else { panic!("arch") };
+        let f = a.survey_figure().unwrap();
+        assert_eq!((f.name.as_str(), f.site.as_str()), ("CURVED-NEW", "Survey Site"));
+    }
+
+    #[test]
+    fn the_curved_writer_refuses_bad_inputs() {
+        let (mut doc, face, _display, style) = setup();
+        let pis = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)];
+        assert!(add_survey_figure_curved(&mut doc, face, style, "", "S", &pis, 1.0, None).is_err());
+        assert!(add_survey_figure_curved(&mut doc, face, style, "F", "", &pis, 1.0, None).is_err());
+        assert!(add_survey_figure_curved(&mut doc, face, style, "F", "S", &pis[..2], 1.0, None).is_err());
+        assert!(add_survey_figure_curved(&mut doc, face, style, "F", "S", &pis, 0.0, None).is_err());
+        assert!(add_survey_figure_curved(&mut doc, face, style, "F", "S", &[(0.0, 0.0), (f64::NAN, 0.0), (1.0, 1.0)], 1.0, None).is_err());
+        assert!(add_survey_figure_curved(&mut doc, face, style, "F", "S", &pis, f64::INFINITY, None).is_err());
+        assert!(add_survey_figure_curved(&mut doc, face, Handle::new(0xdead), "F", "S", &pis, 1.0, None).is_err());
+        assert!(add_survey_figure_curved(&mut doc, face, face, "F", "S", &pis, 1.0, None).is_err());
+        assert!(add_survey_figure_curved(&mut doc, face, style, "F", "S", &pis, 1.0, Some("nope")).is_err());
+        // a drawing without a context donor is refused, as for the
+        // straight writer
+        let mut bare = CadDocument::new();
+        bare.version = DxfVersion::AC1032;
+        let f2 = stub_ref(&mut bare, "AECC_PARCEL");
+        let _d2 = stub_ref(&mut bare, "AECC_FEATURE_STYLE");
+        let s2 = stub_ref(&mut bare, "AECC_SVFIGURE_STYLE");
+        let err = add_survey_figure_curved(&mut bare, f2, s2, "F", "S", &pis, 1.0, None).unwrap_err();
+        assert!(err.to_string().contains("no straight-2D survey figure"), "{err}");
+        // a drawing whose donor's satellite carries no display-component
+        // layer block is refused (the block the crashed curved_a.dwg
+        // lacked is not invented)
+        let mut blind = CadDocument::new();
+        blind.version = DxfVersion::AC1032;
+        let f3 = stub_ref(&mut blind, "AECC_PARCEL");
+        let d3 = stub_ref(&mut blind, "AECC_FEATURE_STYLE");
+        let s3 = stub_ref(&mut blind, "AECC_SVFIGURE_STYLE");
+        write_donor(&mut blind, f3, d3, s3);
+        let err = add_survey_figure_curved(&mut blind, f3, s3, "F", "S", &pis, 1.0, None).unwrap_err();
+        assert!(err.to_string().contains("display-component layer block"), "{err}");
     }
 }
