@@ -34,8 +34,10 @@ mod build;
 mod expr;
 mod layout;
 mod xaml;
-mod xml;
 mod zip;
+
+/// The XML reader the package parts share with the part catalogs.
+pub(crate) mod xml;
 
 pub use build::{EDITOR_NAMESPACES, EDITOR_PRODUCT, EDITOR_VERSION, EDITOR_VERSION_NUMBER, chain, link, new_part_name, parameter_double, parameter_grade, parameter_side, parameter_slope, point_delta, point_slope, shape, PointTargets};
 pub use layout::{layout, PktLayout, PktLayoutLink, PktLayoutPoint, PktLayoutShape, PktSide, PktValue};

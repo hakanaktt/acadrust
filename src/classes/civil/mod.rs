@@ -17,6 +17,7 @@ mod grading;
 mod intersection;
 mod labels;
 mod label_style;
+pub mod partcatalog;
 mod section_bands;
 mod network;
 mod parameters;
