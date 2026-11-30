@@ -155,6 +155,18 @@ pub(super) fn geometry(
     Some(SurveyFigureGeometry { vertices, min_elevation, max_elevation })
 }
 
+/// Whether the class stream is the straight 2D traverse form: the 2D
+/// frame closes exactly and its count word confirms the division, and no
+/// 3D form claims the stream (the arithmetics are mutually exclusive —
+/// see [`geometry`]). The survey-figure writer gates its context donor
+/// on this: a 3D-form figure at elevation 0 must not pass, its head
+/// running 535 bits to the count word against the 2D form's 503.
+pub(super) fn is_straight_2d(data: &[u8], start: usize, end: usize) -> bool {
+    traverse_3d(data, start, end).is_none()
+        && traverse_3d_described(data, start, end).is_none()
+        && traverse_2d(data, start, end).is_some()
+}
+
 /// The traverse vertex cache at the class stream's tail. The 3D form
 /// anchors the stream at `end - 6167` with a 198-bit entry stride; the
 /// described 3D form anchors it at `start + 594` (the described head plus

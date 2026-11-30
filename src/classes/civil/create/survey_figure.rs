@@ -6,30 +6,51 @@
 //! the application's object model, so a written figure is straight by
 //! construction). The record:
 //!
-//! * the class stream opens with the 513-bit head the capture's four
-//!   DB-route records share: `BL 80, 0, 80, 80, 0`, `BL 0x045F0210`,
-//!   `BL(byte) 0x20`, three `BL 0`, `BL 0x0901`, the GUID marker `11`, the
-//!   survey database's 128-bit id, and the per-figure block. The database
-//!   id and the per-figure block (head bits [216,344) and [355,436)) are
-//!   the application's own — the record carries them nowhere else (they
-//!   appear in no network, style or face record), so the writer carries
-//!   them from the drawing's own straight-2D figure and refuses a drawing
-//!   that has none: the survey figures of a drawing belong to its survey
-//!   database, and a second figure joins it rather than inventing one.
-//! * the head closes with the straight form's 67-bit tail (eight `0x18`
-//!   bytes at bit 436, then `001`), the 8-bit count word and a 2-bit gap.
-//! * the traverse cache keeps `count = vertices + 1` entries of
-//!   `[RD x][00][RD y][1000]` — z is absent (a planar figure) and the
-//!   constant tag replaces the 3D form's `[00] + RD z + [00]` — the closed
-//!   figure's closure repeat of the first vertex last, then the 17-bit
-//!   trailer `01011111000000100`.
+//! * the class stream opens with the shared civil head, written here as
+//!   the fields every app-written record carries: `BL 80, 0, 80, 80, 0`,
+//!   the version word (the byte run `04 5F 02 10`), `BL(byte) 32`, three
+//!   zero fields in the record's long form (code `00` + RL 0 — the form
+//!   the records store them in, not the short zero), the schema word
+//!   (the byte run `00 00 09 01`), and the GUID marker `11`.
+//! * the head then carries the application's own context, head bits
+//!   [216,436): the survey database's 128-bit id, eleven constant bits,
+//!   and the per-figure block [355,436). They appear in no network,
+//!   style or face record, so the writer carries them from the drawing's
+//!   own straight-2D figure and refuses a drawing that has none: the
+//!   survey figures of a drawing belong to its survey database, and a
+//!   second figure joins it rather than inventing one. The per-figure
+//!   block differs per figure — across the capture's three app-written
+//!   records some 40% of its 81 bits differ pairwise, with no decodable
+//!   structure (likely a per-figure identifier the application derives
+//!   from its survey database). No app-side fresh-create capture pair
+//!   exists codec-side (the adopt leg is separately gated), so neither a
+//!   derived nor a zeroed value is verifiable against the application;
+//!   the writer carries the drawing's own figure's block and records the
+//!   limitation: figures written this way share the donor's per-figure
+//!   block — including whatever per-figure satellite (a display-style
+//!   satellite, the review round's reading) the block may reference —
+//!   until the app-side adopt leg pins the fresh-create form.
+//! * the head closes with the straight form's tail: eight `0x18` bytes at
+//!   bit 436, a single 0 bit, then the count word — a BL (the byte form
+//!   to 255, the long form beyond; no cap, no truncation).
+//! * the traverse cache keeps `count = vertices + 1` BD-coded entries —
+//!   `BD x` and `BD y` raw behind code `00`, `BD z = 0.0` as code `10`:
+//!   the code bits the records carry before each mantissa (the review
+//!   round's re-read, confirmed bit for bit on all three pins — the
+//!   134-bit stride is exactly 2×66 + 2), the closed figure's closure
+//!   repeat of the first vertex last, then the 19-bit trailer
+//!   `0001011111000000100`. A coordinate that is exactly 0.0 or 1.0
+//!   takes the BD short code (as the application's own writer would);
+//!   the shipped fixed-stride reader does not yet frame such a record —
+//!   it decodes by the stride, not by the count (the #750 theme).
 //! * the texts read `AeccImpSvFigure`, ``, ``, name, site (the 5-string
 //!   form; the name is the fourth string — the mapping the live
 //!   application confirmed for the DB dialect) and the handles read
-//!   `[null, display style ×2, null, figure style, null, site face]` in
-//!   the record's stream order. The record carries no survey-network
-//!   reference: the network association lives in the survey database
-//!   alone.
+//!   `[null, display style ×2, null, figure style, hard null, site face]`
+//!   in the record's stream order — the sixth reference a hard null
+//!   (code 5), the recorded form (#762's round). The record carries no
+//!   survey-network reference: the network association lives in the
+//!   survey database alone.
 //! * the graphic-image section sketches the traverse's bounding box: one
 //!   closed five-point rectangle at the figure's elevation (z 0 for the
 //!   2D form) inset 0.1 drawing units from the low corner, under the
@@ -43,18 +64,28 @@
 
 use super::stormwater::graphic_image;
 use super::support::*;
+use super::super::survey::is_straight_2d;
+use crate::classes::arch::decode::open_entity;
+use crate::classes::arch::ArchEntityData;
 use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
 use crate::io::dwg::dwg_stream_writers::DwgMergedWriter;
 use crate::types::{Handle, Vector3};
 use crate::CadDocument;
 
-/// The head bits the writer carries from the drawing's own straight-2D
-/// figure: the shared civil head, the schema word, the survey database's id
-/// and the per-figure block ([`add_survey_figure`]).
-const CONTEXT_BITS: usize = 436;
-/// The 17-bit run that closes every traverse cache (the 2D and 3D forms').
-const TAIL: &str = "01011111000000100";
+/// Where the record's app-owned context begins and how long it is: head
+/// bits [216,436) — the survey database's 128-bit id, eleven constant
+/// bits and the per-figure block, carried from the drawing's own
+/// straight-2D figure ([`context_bits`]).
+const CONTEXT_AT: usize = 216;
+const CONTEXT_BITS: usize = 220;
+/// The straight form's 19-bit trailer, closing every traverse cache (a
+/// 2-bit run then the 17-bit tail the 2D and 3D forms share).
+const TRAILER: &str = "0001011111000000100";
+/// The head's version and schema words — the byte runs `04 5F 02 10` and
+/// `00 00 09 01` as the records store them (little-endian values).
+const HEAD_VERSION: i32 = 0x1002_5F04;
+const HEAD_SCHEMA: i32 = 0x0109_0000;
 /// The record's first text (the class's import name).
 const IMPS: &str = "AeccImpSvFigure";
 /// The graphic-image section's kind word (2D one-ring rectangle) and schema
@@ -75,10 +106,24 @@ fn quantize(value: f64) -> f64 {
     f64::from_bits(rounded)
 }
 
+/// The record's class stream and bit range, anchored the way the shipped
+/// readers anchor it — `open_entity`'s main-stream start/end, never a
+/// scan of `raw_dwg_data` for a marker.
+fn record_stream(a: &ArchEntityData) -> Option<(&[u8], usize, usize)> {
+    let reader = open_entity(a).ok()?;
+    let start = usize::try_from(reader.position_in_bits()).ok()?;
+    let len = usize::try_from(reader.main_remaining_bits()).ok()?;
+    let data = a.raw_dwg_data.as_deref()?;
+    let end = start.checked_add(len)?;
+    (end <= data.len() * 8).then_some((data, start, end))
+}
+
 /// The drawing's straight-2D survey figure: the context donor whose head
-/// the new figure's record carries ([`add_survey_figure`]). A figure is a
-/// donor when the shipped reader decodes it as the 2D form — a z-absent
-/// traverse (every vertex at z 0) and the flat one-ring bbox solid.
+/// the new figure's record carries ([`add_survey_figure`]). The gate is
+/// the record's own frame arithmetic ([`is_straight_2d`] — the 2D frame
+/// closes and its count word confirms it): a 3D-form figure at elevation
+/// 0 fails it, its head running 535 bits to the count word against the
+/// 2D form's 503.
 fn context_donor(doc: &CadDocument) -> Option<Handle> {
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
@@ -86,34 +131,39 @@ fn context_donor(doc: &CadDocument) -> Option<Handle> {
         if a.dxf_name != "AECC_SVFIGURE" {
             continue;
         }
-        let Some(g) = a.survey_figure_geometry() else { continue };
-        if g.vertices.iter().all(|v| v.z == 0.0) && g.min_elevation == g.max_elevation {
+        let Some((data, start, end)) = record_stream(a) else { continue };
+        if is_straight_2d(data, start, end) {
             return Some(x.common.handle);
         }
     }
     None
 }
 
-/// The first 436 bits of a straight-2D record's class stream: the shared
-/// civil head, the schema word, the survey database's id and the
-/// per-figure block the application owns (see the [module](self)
-/// documentation). The class stream opens with the shared civil head the
-/// shipped readers anchor on; a record without it has no context to
+/// The record's app-owned context: head bits [216,436) of a straight-2D
+/// record's class stream — the survey database's id and the per-figure
+/// block the application owns (see the [module](self) documentation).
+/// The class stream is anchored on the shipped readers' main-stream
+/// start/end ([`record_stream`]); a record without it has no context to
 /// carry.
 fn context_bits(doc: &CadDocument, donor: Handle) -> Option<String> {
     let EntityType::Extended(x) = doc.get_entity(donor)? else { return None };
     let ExtendedEntityData::Arch(a) = &x.data else { return None };
-    let raw = a.raw_dwg_data.as_ref()?;
-    let mut bit_string = String::with_capacity(raw.len() * 8);
-    for byte in raw {
+    let (data, start, _end) = record_stream(a)?;
+    let at = start.checked_add(CONTEXT_AT)?;
+    let til = at.checked_add(CONTEXT_BITS)?;
+    let bits = bit_string(data);
+    bits.get(at..til).map(str::to_string)
+}
+
+/// The record's bits as a `"0"/"1"` string, MSB first.
+fn bit_string(data: &[u8]) -> String {
+    let mut bit_string = String::with_capacity(data.len() * 8);
+    for byte in data {
         for k in (0..8).rev() {
             bit_string.push(if (byte >> k) & 1 == 1 { '1' } else { '0' });
         }
     }
-    // the shared civil head: BL 80, 0, 80, 80, 0
-    let prefix = "0101010000100101010000010101000010";
-    let start = bit_string.find(prefix)?;
-    Some(bit_string[start..start + CONTEXT_BITS].to_string())
+    bit_string
 }
 
 /// Adds a closed straight survey figure `name` on survey site `site` over
@@ -203,26 +253,48 @@ pub fn add_survey_figure(
         "AECC_SVFIGURE",
         common,
         |w| {
+            // the shared civil head, written as the fields the records
+            // carry (constant across every app-written record)
+            w.write_bit_long(80);
+            w.write_bit_long(0);
+            w.write_bit_long(80);
+            w.write_bit_long(80);
+            w.write_bit_long(0);
+            w.write_bit_long(HEAD_VERSION);
+            w.write_bit_long(32);
+            // the three zero fields in the record's long form (code 00 +
+            // RL 0) — the form the records store them in
+            for _ in 0..3 {
+                w.write_2bits(0);
+                w.write_raw_long(0);
+            }
+            w.write_bit_long(HEAD_SCHEMA);
+            // the GUID marker
+            bits(w, "11");
+            // the app-owned context: the survey database's id and the
+            // per-figure block, carried from the drawing's own figure
             bits(w, &context);
-            // the straight form's head tail: eight 0x18 bytes then `001`
+            // the straight form's head tail: eight 0x18 bytes, a single
+            // 0 bit, then the count word — a BL (vertices + 1, the
+            // closure repeat included), byte form to 255 and the long
+            // form beyond
             for _ in 0..8 {
                 bits(w, "00011000");
             }
-            bits(w, "001");
-            // the count word: the traverse's entries including the closure
-            w.write_byte(n as u8 + 1);
-            bits(w, "00");
+            bits(w, "0");
+            w.write_bit_long(n as i32 + 1);
+            // the traverse: BD-coded entries — x and y raw behind code
+            // 00, z = 0.0 as code 10 — the closure repeat last
             let entry = |w: &mut DwgMergedWriter, p: (f64, f64)| {
-                w.write_raw_double(p.0);
-                bits(w, "00");
-                w.write_raw_double(p.1);
-                bits(w, "1000");
+                w.write_bit_double(p.0);
+                w.write_bit_double(p.1);
+                w.write_bit_double(0.0);
             };
             for p in vertices {
                 entry(w, *p);
             }
-            entry(w, vertices[0]); // the closure repeat of the first vertex
-            bits(w, TAIL);
+            entry(w, vertices[0]);
+            bits(w, TRAILER);
         },
         Body {
             refs: vec![
@@ -231,7 +303,7 @@ pub fn add_survey_figure(
                 hard_pointer(display_style.value()),
                 soft_pointer(0),
                 hard_pointer(figure_style.value()),
-                soft_pointer(0),
+                hard_pointer(0),
                 hard_pointer(site_face.value()),
             ],
             strings: vec![
@@ -252,14 +324,17 @@ mod tests {
     use crate::types::DxfVersion;
 
     /// The class streams of the capture's straight-2D pins, from the
-    /// records' raw bytes at the shipped readers' anchor (the shared
-    /// `BL 80, 0, 80, 80, 0` head) to the 17-bit trailer. TESTFIG1 =
-    /// state1.dwg `0x2647`; LONG-NAME = captures.dwg `0x2643`; CURVED =
-    /// captures.dwg `0x2654` (its class stream only — its graphic is the
-    /// application's own curved geometry, extended by the arc).
-    const TESTFIG1_STREAM: &str = include_str!("survey_figure_testfig1_stream.txt");
-    const LONGNAME_STREAM: &str = include_str!("survey_figure_longname_stream.txt");
-    const CURVED_STREAM: &str = include_str!("survey_figure_curved_stream.txt");
+    /// records' main-stream anchor (the shipped readers' own) to the
+    /// 19-bit trailer. TESTFIG1 = state1.dwg `0x2647`; LONG-NAME =
+    /// captures.dwg `0x2643`; CURVED = captures.dwg `0x2654` (its class
+    /// stream only — its graphic is the application's own curved
+    /// geometry, extended by the arc).
+    const TESTFIG1_STREAM: &str =
+        include_str!("../../../../tests/fixtures/survey_figure_testfig1_stream.txt");
+    const LONGNAME_STREAM: &str =
+        include_str!("../../../../tests/fixtures/survey_figure_longname_stream.txt");
+    const CURVED_STREAM: &str =
+        include_str!("../../../../tests/fixtures/survey_figure_curved_stream.txt");
     /// The traverse vertices the pins' caches keep, bit for bit (the
     /// closure repeat last), as the capture's records store them.
     const TESTFIG1_CACHE_BITS: [[u64; 2]; 5] = [
@@ -299,19 +374,27 @@ mod tests {
         s
     }
 
-    /// The written figure's class stream (from its shared-head anchor to
-    /// the trailer).
-    fn stream_of(doc: &CadDocument, h: Handle) -> String {
+    /// The written figure's class stream (from its main-stream anchor to
+    /// the trailer), no framing assumed.
+    fn class_bits(doc: &CadDocument, h: Handle) -> String {
         let EntityType::Extended(x) = doc.get_entity(h).unwrap() else { panic!("entity") };
         let ExtendedEntityData::Arch(a) = &x.data else { panic!("arch") };
         let raw = a.raw_dwg_data.clone().unwrap();
         let bits = bit_string(&raw);
-        let prefix = "0101010000100101010000010101000010";
-        let start = bits.find(prefix).unwrap();
-        let mut b = crate::classes::civil::bits::Bits::new(raw.as_slice(), start + 503, raw.len() * 8);
-        let count = b.raw_short_byte().unwrap() as usize;
-        let stream_end = start + 513 + count * 134 + 17;
-        bits[start..stream_end].to_string()
+        let (_data, start, end) = record_stream(a).unwrap();
+        bits[start..end].to_string()
+    }
+
+    /// The written figure's class stream, closed for the straight 2D
+    /// frame: the count word at [503,511) confirms the division, the
+    /// BD-coded entries behind it, the 19-bit trailer last.
+    fn stream_of(doc: &CadDocument, h: Handle) -> String {
+        let s = class_bits(doc, h);
+        let frame = s.len() - 530;
+        assert_eq!(frame % 134, 0, "the 2D frame closes");
+        let count = frame / 134;
+        assert_eq!(&s[503..511], format!("{count:08b}"), "the count word confirms");
+        s
     }
 
     /// A stub of each reference class, so a test can reference records of
@@ -337,8 +420,9 @@ mod tests {
 
     /// The fixture donor: the TESTFIG1 record itself (the capture's
     /// app-written straight-2D record), so the drawing carries a
-    /// survey-database context the writer can join.
-    fn write_donor(doc: &mut CadDocument, face: Handle, display: Handle, style: Handle) -> Handle {
+    /// survey-database context the writer can join. `extra` appends bits
+    /// to the class stream, breaking the 2D frame for the gate test.
+    fn write_donor_ext(doc: &mut CadDocument, face: Handle, display: Handle, style: Handle, extra: &str) -> Handle {
         let handle = doc.allocate_handle();
         let vs = vertices_of(&TESTFIG1_CACHE_BITS, 5);
         let (min_x, min_y, max_x, max_y) = vs.iter().fold(
@@ -372,7 +456,10 @@ mod tests {
             doc,
             "AECC_SVFIGURE",
             common,
-            |w| bits(w, TESTFIG1_STREAM),
+            |w| {
+                bits(w, TESTFIG1_STREAM);
+                bits(w, extra);
+            },
             Body {
                 refs: vec![
                     soft_pointer(0),
@@ -380,7 +467,7 @@ mod tests {
                     hard_pointer(display.value()),
                     soft_pointer(0),
                     hard_pointer(style.value()),
-                    soft_pointer(0),
+                    hard_pointer(0),
                     hard_pointer(face.value()),
                 ],
                 strings: vec![
@@ -393,6 +480,10 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    fn write_donor(doc: &mut CadDocument, face: Handle, display: Handle, style: Handle) -> Handle {
+        write_donor_ext(doc, face, display, style, "")
     }
 
     fn setup() -> (CadDocument, Handle, Handle, Handle) {
@@ -417,6 +508,26 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_donor_that_is_not_the_straight_2d_form() {
+        // the gate is the record's own frame arithmetic: a figure whose
+        // class stream no longer closes for the 2D frame (one bit extra
+        // here; a 3D-form record's head runs to a different count-word
+        // anchor) is no donor even though its name and styles are the
+        // record's
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let face = stub_ref(&mut doc, "AECC_PARCEL");
+        let display = stub_ref(&mut doc, "AECC_FEATURE_STYLE");
+        let style = stub_ref(&mut doc, "AECC_SVFIGURE_STYLE");
+        write_donor_ext(&mut doc, face, display, style, "0");
+        let err = add_survey_figure(&mut doc, face, display, style, "F1", "Site", &[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)], None).unwrap_err();
+        assert!(err.to_string().contains("no straight-2D survey figure"), "{err}");
+        // and the intact record passes the same gate
+        write_donor_ext(&mut doc, face, display, style, "");
+        assert!(add_survey_figure(&mut doc, face, display, style, "F2", "Site", &[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)], None).is_ok());
+    }
+
+    #[test]
     fn rejects_bad_inputs() {
         let (mut doc, face, display, style) = setup();
         let v = &[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)];
@@ -424,7 +535,7 @@ mod tests {
         assert!(add_survey_figure(&mut doc, face, display, style, "F", "", v, None).is_err());
         assert!(add_survey_figure(&mut doc, face, display, style, "F", "S", &[(0.0, 0.0), (10.0, 0.0)], None).is_err());
         assert!(add_survey_figure(&mut doc, face, display, style, "F", "S", &[(0.0, 0.0), (f64::NAN, 0.0), (1.0, 1.0)], None).is_err());
-        assert!(add_survey_figure(&mut doc, Handle::new(0xdead), display, style, "F", "S", v, None).is_err());
+        assert!(add_survey_figure(&mut doc, face, Handle::new(0xdead), style, "F", "S", v, None).is_err());
         assert!(add_survey_figure(&mut doc, face, face, style, "F", "S", v, None).is_err());
         assert!(add_survey_figure(&mut doc, face, display, face, "F", "S", v, None).is_err());
         assert!(add_survey_figure(&mut doc, face, display, style, "F", "S", v, Some("nope")).is_err());
@@ -455,11 +566,15 @@ mod tests {
         let (f2, g2) = fig(&back);
         assert_eq!((f2.name.as_str(), f2.site.as_str()), ("NEWFIG", "Survey Site"));
         assert_eq!(g2, g);
-        // the handle stream keeps the record's references
+        // the handle stream keeps the record's references, kinds included:
+        // the sixth reference a hard null (code 5), the recorded form
         let EntityType::Extended(x) = back.get_entity(h).unwrap() else { panic!("entity") };
         let ExtendedEntityData::Arch(a) = &x.data else { panic!("arch") };
-        let refs: Vec<u64> = a.typed_handles().iter().map(|r| r.0).collect();
-        assert_eq!(refs, vec![0, display.value(), display.value(), 0, style.value(), 0, face.value()]);
+        let refs: Vec<(u64, u8)> = a.typed_handles().iter().map(|r| (r.0, r.1)).collect();
+        assert_eq!(refs, vec![
+            (0, 4), (display.value(), 5), (display.value(), 5), (0, 4),
+            (style.value(), 5), (0, 5), (face.value(), 5),
+        ]);
         assert_eq!(a.decode().strings, vec![IMPS.to_string(), String::new(), String::new(), "NEWFIG".to_string(), "Survey Site".to_string()]);
     }
 
@@ -467,25 +582,29 @@ mod tests {
     fn the_longname_pin_reproduces_behind_the_carried_context() {
         // Writing LONG-NAME's traverse with the fixture donor (TESTFIG1)
         // reproduces the pin's class stream everywhere except the
-        // app-owned per-figure block (head bits [355,436)), which the
-        // record keeps nowhere else and the writer carries from the
-        // drawing's own figure. The shared context head, the straight
-        // tail, the count word, the entries and the trailer are exact.
+        // app-owned context (head bits [216,436)), which the record keeps
+        // nowhere else and the writer carries from the drawing's own
+        // figure. The written head fields, the straight tail, the count
+        // word, the BD-coded entries and the trailer are exact.
         let (mut doc, face, display, style) = setup();
-        let donor_context = TESTFIG1_STREAM[..CONTEXT_BITS].to_string();
+        let donor_context = TESTFIG1_STREAM[CONTEXT_AT..CONTEXT_AT + CONTEXT_BITS].to_string();
         let vs = vertices_of(&LONGNAME_CACHE_BITS, 6);
         let h = add_survey_figure(&mut doc, face, display, style, "LONG-NAME-CAPTURE-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "Survey Site", &vs, None).unwrap();
         let written = stream_of(&doc, h);
         assert_eq!(written.len(), LONGNAME_STREAM.len());
-        assert_eq!(&written[..355], &LONGNAME_STREAM[..355], "the shared context head is the pin's");
-        assert_eq!(&written[436..], &LONGNAME_STREAM[436..], "tail, count word, entries, trailer");
-        assert_eq!(&written[355..436], &donor_context[355..436], "the carried per-figure block is the donor's");
-        assert_ne!(&written[355..436], &LONGNAME_STREAM[355..436]);
+        // the per-figure block: fresh per figure in the app's own records
+        let (pf, pf_end) = (355, 436);
+        assert_eq!(&written[..CONTEXT_AT], &LONGNAME_STREAM[..CONTEXT_AT], "the written head fields are the pin's");
+        assert_eq!(&written[CONTEXT_AT + CONTEXT_BITS..], &LONGNAME_STREAM[CONTEXT_AT + CONTEXT_BITS..], "head tail, count word, entries, trailer");
+        assert_eq!(&written[CONTEXT_AT..CONTEXT_AT + CONTEXT_BITS], &donor_context, "the carried context is the donor's");
+        assert_ne!(&written[pf..pf_end], &LONGNAME_STREAM[pf..pf_end]);
         // the exact-bit accounting of the pin: every bit exact but the
-        // carried block's bits where the donor's block differs from the
-        // pin's (the two app-written blocks agree in most positions)
-        let carried_diffs = donor_context[355..436].bytes()
-            .zip(LONGNAME_STREAM[355..436].bytes())
+        // carried context's bits where the donor's per-figure block
+        // differs from the pin's (the two app-written blocks agree in
+        // most positions; the head fields and the database id agree
+        // everywhere)
+        let carried_diffs = donor_context[pf - CONTEXT_AT..pf_end - CONTEXT_AT].bytes()
+            .zip(LONGNAME_STREAM[pf..pf_end].bytes())
             .filter(|(a, b)| a != b).count();
         let exact = written.bytes().zip(LONGNAME_STREAM.bytes()).filter(|(a, b)| a == b).count();
         assert_eq!(exact, written.len() - carried_diffs, "every bit exact but the carried block's differing ones");
@@ -496,7 +615,7 @@ mod tests {
     fn the_testfig1_pin_reproduces_from_the_longname_fixture() {
         // The other direction: the donor carries LONG-NAME's context, the
         // writer writes TESTFIG1's traverse — again exact but the carried
-        // block.
+        // context.
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1032;
         let face = stub_ref(&mut doc, "AECC_PARCEL");
@@ -536,7 +655,7 @@ mod tests {
                     hard_pointer(display.value()),
                     soft_pointer(0),
                     hard_pointer(style.value()),
-                    soft_pointer(0),
+                    hard_pointer(0),
                     hard_pointer(face.value()),
                 ],
                 strings: vec![
@@ -551,17 +670,18 @@ mod tests {
         let vs = vertices_of(&TESTFIG1_CACHE_BITS, 4);
         let h = add_survey_figure(&mut doc, face, display, style, "TESTFIG1", "Survey Site", &vs, None).unwrap();
         let written = stream_of(&doc, h);
-        assert_eq!(&written[..355], &TESTFIG1_STREAM[..355]);
-        assert_eq!(&written[436..], &TESTFIG1_STREAM[436..]);
-        assert_eq!(&written[355..436], &LONGNAME_STREAM[355..436]);
+        assert_eq!(&written[..CONTEXT_AT], &TESTFIG1_STREAM[..CONTEXT_AT]);
+        assert_eq!(&written[CONTEXT_AT + CONTEXT_BITS..], &TESTFIG1_STREAM[CONTEXT_AT + CONTEXT_BITS..]);
+        assert_eq!(&written[CONTEXT_AT..CONTEXT_AT + CONTEXT_BITS], &LONGNAME_STREAM[CONTEXT_AT..CONTEXT_AT + CONTEXT_BITS]);
     }
 
     #[test]
     fn the_curved_pins_class_stream_is_the_same_2d_form() {
         // CURVED-CAPTURE-1's record is the same straight 2D form at the
         // class stream (its arc lives app-side only): the frame closes for
-        // the 134-bit stride, its tags are `1000` and its context head is
-        // the TESTFIG1 donor's (one survey database) — so the writer's
+        // the 134-bit stride, the entry codes read `10` `00` (the BD z =
+        // 0.0 code then the next entry's BD x code) and its context head
+        // is the TESTFIG1 donor's (one survey database) — so the writer's
         // record form covers the capture's 2D records; the figure a writer
         // emits over CURVED's traverse is straight by construction.
         let frame = CURVED_STREAM.len() - 530;
@@ -570,12 +690,13 @@ mod tests {
         assert_eq!(count, 4);
         for i in 0..count {
             let at = 513 + i * 134 + 130;
-            assert_eq!(&CURVED_STREAM[at..at + 4], "1000", "entry {i} tag");
+            assert_eq!(&CURVED_STREAM[at..at + 4], "1000", "entry {i}: BD z code then BD x code");
         }
         assert_eq!(CURVED_STREAM[..355], TESTFIG1_STREAM[..355]);
         // the traverse the shipped reader decodes from it: the entry
-        // doubles decode from the stream's bits (RD = 8 bytes, LE, MSB bit
-        // first) and match the capture's cache bit for bit
+        // doubles decode from the stream's bits (the BD mantissa = 8
+        // bytes, LE, MSB bit first) and match the capture's cache bit for
+        // bit
         let rd = |at: usize| {
             let mut bytes = [0u8; 8];
             for (k, byte) in bytes.iter_mut().enumerate() {
@@ -587,6 +708,48 @@ mod tests {
             let at = 513 + i * 134;
             assert_eq!((rd(at).to_bits(), rd(at + 66).to_bits()), (p[0], p[1]), "curved cache entry {i}");
         }
+    }
+
+    #[test]
+    fn the_traverse_entries_are_bd_coded() {
+        // a coordinate of exactly 0.0 or 1.0 takes the BD short code (10 /
+        // 01), as the application's own writer would emit it — the entry
+        // grammar is BD, not raw doubles behind forced code bits
+        let (mut doc, face, display, style) = setup();
+        let h = add_survey_figure(&mut doc, face, display, style, "BD", "Survey Site",
+            &[(0.0, 1.0), (2.0, 3.0), (4.0, 5.0)], None).unwrap();
+        let s = class_bits(&doc, h);
+        // entry 0: BD x = 0.0 (code 10), BD y = 1.0 (code 01), BD z = 0.0
+        assert_eq!(&s[511..517], "100110");
+        // entry 1 opens with code 00: a raw mantissa behind it
+        assert_eq!(&s[517..519], "00");
+    }
+
+    #[test]
+    fn the_count_word_is_a_bit_long_beyond_the_byte_form() {
+        // the review round's overflow: 255+ vertices truncated into a byte
+        // frame the reader refuses. The count word is a BL — the byte form
+        // to 255 entries, the long form beyond — so 300 vertices write a
+        // closed record (the shipped fixed-stride reader does not yet
+        // frame the BD short codes such a traverse may carry, so the
+        // record is checked at the bits, not read back)
+        let (mut doc, face, display, style) = setup();
+        let vs: Vec<(f64, f64)> = (0..300).map(|i| (100.0 + i as f64, 200.0 + i as f64)).collect();
+        let h = add_survey_figure(&mut doc, face, display, style, "MANY", "Survey Site", &vs, None).unwrap();
+        let s = class_bits(&doc, h);
+        // 301 entries of 134 bits behind a long-form count word: the
+        // stream closes for the 2D frame plus the 24 extra count bits
+        assert_eq!(s.len(), 530 + 301 * 134 + 24);
+        // the count word: the lone 0 bit at [500], then the BL long form
+        // (code 00 at [501,503) + RL 301: the bytes 2D 01 00 00)
+        assert_eq!(&s[501..503], "00");
+        assert_eq!(&s[503..535], "00101101000000010000000000000000");
+        // and the small form still byte-forms: 4 entries -> code 01 + 0x05
+        let vs = vertices_of(&TESTFIG1_CACHE_BITS, 4);
+        let h = add_survey_figure(&mut doc, face, display, style, "FEW", "Survey Site", &vs, None).unwrap();
+        let s = stream_of(&doc, h);
+        assert_eq!(&s[500..503], "001");
+        assert_eq!(&s[503..511], "00000101");
     }
 
     #[test]
