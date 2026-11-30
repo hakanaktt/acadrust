@@ -1124,7 +1124,7 @@ fn write_curb_return(doc: &mut CadDocument, name: &str, solved: SolvedCurbReturn
         Some(p) => {
             let ph = doc.allocate_handle();
             let pid = super::profile::new_identifier(ph.value());
-            super::profile::write_curb_return_profile(doc, ph, &pid, handle, &p.name, &p.pvis, &p.curves, p.incoming, p.outgoing, None, Some(&layer))?;
+            super::profile::write_curb_return_profile(doc, ph, &pid, handle, &p.name, &p.pvis, &p.curves, p.incoming, p.outgoing, None, Some(layer))?;
             (vec![ph.value()], vec![anchor_at(&elements, 0.0, PROFILE_ANCHOR, pid, 0.0).ok_or_else(|| invalid("the curb return's start cannot be placed"))?])
         }
     };
