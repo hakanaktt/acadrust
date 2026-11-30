@@ -753,7 +753,7 @@ mod tests {
         assert!(add_corridor_with(&mut doc, &CorridorDefinition { baselines: vec![along.clone()], ..def.clone() }, None).is_err());
         along.feature_line = line.value();
         def.baselines.push(along);
-        let surface = |name: &str, build| CorridorSurfaceDefinition { name: name.into(), build, link_codes: vec![("Top".into(), true), ("Datum".into(), false)], feature_line_codes: vec![], overhang_correction: 1 };
+        let surface = |name: &str, build| CorridorSurfaceDefinition { name: name.into(), build, link_codes: vec![("Top".into(), true), ("Datum".into(), false)], feature_line_codes: vec![], overhang_correction: 1, surface: 0, style: 0, render_material: 0 };
         def.surfaces = vec![surface("CS1", true), surface("CS2", false)];
         let corner = |x, y| crate::types::Vector3::new(x, y, 0.0);
         let boundary = |surface: &str, name: &str, kind, corners| CorridorBoundary { surface: surface.into(), name: name.into(), description: String::new(), kind, corners, components: 0 };
@@ -766,7 +766,13 @@ mod tests {
         // Codes come back in name order, polygons closed.
         def.surfaces.iter_mut().for_each(|s| s.link_codes.reverse());
         def.boundaries[1].corners.push(corner(10.0, 0.0));
-        assert_eq!(arch(&back, c).unwrap().corridor_definition(), Some(def));
+        let mut got = arch(&back, c).unwrap().corridor_definition().unwrap();
+        // Each surface takes the default style and the ByLayer render material.
+        for s in &mut got.surfaces {
+            assert!(s.style != 0 && s.render_material != 0);
+            (s.style, s.render_material) = (0, 0);
+        }
+        assert_eq!(got, def);
     }
 
     #[test]

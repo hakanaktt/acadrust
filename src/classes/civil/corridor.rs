@@ -168,6 +168,11 @@ pub struct CorridorSurfaceDefinition {
     pub feature_line_codes: Vec<(String, bool)>,
     /// 0 none, 1 top links, 2 bottom links.
     pub overhang_correction: i32,
+    /// The TIN surface the corridor builds, its style and its render
+    /// material (handles, 0 when unknown).
+    pub surface: u64,
+    pub style: u64,
+    pub render_material: u64,
 }
 
 /// A surface boundary or mask (kinds with the 0x40000000 flag hold a
@@ -229,7 +234,7 @@ fn surface(bits: &mut Bits) -> Option<CorridorSurfaceDefinition> {
     let feature_codes = usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining())?;
     let feature_line_codes = (0..feature_codes).map(|_| Some((String::new(), bits.bit()?))).collect::<Option<_>>()?;
     let overhang_correction = bits.bit_long()?;
-    Some(CorridorSurfaceDefinition { name: String::new(), build, link_codes, feature_line_codes, overhang_correction })
+    Some(CorridorSurfaceDefinition { name: String::new(), build, link_codes, feature_line_codes, overhang_correction, surface: 0, style: 0, render_material: 0 })
 }
 
 /// The surfaces' boundaries and masks: `BL n` (one per surface that has
@@ -692,7 +697,8 @@ fn target(bits: &mut Bits) -> Option<Option<(usize, bool)>> {
 ///             "", per target item its texts, the region's name}, the
 ///             baseline's name, one description per added station}
 /// references: soft 0, style, code set style, one per feature line code,
-///             per surface {the surface (soft), style, 0, render material},
+///             per surface {the surface (soft), style, a reference, render
+///             material} (these lead the references of a built record too),
 ///             one per boundary, per baseline {feature line or 0,
 ///             alignment, profile, per region {assembly, per node
 ///             {subassembly, the one it hangs from or 0}, per target entry
@@ -800,6 +806,13 @@ fn name(w: &mut Walked, strings: &[String], refs: &[u64]) -> Option<()> {
 /// corridor that holds no built station.
 pub(super) fn definition(data: &[u8], start: usize, end: usize, strings: &[String], refs: &[u64]) -> Option<CorridorDefinition> {
     let mut w = walk(&mut Bits::new(data, start, end))?;
+    // The surfaces' references open the stream in built records too.
+    let first = 3 + w.codes;
+    for (k, s) in w.definition.surfaces.iter_mut().enumerate() {
+        if let Some(r) = refs.get(first + 4 * k..first + 4 * k + 4) {
+            (s.surface, s.style, s.render_material) = (r[0], r[1], r[3]);
+        }
+    }
     if w.unbuilt {
         name(&mut w, strings, refs)?;
     } else {

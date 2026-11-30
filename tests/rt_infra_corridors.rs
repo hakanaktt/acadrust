@@ -157,6 +157,9 @@ fn unbuilt_corridor_definition_survives_save_reopen() {
                 link_codes: vec![("Top".into(), true)],
                 feature_line_codes: vec![("Daylight".into(), false)],
                 overhang_correction: 1,
+                surface: 0,
+                style: 0,
+                render_material: 0,
             },
             CorridorSurfaceDefinition {
                 name: "CS2".into(),
@@ -164,6 +167,9 @@ fn unbuilt_corridor_definition_survives_save_reopen() {
                 link_codes: Vec::new(),
                 feature_line_codes: Vec::new(),
                 overhang_correction: 0,
+                surface: 0,
+                style: 0,
+                render_material: 0,
             },
         ],
         boundaries: vec![
@@ -222,9 +228,17 @@ fn unbuilt_corridor_definition_survives_save_reopen() {
 
     let back = roundtrip(&doc, "corridor");
 
-    assert_eq!(entity(&back, c1).corridor_definition(), Some(def.clone()));
+    // The writer gives each surface the default style and the ByLayer
+    // render material; the comparison leaves the handles out.
+    let plain = |d: Option<CorridorDefinition>| {
+        d.map(|mut d| {
+            d.surfaces.iter_mut().for_each(|s| (s.surface, s.style, s.render_material) = (0, 0, 0));
+            d
+        })
+    };
+    assert_eq!(plain(entity(&back, c1).corridor_definition()), Some(def.clone()));
     assert_eq!(entity(&back, c3).corridor_definition(), entity(&back, c1).corridor_definition());
-    assert_eq!(entity(&back, c2).corridor_definition(), Some(def2));
+    assert_eq!(plain(entity(&back, c2).corridor_definition()), Some(def2));
 
     // Unbuilt by design: no built stations, no applied sections, no
     // feature line geometry (§3i); `built` stays false.
