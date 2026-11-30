@@ -1,7 +1,8 @@
 //! Display compiler for an AutoCAD-style view of a [`CadDocument`](crate::CadDocument).
 //!
 //! `compile` resolves visual style, layer color, linetype, and block inserts
-//! into a camera-independent [`Scene`]. [`Renderer`] draws that scene with wgpu.
+//! into a camera-independent [`Scene`]. The `gpu` feature adds `Renderer`, which
+//! draws that scene with wgpu.
 //!
 //! Every built-in AutoCAD visual style has a recipe in [`StandardVisualStyle`].
 //! A viewport render mode selects one of the seven classic modes. A named
@@ -23,6 +24,7 @@ mod compile;
 mod curves;
 mod dash;
 mod external;
+#[cfg(feature = "gpu")]
 mod gpu;
 mod hatch_fill;
 mod metafile;
@@ -40,6 +42,7 @@ mod visual_style;
 pub use compile::FALLBACK_KINDS;
 #[cfg(feature = "export")]
 pub(crate) use compile::kind_of as entity_kind;
+#[cfg(feature = "gpu")]
 pub use gpu::{
     render_rgba, render_rgba_with, RenderError, Renderer, RendererConfig, RgbaImage, HIGHLIGHT_RGB,
 };

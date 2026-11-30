@@ -404,6 +404,7 @@ fn frame_fits_the_current_view_plane() {
     );
 }
 
+#[cfg(feature = "gpu")]
 #[test]
 fn front_view_draws_a_vertical_world_z_line() {
     let mut doc = doc();
@@ -589,6 +590,7 @@ fn conceptual_keeps_entity_and_layer_colors() {
     assert_eq!(fill.lighting, LightingModel::Gooch);
 }
 
+#[cfg(feature = "gpu")]
 #[test]
 fn conceptual_faces_use_the_entity_palette_color() {
     let mut doc = doc();
@@ -657,6 +659,7 @@ fn shaded_styles_drop_linetype_patterns() {
     assert!((scene.strokes[0].points[1].x - 4.0).abs() < 1e-6);
 }
 
+#[cfg(feature = "gpu")]
 #[test]
 fn offscreen_frame_draws_a_red_line() {
     let mut doc = doc();
@@ -693,6 +696,7 @@ fn offscreen_frame_draws_a_red_line() {
     assert_eq!(&image.pixels[0..3], &[33, 40, 48]);
 }
 
+#[cfg(feature = "gpu")]
 #[test]
 fn srgb_clear_colors_are_linearized_for_the_swapchain() {
     let srgb = [33.0 / 255.0, 40.0 / 255.0, 48.0 / 255.0, 1.0];
@@ -706,6 +710,7 @@ fn srgb_clear_colors_are_linearized_for_the_swapchain() {
     );
 }
 
+#[cfg(feature = "gpu")]
 #[test]
 fn offscreen_frame_draws_a_zero_length_point() {
     let mut doc = doc();
@@ -735,6 +740,7 @@ fn offscreen_frame_draws_a_zero_length_point() {
     assert!(red_pixels > 0, "zero-length point produced no red pixels");
 }
 
+#[cfg(feature = "gpu")]
 fn red_rows(image: &super::RgbaImage) -> u32 {
     let x = image.width / 2;
     let mut rows = 0;
@@ -747,6 +753,7 @@ fn red_rows(image: &super::RgbaImage) -> u32 {
     rows
 }
 
+#[cfg(feature = "gpu")]
 #[test]
 fn model_lineweight_keeps_its_pixel_width_when_zooming() {
     let mut doc = doc();
@@ -818,6 +825,7 @@ fn dashed_circle_stays_on_elliptic_arcs() {
     }
 }
 
+#[cfg(feature = "gpu")]
 #[test]
 fn circle_pixels_follow_the_curve() {
     let mut doc = doc();
@@ -881,6 +889,7 @@ fn circle_pixels_follow_the_curve() {
     }
 }
 
+#[cfg(feature = "gpu")]
 #[test]
 fn front_view_circle_follows_the_vertical_plane() {
     let mut doc = doc();
@@ -1553,6 +1562,7 @@ fn insert_clip_cuts_a_line_to_the_rectangle() {
     assert!(max_x > 4.0, "clipped line was too short, max x={max_x}");
 }
 
+#[cfg(feature = "gpu")]
 #[test]
 fn ttf_style_becomes_a_glyph_run() {
     let Some(path) = [
@@ -2107,6 +2117,7 @@ fn section_object_draws_the_cutting_plane() {
     }));
 }
 
+#[cfg(feature = "gpu")]
 #[test]
 fn sheet_lineweight_grows_when_zooming() {
     let mut doc = doc();
@@ -2760,6 +2771,7 @@ fn closed_spheres_and_tori_get_a_gpu_analytic_surface() {
     assert!(trimmed_scene.fills[0].analytic.is_none());
 }
 
+#[cfg(feature = "gpu")]
 /// Walk rays from the frame edge toward the center and measure where the
 /// rendered object starts. A faceted mesh loses this test; an analytic
 /// surface keeps the silhouette on the true circle.
@@ -3249,6 +3261,7 @@ fn mesh_and_light_have_dedicated_pictures() {
     assert!(scene.strokes.len() >= 4);
 }
 
+#[cfg(feature = "gpu")]
 #[test]
 fn closer_face_wins_the_depth_test() {
     let mut doc = doc();
