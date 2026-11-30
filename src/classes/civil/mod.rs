@@ -1802,12 +1802,11 @@ impl ArchObject {
     /// parcel-site point form 15) the container lists interaction
     /// records (kind 0 elements) and the walk refuses there:
     /// Labels-Parcels `Site` (54 parcels), Parcel-1C/1D/2A/2B/2C. Each
-    /// record opens `BL id, BL 0, BL id, BL piece` — one per lot line,
+    /// record opens `BL id, BL 0, BL id, BL word` — one per lot line,
     /// `id` the graph containers' edge id in the same slot order, and
-    /// `piece` the settings tree's command node the piece is attributed
-    /// to (see [`topology::INTERACTION_PIECE_NODES`]; the tail of the
-    /// record, its `0xC0DE0127` marker and raw coordinate doubles
-    /// included, is unmapped). The stored pieces' geometry agrees with
+    /// `word` an unnamed word (observed 0x304, 0x305, 0x314, 0x315); the
+    /// tail of the record, its `0xC0DE0127` marker and raw coordinate
+    /// doubles included, is unmapped. The stored pieces' geometry agrees with
     /// the lot lines' own coordinates (56 bit-exact coordinate hits
     /// against the Parcel-2C manifest), so the graph's absence is a
     /// recorded form, not missing data.
