@@ -358,7 +358,13 @@ impl<'a> DwgObjectWriter<'a> {
         for location in item.location {
             self.writer.write_bit_long(location);
         }
-        self.writer.write_bit_long(item.flags);
+        let has_first = item.flags & 0x08 != 0 || item.first_handle.is_some();
+        let flags = if has_first {
+            item.flags | 0x08
+        } else {
+            item.flags
+        };
+        self.writer.write_bit_long(flags);
         if item.uses_default_transform {
             self.writer.write_3bit_double(item.x_direction);
         } else {
@@ -371,11 +377,13 @@ impl<'a> DwgObjectWriter<'a> {
                 self.writer.write_bit_double(value);
             }
         }
-        self.write_assoc_handle(
-            DwgReferenceType::SoftPointer,
-            item.first_handle.unwrap_or(Handle::NULL),
-        );
-        if item.flags & 0x10 != 0 {
+        if has_first {
+            self.write_assoc_handle(
+                DwgReferenceType::SoftPointer,
+                item.first_handle.unwrap_or(Handle::NULL),
+            );
+        }
+        if flags & 0x10 != 0 {
             self.write_assoc_handle(
                 DwgReferenceType::SoftPointer,
                 item.second_handle.unwrap_or(Handle::NULL),

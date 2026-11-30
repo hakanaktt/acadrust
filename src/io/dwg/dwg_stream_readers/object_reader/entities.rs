@@ -4936,10 +4936,67 @@ pub(crate) fn read_multileader_annotation_context(
     standalone: bool,
 ) -> MultiLeaderAnnotContext {
     // Leader root count
-    let mut leader_root_count = safe_count(reader.read_bit_long(), reader);
-    let standalone_uses_root_flags = standalone && leader_root_count == 0;
-    let mut standalone_flags = 0u8;
+    let leader_root_count = safe_count(reader.read_bit_long(), reader);
     if standalone && leader_root_count == 0 {
+        // Standalone object-context records with a leading BL(0) appear in two
+        // layouts in the wild:
+        //   1. Compatibility 7-bit root-flags header (5 flags + 2 root-count bits),
+        //   2. Standard direct BL(0) count (0 leader roots, e.g. text-only MLeader),
+        //      followed immediately by `scale_factor`.
+        // Probe the 7-bit header first and fall back to the direct BL(0) form
+        // when it fits the record cleanly.
+        let mut with_root_flags = reader.clone();
+        let flagged = read_multileader_annotation_context_body(
+            &mut with_root_flags,
+            version,
+            dxf_version,
+            0,
+            true,
+        );
+        let flagged_ok = with_root_flags.check_error().is_ok();
+        let flagged_fits = flagged_ok && with_root_flags.main_remaining_bits() == 0;
+        if flagged_fits {
+            *reader = with_root_flags;
+            return flagged;
+        }
+
+        let mut direct = reader.clone();
+        let direct_ctx = read_multileader_annotation_context_body(
+            &mut direct,
+            version,
+            dxf_version,
+            0,
+            false,
+        );
+        let direct_ok = direct.check_error().is_ok();
+        let direct_fits = direct_ok && direct.main_remaining_bits() == 0;
+        if direct_fits || (!flagged_ok && direct_ok) {
+            *reader = direct;
+            return direct_ctx;
+        }
+
+        *reader = with_root_flags;
+        return flagged;
+    }
+
+    read_multileader_annotation_context_body(
+        reader,
+        version,
+        dxf_version,
+        leader_root_count,
+        false,
+    )
+}
+
+fn read_multileader_annotation_context_body(
+    reader: &mut DwgMergedReader,
+    version: DwgVersion,
+    dxf_version: DxfVersion,
+    mut leader_root_count: i32,
+    standalone_uses_root_flags: bool,
+) -> MultiLeaderAnnotContext {
+    let mut standalone_flags = 0u8;
+    if standalone_uses_root_flags {
         for bit in 0..5 {
             if reader.read_bit() {
                 standalone_flags |= 1 << bit;

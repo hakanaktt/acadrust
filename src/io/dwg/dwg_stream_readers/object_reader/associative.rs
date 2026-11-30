@@ -613,7 +613,7 @@ fn read_array_item(reader: &mut DwgMergedReader) -> AssocArrayItem {
         x_direction,
         transform,
         relative_transform,
-        first_handle: Some(handle(reader)),
+        first_handle: (flags & 0x08 != 0).then(|| handle(reader)),
         second_handle: (flags & 0x10 != 0).then(|| handle(reader)),
     }
 }
