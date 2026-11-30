@@ -480,3 +480,41 @@ fn arc_extremum_between_samples_shows() {
         );
     }
 }
+
+#[test]
+fn fitted_dashes_under_psltscale_still_show_in_a_zoomed_viewport() {
+    // A line from x = 0 to 4 with a [1, -1] pattern. With PSLTSCALE the
+    // pattern is sized on paper, so at a viewport scale of 2 the dashes are
+    // fitted differently than in model units: they cannot be measured once
+    // with no viewport transform. The window covers model x in [3.25, 3.75].
+    let dashed = |culled: bool| {
+        let mut doc = CadDocument::new();
+        doc.header.paper_space_linetype_scaling = true;
+        let mut linetype = LineType::new("HALF");
+        linetype.elements = vec![LineTypeElement::dash(1.0), LineTypeElement::space(1.0)];
+        linetype.pattern_length = 2.0;
+        doc.line_types.add(linetype).unwrap();
+        let mut line = Line::from_coords(0.0, 0.0, 0.0, 4.0, 0.0, 0.0);
+        line.common.linetype = "HALF".to_string();
+        let line = doc.add_entity(EntityType::Line(line)).unwrap();
+        let zoomed = window(
+            Vector3::new(100.0, 100.0, 0.0),
+            1.0,
+            1.0,
+            Vector3::new(3.5, 0.0, 0.0),
+        );
+        if culled {
+            // Second model viewport: culling applies.
+            sheet(&mut doc, vec![zoomed]);
+        } else {
+            // First model viewport: drawn whole, then clipped.
+            doc.add_entity_to_layout(EntityType::Viewport(Box::new(zoomed)), "Layout1")
+                .unwrap();
+        }
+        let scene = compile(&doc, &layout());
+        strokes_from(&scene, line)
+    };
+    let drawn = dashed(false);
+    assert!(drawn > 0, "the window shows part of a dash");
+    assert_eq!(dashed(true), drawn, "culling changed what the window shows");
+}
