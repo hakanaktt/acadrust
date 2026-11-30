@@ -44,12 +44,13 @@ pub(crate) fn build_atlas(
     let mut rasterized: std::collections::HashMap<(usize, char, u32), (fontdue::Metrics, Vec<u8>)> =
         std::collections::HashMap::new();
     for run in runs {
-        if !fonts.iter().any(|(path, _)| path == &run.font_path) {
-            if let Some(font) = font_at(&run.font_path) {
-                fonts.push((run.font_path.clone(), font));
+        let key = font_key(run);
+        if !fonts.iter().any(|(path, _)| path == &key) {
+            if let Some(font) = font_at(&key) {
+                fonts.push((key.clone(), font));
             }
         }
-        let Some(font_index) = fonts.iter().position(|(path, _)| path == &run.font_path) else {
+        let Some(font_index) = fonts.iter().position(|(path, _)| path == &key) else {
             continue;
         };
         let font = &fonts[font_index].1;
@@ -173,6 +174,19 @@ fn blit(atlas: &mut [u8], size: u32, x: u32, y: u32, bitmap: &[u8], width: usize
     }
 }
 
+/// Key under which a run's font is cached and handed to the font loader: the
+/// path on disk, or `memory:<file name>` for a font passed as bytes (see
+/// [`MEMORY_FONT_PREFIX`]).
+pub(crate) fn font_key(run: &GlyphRun) -> std::path::PathBuf {
+    if run.font_path.as_os_str().is_empty() {
+        std::path::PathBuf::from(format!("{MEMORY_FONT_PREFIX}{}", run.font))
+    } else {
+        run.font_path.clone()
+    }
+}
+
+pub(crate) const MEMORY_FONT_PREFIX: &str = "memory:";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -227,6 +241,7 @@ mod tests {
             oblique: 0.0,
             backward: false,
             upside_down: false,
+            font: "arial.ttf".to_string(),
             font_path,
             rgb: [255, 255, 255],
             aci7: false,
