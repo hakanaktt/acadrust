@@ -321,12 +321,22 @@ pub(super) fn solve(vertices: &[Vector2], curves: &[VertexCurve], elements: &[Al
                 (turn.abs() > 1e-9 && turn.abs() < std::f64::consts::PI - 1e-9).then_some(())?;
             }
             // The replayed best-fit group ends the alignment at the last
-            // vertex, its fit's three points leave the chord, and its tail
-            // carries positive lengths and a positive radius.
+            // vertex, its fit's three points leave the chord, its tail
+            // carries positive lengths and a positive radius, and its
+            // arc's start lies on the line before it — the junction is
+            // the fit's tangent foot there, so the companion path has no
+            // gap.
             VertexCurve::BestFitArcTo { start, mid, end, spiral_out, spiral_in, curve_radius } => {
                 let positive = |v: f64| v.is_finite() && v > 0.0;
                 (c.valid() && j + 2 == vertices.len() - 1 && positive(spiral_out) && positive(spiral_in) && positive(curve_radius)).then_some(())?;
                 ((mid - start).cross(&(end - start)).abs() > 1e-9 * scale).then_some(())?;
+                let i = (0..=j).rev().find(|i| !at(*i))?;
+                let (a, b) = (vertices[i], vertices[i + 1]);
+                let along = b - a;
+                let len = along.length();
+                (len > 0.0 && along.cross(&(start - a)).abs() <= 1e-9 * scale * len).then_some(())?;
+                let foot = (start - a).dot(&along);
+                (foot >= -1e-9 * scale * len && foot <= len * len + 1e-9 * scale * len).then_some(())?;
             }
         }
     }
@@ -1760,18 +1770,21 @@ pub(super) fn write_alignment_of(doc: &mut CadDocument, common: EntityCommon, na
                         }
                         point(w, end);
                     }
-                    AlignmentElementKind::BestFitArc { radius, ref points } => {
+                    AlignmentElementKind::BestFitArc { radius, ref points, ref before_radius, ref after_radius } => {
                         curve(w, ARC, line_flags, BEST_FIT_ARC);
                         w.write_bit(false);
                         ids(w);
-                        // The regression record: BS 0, the source-point
-                        // count twice, then one record per point — the
-                        // point, the constant 1.0, its offset, its
-                        // projection — and a tail of a one-bit 0, BS -193,
-                        // nine BS 256 markers, the point's zero-based
-                        // source index and BS 0. After the last record: a
-                        // 79-bit block, the fitted radius, and 162 bits to
-                        // the record's end.
+                        // The regression record, written back as it was
+                        // read: BS 0, the source-point count twice, then
+                        // one record per point — the point, the constant
+                        // 1.0, its offset, its projection — and a tail of
+                        // a one-bit 0, BS -193, nine BS 256 markers, the
+                        // point's zero-based source index and BS 0. After
+                        // the last record: the record's carried 79-bit
+                        // block, the fitted radius, and its carried
+                        // 162-bit run to the record's end (the decoded
+                        // source record holds data in both runs, so they
+                        // are written from it and nothing is invented).
                         w.write_bit_short(0);
                         let n = points.len().min(i16::MAX as usize) as i16;
                         w.write_bit_short(n);
@@ -1785,9 +1798,9 @@ pub(super) fn write_alignment_of(doc: &mut CadDocument, common: EntityCommon, na
                             w.write_bit_double(p.projection.y);
                             if i + 1 == points.len() {
                                 bits(w, "01");
-                                bits(w, &"0".repeat(79));
+                                bits(w, before_radius);
                                 w.write_bit_double(radius);
-                                bits(w, &"0".repeat(162));
+                                bits(w, after_radius);
                                 break;
                             }
                             bits(w, "00");
@@ -2225,11 +2238,19 @@ pub fn add_alignment_with_curves(doc: &mut CadDocument, name: &str, vertices: &[
 }
 
 /// A decoded best-fit arc's regression, replayed as its record form: the
-/// fitted radius and every source point, in regression order.
+/// fitted radius, every source point in regression order, and the
+/// record's two unmapped bit runs as read (`before_radius` between the
+/// last source point's terminator and the fitted radius, `after_radius`
+/// from the radius to the record's end — each bit as `0` / `1`). The
+/// corpus record (Align-4) holds data in both runs — not zeros — so the
+/// replay writes them back from the decoded record and the crate invents
+/// nothing: a regression without them (a hand-built one) is refused.
 #[derive(Clone, Debug, PartialEq)]
 pub struct BestFitRegression {
     pub radius: f64,
     pub points: Vec<crate::classes::civil::BestFitPoint>,
+    pub before_radius: String,
+    pub after_radius: String,
 }
 
 /// [`add_alignment_with_curves`], with each best-fit group
@@ -2251,7 +2272,7 @@ fn with_record_regression(elements: &[AlignmentElement], regression: &BestFitReg
             let next = elements.iter().find(|n| n.id == e.next).map(|n| &n.kind);
             match (&e.kind, next) {
                 (AlignmentElementKind::FixedArc { .. }, Some(AlignmentElementKind::FloatingSpiralSpiralCurve { .. })) => {
-                    AlignmentElement { kind: AlignmentElementKind::BestFitArc { radius: regression.radius, points: regression.points.clone() }, ..e.clone() }
+                    AlignmentElement { kind: AlignmentElementKind::BestFitArc { radius: regression.radius, points: regression.points.clone(), before_radius: regression.before_radius.clone(), after_radius: regression.after_radius.clone() }, ..e.clone() }
                 }
                 _ => e.clone(),
             }
@@ -2268,6 +2289,28 @@ pub fn add_alignment_of_kind(doc: &mut CadDocument, name: &str, vertices: &[Vect
 fn add_alignment_of(doc: &mut CadDocument, name: &str, vertices: &[Vector2], curves: &[VertexCurve], kind: AlignmentKind, regression: Option<&BestFitRegression>, layer: Option<&str>) -> Result<Handle, DxfError> {
     if matches!(kind, AlignmentKind::Rail { gauge } if !(gauge.is_finite() && gauge > 0.0)) {
         return Err(invalid("a rail alignment needs a positive track gauge"));
+    }
+    // A best-fit group without its regression would write the fixed-arc
+    // primitives alone — the form the application cannot close (its own
+    // solve of the group runs from the regression record). Refuse it.
+    if regression.is_none() && curves.iter().any(|c| matches!(c, VertexCurve::BestFitArcTo { .. })) {
+        return Err(invalid("a best-fit arc needs its regression record (the application cannot close the primitive form)"));
+    }
+    if let Some(r) = regression {
+        // The regression is replayed as its record form: the reader
+        // refuses a record outside these bounds (1..=4096 source points,
+        // a positive fitted radius, both runs at their fixed widths), so
+        // a regression outside them writes a record the application
+        // cannot read back.
+        if !(r.radius.is_finite() && r.radius > 0.0) {
+            return Err(invalid("a best-fit regression needs a positive fitted radius"));
+        }
+        if !(1..=4096).contains(&r.points.len()) {
+            return Err(invalid("a best-fit regression needs 1..=4096 source points"));
+        }
+        if r.before_radius.len() != 79 || r.after_radius.len() != 162 || r.before_radius.chars().any(|c| c != '0' && c != '1') || r.after_radius.chars().any(|c| c != '0' && c != '1') {
+            return Err(invalid("a best-fit regression carries its record's 79-bit and 162-bit runs as read (each bit as '0' / '1')"));
+        }
     }
     if vertices.len() < 2 || vertices.iter().any(|p| !p.x.is_finite() || !p.y.is_finite()) || vertices.windows(2).any(|w| w[0] == w[1]) {
         return Err(invalid("an alignment needs two or more distinct finite vertices"));

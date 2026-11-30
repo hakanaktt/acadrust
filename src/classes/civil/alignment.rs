@@ -240,8 +240,12 @@ pub enum AlignmentElementKind {
     /// A best-fit arc (the application's `CreateBestFitAlignment` on points
     /// that fit a curve): the fitted radius and every source point of the
     /// regression, in regression order, each with its signed offset from
-    /// the fit and its projection onto it.
-    BestFitArc { radius: f64, points: Vec<BestFitPoint> },
+    /// the fit and its projection onto it — plus the record's two unmapped
+    /// bit runs, carried as read (`before_radius` between the last source
+    /// point's terminator and the fitted radius, `after_radius` from the
+    /// radius to the record's end; the Align-4 record holds data in both,
+    /// so a replay writes them back and nothing is invented).
+    BestFitArc { radius: f64, points: Vec<BestFitPoint>, before_radius: String, after_radius: String },
     /// Element kind or constraint this crate does not decode.
     Other { element_type: i32, constraint: Option<i32> },
 }
@@ -728,7 +732,8 @@ fn raw_bit_long(bits: &mut Bits) -> Option<i32> {
 
 fn read_element(bits: &mut Bits, member: Option<usize>, after_type: Option<usize>) -> Option<AlignmentElement> {
     let element_type = raw_bit_long(bits)?;
-    let mut closed = false;    // `BS 0 / 2` covers the usual flag and type bytes up to the type's
+    let mut closed = false;
+    // `BS 0 / 2` covers the usual flag and type bytes up to the type's
     // last bit; other flag bytes are skipped by their layout.
     if !matches!(bits.bit_short()?, 0 | 2) {
         bits.pos = after_type? - 1;
@@ -1076,7 +1081,9 @@ fn read_element(bits: &mut Bits, member: Option<usize>, after_type: Option<usize
             // tail of a one-bit 0, BS -193, nine BS 256 markers, the
             // point's zero-based source index and BS 0. After the last
             // record: a 79-bit block, the fitted radius, and 162 bits to
-            // the record's end.
+            // the record's end. Both runs carry data (the Align-4 record's
+            // runs hold unmapped regression values, not zeros), so they
+            // are decoded as read and carried on the element.
             let head = bits.bit_short()?;
             let count = bits.bit_short()?;
             let again = bits.bit_short()?;
@@ -1085,6 +1092,7 @@ fn read_element(bits: &mut Bits, member: Option<usize>, after_type: Option<usize
             }
             let mut points = Vec::with_capacity(count as usize);
             let mut radius = None;
+            let mut runs = None;
             for _ in 0..count {
                 let x = bits.bit_double()?;
                 let y = bits.bit_double()?;
@@ -1099,11 +1107,22 @@ fn read_element(bits: &mut Bits, member: Option<usize>, after_type: Option<usize
                 });
                 let selector = bits.bits_value(2)?;
                 if selector == 0b01 {
-                    bits.skip(79)?;
+                    // The record's unmapped runs, carried as read (the
+                    // corpus record holds data in both — not zeros — so a
+                    // replay writes them back and the crate invents
+                    // nothing).
+                    let mut before_radius = String::with_capacity(79);
+                    for _ in 0..79 {
+                        before_radius.push(if bits.bits(1)? == 1 { '1' } else { '0' });
+                    }
                     let fitted = bits.bit_double()?;
                     (fitted.is_finite() && fitted > 0.0).then_some(())?;
                     radius = Some(fitted);
-                    bits.pos += 162;
+                    let mut after_radius = String::with_capacity(162);
+                    for _ in 0..162 {
+                        after_radius.push(if bits.bits(1)? == 1 { '1' } else { '0' });
+                    }
+                    runs = Some((before_radius, after_radius));
                     break;
                 }
                 (selector == 0b00).then_some(())?;
@@ -1116,10 +1135,10 @@ fn read_element(bits: &mut Bits, member: Option<usize>, after_type: Option<usize
                 bits.bit_short()?;
                 (bits.bit_short()? == 0).then_some(())?;
             }
-            let Some(radius) = radius else {
+            let (Some(radius), Some((before_radius, after_radius))) = (radius, runs) else {
                 return None;
             };
-            AlignmentElementKind::BestFitArc { radius, points }
+            AlignmentElementKind::BestFitArc { radius, points, before_radius, after_radius }
         }
         _ => AlignmentElementKind::Other {
             element_type,
@@ -1184,8 +1203,10 @@ fn read_element(bits: &mut Bits, member: Option<usize>, after_type: Option<usize
             second,
             first_arc,
         } => positive(first[1]) && positive(second[1]) && *first_arc >= 0.0,
-        AlignmentElementKind::BestFitArc { radius, points } => {
+        AlignmentElementKind::BestFitArc { radius, points, before_radius, after_radius } => {
             positive(*radius)
+                && before_radius.len() == 79
+                && after_radius.len() == 162
                 && points.iter().all(|p| {
                     p.point.x.is_finite()
                         && p.point.y.is_finite()
@@ -4648,11 +4669,17 @@ mod tests {
         assert_eq!(elements.len(), 7);
         let (id, previous, next) = (elements[5].id, elements[5].previous, elements[5].next);
         assert_eq!((id, previous, next), (8, 4, 9));
-        let AlignmentElementKind::BestFitArc { radius, points } = &elements[5].kind else {
+        let AlignmentElementKind::BestFitArc { radius, points, before_radius, after_radius } = &elements[5].kind else {
             panic!("the sixth record is the best-fit arc, got {:?}", elements[5].kind);
         };
         assert_eq!(*radius, 334.3905128049457);
         assert_eq!(points.len(), 16);
+        // The record's two unmapped runs, decoded as read: the Align-4
+        // record carries data in both — not zeros (the 162-bit run holds
+        // raw doubles at its head, the second-to-last point's projection)
+        // — so a replay must carry them, not invent them.
+        assert_eq!(before_radius, "0011111111111111111111111111111111010000111110010000001100100001000010100000100");
+        assert_eq!(after_radius, "001100110010000100101010100010100001111010101010101101000100000010111001011110010011001111100001111001100101111010101100010000000011111111111111111111111111111111");
         // The regression order and every source point: the drawing's 16
         // COGO points, exact to the last digit.
         let source: [((f64, f64), (f64, f64, f64)); 16] = [

@@ -879,6 +879,12 @@ fn rt_align_the_best_fit_tail_rebuilds_live_station_exact() {
     let scs = (50.0_f64, 200.0_f64, 50.0_f64);
     let regression = BestFitRegression {
         radius: 334.3905128049457,
+        // The record's two unmapped runs, as the Align-4 decode reads
+        // them (the 162-bit run's head holds raw doubles — the
+        // second-to-last point's projection — so the runs carry data and
+        // are replayed, not invented).
+        before_radius: "0011111111111111111111111111111111010000111110010000001100100001000010100000100".into(),
+        after_radius: "001100110010000100101010100010100001111010101010101101000100000010111001011110010011001111100001111001100101111010101100010000000011111111111111111111111111111111".into(),
         points: vec![
         BestFitPoint { point: v(4946.598537323272, 3531.644439264879), offset: -23.56675805666822, projection: v(4940.790223638506, 3508.8046586739692) },
         BestFitPoint { point: v(4934.870765300845, 3478.5644648740818), offset: 30.770312360118908, projection: v(4942.314243486424, 3508.4209006164824) },
@@ -948,11 +954,15 @@ fn rt_align_the_best_fit_tail_rebuilds_live_station_exact() {
     assert!(matches!(chain[2], K::FixedLine { .. }));
     assert!(matches!(chain[3], K::FreeSpiralCurveSpiral { spiral_in, radius, spiral_out } if spiral_in == scs.0 && radius == scs.1 && spiral_out == scs.2));
     assert!(matches!(chain[4], K::FixedLine { .. }));
-    let K::BestFitArc { radius, points } = &chain[5] else {
+    let K::BestFitArc { radius, points, before_radius, after_radius } = &chain[5] else {
         panic!("the sixth record is the best-fit arc, got {:?}", chain[5]);
     };
     assert_eq!(*radius, regression.radius);
     assert_eq!(points, &regression.points);
+    // The record's unmapped runs round-trip bit-exact: the replay writes
+    // them from the decoded source, never as zeros.
+    assert_eq!(before_radius, &regression.before_radius);
+    assert_eq!(after_radius, &regression.after_radius);
     let K::FloatingSpiralSpiralCurve { spiral_out, spiral_in, radius, end } = &chain[6] else {
         panic!("the last record is the tail, got {:?}", chain[6]);
     };
@@ -976,4 +986,80 @@ fn rt_align_the_best_fit_tail_rebuilds_live_station_exact() {
     for (got, want) in bounds.iter().zip(oracle_head) {
         assert!((got - want).abs() < 5e-3, "station {got} vs live {want}");
     }
+}
+
+/// 18. The review refusals (#735): a best-fit group without its
+///     regression writes the fixed-arc primitives alone — the form the
+///     application cannot close — so it is refused; a regression outside
+///     the reader's bounds (1..=4096 source points, a positive fitted
+///     radius, both unmapped runs at their fixed widths) writes a record
+///     the application cannot read back, so it is refused; and a fit
+///     whose arc start leaves the line before it leaves the companion
+///     path a gap, so it is refused.
+#[test]
+fn rt_align_the_best_fit_replay_refuses_the_unclosable_and_out_of_bounds_forms() {
+    let v = Vector2::new;
+    let regression = |radius: f64| BestFitRegression {
+        radius,
+        points: vec![BestFitPoint { point: v(0.0, 0.0), offset: 0.0, projection: v(0.0, 0.0) }],
+        before_radius: "0".repeat(79),
+        after_radius: "0".repeat(162),
+    };
+    let fit = VertexCurve::BestFitArcTo { start: v(0.0, 0.0), mid: v(1.0, 1.0), end: v(2.0, 0.0), spiral_out: 1.0, spiral_in: 1.0, curve_radius: 1.0 };
+    let vertices = [v(0.0, 0.0), v(1.0, 0.0), v(2.0, 0.0), v(3.0, 0.0), v(4.0, 0.0)];
+    let mut doc = drawing();
+    // Without a regression: the unclosable primitive form (both public
+    // entry points refuse).
+    let err = add_alignment_with_curves(&mut doc, "NOFIT", &vertices, &[VertexCurve::None, VertexCurve::None, fit], None).unwrap_err();
+    assert!(err.to_string().contains("regression"), "{err}");
+    let err = add_alignment_of_kind(&mut doc, "NOFIT", &vertices, &[VertexCurve::None, VertexCurve::None, fit], AlignmentKind::Centerline, None).unwrap_err();
+    assert!(err.to_string().contains("regression"), "{err}");
+    // A regression whose fitted radius is not positive.
+    for radius in [0.0, -334.4, f64::NAN] {
+        let err = add_alignment_with_best_fit_regression(&mut doc, "BADR", &vertices, &[VertexCurve::None, VertexCurve::None, fit], Some(&regression(radius)), None).unwrap_err();
+        assert!(err.to_string().contains("radius"), "{err}");
+    }
+    // A regression whose source-point count is outside 1..=4096.
+    let mut few = regression(334.4);
+    few.points.clear();
+    let err = add_alignment_with_best_fit_regression(&mut doc, "NOPTS", &vertices, &[VertexCurve::None, VertexCurve::None, fit], Some(&few), None).unwrap_err();
+    assert!(err.to_string().contains("1..=4096"), "{err}");
+    let mut many = regression(334.4);
+    many.points = (0..4097).map(|i| BestFitPoint { point: v(i as f64, 0.0), offset: 0.0, projection: v(i as f64, 0.0) }).collect();
+    let err = add_alignment_with_best_fit_regression(&mut doc, "MANYPTS", &vertices, &[VertexCurve::None, VertexCurve::None, fit], Some(&many), None).unwrap_err();
+    assert!(err.to_string().contains("1..=4096"), "{err}");
+    // A regression without the record's carried runs (or with runs that
+    // are not the record's fixed widths of bits).
+    let mut bare = regression(334.4);
+    bare.before_radius.clear();
+    let err = add_alignment_with_best_fit_regression(&mut doc, "NORUNS", &vertices, &[VertexCurve::None, VertexCurve::None, fit], Some(&bare), None).unwrap_err();
+    assert!(err.to_string().contains("79-bit and 162-bit runs"), "{err}");
+    let mut stray = regression(334.4);
+    stray.after_radius.replace_range(161..162, "2");
+    let err = add_alignment_with_best_fit_regression(&mut doc, "STRAYRUN", &vertices, &[VertexCurve::None, VertexCurve::None, fit], Some(&stray), None).unwrap_err();
+    assert!(err.to_string().contains("79-bit and 162-bit runs"), "{err}");
+    // A fit whose arc start leaves the line before it (the companion
+    // path's gap): the #17 replay with the start lifted off the line
+    // (the same regression, the same stored lines — only the start
+    // moves, and the rebuild is refused where #17 rebuilds).
+    let l1 = (v(3962.8705786815417, 4070.972925193938), v(4365.482060113974, 4081.746269006765));
+    let l2 = (v(4365.482060113974, 4081.746269006765), v(4537.852689511664, 3634.399490733277));
+    let l3 = (v(4537.852689511664, 3634.399490733277), v(4951.441448928713, 3504.9547420662884));
+    let pi = |a: (Vector2, Vector2), b: (Vector2, Vector2)| -> Vector2 {
+        let d1 = a.1 - a.0;
+        let d2 = b.1 - b.0;
+        let den = d1.x * d2.y - d1.y * d2.x;
+        let t = ((b.0.x - a.0.x) * d2.y - (b.0.y - a.0.y) * d2.x) / den;
+        a.0 + d1 * t
+    };
+    let on_line = v(4923.325139046792, 3513.754566972648);
+    let off = on_line + v(0.0, 5.0);
+    let replay = |start: Vector2| {
+        [VertexCurve::Arc(199.99999999999943), VertexCurve::SpiralCurveSpiral { spiral_in: 50.0, radius: 200.0, spiral_out: 50.0 }, VertexCurve::BestFitArcTo { start, mid: v(5106.770848386904, 3509.0996525061037), end: v(5292.070810482214, 3634.063290008554), spiral_out: 75.0, spiral_in: 75.0, curve_radius: 200.0 }]
+    };
+    let ends = [l1.0, pi(l1, l2), l3.0, l3.1, v(5581.933193457283, 3753.1142979150336)];
+    let good = add_alignment_with_best_fit_regression(&mut doc, "ONGAPLINE", &ends, &replay(on_line), Some(&regression(334.4)), None).expect("the start on the line before rebuilds");
+    let _ = good;
+    let err = add_alignment_with_best_fit_regression(&mut doc, "GAP", &ends, &replay(off), Some(&regression(334.4)), None).unwrap_err();
+    assert!(err.to_string().contains("do not fit"), "{err}");
 }
