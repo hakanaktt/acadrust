@@ -665,16 +665,44 @@ impl Compiler<'_> {
                 self.draw_section_symbol(symbol, entity, frame, transform, source);
             }
             EntityType::Solid3D(solid) => {
-                self.draw_acis(&solid.acis_data, entity, frame, transform, source);
+                self.draw_acis(
+                    &solid.acis_data,
+                    solid.point_of_reference,
+                    entity,
+                    frame,
+                    transform,
+                    source,
+                );
             }
             EntityType::Region(region) => {
-                self.draw_acis(&region.acis_data, entity, frame, transform, source);
+                self.draw_acis(
+                    &region.acis_data,
+                    region.point_of_reference,
+                    entity,
+                    frame,
+                    transform,
+                    source,
+                );
             }
             EntityType::Body(body) => {
-                self.draw_acis(&body.acis_data, entity, frame, transform, source);
+                self.draw_acis(
+                    &body.acis_data,
+                    body.point_of_reference,
+                    entity,
+                    frame,
+                    transform,
+                    source,
+                );
             }
             EntityType::Surface(surface) => {
-                self.draw_acis(&surface.acis_data, entity, frame, transform, source);
+                self.draw_acis(
+                    &surface.acis_data,
+                    surface.point_of_reference,
+                    entity,
+                    frame,
+                    transform,
+                    source,
+                );
             }
             EntityType::Mesh(mesh) => self.draw_mesh_entity(mesh, entity, frame, transform, source),
             EntityType::PolyfaceMesh(mesh) => {
@@ -1859,6 +1887,7 @@ impl Compiler<'_> {
     fn draw_acis(
         &mut self,
         data: &crate::entities::solid3d::AcisData,
+        point_of_reference: Vector3,
         entity: &EntityType,
         frame: &Frame,
         transform: &Transform,
@@ -1868,7 +1897,15 @@ impl Compiler<'_> {
             self.fallback(entity, frame, source);
             return;
         };
-        let tess = super::tess::tessellate_with_tolerance(&document, self.chord_tolerance);
+        let mut tess = super::tess::tessellate_with_tolerance(&document, self.chord_tolerance);
+        // The modeler data can be in absolute coordinates while the entity sits
+        // elsewhere in the drawing. The file's reference point is the centre of
+        // the body's bounding box in the drawing frame. When the file stored no
+        // such point the library derives one from the modeler data, which says
+        // nothing about the drawing, so only a stored point is trusted.
+        if data.wireframe_point_present {
+            recenter_on_reference(&mut tess, point_of_reference);
+        }
         if tess.triangles.is_empty() && tess.edges.is_empty() && tess.edge_curves.is_empty() {
             self.fallback(entity, frame, source);
             return;
@@ -4380,6 +4417,45 @@ fn underlay_point(
                 sin * local_x + cos * local_y,
                 0.0,
             )
+}
+
+/// Translate a tessellated body, faces, edges, and analytic pieces together, so
+/// the centre of its bounding box lands on `anchor`.
+fn recenter_on_reference(tess: &mut super::tess::Tessellation, anchor: Vector3) {
+    if !(anchor.x.is_finite() && anchor.y.is_finite() && anchor.z.is_finite()) {
+        return;
+    }
+    let mut min = Vector3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+    let mut max = Vector3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    // Faces define the box. A body with no faces falls back to its edges.
+    let mut grow = |p: &Vector3| {
+        min = Vector3::new(min.x.min(p.x), min.y.min(p.y), min.z.min(p.z));
+        max = Vector3::new(max.x.max(p.x), max.y.max(p.y), max.z.max(p.z));
+    };
+    if tess.triangles.is_empty() {
+        tess.edges.iter().flatten().for_each(&mut grow);
+    } else {
+        tess.triangles.iter().for_each(&mut grow);
+    }
+    if min.x > max.x {
+        return;
+    }
+    let offset = anchor - (min + max) * 0.5;
+    if offset == Vector3::ZERO {
+        return;
+    }
+    let shift = |p: &mut Vector3| *p = *p + offset;
+    tess.triangles.iter_mut().for_each(shift);
+    tess.edges.iter_mut().flatten().for_each(shift);
+    tess.isolines.iter_mut().flatten().for_each(shift);
+    let map = |curve: Curve| super::curves::map_curve(curve, &|p| p + offset);
+    tess.edge_curves = std::mem::take(&mut tess.edge_curves).into_iter().map(map).collect();
+    tess.isoline_curves = std::mem::take(&mut tess.isoline_curves).into_iter().map(map).collect();
+    match &mut tess.surface {
+        Some(super::scene::CurvedSurface::Sphere { center, .. })
+        | Some(super::scene::CurvedSurface::Torus { center, .. }) => *center = *center + offset,
+        None => {}
+    }
 }
 
 fn world(transform: &Transform, points: Vec<Vector3>) -> Vec<Vector3> {
