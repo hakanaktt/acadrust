@@ -132,7 +132,19 @@ pub struct CompileOptions {
     /// specific viewport is still honored inside that viewport, and
     /// entities flagged invisible are still dropped. Defaults to `false`.
     pub include_hidden_layers: bool,
+    /// Stop compiling once the scene holds this many vertices (stroke points
+    /// plus fill and picture triangle corners). Every entity reached after
+    /// that is dropped and one [`SkippedEntity`] with reason
+    /// [`VERTEX_BUDGET_EXCEEDED`] tells the caller the scene is incomplete.
+    ///
+    /// The budget is checked before each entity, so one entity may overshoot
+    /// it. `None`, the default, compiles everything.
+    pub max_vertices: Option<usize>,
 }
+
+/// [`SkippedEntity::reason`] of the entry `compile` adds when it stops at
+/// [`CompileOptions::max_vertices`].
+pub const VERTEX_BUDGET_EXCEEDED: &str = "vertex budget exceeded";
 
 impl Default for CompileOptions {
     fn default() -> Self {
@@ -146,6 +158,7 @@ impl Default for CompileOptions {
             solid_style: SolidStyle::ShadedWithEdges,
             chord_tolerance: None,
             include_hidden_layers: false,
+            max_vertices: None,
         }
     }
 }
