@@ -60,6 +60,9 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         include_hidden_layers: options.include_hidden_layers,
         active_transform: Transform::identity(),
         budget: options.max_vertices.map(VertexBudget::new),
+        model_bounds: None,
+        viewport_cull: None,
+        model_viewports: 0,
     };
     compiler.walk_block(&block, &Frame::model(), &Transform::identity(), &[]);
     compiler.scene
@@ -121,6 +124,18 @@ struct Compiler<'a> {
     active_transform: Transform,
     /// From [`CompileOptions::max_vertices`](super::CompileOptions::max_vertices).
     budget: Option<VertexBudget>,
+    /// Model-space extents measured once per sheet from what each top-level
+    /// model entity draws: `(h, h)` for the top-level entity `h`, and
+    /// `(insert, child)` for each entity of a top-level insert's block (all
+    /// array cells together). Entities that draw nothing are absent.
+    model_bounds: Option<HashMap<(Handle, Handle), (Vector3, Vector3)>>,
+    /// Viewport being drawn. Top-level model entities whose extents land
+    /// outside its clip boundary are not drawn at all, instead of drawn then
+    /// clipped.
+    viewport_cull: Option<ViewportCull>,
+    /// Model viewports drawn so far. The first one walks model space whole:
+    /// measuring costs one walk, which only pays off from the second viewport.
+    model_viewports: usize,
 }
 
 /// Running vertex count against [`CompileOptions::max_vertices`](super::CompileOptions::max_vertices).
@@ -175,6 +190,15 @@ impl VertexBudget {
         self.exceeded = self.counted > self.max;
         self.exceeded
     }
+}
+
+/// A viewport's model-to-paper map and the paper box of its clip boundary.
+struct ViewportCull {
+    to_paper: Transform,
+    /// Images of the model axes under the linear part of `to_paper`.
+    axes: [Vector3; 3],
+    low: Vector2,
+    high: Vector2,
 }
 
 /// A resolved TrueType font. `path` is empty when the bytes came from
@@ -242,13 +266,139 @@ impl Compiler<'_> {
             return;
         }
         let handles = self.ordered_handles(record);
+        let cull = path.is_empty() && key == "*model_space";
         for handle in handles {
+            if cull && self.outside_viewport(handle) {
+                continue;
+            }
             let Some(entity) = self.doc.get_entity(handle) else {
                 continue;
             };
             self.draw(entity, frame, transform, path);
         }
         self.stack.remove(&key);
+    }
+
+    /// `true` when the viewport being drawn cannot show `handle`, a top-level
+    /// model entity: its measured extents, mapped to paper, miss the paper box
+    /// of the viewport's clip boundary.
+    fn outside_viewport(&self, handle: Handle) -> bool {
+        self.measured_outside_viewport((handle, handle))
+    }
+
+    /// [`Self::outside_viewport`] for `child`, an entity of the block of the
+    /// top-level insert `insert`. A model often sits in one big insert (a bound
+    /// reference), which the top-level test alone cannot skip.
+    fn child_outside_viewport(&self, insert: Handle, child: Handle) -> bool {
+        self.measured_outside_viewport((insert, child))
+    }
+
+    fn measured_outside_viewport(&self, key: (Handle, Handle)) -> bool {
+        let (Some(cull), Some(bounds)) = (&self.viewport_cull, &self.model_bounds) else {
+            return false;
+        };
+        let Some(&(min, max)) = bounds.get(&key) else {
+            return false;
+        };
+        // Paper box of the model box: centre mapped, half extents through the
+        // absolute linear part (exact for an affine map).
+        let center = cull.to_paper.apply((min + max) * 0.5);
+        let half = (max - min) * 0.5;
+        let reach_x = cull.axes[0].x.abs() * half.x
+            + cull.axes[1].x.abs() * half.y
+            + cull.axes[2].x.abs() * half.z;
+        let reach_y = cull.axes[0].y.abs() * half.x
+            + cull.axes[1].y.abs() * half.y
+            + cull.axes[2].y.abs() * half.z;
+        if !(center.x.is_finite()
+            && center.y.is_finite()
+            && reach_x.is_finite()
+            && reach_y.is_finite())
+        {
+            return false;
+        }
+        let (low, high) = (cull.low, cull.high);
+        let slack = 1e-9 * (high.x - low.x).abs().max((high.y - low.y).abs()).max(1.0);
+        center.x + reach_x < low.x - slack
+            || center.x - reach_x > high.x + slack
+            || center.y + reach_y < low.y - slack
+            || center.y - reach_y > high.y + slack
+    }
+
+    /// Measure [`Self::model_bounds`], from the second model viewport of a
+    /// sheet on: draw each top-level model entity alone into a scratch scene
+    /// and keep the extents of what it emitted. Font lookups made here are
+    /// forgotten, so the scene records exactly the fonts of what the
+    /// viewports draw.
+    fn measure_model_bounds(&mut self) {
+        if self.model_bounds.is_some() {
+            return;
+        }
+        let mut bounds = HashMap::new();
+        let Some(record) = self.doc.block_records.get("*Model_Space") else {
+            self.model_bounds = Some(bounds);
+            return;
+        };
+        let handles = self.ordered_handles(record);
+        // Placeholder: a viewport reached while measuring culls nothing.
+        self.model_bounds = Some(HashMap::new());
+        let scratch = Scene {
+            strokes: Vec::new(),
+            fills: Vec::new(),
+            glyphs: Vec::new(),
+            pictures: Vec::new(),
+            fallbacks: Vec::new(),
+            skipped: Vec::new(),
+            fonts: Vec::new(),
+            missing_fonts: Vec::new(),
+            visual_style: self.scene.visual_style.clone(),
+            model_lineweight_px_per_mm: self.scene.model_lineweight_px_per_mm,
+            sheet_units_per_mm: self.scene.sheet_units_per_mm,
+        };
+        let saved_scene = std::mem::replace(&mut self.scene, scratch);
+        let saved_budget = self.budget.take();
+        let measure_max = saved_budget.as_ref().map(|budget| budget.max);
+        let known_fonts: HashSet<String> = self.fonts.keys().cloned().collect();
+        // Measured with every layer thawed: an entity frozen in the viewport
+        // that triggers the measure may show in the next one.
+        let saved_frozen = std::mem::take(&mut self.viewport_frozen);
+        // Linetypes off: a pattern does not move a curve's extents, and the
+        // viewport's pattern scale, applied here to model units, would cut
+        // every dashed curve into thousands of strokes for nothing.
+        let saved_linetypes = std::mem::replace(&mut self.visual.linetypes, false);
+        self.stack.insert("*model_space".to_string());
+        for handle in handles {
+            let Some(entity) = self.doc.get_entity(handle) else {
+                continue;
+            };
+            // Each entity is measured under its own budget, the compile's:
+            // the scratch scene then never holds more than that. An entity too
+            // big to measure gives culling up for the sheet (no extents at
+            // all), and the viewports draw under the normal budget.
+            self.budget = measure_max.map(VertexBudget::new);
+            self.draw(entity, &Frame::model(), &Transform::identity(), &[]);
+            if self.budget.as_ref().is_some_and(|budget| budget.exceeded) {
+                bounds.clear();
+                break;
+            }
+            if let Some(extent) = scene_extent(&self.scene) {
+                bounds.insert((handle, handle), extent);
+            }
+            child_extents(&self.scene, handle, &mut bounds);
+            self.scene.strokes.clear();
+            self.scene.fills.clear();
+            self.scene.glyphs.clear();
+            self.scene.pictures.clear();
+            self.scene.fallbacks.clear();
+            self.scene.skipped.clear();
+        }
+        self.stack.remove("*model_space");
+        self.viewport_frozen = saved_frozen;
+        self.visual.linetypes = saved_linetypes;
+        self.fonts.retain(|name, _| known_fonts.contains(name));
+        self.scene = saved_scene;
+        self.budget = saved_budget;
+        self.model_bounds = Some(bounds);
     }
 
     fn draw(
@@ -876,7 +1026,26 @@ impl Compiler<'_> {
         let fill_from = self.scene.fills.len();
         let glyph_from = self.scene.glyphs.len();
         let picture_from = self.scene.pictures.len();
+        let mut low = Vector2::new(f64::INFINITY, f64::INFINITY);
+        let mut high = Vector2::new(f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for point in &clip {
+            low = Vector2::new(low.x.min(point.x), low.y.min(point.y));
+            high = Vector2::new(high.x.max(point.x), high.y.max(point.y));
+        }
+        let saved_cull = self.viewport_cull.take();
+        if self.model_viewports > 0 && low.x <= high.x && low.y <= high.y {
+            self.measure_model_bounds();
+            self.viewport_cull = Some(ViewportCull {
+                axes: [Vector3::UNIT_X, Vector3::UNIT_Y, Vector3::UNIT_Z]
+                    .map(|axis| to_paper.apply_rotation(axis)),
+                to_paper: to_paper.clone(),
+                low,
+                high,
+            });
+        }
         self.walk_block("*Model_Space", &Frame::model(), &to_paper, &[]);
+        self.model_viewports += 1;
+        self.viewport_cull = saved_cull;
         self.pattern_scale = saved_scale;
         self.viewport_frozen = saved_frozen;
         self.visual = saved_visual;
@@ -1196,6 +1365,9 @@ impl Compiler<'_> {
             let glyph_from = self.scene.glyphs.len();
             let picture_from = self.scene.pictures.len();
             for handle in &handles {
+                if path.is_empty() && self.child_outside_viewport(insert.common.handle, *handle) {
+                    continue;
+                }
                 let Some(entity) = self.doc.get_entity(*handle) else {
                     continue;
                 };
@@ -4234,6 +4406,102 @@ fn project_extent(min: Vector3, max: Vector3, axis: Vector3) -> f64 {
     let a = min.dot(&axis);
     let b = max.dot(&axis);
     (a - b).abs()
+}
+
+/// Add to `bounds` the extents of each entity of the block of `top`, a
+/// top-level insert, from the primitives it left in `scene`: keyed
+/// `(top, child)`, where `child` is the block entity the primitive comes from
+/// (itself, or the nested insert that holds it).
+fn child_extents(
+    scene: &Scene,
+    top: Handle,
+    bounds: &mut HashMap<(Handle, Handle), (Vector3, Vector3)>,
+) {
+    let mut add = |source: &EntityRef, point: Vector3| {
+        if source.insert_path.first() != Some(&top) {
+            return;
+        }
+        let child = source.insert_path.get(1).copied().unwrap_or(source.handle);
+        let entry = bounds.entry((top, child)).or_insert((point, point));
+        entry.0 = Vector3::new(
+            entry.0.x.min(point.x),
+            entry.0.y.min(point.y),
+            entry.0.z.min(point.z),
+        );
+        entry.1 = Vector3::new(
+            entry.1.x.max(point.x),
+            entry.1.y.max(point.y),
+            entry.1.z.max(point.z),
+        );
+    };
+    for stroke in &scene.strokes {
+        stroke.points.iter().for_each(|p| add(&stroke.source, *p));
+    }
+    for fill in &scene.fills {
+        fill.triangles.iter().for_each(|p| add(&fill.source, *p));
+    }
+    for picture in &scene.pictures {
+        picture
+            .triangles
+            .iter()
+            .for_each(|p| add(&picture.source, *p));
+    }
+    for glyph in &scene.glyphs {
+        if let Some((min, max)) = glyph_extent(glyph) {
+            add(&glyph.source, min);
+            add(&glyph.source, max);
+        }
+    }
+}
+
+/// Box of a glyph run, with the same generous width estimate as the clip
+/// test of glyph runs.
+fn glyph_extent(glyph: &super::scene::GlyphRun) -> Option<(Vector3, Vector3)> {
+    let width =
+        glyph.height * glyph.width_factor.abs() * glyph.text.chars().count().max(1) as f64 * 0.6;
+    let corners = [
+        glyph.anchor,
+        glyph.anchor + glyph.axis_x * width,
+        glyph.anchor + glyph.axis_x * width + glyph.axis_y * glyph.height,
+        glyph.anchor + glyph.axis_y * glyph.height,
+    ];
+    let mut min = corners[0];
+    let mut max = corners[0];
+    for c in corners {
+        min = Vector3::new(min.x.min(c.x), min.y.min(c.y), min.z.min(c.z));
+        max = Vector3::new(max.x.max(c.x), max.y.max(c.y), max.z.max(c.z));
+    }
+    Some((min, max))
+}
+
+/// Extents of everything `scene` holds, glyphs by their estimated box.
+fn scene_extent(scene: &Scene) -> Option<(Vector3, Vector3)> {
+    let mut min = Vector3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+    let mut max = Vector3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    let mut add = |point: Vector3| {
+        min = Vector3::new(min.x.min(point.x), min.y.min(point.y), min.z.min(point.z));
+        max = Vector3::new(max.x.max(point.x), max.y.max(point.y), max.z.max(point.z));
+    };
+    scene
+        .strokes
+        .iter()
+        .flat_map(|stroke| &stroke.points)
+        .for_each(|p| add(*p));
+    scene
+        .fills
+        .iter()
+        .flat_map(|fill| &fill.triangles)
+        .for_each(|p| add(*p));
+    scene
+        .pictures
+        .iter()
+        .flat_map(|picture| &picture.triangles)
+        .for_each(|p| add(*p));
+    for (low, high) in scene.glyphs.iter().filter_map(glyph_extent) {
+        add(low);
+        add(high);
+    }
+    (min.x <= max.x).then_some((min, max))
 }
 
 fn point_is_finite(point: Vector3) -> bool {
