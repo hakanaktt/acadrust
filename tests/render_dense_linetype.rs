@@ -4,8 +4,8 @@
 //! of strokes and a few thousand such entities exhausted memory. Past a bound
 //! the curve is drawn continuous; an ordinary dashed line keeps its dashes.
 //!
-//! The dense cases stay small enough (tens of thousands of dashes) to run
-//! without the bound, where they fail on the stroke count.
+//! The dense cases stay small enough (a few hundred thousand dashes at most)
+//! to run without the bound, where they fail on the stroke count.
 #![cfg(feature = "render")]
 
 use acadrust::entities::{Circle, EntityType, Line, XLine};
@@ -40,9 +40,19 @@ fn ordinary_dashed_line_keeps_its_dashes() {
 }
 
 #[test]
+fn long_outline_with_a_fine_pattern_keeps_its_dashes() {
+    // A 110 m slab outline in millimetres with a 6 mm pattern is about
+    // 18 000 repeats: still a pattern a reader zooms into, not noise.
+    let mut doc = dashed_doc(1.0);
+    add_line(&mut doc, 40_000.0);
+    let scene = compile(&doc, &CompileOptions::default());
+    assert_eq!(scene.strokes.len(), 20_000);
+}
+
+#[test]
 fn dense_linetype_on_a_long_line_is_drawn_continuous() {
-    // Period 0.02 over 1000 units: 50 000 repeats.
-    let mut doc = dashed_doc(0.01);
+    // Period 0.01 over 1000 units: 100 000 repeats.
+    let mut doc = dashed_doc(0.005);
     add_line(&mut doc, 1_000.0);
     let scene = compile(&doc, &CompileOptions::default());
     assert_eq!(
@@ -75,9 +85,9 @@ fn dense_linetype_on_a_circle_is_drawn_continuous() {
 #[test]
 fn dashed_construction_line_is_drawn_continuous() {
     // An XLINE reaches a million times the drawing extents both ways: about
-    // 2.8e6 units here, so even a period of 200 gives 14 000 repeats. Any
+    // 2.8e6 units here, so even a period of 20 gives 140 000 repeats. Any
     // ordinary scale on a real drawing gives millions.
-    let mut doc = dashed_doc(100.0);
+    let mut doc = dashed_doc(10.0);
     doc.header.model_space_extents_min = Vector3::ZERO;
     doc.header.model_space_extents_max = Vector3::new(1.0, 1.0, 0.0);
     let mut xline = XLine::new(Vector3::ZERO, Vector3::new(1.0, 1.0, 0.0));
