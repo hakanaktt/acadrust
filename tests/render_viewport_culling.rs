@@ -7,9 +7,14 @@
 
 use std::time::{Duration, Instant};
 
-use acadrust::entities::{EntityType, Insert, Line, Viewport};
+use acadrust::entities::{
+    Arc, AttributeEntity, EntityType, Face3D, Insert, InvisibleEdgeFlags, Line, Viewport,
+    ViewportRenderMode,
+};
 use acadrust::render::{compile, CompileOptions, DisplaySpace};
-use acadrust::tables::{BlockRecord, TableEntry};
+use acadrust::tables::{
+    BlockRecord, LineType, LineTypeComplexContent, LineTypeComplexData, LineTypeElement, TableEntry,
+};
 use acadrust::types::{Handle, Vector3};
 use acadrust::CadDocument;
 
@@ -233,4 +238,195 @@ fn measuring_for_culling_stays_under_the_vertex_budget() {
     let (unculled, over) = frozen_visits(&doc, Some(10_000));
     assert_eq!(over, 0);
     assert_eq!(unculled, 10 * 20_000);
+}
+
+// Culling must be conservative: an entity is skipped only when nothing it
+// would draw in that viewport can reach the window. Each case below draws
+// something inside the window that the measured extents used to miss.
+
+/// Sheet with a first viewport over an empty model area (culling starts with
+/// the second model viewport), then `viewports` in order.
+fn sheet(doc: &mut CadDocument, viewports: Vec<Viewport>) {
+    let empty = window(
+        Vector3::new(-500.0, -500.0, 0.0),
+        30.0,
+        20.0,
+        Vector3::new(-50_000.0, -50_000.0, 0.0),
+    );
+    for viewport in std::iter::once(empty).chain(viewports) {
+        doc.add_entity_to_layout(EntityType::Viewport(Box::new(viewport)), "Layout1")
+            .unwrap();
+    }
+}
+
+fn block(doc: &mut CadDocument, name: &str) -> Handle {
+    let mut record = BlockRecord::new(name);
+    let handle = doc.allocate_handle();
+    record.set_handle(handle);
+    doc.block_records.add(record).unwrap();
+    handle
+}
+
+fn strokes_from(scene: &acadrust::render::Scene, handle: Handle) -> usize {
+    scene
+        .strokes
+        .iter()
+        .filter(|s| s.source.handle == handle)
+        .count()
+}
+
+#[test]
+fn attribute_of_a_nested_insert_shows_when_its_block_is_outside() {
+    let mut doc = CadDocument::new();
+    doc.header.quick_text_mode = true;
+    // Block geometry far from the window...
+    let inner = block(&mut doc, "INNER");
+    let mut far = Line::from_coords(1_000.0, 0.0, 0.0, 1_004.0, 0.0, 0.0);
+    far.common.owner_handle = inner;
+    doc.add_entity(EntityType::Line(far)).unwrap();
+    // ...inserted with an attribute that sits inside it, the insert itself
+    // inside the block of the one top-level insert.
+    let outer = block(&mut doc, "OUTER");
+    let mut attribute = AttributeEntity::simple("TAG", "A1");
+    attribute.common.handle = doc.allocate_handle();
+    attribute.insertion_point = Vector3::new(2.0, 0.0, 0.0);
+    attribute.height = 1.0;
+    let tag = attribute.common.handle;
+    let mut nested = Insert::new("INNER", Vector3::ZERO);
+    nested.common.owner_handle = outer;
+    nested.attributes.push(attribute);
+    doc.add_entity(EntityType::Insert(nested)).unwrap();
+    doc.add_entity(EntityType::Insert(Insert::new("OUTER", Vector3::ZERO)))
+        .unwrap();
+    // Window: model x in [-5.5, 9.5], y in [-5, 5].
+    sheet(
+        &mut doc,
+        vec![window(
+            Vector3::ZERO,
+            30.0,
+            20.0,
+            Vector3::new(2.0, 0.0, 0.0),
+        )],
+    );
+    let scene = compile(&doc, &layout());
+    assert!(strokes_from(&scene, tag) > 0, "the attribute was culled");
+}
+
+#[test]
+fn shaded_viewport_shows_a_face_measured_in_wireframe() {
+    let mut doc = CadDocument::new();
+    // A square face with only its bottom edge visible: in wireframe it is that
+    // edge, shaded it is the whole square.
+    let face = Face3D::new(
+        Vector3::new(0.0, 0.0, 0.0),
+        Vector3::new(4.0, 0.0, 0.0),
+        Vector3::new(4.0, 4.0, 0.0),
+        Vector3::new(0.0, 4.0, 0.0),
+    )
+    .with_invisible_edges(InvisibleEdgeFlags::from_bits(2 | 4 | 8));
+    let face = doc.add_entity(EntityType::Face3D(face)).unwrap();
+    // The second viewport, in wireframe, measures; the third, shaded, looks
+    // at the inside of the face only: model x in [1, 3], y in [2.5, 3.5].
+    let mut wire = window(
+        Vector3::new(500.0, 500.0, 0.0),
+        30.0,
+        20.0,
+        Vector3::new(50_000.0, 50_000.0, 0.0),
+    );
+    wire.render_mode = ViewportRenderMode::Wireframe2D;
+    let mut shaded = window(Vector3::ZERO, 4.0, 2.0, Vector3::new(2.0, 3.0, 0.0));
+    shaded.render_mode = ViewportRenderMode::FlatShaded;
+    sheet(&mut doc, vec![wire, shaded]);
+    let scene = compile(&doc, &layout());
+    let fills = scene
+        .fills
+        .iter()
+        .filter(|f| f.source.handle == face)
+        .count();
+    assert!(fills > 0, "the shaded face was culled");
+}
+
+#[test]
+fn text_of_a_complex_linetype_shows_when_its_line_is_outside() {
+    let mut doc = CadDocument::new();
+    doc.header.quick_text_mode = true;
+    // Text drawn 3 units beside the line, every 8 units along it.
+    let mut linetype = LineType::new("TAGGED");
+    let mut gap = LineTypeElement::space(4.0);
+    gap.complex = Some(LineTypeComplexData {
+        content: LineTypeComplexContent::Text {
+            text: "G".to_string(),
+        },
+        scale: 1.0,
+        offset: [0.0, 3.0],
+        ..LineTypeComplexData::default()
+    });
+    linetype.elements = vec![LineTypeElement::dash(4.0), gap];
+    linetype.pattern_length = 8.0;
+    doc.line_types.add(linetype).unwrap();
+    // The line runs just below the window (y = -6), its text inside (y = -3).
+    let mut tagged = Line::from_coords(-20.0, -6.0, 0.0, 20.0, -6.0, 0.0);
+    tagged.common.linetype = "TAGGED".to_string();
+    let tagged = doc.add_entity(EntityType::Line(tagged)).unwrap();
+    sheet(
+        &mut doc,
+        vec![window(
+            Vector3::ZERO,
+            30.0,
+            20.0,
+            Vector3::new(2.0, 0.0, 0.0),
+        )],
+    );
+    let scene = compile(&doc, &layout());
+    assert!(
+        strokes_from(&scene, tagged) > 0,
+        "the linetype text was culled"
+    );
+}
+
+#[test]
+fn arc_extremum_between_samples_shows() {
+    for in_insert in [false, true] {
+        let mut doc = CadDocument::new();
+        // A large arc whose top (x = 0, y = 1000) falls between two samples.
+        let mut arc =
+            Arc::from_center_radius_angles(Vector3::ZERO, 1_000.0, 0.0, 97f64.to_radians());
+        if in_insert {
+            arc.common.owner_handle = block(&mut doc, "ARC");
+        }
+        let arc = doc.add_entity(EntityType::Arc(arc)).unwrap();
+        if in_insert {
+            doc.add_entity(EntityType::Insert(Insert::new("ARC", Vector3::ZERO)))
+                .unwrap();
+        }
+        let model = compile(&doc, &CompileOptions::default());
+        let sampled_top = model
+            .strokes
+            .iter()
+            .filter(|s| s.source.handle == arc || s.source.insert_path.contains(&arc))
+            .flat_map(|s| &s.points)
+            .map(|p| p.y)
+            .fold(f64::NEG_INFINITY, f64::max);
+        assert!(
+            sampled_top < 1_000.0 - 1e-3,
+            "a sample hits the top: {sampled_top}"
+        );
+        // Window between the highest sample and the top of the arc.
+        let low = (sampled_top + 1_000.0) * 0.5;
+        let high = 1_001.0;
+        sheet(
+            &mut doc,
+            vec![window(
+                Vector3::ZERO,
+                4.0,
+                2.0 * (high - low),
+                Vector3::new(0.0, (low + high) * 0.5, 0.0),
+            )],
+        );
+        let scene = compile(&doc, &layout());
+        assert!(
+            strokes_from(&scene, arc) > 0,
+            "the top of the arc was culled (in insert: {in_insert})"
+        );
+    }
 }
