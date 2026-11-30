@@ -1734,7 +1734,10 @@ impl Compiler<'_> {
         if length <= 1e-9 || period <= 1e-12 {
             return;
         }
-        let repeats = (length / period).round().max(1.0);
+        // Too dense: `emit_chain` draws the curve continuous, without marks.
+        let Some(repeats) = super::dash::pattern_repeats(length, period) else {
+            return;
+        };
         let stretch = length / (repeats * period);
         let mut cursor = 0.0;
         for _ in 0..repeats as usize {
