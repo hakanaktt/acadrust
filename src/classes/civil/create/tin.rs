@@ -794,6 +794,7 @@ mod tests {
         assert_eq!(a.surface_name().as_deref(), Some("EG"));
         assert_eq!(a.decode().strings[3], "Existing ground");
         assert_eq!(read(&back, empty).decode().strings, ["", "", "E", "Description", ""]);
+        assert_eq!(read(&back, empty).surface_name().as_deref(), Some("E"));
         let c = read(&back, copy);
         let (defs, auto) = c.tin_definitions().unwrap();
         assert!(!auto);

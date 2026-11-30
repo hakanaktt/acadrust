@@ -304,6 +304,13 @@ impl ArchEntityData {
             },
         };
         let strings = self.decode().strings;
+        // The stream ends with the name, the description and one empty
+        // text; without a created-by name it runs exactly that long (the
+        // records this crate writes and the application's own surfaces made
+        // without a creator, `Surface1` / `Description`).
+        if strings.len() == 2 + texts + 3 {
+            return strings.get(2 + texts).filter(|s| !s.is_empty()).cloned();
+        }
         strings
             .get(3 + texts)
             .filter(|s| !s.is_empty())
