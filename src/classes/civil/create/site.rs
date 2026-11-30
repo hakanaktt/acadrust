@@ -904,11 +904,10 @@ pub(super) fn join_profile(doc: &mut CadDocument, container: Handle, profile: Ha
 /// default styles of the style tree's parcel and feature line style
 /// collections, id 30; a drawing without them gets the default ones) and
 /// joins the node of the sites, which a drawing without one gets (with no
-/// label styles).
+/// label styles). The name may be empty: the application's own drawings
+/// hold unnamed sites (Survey-4D: a site named "" described
+/// "Administrator", its parcels and lot lines on it).
 pub fn add_site(doc: &mut CadDocument, name: &str, description: &str) -> Result<Handle, DxfError> {
-    if name.is_empty() {
-        return Err(invalid("a site needs a name"));
-    }
     let layer = doc.layers.get("0").map(|l| l.handle).ok_or_else(|| invalid("drawing has no layer 0"))?;
     let (node, mut list) = match root_node(doc, KEY_SITES) {
         Some(node) => (node, read_site_node(doc, node).ok_or_else(|| invalid("the node of sites cannot be read"))?),
@@ -1942,6 +1941,21 @@ mod tests {
         assert_eq!(t.edges[1].iter().map(|v| v.node).collect::<Vec<_>>(), vec![5, 6]);
         assert_eq!((t.edge_flags[0], t.outside_face_flags), (0x10, 14));
         assert_eq!(c.site_members()[0], a.value());
+    }
+
+    #[test]
+    fn an_unnamed_site_stands_and_keeps_its_description() {
+        // Survey-4D: the application holds a site named "" described
+        // "Administrator" (the parcels' and lot lines' site).
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let s = add_site(&mut doc, "", "Administrator").unwrap();
+        assert!(add_site(&mut doc, "", "another").is_err());
+        let path = std::env::temp_dir().join(format!("civil-site-unnamed-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(arch(&back, s).face_name().unwrap(), (String::new(), "Administrator".to_string()));
     }
 
     #[test]
