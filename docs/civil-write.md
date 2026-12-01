@@ -4402,6 +4402,98 @@ also identical across databases is unproven (the one-context-change
 experiment is the named follow-up); the writer never needs the answer,
 since it carries the block from the drawing's own figure.
 
+## 3s. Stormwater controls (pond, underground storage, channel)
+
+`add_pond(doc, origin, outline, style, layer)` (and `add_underground_storage`,
+`add_channel` with the same shape) writes a stormwater control
+(`AECC_POND` / `AECC_UNDERGROUNDSTORAGE` / `AECC_CHANNEL`, an entity in
+model space): the placement origin, the closed outline (the first point
+repeated at the end), the identity-frame axes, the style hard pointer
+(null when no `AECC_POND_STYLE` handle is given — the application
+substitutes its default) and the graphic image under the family's schema
+word (`AeccDbPond (AeccStormWaterControl130)`, kind 3 for the area
+controls, 8 for a channel). The name is not in the record (it lives in a
+sibling `AECC_COMPONENT` record — the context writers below), and the
+hydraulic parameters are not persisted anywhere: the application derives
+them.
+
+```text
+head: BL 80, 0, 80, 80, 0, BL 0x10025F04, BL 80, flags (pond 0011,
+  storage/channel 0010),
+class keys (pond: BL 0x0B001081 + 2 values, BL 0x100A9100, BL 0x040A9091;
+  the storage's and channel's own two key groups),
+terminator and pond tail:
+  pond  — the one-byte-form BL 0 terminator (BL byte-code + a zero byte,
+          not the two-bit zero the other bodies end with), three zero
+          words, the constant word 0x54D4D48B, a 26-bit coda (174 bits)
+  storage/channel — BL 0 (two bits)
+references: hard style (null when none), soft 0, hard owner 0
+texts: "AeccImpPond" (the family's own implementor word), "", "", "1.0.0"
+```
+
+The pond's 174-bit tail is the construction gate. The record written
+without it is retained but never constructed, and the adopt-bisection
+across every emittable context subset (seven variants V0–V6: the
+extension dictionary, the identity/basic/outlet/connection component
+records, the drawing-level component-versions and schema-root tables, the
+drainage connector) moved nothing — the application dropped the
+unconstructed record entirely on its own save (artifacts
+`2026-12-01T00-2x_swadopt`). The tail is hex-identical in every
+app-written pond on record (the DE-2026 control, both
+`DE_Regenwassersteuerung_2027` sample ponds, and the fresh-drawing oracle
+`C:\Temp\pond_native.dwg`, md5 `90cbfc57…` — the user's one-pond
+fresh-drawing save, artifacts `2026-12-01T02-5x_pondnat`), a constant
+save-state emittable per the create-form-constant precedent
+(#690/#708/#3766). Written with the tail, the pond constructs as a
+managed `AECC_POND` row — enumerated, no proxy, no zombie, audit clean —
+and survives the application's own managed SaveAs and a fresh reopen at
+every staged composition (the bisection legs V7a tail-only, V7b + the
+four default-pond records, V7c + the style family: all constructed, all
+survived; artifacts `2026-12-01T02-6x_pondv7`). The earlier ✅wL limit on
+the stormwater records — "live adoption needs the model context / the
+construction gate is app-internal with no record-level handle" — rested
+on the V0–V6 variants alone and its premise is disproven: the gate was
+the entity-body save-state tail, not the records and not the style.
+
+Only the per-instance 2-word pair inside the pond's key `0x0B001081`
+varies per app file (a GUID/timestamp-like pair); the writer records the
+DE-2026 pair, as attested a form as any, and the application preserves
+the written form and recomputes only its private pair on save.
+
+The optional staged additions (`stormwater_context`, each independently
+emittable) complete a written pond to the application's own minimal-pond
+form; the bisection showed they are payload, not gate:
+
+- `attach_extension_dictionary` + `add_identity_component` (the record
+  that carries the object's *name*), `add_basic_analysis_parameters`,
+  `add_outlet_details`, `add_connection_component`,
+  `add_drainage_connector`, `set_connection_connector` — the component
+  records, their payloads bit-identical across every recorded instance
+  (the 2027 N-variant drawings and the 2026 control) while names and
+  footprints varied freely;
+- `add_depth_area_volume_table`, `add_volume_geometry_component`,
+  `attach_stage_storage_design_table`, `attach_mesh_data_schema` (+
+  `attach_pond_native_records`) — the four records the application's own
+  fresh-drawing pond carries, captured from it single-instance (the
+  default pond's forms; their contents are app-computed from the drawn
+  contour, so presence is attested, payload-correctness beyond the
+  default pond is not);
+- `attach_component_versions`, `attach_schema_root` — the drawing-level
+  tables;
+- `attach_pond_style` / `attach_pond_style_chain` /
+  `attach_pond_style_families` / `set_pond_style` — the pond style
+  family (handle-templated from the captured 2027 records) and the
+  entity's style pointer.
+
+Limits: the graphic metafile the application writes over a constructed
+pond on its own save is regenerated into a leaner form (kind word 2, no
+schema-text section) that the typed decoder does not yet read — the
+class body stays intact, and the regeneration is the application's
+behavior on its save, not something the writer emits; storage and
+channel carry no tail on record and are written as retained records
+(their construct gates, if any, unobserved); the per-instance key pair
+stays app-private.
+
 ## 4. Reference check
 
 For every written drawing the check opens it in its own reference instance
@@ -4587,6 +4679,7 @@ taken from the records and checked bit for bit against them.
 | gradings: the minimal entity (the pool-head form) | yes (the skeleton fields, §3p) | yes (the null-reference pool-head form, `add_grading_pool_head`, §3p) | yes (§3p: the 3/3 adopt leg and the 2026-11-30 pool leg, 4/4 managed with the heads kept bit-identical through the adopt-save; the emitted class stream bit-exact against the recorded adopted emission) | not needed (the application rebuilds the record's solution state on adopt) | the solution-state tail (app-owned, rewritten on adopt); non-null references (§3p) |
 | mass haul lines (the create path) | partly (mass haul line and view frame) | yes (§3q) | yes (§3q: managed MassHaulLine, name and style read back, audit 0, save accepted; the app save rewrites only the unnamed head word) | not needed | the view (`AECC_MASS_HAUL_VIEW`) and the update path's full 166-vertex display construction; of its derived doubles, 10/16 ship bit-exactly as named derivations (§3q': zero crossings under the 2⁻⁴⁰ rule, min-line crossings, ±BD shifts) and the curve-vs-shift family (2 stations + 2 ordinates + their +300 shifts) is the isolated, unrecoverable residue; the line style record |
 | survey figures of the straight 2D database form | yes (name, site, traverse, elevations; §3r) | yes (§3r) | the class stream is bit-exact against the capture's records behind the carried context (§3r); the application-side adopt attempt is recorded in the PR (pending host: the application crashed twice around the attempt — the file's open, audit and census-read all answered before the second crash) | not needed | curved and 3D database-route figures (the bulge and the z values are not projected into the record); open figures (unproven head flags); a drawing without its own survey figure (the database context is not inventable) |
+| stormwater controls: pond (constructible, §3s), underground storage and channel (retained records) | yes (§3s) | yes (§3s; the pond with the recorded 174-bit body tail, the context and style writers as staged additions) | the pond constructs host-side as a managed `AECC_POND` row (audit clean) and survives the application's managed SaveAs + reopen at every staged composition — the V7a/V7b/V7c legs (§3s, artifacts `2026-12-01T02-6x_pondv7`); the earlier record-only variants V0–V6 constructed nothing and were dropped by the app save (artifacts `2026-12-01T00-2x_swadopt`) | not needed | the app's regenerated graphic metafile on its own save (a decode-side gap, not a writer gap); storage/channel construct gates (unobserved); payload-correctness of the four default-pond records beyond the default construct; the per-instance key pair (app-private) |
 
 ### 6b. Options per kind
 

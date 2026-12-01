@@ -15,14 +15,25 @@
 //! record the application owns), so a written entity takes the name the
 //! application gives it.
 //!
-//! The records alone adopt only as `AcDbZombieEntity`: live adoption needs
-//! the stormwater model context the application writes around each entity
-//! (an extension dictionary at the handle after the entity's, naming the
-//! component records, plus drawing-level component-versions and schema
-//! tables). The readers at the bottom of this file map that context;
-//! emitting it is the documented follow-up (the component records' binary
-//! payloads are the application's private save-state in an encoding the
-//! corpus does not name).
+//! Live adoption: a pond written as the record alone is retained but never
+//! constructed, and the adoption-context pieces around it (an extension
+//! dictionary at the handle after the entity's, naming the component
+//! records, plus drawing-level component-versions and schema tables — the
+//! readers at the bottom of this file map that context) moved nothing: the
+//! seven-variant bisection over every emittable subset constructed no pond
+//! at any stage (artifacts `2026-12-01T00-2x_swadopt`). The gate was the
+//! entity body itself: the application's own ponds end their class body
+//! with a 174-bit save-state tail no bisection variant wrote. [`add_pond`]
+//! writes that recorded tail, and a pond written with it constructs as a
+//! managed `AECC_POND` row — enumerated, no proxy, no zombie, audit clean
+//! — and survives the application's own SaveAs and a fresh reopen
+//! (artifacts `2026-12-01T02-6x_pondv7`, legs V7a–V7c; the tail alone is
+//! the gate, the context records and the style family ride along as
+//! payload). The model-context and style writers a written pond can carry
+//! in the application's own full form live in
+//! [`super::stormwater_context`]. Storage and channel bodies end at the
+//! plain terminator as their records do; no app-written form of either
+//! shows a tail on record.
 //!
 //! Provenance (D013): the grammar comes from the one drawing these
 //! families are known from, the application's regional sample
@@ -32,8 +43,10 @@
 use super::support::{bits, hard_pointer, invalid, put_entity, soft_pointer, Body, Ref};
 use crate::entities::{EntityType, ExtendedEntityData};
 use crate::io::dwg::dwg_reference_type::DwgReferenceType;
+use crate::io::dwg::dwg_stream_writers::DwgMergedWriter;
 use crate::entities::EntityCommon;
 use crate::error::DxfError;
+use crate::types::Handle;
 use crate::types::Vector3;
 use crate::CadDocument;
 
@@ -46,6 +59,26 @@ const CHANNEL_IMAGE: &str = "AeccDbChannel (AeccDrainageChannel130)";
 const IMAGE_AREA: u32 = 3;
 const IMAGE_CHANNEL: u32 = 8;
 
+/// The pond entity's class keys (recorded schema words; see the module
+/// notes) — shared by [`add_pond`] and [`set_pond_style`].
+const POND_KEYS: &[(u32, &[i32])] =
+    &[(0x0B00_1081, &[0x74A5_FEB3, 0x0357_16D9]), (0x100A_9100, &[]), (0x040A_9091, &[])];
+
+/// The pond body's recorded tail (174 bits): the key-list terminator in its
+/// one-byte form (`BL` byte-code plus a zero byte, not the two-bit zero the
+/// pre-2027 form ends with) and the save-state block that follows it —
+/// three zero words, the constant word `0x54D4_D48B`, and a 26-bit coda.
+/// Hex-identical in every app-written pond on record: the DE-2026 control,
+/// both `DE_Regenwassersteuerung_2027` sample ponds, and the user's
+/// fresh-drawing pond (`C:\Temp\pond_native.dwg`, md5 `90cbfc57…`,
+/// artifacts `2026-12-01T02-5x_pondnat`) — a constant save-state, emittable
+/// per the create-form-constant precedent (#690/#708/#3766). The #641-era
+/// form stopped at the two-bit terminator; the application's own minimal
+/// pond carries this block, and none of the adoption-bisection variants
+/// wrote it.
+const POND_BODY_TAIL: &str = "0100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\
+00000000000000000000000000000001010100110101001101010010001011111000000100";
+
 // The class-body flags after the shared head and schema word (recorded:
 // a pond writes 0b0011, a storage or channel 0b0010).
 
@@ -56,6 +89,16 @@ const IMAGE_CHANNEL: u32 = 8;
 /// them). `style`, when given, is the hard-pointed `AECC_POND_STYLE`;
 /// without one the record refers to no style and the application
 /// substitutes its default. The layer must exist.
+///
+/// The written record is the constructible form (the bisection's V7a): the
+/// typed fields plus the recorded 174-bit body tail — the form the
+/// application constructs as a managed row and keeps through its own
+/// SaveAs (see the module notes). The model context and the style family
+/// the application's own full pond carries are separate, optional staged
+/// additions ([`attach_extension_dictionary`] and the `add_*`/`attach_*`
+/// writers beside it); the bisection showed they are payload, not gate.
+///
+/// [`attach_extension_dictionary`]: super::stormwater_context::attach_extension_dictionary
 pub fn add_pond(doc: &mut CadDocument, origin: Vector3, outline: &[Vector3], style: Option<crate::types::Handle>, layer: Option<&str>) -> Result<crate::types::Handle, DxfError> {
     add_stormwater(
         doc,
@@ -64,11 +107,12 @@ pub fn add_pond(doc: &mut CadDocument, origin: Vector3, outline: &[Vector3], sty
         POND_IMAGE,
         "AeccImpPond",
         "0011",
-        &[(0x0B00_1081, &[0x74A5_FEB3, 0x0357_16D9]), (0x100A_9100, &[]), (0x040A_9091, &[])],
+        POND_KEYS,
         origin,
         outline,
         style,
         layer,
+        true,
     )
 }
 
@@ -86,6 +130,7 @@ pub fn add_underground_storage(doc: &mut CadDocument, origin: Vector3, outline: 
         outline,
         style,
         layer,
+        false,
     )
 }
 
@@ -106,6 +151,7 @@ pub fn add_channel(doc: &mut CadDocument, origin: Vector3, outline: &[Vector3], 
         outline,
         style,
         layer,
+        false,
     )
 }
 
@@ -122,6 +168,7 @@ fn add_stormwater(
     outline: &[Vector3],
     style: Option<crate::types::Handle>,
     layer: Option<&str>,
+    pond_tail: bool,
 ) -> Result<crate::types::Handle, DxfError> {
     if outline.len() < 3
         || outline
@@ -153,30 +200,65 @@ fn add_stormwater(
         doc,
         dxf,
         common,
-        |w| {
-            for v in [80, 0, 80, 80, 0, 0x1002_5F04, 80] {
-                w.write_bit_long(v);
-            }
-            bits(w, flags);
-            // The class keys (recorded schema words; see the module notes)
-            // and their `BL 0` terminator. The application reads the key
-            // list to its terminator — a body that ends earlier is refused.
-            for (key, values) in keys {
-                w.write_bit_long(*key as i32);
-                match *values {
-                    [] => {}
-                    list => {
-                        w.write_bit_long(list.len() as i32);
-                        for v in list {
-                            w.write_bit_long(*v);
-                        }
-                    }
-                }
-            }
-            w.write_bit_long(0);
-        },
+        |w| stormwater_fields(w, flags, keys, pond_tail),
         Body { refs, strings },
     )
+}
+
+/// The class body the stormwater writers share: the recorded head words,
+/// the class flags, the class keys and their terminator. A pond writes the
+/// recorded 174-bit tail (`bl_byte` terminator plus the save-state block
+/// every app-written pond carries); a storage or channel ends at the
+/// two-bit `BL 0` terminator, as their records do.
+fn stormwater_fields(w: &mut DwgMergedWriter, flags: &str, keys: &[(u32, &[i32])], pond_tail: bool) {
+    for v in [80, 0, 80, 80, 0, 0x1002_5F04, 80] {
+        w.write_bit_long(v);
+    }
+    bits(w, flags);
+    for (key, values) in keys {
+        w.write_bit_long(*key as i32);
+        match *values {
+            [] => {}
+            list => {
+                w.write_bit_long(list.len() as i32);
+                for v in list {
+                    w.write_bit_long(*v);
+                }
+            }
+        }
+    }
+    if pond_tail {
+        bits(w, POND_BODY_TAIL);
+    } else {
+        w.write_bit_long(0);
+    }
+}
+
+/// Rewrites the pond's style hard pointer — the record's first body
+/// reference (the recorded form; see [`add_pond`]) — to `style`, keeping
+/// every field, the graphic image, the layer and the extension-dictionary
+/// anchor as they are. Returns the entity's handle.
+pub fn set_pond_style(doc: &mut CadDocument, entity: Handle, style: Option<Handle>) -> Result<Handle, DxfError> {
+    let common = match doc.get_entity(entity) {
+        Some(EntityType::Extended(x)) => match &x.data {
+            ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_POND" => x.common.clone(),
+            ExtendedEntityData::Arch(_) => return Err(invalid("entity is not a pond")),
+            _ => return Err(invalid("entity is not an arch entity")),
+        },
+        _ => return Err(invalid("no pond to point at a style")),
+    };
+    let refs: Vec<Ref> = vec![hard_pointer(style.map(|h| h.value()).unwrap_or(0)), soft_pointer(0), Ref(DwgReferenceType::HardOwnership, 0)];
+    put_entity(
+        doc,
+        "AECC_POND",
+        common,
+        |w| stormwater_fields(w, "0011", POND_KEYS, true),
+        Body {
+            refs,
+            strings: vec!["AeccImpPond".into(), String::new(), String::new(), "1.0.0".into()],
+        },
+    )?;
+    Ok(entity)
 }
 
 /// Builds the stormwater graphic image from its fields:
@@ -596,6 +678,103 @@ mod tests {
         let sw = data.stormwater().unwrap();
         // the closed input is stored as-is, not closed twice
         assert_eq!(sw.outlines[0].len(), 5);
+    }
+
+    /// The written pond's class body ends in the recorded 174-bit tail,
+    /// bit for bit, and the storage/channel bodies end at the plain
+    /// two-bit terminator their records use.
+    ///
+    /// Constructibility expectation (host-side, cited not re-run): the
+    /// application constructs a written pond as a managed `AECC_POND` row
+    /// — enumerated, no proxy, no zombie, audit clean, surviving its own
+    /// managed SaveAs and a fresh reopen — exactly when the body carries
+    /// this tail (the V7 legs, artifacts `2026-12-01T02-6x_pondv7`; the
+    /// V0–V6 bisection without it constructed nothing at any stage,
+    /// artifacts `2026-12-01T00-2x_swadopt`). The tail is hex-identical in
+    /// every app-written pond on record: the DE-2026 control, both
+    /// `DE_Regenwassersteuerung_2027` sample ponds, and the fresh-drawing
+    /// oracle `C:\Temp\pond_native.dwg` (md5 `90cbfc57…`, artifacts
+    /// `2026-12-01T02-5x_pondnat`).
+    #[test]
+    fn the_written_pond_body_ends_in_the_recorded_tail() {
+        let mut doc = drawing();
+        let pond = add_pond(&mut doc, Vector3::new(0.0, 0.0, 1.0), &outline(1.0), None, None).unwrap();
+        let storage = add_underground_storage(&mut doc, Vector3::new(1.0, 2.0, 3.0), &outline(3.0), None, None).unwrap();
+        let channel = add_channel(&mut doc, Vector3::new(4.0, 5.0, 6.0), &outline(6.0), None, None).unwrap();
+
+        let want: Vec<bool> = POND_BODY_TAIL.chars().map(|c| c == '1').collect();
+
+        // In memory.
+        let pond_data = arch_of(&doc, pond);
+        let (data, start, end) = pond_data.main_stream().expect("pond body");
+        let mut b = crate::classes::civil::bits::Bits::new(data, start, end);
+        for head in [80, 0, 80, 80, 0, 0x1002_5F04, 80] {
+            assert_eq!(b.bit_long().unwrap(), head, "pond head word");
+        }
+        assert_eq!(b.bits_value(4).unwrap(), 0b0011, "pond flags");
+        for (key, values) in POND_KEYS {
+            assert_eq!(b.bit_long().unwrap(), *key as i32, "pond key");
+            if !values.is_empty() {
+                assert_eq!(b.bit_long().unwrap(), values.len() as i32);
+                for v in *values {
+                    assert_eq!(b.bit_long().unwrap(), *v);
+                }
+            }
+        }
+        let got: Vec<bool> = (0..want.len()).map(|_| b.bit().unwrap()).collect();
+        assert_eq!(got, want, "pond tail (in memory)");
+        assert_eq!(b.remaining(), 0, "nothing after the pond tail");
+
+        let storage_keys: &[(u32, &[i32])] = &[(0x100A_91B1, &[]), (0x040A_9091, &[])];
+        let channel_keys: &[(u32, &[i32])] = &[(0x100A_B001, &[]), (0x040A_B002, &[])];
+        for (handle, flags, keys, what) in [
+            (storage, 0b0010u8, storage_keys, "storage"),
+            (channel, 0b0010, channel_keys, "channel"),
+        ] {
+            let a = arch_of(&doc, handle);
+            let (data, start, end) = a.main_stream().unwrap();
+            let mut b = crate::classes::civil::bits::Bits::new(data, start, end);
+            for head in [80, 0, 80, 80, 0, 0x1002_5F04, 80] {
+                assert_eq!(b.bit_long().unwrap(), head, "{what} head word");
+            }
+            assert_eq!(b.bits_value(4).unwrap(), flags, "{what} flags");
+            for (key, values) in keys {
+                assert_eq!(b.bit_long().unwrap(), *key as i32, "{what} key");
+                if !values.is_empty() {
+                    assert_eq!(b.bit_long().unwrap(), values.len() as i32);
+                    for v in *values {
+                        assert_eq!(b.bit_long().unwrap(), *v);
+                    }
+                }
+            }
+            assert_eq!(b.bit_long().unwrap(), 0, "{what} ends at the plain BL 0");
+            assert_eq!(b.remaining(), 0, "{what}: nothing after the terminator");
+        }
+
+        // The file round-trip: the tail survives the DWG encode bit-exact.
+        let path = std::env::temp_dir().join(format!("sw_tail_{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        let _ = std::fs::remove_file(&path);
+        let back_data = arch_of(&back, pond);
+        let (data, start, end) = back_data.main_stream().expect("pond body (file)");
+        let mut b = crate::classes::civil::bits::Bits::new(data, start, end);
+        for head in [80, 0, 80, 80, 0, 0x1002_5F04, 80] {
+            assert_eq!(b.bit_long().unwrap(), head, "pond head word (file)");
+        }
+        assert_eq!(b.bits_value(4).unwrap(), 0b0011, "pond flags (file)");
+        for (key, values) in POND_KEYS {
+            assert_eq!(b.bit_long().unwrap(), *key as i32, "pond key (file)");
+            if !values.is_empty() {
+                assert_eq!(b.bit_long().unwrap(), values.len() as i32);
+                for v in *values {
+                    assert_eq!(b.bit_long().unwrap(), *v);
+                }
+            }
+        }
+        let got: Vec<bool> = (0..want.len()).map(|_| b.bit().unwrap()).collect();
+        assert_eq!(got, want, "pond tail (file)");
+        assert_eq!(b.remaining(), 0);
     }
 
     // -- the adoption-context readers -------------------------------------
