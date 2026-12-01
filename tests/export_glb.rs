@@ -997,6 +997,7 @@ fn tiny_triangles_are_written_without_panicking() {
         normals: vec![Vector3::new(0.0, 0.0, 1.0); 3],
         lighting: LightingModel::Phong,
         analytic: None,
+        order: 1,
     };
     let scene = Scene {
         strokes: Vec::new(),
@@ -1055,6 +1056,7 @@ fn solid_fill(triangles: Vec<Vector3>) -> acadrust::render::Fill {
         normals,
         lighting: LightingModel::Phong,
         analytic: None,
+        order: 1,
     }
 }
 
