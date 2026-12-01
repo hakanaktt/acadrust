@@ -237,6 +237,11 @@ pub struct Scene {
     pub model_lineweight_px_per_mm: f64,
     /// Drawing units per millimetre of lineweight. Zero in model space.
     pub sheet_units_per_mm: f64,
+    /// Stroke vertices produced by linetype dashes (each dash and dot of a
+    /// fitted pattern), counted when emitted, before a viewport clips them.
+    /// Lets a caller weigh what the linetypes cost and compile again without
+    /// them ([`CompileOptions::linetypes`](super::CompileOptions::linetypes)).
+    pub dash_vertices: usize,
 }
 
 impl Scene {
