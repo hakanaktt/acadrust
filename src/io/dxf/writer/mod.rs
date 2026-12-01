@@ -94,7 +94,7 @@ impl DxfStreamWriter for ClassCountWriter {
     }
 }
 
-/// One Arch record a non-R12 DXF save does not write.
+/// One record a DXF save does not write, or writes in another form.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DxfOmission {
     /// Handle of the skipped record.
@@ -220,6 +220,39 @@ impl<'a> DxfWriter<'a> {
             return Vec::new();
         }
         architecture_omissions(self.document)
+    }
+
+    /// Proxy objects read from DXF whose stored data cannot be decoded back
+    /// into DXF groups. The save writes each as binary data (`70 0`) instead
+    /// of the DXF-format data (`70 1`) it was read as.
+    pub fn proxy_format_substitutions(&self) -> Vec<DxfOmission> {
+        if self.version == Some(crate::types::DxfVersion::AC1009) {
+            return Vec::new();
+        }
+        self.document
+            .objects
+            .iter()
+            .filter_map(|(handle, object)| match object {
+                crate::objects::ObjectType::ProxyObject(proxy)
+                    if proxy.from_dxf
+                        && proxy.dxf_data.is_empty()
+                        && super::proxy_dxf_filer::decode_proxy_dxf_data(
+                            &proxy.payload,
+                            &proxy.text_payload,
+                            &proxy.object_ids,
+                        )
+                        .is_err() =>
+                {
+                    Some(DxfOmission {
+                        handle: *handle,
+                        name: "ACAD_PROXY_OBJECT".to_string(),
+                        reason: "its DXF-format data does not decode; written as binary data (70 0)"
+                            .to_string(),
+                    })
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     /// Write to a file
