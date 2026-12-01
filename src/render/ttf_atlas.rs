@@ -250,6 +250,7 @@ mod tests {
                 handle: Handle::new(1),
                 insert_path: Vec::new(),
             },
+            order: 1,
         };
         let unclamped = rasterized_height(
             &run,
