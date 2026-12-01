@@ -42,6 +42,7 @@ mod support;
 mod templates;
 mod tin;
 mod tin_build;
+mod tin_fill;
 mod tree;
 mod user_properties;
 mod valignment_labels;
@@ -74,8 +75,8 @@ pub use stormwater::{
     stormwater_model_context, stormwater_schema_root, StormWaterComponentContext,
     StormWaterComponentVersions, StormWaterModelContext,
 };
-pub use points::{add_cogo_point, cogo_points, create_cogo_point, point_creation_layer, transformation_applied, NO_ELEVATION, remove_cogo_point, set_cogo_point, set_cogo_point_name, set_cogo_point_label_style};
+pub use points::{add_cogo_point, cogo_points, create_cogo_point, point_creation_layer, point_creation_settings, set_point_creation_settings, PointCreationSettings, transformation_applied, NO_ELEVATION, remove_cogo_point, set_cogo_point, set_cogo_point_name, set_cogo_point_label_style};
 pub use label_style::{add_label_style, add_point_label_style, label_style, LabelStyle};
 pub use support::ensure_civil;
 pub use user_properties::{add_point_choice_property, add_point_property, add_point_property_classification, point_properties, set_cogo_point_property};
-pub use tin::{add_empty_tin_surface, add_tin_surface, add_tin_surface_copy, add_tin_surface_hidden, add_tin_surface_with, add_tin_surface_with_hidden, add_tin_surface_with_properties, command_surface_style, default_surface_style, SurfaceProperties};
+pub use tin::{add_empty_tin_surface, add_tin_surface, add_tin_surface_copy, add_tin_surface_from_triangles, add_tin_surface_hidden, add_tin_surface_with, add_tin_surface_with_hidden, add_tin_surface_with_properties, command_surface_style, default_surface_style, SurfaceProperties};

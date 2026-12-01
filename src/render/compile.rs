@@ -76,6 +76,7 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         styles: StyleCache::default(),
         linetype_mode: options.linetype_mode,
         patterns: PatternTable::default(),
+        order: 0,
     };
     compiler.walk_block(&block, &Frame::model(), &Transform::identity(), &[]);
     let mut scene = compiler.scene;
@@ -301,6 +302,11 @@ struct Compiler<'a> {
     /// end. Held here rather than in the scene, so the scratch scene of
     /// [`Self::measure_model_bounds`] cannot shift the indices.
     patterns: PatternTable,
+    /// Rank of the entity being drawn, see [`Stroke::order`]. Raised by one each
+    /// time [`Self::draw`] starts an entity, and not while measuring (the
+    /// scratch scene is thrown away, and ranks must not depend on how many
+    /// viewports measured).
+    order: u32,
 }
 
 /// [`Scene::patterns`] being built, each element list stored once.
@@ -860,8 +866,46 @@ impl Compiler<'_> {
     ) {
         let saved = self.active_transform.clone();
         self.active_transform = transform.clone();
+        let rank = (!self.measuring).then(|| {
+            self.order += 1;
+            self.order
+        });
+        let from = self.order_mark();
         self.draw_inner(entity, frame, transform, path);
+        if let Some(rank) = rank {
+            self.stamp_order(rank, from);
+        }
         self.active_transform = saved;
+    }
+
+    /// Current length of the four primitive lists, for [`Self::stamp_order`].
+    fn order_mark(&self) -> (usize, usize, usize, usize) {
+        (
+            self.scene.strokes.len(),
+            self.scene.fills.len(),
+            self.scene.glyphs.len(),
+            self.scene.pictures.len(),
+        )
+    }
+
+    /// Gives `rank` to the primitives pushed since `from` that have none yet.
+    /// Entities drawn inside this one (the children of an INSERT, the model
+    /// seen through a viewport) stamped theirs already and keep them.
+    fn stamp_order(&mut self, rank: u32, from: (usize, usize, usize, usize)) {
+        let scene = &mut self.scene;
+        let (strokes, fills, glyphs, pictures) = from;
+        for item in scene.strokes.iter_mut().skip(strokes).filter(|i| i.order == 0) {
+            item.order = rank;
+        }
+        for item in scene.fills.iter_mut().skip(fills).filter(|i| i.order == 0) {
+            item.order = rank;
+        }
+        for item in scene.glyphs.iter_mut().skip(glyphs).filter(|i| i.order == 0) {
+            item.order = rank;
+        }
+        for item in scene.pictures.iter_mut().skip(pictures).filter(|i| i.order == 0) {
+            item.order = rank;
+        }
     }
 
     fn draw_inner(
@@ -1577,7 +1621,13 @@ impl Compiler<'_> {
                 points.push(first);
             }
             let points = world(transform, points);
+            // The border is drawn after the content, so it ranks after it.
+            let from = self.order_mark();
             self.emit_dedicated(&points, entity, frame, source);
+            if !self.measuring {
+                self.order += 1;
+                self.stamp_order(self.order, from);
+            }
         }
     }
 
@@ -2004,6 +2054,7 @@ impl Compiler<'_> {
                     aci7: style.aci7,
                     opacity: style.opacity,
                     source,
+                    order: 0,
                 });
             }
         }
@@ -2286,8 +2337,10 @@ impl Compiler<'_> {
                 part.common_mut().handle = handle;
             }
         }
+        // One entity, one rank: the parts go through `draw_inner`, which does
+        // not take a new one. `active_transform` already is `transform`.
         for part in &parts {
-            self.draw(part, frame, transform, path);
+            self.draw_inner(part, frame, transform, path);
         }
     }
 
@@ -2644,6 +2697,7 @@ impl Compiler<'_> {
             path: DrawPath::Dedicated,
             curves: Vec::new(),
             pattern: None,
+            order: 0,
         });
     }
 
@@ -2782,6 +2836,7 @@ impl Compiler<'_> {
                 self.visual.lighting
             },
             analytic: None,
+            order: 0,
         });
     }
 
@@ -4200,7 +4255,8 @@ impl Compiler<'_> {
         if data.mtext_visible {
             if let Some(mtext) = &data.embedded_mtext {
                 let mtext = EntityType::MText(Box::new(mtext.clone()));
-                self.draw(&mtext, frame, transform, &[]);
+                // The text belongs to the leader: same rank, see `draw_exploded`.
+                self.draw_inner(&mtext, frame, transform, &[]);
             }
         }
     }
@@ -4290,6 +4346,7 @@ impl Compiler<'_> {
             height: decoded.height,
             opacity,
             source,
+            order: 0,
         });
     }
 
@@ -4310,6 +4367,7 @@ impl Compiler<'_> {
             height: decoded.height,
             opacity,
             source,
+            order: 0,
         });
     }
 
@@ -4503,6 +4561,7 @@ impl Compiler<'_> {
                 path: DrawPath::Fallback,
                 curves: Vec::new(),
                 pattern: None,
+                order: 0,
             });
         }
         self.scene.fallbacks.push(FallbackEntry { kind, source });
@@ -4650,6 +4709,7 @@ fn emit_chain(
             path,
             curves: Vec::new(),
             pattern,
+            order: 0,
         });
         return 0;
     }
@@ -4669,6 +4729,7 @@ fn emit_chain(
             path,
             curves: Vec::new(),
             pattern: None,
+            order: 0,
         });
     }
     strokes[before..].iter().map(|stroke| stroke.points.len()).sum()
@@ -4718,6 +4779,7 @@ fn emit_curve_chain(
             path,
             curves: curves.to_vec(),
             pattern,
+            order: 0,
         });
         return 0;
     }
@@ -4742,6 +4804,7 @@ fn emit_curve_chain(
                     path,
                     curves: pieces,
                     pattern: None,
+                    order: 0,
                 });
             }
             Run::Dot { at } => {
@@ -4755,6 +4818,7 @@ fn emit_curve_chain(
                         path,
                         curves: Vec::new(),
                         pattern: None,
+                        order: 0,
                     });
                 }
             }
@@ -5944,6 +6008,7 @@ fn clip_recent_geometry(
                     path: stroke.path,
                     curves: vec![curve],
                     pattern: None,
+                    order: stroke.order,
                 });
             }
             continue;
@@ -5969,6 +6034,7 @@ fn clip_recent_geometry(
                     path: stroke.path,
                     curves: Vec::new(),
                     pattern: None,
+                    order: stroke.order,
                 });
             }
         }
@@ -6079,6 +6145,7 @@ fn clip_patterned_stroke(
             phase: phase_at(offset),
             ..pattern
         }),
+        order: stroke.order,
     };
     if !stroke.curves.is_empty() {
         for (curve, offset) in super::curves::clip_curves_along(&stroke.curves, polygon) {

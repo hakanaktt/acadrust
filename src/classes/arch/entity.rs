@@ -7,7 +7,7 @@
 
 use crate::classes::arch::geometry::{
     decode_profiles, find_straight_wall_fields, native_record_layout, point_is_finite, positive,
-    read_bit_double_at, read_encoded_double, write_bit_doubles_at,
+    read_encoded_double, write_bit_doubles_at,
 };
 use crate::types::{DxfVersion, Vector3};
 use thiserror::Error;
@@ -137,11 +137,12 @@ impl ArchEntityData {
         let start_y = read_encoded_double(raw, fields.start_y)?.0;
         let dir_x = read_encoded_double(raw, fields.dir_x)?.0;
         let dir_y = read_encoded_double(raw, fields.dir_y)?.0;
-        let width = read_bit_double_at(raw, fields.width)?;
-        let length = read_bit_double_at(raw, fields.length)?;
-        let height = read_bit_double_at(raw, fields.height)?;
-        let justification = read_bit_double_at(raw, fields.justification)?;
-        let start = Vector3::new(start_x, start_y, 0.0);
+        // Compact 0/1 doubles take 2 bits; a justification is usually 0 or 1.
+        let width = read_encoded_double(raw, fields.width)?.0;
+        let length = read_encoded_double(raw, fields.length)?.0;
+        let height = read_encoded_double(raw, fields.height)?.0;
+        let justification = read_encoded_double(raw, fields.justification)?.0;
+        let start = Vector3::new(start_x, start_y, fields.origin_z);
         let end = start + Vector3::new(dir_x, dir_y, 0.0) * length;
         Some(StraightWallGeometry {
             start,
@@ -433,15 +434,19 @@ pub fn set_wall(
         || !positive(length)
         || !positive(width)
         || !positive(height)
-        || start.z.abs() > 1e-12
-        || end.z.abs() > 1e-12
     {
         return Err(ArchEditError::InvalidValue);
     }
     let Some(fields) = find_straight_wall_fields(data) else {
         return Err(ArchEditError::UnsupportedLayout);
     };
-    let Some(points) = centered_wall_profile(start, end, width) else {
+    // The frame elevation is not rewritten; the baseline stays at it.
+    if (start.z - fields.origin_z).abs() > 1e-9 || (end.z - fields.origin_z).abs() > 1e-9 {
+        return Err(ArchEditError::InvalidValue);
+    }
+    // The preview keeps its own elevation.
+    let flat = |p: Vector3| Vector3::new(p.x, p.y, current[0].z);
+    let Some(points) = centered_wall_profile(flat(start), flat(end), width) else {
         return Err(ArchEditError::InvalidValue);
     };
     let along = edge * (1.0 / length);
@@ -500,15 +505,15 @@ pub fn set_profile_bounds(
     let (mut start, mut end, width) = if direction.x.abs() < 1e-6 {
         let x = (min.x + max.x) * 0.5;
         (
-            Vector3::new(x, min.y, 0.0),
-            Vector3::new(x, max.y, 0.0),
+            Vector3::new(x, min.y, wall.start.z),
+            Vector3::new(x, max.y, wall.start.z),
             max.x - min.x,
         )
     } else if direction.y.abs() < 1e-6 {
         let y = (min.y + max.y) * 0.5;
         (
-            Vector3::new(min.x, y, 0.0),
-            Vector3::new(max.x, y, 0.0),
+            Vector3::new(min.x, y, wall.start.z),
+            Vector3::new(max.x, y, wall.start.z),
             max.y - min.y,
         )
     } else {

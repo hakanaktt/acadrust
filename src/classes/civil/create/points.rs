@@ -350,6 +350,8 @@ struct SettingKey {
     key: u32,
     value: crate::classes::civil::alignment::KeyValue,
     span: std::ops::Range<usize>,
+    /// The key and its value.
+    whole: std::ops::Range<usize>,
     reference: Option<usize>,
 }
 
@@ -369,7 +371,11 @@ fn settings_keys(doc: &CadDocument, node: Handle) -> Option<(NodeTail, Vec<Setti
     let bytes = bit_bytes(&tail.bits);
     let end = tail.bits.len();
     let mut b = Bits::new(&bytes, 0, end);
-    (b.bit_long()? == 0 && b.bit()?).then_some(())?;
+    (b.bit_long()? == 0).then_some(())?;
+    // `B 0`: the node keeps no settings of its own (the defaults apply).
+    if !b.bit()? {
+        return Some((tail, Vec::new()));
+    }
     let mut keys = Vec::new();
     let mut references = 0;
     for _ in 0..b.bit_long()? {
@@ -381,9 +387,318 @@ fn settings_keys(doc: &CadDocument, node: Handle) -> Option<(NodeTail, Vec<Setti
             references += 1;
             references - 1
         });
-        keys.push(SettingKey { key, value, span: k.pos..b.pos, reference });
+        keys.push(SettingKey { key, value, span: k.pos..b.pos, whole: at..b.pos, reference });
     }
     Some((tail, keys))
+}
+
+/// The settings of the drawing's point creation tools (the create-points
+/// settings node): what the toolbar's parameter table shows under Default
+/// Layer, Points Creation, Default Name Format and Point Identity. A
+/// setting the node does not keep reads as the application's default.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PointCreationSettings {
+    /// The layer new points go on; `None` for the current layer.
+    pub layer: Option<String>,
+    /// Local coordinates: 0 easting-northing, 1 northing-easting, 2 x-y,
+    /// 3 y-x.
+    pub local_coordinates: i32,
+    /// Grid coordinates: 0 easting-northing, 1 northing-easting.
+    pub grid_coordinates: i32,
+    /// Geographic coordinates: 0 latitude-longitude, 1 longitude-latitude.
+    pub geographic_coordinates: i32,
+    /// Prompt for elevations, point names and descriptions: 0 automatic,
+    /// 1 automatic - object, 2 manual, 3 none.
+    pub prompt_elevations: i32,
+    pub prompt_names: i32,
+    pub prompt_descriptions: i32,
+    pub default_elevation: f64,
+    pub default_description: String,
+    /// Match on description parameters ($1, $2, ...).
+    pub match_description_parameters: bool,
+    pub disable_description_keys: bool,
+    pub echo_coordinates: bool,
+    /// Name templates, `<[Next Counter(CP)]>` and the like.
+    pub point_group_name_template: String,
+    pub point_name_template: String,
+    pub next_point_number: u32,
+    pub use_sequential_numbering: bool,
+    pub point_number_offset: u32,
+    /// Sequence point numbers from.
+    pub start_point_number: u32,
+    /// If point numbers are supplied: 0 use, 1 ignore, 2 add an offset.
+    pub supplied_numbers: i32,
+    pub force_names: bool,
+    /// If point numbers already exist: 0 renumber, 1 merge, 2 overwrite,
+    /// 3 notify.
+    pub existing_numbers: i32,
+    /// If point names already exist: 0 use name template, 1 counter,
+    /// 3 notify.
+    pub existing_names: i32,
+    /// If point numbers need to be assigned: 0 use the next point number,
+    /// 1 sequence from.
+    pub assign_numbers: i32,
+}
+
+impl Default for PointCreationSettings {
+    fn default() -> Self {
+        Self {
+            layer: None,
+            local_coordinates: 1,
+            grid_coordinates: 1,
+            geographic_coordinates: 0,
+            prompt_elevations: 2,
+            prompt_names: 3,
+            prompt_descriptions: 2,
+            default_elevation: 0.0,
+            default_description: String::new(),
+            match_description_parameters: true,
+            disable_description_keys: false,
+            echo_coordinates: true,
+            point_group_name_template: "Point Group - (<[Next Counter(CP)]>)".into(),
+            point_name_template: "Point - (<[Next Counter(CP)]>)".into(),
+            next_point_number: 1,
+            use_sequential_numbering: true,
+            point_number_offset: 1,
+            start_point_number: 100,
+            supplied_numbers: 0,
+            force_names: false,
+            existing_numbers: 3,
+            existing_names: 3,
+            assign_numbers: 0,
+        }
+    }
+}
+
+// The keys of the create-points settings (measured one by one: PC00-PC23).
+const KEY_LOCAL_COORDINATES: u32 = 0x0D00_5401;
+const KEY_GRID_COORDINATES: u32 = 0x0D00_5402;
+const KEY_GEOGRAPHIC_COORDINATES: u32 = 0x0D00_5403;
+const KEY_PROMPT_ELEVATIONS: u32 = 0x0D00_5405;
+const KEY_PROMPT_DESCRIPTIONS: u32 = 0x0D00_5406;
+const KEY_PROMPT_NAMES: u32 = 0x0D00_5407;
+const KEY_USE_SEQUENTIAL: u32 = 0x0300_5409;
+const KEY_ECHO_COORDINATES: u32 = 0x0300_540A;
+const KEY_DEFAULT_ELEVATION: u32 = 0x0200_540B;
+const KEY_DEFAULT_DESCRIPTION: u32 = 0x0400_540C;
+const KEY_NUMBER_OFFSET: u32 = 0x0100_540F;
+const KEY_START_NUMBER: u32 = 0x0100_5410;
+const KEY_SUPPLIED_NUMBERS: u32 = 0x0D00_5411;
+const KEY_EXISTING_NUMBERS: u32 = 0x0D00_5412;
+const KEY_ASSIGN_NUMBERS: u32 = 0x0D00_5413;
+const KEY_MATCH_PARAMETERS: u32 = 0x0300_5414;
+const KEY_DISABLE_KEYS: u32 = 0x0300_5415;
+const KEY_POINT_NAME_TEMPLATE: u32 = 0x0400_5419;
+const KEY_EXISTING_NAMES: u32 = 0x0D00_5420;
+const KEY_FORCE_NAMES: u32 = 0x0300_5422;
+const KEY_GROUP_NAME_TEMPLATE: u32 = 0x0400_502A;
+
+/// Name template fields as the settings store them (a property id and a
+/// format code) and as they read.
+const TEMPLATE_FIELDS: &[(&str, &str)] = &[("<[67112990(2449)]>", "<[Next Counter(CP)]>")];
+
+fn template_read(stored: &str) -> String {
+    TEMPLATE_FIELDS.iter().fold(stored.to_string(), |t, (code, shown)| t.replace(code, shown))
+}
+
+fn template_stored(shown: &str) -> String {
+    TEMPLATE_FIELDS.iter().fold(shown.to_string(), |t, (code, shown)| t.replace(shown, code))
+}
+
+/// The drawing's point creation settings; `None` when the drawing has no
+/// create-points settings node.
+pub fn point_creation_settings(doc: &CadDocument) -> Option<PointCreationSettings> {
+    use crate::classes::civil::alignment::KeyValue;
+    let (_, tail, keys) = create_settings(doc)?;
+    let mut s = PointCreationSettings { layer: point_creation_layer(doc), ..Default::default() };
+    let mut text = 0;
+    for k in &keys {
+        let at_text = text;
+        if k.key >> 24 == 0x04 {
+            text += 1;
+        }
+        let text_value = || tail.texts.get(at_text).cloned().unwrap_or_default();
+        match (k.key, &k.value) {
+            (KEY_LOCAL_COORDINATES, KeyValue::Long(v)) => s.local_coordinates = *v,
+            (KEY_GRID_COORDINATES, KeyValue::Long(v)) => s.grid_coordinates = *v,
+            (KEY_GEOGRAPHIC_COORDINATES, KeyValue::Long(v)) => s.geographic_coordinates = *v,
+            (KEY_PROMPT_ELEVATIONS, KeyValue::Long(v)) => s.prompt_elevations = *v,
+            (KEY_PROMPT_DESCRIPTIONS, KeyValue::Long(v)) => s.prompt_descriptions = *v,
+            (KEY_PROMPT_NAMES, KeyValue::Long(v)) => s.prompt_names = *v,
+            (KEY_USE_SEQUENTIAL, KeyValue::Byte(v)) => s.use_sequential_numbering = *v != 0,
+            (KEY_ECHO_COORDINATES, KeyValue::Byte(v)) => s.echo_coordinates = *v != 0,
+            (KEY_DEFAULT_ELEVATION, KeyValue::Double(v)) => s.default_elevation = *v,
+            (KEY_DEFAULT_DESCRIPTION, _) => s.default_description = text_value(),
+            (KEY_NEXT_POINT_NUMBER, KeyValue::Long(v)) => s.next_point_number = u32::try_from(*v).ok()?,
+            (KEY_NUMBER_OFFSET, KeyValue::Long(v)) => s.point_number_offset = u32::try_from(*v).ok()?,
+            (KEY_START_NUMBER, KeyValue::Long(v)) => s.start_point_number = u32::try_from(*v).ok()?,
+            (KEY_SUPPLIED_NUMBERS, KeyValue::Long(v)) => s.supplied_numbers = *v,
+            (KEY_EXISTING_NUMBERS, KeyValue::Long(v)) => s.existing_numbers = *v,
+            (KEY_ASSIGN_NUMBERS, KeyValue::Long(v)) => s.assign_numbers = *v,
+            (KEY_MATCH_PARAMETERS, KeyValue::Byte(v)) => s.match_description_parameters = *v != 0,
+            (KEY_DISABLE_KEYS, KeyValue::Byte(v)) => s.disable_description_keys = *v != 0,
+            (KEY_POINT_NAME_TEMPLATE, _) => s.point_name_template = template_read(&text_value()),
+            (KEY_EXISTING_NAMES, KeyValue::Long(v)) => s.existing_names = *v,
+            (KEY_FORCE_NAMES, KeyValue::Byte(v)) => s.force_names = *v != 0,
+            (KEY_GROUP_NAME_TEMPLATE, _) => s.point_group_name_template = template_read(&text_value()),
+            _ => {}
+        }
+    }
+    Some(s)
+}
+
+/// Writes the drawing's point creation settings into its create-points
+/// settings node: each setting's key is rewritten in place, a name
+/// template the node does not keep yet is added (after the node's keys,
+/// its text after the texts of the node's other text keys), the layer is
+/// the node's layer reference (`None` clears it). Fails when the drawing
+/// has no such node, or the layer does not exist.
+pub fn set_point_creation_settings(doc: &mut CadDocument, s: &PointCreationSettings) -> Result<(), DxfError> {
+    let bad = || invalid("the create-points settings cannot be written");
+    let (node, tail, keys) = create_settings(doc).ok_or_else(bad)?;
+    let layer = match &s.layer {
+        Some(name) => doc.layers.get(name).map(|l| l.handle.value()).ok_or_else(|| invalid("layer does not exist"))?,
+        None => 0,
+    };
+    let long = |v: i32| bit_long_text(v);
+    let byte = |b: bool| format!("{:08b}", u8::from(b));
+    let double = |v: f64| -> String {
+        if v.to_bits() == 0 {
+            "10".into()
+        } else if v == 1.0 {
+            "01".into()
+        } else {
+            std::iter::once("00".to_string()).chain(v.to_le_bytes().iter().map(|b| format!("{b:08b}"))).collect()
+        }
+    };
+    let values_of = |s: &PointCreationSettings| -> Vec<(u32, String)> { vec![
+        (KEY_LOCAL_COORDINATES, long(s.local_coordinates)),
+        (KEY_GRID_COORDINATES, long(s.grid_coordinates)),
+        (KEY_GEOGRAPHIC_COORDINATES, long(s.geographic_coordinates)),
+        (KEY_PROMPT_ELEVATIONS, long(s.prompt_elevations)),
+        (KEY_PROMPT_DESCRIPTIONS, long(s.prompt_descriptions)),
+        (KEY_PROMPT_NAMES, long(s.prompt_names)),
+        (KEY_USE_SEQUENTIAL, byte(s.use_sequential_numbering)),
+        (KEY_ECHO_COORDINATES, byte(s.echo_coordinates)),
+        (KEY_DEFAULT_ELEVATION, double(s.default_elevation)),
+        (KEY_NEXT_POINT_NUMBER, long(s.next_point_number as i32)),
+        (KEY_NUMBER_OFFSET, long(s.point_number_offset as i32)),
+        (KEY_START_NUMBER, long(s.start_point_number as i32)),
+        (KEY_SUPPLIED_NUMBERS, long(s.supplied_numbers)),
+        (KEY_EXISTING_NUMBERS, long(s.existing_numbers)),
+        (KEY_ASSIGN_NUMBERS, long(s.assign_numbers)),
+        (KEY_MATCH_PARAMETERS, byte(s.match_description_parameters)),
+        (KEY_DISABLE_KEYS, byte(s.disable_description_keys)),
+        (KEY_EXISTING_NAMES, long(s.existing_names)),
+        (KEY_FORCE_NAMES, byte(s.force_names)),
+    ] };
+    let values = values_of(s);
+    let texts: Vec<(u32, String)> = vec![
+        (KEY_DEFAULT_DESCRIPTION, s.default_description.clone()),
+        (KEY_POINT_NAME_TEMPLATE, template_stored(&s.point_name_template)),
+        (KEY_GROUP_NAME_TEMPLATE, template_stored(&s.point_group_name_template)),
+    ];
+    let defaults = PointCreationSettings::default();
+    let mut list = String::new();
+    let mut new_texts = Vec::new();
+    let mut count = 0usize;
+    for k in &keys {
+        let key_bits = &tail.bits[k.whole.start..k.span.start];
+        count += 1;
+        if let Some((_, v)) = values.iter().find(|(key, _)| *key == k.key) {
+            list += key_bits;
+            list += v;
+            continue;
+        }
+        list += &tail.bits[k.whole.clone()];
+        if k.key >> 24 == 0x04 {
+            let at = new_texts.len();
+            new_texts.push(texts.iter().find(|(key, _)| *key == k.key).map_or_else(|| tail.texts.get(at).cloned().unwrap_or_default(), |t| t.1.clone()));
+        }
+    }
+    // Settings the node does not keep, when they are not the defaults: a
+    // node without settings of its own (`B 0`) keeps none.
+    for ((key, v), (_, default)) in values.iter().zip(values_of(&defaults)) {
+        if *v != default && !keys.iter().any(|k| k.key == *key) {
+            list += &bit_long_text(*key as i32);
+            list += v;
+            count += 1;
+        }
+    }
+    if s.default_description != defaults.default_description && !keys.iter().any(|k| k.key == KEY_DEFAULT_DESCRIPTION) {
+        list += &bit_long_text(KEY_DEFAULT_DESCRIPTION as i32);
+        new_texts.push(s.default_description.clone());
+        count += 1;
+    }
+    let add_layer = layer != 0 && !keys.iter().any(|k| k.key == KEY_POINT_LAYER);
+    if add_layer {
+        list += &bit_long_text(KEY_POINT_LAYER as i32);
+        count += 1;
+    }
+    // Name templates the node does not keep, when they are not the
+    // defaults.
+    for (key, shown, default) in [
+        (KEY_POINT_NAME_TEMPLATE, &s.point_name_template, &defaults.point_name_template),
+        (KEY_GROUP_NAME_TEMPLATE, &s.point_group_name_template, &defaults.point_group_name_template),
+    ] {
+        if shown != default && !keys.iter().any(|k| k.key == key) {
+            list += &bit_long_text(key as i32);
+            new_texts.push(template_stored(shown));
+            count += 1;
+        }
+    }
+    let text_keys = keys.iter().filter(|k| k.key >> 24 == 0x04).count();
+    new_texts.extend(tail.texts.iter().skip(text_keys).cloned());
+    // The `BL 0, B` before the count, as stored.
+    let (head, kept, after_count) = {
+        let bytes = bit_bytes(&tail.bits);
+        let mut b = crate::classes::civil::bits::Bits::new(&bytes, 0, tail.bits.len());
+        b.bit_long().ok_or_else(bad)?;
+        let kept = b.bit().ok_or_else(bad)?;
+        let head = b.pos;
+        if kept {
+            b.bit_long().ok_or_else(bad)?;
+        }
+        (head, kept, b.pos)
+    };
+    let bits_text = if kept {
+        let end = keys.last().map_or(after_count, |k| k.whole.end);
+        format!("{}{}{}{}", &tail.bits[..head], bit_long_text(count as i32), list, &tail.bits[end..])
+    } else if count == 0 {
+        return Ok(());
+    } else {
+        // A node with settings of its own: `B 1`, the count and the keys,
+        // then a `B 0` before what followed (as the application writes it).
+        format!("{}1{}{}0{}", &tail.bits[..head - 1], bit_long_text(count as i32), list, &tail.bits[head..])
+    };
+    let layer_ref = keys.iter().find(|k| k.key == KEY_POINT_LAYER).and_then(|k| k.reference);
+    let mut refs_tail: Vec<Ref> = tail.refs.iter().enumerate().map(|(i, r)| Ref(r.0, if Some(i) == layer_ref { layer } else { r.1 })).collect();
+    if add_layer {
+        refs_tail.push(soft_pointer(layer));
+    }
+    let o = object(doc, node).ok_or_else(bad)?;
+    let (dxf, owner, reactors) = (o.dxf_name.clone(), o.owner, o.reactors.clone());
+    let mut refs: Vec<Ref> = tail.children.iter().map(|c| soft_owner(c.1)).collect();
+    refs.extend(refs_tail);
+    let mut strings = tail.own;
+    strings.extend(tail.names);
+    strings.extend(new_texts);
+    put_object(
+        doc,
+        &dxf,
+        node,
+        owner,
+        reactors,
+        |w| {
+            w.write_bit_long(tail.key);
+            w.write_bit_long(tail.children.len() as i32);
+            for c in &tail.children {
+                w.write_bit_long(c.0);
+            }
+            bits(w, &bits_text);
+        },
+        Body { refs, strings },
+    )
 }
 
 /// Root settings: whether the drawing's coordinate transformation (its
@@ -595,6 +910,79 @@ mod tests {
         put_object(&mut doc, "AECC_SETTINGS_NODE", create, root, Vec::new(), |_| {}, node("AeccCreatePoints", vec![])).unwrap();
         put_object(&mut doc, "AECC_CLASS_NODE", class, root, Vec::new(), |_| {}, node("AeccDbCogoPoint", vec![])).unwrap();
         doc
+    }
+
+    /// The create-points settings read from their keys and written back
+    /// in place, a name template the node does not keep added.
+    #[test]
+    fn creation_settings_of_a_node_without_settings() {
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let root = ensure_civil(&mut doc).unwrap();
+        let h = doc.allocate_handle();
+        // `BL 0, B 0, BL 0`, as a new drawing's settings tree writes it.
+        put_object(
+            &mut doc,
+            "AECC_SETTINGS_NODE",
+            h,
+            root,
+            Vec::new(),
+            |w| {
+                w.write_bit_long(0x8000_1234u32 as i32);
+                w.write_bit_long(0);
+                bits(w, "10010");
+            },
+            Body { refs: Vec::new(), strings: vec!["AeccCreatePoints".into(), String::new()] },
+        )
+        .unwrap();
+        assert_eq!(point_creation_settings(&doc).unwrap(), PointCreationSettings::default());
+        // Defaults write nothing.
+        set_point_creation_settings(&mut doc, &PointCreationSettings::default()).unwrap();
+        let t = PointCreationSettings {
+            prompt_descriptions: 0,
+            prompt_elevations: 3,
+            default_description: "OTO".into(),
+            default_elevation: 7.5,
+            next_point_number: 50,
+            layer: Some("0".into()),
+            ..Default::default()
+        };
+        set_point_creation_settings(&mut doc, &t).unwrap();
+        assert_eq!(point_creation_settings(&round_trip(&doc)).unwrap(), t);
+    }
+
+    #[test]
+    fn creation_settings_read_and_write() {
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let root = ensure_civil(&mut doc).unwrap();
+        let h = doc.allocate_handle();
+        let list = [KEY_LOCAL_COORDINATES, 1, KEY_DEFAULT_DESCRIPTION, KEY_POINT_LAYER].map(|v| bit_long_text(v as i32)).concat();
+        put_object(
+            &mut doc,
+            "AECC_SETTINGS_NODE",
+            h,
+            root,
+            Vec::new(),
+            |w| {
+                w.write_bit_long(0x8000_1234u32 as i32);
+                w.write_bit_long(0);
+                bits(w, &format!("101{}{list}", bit_long_text(3)));
+            },
+            Body { refs: vec![soft_pointer(0)], strings: vec!["AeccCreatePoints".into(), String::new(), "D".into(), String::new()] },
+        )
+        .unwrap();
+        let s = point_creation_settings(&doc).unwrap();
+        assert_eq!((s.local_coordinates, s.default_description.as_str(), s.layer.clone()), (1, "D", None));
+        let t = PointCreationSettings {
+            local_coordinates: 3,
+            default_description: "E".into(),
+            layer: Some("0".into()),
+            point_name_template: "P <[Next Counter(CP)]>".into(),
+            ..s
+        };
+        set_point_creation_settings(&mut doc, &t).unwrap();
+        assert_eq!(point_creation_settings(&round_trip(&doc)).unwrap(), t);
     }
 
     fn round_trip(doc: &CadDocument) -> CadDocument {

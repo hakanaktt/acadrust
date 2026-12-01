@@ -257,6 +257,8 @@ pub(crate) struct StraightWallFields {
     pub justification: i64,
     pub width: i64,
     pub length: i64,
+    /// Elevation of the wall's frame origin (the storey height).
+    pub origin_z: f64,
 }
 
 /// Read the straight-wall class fields after the plan frame: two handles,
@@ -265,9 +267,6 @@ pub(crate) struct StraightWallFields {
 /// Compact zero/one doubles retain their encoded size when edited.
 pub(crate) fn find_straight_wall_fields(data: &ArchEntityData) -> Option<StraightWallFields> {
     let frame = native_plan_frame(data, 569)?;
-    if frame.values[2].abs() > 1e-12 {
-        return None;
-    }
     let marker = frame.marker;
     let mut reader = frame.body;
     reader.read_handle();
@@ -318,6 +317,7 @@ pub(crate) fn find_straight_wall_fields(data: &ArchEntityData) -> Option<Straigh
         justification,
         width,
         length,
+        origin_z: frame.values[2],
     })
 }
 

@@ -4213,3 +4213,278 @@ fn curve_pattern_matches_cut() {
         assert_same_end_points(&scene, &cut, handle, 1e-9);
     }
 }
+
+/// Every entity of `scene`'s primitives, as `(source handle, order)` over all
+/// four lists.
+fn orders_by_source(scene: &super::Scene) -> Vec<(Handle, u32)> {
+    let mut all: Vec<(Handle, u32)> = Vec::new();
+    all.extend(scene.strokes.iter().map(|p| (p.source.handle, p.order)));
+    all.extend(scene.fills.iter().map(|p| (p.source.handle, p.order)));
+    all.extend(scene.glyphs.iter().map(|p| (p.source.handle, p.order)));
+    all.extend(scene.pictures.iter().map(|p| (p.source.handle, p.order)));
+    all
+}
+
+#[test]
+fn order_follows_entity_emission_across_primitive_kinds() {
+    let mut doc = doc();
+    let first = doc
+        .add_entity(EntityType::Line(Line::from_coords(
+            0.0, 0.0, 0.0, 4.0, 0.0, 0.0,
+        )))
+        .unwrap();
+    let mask = doc
+        .add_entity(EntityType::Wipeout(crate::entities::Wipeout::rectangular(
+            Vector3::new(1.0, -1.0, 0.0),
+            2.0,
+            2.0,
+        )))
+        .unwrap();
+    let second = doc
+        .add_entity(EntityType::Line(Line::from_coords(
+            0.0, 1.0, 0.0, 4.0, 1.0, 0.0,
+        )))
+        .unwrap();
+    let text = doc
+        .add_entity(EntityType::Text(
+            Text::with_value("A", Vector3::ZERO).with_height(2.0),
+        ))
+        .unwrap();
+    let scene = compile(&doc, &CompileOptions::default());
+    let orders = orders_by_source(&scene);
+    let order_of = |handle: Handle| {
+        let found: Vec<u32> = orders
+            .iter()
+            .filter(|(source, _)| *source == handle)
+            .map(|(_, order)| *order)
+            .collect();
+        assert!(!found.is_empty(), "no primitive for {handle:?}");
+        assert!(
+            found.iter().all(|order| *order == found[0]),
+            "one entity, several ranks: {found:?}"
+        );
+        found[0]
+    };
+    assert!(!scene.fills.is_empty(), "the wipeout draws a fill");
+    let ranks = [first, mask, second, text].map(order_of);
+    assert!(
+        ranks.windows(2).all(|pair| pair[0] < pair[1]),
+        "ranks must grow in emission order: {ranks:?}"
+    );
+}
+
+#[test]
+fn every_primitive_of_a_mixed_drawing_has_a_rank() {
+    let mut doc = doc();
+    doc.add_entity(EntityType::Line(Line::from_coords(
+        0.0, 0.0, 0.0, 4.0, 0.0, 0.0,
+    )))
+    .unwrap();
+    add_dashed(&mut doc);
+    let mut dashed = Circle::from_coords(0.0, 0.0, 0.0, 3.0);
+    dashed.common.linetype = "DASHED".to_string();
+    doc.add_entity(EntityType::Circle(dashed)).unwrap();
+    doc.add_entity(EntityType::Wipeout(crate::entities::Wipeout::rectangular(
+        Vector3::ZERO,
+        2.0,
+        2.0,
+    )))
+    .unwrap();
+    doc.add_entity(EntityType::Text(
+        Text::with_value("A", Vector3::ZERO).with_height(2.0),
+    ))
+    .unwrap();
+    let mut wide = LwPolyline::new();
+    wide.vertices = vec![
+        LwVertex::new(Vector2::new(0.0, 5.0)),
+        LwVertex::new(Vector2::new(4.0, 5.0)),
+    ];
+    wide.constant_width = 0.5;
+    doc.add_entity(EntityType::LwPolyline(wide)).unwrap();
+    doc.add_entity(EntityType::Point(Point::new())).unwrap();
+    let scene = compile(&doc, &CompileOptions::default());
+    assert!(scene.strokes.len() > 3 && !scene.fills.is_empty());
+    assert!(
+        orders_by_source(&scene).iter().all(|(_, order)| *order > 0),
+        "a primitive was left without a rank"
+    );
+    // A sheet with a model viewport goes through the clip and the viewport frame.
+    doc.add_entity_to_layout(
+        EntityType::Viewport(Box::new(model_window(Vector3::ZERO, 4.0, 4.0, 4.0))),
+        "Layout1",
+    )
+    .unwrap();
+    let sheet = compile(&doc, &layout("Layout1"));
+    assert!(!sheet.strokes.is_empty());
+    assert!(
+        orders_by_source(&sheet).iter().all(|(_, order)| *order > 0),
+        "a sheet primitive was left without a rank"
+    );
+}
+
+#[test]
+fn insert_children_get_their_own_order() {
+    let mut doc = doc();
+    let mut record = BlockRecord::new("PAIR");
+    let block = doc.allocate_handle();
+    record.set_handle(block);
+    doc.block_records.add(record).unwrap();
+    let mut a = Line::from_coords(0.0, 0.0, 0.0, 1.0, 0.0, 0.0);
+    a.common.owner_handle = block;
+    let a = doc.add_entity(EntityType::Line(a)).unwrap();
+    let mut b = Line::from_coords(0.0, 1.0, 0.0, 1.0, 1.0, 0.0);
+    b.common.owner_handle = block;
+    let b = doc.add_entity(EntityType::Line(b)).unwrap();
+    doc.add_entity(EntityType::Insert(Insert::new("PAIR", Vector3::ZERO)))
+        .unwrap();
+    let scene = compile(&doc, &CompileOptions::default());
+    let rank = |handle: Handle| {
+        scene
+            .strokes
+            .iter()
+            .find(|stroke| stroke.source.handle == handle)
+            .expect("child stroke")
+            .order
+    };
+    let (first, second) = (rank(a), rank(b));
+    assert!(first > 0);
+    assert_eq!(second, first + 1, "children take consecutive ranks");
+}
+
+#[test]
+fn viewport_clip_keeps_order() {
+    let mut doc = doc();
+    let circle = doc
+        .add_entity(EntityType::Circle(Circle::from_coords(0.0, 0.0, 0.0, 2.5)))
+        .unwrap();
+    let window = doc
+        .add_entity_to_layout(
+        EntityType::Viewport(Box::new(model_window(Vector3::ZERO, 4.0, 4.0, 4.0))),
+            "Layout1",
+        )
+        .unwrap();
+    let scene = compile(&doc, &layout("Layout1"));
+    let pieces: Vec<u32> = scene
+        .strokes
+        .iter()
+        .filter(|stroke| stroke.source.handle == circle)
+        .map(|stroke| stroke.order)
+        .collect();
+    assert!(pieces.len() > 1, "the window cuts the circle in pieces");
+    assert!(pieces[0] > 0);
+    // The rank is the circle's own, and the border, drawn last, ranks after it.
+    let border = scene
+        .strokes
+        .iter()
+        .filter(|stroke| stroke.source.handle == window)
+        .map(|stroke| stroke.order)
+        .collect::<Vec<_>>();
+    assert!(!border.is_empty(), "the viewport border is drawn");
+    assert!(
+        border.iter().all(|rank| pieces.iter().all(|piece| rank > piece)),
+        "border {border:?} must rank after content {pieces:?}"
+    );
+    assert!(
+        pieces.iter().all(|order| *order == pieces[0]),
+        "pieces of one stroke keep its rank: {pieces:?}"
+    );
+}
+
+fn single_rank(scene: &super::Scene, handle: Handle) -> usize {
+    let mut ranks: Vec<u32> = orders_by_source(scene)
+        .into_iter()
+        .filter(|(source, _)| *source == handle)
+        .map(|(_, order)| order)
+        .collect();
+    assert!(ranks.len() > 1, "expected several primitives, got {ranks:?}");
+    ranks.sort_unstable();
+    ranks.dedup();
+    ranks.len()
+}
+
+#[test]
+fn a_multiline_mtext_has_one_rank() {
+    let mut doc = doc();
+    let text = MText::with_value(r"first\Psecond", Vector3::ZERO).with_height(2.0);
+    let handle = doc.add_entity(EntityType::MText(Box::new(text))).unwrap();
+    let scene = compile(&doc, &CompileOptions::default());
+    assert_eq!(single_rank(&scene, handle), 1);
+}
+
+#[test]
+fn a_multileader_with_text_has_one_rank() {
+    let mut doc = doc();
+    let leader = crate::entities::MultiLeader::with_text(
+        "note",
+        Vector3::new(10.0, 5.0, 0.0),
+        vec![Vector3::ZERO, Vector3::new(8.0, 4.0, 0.0)],
+    );
+    let handle = doc
+        .add_entity(EntityType::MultiLeader(Box::new(leader)))
+        .unwrap();
+    let scene = compile(&doc, &CompileOptions::default());
+    assert_eq!(single_rank(&scene, handle), 1);
+}
+
+#[test]
+fn pattern_mode_strokes_and_clipped_pieces_keep_their_source_order() {
+    let mut doc = doc();
+    doc.line_types.add(LineType::dashed()).unwrap();
+    let first = doc
+        .add_entity(EntityType::Line(Line::from_coords(
+            0.0, 0.0, 0.0, 4.0, 0.0, 0.0,
+        )))
+        .unwrap();
+    // Crosses the 4 x 4 window twice, so the viewport cuts it into pieces.
+    let mut poly = LwPolyline::new();
+    poly.vertices = [(-5.0, -1.0), (5.0, -1.0), (5.0, 1.3), (-5.0, 1.3)]
+        .into_iter()
+        .map(|(x, y)| LwVertex::new(Vector2::new(x, y)))
+        .collect();
+    poly.common.linetype = "DASHED".to_string();
+    let dashed = doc.add_entity(EntityType::LwPolyline(poly)).unwrap();
+    let mut line = Line::from_coords(-5.0, 0.5, 0.0, 5.0, 0.5, 0.0);
+    line.common.linetype = "DASHED".to_string();
+    let dashed_line = doc.add_entity(EntityType::Line(line)).unwrap();
+    doc.add_entity_to_layout(
+        EntityType::Viewport(Box::new(model_window(Vector3::ZERO, 4.0, 4.0, 4.0))),
+        "Layout1",
+    )
+    .unwrap();
+    let scene = compile(
+        &doc,
+        &CompileOptions {
+            linetype_mode: super::LinetypeMode::Pattern,
+            ..layout("Layout1")
+        },
+    );
+    let ranks = |handle: Handle| -> Vec<u32> {
+        let mut found: Vec<u32> = scene
+            .strokes
+            .iter()
+            .filter(|stroke| stroke.source.handle == handle)
+            .map(|stroke| stroke.order)
+            .collect();
+        found.dedup();
+        found
+    };
+    for handle in [first, dashed, dashed_line] {
+        let found = ranks(handle);
+        assert!(!found.is_empty());
+        assert!(found.iter().all(|order| *order > 0), "{found:?}");
+    }
+    // The viewport cut the polyline and the line into several patterned pieces
+    // that all keep the rank of their source.
+    for handle in [dashed, dashed_line] {
+        let pieces = scene
+            .strokes
+            .iter()
+            .filter(|stroke| stroke.source.handle == handle && stroke.pattern.is_some())
+            .count();
+        assert!(pieces >= 1);
+        let found = ranks(handle);
+        assert!(found.iter().all(|order| *order == found[0]), "{found:?}");
+    }
+    assert!(ranks(dashed)[0] > ranks(first)[0]);
+    assert!(ranks(dashed_line)[0] > ranks(dashed)[0]);
+}
