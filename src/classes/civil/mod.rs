@@ -1878,8 +1878,8 @@ impl ArchObject {
     /// stores them (one `body` per stream, the full topology/geometry
     /// record chain of the public ACIS SAB grammar). The streams are
     /// world-space: on the tutorial corpus the points are the solutions'
-    /// drawing coordinates, bit-exact in x/y against the live group
-    /// surfaces' vertices (see `tests/civil_grading_sab_streams.rs`).
+    /// drawing coordinates, each inside its drawing's own extents (see
+    /// `tests/civil_grading_sab_streams.rs`, the env-gated proof).
     /// The frames around each stream are the container's own elements
     /// walk (see [`Self::topology`] and [`Self::feature_line_topology`]):
     /// nothing is scanned for, and a stream that does not parse to its

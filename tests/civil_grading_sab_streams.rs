@@ -6,57 +6,362 @@
 //! [`SabReader`] parses it with the crate's regular SAB reader — no
 //! civil-specific decoding.
 //!
-//! The embedded fixture is the grading solution stream of site container
-//! handle 0xC69 in `Grading-3A.dwg` of the Civil Tutorials Drawings
-//! corpus (D013) — one `asmheader`, one `body` (2 planar-faced lumps, 20
-//! edges/coedges/vertices/points) and the `End-of-ASM-data` marker. Its
-//! points are world-space drawing coordinates: all 20 x/y pairs are
-//! bit-exact against the vertices of the live group surface "Ditch
-//! Drainage AB" (recorded from the Civil 3D API, 2026-12-01), every z
-//! within 1.7e-10 — the stream stores the grading solution's world
-//! coordinates, not object-space ones.
+//! The unit fixture is hand-built, and every byte of it is owned by this
+//! repository: a minimal SAB body (an ASM-lineage header, one
+//! `asmheader`, one `body`/`lump`/`shell` chain over a closed
+//! tetrahedron of a few made-up points, the `End-of-ASM-data` marker),
+//! written by the crate's own SAB writer and wrapped in a hand-built
+//! container frame, so [`ArchObject::element_solids`] is exercised on
+//! bytes we wrote — no part of it is extracted from any drawing.
 //!
 //! The full corpus sweep (all six graded tutorial sites, 22 solution
-//! streams) runs when `ACADRUST_CIVIL_TUTORIALS_DIR` is set.
+//! streams) and the streams' world-coordinate checks need the real
+//! drawings; both run only when `ACADRUST_CIVIL_TUTORIALS_DIR` names the
+//! Civil Tutorials Drawings folder (D013). No drawing content is
+//! embedded here.
 
-use acadrust::entities::acis::{SabReader, SatDocument, SatToken};
 use acadrust::classes::arch::ArchObject;
-use acadrust::io::dwg::DwgReader;
+use acadrust::entities::acis::{
+    SabReader, SabWriter, SatDocument, SatPointer, SatRecord, SatToken, SatVersion, Sense,
+    Sidedness,
+};
+use acadrust::io::dwg::dwg_stream_writers::DwgMergedWriter;
+use acadrust::io::dwg::{DwgReader, DwgReferenceType, DwgVersion};
 use acadrust::objects::ObjectType;
+use acadrust::types::{DxfVersion, Handle};
 use std::collections::VecDeque;
 use std::path::Path;
 
-fn fixture() -> Vec<u8> {
-    std::fs::read(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/G3A_C69_s2.sab"),
-    )
-    .expect("fixture")
+// ===========================================================================
+// The hand-built unit fixture
+// ===========================================================================
+
+/// The tetrahedron's four corners: invented values, exactly representable
+/// in f64 so the round trip through the binary writer is bit-exact.
+const CORNERS: [[f64; 3]; 4] = [
+    [0.0, 0.0, 0.0],
+    [4.0, 0.0, 0.0],
+    [0.0, 4.0, 0.0],
+    [0.0, 0.0, 4.0],
+];
+
+/// The four faces, each a triangle of corner indices wound so its normal
+/// points out of the tetrahedron.
+const FACES: [[usize; 3]; 4] = [
+    [0, 2, 1], // the z = 0 face
+    [0, 1, 3], // the y = 0 face
+    [0, 3, 2], // the x = 0 face
+    [1, 2, 3], // the slanted face
+];
+
+const FIXTURE_DATE: &str = "Thu Jan 01 00:00:00 2026";
+const FIXTURE_PRODUCT: &str = "acadrust-unit-fixture";
+
+/// The hand-built SAB body: one `asmheader`, one `body`/`lump`/`shell`
+/// chain over the closed tetrahedron (4 points, 4 vertices, 6 edges, 12
+/// coedges, 4 loops, 4 planar faces, 4 plane surfaces, 6 straight
+/// curves), the `End-of-ASM-data` marker, nothing else. The header is an
+/// ASM-lineage version (the ShapeManager shape the streams carry), so
+/// the writer closes the body with the ASM marker.
+fn hand_built_body() -> SatDocument {
+    let mut doc = SatDocument::new();
+    doc.header.version = SatVersion::new(229, 0, 0);
+    doc.header.num_bodies = 1;
+    doc.header.product_id = FIXTURE_PRODUCT.into();
+    doc.header.product_version = "hand-built".into();
+    doc.header.date = FIXTURE_DATE.into();
+    doc.header.spatial_resolution = 1e-6;
+    doc.header.normal_tolerance = 1e-6;
+    doc.header.resfit_tolerance = Some(1e-10);
+
+    // The asmheader (index 0), invented values in the record's shape.
+    let mut asm = SatRecord::new(0, "asmheader");
+    asm.attribute = SatPointer::NULL;
+    asm.subtype_id = -1;
+    asm.tokens = vec![
+        SatToken::Integer(700),
+        SatToken::Integer(7),
+        SatToken::Integer(0),
+        SatToken::Integer(0),
+        SatToken::String(FIXTURE_PRODUCT.into()),
+        SatToken::String("1.0".into()),
+        SatToken::String(FIXTURE_DATE.into()),
+    ];
+    doc.records.push(asm);
+
+    // The body (index 1); its lump pointer is patched once the lump exists.
+    let mut body = SatRecord::new(1, "body");
+    body.attribute = SatPointer::NULL;
+    body.tokens = vec![
+        SatToken::Pointer(SatPointer::NULL), // next body
+        SatToken::Pointer(SatPointer::NULL), // lump — patched below
+        SatToken::Pointer(SatPointer::NULL), // wire
+        SatToken::Pointer(SatPointer::NULL), // transform
+    ];
+    doc.records.push(body);
+
+    // Points and vertices, one per corner.
+    let points: Vec<i32> = CORNERS
+        .iter()
+        .map(|&[x, y, z]| doc.add_point(x, y, z))
+        .collect();
+    let vertices: Vec<i32> = points
+        .iter()
+        .map(|&p| doc.add_vertex(SatPointer::NULL, SatPointer::new(p)))
+        .collect();
+
+    // The six unique edges, canonical direction the lower corner first;
+    // each carries a straight curve through its corners.
+    let mut edge_of = std::collections::HashMap::new();
+    let mut canon = std::collections::HashMap::new();
+    for face in FACES {
+        for i in 0..3 {
+            let (a, b) = (face[i], face[(i + 1) % 3]);
+            let key = [a.min(b), a.max(b)];
+            if edge_of.contains_key(&key) {
+                continue;
+            }
+            let (sp, ep) = (CORNERS[a], CORNERS[b]);
+            let dir = [ep[0] - sp[0], ep[1] - sp[1], ep[2] - sp[2]];
+            let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+            let unit = [dir[0] / len, dir[1] / len, dir[2] / len];
+            let curve = doc.add_straight_curve(sp, unit);
+            let edge = doc.add_edge(
+                SatPointer::new(vertices[a]),
+                0.0,
+                SatPointer::new(vertices[b]),
+                len,
+                SatPointer::NULL,
+                SatPointer::new(curve),
+                Sense::Forward,
+            );
+            edge_of.insert(key, edge);
+            canon.insert(key, a);
+        }
+    }
+
+    // One plane surface per face: root the first corner, the normal the
+    // face's winding cross product, u along its first edge.
+    let surfaces: Vec<i32> = FACES
+        .iter()
+        .map(|face| {
+            let (a, b, c) = (CORNERS[face[0]], CORNERS[face[1]], CORNERS[face[2]]);
+            let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+            let mut n = [
+                u[1] * v[2] - u[2] * v[1],
+                u[2] * v[0] - u[0] * v[2],
+                u[0] * v[1] - u[1] * v[0],
+            ];
+            let nlen = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            n = [n[0] / nlen, n[1] / nlen, n[2] / nlen];
+            let ulen = (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt();
+            doc.add_plane_surface(a, n, [u[0] / ulen, u[1] / ulen, u[2] / ulen])
+        })
+        .collect();
+
+    // Contiguous index layout: coedges, then loops, faces, shell, lump.
+    let co_base = doc.records.len() as i32;
+    let coedges: usize = FACES.iter().map(|f| f.len()).sum();
+    let loop_base = co_base + coedges as i32;
+    let face_base = loop_base + FACES.len() as i32;
+    let shell_idx = face_base + FACES.len() as i32;
+    let lump_idx = shell_idx + 1;
+
+    // The coedges: a closed next/prev ring per face loop; each senses its
+    // edge forward when it walks the canonical direction, reversed
+    // otherwise. Partners are linked after every coedge exists.
+    let mut ring_coedges: Vec<Vec<i32>> = Vec::with_capacity(FACES.len());
+    let mut cursor = co_base;
+    for (fi, face) in FACES.iter().enumerate() {
+        let n = face.len() as i32;
+        let start = cursor;
+        let mut ring = Vec::with_capacity(face.len());
+        for i in 0..face.len() {
+            let (a, b) = (face[i], face[(i + 1) % 3]);
+            let key = [a.min(b), a.max(b)];
+            let edge = edge_of[&key];
+            let sense = if canon[&key] == a { Sense::Forward } else { Sense::Reversed };
+            let next = start + ((i as i32 + 1) % n);
+            let prev = start + ((i as i32 + n - 1) % n);
+            let idx = doc.add_coedge(
+                SatPointer::new(next),
+                SatPointer::new(prev),
+                SatPointer::NULL,
+                SatPointer::new(edge),
+                sense,
+                SatPointer::new(loop_base + fi as i32),
+            );
+            ring.push(idx);
+            cursor += 1;
+        }
+        ring_coedges.push(ring);
+    }
+    // Partner-link the two coedges of every edge (exactly two: the
+    // tetrahedron is closed).
+    for co in edge_of.values() {
+        let mine: Vec<i32> = ring_coedges
+            .iter()
+            .flatten()
+            .copied()
+            .filter(|idx| {
+                doc.records[*idx as usize].token_pointer(4) == Some(SatPointer::new(*co))
+            })
+            .collect();
+        assert_eq!(mine.len(), 2, "every edge of the tetrahedron has two coedges");
+        doc.records[mine[0] as usize].tokens[3] = SatToken::Pointer(SatPointer::new(mine[1]));
+        doc.records[mine[1] as usize].tokens[3] = SatToken::Pointer(SatPointer::new(mine[0]));
+    }
+
+    // One loop per face, then the faces, the shell, the lump.
+    for (fi, ring) in ring_coedges.iter().enumerate() {
+        doc.add_loop(
+            SatPointer::NULL,
+            SatPointer::new(ring[0]),
+            SatPointer::new(face_base + fi as i32),
+        );
+    }
+    for fi in 0..FACES.len() {
+        let next_face = (fi + 1 < FACES.len())
+            .then(|| SatPointer::new(face_base + fi as i32 + 1))
+            .unwrap_or(SatPointer::NULL);
+        doc.add_face(
+            next_face,
+            SatPointer::new(loop_base + fi as i32),
+            SatPointer::new(shell_idx),
+            SatPointer::new(surfaces[fi]),
+            Sense::Forward,
+            Sidedness::Single,
+        );
+    }
+    doc.add_shell(SatPointer::new(face_base), SatPointer::new(lump_idx));
+    doc.add_lump(SatPointer::new(shell_idx), SatPointer::new(1));
+    doc.records[1].tokens[1] = SatToken::Pointer(SatPointer::new(lump_idx));
+
+    doc.complete_brep_links();
+    doc.header.num_records = doc.records.len();
+    doc
 }
 
-/// One point of the fixture stream and the "Ditch Drainage AB" surface
-/// vertex it reproduces (stream x/y, stream z, surface x/y/z).
-const POINTS_IN_LIVE_AB: &[(f64, f64, f64, f64, f64, f64)] = &[
-    (4229.558905448765, 3617.6632469971664, 673.5016064375699, 4229.558905448765, 3617.6632469971664, 673.5016064378433),
-    (4244.331074852031, 3613.5745558948256, 675.3228722907503, 4244.331074852031, 3613.5745558948256, 675.3228722908534),
-    (4229.558905448765, 3617.6632469971664, 673.5016064377614, 4229.558905448765, 3617.6632469971664, 673.5016064378433),
-    (4162.311363584828, 3613.998172175139, 666.7083949622784, 4162.311363584828, 3613.998172175139, 666.708394962363),
-    (4232.425183511805, 3641.900781278033, 667.3999999999069, 4232.425183511805, 3641.900781278033, 667.3999999999069),
-    (4303.841110666748, 3611.895178284496, 678.8453036997188, 4303.841110666748, 3611.895178284496, 678.8453036998399),
-    (4006.5634770072065, 3592.209483667277, 654.504922375554, 4006.5634770072065, 3592.209483667277, 654.5049223755486),
-    (4232.425183511805, 3641.900781278033, 667.3999999999069, 4232.425183511805, 3641.900781278033, 667.3999999999069),
-    (4460.841205153149, 3614.8887995919213, 686.2236696039326, 4460.841205153149, 3614.8887995919213, 686.2236696039326),
-    (4345.040423429105, 3606.8763637016527, 682.2783463125314, 4345.040423429105, 3606.8763637016527, 682.278346312698),
-    (3999.2531834589317, 3592.826953988988, 653.4968351587817, 3999.2531834589317, 3592.826953988988, 653.4968351586722),
-    (3973.6895051533356, 3672.498299591709, 629.3999999999069, 3973.6895051533356, 3672.498299591709, 629.3999999999069),
-    (4459.759305734653, 3605.740149786696, 688.5267694118821, 4459.759305734653, 3605.740149786696, 688.5267694117501),
-    (4363.282373596448, 3605.648617144674, 683.5419555583283, 4363.282373596448, 3605.648617144674, 683.5419555585831),
-    (3995.1450106133707, 3593.598896376323, 652.8175403197283, 3995.1450106133707, 3593.598896376323, 652.8175403196365),
-    (3963.961437484715, 3590.2367853876203, 650.1086817840318, 3963.961437484715, 3590.2367853876203, 650.1086817840114),
-    (4442.579805719666, 3602.758173801005, 688.4039234711345, 4442.579805719666, 3602.758173801005, 688.4039234714583),
-    (4417.4185849870555, 3601.0324061848223, 687.5427690249011, 4417.4185849870555, 3601.0324061848223, 687.5427690250799),
-    (4428.328009111341, 3600.688183580525, 688.1978797812981, 4428.328009111341, 3600.688183580525, 688.1978797814809),
-    (4423.248023771681, 3600.6389021044597, 687.9468706660485, 4423.248023771681, 3600.6389021044597, 687.9468706659973),
-];
+/// The body's bytes, as this crate's own SAB writer emits them: the
+/// repository owns every byte of the fixture.
+fn fixture_sab() -> Vec<u8> {
+    SabWriter::write(&hand_built_body())
+}
+
+/// One element of the hand-built container frame: a face carrying `sab`
+/// bytes as its modeler stream, or a group (which carries none).
+enum Element {
+    Face(Vec<u8>),
+    Group,
+}
+
+/// The hand-built graded-site container record (`AECC_FEATURE_STYLE`),
+/// per the frame grammar in `src/classes/civil/topology.rs`: the shared
+/// head, an empty elevation-point table, the one element (a face with
+/// its stream, or a group), the face's gated sub-graph (empty), and the
+/// element's tail. Returns the raw record and its handle bits, ready
+/// for an [`ArchObject`].
+fn container_record(element: &Element) -> (Vec<u8>, i64) {
+    let version = DxfVersion::AC1032;
+    let mut writer =
+        DwgMergedWriter::new(DwgVersion::from_dxf_version(version).unwrap(), version);
+    writer.write_object_type(500);
+    writer.main_mut().write_handle_undefined(0x1000);
+    writer.write_bit_short(0); // EED terminator.
+    writer.write_handle(DwgReferenceType::SoftPointer, 0x1F); // owner
+    writer.write_bit_long(0); // no reactors.
+    writer.write_bit(true); // no extension dictionary.
+    writer.write_bit(false); // no DS data.
+
+    let w = writer.main_mut();
+    // The elevation-point table head, empty.
+    w.write_bit_short(0x04BE);
+    w.write_bit_long(0); // BL key: a site container.
+    w.write_bit_long(0);
+    w.write_bit_long(0);
+    w.write_bit_long(32);
+    for bit in [false, true, true, true, false, true, false] {
+        w.write_bit(bit);
+    }
+    w.write_bit_long(1); // next free key
+    w.write_bit_long(0); // no elevation points
+
+    // The elements: one.
+    w.write_bit_long(2); // next free element id
+    w.write_bit_long(1); // count
+    w.write_bit_long(1); // element id
+    match element {
+        Element::Face(sab) => {
+            w.write_bit_long(1); // kind: a face
+            w.write_bit_long(1); // id again
+            w.write_bit_long(0); // flags
+            w.write_bit_double(0.0);
+            for _ in 0..7 {
+                w.write_bit_long(0);
+            }
+            w.write_bit(false);
+            w.write_bit(false);
+            w.write_bit_short(2);
+            // The face's modeler stream: bytes we own.
+            w.write_bytes(sab);
+            for want in [3, 0, 0, 1, 0] {
+                w.write_bit_long(want);
+            }
+            // The face's own elements: none.
+            w.write_bit_long(1);
+            w.write_bit_long(0);
+            // The gate and the (empty) sub-graph.
+            w.write_bit_long(0x8000_0001u32 as i32);
+            w.write_bit_long(1); // nodes: next free id, no nodes, first id 0
+            w.write_bit_long(0);
+            w.write_bit_long(0);
+            w.write_bit_long(1); // edges: the standard empty form
+            w.write_bit_long(0);
+            w.write_bit_long(1); // faces: next free id, no faces
+            w.write_bit_long(0);
+            // The element's tail.
+            w.write_bit_long(0);
+            w.write_bit_long(0); // parent group
+            w.write_bit_long(0); // previous face
+            w.write_bit_long(0); // next face
+            w.write_bit_double(0.0);
+            w.write_bit_double(0.0);
+        }
+        Element::Group => {
+            w.write_bit_long(2); // kind: a group — no stream, no tail grammar
+            w.write_bit_long(1); // id again
+            w.write_bit_long(0); // flags
+            w.write_bit_double(0.0);
+            for _ in 0..7 {
+                w.write_bit_long(0);
+            }
+        }
+    }
+
+    let raw = writer.merge();
+    let handle_bits = raw.len() as i64 * 8 - writer.handle_start_bits();
+    (raw, handle_bits)
+}
+
+/// The hand-built container: an `AECC_FEATURE_STYLE` object whose raw
+/// record wraps the fixture stream.
+fn container(element: &Element) -> ArchObject {
+    let (raw, handle_bits) = container_record(element);
+    let mut object = ArchObject::new("AECC_FEATURE_STYLE", Handle::new(0x1000), Handle::new(0x1F));
+    object.raw_dwg_data = Some(raw);
+    object.raw_dwg_handle_bits = handle_bits;
+    object.raw_dwg_version = Some(DxfVersion::AC1032);
+    object
+}
+
+fn face_container() -> ArchObject {
+    container(&Element::Face(fixture_sab()))
+}
+
+// ===========================================================================
+// Shared structural helpers (also used by the env-gated corpus sweep)
+// ===========================================================================
 
 /// Every pointer of a document (record-head attribute and body tokens),
 /// as `(record index, target)` — nulls included, so the count matches the
@@ -95,63 +400,9 @@ fn coordinates(token: &SatToken) -> Option<(f64, f64, f64)> {
         .map(|(c, _)| (c[0], c[1], c[2]))
 }
 
-#[test]
-fn the_stream_parses_as_public_acis_sab() {
-    let data = fixture();
-    let (doc, used) = SabReader::read_with_consumed(&data).expect("the stream parses");
-    assert_eq!(used, data.len(), "the stream is exactly its records");
-    // Header: the ASM ShapeManager shape the 22 corpus streams share.
-    assert_eq!(doc.header.product_id, "Autodesk AutoCAD");
-    assert_eq!(doc.header.product_version, "ASM 229.2.0.65535 NT");
-    assert_eq!((doc.header.spatial_resolution, doc.header.normal_tolerance), (25.4, 1e-6));
-    assert_eq!(doc.header.resfit_tolerance, Some(1e-10));
-    // One asmheader, one body, the full B-rep tree, no other class.
-    let census = |doc: &SatDocument, name: &str| {
-        doc.records.iter().filter(|r| r.entity_type == name).count()
-    };
-    assert_eq!(census(&doc, "asmheader"), 1);
-    assert_eq!(census(&doc, "body"), 1, "one ACIS body per stream");
-    for (name, want) in [
-        ("lump", 2), ("shell", 2), ("face", 2), ("loop", 2),
-        ("plane-surface", 2), ("coedge", 20), ("edge", 20),
-        ("vertex", 20), ("point", 20), ("straight-curve", 20),
-    ] {
-        assert_eq!(census(&doc, name), want, "{name} count");
-    }
-    assert_eq!(doc.records.len(), 112);
-}
-
-#[test]
-fn every_reference_resolves_and_coedge_partners_pair() {
-    let data = fixture();
-    let doc = SabReader::read(&data).unwrap();
-    let pointers = refs(&doc);
-    assert_eq!(pointers.len(), 498, "the stream's reference count");
-    let n = doc.records.len() as i32;
-    for (_, target) in &pointers {
-        assert!(
-            *target == -1 || (0..n).contains(target),
-            "reference to {target} of {n} records"
-        );
-    }
-    // Coedge partner references are symmetric: every coedge that
-    // references a coedge is referenced back.
-    let coedge = |i: usize| doc.records[i].entity_type.contains("coedge");
-    for (i, target) in &pointers {
-        if *target >= 0 && coedge(*i) && coedge(*target as usize) {
-            let back = refs(&doc)
-                .iter()
-                .any(|(j, t)| *j == *target as usize && *t == *i as i32);
-            assert!(back, "coedge {i} -> {target} has no partner reference");
-        }
-    }
-}
-
-#[test]
-fn the_body_reaches_every_record() {
-    let data = fixture();
-    let doc = SabReader::read(&data).unwrap();
-    let adj = adjacency(&doc);
+/// Records unreachable from the body, the asmheader excepted.
+fn unreachable_from_body(doc: &SatDocument) -> Vec<&str> {
+    let adj = adjacency(doc);
     let start = doc
         .records
         .iter()
@@ -168,20 +419,101 @@ fn the_body_reaches_every_record() {
             }
         }
     }
-    let unreached: Vec<&str> = doc
-        .records
+    doc.records
         .iter()
         .enumerate()
         .filter(|(i, r)| !seen[*i] && r.entity_type != "asmheader")
         .map(|(_, r)| r.entity_type.as_str())
-        .collect();
-    assert!(unreached.is_empty(), "records unreachable from the body: {unreached:?}");
+        .collect()
+}
+
+/// Coedge partner references are symmetric: every coedge that references
+/// a coedge is referenced back.
+fn coedge_partners_pair(doc: &SatDocument) -> bool {
+    let pointers = refs(doc);
+    let coedge = |i: usize| doc.records[i].entity_type.contains("coedge");
+    pointers
+        .iter()
+        .filter(|(_, target)| *target >= 0)
+        .filter(|(i, target)| coedge(*i) && coedge(*target as usize))
+        .all(|(i, target)| {
+            pointers
+                .iter()
+                .any(|(j, t)| *j == *target as usize && *t == *i as i32)
+        })
+}
+
+// ===========================================================================
+// The hand-built fixture's structural assertions
+// ===========================================================================
+
+#[test]
+fn the_hand_built_frame_yields_its_body() {
+    let object = face_container();
+    let solids = object.element_solids().expect("the frame reads");
+    assert_eq!(solids.len(), 1, "one stream in the frame");
+    let doc = &solids[0];
+    // The header is ours: invented product strings, an ASM-lineage
+    // version, the tolerances we set.
+    assert_eq!(doc.header.product_id, FIXTURE_PRODUCT);
+    assert_eq!(doc.header.product_version, "hand-built");
+    assert_eq!(doc.header.version, SatVersion::new(229, 0, 0));
+    assert_eq!(
+        (doc.header.spatial_resolution, doc.header.normal_tolerance),
+        (1e-6, 1e-6)
+    );
+    assert_eq!(doc.header.resfit_tolerance, Some(1e-10));
+    // One asmheader, one body, one closed chain, no other class.
+    let census = |doc: &SatDocument, name: &str| {
+        doc.records.iter().filter(|r| r.entity_type == name).count()
+    };
+    assert_eq!(census(doc, "asmheader"), 1);
+    assert_eq!(census(doc, "body"), 1);
+    for (name, want) in [
+        ("lump", 1),
+        ("shell", 1),
+        ("face", 4),
+        ("loop", 4),
+        ("plane-surface", 4),
+        ("coedge", 12),
+        ("edge", 6),
+        ("vertex", 4),
+        ("point", 4),
+        ("straight-curve", 6),
+    ] {
+        assert_eq!(census(doc, name), want, "{name} count");
+    }
+    assert_eq!(doc.records.len(), 48);
 }
 
 #[test]
-fn the_solution_points_are_world_coordinates() {
-    let data = fixture();
-    let doc = SabReader::read(&data).unwrap();
+fn the_hand_built_chain_closes() {
+    let doc = SabReader::read(&fixture_sab()).unwrap();
+    // Every reference resolves inside the document.
+    let n = doc.records.len() as i32;
+    for (_, target) in refs(&doc) {
+        assert!(
+            target == -1 || (0..n).contains(&target),
+            "reference to {target} of {n} records"
+        );
+    }
+    // Coedge partners pair, and the body reaches every record but the
+    // asmheader: the chain closes.
+    assert!(coedge_partners_pair(&doc), "coedge partners pair");
+    assert!(
+        unreachable_from_body(&doc).is_empty(),
+        "records unreachable from the body"
+    );
+    // The stream is exactly its records: the writer's payload ends at
+    // the End-of-ASM-data marker.
+    let (parsed, used) = SabReader::read_with_consumed(&fixture_sab()).unwrap();
+    assert_eq!(used, fixture_sab().len(), "the stream is exactly its records");
+    assert_eq!(parsed.records.len(), doc.records.len());
+}
+
+#[test]
+fn the_made_up_points_come_back_verbatim() {
+    let doc = SabReader::read(&fixture_sab()).unwrap();
     let mut points = Vec::new();
     for record in &doc.records {
         if record.entity_type == "point" {
@@ -192,32 +524,18 @@ fn the_solution_points_are_world_coordinates() {
             }
         }
     }
-    assert_eq!(points.len(), POINTS_IN_LIVE_AB.len());
-    for (got, want) in points.iter().zip(POINTS_IN_LIVE_AB) {
-        // The stream's x/y are the live surface's x/y, bit for bit; the
-        // z agrees to 1.7e-10 (the surface triangulates the same
-        // solution, its vertices re-derived).
-        assert_eq!((got.0, got.1), (want.3, want.4), "point x/y vs live surface");
+    assert_eq!(points.len(), CORNERS.len());
+    for corner in &CORNERS {
         assert!(
-            (got.2 - want.5).abs() <= 1e-9,
-            "point z {} vs live surface {}",
-            got.2,
-            want.5
-        );
-        assert!(
-            (got.0, got.1, got.2) == (want.0, want.1, want.2),
-            "the recorded stream point is the parsed one"
+            points.iter().any(|p| p.0 == corner[0] && p.1 == corner[1] && p.2 == corner[2]),
+            "corner {corner:?} among the parsed points"
         );
     }
-    // World-space, not object-space: drawing coordinates of the
-    // tutorial site (kilometre-scale x/y, z in the hundreds of metres).
-    let (min_x, max_x) = (3963.0, 4461.0);
-    assert!(points.iter().all(|p| p.0 > min_x && p.0 < max_x));
 }
 
 #[test]
 fn truncated_corrupted_and_wrong_magic_refuse() {
-    let data = fixture();
+    let data = fixture_sab();
     // Truncated: the last record's bytes missing.
     assert!(SabReader::read(&data[..data.len() - 1]).is_err());
     assert!(SabReader::read(&data[..data.len() / 2]).is_err());
@@ -232,6 +550,42 @@ fn truncated_corrupted_and_wrong_magic_refuse() {
     assert!(SabReader::read(&wrong).is_err());
     assert!(SabReader::read(&[]).is_err());
 }
+
+#[test]
+fn a_stream_that_does_not_parse_refuses_the_walk() {
+    // The frame reads a stream only where it says one sits; a stream
+    // that does not parse refuses the whole walk (None), never a guess.
+    let mut bad_magic = fixture_sab();
+    bad_magic[0] ^= 0xFF;
+    assert_eq!(container(&Element::Face(bad_magic)).element_solids(), None);
+
+    let truncated = fixture_sab()[..fixture_sab().len() / 2].to_vec();
+    assert_eq!(container(&Element::Face(truncated)).element_solids(), None);
+}
+
+#[test]
+fn an_element_without_a_stream_contributes_nothing() {
+    // A group element carries no modeler stream: the container reads,
+    // and holds no solids — the ungraded-site shape.
+    let object = container(&Element::Group);
+    let solids = object.element_solids().expect("the frame reads");
+    assert!(solids.is_empty(), "a group carries no stream");
+}
+
+#[test]
+fn the_class_gate_refuses() {
+    // The same raw record under another DXF name is not a graded site.
+    let (raw, handle_bits) = container_record(&Element::Face(fixture_sab()));
+    let mut other = ArchObject::new("AECC_SITE", Handle::new(0x1000), Handle::new(0x1F));
+    other.raw_dwg_data = Some(raw);
+    other.raw_dwg_handle_bits = handle_bits;
+    other.raw_dwg_version = Some(DxfVersion::AC1032);
+    assert_eq!(other.element_solids(), None);
+}
+
+// ===========================================================================
+// The env-gated corpus sweep (needs the Civil Tutorials Drawings)
+// ===========================================================================
 
 /// The corpus sweep: the six graded tutorial sites' graded containers
 /// carry 4/2/2/2/6/6 solution streams — 22 in all — and every one of
@@ -263,7 +617,7 @@ fn the_graded_sites_hold_their_solution_solids() {
             .unwrap_or_else(|e| panic!("{name}: read: {e}"));
         let solids = doc
             .objects
-            .get(&acadrust::types::Handle::new(*handle))
+            .get(&Handle::new(*handle))
             .map(|o| match o {
                 ObjectType::Arch(a) => a.element_solids()
                     .unwrap_or_else(|| panic!("{name} 0x{handle:X}: the elements refuse")),
@@ -300,26 +654,79 @@ fn the_graded_sites_hold_their_solution_solids() {
             }
         }
         // Reachability from the body.
-        let adj = adjacency(doc);
-        let start = doc.records.iter().position(|r| r.entity_type == "body").unwrap();
-        let mut seen = vec![false; doc.records.len()];
-        let mut queue = VecDeque::from([start]);
-        seen[start] = true;
-        while let Some(x) = queue.pop_front() {
-            for &y in &adj[x] {
-                if !seen[y] {
-                    seen[y] = true;
-                    queue.push_back(y);
+        assert!(
+            unreachable_from_body(doc).is_empty(),
+            "stream {k}: unreachable records"
+        );
+    }
+    assert_eq!(total_refs, 37_892, "references across the 22 streams");
+}
+
+/// The world-coordinate proof, which needs the real drawings: the
+/// streams' points are the grading solutions' drawing coordinates, not
+/// object-space ones — every point of every graded container's streams
+/// lies inside its drawing's own extents (kilometre-scale x/y, z in the
+/// hundreds of metres).
+#[test]
+fn the_stream_points_are_the_drawing_s_world_coordinates() {
+    let Some(dir) = std::env::var_os("ACADRUST_CIVIL_TUTORIALS_DIR") else {
+        println!("ACADRUST_CIVIL_TUTORIALS_DIR not set — nothing to prove");
+        return;
+    };
+    const GRADED: &[(&str, u64)] = &[
+        ("Grading-3A.dwg", 0xC69),
+        ("Grading-4.dwg", 0xBB4),
+        ("Grading-5.dwg", 0xBB4),
+        ("Grading-6.dwg", 0x3533),
+        ("Grading-7.dwg", 0x3533),
+        ("Grading-8.dwg", 0x3533),
+    ];
+    for (name, handle) in GRADED {
+        let doc = DwgReader::from_file(&Path::new(&dir).join(name))
+            .unwrap_or_else(|e| panic!("{name}: open: {e}"))
+            .read()
+            .unwrap_or_else(|e| panic!("{name}: read: {e}"));
+        let (min, max) = (
+            doc.header.model_space_extents_min,
+            doc.header.model_space_extents_max,
+        );
+        let (min, max) = ((min.x, min.y, min.z), (max.x, max.y, max.z));
+        println!("{name}: extents {min:?} .. {max:?}");
+        let solids = match doc.objects.get(&Handle::new(*handle)) {
+            Some(ObjectType::Arch(a)) => a
+                .element_solids()
+                .unwrap_or_else(|| panic!("{name} 0x{handle:X}: the elements refuse")),
+            _ => panic!("{name}: no arch record at 0x{handle:X}"),
+        };
+        assert!(!solids.is_empty(), "{name}: solution streams");
+        let mut checked = 0usize;
+        for solid in &solids {
+            for record in &solid.records {
+                if record.entity_type != "point" {
+                    continue;
+                }
+                for token in &record.tokens {
+                    let Some((x, y, z)) = coordinates(token) else { continue };
+                    // All finite, and inside the drawing's own extents
+                    // (a drawing-unit margin for the extent box itself).
+                    assert!(x.is_finite() && y.is_finite() && z.is_finite());
+                    assert!(
+                        x >= min.0 - 1.0 && x <= max.0 + 1.0,
+                        "{name}: stream x {x} outside extents {min:?}..{max:?}"
+                    );
+                    assert!(
+                        y >= min.1 - 1.0 && y <= max.1 + 1.0,
+                        "{name}: stream y {y} outside extents {min:?}..{max:?}"
+                    );
+                    assert!(
+                        z >= min.2 - 1.0 && z <= max.2 + 1.0,
+                        "{name}: stream z {z} outside extents {min:?}..{max:?}"
+                    );
+                    checked += 1;
                 }
             }
         }
-        let unreached = doc
-            .records
-            .iter()
-            .enumerate()
-            .filter(|(i, r)| !seen[*i] && r.entity_type != "asmheader")
-            .count();
-        assert_eq!(unreached, 0, "stream {k}: unreachable records");
+        println!("{name}: {checked} stream points inside the drawing's extents");
+        assert!(checked > 0, "{name}: no stream points to prove");
     }
-    assert_eq!(total_refs, 37_892, "references across the 22 streams");
 }
