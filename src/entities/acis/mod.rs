@@ -42,12 +42,17 @@
 //! assert!(output.contains("700"));
 //! ```
 
+pub mod asm_sab;
 pub mod parser;
 pub mod primitives;
 pub mod sab;
 pub mod types;
 pub mod writer;
 
+pub use asm_sab::{
+    AsmClass, AsmEntity, AsmModel, AsmSabError, AsmSabErrorKind, AsmSabReader, AsmSabWriter,
+    AsmSubtype, AsmToken,
+};
 pub use parser::SatParser;
 pub use sab::{SabReader, SabWriter};
 pub use types::*;
