@@ -26,6 +26,7 @@ fn fill_with(surface: CurvedSurface) -> Fill {
         normals: vec![],
         lighting: LightingModel::None,
         analytic: Some(surface),
+        order: 0,
     }
 }
 
