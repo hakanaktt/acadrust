@@ -3709,3 +3709,358 @@ fn a_table_whose_style_flows_up_draws_its_rows_up() {
         "{lo}..{hi}"
     );
 }
+
+fn without_curve_samples() -> CompileOptions {
+    CompileOptions {
+        curve_samples: false,
+        ..CompileOptions::default()
+    }
+}
+
+/// A stroke compiled without chord samples carries the start of each curve
+/// and the end of the last one.
+fn assert_curve_ends_only(stroke: &super::Stroke) {
+    assert!(!stroke.curves.is_empty());
+    assert_eq!(stroke.points.len(), stroke.curves.len() + 1, "{stroke:?}");
+    for (point, curve) in stroke.points.iter().zip(&stroke.curves) {
+        let start = super::curves::sample_curve(curve, 1)[0];
+        assert!((*point - start).length() < 1e-9, "{point:?} vs {start:?}");
+    }
+    let last = *super::curves::sample_curve(stroke.curves.last().unwrap(), 1)
+        .last()
+        .unwrap();
+    assert!((*stroke.points.last().unwrap() - last).length() < 1e-9);
+}
+
+#[test]
+fn without_curve_samples_a_circle_keeps_two_points() {
+    let mut doc = doc();
+    doc.add_entity(EntityType::Circle(Circle::from_coords(0.0, 0.0, 0.0, 5.0)))
+        .unwrap();
+    let scene = compile(&doc, &without_curve_samples());
+    assert_eq!(scene.strokes.len(), 1);
+    assert_eq!(scene.strokes[0].curves.len(), 1);
+    assert_eq!(scene.strokes[0].points.len(), 2);
+    assert_curve_ends_only(&scene.strokes[0]);
+}
+
+#[test]
+fn without_curve_samples_a_polyline_keeps_its_vertices() {
+    let mut doc = doc();
+    let mut poly = LwPolyline::new();
+    poly.vertices = vec![
+        LwVertex::with_bulge(Vector2::new(0.0, 0.0), 1.0),
+        LwVertex::new(Vector2::new(10.0, 0.0)),
+        LwVertex::new(Vector2::new(10.0, 10.0)),
+    ];
+    doc.add_entity(EntityType::LwPolyline(poly)).unwrap();
+    let scene = compile(&doc, &without_curve_samples());
+    assert_eq!(scene.strokes.len(), 1);
+    let stroke = &scene.strokes[0];
+    let expected = [
+        Vector3::new(0.0, 0.0, 0.0),
+        Vector3::new(10.0, 0.0, 0.0),
+        Vector3::new(10.0, 10.0, 0.0),
+    ];
+    assert_eq!(stroke.points.len(), expected.len(), "{:?}", stroke.points);
+    for (point, vertex) in stroke.points.iter().zip(expected) {
+        assert!((*point - vertex).length() < 1e-9, "{point:?} vs {vertex:?}");
+    }
+    assert_curve_ends_only(stroke);
+}
+
+#[test]
+fn without_curve_samples_dashes_keep_their_ends() {
+    let mut doc = doc();
+    add_dashed(&mut doc);
+    let mut circle = Circle::from_coords(0.0, 0.0, 0.0, 5.0);
+    circle.common.linetype = "DASHED".to_string();
+    doc.add_entity(EntityType::Circle(circle)).unwrap();
+    let scene = compile(&doc, &without_curve_samples());
+    let dashes: Vec<_> = scene
+        .strokes
+        .iter()
+        .filter(|stroke| !stroke.curves.is_empty())
+        .collect();
+    assert!(dashes.len() > 2, "expected several dashes");
+    for dash in dashes {
+        assert_curve_ends_only(dash);
+    }
+    let vertices: usize = scene.strokes.iter().map(|stroke| stroke.points.len()).sum();
+    assert_eq!(scene.dash_vertices, vertices);
+}
+
+#[test]
+fn without_curve_samples_viewport_clip_pieces_keep_their_ends() {
+    let mut doc = doc();
+    doc.add_entity(EntityType::Circle(Circle::from_coords(0.0, 0.0, 0.0, 2.5)))
+        .unwrap();
+    doc.add_entity_to_layout(
+        EntityType::Viewport(Box::new(model_window(Vector3::ZERO, 4.0, 4.0, 4.0))),
+        "Layout1",
+    )
+    .unwrap();
+    let options = CompileOptions {
+        curve_samples: false,
+        ..layout("Layout1")
+    };
+    let scene = compile(&doc, &options);
+    let pieces: Vec<_> = scene
+        .strokes
+        .iter()
+        .filter(|stroke| !stroke.curves.is_empty())
+        .collect();
+    assert!(pieces.len() >= 4, "the window cuts the circle in four arcs");
+    for piece in pieces {
+        assert_curve_ends_only(piece);
+    }
+}
+
+#[test]
+fn curve_bounds_cover_the_whole_arc() {
+    let curve = Curve::Elliptic {
+        center: Vector3::ZERO,
+        u: Vector3::UNIT_X,
+        v: Vector3::UNIT_Y,
+        start: 10f64.to_radians(),
+        sweep: 160f64.to_radians(),
+    };
+    let (min, max) = super::curve_bounds(&curve);
+    assert!((max.y - 1.0).abs() < 1e-12, "{max:?}");
+    assert!((min.y - 10f64.to_radians().sin()).abs() < 1e-12, "{min:?}");
+    assert!((max.x - 10f64.to_radians().cos()).abs() < 1e-12, "{max:?}");
+    assert!((min.x + 10f64.to_radians().cos()).abs() < 1e-12, "{min:?}");
+    assert!(min.z.abs() < 1e-12 && max.z.abs() < 1e-12);
+
+    // A clockwise sweep through the bottom of the circle.
+    let curve = Curve::Elliptic {
+        center: Vector3::new(1.0, 2.0, 3.0),
+        u: Vector3::new(2.0, 0.0, 0.0),
+        v: Vector3::new(0.0, 2.0, 0.0),
+        start: 0.0,
+        sweep: -FRAC_PI_2 * 2.0,
+    };
+    let (min, max) = super::curve_bounds(&curve);
+    assert!((min.y - 0.0).abs() < 1e-12 && (max.y - 2.0).abs() < 1e-12);
+    assert!((min.x + 1.0).abs() < 1e-12 && (max.x - 3.0).abs() < 1e-12);
+    assert!((min.z - 3.0).abs() < 1e-12 && (max.z - 3.0).abs() < 1e-12);
+
+    let line = Curve::Line {
+        start: Vector3::new(4.0, -1.0, 0.0),
+        end: Vector3::new(-2.0, 5.0, 1.0),
+    };
+    let (min, max) = super::curve_bounds(&line);
+    assert_eq!(min, Vector3::new(-2.0, -1.0, 0.0));
+    assert_eq!(max, Vector3::new(4.0, 5.0, 1.0));
+}
+
+fn rational_cubic_point(points: [Vector3; 4], weights: [f64; 4], t: f64) -> Vector3 {
+    let s = 1.0 - t;
+    let basis = [s * s * s, 3.0 * s * s * t, 3.0 * s * t * t, t * t * t];
+    let mut sum = Vector3::ZERO;
+    let mut weight = 0.0;
+    for index in 0..4 {
+        sum = sum + points[index] * (basis[index] * weights[index]);
+        weight += basis[index] * weights[index];
+    }
+    sum * (1.0 / weight)
+}
+
+fn assert_cubic_inside_its_bounds(points: [Vector3; 4], weights: [f64; 4]) {
+    let curve = Curve::Cubic {
+        p0: points[0],
+        p1: points[1],
+        p2: points[2],
+        p3: points[3],
+        weights,
+    };
+    let (min, max) = super::curve_bounds(&curve);
+    for step in 0..1000 {
+        let point = rational_cubic_point(points, weights, step as f64 / 999.0);
+        if !(point.x.is_finite() && point.y.is_finite() && point.z.is_finite()) {
+            continue;
+        }
+        let slack = 1e-9 * (1.0 + point.length());
+        assert!(
+            point.x >= min.x - slack && point.y >= min.y - slack && point.z >= min.z - slack,
+            "{point:?} below {min:?}"
+        );
+        assert!(
+            point.x <= max.x + slack && point.y <= max.y + slack && point.z <= max.z + slack,
+            "{point:?} above {max:?}"
+        );
+    }
+}
+
+#[test]
+fn curve_bounds_contain_a_rational_cubic() {
+    let points = [
+        Vector3::new(0.0, 0.0, 0.0),
+        Vector3::new(1.0, 4.0, 2.0),
+        Vector3::new(5.0, -3.0, -1.0),
+        Vector3::new(6.0, 1.0, 0.5),
+    ];
+    assert_cubic_inside_its_bounds(points, [1.0, 3.0, 0.5, 1.0]);
+}
+
+#[test]
+fn curve_bounds_sample_a_cubic_with_a_non_positive_weight() {
+    let points = [
+        Vector3::new(0.0, 0.0, 0.0),
+        Vector3::new(1.0, 4.0, 2.0),
+        Vector3::new(5.0, -3.0, -1.0),
+        Vector3::new(6.0, 1.0, 0.5),
+    ];
+    let weights = [1.0, -0.2, 0.5, 1.0];
+    let (min, max) = super::curve_bounds(&Curve::Cubic {
+        p0: points[0],
+        p1: points[1],
+        p2: points[2],
+        p3: points[3],
+        weights,
+    });
+    // The box is that of 64 evaluated samples: the ends are in it, the
+    // control points need not be.
+    for t in [0.0, 1.0] {
+        let point = rational_cubic_point(points, weights, t);
+        assert!(point.x >= min.x - 1e-9 && point.x <= max.x + 1e-9);
+        assert!(point.y >= min.y - 1e-9 && point.y <= max.y + 1e-9);
+    }
+    assert!(min.x.is_finite() && max.x.is_finite());
+}
+
+#[test]
+fn scene_bounds_include_curve_extents() {
+    let mut doc = doc();
+    doc.add_entity(EntityType::Circle(Circle::from_coords(0.0, 0.0, 0.0, 5.0)))
+        .unwrap();
+    let scene = compile(&doc, &without_curve_samples());
+    let (min, max) = scene.bounds_min_max().expect("bounds");
+    assert!(
+        (min.x + 5.0).abs() < 1e-9 && (max.x - 5.0).abs() < 1e-9,
+        "{min:?} {max:?}"
+    );
+    assert!(
+        (min.y + 5.0).abs() < 1e-9 && (max.y - 5.0).abs() < 1e-9,
+        "{min:?} {max:?}"
+    );
+}
+
+#[test]
+fn curve_samples_default_is_unchanged() {
+    assert!(CompileOptions::default().curve_samples);
+    let mut doc = doc();
+    doc.add_entity(EntityType::Circle(Circle::from_coords(0.0, 0.0, 0.0, 5.0)))
+        .unwrap();
+    let scene = compile(&doc, &CompileOptions::default());
+    assert_eq!(scene.strokes.len(), 1);
+    // 10° steps over a full turn.
+    assert_eq!(scene.strokes[0].points.len(), 37);
+    assert_eq!(scene.strokes[0].curves.len(), 1);
+}
+
+fn points_box(scene: &super::Scene) -> (Vector3, Vector3) {
+    let mut min = Vector3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY);
+    let mut max = Vector3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for point in scene.strokes.iter().flat_map(|stroke| &stroke.points) {
+        min = Vector3::new(min.x.min(point.x), min.y.min(point.y), min.z.min(point.z));
+        max = Vector3::new(max.x.max(point.x), max.y.max(point.y), max.z.max(point.z));
+    }
+    (min, max)
+}
+
+fn arc_and_spline() -> CadDocument {
+    let mut doc = doc();
+    doc.add_entity(EntityType::Arc(Arc::from_center_radius_angles(
+        Vector3::new(20.0, 0.0, 0.0),
+        5.0,
+        0.3,
+        2.0,
+    )))
+    .unwrap();
+    // The control points reach y = 4, the curve stays below.
+    doc.add_entity(EntityType::Spline(Spline::from_control_points(
+        3,
+        vec![
+            Vector3::new(0.0, 3.0, 0.0),
+            Vector3::new(1.0, 4.0, 0.0),
+            Vector3::new(2.0, 3.0, 0.0),
+            Vector3::new(3.0, 4.0, 0.0),
+        ],
+    )))
+    .unwrap();
+    doc
+}
+
+#[test]
+fn default_scene_bounds_are_the_bounds_of_the_points() {
+    let scene = compile(&arc_and_spline(), &CompileOptions::default());
+    assert!(scene.strokes.iter().all(|stroke| !stroke.curves.is_empty()));
+    assert_eq!(scene.bounds_min_max(), Some(points_box(&scene)));
+}
+
+#[test]
+fn without_curve_samples_scene_bounds_cover_the_curves() {
+    let scene = compile(&arc_and_spline(), &without_curve_samples());
+    let (mut min, mut max) = points_box(&scene);
+    for curve in scene.strokes.iter().flat_map(|stroke| &stroke.curves) {
+        let (low, high) = super::curve_bounds(curve);
+        min = Vector3::new(min.x.min(low.x), min.y.min(low.y), min.z.min(low.z));
+        max = Vector3::new(max.x.max(high.x), max.y.max(high.y), max.z.max(high.z));
+    }
+    assert_eq!(scene.bounds_min_max(), Some((min, max)));
+    // The top of the arc (radius 5 around (20, 0), through 90°) is between
+    // its ends.
+    assert!((max.y - 5.0).abs() < 1e-9, "{max:?}");
+    assert!(points_box(&scene).1.y < 5.0 - 1e-3);
+}
+
+#[test]
+fn curve_bounds_of_a_full_or_longer_sweep_is_the_whole_ellipse() {
+    for sweep in [std::f64::consts::TAU, -std::f64::consts::TAU, 7.0] {
+        let curve = Curve::Elliptic {
+            center: Vector3::new(1.0, 1.0, 0.0),
+            u: Vector3::new(3.0, 0.0, 0.0),
+            v: Vector3::new(0.0, 2.0, 0.0),
+            start: 0.4,
+            sweep,
+        };
+        let (min, max) = super::curve_bounds(&curve);
+        assert!(
+            (min.x + 2.0).abs() < 1e-12 && (max.x - 4.0).abs() < 1e-12,
+            "{sweep}"
+        );
+        assert!(
+            (min.y + 1.0).abs() < 1e-12 && (max.y - 3.0).abs() < 1e-12,
+            "{sweep}"
+        );
+    }
+}
+
+#[test]
+fn curve_bounds_accept_start_angles_outside_one_turn() {
+    // 10°..170° shifted by whole turns: same arc, same box.
+    for turns in [-2.0, -1.0, 1.0, 3.0] {
+        let curve = Curve::Elliptic {
+            center: Vector3::ZERO,
+            u: Vector3::UNIT_X,
+            v: Vector3::UNIT_Y,
+            start: 10f64.to_radians() + turns * std::f64::consts::TAU,
+            sweep: 160f64.to_radians(),
+        };
+        let (min, max) = super::curve_bounds(&curve);
+        assert!((max.y - 1.0).abs() < 1e-12, "{turns}: {max:?}");
+        assert!(
+            (min.y - 10f64.to_radians().sin()).abs() < 1e-9,
+            "{turns}: {min:?}"
+        );
+        assert!(
+            (max.x - 10f64.to_radians().cos()).abs() < 1e-9,
+            "{turns}: {max:?}"
+        );
+        assert!(
+            (min.x + 10f64.to_radians().cos()).abs() < 1e-9,
+            "{turns}: {min:?}"
+        );
+    }
+}
