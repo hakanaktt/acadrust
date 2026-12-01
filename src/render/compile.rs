@@ -18,7 +18,8 @@ use super::visual_style;
 use super::CompileOptions;
 
 pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
-    let visual = visual_style::resolve(doc, &options.visual_style);
+    let mut visual = visual_style::resolve(doc, &options.visual_style);
+    visual.linetypes |= options.force_linetypes;
     let block = match &options.space {
         super::DisplaySpace::Model => Some("*Model_Space".to_string()),
         super::DisplaySpace::Layout(name) => super::sheet::layout_block_name(doc, name),
@@ -58,6 +59,7 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         solid_style: options.solid_style,
         chord_tolerance: options.chord_tolerance,
         include_hidden_layers: options.include_hidden_layers,
+        force_linetypes: options.force_linetypes,
         active_transform: Transform::identity(),
         budget: options.max_vertices.map(VertexBudget::new),
         model_bounds: Vec::new(),
@@ -279,6 +281,8 @@ struct Compiler<'a> {
     /// Template viewports of the drawing views of the sheet: drawn by
     /// AutoCAD only through the active viewport their border names.
     template_viewports: HashSet<Handle>,
+    /// [`CompileOptions::force_linetypes`](super::CompileOptions::force_linetypes).
+    force_linetypes: bool,
     /// Resolved styles shared by the primitives that use them.
     styles: StyleCache,
 }
@@ -1450,6 +1454,7 @@ impl Compiler<'_> {
                 &visual_style::VisualStyleRequest::RenderMode(viewport.render_mode),
             )
         };
+        self.visual.linetypes |= self.force_linetypes;
         self.scene.visual_style = self.visual.clone();
         self.pattern_scale = if self.doc.header.paper_space_linetype_scaling {
             1.0
