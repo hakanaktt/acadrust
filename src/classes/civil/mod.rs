@@ -880,6 +880,24 @@ impl ArchEntityData {
             .unwrap_or_default()
     }
 
+    /// The sampled station/elevation chain of a Civil 3D surface profile
+    /// (`ProfileType` surface/EG): the elevations the application recorded
+    /// when it sampled the record's source surface. They are recorded, not
+    /// computed at view time — of Assembly-2a's "Centerline EG" 325 points
+    /// only 44 match a fresh `TinSurface.FindElevationAtXY` bit-exact
+    /// (live-verified 2026-11-30) — so a decoded record keeps them only
+    /// through this chain. Empty for design profiles (their entity list
+    /// reads through [`Self::profile_pvis`] and [`Self::profile_pieces`])
+    /// and for forms the grammar refuses (see `profile::surface_chain`).
+    pub fn profile_surface_chain(&self) -> Vec<Pvi> {
+        if self.civil_kind() != Some(CivilKind::Profile) {
+            return Vec::new();
+        }
+        self.main_stream()
+            .and_then(|(data, start, end)| profile::surface_chain(data, start, end))
+            .unwrap_or_default()
+    }
+
     /// Ids of a design profile's entities in link order, each marked `true`
     /// for a curve, with a fixed tangent's end station; profile label
     /// groups name the entities they label by these ids.
