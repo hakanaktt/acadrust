@@ -127,6 +127,7 @@ impl DwgWriter {
             document
         };
 
+        validate_xdata_sizes(document)?;
         let result = if uses_ac21_format(version) {
             write_ac21(&mut output, document, version)
         } else if uses_paged_format(version) {
@@ -303,6 +304,45 @@ pub(crate) fn prepare_active_viewport_elevation(document: &mut std::borrow::Cow<
             }
         }
     }
+}
+
+/// A DWG XDATA block is framed by a signed 16-bit size, so one application's
+/// record on one entity holds at most 32,767 bytes. Refuse the save rather
+/// than drop a larger record from the file (#842).
+fn validate_xdata_sizes(document: &CadDocument) -> Result<()> {
+    let wide = document.version >= DxfVersion::AC1021;
+    let code_page = crate::io::dxf::code_page::dwg_code_page_index(&document.header.code_page);
+    let encoding = crate::io::dxf::code_page::encoding_from_dwg_code_page(code_page);
+    let check = |common: &crate::entities::EntityCommon| -> Result<()> {
+        for record in common.extended_data.records() {
+            let bytes = crate::io::dwg::eed_codec::encode_values_with_encoding(
+                wide,
+                &record.values,
+                encoding,
+                code_page,
+                |_| 0,
+            );
+            if bytes.len() > i16::MAX as usize {
+                return Err(DxfError::Encoding(format!(
+                    "XDATA of {} on {} encodes to {} bytes; a DWG XDATA block holds at most {}",
+                    record.application_name,
+                    common.handle,
+                    bytes.len(),
+                    i16::MAX
+                )));
+            }
+        }
+        Ok(())
+    };
+    for entity in document.entities() {
+        check(entity.common())?;
+        if let crate::entities::EntityType::Insert(insert) = entity {
+            for attribute in &insert.attributes {
+                check(&attribute.common)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn validate_unknown_records(document: &CadDocument) -> Result<()> {
