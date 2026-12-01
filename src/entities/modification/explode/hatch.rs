@@ -809,32 +809,11 @@ fn inside_fill(point: Vector2, loops: &[LoopGeometry], style: HatchStyleType) ->
         .collect();
     match style {
         HatchStyleType::Ignore => contains.iter().any(|v| *v),
-        HatchStyleType::Outer => {
-            // The outermost loop is the one with the largest area.  ACAD's
-            // OUTER style ignores all nested islands.
-            let outer = loops
-                .iter()
-                .enumerate()
-                .max_by(|(_, a), (_, b)| {
-                    polygon_area(&a.polygon)
-                        .abs()
-                        .partial_cmp(&polygon_area(&b.polygon).abs())
-                        .unwrap_or(std::cmp::Ordering::Equal)
-                })
-                .map(|(i, _)| i);
-            outer.map_or(false, |i| contains[i])
-        }
+        // OUTER fills every outermost area and stops at its first island:
+        // inside exactly one loop, as the solid fill of the same hatch.
+        HatchStyleType::Outer => contains.into_iter().filter(|v| *v).count() == 1,
         HatchStyleType::Normal => contains.into_iter().filter(|v| *v).count() % 2 == 1,
     }
-}
-
-fn polygon_area(poly: &[Vector2]) -> f64 {
-    poly.iter()
-        .zip(poly.iter().cycle().skip(1))
-        .take(poly.len())
-        .map(|(a, b)| a.cross(b))
-        .sum::<f64>()
-        * 0.5
 }
 
 fn point_in_polygon(point: Vector2, poly: &[Vector2]) -> bool {
