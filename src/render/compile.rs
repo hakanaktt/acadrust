@@ -701,7 +701,12 @@ impl Compiler<'_> {
         match entity {
             EntityType::Line(line) => {
                 let points = world(transform, vec![line.start, line.end]);
-                self.emit_dedicated(&points, entity, frame, source);
+                if (points[1] - points[0]).length_squared() <= 1e-18 {
+                    // Both ends coincide: AutoCAD shows a dot, like a POINT.
+                    self.emit_dot(&points[..1], entity, frame, source);
+                } else {
+                    self.emit_dedicated(&points, entity, frame, source);
+                }
             }
             EntityType::LwPolyline(poly) => {
                 if has_width(poly) {
