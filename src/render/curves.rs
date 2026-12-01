@@ -665,6 +665,167 @@ pub(crate) fn sample_curve(curve: &Curve, steps: usize) -> Vec<Vector3> {
     }
 }
 
+/// The start of each curve and the end of the last one: what a stroke keeps
+/// in its points when [`CompileOptions::curve_samples`](super::CompileOptions::curve_samples)
+/// is off.
+pub(crate) fn curve_ends(curves: &[Curve]) -> Vec<Vector3> {
+    let ends = |curve: &Curve| match *curve {
+        Curve::Line { start, end } => (start, end),
+        Curve::Elliptic {
+            center,
+            u,
+            v,
+            start,
+            sweep,
+        } => (
+            elliptic_point(center, u, v, start),
+            elliptic_point(center, u, v, start + sweep),
+        ),
+        Curve::Cubic { p0, p3, .. } => (p0, p3),
+    };
+    let mut points: Vec<Vector3> = curves.iter().map(|curve| ends(curve).0).collect();
+    if let Some(last) = curves.last() {
+        points.push(ends(last).1);
+    }
+    points
+}
+
+/// Axis-aligned box `(min, max)` that holds the whole of `curve`, for
+/// framing and extents.
+///
+/// A line is the box of its ends. An elliptic arc is exact: each coordinate
+/// of `center + u cos t + v sin t` reaches its extrema at the ends or where
+/// its derivative vanishes inside the swept interval. A rational cubic whose
+/// weights are all positive lies in the convex hull of its control points, so
+/// their box holds it (it may be larger than the curve). With a weight that
+/// is zero or negative the hull no longer applies and the box is that of 64
+/// evaluated samples, which may miss an extremum between two samples.
+///
+/// The compiler's viewport culling uses a different, more conservative box
+/// (the whole ellipse, and no bound at all for a non-positive weight),
+/// because culling must never drop a visible curve. Both share
+/// [`line_box`] and [`control_box`].
+pub fn curve_bounds(curve: &Curve) -> (Vector3, Vector3) {
+    match *curve {
+        Curve::Line { start, end } => line_box(start, end),
+        Curve::Elliptic {
+            center,
+            u,
+            v,
+            start,
+            sweep,
+        } => elliptic_bounds(center, u, v, start, sweep),
+        Curve::Cubic {
+            p0,
+            p1,
+            p2,
+            p3,
+            weights,
+        } => {
+            let points = [p0, p1, p2, p3];
+            if weights.iter().all(|weight| *weight > 0.0) {
+                return control_box(&points);
+            }
+            const SAMPLES: usize = 64;
+            let samples = (0..SAMPLES)
+                .map(|index| cubic_point(&points, &weights, index as f64 / (SAMPLES - 1) as f64));
+            points_bounds(samples).unwrap_or_else(|| line_box(p0, p3))
+        }
+    }
+}
+
+/// Box of a segment's two ends.
+pub(crate) fn line_box(start: Vector3, end: Vector3) -> (Vector3, Vector3) {
+    (component_min(start, end), component_max(start, end))
+}
+
+/// Box of a cubic's four control points. It holds the curve when every
+/// weight is positive (convex hull property).
+pub(crate) fn control_box(points: &[Vector3; 4]) -> (Vector3, Vector3) {
+    (
+        component_min(
+            component_min(points[0], points[1]),
+            component_min(points[2], points[3]),
+        ),
+        component_max(
+            component_max(points[0], points[1]),
+            component_max(points[2], points[3]),
+        ),
+    )
+}
+
+/// Whether `stroke`'s points are only the ends of its curves (see
+/// [`CompileOptions::curve_samples`](super::CompileOptions::curve_samples)):
+/// its extents must then come from [`curve_bounds`]. A stroke with chord
+/// samples has more points than that and is measured by its points, as
+/// before.
+pub(crate) fn needs_curve_bounds(stroke: &super::scene::Stroke) -> bool {
+    !stroke.curves.is_empty() && stroke.points.len() <= stroke.curves.len() + 1
+}
+
+fn elliptic_bounds(
+    center: Vector3,
+    u: Vector3,
+    v: Vector3,
+    start: f64,
+    sweep: f64,
+) -> (Vector3, Vector3) {
+    let axes = [(u.x, v.x), (u.y, v.y), (u.z, v.z)];
+    let mut low = [0.0; 3];
+    let mut high = [0.0; 3];
+    if !start.is_finite() || !sweep.is_finite() || sweep.abs() >= std::f64::consts::TAU {
+        // A full turn (or more): each coordinate swings by its amplitude.
+        for (axis, (a, b)) in axes.iter().enumerate() {
+            let reach = a.hypot(*b);
+            low[axis] = -reach;
+            high[axis] = reach;
+        }
+    } else {
+        let (from, to) = if sweep >= 0.0 {
+            (start, start + sweep)
+        } else {
+            (start + sweep, start)
+        };
+        for (axis, (a, b)) in axes.iter().enumerate() {
+            let value = |t: f64| a * t.cos() + b * t.sin();
+            let mut lo = value(from).min(value(to));
+            let mut hi = value(from).max(value(to));
+            // The derivative -a sin t + b cos t vanishes at atan2(b, a) + kπ.
+            let critical = b.atan2(*a);
+            let first = ((from - critical) / std::f64::consts::PI).ceil() as i64;
+            let last = ((to - critical) / std::f64::consts::PI).floor() as i64;
+            for k in first..=last {
+                let extreme = value(critical + k as f64 * std::f64::consts::PI);
+                lo = lo.min(extreme);
+                hi = hi.max(extreme);
+            }
+            low[axis] = lo;
+            high[axis] = hi;
+        }
+    }
+    (
+        center + Vector3::new(low[0], low[1], low[2]),
+        center + Vector3::new(high[0], high[1], high[2]),
+    )
+}
+
+fn points_bounds(points: impl Iterator<Item = Vector3>) -> Option<(Vector3, Vector3)> {
+    points
+        .filter(|point| point.x.is_finite() && point.y.is_finite() && point.z.is_finite())
+        .fold(None, |bounds, point| match bounds {
+            None => Some((point, point)),
+            Some((low, high)) => Some((component_min(low, point), component_max(high, point))),
+        })
+}
+
+fn component_min(a: Vector3, b: Vector3) -> Vector3 {
+    Vector3::new(a.x.min(b.x), a.y.min(b.y), a.z.min(b.z))
+}
+
+fn component_max(a: Vector3, b: Vector3) -> Vector3 {
+    Vector3::new(a.x.max(b.x), a.y.max(b.y), a.z.max(b.z))
+}
+
 pub(crate) fn distance_xy(curve: &Curve, point: Vector2) -> f64 {
     let target = Vector3::new(point.x, point.y, 0.0);
     match curve {
