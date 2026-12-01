@@ -20,6 +20,8 @@ pub(super) enum Target {
     ByBlock,
     /// The text style "Standard".
     Standard,
+    /// The linetype "ByLayer".
+    ByLayer,
     /// The material "ByLayer", or null in a drawing without it.
     ByLayerMaterial,
     /// The style `id` of the style tree's collection `key` (written
@@ -87,6 +89,7 @@ pub(super) fn write_templates(doc: &mut CadDocument, styles: Handle, templates: 
             Target::Layer0 => doc.layers.get("0")?.handle.value(),
             Target::ByBlock => doc.line_types.get("ByBlock")?.handle.value(),
             Target::Standard => doc.text_styles.get("Standard")?.handle.value(),
+            Target::ByLayer => doc.line_types.get("ByLayer")?.handle.value(),
             Target::ByLayerMaterial => doc.objects.iter().find_map(|(h, o)| matches!(o, crate::objects::ObjectType::Material(m) if m.name == "ByLayer").then_some(h.value())).unwrap_or(0),
             Target::Style(key, id) => {
                 let tree = read_node(doc, root_node(doc, super::tree::KEY_STYLES)?)?;
@@ -102,7 +105,7 @@ pub(super) fn write_templates(doc: &mut CadDocument, styles: Handle, templates: 
             _ => 0,
         })
     };
-    for t in [Target::Layer0, Target::ByBlock, Target::Standard] {
+    for t in [Target::Layer0, Target::ByBlock, Target::ByLayer, Target::Standard] {
         table(doc, t).ok_or_else(|| invalid("drawing lacks layer 0, the ByBlock linetype or the Standard text style"))?;
     }
     for t in templates.iter().flat_map(|t| t.refs.iter().map(|r| r.1)) {
