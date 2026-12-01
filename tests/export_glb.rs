@@ -985,7 +985,7 @@ fn tiny_triangles_are_written_without_panicking() {
             lineweight_mm: 0.0,
             cosmetic: true,
             sheet: false,
-        },
+        }.into(),
         source: EntityRef {
             handle: Handle::new(0x40),
             insert_path: Vec::new(),
@@ -1042,7 +1042,7 @@ fn solid_fill(triangles: Vec<Vector3>) -> acadrust::render::Fill {
             lineweight_mm: 0.0,
             cosmetic: true,
             sheet: false,
-        },
+        }.into(),
         source: EntityRef {
             handle: acadrust::types::Handle::new(0x50),
             insert_path: Vec::new(),

@@ -1,5 +1,8 @@
 //! ByLayer, ByBlock, and layer-0 resolution.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use crate::document::CadDocument;
 use crate::entities::EntityCommon;
 use crate::tables::LineType;
@@ -112,6 +115,59 @@ pub(crate) fn resolve_style(
         lineweight_mm,
         cosmetic,
         sheet: sheet && !cosmetic,
+    }
+}
+
+/// Distinct resolved styles, each allocated once and shared by every
+/// primitive that looks the same (see [`Style`]).
+#[derive(Default)]
+pub(crate) struct StyleCache(HashMap<StyleKey, Arc<Style>>);
+
+/// [`Style`] with its floats compared bit for bit, so it can key a map.
+#[derive(PartialEq, Eq, Hash)]
+struct StyleKey {
+    layer: String,
+    aci7: bool,
+    rgb: [u8; 3],
+    opacity: u32,
+    lineweight_mm: u64,
+    cosmetic: bool,
+    sheet: bool,
+}
+
+impl StyleCache {
+    /// The shared copy of `style`.
+    pub(crate) fn share(&mut self, style: Style) -> Arc<Style> {
+        let key = StyleKey {
+            layer: style.layer,
+            aci7: style.aci7,
+            rgb: style.rgb,
+            opacity: style.opacity.to_bits(),
+            lineweight_mm: style.lineweight_mm.to_bits(),
+            cosmetic: style.cosmetic,
+            sheet: style.sheet,
+        };
+        if let Some(shared) = self.0.get(&key) {
+            return Arc::clone(shared);
+        }
+        let shared = Arc::new(Style {
+            layer: key.layer.clone(),
+            aci7: key.aci7,
+            rgb: key.rgb,
+            opacity: f32::from_bits(key.opacity),
+            lineweight_mm: f64::from_bits(key.lineweight_mm),
+            cosmetic: key.cosmetic,
+            sheet: key.sheet,
+        });
+        self.0.insert(key, Arc::clone(&shared));
+        shared
+    }
+
+    /// The shared copy of `style` changed by `edit`.
+    pub(crate) fn edit(&mut self, style: &Style, edit: impl FnOnce(&mut Style)) -> Arc<Style> {
+        let mut style = style.clone();
+        edit(&mut style);
+        self.share(style)
     }
 }
 

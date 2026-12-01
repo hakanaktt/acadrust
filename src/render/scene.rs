@@ -1,5 +1,7 @@
 //! Display list produced by [`compile`](super::compile).
 
+use std::sync::Arc;
+
 use crate::types::{Handle, Vector2, Vector3};
 
 use super::visual_style::ResolvedVisualStyle;
@@ -41,6 +43,11 @@ pub enum DrawPath {
 
 /// Resolved stroke appearance. Dash lengths are already multiplied by
 /// `LTSCALE` and the entity linetype scale, before alignment fitting.
+///
+/// Primitives hold it behind an [`Arc`]: [`compile`](super::compile) resolves
+/// each distinct style once and every stroke or fill that looks the same
+/// shares it, so a sheet with millions of dashes keeps one copy of each layer
+/// name. Fields read through the `Arc` as before (`stroke.style.layer`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Style {
     pub layer: String,
@@ -88,7 +95,8 @@ pub enum CurvedSurface {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fill {
     pub triangles: Vec<Vector3>,
-    pub style: Style,
+    /// Shared with every primitive of the same appearance, see [`Style`].
+    pub style: Arc<Style>,
     pub source: EntityRef,
     pub path: DrawPath,
     /// Paint the view background. Wipeouts use this so they cover earlier fills.
@@ -139,7 +147,8 @@ pub struct Stroke {
     pub closed: bool,
     /// A zero-length mark from a linetype dot.
     pub dot: bool,
-    pub style: Style,
+    /// Shared with every primitive of the same appearance, see [`Style`].
+    pub style: Arc<Style>,
     pub source: EntityRef,
     pub path: DrawPath,
     /// Analytic geometry. Empty means `points` are straight segments.
