@@ -23,6 +23,7 @@
 //! the nodes' z; alignments keep z 0.
 
 use super::bits::Bits;
+use crate::entities::acis::{SabReader, SatDocument};
 use crate::types::{Vector2, Vector3};
 
 /// Points of the segment from `a` to `b` with `bulge` (`tan(sweep / 4)`,
@@ -434,6 +435,15 @@ fn elements(data: &[u8], pos: usize, end: usize) -> Option<usize> {
 // read past unnamed; name them from a drawing that varies one grading
 // property at a time.
 fn element(data: &[u8], pos: usize, end: usize) -> Option<usize> {
+    element_inner(data, pos, end).map(|(next, _)| next)
+}
+
+/// [`element`] with the element's modeler body's span: the position after
+/// the element and, when the element is a face with a modeler stream, the
+/// body's start bit and its byte length (the stream the SAB reader
+/// consumed, through its end marker).
+#[allow(clippy::type_complexity)]
+fn element_inner(data: &[u8], pos: usize, end: usize) -> Option<(usize, Option<(usize, usize)>)> {
     let mut bits = Bits::new(data, pos, end);
     let id = bits.bit_long()?;
     let kind = bits.bit_long()?;
@@ -444,7 +454,7 @@ fn element(data: &[u8], pos: usize, end: usize) -> Option<usize> {
         bits.bit_long()?;
     }
     match kind {
-        2 => return Some(bits.pos),
+        2 => return Some((bits.pos, None)),
         1 => {}
         _ => return None,
     }
@@ -453,6 +463,7 @@ fn element(data: &[u8], pos: usize, end: usize) -> Option<usize> {
         let mut copy = Bits::new(data, bits.pos, end);
         (0..copy.remaining() / 8).map(|_| copy.raw_short_byte()).collect::<Option<_>>()?
     };
+    let body_at = bits.pos;
     let (_, used) = crate::entities::acis::SabReader::read_with_consumed(&body).ok()?;
     bits.skip(used.checked_mul(8)?)?;
     for want in [3, 0, 0, 1, 0] {
@@ -467,7 +478,50 @@ fn element(data: &[u8], pos: usize, end: usize) -> Option<usize> {
     }
     bits.bit_double()?;
     bits.bit_double()?;
-    Some(bits.pos)
+    Some((bits.pos, Some((body_at, used))))
+}
+
+/// The modeler bodies of a container's elements: one parsed SAB document
+/// per face element that carries a modeler stream, in element order. The
+/// streams are `ASM BinaryFile4` — Autodesk ShapeManager's SAB (Standard
+/// ACIS Binary) payload, the publicly documented tag grammar (tag bytes
+/// 0x02 char through 0x17 int64, 0x0d/0x0e identifier lineage,
+/// 0x0f/0x10 subtype open/close, 0x11 record terminator) — and the
+/// crate's regular [`SabReader`] parses them; this walk only finds where
+/// they sit. A graded site's elements carry the gradings' solution
+/// solids, one ACIS body per stream: on the six tutorial graded sites
+/// the 22 streams parse to the last record, every reference resolves
+/// (37,892 across the set, none dangling), each body reaches every
+/// record of its stream, and the points are the solutions' world-space
+/// drawing coordinates (see
+/// `tests/civil_grading_sab_streams.rs`). Elements without a stream (the
+/// groups) contribute nothing.
+///
+/// The frame around each stream is the graded container's own (see
+/// [`element`]): a stream is read only where an element's frame says one
+/// sits, never scanned for, and a stream that does not parse to its end
+/// marker refuses the whole walk.
+///
+/// What this is not: a B-rep model. The documents carry the raw record
+/// chain — entity types, topology pointers, geometry values — for
+/// consumers to interpret; naming the solids' semantics (the criteria
+/// they solve, the surfaces' engineering meaning) is a follow-up.
+pub(super) fn element_solids(data: &[u8], start: usize, end: usize) -> Option<Vec<SatDocument>> {
+    let table = elevation_keys(data, start, end)?;
+    let mut bits = Bits::new(data, table.after, end);
+    bits.bit_long()?;
+    let n = usize::try_from(bits.bit_long()?).ok().filter(|n| n * 2 <= bits.remaining())?;
+    let mut solids = Vec::new();
+    for _ in 0..n {
+        let (pos, body) = element_inner(data, bits.pos, end)?;
+        bits = Bits::new(data, pos, end);
+        let Some((at, len)) = body else { continue };
+        let mut stream = Bits::new(data, at, end);
+        let bytes: Vec<u8> =
+            (0..len).map(|_| stream.raw_short_byte()).collect::<Option<_>>()?;
+        solids.push(SabReader::read(&bytes).ok()?);
+    }
+    Some(solids)
 }
 
 /// The elevation-point table a site container or alignment companion
