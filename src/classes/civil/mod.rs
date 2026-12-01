@@ -1871,6 +1871,34 @@ impl ArchObject {
         topology.edges.into_iter().nth(index)
     }
 
+    /// The grading solution solids a graded site container
+    /// (`AECC_FEATURE_STYLE`) keeps: one parsed ACIS SAB document per
+    /// element face that carries a modeler stream, in element order — the
+    /// gradings' solution B-reps as the public `ASM BinaryFile4` form
+    /// stores them (one `body` per stream, the full topology/geometry
+    /// record chain of the public ACIS SAB grammar). The streams are
+    /// world-space: on the tutorial corpus the points are the solutions'
+    /// drawing coordinates, each inside its drawing's own extents (see
+    /// `tests/civil_grading_sab_streams.rs`, the env-gated proof).
+    /// The frames around each stream are the container's own elements
+    /// walk (see [`Self::topology`] and [`Self::feature_line_topology`]):
+    /// nothing is scanned for, and a stream that does not parse to its
+    /// end marker refuses the walk as `None`.
+    ///
+    /// `Some(vec![])` is a container whose elements carry no modeler
+    /// stream (an ungraded site); `None` is a container whose elements
+    /// section refuses (a parcel site's interaction records) or whose
+    /// body is not a site container's. The documents are the raw record
+    /// chain, not a B-rep model — naming the solids' semantics is a
+    /// follow-up.
+    pub fn element_solids(&self) -> Option<Vec<crate::entities::acis::SatDocument>> {
+        if !self.dxf_name.eq_ignore_ascii_case("AECC_FEATURE_STYLE") {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        topology::element_solids(data, start, end)
+    }
+
     /// The feature-line topology of a site container
     /// (`AECC_FEATURE_STYLE`): one edge per feature line, not split where
     /// lines cross. This reads through [`Self::topology`]: on a site that
