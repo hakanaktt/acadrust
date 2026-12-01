@@ -747,6 +747,123 @@ pub(crate) fn clip_curves(curves: &[Curve], polygon: &[Vector2]) -> Vec<Curve> {
     out
 }
 
+/// [`clip_curves`] for a stroke whose linetype pattern is drawn from its arc
+/// length. Each kept piece runs the way its source curve does, and comes with
+/// the arc length along `curves` at which it starts, measured as
+/// [`extract_range`] measures it.
+pub(crate) fn clip_curves_along(curves: &[Curve], polygon: &[Vector2]) -> Vec<(Curve, f64)> {
+    let mut out = Vec::new();
+    let mut origin = 0.0;
+    for curve in curves {
+        if polygon.len() < 3 {
+            out.push((curve.clone(), origin));
+            origin += curve_length(curve);
+            continue;
+        }
+        match curve {
+            Curve::Line { start, end } => {
+                if let Some((from, to)) = super::clip::clip_segment(*start, *end, polygon) {
+                    out.push((
+                        Curve::Line {
+                            start: from,
+                            end: to,
+                        },
+                        origin + (from - *start).length(),
+                    ));
+                }
+            }
+            Curve::Elliptic {
+                center,
+                u,
+                v,
+                start,
+                sweep,
+            } => {
+                let mut pieces = clip_elliptic(*center, *u, *v, *start, *sweep, polygon);
+                // The pieces come out with increasing parameters: turn them
+                // back to the curve's own direction.
+                if *sweep < 0.0 {
+                    pieces.reverse();
+                }
+                for piece in pieces {
+                    let Curve::Elliptic {
+                        start: piece_start,
+                        sweep: piece_sweep,
+                        ..
+                    } = piece
+                    else {
+                        continue;
+                    };
+                    let (from, sweep_out) = if *sweep < 0.0 {
+                        (piece_start + piece_sweep, -piece_sweep)
+                    } else {
+                        (piece_start, piece_sweep)
+                    };
+                    out.push((
+                        Curve::Elliptic {
+                            center: *center,
+                            u: *u,
+                            v: *v,
+                            start: from,
+                            sweep: sweep_out,
+                        },
+                        origin + elliptic_length(*u, *v, &(from - *start)),
+                    ));
+                }
+            }
+            Curve::Cubic {
+                p0,
+                p1,
+                p2,
+                p3,
+                weights,
+            } => {
+                let points = [*p0, *p1, *p2, *p3];
+                let hom = cubic_hom(points, weights);
+                for (piece, t0) in clip_cubic_along(&hom, polygon, 0, 0.0, 1.0) {
+                    out.push((piece, origin + cubic_length(&points, weights, 0.0, t0)));
+                }
+            }
+        }
+        origin += curve_length(curve);
+    }
+    out
+}
+
+/// [`clip_cubic`] for the cubic `points` covering the parameters `[t0, t1]` of
+/// its source, with the source parameter at which each piece starts.
+fn clip_cubic_along(
+    points: &[[f64; 4]],
+    polygon: &[Vector2],
+    depth: usize,
+    t0: f64,
+    t1: f64,
+) -> Vec<(Curve, f64)> {
+    let cartesian_points: Vec<Vector3> = points.iter().copied().map(cartesian).collect();
+    if cartesian_points
+        .iter()
+        .all(|point| super::clip::point_inside(*point, polygon))
+    {
+        return vec![(cubic_from_hom(points), t0)];
+    }
+    if outside_one_edge(&cartesian_points, polygon) {
+        return Vec::new();
+    }
+    if depth >= 10 {
+        let mid = cartesian(de_casteljau(points, 0.5));
+        return if super::clip::point_inside(mid, polygon) {
+            vec![(cubic_from_hom(points), t0)]
+        } else {
+            Vec::new()
+        };
+    }
+    let (left, right) = split_hom(points, 0.5);
+    let mid = (t0 + t1) * 0.5;
+    let mut out = clip_cubic_along(&left, polygon, depth + 1, t0, mid);
+    out.extend(clip_cubic_along(&right, polygon, depth + 1, mid, t1));
+    out
+}
+
 fn elliptic_point(center: Vector3, u: Vector3, v: Vector3, t: f64) -> Vector3 {
     let (sin, cos) = t.sin_cos();
     center + u * cos + v * sin
@@ -1615,28 +1732,10 @@ fn clip_cubic(points: &[[f64; 4]], polygon: &[Vector2], depth: usize) -> Vec<Cur
             .flat_map(|curve| clip_curves(&[curve], polygon))
             .collect();
     }
-    let cartesian_points: Vec<Vector3> = points.iter().copied().map(cartesian).collect();
-    if cartesian_points
-        .iter()
-        .all(|point| super::clip::point_inside(*point, polygon))
-    {
-        return vec![cubic_from_hom(points)];
-    }
-    if outside_one_edge(&cartesian_points, polygon) {
-        return Vec::new();
-    }
-    if depth >= 10 {
-        let mid = cartesian(de_casteljau(points, 0.5));
-        return if super::clip::point_inside(mid, polygon) {
-            vec![cubic_from_hom(points)]
-        } else {
-            Vec::new()
-        };
-    }
-    let (left, right) = split_hom(points, 0.5);
-    let mut out = clip_cubic(&left, polygon, depth + 1);
-    out.extend(clip_cubic(&right, polygon, depth + 1));
-    out
+    clip_cubic_along(points, polygon, depth, 0.0, 1.0)
+        .into_iter()
+        .map(|(curve, _)| curve)
+        .collect()
 }
 
 fn outside_one_edge(points: &[Vector3], polygon: &[Vector2]) -> bool {
