@@ -71,6 +71,40 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
     compiler.scene
 }
 
+/// Translates every edge of a hatch boundary loop by `offset` (OCS).
+fn translate_boundary(path: &mut crate::entities::BoundaryPath, offset: Vector2) {
+    use crate::entities::BoundaryEdge;
+    if offset.x == 0.0 && offset.y == 0.0 {
+        return;
+    }
+    for edge in &mut path.edges {
+        match edge {
+            BoundaryEdge::Line(line) => {
+                line.start = line.start + offset;
+                line.end = line.end + offset;
+            }
+            BoundaryEdge::CircularArc(arc) => arc.center = arc.center + offset,
+            BoundaryEdge::EllipticArc(arc) => arc.center = arc.center + offset,
+            BoundaryEdge::Spline(spline) => {
+                for point in &mut spline.control_points {
+                    point.x += offset.x;
+                    point.y += offset.y;
+                }
+                for point in &mut spline.fit_points {
+                    *point = *point + offset;
+                }
+            }
+            BoundaryEdge::Polyline(polyline) => {
+                // `z` holds the bulge.
+                for vertex in &mut polyline.vertices {
+                    vertex.x += offset.x;
+                    vertex.y += offset.y;
+                }
+            }
+        }
+    }
+}
+
 fn blank_scene(
     doc: &CadDocument,
     options: &CompileOptions,
@@ -902,6 +936,9 @@ impl Compiler<'_> {
                 }
                 let triangles = wipeout_triangles(wipeout);
                 self.emit_fill(&world(transform, triangles), entity, frame, source, true);
+            }
+            EntityType::Hatch(hatch) if hatch.is_mpolygon => {
+                self.draw_mpolygon(hatch, entity, frame, transform, source);
             }
             EntityType::Hatch(hatch) => {
                 if hatch.is_solid || hatch.gradient_color.is_enabled() {
@@ -4075,6 +4112,60 @@ impl Compiler<'_> {
     }
 
     /// The boundary paths of `hatch`, as strokes.
+    /// MPOLYGON: the loops translated by the offset vector, the fill in the
+    /// fill colour (a monochrome gradient gives its first colour) drawn as a
+    /// plain hatch, the edges of every loop (invalid loops included) in the
+    /// entity's colour and linetype. `POLYDISPLAY` 1 shows the fill only, 2
+    /// the edges only.
+    fn draw_mpolygon(
+        &mut self,
+        hatch: &crate::entities::Hatch,
+        entity: &EntityType,
+        frame: &Frame,
+        transform: &Transform,
+        source: EntityRef,
+    ) {
+        let display = self
+            .doc
+            .drawing_variable("POLYDISPLAY")
+            .and_then(|value| value.trim().parse::<i32>().ok());
+        let offset = hatch.mpolygon_x_direction;
+        let mut placed = hatch.clone();
+        placed.is_mpolygon = false;
+        for path in placed.paths.iter_mut().chain(placed.mpolygon_invalid_loops.iter_mut()) {
+            translate_boundary(path, offset);
+        }
+        if display != Some(2) {
+            let mut fill = placed.clone();
+            fill.mpolygon_invalid_loops.clear();
+            fill.common.color = match fill.gradient_color.colors.first() {
+                Some(first) if fill.gradient_color.enabled => first.color,
+                _ => hatch.mpolygon_hatch_color,
+            };
+            fill.gradient_color.enabled = false;
+            // The pattern of a patterned MPOLYGON has no linetype.
+            fill.common.linetype = "Continuous".to_string();
+            fill.common.linetype_handle = None;
+            if fill.pattern.name.trim().eq_ignore_ascii_case("SOLID") {
+                fill.is_solid = true;
+            }
+            self.draw_inner(
+                &EntityType::Hatch(Box::new(fill)),
+                frame,
+                transform,
+                &source.insert_path,
+            );
+        }
+        if display != Some(1) {
+            self.emit_hatch_boundary(&placed, entity, frame, transform, &source);
+            if !placed.mpolygon_invalid_loops.is_empty() {
+                let mut invalid = placed.clone();
+                invalid.paths = std::mem::take(&mut invalid.mpolygon_invalid_loops);
+                self.emit_hatch_boundary(&invalid, entity, frame, transform, &source);
+            }
+        }
+    }
+
     fn emit_hatch_boundary(
         &mut self,
         hatch: &crate::entities::Hatch,
