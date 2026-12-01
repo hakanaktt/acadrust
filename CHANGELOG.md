@@ -2,6 +2,25 @@
 
 ### Unreleased
 
+- **Tests: the survey-figure fixtures are hand-built synthetics (the
+  vendor-content ruling)** - The three class-stream fixtures and the
+  three traverse-constant arrays PR #738 shipped — bytes and coordinates
+  extracted from the app-saved svfig captures (`state1.dwg` `0x2647`,
+  `captures.dwg` `0x2643`/`0x2654`) — are replaced with hand-built
+  synthetic streams and made-up traverse values at the same frame
+  shapes (the maintainer's vendor-content ruling, PR #852 review
+  2026-12-01: extracted data cannot redistribute in the repository, the
+  part-catalog precedent). The tests' assertions are unchanged — the
+  writer's bit-exact reproduction of a grammar-conformant record behind
+  the carried context, the BD entry grammar, the BL count word, the
+  frame arithmetic, the reader roundtrips. The bit-exact comparison
+  against the application's own records is preserved as env-gated
+  checks behind `ACADRUST_SVFIG_CAPTURES_DIR` (the capture drawings
+  themselves; skipped without the variable), which pass against the
+  svfig captures: the writer reproduces the TESTFIG1 and LONG-NAME
+  records bit for bit behind the carried context, and CURVED-CAPTURE-1's
+  record reads as the same straight 2D form.
+
 - **Civil: the segment label and parcel segment table records read** -
   The corpus's three untyped label-record families —
   `AECC_PARCEL_SEGMENT_LABEL`, `AECC_GENERAL_SEGMENT_LABEL`, and

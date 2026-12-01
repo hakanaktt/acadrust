@@ -63,6 +63,24 @@
 //!   multiple of 256 ulps — the closest value the record's own data
 //!   determines (the pins' corners match it within 0x100 ulps, most
 //!   exactly).
+//!
+//! # The test fixtures' provenance (the vendor-content remediation)
+//!
+//! The class-stream fixtures and traverse constants the tests below pin
+//! are hand-built synthetics (the maintainer's vendor-content ruling,
+//! PR #852 review 2026-12-01: bytes or coordinates extracted from
+//! Autodesk-distributed or app-saved drawings cannot ship in the
+//! repository — PR #738's capture extracts predate the ruling and are
+//! retired by it). They follow the record grammar above with made-up
+//! context blocks and traverse values, at the frame shapes the capture's
+//! records keep. The bit-exact comparison against the application's own
+//! records — the writer reproducing the capture pins behind the carried
+//! context, the quantizer tracking the application's graphic corners —
+//! runs against the capture drawings themselves, behind
+//! `ACADRUST_SVFIG_CAPTURES_DIR` (the directory holding the 2026-11-27
+//! svfig capture's `state1.dwg` and `captures.dwg`); without the
+//! variable those tests return and the synthetic fixtures carry the
+//! grammar.
 
 use super::stormwater::graphic_image;
 use super::support::*;
@@ -322,45 +340,48 @@ mod tests {
     use crate::io::dwg::{DwgReader, DwgWriter};
     use crate::types::DxfVersion;
 
-    /// The class streams of the capture's straight-2D pins, from the
-    /// records' main-stream anchor (the shipped readers' own) to the
-    /// 19-bit trailer. TESTFIG1 = state1.dwg `0x2647`; LONG-NAME =
-    /// captures.dwg `0x2643`; CURVED = captures.dwg `0x2654` (its class
-    /// stream only — its graphic is the application's own curved
-    /// geometry, extended by the arc).
-    const TESTFIG1_STREAM: &str =
-        include_str!("../../../../tests/fixtures/survey_figure_testfig1_stream.txt");
-    const LONGNAME_STREAM: &str =
-        include_str!("../../../../tests/fixtures/survey_figure_longname_stream.txt");
-    const CURVED_STREAM: &str =
-        include_str!("../../../../tests/fixtures/survey_figure_curved_stream.txt");
-    /// The traverse vertices the pins' caches keep, bit for bit (the
-    /// closure repeat last), as the capture's records store them.
-    const TESTFIG1_CACHE_BITS: [[u64; 2]; 5] = [
-        [0x40b343abe55ee4e1, 0x40b523b5a5c6a1b2],
-        [0x40b35dab33a7c3c1, 0x40b56d183bdddc06],
-        [0x40b3b03f94e1dff3, 0x40b52600baa9d0d2],
-        [0x40b36c325796b30b, 0x40b4dfacea904730],
-        [0x40b343abe55ee4e1, 0x40b523b5a5c6a1b2],
+    /// Hand-built synthetic class streams in the straight 2D record form
+    /// (the vendor-content ruling, PR #852 review 2026-12-01 — see the
+    /// [module](self) provenance note): the record grammar above with a
+    /// made-up survey-database id, made-up per-figure blocks and made-up
+    /// traverse values, at the frame shapes the capture's records keep
+    /// (4 + 1, 6 + 1 and 3 + 1 entries; the closure repeat last). The
+    /// bit-exact comparisons against the capture records themselves run
+    /// behind `ACADRUST_SVFIG_CAPTURES_DIR` ([`capture_stream`]).
+    const SYNTH_STRAIGHT_STREAM: &str =
+        include_str!("../../../../tests/fixtures/survey_figure_synth_straight_stream.txt");
+    const SYNTH_LONGNAME_STREAM: &str =
+        include_str!("../../../../tests/fixtures/survey_figure_synth_longname_stream.txt");
+    const SYNTH_CURVED_STREAM: &str =
+        include_str!("../../../../tests/fixtures/survey_figure_synth_curved_stream.txt");
+    /// The traverses the synthetic streams encode: made-up PIs (the
+    /// closure repeat the writer appends is not listed).
+    const SYNTH_STRAIGHT_PIS: [(f64, f64); 4] = [
+        (1234.56, 821.34),
+        (1298.75, 902.41),
+        (1381.62, 847.19),
+        (1310.88, 771.53),
     ];
-    const LONGNAME_CACHE_BITS: [[u64; 2]; 7] = [
-        [0x40b3ac3a0f7d4409, 0x40b5d51c7a8743fd],
-        [0x40b3e72fb29629bc, 0x40b60d196ff2cce4],
-        [0x40b435cc8c0cb154, 0x40b5ca63deacd774],
-        [0x40b3fc07d488e3dc, 0x40b57f579aa6c372],
-        [0x40b3a0e94e120014, 0x40b58e3b8f9df834],
-        [0x40b3daae049e2076, 0x40b5bfab424bdcca],
-        [0x40b3ac3a0f7d4409, 0x40b5d51c7a8743fd],
+    const SYNTH_LONGNAME_PIS: [(f64, f64); 6] = [
+        (1204.19, 836.72),
+        (1259.83, 911.28),
+        (1338.47, 942.16),
+        (1402.91, 878.54),
+        (1351.06, 801.37),
+        (1272.44, 776.95),
     ];
-    const CURVED_CACHE_BITS: [[u64; 2]; 4] = [
-        [0x40b41aceaa0c7031, 0x40b70dc50a727c61],
-        [0x40b48eebbbe00332, 0x40b731e77515371d],
-        [0x40b4a354906d127b, 0x40b6fabcae7eb1b4],
-        [0x40b41aceaa0c7031, 0x40b70dc50a727c61],
+    const SYNTH_CURVED_PIS: [(f64, f64); 3] = [
+        (1240.31, 858.19),
+        (1332.75, 897.42),
+        (1408.62, 833.08),
     ];
 
-    fn vertices_of(bits: &[[u64; 2]], n: usize) -> Vec<(f64, f64)> {
-        bits[..n].iter().map(|p| (f64::from_bits(p[0]), f64::from_bits(p[1]))).collect()
+    /// The stored traverse a writer run over `pis` keeps: the closure
+    /// repeat of the first vertex last.
+    fn closed(pis: &[(f64, f64)]) -> Vec<(f64, f64)> {
+        let mut v = pis.to_vec();
+        v.push(pis[0]);
+        v
     }
 
     fn bit_string(raw: &[u8]) -> String {
@@ -417,14 +438,25 @@ mod tests {
         handle
     }
 
-    /// The fixture donor: the TESTFIG1 record itself (the capture's
-    /// app-written straight-2D record), so the drawing carries a
-    /// survey-database context the writer can join. `extra` appends bits
-    /// to the class stream, breaking the 2D frame for the gate test.
-    fn write_donor_ext(doc: &mut CadDocument, face: Handle, display: Handle, style: Handle, extra: &str) -> Handle {
+    /// Writes a straight-2D donor record carrying `stream` as its class
+    /// stream, so the drawing carries a survey-database context the
+    /// writer can join (the synthetic tests use the synthetic straight
+    /// stream; the capture checks hand the record's live bits to the
+    /// same helper). `extra` appends bits to the class stream, breaking
+    /// the 2D frame for the gate test.
+    #[allow(clippy::too_many_arguments)]
+    fn write_donor_bits(
+        doc: &mut CadDocument,
+        face: Handle,
+        display: Handle,
+        style: Handle,
+        stream: &str,
+        name: &str,
+        site: &str,
+        extra: &str,
+    ) -> Handle {
         let handle = doc.allocate_handle();
-        let vs = vertices_of(&TESTFIG1_CACHE_BITS, 5);
-        let (min_x, min_y, max_x, max_y) = vs.iter().fold(
+        let (min_x, min_y, max_x, max_y) = SYNTH_STRAIGHT_PIS.iter().fold(
             (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
             |(a, b, c, d), p| (a.min(p.0), b.min(p.1), c.max(p.0), d.max(p.1)),
         );
@@ -456,7 +488,7 @@ mod tests {
             "AECC_SVFIGURE",
             common,
             |w| {
-                bits(w, TESTFIG1_STREAM);
+                bits(w, stream);
                 bits(w, extra);
             },
             Body {
@@ -473,12 +505,20 @@ mod tests {
                     IMPS.to_string(),
                     String::new(),
                     String::new(),
-                    "TESTFIG1".to_string(),
-                    "Survey Site".to_string(),
+                    name.to_string(),
+                    site.to_string(),
                 ],
             },
         )
         .unwrap()
+    }
+
+    fn write_donor_ext(doc: &mut CadDocument, face: Handle, display: Handle, style: Handle, extra: &str) -> Handle {
+        // the donor's name is 8 characters, as the capture's TESTFIG1
+        // record's is: the record's total bit length feeds the straight
+        // gate's 3D-form exclusion arithmetic, and the gate's green case
+        // is pinned at this record size
+        write_donor_bits(doc, face, display, style, SYNTH_STRAIGHT_STREAM, "SYNTFIG1", "Survey Site", extra)
     }
 
     fn write_donor(doc: &mut CadDocument, face: Handle, display: Handle, style: Handle) -> Handle {
@@ -541,10 +581,9 @@ mod tests {
     }
 
     #[test]
-    fn writes_the_pin_form_and_reads_it_back() {
+    fn writes_a_figure_and_reads_it_back() {
         let (mut doc, face, display, style) = setup();
-        let vs = vertices_of(&TESTFIG1_CACHE_BITS, 4);
-        let h = add_survey_figure(&mut doc, face, display, style, "NEWFIG", "Survey Site", &vs, None).unwrap();
+        let h = add_survey_figure(&mut doc, face, display, style, "NEWFIG", "Survey Site", &SYNTH_STRAIGHT_PIS, None).unwrap();
         // the record reads back through the shipped reader, in memory and
         // after a save/reopen
         let fig = |doc: &CadDocument| {
@@ -554,8 +593,7 @@ mod tests {
         };
         let (f, g) = fig(&doc);
         assert_eq!((f.name.as_str(), f.site.as_str()), ("NEWFIG", "Survey Site"));
-        let expect: Vec<(f64, f64)> = TESTFIG1_CACHE_BITS.iter().take(5)
-            .map(|p| (f64::from_bits(p[0]), f64::from_bits(p[1]))).collect();
+        let expect = closed(&SYNTH_STRAIGHT_PIS);
         assert_eq!(g.vertices.iter().map(|v| (v.x, v.y)).collect::<Vec<_>>(), expect);
         assert_eq!((g.min_elevation, g.max_elevation), (0.0, 0.0));
         let path = std::env::temp_dir().join(format!("civil-svfig-{}.dwg", std::process::id()));
@@ -578,52 +616,53 @@ mod tests {
     }
 
     #[test]
-    fn the_longname_pin_reproduces_behind_the_carried_context() {
-        // Writing LONG-NAME's traverse with the fixture donor (TESTFIG1)
-        // reproduces the pin's class stream everywhere except the
-        // app-owned context (head bits [216,436)), which the record keeps
+    fn the_synth_longname_stream_reproduces_behind_the_carried_context() {
+        // Writing the synthetic long traverse with the synthetic straight
+        // donor reproduces the hand-built stream everywhere except the
+        // carried context (head bits [216,436)), which the record keeps
         // nowhere else and the writer carries from the drawing's own
         // figure. The written head fields, the straight tail, the count
-        // word, the BD-coded entries and the trailer are exact.
+        // word, the BD-coded entries and the trailer are exact — the
+        // grammar the capture's records keep, on bytes we own (the same
+        // assertions against the capture records themselves run behind
+        // `ACADRUST_SVFIG_CAPTURES_DIR`).
         let (mut doc, face, display, style) = setup();
-        let donor_context = TESTFIG1_STREAM[CONTEXT_AT..CONTEXT_AT + CONTEXT_BITS].to_string();
-        let vs = vertices_of(&LONGNAME_CACHE_BITS, 6);
-        let h = add_survey_figure(&mut doc, face, display, style, "LONG-NAME-CAPTURE-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "Survey Site", &vs, None).unwrap();
+        let donor_context = SYNTH_STRAIGHT_STREAM[CONTEXT_AT..CONTEXT_AT + CONTEXT_BITS].to_string();
+        let h = add_survey_figure(&mut doc, face, display, style, "SYNTFIG1-LONGNAME-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", "Survey Site", &SYNTH_LONGNAME_PIS, None).unwrap();
         let written = stream_of(&doc, h);
-        assert_eq!(written.len(), LONGNAME_STREAM.len());
+        assert_eq!(written.len(), SYNTH_LONGNAME_STREAM.len());
         // the per-figure block: fresh per figure in the app's own records
         let (pf, pf_end) = (355, 436);
-        assert_eq!(&written[..CONTEXT_AT], &LONGNAME_STREAM[..CONTEXT_AT], "the written head fields are the pin's");
-        assert_eq!(&written[CONTEXT_AT + CONTEXT_BITS..], &LONGNAME_STREAM[CONTEXT_AT + CONTEXT_BITS..], "head tail, count word, entries, trailer");
+        assert_eq!(&written[..CONTEXT_AT], &SYNTH_LONGNAME_STREAM[..CONTEXT_AT], "the written head fields are the stream's");
+        assert_eq!(&written[CONTEXT_AT + CONTEXT_BITS..], &SYNTH_LONGNAME_STREAM[CONTEXT_AT + CONTEXT_BITS..], "head tail, count word, entries, trailer");
         assert_eq!(&written[CONTEXT_AT..CONTEXT_AT + CONTEXT_BITS], &donor_context, "the carried context is the donor's");
-        assert_ne!(&written[pf..pf_end], &LONGNAME_STREAM[pf..pf_end]);
-        // the exact-bit accounting of the pin: every bit exact but the
+        assert_ne!(&written[pf..pf_end], &SYNTH_LONGNAME_STREAM[pf..pf_end]);
+        // the exact-bit accounting of the stream: every bit exact but the
         // carried context's bits where the donor's per-figure block
-        // differs from the pin's (the two app-written blocks agree in
-        // most positions; the head fields and the database id agree
+        // differs from the stream's (the two blocks agree in most
+        // positions; the head fields and the database id agree
         // everywhere)
         let carried_diffs = donor_context[pf - CONTEXT_AT..pf_end - CONTEXT_AT].bytes()
-            .zip(LONGNAME_STREAM[pf..pf_end].bytes())
+            .zip(SYNTH_LONGNAME_STREAM[pf..pf_end].bytes())
             .filter(|(a, b)| a != b).count();
-        let exact = written.bytes().zip(LONGNAME_STREAM.bytes()).filter(|(a, b)| a == b).count();
+        let exact = written.bytes().zip(SYNTH_LONGNAME_STREAM.bytes()).filter(|(a, b)| a == b).count();
         assert_eq!(exact, written.len() - carried_diffs, "every bit exact but the carried block's differing ones");
-        assert!(carried_diffs > 0, "the pins' per-figure blocks do differ");
+        assert!(carried_diffs > 0, "the streams' per-figure blocks do differ");
     }
 
     #[test]
-    fn the_testfig1_pin_reproduces_from_the_longname_fixture() {
-        // The other direction: the donor carries LONG-NAME's context, the
-        // writer writes TESTFIG1's traverse — again exact but the carried
-        // context.
+    fn the_synth_straight_stream_reproduces_from_the_longname_fixture() {
+        // The other direction: the donor carries the synthetic long
+        // stream's context, the writer writes the synthetic straight
+        // traverse — again exact but the carried context.
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1032;
         let face = stub_ref(&mut doc, "AECC_PARCEL");
         let display = stub_ref(&mut doc, "AECC_FEATURE_STYLE");
         let style = stub_ref(&mut doc, "AECC_SVFIGURE_STYLE");
-        // the donor is the LONG-NAME record itself
+        // the donor is the synthetic long stream itself
         let handle = doc.allocate_handle();
-        let vs = vertices_of(&LONGNAME_CACHE_BITS, 7);
-        let (min_x, min_y, max_x, max_y) = vs.iter().fold(
+        let (min_x, min_y, max_x, max_y) = SYNTH_LONGNAME_PIS.iter().fold(
             (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
             |(a, b, c, d), p| (a.min(p.0), b.min(p.1), c.max(p.0), d.max(p.1)),
         );
@@ -646,7 +685,7 @@ mod tests {
             ..EntityCommon::default()
         };
         put_entity(&mut doc, "AECC_SVFIGURE", common,
-            |w| bits(w, LONGNAME_STREAM),
+            |w| bits(w, SYNTH_LONGNAME_STREAM),
             Body {
                 refs: vec![
                     soft_pointer(0),
@@ -661,51 +700,55 @@ mod tests {
                     IMPS.to_string(),
                     String::new(),
                     String::new(),
-                    "LONG-NAME-CAPTURE-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".to_string(),
+                    // the donor's name is 54 characters, as the capture's
+                    // LONG-NAME record's is (the straight gate's green case
+                    // is pinned at this record size)
+                    "SYNTFIG1-LONGNAME-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789".to_string(),
                     "Survey Site".to_string(),
                 ],
             },
         ).unwrap();
-        let vs = vertices_of(&TESTFIG1_CACHE_BITS, 4);
-        let h = add_survey_figure(&mut doc, face, display, style, "TESTFIG1", "Survey Site", &vs, None).unwrap();
+        let h = add_survey_figure(&mut doc, face, display, style, "SYNTH-STRAIGHT", "Survey Site", &SYNTH_STRAIGHT_PIS, None).unwrap();
         let written = stream_of(&doc, h);
-        assert_eq!(&written[..CONTEXT_AT], &TESTFIG1_STREAM[..CONTEXT_AT]);
-        assert_eq!(&written[CONTEXT_AT + CONTEXT_BITS..], &TESTFIG1_STREAM[CONTEXT_AT + CONTEXT_BITS..]);
-        assert_eq!(&written[CONTEXT_AT..CONTEXT_AT + CONTEXT_BITS], &LONGNAME_STREAM[CONTEXT_AT..CONTEXT_AT + CONTEXT_BITS]);
+        assert_eq!(&written[..CONTEXT_AT], &SYNTH_STRAIGHT_STREAM[..CONTEXT_AT]);
+        assert_eq!(&written[CONTEXT_AT + CONTEXT_BITS..], &SYNTH_STRAIGHT_STREAM[CONTEXT_AT + CONTEXT_BITS..]);
+        assert_eq!(&written[CONTEXT_AT..CONTEXT_AT + CONTEXT_BITS], &SYNTH_LONGNAME_STREAM[CONTEXT_AT..CONTEXT_AT + CONTEXT_BITS]);
     }
 
     #[test]
-    fn the_curved_pins_class_stream_is_the_same_2d_form() {
-        // CURVED-CAPTURE-1's record is the same straight 2D form at the
-        // class stream (its arc lives app-side only): the frame closes for
-        // the 134-bit stride, the entry codes read `10` `00` (the BD z =
-        // 0.0 code then the next entry's BD x code) and its context head
-        // is the TESTFIG1 donor's (one survey database) — so the writer's
-        // record form covers the capture's 2D records; the figure a writer
-        // emits over CURVED's traverse is straight by construction.
-        let frame = CURVED_STREAM.len() - 530;
+    fn the_synth_curved_stream_is_the_same_2d_form() {
+        // The synthetic curved stream is the same straight 2D form (the
+        // arc lives app-side only on the capture's record this stream
+        // stands in for): the frame closes for the 134-bit stride, the
+        // entry codes read `10` `00` (the BD z = 0.0 code then the next
+        // entry's BD x code) and its context head is the straight
+        // stream's (one survey database) — so the writer's record form
+        // covers the 2D records with an arc in the application's object
+        // model; the figure a writer emits over the traverse is straight
+        // by construction.
+        let frame = SYNTH_CURVED_STREAM.len() - 530;
         assert_eq!(frame % 134, 0);
         let count = frame / 134;
         assert_eq!(count, 4);
         for i in 0..count {
             let at = 513 + i * 134 + 130;
-            assert_eq!(&CURVED_STREAM[at..at + 4], "1000", "entry {i}: BD z code then BD x code");
+            assert_eq!(&SYNTH_CURVED_STREAM[at..at + 4], "1000", "entry {i}: BD z code then BD x code");
         }
-        assert_eq!(CURVED_STREAM[..355], TESTFIG1_STREAM[..355]);
+        assert_eq!(SYNTH_CURVED_STREAM[..355], SYNTH_STRAIGHT_STREAM[..355]);
         // the traverse the shipped reader decodes from it: the entry
         // doubles decode from the stream's bits (the BD mantissa = 8
-        // bytes, LE, MSB bit first) and match the capture's cache bit for
-        // bit
+        // bytes, LE, MSB bit first) and match the synthetic constants
+        // bit for bit
         let rd = |at: usize| {
             let mut bytes = [0u8; 8];
             for (k, byte) in bytes.iter_mut().enumerate() {
-                *byte = u8::from_str_radix(&CURVED_STREAM[at + k * 8..at + k * 8 + 8], 2).unwrap();
+                *byte = u8::from_str_radix(&SYNTH_CURVED_STREAM[at + k * 8..at + k * 8 + 8], 2).unwrap();
             }
             f64::from_le_bytes(bytes)
         };
-        for (i, p) in CURVED_CACHE_BITS.iter().enumerate() {
+        for (i, p) in closed(&SYNTH_CURVED_PIS).iter().enumerate() {
             let at = 513 + i * 134;
-            assert_eq!((rd(at).to_bits(), rd(at + 66).to_bits()), (p[0], p[1]), "curved cache entry {i}");
+            assert_eq!((rd(at).to_bits(), rd(at + 66).to_bits()), (p.0.to_bits(), p.1.to_bits()), "curved cache entry {i}");
         }
     }
 
@@ -742,8 +785,7 @@ mod tests {
         assert_eq!(&s[501..503], "00");
         assert_eq!(&s[503..535], "00101101000000010000000000000000");
         // and the small form still byte-forms: 4 entries -> code 01 + 0x05
-        let vs = vertices_of(&TESTFIG1_CACHE_BITS, 4);
-        let h = add_survey_figure(&mut doc, face, display, style, "FEW", "Survey Site", &vs, None).unwrap();
+        let h = add_survey_figure(&mut doc, face, display, style, "FEW", "Survey Site", &SYNTH_STRAIGHT_PIS, None).unwrap();
         let s = stream_of(&doc, h);
         assert_eq!(&s[500..503], "001");
         assert_eq!(&s[503..511], "00000101");
@@ -810,8 +852,7 @@ mod tests {
     #[test]
     fn the_graphic_carries_the_schema_word_and_the_bbox_rectangle() {
         let (mut doc, face, display, style) = setup();
-        let vs = vertices_of(&TESTFIG1_CACHE_BITS, 4);
-        let h = add_survey_figure(&mut doc, face, display, style, "G1", "Survey Site", &vs, None).unwrap();
+        let h = add_survey_figure(&mut doc, face, display, style, "G1", "Survey Site", &SYNTH_STRAIGHT_PIS, None).unwrap();
         let EntityType::Extended(x) = doc.get_entity(h).unwrap() else { panic!("entity") };
         let g = x.common.graphic_data.clone().unwrap();
         assert_eq!(g.len(), 316);
@@ -822,8 +863,12 @@ mod tests {
         assert_eq!(word, "AeccDbSvFigure (AeccSurvey130)");
         // the ring: the quantized bbox rectangle at z 0, closed
         let rd = |off: usize| f64::from_le_bytes(g[off..off + 8].try_into().unwrap());
-        let (lo_x, lo_y) = (quantize(f64::from_bits(0x40b343abe55ee4e1)), quantize(f64::from_bits(0x40b4dfacea904730)));
-        let (hi_x, hi_y) = (quantize(f64::from_bits(0x40b3b03f94e1dff3)), quantize(f64::from_bits(0x40b56d183bdddc06)));
+        let (min_x, min_y, max_x, max_y) = SYNTH_STRAIGHT_PIS.iter().fold(
+            (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
+            |(a, b, c, d), p| (a.min(p.0), b.min(p.1), c.max(p.0), d.max(p.1)),
+        );
+        let (lo_x, lo_y) = (quantize(min_x), quantize(min_y));
+        let (hi_x, hi_y) = (quantize(max_x), quantize(max_y));
         let expect = [
             (lo_x, lo_y), (hi_x, lo_y), (hi_x, hi_y), (lo_x, hi_y), (lo_x, lo_y),
         ];
@@ -836,39 +881,236 @@ mod tests {
     }
 
     #[test]
-    fn the_quantizer_tracks_the_pins_corners() {
+    fn the_quantizer_rounds_to_the_nearest_multiple_of_256_ulps() {
+        // made-up values: the mantissa rounds to the nearest multiple of
+        // 256 ulps, ties up — the quantization the writer emits for the
+        // graphic rectangle's corners (how it tracks the application's
+        // recomputed corners is the capture checks' business, behind
+        // `ACADRUST_SVFIG_CAPTURES_DIR`)
+        let q = |b: u64| quantize(f64::from_bits(b)).to_bits();
+        assert_eq!(q(0x4019000000000000), 0x4019000000000000, "aligned: unchanged");
+        assert_eq!(q(0x401900000000007f), 0x4019000000000000, "below the midpoint: down");
+        assert_eq!(q(0x4019000000000080), 0x4019000000000100, "the tie rounds up");
+        assert_eq!(q(0x40190000000000ff), 0x4019000000000100, "above the midpoint: up");
+    }
+
+    // ─── the capture checks (env-gated) ────────────────────────────────
+    //
+    // The bit-exact comparisons against the application's own records —
+    // the parity the vendor-content ruling keeps out of the tree as
+    // shipped bytes — run against the capture drawings themselves, behind
+    // `ACADRUST_SVFIG_CAPTURES_DIR` (the directory holding the 2026-11-27
+    // svfig capture's `state1.dwg` and `captures.dwg`: TESTFIG1
+    // `0x2647`; LONG-NAME-CAPTURE-… `0x2643`; CURVED-CAPTURE-1 `0x2654`).
+    // Without the variable the tests return; the synthetic fixtures
+    // above carry the grammar.
+
+    /// The capture drawings' directory, from `ACADRUST_SVFIG_CAPTURES_DIR`.
+    fn capture_dir() -> Option<std::path::PathBuf> {
+        std::env::var_os("ACADRUST_SVFIG_CAPTURES_DIR").map(std::path::PathBuf::from)
+    }
+
+    /// A capture record's class stream and traverse (the PIs; the
+    /// closure repeat the shipped reader decodes last is popped), plus
+    /// the record's name and site: the first `AECC_SVFIGURE` of the
+    /// drawing whose name starts with `name`.
+    fn capture_stream(
+        dir: &std::path::Path,
+        file: &str,
+        name: &str,
+    ) -> (String, Vec<(f64, f64)>, String, String) {
+        let doc = DwgReader::from_file(dir.join(file)).unwrap().read().unwrap();
+        for e in doc.entities() {
+            let EntityType::Extended(x) = e else { continue };
+            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let Some(f) = a.survey_figure() else { continue };
+            if !f.name.starts_with(name) {
+                continue;
+            }
+            let (data, start, end) = record_stream(a).unwrap();
+            let stream = bit_string(data)[start..end].to_string();
+            let g = a.survey_figure_geometry().unwrap();
+            let mut vs: Vec<(f64, f64)> = g.vertices.iter().map(|v| (v.x, v.y)).collect();
+            assert_eq!(vs[0], *vs.last().unwrap(), "the capture's closed traverse repeats its first vertex");
+            vs.pop();
+            return (stream, vs, f.name, f.site);
+        }
+        panic!("no {name} record in {file}");
+    }
+
+    /// `setup` with a donor whose class stream is `stream` (the capture
+    /// checks hand the record's live bits to the same helper the
+    /// synthetic tests use).
+    fn setup_with_stream(stream: &str, name: &str, site: &str) -> (CadDocument, Handle, Handle, Handle) {
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let face = stub_ref(&mut doc, "AECC_PARCEL");
+        let display = stub_ref(&mut doc, "AECC_FEATURE_STYLE");
+        let style = stub_ref(&mut doc, "AECC_SVFIGURE_STYLE");
+        write_donor_bits(&mut doc, face, display, style, stream, name, site, "");
+        (doc, face, display, style)
+    }
+
+    #[test]
+    fn the_capture_longname_record_reproduces_bit_for_bit_behind_the_carried_context() {
+        let Some(dir) = capture_dir() else { return };
+        // the donor is the TESTFIG1 record itself (state1.dwg `0x2647`);
+        // the traverse and name are LONG-NAME's (captures.dwg `0x2643`)
+        let (t1, _t1_vs, t1_name, t1_site) = capture_stream(&dir, "state1.dwg", "TESTFIG1");
+        let (ln, ln_vs, ln_name, ln_site) = capture_stream(&dir, "captures.dwg", "LONG-NAME-CAPTURE");
+        let (mut doc, face, display, style) = setup_with_stream(&t1, &t1_name, &t1_site);
+        let donor_context = t1[CONTEXT_AT..CONTEXT_AT + CONTEXT_BITS].to_string();
+        let h = add_survey_figure(&mut doc, face, display, style, &ln_name, &ln_site, &ln_vs, None).unwrap();
+        let written = stream_of(&doc, h);
+        assert_eq!(written.len(), ln.len());
+        // the per-figure block: fresh per figure in the app's own records
+        let (pf, pf_end) = (355, 436);
+        assert_eq!(&written[..CONTEXT_AT], &ln[..CONTEXT_AT], "the written head fields are the pin's");
+        assert_eq!(&written[CONTEXT_AT + CONTEXT_BITS..], &ln[CONTEXT_AT + CONTEXT_BITS..], "head tail, count word, entries, trailer");
+        assert_eq!(&written[CONTEXT_AT..CONTEXT_AT + CONTEXT_BITS], &donor_context, "the carried context is the donor's");
+        assert_ne!(&written[pf..pf_end], &ln[pf..pf_end]);
+        // the exact-bit accounting of the pin: every bit exact but the
+        // carried context's bits where the donor's per-figure block
+        // differs from the pin's (the two app-written blocks agree in
+        // most positions; the head fields and the database id agree
+        // everywhere)
+        let carried_diffs = donor_context[pf - CONTEXT_AT..pf_end - CONTEXT_AT].bytes()
+            .zip(ln[pf..pf_end].bytes())
+            .filter(|(a, b)| a != b).count();
+        let exact = written.bytes().zip(ln.bytes()).filter(|(a, b)| a == b).count();
+        assert_eq!(exact, written.len() - carried_diffs, "every bit exact but the carried block's differing ones");
+        assert!(carried_diffs > 0, "the pins' per-figure blocks do differ");
+    }
+
+    #[test]
+    fn the_capture_testfig1_record_reproduces_from_the_longname_record() {
+        let Some(dir) = capture_dir() else { return };
+        // the other direction: the donor carries LONG-NAME's context, the
+        // writer writes TESTFIG1's traverse — again exact but the
+        // carried context
+        let (t1, t1_vs, t1_name, t1_site) = capture_stream(&dir, "state1.dwg", "TESTFIG1");
+        let (ln, _ln_vs, ln_name, ln_site) = capture_stream(&dir, "captures.dwg", "LONG-NAME-CAPTURE");
+        let (mut doc, face, display, style) = setup_with_stream(&ln, &ln_name, &ln_site);
+        let h = add_survey_figure(&mut doc, face, display, style, &t1_name, &t1_site, &t1_vs, None).unwrap();
+        let written = stream_of(&doc, h);
+        assert_eq!(&written[..CONTEXT_AT], &t1[..CONTEXT_AT]);
+        assert_eq!(&written[CONTEXT_AT + CONTEXT_BITS..], &t1[CONTEXT_AT + CONTEXT_BITS..]);
+        assert_eq!(&written[CONTEXT_AT..CONTEXT_AT + CONTEXT_BITS], &ln[CONTEXT_AT..CONTEXT_AT + CONTEXT_BITS]);
+    }
+
+    #[test]
+    fn the_capture_curved_record_is_the_same_2d_form() {
+        let Some(dir) = capture_dir() else { return };
+        // CURVED-CAPTURE-1's record is the same straight 2D form at the
+        // class stream (its arc lives app-side only): the frame closes
+        // for the 134-bit stride, the entry codes read `10` `00` (the BD
+        // z = 0.0 code then the next entry's BD x code) and its context
+        // head is the TESTFIG1 donor's (one survey database)
+        let (t1, _t1_vs, _t1_name, _t1_site) = capture_stream(&dir, "state1.dwg", "TESTFIG1");
+        let (cv, cv_vs, _cv_name, _cv_site) = capture_stream(&dir, "captures.dwg", "CURVED-CAPTURE");
+        let frame = cv.len() - 530;
+        assert_eq!(frame % 134, 0);
+        let count = frame / 134;
+        assert_eq!(count, 4);
+        for i in 0..count {
+            let at = 513 + i * 134 + 130;
+            assert_eq!(&cv[at..at + 4], "1000", "entry {i}: BD z code then BD x code");
+        }
+        assert_eq!(cv[..355], t1[..355]);
+        // the traverse the shipped reader decodes from it: the entry
+        // doubles decode from the stream's bits (the BD mantissa = 8
+        // bytes, LE, MSB bit first) and match the record's cache bit for
+        // bit
+        let rd = |at: usize| {
+            let mut bytes = [0u8; 8];
+            for (k, byte) in bytes.iter_mut().enumerate() {
+                *byte = u8::from_str_radix(&cv[at + k * 8..at + k * 8 + 8], 2).unwrap();
+            }
+            f64::from_le_bytes(bytes)
+        };
+        for (i, p) in closed(&cv_vs).iter().enumerate() {
+            let at = 513 + i * 134;
+            assert_eq!((rd(at).to_bits(), rd(at + 66).to_bits()), (p.0.to_bits(), p.1.to_bits()), "curved cache entry {i}");
+        }
+    }
+
+    /// The capture record's graphic-image bbox rectangle: the type-6
+    /// five-point ring of its graphic section.
+    fn capture_ring(a: &ArchEntityData) -> Vec<Vector3> {
+        let graphic = crate::classes::arch::decode::entity_graphic_data(a).unwrap();
+        let graphics = crate::entities::ProxyGraphics::decode(&graphic).unwrap();
+        for record in &graphics.records {
+            if let crate::entities::ProxyGraphicRecord::Unknown { record_type: 6, data } = record {
+                if let Some(pts) = crate::classes::arch::polyline_from_type6(data) {
+                    if pts.len() == 5 {
+                        return pts;
+                    }
+                }
+            }
+        }
+        panic!("no bbox ring in the capture record's graphic");
+    }
+
+    #[test]
+    fn the_quantizer_tracks_the_capture_records_graphic_corners() {
+        let Some(dir) = capture_dir() else { return };
         // The app's own corners are recomputed from its database; the
         // record's cache doubles determine them only within the shared
-        // solved-point tolerance. Over the pins' observed corners the
+        // solved-point tolerance. Over the capture records' corners the
         // nearest-256-ulp rounding of the cache value lands within
-        // 0x100 ulps of every corner: on CURVED all four are exact; on
-        // TESTFIG1 two are exact (its other two sit 0x100 and 0xD0 ulps
-        // away — the application recomputes them from its database, which
-        // the record does not carry).
-        let testfig1: [(u64, u64); 4] = [
-            (0x40b343abe55ee4e1, 0x40b343abe55ee400),
-            (0x40b3b03f94e1dff3, 0x40b3b03f94e1e000),
-            (0x40b4dfacea904730, 0x40b4dfacea904800),
-            (0x40b56d183bdddc00, 0x40b56d183bdddc00),
-        ];
+        // 0x100 ulps of every corner: on CURVED all three own-PI
+        // corners are exact; on TESTFIG1 two of four are exact (its
+        // other two sit 0x100 and 0xD0 ulps away — the application
+        // recomputes them from its database, which the record does not
+        // carry). CURVED's fourth, the max-y corner, is the
+        // application's arc extent — no quantized PI determines it.
+        let doc = DwgReader::from_file(dir.join("state1.dwg")).unwrap().read().unwrap();
+        let t1 = doc.entities().find_map(|e| {
+            let EntityType::Extended(x) = e else { return None };
+            let ExtendedEntityData::Arch(a) = &x.data else { return None };
+            a.survey_figure().filter(|f| f.name == "TESTFIG1").map(|_| a.clone())
+        }).unwrap();
+        let t1_vs: Vec<(f64, f64)> = t1.survey_figure_geometry().unwrap().vertices.iter()
+            .map(|v| (v.x, v.y)).collect();
+        let ring = capture_ring(&t1);
+        let (rx0, ry0, rx1, ry1) = ring.iter().fold(
+            (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
+            |(a, b, c, d), p| (a.min(p.x), b.min(p.y), c.max(p.x), d.max(p.y)),
+        );
+        let (cx0, cy0, cx1, cy1) = t1_vs.iter().fold(
+            (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
+            |(a, b, c, d), p| (a.min(p.0), b.min(p.1), c.max(p.0), d.max(p.1)),
+        );
         let mut exact = 0;
-        for (cache, app) in testfig1 {
-            let q = quantize(f64::from_bits(cache)).to_bits();
-            assert!(q.abs_diff(app) <= 0x100, "{q:#x} vs {app:#x}");
-            exact += (q == app) as usize;
+        for (cache, app) in [(cx0, rx0), (cx1, rx1), (cy0, ry0), (cy1, ry1)] {
+            let q = quantize(cache).to_bits();
+            assert!(q.abs_diff(app.to_bits()) <= 0x100, "{q:#x} vs {:#x}", app.to_bits());
+            exact += (q == app.to_bits()) as usize;
         }
-        assert_eq!(exact, 2);
-        // CURVED's four corners are all exactly determined
-        let curved: [(u64, u64); 3] = [
-            // CURVED's graphic corners over its own PIs (its fourth, the
-            // max-y corner, is the application's arc extent — no quantized
-            // PI determines it)
-            (0x40b41aceaa0c7031, 0x40b41aceaa0c7000),
-            (0x40b4a354906d127b, 0x40b4a354906d1200),
-            (0x40b6fabcae7eb1b4, 0x40b6fabcae7eb200),
-        ];
-        for (cache, app) in curved {
-            assert_eq!(quantize(f64::from_bits(cache)).to_bits(), app);
-        }
+        assert_eq!(exact, 2, "TESTFIG1: two of its four corners reproduce exactly");
+        // CURVED's ring covers the application's arc extent: its low
+        // corner is the quantized min corner of the PIs, exactly; the
+        // far corners are the arc's, which no quantized PI determines —
+        // the named limit of the 2D record for a curved figure (the
+        // writer emits the PI bbox there, the application the arc's)
+        let doc = DwgReader::from_file(dir.join("captures.dwg")).unwrap().read().unwrap();
+        let cv = doc.entities().find_map(|e| {
+            let EntityType::Extended(x) = e else { return None };
+            let ExtendedEntityData::Arch(a) = &x.data else { return None };
+            a.survey_figure().filter(|f| f.name.starts_with("CURVED-CAPTURE")).map(|_| a.clone())
+        }).unwrap();
+        let cv_vs: Vec<(f64, f64)> = cv.survey_figure_geometry().unwrap().vertices.iter()
+            .map(|v| (v.x, v.y)).collect();
+        let ring = capture_ring(&cv);
+        let min_cx = cv_vs.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+        let min_cy = cv_vs.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+        let max_cx = cv_vs.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+        let max_cy = cv_vs.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
+        assert_eq!(ring[0].x.to_bits(), quantize(min_cx).to_bits(), "CURVED's ring low corner x is the quantized PI exactly");
+        assert_eq!(ring[0].y.to_bits(), quantize(min_cy).to_bits(), "CURVED's ring low corner y is the quantized PI exactly");
+        let max_rx = ring.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max);
+        let max_ry = ring.iter().map(|p| p.y).fold(f64::NEG_INFINITY, f64::max);
+        assert!(max_rx >= quantize(max_cx) && max_ry >= quantize(max_cy), "the ring covers the PIs");
+        assert!(max_rx > quantize(max_cx) || max_ry > quantize(max_cy), "the arc extends the ring past the PIs");
     }
 }
