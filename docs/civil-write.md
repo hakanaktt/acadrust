@@ -4402,6 +4402,19 @@ also identical across databases is unproven (the one-context-change
 experiment is the named follow-up); the writer never needs the answer,
 since it carries the block from the drawing's own figure.
 
+The survey-figure tests pin hand-built synthetic streams (the
+vendor-content ruling, PR #852 review 2026-12-01: the app-capture stream
+extracts and traverse constants PR #738 originally shipped cannot
+redistribute in the repository). The synthetic streams follow the record
+grammar above with made-up context blocks and traverse values at the
+capture records' frame shapes; the bit-exact comparison against the
+capture records themselves — the writer reproducing the capture pins
+behind the carried context, the quantizer tracking the records' graphic
+corners — runs against the capture drawings directly, behind the
+`ACADRUST_SVFIG_CAPTURES_DIR` environment variable (the directory holding
+the svfig capture's `state1.dwg` and `captures.dwg`), and is skipped
+without it.
+
 ## 4. Reference check
 
 For every written drawing the check opens it in its own reference instance
