@@ -1682,7 +1682,7 @@ fn layout_draws_paper_geometry_and_a_scaled_viewport() {
 }
 
 #[test]
-fn viewport_twist_rotates_model_geometry_clockwise() {
+fn viewport_twist_rotates_model_geometry_counterclockwise() {
     let mut doc = doc();
     doc.add_entity(EntityType::Line(Line::from_coords(
         0.0, 0.0, 0.0, 4.0, 0.0, 0.0,
@@ -1700,7 +1700,7 @@ fn viewport_twist_rotates_model_geometry_clockwise() {
     let start = segment.points[0];
     let end = segment.points[1];
     assert!((start.x - 10.0).abs() < 1e-5 && (start.y - 20.0).abs() < 1e-5);
-    assert!((end.x - 10.0).abs() < 1e-5 && (end.y - 12.0).abs() < 1e-5);
+    assert!((end.x - 10.0).abs() < 1e-5 && (end.y - 28.0).abs() < 1e-5);
 }
 
 #[test]
