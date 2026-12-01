@@ -1572,6 +1572,28 @@ pointer). It holds no elevations: the application samples the surface
 appear once the surface is rebuilt, as for the application's own record
 in that session). The alignment lists the profile without an anchor.
 
+`add_surface_profile_with_chain(…, chain, …)` writes the sampled
+station/elevation chain with the profile: the same record with the
+section after the stamp in the design form's layout — `BL 7` (0x47 for a
+range), `BD start, BD end, BD 30, BD offset, BD 0`, `3 x BS 0`, the 10
+criteria bits, then the chain: `BL n` and n fixed-tangent records (the
+design grammar's tangent form, ids `1..n`, each record's `previous`/`next`
+its neighbours, `2RD start, 2RD end` chaining end to start — n points,
+n - 1 records). The application's own records keep this section
+(Assembly-2a's "Centerline EG": 324 records for 325 points) and the writer
+reproduces it bit for bit: written from the chain the decoder reads of
+the application's record, the section from the kind word after the
+138-bit stamp to the entries' last bit equals the recorded one (the
+stamp slot keeps the crate's own 63 zero bits, `BD 2`, 9 bits — the
+application's records vary inside the 138-bit slot). The chain's
+elevations are RECORDED data, not computed ones — of that record's 325
+points only 44 match a fresh `TinSurface.FindElevationAtXY` bit-exact
+(live-verified 2026-11-30, worst delta 2.13e-3 ft) — so a written chain
+round-trips through the reader's `profile_surface_chain` bit-exact. Two
+or more points with increasing stations; the writer refuses chains the
+record's grammar would refuse (a point short of two, non-finite or
+out-of-bounds values, non-ascending stations).
+
 ### Offset profiles
 
 `add_offset_profile(doc, source, offset_alignment, name, slope, layer)`
@@ -4570,6 +4592,7 @@ Corridors are listed in §3i-a.
 | profiles | fixed parabolas by two points and a radius | yes | yes | §3e (entity by entity) |
 | profiles | fixed and floating circular curves, asymmetric fixed curves; fixed parabolas by an entity's end and a point, floating parabolas by a radius | yes (tangents; parameter words read) | no | the programming interface has no add for circular or asymmetric fixed or floating curves (only free ones by PVI); the other inputs never returned (PE12, PE13) |
 | profiles | from a TIN surface (existing ground), at an offset, over the whole alignment or a station range | yes (definition) | yes | §3e (profiles from a surface) |
+| profiles | from a TIN surface: the sampled station/elevation chain the application records (RECORDED elevations, not computed) | yes (the section bit-exact against the application's record) | yes | §3e (profiles from a surface) |
 | profiles | offset profiles by slope, of tangents and symmetric parabolas, on an offset alignment of one region | yes | yes | §3e (offset profiles) |
 | profiles | offset profiles of circular curves and asymmetric parabolas, over widenings (transitions of length 0 or along the parent) | yes | yes | §3e (offset profiles; OC01 to OC03, OX01) |
 | profiles | static copies of offset profiles | yes | yes | §3e (offset profiles; OS01, OS02) |

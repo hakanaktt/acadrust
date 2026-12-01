@@ -27,7 +27,8 @@
 //! chain points of Assembly-2a's "Centerline EG" only 44 match a fresh
 //! `TinSurface.FindElevationAtXY` bit-exact (live-verified 2026-11-30,
 //! worst delta 2.13e-3 ft). Its kind-7 section holds the chain as tangent
-//! records that chain end to start (see [`surface_chain`]). A profile view
+//! records that chain end to start (see [`surface_chain`]); the crate
+//! writes the same section (`add_surface_profile_with_chain`). A profile view
 //! stores its station and elevation range as three 3BD points
 //! `(st0, z0, 0) (st0, z0, 0) (st1, z1, 0)`; its proxy graphics hold the
 //! frame rectangle.
