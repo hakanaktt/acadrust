@@ -551,6 +551,49 @@ impl Compiler<'_> {
         Vec::new()
     }
 
+    /// `marks` without the shapes and texts whose shape file is missing. A
+    /// shape-file style has no stroke-font stand-in, so such a mark cannot be
+    /// drawn: its element keeps its length (the dashes stay where they were)
+    /// and the file goes to [`Scene::missing_fonts`]. When nothing visible is
+    /// left but dots and gaps, an empty pattern draws the curve continuous
+    /// rather than as a sparse row of dots or nothing at all.
+    fn drawable_marks(
+        &mut self,
+        mut marks: Vec<super::style::PatternMark>,
+    ) -> Vec<super::style::PatternMark> {
+        let mut dropped = false;
+        for mark in &mut marks {
+            if !is_complex_mark(mark) || self.font_for(mark.style_name.as_ref()).is_some() {
+                continue;
+            }
+            self.note_missing_shape_file(mark.style_name.as_ref());
+            mark.text = None;
+            mark.shape_number = None;
+            dropped = true;
+        }
+        let visible = marks
+            .iter()
+            .any(|mark| mark.length > 1e-12 || is_complex_mark(mark));
+        if dropped && !visible {
+            return Vec::new();
+        }
+        marks
+    }
+
+    fn note_missing_shape_file(&mut self, style_name: &str) {
+        let file = self
+            .doc
+            .text_styles
+            .get(style_name)
+            .map(|style| style.font_file.as_str())
+            .filter(|file| !file.is_empty())
+            .unwrap_or(style_name);
+        let name = lower_file_name(file);
+        if !self.scene.missing_fonts.contains(&name) {
+            self.scene.missing_fonts.push(name);
+        }
+    }
+
     /// How far the text and shapes of `marks` reach from the point of the
     /// curve they are placed at: for each mark, the length of its offset plus
     /// the farthest point of its drawing from the offset anchor (the two scale
@@ -2144,6 +2187,7 @@ impl Compiler<'_> {
             &self.visual,
             self.pattern_scale,
         );
+        let marks = self.drawable_marks(marks);
         let marks = self.measured_marks(marks, || points.to_vec(), entity, frame, &source);
         let lengths: Vec<f64> = marks.iter().map(|mark| mark.length).collect();
         emit_chain(
@@ -2307,6 +2351,7 @@ impl Compiler<'_> {
             &self.visual,
             self.pattern_scale,
         );
+        let marks = self.drawable_marks(marks);
         let marks = self.measured_marks(
             marks,
             || curve_polyline(curves, samples),

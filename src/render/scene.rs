@@ -218,7 +218,9 @@ pub struct Scene {
     /// keyed by [`GlyphRun::font`].
     pub fonts: Vec<(String, std::sync::Arc<[u8]>)>,
     /// File names of fonts a text style asked for that were found neither in
-    /// `font_files` nor in `font_dirs`. Their text is drawn with the stroke font.
+    /// `font_files` nor in `font_dirs`. Their text is drawn with the stroke font,
+    /// except for shape files: complex linetypes leave those shapes out and keep
+    /// their dashes, or draw continuous when only dots and gaps would be left.
     pub missing_fonts: Vec<String>,
     pub visual_style: ResolvedVisualStyle,
     /// Provisional model-space pixels per millimetre of lineweight.
