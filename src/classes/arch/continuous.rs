@@ -37,7 +37,8 @@ pub fn continuous_walls(document: &CadDocument) -> Vec<ContinuousWall> {
         if data.kind != ArchKind::Wall {
             continue;
         }
-        let Some(geometry) = data.straight_wall_geometry() else {
+        // Chains are edited through `set_wall`; other layouts are read-only.
+        let Some(geometry) = super::entity::editable_wall(data) else {
             continue;
         };
         segments.push((entity.common.handle, geometry));

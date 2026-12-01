@@ -3267,15 +3267,17 @@ impl Compiler<'_> {
             ArchKind::Wall => {
                 if let Some(wall) = data.straight_wall_geometry() {
                     let direction = wall.end - wall.start;
-                    let mut side = Vector3::new(-direction.y, direction.x, 0.0);
-                    if side.length_squared() > 1e-18 {
-                        side = side.normalize() * wall.width;
+                    let left = Vector3::new(-direction.y, direction.x, 0.0);
+                    if left.length_squared() > 1e-18 {
+                        let left = left.normalize();
+                        let (right_offset, left_offset) = wall.body_offsets();
+                        let (a, b) = (left * right_offset, left * left_offset);
                         let ring = vec![
-                            wall.start,
-                            wall.end,
-                            wall.end + side,
-                            wall.start + side,
-                            wall.start,
+                            wall.start + a,
+                            wall.end + a,
+                            wall.end + b,
+                            wall.start + b,
+                            wall.start + a,
                         ];
                         self.emit_dedicated(&world(transform, ring), entity, frame, source.clone());
                         drew = true;

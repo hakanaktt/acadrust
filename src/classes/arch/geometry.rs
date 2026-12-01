@@ -125,18 +125,23 @@ pub(crate) struct NativeRecord {
 
 /// Decode the actual common header; graphics and the class body need not be byte aligned.
 pub(crate) fn native_record_layout(data: &ArchEntityData) -> Option<NativeRecord> {
-    if data.dwg_source_version != Some(DxfVersion::AC1032) {
-        return None;
-    }
+    let version = data
+        .dwg_source_version
+        .filter(|version| *version >= DxfVersion::AC1021)?;
     let raw = data.raw_dwg_data.as_deref()?;
-    let objects = DwgObjectReader::new(Vec::new(), DxfVersion::AC1032, Default::default()).ok()?;
+    let objects = DwgObjectReader::new(Vec::new(), version, Default::default()).ok()?;
     let (type_code, mut reader) = objects.read_raw_record(raw, data.dwg_handle_bits).ok()?;
     let mut prefix = reader.clone();
     objects.read_common_data(&mut prefix, type_code);
     if !prefix.read_bit() {
         return None;
     }
-    let size = prefix.read_bit_long_long();
+    // The cached graphics size is a bit long long from R2010, a raw long before.
+    let size = if version >= DxfVersion::AC1024 {
+        prefix.read_bit_long_long()
+    } else {
+        prefix.read_raw_long()
+    };
     let preview_bit = prefix.position_in_bits();
     let common = objects.read_common_entity_data(&mut reader, type_code);
     reader.check_error().ok()?;
@@ -163,24 +168,42 @@ pub(crate) fn native_body_bit(data: &ArchEntityData) -> Option<i64> {
 pub(crate) struct NativePlanFrame {
     pub positions: [i64; 12],
     pub values: [f64; 12],
+    /// The tag's opening marker (50, 60, 70 or 80); the class fields repeat it.
+    pub marker: i16,
     pub body: DwgMergedReader,
 }
 
 /// Decode the shared AecDbEntity placement prefix and leave the reader at its class fields.
+/// The tag follows [`read_entity_tag`](super::decode::read_entity_tag): a zero flag
+/// byte stores the local box before the frame.
 pub(crate) fn native_plan_frame(data: &ArchEntityData, schema: i16) -> Option<NativePlanFrame> {
     let mut reader = native_record_layout(data)?.body;
-    if reader.read_bit_short() != 80
+    let marker = reader.read_bit_short();
+    if !matches!(marker, 50 | 60 | 70 | 80)
         || !reader.read_bit()
         || !reader.read_bit()
         || reader.read_bit_short() != schema
-        || reader.read_bit_short() != 80
-        || !reader.read_variable_text().is_empty()
-        || reader.read_bit_short() != 80
-        || reader.read_bit_short() != 0
-        || reader.read_byte() != 1
-        || reader.read_bit()
-        || reader.read_bit_short() != 80
+        || reader.read_bit_short() != marker
     {
+        return None;
+    }
+    let _description = reader.read_variable_text();
+    let second = if marker == 50 { 51 } else { marker };
+    if reader.read_bit_short() != second || reader.read_bit_short() != 0 {
+        return None;
+    }
+    let flag = reader.read_byte();
+    let _ = reader.read_bit();
+    if flag == 0 {
+        // Local box: corner and three edges, then a bit.
+        for _ in 0..12 {
+            if !reader.read_bit_double().is_finite() {
+                return None;
+            }
+        }
+        let _ = reader.read_bit();
+    }
+    if reader.read_bit_short() != marker {
         return None;
     }
     // Imported entities carry a placement identifier here; newly created ones may omit it.
@@ -198,7 +221,7 @@ pub(crate) fn native_plan_frame(data: &ArchEntityData, schema: i16) -> Option<Na
         return None;
     }
     reader.read_handle();
-    if reader.read_bit_short() != 80 {
+    if reader.read_bit_short() != marker {
         return None;
     }
     reader.check_error().ok()?;
@@ -216,11 +239,12 @@ pub(crate) fn native_plan_frame(data: &ArchEntityData, schema: i16) -> Option<Na
     Some(NativePlanFrame {
         positions,
         values,
+        marker,
         body: reader,
     })
 }
 
-/// Parameter positions in the measured 2027 straight-wall layout.
+/// Parameter positions in the measured straight-wall layout.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct StraightWallFields {
     pub start_x: i64,
@@ -230,22 +254,30 @@ pub(crate) struct StraightWallFields {
     pub normal_x: i64,
     pub normal_y: i64,
     pub height: i64,
+    pub justification: i64,
     pub width: i64,
     pub length: i64,
 }
 
-/// Validate the measured frame immediately after the cached graphics.
+/// Read the straight-wall class fields after the plan frame: two handles,
+/// height, justification, width, a fourth double, two bits, five groups,
+/// bit short 2, one more group (from R2010), the marker and the baseline length.
 /// Compact zero/one doubles retain their encoded size when edited.
 pub(crate) fn find_straight_wall_fields(data: &ArchEntityData) -> Option<StraightWallFields> {
     let frame = native_plan_frame(data, 569)?;
     if frame.values[2].abs() > 1e-12 {
         return None;
     }
+    let marker = frame.marker;
     let mut reader = frame.body;
     reader.read_handle();
     reader.read_handle();
     let height = reader.position_in_bits();
-    if !positive(reader.read_bit_double()) || reader.read_bit_double() != -1.0 {
+    if !positive(reader.read_bit_double()) {
+        return None;
+    }
+    let justification = reader.position_in_bits();
+    if !reader.read_bit_double().is_finite() {
         return None;
     }
     let width = reader.position_in_bits();
@@ -253,17 +285,21 @@ pub(crate) fn find_straight_wall_fields(data: &ArchEntityData) -> Option<Straigh
         return None;
     }
     let layout_value = reader.read_bit_double();
-    if !matches!(layout_value, 0.0 | 12.0) || reader.read_bit() || reader.read_bit() {
+    // Set bits are followed by fields whose layout is not known yet.
+    if !(layout_value.is_finite() && layout_value >= 0.0) || reader.read_bit() || reader.read_bit()
+    {
         return None;
     }
     for _ in 0..5 {
-        read_empty_group(&mut reader)?;
+        read_empty_group(&mut reader, marker)?;
     }
     if reader.read_bit_short() != 2 {
         return None;
     }
-    read_empty_group(&mut reader)?;
-    if reader.read_bit_short() != 80 {
+    if data.dwg_source_version != Some(DxfVersion::AC1021) {
+        read_empty_group(&mut reader, marker)?;
+    }
+    if reader.read_bit_short() != marker {
         return None;
     }
     let length = reader.position_in_bits();
@@ -279,15 +315,18 @@ pub(crate) fn find_straight_wall_fields(data: &ArchEntityData) -> Option<Straigh
         normal_x: frame.positions[6],
         normal_y: frame.positions[7],
         height,
+        justification,
         width,
         length,
     })
 }
 
-fn read_empty_group(reader: &mut DwgMergedReader) -> Option<()> {
-    (reader.read_bit_short() == 80
+/// A group with no members: marker, empty text, marker, count 0. A group
+/// with members has a layout not decoded yet, so the wall is not read.
+fn read_empty_group(reader: &mut DwgMergedReader, marker: i16) -> Option<()> {
+    (reader.read_bit_short() == marker
         && reader.read_variable_text().is_empty()
-        && reader.read_bit_short() == 80
+        && reader.read_bit_short() == marker
         && reader.read_bit_long() == 0)
         .then_some(())
 }
