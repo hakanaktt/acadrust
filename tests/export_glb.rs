@@ -922,7 +922,7 @@ fn report_json_lists_skipped_and_fallback_entities() {
 
     let source = |value: u64| EntityRef {
         handle: Handle::new(value),
-        insert_path: vec![Handle::new(0x2A)],
+        insert_path: vec![Handle::new(0x2A)].into(),
     };
     let scene = Scene {
         strokes: Vec::new(),
@@ -990,7 +990,7 @@ fn tiny_triangles_are_written_without_panicking() {
         }.into(),
         source: EntityRef {
             handle: Handle::new(0x40),
-            insert_path: Vec::new(),
+            insert_path: Vec::new().into(),
         },
         path: DrawPath::Dedicated,
         background: false,
@@ -1050,7 +1050,7 @@ fn solid_fill(triangles: Vec<Vector3>) -> acadrust::render::Fill {
         }.into(),
         source: EntityRef {
             handle: acadrust::types::Handle::new(0x50),
-            insert_path: Vec::new(),
+            insert_path: Vec::new().into(),
         },
         path: DrawPath::Dedicated,
         background: false,
