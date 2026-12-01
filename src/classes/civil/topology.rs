@@ -1403,8 +1403,10 @@ mod tests {
     /// (103, 102), (170, 78/80/82), (260, 157), (90, 1), (25, 13), (4, 3),
     /// (3, 2), (12, 4), (34, 21), (37, 27), (38, 1), (40, 2), (57, 52),
     /// (259, 231), and the empty (1, 0)) all keep second < first; the
-    /// count-form occurs only on the corridor pair ((1, 1) and (2, 2));
-    /// the slots-above form only on the corridor-target containers
+    /// count-form occurs on 47 records corpus-wide (heads `(1, 1)` x 45
+    /// and `(3, 3)` x 2, every slot occupied — the corridor pair's
+    /// live-captured `(1, 1)`/`(2, 2)` among them); the
+    /// slots-above form only on the corridor-target containers
     /// ((1, 3) x 37, (1, 2) x 2), so the admission is deterministic and
     /// no second parse is ever tried.
     #[test]
