@@ -401,8 +401,8 @@ mod tests {
             rows: 2,
             columns: vec![
                 GridColumn { first_row: 0, nodes: vec![Some(1.0), Some(4.0)] },
-                GridColumn { first_row: 0, nodes: vec![Some(2.0), None] },
-                GridColumn { first_row: 0, nodes: vec![Some(3.0), Some(6.0)] },
+                GridColumn { first_row: 0, nodes: vec![Some(2.0), Some(5.0)] },
+                GridColumn { first_row: 0, nodes: vec![Some(3.0), None] },
             ],
             stored: [0.0; 3],
             stored_options: (2, -1000.0, 0.0),
@@ -425,7 +425,7 @@ mod tests {
         assert_eq!(g.nodes().count(), 5);
         // The hole leaves one complete cell (the left one).
         assert_eq!(g.cells().collect::<Vec<_>>(), vec![(0, 0)]);
-        assert_eq!(g.elevation_range(), Some((1.0, 6.0)));
+        assert_eq!(g.elevation_range(), Some((1.0, 5.0)));
         assert_eq!(g.position(2, 1), Vector2::new(1025.0, 2015.0));
         assert_eq!(d.surface_name().as_deref(), Some("DEM"));
         let (defs, _) = d.tin_definitions().unwrap();
