@@ -176,11 +176,15 @@ const IDENTITIES: &[Identity] = &[
 ];
 
 /// A definition's replayed field agrees with a row when it equals the
-/// row's cell — or, for a choices column (no per-row pick in a keyed
-/// table), one of the column's choices.
+/// row's own cell or pick. Only a row with no value there (a keyed
+/// table's choices column) falls back to the column's choices; a
+/// cross-product row's pick is its value, so rows differing only in a
+/// pick the size name does not show stay apart.
 fn agrees(r: &Row, column: &str, value: f64) -> bool {
-    r.value(column).map(|v| v.number() == Some(value)).unwrap_or(false)
-        || r.choices(column).is_some_and(|ch| ch.iter().any(|v| v.number() == Some(value)))
+    match r.value(column) {
+        Ok(v) => v.number() == Some(value),
+        Err(_) => r.choices(column).is_some_and(|ch| ch.iter().any(|v| v.number() == Some(value))),
+    }
 }
 
 /// The families holding a row that agrees with an identity on its fields
