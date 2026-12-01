@@ -2,6 +2,25 @@
 
 ### Unreleased
 
+- **Civil: the parcel segment table writer** - `add_segment_table` writes
+  the `AECC_PARCEL_SEGMENT_TABLE` pair the corpus attests: the record
+  opens with the parcel segments' head, schema word and state word 0x27,
+  then carries the recorded body — bit-identical across the five
+  md5-distinct `Labels` drawings, one 2301-bit form for the
+  style-bearing area table and one 2307-bit form for its style-less
+  sibling, selected by the record's own mapped handle stream (style in
+  slot 2 and the sibling in slot 3, or the sibling in slot 4). The pair
+  writes mutual, the recorded lower-handle forward reference included.
+  Survey-5B's one member-row table (state 0x20, a different 2425-bit
+  body, one instance) and the two label families stay unwritten: their
+  bodies are per-record variable (218 distinct bodies across 581
+  `AECC_PARCEL_SEGMENT_LABEL` records; 40 across 80
+  `AECC_GENERAL_SEGMENT_LABEL` records, with the two Grading forms'
+  discriminator unmapped) — a typed writer would have to invent them.
+  The honest stop there is a create-capture runbook: draw one label
+  through the application, save, and diff the written body against the
+  corpus's stored forms.
+
 - **Civil: the segment label and parcel segment table records read** -
   The corpus's three untyped label-record families —
   `AECC_PARCEL_SEGMENT_LABEL`, `AECC_GENERAL_SEGMENT_LABEL`, and
@@ -13,9 +32,9 @@
   drawing's label collector styles; the table stores its table style, the
   table it pairs with, and its member rows). `segment_label` and
   `segment_table` decode all 672 corpus records (581 + 80 + 11 across 15
-  files); the classes are typed `CivilKind::Label`. The class body after
-  the state word is unmapped and read past, and no writer ships: the
-  family's written form is not attested (no fresh-create capture).
+  files); the classes are typed `CivilKind::Label`. The label class
+  bodies after the state word are unmapped and read past (the table's
+  recorded form is written by the entry above).
 
 - **Civil: the parcel-site containers' elevation-point tables read** - The
   site containers of the parcel drawings record their elevation-point
