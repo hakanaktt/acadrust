@@ -30,6 +30,7 @@ mod subassembly;
 mod tin;
 mod survey;
 mod parcel_segments;
+mod segment_labels;
 mod topology;
 mod view_frames;
 
@@ -50,6 +51,7 @@ pub use network::{PartField, PressurePipe, PressurePort};
 pub use parameters::{Parameter, ParameterValue};
 pub use profile::{CurveMinimumK, OffsetProfile, ProfileCriteria, ProfileLocking, ProfilePiece, ProfileViewFrame, Pvi};
 pub use parcel_segments::ParcelSegmentGeometry;
+pub use segment_labels::{SegmentLabel, SegmentLabelKind, SegmentTable};
 pub use sample_lines::{SampleLines, SampleLineVertices, SectionViewGroupPlot};
 pub use section::{MassHaulViewFrame, SectionGeometry, SectionViewFrame};
 pub use style::{DisplayComponent, Marker, ProfileViewAxisStyle, ProfileViewAxisTitle, ProfileViewGrid, ProfileViewGridLines, ProfileViewStyleSettings, ProfileViewTicks, ProfileViewTitle, ViewAxes, ViewAxis};
@@ -191,6 +193,21 @@ pub const ENTITY_CLASSES: &[(&str, &str, CivilKind)] = &[
     (
         "AECC_STATION_ELEVATION_LABEL",
         "AeccDbStaElevLabel",
+        CivilKind::Label,
+    ),
+    (
+        "AECC_PARCEL_SEGMENT_LABEL",
+        "AeccDbParcelSegmentLabel",
+        CivilKind::Label,
+    ),
+    (
+        "AECC_GENERAL_SEGMENT_LABEL",
+        "AeccDbGeneralLabel",
+        CivilKind::Label,
+    ),
+    (
+        "AECC_PARCEL_SEGMENT_TABLE",
+        "AeccDbParcelSegmentTable",
         CivilKind::Label,
     ),
 ];
@@ -1702,6 +1719,35 @@ impl ArchEntityData {
         let graphic = super::arch::decode::entity_graphic_data(self)?;
         let (data, start, end) = self.main_stream()?;
         parcel_segments::geometry(&data, start, end, &graphic)
+    }
+
+    /// What a segment label (`AECC_PARCEL_SEGMENT_LABEL` or
+    /// `AECC_GENERAL_SEGMENT_LABEL`) record maps — the entity it labels
+    /// and its style collectors; see
+    /// [`segment_labels::SegmentLabel`]. The record's class body after
+    /// its state word is unmapped and read past (see the
+    /// [module](segment_labels) notes).
+    pub fn segment_label(&self) -> Option<SegmentLabel> {
+        let kind = match self.dxf_name.as_str() {
+            "AECC_PARCEL_SEGMENT_LABEL" => SegmentLabelKind::ParcelSegment,
+            "AECC_GENERAL_SEGMENT_LABEL" => SegmentLabelKind::General,
+            _ => return None,
+        };
+        let handles = self.decode().handles;
+        let (data, start, end) = self.main_stream()?;
+        segment_labels::label(kind, data, start, end, &handles)
+    }
+
+    /// What a parcel segment table (`AECC_PARCEL_SEGMENT_TABLE`) record
+    /// maps — its table style, the table it pairs with, and its member
+    /// rows' references; see [`segment_labels::SegmentTable`].
+    pub fn segment_table(&self) -> Option<SegmentTable> {
+        if self.dxf_name != "AECC_PARCEL_SEGMENT_TABLE" {
+            return None;
+        }
+        let handles = self.decode().handles;
+        let (data, start, end) = self.main_stream()?;
+        segment_labels::table(data, start, end, &handles)
     }
 
     /// The edge id a parcel-segment record carries in its site container's

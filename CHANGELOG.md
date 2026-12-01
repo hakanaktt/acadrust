@@ -2,6 +2,21 @@
 
 ### Unreleased
 
+- **Civil: the segment label and parcel segment table records read** -
+  The corpus's three untyped label-record families —
+  `AECC_PARCEL_SEGMENT_LABEL`, `AECC_GENERAL_SEGMENT_LABEL`, and
+  `AECC_PARCEL_SEGMENT_TABLE` (the "PSL/PST/GSL" of the labeling round's
+  no-writer list) — now decode: all three open with the parcel segments'
+  head and schema word followed by a one-byte state word, and the record's
+  meaning lives in the handle stream (a label stores the entity it labels
+  — lot line, survey figure, or feature line — its own handle, and the
+  drawing's label collector styles; the table stores its table style, the
+  table it pairs with, and its member rows). `segment_label` and
+  `segment_table` decode all 672 corpus records (581 + 80 + 11 across 15
+  files); the classes are typed `CivilKind::Label`. The class body after
+  the state word is unmapped and read past, and no writer ships: the
+  family's written form is not attested (no fresh-create capture).
+
 - **Civil: the parcel-site containers' elevation-point tables read** - The
   site containers of the parcel drawings record their elevation-point
   table entries in the unmapped "form 15"; it is the parcel-site point
