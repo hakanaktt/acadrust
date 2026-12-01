@@ -6249,6 +6249,17 @@ fn polyline2d_points(poly: &crate::entities::Polyline2D) -> Vec<Vector3> {
 }
 
 pub(crate) fn tessellate_bulge(start: Vector3, end: Vector3, bulge: f64) -> Vec<Vector3> {
+    tessellate_bulge_stepped(start, end, bulge, 10.0, 128)
+}
+
+/// [`tessellate_bulge`] at `step_degrees` per segment, at most `max_steps`.
+pub(crate) fn tessellate_bulge_stepped(
+    start: Vector3,
+    end: Vector3,
+    bulge: f64,
+    step_degrees: f64,
+    max_steps: usize,
+) -> Vec<Vector3> {
     if bulge.abs() < 1e-10 {
         return vec![start, end];
     }
@@ -6273,7 +6284,7 @@ pub(crate) fn tessellate_bulge(start: Vector3, end: Vector3, bulge: f64) -> Vec<
     } else if bulge < 0.0 && sweep > 0.0 {
         sweep -= std::f64::consts::TAU;
     }
-    let steps = ((sweep.abs() / 10.0_f64.to_radians()).ceil() as usize).clamp(2, 128);
+    let steps = ((sweep.abs() / step_degrees.to_radians()).ceil() as usize).clamp(2, max_steps);
     (0..=steps)
         .map(|step| {
             let angle = start_angle + sweep * step as f64 / steps as f64;

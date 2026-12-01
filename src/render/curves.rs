@@ -262,7 +262,13 @@ pub(crate) fn path_ring(hatch: &Hatch, path: &crate::entities::BoundaryPath) -> 
                     let to = poly.vertices[(index + 1) % poly.vertices.len()];
                     let start = Vector3::new(from.x, from.y, hatch.elevation);
                     let end = Vector3::new(to.x, to.y, hatch.elevation);
-                    for sample in super::compile::tessellate_bulge(start, end, from.z) {
+                    for sample in super::compile::tessellate_bulge_stepped(
+                        start,
+                        end,
+                        from.z,
+                        HATCH_RING_STEP_DEGREES,
+                        HATCH_RING_MAX_STEPS,
+                    ) {
                         push_unique(&mut raw, sample);
                     }
                 }
@@ -341,8 +347,30 @@ fn arc_points_wcs(
     end: f64,
     closed: bool,
 ) -> Vec<Vector3> {
+    arc_points_stepped(center, axes, radius_x, radius_y, start, end, closed, 10.0, 128)
+}
+
+/// Hatch boundary rings flatten arcs at this step (degrees): the chord sags
+/// at most `r * (1 - cos 0.5°)`, about 0.004 % of the radius, so a solid fill
+/// follows the boundary as closely as its pattern lines, which end on the
+/// exact arc.
+const HATCH_RING_STEP_DEGREES: f64 = 1.0;
+const HATCH_RING_MAX_STEPS: usize = 720;
+
+#[allow(clippy::too_many_arguments)]
+fn arc_points_stepped(
+    center: Vector3,
+    axes: (Vector3, Vector3),
+    radius_x: f64,
+    radius_y: f64,
+    start: f64,
+    end: f64,
+    closed: bool,
+    step_degrees: f64,
+    max_steps: usize,
+) -> Vec<Vector3> {
     let sweep = end - start;
-    let steps = ((sweep.abs() / 10.0_f64.to_radians()).ceil() as usize).clamp(8, 128);
+    let steps = ((sweep.abs() / step_degrees.to_radians()).ceil() as usize).clamp(8, max_steps);
     let mut points = Vec::with_capacity(steps + 1);
     for step in 0..=steps {
         let angle = start + sweep * step as f64 / steps as f64;
@@ -368,7 +396,7 @@ fn arc_points_xy(
     end: f64,
     closed: bool,
 ) -> Vec<Vector2> {
-    let samples = arc_points_wcs(
+    let samples = arc_points_stepped(
         Vector3::new(center.x, center.y, 0.0),
         (
             Vector3::new(axis_x.x, axis_x.y, 0.0),
@@ -379,6 +407,8 @@ fn arc_points_xy(
         start,
         end,
         closed,
+        HATCH_RING_STEP_DEGREES,
+        HATCH_RING_MAX_STEPS,
     );
     samples
         .into_iter()
@@ -1639,6 +1669,24 @@ mod analytic_tests {
         assert!((crown - sampled).length() < 1e-4);
         assert!(crown.y.abs() > 4.0, "crown fell back to the chord");
         assert!((curve_length(&curve) - 5.0 * std::f64::consts::PI).abs() < 1e-6);
+    }
+
+    #[test]
+    fn hatch_ring_follows_a_bulged_circle_closely() {
+        let mut edge = crate::entities::PolylineEdge::new(Vec::new(), true);
+        edge.add_vertex(Vector2::new(-100.0, 0.0), 1.0);
+        edge.add_vertex(Vector2::new(100.0, 0.0), 1.0);
+        let mut path = crate::entities::BoundaryPath::new();
+        path.add_edge(crate::entities::BoundaryEdge::Polyline(edge));
+        let ring = path_ring(&Hatch::solid(), &path);
+        // Worst sagitta: the midpoint of each chord against the radius.
+        let worst = (0..ring.len())
+            .map(|i| {
+                let mid = (ring[i] + ring[(i + 1) % ring.len()]) * 0.5;
+                100.0 - (mid.x * mid.x + mid.y * mid.y).sqrt()
+            })
+            .fold(0.0_f64, f64::max);
+        assert!(worst < 0.01, "chord sags {worst} on a radius of 100");
     }
 
     #[test]
