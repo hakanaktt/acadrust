@@ -3,6 +3,7 @@
 #![cfg(feature = "import")]
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use acadrust::io::interchange::{
     read_file, write_file, Format, Material, MeshData, Node, ReadOptions, Scene, TriangleGroup,
@@ -10,14 +11,33 @@ use acadrust::io::interchange::{
 };
 
 fn temp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "acadrust-interchange-{}-{}",
-        name,
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
+    loop {
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "acadrust-interchange-{}-{}-{}",
+            name,
+            std::process::id(),
+            id
+        ));
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return dir,
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => panic!("failed to create {}: {err}", dir.display()),
+        }
+    }
+}
+
+#[test]
+fn temporary_directories_with_the_same_name_are_independent() {
+    let first = temp_dir("isolation");
+    let marker = first.join("marker");
+    std::fs::write(&marker, b"first").unwrap();
+    let second = temp_dir("isolation");
+    assert_ne!(first, second);
+    assert_eq!(std::fs::read(marker).unwrap(), b"first");
+    std::fs::remove_dir_all(first).unwrap();
+    std::fs::remove_dir_all(second).unwrap();
 }
 
 fn translation(x: f64, y: f64, z: f64) -> [f64; 16] {
