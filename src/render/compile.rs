@@ -2029,6 +2029,9 @@ impl Compiler<'_> {
                     );
                 }
             }
+            // A run without text shows nothing; a shape number has no
+            // TrueType glyph either.
+            PreparedLabel::TrueType(_) if label.text.is_empty() => {}
             PreparedLabel::TrueType(font) => {
                 self.note_memory_font(&font);
                 let anchor = world(
