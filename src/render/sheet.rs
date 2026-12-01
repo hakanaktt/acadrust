@@ -109,7 +109,8 @@ fn signed_area(polygon: &[Vector2]) -> f64 {
 /// Model space onto the sheet.
 ///
 /// `view_direction` points from the target toward the camera. Positive twist
-/// rotates the picture clockwise about that direction. `view_center` is the
+/// rotates the picture counterclockwise about that direction: a viewport
+/// twisted by `-a` shows a model text written at angle `a` horizontally. `view_center` is the
 /// display-coordinate point that lands on the viewport center. The projection
 /// is orthographic: a perspective flag does not foreshorten the window.
 pub(crate) fn model_to_paper(viewport: &Viewport) -> Transform {
@@ -123,7 +124,7 @@ pub(crate) fn model_to_paper(viewport: &Viewport) -> Transform {
     Transform::from_translation(-viewport.view_target)
         .then(&Transform::from_matrix(to_view))
         .then(&Transform::from_matrix(Matrix4::rotation_z(
-            -viewport.twist_angle,
+            viewport.twist_angle,
         )))
         .then(&Transform::from_translation(Vector3::new(
             -viewport.view_center.x,

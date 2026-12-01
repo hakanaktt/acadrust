@@ -65,10 +65,48 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         decorated_sources: Vec::new(),
         viewport_cull: None,
         model_viewports: 0,
+        current_viewport: None,
+        template_viewports: if sheet { template_viewports(doc, &block) } else { HashSet::new() },
         styles: StyleCache::default(),
     };
     compiler.walk_block(&block, &Frame::model(), &Transform::identity(), &[]);
     compiler.scene
+}
+
+/// Template viewports of the drawing views on sheet `block`. A drawing view
+/// has a border (`ViewBorder`) and two viewports with its rectangle: the
+/// active one, the real camera the border names, and a template looking at
+/// the source model from above. AutoCAD draws the active one only.
+fn template_viewports(doc: &CadDocument, block: &str) -> HashSet<Handle> {
+    let entities: Vec<&EntityType> = doc.entities_in_block(block).collect();
+    let borders: Vec<&crate::entities::ViewBorder> = entities
+        .iter()
+        .filter_map(|entity| match entity {
+            EntityType::ViewBorder(border) => Some(border),
+            _ => None,
+        })
+        .collect();
+    if borders.is_empty() {
+        return HashSet::new();
+    }
+    let close = |a: f64, b: f64| (a - b).abs() <= 1e-6 * (1.0 + a.abs().max(b.abs()));
+    entities
+        .iter()
+        .filter_map(|entity| match entity {
+            EntityType::Viewport(viewport) => Some(viewport),
+            _ => None,
+        })
+        .filter(|viewport| {
+            borders.iter().any(|border| {
+                border.active_viewport != viewport.common.handle
+                    && close(border.max[0] - border.min[0], viewport.width)
+                    && close(border.max[1] - border.min[1], viewport.height)
+                    && close((border.min[0] + border.max[0]) / 2.0, viewport.center.x)
+                    && close((border.min[1] + border.max[1]) / 2.0, viewport.center.y)
+            })
+        })
+        .map(|viewport| viewport.common.handle)
+        .collect()
 }
 
 fn blank_scene(
@@ -145,6 +183,11 @@ struct Compiler<'a> {
     /// Model viewports drawn so far. The first one walks model space whole:
     /// measuring costs one walk, which only pays off from the second viewport.
     model_viewports: usize,
+    /// Handle of the viewport whose model view is being drawn.
+    current_viewport: Option<Handle>,
+    /// Template viewports of the drawing views of the sheet: drawn by
+    /// AutoCAD only through the active viewport their border names.
+    template_viewports: HashSet<Handle>,
     /// Resolved styles shared by the primitives that use them.
     styles: StyleCache,
 }
@@ -317,6 +360,7 @@ impl Compiler<'_> {
         }
         let handles = self.ordered_handles(record);
         let cull = path.is_empty() && key == "*model_space";
+        let top_model = path.is_empty() && key == "*model_space";
         for handle in handles {
             if cull && self.outside_viewport(handle) {
                 continue;
@@ -324,6 +368,9 @@ impl Compiler<'_> {
             let Some(entity) = self.doc.get_entity(handle) else {
                 continue;
             };
+            if top_model && !self.shows_drawing_view(entity) {
+                continue;
+            }
             self.draw(entity, frame, transform, path);
         }
         self.stack.remove(&key);
@@ -348,6 +395,32 @@ impl Compiler<'_> {
             });
         }
         true
+    }
+
+    /// A drawing view (an insert of model documentation, `view_rep_handle`)
+    /// shows only through the viewport it names: neither in model space nor
+    /// through another viewport. Model space reports it as skipped.
+    fn shows_drawing_view(&mut self, entity: &EntityType) -> bool {
+        let EntityType::Insert(insert) = entity else {
+            return true;
+        };
+        let Some(view) = insert.view_rep_handle.filter(|handle| !handle.is_null()) else {
+            return true;
+        };
+        if self.current_viewport == Some(view) {
+            return true;
+        }
+        if !self.sheet {
+            self.scene.skipped.push(SkippedEntity {
+                kind: "Insert".to_string(),
+                reason: "drawing view shows only in its layout viewport".to_string(),
+                source: EntityRef {
+                    handle: insert.common.handle,
+                    insert_path: Vec::new(),
+                },
+            });
+        }
+        false
     }
 
     /// `true` when the viewport being drawn cannot show `handle`, a top-level
@@ -670,7 +743,9 @@ impl Compiler<'_> {
         transform: &Transform,
         path: &[crate::types::Handle],
     ) {
-        if entity.common().invisible {
+        // An invisible viewport hides its frame only: a drawing view's
+        // viewport is invisible and still shows its view.
+        if entity.common().invisible && !(self.sheet && matches!(entity, EntityType::Viewport(_))) {
             return;
         }
         let source = EntityRef {
@@ -1237,6 +1312,14 @@ impl Compiler<'_> {
             });
             return;
         }
+        if self.template_viewports.contains(&viewport.common.handle) {
+            self.scene.skipped.push(SkippedEntity {
+                kind: "Viewport".to_string(),
+                reason: "template viewport of a drawing view".to_string(),
+                source,
+            });
+            return;
+        }
         if !super::sheet::viewport_shows_model(viewport) {
             let reason = if viewport.id == 1 {
                 "paper-space viewport"
@@ -1255,7 +1338,7 @@ impl Compiler<'_> {
         let custom = self.boundary_polygon(viewport.clip_boundary_handle);
         let rect = super::sheet::viewport_rectangle(viewport);
         let clip = super::sheet::map_polygon(transform, custom.as_deref().unwrap_or(&rect));
-        let border = custom.is_none().then_some(rect);
+        let border = (custom.is_none() && !viewport.common.invisible).then_some(rect);
         let center_z = viewport.center.z;
         let to_paper = super::sheet::model_to_paper(viewport).then(transform);
         let saved_scale = self.pattern_scale;
@@ -1302,7 +1385,9 @@ impl Compiler<'_> {
                 });
             }
         }
+        let saved_viewport = self.current_viewport.replace(viewport.common.handle);
         self.walk_block("*Model_Space", &Frame::model(), &to_paper, &[]);
+        self.current_viewport = saved_viewport;
         self.model_viewports += 1;
         self.viewport_cull = saved_cull;
         self.pattern_scale = saved_scale;
