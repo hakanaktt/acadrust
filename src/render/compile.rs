@@ -189,6 +189,17 @@ fn translate_boundary(path: &mut crate::entities::BoundaryPath, offset: Vector2)
     }
 }
 
+/// An external reference whose content is not in this drawing. A block that
+/// still names an xref file (a bound or detached reference keeps its path)
+/// but holds its own entities is ordinary content and is drawn.
+fn is_unresolved_xref(record: &crate::tables::BlockRecord) -> bool {
+    (record.flags.is_xref
+        || record.flags.is_xref_overlay
+        || record.flags.is_external
+        || !record.xref_path.is_empty())
+        && record.entity_handles.is_empty()
+}
+
 fn blank_scene(
     doc: &CadDocument,
     options: &CompileOptions,
@@ -427,11 +438,7 @@ impl Compiler<'_> {
         let Some(record) = self.doc.block_records.get(name) else {
             return;
         };
-        if record.flags.is_xref
-            || record.flags.is_xref_overlay
-            || record.flags.is_external
-            || !record.xref_path.is_empty()
-        {
+        if is_unresolved_xref(record) {
             return;
         }
         let key = name.to_ascii_lowercase();
@@ -1753,11 +1760,7 @@ impl Compiler<'_> {
             });
             return;
         };
-        if record.flags.is_xref
-            || record.flags.is_xref_overlay
-            || record.flags.is_external
-            || !record.xref_path.is_empty()
-        {
+        if is_unresolved_xref(record) {
             self.scene.skipped.push(SkippedEntity {
                 kind: "Insert".to_string(),
                 reason: "unresolved xref".to_string(),
@@ -2229,11 +2232,7 @@ impl Compiler<'_> {
         if record.entity_handles.is_empty() {
             return false;
         }
-        if record.flags.is_xref
-            || record.flags.is_xref_overlay
-            || record.flags.is_external
-            || !record.xref_path.is_empty()
-        {
+        if is_unresolved_xref(record) {
             return false;
         }
         let key = block_name.to_ascii_lowercase();
