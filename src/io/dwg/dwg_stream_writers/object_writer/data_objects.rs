@@ -81,7 +81,16 @@ impl<'a> DwgObjectWriter<'a> {
                     if self.version.r2013_plus(self.dxf_version) {
                         self.writer.write_bit_short(reference.reserved);
                     } else {
-                        self.writer.write_bit(reference.reserved != 0);
+                        // Below R2013 the bit is always 1: AutoCAD and the
+                        // reference application write it set (the #439
+                        // specimen and an ODA-written R2010 save), and a
+                        // clear bit makes the reference application reject
+                        // the record ("Object improperly read:
+                        // <AcDbBreakData>"). It is not the model's
+                        // `reserved` field: an R2013+ source stores a BS
+                        // that reads 0, and the version change must still
+                        // write 1.
+                        self.writer.write_bit(true);
                     }
                     self.writer.write_bit_long(reference.reference_type);
                     self.writer.write_bit_short(reference.flags);
