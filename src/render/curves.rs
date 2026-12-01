@@ -590,7 +590,9 @@ pub(crate) fn map_curve(curve: Curve, map: &impl Fn(Vector3) -> Vector3) -> Curv
 pub(crate) fn curve_length(curve: &Curve) -> f64 {
     match curve {
         Curve::Line { start, end } => (*end - *start).length(),
-        Curve::Elliptic { u, v, sweep, .. } => elliptic_length(*u, *v, sweep),
+        Curve::Elliptic {
+            u, v, start, sweep, ..
+        } => elliptic_length(*u, *v, *start, *sweep),
         Curve::Cubic {
             p0,
             p1,
@@ -757,21 +759,24 @@ fn elliptic_speed(u: Vector3, v: Vector3, t: f64) -> f64 {
     (u * -sin + v * cos).length()
 }
 
-fn elliptic_length(u: Vector3, v: Vector3, sweep: &f64) -> f64 {
-    let start_speed = elliptic_speed(u, v, 0.0);
-    let mid_speed = elliptic_speed(u, v, sweep * 0.5);
-    if (start_speed - mid_speed).abs() <= 1e-6 * start_speed.max(1.0) {
-        return start_speed * sweep.abs();
+/// Arc length of `center + u cos t + v sin t` for `t` in
+/// `[start, start + sweep]`.
+fn elliptic_length(u: Vector3, v: Vector3, start: f64, sweep: f64) -> f64 {
+    // A circle (`u` and `v` orthogonal and of one length) has a constant speed.
+    let (uu, vv, uv) = (u.dot(&u), v.dot(&v), u.dot(&v));
+    let scale = (uu + vv).max(1e-300);
+    if (uu - vv).abs() <= 1e-9 * scale && uv.abs() <= 1e-9 * scale {
+        return uu.sqrt() * sweep.abs();
     }
-    let steps = 16;
-    let mut acc = 0.0;
-    let mut previous = start_speed;
-    for step in 1..=steps {
-        let speed = elliptic_speed(u, v, sweep * step as f64 / steps as f64);
-        acc += (previous + speed) * 0.5;
-        previous = speed;
+    // Simpson's rule, on an even number of intervals of at most 1/64 turn.
+    let steps = 2 * ((sweep.abs() * 32.0 / TAU).ceil() as usize).max(1);
+    let h = sweep / steps as f64;
+    let mut acc = elliptic_speed(u, v, start) + elliptic_speed(u, v, start + sweep);
+    for step in 1..steps {
+        let weight = if step % 2 == 1 { 4.0 } else { 2.0 };
+        acc += weight * elliptic_speed(u, v, start + h * step as f64);
     }
-    acc * sweep.abs() / steps as f64
+    (acc * h / 3.0).abs()
 }
 
 fn elliptic_parameter_at(u: Vector3, v: Vector3, start: f64, sweep: f64, fraction: f64) -> f64 {
@@ -782,12 +787,12 @@ fn elliptic_parameter_at(u: Vector3, v: Vector3, start: f64, sweep: f64, fractio
     if fraction >= 1.0 {
         return start + sweep;
     }
-    let target = elliptic_length(u, v, &sweep) * fraction;
+    let target = elliptic_length(u, v, start, sweep) * fraction;
     let mut low = 0.0;
     let mut high = 1.0;
     for _ in 0..24 {
         let mid = (low + high) * 0.5;
-        let length = elliptic_length(u, v, &(sweep * mid));
+        let length = elliptic_length(u, v, start, sweep * mid);
         if length < target {
             low = mid;
         } else {
