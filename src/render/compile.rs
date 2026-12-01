@@ -4933,7 +4933,7 @@ fn clip_triangles(image: &crate::entities::RasterImage) -> (Vec<Vector3>, Vec<[f
     } else {
         Vec::new()
     };
-    let indices = earcutr::earcut(&flat, &holes, 2).unwrap_or_default();
+    let indices = crate::render::earcut(&flat, &holes);
     let mut triangles = Vec::new();
     let mut uvs = Vec::new();
     for index in indices {
@@ -5517,11 +5517,11 @@ fn wipeout_triangles(wipeout: &crate::entities::Wipeout) -> Vec<Vector3> {
         flat.extend([point.x, point.y]);
     }
     let indices = if wipeout.clip_mode == crate::entities::WipeoutClipMode::Inside {
-        earcutr::earcut(&flat, &[hole_start], 2).unwrap_or_default()
+        crate::render::earcut(&flat, &[hole_start])
     } else {
         let mut clipped = Vec::new();
         let hole_flat: Vec<f64> = hole.iter().flat_map(|point| [point.x, point.y]).collect();
-        let indices = earcutr::earcut(&hole_flat, &[], 2).unwrap_or_default();
+        let indices = crate::render::earcut(&hole_flat, &[]);
         for index in indices {
             if let Some(point) = hole.get(index) {
                 clipped.push(*point);

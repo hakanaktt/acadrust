@@ -118,7 +118,7 @@ fn triangulate(outer: &[V], holes: &[&[V]]) -> Vec<V> {
             data.push(point.y);
         }
     }
-    let indices = earcutr::earcut(&data, &hole_indices, 2).unwrap_or_default();
+    let indices = crate::render::earcut(&data, &hole_indices);
     let z = outer[0].z;
     indices
         .into_iter()
@@ -280,4 +280,39 @@ fn contains(ring: &[V], point: Vector2) -> bool {
         previous = current;
     }
     inside
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    /// One outer ring and 428 holes, 470 pairs of which overlap, 1 782
+    /// vertices in all. `earcutr` spent about 21 s on it and returned 914
+    /// triangles; `earcut` returns all of them in well under a second.
+    #[test]
+    fn overlapping_holes_triangulate_fast_and_completely() {
+        type Ring = Vec<[f64; 2]>;
+        let (outer, holes): (Ring, Vec<Ring>) =
+            serde_json::from_str(include_str!("../../tests/data/hatch_428_overlapping_holes.json"))
+                .unwrap();
+        assert_eq!(holes.len(), 428);
+        assert_eq!(outer.len() + holes.iter().map(Vec::len).sum::<usize>(), 1_782);
+
+        let ring = |points: &Ring| -> Vec<V> {
+            points.iter().map(|p| V { x: p[0], y: p[1], z: 0.0 }).collect()
+        };
+        let outer = ring(&outer);
+        let holes: Vec<Vec<V>> = holes.iter().map(ring).collect();
+        let hole_refs: Vec<&[V]> = holes.iter().map(Vec::as_slice).collect();
+
+        let start = Instant::now();
+        let vertices = triangulate(&outer, &hole_refs);
+        let elapsed = start.elapsed();
+        let triangles = vertices.len() / 3;
+        eprintln!("{triangles} triangles in {elapsed:?}");
+
+        assert!(elapsed.as_secs_f64() < 1.0, "triangulation too slow: {elapsed:?}");
+        assert_eq!(triangles, 2_509, "incomplete triangulation");
+    }
 }
