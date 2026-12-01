@@ -110,6 +110,17 @@ pub struct Fill {
     /// When set, the triangles are only the fallback mesh. The GPU evaluates
     /// this surface analytically, so zoomed silhouettes stay smooth.
     pub analytic: Option<CurvedSurface>,
+    /// Emission rank of the entity that produced this primitive: the value of a
+    /// counter of the compiler, taken each time it starts drawing an entity (each
+    /// entity nested in an INSERT has its own). Primitives of different kinds
+    /// share the counter, so sorting every list by `order` gives the drawing
+    /// sequence; a wipeout masks what has a lower rank. Ranks start at 1.
+    ///
+    /// All primitives of one entity share its rank, including the parts of an
+    /// exploded MTEXT or MLEADER text. Exceptions that take their own rank,
+    /// like an INSERT's children: each entity of the anonymous block of a
+    /// dimension, and the border of a viewport (drawn after its content).
+    pub order: u32,
 }
 
 /// Analytic piece drawn instead of the chord samples in [`Stroke::points`].
@@ -153,6 +164,17 @@ pub struct Stroke {
     pub path: DrawPath,
     /// Analytic geometry. Empty means `points` are straight segments.
     pub curves: Vec<Curve>,
+    /// Emission rank of the entity that produced this primitive: the value of a
+    /// counter of the compiler, taken each time it starts drawing an entity (each
+    /// entity nested in an INSERT has its own). Primitives of different kinds
+    /// share the counter, so sorting every list by `order` gives the drawing
+    /// sequence; a wipeout masks what has a lower rank. Ranks start at 1.
+    ///
+    /// All primitives of one entity share its rank, including the parts of an
+    /// exploded MTEXT or MLEADER text. Exceptions that take their own rank,
+    /// like an INSERT's children: each entity of the anonymous block of a
+    /// dimension, and the border of a viewport (drawn after its content).
+    pub order: u32,
 }
 
 /// A graphical entity that does not yet have its dedicated arm.
@@ -198,6 +220,17 @@ pub struct GlyphRun {
     pub aci7: bool,
     pub opacity: f32,
     pub source: EntityRef,
+    /// Emission rank of the entity that produced this primitive: the value of a
+    /// counter of the compiler, taken each time it starts drawing an entity (each
+    /// entity nested in an INSERT has its own). Primitives of different kinds
+    /// share the counter, so sorting every list by `order` gives the drawing
+    /// sequence; a wipeout masks what has a lower rank. Ranks start at 1.
+    ///
+    /// All primitives of one entity share its rank, including the parts of an
+    /// exploded MTEXT or MLEADER text. Exceptions that take their own rank,
+    /// like an INSERT's children: each entity of the anonymous block of a
+    /// dimension, and the border of a viewport (drawn after its content).
+    pub order: u32,
 }
 
 /// A decoded raster placed on a quad, or on the clip polygon's triangles.
@@ -211,6 +244,17 @@ pub struct Picture {
     pub height: u32,
     pub opacity: f32,
     pub source: EntityRef,
+    /// Emission rank of the entity that produced this primitive: the value of a
+    /// counter of the compiler, taken each time it starts drawing an entity (each
+    /// entity nested in an INSERT has its own). Primitives of different kinds
+    /// share the counter, so sorting every list by `order` gives the drawing
+    /// sequence; a wipeout masks what has a lower rank. Ranks start at 1.
+    ///
+    /// All primitives of one entity share its rank, including the parts of an
+    /// exploded MTEXT or MLEADER text. Exceptions that take their own rank,
+    /// like an INSERT's children: each entity of the anonymous block of a
+    /// dimension, and the border of a viewport (drawn after its content).
+    pub order: u32,
 }
 
 /// Camera-independent display list.
