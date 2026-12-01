@@ -4881,3 +4881,354 @@ fn entity_ref_clone_shares_insert_path() {
     assert_eq!(copy.selection_handle(), Handle::new(0x10));
     assert!(copy.selected_by(Handle::new(0x30)));
 }
+
+// A block's linetype is generated in block space: inserted at scale `s`, the
+// dashes, gaps and marks of its entities all grow by `s` together.
+
+/// A block named `name` holding one line from x = 0 to `length` drawn with
+/// `linetype`, inserted at the origin at uniform `scale`. Returns the line.
+fn insert_patterned_line(
+    doc: &mut CadDocument,
+    name: &str,
+    linetype: &str,
+    length: f64,
+    scale: f64,
+) -> Handle {
+    let mut line = Line::from_coords(0.0, 0.0, 0.0, length, 0.0, 0.0);
+    line.common.linetype = linetype.to_string();
+    let (_, handle) = add_block_patterned_line(doc, name, line);
+    doc.add_entity(EntityType::Insert(
+        Insert::new(name, Vector3::ZERO).with_uniform_scale(scale),
+    ))
+    .unwrap();
+    handle
+}
+
+/// A block named `name` holding `line`. Returns the block and line handles.
+fn add_block_patterned_line(doc: &mut CadDocument, name: &str, line: Line) -> (Handle, Handle) {
+    let mut record = BlockRecord::new(name);
+    let block = doc.allocate_handle();
+    record.set_handle(block);
+    doc.block_records.add(record).unwrap();
+    let mut line = line;
+    line.common.owner_handle = block;
+    let handle = doc.add_entity(EntityType::Line(line)).unwrap();
+    (block, handle)
+}
+
+/// Lengths of the dash strokes of `handle`: the strokes that lie on y = 0.
+fn dash_lengths(scene: &super::Scene, handle: Handle, scale: f64) -> Vec<f64> {
+    scene
+        .strokes
+        .iter()
+        .filter(|stroke| stroke.source.handle == handle && !stroke.dot)
+        .filter(|stroke| stroke.points.iter().all(|p| p.y.abs() <= 1e-9 * scale))
+        .map(|stroke| super::dash::polyline_length(&stroke.points))
+        .collect()
+}
+
+#[test]
+fn dashes_in_a_scaled_insert_scale_with_it() {
+    for scale in [1.0, 1000.0] {
+        let mut doc = doc();
+        add_dashed(&mut doc);
+        let line = insert_patterned_line(&mut doc, "DASHES", "DASHED", 4.0, scale);
+        let scene = compile(&doc, &CompileOptions::default());
+        let dashes = dash_lengths(&scene, line, scale);
+        assert_eq!(dashes.len(), 2, "scale {scale}: {} dashes", dashes.len());
+        for dash in dashes {
+            assert!((dash - scale).abs() < 1e-6 * scale, "scale {scale}: dash {dash}");
+        }
+    }
+}
+
+#[test]
+fn dashes_in_nested_and_mirrored_inserts_scale_with_them() {
+    let mut doc = doc();
+    add_dashed(&mut doc);
+    let mut line = Line::from_coords(0.0, 0.0, 0.0, 4.0, 0.0, 0.0);
+    line.common.linetype = "DASHED".to_string();
+    let (_, line) = add_block_patterned_line(&mut doc, "INNER", line);
+    let mut outer = BlockRecord::new("OUTER");
+    let outer_handle = doc.allocate_handle();
+    outer.set_handle(outer_handle);
+    doc.block_records.add(outer).unwrap();
+    let mut nested = Insert::new("INNER", Vector3::ZERO).with_scale(-10.0, 10.0, 10.0);
+    nested.common.owner_handle = outer_handle;
+    doc.add_entity(EntityType::Insert(nested)).unwrap();
+    doc.add_entity(EntityType::Insert(
+        Insert::new("OUTER", Vector3::ZERO).with_uniform_scale(100.0),
+    ))
+    .unwrap();
+
+    let scene = compile(&doc, &CompileOptions::default());
+    let dashes = dash_lengths(&scene, line, 1000.0);
+    assert_eq!(dashes.len(), 2, "{} dashes", dashes.len());
+    for dash in dashes {
+        assert!((dash - 1000.0).abs() < 1e-3, "dash {dash}");
+    }
+}
+
+#[test]
+fn patterned_stroke_in_a_scaled_insert_carries_the_scaled_pattern() {
+    for scale in [1.0, 1000.0] {
+        let mut doc = doc();
+        add_dashed(&mut doc);
+        let line = insert_patterned_line(&mut doc, "DASHES", "DASHED", 4.0, scale);
+        let scene = compile(&doc, &pattern_mode());
+        let strokes: Vec<_> = scene
+            .strokes
+            .iter()
+            .filter(|stroke| stroke.source.handle == line)
+            .collect();
+        assert_eq!(strokes.len(), 1, "scale {scale}");
+        let pattern = strokes[0].pattern.as_deref().expect("a patterned stroke");
+        let elements = &scene.patterns[pattern.pattern as usize];
+        assert_eq!(elements.len(), 2, "scale {scale}: {elements:?}");
+        assert!((elements[0] - scale).abs() < 1e-6 * scale, "{elements:?}");
+        assert!((elements[1] + scale).abs() < 1e-6 * scale, "{elements:?}");
+        let spans = pattern_spans(&scene, strokes[0]);
+        assert_eq!(spans.len(), 2, "scale {scale}: {spans:?}");
+        for (start, end) in spans {
+            assert!(((end - start) - scale).abs() < 1e-6 * scale, "{start}..{end}");
+        }
+    }
+}
+
+#[test]
+fn complex_linetype_in_a_scaled_insert_scales_dashes_and_marks_together() {
+    let dir = std::env::temp_dir().join("acadrust-render-insert-complex");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("mini.shp"),
+        "*0,4,TEST\n6,2,0,0\n*65,12,A\n1,8,(4,6),8,(4,-6),2,8,(2,0),0\n",
+    )
+    .unwrap();
+    // (dash length, mark height) at each scale.
+    let mut measured = Vec::new();
+    for scale in [1.0, 1000.0] {
+        let mut doc = doc();
+        doc.text_styles.get_mut("Standard").unwrap().font_file = "mini".to_string();
+        let mut gap = LineTypeElement::space(4.0);
+        gap.complex = Some(crate::tables::LineTypeComplexData {
+            content: crate::tables::LineTypeComplexContent::Text {
+                text: "A".to_string(),
+            },
+            scale: 6.0,
+            ..crate::tables::LineTypeComplexData::default()
+        });
+        add_linetype(&mut doc, "GAS", vec![LineTypeElement::dash(4.0), gap]);
+        let line = insert_patterned_line(&mut doc, "GASLINE", "GAS", 24.0, scale);
+        let mut options = CompileOptions::default();
+        options.font_dirs.push(dir.clone());
+        let scene = compile(&doc, &options);
+        let dashes = dash_lengths(&scene, line, scale);
+        assert_eq!(dashes.len(), 3, "scale {scale}: {} dashes", dashes.len());
+        let height = scene
+            .strokes
+            .iter()
+            .filter(|stroke| stroke.source.handle == line)
+            .flat_map(|stroke| &stroke.points)
+            .map(|point| point.y)
+            .fold(0.0_f64, f64::max);
+        assert!(height > 0.0, "scale {scale}: no mark drawn");
+        measured.push((dashes[0], height));
+    }
+    let (dash_1, height_1) = measured[0];
+    let (dash_k, height_k) = measured[1];
+    assert!((dash_1 - 4.0).abs() < 1e-6, "dash at scale 1: {dash_1}");
+    assert!(
+        (dash_k / dash_1 - 1000.0).abs() < 1e-3,
+        "dash grew {}x",
+        dash_k / dash_1
+    );
+    assert!(
+        (height_k / height_1 - 1000.0).abs() < 1e-3,
+        "mark grew {}x",
+        height_k / height_1
+    );
+}
+
+/// The shape file of the complex linetype tests: a text mark "A" 6 high.
+fn mini_shape_dir(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(name);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("mini.shp"),
+        "*0,4,TEST\n6,2,0,0\n*65,12,A\n1,8,(4,6),8,(4,-6),2,8,(2,0),0\n",
+    )
+    .unwrap();
+    dir
+}
+
+#[test]
+fn insert_scale_does_not_leak_to_what_is_drawn_after_it() {
+    let mut doc = doc();
+    add_dashed(&mut doc);
+    let mut line = Line::from_coords(0.0, 0.0, 0.0, 4.0, 0.0, 0.0);
+    line.common.linetype = "DASHED".to_string();
+    let (_, inner) = add_block_patterned_line(&mut doc, "DASHES", line);
+    doc.add_entity(EntityType::Insert(
+        Insert::new("DASHES", Vector3::ZERO).with_uniform_scale(1000.0),
+    ))
+    .unwrap();
+    // Drawn after the big insert: a sibling insert at scale 1 and a model line.
+    let sibling = doc
+        .add_entity(EntityType::Insert(Insert::new(
+            "DASHES",
+            Vector3::new(0.0, -10.0, 0.0),
+        )))
+        .unwrap();
+    let mut after = Line::from_coords(0.0, -20.0, 0.0, 4.0, -20.0, 0.0);
+    after.common.linetype = "DASHED".to_string();
+    let after = doc.add_entity(EntityType::Line(after)).unwrap();
+
+    let scene = compile(&doc, &CompileOptions::default());
+    let lengths = |keep: &dyn Fn(&super::Stroke) -> bool| -> Vec<f64> {
+        scene
+            .strokes
+            .iter()
+            .filter(|stroke| !stroke.dot && keep(stroke))
+            .map(|stroke| super::dash::polyline_length(&stroke.points))
+            .collect()
+    };
+    let big = lengths(&|s| s.source.handle == inner && s.source.insert_path.first() != Some(&sibling));
+    let small = lengths(&|s| s.source.handle == inner && s.source.insert_path.first() == Some(&sibling));
+    let model = lengths(&|s| s.source.handle == after);
+    assert_eq!(big.len(), 2, "{big:?}");
+    assert!(big.iter().all(|dash| (dash - 1000.0).abs() < 1e-6), "{big:?}");
+    for dashes in [&small, &model] {
+        assert_eq!(dashes.len(), 2, "{dashes:?}");
+        assert!(dashes.iter().all(|dash| (dash - 1.0).abs() < 1e-9), "{dashes:?}");
+    }
+}
+
+#[test]
+fn attributes_of_a_scaled_insert_keep_their_own_size() {
+    // Attributes live in the space of the insert's owner: the insert scale
+    // reaches neither their text nor the linetype of anything drawn with it.
+    let dir = mini_shape_dir("acadrust-render-insert-attribute");
+    let mut doc = doc();
+    doc.text_styles.get_mut("Standard").unwrap().font_file = "mini".to_string();
+    add_dashed(&mut doc);
+    let mut line = Line::from_coords(0.0, 0.0, 0.0, 4.0, 0.0, 0.0);
+    line.common.linetype = "DASHED".to_string();
+    add_block_patterned_line(&mut doc, "TAGGED", line);
+    let mut attribute = crate::entities::AttributeEntity::new("TAG".to_string(), "A".to_string());
+    attribute.insertion_point = Vector3::new(0.0, 100.0, 0.0);
+    attribute.height = 6.0;
+    attribute.common.handle = doc.allocate_handle();
+    let tag = attribute.common.handle;
+    let mut insert = Insert::new("TAGGED", Vector3::ZERO).with_uniform_scale(1000.0);
+    insert.attributes.push(attribute);
+    doc.add_entity(EntityType::Insert(insert)).unwrap();
+    let mut options = CompileOptions::default();
+    options.font_dirs.push(dir);
+    let scene = compile(&doc, &options);
+    let ys: Vec<f64> = scene
+        .strokes
+        .iter()
+        .filter(|stroke| stroke.source.handle == tag)
+        .flat_map(|stroke| stroke.points.iter().map(|p| p.y))
+        .collect();
+    assert!(!ys.is_empty(), "the attribute draws");
+    let span = ys.iter().cloned().fold(f64::MIN, f64::max) - ys.iter().cloned().fold(f64::MAX, f64::min);
+    assert!((span - 6.0).abs() < 1e-6, "attribute text is {span} high");
+}
+
+#[test]
+fn every_minsert_cell_scales_its_dashes_once() {
+    let mut doc = doc();
+    add_dashed(&mut doc);
+    let mut line = Line::from_coords(0.0, 0.0, 0.0, 4.0, 0.0, 0.0);
+    line.common.linetype = "DASHED".to_string();
+    let (_, inner) = add_block_patterned_line(&mut doc, "CELL", line);
+    let mut insert = Insert::new("CELL", Vector3::ZERO).with_uniform_scale(1000.0);
+    insert.column_count = 3;
+    insert.row_count = 2;
+    insert.column_spacing = 10_000.0;
+    insert.row_spacing = 10_000.0;
+    doc.add_entity(EntityType::Insert(insert)).unwrap();
+    let scene = compile(&doc, &CompileOptions::default());
+    let dashes: Vec<f64> = scene
+        .strokes
+        .iter()
+        .filter(|stroke| stroke.source.handle == inner && !stroke.dot)
+        .map(|stroke| super::dash::polyline_length(&stroke.points))
+        .collect();
+    assert_eq!(dashes.len(), 6 * 2, "{} dashes", dashes.len());
+    assert!(dashes.iter().all(|dash| (dash - 1000.0).abs() < 1e-6), "{dashes:?}");
+}
+
+#[test]
+fn complex_linetype_mark_offset_scales_with_the_insert() {
+    let dir = mini_shape_dir("acadrust-render-insert-offset");
+    // (lowest, highest) y of the mark strokes at each scale.
+    let mut measured = Vec::new();
+    for scale in [1.0, 1000.0] {
+        let mut doc = doc();
+        doc.text_styles.get_mut("Standard").unwrap().font_file = "mini".to_string();
+        let mut gap = LineTypeElement::space(4.0);
+        gap.complex = Some(crate::tables::LineTypeComplexData {
+            content: crate::tables::LineTypeComplexContent::Text {
+                text: "A".to_string(),
+            },
+            scale: 6.0,
+            offset: [0.0, 10.0],
+            ..crate::tables::LineTypeComplexData::default()
+        });
+        add_linetype(&mut doc, "RAISED", vec![LineTypeElement::dash(4.0), gap]);
+        let line = insert_patterned_line(&mut doc, "RAISED", "RAISED", 24.0, scale);
+        let mut options = CompileOptions::default();
+        options.font_dirs.push(dir.clone());
+        let scene = compile(&doc, &options);
+        let ys: Vec<f64> = scene
+            .strokes
+            .iter()
+            .filter(|stroke| stroke.source.handle == line)
+            .filter(|stroke| stroke.points.iter().any(|p| p.y.abs() > 1e-9 * scale))
+            .flat_map(|stroke| stroke.points.iter().map(|p| p.y))
+            .collect();
+        assert!(!ys.is_empty(), "scale {scale}: no mark drawn");
+        let low = ys.iter().cloned().fold(f64::MAX, f64::min);
+        let high = ys.iter().cloned().fold(f64::MIN, f64::max);
+        assert!(low > 0.0, "scale {scale}: the mark is not lifted off the line ({low})");
+        measured.push((low, high));
+    }
+    let ((low_1, high_1), (low_k, high_k)) = (measured[0], measured[1]);
+    assert!((low_k / low_1 - 1000.0).abs() < 1e-3, "bottom grew {}x", low_k / low_1);
+    assert!((high_k / high_1 - 1000.0).abs() < 1e-3, "top grew {}x", high_k / high_1);
+}
+
+#[test]
+fn viewport_of_a_scaled_insert_applies_each_scale_once() {
+    // A 40-long dashed line in a block inserted at 1000 (40 000 in model
+    // space), seen at 1/1000 in a viewport (40 on paper). With PSLTSCALE the
+    // pattern is sized on paper: LTSCALE 0.01 x insert 1000 = dashes of 10.
+    // Without, in model units: LTSCALE 1 x insert 1000 = 1000 in model space,
+    // 1 on paper.
+    for (psltscale, ltscale, paper_dash) in [(true, 0.01, 10.0), (false, 1.0, 1.0)] {
+        let mut doc = doc();
+        doc.header.paper_space_linetype_scaling = psltscale;
+        doc.header.linetype_scale = ltscale;
+        add_dashed(&mut doc);
+        let line = insert_patterned_line(&mut doc, "LONG", "DASHED", 40.0, 1000.0);
+        let mut viewport = model_window(Vector3::new(25.0, 5.0, 0.0), 50.0, 10.0, 10_000.0);
+        viewport.view_center = Vector3::new(20_000.0, 0.0, 0.0);
+        doc.add_entity_to_layout(EntityType::Viewport(Box::new(viewport)), "Layout1")
+            .unwrap();
+        let scene = compile(&doc, &layout("Layout1"));
+        let dashes: Vec<f64> = scene
+            .strokes
+            .iter()
+            .filter(|stroke| stroke.source.handle == line && !stroke.dot)
+            .map(|stroke| super::dash::polyline_length(&stroke.points))
+            .collect();
+        let expected = (40.0 / (2.0 * paper_dash)) as usize;
+        assert_eq!(dashes.len(), expected, "PSLTSCALE {psltscale}: {} dashes", dashes.len());
+        assert!(
+            dashes.iter().all(|dash| (dash - paper_dash).abs() < 1e-6),
+            "PSLTSCALE {psltscale}: {dashes:?}"
+        );
+    }
+}
