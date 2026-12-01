@@ -240,7 +240,7 @@ pub(crate) fn pattern_elements(
                 offset_along: 0.0,
                 offset_perp: 0.0,
             };
-            if let Some(complex) = &element.complex {
+            if let Some(complex) = element.complex.as_ref().filter(|complex| mark_draws(complex)) {
                 mark.style_name = doc
                     .text_styles
                     .iter()
@@ -265,6 +265,19 @@ pub(crate) fn pattern_elements(
             mark
         })
         .collect()
+}
+
+/// Whether a complex linetype element has anything to draw. Shape 0 is the
+/// header record of a shape file, never a glyph, and an empty text draws
+/// nothing: such an element is a plain dash, gap or dot. Some files store
+/// every plain element of a simple linetype with the shape flag set, shape
+/// 0, no style and scale 0 (the reader keeps the flag, so the linetype
+/// writes back as it was read).
+fn mark_draws(complex: &crate::tables::LineTypeComplexData) -> bool {
+    match &complex.content {
+        crate::tables::LineTypeComplexContent::Shape { shape_number } => *shape_number != 0,
+        crate::tables::LineTypeComplexContent::Text { text } => !text.is_empty(),
+    }
 }
 
 pub(crate) fn layer_is_hidden(doc: &CadDocument, layer_name: &str) -> bool {

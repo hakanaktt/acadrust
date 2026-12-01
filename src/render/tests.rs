@@ -5008,3 +5008,25 @@ fn genuine_text_and_shape_marks_still_draw() {
         "the shape is drawn above the line"
     );
 }
+
+#[test]
+fn shape_mark_in_a_truetype_style_emits_no_empty_glyph_run() {
+    // A TrueType font has no shape numbers: whatever the mark, no glyph run
+    // without text reaches the scene.
+    let mut doc = doc();
+    let mut gap = LineTypeElement::space(4.0);
+    gap.complex = Some(crate::tables::LineTypeComplexData {
+        content: crate::tables::LineTypeComplexContent::Shape { shape_number: 65 },
+        scale: 2.0,
+        source_flags: 0x04,
+        ..crate::tables::LineTypeComplexData::default()
+    });
+    add_linetype(&mut doc, "TTFSHAPE", vec![LineTypeElement::dash(4.0), gap]);
+    let mut line = Line::from_coords(0.0, 0.0, 0.0, 24.0, 0.0, 0.0);
+    line.common.linetype = "TTFSHAPE".to_string();
+    doc.add_entity(EntityType::Line(line)).unwrap();
+    let options = ttf_standard(&mut doc, super::LinetypeMode::Cut);
+    let scene = compile(&doc, &options);
+    assert!(scene.glyphs.iter().all(|glyph| !glyph.text.is_empty()));
+    assert!(scene.glyphs.is_empty(), "{} glyph runs", scene.glyphs.len());
+}
