@@ -59,6 +59,7 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         ttf_fonts: HashMap::new(),
         sheet,
         pattern_scale: 1.0,
+        block_scale: 1.0,
         viewport_frozen: HashSet::new(),
         solid_style: options.solid_style,
         chord_tolerance: options.chord_tolerance,
@@ -259,6 +260,11 @@ struct Compiler<'a> {
     /// viewport scale when `PSLTSCALE` is off, because the picture is already
     /// in paper units.
     pattern_scale: f64,
+    /// Scale of the inserts around the entity being drawn, for its linetype:
+    /// a block's linetype is generated in block space, so its dashes, gaps
+    /// and mark offsets grow with the insert like the marks themselves (which
+    /// are drawn through [`Self::active_transform`]). See [`insert_block_scale`].
+    block_scale: f64,
     viewport_frozen: HashSet<Handle>,
     solid_style: super::SolidStyle,
     /// ACIS chord tolerance from [`CompileOptions::chord_tolerance`](super::CompileOptions::chord_tolerance).
@@ -1910,6 +1916,8 @@ impl Compiler<'_> {
         let base = Transform::from_translation(record.base_point * -1.0);
         self.stack.insert(key.clone());
         let handles = self.ordered_handles(record);
+        let saved_block_scale = self.block_scale;
+        self.block_scale *= insert_block_scale(insert);
         for cell in cells {
             let to_world = base.then(&cell).then(transform);
             let stroke_from = self.scene.strokes.len();
@@ -1938,6 +1946,7 @@ impl Compiler<'_> {
                 );
             }
         }
+        self.block_scale = saved_block_scale;
         for attribute in &insert.attributes {
             if attribute.flags.invisible {
                 continue;
@@ -2537,6 +2546,7 @@ impl Compiler<'_> {
             frame,
             &self.visual,
             self.pattern_scale,
+            self.block_scale,
         );
         let marks = self.drawable_marks(marks);
         let marks = self.measured_marks(marks, || points.to_vec(), entity, frame, &source);
@@ -2728,6 +2738,7 @@ impl Compiler<'_> {
             frame,
             &self.visual,
             self.pattern_scale,
+            self.block_scale,
         );
         let marks = self.drawable_marks(marks);
         let marks = self.measured_marks(
@@ -6268,6 +6279,20 @@ fn clip_picture_intersection(
             start.1[1] + (end.1[1] - start.1[1]) * t as f32,
         ],
     )
+}
+
+/// Linetype scale of the contents of `insert`: the geometric mean of its X
+/// and Y scales, so mirrored inserts draw the same dashes. Exact for a
+/// uniform scale in the block's plane; for a non-uniform one the dashes of a
+/// curve cannot follow both axes once fitted along its world length, and
+/// this keeps their size between the two.
+fn insert_block_scale(insert: &Insert) -> f64 {
+    let scale = (insert.x_scale() * insert.y_scale()).abs().sqrt();
+    if scale.is_finite() {
+        scale
+    } else {
+        1.0
+    }
 }
 
 fn cell_transforms(insert: &Insert) -> Vec<Transform> {

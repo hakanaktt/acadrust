@@ -171,8 +171,11 @@ impl StyleCache {
     }
 }
 
-/// One fitted linetype element. Length is already multiplied by `LTSCALE`
-/// and the entity scale. Positive is a dash, negative a gap, zero a dot.
+/// One fitted linetype element. Length is already multiplied by `LTSCALE`,
+/// the entity scale and the scale of the inserts around the entity. Positive
+/// is a dash, negative a gap, zero a dot. `scale` (the height of a text or
+/// shape mark) leaves the insert scale out: the mark is drawn through the
+/// insert transform, which applies it.
 #[derive(Debug, Clone)]
 pub(crate) struct PatternMark {
     pub length: f64,
@@ -193,6 +196,7 @@ pub(crate) fn pattern_elements(
     frame: &Frame,
     visual: &ResolvedVisualStyle,
     pattern_scale: f64,
+    block_scale: f64,
 ) -> Vec<PatternMark> {
     if !visual.linetypes {
         return Vec::new();
@@ -224,12 +228,15 @@ pub(crate) fn pattern_elements(
         return Vec::new();
     }
     let scale = doc.header.linetype_scale * common.linetype_scale * pattern_scale.abs();
+    // Lengths along and across the curve, which is already in world units:
+    // a block's linetype is generated in block space.
+    let reach = scale * block_scale.abs();
     linetype
         .elements
         .iter()
         .map(|element| {
             let mut mark = PatternMark {
-                length: element.length * scale,
+                length: element.length * reach,
                 text: None,
                 shape_number: None,
                 style_name: std::borrow::Cow::Borrowed("Standard"),
@@ -251,8 +258,8 @@ pub(crate) fn pattern_elements(
                 mark.rotation = complex.rotation;
                 mark.absolute = complex.absolute_rotation;
                 mark.upright = complex.upright;
-                mark.offset_along = complex.offset[0] * scale;
-                mark.offset_perp = complex.offset[1] * scale;
+                mark.offset_along = complex.offset[0] * reach;
+                mark.offset_perp = complex.offset[1] * reach;
                 match &complex.content {
                     crate::tables::LineTypeComplexContent::Text { text } => {
                         mark.text = Some(text.clone());
