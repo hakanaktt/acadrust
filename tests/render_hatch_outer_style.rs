@@ -90,7 +90,8 @@ fn normal_style_still_alternates() {
 /// it.
 #[test]
 fn outer_style_overlapping_outer_loops_are_both_filled_like_the_solid_fill() {
-    let mids = midpoints(hatch(vec![square(0.0, 0.0, 10.0), square(6.0, 6.0, 10.0)], HatchStyleType::Outer));
-    assert!(mids.iter().any(|&p| inside(p, 6.0, 6.0, 4.0)), "the overlap is left empty");
-    assert!(mids.iter().any(|&p| inside(p, 10.0, 10.0, 6.0)));
+    // Neither loop contains the first vertex of the other.
+    let mids = midpoints(hatch(vec![square(0.0, 0.0, 10.0), square(6.0, -4.0, 10.0)], HatchStyleType::Outer));
+    assert!(mids.iter().any(|&p| inside(p, 6.0, 0.0, 4.0) && p.1 < 6.0), "the overlap is left empty");
+    assert!(mids.iter().any(|&p| inside(p, 10.0, -4.0, 6.0)));
 }
