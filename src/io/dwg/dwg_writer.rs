@@ -313,8 +313,8 @@ fn validate_xdata_sizes(document: &CadDocument) -> Result<()> {
     let wide = document.version >= DxfVersion::AC1021;
     let code_page = crate::io::dxf::code_page::dwg_code_page_index(&document.header.code_page);
     let encoding = crate::io::dxf::code_page::encoding_from_dwg_code_page(code_page);
-    let check = |common: &crate::entities::EntityCommon| -> Result<()> {
-        for record in common.extended_data.records() {
+    let check = |handle: Handle, xdata: &crate::xdata::ExtendedData| -> Result<()> {
+        for record in xdata.records() {
             let bytes = crate::io::dwg::eed_codec::encode_values_with_encoding(
                 wide,
                 &record.values,
@@ -326,7 +326,7 @@ fn validate_xdata_sizes(document: &CadDocument) -> Result<()> {
                 return Err(DxfError::Encoding(format!(
                     "XDATA of {} on {} encodes to {} bytes; a DWG XDATA block holds at most {}",
                     record.application_name,
-                    common.handle,
+                    handle,
                     bytes.len(),
                     i16::MAX
                 )));
@@ -335,12 +335,17 @@ fn validate_xdata_sizes(document: &CadDocument) -> Result<()> {
         Ok(())
     };
     for entity in document.entities() {
-        check(entity.common())?;
+        let common = entity.common();
+        check(common.handle, &common.extended_data)?;
         if let crate::entities::EntityType::Insert(insert) = entity {
             for attribute in &insert.attributes {
-                check(&attribute.common)?;
+                check(attribute.common.handle, &attribute.common.extended_data)?;
             }
         }
+    }
+    // Table records, dictionaries and other non-entity objects (#849).
+    for (handle, xdata) in &document.object_xdata {
+        check(*handle, xdata)?;
     }
     Ok(())
 }
