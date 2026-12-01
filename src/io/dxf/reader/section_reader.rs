@@ -15997,6 +15997,11 @@ impl<'a> SectionReader<'a> {
                     // (dash count) and that many 49 (dash length) codes.
                     let num_lines = pair.as_i16().unwrap_or(0).max(0) as usize;
                     for _ in 0..num_lines {
+                        // Stop at end of input: the count is the file's
+                        // claim, not a promise that the lines follow.
+                        if self.reader.peek_code()?.is_none() {
+                            break;
+                        }
                         let line = self.read_hatch_pattern_line()?;
                         hatch.pattern.lines.push(line);
                     }
@@ -16062,15 +16067,16 @@ impl<'a> SectionReader<'a> {
                     let num_handles = pair.as_i32().unwrap_or(0).max(0) as usize;
                     current_path_handles.reserve(num_handles.min(100_000));
                     for _ in 0..num_handles {
-                        if let Some(hp) = self.reader.read_pair()? {
-                            if hp.code == 330 {
-                                if let Some(h) = hp.as_handle() {
-                                    current_path_handles.push(Handle::new(h));
-                                }
-                            } else {
-                                self.reader.push_back(hp);
-                                break;
+                        let Some(hp) = self.reader.read_pair()? else {
+                            break;
+                        };
+                        if hp.code == 330 {
+                            if let Some(h) = hp.as_handle() {
+                                current_path_handles.push(Handle::new(h));
                             }
+                        } else {
+                            self.reader.push_back(hp);
+                            break;
                         }
                     }
                 }
@@ -16086,16 +16092,16 @@ impl<'a> SectionReader<'a> {
                     // 10/20 codes read here can't be confused with edge vertices.
                     let n = pair.as_i32().unwrap_or(0).max(0);
                     for _ in 0..n {
-                        let mut x = 0.0;
                         let mut y = 0.0;
-                        if let Some(p) = self.reader.read_pair()? {
-                            if p.code == 10 {
-                                x = p.as_double().unwrap_or(0.0);
-                            } else {
-                                self.reader.push_back(p);
-                                break;
-                            }
+                        // End of input ends the list, whatever the count says.
+                        let Some(p) = self.reader.read_pair()? else {
+                            break;
+                        };
+                        if p.code != 10 {
+                            self.reader.push_back(p);
+                            break;
                         }
+                        let x = p.as_double().unwrap_or(0.0);
                         if let Some(p) = self.reader.read_pair()? {
                             if p.code == 20 {
                                 y = p.as_double().unwrap_or(0.0);
@@ -16387,13 +16393,14 @@ impl<'a> SectionReader<'a> {
         let knot_count = num_knots.max(0) as usize;
         edge.knots.reserve(knot_count.min(100_000));
         for _ in 0..knot_count {
-            if let Some(p) = self.reader.read_pair()? {
-                if p.code == 40 {
-                    edge.knots.push(p.as_double().unwrap_or(0.0));
-                } else {
-                    self.reader.push_back(p);
-                    break;
-                }
+            let Some(p) = self.reader.read_pair()? else {
+                break;
+            };
+            if p.code == 40 {
+                edge.knots.push(p.as_double().unwrap_or(0.0));
+            } else {
+                self.reader.push_back(p);
+                break;
             }
         }
 
@@ -16401,18 +16408,17 @@ impl<'a> SectionReader<'a> {
         let control_point_count = num_control_points.max(0) as usize;
         edge.control_points.reserve(control_point_count.min(100_000));
         for _ in 0..control_point_count {
-            let mut x = 0.0;
             let mut y = 0.0;
             let mut w = 1.0;
-            // Read 10, 20
-            if let Some(p) = self.reader.read_pair()? {
-                if p.code == 10 {
-                    x = p.as_double().unwrap_or(0.0);
-                } else {
-                    self.reader.push_back(p);
-                    break;
-                }
+            // Read 10, 20. End of input ends the list, whatever the count says.
+            let Some(p) = self.reader.read_pair()? else {
+                break;
+            };
+            if p.code != 10 {
+                self.reader.push_back(p);
+                break;
             }
+            let x = p.as_double().unwrap_or(0.0);
             if let Some(p) = self.reader.read_pair()? {
                 if p.code == 20 {
                     y = p.as_double().unwrap_or(0.0);
@@ -16445,16 +16451,15 @@ impl<'a> SectionReader<'a> {
         let fit_point_count = num_fit_points.max(0) as usize;
         edge.fit_points.reserve(fit_point_count.min(100_000));
         for _ in 0..fit_point_count {
-            let mut x = 0.0;
             let mut y = 0.0;
-            if let Some(p) = self.reader.read_pair()? {
-                if p.code == 11 {
-                    x = p.as_double().unwrap_or(0.0);
-                } else {
-                    self.reader.push_back(p);
-                    break;
-                }
+            let Some(p) = self.reader.read_pair()? else {
+                break;
+            };
+            if p.code != 11 {
+                self.reader.push_back(p);
+                break;
             }
+            let x = p.as_double().unwrap_or(0.0);
             if let Some(p) = self.reader.read_pair()? {
                 if p.code == 21 {
                     y = p.as_double().unwrap_or(0.0);
@@ -16514,17 +16519,17 @@ impl<'a> SectionReader<'a> {
 
         // Read vertices: 10/20 (coords), optional 42 (bulge)
         for _ in 0..vertex_count {
-            let mut x = 0.0;
             let mut y = 0.0;
             let mut bulge = 0.0;
-            if let Some(p) = self.reader.read_pair()? {
-                if p.code == 10 {
-                    x = p.as_double().unwrap_or(0.0);
-                } else {
-                    self.reader.push_back(p);
-                    break;
-                }
+            // End of input ends the list, whatever the count says.
+            let Some(p) = self.reader.read_pair()? else {
+                break;
+            };
+            if p.code != 10 {
+                self.reader.push_back(p);
+                break;
             }
+            let x = p.as_double().unwrap_or(0.0);
             if let Some(p) = self.reader.read_pair()? {
                 if p.code == 20 {
                     y = p.as_double().unwrap_or(0.0);
