@@ -20,6 +20,16 @@ fn temp_dir(name: &str) -> PathBuf {
     dir
 }
 
+#[test]
+fn temporary_directories_with_the_same_name_are_independent() {
+    let first = temp_dir("isolation");
+    let marker = first.join("marker");
+    std::fs::write(&marker, b"first").unwrap();
+    let second = temp_dir("isolation");
+    assert_ne!(first, second);
+    assert_eq!(std::fs::read(marker).unwrap(), b"first");
+}
+
 fn translation(x: f64, y: f64, z: f64) -> [f64; 16] {
     let mut m = IDENTITY;
     m[12] = x;
