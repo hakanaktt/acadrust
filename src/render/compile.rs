@@ -1282,8 +1282,17 @@ impl Compiler<'_> {
             | EntityType::Leader(_)
             | EntityType::MultiLeader(_)
             | EntityType::Tolerance(_)
-            | EntityType::MLine(_)
-            | EntityType::Table(_) => self.draw_exploded(entity, frame, transform, path, source),
+            | EntityType::MLine(_) => self.draw_exploded(entity, frame, transform, path, source),
+            EntityType::Table(table) => match self.table_with_style_flow(table) {
+                Some(up) => self.draw_exploded(
+                    &EntityType::Table(Box::new(up)),
+                    frame,
+                    transform,
+                    path,
+                    source,
+                ),
+                None => self.draw_exploded(entity, frame, transform, path, source),
+            },
             EntityType::Insert(insert) => self.draw_insert(insert, frame, transform, path),
             EntityType::Block(_) | EntityType::BlockEnd(_) | EntityType::Seqend(_) => {}
             EntityType::Extended(extended) => match &extended.data {
@@ -2166,6 +2175,34 @@ impl Compiler<'_> {
                 || stem.eq_ignore_ascii_case(&requested_stem))
             .then_some(bytes.as_slice())
         })
+    }
+
+    /// A copy of `table` that flows bottom to top, when its table style says
+    /// so and the table carries no flow direction of its own; `None` when the
+    /// table draws as it is (the explode cannot see the style).
+    fn table_with_style_flow(
+        &self,
+        table: &crate::entities::Table,
+    ) -> Option<crate::entities::Table> {
+        if table
+            .legacy_style_override
+            .as_ref()
+            .is_some_and(|o| o.flow_direction.is_some())
+        {
+            return None;
+        }
+        match self.doc.objects.get(&table.table_style_handle?)? {
+            crate::objects::ObjectType::TableStyle(style)
+                if style.flow_direction == crate::objects::TableFlowDirection::Up =>
+            {
+                let mut up = table.clone();
+                up.legacy_style_override
+                    .get_or_insert_with(Default::default)
+                    .flow_direction = Some(1);
+                Some(up)
+            }
+            _ => None,
+        }
     }
 
     fn draw_exploded(

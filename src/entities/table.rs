@@ -2302,6 +2302,18 @@ impl Table {
         self.rows.iter().map(|r| r.height).sum()
     }
 
+    /// Whether the rows flow bottom to top (flow direction `Up`, DXF 70 = 1),
+    /// as the table's own override says: the insertion point is then the
+    /// bottom-left corner and the rows go up. Without an override the rows
+    /// flow down from the top-left corner, the default; the table style's
+    /// direction is resolved by the caller that has the document.
+    pub fn rows_flow_up(&self) -> bool {
+        self.legacy_style_override
+            .as_ref()
+            .and_then(|o| o.flow_direction)
+            == Some(1)
+    }
+
     /// Adds a new row at the end.
     pub fn add_row(&mut self) -> &mut TableRow {
         let num_cols = self.columns.len();
@@ -2524,8 +2536,13 @@ impl Entity for Table {
         } else {
             Vector3::UNIT_Z
         };
-        let down = {
-            let candidate = horizontal.cross(&normal);
+        // Direction the rows flow in, away from the insertion point.
+        let rows = {
+            let candidate = if self.rows_flow_up() {
+                normal.cross(&horizontal)
+            } else {
+                horizontal.cross(&normal)
+            };
             if candidate.length() > 1.0e-12 {
                 candidate.normalize()
             } else {
@@ -2536,8 +2553,8 @@ impl Entity for Table {
         let height = self.total_height();
         let p0 = self.insertion_point;
         let p1 = p0 + horizontal * width;
-        let p2 = p0 + down * height;
-        let p3 = p1 + down * height;
+        let p2 = p0 + rows * height;
+        let p3 = p1 + rows * height;
         BoundingBox3D::from_points(&[p0, p1, p2, p3])
             .unwrap_or_else(|| BoundingBox3D::from_point(self.insertion_point))
     }

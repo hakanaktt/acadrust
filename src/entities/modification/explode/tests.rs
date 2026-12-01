@@ -993,6 +993,67 @@ fn test_native_table_graphics_have_grid_and_cell_text() {
     );
 }
 
+/// Lowest and highest Y of the exploded grid lines, and the Y of the title text.
+fn table_rows_extent(table: Table) -> (f64, f64, f64) {
+    let parts = EntityType::Table(Box::new(table)).explode();
+    let ys: Vec<f64> = parts
+        .iter()
+        .filter_map(|part| match part {
+            EntityType::Line(line) => Some([line.start.y, line.end.y]),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let title = parts
+        .iter()
+        .find_map(|part| match part {
+            EntityType::MText(text) if text.value == "Title" => Some(text.insertion_point.y),
+            _ => None,
+        })
+        .unwrap();
+    (
+        ys.iter().copied().fold(f64::INFINITY, f64::min),
+        ys.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+        title,
+    )
+}
+
+fn three_row_table() -> Table {
+    let mut table = Table::new(Vector3::new(10.0, 50.0, 0.0), 3, 2);
+    table.set_uniform_row_height(4.0);
+    table.set_uniform_column_width(20.0);
+    table.set_cell_text(0, 0, "Title");
+    table
+}
+
+#[test]
+fn test_native_table_rows_flow_down_from_the_insertion_point() {
+    // AutoCAD's default: the insertion point is the top-left corner, the
+    // title row sits right under it and the rows grow toward -Y, inside the
+    // table's own bounding box.
+    let table = three_row_table();
+    let bbox = table.bounding_box();
+    let (min, max, title) = table_rows_extent(table);
+    assert_eq!((min, max), (38.0, 50.0));
+    assert_eq!((bbox.min.y, bbox.max.y), (min, max));
+    assert_eq!(title, 48.0);
+}
+
+#[test]
+fn test_native_table_flowing_up_grows_from_its_bottom_edge() {
+    let mut table = three_row_table();
+    table.legacy_style_override = Some(LegacyTableStyleOverride {
+        flow_direction: Some(1),
+        ..Default::default()
+    });
+    assert!(table.rows_flow_up());
+    let bbox = table.bounding_box();
+    let (min, max, title) = table_rows_extent(table);
+    assert_eq!((min, max), (50.0, 62.0));
+    assert_eq!((bbox.min.y, bbox.max.y), (min, max));
+    assert_eq!(title, 52.0);
+}
+
 #[test]
 fn test_document_explode_entity_assigns_handles() {
     use crate::document::CadDocument;
