@@ -14,6 +14,7 @@ mod bits;
 mod cogo;
 mod corridor;
 mod grading;
+mod grid;
 mod intersection;
 mod labels;
 mod label_style;
@@ -57,6 +58,7 @@ pub use subassembly::{AssemblyLayout, Attachment, SubassemblyShape};
 pub use survey::{SurveyFigure, SurveyFigureGeometry, SvFigureCurveCache};
 pub use view_frames::{MatchLine, MatchLineGeometry, SheetGeometry, ViewFrame, ViewFrameGeometry};
 pub use topology::{Topology, TopologyVertex};
+pub use grid::{GridColumn, GridSurface};
 pub use tin::{TinBoundaryType, TinBreaklineType, TinDefinition, TinLines, TinOperation, TinSurface, TinTriangle, TinVertex};
 
 use super::arch::{ArchEntityData, ArchObject};
@@ -72,6 +74,8 @@ pub enum CivilKind {
     Profile,
     ProfileView,
     TinSurface,
+    /// Grid surface: an empty grid, a DEM grid or a grid volume surface.
+    GridSurface,
     Corridor,
     Assembly,
     Subassembly,
@@ -106,6 +110,7 @@ pub const ENTITY_CLASSES: &[(&str, &str, CivilKind)] = &[
     ("AECC_PROFILE", "AeccDbVAlignment", CivilKind::Profile),
     ("AECC_PROFILE_VIEW", "AeccDbGraphProfile", CivilKind::ProfileView),
     ("AECC_TIN_SURFACE", "AeccDbSurfaceTin", CivilKind::TinSurface),
+    ("AECC_GRID_SURFACE", "AeccDbSurfaceGrid", CivilKind::GridSurface),
     ("AECC_CORRIDOR", "AeccDbCorridor", CivilKind::Corridor),
     ("AECC_ASSEMBLY", "AeccDbAssembly", CivilKind::Assembly),
     ("AECC_SUBASSEMBLY", "AeccDbSubassembly", CivilKind::Subassembly),
@@ -282,6 +287,17 @@ impl ArchEntityData {
         tin::find(data, start, end)
     }
 
+    /// The grid a Civil 3D grid surface stores (an empty grid, a DEM grid or
+    /// a grid volume surface); `None` for other classes. See
+    /// [`GridSurface`].
+    pub fn grid_surface(&self) -> Option<GridSurface> {
+        if self.civil_kind() != Some(CivilKind::GridSurface) {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        grid::find(data, start, end)
+    }
+
     /// The surface's name: the first non-empty string after the
     /// definitions' texts. The application stores a created-by name before
     /// them (2027 samples: "", "", "leightkadmin", then the definitions'
@@ -292,11 +308,19 @@ impl ArchEntityData {
     /// whose definitions this grammar does not read names `None` — its
     /// text boundary is unknown.
     pub fn surface_name(&self) -> Option<String> {
-        if self.civil_kind() != Some(CivilKind::TinSurface) {
-            return None;
-        }
+        let grid = match self.civil_kind() {
+            Some(CivilKind::TinSurface) => false,
+            Some(CivilKind::GridSurface) => true,
+            _ => return None,
+        };
         let (data, start, end) = self.main_stream()?;
-        let texts = match tin::definitions(data, start, end) {
+        let found = if grid {
+            let mut bits = bits::Bits::new(data, tin::definitions_at(data, start, end)?, end);
+            Some(grid::definitions(&mut bits)?)
+        } else {
+            tin::definitions(data, start, end)
+        };
+        let texts = match found {
             Some(d) => d.list.iter().map(TinDefinition::text_count).sum::<usize>() + 2 * d.ranges,
             None => match tin::definitions_count(data, start, end) {
                 None => 0,
@@ -335,12 +359,16 @@ impl ArchEntityData {
     /// than a guessed boundary — unless its definitions keep no texts, when
     /// no boundary is needed (the Civil 2013 surfaces, whose leading texts
     /// also hold the source drawing's path).
+    ///
+    /// A grid surface's definitions read the same way (a DEM file, a grid
+    /// volume's comparison; none for an empty grid).
     pub fn tin_definitions(&self) -> Option<(Vec<TinDefinition>, bool)> {
-        if self.civil_kind() != Some(CivilKind::TinSurface) {
-            return None;
-        }
         let (data, start, end) = self.main_stream()?;
-        let found = tin::definitions(data, start, end)?;
+        let found = match self.civil_kind() {
+            Some(CivilKind::TinSurface) => tin::definitions(data, start, end)?,
+            Some(CivilKind::GridSurface) => grid::definitions(&mut bits::Bits::new(data, tin::definitions_at(data, start, end)?, end))?,
+            _ => return None,
+        };
         let strings = self.decode().strings;
         let refs = self.typed_handles();
         let need = found.list.iter().map(TinDefinition::text_count).sum::<usize>() + 2 * found.ranges;

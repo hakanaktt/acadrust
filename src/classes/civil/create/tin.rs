@@ -177,7 +177,7 @@ fn new_guid(seed: u64) -> [u8; 16] {
 /// with contours else 0x80), 2 bits (00 with contours), BL 0, BS 0x800C
 /// and B holding the breakline count + 1, the definitions, BL 0 (four-byte
 /// form), BL options, 2 bits.
-fn write_definitions(w: &mut DwgMergedWriter, definitions: &[TinDefinition], auto_rebuild: bool, seed: u64) {
+pub(super) fn write_definitions(w: &mut DwgMergedWriter, definitions: &[TinDefinition], auto_rebuild: bool, seed: u64) {
     let n = definitions.len() as u32;
     let contours = definitions.iter().any(|d| matches!(d.operation, TinOperation::Contours(_)));
     let boundary = definitions.iter().any(|d| matches!(d.operation, TinOperation::Boundary { .. }));
@@ -241,6 +241,9 @@ fn write_operation(w: &mut DwgMergedWriter, operation: &TinOperation, guid: [u8;
         TinOperation::MinimizeFlatAreas { .. } => 25,
         TinOperation::GradingGroup => 29,
         TinOperation::Simplify { .. } => 43,
+        TinOperation::TinVolume { .. } => 6,
+        TinOperation::GridVolume { .. } => 3,
+        TinOperation::DemFile { .. } => 7,
     };
     let k = lines.map_or(0, |l| l.objects as i32 + l.polylines.len() as i32);
     let from_objects = lines.is_some_and(|l| l.objects > 0);
@@ -337,6 +340,20 @@ fn write_operation(w: &mut DwgMergedWriter, operation: &TinOperation, guid: [u8;
             w.write_bit_double(*elevation_change);
             w.write_bit_long(*region);
             w.write_bit_long(*removed);
+        }
+        TinOperation::TinVolume { cut_factor, fill_factor } => {
+            w.write_bit_double(*cut_factor);
+            w.write_bit_double(*fill_factor);
+        }
+        TinOperation::GridVolume { cut_factor, fill_factor, spacing, stored, orientation } => {
+            for v in [*cut_factor, *fill_factor, spacing.x, spacing.y, stored[0], stored[1], *orientation] {
+                w.write_bit_double(v);
+            }
+        }
+        TinOperation::DemFile { file_time, options } => {
+            w.write_bit_long((file_time >> 32) as i32);
+            w.write_bit_long(*file_time as i32);
+            bits(w, &format!("{:03b}", options & 7));
         }
         TinOperation::PointGroup | TinOperation::PasteSurface | TinOperation::GradingGroup | TinOperation::Breaklines(..) => {}
     }
@@ -646,7 +663,7 @@ pub fn add_tin_surface_copy(doc: &mut CadDocument, props: &SurfaceProperties, so
 }
 
 /// The new surface's entity data (handle, owner, layer) and its style.
-fn surface_common(doc: &mut CadDocument, props: &SurfaceProperties) -> Result<(EntityCommon, u64), DxfError> {
+pub(super) fn surface_common(doc: &mut CadDocument, props: &SurfaceProperties) -> Result<(EntityCommon, u64), DxfError> {
     let layer = props.layer.as_deref().unwrap_or("0");
     let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
     if default_style(doc).is_none() {
