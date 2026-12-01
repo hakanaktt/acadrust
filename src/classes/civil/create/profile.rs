@@ -308,12 +308,15 @@ fn parts(pvis: &[Vector2], curves: &[VerticalCurve]) -> Vec<(i32, i32, i32, Part
 
 /// The source of a profile sampled from a surface: the surface, the
 /// offset from the alignment and the stations it samples between, and
-/// whether they are the alignment's own (`whole`).
-struct Sampled {
+/// whether they are the alignment's own (`whole`). `chain` carries the
+/// sampled station/elevation chain (see [`add_surface_profile_with_chain`];
+/// empty for a profile the application samples itself).
+struct Sampled<'a> {
     surface: u64,
     offset: f64,
     range: (f64, f64),
     whole: bool,
+    chain: &'a [Vector2],
 }
 
 /// What an offset profile's record holds besides its entities (see
@@ -376,9 +379,14 @@ fn write_profile(doc: &mut CadDocument, common: EntityCommon, name: &str, parts:
 /// `101011000010`, then `2 bits 10`, a zero identifier and the tail; the
 /// surface is the reference after the alignment (soft pointer; WS11 to
 /// WS15). `extent` is the start and end station a static copy keeps in the
-/// first two `BD` before the entities (0 otherwise; OS01, OS02).
+/// first two `BD` before the entities (0 otherwise; OS01, OS02). With a
+/// chain in `sampled` the record holds the sampled station/elevation
+/// chain (see [`add_surface_profile_with_chain`]): the same stamp,
+/// then `BL 7`, `BD start, BD end, BD 30, BD offset, BD 0`, `3 x BS 0`,
+/// the 10 criteria bits and the chain's entries, and the same zero
+/// identifier and tail after them.
 #[allow(clippy::too_many_arguments)]
-fn write_profile_of(doc: &mut CadDocument, common: EntityCommon, name: &str, parts: &[(i32, i32, i32, Part)], helpers: &[Handle; 7], style: u64, alignment: Handle, id: &[u8; 16], sampled: Option<&Sampled>, offset: Option<&OffsetTail>, extent: (f64, f64), curb_return: Option<[u64; 2]>) -> Result<Handle, DxfError> {
+fn write_profile_of(doc: &mut CadDocument, common: EntityCommon, name: &str, parts: &[(i32, i32, i32, Part)], helpers: &[Handle; 7], style: u64, alignment: Handle, id: &[u8; 16], sampled: Option<&Sampled<'_>>, offset: Option<&OffsetTail>, extent: (f64, f64), curb_return: Option<[u64; 2]>) -> Result<Handle, DxfError> {
     let byte = |w: &mut DwgMergedWriter, v: u8| bits(w, &format!("{v:08b}"));
     // A profile of an alignment on a site is a member of the site's
     // container: it names the container in place of a companion and
@@ -465,11 +473,21 @@ fn write_profile_of(doc: &mut CadDocument, common: EntityCommon, name: &str, par
                 bits(w, "011011010");
             }
             if let Some(s) = sampled {
-                w.write_bit_long(if s.whole { 7 } else { 0x47 });
-                for v in [s.range.0, s.range.1, 30.0, s.offset] {
-                    w.write_bit_double(v);
+                if s.chain.is_empty() {
+                    w.write_bit_long(if s.whole { 7 } else { 0x47 });
+                    for v in [s.range.0, s.range.1, 30.0, s.offset] {
+                        w.write_bit_double(v);
+                    }
+                    bits(w, "101011000010");
+                    bits(w, "10");
+                    w.write_bytes(&[0; 16]);
+                    bits(w, TAIL_BITS);
+                    return;
                 }
-                bits(w, "101011000010");
+                // The sampled chain (Assembly-2a's "Centerline EG", the
+                // application's whole-range record): the section's header
+                // like a design profile's, then the chain's entries.
+                write_sampled_section(w, if s.whole { 7 } else { 0x47 }, s.range, s.offset, s.chain);
                 bits(w, "10");
                 w.write_bytes(&[0; 16]);
                 bits(w, TAIL_BITS);
@@ -685,6 +703,46 @@ fn write_tail(w: &mut DwgMergedWriter, offset: Option<&OffsetTail>) {
     bits(w, END);
 }
 
+/// The kind-7 section of a sampled chain, from the kind word on: `BL kind`
+/// (7 whole-range, 0x47 otherwise), `BD start, BD end, BD 30, BD offset,
+/// BD 0`, `3 x BS 0`, the 10 criteria bits (the design form's) and the
+/// chain's entries (see [`write_sampled_chain`]).
+fn write_sampled_section(w: &mut DwgMergedWriter, kind: i32, range: (f64, f64), offset: f64, chain: &[Vector2]) {
+    w.write_bit_long(kind);
+    for v in [range.0, range.1, 30.0, offset, 0.0] {
+        w.write_bit_double(v);
+    }
+    for _ in 0..3 {
+        w.write_bit_short(0);
+    }
+    bits(w, "0000001000");
+    write_sampled_chain(w, chain);
+}
+
+/// The entries of a sampled station/elevation chain: the count word, then
+/// one fixed tangent of the design grammar per pair of neighbouring points
+/// (the 11-bit prefix 2, the 23-bit header `0x08 << 13`, `BL` constraint 0
+/// and ids `1..n` with each record's `previous`/`next` its neighbours,
+/// `2RD start, 2RD end`, 4 zero bits), chaining end to start — the form
+/// the application's records keep (Assembly-2a's "Centerline EG": 324
+/// records for 325 points) and [`super::super::profile::surface_chain`]
+/// reads. Written straight from the points, no per-record copies.
+fn write_sampled_chain(w: &mut DwgMergedWriter, chain: &[Vector2]) {
+    w.write_bit_long(chain.len() as i32 - 1);
+    for (i, pair) in chain.windows(2).enumerate() {
+        let id = i as i32 + 1;
+        bits(w, &format!("{:011b}{:023b}", 2, 0x08 << 13));
+        for v in [0, id, id - 1, if id == chain.len() as i32 - 1 { 0 } else { id + 1 }] {
+            w.write_bit_long(v);
+        }
+        for p in pair {
+            w.write_raw_double(p.x);
+            w.write_raw_double(p.y);
+        }
+        bits(w, "0000");
+    }
+}
+
 /// The helper records a profile owns: each the version word and `BL 0`
 /// (the notification infos three more bits `010`).
 fn write_helpers(doc: &mut CadDocument, profile: Handle) -> Result<[Handle; 7], DxfError> {
@@ -875,11 +933,34 @@ pub fn add_static_profile(doc: &mut CadDocument, source: Handle, name: &str, lay
 /// application samples the surface when it opens the drawing. The alignment
 /// is written again with the profile in its list (no anchor).
 pub fn add_surface_profile(doc: &mut CadDocument, alignment: Handle, surface: Handle, name: &str, offset: f64, range: Option<(f64, f64)>, layer: Option<&str>) -> Result<Handle, DxfError> {
+    add_surface_profile_with_chain(doc, alignment, surface, name, offset, range, &[], layer)
+}
+
+/// [`add_surface_profile`] with the sampled station/elevation chain written
+/// into the record: `chain` are the points the application's own records
+/// keep for a surface profile — RECORDED elevations, not computed ones (of
+/// Assembly-2a's "Centerline EG" 325 chain points only 44 match a fresh
+/// `TinSurface.FindElevationAtXY` bit-exact, live-verified 2026-11-30), so
+/// a chain is data like any other and round-trips bit-exact through
+/// [`super::super::profile::surface_chain`]. Two or more points with
+/// increasing stations; each record chains end to start (n points, n - 1
+/// tangent records, ids `1..n - 1`). Listed without an anchor like
+/// [`add_surface_profile`].
+#[allow(clippy::too_many_arguments)]
+pub fn add_surface_profile_with_chain(doc: &mut CadDocument, alignment: Handle, surface: Handle, name: &str, offset: f64, range: Option<(f64, f64)>, chain: &[Vector2], layer: Option<&str>) -> Result<Handle, DxfError> {
     if name.is_empty() || !offset.is_finite() {
         return Err(invalid("a surface profile needs a name and a finite offset"));
     }
     if !matches!(doc.get_entity(surface), Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_TIN_SURFACE")) {
         return Err(invalid("surface not found"));
+    }
+    // An empty chain is the chainless profile [`add_surface_profile`]
+    // writes; one point is no chain.
+    if !chain.is_empty() && (chain.len() < 2 || chain.len() > 100_000) {
+        return Err(invalid("a sampled chain needs two or more points (fewer than 100000 records)"));
+    }
+    if chain.iter().any(|p| !p.x.is_finite() || !p.y.is_finite() || p.x.abs() >= 1e9 || p.y.abs() >= 1e9) || chain.windows(2).any(|w| w[1].x <= w[0].x) {
+        return Err(invalid("the chain's points must be finite with increasing stations"));
     }
     let (written, before) = rewritable(doc, alignment, |h| identifier(doc, h)).ok_or_else(|| invalid("the alignment is not one this crate writes"))?;
     let length = super::alignment::length_of(&written.elements).ok_or_else(|| invalid("the alignment cannot be solved"))?;
@@ -905,7 +986,7 @@ pub fn add_surface_profile(doc: &mut CadDocument, alignment: Handle, surface: Ha
         layer_handle: Some(layer_handle),
         ..EntityCommon::default()
     };
-    let sampled = Sampled { surface: surface.value(), offset, range, whole };
+    let sampled = Sampled { surface: surface.value(), offset, range, whole, chain };
     write_profile_of(doc, common, name, &[], &helpers, style, alignment, &[0; 16], Some(&sampled), None, (0.0, 0.0), None)
 }
 
@@ -1538,3 +1619,66 @@ mod tests {
         assert!((tangent[0].x - 22.102416604041473).abs() < 1e-9 && (tangent[tangent.len() - 1].x - 134.74121986472957).abs() < 1e-9);
     }
 }
+
+/// Bit-exactness of the sampled-chain section against the recorded record:
+/// the kind-7 section the emitter writes from the chain
+/// `surface_chain` decodes of Assembly-2a's "Centerline EG" equals the
+/// record's bits from the kind word after the 138-bit stamp to the
+/// entries' last bit. The stamp slot itself is the crate's own write (63
+/// zero bits, `BD 2`, 9 bits — one of the three recorded 138-bit layouts;
+/// this record keeps a longer-coded one), everything after it is pinned.
+#[test]
+fn the_captured_surface_profile_chain_section_writes_bit_exact() {
+    use crate::classes::civil::bits::Bits;
+    let Some(dir) = std::env::var_os("ACADRUST_CIVIL_TUTORIALS_DIR") else { return };
+    let path = std::path::Path::new(&dir).join("Assembly-2a.dwg");
+    let doc = crate::io::dwg::DwgReader::from_file(&path).unwrap().read().unwrap();
+    let arch = doc
+        .entities()
+        .find_map(|e| match e {
+            crate::entities::EntityType::Extended(x) if x.common.handle.value() == 0xd13 => match &x.data {
+                crate::entities::ExtendedEntityData::Arch(a) => Some(a.clone()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("Assembly-2a carries the EG profile 0xd13");
+    let (data, start, end) = arch.main_stream().unwrap();
+    let chain = crate::classes::civil::profile::surface_chain(data, start, end).unwrap();
+    assert_eq!(chain.len(), 325, "324 records chain 325 points");
+
+    // Where the recorded section starts (after the keys and the stamp)
+    // and ends (after the last record), and its header values.
+    let mut bits = Bits::new(data, start, end);
+    crate::classes::civil::alignment::class_keys(&mut bits).unwrap();
+    bits.skip(138).unwrap();
+    let section_at = bits.pos;
+    let kind = bits.bit_long().unwrap();
+    let range = [bits.bit_double().unwrap(), bits.bit_double().unwrap()];
+    for _ in 0..3 {
+        bits.bit_double().unwrap();
+    }
+    for _ in 0..3 {
+        bits.bit_short().unwrap();
+    }
+    bits.pos += 10;
+    for _ in 0..bits.bit_long().unwrap() {
+        bits.pos += 11 + 23;
+        for _ in 0..4 {
+            bits.bit_long().unwrap();
+        }
+        bits.pos += 256 + 4;
+    }
+    let section_end = bits.pos;
+
+    // The emitter from the decoded chain and the recorded header values.
+    let mut w = DwgMergedWriter::new(crate::io::dwg::DwgVersion::from_dxf_version(crate::types::DxfVersion::AC1032).unwrap(), crate::types::DxfVersion::AC1032);
+    write_sampled_section(&mut w, kind, (range[0], range[1]), 0.0, &chain.iter().map(|p| p.point).collect::<Vec<_>>());
+    let written = w.main().to_bytes_snapshot();
+    let written_bits = w.main().position_in_bits() as usize;
+    assert_eq!(written_bits, section_end - section_at, "the section's bit length");
+    let bit = |buf: &[u8], i: usize| (buf[i / 8] >> (7 - i % 8)) & 1;
+    let first = (0..written_bits).find(|i| bit(&written, *i) != bit(data, section_at + i));
+    assert_eq!(first, None, "the recorded section re-emits bit-exact");
+}
+

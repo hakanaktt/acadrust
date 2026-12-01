@@ -10,8 +10,10 @@
 //!   widenings are written;
 //! - curb returns: one-arc, three-arc and clothoid spiral-curve-spiral
 //!   groups (spiral-spiral groups and 0/1 overlaps are refused, not tested);
-//! - surface profiles carry no elevations by design (the application samples
-//!   the surface), so their asserts are structural only.
+//! - surface profiles: the chainless form carries no elevations (the
+//!   application samples the surface), so their asserts are structural
+//!   only; the sampled chain is written by `add_surface_profile_with_chain`
+//!   (tests/civil_write_surface_profile_chains.rs).
 
 use acadrust::classes::arch::ArchEntityData;
 use acadrust::classes::civil::{
@@ -596,8 +598,10 @@ fn rt_align_profile_entities_round_trip() {
 }
 
 /// 7. Surface profiles: structurally a layout profile with no entities —
-///    no elevations are stored (the application samples the surface), so
-///    only the structure is asserted.
+///    the chainless form stores no elevations (the application samples the
+///    surface), so only the structure is asserted. The sampled chain is a
+///    separate form the application records (see
+///    tests/civil_write_surface_profile_chains.rs).
 #[test]
 fn rt_align_surface_profile_round_trip() {
     let v = Vector2::new;
