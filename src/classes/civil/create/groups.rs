@@ -1083,6 +1083,17 @@ pub fn set_point_group_query(doc: &mut CadDocument, group: Handle, name: &str, d
     write_group_node(doc, s.group_node, root, &list, s.defaults.label_style, s.defaults.point_style)
 }
 
+/// The query point group `group` keeps, when it is a named group whose
+/// query is one this crate writes (the form [`set_point_group_query`]
+/// rewrites); `None` for `_All Points` and any other query.
+pub fn point_group_query(doc: &CadDocument, group: Handle) -> Option<PointQuery> {
+    let d = object(doc, group)?.decode();
+    if d.strings.iter().any(|s| s == "AeccImpAllPointsPG") {
+        return None;
+    }
+    read_query(doc, Handle::new(*d.handles.get(2)?))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn write_point_group(doc: &mut CadDocument, s: &Support, handle: Handle, id: i32, serial: i32, name: &str, description: &str, query: &PointQuery, criteria: Statement) -> Result<(), DxfError> {
     let (numbers, extents) = members(&super::points::cogo_points(doc), query);
@@ -1470,6 +1481,23 @@ fn read_custom_query(b: &mut Bits, texts: &[String], k: usize) -> Option<QueryEx
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A group's query reads back as written, after a rewrite too.
+    #[test]
+    fn group_query_reads_back() {
+        use crate::types::Vector3;
+        let mut doc = CadDocument::new();
+        doc.version = crate::types::DxfVersion::AC1032;
+        crate::classes::civil::add_cogo_point(&mut doc, Some(1), Vector3::new(1.0, 2.0, 3.0), None, None, None).unwrap();
+        let q = PointQuery::Numbers(vec![1, 2, 3]);
+        let g = add_point_group_query(&mut doc, "A", None, &q).unwrap();
+        assert_eq!(point_group_query(&doc, g), Some(q));
+        let q = PointQuery::RawDescription(vec!["TR*".into()]);
+        set_point_group_query(&mut doc, g, "B", Some("d"), &q).unwrap();
+        assert_eq!(point_group_query(&doc, g), Some(q));
+        let all = super::super::points::support(&mut doc).unwrap().all_points;
+        assert_eq!(point_group_query(&doc, all), None);
+    }
 
     #[test]
     fn draw_order_is_rewritten_top_first() {
