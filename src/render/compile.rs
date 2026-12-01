@@ -13,7 +13,7 @@ use super::curves::{
 };
 use super::dash::{fit_runs, polyline_length, runs_on_segments, Run, SegmentPiece};
 use super::scene::{Curve, DrawPath, EntityRef, FallbackEntry, Scene, SkippedEntity, Stroke};
-use super::style::{layer_is_hidden, pattern_elements, resolve_style, Frame};
+use super::style::{layer_is_hidden, pattern_elements, resolve_style, Frame, StyleCache};
 use super::visual_style;
 use super::CompileOptions;
 
@@ -65,6 +65,7 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         decorated_sources: Vec::new(),
         viewport_cull: None,
         model_viewports: 0,
+        styles: StyleCache::default(),
     };
     compiler.walk_block(&block, &Frame::model(), &Transform::identity(), &[]);
     compiler.scene
@@ -144,6 +145,8 @@ struct Compiler<'a> {
     /// Model viewports drawn so far. The first one walks model space whole:
     /// measuring costs one walk, which only pays off from the second viewport.
     model_viewports: usize,
+    /// Resolved styles shared by the primitives that use them.
+    styles: StyleCache,
 }
 
 /// Running vertex count against [`CompileOptions::max_vertices`](super::CompileOptions::max_vertices).
@@ -902,8 +905,13 @@ impl Compiler<'_> {
             }
             EntityType::Hatch(hatch) => {
                 if hatch.is_solid || hatch.gradient_color.is_enabled() {
-                    let style =
-                        resolve_style(self.doc, entity.common(), frame, &self.visual, self.sheet);
+                    let style = self.styles.share(resolve_style(
+                        self.doc,
+                        entity.common(),
+                        frame,
+                        &self.visual,
+                        self.sheet,
+                    ));
                     let color_of =
                         |color: crate::types::Color| match color {
                             crate::types::Color::Rgb { r, g, b } => [r, g, b],
@@ -1681,7 +1689,13 @@ impl Compiler<'_> {
         let label = &effective_label;
         if self.doc.header.quick_text_mode {
             let points = world(anchor_transform, super::text_draw::quick_box(label));
-            let style = resolve_style(self.doc, entity.common(), frame, &self.visual, self.sheet);
+            let style = self.styles.share(resolve_style(
+                self.doc,
+                entity.common(),
+                frame,
+                &self.visual,
+                self.sheet,
+            ));
             self.emit_plain(&points, &[], style, source);
             return;
         }
@@ -1702,6 +1716,7 @@ impl Compiler<'_> {
         };
         let mut style = resolve_style(self.doc, entity.common(), frame, &self.visual, self.sheet);
         apply_face_color(&mut style.rgb, self.visual.face_color);
+        let style = self.styles.share(style);
         match produced {
             PreparedLabel::Strokes(chains) => {
                 for chain in chains {
@@ -2179,7 +2194,13 @@ impl Compiler<'_> {
         source: EntityRef,
         path: DrawPath,
     ) {
-        let style = resolve_style(self.doc, entity.common(), frame, &self.visual, self.sheet);
+        let style = self.styles.share(resolve_style(
+            self.doc,
+            entity.common(),
+            frame,
+            &self.visual,
+            self.sheet,
+        ));
         let marks = pattern_elements(
             self.doc,
             entity.common(),
@@ -2205,7 +2226,7 @@ impl Compiler<'_> {
         &mut self,
         points: &[Vector3],
         lengths: &[f64],
-        style: super::scene::Style,
+        style: std::sync::Arc<super::scene::Style>,
         source: EntityRef,
     ) {
         emit_chain(
@@ -2323,7 +2344,13 @@ impl Compiler<'_> {
         frame: &Frame,
         source: EntityRef,
     ) {
-        let style = resolve_style(self.doc, entity.common(), frame, &self.visual, self.sheet);
+        let style = self.styles.share(resolve_style(
+            self.doc,
+            entity.common(),
+            frame,
+            &self.visual,
+            self.sheet,
+        ));
         self.scene.strokes.push(Stroke {
             points: points.to_vec(),
             closed: false,
@@ -2343,7 +2370,13 @@ impl Compiler<'_> {
         frame: &Frame,
         source: EntityRef,
     ) {
-        let style = resolve_style(self.doc, entity.common(), frame, &self.visual, self.sheet);
+        let style = self.styles.share(resolve_style(
+            self.doc,
+            entity.common(),
+            frame,
+            &self.visual,
+            self.sheet,
+        ));
         let marks = pattern_elements(
             self.doc,
             entity.common(),
@@ -2447,6 +2480,7 @@ impl Compiler<'_> {
         if !background {
             apply_face_color(&mut style.rgb, self.visual.face_color);
         }
+        let style = self.styles.share(style);
         self.scene.fills.push(super::scene::Fill {
             triangles: triangles.to_vec(),
             style,
@@ -2508,7 +2542,9 @@ impl Compiler<'_> {
                 {
                     fill.normals.clear();
                 }
-                fill.style.opacity *= face_opacity as f32;
+                fill.style = self
+                    .styles
+                    .edit(&fill.style, |style| style.opacity *= face_opacity as f32);
                 // The GPU surface pass evaluates the same face analytically.
                 // Keeping the triangles lets clipping and picking fall back to
                 // the mesh whenever the descriptor cannot be used.
@@ -2715,7 +2751,9 @@ impl Compiler<'_> {
                 {
                     fill.normals.clear();
                 }
-                fill.style.opacity *= face_opacity as f32;
+                fill.style = self
+                    .styles
+                    .edit(&fill.style, |style| style.opacity *= face_opacity as f32);
             }
         }
         let draw_edges = self.solid_style == super::SolidStyle::Wireframe
@@ -3446,7 +3484,13 @@ impl Compiler<'_> {
                         &boundary,
                     );
                 }
-                apply_underlay_appearance(&mut self.scene, stroke_from, fill_from, underlay);
+                apply_underlay_appearance(
+                    &mut self.scene,
+                    &mut self.styles,
+                    stroke_from,
+                    fill_from,
+                    underlay,
+                );
             }
             Err(reason) => {
                 self.scene.skipped.push(SkippedEntity {
@@ -3674,7 +3718,13 @@ impl Compiler<'_> {
                         &boundary,
                     );
                 }
-                apply_underlay_appearance(&mut self.scene, stroke_from, fill_from, underlay);
+                apply_underlay_appearance(
+                    &mut self.scene,
+                    &mut self.styles,
+                    stroke_from,
+                    fill_from,
+                    underlay,
+                );
                 if empty {
                     self.scene.skipped.push(SkippedEntity {
                         kind: "Underlay".to_string(),
@@ -4066,7 +4116,13 @@ impl Compiler<'_> {
         let local_corners = box_corners(bounds.min, bounds.max);
         let corners =
             std::array::from_fn(|index| self.active_transform.apply(local_corners[index]));
-        let style = resolve_style(self.doc, entity.common(), frame, &self.visual, self.sheet);
+        let style = self.styles.share(resolve_style(
+            self.doc,
+            entity.common(),
+            frame,
+            &self.visual,
+            self.sheet,
+        ));
         for edge in box_edges(&corners) {
             self.scene.strokes.push(Stroke {
                 points: edge.to_vec(),
@@ -4174,7 +4230,7 @@ fn emit_chain(
     strokes: &mut Vec<Stroke>,
     points: &[Vector3],
     elements: &[f64],
-    style: super::scene::Style,
+    style: std::sync::Arc<super::scene::Style>,
     source: EntityRef,
     path: DrawPath,
 ) {
@@ -4221,7 +4277,7 @@ fn emit_curve_chain(
     curves: &[Curve],
     samples: &[Vector3],
     elements: &[f64],
-    style: super::scene::Style,
+    style: std::sync::Arc<super::scene::Style>,
     source: EntityRef,
     path: DrawPath,
 ) {
@@ -4648,6 +4704,7 @@ fn place_underlay_local(underlay: &crate::entities::Underlay, x: f64, y: f64) ->
 
 fn apply_underlay_appearance(
     scene: &mut Scene,
+    styles: &mut StyleCache,
     stroke_from: usize,
     fill_from: usize,
     underlay: &crate::entities::Underlay,
@@ -4656,29 +4713,38 @@ fn apply_underlay_appearance(
     let monochrome = underlay
         .flags
         .contains(crate::entities::UnderlayDisplayFlags::MONOCHROME);
+    // Each shared style is faded once, then shared again. The entry keeps the
+    // original alive so its address cannot be reused while it keys the map.
+    type Shared = std::sync::Arc<super::scene::Style>;
+    let mut faded: HashMap<*const super::scene::Style, (Shared, Shared)> = HashMap::new();
+    let mut fade = |style: &Shared| {
+        std::sync::Arc::clone(
+            &faded
+                .entry(std::sync::Arc::as_ptr(style))
+                .or_insert_with(|| {
+                    let changed = styles.edit(style, |style| {
+                        style.opacity *= opacity;
+                        if monochrome {
+                            let gray = (0.299 * style.rgb[0] as f64
+                                + 0.587 * style.rgb[1] as f64
+                                + 0.114 * style.rgb[2] as f64)
+                                .round()
+                                .clamp(0.0, 255.0) as u8;
+                            style.rgb = [gray, gray, gray];
+                        }
+                    });
+                    (std::sync::Arc::clone(style), changed)
+                })
+                .1,
+        )
+    };
     let stroke_start = stroke_from.min(scene.strokes.len());
     for stroke in &mut scene.strokes[stroke_start..] {
-        stroke.style.opacity *= opacity;
-        if monochrome {
-            let gray = (0.299 * stroke.style.rgb[0] as f64
-                + 0.587 * stroke.style.rgb[1] as f64
-                + 0.114 * stroke.style.rgb[2] as f64)
-                .round()
-                .clamp(0.0, 255.0) as u8;
-            stroke.style.rgb = [gray, gray, gray];
-        }
+        stroke.style = fade(&stroke.style);
     }
     let fill_start = fill_from.min(scene.fills.len());
     for fill in &mut scene.fills[fill_start..] {
-        fill.style.opacity *= opacity;
-        if monochrome {
-            let gray = (0.299 * fill.style.rgb[0] as f64
-                + 0.587 * fill.style.rgb[1] as f64
-                + 0.114 * fill.style.rgb[2] as f64)
-                .round()
-                .clamp(0.0, 255.0) as u8;
-            fill.style.rgb = [gray, gray, gray];
-        }
+        fill.style = fade(&fill.style);
     }
 }
 
@@ -6214,7 +6280,8 @@ pub fn glyph_run_strokes(run: &super::scene::GlyphRun) -> Vec<Stroke> {
         backward: run.backward,
         upside_down: run.upside_down,
     };
-    let style = super::scene::Style {
+    // One style for the whole run, shared by its strokes.
+    let style = std::sync::Arc::new(super::scene::Style {
         layer: String::new(),
         aci7: run.aci7,
         rgb: run.rgb,
@@ -6222,7 +6289,7 @@ pub fn glyph_run_strokes(run: &super::scene::GlyphRun) -> Vec<Stroke> {
         lineweight_mm: 0.0,
         cosmetic: true,
         sheet: false,
-    };
+    });
     let mut strokes = Vec::new();
     for chain in super::text_draw::place_label(&super::stroke_font::font(), &label) {
         let points: Vec<Vector3> = chain

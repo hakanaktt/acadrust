@@ -18,7 +18,7 @@ fn fill_with(surface: CurvedSurface) -> Fill {
             lineweight_mm: 0.0,
             cosmetic: false,
             sheet: false,
-        },
+        }.into(),
         source: EntityRef { handle: Handle::new(1), insert_path: vec![] },
         path: DrawPath::Dedicated,
         background: false,
