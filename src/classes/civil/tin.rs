@@ -260,6 +260,21 @@ pub enum TinOperation {
     /// kept when its option is off), the region (0, the surface border, in
     /// every sample) and the count of points removed.
     Simplify { method: i32, options: i32, percentage: f64, elevation_change: f64, region: i32, removed: i32 },
+    /// Kind 6, a TIN volume surface's comparison: the cut and fill
+    /// factors (1.0 unless set). Its sources are the comparison surface,
+    /// then the base surface; it keeps two texts.
+    TinVolume { cut_factor: f64, fill_factor: f64 },
+    /// Kind 3, a grid volume surface's comparison: the cut and fill
+    /// factors, the grid spacing, two values as stored (0, 0 in the
+    /// samples) and the grid orientation (radians). Sources and texts as
+    /// [`TinOperation::TinVolume`].
+    GridVolume { cut_factor: f64, fill_factor: f64, spacing: Vector2, stored: [f64; 2], orientation: f64 },
+    /// Kind 7, a DEM file read into a grid surface (its path is the
+    /// definition's text), with the file's date as a FILETIME, a 64-bit
+    /// value as stored and three option bits as stored. The command keeps
+    /// the value (0x481D_6F28_2FBB_9316 in every sample) and the bits
+    /// `100`; a grid made through the API keeps no value and `010`.
+    DemFile { file_time: u64, stored: Option<u64>, options: u8 },
 }
 
 /// One definition: its operation and identifier, and its texts and
@@ -282,8 +297,8 @@ impl TinDefinition {
     /// Texts the definition takes from the record's text list.
     pub fn text_count(&self) -> usize {
         match &self.operation {
-            TinOperation::Import { .. } => 2,
-            TinOperation::PointGroup | TinOperation::Breaklines(..) | TinOperation::Contours(_) | TinOperation::Boundary { .. } | TinOperation::PasteSurface | TinOperation::DrawingObjects { .. } | TinOperation::PointFile { .. } | TinOperation::CorridorSurface(_) | TinOperation::TinFile { .. } | TinOperation::GradingGroup => 1,
+            TinOperation::Import { .. } | TinOperation::TinVolume { .. } | TinOperation::GridVolume { .. } => 2,
+            TinOperation::PointGroup | TinOperation::Breaklines(..) | TinOperation::Contours(_) | TinOperation::Boundary { .. } | TinOperation::PasteSurface | TinOperation::DrawingObjects { .. } | TinOperation::PointFile { .. } | TinOperation::CorridorSurface(_) | TinOperation::TinFile { .. } | TinOperation::GradingGroup | TinOperation::DemFile { .. } => 1,
             _ => 0,
         }
     }
@@ -292,6 +307,7 @@ impl TinDefinition {
     pub fn source_count(&self) -> usize {
         match &self.operation {
             TinOperation::PointGroup | TinOperation::PasteSurface | TinOperation::PointFile { .. } | TinOperation::CorridorSurface(_) => 1,
+            TinOperation::TinVolume { .. } | TinOperation::GridVolume { .. } => 2,
             TinOperation::Breaklines(_, l) | TinOperation::Contours(l) | TinOperation::Boundary { lines: l, .. } => l.objects as usize,
             _ => 0,
         }
@@ -366,7 +382,7 @@ pub(super) fn read_definitions(bits: &mut Bits) -> Option<Definitions> {
 /// eight-range surfaces (Intro-2, Parcel-1E, Parcel-3A).
 // ponytail: the RC, the BD before the volume and the two colors' and
 // three BS' meanings are not named (constant in the samples).
-fn elevation_ranges(bits: &mut Bits) -> Option<usize> {
+pub(super) fn elevation_ranges(bits: &mut Bits) -> Option<usize> {
     (bits.bits_value(2)? == 0).then_some(())?;
     let n = usize::from(bits.bits_value(6)?);
     for _ in 0..n {
@@ -467,6 +483,11 @@ fn guid(bits: &mut Bits) -> Option<[u8; 16]> {
 /// 29 grading group:             nothing (the group is a source)
 /// 43 simplify:                  BL method, BL options, BD percentage, BD
 ///                               elevation change, BL region, BL removed
+///  6 TIN volume:                BD cut factor, BD fill factor
+///  3 grid volume:               BD cut factor, BD fill factor, BD spacing x,
+///                               BD spacing y, 2 BD, BD orientation
+///  7 DEM file:                  BL, BL (a FILETIME, high half first),
+///                               [RL, RL: a value, low half first], 3 bits
 /// ```
 pub(super) fn read_operation(bits: &mut Bits) -> Option<TinDefinition> {
     let kind = bits.bit_long()?;
@@ -545,6 +566,30 @@ pub(super) fn read_operation(bits: &mut Bits) -> Option<TinDefinition> {
             region: bits.bit_long()?,
             removed: bits.bit_long()?,
         },
+        6 => TinOperation::TinVolume { cut_factor: bits.bit_double()?, fill_factor: bits.bit_double()? },
+        3 => TinOperation::GridVolume {
+            cut_factor: bits.bit_double()?,
+            fill_factor: bits.bit_double()?,
+            spacing: vector2(bits)?,
+            stored: [bits.bit_double()?, bits.bit_double()?],
+            orientation: bits.bit_double()?,
+        },
+        7 => {
+            let high = bits.bit_long()? as u32;
+            let low = bits.bit_long()? as u32;
+            let file_time = (u64::from(high) << 32) | u64::from(low);
+            // The option bits are never 000; three zero bits open the value.
+            let at = bits.pos;
+            match bits.bits_value(3)? {
+                0 => {
+                    bits.pos = at;
+                    let low = bits.raw_long()? as u32;
+                    let high = bits.raw_long()? as u32;
+                    TinOperation::DemFile { file_time, stored: Some((u64::from(high) << 32) | u64::from(low)), options: bits.bits_value(3)? }
+                }
+                options => TinOperation::DemFile { file_time, stored: None, options },
+            }
+        }
         _ => return None,
     };
     Some(TinDefinition { operation, id, texts: Vec::new(), sources: Vec::new() })

@@ -1,0 +1,215 @@
+//! Grid surfaces (`AECC_GRID_SURFACE`): an empty grid, a grid read from a
+//! DEM file and a grid volume surface share the class.
+//!
+//! The record opens as a TIN surface's does (`tin::definitions_at`), with
+//! the definitions block (a DEM file, kind 7, or a grid volume's
+//! comparison, kind 3; an empty grid keeps the 41 bits [`EMPTY_HEAD`] in
+//! place of the head and no definitions), the elevation ranges, `BL
+//! options` and 2 bits. The grid follows:
+//!
+//! ```text
+//! RL -1, BD 0, BD 0, B 0, BD origin x, BD origin y, BD spacing x,
+//! BD spacing y, BD orientation (radians), BL 29, BL 37, 24 bits,
+//! 3 BD as stored (an empty grid: its spacing and orientation; a DEM
+//!   grid 0, 0, 0; a volume grid 1, 1, 0), BL, BD, BD as stored (a DEM
+//!   grid the "Create Surface from DEM" command makes: 2, -1000, 0;
+//!   others 0, 0, 0),
+//! BL columns, BL first column, BL rows, BL first row,
+//! BD minimum elevation, BD maximum elevation (+inf, -inf when empty),
+//! BL nodes with an elevation, BL complete cells,
+//! columns x RL the column's first row,
+//! columns + 1 x RL node offsets (0, then the running node count; none
+//!   without columns),
+//! per node RD elevation, RL flags, RL -1,
+//! BL 0, BL 0, 3 bits 100, BS 0x04BE
+//! ```
+//!
+//! Node `k` of column `c` sits at grid index `(first column + c, the
+//! column's first row + k)`; its plan position is the origin plus the index
+//! times the spacing, turned by the orientation about the origin. Node
+//! flags: bit 0 an elevation (0x1400 a hole inside a column), 0x6 the node
+//! is the lower left corner of a complete cell (0x1407). A DEM grid's
+//! origin is the first cell's centre (the file's lower left corner plus
+//! half a cell) and its first column and row are 0; a volume grid's origin
+//! is (0, 0) and its first column and row are the indices of the overlap's
+//! lower left node. Recorded 2026-12-01 on empty grids (10/10/0, 20/15/0,
+//! 10/10/30°), DEM grids (15 x 12, 15 x 6, 20 x 4, 9 x 9, 30 x 3 with
+//! two no-data cells, other origins, cell sizes and elevations) and grid
+//! volumes (10/10/0, 20/15/0, 10/10/30°): every node, count and extent
+//! matches the application's (its `GetGeneralProperties` extents and
+//! elevation range, the DEM files' values).
+
+use super::bits::Bits;
+use super::tin::{self, Definitions};
+use crate::types::{Vector2, Vector3};
+
+/// The head an empty grid keeps in place of the definitions head (no
+/// definitions follow).
+pub(super) const EMPTY_HEAD: &str = "10000000101000000010100000001100100000001";
+/// The 24 bits after `BL 29, BL 37`.
+pub(super) const GRID_MARK: &str = "001100110000001100011010";
+pub(super) const NODE_VALUE: i32 = 0x1401;
+pub(super) const NODE_CELL: i32 = 0x1407;
+pub(super) const NODE_HOLE: i32 = 0x1400;
+
+/// One grid column: its first row and its nodes upward, `None` a hole.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct GridColumn {
+    pub first_row: i32,
+    pub nodes: Vec<Option<f64>>,
+}
+
+/// A grid surface's grid.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct GridSurface {
+    pub origin: Vector2,
+    pub spacing: Vector2,
+    /// Radians, counter-clockwise.
+    pub orientation: f64,
+    /// Grid index of the first column.
+    pub first_column: i32,
+    /// Lowest row index and row count of the grid.
+    pub first_row: i32,
+    pub rows: u32,
+    pub columns: Vec<GridColumn>,
+    /// The three values after the grid mark, as stored (see the module header).
+    pub stored: [f64; 3],
+    /// The three values after them, as stored (see the module header).
+    pub stored_options: (i32, f64, f64),
+}
+
+impl GridSurface {
+    /// Plan position of grid index `(i, j)`.
+    pub fn position(&self, i: i32, j: i32) -> Vector2 {
+        let (dx, dy) = (f64::from(i) * self.spacing.x, f64::from(j) * self.spacing.y);
+        let (s, c) = self.orientation.sin_cos();
+        Vector2::new(self.origin.x + dx * c - dy * s, self.origin.y + dx * s + dy * c)
+    }
+
+    /// Elevation at grid index `(i, j)`, `None` outside the grid or in a hole.
+    pub fn elevation(&self, i: i32, j: i32) -> Option<f64> {
+        let column = self.columns.get(usize::try_from(i - self.first_column).ok()?)?;
+        *column.nodes.get(usize::try_from(j - column.first_row).ok()?)?
+    }
+
+    /// Every node with an elevation.
+    pub fn nodes(&self) -> impl Iterator<Item = Vector3> + '_ {
+        self.columns.iter().enumerate().flat_map(move |(c, column)| {
+            column.nodes.iter().enumerate().filter_map(move |(k, z)| {
+                let p = self.position(self.first_column + c as i32, column.first_row + k as i32);
+                z.map(|z| Vector3::new(p.x, p.y, z))
+            })
+        })
+    }
+
+    /// Lower left indices of the complete cells (all four nodes have an elevation).
+    pub fn cells(&self) -> impl Iterator<Item = (i32, i32)> + '_ {
+        self.columns.iter().enumerate().flat_map(move |(c, column)| {
+            let i = self.first_column + c as i32;
+            (0..column.nodes.len() as i32).map(move |k| (i, column.first_row + k)).filter(move |&(i, j)| self.is_cell(i, j))
+        })
+    }
+
+    pub(super) fn is_cell(&self, i: i32, j: i32) -> bool {
+        [(0, 0), (1, 0), (0, 1), (1, 1)].iter().all(|(a, b)| self.elevation(i + a, j + b).is_some())
+    }
+
+    /// The minimum and maximum node elevations, `None` without nodes.
+    pub fn elevation_range(&self) -> Option<(f64, f64)> {
+        self.columns.iter().flat_map(|c| c.nodes.iter().flatten()).fold(None, |r, &z| Some(r.map_or((z, z), |(a, b): (f64, f64)| (a.min(z), b.max(z)))))
+    }
+
+    /// The grid as a TIN: each complete cell split along its lower left to
+    /// upper right diagonal, for drawing (borders, contours, triangles).
+    pub fn to_tin(&self) -> tin::TinSurface {
+        use std::collections::HashMap;
+        let mut index: HashMap<(i32, i32), u32> = HashMap::new();
+        let mut vertices = Vec::new();
+        let mut at = |i: i32, j: i32, vertices: &mut Vec<tin::TinVertex>| -> u32 {
+            *index.entry((i, j)).or_insert_with(|| {
+                let p = self.position(i, j);
+                vertices.push(tin::TinVertex { position: Vector3::new(p.x, p.y, self.elevation(i, j).unwrap_or(0.0)), flags: 0x80, triangle: -1 });
+                (vertices.len() - 1) as u32
+            })
+        };
+        let mut triangles: Vec<[u32; 3]> = Vec::new();
+        let cells: Vec<(i32, i32)> = self.cells().collect();
+        for (i, j) in cells {
+            let [a, b, c, d] = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)].map(|(x, y)| at(x, y, &mut vertices));
+            triangles.push([a, b, c]);
+            triangles.push([a, c, d]);
+        }
+        // Neighbours across shared edges.
+        let mut edges: HashMap<(u32, u32), usize> = HashMap::new();
+        for (t, tri) in triangles.iter().enumerate() {
+            for e in 0..3 {
+                edges.insert((tri[e], tri[(e + 1) % 3]), t);
+            }
+        }
+        let triangles = triangles
+            .iter()
+            .map(|tri| tin::TinTriangle { vertices: *tri, neighbors: [0, 1, 2].map(|e| edges.get(&(tri[(e + 1) % 3], tri[e])).map_or(-1, |t| *t as i32)), flags: 0 })
+            .collect();
+        tin::TinSurface { vertices, triangles, corners: [0; 4] }
+    }
+}
+
+/// The definitions of a grid record: the TIN layout, or an empty grid's head.
+pub(super) fn definitions(bits: &mut Bits) -> Option<Definitions> {
+    let at = bits.pos;
+    if let Some(d) = tin::read_definitions(bits) {
+        return Some(d);
+    }
+    bits.pos = at;
+    for c in EMPTY_HEAD.bytes() {
+        (bits.bit()? == (c == b'1')).then_some(())?;
+    }
+    let ranges = tin::elevation_ranges(bits)?;
+    bits.bit_long()?;
+    bits.skip(2)?;
+    Some(Definitions { list: Vec::new(), auto_rebuild: false, ranges })
+}
+
+pub(super) fn find(data: &[u8], start: usize, end: usize) -> Option<GridSurface> {
+    let mut bits = Bits::new(data, tin::definitions_at(data, start, end)?, end);
+    definitions(&mut bits)?;
+    (bits.raw_long()? == -1).then_some(())?;
+    bits.bit_double()?;
+    bits.bit_double()?;
+    bits.bit()?;
+    let origin = Vector2::new(bits.bit_double()?, bits.bit_double()?);
+    let spacing = Vector2::new(bits.bit_double()?, bits.bit_double()?);
+    let orientation = bits.bit_double()?;
+    (bits.bit_long()? == 29 && bits.bit_long()? == 37).then_some(())?;
+    for c in GRID_MARK.bytes() {
+        (bits.bit()? == (c == b'1')).then_some(())?;
+    }
+    let mut stored = [0.0; 3];
+    for v in &mut stored {
+        *v = bits.bit_double()?;
+    }
+    let stored_options = (bits.bit_long()?, bits.bit_double()?, bits.bit_double()?);
+    let count = usize::try_from(bits.bit_long()?).ok().filter(|n| n * 64 <= bits.remaining())?;
+    let first_column = bits.bit_long()?;
+    let rows = u32::try_from(bits.bit_long()?).ok()?;
+    let first_row = bits.bit_long()?;
+    bits.bit_double()?;
+    bits.bit_double()?;
+    bits.bit_long()?;
+    bits.bit_long()?;
+    let starts = (0..count).map(|_| bits.raw_long()).collect::<Option<Vec<_>>>()?;
+    let offsets = if count == 0 { vec![0] } else { (0..=count).map(|_| bits.raw_long().and_then(|o| usize::try_from(o).ok())).collect::<Option<Vec<_>>>()? };
+    let total = *offsets.last()?;
+    (offsets.windows(2).all(|w| w[0] <= w[1]) && total * 128 <= bits.remaining()).then_some(())?;
+    let mut nodes = Vec::with_capacity(total);
+    for _ in 0..total {
+        let z = bits.raw_double()?;
+        let flags = bits.raw_long()?;
+        bits.raw_long()?;
+        nodes.push((flags & 1 == 1).then_some(z));
+    }
+    let columns = starts.iter().enumerate().map(|(c, &first_row)| GridColumn { first_row, nodes: nodes[offsets[c]..offsets[c + 1]].to_vec() }).collect();
+    Some(GridSurface { origin, spacing, orientation, first_column, first_row, rows, columns, stored, stored_options })
+}
