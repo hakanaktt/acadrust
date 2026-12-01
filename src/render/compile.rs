@@ -691,6 +691,7 @@ impl Compiler<'_> {
         // applied here to model units, would cut every dashed curve into
         // thousands of strokes for nothing.
         self.measuring = true;
+        let saved_block_scale = std::mem::replace(&mut self.block_scale, 1.0);
         self.stack.insert("*model_space".to_string());
         for handle in handles {
             let Some(entity) = self.doc.get_entity(handle) else {
@@ -733,6 +734,7 @@ impl Compiler<'_> {
             self.scene.skipped.clear();
         }
         self.stack.remove("*model_space");
+        self.block_scale = saved_block_scale;
         self.measuring = false;
         self.decorated_sources.clear();
         self.viewport_frozen = saved_frozen;
@@ -1587,7 +1589,10 @@ impl Compiler<'_> {
             }
         }
         let saved_viewport = self.current_viewport.replace(viewport.common.handle);
+        // Model space starts outside any insert, whatever holds the viewport.
+        let saved_block_scale = std::mem::replace(&mut self.block_scale, 1.0);
         self.walk_block("*Model_Space", &Frame::model(), &to_paper, &[]);
+        self.block_scale = saved_block_scale;
         self.current_viewport = saved_viewport;
         self.model_viewports += 1;
         self.viewport_cull = saved_cull;
@@ -3662,7 +3667,10 @@ impl Compiler<'_> {
         let mut path = source.insert_path.clone();
         path.push(entity.common().handle);
         let child_frame = Frame::from_insert(frame, entity.common());
+        let saved_block_scale = self.block_scale;
+        self.block_scale *= plane_block_scale(scale.x, scale.y);
         self.walk_block(name, &child_frame, &final_transform, &path);
+        self.block_scale = saved_block_scale;
         true
     }
 
@@ -6281,13 +6289,20 @@ fn clip_picture_intersection(
     )
 }
 
-/// Linetype scale of the contents of `insert`: the geometric mean of its X
-/// and Y scales, so mirrored inserts draw the same dashes. Exact for a
-/// uniform scale in the block's plane; for a non-uniform one the dashes of a
-/// curve cannot follow both axes once fitted along its world length, and
-/// this keeps their size between the two.
+/// Linetype scale of the contents of `insert`, see [`plane_block_scale`].
 fn insert_block_scale(insert: &Insert) -> f64 {
-    let scale = (insert.x_scale() * insert.y_scale()).abs().sqrt();
+    plane_block_scale(insert.x_scale(), insert.y_scale())
+}
+
+/// Linetype scale of block contents placed with scales `x` and `y` in the
+/// block's plane: their geometric mean, so mirrored blocks draw the same
+/// dashes. Exact for a uniform scale in that plane; for a non-uniform one the
+/// dashes of a curve cannot follow both axes once fitted along its world
+/// length, and this keeps their size between the two. The Z scale and any
+/// rotation out of the block's plane are ignored: a linetype is drawn in
+/// the plane of its curve.
+fn plane_block_scale(x: f64, y: f64) -> f64 {
+    let scale = (x * y).abs().sqrt();
     if scale.is_finite() {
         scale
     } else {
