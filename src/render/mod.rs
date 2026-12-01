@@ -140,6 +140,10 @@ pub struct CompileOptions {
     /// The budget is checked before each entity, so one entity may overshoot
     /// it. `None`, the default, compiles everything.
     pub max_vertices: Option<usize>,
+    /// Keep linetypes when the visual style turns them off (shaded styles
+    /// do). A converter that shades solids still wants the dashes of the 2D
+    /// geometry around them. Defaults to `false`: the visual style decides.
+    pub force_linetypes: bool,
 }
 
 /// [`SkippedEntity::reason`] of the entry `compile` adds when it stops at
@@ -159,6 +163,7 @@ impl Default for CompileOptions {
             chord_tolerance: None,
             include_hidden_layers: false,
             max_vertices: None,
+            force_linetypes: false,
         }
     }
 }
