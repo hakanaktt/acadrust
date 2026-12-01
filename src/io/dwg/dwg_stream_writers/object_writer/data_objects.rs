@@ -259,6 +259,42 @@ mod tests {
         (reference_type, first, r.read_bit_short())
     }
 
+    /// Below R2013 the reserved bit of every BREAKDATA point reference is
+    /// written as 1, the way AutoCAD and the reference application write it
+    /// (an ODA-written R2010 save of a dimension-break drawing carries 1 in
+    /// every reference; a 0 makes the reference application reject the
+    /// record with "Object improperly read: <AcDbBreakData>"). The bit is
+    /// not the model's `reserved` field: an R2013+ source stores it as a
+    /// BS that reads 0, and the version change must still write 1.
+    #[test]
+    fn below_r2013_reserved_bit_is_written_set() {
+        for version in VERSIONS {
+            let mut r = written_body(version, &break_data());
+            assert_eq!(r.read_bit_short(), 0, "{version:?}: version");
+            assert_eq!(r.read_bit_long(), 3, "{version:?}: count");
+            for n in 0..3 {
+                r.read_bit_short(); // reference version
+                if version < DxfVersion::AC1027 {
+                    assert!(r.read_bit(), "{version:?}: reference {n} reserved bit is 1");
+                } else {
+                    r.read_bit_short(); // the model's reserved, stored as a BS
+                }
+                r.read_bit_long(); // type
+                r.read_bit_short(); // flags
+                r.read_bit_long(); // identifier
+                r.read_3bit_double();
+                r.read_3bit_double();
+                let trailing = r.read_bit_short();
+                if trailing != 0 {
+                    r.read_bit_long();
+                    r.read_bit_long();
+                    r.read_bit_long();
+                }
+            }
+            r.check_error().unwrap();
+        }
+    }
+
     #[test]
     fn static_point_reference_is_written_without_subentity_path() {
         for version in VERSIONS {
