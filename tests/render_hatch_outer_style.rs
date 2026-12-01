@@ -84,3 +84,13 @@ fn normal_style_still_alternates() {
     assert!(mids.iter().any(|&p| inside(p, 4.0, 4.0, 2.0)), "the island inside the island is filled again");
     assert!(mids.iter().all(|&p| !(inside(p, 2.0, 2.0, 6.0) && !inside(p, 4.0, 4.0, 2.0))));
 }
+
+/// Two outer loops that overlap without nesting are both outermost, as the
+/// solid fill nests them: the overlap is hatched, like the solid fill fills
+/// it.
+#[test]
+fn outer_style_overlapping_outer_loops_are_both_filled_like_the_solid_fill() {
+    let mids = midpoints(hatch(vec![square(0.0, 0.0, 10.0), square(6.0, 6.0, 10.0)], HatchStyleType::Outer));
+    assert!(mids.iter().any(|&p| inside(p, 6.0, 6.0, 4.0)), "the overlap is left empty");
+    assert!(mids.iter().any(|&p| inside(p, 10.0, 10.0, 6.0)));
+}

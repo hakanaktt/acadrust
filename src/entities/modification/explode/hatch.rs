@@ -128,6 +128,7 @@ pub(crate) fn explode_hatch_bounded(hatch: &Hatch, max_parts: usize) -> Option<V
     if loops.is_empty() || !bounds.valid() {
         return Some(Vec::new());
     }
+    let parents = loop_parents(&loops);
 
     // DWG and DXF store the definition lines already rotated by
     // `pattern_angle`, scaled by `pattern_scale` and, for a double hatch,
@@ -174,7 +175,7 @@ pub(crate) fn explode_hatch_bounded(hatch: &Hatch, max_parts: usize) -> Option<V
                     continue;
                 }
                 let mid = p + dir * ((ta + tb) * 0.5);
-                if !inside_fill(mid, &loops, hatch.style) {
+                if !inside_fill(mid, &loops, &parents, hatch.style) {
                     continue;
                 }
                 if dash_lengths.is_empty() {
@@ -802,16 +803,49 @@ fn bulge_arc(
     (center, radius, s, e, theta > 0.0)
 }
 
-fn inside_fill(point: Vector2, loops: &[LoopGeometry], style: HatchStyleType) -> bool {
+/// Nesting of the loops, as the solid fill computes it: the parent of a loop
+/// is the smallest loop that contains its first vertex.
+fn loop_parents(loops: &[LoopGeometry]) -> Vec<Option<usize>> {
+    let area = |l: &LoopGeometry| {
+        l.polygon
+            .iter()
+            .zip(l.polygon.iter().cycle().skip(1))
+            .take(l.polygon.len())
+            .map(|(a, b)| a.cross(b))
+            .sum::<f64>()
+            .abs()
+            * 0.5
+    };
+    loops
+        .iter()
+        .enumerate()
+        .map(|(index, l)| {
+            let sample = l.polygon[0];
+            loops
+                .iter()
+                .enumerate()
+                .filter(|&(other, candidate)| other != index && point_in_polygon(sample, &candidate.polygon))
+                .min_by(|a, b| area(a.1).partial_cmp(&area(b.1)).unwrap_or(std::cmp::Ordering::Equal))
+                .map(|(other, _)| other)
+        })
+        .collect()
+}
+
+fn inside_fill(point: Vector2, loops: &[LoopGeometry], parents: &[Option<usize>], style: HatchStyleType) -> bool {
     let contains: Vec<bool> = loops
         .iter()
         .map(|l| point_in_polygon(point, &l.polygon))
         .collect();
     match style {
         HatchStyleType::Ignore => contains.iter().any(|v| *v),
-        // OUTER fills every outermost area and stops at its first island:
-        // inside exactly one loop, as the solid fill of the same hatch.
-        HatchStyleType::Outer => contains.into_iter().filter(|v| *v).count() == 1,
+        // OUTER fills every outermost area and stops at its first island,
+        // with the nesting of the solid fill of the same hatch: inside an
+        // outermost loop and inside none of its islands.
+        HatchStyleType::Outer => (0..loops.len()).any(|outer| {
+            parents[outer].is_none()
+                && contains[outer]
+                && !(0..loops.len()).any(|island| parents[island] == Some(outer) && contains[island])
+        }),
         HatchStyleType::Normal => contains.into_iter().filter(|v| *v).count() % 2 == 1,
     }
 }
