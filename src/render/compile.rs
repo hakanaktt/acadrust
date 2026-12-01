@@ -7,7 +7,7 @@ use crate::entities::{EntityType, Insert, LwPolyline, Text};
 use crate::types::{Handle, Matrix3, Matrix4, Transform, Vector2, Vector3};
 
 use super::curves::{
-    arc_curve, arc_points, boundary_curves, bulge_curve, circle_curve, circle_points,
+    arc_curve, arc_points, boundary_curves, bulge_curve, circle_curve, circle_points, curve_ends,
     ellipse_curve, ellipse_points, extract_range, fan_triangles, map_curve, path_length,
     point_at_distance, point_chains, sample_curve, spline_curves, spline_points, transform_curve,
 };
@@ -62,6 +62,7 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         chord_tolerance: options.chord_tolerance,
         include_hidden_layers: options.include_hidden_layers,
         linetypes: options.linetypes,
+        curve_samples: options.curve_samples,
         active_transform: Transform::identity(),
         budget: options.max_vertices.map(VertexBudget::new),
         model_bounds: Vec::new(),
@@ -282,6 +283,8 @@ struct Compiler<'a> {
     model_viewports: usize,
     /// [`CompileOptions::linetypes`](super::CompileOptions::linetypes).
     linetypes: Option<bool>,
+    /// [`CompileOptions::curve_samples`](super::CompileOptions::curve_samples).
+    curve_samples: bool,
     /// Handle of the viewport whose model view is being drawn.
     current_viewport: Option<Handle>,
     /// Template viewports of the drawing views of the sheet: drawn by
@@ -1561,6 +1564,7 @@ impl Compiler<'_> {
             picture_from,
             viewport,
             &to_paper,
+            self.curve_samples,
         );
         clip_recent_geometry(
             &mut self.scene,
@@ -1569,6 +1573,7 @@ impl Compiler<'_> {
             glyph_from,
             picture_from,
             &clip,
+            self.curve_samples,
         );
         // The walk was counted unclipped, which bounds it; the sheet keeps
         // only the clipped picture, so charge that instead.
@@ -1894,6 +1899,7 @@ impl Compiler<'_> {
                     glyph_from,
                     picture_from,
                     &polygon,
+                    self.curve_samples,
                 );
             }
         }
@@ -2691,6 +2697,7 @@ impl Compiler<'_> {
             style,
             source.clone(),
             DrawPath::Dedicated,
+            self.curve_samples,
         );
         if marks.iter().any(is_complex_mark) {
             let along = curve_polyline(curves, samples);
@@ -3775,6 +3782,7 @@ impl Compiler<'_> {
                         glyph_from,
                         picture_from,
                         &boundary,
+                        self.curve_samples,
                     );
                 }
                 apply_underlay_appearance(
@@ -4009,6 +4017,7 @@ impl Compiler<'_> {
                         glyph_from,
                         picture_from,
                         &boundary,
+                        self.curve_samples,
                     );
                 }
                 apply_underlay_appearance(
@@ -4535,6 +4544,7 @@ fn clip_viewport_depth(
     picture_from: usize,
     viewport: &crate::entities::Viewport,
     paper_transform: &Transform,
+    curve_samples: bool,
 ) {
     if !viewport.status.front_clipping && !viewport.status.back_clipping {
         return;
@@ -4577,11 +4587,17 @@ fn clip_viewport_depth(
     let strokes = scene
         .strokes
         .split_off(stroke_from.min(scene.strokes.len()));
-    scene.strokes.extend(
-        strokes
-            .into_iter()
-            .filter(|stroke| stroke.points.iter().any(|point| visible(*point))),
-    );
+    // Without chord samples the points of a curved stroke are only the ends
+    // of its curves: test the curves between them too.
+    let kept = |stroke: &Stroke| {
+        stroke.points.iter().any(|point| visible(*point))
+            || (!curve_samples
+                && stroke
+                    .curves
+                    .iter()
+                    .any(|curve| sample_curve(curve, 12).into_iter().any(visible)))
+    };
+    scene.strokes.extend(strokes.into_iter().filter(kept));
     let fills = scene.fills.split_off(fill_from.min(scene.fills.len()));
     scene.fills.extend(
         fills
@@ -4654,6 +4670,9 @@ fn emit_chain(
 }
 
 /// Returns the vertices of the dashes it emitted (0 for a continuous chain).
+///
+/// Without `curve_samples`, a stroke with curves keeps only their ends.
+#[allow(clippy::too_many_arguments)]
 fn emit_curve_chain(
     strokes: &mut Vec<Stroke>,
     curves: &[Curve],
@@ -4662,6 +4681,7 @@ fn emit_curve_chain(
     style: std::sync::Arc<super::scene::Style>,
     source: EntityRef,
     path: DrawPath,
+    curve_samples: bool,
 ) -> usize {
     if curves.is_empty() {
         return emit_chain(strokes, samples, elements, style, source, path);
@@ -4672,7 +4692,9 @@ fn emit_curve_chain(
     }
     let patterned = elements.iter().any(|element| element.abs() > 1e-12);
     if !patterned {
-        let points = if samples.len() >= 2 {
+        let points = if !curve_samples {
+            curve_ends(curves)
+        } else if samples.len() >= 2 {
             samples.to_vec()
         } else {
             curves
@@ -4700,10 +4722,14 @@ fn emit_curve_chain(
                 if pieces.is_empty() {
                     continue;
                 }
-                let points = pieces
-                    .iter()
-                    .flat_map(|curve| sample_curve(curve, 8))
-                    .collect();
+                let points = if curve_samples {
+                    pieces
+                        .iter()
+                        .flat_map(|curve| sample_curve(curve, 8))
+                        .collect()
+                } else {
+                    curve_ends(&pieces)
+                };
                 strokes.push(Stroke {
                     points,
                     closed: false,
@@ -5295,9 +5321,14 @@ fn component_max(a: Vector3, b: Vector3) -> Vector3 {
 /// A box holding all of `curve`: the whole ellipse for an elliptic arc, the
 /// control points for a cubic with positive weights (its convex hull), and
 /// [`UNBOUNDED`] for a cubic whose weights give no such guarantee.
+///
+/// This box decides culling, so it stays conservative: unlike
+/// [`curve_bounds`](super::curves::curve_bounds), which frames a scene and
+/// is exact for arcs, it never trusts samples, since a culled curve that was
+/// visible would be lost.
 fn curve_extent(curve: &Curve) -> (Vector3, Vector3) {
     match curve {
-        Curve::Line { start, end } => (component_min(*start, *end), component_max(*start, *end)),
+        Curve::Line { start, end } => super::curves::line_box(*start, *end),
         Curve::Elliptic { center, u, v, .. } => {
             // Each coordinate is c + u cos t + v sin t: amplitude |(u, v)|.
             let reach = Vector3::new(u.x.hypot(v.x), u.y.hypot(v.y), u.z.hypot(v.z));
@@ -5313,10 +5344,7 @@ fn curve_extent(curve: &Curve) -> (Vector3, Vector3) {
             if !weights.iter().all(|w| *w > 0.0) {
                 return UNBOUNDED;
             }
-            (
-                component_min(component_min(*p0, *p1), component_min(*p2, *p3)),
-                component_max(component_max(*p0, *p1), component_max(*p2, *p3)),
-            )
+            super::curves::control_box(&[*p0, *p1, *p2, *p3])
         }
     }
 }
@@ -5886,6 +5914,7 @@ fn spatial_filter<'a>(
     }
 }
 
+/// Without `curve_samples`, a clipped piece of a curve keeps only its ends.
 fn clip_recent_geometry(
     scene: &mut Scene,
     stroke_from: usize,
@@ -5893,6 +5922,7 @@ fn clip_recent_geometry(
     glyph_from: usize,
     picture_from: usize,
     polygon: &[crate::types::Vector2],
+    curve_samples: bool,
 ) {
     let fresh = scene
         .strokes
@@ -5901,8 +5931,13 @@ fn clip_recent_geometry(
         if !stroke.curves.is_empty() {
             let pieces = super::curves::clip_curves(&stroke.curves, polygon);
             for curve in pieces {
+                let points = if curve_samples {
+                    sample_curve(&curve, 12)
+                } else {
+                    curve_ends(std::slice::from_ref(&curve))
+                };
                 scene.strokes.push(Stroke {
-                    points: sample_curve(&curve, 12),
+                    points,
                     closed: false,
                     dot: false,
                     style: stroke.style.clone(),

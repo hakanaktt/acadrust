@@ -50,6 +50,7 @@ pub(crate) fn earcut(flat: &[f64], holes: &[usize]) -> Vec<usize> {
 }
 
 pub use compile::{glyph_run_strokes, FALLBACK_KINDS};
+pub use curves::curve_bounds;
 #[cfg(feature = "export")]
 pub(crate) use compile::kind_of as entity_kind;
 #[cfg(feature = "gpu")]
@@ -157,6 +158,18 @@ pub struct CompileOptions {
     /// draws every curve continuous. `None`, the default, lets the style
     /// decide. [`Scene::dash_vertices`] tells what the dashes cost.
     pub linetypes: Option<bool>,
+    /// Keep chord samples of analytic strokes in [`Stroke::points`].
+    ///
+    /// `true`, the default, samples every stroke that has
+    /// [`Stroke::curves`] into short chords, for callers that draw
+    /// polylines. A renderer that evaluates the curves itself can ask for
+    /// `false`: such a stroke then carries only the start of each curve and
+    /// the end of the last one (`curves.len() + 1` points), which saves the
+    /// memory of the samples. Strokes without curves are unaffected, and
+    /// [`Scene::bounds_min_max`] still covers the whole curves through
+    /// [`curve_bounds`]. [`Self::max_vertices`] and [`Scene::dash_vertices`]
+    /// count stroke points, so they count fewer vertices with `false`.
+    pub curve_samples: bool,
 }
 
 /// [`SkippedEntity::reason`] of the entry `compile` adds when it stops at
@@ -177,6 +190,7 @@ impl Default for CompileOptions {
             include_hidden_layers: false,
             max_vertices: None,
             linetypes: None,
+            curve_samples: true,
         }
     }
 }

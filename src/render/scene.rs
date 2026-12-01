@@ -306,6 +306,18 @@ impl Scene {
                 max.y = max.y.max(point.y);
                 max.z = max.z.max(point.z);
             }
+            // Without chord samples (`CompileOptions::curve_samples`) the
+            // points are only the ends of the curves: the analytic bounds
+            // cover the rest. Sampled strokes keep their points' extents.
+            if !super::curves::needs_curve_bounds(stroke) {
+                continue;
+            }
+            for curve in &stroke.curves {
+                let (low, high) = super::curves::curve_bounds(curve);
+                any = true;
+                include(&mut min, &mut max, low);
+                include(&mut min, &mut max, high);
+            }
         }
         for fill in &self.fills {
             for point in &fill.triangles {
