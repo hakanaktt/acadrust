@@ -109,6 +109,86 @@ fn template_viewports(doc: &CadDocument, block: &str) -> HashSet<Handle> {
         .collect()
 }
 
+/// Cuts a ring at its proper self-crossings (two non-adjacent segments that
+/// cross strictly inside both) into simple rings: a bow tie gives its two
+/// triangles. Recursion is bounded; a pathological ring is kept as it is.
+fn split_self_crossings(ring: &[Vector2], depth: usize) -> Vec<Vec<Vector2>> {
+    let n = ring.len();
+    if !(4..=4096).contains(&n) || depth > 32 {
+        return vec![ring.to_vec()];
+    }
+    for i in 0..n {
+        let (a, b) = (ring[i], ring[(i + 1) % n]);
+        for j in i + 2..n {
+            if i == 0 && j == n - 1 {
+                continue;
+            }
+            let (c, d) = (ring[j], ring[(j + 1) % n]);
+            if let Some(p) = proper_crossing(a, b, c, d) {
+                // The crossing goes last: the nesting test samples the first
+                // vertex, which must not lie on the other lobe.
+                let mut first = ring[i + 1..=j].to_vec();
+                first.push(p);
+                let mut second = ring[j + 1..].to_vec();
+                second.extend_from_slice(&ring[..=i]);
+                second.push(p);
+                let mut out = split_self_crossings(&first, depth + 1);
+                out.extend(split_self_crossings(&second, depth + 1));
+                return out;
+            }
+        }
+    }
+    vec![ring.to_vec()]
+}
+
+/// Crossing point strictly inside both segments `ab` and `cd`.
+fn proper_crossing(a: Vector2, b: Vector2, c: Vector2, d: Vector2) -> Option<Vector2> {
+    let (r, s) = (b - a, d - c);
+    let denominator = r.x * s.y - r.y * s.x;
+    if denominator.abs() < 1e-12 {
+        return None;
+    }
+    let q = c - a;
+    let t = (q.x * s.y - q.y * s.x) / denominator;
+    let u = (q.x * r.y - q.y * r.x) / denominator;
+    let eps = 1e-9;
+    (t > eps && t < 1.0 - eps && u > eps && u < 1.0 - eps).then(|| a + r * t)
+}
+
+/// Translates every edge of a hatch boundary loop by `offset` (OCS).
+fn translate_boundary(path: &mut crate::entities::BoundaryPath, offset: Vector2) {
+    use crate::entities::BoundaryEdge;
+    if offset.x == 0.0 && offset.y == 0.0 {
+        return;
+    }
+    for edge in &mut path.edges {
+        match edge {
+            BoundaryEdge::Line(line) => {
+                line.start = line.start + offset;
+                line.end = line.end + offset;
+            }
+            BoundaryEdge::CircularArc(arc) => arc.center = arc.center + offset,
+            BoundaryEdge::EllipticArc(arc) => arc.center = arc.center + offset,
+            BoundaryEdge::Spline(spline) => {
+                for point in &mut spline.control_points {
+                    point.x += offset.x;
+                    point.y += offset.y;
+                }
+                for point in &mut spline.fit_points {
+                    *point = *point + offset;
+                }
+            }
+            BoundaryEdge::Polyline(polyline) => {
+                // `z` holds the bulge.
+                for vertex in &mut polyline.vertices {
+                    vertex.x += offset.x;
+                    vertex.y += offset.y;
+                }
+            }
+        }
+    }
+}
+
 fn blank_scene(
     doc: &CadDocument,
     options: &CompileOptions,
@@ -982,6 +1062,9 @@ impl Compiler<'_> {
                 }
                 let triangles = wipeout_triangles(wipeout);
                 self.emit_fill(&world(transform, triangles), entity, frame, source, true);
+            }
+            EntityType::Hatch(hatch) if hatch.is_mpolygon => {
+                self.draw_mpolygon(hatch, entity, frame, transform, source);
             }
             EntityType::Hatch(hatch) => {
                 if hatch.is_solid || hatch.gradient_color.is_enabled() {
@@ -4178,6 +4261,85 @@ impl Compiler<'_> {
             }
         }
         None
+    }
+
+    /// MPOLYGON: the loops translated by the offset vector, the fill in the
+    /// fill colour (a monochrome gradient gives its first colour) drawn as a
+    /// plain hatch, the edges of every loop (invalid loops included) in the
+    /// entity's colour and linetype. `POLYDISPLAY` 1 shows the fill only, 2
+    /// the edges only.
+    fn draw_mpolygon(
+        &mut self,
+        hatch: &crate::entities::Hatch,
+        entity: &EntityType,
+        frame: &Frame,
+        transform: &Transform,
+        source: EntityRef,
+    ) {
+        let display = self
+            .doc
+            .drawing_variable("POLYDISPLAY")
+            .and_then(|value| value.trim().parse::<i32>().ok());
+        let offset = hatch.mpolygon_x_direction;
+        let mut placed = hatch.clone();
+        placed.is_mpolygon = false;
+        for path in placed.paths.iter_mut().chain(placed.mpolygon_invalid_loops.iter_mut()) {
+            translate_boundary(path, offset);
+        }
+        if display != Some(2) {
+            let mut fill = placed.clone();
+            fill.mpolygon_invalid_loops.clear();
+            fill.common.color = match fill.gradient_color.colors.first() {
+                Some(first) if fill.gradient_color.enabled => first.color,
+                _ => hatch.mpolygon_hatch_color,
+            };
+            fill.gradient_color.enabled = false;
+            // A loop that crosses itself (a bow tie) fills each of its lobes:
+            // the loops are cut at their crossings, then filled even-odd.
+            let rings: Vec<Vec<Vector2>> = fill
+                .paths
+                .iter()
+                .map(|path| {
+                    super::curves::path_ring(&fill, path)
+                        .into_iter()
+                        .map(|point| Vector2::new(point.x, point.y))
+                        .collect::<Vec<_>>()
+                })
+                .flat_map(|ring| split_self_crossings(&ring, 0))
+                .filter(|ring| ring.len() >= 3)
+                .collect();
+            fill.paths = rings
+                .into_iter()
+                .map(|ring| {
+                    let mut path = crate::entities::BoundaryPath::new();
+                    let mut edge = crate::entities::PolylineEdge::new(ring, true);
+                    edge.is_closed = true;
+                    path.add_edge(crate::entities::BoundaryEdge::Polyline(edge));
+                    path
+                })
+                .collect();
+            fill.style = crate::entities::HatchStyleType::Normal;
+            // The pattern of a patterned MPOLYGON has no linetype.
+            fill.common.linetype = "Continuous".to_string();
+            fill.common.linetype_handle = None;
+            if fill.pattern.name.trim().eq_ignore_ascii_case("SOLID") {
+                fill.is_solid = true;
+            }
+            self.draw_inner(
+                &EntityType::Hatch(Box::new(fill)),
+                frame,
+                transform,
+                &source.insert_path,
+            );
+        }
+        if display != Some(1) {
+            self.emit_hatch_boundary(&placed, entity, frame, transform, &source);
+            if !placed.mpolygon_invalid_loops.is_empty() {
+                let mut invalid = placed.clone();
+                invalid.paths = std::mem::take(&mut invalid.mpolygon_invalid_loops);
+                self.emit_hatch_boundary(&invalid, entity, frame, transform, &source);
+            }
+        }
     }
 
     /// The boundary paths of `hatch`, as strokes.
