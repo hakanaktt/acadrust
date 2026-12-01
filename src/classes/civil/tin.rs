@@ -270,9 +270,11 @@ pub enum TinOperation {
     /// [`TinOperation::TinVolume`].
     GridVolume { cut_factor: f64, fill_factor: f64, spacing: Vector2, stored: [f64; 2], orientation: f64 },
     /// Kind 7, a DEM file read into a grid surface (its path is the
-    /// definition's text), with the file's date as a FILETIME and three
-    /// option bits as stored (`010` in the samples).
-    DemFile { file_time: u64, options: u8 },
+    /// definition's text), with the file's date as a FILETIME, a 64-bit
+    /// value as stored and three option bits as stored. The command keeps
+    /// the value (0x481D_6F28_2FBB_9316 in every sample) and the bits
+    /// `100`; a grid made through the API keeps no value and `010`.
+    DemFile { file_time: u64, stored: Option<u64>, options: u8 },
 }
 
 /// One definition: its operation and identifier, and its texts and
@@ -484,7 +486,8 @@ fn guid(bits: &mut Bits) -> Option<[u8; 16]> {
 ///  6 TIN volume:                BD cut factor, BD fill factor
 ///  3 grid volume:               BD cut factor, BD fill factor, BD spacing x,
 ///                               BD spacing y, 2 BD, BD orientation
-///  7 DEM file:                  BL, BL (a FILETIME, high half first), 3 bits
+///  7 DEM file:                  BL, BL (a FILETIME, high half first),
+///                               [RL, RL: a value, low half first], 3 bits
 /// ```
 pub(super) fn read_operation(bits: &mut Bits) -> Option<TinDefinition> {
     let kind = bits.bit_long()?;
@@ -574,7 +577,18 @@ pub(super) fn read_operation(bits: &mut Bits) -> Option<TinDefinition> {
         7 => {
             let high = bits.bit_long()? as u32;
             let low = bits.bit_long()? as u32;
-            TinOperation::DemFile { file_time: (u64::from(high) << 32) | u64::from(low), options: bits.bits_value(3)? }
+            let file_time = (u64::from(high) << 32) | u64::from(low);
+            // The option bits are never 000; three zero bits open the value.
+            let at = bits.pos;
+            match bits.bits_value(3)? {
+                0 => {
+                    bits.pos = at;
+                    let low = bits.raw_long()? as u32;
+                    let high = bits.raw_long()? as u32;
+                    TinOperation::DemFile { file_time, stored: Some((u64::from(high) << 32) | u64::from(low)), options: bits.bits_value(3)? }
+                }
+                options => TinOperation::DemFile { file_time, stored: None, options },
+            }
         }
         _ => return None,
     };

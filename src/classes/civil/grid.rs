@@ -10,8 +10,10 @@
 //! ```text
 //! RL -1, BD 0, BD 0, B 0, BD origin x, BD origin y, BD spacing x,
 //! BD spacing y, BD orientation (radians), BL 29, BL 37, 24 bits,
-//! 6 BD as stored (an empty grid: its spacing and orientation; a DEM
-//!   grid 0, 0, 0; a volume grid 1, 1, 0; then 0, 0, 0),
+//! 3 BD as stored (an empty grid: its spacing and orientation; a DEM
+//!   grid 0, 0, 0; a volume grid 1, 1, 0), BL, BD, BD as stored (a DEM
+//!   grid the "Create Surface from DEM" command makes: 2, -1000, 0;
+//!   others 0, 0, 0),
 //! BL columns, BL first column, BL rows, BL first row,
 //! BD minimum elevation, BD maximum elevation (+inf, -inf when empty),
 //! BL nodes with an elevation, BL complete cells,
@@ -72,8 +74,10 @@ pub struct GridSurface {
     pub first_row: i32,
     pub rows: u32,
     pub columns: Vec<GridColumn>,
-    /// The six values after the grid mark, as stored (see the module header).
-    pub stored: [f64; 6],
+    /// The three values after the grid mark, as stored (see the module header).
+    pub stored: [f64; 3],
+    /// The three values after them, as stored (see the module header).
+    pub stored_options: (i32, f64, f64),
 }
 
 impl GridSurface {
@@ -182,10 +186,11 @@ pub(super) fn find(data: &[u8], start: usize, end: usize) -> Option<GridSurface>
     for c in GRID_MARK.bytes() {
         (bits.bit()? == (c == b'1')).then_some(())?;
     }
-    let mut stored = [0.0; 6];
+    let mut stored = [0.0; 3];
     for v in &mut stored {
         *v = bits.bit_double()?;
     }
+    let stored_options = (bits.bit_long()?, bits.bit_double()?, bits.bit_double()?);
     let count = usize::try_from(bits.bit_long()?).ok().filter(|n| n * 64 <= bits.remaining())?;
     let first_column = bits.bit_long()?;
     let rows = u32::try_from(bits.bit_long()?).ok()?;
@@ -206,5 +211,5 @@ pub(super) fn find(data: &[u8], start: usize, end: usize) -> Option<GridSurface>
         nodes.push((flags & 1 == 1).then_some(z));
     }
     let columns = starts.iter().enumerate().map(|(c, &first_row)| GridColumn { first_row, nodes: nodes[offsets[c]..offsets[c + 1]].to_vec() }).collect();
-    Some(GridSurface { origin, spacing, orientation, first_column, first_row, rows, columns, stored })
+    Some(GridSurface { origin, spacing, orientation, first_column, first_row, rows, columns, stored, stored_options })
 }

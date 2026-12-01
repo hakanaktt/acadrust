@@ -350,9 +350,13 @@ fn write_operation(w: &mut DwgMergedWriter, operation: &TinOperation, guid: [u8;
                 w.write_bit_double(v);
             }
         }
-        TinOperation::DemFile { file_time, options } => {
+        TinOperation::DemFile { file_time, stored, options } => {
             w.write_bit_long((file_time >> 32) as i32);
             w.write_bit_long(*file_time as i32);
+            if let Some(v) = stored {
+                w.write_raw_long(*v as i32);
+                w.write_raw_long((v >> 32) as i32);
+            }
             bits(w, &format!("{:03b}", options & 7));
         }
         TinOperation::PointGroup | TinOperation::PasteSurface | TinOperation::GradingGroup | TinOperation::Breaklines(..) => {}

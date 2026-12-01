@@ -11,6 +11,9 @@ use crate::error::DxfError;
 use crate::types::{Handle, Vector2, Vector3};
 use crate::CadDocument;
 
+/// The value the DEM definition of "Create Surface from DEM" keeps.
+const DEM_VALUE: u64 = 0x481D_6F28_2FBB_9316;
+
 fn definition(operation: TinOperation, texts: Vec<String>, sources: Vec<u64>) -> TinDefinition {
     TinDefinition { operation, id: [0; 16], texts, sources }
 }
@@ -29,20 +32,22 @@ pub fn add_empty_grid_surface(doc: &mut CadDocument, props: &SurfaceProperties, 
         first_row: 0,
         rows: 0,
         columns: Vec::new(),
-        stored: [spacing.x, spacing.y, orientation, 0.0, 0.0, 0.0],
+        stored: [spacing.x, spacing.y, orientation],
+        stored_options: (0, 0.0, 0.0),
     };
     write_grid(doc, props, &[], &grid)
 }
 
-/// Adds a grid surface read from a DEM file: `grid` holds the file's
-/// nodes (origin the first cell's centre, first column and row 0), `path`
-/// the file, `file_time` its date (a FILETIME).
+/// Adds a grid surface read from a DEM file, as the application's "Create
+/// Surface from DEM" writes it: `grid` holds the file's nodes (origin the
+/// first cell's centre, first column and row 0), `path` the file,
+/// `file_time` its date (a FILETIME).
 pub fn add_dem_grid_surface(doc: &mut CadDocument, props: &SurfaceProperties, path: &str, file_time: u64, grid: &GridSurface) -> Result<Handle, DxfError> {
     if grid.columns.is_empty() || grid.elevation_range().is_none() {
         return Err(invalid("the DEM holds no elevations"));
     }
-    let dem = definition(TinOperation::DemFile { file_time, options: 0b010 }, vec![path.to_string()], Vec::new());
-    let grid = GridSurface { stored: [0.0; 6], ..grid.clone() };
+    let dem = definition(TinOperation::DemFile { file_time, stored: Some(DEM_VALUE), options: 0b100 }, vec![path.to_string()], Vec::new());
+    let grid = GridSurface { stored: [0.0; 3], stored_options: (2, -1000.0, 0.0), ..grid.clone() };
     write_grid(doc, props, &[dem], &grid)
 }
 
@@ -103,7 +108,7 @@ pub fn add_grid_volume_surface(doc: &mut CadDocument, props: &SurfaceProperties,
     let lo = |f: fn(&(f64, f64)) -> f64| corners.iter().map(f).fold(f64::MAX, f64::min).floor() as i32;
     let hi = |f: fn(&(f64, f64)) -> f64| corners.iter().map(f).fold(f64::MIN, f64::max).floor() as i32;
     let (i0, i1, j0, j1) = (lo(|p| p.0), hi(|p| p.0), lo(|p| p.1), hi(|p| p.1));
-    let mut grid = GridSurface { origin: Vector2::new(0.0, 0.0), spacing, orientation, first_column: i0, first_row: j0, rows: (j1 - j0 + 1) as u32, columns: Vec::new(), stored: [1.0, 1.0, 0.0, 0.0, 0.0, 0.0] };
+    let mut grid = GridSurface { origin: Vector2::new(0.0, 0.0), spacing, orientation, first_column: i0, first_row: j0, rows: (j1 - j0 + 1) as u32, columns: Vec::new(), stored: [1.0, 1.0, 0.0], stored_options: (0, 0.0, 0.0) };
     for i in i0..=i1 {
         let mut nodes: Vec<(i32, f64)> = Vec::new();
         for j in j0..=j1 {
@@ -290,6 +295,9 @@ fn write_grid(doc: &mut CadDocument, props: &SurfaceProperties, definitions: &[T
             for v in grid.stored {
                 w.write_bit_double(v);
             }
+            w.write_bit_long(grid.stored_options.0);
+            w.write_bit_double(grid.stored_options.1);
+            w.write_bit_double(grid.stored_options.2);
             w.write_bit_long(grid.columns.len() as i32);
             w.write_bit_long(grid.first_column);
             w.write_bit_long(grid.rows as i32);
@@ -396,7 +404,8 @@ mod tests {
                 GridColumn { first_row: 0, nodes: vec![Some(2.0), None] },
                 GridColumn { first_row: 0, nodes: vec![Some(3.0), Some(6.0)] },
             ],
-            stored: [0.0; 6],
+            stored: [0.0; 3],
+            stored_options: (2, -1000.0, 0.0),
         }
     }
 
@@ -421,7 +430,7 @@ mod tests {
         assert_eq!(d.surface_name().as_deref(), Some("DEM"));
         let (defs, _) = d.tin_definitions().unwrap();
         assert_eq!(defs[0].texts, vec!["c:/x/a.asc".to_string()]);
-        assert!(matches!(defs[0].operation, TinOperation::DemFile { file_time: 0x01DC_0000_0000_0000, .. }));
+        assert!(matches!(defs[0].operation, TinOperation::DemFile { file_time: 0x01DC_0000_0000_0000, stored: Some(DEM_VALUE), options: 0b100 }));
         assert_eq!(g.to_tin().visible_triangles().count(), 2);
     }
 
