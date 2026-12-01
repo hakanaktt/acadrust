@@ -4844,3 +4844,167 @@ fn pattern_mode_strokes_and_clipped_pieces_keep_their_source_order() {
     assert!(ranks(dashed)[0] > ranks(first)[0]);
     assert!(ranks(dashed_line)[0] > ranks(dashed)[0]);
 }
+
+// Linetype elements that carry the shape flag with shape 0, no style and
+// scale 0, as some files store plain dashes, have nothing to draw: they are
+// plain dashes, gaps and dots.
+
+/// Options with the Standard style resolved to a TrueType font.
+fn ttf_standard(doc: &mut CadDocument, mode: super::LinetypeMode) -> CompileOptions {
+    doc.text_styles.get_mut("Standard").unwrap().font_file = "acadrust-test.ttf".to_string();
+    let mut options = CompileOptions {
+        linetype_mode: mode,
+        ..CompileOptions::default()
+    };
+    options.font_files.push((
+        "acadrust-test.ttf".to_string(),
+        include_bytes!("../../tests/data/acadrust-test.ttf").to_vec(),
+    ));
+    options
+}
+
+/// `element` flagged as a shape with nothing to draw: shape 0, no style,
+/// scale 0, flag 0x04.
+fn empty_shape(mut element: LineTypeElement) -> LineTypeElement {
+    element.complex = Some(crate::tables::LineTypeComplexData {
+        content: crate::tables::LineTypeComplexContent::Shape { shape_number: 0 },
+        style_handle: Handle::NULL,
+        scale: 0.0,
+        source_flags: 0x04,
+        ..crate::tables::LineTypeComplexData::default()
+    });
+    element
+}
+
+/// The same 1 / -2 / 0 / -2 pattern, plain as `PLAIN` and with every element
+/// flagged as an empty shape as `FLAGGED`. Returns a line drawn with each.
+fn plain_and_flagged(doc: &mut CadDocument) -> (Handle, Handle) {
+    let elements = || {
+        vec![
+            LineTypeElement::dash(1.0),
+            LineTypeElement::space(2.0),
+            LineTypeElement::dot(),
+            LineTypeElement::space(2.0),
+        ]
+    };
+    add_linetype(doc, "PLAIN", elements());
+    add_linetype(doc, "FLAGGED", elements().into_iter().map(empty_shape).collect());
+    let mut plain = Line::from_coords(0.0, 0.0, 0.0, 20.0, 0.0, 0.0);
+    plain.common.linetype = "PLAIN".to_string();
+    let plain = doc.add_entity(EntityType::Line(plain)).unwrap();
+    let mut flagged = Line::from_coords(0.0, 0.0, 0.0, 20.0, 0.0, 0.0);
+    flagged.common.linetype = "FLAGGED".to_string();
+    let flagged = doc.add_entity(EntityType::Line(flagged)).unwrap();
+    (plain, flagged)
+}
+
+fn strokes_of(scene: &super::Scene, handle: Handle) -> Vec<(Vec<Vector3>, bool, Option<super::StrokePattern>)> {
+    scene
+        .strokes
+        .iter()
+        .filter(|stroke| stroke.source.handle == handle)
+        .map(|stroke| (stroke.points.clone(), stroke.dot, stroke.pattern))
+        .collect()
+}
+
+#[test]
+fn empty_shape_marks_cut_like_plain_dashes_and_draw_no_glyph() {
+    let mut doc = doc();
+    let (plain, flagged) = plain_and_flagged(&mut doc);
+    let options = ttf_standard(&mut doc, super::LinetypeMode::Cut);
+    let scene = compile(&doc, &options);
+    let expected = strokes_of(&scene, plain);
+    assert!(expected.len() > 1, "the plain line is cut");
+    assert_eq!(strokes_of(&scene, flagged), expected);
+    assert!(scene.glyphs.is_empty(), "{} glyph runs", scene.glyphs.len());
+}
+
+#[test]
+fn empty_shape_marks_keep_a_gpu_pattern_and_draw_no_glyph() {
+    let mut doc = doc();
+    let (plain, flagged) = plain_and_flagged(&mut doc);
+    let options = ttf_standard(&mut doc, super::LinetypeMode::Pattern);
+    let scene = compile(&doc, &options);
+    let expected = strokes_of(&scene, plain);
+    assert_eq!(expected.len(), 1);
+    assert!(expected[0].2.is_some(), "the plain line keeps its pattern");
+    assert_eq!(strokes_of(&scene, flagged), expected);
+    assert!(scene.glyphs.is_empty(), "{} glyph runs", scene.glyphs.len());
+}
+
+#[test]
+fn empty_text_mark_draws_no_glyph() {
+    let mut doc = doc();
+    let mut gap = LineTypeElement::space(2.0);
+    gap.complex = Some(crate::tables::LineTypeComplexData {
+        content: crate::tables::LineTypeComplexContent::Text {
+            text: String::new(),
+        },
+        ..crate::tables::LineTypeComplexData::default()
+    });
+    add_linetype(&mut doc, "BLANK", vec![LineTypeElement::dash(2.0), gap]);
+    let mut line = Line::from_coords(0.0, 0.0, 0.0, 20.0, 0.0, 0.0);
+    line.common.linetype = "BLANK".to_string();
+    let line = doc.add_entity(EntityType::Line(line)).unwrap();
+    let options = ttf_standard(&mut doc, super::LinetypeMode::Pattern);
+    let scene = compile(&doc, &options);
+    assert!(scene.glyphs.is_empty(), "{} glyph runs", scene.glyphs.len());
+    let strokes = strokes_of(&scene, line);
+    assert_eq!(strokes.len(), 1);
+    assert!(strokes[0].2.is_some(), "the line keeps its pattern");
+}
+
+#[test]
+fn genuine_text_and_shape_marks_still_draw() {
+    // A text mark in a TrueType style: one glyph run per repeat.
+    let mut doc = doc();
+    let mut gap = LineTypeElement::space(4.0);
+    gap.complex = Some(crate::tables::LineTypeComplexData {
+        content: crate::tables::LineTypeComplexContent::Text {
+            text: "A".to_string(),
+        },
+        scale: 2.0,
+        ..crate::tables::LineTypeComplexData::default()
+    });
+    add_linetype(&mut doc, "LABELLED", vec![LineTypeElement::dash(4.0), gap]);
+    let mut line = Line::from_coords(0.0, 0.0, 0.0, 24.0, 0.0, 0.0);
+    line.common.linetype = "LABELLED".to_string();
+    doc.add_entity(EntityType::Line(line)).unwrap();
+    let options = ttf_standard(&mut doc, super::LinetypeMode::Pattern);
+    let scene = compile(&doc, &options);
+    assert_eq!(scene.glyphs.len(), 3, "{:?}", scene.glyphs);
+    assert!(scene.glyphs.iter().all(|glyph| glyph.text == "A"));
+
+    // A shape mark from a shape file.
+    let mut doc = super::tests::doc();
+    let mut shapes = TextStyle::new("SHAPES");
+    shapes.font_file = "marks.shp".to_string();
+    shapes.is_shape_file = true;
+    let style = doc.allocate_handle();
+    shapes.set_handle(style);
+    doc.text_styles.add(shapes).unwrap();
+    let mut gap = LineTypeElement::space(4.0);
+    gap.complex = Some(crate::tables::LineTypeComplexData {
+        content: crate::tables::LineTypeComplexContent::Shape { shape_number: 65 },
+        style_handle: style,
+        scale: 6.0,
+        source_flags: 0x04,
+        ..crate::tables::LineTypeComplexData::default()
+    });
+    add_linetype(&mut doc, "SHAPED", vec![LineTypeElement::dash(4.0), gap]);
+    let mut line = Line::from_coords(0.0, 0.0, 0.0, 24.0, 0.0, 0.0);
+    line.common.linetype = "SHAPED".to_string();
+    let line = doc.add_entity(EntityType::Line(line)).unwrap();
+    let mut options = pattern_mode();
+    options.font_files.push((
+        "marks.shp".to_string(),
+        b"*0,4,TEST\n6,2,0,0\n*65,12,A\n1,8,(4,6),8,(4,-6),2,8,(2,0),0\n".to_vec(),
+    ));
+    let scene = compile(&doc, &options);
+    assert!(
+        strokes_of(&scene, line)
+            .iter()
+            .any(|(points, _, _)| points.iter().any(|p| p.y > 1.0)),
+        "the shape is drawn above the line"
+    );
+}
