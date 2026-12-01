@@ -371,7 +371,11 @@ fn settings_keys(doc: &CadDocument, node: Handle) -> Option<(NodeTail, Vec<Setti
     let bytes = bit_bytes(&tail.bits);
     let end = tail.bits.len();
     let mut b = Bits::new(&bytes, 0, end);
-    (b.bit_long()? == 0 && b.bit()?).then_some(())?;
+    (b.bit_long()? == 0).then_some(())?;
+    // `B 0`: the node keeps no settings of its own (the defaults apply).
+    if !b.bit()? {
+        return Some((tail, Vec::new()));
+    }
     let mut keys = Vec::new();
     let mut references = 0;
     for _ in 0..b.bit_long()? {
@@ -567,7 +571,7 @@ pub fn set_point_creation_settings(doc: &mut CadDocument, s: &PointCreationSetti
             std::iter::once("00".to_string()).chain(v.to_le_bytes().iter().map(|b| format!("{b:08b}"))).collect()
         }
     };
-    let values: Vec<(u32, String)> = vec![
+    let values_of = |s: &PointCreationSettings| -> Vec<(u32, String)> { vec![
         (KEY_LOCAL_COORDINATES, long(s.local_coordinates)),
         (KEY_GRID_COORDINATES, long(s.grid_coordinates)),
         (KEY_GEOGRAPHIC_COORDINATES, long(s.geographic_coordinates)),
@@ -587,7 +591,8 @@ pub fn set_point_creation_settings(doc: &mut CadDocument, s: &PointCreationSetti
         (KEY_DISABLE_KEYS, byte(s.disable_description_keys)),
         (KEY_EXISTING_NAMES, long(s.existing_names)),
         (KEY_FORCE_NAMES, byte(s.force_names)),
-    ];
+    ] };
+    let values = values_of(s);
     let texts: Vec<(u32, String)> = vec![
         (KEY_DEFAULT_DESCRIPTION, s.default_description.clone()),
         (KEY_POINT_NAME_TEMPLATE, template_stored(&s.point_name_template)),
@@ -611,6 +616,25 @@ pub fn set_point_creation_settings(doc: &mut CadDocument, s: &PointCreationSetti
             new_texts.push(texts.iter().find(|(key, _)| *key == k.key).map_or_else(|| tail.texts.get(at).cloned().unwrap_or_default(), |t| t.1.clone()));
         }
     }
+    // Settings the node does not keep, when they are not the defaults: a
+    // node without settings of its own (`B 0`) keeps none.
+    for ((key, v), (_, default)) in values.iter().zip(values_of(&defaults)) {
+        if *v != default && !keys.iter().any(|k| k.key == *key) {
+            list += &bit_long_text(*key as i32);
+            list += v;
+            count += 1;
+        }
+    }
+    if s.default_description != defaults.default_description && !keys.iter().any(|k| k.key == KEY_DEFAULT_DESCRIPTION) {
+        list += &bit_long_text(KEY_DEFAULT_DESCRIPTION as i32);
+        new_texts.push(s.default_description.clone());
+        count += 1;
+    }
+    let add_layer = layer != 0 && !keys.iter().any(|k| k.key == KEY_POINT_LAYER);
+    if add_layer {
+        list += &bit_long_text(KEY_POINT_LAYER as i32);
+        count += 1;
+    }
     // Name templates the node does not keep, when they are not the
     // defaults.
     for (key, shown, default) in [
@@ -625,18 +649,33 @@ pub fn set_point_creation_settings(doc: &mut CadDocument, s: &PointCreationSetti
     }
     let text_keys = keys.iter().filter(|k| k.key >> 24 == 0x04).count();
     new_texts.extend(tail.texts.iter().skip(text_keys).cloned());
-    let end = keys.last().map_or(0, |k| k.whole.end);
-    // The `BL 0, B 1` before the count, as stored.
-    let head = {
+    // The `BL 0, B` before the count, as stored.
+    let (head, kept, after_count) = {
         let bytes = bit_bytes(&tail.bits);
         let mut b = crate::classes::civil::bits::Bits::new(&bytes, 0, tail.bits.len());
         b.bit_long().ok_or_else(bad)?;
-        b.bit().ok_or_else(bad)?;
-        b.pos
+        let kept = b.bit().ok_or_else(bad)?;
+        let head = b.pos;
+        if kept {
+            b.bit_long().ok_or_else(bad)?;
+        }
+        (head, kept, b.pos)
     };
-    let bits_text = format!("{}{}{}{}", &tail.bits[..head], bit_long_text(count as i32), list, &tail.bits[end..]);
+    let bits_text = if kept {
+        let end = keys.last().map_or(after_count, |k| k.whole.end);
+        format!("{}{}{}{}", &tail.bits[..head], bit_long_text(count as i32), list, &tail.bits[end..])
+    } else if count == 0 {
+        return Ok(());
+    } else {
+        // A node with settings of its own: `B 1`, the count and the keys,
+        // then a `B 0` before what followed (as the application writes it).
+        format!("{}1{}{}0{}", &tail.bits[..head - 1], bit_long_text(count as i32), list, &tail.bits[head..])
+    };
     let layer_ref = keys.iter().find(|k| k.key == KEY_POINT_LAYER).and_then(|k| k.reference);
-    let refs_tail: Vec<Ref> = tail.refs.iter().enumerate().map(|(i, r)| Ref(r.0, if Some(i) == layer_ref { layer } else { r.1 })).collect();
+    let mut refs_tail: Vec<Ref> = tail.refs.iter().enumerate().map(|(i, r)| Ref(r.0, if Some(i) == layer_ref { layer } else { r.1 })).collect();
+    if add_layer {
+        refs_tail.push(soft_pointer(layer));
+    }
     let o = object(doc, node).ok_or_else(bad)?;
     let (dxf, owner, reactors) = (o.dxf_name.clone(), o.owner, o.reactors.clone());
     let mut refs: Vec<Ref> = tail.children.iter().map(|c| soft_owner(c.1)).collect();
@@ -875,6 +914,43 @@ mod tests {
 
     /// The create-points settings read from their keys and written back
     /// in place, a name template the node does not keep added.
+    #[test]
+    fn creation_settings_of_a_node_without_settings() {
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let root = ensure_civil(&mut doc).unwrap();
+        let h = doc.allocate_handle();
+        // `BL 0, B 0, BL 0`, as a new drawing's settings tree writes it.
+        put_object(
+            &mut doc,
+            "AECC_SETTINGS_NODE",
+            h,
+            root,
+            Vec::new(),
+            |w| {
+                w.write_bit_long(0x8000_1234u32 as i32);
+                w.write_bit_long(0);
+                bits(w, "10010");
+            },
+            Body { refs: Vec::new(), strings: vec!["AeccCreatePoints".into(), String::new()] },
+        )
+        .unwrap();
+        assert_eq!(point_creation_settings(&doc).unwrap(), PointCreationSettings::default());
+        // Defaults write nothing.
+        set_point_creation_settings(&mut doc, &PointCreationSettings::default()).unwrap();
+        let t = PointCreationSettings {
+            prompt_descriptions: 0,
+            prompt_elevations: 3,
+            default_description: "OTO".into(),
+            default_elevation: 7.5,
+            next_point_number: 50,
+            layer: Some("0".into()),
+            ..Default::default()
+        };
+        set_point_creation_settings(&mut doc, &t).unwrap();
+        assert_eq!(point_creation_settings(&round_trip(&doc)).unwrap(), t);
+    }
+
     #[test]
     fn creation_settings_read_and_write() {
         let mut doc = CadDocument::new();
