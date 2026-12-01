@@ -332,7 +332,16 @@ fn explode_table(table: &Table) -> Vec<EntityType> {
     } else {
         Vector3::UNIT_X
     };
-    let vertical = normal.cross(&horizontal).normalize();
+    // The insertion point is the table's top-left corner and the rows flow
+    // down, along `horizontal x normal` (-Y for an unrotated table), as in
+    // `Table::bounding_box`; a table that flows bottom to top has its
+    // insertion point at the bottom-left corner and its rows go up.
+    let vertical = if table.rows_flow_up() {
+        normal.cross(&horizontal)
+    } else {
+        horizontal.cross(&normal)
+    }
+    .normalize();
     let origin = table.insertion_point;
     let x: Vec<f64> = std::iter::once(0.0)
         .chain(table.columns.iter().scan(0.0, |sum, column| {

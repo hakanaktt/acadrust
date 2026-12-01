@@ -3662,3 +3662,50 @@ fn explicit_chord_tolerance_applies_to_trimmed_spheres() {
         "cap area {area}, expected {expected}"
     );
 }
+
+/// Y range of the strokes a table draws, under a table style flowing `flow`.
+fn table_strokes_y(flow: crate::objects::TableFlowDirection) -> (f64, f64) {
+    use crate::entities::Table;
+    use crate::objects::TableStyle;
+
+    let mut doc = doc();
+    let mut style = TableStyle::new("FLOW");
+    style.handle = doc.allocate_handle();
+    style.flow_direction = flow;
+    let style_handle = style.handle;
+    doc.objects
+        .insert(style_handle, ObjectType::TableStyle(style));
+    let mut table = Table::new(Vector3::new(0.0, 100.0, 0.0), 2, 2);
+    table.set_uniform_row_height(5.0);
+    table.set_uniform_column_width(10.0);
+    table.table_style_handle = Some(style_handle);
+    doc.add_entity(EntityType::Table(Box::new(table))).unwrap();
+
+    let scene = compile(&doc, &CompileOptions::default());
+    assert!(!scene.strokes.is_empty());
+    let ys = scene
+        .strokes
+        .iter()
+        .flat_map(|s| s.points.iter().map(|p| p.y));
+    ys.fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), y| {
+        (lo.min(y), hi.max(y))
+    })
+}
+
+#[test]
+fn a_table_draws_its_rows_down_from_its_insertion_point() {
+    let (lo, hi) = table_strokes_y(crate::objects::TableFlowDirection::Down);
+    assert!(
+        (lo - 90.0).abs() < 1e-9 && (hi - 100.0).abs() < 1e-9,
+        "{lo}..{hi}"
+    );
+}
+
+#[test]
+fn a_table_whose_style_flows_up_draws_its_rows_up() {
+    let (lo, hi) = table_strokes_y(crate::objects::TableFlowDirection::Up);
+    assert!(
+        (lo - 100.0).abs() < 1e-9 && (hi - 110.0).abs() < 1e-9,
+        "{lo}..{hi}"
+    );
+}
