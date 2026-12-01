@@ -57,9 +57,10 @@ pub(crate) use compile::kind_of as entity_kind;
 pub use gpu::{
     render_rgba, render_rgba_with, RenderError, Renderer, RendererConfig, RgbaImage, HIGHLIGHT_RGB,
 };
+pub use dash::{pattern_runs, Run};
 pub use scene::{
     Curve, CurvedSurface, DrawPath, EntityRef, FallbackEntry, Fill, GlyphRun, Picture, Scene, SkippedEntity, Stroke,
-    Style,
+    StrokePattern, Style,
 };
 pub use stroke_font::{acadrust_shp, acadrust_shx};
 pub use visual_style::{
@@ -97,6 +98,23 @@ pub enum SolidStyle {
     ShadedWithEdges,
     /// Boundary edges and parameter isolines. No faces.
     Wireframe,
+}
+
+/// How linetype patterns reach the [`Scene`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LinetypeMode {
+    /// Each dash and dot of a fitted pattern is its own [`Stroke`].
+    #[default]
+    Cut,
+    /// A patterned curve stays one [`Stroke`] whose [`Stroke::pattern`]
+    /// describes the dashes, for a renderer that draws them itself: a long
+    /// dashed line costs two vertices instead of two per dash. The pattern is
+    /// fitted as in `Cut` and [`pattern_runs`] gives the same runs.
+    ///
+    /// Complex linetypes (text or shapes) and patterns too dense to draw are
+    /// emitted as in `Cut`. The `gpu` feature's renderer does not read the
+    /// pattern and draws such strokes solid.
+    Pattern,
 }
 
 /// Model space, or one layout tab.
@@ -170,6 +188,9 @@ pub struct CompileOptions {
     /// [`curve_bounds`]. [`Self::max_vertices`] and [`Scene::dash_vertices`]
     /// count stroke points, so they count fewer vertices with `false`.
     pub curve_samples: bool,
+    /// Cut the dashes into strokes (the default), or keep each patterned
+    /// curve whole with a description of its pattern ([`LinetypeMode`]).
+    pub linetype_mode: LinetypeMode,
 }
 
 /// [`SkippedEntity::reason`] of the entry `compile` adds when it stops at
@@ -191,6 +212,7 @@ impl Default for CompileOptions {
             max_vertices: None,
             linetypes: None,
             curve_samples: true,
+            linetype_mode: LinetypeMode::Cut,
         }
     }
 }

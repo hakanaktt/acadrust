@@ -164,6 +164,10 @@ pub struct Stroke {
     pub path: DrawPath,
     /// Analytic geometry. Empty means `points` are straight segments.
     pub curves: Vec<Curve>,
+    /// Linetype pattern still to draw along this stroke, with
+    /// [`LinetypeMode::Pattern`](super::LinetypeMode::Pattern). `None` means
+    /// the stroke is drawn solid as it is.
+    pub pattern: Option<StrokePattern>,
     /// Emission rank of the entity that produced this primitive: the value of a
     /// counter of the compiler, taken each time it starts drawing an entity (each
     /// entity nested in an INSERT has its own). Primitives of different kinds
@@ -175,6 +179,30 @@ pub struct Stroke {
     /// like an INSERT's children: each entity of the anonymous block of a
     /// dimension, and the border of a viewport (drawn after its content).
     pub order: u32,
+}
+
+/// Linetype pattern of a [`Stroke`] that is kept whole, for a renderer that
+/// draws the dashes itself (in a fragment shader, for example).
+///
+/// The point at arc length `s` from the stroke start (along `curves` when they
+/// are not empty, along `points` otherwise) lies in the pattern element that
+/// holds `((phase + s) / stretch) mod period`, where `period` is the sum of the
+/// absolute element lengths of [`Scene::patterns`]`[pattern]`.
+/// [`pattern_runs`](super::pattern_runs) is the reference expansion.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StrokePattern {
+    /// Index into [`Scene::patterns`].
+    pub pattern: u32,
+    /// Factor from pattern lengths to arc length. The compiler fits a whole
+    /// number of repeats on the curve it emits (AutoCAD alignment A):
+    /// `length / (repeats * period)`.
+    pub stretch: f64,
+    /// Arc length added to `s` before the pattern lookup, always in
+    /// `[0, period * stretch)`. Zero for a curve as emitted. A piece cut out
+    /// of a curve (by a viewport or a clip boundary) adds the arc length of
+    /// its start along that curve, reduced to one period, so its dashes stay
+    /// where they were.
+    pub phase: f64,
 }
 
 /// A graphical entity that does not yet have its dedicated arm.
@@ -286,6 +314,12 @@ pub struct Scene {
     /// Lets a caller weigh what the linetypes cost and compile again without
     /// them ([`CompileOptions::linetypes`](super::CompileOptions::linetypes)).
     pub dash_vertices: usize,
+    /// Linetype patterns of the strokes that carry one
+    /// ([`StrokePattern::pattern`]), each listed once: signed element lengths
+    /// in drawing units, already scaled by `LTSCALE`, the entity linetype
+    /// scale, and the viewport. Positive is a dash, negative a gap, zero a dot.
+    /// Empty with [`LinetypeMode::Cut`](super::LinetypeMode::Cut).
+    pub patterns: Vec<Vec<f64>>,
 }
 
 impl Scene {

@@ -11,8 +11,10 @@ use super::curves::{
     ellipse_curve, ellipse_points, extract_range, fan_triangles, map_curve, path_length,
     point_at_distance, point_chains, sample_curve, spline_curves, spline_points, transform_curve,
 };
-use super::dash::{fit_runs, polyline_length, runs_on_segments, Run, SegmentPiece};
-use super::scene::{Curve, DrawPath, EntityRef, FallbackEntry, Scene, SkippedEntity, Stroke};
+use super::dash::{fit_runs, fit_stretch, polyline_length, runs_on_segments, Run, SegmentPiece};
+use super::scene::{
+    Curve, DrawPath, EntityRef, FallbackEntry, Scene, SkippedEntity, Stroke, StrokePattern,
+};
 use super::style::{layer_is_hidden, pattern_elements, resolve_style, Frame, StyleCache};
 use super::visual_style;
 use super::CompileOptions;
@@ -73,10 +75,14 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         current_viewport: None,
         template_viewports: if sheet { template_viewports(doc, &block) } else { HashSet::new() },
         styles: StyleCache::default(),
+        linetype_mode: options.linetype_mode,
+        patterns: PatternTable::default(),
         order: 0,
     };
     compiler.walk_block(&block, &Frame::model(), &Transform::identity(), &[]);
-    compiler.scene
+    let mut scene = compiler.scene;
+    scene.patterns = compiler.patterns.elements;
+    scene
 }
 
 /// Template viewports of the drawing views on sheet `block`. A drawing view
@@ -222,6 +228,7 @@ fn blank_scene(
         fonts: Vec::new(),
         missing_fonts: Vec::new(),
         dash_vertices: 0,
+        patterns: Vec::new(),
         visual_style: visual,
         model_lineweight_px_per_mm: options.model_lineweight_px_per_mm,
         sheet_units_per_mm: if sheet {
@@ -292,11 +299,36 @@ struct Compiler<'a> {
     template_viewports: HashSet<Handle>,
     /// Resolved styles shared by the primitives that use them.
     styles: StyleCache,
+    /// [`CompileOptions::linetype_mode`](super::CompileOptions::linetype_mode).
+    linetype_mode: super::LinetypeMode,
+    /// Patterns of the strokes kept whole, moved to [`Scene::patterns`] at the
+    /// end. Held here rather than in the scene, so the scratch scene of
+    /// [`Self::measure_model_bounds`] cannot shift the indices.
+    patterns: PatternTable,
     /// Rank of the entity being drawn, see [`Stroke::order`]. Raised by one each
     /// time [`Self::draw`] starts an entity, and not while measuring (the
     /// scratch scene is thrown away, and ranks must not depend on how many
     /// viewports measured).
     order: u32,
+}
+
+/// [`Scene::patterns`] being built, each element list stored once.
+#[derive(Default)]
+struct PatternTable {
+    elements: Vec<Vec<f64>>,
+    index: HashMap<Vec<u64>, u32>,
+}
+
+impl PatternTable {
+    fn intern(&mut self, elements: &[f64]) -> u32 {
+        let key: Vec<u64> = elements.iter().map(|element| element.to_bits()).collect();
+        let next = self.elements.len() as u32;
+        let index = *self.index.entry(key).or_insert(next);
+        if index == next {
+            self.elements.push(elements.to_vec());
+        }
+        index
+    }
 }
 
 /// Running vertex count against [`CompileOptions::max_vertices`](super::CompileOptions::max_vertices).
@@ -636,6 +668,7 @@ impl Compiler<'_> {
             fonts: Vec::new(),
             missing_fonts: Vec::new(),
             dash_vertices: 0,
+            patterns: Vec::new(),
             visual_style: self.scene.visual_style.clone(),
             model_lineweight_px_per_mm: self.scene.model_lineweight_px_per_mm,
             sheet_units_per_mm: self.scene.sheet_units_per_mm,
@@ -1568,6 +1601,7 @@ impl Compiler<'_> {
         );
         clip_recent_geometry(
             &mut self.scene,
+            &self.patterns.elements,
             stroke_from,
             fill_from,
             glyph_from,
@@ -1894,6 +1928,7 @@ impl Compiler<'_> {
             if let Some(polygon) = clip_polygon_world(self.doc, insert, &to_world) {
                 clip_recent_geometry(
                     &mut self.scene,
+                    &self.patterns.elements,
                     stroke_from,
                     fill_from,
                     glyph_from,
@@ -2506,6 +2541,7 @@ impl Compiler<'_> {
         let marks = self.drawable_marks(marks);
         let marks = self.measured_marks(marks, || points.to_vec(), entity, frame, &source);
         let lengths: Vec<f64> = marks.iter().map(|mark| mark.length).collect();
+        let whole = self.keeps_pattern(&marks);
         self.scene.dash_vertices += emit_chain(
             &mut self.scene.strokes,
             points,
@@ -2513,6 +2549,7 @@ impl Compiler<'_> {
             style,
             source.clone(),
             path,
+            whole.then_some(&mut self.patterns),
         );
         self.place_complex(points, &marks, entity, frame, source);
     }
@@ -2531,7 +2568,18 @@ impl Compiler<'_> {
             style,
             source,
             DrawPath::Dedicated,
+            None,
         );
+    }
+
+    /// Whether a curve with `marks` keeps its pattern whole: in
+    /// [`LinetypeMode::Pattern`](super::LinetypeMode::Pattern), unless a mark
+    /// draws text or a shape (those curves stay cut, their marks placed
+    /// between the dashes).
+    fn keeps_pattern(&self, marks: &[super::style::PatternMark]) -> bool {
+        self.linetype_mode == super::LinetypeMode::Pattern
+            && !self.measuring
+            && !marks.iter().any(is_complex_mark)
     }
 
     fn place_complex(
@@ -2654,6 +2702,7 @@ impl Compiler<'_> {
             source,
             path: DrawPath::Dedicated,
             curves: Vec::new(),
+            pattern: None,
             order: 0,
         });
     }
@@ -2689,6 +2738,7 @@ impl Compiler<'_> {
             &source,
         );
         let lengths: Vec<f64> = marks.iter().map(|mark| mark.length).collect();
+        let whole = self.keeps_pattern(&marks);
         self.scene.dash_vertices += emit_curve_chain(
             &mut self.scene.strokes,
             curves,
@@ -2698,6 +2748,7 @@ impl Compiler<'_> {
             source.clone(),
             DrawPath::Dedicated,
             self.curve_samples,
+            whole.then_some(&mut self.patterns),
         );
         if marks.iter().any(is_complex_mark) {
             let along = curve_polyline(curves, samples);
@@ -3777,6 +3828,7 @@ impl Compiler<'_> {
                         .collect::<Vec<_>>();
                     clip_recent_geometry(
                         &mut self.scene,
+                        &self.patterns.elements,
                         stroke_from,
                         fill_from,
                         glyph_from,
@@ -4012,6 +4064,7 @@ impl Compiler<'_> {
                         .collect::<Vec<_>>();
                     clip_recent_geometry(
                         &mut self.scene,
+                        &self.patterns.elements,
                         stroke_from,
                         fill_from,
                         glyph_from,
@@ -4516,6 +4569,7 @@ impl Compiler<'_> {
                 source: source.clone(),
                 path: DrawPath::Fallback,
                 curves: Vec::new(),
+                pattern: None,
                 order: 0,
             });
         }
@@ -4618,7 +4672,27 @@ fn clip_viewport_depth(
         .extend(glyphs.into_iter().filter(|glyph| visible(glyph.anchor)));
 }
 
+/// Pattern of a curve of `length` kept whole, or `None` when `fit_runs`
+/// would not draw `elements` as dashes (too dense, no period, too short):
+/// such a curve is emitted as in `Cut` mode.
+fn whole_pattern(
+    patterns: Option<&mut PatternTable>,
+    length: f64,
+    elements: &[f64],
+) -> Option<StrokePattern> {
+    let patterns = patterns?;
+    let stretch = fit_stretch(length, elements)?;
+    Some(StrokePattern {
+        pattern: patterns.intern(elements),
+        stretch,
+        phase: 0.0,
+    })
+}
+
 /// Returns the vertices of the dashes it emitted (0 for a continuous chain).
+///
+/// With `patterns`, a curve whose pattern can be drawn stays one stroke that
+/// carries it ([`LinetypeMode::Pattern`](super::LinetypeMode::Pattern)).
 fn emit_chain(
     strokes: &mut Vec<Stroke>,
     points: &[Vector3],
@@ -4626,6 +4700,7 @@ fn emit_chain(
     style: std::sync::Arc<super::scene::Style>,
     source: EntityRef,
     path: DrawPath,
+    patterns: Option<&mut PatternTable>,
 ) -> usize {
     if points.len() < 2 {
         return 0;
@@ -4635,7 +4710,12 @@ fn emit_chain(
         return 0;
     }
     let patterned = elements.iter().any(|element| element.abs() > 1e-12);
-    if !patterned {
+    let pattern = if patterned {
+        whole_pattern(patterns, length, elements)
+    } else {
+        None
+    };
+    if !patterned || pattern.is_some() {
         strokes.push(Stroke {
             points: points.to_vec(),
             closed: false,
@@ -4644,6 +4724,7 @@ fn emit_chain(
             source,
             path,
             curves: Vec::new(),
+            pattern,
             order: 0,
         });
         return 0;
@@ -4663,6 +4744,7 @@ fn emit_chain(
             source: source.clone(),
             path,
             curves: Vec::new(),
+            pattern: None,
             order: 0,
         });
     }
@@ -4670,6 +4752,7 @@ fn emit_chain(
 }
 
 /// Returns the vertices of the dashes it emitted (0 for a continuous chain).
+/// `patterns` as for [`emit_chain`].
 ///
 /// Without `curve_samples`, a stroke with curves keeps only their ends.
 #[allow(clippy::too_many_arguments)]
@@ -4682,16 +4765,22 @@ fn emit_curve_chain(
     source: EntityRef,
     path: DrawPath,
     curve_samples: bool,
+    patterns: Option<&mut PatternTable>,
 ) -> usize {
     if curves.is_empty() {
-        return emit_chain(strokes, samples, elements, style, source, path);
+        return emit_chain(strokes, samples, elements, style, source, path, patterns);
     }
     let length = path_length(curves);
     if length <= 1e-12 {
         return 0;
     }
     let patterned = elements.iter().any(|element| element.abs() > 1e-12);
-    if !patterned {
+    let pattern = if patterned {
+        whole_pattern(patterns, length, elements)
+    } else {
+        None
+    };
+    if !patterned || pattern.is_some() {
         let points = if !curve_samples {
             curve_ends(curves)
         } else if samples.len() >= 2 {
@@ -4710,6 +4799,7 @@ fn emit_curve_chain(
             source,
             path,
             curves: curves.to_vec(),
+            pattern,
             order: 0,
         });
         return 0;
@@ -4738,6 +4828,7 @@ fn emit_curve_chain(
                     source: source.clone(),
                     path,
                     curves: pieces,
+                    pattern: None,
                     order: 0,
                 });
             }
@@ -4751,6 +4842,7 @@ fn emit_curve_chain(
                         source: source.clone(),
                         path,
                         curves: Vec::new(),
+                        pattern: None,
                         order: 0,
                     });
                 }
@@ -5917,6 +6009,7 @@ fn spatial_filter<'a>(
 /// Without `curve_samples`, a clipped piece of a curve keeps only its ends.
 fn clip_recent_geometry(
     scene: &mut Scene,
+    patterns: &[Vec<f64>],
     stroke_from: usize,
     fill_from: usize,
     glyph_from: usize,
@@ -5928,6 +6021,10 @@ fn clip_recent_geometry(
         .strokes
         .split_off(stroke_from.min(scene.strokes.len()));
     for stroke in fresh {
+        if let Some(pattern) = stroke.pattern {
+            clip_patterned_stroke(scene, &stroke, pattern, patterns, polygon);
+            continue;
+        }
         if !stroke.curves.is_empty() {
             let pieces = super::curves::clip_curves(&stroke.curves, polygon);
             for curve in pieces {
@@ -5944,6 +6041,7 @@ fn clip_recent_geometry(
                     source: stroke.source.clone(),
                     path: stroke.path,
                     curves: vec![curve],
+                    pattern: None,
                     order: stroke.order,
                 });
             }
@@ -5969,6 +6067,7 @@ fn clip_recent_geometry(
                     source: stroke.source.clone(),
                     path: stroke.path,
                     curves: Vec::new(),
+                    pattern: None,
                     order: stroke.order,
                 });
             }
@@ -6040,6 +6139,66 @@ fn clip_recent_geometry(
                 .is_some()
         })
     }));
+}
+
+/// Pieces of a stroke kept whole with its pattern that lie inside `polygon`.
+/// Each piece runs the way the stroke does and adds the arc length of its
+/// start to the phase, so the pattern stays where it was along the stroke.
+/// The phase is reduced to one period, which keeps it small for consumers
+/// that work in `f32`.
+fn clip_patterned_stroke(
+    scene: &mut Scene,
+    stroke: &Stroke,
+    pattern: StrokePattern,
+    patterns: &[Vec<f64>],
+    polygon: &[crate::types::Vector2],
+) {
+    let period: f64 = patterns
+        .get(pattern.pattern as usize)
+        .map_or(0.0, |elements| {
+            elements.iter().map(|element| element.abs()).sum()
+        });
+    let scaled = period * pattern.stretch;
+    let phase_at = |offset: f64| {
+        let phase = pattern.phase + offset;
+        if scaled > 0.0 && scaled.is_finite() {
+            phase.rem_euclid(scaled)
+        } else {
+            phase
+        }
+    };
+    let piece = |points: Vec<Vector3>, curves: Vec<Curve>, offset: f64| Stroke {
+        points,
+        closed: false,
+        dot: false,
+        style: stroke.style.clone(),
+        source: stroke.source.clone(),
+        path: stroke.path,
+        curves,
+        pattern: Some(StrokePattern {
+            phase: phase_at(offset),
+            ..pattern
+        }),
+        order: stroke.order,
+    };
+    if !stroke.curves.is_empty() {
+        for (curve, offset) in super::curves::clip_curves_along(&stroke.curves, polygon) {
+            scene
+                .strokes
+                .push(piece(sample_curve(&curve, 12), vec![curve], offset));
+        }
+        return;
+    }
+    let mut origin = 0.0;
+    for pair in stroke.points.windows(2) {
+        if let Some((start, end)) = super::clip::clip_segment(pair[0], pair[1], polygon) {
+            let offset = origin + (start - pair[0]).length();
+            scene
+                .strokes
+                .push(piece(vec![start, end], Vec::new(), offset));
+        }
+        origin += (pair[1] - pair[0]).length();
+    }
 }
 
 fn clip_picture_triangle(
@@ -6746,6 +6905,7 @@ pub fn glyph_run_strokes(run: &super::scene::GlyphRun) -> Vec<Stroke> {
             style.clone(),
             run.source.clone(),
             DrawPath::Dedicated,
+            None,
         );
     }
     strokes

@@ -4276,3 +4276,571 @@ fn curve_bounds_accept_start_angles_outside_one_turn() {
         );
     }
 }
+
+// `LinetypeMode::Pattern`: a patterned curve stays one stroke that carries a
+// description of its dashes, and `pattern_runs` rebuilds the runs the `Cut`
+// mode emits as separate strokes.
+
+fn pattern_mode() -> CompileOptions {
+    CompileOptions {
+        linetype_mode: super::LinetypeMode::Pattern,
+        ..CompileOptions::default()
+    }
+}
+
+fn add_linetype(doc: &mut CadDocument, name: &str, elements: Vec<LineTypeElement>) {
+    let mut linetype = LineType::new(name);
+    linetype.pattern_length = elements.iter().map(|element| element.length.abs()).sum();
+    linetype.elements = elements;
+    doc.line_types.add(linetype).unwrap();
+}
+
+/// Dash, gap, dot, gap: every kind of run.
+fn add_dash_dot(doc: &mut CadDocument) {
+    add_linetype(
+        doc,
+        "DASHDOT",
+        vec![
+            LineTypeElement::dash(0.5),
+            LineTypeElement::space(0.25),
+            LineTypeElement::dot(),
+            LineTypeElement::space(0.25),
+        ],
+    );
+}
+
+/// The runs of a patterned stroke along its own arc length, from
+/// `pattern_runs`. A dot is a run whose start and end are equal.
+fn pattern_spans(scene: &super::Scene, stroke: &super::Stroke) -> Vec<(f64, f64)> {
+    let pattern = stroke.pattern.expect("a patterned stroke");
+    let length = if stroke.curves.is_empty() {
+        super::dash::polyline_length(&stroke.points)
+    } else {
+        super::curves::path_length(&stroke.curves)
+    };
+    super::pattern_runs(
+        length,
+        &scene.patterns[pattern.pattern as usize],
+        pattern.stretch,
+        pattern.phase,
+    )
+    .into_iter()
+    .map(|run| match run {
+        super::Run::Dash { start, end } => (start, end),
+        super::Run::Dot { at } => (at, at),
+    })
+    .collect()
+}
+
+/// Arc length of `point` along the polyline `points`, the first position at or
+/// after `from` (a closed polyline passes its first vertex twice).
+fn locate_on_polyline(points: &[Vector3], point: Vector3, from: f64) -> f64 {
+    let mut origin = 0.0;
+    let mut best: Option<f64> = None;
+    for pair in points.windows(2) {
+        let delta = pair[1] - pair[0];
+        let length = delta.length();
+        let along = ((point - pair[0]).dot(&delta) / length).clamp(0.0, length);
+        let foot = pair[0] + delta * (along / length);
+        if (foot - point).length() < 1e-9 && origin + along >= from - 1e-9 {
+            best = Some(best.map_or(origin + along, |found: f64| found.min(origin + along)));
+        }
+        origin += length;
+    }
+    best.unwrap_or_else(|| panic!("{point:?} is not on the polyline after {from}"))
+}
+
+/// The runs of the `Cut` strokes of `handle` along the polyline `points`. A
+/// dash that `Cut` split at a vertex is joined back into one run.
+fn cut_spans(scene: &super::Scene, handle: Handle, points: &[Vector3]) -> Vec<(f64, f64)> {
+    let mut spans: Vec<(f64, f64, bool)> = Vec::new();
+    for stroke in scene
+        .strokes
+        .iter()
+        .filter(|stroke| stroke.source.handle == handle)
+    {
+        let from = spans.last().map_or(0.0, |span| span.1);
+        let start = locate_on_polyline(points, stroke.points[0], from);
+        let end = locate_on_polyline(points, *stroke.points.last().unwrap(), start);
+        match spans.last_mut() {
+            Some(last) if !stroke.dot && !last.2 && (last.1 - start).abs() < 1e-9 => last.1 = end,
+            _ => spans.push((start, end, stroke.dot)),
+        }
+    }
+    spans
+        .into_iter()
+        .map(|(start, end, _)| (start, end))
+        .collect()
+}
+
+fn assert_same_spans(pattern: &[(f64, f64)], cut: &[(f64, f64)]) {
+    assert_eq!(pattern.len(), cut.len(), "pattern {pattern:?}\ncut {cut:?}");
+    for (index, (left, right)) in pattern.iter().zip(cut).enumerate() {
+        assert!(
+            (left.0 - right.0).abs() < 1e-9 && (left.1 - right.1).abs() < 1e-9,
+            "run {index}: pattern {left:?}, cut {right:?}"
+        );
+    }
+}
+
+#[test]
+fn pattern_mode_keeps_a_dashed_line_whole() {
+    let mut doc = doc();
+    doc.line_types.add(LineType::dashed()).unwrap();
+    for y in [0.0, 5.0] {
+        let mut line = Line::from_coords(0.0, y, 0.0, 40.0, y, 0.0);
+        line.common.linetype = "DASHED".to_string();
+        doc.add_entity(EntityType::Line(line)).unwrap();
+    }
+    let scene = compile(&doc, &pattern_mode());
+    assert_eq!(scene.strokes.len(), 2, "one stroke per line");
+    assert_eq!(scene.dash_vertices, 0);
+    assert_eq!(scene.patterns, vec![vec![0.5, -0.25]], "one shared pattern");
+    for stroke in &scene.strokes {
+        assert_eq!(stroke.points.len(), 2);
+        assert!(!stroke.dot);
+        let pattern = stroke.pattern.expect("pattern");
+        assert_eq!(pattern.pattern, 0);
+        assert_eq!(pattern.phase, 0.0);
+        // 40 / 0.75 rounds to 53 repeats.
+        assert!((pattern.stretch - 40.0 / (53.0 * 0.75)).abs() < 1e-12);
+    }
+    let cut = compile(&doc, &CompileOptions::default());
+    assert!(cut.strokes.len() > 2);
+    assert!(cut.patterns.is_empty());
+    assert!(cut.strokes.iter().all(|stroke| stroke.pattern.is_none()));
+}
+
+#[test]
+fn linetypes_off_draws_no_pattern_in_pattern_mode() {
+    let mut doc = doc();
+    doc.line_types.add(LineType::dashed()).unwrap();
+    let mut line = Line::from_coords(0.0, 0.0, 0.0, 40.0, 0.0, 0.0);
+    line.common.linetype = "DASHED".to_string();
+    doc.add_entity(EntityType::Line(line)).unwrap();
+    let options = CompileOptions {
+        linetypes: Some(false),
+        ..pattern_mode()
+    };
+    let scene = compile(&doc, &options);
+    assert_eq!(scene.strokes.len(), 1);
+    assert!(scene.strokes.iter().all(|stroke| stroke.pattern.is_none()));
+    assert!(scene.patterns.is_empty());
+}
+
+#[test]
+fn pattern_runs_reproduce_fit_runs() {
+    let cases: [(f64, &[f64]); 5] = [
+        (41.3, &[0.5, -0.25, 0.0, -0.25]),
+        (10.0, &[0.0, -1.0]),
+        (10.0, &[-1.0, 0.0]),
+        (7.7, &[1.0]),
+        (3.0, &[2.0, -0.5, 0.0, -0.5, 1.0, -1.0]),
+    ];
+    for (length, elements) in cases {
+        let period: f64 = elements.iter().map(|element| element.abs()).sum();
+        let repeats = super::dash::pattern_repeats(length, period).unwrap();
+        let stretch = length / (repeats * period);
+        let spans = |runs: Vec<super::Run>| -> Vec<(f64, f64)> {
+            runs.into_iter()
+                .map(|run| match run {
+                    super::Run::Dash { start, end } => (start, end),
+                    super::Run::Dot { at } => (at, at),
+                })
+                .collect()
+        };
+        assert_same_spans(
+            &spans(super::pattern_runs(length, elements, stretch, 0.0)),
+            &spans(super::dash::fit_runs(length, elements)),
+        );
+    }
+}
+
+#[test]
+fn pattern_runs_match_cut_strokes() {
+    let mut doc = doc();
+    add_dash_dot(&mut doc);
+    let mut line = Line::from_coords(1.0, 2.0, 0.0, 30.0, 31.0, 0.0);
+    line.common.linetype = "DASHDOT".to_string();
+    let handle = doc.add_entity(EntityType::Line(line)).unwrap();
+    let points = [Vector3::new(1.0, 2.0, 0.0), Vector3::new(30.0, 31.0, 0.0)];
+
+    let scene = compile(&doc, &pattern_mode());
+    assert_eq!(scene.strokes.len(), 1);
+    let cut = compile(&doc, &CompileOptions::default());
+    assert!(cut.strokes.iter().any(|stroke| stroke.dot));
+    assert_same_spans(
+        &pattern_spans(&scene, &scene.strokes[0]),
+        &cut_spans(&cut, handle, &points),
+    );
+}
+
+#[test]
+fn closed_polyline_pattern_phase_is_continuous() {
+    let mut doc = doc();
+    add_dash_dot(&mut doc);
+    let mut poly = LwPolyline::new();
+    poly.is_closed = true;
+    poly.vertices = [(0.0, 0.0), (10.3, 0.0), (10.3, 6.1), (0.0, 6.1)]
+        .into_iter()
+        .map(|(x, y)| LwVertex::new(Vector2::new(x, y)))
+        .collect();
+    poly.common.linetype = "DASHDOT".to_string();
+    let handle = doc.add_entity(EntityType::LwPolyline(poly)).unwrap();
+
+    let scene = compile(&doc, &pattern_mode());
+    assert_eq!(scene.strokes.len(), 1);
+    let stroke = &scene.strokes[0];
+    assert_eq!(
+        stroke.points.first(),
+        stroke.points.last(),
+        "closing segment included"
+    );
+    let cut = compile(&doc, &CompileOptions::default());
+    let spans = pattern_spans(&scene, stroke);
+    assert!(
+        spans.last().unwrap().1 > 2.0 * (10.3 + 6.1) - 1.0,
+        "runs reach the closing segment"
+    );
+    assert_same_spans(&spans, &cut_spans(&cut, handle, &stroke.points));
+}
+
+#[test]
+fn dense_or_degenerate_pattern_stays_continuous() {
+    let mut doc = doc();
+    add_dashed(&mut doc);
+    // Period 0.01 over 1000 units: past `MAX_PATTERN_REPEATS`.
+    doc.header.linetype_scale = 0.005;
+    let mut dense = Line::from_coords(0.0, 0.0, 0.0, 1_000.0, 0.0, 0.0);
+    dense.common.linetype = "DASHED".to_string();
+    doc.add_entity(EntityType::Line(dense)).unwrap();
+    add_linetype(
+        &mut doc,
+        "TINY",
+        vec![LineTypeElement::dash(1e-14), LineTypeElement::space(1e-14)],
+    );
+    let mut tiny = Line::from_coords(0.0, 5.0, 0.0, 10.0, 5.0, 0.0);
+    tiny.common.linetype = "TINY".to_string();
+    doc.add_entity(EntityType::Line(tiny)).unwrap();
+
+    let scene = compile(&doc, &pattern_mode());
+    let cut = compile(&doc, &CompileOptions::default());
+    assert_eq!(scene.strokes.len(), 2);
+    assert_eq!(scene.strokes, cut.strokes, "drawn exactly as in Cut mode");
+    assert!(scene.patterns.is_empty());
+}
+
+#[test]
+fn complex_linetype_is_still_cut_in_pattern_mode() {
+    let dir = std::env::temp_dir().join("acadrust-render-pattern-complex");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("mini.shp"),
+        "*0,4,TEST\n6,2,0,0\n*65,12,A\n1,8,(4,6),8,(4,-6),2,8,(2,0),0\n",
+    )
+    .unwrap();
+    let mut doc = doc();
+    doc.text_styles.get_mut("Standard").unwrap().font_file = "mini".to_string();
+    let mut gap = LineTypeElement::space(4.0);
+    gap.complex = Some(crate::tables::LineTypeComplexData {
+        content: crate::tables::LineTypeComplexContent::Text {
+            text: "A".to_string(),
+        },
+        scale: 6.0,
+        ..crate::tables::LineTypeComplexData::default()
+    });
+    add_linetype(&mut doc, "GAS", vec![LineTypeElement::dash(4.0), gap]);
+    let mut line = Line::from_coords(0.0, 0.0, 0.0, 24.0, 0.0, 0.0);
+    line.common.linetype = "GAS".to_string();
+    let handle = doc.add_entity(EntityType::Line(line)).unwrap();
+
+    let mut cut_options = CompileOptions::default();
+    cut_options.font_dirs.push(dir.clone());
+    let mut pattern_options = pattern_mode();
+    pattern_options.font_dirs.push(dir);
+    let scene = compile(&doc, &pattern_options);
+    let cut = compile(&doc, &cut_options);
+    let dashes = scene
+        .strokes
+        .iter()
+        .filter(|stroke| stroke.source.handle == handle && stroke.points.iter().all(|p| p.y == 0.0))
+        .count();
+    assert_eq!(dashes, 3, "the dashes are still cut");
+    assert_eq!(scene.strokes, cut.strokes);
+    assert!(scene.patterns.is_empty());
+}
+
+/// Point at arc length `distance` along a stroke.
+fn stroke_point(stroke: &super::Stroke, distance: f64) -> Vector3 {
+    if stroke.curves.is_empty() {
+        let start = stroke.points[0];
+        let end = stroke.points[1];
+        start + (end - start) * (distance / (end - start).length())
+    } else {
+        super::curves::point_at_distance(&stroke.curves, distance).unwrap()
+    }
+}
+
+/// End points of the runs of every patterned stroke of `handle`, against the
+/// end points of its `Cut` strokes, in either order (a clip may turn a piece
+/// of curve around), to `tolerance`.
+fn assert_same_end_points(
+    pattern: &super::Scene,
+    cut: &super::Scene,
+    handle: Handle,
+    tolerance: f64,
+) {
+    let mut expected = Vec::new();
+    for stroke in pattern
+        .strokes
+        .iter()
+        .filter(|stroke| stroke.source.handle == handle)
+    {
+        for (start, end) in pattern_spans(pattern, stroke) {
+            expected.push((stroke_point(stroke, start), stroke_point(stroke, end)));
+        }
+    }
+    let actual: Vec<(Vector3, Vector3)> = cut
+        .strokes
+        .iter()
+        .filter(|stroke| stroke.source.handle == handle)
+        .map(|stroke| (stroke.points[0], *stroke.points.last().unwrap()))
+        .collect();
+    assert!(!expected.is_empty());
+    assert_eq!(
+        expected.len(),
+        actual.len(),
+        "pattern {expected:?}\ncut {actual:?}"
+    );
+    let near = |a: Vector3, b: Vector3| (a - b).length() < tolerance;
+    for (start, end) in &expected {
+        assert!(
+            actual
+                .iter()
+                .any(|(from, to)| (near(*start, *from) && near(*end, *to))
+                    || (near(*start, *to) && near(*end, *from))),
+            "no Cut stroke from {start:?} to {end:?}"
+        );
+    }
+}
+
+#[test]
+fn viewport_clip_keeps_each_piece_phase() {
+    let mut doc = doc();
+    doc.line_types.add(LineType::dashed()).unwrap();
+    // Crosses the 4 x 4 window twice, so each crossing starts at its own phase.
+    let mut poly = LwPolyline::new();
+    poly.vertices = [(-5.0, -1.0), (5.0, -1.0), (5.0, 1.3), (-5.0, 1.3)]
+        .into_iter()
+        .map(|(x, y)| LwVertex::new(Vector2::new(x, y)))
+        .collect();
+    poly.common.linetype = "DASHED".to_string();
+    let polyline = doc.add_entity(EntityType::LwPolyline(poly)).unwrap();
+    // Four arcs of it fall inside the window.
+    let mut circle = Circle::from_center_radius(Vector3::ZERO, 2.5);
+    circle.common.linetype = "DASHED".to_string();
+    let circle = doc.add_entity(EntityType::Circle(circle)).unwrap();
+    // A negative bulge: a clockwise arc, whose parameter decreases.
+    let mut bulged = LwPolyline::new();
+    bulged.vertices = vec![
+        LwVertex::new(Vector2::new(-3.0, 1.0)),
+        LwVertex::new(Vector2::new(3.0, -1.0)),
+    ];
+    bulged.vertices[0].bulge = -0.4;
+    bulged.common.linetype = "DASHED".to_string();
+    let arc = doc.add_entity(EntityType::LwPolyline(bulged)).unwrap();
+    let mut spline = Spline::from_control_points(
+        3,
+        vec![
+            Vector3::new(-4.0, -1.5, 0.0),
+            Vector3::new(-1.0, 3.0, 0.0),
+            Vector3::new(1.0, -3.0, 0.0),
+            Vector3::new(4.0, 1.5, 0.0),
+        ],
+    );
+    spline.common.linetype = "DASHED".to_string();
+    let spline = doc.add_entity(EntityType::Spline(spline)).unwrap();
+    doc.add_entity_to_layout(
+        EntityType::Viewport(Box::new(model_window(Vector3::ZERO, 4.0, 4.0, 4.0))),
+        "Layout1",
+    )
+    .unwrap();
+
+    let cut = compile(&doc, &layout("Layout1"));
+    let scene = compile(
+        &doc,
+        &CompileOptions {
+            linetype_mode: super::LinetypeMode::Pattern,
+            ..layout("Layout1")
+        },
+    );
+    for handle in [polyline, circle, arc] {
+        let pieces: Vec<_> = scene
+            .strokes
+            .iter()
+            .filter(|stroke| stroke.source.handle == handle)
+            .collect();
+        assert!(!pieces.is_empty());
+        assert!(pieces.iter().all(|piece| piece.pattern.is_some()));
+        assert!(pieces
+            .iter()
+            .any(|piece| piece.pattern.unwrap().phase > 0.0));
+        for piece in &pieces {
+            let pattern = piece.pattern.unwrap();
+            let period: f64 = scene.patterns[pattern.pattern as usize]
+                .iter()
+                .map(|element| element.abs())
+                .sum();
+            assert!(
+                (0.0..period * pattern.stretch).contains(&pattern.phase),
+                "phase {} outside one period",
+                pattern.phase
+            );
+        }
+        // A point at an arc length along an elliptic curve is found by a
+        // 24-step bisection of the parameter over the curve's sweep: `Cut`
+        // places its dashes on the whole circle, the pattern on the shorter
+        // clipped piece, so they agree to that bisection only.
+        let tolerance = if handle == polyline { 1e-9 } else { 2e-6 };
+        assert_same_end_points(&scene, &cut, handle, tolerance);
+    }
+    // A clipped cubic comes out in many short pieces (the clip bisects it near
+    // the window edges), which `Cut` splits its dashes at too: rather than
+    // matching dashes, check that each piece starts where the previous one
+    // ended along the curve. Cubic arc lengths are 16-chord estimates, taken
+    // here over different parameter ranges, so they agree to about 1e-3 of the
+    // length of the curve.
+    let pieces: Vec<_> = scene
+        .strokes
+        .iter()
+        .filter(|stroke| stroke.source.handle == spline)
+        .collect();
+    let period = 0.75 * pieces[0].pattern.unwrap().stretch;
+    assert!(
+        pieces[0].pattern.unwrap().phase > 0.0,
+        "the spline enters the window after its start"
+    );
+    let mut joined = 0;
+    for pair in pieces.windows(2) {
+        let phase = pair[1].pattern.unwrap().phase;
+        assert!(
+            (0.0..period).contains(&phase),
+            "phase {phase} outside one period"
+        );
+        let end = *pair[0].points.last().unwrap();
+        if (end - pair[1].points[0]).length() < 1e-9 {
+            let length = super::curves::path_length(&pair[0].curves);
+            let expected = pair[0].pattern.unwrap().phase + length;
+            // Both are reduced to one period.
+            let apart = (phase - expected).rem_euclid(period);
+            assert!(
+                apart.min(period - apart) < 1e-2,
+                "phase {phase}, expected {expected} modulo {period}"
+            );
+            joined += 1;
+        }
+    }
+    assert!(joined > 0);
+}
+
+#[test]
+fn curve_pattern_matches_cut() {
+    let mut doc = doc();
+    add_dash_dot(&mut doc);
+    let mut arc = Arc::from_center_radius_angles(Vector3::new(1.0, 1.0, 0.0), 7.3, 0.2, 4.4);
+    arc.common.linetype = "DASHDOT".to_string();
+    let arc = doc.add_entity(EntityType::Arc(arc)).unwrap();
+    let mut spline = Spline::from_control_points(
+        3,
+        vec![
+            Vector3::new(0.0, 20.0, 0.0),
+            Vector3::new(4.0, 26.0, 0.0),
+            Vector3::new(9.0, 17.0, 0.0),
+            Vector3::new(13.0, 24.0, 0.0),
+            Vector3::new(18.0, 21.0, 0.0),
+        ],
+    );
+    spline.common.linetype = "DASHDOT".to_string();
+    let spline = doc.add_entity(EntityType::Spline(spline)).unwrap();
+
+    let scene = compile(&doc, &pattern_mode());
+    let cut = compile(&doc, &CompileOptions::default());
+    for handle in [arc, spline] {
+        let strokes: Vec<_> = scene
+            .strokes
+            .iter()
+            .filter(|stroke| stroke.source.handle == handle)
+            .collect();
+        assert_eq!(strokes.len(), 1);
+        assert!(!strokes[0].curves.is_empty(), "analytic curves kept");
+        assert!(cut
+            .strokes
+            .iter()
+            .any(|stroke| stroke.source.handle == handle && stroke.dot));
+        assert_same_end_points(&scene, &cut, handle, 1e-9);
+    }
+}
+
+
+#[test]
+fn pattern_mode_strokes_and_clipped_pieces_keep_their_source_order() {
+    let mut doc = doc();
+    doc.line_types.add(LineType::dashed()).unwrap();
+    let first = doc
+        .add_entity(EntityType::Line(Line::from_coords(
+            0.0, 0.0, 0.0, 4.0, 0.0, 0.0,
+        )))
+        .unwrap();
+    // Crosses the 4 x 4 window twice, so the viewport cuts it into pieces.
+    let mut poly = LwPolyline::new();
+    poly.vertices = [(-5.0, -1.0), (5.0, -1.0), (5.0, 1.3), (-5.0, 1.3)]
+        .into_iter()
+        .map(|(x, y)| LwVertex::new(Vector2::new(x, y)))
+        .collect();
+    poly.common.linetype = "DASHED".to_string();
+    let dashed = doc.add_entity(EntityType::LwPolyline(poly)).unwrap();
+    let mut line = Line::from_coords(-5.0, 0.5, 0.0, 5.0, 0.5, 0.0);
+    line.common.linetype = "DASHED".to_string();
+    let dashed_line = doc.add_entity(EntityType::Line(line)).unwrap();
+    doc.add_entity_to_layout(
+        EntityType::Viewport(Box::new(model_window(Vector3::ZERO, 4.0, 4.0, 4.0))),
+        "Layout1",
+    )
+    .unwrap();
+    let scene = compile(
+        &doc,
+        &CompileOptions {
+            linetype_mode: super::LinetypeMode::Pattern,
+            ..layout("Layout1")
+        },
+    );
+    let ranks = |handle: Handle| -> Vec<u32> {
+        let mut found: Vec<u32> = scene
+            .strokes
+            .iter()
+            .filter(|stroke| stroke.source.handle == handle)
+            .map(|stroke| stroke.order)
+            .collect();
+        found.dedup();
+        found
+    };
+    for handle in [first, dashed, dashed_line] {
+        let found = ranks(handle);
+        assert!(!found.is_empty());
+        assert!(found.iter().all(|order| *order > 0), "{found:?}");
+    }
+    // The viewport cut the polyline and the line into several patterned pieces
+    // that all keep the rank of their source.
+    for handle in [dashed, dashed_line] {
+        let pieces = scene
+            .strokes
+            .iter()
+            .filter(|stroke| stroke.source.handle == handle && stroke.pattern.is_some())
+            .count();
+        assert!(pieces >= 1);
+        let found = ranks(handle);
+        assert!(found.iter().all(|order| *order == found[0]), "{found:?}");
+    }
+    assert!(ranks(dashed)[0] > ranks(first)[0]);
+    assert!(ranks(dashed_line)[0] > ranks(dashed)[0]);
+}
