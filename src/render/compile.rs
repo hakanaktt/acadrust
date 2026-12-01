@@ -2005,15 +2005,31 @@ impl Compiler<'_> {
         };
         if let EntityType::MText(mtext) = entity {
             self.layout_mtext_parts(mtext, &mut parts);
+            if parts.is_empty() && mtext_is_blank(mtext) {
+                // Nothing to draw, in AutoCAD either: no box in its place.
+                self.scene.skipped.push(SkippedEntity {
+                    kind: kind_of(entity).to_string(),
+                    reason: "MTEXT has no visible text".to_string(),
+                    source,
+                });
+                return;
+            }
         }
         if parts.is_empty() {
             self.fallback(entity, frame, source);
             return;
         }
+        // The parts are the entity's own picture: they draw under its handle,
+        // so a viewer selects and tells apart the entity, not anonymous parts.
+        let handle = entity.common().handle;
+        for part in &mut parts {
+            if part.common().handle.is_null() {
+                part.common_mut().handle = handle;
+            }
+        }
         for part in &parts {
             self.draw(part, frame, transform, path);
         }
-        let _ = source;
     }
 
     /// Draw AutoCAD's cached dimension picture when the DIMENSION references a
@@ -6254,6 +6270,15 @@ pub(crate) fn kind_of(entity: &EntityType) -> &'static str {
 
 /// Kinds whose only picture is still an extents box. Phase 8 leaves this empty.
 pub const FALLBACK_KINDS: &[&str] = &[];
+
+/// `true` when the MTEXT holds no visible character once its formatting
+/// codes are removed.
+fn mtext_is_blank(mtext: &crate::entities::MText) -> bool {
+    crate::entities::mtext_format::parse_mtext(&mtext.value, true)
+        .to_plain_text()
+        .trim()
+        .is_empty()
+}
 
 /// Draw a [`GlyphRun`](super::scene::GlyphRun) with the built-in stroke font
 /// ([`acadrust_shx`](super::acadrust_shx)). The strokes use the run's anchor,
