@@ -35,6 +35,7 @@ mod profile_view;
 mod sample_lines;
 mod section_band;
 mod section_view;
+mod segment_tables;
 mod site;
 mod stormwater;
 mod survey_figure;
@@ -69,6 +70,7 @@ pub use sample_lines::{add_sample_line, add_sample_line_through, add_sample_line
 pub use mass_haul::{add_mass_haul_line, free_haul_shifted, min_line_crossing, zero_crossing, INTERNAL_VOLUME_STEP};
 pub use survey_figure::add_survey_figure;
 pub use section_view::{add_section_view, add_section_view_group};
+pub use segment_tables::add_segment_table;
 pub use site::{add_alignment_on_site, add_feature_line, add_lot_line, add_parcel, add_parcel_meeting, add_parcel_without_segment, add_parcel_segment_record, add_parcel_drawn_rings, add_feature_line_vertices, feature_line_vertices, parcel_name, FeatureLineVertex, DrawnRing, add_site, set_feature_line_vertices, PARCEL_STYLE_NAME, PARCEL_NUMBER, auto_feature_line_vertices};
 pub use stormwater::{
     add_channel, add_pond, add_underground_storage, stormwater_component_versions,
