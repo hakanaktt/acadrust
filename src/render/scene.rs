@@ -110,6 +110,17 @@ pub struct Fill {
     /// When set, the triangles are only the fallback mesh. The GPU evaluates
     /// this surface analytically, so zoomed silhouettes stay smooth.
     pub analytic: Option<CurvedSurface>,
+    /// Emission rank of the entity that produced this primitive: the value of a
+    /// counter of the compiler, taken each time it starts drawing an entity (each
+    /// entity nested in an INSERT has its own). Primitives of different kinds
+    /// share the counter, so sorting every list by `order` gives the drawing
+    /// sequence; a wipeout masks what has a lower rank. Ranks start at 1.
+    ///
+    /// All primitives of one entity share its rank, including the parts of an
+    /// exploded MTEXT or MLEADER text. Exceptions that take their own rank,
+    /// like an INSERT's children: each entity of the anonymous block of a
+    /// dimension, and the border of a viewport (drawn after its content).
+    pub order: u32,
 }
 
 /// Analytic piece drawn instead of the chord samples in [`Stroke::points`].
@@ -153,6 +164,45 @@ pub struct Stroke {
     pub path: DrawPath,
     /// Analytic geometry. Empty means `points` are straight segments.
     pub curves: Vec<Curve>,
+    /// Linetype pattern still to draw along this stroke, with
+    /// [`LinetypeMode::Pattern`](super::LinetypeMode::Pattern). `None` means
+    /// the stroke is drawn solid as it is.
+    pub pattern: Option<StrokePattern>,
+    /// Emission rank of the entity that produced this primitive: the value of a
+    /// counter of the compiler, taken each time it starts drawing an entity (each
+    /// entity nested in an INSERT has its own). Primitives of different kinds
+    /// share the counter, so sorting every list by `order` gives the drawing
+    /// sequence; a wipeout masks what has a lower rank. Ranks start at 1.
+    ///
+    /// All primitives of one entity share its rank, including the parts of an
+    /// exploded MTEXT or MLEADER text. Exceptions that take their own rank,
+    /// like an INSERT's children: each entity of the anonymous block of a
+    /// dimension, and the border of a viewport (drawn after its content).
+    pub order: u32,
+}
+
+/// Linetype pattern of a [`Stroke`] that is kept whole, for a renderer that
+/// draws the dashes itself (in a fragment shader, for example).
+///
+/// The point at arc length `s` from the stroke start (along `curves` when they
+/// are not empty, along `points` otherwise) lies in the pattern element that
+/// holds `((phase + s) / stretch) mod period`, where `period` is the sum of the
+/// absolute element lengths of [`Scene::patterns`]`[pattern]`.
+/// [`pattern_runs`](super::pattern_runs) is the reference expansion.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StrokePattern {
+    /// Index into [`Scene::patterns`].
+    pub pattern: u32,
+    /// Factor from pattern lengths to arc length. The compiler fits a whole
+    /// number of repeats on the curve it emits (AutoCAD alignment A):
+    /// `length / (repeats * period)`.
+    pub stretch: f64,
+    /// Arc length added to `s` before the pattern lookup, always in
+    /// `[0, period * stretch)`. Zero for a curve as emitted. A piece cut out
+    /// of a curve (by a viewport or a clip boundary) adds the arc length of
+    /// its start along that curve, reduced to one period, so its dashes stay
+    /// where they were.
+    pub phase: f64,
 }
 
 /// A graphical entity that does not yet have its dedicated arm.
@@ -198,6 +248,17 @@ pub struct GlyphRun {
     pub aci7: bool,
     pub opacity: f32,
     pub source: EntityRef,
+    /// Emission rank of the entity that produced this primitive: the value of a
+    /// counter of the compiler, taken each time it starts drawing an entity (each
+    /// entity nested in an INSERT has its own). Primitives of different kinds
+    /// share the counter, so sorting every list by `order` gives the drawing
+    /// sequence; a wipeout masks what has a lower rank. Ranks start at 1.
+    ///
+    /// All primitives of one entity share its rank, including the parts of an
+    /// exploded MTEXT or MLEADER text. Exceptions that take their own rank,
+    /// like an INSERT's children: each entity of the anonymous block of a
+    /// dimension, and the border of a viewport (drawn after its content).
+    pub order: u32,
 }
 
 /// A decoded raster placed on a quad, or on the clip polygon's triangles.
@@ -211,6 +272,17 @@ pub struct Picture {
     pub height: u32,
     pub opacity: f32,
     pub source: EntityRef,
+    /// Emission rank of the entity that produced this primitive: the value of a
+    /// counter of the compiler, taken each time it starts drawing an entity (each
+    /// entity nested in an INSERT has its own). Primitives of different kinds
+    /// share the counter, so sorting every list by `order` gives the drawing
+    /// sequence; a wipeout masks what has a lower rank. Ranks start at 1.
+    ///
+    /// All primitives of one entity share its rank, including the parts of an
+    /// exploded MTEXT or MLEADER text. Exceptions that take their own rank,
+    /// like an INSERT's children: each entity of the anonymous block of a
+    /// dimension, and the border of a viewport (drawn after its content).
+    pub order: u32,
 }
 
 /// Camera-independent display list.
@@ -242,6 +314,12 @@ pub struct Scene {
     /// Lets a caller weigh what the linetypes cost and compile again without
     /// them ([`CompileOptions::linetypes`](super::CompileOptions::linetypes)).
     pub dash_vertices: usize,
+    /// Linetype patterns of the strokes that carry one
+    /// ([`StrokePattern::pattern`]), each listed once: signed element lengths
+    /// in drawing units, already scaled by `LTSCALE`, the entity linetype
+    /// scale, and the viewport. Positive is a dash, negative a gap, zero a dot.
+    /// Empty with [`LinetypeMode::Cut`](super::LinetypeMode::Cut).
+    pub patterns: Vec<Vec<f64>>,
 }
 
 impl Scene {
@@ -261,6 +339,18 @@ impl Scene {
                 max.x = max.x.max(point.x);
                 max.y = max.y.max(point.y);
                 max.z = max.z.max(point.z);
+            }
+            // Without chord samples (`CompileOptions::curve_samples`) the
+            // points are only the ends of the curves: the analytic bounds
+            // cover the rest. Sampled strokes keep their points' extents.
+            if !super::curves::needs_curve_bounds(stroke) {
+                continue;
+            }
+            for curve in &stroke.curves {
+                let (low, high) = super::curves::curve_bounds(curve);
+                any = true;
+                include(&mut min, &mut max, low);
+                include(&mut min, &mut max, high);
             }
         }
         for fill in &self.fills {

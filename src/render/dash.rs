@@ -55,9 +55,96 @@ pub(crate) fn fit_runs(length: f64, elements: &[f64]) -> Vec<Run> {
     runs
 }
 
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum Run {
+/// Stretch [`fit_runs`] gives `elements` over `length`, or `None` when it
+/// draws the curve as one continuous run (or nothing, for a curve too short).
+pub(crate) fn fit_stretch(length: f64, elements: &[f64]) -> Option<f64> {
+    if length <= 1e-9 || elements.is_empty() {
+        return None;
+    }
+    let period: f64 = elements.iter().map(|element| element.abs()).sum();
+    if period <= 1e-12 {
+        return None;
+    }
+    let repeats = pattern_repeats(length, period)?;
+    Some(length / (repeats * period))
+}
+
+/// Runs of a linetype pattern along a stroke of `length`, for a stroke that
+/// carries its pattern instead of being cut into dashes (see
+/// [`LinetypeMode::Pattern`](super::LinetypeMode::Pattern) and
+/// [`StrokePattern`](super::StrokePattern)).
+///
+/// `elements` are signed and in drawing units: positive is a dash, negative a
+/// gap, zero a dot ([`Scene::patterns`](super::Scene::patterns)). The point at
+/// arc length `s` lies in the element that holds
+/// `((phase + s) / stretch) mod period`, where `period` is the sum of the
+/// absolute element lengths. Repeats start with the first element, so a dot
+/// exactly at the far end of the stroke is drawn only when it closes a repeat,
+/// as in the dashes the compiler cuts itself.
+///
+/// With the `stretch` and `phase` of a stroke the compiler emitted whole, the
+/// result is the list of runs that [`LinetypeMode::Cut`](super::LinetypeMode::Cut)
+/// turns into strokes. A GPU consumer can use it as the reference for its
+/// fragment shader. Runs are clamped to `[0, length]`. A pattern that cannot
+/// be drawn (no element, a period or stretch that is not positive, or more
+/// repeats than the compiler would fit) gives one dash over the whole stroke.
+pub fn pattern_runs(length: f64, elements: &[f64], stretch: f64, phase: f64) -> Vec<Run> {
+    if !(length > 1e-9) {
+        return Vec::new();
+    }
+    let period: f64 = elements.iter().map(|element| element.abs()).sum();
+    let scaled = period * stretch;
+    let continuous = vec![Run::Dash {
+        start: 0.0,
+        end: length,
+    }];
+    if elements.is_empty()
+        || !(period > 1e-12)
+        || !(stretch > 0.0)
+        || !scaled.is_finite()
+        || !phase.is_finite()
+        || length / scaled > MAX_PATTERN_REPEATS + 2.0
+    {
+        return continuous;
+    }
+    let mut runs = Vec::new();
+    // Start of the repeat that holds the start of the stroke.
+    let mut cursor = -phase.rem_euclid(scaled);
+    'repeats: loop {
+        for (index, element) in elements.iter().enumerate() {
+            if cursor > length + 1e-9 || (index == 0 && cursor >= length - 1e-9) {
+                break 'repeats;
+            }
+            let span = element.abs() * stretch;
+            if *element > 0.0 {
+                let from = cursor.max(0.0);
+                let to = (cursor + span).min(length);
+                let whole = cursor >= 0.0 && cursor + span <= length;
+                // A clamped end keeps no sliver of a dash cut at the stroke end.
+                if to - from > 1e-9 || (whole && to > from) {
+                    runs.push(Run::Dash {
+                        start: from,
+                        end: to,
+                    });
+                }
+            } else if *element == 0.0 && cursor >= -1e-9 {
+                runs.push(Run::Dot {
+                    at: cursor.clamp(0.0, length),
+                });
+            }
+            cursor += span;
+        }
+    }
+    runs
+}
+
+/// One run of a linetype pattern along a stroke, in arc length from the
+/// stroke start. See [`pattern_runs`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Run {
+    /// A drawn dash from `start` to `end`.
     Dash { start: f64, end: f64 },
+    /// A zero-length dash: a dot at `at`.
     Dot { at: f64 },
 }
 

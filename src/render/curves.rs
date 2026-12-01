@@ -590,7 +590,9 @@ pub(crate) fn map_curve(curve: Curve, map: &impl Fn(Vector3) -> Vector3) -> Curv
 pub(crate) fn curve_length(curve: &Curve) -> f64 {
     match curve {
         Curve::Line { start, end } => (*end - *start).length(),
-        Curve::Elliptic { u, v, sweep, .. } => elliptic_length(*u, *v, sweep),
+        Curve::Elliptic {
+            u, v, start, sweep, ..
+        } => elliptic_length(*u, *v, *start, *sweep),
         Curve::Cubic {
             p0,
             p1,
@@ -663,6 +665,167 @@ pub(crate) fn sample_curve(curve: &Curve, steps: usize) -> Vec<Vector3> {
             .map(|step| point_at_fraction(curve, step as f64 / steps as f64))
             .collect(),
     }
+}
+
+/// The start of each curve and the end of the last one: what a stroke keeps
+/// in its points when [`CompileOptions::curve_samples`](super::CompileOptions::curve_samples)
+/// is off.
+pub(crate) fn curve_ends(curves: &[Curve]) -> Vec<Vector3> {
+    let ends = |curve: &Curve| match *curve {
+        Curve::Line { start, end } => (start, end),
+        Curve::Elliptic {
+            center,
+            u,
+            v,
+            start,
+            sweep,
+        } => (
+            elliptic_point(center, u, v, start),
+            elliptic_point(center, u, v, start + sweep),
+        ),
+        Curve::Cubic { p0, p3, .. } => (p0, p3),
+    };
+    let mut points: Vec<Vector3> = curves.iter().map(|curve| ends(curve).0).collect();
+    if let Some(last) = curves.last() {
+        points.push(ends(last).1);
+    }
+    points
+}
+
+/// Axis-aligned box `(min, max)` that holds the whole of `curve`, for
+/// framing and extents.
+///
+/// A line is the box of its ends. An elliptic arc is exact: each coordinate
+/// of `center + u cos t + v sin t` reaches its extrema at the ends or where
+/// its derivative vanishes inside the swept interval. A rational cubic whose
+/// weights are all positive lies in the convex hull of its control points, so
+/// their box holds it (it may be larger than the curve). With a weight that
+/// is zero or negative the hull no longer applies and the box is that of 64
+/// evaluated samples, which may miss an extremum between two samples.
+///
+/// The compiler's viewport culling uses a different, more conservative box
+/// (the whole ellipse, and no bound at all for a non-positive weight),
+/// because culling must never drop a visible curve. Both share
+/// [`line_box`] and [`control_box`].
+pub fn curve_bounds(curve: &Curve) -> (Vector3, Vector3) {
+    match *curve {
+        Curve::Line { start, end } => line_box(start, end),
+        Curve::Elliptic {
+            center,
+            u,
+            v,
+            start,
+            sweep,
+        } => elliptic_bounds(center, u, v, start, sweep),
+        Curve::Cubic {
+            p0,
+            p1,
+            p2,
+            p3,
+            weights,
+        } => {
+            let points = [p0, p1, p2, p3];
+            if weights.iter().all(|weight| *weight > 0.0) {
+                return control_box(&points);
+            }
+            const SAMPLES: usize = 64;
+            let samples = (0..SAMPLES)
+                .map(|index| cubic_point(&points, &weights, index as f64 / (SAMPLES - 1) as f64));
+            points_bounds(samples).unwrap_or_else(|| line_box(p0, p3))
+        }
+    }
+}
+
+/// Box of a segment's two ends.
+pub(crate) fn line_box(start: Vector3, end: Vector3) -> (Vector3, Vector3) {
+    (component_min(start, end), component_max(start, end))
+}
+
+/// Box of a cubic's four control points. It holds the curve when every
+/// weight is positive (convex hull property).
+pub(crate) fn control_box(points: &[Vector3; 4]) -> (Vector3, Vector3) {
+    (
+        component_min(
+            component_min(points[0], points[1]),
+            component_min(points[2], points[3]),
+        ),
+        component_max(
+            component_max(points[0], points[1]),
+            component_max(points[2], points[3]),
+        ),
+    )
+}
+
+/// Whether `stroke`'s points are only the ends of its curves (see
+/// [`CompileOptions::curve_samples`](super::CompileOptions::curve_samples)):
+/// its extents must then come from [`curve_bounds`]. A stroke with chord
+/// samples has more points than that and is measured by its points, as
+/// before.
+pub(crate) fn needs_curve_bounds(stroke: &super::scene::Stroke) -> bool {
+    !stroke.curves.is_empty() && stroke.points.len() <= stroke.curves.len() + 1
+}
+
+fn elliptic_bounds(
+    center: Vector3,
+    u: Vector3,
+    v: Vector3,
+    start: f64,
+    sweep: f64,
+) -> (Vector3, Vector3) {
+    let axes = [(u.x, v.x), (u.y, v.y), (u.z, v.z)];
+    let mut low = [0.0; 3];
+    let mut high = [0.0; 3];
+    if !start.is_finite() || !sweep.is_finite() || sweep.abs() >= std::f64::consts::TAU {
+        // A full turn (or more): each coordinate swings by its amplitude.
+        for (axis, (a, b)) in axes.iter().enumerate() {
+            let reach = a.hypot(*b);
+            low[axis] = -reach;
+            high[axis] = reach;
+        }
+    } else {
+        let (from, to) = if sweep >= 0.0 {
+            (start, start + sweep)
+        } else {
+            (start + sweep, start)
+        };
+        for (axis, (a, b)) in axes.iter().enumerate() {
+            let value = |t: f64| a * t.cos() + b * t.sin();
+            let mut lo = value(from).min(value(to));
+            let mut hi = value(from).max(value(to));
+            // The derivative -a sin t + b cos t vanishes at atan2(b, a) + kπ.
+            let critical = b.atan2(*a);
+            let first = ((from - critical) / std::f64::consts::PI).ceil() as i64;
+            let last = ((to - critical) / std::f64::consts::PI).floor() as i64;
+            for k in first..=last {
+                let extreme = value(critical + k as f64 * std::f64::consts::PI);
+                lo = lo.min(extreme);
+                hi = hi.max(extreme);
+            }
+            low[axis] = lo;
+            high[axis] = hi;
+        }
+    }
+    (
+        center + Vector3::new(low[0], low[1], low[2]),
+        center + Vector3::new(high[0], high[1], high[2]),
+    )
+}
+
+fn points_bounds(points: impl Iterator<Item = Vector3>) -> Option<(Vector3, Vector3)> {
+    points
+        .filter(|point| point.x.is_finite() && point.y.is_finite() && point.z.is_finite())
+        .fold(None, |bounds, point| match bounds {
+            None => Some((point, point)),
+            Some((low, high)) => Some((component_min(low, point), component_max(high, point))),
+        })
+}
+
+fn component_min(a: Vector3, b: Vector3) -> Vector3 {
+    Vector3::new(a.x.min(b.x), a.y.min(b.y), a.z.min(b.z))
+}
+
+fn component_max(a: Vector3, b: Vector3) -> Vector3 {
+    Vector3::new(a.x.max(b.x), a.y.max(b.y), a.z.max(b.z))
 }
 
 pub(crate) fn distance_xy(curve: &Curve, point: Vector2) -> f64 {
@@ -747,6 +910,123 @@ pub(crate) fn clip_curves(curves: &[Curve], polygon: &[Vector2]) -> Vec<Curve> {
     out
 }
 
+/// [`clip_curves`] for a stroke whose linetype pattern is drawn from its arc
+/// length. Each kept piece runs the way its source curve does, and comes with
+/// the arc length along `curves` at which it starts, measured as
+/// [`extract_range`] measures it.
+pub(crate) fn clip_curves_along(curves: &[Curve], polygon: &[Vector2]) -> Vec<(Curve, f64)> {
+    let mut out = Vec::new();
+    let mut origin = 0.0;
+    for curve in curves {
+        if polygon.len() < 3 {
+            out.push((curve.clone(), origin));
+            origin += curve_length(curve);
+            continue;
+        }
+        match curve {
+            Curve::Line { start, end } => {
+                if let Some((from, to)) = super::clip::clip_segment(*start, *end, polygon) {
+                    out.push((
+                        Curve::Line {
+                            start: from,
+                            end: to,
+                        },
+                        origin + (from - *start).length(),
+                    ));
+                }
+            }
+            Curve::Elliptic {
+                center,
+                u,
+                v,
+                start,
+                sweep,
+            } => {
+                let mut pieces = clip_elliptic(*center, *u, *v, *start, *sweep, polygon);
+                // The pieces come out with increasing parameters: turn them
+                // back to the curve's own direction.
+                if *sweep < 0.0 {
+                    pieces.reverse();
+                }
+                for piece in pieces {
+                    let Curve::Elliptic {
+                        start: piece_start,
+                        sweep: piece_sweep,
+                        ..
+                    } = piece
+                    else {
+                        continue;
+                    };
+                    let (from, sweep_out) = if *sweep < 0.0 {
+                        (piece_start + piece_sweep, -piece_sweep)
+                    } else {
+                        (piece_start, piece_sweep)
+                    };
+                    out.push((
+                        Curve::Elliptic {
+                            center: *center,
+                            u: *u,
+                            v: *v,
+                            start: from,
+                            sweep: sweep_out,
+                        },
+                        origin + elliptic_length(*u, *v, *start, from - *start),
+                    ));
+                }
+            }
+            Curve::Cubic {
+                p0,
+                p1,
+                p2,
+                p3,
+                weights,
+            } => {
+                let points = [*p0, *p1, *p2, *p3];
+                let hom = cubic_hom(points, weights);
+                for (piece, t0) in clip_cubic_along(&hom, polygon, 0, 0.0, 1.0) {
+                    out.push((piece, origin + cubic_length(&points, weights, 0.0, t0)));
+                }
+            }
+        }
+        origin += curve_length(curve);
+    }
+    out
+}
+
+/// [`clip_cubic`] for the cubic `points` covering the parameters `[t0, t1]` of
+/// its source, with the source parameter at which each piece starts.
+fn clip_cubic_along(
+    points: &[[f64; 4]],
+    polygon: &[Vector2],
+    depth: usize,
+    t0: f64,
+    t1: f64,
+) -> Vec<(Curve, f64)> {
+    let cartesian_points: Vec<Vector3> = points.iter().copied().map(cartesian).collect();
+    if cartesian_points
+        .iter()
+        .all(|point| super::clip::point_inside(*point, polygon))
+    {
+        return vec![(cubic_from_hom(points), t0)];
+    }
+    if outside_one_edge(&cartesian_points, polygon) {
+        return Vec::new();
+    }
+    if depth >= 10 {
+        let mid = cartesian(de_casteljau(points, 0.5));
+        return if super::clip::point_inside(mid, polygon) {
+            vec![(cubic_from_hom(points), t0)]
+        } else {
+            Vec::new()
+        };
+    }
+    let (left, right) = split_hom(points, 0.5);
+    let mid = (t0 + t1) * 0.5;
+    let mut out = clip_cubic_along(&left, polygon, depth + 1, t0, mid);
+    out.extend(clip_cubic_along(&right, polygon, depth + 1, mid, t1));
+    out
+}
+
 fn elliptic_point(center: Vector3, u: Vector3, v: Vector3, t: f64) -> Vector3 {
     let (sin, cos) = t.sin_cos();
     center + u * cos + v * sin
@@ -757,21 +1037,24 @@ fn elliptic_speed(u: Vector3, v: Vector3, t: f64) -> f64 {
     (u * -sin + v * cos).length()
 }
 
-fn elliptic_length(u: Vector3, v: Vector3, sweep: &f64) -> f64 {
-    let start_speed = elliptic_speed(u, v, 0.0);
-    let mid_speed = elliptic_speed(u, v, sweep * 0.5);
-    if (start_speed - mid_speed).abs() <= 1e-6 * start_speed.max(1.0) {
-        return start_speed * sweep.abs();
+/// Arc length of `center + u cos t + v sin t` for `t` in
+/// `[start, start + sweep]`.
+fn elliptic_length(u: Vector3, v: Vector3, start: f64, sweep: f64) -> f64 {
+    // A circle (`u` and `v` orthogonal and of one length) has a constant speed.
+    let (uu, vv, uv) = (u.dot(&u), v.dot(&v), u.dot(&v));
+    let scale = (uu + vv).max(1e-300);
+    if (uu - vv).abs() <= 1e-9 * scale && uv.abs() <= 1e-9 * scale {
+        return uu.sqrt() * sweep.abs();
     }
-    let steps = 16;
-    let mut acc = 0.0;
-    let mut previous = start_speed;
-    for step in 1..=steps {
-        let speed = elliptic_speed(u, v, sweep * step as f64 / steps as f64);
-        acc += (previous + speed) * 0.5;
-        previous = speed;
+    // Simpson's rule, on an even number of intervals of at most 1/64 turn.
+    let steps = 2 * ((sweep.abs() * 32.0 / TAU).ceil() as usize).max(1);
+    let h = sweep / steps as f64;
+    let mut acc = elliptic_speed(u, v, start) + elliptic_speed(u, v, start + sweep);
+    for step in 1..steps {
+        let weight = if step % 2 == 1 { 4.0 } else { 2.0 };
+        acc += weight * elliptic_speed(u, v, start + h * step as f64);
     }
-    acc * sweep.abs() / steps as f64
+    (acc * h / 3.0).abs()
 }
 
 fn elliptic_parameter_at(u: Vector3, v: Vector3, start: f64, sweep: f64, fraction: f64) -> f64 {
@@ -782,12 +1065,12 @@ fn elliptic_parameter_at(u: Vector3, v: Vector3, start: f64, sweep: f64, fractio
     if fraction >= 1.0 {
         return start + sweep;
     }
-    let target = elliptic_length(u, v, &sweep) * fraction;
+    let target = elliptic_length(u, v, start, sweep) * fraction;
     let mut low = 0.0;
     let mut high = 1.0;
     for _ in 0..24 {
         let mid = (low + high) * 0.5;
-        let length = elliptic_length(u, v, &(sweep * mid));
+        let length = elliptic_length(u, v, start, sweep * mid);
         if length < target {
             low = mid;
         } else {
@@ -1615,28 +1898,10 @@ fn clip_cubic(points: &[[f64; 4]], polygon: &[Vector2], depth: usize) -> Vec<Cur
             .flat_map(|curve| clip_curves(&[curve], polygon))
             .collect();
     }
-    let cartesian_points: Vec<Vector3> = points.iter().copied().map(cartesian).collect();
-    if cartesian_points
-        .iter()
-        .all(|point| super::clip::point_inside(*point, polygon))
-    {
-        return vec![cubic_from_hom(points)];
-    }
-    if outside_one_edge(&cartesian_points, polygon) {
-        return Vec::new();
-    }
-    if depth >= 10 {
-        let mid = cartesian(de_casteljau(points, 0.5));
-        return if super::clip::point_inside(mid, polygon) {
-            vec![cubic_from_hom(points)]
-        } else {
-            Vec::new()
-        };
-    }
-    let (left, right) = split_hom(points, 0.5);
-    let mut out = clip_cubic(&left, polygon, depth + 1);
-    out.extend(clip_cubic(&right, polygon, depth + 1));
-    out
+    clip_cubic_along(points, polygon, depth, 0.0, 1.0)
+        .into_iter()
+        .map(|(curve, _)| curve)
+        .collect()
 }
 
 fn outside_one_edge(points: &[Vector3], polygon: &[Vector2]) -> bool {

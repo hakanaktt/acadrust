@@ -77,6 +77,13 @@ pub enum PointQuery {
     /// query's case-sensitive match setting; PC01). Not over name patterns
     /// nor inside or around an exclusion.
     CaseSensitive(Box<PointQuery>),
+    /// The points of the first query (none when `None`; it must then be a
+    /// single rule: numbers, an elevation comparison or range, names or
+    /// descriptions) and of the named point groups (the groups a group
+    /// takes in). Only as a whole query or the included part of an
+    /// exclusion. The writer stores each named group's own query with its
+    /// name, so the named groups must have queries this crate reads.
+    WithGroups(Option<Box<PointQuery>>, Vec<String>),
 }
 
 /// A point attribute a custom query compares.
@@ -129,13 +136,43 @@ struct Attribute {
     /// its constant as a `BL`.
     number: bool,
     id: i32,
+    /// The point group attribute: the last of the twelve bits after the
+    /// flags is set.
+    group: bool,
 }
 
-const POINT_NUMBER: Attribute = Attribute { value_type: 1, flags: 0x50, class: 0b000, number: true, id: 19 };
-const ELEVATION: Attribute = Attribute { value_type: 2, flags: 0x50, class: 0b001, number: false, id: 5 };
-const RAW_DESCRIPTION: Attribute = Attribute { value_type: 3, flags: 0x50, class: 0b101, number: false, id: 8 };
-const FULL_DESCRIPTION: Attribute = Attribute { value_type: 4, flags: 0x50, class: 0b010, number: false, id: 8 };
-const NAME: Attribute = Attribute { value_type: 3, flags: 0x10, class: 0b101, number: false, id: 8 };
+const POINT_NUMBER: Attribute = Attribute { value_type: 1, flags: 0x50, class: 0b000, number: true, id: 19, group: false };
+const ELEVATION: Attribute = Attribute { value_type: 2, flags: 0x50, class: 0b001, number: false, id: 5, group: false };
+const RAW_DESCRIPTION: Attribute = Attribute { value_type: 3, flags: 0x50, class: 0b101, number: false, id: 8, group: false };
+const FULL_DESCRIPTION: Attribute = Attribute { value_type: 4, flags: 0x50, class: 0b010, number: false, id: 8, group: false };
+const NAME: Attribute = Attribute { value_type: 3, flags: 0x10, class: 0b101, number: false, id: 8, group: false };
+/// A point group a query takes in (`PointGroup='G'`).
+const GROUP: Attribute = Attribute { value_type: 5, flags: 0x50, class: 0b000, number: false, id: 8, group: true };
+
+/// The 26 bits a node record or a leaf opens with.
+fn header_bits(a: &Attribute) -> String {
+    format!("{:03b}{:08b}{}{}{:03b}", a.value_type, a.flags, "0".repeat(11), u8::from(a.group), a.class)
+}
+
+/// A `BL` as its bits.
+fn bl_bits(v: i32) -> String {
+    match v {
+        0 => "10".into(),
+        1..=255 => format!("01{v:08b}"),
+        v => std::iter::once("00".to_string()).chain(v.to_le_bytes().iter().map(|b| format!("{b:08b}"))).collect(),
+    }
+}
+
+/// A `BD` as its bits.
+fn bd_bits(v: f64) -> String {
+    if v.to_bits() == 0 {
+        "10".into()
+    } else if v == 1.0 {
+        "01".into()
+    } else {
+        std::iter::once("00".to_string()).chain(v.to_le_bytes().iter().map(|b| format!("{b:08b}"))).collect()
+    }
+}
 
 /// A query's constant.
 enum Constant {
@@ -144,6 +181,8 @@ enum Constant {
     Text(String),
     /// `low-high`, both ends included.
     Range(f64, f64),
+    /// A point group, by name.
+    Group(String),
 }
 
 impl Constant {
@@ -153,6 +192,7 @@ impl Constant {
             Constant::Double(v) => v.to_string(),
             Constant::Text(t) => t.clone(),
             Constant::Range(a, b) => format!("{a}-{b}"),
+            Constant::Group(name) => name.clone(),
         }
     }
 }
@@ -185,6 +225,9 @@ impl PointQuery {
         Ok(match self {
             PointQuery::Excluding(include, exclude) => {
                 let plain = |q: &PointQuery| if matches!(q, PointQuery::Excluding(..)) { Err(invalid("an exclusion cannot hold another")) } else { q.criteria() };
+                if matches!(**exclude, PointQuery::WithGroups(..)) {
+                    return Err(invalid("point groups are only taken in, not left out"));
+                }
                 Statement { include: include.as_deref().map(plain).transpose()?, exclude: Some(plain(exclude)?), custom: None, case_sensitive: false }
             }
             PointQuery::Custom(e) => {
@@ -204,6 +247,18 @@ impl PointQuery {
     fn criteria(&self) -> Result<Criteria, DxfError> {
         Ok(match self {
             PointQuery::Excluding(..) | PointQuery::Custom(_) | PointQuery::CaseSensitive(_) => return Err(invalid("an exclusion, custom or case-sensitive query is a statement")),
+            PointQuery::WithGroups(rule, names) => {
+                if names.is_empty() || names.iter().any(|n| n.is_empty()) {
+                    return Err(invalid("point groups are named"));
+                }
+                let mut c = match rule.as_deref() {
+                    Some(PointQuery::WithGroups(..)) => return Err(invalid("a rule of point groups holds no point groups")),
+                    Some(q) => q.criteria()?,
+                    None => Criteria { attribute: &GROUP, comparison: Comparison::Equal, constants: Vec::new() },
+                };
+                c.constants.extend(names.iter().cloned().map(Constant::Group));
+                c
+            }
             PointQuery::ElevationRange(a, b) => {
                 if !(a.is_finite() && b.is_finite() && a <= b) {
                     return Err(invalid("elevation range needs finite ends, low first"));
@@ -247,13 +302,14 @@ impl PointQuery {
             PointQuery::Excluding(include, exclude) => include.as_deref().is_some_and(PointQuery::has_names) || exclude.has_names(),
             PointQuery::Custom(e) => e.compares_names(),
             PointQuery::CaseSensitive(q) => q.has_names(),
+            PointQuery::WithGroups(rule, _) => rule.as_deref().is_some_and(PointQuery::has_names),
             _ => false,
         }
     }
 
     /// True when the point belongs to the query's group (patterns matched
     /// case and all when `case`).
-    fn selects(&self, p: &CogoPoint, case: bool) -> bool {
+    fn selects(&self, p: &CogoPoint, case: bool, groups: &Members) -> bool {
         match self {
             PointQuery::Numbers(list) => list.contains(&p.number),
             PointQuery::Elevation(c, v) => elevated(p) && c.holds(p.position.z, *v),
@@ -263,9 +319,12 @@ impl PointQuery {
             }
             PointQuery::Names(patterns) => p.name.as_deref().is_some_and(|n| patterns.iter().any(|q| wildcard(q, n, case))),
             PointQuery::ElevationRange(a, b) => elevated(p) && (*a..=*b).contains(&p.position.z),
-            PointQuery::Excluding(include, exclude) => include.as_ref().map_or(true, |q| q.selects(p, case)) && !exclude.selects(p, case),
+            PointQuery::Excluding(include, exclude) => include.as_ref().map_or(true, |q| q.selects(p, case, groups)) && !exclude.selects(p, case, groups),
             PointQuery::Custom(e) => e.selects(p, case),
-            PointQuery::CaseSensitive(q) => q.selects(p, true),
+            PointQuery::CaseSensitive(q) => q.selects(p, true, groups),
+            PointQuery::WithGroups(rule, names) => {
+                rule.as_ref().is_some_and(|q| q.selects(p, case, groups)) || names.iter().any(|n| groups.get(n).is_some_and(|m| m.contains(&p.number)))
+            }
         }
     }
 }
@@ -483,49 +542,10 @@ fn write_query(doc: &mut CadDocument, handle: Handle, outer: Handle, tag: i32, t
     if let Some(e) = &st.custom {
         return write_custom_query(doc, handle, outer, tag, title, e, st.case_sensitive);
     }
-    let parts: Vec<(&Criteria, bool)> = st.include.iter().map(|c| (c, false)).chain(st.exclude.iter().map(|c| (c, true))).collect();
-    let both = parts.len() == 2;
-    let byte = |w: &mut DwgMergedWriter, v: u8| bits(w, &format!("{v:08b}"));
-    let zeros = |w: &mut DwgMergedWriter, n: usize| bits(w, &"0".repeat(n));
-    let head = |w: &mut DwgMergedWriter, a: &Attribute| bits(w, &format!("{:03b}{:08b}{}{:03b}", a.value_type, a.flags, "0".repeat(12), a.class));
-    let mut texts: Vec<String> = Vec::new();
-    for (c, excluded) in &parts {
-        if *excluded && both {
-            texts.push(String::new());
-        }
-        texts.extend(c.constants.iter().map(Constant::text));
-    }
+    let (body, texts, nodes) = standard_record(doc, st)?;
     let mut strings = vec![title.to_string(), String::new()];
     strings.extend(texts.iter().cloned());
-    if both {
-        strings.push("AeccQueryNodeAND".into());
-    }
-    let leaf_texts = |strings: &mut Vec<String>, op: &str| strings.extend([op, "AeccQueryNodeATTRID", "", "", "AeccQueryNodeCONST", "", ""].map(String::from));
-    for (c, excluded) in &parts {
-        if *excluded {
-            strings.extend(["AeccQueryNodeNOT".into(), String::new()]);
-        }
-        let op = c.comparison.code().1;
-        strings.extend(["AeccQueryNodePARENS".into(), String::new()]);
-        strings.extend((1..c.constants.len()).map(|_| "AeccQueryNodeOR".to_string()));
-        for v in &c.constants {
-            match v {
-                Constant::Range(..) => {
-                    strings.extend(["AeccQueryNodeGENERATED_PARENS".into(), String::new(), "AeccQueryNodeAND".into()]);
-                    leaf_texts(&mut strings, "AeccQueryNodeGTE");
-                    leaf_texts(&mut strings, "AeccQueryNodeLTE");
-                    leaf_texts(&mut strings, "AeccQueryNodeEQ");
-                    strings.push(v.text());
-                }
-                Constant::Text(t) => {
-                    leaf_texts(&mut strings, op);
-                    strings.push(t.clone());
-                }
-                _ => leaf_texts(&mut strings, op),
-            }
-        }
-    }
-    let leaves: usize = parts.iter().flat_map(|(c, _)| c.constants.iter()).map(|v| if matches!(v, Constant::Range(..)) { 3 } else { 1 }).sum();
+    strings.extend(nodes);
     put_object(
         doc,
         "AECC_QUERY_STATEMENT",
@@ -539,68 +559,185 @@ fn write_query(doc: &mut CadDocument, handle: Handle, outer: Handle, tag: i32, t
             // The last bit: patterns matched case and all (PC01).
             bits(w, if st.case_sensitive { "01001" } else { "01000" });
             bl_byte(w, texts.len() as u8);
-            zeros(w, 7);
-            for (c, excluded) in &parts {
-                let a = c.attribute;
-                let k = c.constants.len();
-                let close = |w: &mut DwgMergedWriter, last: bool| {
-                    if last && both && !excluded {
-                        bits(w, AND_MARK);
-                    }
-                    zeros(w, 7);
-                };
-                head(w, a);
-                w.write_bit(a.number);
-                w.write_bit(true);
-                w.write_bit(k == 1);
-                let single = match c.constants.first() {
-                    Some(Constant::Range(..)) | None => Comparison::Equal,
-                    _ => c.comparison,
-                };
-                byte(w, if k == 1 { single.code().0 } else { Comparison::Equal.code().0 });
-                byte(w, if *excluded { 2 } else { 0 });
-                close(w, k == 1);
-                for j in 1..k {
-                    head(w, a);
-                    w.write_bit(a.number);
-                    w.write_bit(false);
-                    w.write_bit(j == k - 1);
-                    byte(w, 1);
-                    byte(w, 3);
-                    close(w, j == k - 1);
-                }
-            }
-            let mut left = leaves;
-            for (c, _) in &parts {
-                let a = c.attribute;
-                let mut leaf = |w: &mut DwgMergedWriter, id: i32, value: Option<&Constant>| {
-                    head(w, a);
-                    w.write_bit(a.number);
-                    w.write_bit_long(id);
-                    match value {
-                        Some(Constant::Number(n)) => w.write_bit_long(*n as i32),
-                        Some(Constant::Double(d)) => w.write_bit_double(*d),
-                        _ => {}
-                    }
-                    left -= 1;
-                    if left > 0 {
-                        zeros(w, 7);
-                    }
-                };
-                for v in &c.constants {
-                    match v {
-                        Constant::Range(lo, hi) => {
-                            leaf(w, a.id, Some(&Constant::Double(*lo)));
-                            leaf(w, a.id, Some(&Constant::Double(*hi)));
-                            leaf(w, RANGE_TEXT_ID, None);
-                        }
-                        v => leaf(w, a.id, Some(v)),
-                    }
-                }
-            }
+            bits(w, &body);
         },
         Body { refs: Vec::new(), strings },
     )
+}
+
+/// A record of a query statement: its bits without the seven bits after
+/// it, and whether it opens with the point group attribute.
+struct Rec {
+    bits: String,
+    group: bool,
+    /// The included part's last node record when an excluded part follows.
+    and_mark: bool,
+}
+
+/// The seven bits after the head or a record: `0000010` when a record of
+/// the point group attribute follows (PG03), else zeros.
+fn tail_before(next: Option<&Rec>) -> &'static str {
+    if next.is_some_and(|r| r.group) {
+        "0000010"
+    } else {
+        "0000000"
+    }
+}
+
+/// A leaf: the attribute's header, its number bit, the attribute id and,
+/// for numbers and elevations, the constant.
+fn leaf(a: &Attribute, id: i32, value: Option<&Constant>) -> Rec {
+    let mut bits = header_bits(a);
+    bits.push(if a.number { '1' } else { '0' });
+    bits += &bl_bits(id);
+    match value {
+        Some(Constant::Number(n)) => bits += &bl_bits(*n as i32),
+        Some(Constant::Double(d)) => bits += &bd_bits(*d),
+        _ => {}
+    }
+    Rec { bits, group: a.group, and_mark: false }
+}
+
+fn leaf_texts(op: &str) -> [String; 7] {
+    [op, "AeccQueryNodeATTRID", "", "", "AeccQueryNodeCONST", "", ""].map(String::from)
+}
+
+/// The parts of a statement, the included one first.
+fn statement_parts(st: &Statement) -> Vec<(&Criteria, bool)> {
+    st.include.iter().map(|c| (c, false)).chain(st.exclude.iter().map(|c| (c, true))).collect()
+}
+
+/// The node texts (from the AND joining the parts) and the leaves of a
+/// statement: what a group's query stores of a group it takes in, after
+/// a generated parenthesis and before that group's own leaf (`PointGroup`
+/// equal to its name), whose text is the name (PG03, PG05, PG06).
+fn statement_leaves(doc: &CadDocument, st: &Statement, depth: usize) -> Result<(Vec<String>, Vec<Rec>), DxfError> {
+    if st.custom.is_some() {
+        return Err(invalid("a point group taken in has a custom query"));
+    }
+    let parts = statement_parts(st);
+    let mut strings = Vec::new();
+    if parts.len() == 2 {
+        strings.push("AeccQueryNodeAND".to_string());
+    }
+    let mut leaves = Vec::new();
+    for (c, excluded) in &parts {
+        if *excluded {
+            strings.extend(["AeccQueryNodeNOT".into(), String::new()]);
+        }
+        let a = c.attribute;
+        let op = c.comparison.code().1;
+        strings.extend(["AeccQueryNodePARENS".into(), String::new()]);
+        strings.extend((1..c.constants.len()).map(|_| "AeccQueryNodeOR".to_string()));
+        for v in &c.constants {
+            match v {
+                Constant::Range(lo, hi) => {
+                    strings.extend(["AeccQueryNodeGENERATED_PARENS".into(), String::new(), "AeccQueryNodeAND".into()]);
+                    strings.extend(leaf_texts("AeccQueryNodeGTE"));
+                    strings.extend(leaf_texts("AeccQueryNodeLTE"));
+                    strings.extend(leaf_texts("AeccQueryNodeEQ"));
+                    strings.push(v.text());
+                    leaves.push(leaf(a, a.id, Some(&Constant::Double(*lo))));
+                    leaves.push(leaf(a, a.id, Some(&Constant::Double(*hi))));
+                    leaves.push(leaf(a, RANGE_TEXT_ID, None));
+                }
+                Constant::Text(t) => {
+                    strings.extend(leaf_texts(op));
+                    strings.push(t.clone());
+                    leaves.push(leaf(a, a.id, None));
+                }
+                Constant::Group(name) => {
+                    if depth > 8 {
+                        return Err(invalid("point groups take each other in too deep"));
+                    }
+                    let query = group_named(doc, name)
+                        .and_then(|h| object(doc, h))
+                        .and_then(|o| o.decode().handles.get(2).copied())
+                        .and_then(|q| read_query(doc, Handle::new(q)))
+                        .ok_or_else(|| invalid("a point group taken in needs a query this crate reads"))?;
+                    let (s2, l2) = statement_leaves(doc, &query.statement()?, depth + 1)?;
+                    strings.extend(["AeccQueryNodeGENERATED_PARENS".into(), String::new()]);
+                    strings.extend(s2);
+                    strings.extend(leaf_texts("AeccQueryNodeEQ"));
+                    strings.push(name.clone());
+                    leaves.extend(l2);
+                    leaves.push(leaf(&GROUP, GROUP.id, None));
+                }
+                v => {
+                    strings.extend(leaf_texts(op));
+                    leaves.push(leaf(a, a.id, Some(v)));
+                }
+            }
+        }
+    }
+    Ok((strings, leaves))
+}
+
+/// A standard statement's record after its text count: the bits (the
+/// seven after the count first), the constant texts and the node texts.
+///
+/// The constant texts: the included part's, an empty text when both parts
+/// are present, the excluded part's; a point group's is its name. The
+/// node records follow: per part its parentheses and OR records (left
+/// deep), each opening with the header of the constant it stands for (a
+/// point group's own attribute for a group); then the leaves of every
+/// constant, a range three (low, high and an equal leaf of id 8), a point
+/// group the leaves of its own query and its group leaf. Every record but
+/// the last is followed by seven bits (see [`tail_before`]); the included
+/// part's last node record carries `AND_MARK` first when an excluded part
+/// follows. This reproduces the `_All Points` query, the number-list
+/// queries of WP08 and WG01, the elevation, description, name and full
+/// description queries of WQ03, the exclusion and range queries of WQ04
+/// and the point group queries of PG03, PG05 and PG06 bit for bit.
+fn standard_record(doc: &CadDocument, st: &Statement) -> Result<(String, Vec<String>, Vec<String>), DxfError> {
+    let parts = statement_parts(st);
+    let both = parts.len() == 2;
+    let byte = |v: u8| format!("{v:08b}");
+    let mut texts = Vec::new();
+    let mut records = Vec::new();
+    for (c, excluded) in &parts {
+        if *excluded && both {
+            texts.push(String::new());
+        }
+        texts.extend(c.constants.iter().map(Constant::text));
+        let k = c.constants.len();
+        let attr = |v: &Constant| if matches!(v, Constant::Group(_)) { &GROUP } else { c.attribute };
+        let single = match c.constants.first() {
+            Some(Constant::Range(..)) | None => Comparison::Equal,
+            _ => c.comparison,
+        };
+        for (j, v) in c.constants.iter().enumerate() {
+            let a = attr(v);
+            let last = j + 1 == k;
+            let mut bits = header_bits(a);
+            bits.push(if a.number { '1' } else { '0' });
+            if j == 0 {
+                bits.push('1');
+                bits.push(if k == 1 { '1' } else { '0' });
+                bits += &byte(if k == 1 { single.code().0 } else { Comparison::Equal.code().0 });
+                bits += &byte(if *excluded { 2 } else { 0 });
+            } else {
+                bits.push('0');
+                bits.push(if last { '1' } else { '0' });
+                bits += &byte(1);
+                bits += &byte(3);
+            }
+            records.push(Rec { bits, group: a.group, and_mark: last && both && !excluded });
+        }
+    }
+    let (nodes, leaves) = statement_leaves(doc, st, 0)?;
+    records.extend(leaves);
+    let mut body = tail_before(records.first()).to_string();
+    for (i, r) in records.iter().enumerate() {
+        body += &r.bits;
+        if r.and_mark {
+            body += AND_MARK;
+        }
+        if i + 1 < records.len() {
+            body += tail_before(records.get(i + 1));
+        }
+    }
+    Ok((body, texts, nodes))
 }
 
 /// The query a group keeps, when it is one this crate writes (from the
@@ -621,82 +758,56 @@ fn read_query(doc: &CadDocument, query: Handle) -> Option<PointQuery> {
     }
     let texts = s.get(2..2 + k)?;
     let nodes: Vec<&str> = s.get(2 + k..)?.iter().map(String::as_str).filter(|t| t.starts_with("AeccQueryNode")).collect();
-    let (both, mut rest) = match nodes.first()? {
-        &"AeccQueryNodeAND" => (true, &nodes[1..]),
-        _ => (false, &nodes[..]),
-    };
-    // A part: PARENS, its ORs, then per constant the comparison, ATTRID and
-    // CONST, or for a range GENERATED_PARENS, AND and three such leaves.
-    // Returns the comparison, which constants are ranges and the nodes left.
-    let part = |nodes: &[&str]| -> Option<(Comparison, Vec<bool>, usize)> {
-        (nodes.first()? == &"AeccQueryNodePARENS").then_some(())?;
-        let ors = nodes[1..].iter().take_while(|t| **t == "AeccQueryNodeOR").count();
-        let mut at = 1 + ors;
-        let mut comparison = None;
-        let mut ranges = Vec::new();
-        for _ in 0..=ors {
-            if nodes.get(at) == Some(&"AeccQueryNodeGENERATED_PARENS") {
-                let want = ["AeccQueryNodeAND", "AeccQueryNodeGTE", "AeccQueryNodeATTRID", "AeccQueryNodeCONST", "AeccQueryNodeLTE", "AeccQueryNodeATTRID", "AeccQueryNodeCONST", "AeccQueryNodeEQ", "AeccQueryNodeATTRID", "AeccQueryNodeCONST"];
-                (nodes.get(at + 1..at + 11)? == want).then_some(())?;
-                at += 11;
-                ranges.push(true);
-            } else {
-                let c = Comparison::ALL.into_iter().find(|c| nodes.get(at) == Some(&c.code().1))?;
-                (comparison.map_or(true, |p| p == c) && nodes.get(at + 1..at + 3)? == ["AeccQueryNodeATTRID", "AeccQueryNodeCONST"]).then_some(())?;
-                comparison = Some(c);
-                at += 3;
-                ranges.push(false);
+    let (parts, used) = query_parts(&nodes)?;
+    (used == nodes.len()).then_some(())?;
+    let both = parts.len() == 2;
+    // The attribute each constant's node record names (the included
+    // part's records first).
+    let mut heads = Vec::new();
+    for (excluded, _, kinds) in &parts {
+        let mut v = Vec::new();
+        for j in 0..kinds.len() {
+            let (value_type, flags, mid_high, mid_low, class) = (b.bits_value(3)?, b.bits_value(8)?, b.bits_value(4)?, b.bits_value(8)?, b.bits_value(3)?);
+            let mid = u16::from(mid_high) << 8 | u16::from(mid_low);
+            let group = (value_type, flags, mid, class) == (GROUP.value_type, GROUP.flags, 1, GROUP.class);
+            (group || mid == 0).then_some(())?;
+            v.push((value_type, flags, group));
+            b.skip(26)?;
+            if j + 1 == kinds.len() && both && !excluded {
+                b.skip(AND_MARK.len())?;
             }
         }
-        Some((comparison.unwrap_or(Comparison::Equal), ranges, at))
-    };
-    let mut parts = Vec::new();
-    if rest.first() != Some(&"AeccQueryNodeNOT") {
-        let (c, r, used) = part(rest)?;
-        parts.push((false, c, r));
-        rest = &rest[used..];
+        heads.push(v);
     }
-    if rest.first() == Some(&"AeccQueryNodeNOT") {
-        let (c, r, used) = part(&rest[1..])?;
-        parts.push((true, c, r));
-        rest = &rest[1 + used..];
-    }
-    (rest.is_empty() && both == (parts.len() == 2)).then_some(())?;
-    // The attribute of each part, from the header of its parentheses
-    // record (the included part's node records come first).
     let mut texts = texts.iter();
     let mut built = Vec::new();
-    for (i, (excluded, comparison, ranges)) in parts.iter().enumerate() {
-        let head = b.pos;
-        let value_type = b.bits_value(3)?;
-        let flags = b.bits_value(8)?;
-        if i == 0 && parts.len() == 2 {
-            // Skip the included part's node records to the next part's.
-            b.pos = head;
-            for j in 0..ranges.len() {
-                b.skip(26 + 3 + 16)?;
-                if j + 1 == ranges.len() {
-                    b.skip(AND_MARK.len())?;
-                }
-                b.skip(7)?;
-            }
-        }
-        if *excluded && parts.len() == 2 {
+    for ((excluded, comparison, kinds), heads) in parts.iter().zip(&heads) {
+        if *excluded && both {
             (texts.next()?.is_empty()).then_some(())?;
         }
-        let values: Vec<String> = texts.by_ref().take(ranges.len()).cloned().collect();
-        let q = match (value_type, flags, comparison, ranges.as_slice()) {
-            (2, 0x50, _, [true]) => {
-                let t = &values[0];
-                let cut = t.char_indices().skip(1).find(|(_, c)| *c == '-')?.0;
-                PointQuery::ElevationRange(t[..cut].parse().ok()?, t[cut + 1..].parse().ok()?)
+        let mut names = Vec::new();
+        let mut values = Vec::new();
+        let mut ranges = Vec::new();
+        let mut head = None;
+        for (kind, (value_type, flags, group)) in kinds.iter().zip(heads) {
+            let text = texts.next()?.clone();
+            if *kind == Kind::Group {
+                group.then_some(())?;
+                names.push(text);
+                continue;
             }
-            _ if ranges.iter().any(|r| *r) => return None,
-            (1, 0x50, Comparison::Equal, _) => PointQuery::Numbers(values.iter().map(|t| t.parse().ok()).collect::<Option<_>>()?),
-            (2, 0x50, c, [false]) => PointQuery::Elevation(*c, values[0].parse().ok()?),
-            (3, 0x50, Comparison::Equal, _) => PointQuery::RawDescription(values),
-            (3, 0x10, Comparison::Equal, _) => PointQuery::Names(values),
-            (4, 0x50, Comparison::Equal, _) => PointQuery::FullDescription(values),
+            (!group && head.map_or(true, |h| h == (*value_type, *flags))).then_some(())?;
+            head = Some((*value_type, *flags));
+            values.push(text);
+            ranges.push(*kind == Kind::Range);
+        }
+        let rule = match head {
+            Some((value_type, flags)) => Some(rule_query(value_type, flags, *comparison, &ranges, values)?),
+            None => None,
+        };
+        let q = match (rule, names.is_empty()) {
+            (Some(rule), true) => rule,
+            (rule, false) if !excluded => PointQuery::WithGroups(rule.map(Box::new), names),
             _ => return None,
         };
         built.push((*excluded, q));
@@ -707,6 +818,89 @@ fn read_query(doc: &CadDocument, query: Handle) -> Option<PointQuery> {
         [(false, a), (true, x)] => Some(PointQuery::Excluding(Some(Box::new(a.clone())), Box::new(x.clone()))),
         _ => None,
     }
+}
+
+/// What a constant of a query part is, from its node texts.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Plain,
+    Range,
+    Group,
+}
+
+/// A part's node texts: PARENS, its ORs, then per constant the comparison,
+/// ATTRID and CONST, for a range GENERATED_PARENS, AND and three such
+/// leaves, for a point group GENERATED_PARENS, that group's statement and
+/// an equal leaf. Returns the comparison of the plain constants, the kind
+/// of every constant and the texts used.
+fn query_part(nodes: &[&str]) -> Option<(Comparison, Vec<Kind>, usize)> {
+    (nodes.first()? == &"AeccQueryNodePARENS").then_some(())?;
+    let ors = nodes[1..].iter().take_while(|t| **t == "AeccQueryNodeOR").count();
+    let mut at = 1 + ors;
+    let mut comparison = None;
+    let mut kinds = Vec::new();
+    let leaf = |at: usize, c: &str| nodes.get(at..at + 3) == Some(&[c, "AeccQueryNodeATTRID", "AeccQueryNodeCONST"][..]);
+    for _ in 0..=ors {
+        if nodes.get(at) == Some(&"AeccQueryNodeGENERATED_PARENS") {
+            if nodes.get(at + 1..at + 3) == Some(&["AeccQueryNodeAND", "AeccQueryNodeGTE"][..]) {
+                (leaf(at + 2, "AeccQueryNodeGTE") && leaf(at + 5, "AeccQueryNodeLTE") && leaf(at + 8, "AeccQueryNodeEQ")).then_some(())?;
+                at += 11;
+                kinds.push(Kind::Range);
+            } else {
+                let (_, used) = query_parts(&nodes[at + 1..])?;
+                at += 1 + used;
+                leaf(at, "AeccQueryNodeEQ").then_some(())?;
+                at += 3;
+                kinds.push(Kind::Group);
+            }
+        } else {
+            let c = Comparison::ALL.into_iter().find(|c| nodes.get(at) == Some(&c.code().1))?;
+            (comparison.map_or(true, |p| p == c) && leaf(at, c.code().1)).then_some(())?;
+            comparison = Some(c);
+            at += 3;
+            kinds.push(Kind::Plain);
+        }
+    }
+    Some((comparison.unwrap_or(Comparison::Equal), kinds, at))
+}
+
+/// A statement's node texts: `AND part NOT part`, `NOT part` or `part`
+/// (excluded or not, comparison, constant kinds) and the texts used.
+fn query_parts(nodes: &[&str]) -> Option<(Vec<(bool, Comparison, Vec<Kind>)>, usize)> {
+    let mut parts = Vec::new();
+    let both = nodes.first() == Some(&"AeccQueryNodeAND");
+    let mut at = usize::from(both);
+    if nodes.get(at) != Some(&"AeccQueryNodeNOT") {
+        let (c, k, used) = query_part(&nodes[at..])?;
+        parts.push((false, c, k));
+        at += used;
+    }
+    if (both || parts.is_empty()) && nodes.get(at) == Some(&"AeccQueryNodeNOT") {
+        let (c, k, used) = query_part(&nodes[at + 1..])?;
+        parts.push((true, c, k));
+        at += 1 + used;
+    }
+    (both == (parts.len() == 2)).then_some(())?;
+    Some((parts, at))
+}
+
+/// A part's rule from the attribute its node records name (value type and
+/// flags), its comparison, which constants are ranges and their texts.
+fn rule_query(value_type: u8, flags: u8, comparison: Comparison, ranges: &[bool], values: Vec<String>) -> Option<PointQuery> {
+    Some(match (value_type, flags, comparison, ranges) {
+        (2, 0x50, _, [true]) => {
+            let t = &values[0];
+            let cut = t.char_indices().skip(1).find(|(_, c)| *c == '-')?.0;
+            PointQuery::ElevationRange(t[..cut].parse().ok()?, t[cut + 1..].parse().ok()?)
+        }
+        _ if ranges.iter().any(|r| *r) => return None,
+        (1, 0x50, Comparison::Equal, _) => PointQuery::Numbers(values.iter().map(|t| t.parse().ok()).collect::<Option<_>>()?),
+        (2, 0x50, c, [false]) => PointQuery::Elevation(c, values[0].parse().ok()?),
+        (3, 0x50, Comparison::Equal, _) => PointQuery::RawDescription(values),
+        (3, 0x10, Comparison::Equal, _) => PointQuery::Names(values),
+        (4, 0x50, Comparison::Equal, _) => PointQuery::FullDescription(values),
+        _ => return None,
+    })
 }
 
 /// A group record (`AECC_POINT_PG`).
@@ -958,12 +1152,38 @@ pub(super) fn write_group(doc: &mut CadDocument, handle: Handle, owner: Handle, 
     )
 }
 
-/// Members of a query among `points` (sorted) and their extents.
-fn members(points: &[CogoPoint], query: &PointQuery) -> (Vec<u32>, Option<(Vector3, Vector3)>) {
-    let mut numbers: Vec<u32> = points.iter().filter(|p| query.selects(p, false)).map(|p| p.number).collect();
+/// The point numbers of the drawing's point groups, by name.
+type Members = std::collections::HashMap<String, Vec<u32>>;
+
+fn group_members(doc: &CadDocument) -> Members {
+    doc.objects
+        .values()
+        .filter_map(|o| match o {
+            crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_POINT_PG" => {
+                let d = a.decode();
+                let name = if d.strings.iter().any(|s| s == "AeccImpAllPointsPG") { "_All Points".to_string() } else { d.strings.first()?.clone() };
+                Some((name, a.point_group_numbers()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The drawing's point group named `name`.
+fn group_named(doc: &CadDocument, name: &str) -> Option<Handle> {
+    doc.objects.iter().find_map(|(h, o)| match o {
+        crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_POINT_PG" && a.decode().strings.first().map(String::as_str) == Some(name) => Some(*h),
+        _ => None,
+    })
+}
+
+/// Members of a query among `points` (sorted) and their extents; `groups`
+/// holds the members of the point groups it takes in.
+fn members(points: &[CogoPoint], query: &PointQuery, groups: &Members) -> (Vec<u32>, Option<(Vector3, Vector3)>) {
+    let mut numbers: Vec<u32> = points.iter().filter(|p| query.selects(p, false, groups)).map(|p| p.number).collect();
     numbers.sort_unstable();
     let mut extents: Option<(Vector3, Vector3)> = None;
-    for p in points.iter().filter(|p| query.selects(p, false)) {
+    for p in points.iter().filter(|p| query.selects(p, false, groups)) {
         let q = p.position;
         extents = Some(match extents {
             None => (q, q),
@@ -1018,7 +1238,7 @@ pub(super) fn refresh_groups(doc: &mut CadDocument, s: &Support, points: &[CogoP
         let Some(serial) = serial(doc, e.handle) else { continue };
         let Some(d) = object(doc, e.handle).map(|o| o.decode()) else { continue };
         let Some(query) = d.handles.get(2).and_then(|q| read_query(doc, Handle::new(*q))) else { continue };
-        let (numbers, extents) = members(points, &query);
+        let (numbers, extents) = members(points, &query, &group_members(doc));
         let refs = [0, 1, 2, 3, 4, 5].map(|j| d.handles.get(j).copied().unwrap_or(0));
         let description = d.strings.get(1).cloned().unwrap_or_default();
         let settings = group_settings(doc, e.handle).unwrap_or_default();
@@ -1096,7 +1316,7 @@ pub fn point_group_query(doc: &CadDocument, group: Handle) -> Option<PointQuery>
 
 #[allow(clippy::too_many_arguments)]
 fn write_point_group(doc: &mut CadDocument, s: &Support, handle: Handle, id: i32, serial: i32, name: &str, description: &str, query: &PointQuery, criteria: Statement) -> Result<(), DxfError> {
-    let (numbers, extents) = members(&super::points::cogo_points(doc), query);
+    let (numbers, extents) = members(&super::points::cogo_points(doc), query, &group_members(doc));
     let query = set_query(doc, &format!("Point Group Query - {name}"), id.wrapping_add(1), criteria)?;
     let d = s.defaults;
     let refs = [d.label_style, d.point_style, query.value(), s.database.value(), s.group_node.value(), d.create_settings];
@@ -1497,6 +1717,32 @@ mod tests {
         assert_eq!(point_group_query(&doc, g), Some(q));
         let all = super::super::points::support(&mut doc).unwrap().all_points;
         assert_eq!(point_group_query(&doc, all), None);
+    }
+
+    /// A group taking in another reads back with the group's name, holds
+    /// its points and those of its rule, and stores the other group's
+    /// query leaves before its own (PG03: `PointGroup='G'`).
+    #[test]
+    fn groups_taken_in_read_back() {
+        use crate::types::Vector3;
+        let mut doc = CadDocument::new();
+        doc.version = crate::types::DxfVersion::AC1032;
+        for n in 1..=6 {
+            crate::classes::civil::add_cogo_point(&mut doc, Some(n), Vector3::new(n as f64, 0.0, 0.0), None, None, None).unwrap();
+        }
+        add_point_group_query(&mut doc, "G", None, &PointQuery::Numbers(vec![2, 4, 6])).unwrap();
+        let q = PointQuery::Excluding(Some(Box::new(PointQuery::WithGroups(Some(Box::new(PointQuery::Numbers(vec![5]))), vec!["G".into()]))), Box::new(PointQuery::Numbers(vec![4])));
+        let n = add_point_group_query(&mut doc, "N", None, &q).unwrap();
+        assert_eq!(point_group_query(&doc, n), Some(q));
+        match doc.objects.get(&n) {
+            Some(crate::objects::ObjectType::Arch(o)) => assert_eq!(o.point_group_numbers(), vec![2, 5, 6]),
+            _ => panic!("group N is gone"),
+        }
+        let h = add_point_group_query(&mut doc, "H", None, &PointQuery::WithGroups(None, vec!["G".into()])).unwrap();
+        assert_eq!(point_group_query(&doc, h), Some(PointQuery::WithGroups(None, vec!["G".into()])));
+        // Only taken in, and only groups whose query is read.
+        assert!(add_point_group_query(&mut doc, "X", None, &PointQuery::Excluding(None, Box::new(PointQuery::WithGroups(None, vec!["G".into()])))).is_err());
+        assert!(add_point_group_query(&mut doc, "Y", None, &PointQuery::WithGroups(None, vec!["missing".into()])).is_err());
     }
 
     #[test]

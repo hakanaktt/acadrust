@@ -4286,6 +4286,51 @@ create — not derivable from the curve, the free haul or the display data
 (three values over a bit-identical curve). The writer emits the create
 path's word; the application rewrites it on its first save.
 
+### 3q'. The free-haul display's derivable pieces
+
+The update-path capture (the rewritten 0x5D28 record, bit-identical curve
+and tail to the original) carries 16 distinct derived display doubles
+(2026-11-30 analysis round, artifacts `2026-11-30T22-5x_res_mh`). Ten of
+them are derivable bit-exactly and ship as named functions in
+`create::mass_haul`:
+
+- `zero_crossing(left, right)` — the station where a segment's volume
+  crosses 0. Bit-exact on all four captured stations (38.593…,
+  598.375…, 907.697…, 1616.947…) under the **2⁻⁴⁰ internal-volume
+  rule**: the application's internal left-endpoint volume is the stored
+  double plus exactly one 2⁻⁴⁰ (`INTERNAL_VOLUME_STEP`; k = +1 is the
+  unique solution on the k·2⁻⁴⁰ grid in k ∈ [−200, 200], on either
+  endpoint). The solve is the natural `f64` form
+  `x1 + (x2 − x1)·y1 / (y1 − y2)`; the stored data alone misses the
+  first crossing by exactly 1 ULP (the capture is provably not the
+  correctly rounded crossing of the stored pair), and exact-rational
+  evaluation misses two — the `f64` order is part of the derivation.
+- `min_line_crossing(left, right, level)` — the station where a segment
+  crosses a horizontal level. Bit-exact on both captured minimum-line
+  stations (1166.031…, 1505.827…; the capture's minimum line sits at the
+  stored curve ordinate of curve point 99, 271308.3549908486) under the
+  natural interpolation — the 2⁻⁴⁰ rule cancels here (endpoints and
+  level carry it together).
+- `free_haul_shifted(value, free_haul)` — a shifted display value: every
+  recorded shift double is the exact `f64` add/sub with BD (all six
+  captured shift doubles, 0 ULP).
+
+The isolated residue (not derivable, not shipped): the two curve-vs-shift
+crossing stations (214.936… in (210, 220) vs (510, 520); 605.953… in
+(600, 610) vs (900, 910)), their two ordinates (23901.09…, −3134.24…) and
+the two +300 shifts of those stations. The application's curve-vs-shift
+pipeline consumes internal volume data that is an independent
+accumulation, not a global 2⁻⁴⁰ offset (which cancels in the volume
+difference): the exhaustive exact-arithmetic scan over all 131×131
+base×shifted segment pairs and shifts {±300, ±600} leaves the captured
+stations 12 and 2081 ULP away, and the falsified-form list (11 families:
+natural-form variants, exact-rational evaluation, display-frame
+roundtrips, f32 intermediates, weighted averages, d-based solves,
+exhaustive pair scans, global and per-point 2⁻⁴⁰ offsets, station
+perturbations, accumulation parameterizations, ordinate evaluation
+orders) closes the interpolation-order escape routes. The create-path
+writer surface is untouched: it still writes polyline #2 empty.
+
 Reference check (Civil 3D 2027, one open/audit/save cycle over a copy of
 Mass Haul-2.dwg with the written line added by the codec, 2026-11-27):
 
@@ -4540,7 +4585,7 @@ taken from the records and checked bit for bit against them.
 | pressure networks: every pipe, elbow, tee, cross and gate valve size of the default catalog (straight and curved pipes), connections | yes (ports: positions, directions, joint sizes, connections; pipe ends and bulge, part positions and rotations) | yes (a new drawing gets the default pressure part list and styles, §3n) | yes (§3n) | not needed | part kinds of other catalogs, the catalog's body solids |
 | gradings: the root group tree | yes (§3o) | yes (the empty form and the empty-membership named group, §3o) | yes (the empty form: opens without a dialog, audit clean, the API reads the record as the grading-group class under its default name, an application save keeps it bit for bit; the named group: this round's adopt leg) | not needed | member gradings (§3o); gradings, mass haul (§6a) |
 | gradings: the minimal entity (the pool-head form) | yes (the skeleton fields, §3p) | yes (the null-reference pool-head form, `add_grading_pool_head`, §3p) | yes (§3p: the 3/3 adopt leg and the 2026-11-30 pool leg, 4/4 managed with the heads kept bit-identical through the adopt-save; the emitted class stream bit-exact against the recorded adopted emission) | not needed (the application rebuilds the record's solution state on adopt) | the solution-state tail (app-owned, rewritten on adopt); non-null references (§3p) |
-| mass haul lines (the create path) | partly (mass haul line and view frame) | yes (§3q) | yes (§3q: managed MassHaulLine, name and style read back, audit 0, save accepted; the app save rewrites only the unnamed head word) | not needed | the view (`AECC_MASS_HAUL_VIEW`) and the update path's 166-vertex display construction (§6a); the line style record |
+| mass haul lines (the create path) | partly (mass haul line and view frame) | yes (§3q) | yes (§3q: managed MassHaulLine, name and style read back, audit 0, save accepted; the app save rewrites only the unnamed head word) | not needed | the view (`AECC_MASS_HAUL_VIEW`) and the update path's full 166-vertex display construction; of its derived doubles, 10/16 ship bit-exactly as named derivations (§3q': zero crossings under the 2⁻⁴⁰ rule, min-line crossings, ±BD shifts) and the curve-vs-shift family (2 stations + 2 ordinates + their +300 shifts) is the isolated, unrecoverable residue; the line style record |
 | survey figures of the straight 2D database form | yes (name, site, traverse, elevations; §3r) | yes (§3r) | the class stream is bit-exact against the capture's records behind the carried context (§3r); the application-side adopt attempt is recorded in the PR (pending host: the application crashed twice around the attempt — the file's open, audit and census-read all answered before the second crash) | not needed | curved and 3D database-route figures (the bulge and the z values are not projected into the record); open figures (unproven head flags); a drawing without its own survey figure (the database context is not inventable) |
 
 ### 6b. Options per kind
@@ -4684,7 +4729,13 @@ tutorial's line forced the wizard to create: Mass Haul-2.dwg recreated,
 fresh line 0x6657, §3q), and the line's create path is written. What is
 left there: the mass haul view (`AECC_MASS_HAUL_VIEW`, whose create form
 needs the graph-layout record and its style class mapped) and the update
-path's derived display data — the 166-vertex free-haul construction, whose
-vertex order, resampling step and smaller paths are unnamed, and whose
-derived stations differ from any interpolation of the stored curve by
-1-2 ULP (2026-11-26).
+path's full 166-vertex free-haul construction (vertex order, resampling
+step and smaller paths unnamed). Of its derived values, 10 of the 16
+distinct doubles are now derivable bit-exactly and ship as named
+functions (the zero crossings under the 2⁻⁴⁰ internal-volume rule, the
+minimum-line crossings, the ±BD shifts — §3q'); the residue is isolated
+to the curve-vs-shift family: those two crossing stations, their two
+ordinates and their +300 shifts consume the application's internal
+volume accumulation, which no interpolation of the stored curve
+reproduces (exhaustive exact-arithmetic scan: 12/2081 ULP away;
+2026-11-30 round).

@@ -1696,6 +1696,15 @@ fn depth_map(scene: &Scene) -> (f32, f32, Option<(Vector3, Vector3)>) {
         for point in &stroke.points {
             include(*point);
         }
+        // Without chord samples the points are only the ends of the curves.
+        if !super::curves::needs_curve_bounds(stroke) {
+            continue;
+        }
+        for curve in &stroke.curves {
+            let (low, high) = super::curves::curve_bounds(curve);
+            include(low);
+            include(high);
+        }
     }
     for fill in &scene.fills {
         for point in &fill.triangles {

@@ -941,6 +941,7 @@ fn report_json_lists_skipped_and_fallback_entities() {
         fonts: Vec::new(),
         missing_fonts: Vec::new(),
         dash_vertices: 0,
+        patterns: Vec::new(),
         visual_style: ResolvedVisualStyle::from_standard(StandardVisualStyle::GouraudShaded),
         model_lineweight_px_per_mm: 8.0,
         sheet_units_per_mm: 0.0,
@@ -997,6 +998,7 @@ fn tiny_triangles_are_written_without_panicking() {
         normals: vec![Vector3::new(0.0, 0.0, 1.0); 3],
         lighting: LightingModel::Phong,
         analytic: None,
+        order: 0,
     };
     let scene = Scene {
         strokes: Vec::new(),
@@ -1008,6 +1010,7 @@ fn tiny_triangles_are_written_without_panicking() {
         fonts: Vec::new(),
         missing_fonts: Vec::new(),
         dash_vertices: 0,
+        patterns: Vec::new(),
         visual_style: ResolvedVisualStyle::from_standard(StandardVisualStyle::GouraudShaded),
         model_lineweight_px_per_mm: 8.0,
         sheet_units_per_mm: 0.0,
@@ -1055,6 +1058,7 @@ fn solid_fill(triangles: Vec<Vector3>) -> acadrust::render::Fill {
         normals,
         lighting: LightingModel::Phong,
         analytic: None,
+        order: 0,
     }
 }
 
@@ -1070,6 +1074,7 @@ fn scene_of(fills: Vec<acadrust::render::Fill>) -> acadrust::render::Scene {
         fonts: Vec::new(),
         missing_fonts: Vec::new(),
         dash_vertices: 0,
+        patterns: Vec::new(),
         visual_style: ResolvedVisualStyle::from_standard(StandardVisualStyle::GouraudShaded),
         model_lineweight_px_per_mm: 8.0,
         sheet_units_per_mm: 0.0,

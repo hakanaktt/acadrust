@@ -5,6 +5,55 @@
 //! application draws the 166-vertex free-haul construction only when it
 //! regenerates the display, which is the update path and is not written
 //! here).
+//!
+//! # The free-haul display's derivable pieces
+//!
+//! When the application regenerates the display (Mass Haul-2.dwg, handle
+//! 0x5D28, update-path capture; 2026-11-30 analysis round), the record's
+//! derived doubles decompose as follows (16 distinct values; bit-exactness
+//! measured against the stored record, artifacts
+//! `2026-11-30T22-5x_res_mh`, runlog + evaluation tables):
+//!
+//! 1. **Free-haul shifts** — each shifted display value is the exact `f64`
+//!    add/sub of the unshifted value with the free-haul distance BD
+//!    (300.0 in the capture): all six recorded shift doubles reproduce
+//!    bit-exactly ([`free_haul_shifted`]).
+//! 2. **Min-line crossings** — a horizontal level (the capture's minimum
+//!    line sits at the stored curve ordinate of point 99, 271308.3549908486)
+//!    crossed with the curve's natural `f64` linear interpolation:
+//!    both recorded stations reproduce bit-exactly
+//!    ([`min_line_crossing`]); the 2⁻⁴⁰ rule below cancels for this form
+//!    (both endpoints and the level shift together).
+//! 3. **Zero crossings** — the stations where the curve volume crosses 0:
+//!    bit-exact under the **2⁻⁴⁰ internal-volume rule** — the application's
+//!    internal left-endpoint volume is the stored double plus exactly one
+//!    2⁻⁴⁰ ([`INTERNAL_VOLUME_STEP`]); k = +1 is the unique integer
+//!    solution on the k·2⁻⁴⁰ grid in k ∈ [−200, 200], on either endpoint
+//!    ([`zero_crossing`]).
+//!
+//! That closes 10 of the 16 distinct captured doubles (4 zero crossings +
+//! 2 min-line crossings + 4 shifts whose inputs are themselves derivable).
+//!
+//! # The honest boundary
+//!
+//! The remaining 6 doubles — the two curve-vs-shift crossing stations
+//! (214.93621353005835 in segment (210, 220) vs (510, 520) and
+//! 605.9530714557105 in (600, 610) vs (900, 910)), their two ordinates
+//! (23901.096643747864, −3134.242489354978) and the two recorded +300
+//! shifts of the stations — are **not** derivable from the record: the
+//! application's curve-vs-shift pipeline consumes internal volume data
+//! that is an independent accumulation, not a global 2⁻⁴⁰ offset (which
+//! cancels in the volume difference). No natural interpolation of the
+//! stored curve reproduces them: the exhaustive exact-arithmetic scan over
+//! all 131×131 base×shifted segment pairs and shifts {±300, ±600} leaves
+//! the captured stations 12 and 2081 ULP away (falsified forms 1–11 in the
+//! runlog: all 20 natural `f64` zero-crossing forms, exact-rational
+//! evaluation, ±BD display-frame roundtrips, `f32` intermediates,
+//! weighted-average forms, d-based solves, exhaustive pair scans, global
+//! and per-point 2⁻⁴⁰ offsets, station perturbations, station-accumulation
+//! parameterizations, and all ordinate evaluation orders). A writer can
+//! therefore emit the derivable pieces above; the curve-vs-shift
+//! construction stays a named, isolated residue.
 
 use super::sample_lines::arch;
 use super::support::*;
@@ -67,6 +116,80 @@ fn curve_and_tables(w: &mut DwgMergedWriter, curve: &[(f64, f64)]) {
     }
     w.write_bit_long(n as i32 - 1);
     w.write_bit_long(0);
+}
+
+/// The application's internal-volume step: the 2⁻⁴⁰ offset between the
+/// stored left-endpoint volume and the volume the application's display
+/// regeneration consumes internally (Mass Haul-2.dwg update-path capture,
+/// 2026-11-30 round: k = +1 is the unique solution on the k·2⁻⁴⁰ grid in
+/// k ∈ [−200, 200] for the captured zero crossings, on either endpoint).
+pub const INTERNAL_VOLUME_STEP: f64 = f64::from_bits(0x3D70_0000_0000_0000); // 2^-40
+
+/// The zero crossing of the curve's volume inside one segment: the station
+/// where the straight line from `left` to `right` (station, cumulative
+/// volume; `left.0 < right.0`) crosses volume 0.
+///
+/// Under the application's 2⁻⁴⁰ internal-volume rule: the crossing solves
+/// with the **internal** left-endpoint volume — the stored `left.1` plus
+/// exactly one [`INTERNAL_VOLUME_STEP`] — which is what reproduces the
+/// captured update-path stations bit-exactly (all four captured zero
+/// crossings; the stored data alone misses the first, at station 38.59…,
+/// by exactly 1 ULP — the stored double is provably not the correctly
+/// rounded crossing of the stored pair). The solve is the natural `f64`
+/// form `x1 + (x2 − x1)·y1 / (y1 − y2)`; exact-rational evaluation of the
+/// same data misses two of the four captures, so the `f64` order is part
+/// of the derivation. Returns `None` for a non-increasing segment or a
+/// horizontal one (`y1 = y2` after the rule).
+pub fn zero_crossing(left: (f64, f64), right: (f64, f64)) -> Option<f64> {
+    let (x1, y1) = left;
+    let (x2, y2) = right;
+    if x1 >= x2 || !x1.is_finite() || !x2.is_finite() || !y1.is_finite() || !y2.is_finite() {
+        return None;
+    }
+    let y1 = y1 + INTERNAL_VOLUME_STEP;
+    let dy = y1 - y2;
+    if dy == 0.0 || !dy.is_finite() {
+        return None;
+    }
+    Some(x1 + (x2 - x1) * y1 / dy)
+}
+
+/// The station where the curve's volume inside one segment crosses the
+/// horizontal line at `level`: the natural `f64` linear interpolation
+/// `x1 + (x2 − x1)·(level − y1) / (y2 − y1)`.
+///
+/// This reproduces the captured minimum-line crossings bit-exactly with
+/// no correction (the capture's minimum line sits at a stored curve
+/// ordinate — 271308.3549908486, curve point 99 — and the 2⁻⁴⁰
+/// internal-volume rule cancels here: both endpoints and the level carry
+/// it together). Returns `None` for a non-increasing or horizontal
+/// segment.
+pub fn min_line_crossing(left: (f64, f64), right: (f64, f64), level: f64) -> Option<f64> {
+    let (x1, y1) = left;
+    let (x2, y2) = right;
+    if x1 >= x2 || !x1.is_finite() || !x2.is_finite() || !y1.is_finite() || !y2.is_finite() || !level.is_finite() {
+        return None;
+    }
+    let dy = y2 - y1;
+    if dy == 0.0 || !dy.is_finite() {
+        return None;
+    }
+    Some(x1 + (x2 - x1) * (level - y1) / dy)
+}
+
+/// A shifted free-haul display value: the unshifted quantity plus the
+/// free-haul distance BD (the display shows balance lines shifted by
+/// ±BD; the capture's distance is 300.0).
+///
+/// Every recorded shift double in the update-path capture is the exact
+/// `f64` add (or subtract, i.e. `free_haul_shifted(v, -bd)`) — 0 ULP on
+/// all six. Note the inputs matter: shifts of derivable quantities (the
+/// zero/min-line crossings above) are derivable with them; the capture's
+/// two shifted curve-vs-shift stations are exact shifts of quantities
+/// that are themselves not derivable from the record (the module's
+/// honest boundary).
+pub fn free_haul_shifted(value: f64, free_haul: f64) -> f64 {
+    value + free_haul
 }
 
 /// Adds a mass haul line `name` over `curve` (station, cumulative volume;
@@ -271,5 +394,129 @@ mod tests {
         assert!(add_mass_haul_line(&mut doc, Handle::new(0xdead), s, "M", 500.0, &curve(), GUID, None).is_err());
         assert!(add_mass_haul_line(&mut doc, g, g, "M", 500.0, &curve(), GUID, None).is_err());
         assert!(add_mass_haul_line(&mut doc, g, s, "M", 500.0, &curve(), GUID, Some("nope")).is_err());
+    }
+
+    // --- The free-haul display's derivable pieces ---
+    //
+    // Fixtures are the update-path capture (Mass Haul-2.dwg, handle
+    // 0x5D28; artifacts 2026-11-30T22-5x_res_mh, runlog + evaluation
+    // tables): the recorded segments of the stored 132-point curve and
+    // the stored derived doubles, given with their exact bits. Bit-exact
+    // means equal `f64::to_bits`.
+
+    /// ULP distance in int64 mantissa space (the round's metric).
+    fn ulp(a: f64, b: f64) -> u64 {
+        (a.to_bits() as i64 - b.to_bits() as i64).unsigned_abs()
+    }
+
+    /// A recorded curve segment: its left and right (station, volume) points.
+    type Seg = ((f64, f64), (f64, f64));
+
+    /// The recorded zero-crossing segments: (segment, captured station).
+    fn zc_fixtures() -> Vec<(Seg, f64)> {
+        vec![
+            // seg 1: (25, -641.4001390494934) → (50, 538.2354845344805)
+            (((25.0, -641.4001390494934), (50.0, 538.2354845344805)), f64::from_bits(0x4043_4bed_6fb9_3dd9)),
+            // seg 47: (590, 3240.9121281100233) → (600, -628.7579216460945)
+            (((590.0, 3240.9121281100233), (600.0, -628.7579216460945)), f64::from_bits(0x4082_b300_55fb_4f06)),
+            // seg 72: (900, -13828.300992839533) → (910, 4135.633395602519)
+            (((900.0, -13828.300992839533), (910.0, 4135.633395602519)), f64::from_bits(0x408c_5d95_1f0c_5424)),
+            // seg 128: (1600, 55018.25770118064) → (1625, -26143.322618613893)
+            (((1600.0, 55018.25770118064), (1625.0, -26143.322618613893)), f64::from_bits(0x4099_43c9_de5a_1385)),
+        ]
+    }
+
+    #[test]
+    fn decimal_fixtures_round_trip_the_recorded_bits() {
+        // Guards the fixture literals: each decimal parses back to the
+        // exact recorded double.
+        assert_eq!(38.5931834845066_f64.to_bits(), 0x4043_4bed_6fb9_3dd9);
+        assert_eq!(598.3751639970294_f64.to_bits(), 0x4082_b300_55fb_4f06);
+        assert_eq!(907.6978131259134_f64.to_bits(), 0x408c_5d95_1f0c_5424);
+        assert_eq!(1616.9471372675337_f64.to_bits(), 0x4099_43c9_de5a_1385);
+        assert_eq!(1166.031258160346_f64.to_bits(), 0x4092_3820_0223_a1ad);
+        assert_eq!(1505.8279586283365_f64.to_bits(), 0x4097_874f_d462_fc96);
+        assert_eq!(271308.3549908486_f64.to_bits(), 0x4110_8f31_6b82_b894);
+        assert_eq!(338.5931834845066_f64.to_bits(), 0x4075_297d_adf7_27bb);
+        assert_eq!(607.6978131259134_f64.to_bits(), 0x4082_fd95_1f0c_5424);
+        assert_eq!(1207.6978131259134_f64.to_bits(), 0x4092_deca_8f86_2a12);
+        assert_eq!(1466.031258160346_f64.to_bits(), 0x4096_e820_0223_a1ad);
+        assert_eq!(214.93621353005835_f64.to_bits(), 0x406a_ddf5_7613_b58c);
+        assert_eq!(605.9530714557105_f64.to_bits(), 0x4082_ef9f_e3ed_6839);
+    }
+
+    #[test]
+    fn zero_crossings_reproduce_the_captured_stations_bit_exactly() {
+        // All four captured zero crossings: 0 ULP under the 2⁻⁴⁰
+        // internal-volume rule (evaluation table row "rational, internal
+        // y1 = k·2⁻⁴⁰, k = 1"; the natural f64 solve).
+        for ((left, right), want) in zc_fixtures() {
+            let got = zero_crossing(left, right).unwrap();
+            assert_eq!(got.to_bits(), want.to_bits(), "zc segment {left:?} → {right:?}");
+            assert_eq!(ulp(got, want), 0);
+        }
+    }
+
+    #[test]
+    fn the_stored_data_alone_misses_the_first_zero_crossing_by_one_ulp() {
+        // The falsified form (runlog list, item 2): without the 2⁻⁴⁰
+        // rule the stored data alone gives zc2/zc3/zc4 bit-exact but
+        // misses zc1 by exactly +1 ULP — the recorded capture is NOT the
+        // correctly rounded crossing of the stored pair, so the rule is
+        // load-bearing.
+        let ((left, right), want) = zc_fixtures()[0];
+        let (x1, y1) = left;
+        let (x2, y2) = right;
+        let no_rule = x1 + (x2 - x1) * y1 / (y1 - y2);
+        assert_eq!(ulp(no_rule, want), 1);
+        assert!(no_rule > want, "the stored-data solve overshoots the capture");
+    }
+
+    #[test]
+    fn min_line_crossings_reproduce_the_captured_stations_bit_exactly() {
+        // The capture's minimum line sits at the stored curve ordinate of
+        // point 99 (station 1210). Both recorded crossings: 0 ULP under
+        // the natural interpolation, no rule needed (it cancels).
+        let level = 271308.3549908486_f64;
+        let ml1 = ((1150.0, 269513.2352897366), (1175.0, 272312.6408060676));
+        let ml2 = ((1500.0, 280988.33909504727), (1525.0, 239464.43372133345));
+        let got1 = min_line_crossing(ml1.0, ml1.1, level).unwrap();
+        assert_eq!(got1.to_bits(), 0x4092_3820_0223_a1ad);
+        assert_eq!(ulp(got1, 1166.031258160346), 0);
+        let got2 = min_line_crossing(ml2.0, ml2.1, level).unwrap();
+        assert_eq!(got2.to_bits(), 0x4097_874f_d462_fc96);
+        assert_eq!(ulp(got2, 1505.8279586283365), 0);
+    }
+
+    #[test]
+    fn free_haul_shifts_reproduce_the_captured_doubles_bit_exactly() {
+        // All six recorded shift doubles (BD = 300.0): exact f64 add/sub.
+        let bd = 300.0_f64;
+        // The four shifts whose inputs are derivable (zero/min-line
+        // crossings): 38.593…+300, 907.697…−300, 907.697…+300, 1166.031…+300.
+        assert_eq!(free_haul_shifted(38.5931834845066, bd).to_bits(), 0x4075_297d_adf7_27bb);
+        assert_eq!(free_haul_shifted(907.6978131259134, -bd).to_bits(), 0x4082_fd95_1f0c_5424);
+        assert_eq!(free_haul_shifted(907.6978131259134, bd).to_bits(), 0x4092_deca_8f86_2a12);
+        assert_eq!(free_haul_shifted(1166.031258160346, bd).to_bits(), 0x4096_e820_0223_a1ad);
+        // The two shifted curve-vs-shift stations: the shift itself is
+        // exact, but their inputs are the isolated residue (not derivable
+        // from the record) — recorded here as the exact-shift fact only.
+        assert_eq!(free_haul_shifted(214.93621353005835, bd).to_bits(), 0x4080_177d_5d84_ed63);
+        assert_eq!(free_haul_shifted(605.9530714557105, bd).to_bits(), 0x408c_4f9f_e3ed_6839);
+    }
+
+    #[test]
+    fn the_internal_volume_step_is_two_to_the_minus_forty() {
+        assert_eq!(INTERNAL_VOLUME_STEP, 2.0_f64.powi(-40));
+        assert_eq!(INTERNAL_VOLUME_STEP.to_bits(), 0x3D70_0000_0000_0000);
+    }
+
+    #[test]
+    fn degenerate_segments_return_none() {
+        assert_eq!(zero_crossing((50.0, 1.0), (25.0, 2.0)), None, "non-increasing");
+        assert_eq!(zero_crossing((25.0, 1.0), (50.0, f64::NAN)), None, "non-finite");
+        assert_eq!(zero_crossing((25.0, 2.0), (50.0, 2.0 + INTERNAL_VOLUME_STEP)), None, "horizontal after the rule");
+        assert_eq!(min_line_crossing((50.0, 1.0), (25.0, 2.0), 1.5), None, "non-increasing");
+        assert_eq!(min_line_crossing((25.0, 2.0), (50.0, 2.0), 1.5), None, "horizontal");
     }
 }

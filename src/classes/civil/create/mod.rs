@@ -43,6 +43,7 @@ mod templates;
 mod tin;
 mod grid;
 mod tin_build;
+mod tin_fill;
 mod tree;
 mod user_properties;
 mod valignment_labels;
@@ -66,7 +67,7 @@ pub use profile::{add_profile, add_profile_entities, add_profile_with_curves, ad
 pub use profile_view::{add_profile_view, add_profile_view_with_bands, add_profile_view_with_range, add_profile_view_style, add_profile_view_with_style, add_profile_view_style_with};
 pub use bands::{BandKind, BandStagger, ProfileViewBand};
 pub use sample_lines::{add_sample_line, add_sample_line_through, add_sample_line_group, add_sections};
-pub use mass_haul::add_mass_haul_line;
+pub use mass_haul::{add_mass_haul_line, free_haul_shifted, min_line_crossing, zero_crossing, INTERNAL_VOLUME_STEP};
 pub use survey_figure::add_survey_figure;
 pub use section_view::{add_section_view, add_section_view_group};
 pub use site::{add_alignment_on_site, add_feature_line, add_lot_line, add_parcel, add_parcel_meeting, add_parcel_without_segment, add_parcel_segment_record, add_parcel_drawn_rings, add_feature_line_vertices, feature_line_vertices, parcel_name, FeatureLineVertex, DrawnRing, add_site, set_feature_line_vertices, PARCEL_STYLE_NAME, PARCEL_NUMBER, auto_feature_line_vertices};
@@ -75,9 +76,9 @@ pub use stormwater::{
     stormwater_model_context, stormwater_schema_root, StormWaterComponentContext,
     StormWaterComponentVersions, StormWaterModelContext,
 };
-pub use points::{add_cogo_point, cogo_points, create_cogo_point, point_creation_layer, transformation_applied, NO_ELEVATION, remove_cogo_point, set_cogo_point, set_cogo_point_name, set_cogo_point_label_style};
+pub use points::{add_cogo_point, cogo_points, create_cogo_point, point_creation_layer, point_creation_settings, set_point_creation_settings, PointCreationSettings, transformation_applied, NO_ELEVATION, remove_cogo_point, set_cogo_point, set_cogo_point_name, set_cogo_point_label_style};
 pub use label_style::{add_label_style, add_point_label_style, label_style, LabelStyle};
 pub use support::ensure_civil;
 pub use user_properties::{add_point_choice_property, add_point_property, add_point_property_classification, point_properties, set_cogo_point_property};
 pub use grid::{add_dem_grid_surface, add_empty_grid_surface, add_grid_volume_surface, add_tin_volume_surface};
-pub use tin::{add_empty_tin_surface, add_tin_surface, add_tin_surface_copy, add_tin_surface_hidden, add_tin_surface_with, add_tin_surface_with_hidden, add_tin_surface_with_properties, command_surface_style, default_surface_style, SurfaceProperties};
+pub use tin::{add_empty_tin_surface, add_tin_surface, add_tin_surface_copy, add_tin_surface_from_triangles, add_tin_surface_hidden, add_tin_surface_with, add_tin_surface_with_hidden, add_tin_surface_with_properties, command_surface_style, default_surface_style, SurfaceProperties};
