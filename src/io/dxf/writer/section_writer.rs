@@ -557,6 +557,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.write_header_variable("$LUPREC", |w| w.write_i16(70, hdr.linear_unit_precision))?;
         self.write_header_variable("$AUNITS", |w| w.write_i16(70, hdr.angular_unit_format))?;
         self.write_header_variable("$AUPREC", |w| w.write_i16(70, hdr.angular_unit_precision))?;
+        self.write_header_variable("$MENU", |w| w.write_string(1, &hdr.menu_name))?;
         self.write_header_variable("$ANGBASE", |w| {
             w.write_double(50, super::degrees(hdr.angle_base))
         })?;
@@ -887,8 +888,36 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.write_header_variable("$TILEMODE", |w| {
             w.write_i16(70, if hdr.show_model_space { 1 } else { 0 })
         })?;
+        self.write_header_variable("$PINSBASE", |w| {
+            let v = &hdr.paper_space_insertion_base;
+            w.write_double(10, v.x)?;
+            w.write_double(20, v.y)?;
+            w.write_double(30, v.z)
+        })?;
         self.write_header_variable("$PLIMCHECK", |w| {
             w.write_i16(70, if hdr.paper_space_limit_check { 1 } else { 0 })
+        })?;
+        self.write_header_variable("$PEXTMIN", |w| {
+            let v = &hdr.paper_space_extents_min;
+            w.write_double(10, v.x)?;
+            w.write_double(20, v.y)?;
+            w.write_double(30, v.z)
+        })?;
+        self.write_header_variable("$PEXTMAX", |w| {
+            let v = &hdr.paper_space_extents_max;
+            w.write_double(10, v.x)?;
+            w.write_double(20, v.y)?;
+            w.write_double(30, v.z)
+        })?;
+        self.write_header_variable("$PLIMMIN", |w| {
+            let v = &hdr.paper_space_limits_min;
+            w.write_double(10, v.x)?;
+            w.write_double(20, v.y)
+        })?;
+        self.write_header_variable("$PLIMMAX", |w| {
+            let v = &hdr.paper_space_limits_max;
+            w.write_double(10, v.x)?;
+            w.write_double(20, v.y)
         })?;
         self.write_header_variable("$VISRETAIN", |w| {
             w.write_i16(70, if hdr.retain_xref_visibility { 1 } else { 0 })
