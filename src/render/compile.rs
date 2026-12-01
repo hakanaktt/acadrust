@@ -39,7 +39,7 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
             reason: format!("layout {name} was not found"),
             source: EntityRef {
                 handle: Handle::NULL,
-                insert_path: Vec::new(),
+                insert_path: std::sync::Arc::from([]),
             },
         });
         return scene;
@@ -548,7 +548,7 @@ impl Compiler<'_> {
                 reason: "drawing view shows only in its layout viewport".to_string(),
                 source: EntityRef {
                     handle: insert.common.handle,
-                    insert_path: Vec::new(),
+                    insert_path: std::sync::Arc::from([]),
                 },
             });
         }
@@ -922,7 +922,7 @@ impl Compiler<'_> {
         }
         let source = EntityRef {
             handle: entity.common().handle,
-            insert_path: path.to_vec(),
+            insert_path: path.into(),
         };
         if self.budget_spent(entity, &source) {
             return;
@@ -1859,7 +1859,7 @@ impl Compiler<'_> {
                 reason: format!("block {} is missing", insert.block_name),
                 source: EntityRef {
                     handle: insert.common.handle,
-                    insert_path: path.to_vec(),
+                    insert_path: path.into(),
                 },
             });
             return;
@@ -1870,7 +1870,7 @@ impl Compiler<'_> {
                 reason: "unresolved xref".to_string(),
                 source: EntityRef {
                     handle: insert.common.handle,
-                    insert_path: path.to_vec(),
+                    insert_path: path.into(),
                 },
             });
             return;
@@ -1882,7 +1882,7 @@ impl Compiler<'_> {
                 reason: "block cycle".to_string(),
                 source: EntityRef {
                     handle: insert.common.handle,
-                    insert_path: path.to_vec(),
+                    insert_path: path.into(),
                 },
             });
             return;
@@ -1894,7 +1894,7 @@ impl Compiler<'_> {
                 reason: "insert array is too large".to_string(),
                 source: EntityRef {
                     handle: insert.common.handle,
-                    insert_path: path.to_vec(),
+                    insert_path: path.into(),
                 },
             });
             return;
@@ -3641,7 +3641,7 @@ impl Compiler<'_> {
             .then(&Transform::from_scaling(scale))
             .then(&Transform::from_translation(target_center));
         let final_transform = local.then(transform);
-        let mut path = source.insert_path.clone();
+        let mut path = source.insert_path.to_vec();
         path.push(entity.common().handle);
         let child_frame = Frame::from_insert(frame, entity.common());
         self.walk_block(name, &child_frame, &final_transform, &path);
@@ -4663,14 +4663,14 @@ fn whole_pattern(
     patterns: Option<&mut PatternTable>,
     length: f64,
     elements: &[f64],
-) -> Option<StrokePattern> {
+) -> Option<Box<StrokePattern>> {
     let patterns = patterns?;
     let stretch = fit_stretch(length, elements)?;
-    Some(StrokePattern {
+    Some(Box::new(StrokePattern {
         pattern: patterns.intern(elements),
         stretch,
         phase: 0.0,
-    })
+    }))
 }
 
 /// Returns the vertices of the dashes it emitted (0 for a continuous chain).
@@ -5992,7 +5992,7 @@ fn clip_recent_geometry(
         .strokes
         .split_off(stroke_from.min(scene.strokes.len()));
     for stroke in fresh {
-        if let Some(pattern) = stroke.pattern {
+        if let Some(pattern) = stroke.pattern.as_deref().copied() {
             clip_patterned_stroke(scene, &stroke, pattern, patterns, polygon);
             continue;
         }
@@ -6141,10 +6141,10 @@ fn clip_patterned_stroke(
         source: stroke.source.clone(),
         path: stroke.path,
         curves,
-        pattern: Some(StrokePattern {
+        pattern: Some(Box::new(StrokePattern {
             phase: phase_at(offset),
             ..pattern
-        }),
+        })),
         order: stroke.order,
     };
     if !stroke.curves.is_empty() {

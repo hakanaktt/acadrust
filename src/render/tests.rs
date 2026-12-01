@@ -3745,7 +3745,7 @@ fn add_dash_dot(doc: &mut CadDocument) {
 /// The runs of a patterned stroke along its own arc length, from
 /// `pattern_runs`. A dot is a run whose start and end are equal.
 fn pattern_spans(scene: &super::Scene, stroke: &super::Stroke) -> Vec<(f64, f64)> {
-    let pattern = stroke.pattern.expect("a patterned stroke");
+    let pattern = stroke.pattern.as_deref().expect("a patterned stroke");
     let length = if stroke.curves.is_empty() {
         super::dash::polyline_length(&stroke.points)
     } else {
@@ -3832,7 +3832,7 @@ fn pattern_mode_keeps_a_dashed_line_whole() {
     for stroke in &scene.strokes {
         assert_eq!(stroke.points.len(), 2);
         assert!(!stroke.dot);
-        let pattern = stroke.pattern.expect("pattern");
+        let pattern = stroke.pattern.as_deref().expect("pattern");
         assert_eq!(pattern.pattern, 0);
         assert_eq!(pattern.phase, 0.0);
         // 40 / 0.75 rounds to 53 repeats.
@@ -4117,9 +4117,9 @@ fn viewport_clip_keeps_each_piece_phase() {
         assert!(pieces.iter().all(|piece| piece.pattern.is_some()));
         assert!(pieces
             .iter()
-            .any(|piece| piece.pattern.unwrap().phase > 0.0));
+            .any(|piece| piece.pattern.as_deref().unwrap().phase > 0.0));
         for piece in &pieces {
-            let pattern = piece.pattern.unwrap();
+            let pattern = piece.pattern.as_deref().unwrap();
             let period: f64 = scene.patterns[pattern.pattern as usize]
                 .iter()
                 .map(|element| element.abs())
@@ -4148,14 +4148,14 @@ fn viewport_clip_keeps_each_piece_phase() {
         .iter()
         .filter(|stroke| stroke.source.handle == spline)
         .collect();
-    let period = 0.75 * pieces[0].pattern.unwrap().stretch;
+    let period = 0.75 * pieces[0].pattern.as_deref().unwrap().stretch;
     assert!(
-        pieces[0].pattern.unwrap().phase > 0.0,
+        pieces[0].pattern.as_deref().unwrap().phase > 0.0,
         "the spline enters the window after its start"
     );
     let mut joined = 0;
     for pair in pieces.windows(2) {
-        let phase = pair[1].pattern.unwrap().phase;
+        let phase = pair[1].pattern.as_deref().unwrap().phase;
         assert!(
             (0.0..period).contains(&phase),
             "phase {phase} outside one period"
@@ -4163,7 +4163,7 @@ fn viewport_clip_keeps_each_piece_phase() {
         let end = *pair[0].points.last().unwrap();
         if (end - pair[1].points[0]).length() < 1e-9 {
             let length = super::curves::path_length(&pair[0].curves);
-            let expected = pair[0].pattern.unwrap().phase + length;
+            let expected = pair[0].pattern.as_deref().unwrap().phase + length;
             // Both are reduced to one period.
             let apart = (phase - expected).rem_euclid(period);
             assert!(
@@ -4487,4 +4487,41 @@ fn pattern_mode_strokes_and_clipped_pieces_keep_their_source_order() {
     }
     assert!(ranks(dashed)[0] > ranks(first)[0]);
     assert!(ranks(dashed_line)[0] > ranks(dashed)[0]);
+}
+
+/// A dense dashed sheet compiles to tens of millions of strokes, so every byte
+/// of `Stroke` costs tens of megabytes, and twice that while the list grows.
+/// The pattern stays behind a pointer and the insert path is shared so a
+/// stroke keeps the size it had before both fields were added.
+#[test]
+fn stroke_size_stays_bounded() {
+    use super::{EntityRef, Stroke, StrokePattern};
+    use std::mem::size_of;
+
+    assert_eq!(size_of::<Option<Box<StrokePattern>>>(), size_of::<usize>());
+    #[cfg(target_pointer_width = "32")]
+    {
+        assert!(size_of::<EntityRef>() <= 16, "EntityRef is {} bytes", size_of::<EntityRef>());
+        assert!(size_of::<Stroke>() <= 56, "Stroke is {} bytes", size_of::<Stroke>());
+    }
+    #[cfg(target_pointer_width = "64")]
+    {
+        assert!(size_of::<EntityRef>() <= 24, "EntityRef is {} bytes", size_of::<EntityRef>());
+        assert!(size_of::<Stroke>() <= 96, "Stroke is {} bytes", size_of::<Stroke>());
+    }
+}
+
+/// Clones of a source share its insert path instead of copying it.
+#[test]
+fn entity_ref_clone_shares_insert_path() {
+    use super::EntityRef;
+
+    let source = EntityRef {
+        handle: Handle::new(0x30),
+        insert_path: vec![Handle::new(0x10), Handle::new(0x20)].into(),
+    };
+    let copy = source.clone();
+    assert!(std::sync::Arc::ptr_eq(&source.insert_path, &copy.insert_path));
+    assert_eq!(copy.selection_handle(), Handle::new(0x10));
+    assert!(copy.selected_by(Handle::new(0x30)));
 }

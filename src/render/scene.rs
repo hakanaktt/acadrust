@@ -10,7 +10,10 @@ use super::visual_style::ResolvedVisualStyle;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntityRef {
     pub handle: Handle,
-    pub insert_path: Vec<Handle>,
+    /// Shared: every primitive of an entity points at the same slice, so
+    /// cloning a source does not allocate. Build it from a `Vec` or a slice
+    /// with `.into()`.
+    pub insert_path: Arc<[Handle]>,
 }
 
 impl EntityRef {
@@ -167,7 +170,10 @@ pub struct Stroke {
     /// Linetype pattern still to draw along this stroke, with
     /// [`LinetypeMode::Pattern`](super::LinetypeMode::Pattern). `None` means
     /// the stroke is drawn solid as it is.
-    pub pattern: Option<StrokePattern>,
+    ///
+    /// Boxed so the field costs one pointer: only patterned strokes allocate,
+    /// and a scene can hold millions of strokes without a pattern.
+    pub pattern: Option<Box<StrokePattern>>,
     /// Emission rank of the entity that produced this primitive: the value of a
     /// counter of the compiler, taken each time it starts drawing an entity (each
     /// entity nested in an INSERT has its own). Primitives of different kinds

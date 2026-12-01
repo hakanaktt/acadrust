@@ -248,7 +248,7 @@ mod tests {
             opacity: 1.0,
             source: super::super::scene::EntityRef {
                 handle: Handle::new(1),
-                insert_path: Vec::new(),
+                insert_path: std::sync::Arc::from([]),
             },
             order: 1,
         };
