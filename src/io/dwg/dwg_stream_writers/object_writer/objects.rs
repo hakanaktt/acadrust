@@ -1632,9 +1632,10 @@ impl<'a> DwgObjectWriter<'a> {
         // Number of entries (BL)
         self.writer.write_bit_long(entries.len() as i32);
 
-        // R14 Only: Unknown byte (always 0)
+        // R14 only: the byte the reader takes as the hard-owner flag
+        // (`read_dictionary`); write back the same value.
         if self.dxf_version == DxfVersion::AC1014 {
-            self.writer.write_byte(0);
+            self.writer.write_byte(if dict.hard_owner { 1 } else { 0 });
         }
 
         // R2000+: Cloning flag (BS 281) + Hard-owner flag (RC)
