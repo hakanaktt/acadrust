@@ -4630,6 +4630,7 @@ fn emit_curve_chain(
     }
     strokes[before..].iter().map(|stroke| stroke.points.len()).sum()
 }
+
 fn sort_table<'a>(
     doc: &'a CadDocument,
     record: &crate::tables::BlockRecord,
