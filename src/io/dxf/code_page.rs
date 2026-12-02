@@ -490,18 +490,29 @@ pub fn code_page_is_faithful(code_page: &str) -> bool {
 /// escapes) instead of `encoding_rs`'s HTML `&#NNNNN;` references, which
 /// no CAD application understands. Well-formed CIF escapes round-trip
 /// through [`decode_cif_escapes`].
+///
+/// A backslash that would read back as the start of a `\U+` or `\M+` escape
+/// is itself written as `\U+005C`, so text such as a literal `\U+00E7`
+/// survives a save (#868). UTF-8 decodes no CIF escape, so nothing is added
+/// there.
 pub fn encode_legacy_string(text: &str, encoding: impl Into<LegacyEncoding>) -> Vec<u8> {
     let encoding = encoding.into();
+    let escape_backslashes =
+        has_legacy_escape(text) && encoding != LegacyEncoding::Whatwg(encoding_rs::UTF_8);
     let (encoded, _, unmappable) = encoding.encode(text);
-    if !unmappable && encoding.decode(&encoded).0 == text {
+    if !escape_backslashes && !unmappable && encoding.decode(&encoded).0 == text {
         return encoded.into_owned();
     }
     let mut out = Vec::with_capacity(text.len() + 6);
     let mut buf = [0u8; 4];
-    for ch in text.chars() {
+    for (at, ch) in text.char_indices() {
         // Every DWG code page is stateless, so per-char encoding is safe.
         let (bytes, _, _) = encoding.encode(ch.encode_utf8(&mut buf));
-        if !encoding.can_encode(ch) {
+        let rest = &text[at + ch.len_utf8()..];
+        let starts_escape = rest.starts_with("U+") || rest.starts_with("M+");
+        if escape_backslashes && ch == '\\' && starts_escape {
+            out.extend_from_slice(b"\\U+005C");
+        } else if !encoding.can_encode(ch) {
             let mut units = [0u16; 2];
             for unit in ch.encode_utf16(&mut units) {
                 out.extend_from_slice(format!("\\U+{:04X}", unit).as_bytes());
@@ -653,6 +664,16 @@ pub fn decode_legacy_escapes(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_escaped_backslash_survives_encoding() {
+        let enc = encoding_from_code_page("ANSI_1252").unwrap();
+        for text in ["\\U+00E7", "\\M+5BCFE", "a\\b", "\\U+005CU+00E7"] {
+            let bytes = encode_legacy_string(text, enc);
+            let read = decode_legacy_escapes_in(&enc.decode(&bytes).0, enc);
+            assert_eq!(read, text);
+        }
+    }
 
     #[test]
     fn test_ansi_1252() {
