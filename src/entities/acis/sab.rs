@@ -83,6 +83,27 @@ pub mod tags {
 /// SAB header magic string.
 const SAB_MAGIC: &[u8] = b"ACIS BinaryFile";
 
+/// The ShapeManager header magic (`ASM BinaryFile`, 14 bytes — the classic
+/// reader reads 15, the trailing byte being the variant the header's fourth
+/// word names). The graded-site streams carry the `ASM BinaryFile4` form:
+/// [`ASM_BINARY_FILE4_MAGIC`], the reference-width-4 variant.
+pub const ASM_BINARY_FILE_MAGIC: &[u8] = b"ASM BinaryFile";
+
+/// The `ASM BinaryFile4` magic: the ShapeManager variant whose trailing
+/// byte names the header's fourth word, the reference width (4-byte refs).
+pub const ASM_BINARY_FILE4_MAGIC: &[u8] = b"ASM BinaryFile4";
+
+/// The `ASM BinaryFile4` end marker's tag: after the `End`/`of`/`ASM`/`data`
+/// lineage, the stream closes with this byte and a u32 word
+/// ([`ASM4_END_WORD`]).
+pub const ASM4_END_TAG: u8 = 0x40;
+
+/// The `ASM BinaryFile4` end-marker word: constant `0x189001E9` in all 22
+/// captured ShapeManager streams and verified on decode. It does not vary
+/// with the content (no CRC32/Adler of any prefix matches), so it is
+/// carried as a format constant, not a checksum.
+pub const ASM4_END_WORD: u32 = 0x189001E9;
+
 // ============================================================================
 // SAT → SAB Writer
 // ============================================================================
@@ -102,10 +123,33 @@ impl SabWriter {
         let doc = upgraded.as_ref().unwrap_or(doc);
         let completed = doc.completed_for_restore();
         let doc = completed.as_ref().unwrap_or(doc);
+        Self::write_stream(doc, false)
+    }
+
+    /// The `ASM BinaryFile4` form — Autodesk ShapeManager's own SAB
+    /// variant, the payload the graded-site containers embed: the
+    /// [`ASM_BINARY_FILE4_MAGIC`] header (the trailing byte names the
+    /// header's fourth word, the reference width), the header words as the
+    /// document carries them, and the `End`/`of`/`ASM`/`data` marker closed
+    /// by the `0x40` end word ([`ASM4_END_WORD`]). The records are written
+    /// by the same [`write_record`](Self::write_record) framing as every
+    /// other stream — the lineage, the `0x0C` attribute prefix, the
+    /// reserved long and the tokens. The typed `ASM` model
+    /// ([`AsmSabWriter`](super::asm_sab::AsmSabWriter)) emits through this
+    /// entry; there is no second byte-level codec.
+    pub fn write_asm4(doc: &SatDocument) -> Vec<u8> {
+        Self::write_stream(doc, true)
+    }
+
+    fn write_stream(doc: &SatDocument, asm4: bool) -> Vec<u8> {
         let mut buf = Vec::with_capacity(8192);
 
         // Header
-        Self::write_header(&mut buf, &doc.header);
+        if asm4 {
+            Self::write_header_asm4(&mut buf, &doc.header);
+        } else {
+            Self::write_header(&mut buf, &doc.header);
+        }
 
         // Entity records
         for record in &doc.records {
@@ -116,7 +160,7 @@ impl SabWriter {
         // (`End-of-ASM-data` for ShapeManager bodies, `End-of-ACIS-data`
         // before); the reference application rejects a 22300 body closed with
         // a single-string marker.
-        let kernel = if Self::is_asm(&doc.header) {
+        let kernel = if asm4 || Self::is_asm(&doc.header) {
             "ASM"
         } else {
             "ACIS"
@@ -125,8 +169,33 @@ impl SabWriter {
             Self::write_subtype(&mut buf, part);
         }
         Self::write_entity_type(&mut buf, "data");
+        if asm4 {
+            buf.push(ASM4_END_TAG);
+            buf.extend_from_slice(&ASM4_END_WORD.to_le_bytes());
+        }
 
         buf
+    }
+
+    /// The `ASM BinaryFile4` header: the ShapeManager magic, the four
+    /// header words (the save-format version, the record and body counts,
+    /// the reference-width word the magic's trailing byte names — the `4`
+    /// form's constant), then the same tagged product strings and
+    /// tolerances the classic header writes.
+    fn write_header_asm4(buf: &mut Vec<u8>, header: &SatHeader) {
+        buf.extend_from_slice(ASM_BINARY_FILE4_MAGIC);
+        buf.extend_from_slice(&header.version.sat_version_number().to_le_bytes());
+        buf.extend_from_slice(&(header.num_records as u32).to_le_bytes());
+        buf.extend_from_slice(&(header.num_bodies as u32).to_le_bytes());
+        buf.extend_from_slice(&4u32.to_le_bytes());
+        Self::write_string(buf, &header.product_id);
+        Self::write_string(buf, &header.product_version);
+        Self::write_string(buf, &header.date);
+        Self::write_double(buf, header.spatial_resolution);
+        Self::write_double(buf, header.normal_tolerance);
+        if let Some(resfit) = header.resfit_tolerance {
+            Self::write_double(buf, resfit);
+        }
     }
 
     fn is_asm(header: &SatHeader) -> bool {
@@ -1004,15 +1073,35 @@ impl SabReader {
     /// DWGs embed the SAB with no length prefix, so the caller measures the
     /// blob by parsing it.
     pub fn read_with_consumed(data: &[u8]) -> Result<(SatDocument, usize), SabError> {
+        Self::parse_with_consumed(data, true)
+    }
+
+    /// Like [`read_with_consumed`](Self::read_with_consumed), but the record
+    /// tokens keep the SAB tags' own boolean polarity: the post-pass that
+    /// names the classic SAT keywords (`forward`/`reversed`, `in`/`out`, …)
+    /// is skipped. The `ASM BinaryFile4` lineage reads through this entry —
+    /// its fields map the tags per field (a field whose *true* meaning is
+    /// the other keyword, as the wire side of a `wire`'s sense is `TRUE`
+    /// for `out` in [`SabWriter::write_record`]), so the classic keyword
+    /// naming would rewrite the values before the typed model sees them.
+    pub fn read_raw_with_consumed(data: &[u8]) -> Result<(SatDocument, usize), SabError> {
+        Self::parse_with_consumed(data, false)
+    }
+
+    /// The one SAB parse; `name_sat_keywords` selects the classic SAT
+    /// keyword presentation of the boolean and enum tags.
+    fn parse_with_consumed(
+        data: &[u8],
+        name_sat_keywords: bool,
+    ) -> Result<(SatDocument, usize), SabError> {
         // Two header magics: classic ACIS ("ACIS BinaryFile", 15 bytes) and the
         // newer Autodesk ShapeManager ("ASM BinaryFile", 14 bytes) emitted by
         // ACAD 2013+ and carried in the AcDs data store. In both the version
         // u32 begins 15 bytes in: ACIS's magic is 15 bytes; ASM's 14-byte magic
         // is followed by one trailing byte before the header ints.
-        const SAB_MAGIC_ASM: &[u8] = b"ASM BinaryFile";
         let mut pos = if data.starts_with(SAB_MAGIC) {
             SAB_MAGIC.len()
-        } else if data.starts_with(SAB_MAGIC_ASM) {
+        } else if data.starts_with(ASM_BINARY_FILE_MAGIC) {
             SAB_MAGIC.len() // 15 = 14-byte ASM magic + 1 trailing byte
         } else {
             return Err(SabError::InvalidMagic);
@@ -1103,10 +1192,12 @@ impl SabReader {
         //   coedge:  sense (forward/reversed)
         //   edge:    sense (forward/reversed)
         //   surface: sense (forward_v/reversed_v), bounds (I/F)
-        for record in &mut records {
-            convert_sab_booleans(&record.entity_type, &mut record.tokens);
-            name_curve_enums(&mut record.tokens);
-            name_spline_keywords(&record.entity_type, &mut record.tokens);
+        if name_sat_keywords {
+            for record in &mut records {
+                convert_sab_booleans(&record.entity_type, &mut record.tokens);
+                name_curve_enums(&mut record.tokens);
+                name_spline_keywords(&record.entity_type, &mut record.tokens);
+            }
         }
 
         Ok((SatDocument::with_records(header, records), pos))
@@ -1768,6 +1859,22 @@ fn read_tagged_string(data: &[u8], pos: &mut usize) -> Result<String, SabError> 
         .to_string();
     *pos = end;
     Ok(value)
+}
+
+/// The `ASM BinaryFile4` end word: the ShapeManager streams close with the
+/// tagged word ([`ASM4_END_TAG`] + a u32, [`ASM4_END_WORD`] in the captured
+/// corpus) after the end marker's `data` name. The classic parse reports
+/// `after_end_marker` — its consumed count ends at the marker, which is the
+/// measure the container walk skips to the element's frame words — so the
+/// tagged word is read from `data` there. `None` when no tagged word
+/// follows (a truncated stream, or a classic stream without the word).
+pub fn asm4_end_word(data: &[u8], after_end_marker: usize) -> Option<u32> {
+    let tail = data.get(after_end_marker..)?;
+    if tail.first() != Some(&ASM4_END_TAG) {
+        return None;
+    }
+    let bytes = tail.get(1..5)?;
+    Some(u32::from_le_bytes(bytes.try_into().ok()?))
 }
 
 fn read_tagged_double(data: &[u8], pos: &mut usize) -> Result<f64, SabError> {

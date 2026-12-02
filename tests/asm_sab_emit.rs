@@ -1,20 +1,18 @@
 //! The `ASM BinaryFile4` SAB emitter's validation: the typed model writes
-//! bytes that re-decode to the same model, the captured Grading-3A stream 2
-//! round-trips **byte-identically**, the minimal planar triangle validates
-//! through the crate's regular `SabReader`, and the format constants are
-//! verified.
+//! bytes that re-decode to the same model **byte-identically**, on bodies
+//! hand-built from made-up values — nothing extracted from a drawing ships
+//! in the repository (the vendor-content ruling of PRs #852/#856).
 //!
-//! Provenance of the fixture: `tests/fixtures/asm_sab/G3A_C69_s2.sab` is the
-//! 6,937-byte ShapeManager stream of the Grading-3A tutorial drawing's
-//! (`Grading-3A.dwg`, D013 corpus) site container's second element —
-//! extracted at the recorded bit span of the container walk (the same
-//! extraction the validated python emitter drill proved byte-identical).
+//! The 22-stream corpus comparison (decode → emit → byte-compare over the
+//! solution streams the six graded tutorial containers carry) needs the
+//! real drawings; it runs only when `ACADRUST_CIVIL_TUTORIALS_DIR` names
+//! the local Civil Tutorials Drawings folder (D013). No drawing content is
+//! embedded here.
 
 use acadrust::entities::acis::{
-    AsmClass, AsmEntity, AsmModel, AsmSabErrorKind, AsmSabReader, AsmSabWriter, AsmToken, SabReader,
+    AsmClass, AsmEntity, AsmModel, AsmSabErrorKind, AsmSabReader, AsmSubtype, AsmSabWriter,
+    AsmToken, SabReader,
 };
-
-const STREAM_2: &[u8] = include_bytes!("fixtures/asm_sab/G3A_C69_s2.sab");
 
 fn census(model: &AsmModel) -> Vec<(String, usize)> {
     let mut counts: Vec<(String, usize)> = Vec::new();
@@ -158,129 +156,23 @@ fn graph(model: &AsmModel) -> Vec<Vec<usize>> {
         .collect()
 }
 
-// ---------------------------------------------------------------------------
-// The captured-stream round-trip (R1 byte identity + the SabReader gate)
-// ---------------------------------------------------------------------------
-
-#[test]
-fn captured_grading_stream_round_trips_byte_identically() {
-    // Decode → emit is byte-identical to the capture.
-    let model = AsmSabReader::read(STREAM_2).expect("the captured stream decodes");
-    let emitted = AsmSabWriter::write(&model);
-    assert_eq!(
-        emitted.len(),
-        STREAM_2.len(),
-        "emitted size {} vs captured {}",
-        emitted.len(),
-        STREAM_2.len()
-    );
-    assert_eq!(
-        emitted, STREAM_2,
-        "the emitted stream must be byte-identical to the capture"
-    );
-
-    // And decoding its own output is the identity on the model.
+/// Decode → emit is the identity on the model's own bytes.
+fn assert_byte_stable(model: &AsmModel) {
+    let emitted = AsmSabWriter::write(model);
     let redecoded = AsmSabReader::read(&emitted).expect("the emitted stream decodes");
-    assert_eq!(model, redecoded);
-}
-
-#[test]
-fn captured_stream_parses_with_the_crate_reader_before_and_after() {
-    let model = AsmSabReader::read(STREAM_2).expect("decodes");
-    let emitted = AsmSabWriter::write(&model);
-
-    // The crate's regular SabReader parses the capture ...
-    let doc = SabReader::read(STREAM_2).expect("the capture parses as SAB");
-    let of_emitted = SabReader::read(&emitted).expect("the emitted bytes parse as SAB");
-
-    assert_eq!(
-        doc.records.len(),
-        of_emitted.records.len(),
-        "the same record count before and after the typed round-trip"
-    );
-    assert_eq!(doc.records.len(), model.entities.len());
-    for (a, b) in doc.records.iter().zip(&of_emitted.records) {
-        assert_eq!(a.entity_type, b.entity_type, "same class order");
-    }
-}
-
-#[test]
-fn captured_stream_census_and_reference_graph() {
-    let model = AsmSabReader::read(STREAM_2).expect("decodes");
-
-    // The recorded census of the capture (112 records + the end marker).
-    assert_eq!(model.entities.len(), 112);
-    assert_eq!(
-        census(&model),
-        vec![
-            ("asmheader".into(), 1),
-            ("body".into(), 1),
-            ("coedge".into(), 20),
-            ("edge".into(), 20),
-            ("face".into(), 2),
-            ("loop".into(), 2),
-            ("lump".into(), 2),
-            ("plane-surface".into(), 2),
-            ("point".into(), 20),
-            ("shell".into(), 2),
-            ("straight-curve".into(), 20),
-            ("vertex".into(), 20),
-        ]
-    );
-
-    // Every reference resolves inside the record stream.
-    let adj = graph(&model);
-    for (i, edges) in adj.iter().enumerate() {
-        for &r in edges {
-            assert!(r < model.entities.len(), "record {i} refs {r} out of range");
-        }
-    }
-
-    // BFS from the body reaches every entity (the chain is closed).
-    let body = model
-        .entities
-        .iter()
-        .position(|e| matches!(e.class, AsmClass::Body { .. }))
-        .expect("a body");
-    let mut seen = vec![false; model.entities.len()];
-    let mut stack = vec![body];
-    while let Some(x) = stack.pop() {
-        if seen[x] {
-            continue;
-        }
-        seen[x] = true;
-        stack.extend(adj[x].iter().copied());
-    }
-    let unreached: Vec<usize> = (1..seen.len()).filter(|&i| !seen[i]).collect();
-    assert!(
-        unreached.is_empty(),
-        "unreached from body (the asmheader at 0 is outside the chain): {:?}",
-        unreached
-            .iter()
-            .map(|&i| model.entities[i].class.lineage().join("-"))
-            .collect::<Vec<_>>()
-    );
-
-    // The world-space points: 20 of them, matching the capture's.
-    let points = model
-        .entities
-        .iter()
-        .filter_map(|e| match &e.class {
-            AsmClass::Point { position, .. } => Some(*position),
-            _ => None,
-        })
-        .count();
-    assert_eq!(points, 20);
+    assert_eq!(&redecoded, model, "decode ∘ emit is the identity on the typed model");
+    let reemitted = AsmSabWriter::write(&redecoded);
+    assert_eq!(reemitted, emitted, "the emitted bytes must be byte-stable");
 }
 
 // ---------------------------------------------------------------------------
-// The minimal SAB: one planar-face body (a triangle)
+// The hand-built planar body (a triangle of made-up values)
 // ---------------------------------------------------------------------------
 
 /// The typed triangle: body → lump → shell → face → loop → 3 coedges →
 /// 3 edges → 3 vertices → 3 points, one plane-surface, three
 /// straight-curves, the asmheader. Field roles follow the validated
-/// grammar; the layout mirrors the captured single-face bodies.
+/// grammar; the layout mirrors the corpus's single-face bodies.
 fn triangle_model() -> AsmModel {
     let a = [0.0, 0.0, 0.0];
     let b = [10.0, 0.0, 0.0];
@@ -392,13 +284,16 @@ fn triangle_model() -> AsmModel {
             extension: Vec::new(),
         });
     }
-    for (origin, direction) in [(a, d_ab), (b, d_bc), (c, d_ca)] {
-        model.push(AsmClass::StraightCurve {
-            head: -1,
-            origin,
-            direction,
-            parameter_range: None,
-        });
+    for (i, (origin, direction)) in [(a, d_ab), (b, d_bc), (c, d_ca)].into_iter().enumerate() {
+        // The first two edges bounded (a populated range: `true f64
+        // true f64` on the wire), the last unbounded (`false false`) —
+        // both polarity forms, on made-up values.
+        let parameter_range = if i < 2 {
+            Some((-2.5 + i as f64, lens[i]))
+        } else {
+            None
+        };
+        model.push(AsmClass::StraightCurve { head: -1, origin, direction, parameter_range });
     }
     for p in [a, b, c] {
         model.push(AsmClass::Point {
@@ -410,16 +305,72 @@ fn triangle_model() -> AsmModel {
 }
 
 #[test]
-fn minimal_planar_triangle_emits_and_validates() {
+fn hand_built_body_round_trips_byte_identically() {
     let model = triangle_model();
     assert_eq!(model.entities.len(), 22, "asmheader + 21 records");
+    assert_byte_stable(&model);
+}
 
-    let emitted = AsmSabWriter::write(&model);
+#[test]
+fn hand_built_body_census_and_reference_graph() {
+    let model = triangle_model();
+
     assert_eq!(
-        AsmSabReader::read(&emitted).expect("re-decodes"),
-        model,
-        "decode ∘ emit is the identity on the typed model"
+        census(&model),
+        vec![
+            ("asmheader".into(), 1),
+            ("body".into(), 1),
+            ("coedge".into(), 3),
+            ("edge".into(), 3),
+            ("face".into(), 1),
+            ("loop".into(), 1),
+            ("lump".into(), 1),
+            ("plane-surface".into(), 1),
+            ("point".into(), 3),
+            ("shell".into(), 1),
+            ("straight-curve".into(), 3),
+            ("vertex".into(), 3),
+        ]
     );
+
+    // Every reference resolves inside the record stream.
+    let adj = graph(&model);
+    for (i, edges) in adj.iter().enumerate() {
+        for &r in edges {
+            assert!(r < model.entities.len(), "record {i} refs {r} out of range");
+        }
+    }
+
+    // BFS from the body reaches every entity (the chain is closed).
+    let body = model
+        .entities
+        .iter()
+        .position(|e| matches!(e.class, AsmClass::Body { .. }))
+        .expect("a body");
+    let mut seen = vec![false; model.entities.len()];
+    let mut stack = vec![body];
+    while let Some(x) = stack.pop() {
+        if seen[x] {
+            continue;
+        }
+        seen[x] = true;
+        stack.extend(adj[x].iter().copied());
+    }
+    let unreached: Vec<usize> = (1..seen.len()).filter(|&i| !seen[i]).collect();
+    assert!(
+        unreached.is_empty(),
+        "unreached from body (the asmheader at 0 is outside the chain): {:?}",
+        unreached
+            .iter()
+            .map(|&i| model.entities[i].class.lineage().join("-"))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn minimal_planar_triangle_validates_through_the_crate_reader() {
+    let model = triangle_model();
+    let emitted = AsmSabWriter::write(&model);
 
     // The crate's regular SabReader parses the minimal stream cleanly.
     let doc = SabReader::read(&emitted).expect("the minimal SAB parses as SAB");
@@ -492,6 +443,143 @@ fn minimal_planar_triangle_emits_and_validates() {
 }
 
 // ---------------------------------------------------------------------------
+// The corpus grammar's other classes, hand-built from made-up values
+// ---------------------------------------------------------------------------
+
+/// The grammar's tolerant and analytic classes — a `tcoedge`/`tedge`/
+/// `tvertex` chain with extension tails, a cone-surface with its v-range
+/// pairs, a bounded ellipse-curve, a pcurve in reference form, a
+/// spline-surface with its `net_spl_sur` block, and an intcurve-curve —
+/// one record each, made-up values, emitted and read back byte-exactly.
+#[test]
+fn the_other_corpus_classes_round_trip() {
+    let mut model = AsmModel::default();
+    model.push(AsmClass::AsmHeader { version: "229.2.0.65535".into() }); // 0
+    model.push(AsmClass::Body { head: -1, first_lump: -1, tail: [-1, -1] }); // 1
+    model.push(AsmClass::ConeSurface {
+        head: -1,
+        apex: [1.0, 2.0, 3.0],
+        axis: [0.0, 0.0, 1.0],
+        major_axis: [4.0, 0.0, 0.0],
+        ratio: 0.75,
+        unknown: [false, false],
+        cos_angle: 0.9487,
+        sin_angle: 0.3162,
+        major_radius: 4.0,
+        unknown_sense: false,
+        v_ranges: [
+            (true, -3.0),
+            (true, 2.5),
+            (false, 0.0),
+            (false, 0.0),
+        ],
+    }); // 2
+    model.push(AsmClass::EllipseCurve {
+        head: -1,
+        origin: [0.0, 0.0, 0.0],
+        normal: [0.0, 0.0, 1.0],
+        major_axis: [4.0, 0.0, 0.0],
+        ratio: 0.75,
+        unknown: [false, false],
+    }); // 3
+    model.push(AsmClass::Pcurve {
+        head: -1,
+        kind: 1,
+        surface: Some(2),
+        inline: Vec::new(),
+        tolerances: [1e-06, 1e-06],
+    }); // 4
+    model.push(AsmClass::SplineSurface {
+        head: -1,
+        sense: true,
+        net: AsmSubtype {
+            name: "net_spl_sur".into(),
+            tokens: vec![
+                AsmToken::Short(3),
+                AsmToken::Short(3),
+                AsmToken::Int(4),
+                AsmToken::Double(0.0),
+                AsmToken::Double(1.0),
+                AsmToken::Double(2.0),
+                AsmToken::Ident("nullbs".into()),
+            ],
+        },
+        tail: vec![AsmToken::False, AsmToken::False, AsmToken::False, AsmToken::False],
+    }); // 5
+    model.push(AsmClass::IntcurveCurve {
+        head: -1,
+        sense: true,
+        body: vec![
+            AsmToken::True,
+            AsmToken::Subtype(AsmSubtype {
+                name: "par_int_cur".into(),
+                tokens: vec![
+                    AsmToken::Int(3),
+                    AsmToken::Double(0.5),
+                    AsmToken::Subtype(AsmSubtype {
+                        name: "nubs".into(),
+                        tokens: vec![AsmToken::Short(2), AsmToken::Int(0)],
+                    }),
+                ],
+            }),
+        ],
+    }); // 6
+    // The tolerant chain: coedge 7, edge 8, vertex 9, point 10.
+    model.push(AsmClass::Coedge {
+        tolerant: true,
+        head: -1,
+        next: -1,
+        prev: -1,
+        partner: -1,
+        edge: 8,
+        sense: true,
+        loop_: -1,
+        subtype_id: 0,
+        pcurve: 4,
+        extension: vec![
+            AsmToken::Double(0.25),
+            AsmToken::Double(0.5),
+            AsmToken::Subtype(AsmSubtype {
+                name: "exp_par_cur".into(),
+                tokens: vec![AsmToken::False, AsmToken::Int(2)],
+            }),
+        ],
+    }); // 7
+    model.push(AsmClass::Edge {
+        tolerant: true,
+        head: -1,
+        start_vertex: 9,
+        start_param: -1.5,
+        end_vertex: -1,
+        end_param: 6.25,
+        coedge: 7,
+        curve: 6,
+        sense: false,
+        marker: "tangent".into(),
+        extension: vec![AsmToken::Double(1e-05), AsmToken::Int(2)],
+    }); // 8
+    model.push(AsmClass::Vertex {
+        tolerant: true,
+        head: -1,
+        edge: 8,
+        subtype_id: 1,
+        point: 10,
+        extension: vec![AsmToken::Double(1e-06), AsmToken::Double(1e-06), AsmToken::Double(1e-06)],
+    }); // 9
+    model.push(AsmClass::Point { head: -1, position: [3.5, -2.0, 7.125] }); // 10
+
+    assert_byte_stable(&model);
+
+    // The crate's regular SabReader sees the same record chain.
+    let emitted = AsmSabWriter::write(&model);
+    let doc = SabReader::read(&emitted).expect("parses as SAB");
+    assert_eq!(doc.records.len(), model.entities.len());
+    for (record, entity) in doc.records.iter().zip(&model.entities) {
+        assert_eq!(record.entity_type, entity.class.lineage().join("-"));
+    }
+}
+
+// ---------------------------------------------------------------------------
 // The attribute chain and the format constants
 // ---------------------------------------------------------------------------
 
@@ -535,28 +623,106 @@ fn attribute_chain_round_trips() {
 
 #[test]
 fn format_constants_are_verified() {
+    let emitted = AsmSabWriter::write(&triangle_model());
+
     // Damaging the end word (the last 4 bytes) is detected.
-    let mut damaged = STREAM_2.to_vec();
-    damaged[STREAM_2.len() - 1] ^= 0xff;
+    let mut damaged = emitted.clone();
+    let last = damaged.len() - 1;
+    damaged[last] ^= 0xff;
     let err = AsmSabReader::read(&damaged).unwrap_err();
     assert!(
         matches!(err.kind, AsmSabErrorKind::EndWordMismatch(_)),
         "{err:?}"
     );
 
-    // A truncated stream refuses.
+    // A truncated stream refuses (mid-word and mid-record).
     assert_eq!(
-        AsmSabReader::read(&STREAM_2[..STREAM_2.len() - 1])
-            .unwrap_err()
-            .kind,
+        AsmSabReader::read(&emitted[..emitted.len() - 1]).unwrap_err().kind,
+        AsmSabErrorKind::UnexpectedEof
+    );
+    assert_eq!(
+        AsmSabReader::read(&emitted[..emitted.len() / 2]).unwrap_err().kind,
         AsmSabErrorKind::UnexpectedEof
     );
 
     // A foreign magic refuses.
-    let mut wrong_magic = STREAM_2.to_vec();
+    let mut wrong_magic = emitted.clone();
     wrong_magic[0] = b'X';
     assert_eq!(
         AsmSabReader::read(&wrong_magic).unwrap_err().kind,
         AsmSabErrorKind::InvalidMagic
     );
+
+    // The reference-width variant: the magic's trailing byte names the
+    // header word; another variant refuses.
+    let mut other_width = emitted.clone();
+    other_width[14] = b'3';
+    assert_eq!(
+        AsmSabReader::read(&other_width).unwrap_err().kind,
+        AsmSabErrorKind::UnsupportedRefWidth(b'3' as u32)
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The env-gated corpus sweep (needs the Civil Tutorials Drawings)
+// ---------------------------------------------------------------------------
+
+/// The corpus proof, which needs the real drawings: the six graded
+/// tutorial sites' containers carry 4/2/2/2/6/6 solution streams — 22 in
+/// all — and the typed codec reproduces every one of them byte-for-byte:
+/// decode → emit is byte-identical to the stream the drawing carries.
+#[test]
+fn the_corpus_round_trips_byte_identically() {
+    use acadrust::io::dwg::DwgReader;
+    use acadrust::objects::ObjectType;
+    use acadrust::types::Handle;
+    use std::path::Path;
+
+    let Some(dir) = std::env::var_os("ACADRUST_CIVIL_TUTORIALS_DIR") else {
+        println!("ACADRUST_CIVIL_TUTORIALS_DIR not set — nothing to sweep");
+        return;
+    };
+    const GRADED: &[(&str, u64, usize)] = &[
+        ("Grading-3A.dwg", 0xC69, 4),
+        ("Grading-4.dwg", 0xBB4, 2),
+        ("Grading-5.dwg", 0xBB4, 2),
+        ("Grading-6.dwg", 0x3533, 2),
+        ("Grading-7.dwg", 0x3533, 6),
+        ("Grading-8.dwg", 0x3533, 6),
+    ];
+    let mut total = 0usize;
+    let mut byte_identical = 0usize;
+    for (name, handle, want) in GRADED {
+        let doc = DwgReader::from_file(&Path::new(&dir).join(name))
+            .unwrap_or_else(|e| panic!("{name}: open: {e}"))
+            .read()
+            .unwrap_or_else(|e| panic!("{name}: read: {e}"));
+        let streams = doc
+            .objects
+            .get(&Handle::new(*handle))
+            .map(|o| match o {
+                ObjectType::Arch(a) => a.element_solid_streams()
+                    .unwrap_or_else(|| panic!("{name} 0x{handle:X}: the elements refuse")),
+                _ => panic!("{name} 0x{handle:X}: not an arch record"),
+            })
+            .unwrap_or_else(|| panic!("{name}: no record at 0x{handle:X}"));
+        assert_eq!(streams.len(), *want, "{name} solution streams");
+        for (k, bytes) in streams.iter().enumerate() {
+            let model = AsmSabReader::read(bytes)
+                .unwrap_or_else(|e| panic!("{name} stream {k}: decode: {e}"));
+            let emitted = AsmSabWriter::write(&model);
+            assert_eq!(
+                emitted.len(),
+                bytes.len(),
+                "{name} stream {k}: emitted size {} vs captured {}",
+                emitted.len(),
+                bytes.len()
+            );
+            assert_eq!(&emitted, bytes, "{name} stream {k}: byte-identical");
+            byte_identical += 1;
+            total += bytes.len();
+        }
+    }
+    assert_eq!(byte_identical, 22, "the corpus' byte-identical streams");
+    println!("22/22 streams byte-identical, {total} B of stream content");
 }
