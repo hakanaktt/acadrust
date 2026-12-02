@@ -274,7 +274,10 @@ impl Mesh {
                         let t = orient(c, d, at) / (orient(c, d, at) - orient(c, d, b));
                         (t, Vector3::new(at.x + (b.x - at.x) * t, at.y + (b.y - at.y) * t, 0.0))
                     })
-                }).min_by(|x, y| x.0.total_cmp(&y.0));
+                })
+                // A positive t may still round back to the current plan position.
+                .filter(|(_, p)| p.x != at.x || p.y != at.y)
+                .min_by(|x, y| x.0.total_cmp(&y.0));
                 match next {
                     Some((_, p)) => at = p,
                     None if !same_plan(at, b) && (k + 1 < n || !closed) => at = b,
@@ -616,5 +619,35 @@ mod tests {
             assert_eq!(mesh.hidden, hidden);
             assert_eq!(mesh.fixed, fixed);
         }
+    }
+
+    #[test]
+    fn drape_advances_past_a_crossing_that_rounds_to_its_start() {
+        let offset = 1.0e9_f64;
+        let start = Vector3::new(offset, offset, 0.0);
+        let end = Vector3::new(offset + 1000.0, offset, 0.0);
+        let lower = Vector3::new(offset - 1.0, offset - 1.0, 0.0);
+        let upper = Vector3::new(
+            f64::from_bits((offset + 1.0).to_bits() + 1),
+            offset + 1.0,
+            0.0,
+        );
+        let mut mesh = Mesh {
+            vertices: vec![
+                lower,
+                upper,
+                Vector3::new(offset - 100.0, offset, 0.0),
+                Vector3::new(offset + 2000.0, offset, 0.0),
+            ],
+            triangles: vec![[0, 1, 2], [1, 0, 3]],
+            hidden: vec![false; 2],
+            fixed: HashSet::new(),
+            clip: None,
+        };
+
+        mesh.drape(&[start, end], false);
+
+        assert!(mesh.vertex_at(start).is_some());
+        assert!(mesh.vertex_at(end).is_some());
     }
 }
