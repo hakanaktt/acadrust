@@ -441,7 +441,8 @@ mod tests {
         SurfaceProperties { name: name.into(), description: "D".into(), ..SurfaceProperties::default() }
     }
 
-    /// A 3 x 2 DEM grid with a hole at the middle top node.
+    /// A 3 x 2 DEM grid with a hole at the right top node (a column ends
+    /// at its last value, so the hole is the shorter right column).
     fn dem() -> GridSurface {
         GridSurface {
             origin: Vector2::new(1005.0, 2005.0),
@@ -453,7 +454,7 @@ mod tests {
             columns: vec![
                 GridColumn { first_row: 0, nodes: vec![Some(1.0), Some(4.0)] },
                 GridColumn { first_row: 0, nodes: vec![Some(2.0), Some(5.0)] },
-                GridColumn { first_row: 0, nodes: vec![Some(3.0), None] },
+                GridColumn { first_row: 0, nodes: vec![Some(3.0)] },
             ],
             stored: [0.0; 3],
             build_options: DEM_LIMITS,
