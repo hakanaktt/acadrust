@@ -508,7 +508,11 @@ impl<'a> SectionReader<'a> {
                     }
                     92 => {
                         cell.geometry_flags = pair.as_i32().unwrap_or(0).max(0);
-                        cell.geometries.reserve(cell.geometry_flags as usize);
+                        // The count is only a capacity hint: each geometry is
+                        // pushed when its 10 arrives. Cap the reservation as the
+                        // other DXF counts are capped, so a huge count in a
+                        // small file cannot ask for gigabytes.
+                        cell.geometries.reserve(cell.geometry_flags.min(100_000) as usize);
                     }
                     10 => {
                         cell.geometries.push(CellContentGeometry {
