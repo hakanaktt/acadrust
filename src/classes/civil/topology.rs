@@ -203,43 +203,57 @@ fn node_list(data: &[u8], pos: usize, end: usize) -> Option<(Vec<(i32, Vector2, 
 
 /// The edge area at `pos`: its two head words, then the slots.
 ///
-/// The head words come in two recorded forms (the 2026-11-28 corridor-site
-/// live-capture pair, Corridor-2a before/after a feature line joined its
-/// site — md5 2946fc0e… / 75df0030…):
+/// The head words come in three recorded forms, named by the words'
+/// relation (the #732 count-form family, one relation each — so every
+/// head admits exactly one form and no second parse is ever tried):
 ///
 /// - the standard `(next free edge id, slots)` of the parcel-site and
 ///   grading corpora, where every observed record keeps slots < next free
 ///   (the empty form `(1, 0)` included), and an edge's id must fall below
 ///   the next free id;
-/// - the corridor-target site containers' count-form `(count, count)`:
-///   both words are the occupied slot count and count up together on a
-///   member add (`BL 1, BL 1` with one edge of id 3; `BL 2, BL 2` with
-///   edge ids 1 and 3 after a second feature line joined) — word1 is no
-///   id bound there (the recorded ids exceed it), so the id check for the
-///   form is a positive-id sanity bound only.
+/// - the corridor-target site containers' count-form `(count, count)`
+///   (the 2026-11-28 corridor-site live-capture pair, Corridor-2a
+///   before/after a feature line joined its site — md5 2946fc0e… /
+///   75df0030…): both words are the occupied slot count and count up
+///   together on a member add (`BL 1, BL 1` with one edge of id 3;
+///   `BL 2, BL 2` with edge ids 1 and 3 after a second feature line
+///   joined) — word1 is no id bound there (the recorded ids exceed it),
+///   so the id check for the form is a positive-id sanity bound only;
+/// - the corridor-target containers' slots-above form `(1, slots)`: the
+///   second word above the first (the container-unknowns inventory's
+///   2026-12-01 corpus census: 39 records over 23 tutorial drawings —
+///   Assembly-2a/b/c, Corridor-2a..5c, Earthworks-1/2, Mass Haul-1/2,
+///   Part Builder-3a/b, Plan Production-Section Sheets, Sections-* —
+///   `(BL 1, BL 3)` on 37 and `(BL 1, BL 2)` on 2, every slot occupied,
+///   edge ids 1–7 above the head word, the bodies walking clean under the
+///   standard slot grammar into the shared closing section). Word1 is no
+///   id bound here either (the recorded ids exceed it), so the id check
+///   is the same positive-id sanity bound; and as on the count-form the
+///   second word counts the occupied slots — every recorded container
+///   fills each slot it lists — so a free-slot `2` would contradict the
+///   head and refuses.
 ///
 /// Which form a record carries is deterministic from its own bytes, and
-/// the forms falsify each other: the two words' equality admits the
-/// count-form and is exactly what the standard form's own rule (slots
-/// < next free) refuses — a count-form head read as standard hits
-/// slots >= next free, and a standard head read as count-form fails the
-/// equality (every standard record of the census — 274 x (2, 1),
-/// (4, 1), (8, 7), (13, 12), (34, 33), (103, 102), (170, 78/80/82),
-/// (260, 157), (90, 1), (25, 13), (4, 3), (3, 2), (12, 4), (34, 21),
-/// (37, 27), (38, 1), (40, 2), (57, 52), (259, 231) — keeps its second
-/// word below its first). No record satisfies both rules, so the branch
-/// is total and no second parse is ever tried. The count-form's slots are
-/// all occupied (count == slots), so a free-slot `2` would contradict the
-/// head and refuses; the slots themselves decode by the shared grammar.
+/// the forms falsify each other: the words' relation (<, =, >) names
+/// exactly one form — a count-form or slots-above head read as standard
+/// hits slots at or above next free, and a standard head fails both
+/// other forms' relations (every standard record of the census —
+/// 274 x (2, 1), (4, 1), (8, 7), (13, 12), (34, 33), (103, 102),
+/// (170, 78/80/82), (260, 157), (90, 1), (25, 13), (4, 3), (3, 2),
+/// (12, 4), (34, 21), (37, 27), (38, 1), (40, 2), (57, 52), (259, 231) —
+/// keeps its second word below its first). No record
+/// satisfies two rules, so the branch is total and no second parse is
+/// ever tried; the slots themselves decode by the shared grammar.
 #[allow(clippy::type_complexity)]
 fn edges(data: &[u8], pos: usize, end: usize, nodes: &[(i32, Vector2, f64)]) -> Option<(Vec<Vec<TopologyVertex>>, Vec<i32>, Vec<i32>, usize)> {
     let mut bits = Bits::new(data, pos, end);
     let first = bits.bit_long()?;
     let slots = bits.bit_long()?;
-    // The count-form's words are equal; the standard form's second word
-    // sits below its first; a second word above the first fits neither.
+    // The words' relation names the form: standard below, count-form
+    // equal, the corridor-target slots-above form above.
     let count_form = slots == first;
-    if !(0..=10_000).contains(&slots) || (!count_form && slots >= first) {
+    let slots_above = slots > first;
+    if !(0..=10_000).contains(&slots) {
         return None;
     }
     let mut out = Vec::new();
@@ -248,17 +262,22 @@ fn edges(data: &[u8], pos: usize, end: usize, nodes: &[(i32, Vector2, f64)]) -> 
     for _ in 0..slots {
         // A member that left keeps its slot as a lone 2.
         match bits.bit_long()? {
-            2 if count_form => return None,
+            2 if count_form || slots_above => return None,
             2 => continue,
             0 => {}
             _ => return None,
         }
         // The slot's edge ID: its slot number in a container Civil 3D wrote
         // in one go, any free ID once members moved between containers —
-        // and, on the count-form records, free of the head word (id 3
-        // under a head of 1): a positive-id sanity bound only.
+        // and, on the corridor-target forms (count and slots-above), free
+        // of the head word (recorded ids 3 under a head of 1, 5–7 under a
+        // head of 1): a positive-id sanity bound only.
         let id = bits.bit_long()?;
-        let valid_id = if count_form { (1..=1_000_000).contains(&id) } else { (1..first).contains(&id) };
+        let valid_id = if count_form || slots_above {
+            (1..=1_000_000).contains(&id)
+        } else {
+            (1..first).contains(&id)
+        };
         valid_id.then_some(())?;
         let (run, edge_flags) = edge_body(&mut bits, nodes)?;
         out.push(run);
@@ -1243,11 +1262,7 @@ mod tests {
     /// [`crate::classes::arch::ArchObject::topology`] (the record's raw
     /// bytes and the bit offset of its handle stream).
     fn corridor_container(hex: &str, handle_bits: i64) -> crate::classes::arch::ArchObject {
-        let mut object = crate::classes::arch::ArchObject::new("AECC_FEATURE_STYLE", crate::types::Handle::new(0x1306), crate::types::Handle::new(0x1305));
-        object.raw_dwg_data = Some(hex_bytes(hex));
-        object.raw_dwg_handle_bits = handle_bits;
-        object.raw_dwg_version = Some(crate::types::DxfVersion::AC1032);
-        object
+        feature_style_container(hex, handle_bits, 0x1306, 0x1305)
     }
 
     /// The distinct node ids an edge run references, in id order.
@@ -1256,6 +1271,70 @@ mod tests {
         nodes.sort_unstable();
         nodes.dedup();
         nodes
+    }
+
+    /// A container record's raw bytes and its handle-stream bit offset,
+    /// as the document reader hands them to
+    /// [`crate::classes::arch::ArchObject::topology`].
+    fn feature_style_container(hex: &str, handle_bits: i64, handle: u64, owner: u64) -> crate::classes::arch::ArchObject {
+        let mut object = crate::classes::arch::ArchObject::new("AECC_FEATURE_STYLE", crate::types::Handle::new(handle), crate::types::Handle::new(owner));
+        object.raw_dwg_data = Some(hex_bytes(hex));
+        object.raw_dwg_handle_bits = handle_bits;
+        object.raw_dwg_version = Some(crate::types::DxfVersion::AC1032);
+        object
+    }
+
+    /// Corridor-target site containers with the slots-above edges head
+    /// (the container-unknowns inventory's 2026-12-01 corpus census:
+    /// Corridor-2a's two target containers, head `(BL 1, BL 3)` — the
+    /// one-edge and the three-edge target sets — and Part Builder-3a's,
+    /// head `(BL 1, BL 2)`).
+    const TARGET_ONE_SITE: &str = "650084caaa2f810e6010080a481d203203002000100a0a08a000085b8de67e36680004c18eb15bfd8a0493d000e307301d12bd00003cba32e2baad40927c0050202a436d5a20001fd572c0ba5648124fc004a7138f5a0b140001c16035913ebd02520281c808201000008252049ed2028127f44727426eec85e19fd204a052048127d55520418840000555481862100001554815202b2202b2202b2202b2202b2202b2555240cc00c800600062006000c200c800720060006600c200c8006800c4006e0062006e00600072006c007200c800700068006000c8006800c200c8006200c400660106017080bb9082fad01082fb101082fb503f";
+    const TARGET_THREE_SITES: &str = "650084cc6a2f8101a020080a481d203203002000100a0a08a0001a4681f0511668000794615355ad820493d00130516fc97ebd000030f86e3a51ad40927c006e6f543406daa000129f177e98b648124fc0002603c3b3ab24000163b6cda58abd02520281c828201000008252049ed2028127f443800fcb9cdb609fd204a052048127d55520c18840000555483862100001554815202b2202b2202b2202b2202b2202b25552406200ca006a00ca006a006400c400ca006e0070006c0060006800660062006a00ca00c400cc0068006000c800c2006e00c4006c0060006800c6006e00c400720106017080bd5083105010831090108310d03f";
+    const TARGET_PART_BUILDER: &str = "7c00920eea2f81036010080a481d203203002000100942069280008d231c5116480002e2f80737dda204926003a3ac822bded5000098d44f20fab440924e00455708e90e5a20000491cf7cdf76881290140a40c1008000040e902496a40927a4090249aaaa41030080000aaa40a9015910159101591015910159101592aa920390036003600370039003600650063006200380065006300340061003500320064003200660039003800370038006200330062003200360066006100340038008300a8425f2848edc80848eda81";
+
+    /// The corridor-target containers decode end to end through the
+    /// record reader: the slots-above head admits them (`BL 1, BL slots`,
+    /// the ids above the head word), each container keeps one edge with
+    /// vertices over the graph's nodes and the other slots as empty
+    /// edges (a vertex-less edge keeps its place), the elevation-point
+    /// table is empty and the faces list carries no faces — the target
+    /// sites' boundaries live in the records' closing section, not the
+    /// graph.
+    #[test]
+    fn the_corridor_target_containers_decode_end_to_end() {
+        let one = feature_style_container(TARGET_ONE_SITE, 126, 0x132a, 0x103c);
+        let t = one.topology().expect("the one-site target container decodes");
+        assert_eq!(t.edge_ids, vec![1, 2, 3]);
+        assert_eq!(t.edges.len(), 3);
+        assert_eq!(t.edges[0].len(), 4);
+        assert!(t.edges[1].is_empty() && t.edges[2].is_empty());
+        assert_eq!(node_ids(&t), vec![61, 62, 63, 64]);
+        assert_eq!(t.next_node, 65);
+        assert_eq!(t.next_key, 1);
+        assert_eq!(t.face_ids, Vec::<i32>::new());
+        assert_eq!(t.outside_face_flags, 0);
+
+        let three = feature_style_container(TARGET_THREE_SITES, 126, 0x1331, 0x103c);
+        let t = three.topology().expect("the three-site target container decodes");
+        assert_eq!(t.edge_ids, vec![5, 6, 7]);
+        assert_eq!(t.edges[0].len(), 4);
+        assert!(t.edges[1].is_empty() && t.edges[2].is_empty());
+        assert_eq!(node_ids(&t), vec![61, 62, 63, 64]);
+        assert_eq!(t.next_node, 65);
+        assert_eq!(t.next_key, 1);
+        assert_eq!(t.face_ids, Vec::<i32>::new());
+
+        let part = feature_style_container(TARGET_PART_BUILDER, 89, 0x483b, 0x12f9);
+        let t = part.topology().expect("the Part Builder target container decodes");
+        assert_eq!(t.edge_ids, vec![3, 4]);
+        assert_eq!(t.edges.len(), 2);
+        assert_eq!(t.edges[0].len(), 3);
+        assert!(t.edges[1].is_empty());
+        assert_eq!(node_ids(&t), vec![37, 38, 39]);
+        assert_eq!(t.next_node, 40);
+        assert_eq!(t.next_key, 1);
+        assert_eq!(t.face_ids, Vec::<i32>::new());
     }
 
     /// The corridor pair decodes end to end through the record reader —
@@ -1368,23 +1447,26 @@ mod tests {
         w.take().0
     }
 
-    /// The two head-word forms falsify each other, from the record's own
-    /// bytes: the count-form's words are equal — exactly what the standard
-    /// form's rule (slots < next free) refuses — and the standard form's
-    /// second word sits below its first, so the equality fails; a second
-    /// word above the first fits neither form. The recorded census's
-    /// standard heads (every edges-area head of the 1405-record sweep plus
-    /// the corridor pair's neighbours: (2, 1) x 274, (4, 1), (8, 7),
-    /// (13, 12), (34, 33), (103, 102), (170, 78/80/82), (260, 157), (90, 1),
-    /// (25, 13), (4, 3), (3, 2), (12, 4), (34, 21), (37, 27), (38, 1),
-    /// (40, 2), (57, 52), (259, 231), and the empty (1, 0)) all keep
-    /// second < first; the count-form occurs only on the corridor pair
-    /// ((1, 1) and (2, 2)), so the admission is deterministic and no
-    /// second parse is ever tried.
+    /// The three head-word forms falsify each other, from the record's own
+    /// bytes: the words' relation (<, =, >) names exactly one form — the
+    /// count-form's equality is exactly what the standard form's rule
+    /// (slots < next free) refuses, and both other relations refuse a
+    /// standard head. The recorded census's standard heads (every
+    /// edges-area head of the 1405-record sweep plus the corridor pair's
+    /// neighbours: (2, 1) x 274, (4, 1), (8, 7), (13, 12), (34, 33),
+    /// (103, 102), (170, 78/80/82), (260, 157), (90, 1), (25, 13), (4, 3),
+    /// (3, 2), (12, 4), (34, 21), (37, 27), (38, 1), (40, 2), (57, 52),
+    /// (259, 231), and the empty (1, 0)) all keep second < first; the
+    /// count-form occurs on 47 records corpus-wide (heads `(1, 1)` x 45
+    /// and `(3, 3)` x 2, every slot occupied — the corridor pair's
+    /// live-captured `(1, 1)`/`(2, 2)` among them); the
+    /// slots-above form only on the corridor-target containers
+    /// ((1, 3) x 37, (1, 2) x 2), so the admission is deterministic and
+    /// no second parse is ever tried.
     #[test]
     fn the_head_word_forms_falsify_each_other() {
         // Every recorded standard head: second word below first, so the
-        // count-form's equality refuses it.
+        // other forms' relations refuse it.
         for (first, slots) in [(2, 1), (1, 0), (4, 1), (8, 7), (13, 12), (34, 33), (103, 102), (170, 78), (170, 80), (170, 82), (260, 157), (90, 1), (25, 13), (4, 3), (3, 2), (12, 4), (34, 21), (37, 27), (38, 1), (40, 2), (57, 52), (259, 231)] {
             assert!(slots < first, "({first}, {slots})");
         }
@@ -1393,6 +1475,12 @@ mod tests {
         for (first, slots) in [(1, 1), (2, 2)] {
             assert_eq!(first, slots);
             assert!(slots >= first);
+        }
+        // The slots-above heads (the corridor-target containers): the
+        // second word above the first — which the standard rule refuses
+        // and the equality misses.
+        for (first, slots) in [(1, 2), (1, 3)] {
+            assert!(slots > first);
         }
         // The embedded corridor records carry exactly those words at
         // their edges areas.
@@ -1413,19 +1501,24 @@ mod tests {
             assert_eq!((a, b), words, "the recorded head words");
         }
         // The synthetic forms: a standard head keeps its id below the
-        // first word; a count-form head does not bind it (the corridor
-        // records' ids 3 above a head word of 1); a free slot contradicts
-        // the count-form (count == slots) but keeps its place in the
-        // standard form; words with the second above the first fit
-        // neither form.
+        // first word; a count-form or slots-above head does not bind it
+        // (the corridor records' ids 3, 5–7 above a head word of 1); a
+        // free slot contradicts the corridor forms' occupied-slot count
+        // (word2 == the occupied slots) but keeps its place in the
+        // standard form.
         assert_eq!(probe_edges(&head_words((3, 1), &[Some(2)])).map(|(_, _, ids, _)| ids).as_deref(), Some(&[2][..]));
         assert!(probe_edges(&head_words((3, 1), &[Some(3)])).is_none());
         assert_eq!(probe_edges(&head_words((1, 1), &[Some(3)])).map(|(_, _, ids, _)| ids).as_deref(), Some(&[3][..]));
         assert_eq!(probe_edges(&head_words((2, 2), &[Some(1), Some(3)])).map(|(_, _, ids, _)| ids).as_deref(), Some(&[1, 3][..]));
         assert!(probe_edges(&head_words((1, 1), &[None])).is_none());
         assert_eq!(probe_edges(&head_words((2, 1), &[None])).map(|(edges, _, _, _)| edges.len()), Some(0));
-        for words in [(1, 2), (2, 3)] {
-            assert!(probe_edges(&head_words(words, &[Some(1)])).is_none());
-        }
+        // The slots-above form: the recorded heads admit their recorded
+        // slot structure — ids above the head word, every slot occupied;
+        // a free slot or an id of 0 refuses.
+        assert_eq!(probe_edges(&head_words((1, 2), &[Some(3), Some(4)])).map(|(_, _, ids, _)| ids).as_deref(), Some(&[3, 4][..]));
+        assert_eq!(probe_edges(&head_words((1, 3), &[Some(5), Some(6), Some(7)])).map(|(_, _, ids, _)| ids).as_deref(), Some(&[5, 6, 7][..]));
+        assert!(probe_edges(&head_words((1, 2), &[None])).is_none());
+        assert!(probe_edges(&head_words((1, 3), &[Some(5), None, Some(7)])).is_none());
+        assert!(probe_edges(&head_words((1, 2), &[Some(0)])).is_none());
     }
 }

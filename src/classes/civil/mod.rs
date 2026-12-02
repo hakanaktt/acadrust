@@ -1893,7 +1893,8 @@ impl ArchObject {
     /// The vertices of the edge with id `edge` in a site container
     /// (`AECC_FEATURE_STYLE`) — the corridor-target containers an auto
     /// feature line (`AECC_AUTO_FEATURE_LINE`) names included, whose
-    /// count-form edges head [`Self::topology`] reads. `None` when the
+    /// count-form or slots-above edges head [`Self::topology`] reads.
+    /// `None` when the
     /// record is not a container, its topology does not read, or it keeps
     /// no edge with `edge`'s id.
     pub fn corridor_edge_vertices(&self, edge: i32) -> Option<Vec<TopologyVertex>> {
