@@ -9965,8 +9965,11 @@ impl<'a> SectionReader<'a> {
                     }
                 }
                 73 => {
-                    if let Some(count) = pair.as_i16() {
-                        linetype.elements.reserve(count as usize);
+                    // The count is only a capacity hint: the dashes (49) are
+                    // read as they come. A negative count would turn into
+                    // usize::MAX and make `reserve` panic, so skip it.
+                    if let Some(count) = pair.as_i16().and_then(|c| usize::try_from(c).ok()) {
+                        linetype.elements.reserve(count);
                     }
                 }
                 40 => {
