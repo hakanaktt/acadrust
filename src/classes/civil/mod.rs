@@ -1937,6 +1937,20 @@ impl ArchObject {
         topology::element_solids(data, start, end)
     }
 
+    /// The raw modeler streams behind
+    /// [`element_solids`](Self::element_solids): the same elements, the
+    /// bytes each document was parsed from (each through its end marker).
+    /// The typed `ASM BinaryFile4` codec's round-trip proof reads these —
+    /// the env-gated corpus comparison in `tests/asm_sab_emit.rs` decodes
+    /// and re-emits every stream byte-identically.
+    pub fn element_solid_streams(&self) -> Option<Vec<Vec<u8>>> {
+        if !self.dxf_name.eq_ignore_ascii_case("AECC_FEATURE_STYLE") {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        topology::element_solid_streams(data, start, end)
+    }
+
     /// The feature-line topology of a site container
     /// (`AECC_FEATURE_STYLE`): one edge per feature line, not split where
     /// lines cross. This reads through [`Self::topology`]: on a site that

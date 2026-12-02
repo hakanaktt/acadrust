@@ -500,6 +500,46 @@ fn element_inner(data: &[u8], pos: usize, end: usize) -> Option<(usize, Option<(
     Some((bits.pos, Some((body_at, used))))
 }
 
+/// The modeler streams of a container's face elements, as raw bytes: one
+/// per element that carries a modeler stream, in element order, each
+/// through its end marker's tagged word (the constant the typed codec
+/// verifies; the element's frame words read from those same bits, so the
+/// walk's own skip count is unaffected, see [`element_inner`]). The bytes
+/// the documents in [`element_solids`] are parsed from — the typed
+/// `ASM BinaryFile4` codec's round-trip proof reads these (see
+/// `tests/asm_sab_emit.rs`, the env-gated corpus comparison).
+pub(super) fn element_solid_streams(
+    data: &[u8],
+    start: usize,
+    end: usize,
+) -> Option<Vec<Vec<u8>>> {
+    let table = elevation_keys(data, start, end)?;
+    let mut bits = Bits::new(data, table.after, end);
+    bits.bit_long()?;
+    let n = usize::try_from(bits.bit_long()?).ok().filter(|n| n * 2 <= bits.remaining())?;
+    let mut streams = Vec::new();
+    for _ in 0..n {
+        let (pos, body) = element_inner(data, bits.pos, end)?;
+        bits = Bits::new(data, pos, end);
+        let Some((at, len)) = body else { continue };
+        let mut stream = Bits::new(data, at, end);
+        let mut bytes: Vec<u8> =
+            (0..len).map(|_| stream.raw_short_byte()).collect::<Option<_>>()?;
+        // The end marker's tagged word, past the classic reader's measure.
+        let mut tail = Bits::new(data, at + len * 8, end);
+        if let Some(tag) = tail.raw_short_byte() {
+            if tag == crate::entities::acis::sab::ASM4_END_TAG {
+                bytes.push(tag);
+                for _ in 0..4 {
+                    bytes.push(tail.raw_short_byte()?);
+                }
+            }
+        }
+        streams.push(bytes);
+    }
+    Some(streams)
+}
+
 /// The modeler bodies of a container's elements: one parsed SAB document
 /// per face element that carries a modeler stream, in element order. The
 /// streams are `ASM BinaryFile4` — Autodesk ShapeManager's SAB (Standard
@@ -526,21 +566,10 @@ fn element_inner(data: &[u8], pos: usize, end: usize) -> Option<(usize, Option<(
 /// consumers to interpret; naming the solids' semantics (the criteria
 /// they solve, the surfaces' engineering meaning) is a follow-up.
 pub(super) fn element_solids(data: &[u8], start: usize, end: usize) -> Option<Vec<SatDocument>> {
-    let table = elevation_keys(data, start, end)?;
-    let mut bits = Bits::new(data, table.after, end);
-    bits.bit_long()?;
-    let n = usize::try_from(bits.bit_long()?).ok().filter(|n| n * 2 <= bits.remaining())?;
-    let mut solids = Vec::new();
-    for _ in 0..n {
-        let (pos, body) = element_inner(data, bits.pos, end)?;
-        bits = Bits::new(data, pos, end);
-        let Some((at, len)) = body else { continue };
-        let mut stream = Bits::new(data, at, end);
-        let bytes: Vec<u8> =
-            (0..len).map(|_| stream.raw_short_byte()).collect::<Option<_>>()?;
-        solids.push(SabReader::read(&bytes).ok()?);
-    }
-    Some(solids)
+    element_solid_streams(data, start, end)?
+        .iter()
+        .map(|bytes| SabReader::read(bytes).ok())
+        .collect()
 }
 
 /// The elevation-point table a site container or alignment companion
