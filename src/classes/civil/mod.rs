@@ -934,9 +934,12 @@ impl ArchEntityData {
     /// computed at view time — of Assembly-2a's "Centerline EG" 325 points
     /// only 44 match a fresh `TinSurface.FindElevationAtXY` bit-exact
     /// (live-verified 2026-11-30) — so a decoded record keeps them only
-    /// through this chain. Empty for design profiles (their entity list
-    /// reads through [`Self::profile_pvis`] and [`Self::profile_pieces`])
-    /// and for forms the grammar refuses (see `profile::surface_chain`).
+    /// through this chain. Reads the kind-7 whole sampled record and the
+    /// kind-5 offset-sampled record (whose pieces restart at resampled
+    /// joints; the landings join the chain). Empty for design profiles
+    /// (their entity list reads through [`Self::profile_pvis`] and
+    /// [`Self::profile_pieces`]) and for forms the grammar refuses (see
+    /// `profile::surface_chain`).
     pub fn profile_surface_chain(&self) -> Vec<Pvi> {
         if self.civil_kind() != Some(CivilKind::Profile) {
             return Vec::new();

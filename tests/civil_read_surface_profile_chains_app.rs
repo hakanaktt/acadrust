@@ -4,10 +4,13 @@
 //! Assembly-2a's "Centerline EG" 325 chain points only 44 match a fresh
 //! `TinSurface.FindElevationAtXY` on the source surface bit-exact (worst
 //! delta 2.13e-3 ft; live `Profile.PVIs`/`Profile.Entities` walk,
-//! 2026-11-30), so the chain must be read from the record's kind-7
-//! section: class keys, a 138-bit stamp, `BL 7`, `5 x BD, 3 x BS`,
+//! 2026-11-30), so the chain must be read from the record's sampled
+//! section: class keys, a 138-bit stamp, `BL kind`, `5 x BD, 3 x BS`,
 //! 10 bits, `BL n`, then n fixed-tangent records (the design entity
-//! grammar) chained end to start — n records, n + 1 points.
+//! grammar). Kind 7 chains end to start — n records, n + 1 points; kind 5
+//! (the offset-sampled profiles, the fourth `BD` the offset) samples in
+//! pieces whose joints restart at one station — the landings join the
+//! chain.
 
 use acadrust::classes::civil::Pvi;
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -110,17 +113,59 @@ fn the_second_sampled_form_chains_too() {
     );
 }
 
+/// The offset-sampled record (kind 5) reads as the piecewise chain it
+/// records: Profile-6C's "EG - Surface - -25.000 (4)" samples the surface
+/// 25 ft left of the alignment; where resampling breaks the walk the next
+/// record restarts at the same station with a new elevation (13 joints),
+/// and the landing joins the chain — 137 records, 151 points. The +25
+/// sibling next to it has no joints and reads through the kind-7 form as
+/// before.
+#[test]
+fn the_offset_sampled_chain_reads() {
+    let Some(doc) = app_drawing("Profile-6C.dwg") else { return };
+    let rows = profiles(&doc);
+    let left = rows
+        .iter()
+        .find(|r| r.handle == 0x1dc1)
+        .expect("Profile-6C carries the offset-sampled profile 0x1dc1");
+    assert_eq!(left.name.as_deref(), Some("EG - Surface - -25.000 (4)"));
+    assert_eq!(left.chain.len(), 151, "137 records, 13 resampled joints");
+    let at = |i: usize| (left.chain[i].point.x, left.chain[i].point.y);
+    assert_eq!(at(0), (0.0, 651.0606900469056));
+    // The first joint: one station, two recorded elevations.
+    assert_eq!(at(23), (830.2174642286284, 660.3400505606178));
+    assert_eq!(at(24), (830.2174642286284, 660.2047643941212));
+    assert_eq!(at(150), (2272.708880047643, 687.4927549108064));
+    let stations: f64 = left.chain.iter().map(|p| p.point.x).sum();
+    let elevations: f64 = left.chain.iter().map(|p| p.point.y).sum();
+    assert_eq!(stations, 182539.4845999863);
+    assert_eq!(elevations, 102293.83863723064);
+    let joints = left.chain.windows(2).filter(|w| w[0].point.x == w[1].point.x).count();
+    assert_eq!(joints, 13, "the sampled pieces restart at 13 stations");
+    assert!(left.chain.windows(2).all(|w| w[0].point.x <= w[1].point.x));
+    // The +25 sibling has a continuous walk: kind 7, 154 points, unchanged.
+    let right = rows
+        .iter()
+        .find(|r| r.handle == 0x1dc0)
+        .expect("Profile-6C carries the +25 sampled profile 0x1dc0");
+    assert_eq!(right.name.as_deref(), Some("EG - Surface - 25.000 (3)"));
+    assert_eq!(right.chain.len(), 154);
+    assert_eq!(
+        (right.chain[0].point.x, right.chain[0].point.y),
+        (0.0, 654.594906102179)
+    );
+}
+
 /// The corpus census: of the 343 `AECC_PROFILE` records the tutorial
-/// drawings carry, 107 are sampled-surface records whose chain reads (343
-/// records, every drawing of the folder); 132 more read through the design
-/// entity grammar (`profile_pieces`/`profile_pvis`, among them the kind-0
-/// tangent-chain surface profiles such as "EG - Surface (1)"); the last
-/// 104 refuse both grammars and keep their forms — the kind-5
-/// offset-sampled profiles ("EG - Surface - -25.000 …", their chains break
-/// bit-exactness at resampled joints), the intersection-quadrant profiles
-/// (kind 0xA0000002), the Align-5 road records and the pre-existing design
-/// refusals (the "Layout (n)" of the Pipe Networks and Profile-3A+ samples
-/// among them).
+/// drawings carry, 117 are sampled-surface records whose chain reads —
+/// the 107 kind-7 whole records and the 10 kind-5 offset-sampled ones
+/// ("EG - Surface - -25.000 …", one per Profile-N drawing); 132 more read
+/// through the design entity grammar (`profile_pieces`/`profile_pvis`,
+/// among them the kind-0 tangent-chain surface profiles such as
+/// "EG - Surface (1)"); the last 94 refuse both grammars and keep their
+/// forms — the intersection-quadrant profiles (kind 0xA0000002), the
+/// Align-5 road records and the pre-existing design refusals (the
+/// "Layout (n)" of the Pipe Networks and Profile-3A+ samples among them).
 #[test]
 fn the_corpus_census_of_profile_records_holds() {
     let Some(dir) = std::env::var_os("ACADRUST_CIVIL_TUTORIALS_DIR") else { return };
@@ -143,5 +188,5 @@ fn the_corpus_census_of_profile_records_holds() {
             }
         }
     }
-    assert_eq!((records, chains, structural, refused), (343, 107, 132, 104));
+    assert_eq!((records, chains, structural, refused), (343, 117, 132, 94));
 }
