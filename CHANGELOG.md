@@ -40,6 +40,22 @@
   through the application, save, and diff the written body against the
   corpus's stored forms.
 
+- **Civil: the sections' stored link chains ruled complete (the swath-edge
+  links)** - A surface section record (`AECC_SECTION`) stores the full
+  `(i, i + 1)` chain over its points, the links touching the points beyond
+  the section's swath included — the extension points where the sampling
+  ran past `LeftOffset`/`RightOffset` to the sample line's edge. The live
+  gate over the nine section carriers (recorded 2026-11-29) proves the
+  application's live `SectionPoints` getter omits exactly those links:
+  every omitted link touches a point outside the section's swath, every
+  reported link stays inside it — zero counterexamples in 52,486 links —
+  with all 110,364 coordinates bit-exact. The reader keeps the stored
+  form unchanged (the ruling, not a decode change) and the module docs
+  carry it; a corridor section record (`AECC_SECTION_CORRIDOR`) stores no
+  point or link geometry at all (`BL 0, BL 0`), matching the live
+  getter's empty collection. Pinned by a corpus gate over the nine
+  carriers: 2,596 full-chain surface records, 893 empty corridor records.
+
 - **Civil: the segment label and parcel segment table records read** -
   The corpus's three untyped label-record families —
   `AECC_PARCEL_SEGMENT_LABEL`, `AECC_GENERAL_SEGMENT_LABEL`, and

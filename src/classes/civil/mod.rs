@@ -1367,7 +1367,10 @@ impl ArchEntityData {
     }
 
     /// Points of a Civil 3D section (`AECC_SECTION`, `AECC_SECTION_CORRIDOR`)
-    /// in its (offset, elevation) frame, with the point pairs it links.
+    /// in its (offset, elevation) frame, with the point pairs it links —
+    /// the stored chain in full, the swath-edge pairs the application's
+    /// live getter omits included. A corridor section's record stores no
+    /// geometry, so both lists come back empty for one.
     pub fn section_geometry(&self) -> Option<SectionGeometry> {
         if !matches!(self.dxf_name.as_str(), "AECC_SECTION" | "AECC_SECTION_CORRIDOR") {
             return None;
