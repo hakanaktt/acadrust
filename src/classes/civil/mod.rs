@@ -65,7 +65,7 @@ pub use subassembly::{AssemblyLayout, Attachment, SubassemblyShape};
 pub use survey::{SurveyFigure, SurveyFigureGeometry, SvFigureCurveCache};
 pub use view_frames::{MatchLine, MatchLineGeometry, SheetGeometry, ViewFrame, ViewFrameGeometry};
 pub use topology::{Topology, TopologyVertex};
-pub use grid::{ElevationLimits, GridColumn, GridSurface};
+pub use grid::{grid_file_member, ElevationLimits, GridColumn, GridSurface, FILE_NODES};
 pub use tin::{TinBoundaryType, TinBreaklineType, TinDefinition, TinLines, TinOperation, TinSurface, TinTriangle, TinVertex};
 
 use super::arch::{ArchEntityData, ArchObject};
