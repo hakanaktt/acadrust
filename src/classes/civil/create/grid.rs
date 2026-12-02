@@ -287,10 +287,13 @@ fn write_grid(doc: &mut CadDocument, props: &SurfaceProperties, definitions: &[T
     let mut refs = vec![soft_pointer(0), Ref(crate::io::dwg::dwg_reference_type::DwgReferenceType::HardOwnership, 0)];
     refs.extend(definitions.iter().flat_map(|d| d.sources.iter().map(|h| hard_pointer(*h))));
     refs.extend([hard_pointer(0), hard_pointer(style)]);
+    let seed = common.handle.value();
+    // A million nodes or more go to the file beside the drawing, which the
+    // record names by its handle.
+    let in_file = grid.columns.iter().map(|c| c.nodes.len()).sum::<usize>() >= super::super::grid::FILE_NODES;
     let mut strings = vec![String::new(), String::new()];
     strings.extend(definitions.iter().flat_map(|d| d.texts.iter().cloned()));
-    strings.extend([props.name.clone(), props.description.clone(), String::new()]);
-    let seed = common.handle.value();
+    strings.extend([props.name.clone(), props.description.clone(), if in_file { format!("_{seed:x}.grs") } else { String::new() }]);
     put_entity(
         doc,
         "AECC_GRID_SURFACE",
@@ -338,6 +341,11 @@ fn write_grid(doc: &mut CadDocument, props: &SurfaceProperties, definitions: &[T
             w.write_bit(false);
             for v in [grid.origin.x, grid.origin.y, grid.spacing.x, grid.spacing.y, grid.orientation] {
                 w.write_bit_double(v);
+            }
+            if in_file {
+                w.write_bit(false);
+                w.write_bit_short(VERSION);
+                return;
             }
             w.write_bit_long(29);
             w.write_bit_long(37);

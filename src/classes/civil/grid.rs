@@ -228,6 +228,52 @@ fn head<'a>(data: &'a [u8], start: usize, end: usize) -> Option<(Bits<'a>, Vecto
     Some((bits, origin, spacing, orientation))
 }
 
+/// Grids of this many nodes or more are kept in a file beside the drawing.
+pub const FILE_NODES: usize = 1_000_000;
+
+/// The member of a grid's file (zip it as the archive's one member): the
+/// layout the module header gives, then 12 zero bytes.
+pub fn grid_file_member(grid: &GridSurface) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(b"GRS01");
+    out.extend_from_slice(&[0; 40]);
+    out.extend_from_slice(&grid.build_options.flags.to_le_bytes());
+    out.extend_from_slice(&grid.build_options.minimum.to_le_bytes());
+    out.extend_from_slice(&grid.build_options.maximum.to_le_bytes());
+    for v in [grid.columns.len() as i32, grid.first_column, grid.rows as i32, grid.first_row] {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    let (lo, hi) = grid.elevation_range().unwrap_or((f64::INFINITY, f64::NEG_INFINITY));
+    out.extend_from_slice(&lo.to_le_bytes());
+    out.extend_from_slice(&hi.to_le_bytes());
+    out.extend_from_slice(&(grid.nodes().count() as i32).to_le_bytes());
+    out.extend_from_slice(&(grid.cells().count() as i32).to_le_bytes());
+    for c in &grid.columns {
+        out.extend_from_slice(&c.first_row.to_le_bytes());
+    }
+    let mut at = 0i32;
+    out.extend_from_slice(&at.to_le_bytes());
+    for c in &grid.columns {
+        at += c.nodes.len() as i32;
+        out.extend_from_slice(&at.to_le_bytes());
+    }
+    for (k, c) in grid.columns.iter().enumerate() {
+        let i = grid.first_column + k as i32;
+        for (n, z) in c.nodes.iter().enumerate() {
+            let flags = match z {
+                None => NODE_HOLE,
+                Some(_) if grid.is_cell(i, c.first_row + n as i32) => NODE_CELL,
+                Some(_) => NODE_VALUE,
+            };
+            out.extend_from_slice(&z.unwrap_or(0.0).to_le_bytes());
+            out.extend_from_slice(&flags.to_le_bytes());
+            out.extend_from_slice(&(-1i32).to_le_bytes());
+        }
+    }
+    out.extend_from_slice(&[0; 12]);
+    out
+}
+
 /// `true` when the grid's nodes are kept in a file beside the drawing.
 pub(super) fn in_file(data: &[u8], start: usize, end: usize) -> bool {
     head(data, start, end).is_some_and(|(bits, ..)| bits.remaining() < 32)
