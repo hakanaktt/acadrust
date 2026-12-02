@@ -24,6 +24,24 @@
 //! BL 0, BL 0, 3 bits 100, BS 0x04BE
 //! ```
 //!
+//! A grid of a million nodes or more is kept in a file beside the drawing
+//! (`<drawing name><suffix>`, the suffix `_<handle>.grs` the record's last
+//! string): the record then ends after the orientation with 3 bits 000 and
+//! RS 0x04BE, and the file is a zip archive of one member that holds the
+//! rest little-endian:
+//!
+//! ```text
+//! "GRS01", 40 zero bytes, RL flags, RD minimum, RD maximum (the build
+//! options' elevation limits), RL columns, RL first column, RL rows,
+//! RL first row, RD minimum elevation, RD maximum elevation, RL nodes with
+//! an elevation, RL complete cells, columns x RL the column's first row,
+//! columns + 1 x RL node offsets, per node RD elevation, RL flags, RL -1
+//! ```
+//!
+//! Recorded 2026-12-02 on DEM grids of 300², 700², 720², 740², 900² and
+//! 999 x 1001 nodes (in the drawing) and 1000², 1500² and 5485 x 4838
+//! (in the file).
+//!
 //! Node `k` of column `c` sits at grid index `(first column + c, the
 //! column's first row + k)`; its plan position is the origin plus the index
 //! times the spacing, turned by the orientation about the origin. Node
@@ -195,7 +213,9 @@ pub(super) fn definitions(bits: &mut Bits) -> Option<Definitions> {
     Some(Definitions { list: Vec::new(), auto_rebuild: false, ranges })
 }
 
-pub(super) fn find(data: &[u8], start: usize, end: usize) -> Option<GridSurface> {
+/// The record up to the grid's orientation: the bits there, the origin,
+/// the spacing and the orientation.
+fn head<'a>(data: &'a [u8], start: usize, end: usize) -> Option<(Bits<'a>, Vector2, Vector2, f64)> {
     let mut bits = Bits::new(data, tin::definitions_at(data, start, end)?, end);
     definitions(&mut bits)?;
     (bits.raw_long()? == -1).then_some(())?;
@@ -205,6 +225,61 @@ pub(super) fn find(data: &[u8], start: usize, end: usize) -> Option<GridSurface>
     let origin = Vector2::new(bits.bit_double()?, bits.bit_double()?);
     let spacing = Vector2::new(bits.bit_double()?, bits.bit_double()?);
     let orientation = bits.bit_double()?;
+    Some((bits, origin, spacing, orientation))
+}
+
+/// `true` when the grid's nodes are kept in a file beside the drawing.
+pub(super) fn in_file(data: &[u8], start: usize, end: usize) -> bool {
+    head(data, start, end).is_some_and(|(bits, ..)| bits.remaining() < 32)
+}
+
+/// A grid kept in a file: the record's placement and the file member's
+/// nodes (`grs`, the member unzipped).
+pub(super) fn from_file(data: &[u8], start: usize, end: usize, grs: &[u8]) -> Option<GridSurface> {
+    let (bits, origin, spacing, orientation) = head(data, start, end)?;
+    (bits.remaining() < 32 && grs.get(..5)? == b"GRS01").then_some(())?;
+    let mut at = 45;
+    let mut long = || -> Option<i32> {
+        let v = i32::from_le_bytes(grs.get(at..at + 4)?.try_into().ok()?);
+        at += 4;
+        Some(v)
+    };
+    let flags = long()?;
+    let double = |at: usize| -> Option<f64> { Some(f64::from_le_bytes(grs.get(at..at + 8)?.try_into().ok()?)) };
+    let build_options = ElevationLimits { flags, minimum: double(49)?, maximum: double(57)? };
+    let mut at = 65;
+    let mut long = || -> Option<i32> {
+        let v = i32::from_le_bytes(grs.get(at..at + 4)?.try_into().ok()?);
+        at += 4;
+        Some(v)
+    };
+    let count = usize::try_from(long()?).ok()?;
+    let first_column = long()?;
+    let rows = u32::try_from(long()?).ok()?;
+    let first_row = long()?;
+    let mut at = 105;
+    let table = |n: usize, at: &mut usize| -> Option<Vec<i32>> {
+        let bytes = grs.get(*at..*at + n.checked_mul(4)?)?;
+        *at += n * 4;
+        Some(bytes.chunks_exact(4).map(|b| i32::from_le_bytes(b.try_into().unwrap())).collect())
+    };
+    let starts = table(count, &mut at)?;
+    let offsets: Vec<usize> = table(count + 1, &mut at)?.into_iter().map(usize::try_from).collect::<Result<_, _>>().ok()?;
+    let total = *offsets.last()?;
+    (offsets.windows(2).all(|w| w[0] <= w[1]) && grs.len() >= at + total.checked_mul(16)?).then_some(())?;
+    let nodes: Vec<Option<f64>> = grs[at..at + total * 16]
+        .chunks_exact(16)
+        .map(|n| {
+            let z = f64::from_le_bytes(n[0..8].try_into().unwrap());
+            (i32::from_le_bytes(n[8..12].try_into().unwrap()) & 1 == 1).then_some(z)
+        })
+        .collect();
+    let columns = starts.iter().enumerate().map(|(c, &first_row)| GridColumn { first_row, nodes: nodes[offsets[c]..offsets[c + 1]].to_vec() }).collect();
+    Some(GridSurface { origin, spacing, orientation, first_column, first_row, rows, columns, stored: [0.0; 3], build_options })
+}
+
+pub(super) fn find(data: &[u8], start: usize, end: usize) -> Option<GridSurface> {
+    let (mut bits, origin, spacing, orientation) = head(data, start, end)?;
     (bits.bit_long()? == 29 && bits.bit_long()? == 37).then_some(())?;
     for c in GRID_MARK.bytes() {
         (bits.bit()? == (c == b'1')).then_some(())?;
