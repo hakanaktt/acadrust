@@ -204,6 +204,21 @@ pub fn command_surface_style(doc: &CadDocument, command: &str) -> Option<Handle>
     }
 }
 
+/// The object layer the drawing's settings give a class of objects
+/// (`AeccDbSurfaceTin`, `AeccDbSurfaceGrid`, ...): the first layer name of
+/// the class node (`AECC_CLASS_NODE`, texts: the class, the layer between
+/// empty texts, the label layer, the class again). `None` when the
+/// drawing has no node for the class.
+pub fn object_layer(doc: &CadDocument, class: &str) -> Option<String> {
+    doc.objects.values().find_map(|o| match o {
+        crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_CLASS_NODE" => {
+            let texts = a.decode().strings;
+            (texts.first().map(String::as_str) == Some(class)).then(|| texts.into_iter().skip(1).find(|t| !t.is_empty() && t != class))?
+        }
+        _ => None,
+    })
+}
+
 /// What a new surface shows besides its geometry.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SurfaceProperties {
