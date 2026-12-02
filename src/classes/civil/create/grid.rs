@@ -48,7 +48,13 @@ pub fn add_dem_grid_surface(doc: &mut CadDocument, props: &SurfaceProperties, pa
         return Err(invalid("the DEM holds no elevations"));
     }
     let dem = definition(TinOperation::DemFile { file_time, stored: Some(DEM_VALUE), options: 0b100 }, vec![path.to_string()], Vec::new());
-    // The command leaves out the nodes its limits exclude.
+    write_grid(doc, props, &[dem], &dem_grid(doc, grid))
+}
+
+/// The grid a DEM surface keeps: the nodes the command's elevation limits
+/// exclude left out, the limits in its build options. A grid kept in the
+/// file beside the drawing is written from this.
+pub fn dem_grid(doc: &CadDocument, grid: &GridSurface) -> GridSurface {
     let limits = super::points::command_elevation_limits(doc, "AeccCreateSurfaceGridFromDEM");
     let columns = grid
         .columns
@@ -61,8 +67,7 @@ pub fn add_dem_grid_surface(doc: &mut CadDocument, props: &SurfaceProperties, pa
             }
         })
         .collect();
-    let grid = GridSurface { stored: [0.0; 3], build_options: limits, columns, ..grid.clone() };
-    write_grid(doc, props, &[dem], &grid)
+    GridSurface { stored: [0.0; 3], build_options: limits, columns, ..grid.clone() }
 }
 
 /// The surface (TIN or grid) at `h` as a TIN.
