@@ -1578,21 +1578,31 @@ section after the stamp in the design form's layout — `BL 7` (0x47 for a
 range), `BD start, BD end, BD 30, BD offset, BD 0`, `3 x BS 0`, the 10
 criteria bits, then the chain: `BL n` and n fixed-tangent records (the
 design grammar's tangent form, ids `1..n`, each record's `previous`/`next`
-its neighbours, `2RD start, 2RD end` chaining end to start — n points,
-n - 1 records). The application's own records keep this section
-(Assembly-2a's "Centerline EG": 324 records for 325 points) and the writer
-reproduces it bit for bit: written from the chain the decoder reads of
-the application's record, the section from the kind word after the
-138-bit stamp to the entries' last bit equals the recorded one (the
-stamp slot keeps the crate's own 63 zero bits, `BD 2`, 9 bits — the
-application's records vary inside the 138-bit slot). The chain's
-elevations are RECORDED data, not computed ones — of that record's 325
-points only 44 match a fresh `TinSurface.FindElevationAtXY` bit-exact
-(live-verified 2026-11-30, worst delta 2.13e-3 ft) — so a written chain
-round-trips through the reader's `profile_surface_chain` bit-exact. Two
-or more points with increasing stations; the writer refuses chains the
-record's grammar would refuse (a point short of two, non-finite or
-out-of-bounds values, non-ascending stations).
+the neighbours it shares its points with, `2RD start, 2RD end` chaining
+end to start — n points, n - 1 records). The application's own records
+keep this section (Assembly-2a's "Centerline EG": 324 records for 325
+points) and the writer reproduces it bit for bit: written from the chain
+the decoder reads of the application's record, the section from the kind
+word after the 138-bit stamp to the entries' last bit equals the
+recorded one (the stamp slot keeps the crate's own 63 zero bits, `BD 2`,
+9 bits — the application's records vary inside the 138-bit slot). The
+chain's elevations are RECORDED data, not computed ones — of that
+record's 325 points only 44 match a fresh `TinSurface.FindElevationAtXY`
+bit-exact (live-verified 2026-11-30, worst delta 2.13e-3 ft) — so a
+written chain round-trips through the reader's `profile_surface_chain`
+bit-exact. Two or more points whose stations do not fall; the writer
+refuses chains the record's grammar would refuse (a point short of two,
+non-finite or out-of-bounds values, falling stations).
+
+A pair of equal stations in `chain` is a resampled joint and writes the
+application's kind-5 offset-sampled form (`BL 5`; Profile-6C's "EG -
+Surface - -25.000 (4)": 137 records, 13 joints, 151 points): the joint
+takes no record of its own — the next record starts at the landing (the
+second point's elevation), and the link words break at the joint the way
+the application's own records break them. A decoded kind-5 record reads
+back through the chain with the landings as points, so a written chain
+round-trips bit-exact. A joint may not lead the chain, end it, or meet
+another joint (each landing starts and ends a record).
 
 ### Offset profiles
 

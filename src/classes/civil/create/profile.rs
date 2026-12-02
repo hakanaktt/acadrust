@@ -382,7 +382,8 @@ fn write_profile(doc: &mut CadDocument, common: EntityCommon, name: &str, parts:
 /// first two `BD` before the entities (0 otherwise; OS01, OS02). With a
 /// chain in `sampled` the record holds the sampled station/elevation
 /// chain (see [`add_surface_profile_with_chain`]): the same stamp,
-/// then `BL 7`, `BD start, BD end, BD 30, BD offset, BD 0`, `3 x BS 0`,
+/// then `BL 7` (5 with resampled joints, 0x47 off the alignment's range),
+/// `BD start, BD end, BD 30, BD offset, BD 0`, `3 x BS 0`,
 /// the 10 criteria bits and the chain's entries, and the same zero
 /// identifier and tail after them.
 #[allow(clippy::too_many_arguments)]
@@ -486,8 +487,13 @@ fn write_profile_of(doc: &mut CadDocument, common: EntityCommon, name: &str, par
                 }
                 // The sampled chain (Assembly-2a's "Centerline EG", the
                 // application's whole-range record): the section's header
-                // like a design profile's, then the chain's entries.
-                write_sampled_section(w, if s.whole { 7 } else { 0x47 }, s.range, s.offset, s.chain);
+                // like a design profile's, then the chain's entries. A
+                // chain with resampled joints (equal stations — the
+                // landing of each is the next record's start) is the
+                // application's kind-5 offset-sampled form; a clean chain
+                // is kind 7 whole (0x47 for stations off the alignment's).
+                let joints = s.chain.windows(2).any(|w| w[0].x == w[1].x);
+                write_sampled_section(w, if joints { 5 } else if s.whole { 7 } else { 0x47 }, s.range, s.offset, s.chain);
                 bits(w, "10");
                 w.write_bytes(&[0; 16]);
                 bits(w, TAIL_BITS);
@@ -703,10 +709,11 @@ fn write_tail(w: &mut DwgMergedWriter, offset: Option<&OffsetTail>) {
     bits(w, END);
 }
 
-/// The kind-7 section of a sampled chain, from the kind word on: `BL kind`
-/// (7 whole-range, 0x47 otherwise), `BD start, BD end, BD 30, BD offset,
-/// BD 0`, `3 x BS 0`, the 10 criteria bits (the design form's) and the
-/// chain's entries (see [`write_sampled_chain`]).
+/// The kind-7 and kind-5 section of a sampled chain, from the kind word
+/// on: `BL kind` (7 whole-range without joints, 0x47 otherwise, 5 with
+/// resampled joints), `BD start, BD end, BD 30, BD offset, BD 0`,
+/// `3 x BS 0`, the 10 criteria bits (the design form's) and the chain's
+/// entries (see [`write_sampled_chain`]).
 fn write_sampled_section(w: &mut DwgMergedWriter, kind: i32, range: (f64, f64), offset: f64, chain: &[Vector2]) {
     w.write_bit_long(kind);
     for v in [range.0, range.1, 30.0, offset, 0.0] {
@@ -721,21 +728,32 @@ fn write_sampled_section(w: &mut DwgMergedWriter, kind: i32, range: (f64, f64), 
 
 /// The entries of a sampled station/elevation chain: the count word, then
 /// one fixed tangent of the design grammar per pair of neighbouring points
-/// (the 11-bit prefix 2, the 23-bit header `0x08 << 13`, `BL` constraint 0
-/// and ids `1..n` with each record's `previous`/`next` its neighbours,
-/// `2RD start, 2RD end`, 4 zero bits), chaining end to start — the form
-/// the application's records keep (Assembly-2a's "Centerline EG": 324
-/// records for 325 points) and [`super::super::profile::surface_chain`]
-/// reads. Written straight from the points, no per-record copies.
+/// with a station between them (the 11-bit prefix 2, the 23-bit header
+/// `0x08 << 13`, `BL` constraint 0, the id and its link words, `2RD start,
+/// 2RD end`, 4 zero bits), chaining end to start — the form the
+/// application's records keep (Assembly-2a's "Centerline EG": 324 records
+/// for 325 points) and [`super::super::profile::surface_chain`] reads. A
+/// pair of equal stations is a resampled joint of the kind-5 form: no
+/// record of its own, the next record starts at the landing, and the link
+/// words break there (the application's own records link by shared
+/// points: twelve of the thirteen joints of Profile-6C's record break,
+/// the links across the thirteenth — an elevation step of 6.4e-5 ft —
+/// survive, below every other joint's step). Written straight from the
+/// points, no per-record copies.
 fn write_sampled_chain(w: &mut DwgMergedWriter, chain: &[Vector2]) {
-    w.write_bit_long(chain.len() as i32 - 1);
-    for (i, pair) in chain.windows(2).enumerate() {
-        let id = i as i32 + 1;
+    let records: Vec<usize> = (0..chain.len() - 1).filter(|i| chain[*i].x < chain[*i + 1].x).collect();
+    w.write_bit_long(records.len() as i32);
+    for (written, i) in records.iter().enumerate() {
+        let id = written as i32 + 1;
+        // The link words name the neighbours a record shares its points
+        // with; a joint's landing starts a new run.
+        let previous = if written > 0 && *i - records[written - 1] == 1 { id - 1 } else { 0 };
+        let next = if written + 1 < records.len() && records[written + 1] == *i + 1 { id + 1 } else { 0 };
         bits(w, &format!("{:011b}{:023b}", 2, 0x08 << 13));
-        for v in [0, id, id - 1, if id == chain.len() as i32 - 1 { 0 } else { id + 1 }] {
+        for v in [0, id, previous, next] {
             w.write_bit_long(v);
         }
-        for p in pair {
+        for p in [chain[*i], chain[*i + 1]] {
             w.write_raw_double(p.x);
             w.write_raw_double(p.y);
         }
@@ -942,10 +960,17 @@ pub fn add_surface_profile(doc: &mut CadDocument, alignment: Handle, surface: Ha
 /// Assembly-2a's "Centerline EG" 325 chain points only 44 match a fresh
 /// `TinSurface.FindElevationAtXY` bit-exact, live-verified 2026-11-30), so
 /// a chain is data like any other and round-trips bit-exact through
-/// [`super::super::profile::surface_chain`]. Two or more points with
-/// increasing stations; each record chains end to start (n points, n - 1
-/// tangent records, ids `1..n - 1`). Listed without an anchor like
-/// [`add_surface_profile`].
+/// [`super::super::profile::surface_chain`]. Two or more points whose
+/// stations do not fall; a chain without equal stations writes the kind-7
+/// whole record (n points, n - 1 tangent records chaining end to start,
+/// ids `1..n - 1`), and a chain with equal stations writes the kind-5
+/// offset-sampled record: each equal-station pair is a resampled joint
+/// (the next point is the landing's elevation, the next record's start)
+/// and joins the records without one of its own — the form the
+/// application's own offset profiles keep (Profile-6C's "EG - Surface -
+/// -25.000": 137 records, 13 joints, 151 points, read back by
+/// [`super::super::profile::surface_chain`]). Listed without an anchor
+/// like [`add_surface_profile`].
 #[allow(clippy::too_many_arguments)]
 pub fn add_surface_profile_with_chain(doc: &mut CadDocument, alignment: Handle, surface: Handle, name: &str, offset: f64, range: Option<(f64, f64)>, chain: &[Vector2], layer: Option<&str>) -> Result<Handle, DxfError> {
     if name.is_empty() || !offset.is_finite() {
@@ -959,8 +984,18 @@ pub fn add_surface_profile_with_chain(doc: &mut CadDocument, alignment: Handle, 
     if !chain.is_empty() && (chain.len() < 2 || chain.len() > 100_000) {
         return Err(invalid("a sampled chain needs two or more points (fewer than 100000 records)"));
     }
-    if chain.iter().any(|p| !p.x.is_finite() || !p.y.is_finite() || p.x.abs() >= 1e9 || p.y.abs() >= 1e9) || chain.windows(2).any(|w| w[1].x <= w[0].x) {
-        return Err(invalid("the chain's points must be finite with increasing stations"));
+    if chain.iter().any(|p| !p.x.is_finite() || !p.y.is_finite() || p.x.abs() >= 1e9 || p.y.abs() >= 1e9) || chain.windows(2).any(|w| w[1].x < w[0].x) {
+        return Err(invalid("the chain's points must be finite and their stations must not fall"));
+    }
+    // A joint's landing starts the next record, so a jump may neither
+    // lead the chain, nor end it, nor meet another jump (the point
+    // between two jumps would drop from the record).
+    if chain.windows(2).any(|w| w[0].x == w[1].x)
+        && (chain[0].x == chain[1].x
+            || chain.windows(3).any(|w| w[0].x == w[1].x && w[1].x == w[2].x)
+            || chain[chain.len() - 2].x == chain[chain.len() - 1].x)
+    {
+        return Err(invalid("a resampled joint needs a record before and after it (its landing is the next record's start)"));
     }
     let (written, before) = rewritable(doc, alignment, |h| identifier(doc, h)).ok_or_else(|| invalid("the alignment is not one this crate writes"))?;
     let length = super::alignment::length_of(&written.elements).ok_or_else(|| invalid("the alignment cannot be solved"))?;
@@ -1681,4 +1716,161 @@ fn the_captured_surface_profile_chain_section_writes_bit_exact() {
     let first = (0..written_bits).find(|i| bit(&written, *i) != bit(data, section_at + i));
     assert_eq!(first, None, "the recorded section re-emits bit-exact");
 }
+
+/// Bit-exactness of the kind-5 offset-sampled section: the section the
+/// emitter writes from the chain `surface_chain` decodes of Profile-6C's
+/// "EG - Surface - -25.000 (4)" equals the record's bits from the kind
+/// word after the 138-bit stamp to the entries' last bit, field by field —
+/// except two words. The application keeps records 29 and 30 linked
+/// across their resampled joint (an elevation step of 6.4e-5 ft, below
+/// every other joint of the record: 0.0074 ft and up — its pieces'
+/// tolerance, not recoverable from the chain's points), where the crate
+/// writes a run break; the two `BL` link words differ there (30 and 29
+/// against the crate's 0 and 0, which also shifts their bit widths). The
+/// kind word, the header (the -25 offset included) and all 137 records'
+/// prefixes, constraint and id words, coordinates and tails are bit-exact.
+#[test]
+fn the_captured_offset_sampled_chain_section_writes_bit_exact() {
+    use crate::classes::civil::bits::Bits;
+    let Some(dir) = std::env::var_os("ACADRUST_CIVIL_TUTORIALS_DIR") else { return };
+    let path = std::path::Path::new(&dir).join("Profile-6C.dwg");
+    let doc = crate::io::dwg::DwgReader::from_file(&path).unwrap().read().unwrap();
+    let arch = doc
+        .entities()
+        .find_map(|e| match e {
+            crate::entities::EntityType::Extended(x) if x.common.handle.value() == 0x1dc1 => match &x.data {
+                crate::entities::ExtendedEntityData::Arch(a) => Some(a.clone()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("Profile-6C carries the offset-sampled profile 0x1dc1");
+    let (data, start, end) = arch.main_stream().unwrap();
+    let chain = crate::classes::civil::profile::surface_chain(data, start, end).unwrap();
+    assert_eq!(chain.len(), 151, "137 records, 13 resampled joints");
+    let bit = |buf: &[u8], i: usize| (buf[i / 8] >> (7 - i % 8)) & 1;
+
+    // The recorded header (kind 5, the -25 offset) and record walk.
+    let mut bits = Bits::new(data, start, end);
+    crate::classes::civil::alignment::class_keys(&mut bits).unwrap();
+    bits.skip(138).unwrap();
+    let section_at = bits.pos;
+    let kind = bits.bit_long().unwrap();
+    assert_eq!(kind, 5);
+    let range = [bits.bit_double().unwrap(), bits.bit_double().unwrap()];
+    for _ in 0..3 {
+        bits.bit_double().unwrap();
+    }
+    for _ in 0..3 {
+        bits.bit_short().unwrap();
+    }
+    bits.pos += 10;
+    let recorded = bits.bit_long().unwrap() as usize;
+    assert_eq!(recorded, 137);
+    // Per record: the 34 header bits, the four link words' values, the
+    // 256 coordinate bits and the 4-bit tail.
+    let mut links = Vec::new();
+    let mut vendor_at = Vec::new();
+    let mut vendor_link_spans = Vec::new();
+    for _ in 0..recorded {
+        vendor_at.push(bits.pos - section_at);
+        bits.pos += 11 + 23;
+        let before = bits.pos;
+        links.push([bits.bit_long().unwrap(), bits.bit_long().unwrap(), bits.bit_long().unwrap(), bits.bit_long().unwrap()]);
+        vendor_link_spans.push(bits.pos - before);
+        bits.pos += 256 + 4;
+    }
+
+    // The emitter from the decoded chain and the recorded header values.
+    let mut w = DwgMergedWriter::new(crate::io::dwg::DwgVersion::from_dxf_version(crate::types::DxfVersion::AC1032).unwrap(), crate::types::DxfVersion::AC1032);
+    write_sampled_section(&mut w, kind, (range[0], range[1]), -25.0, &chain.iter().map(|p| p.point).collect::<Vec<_>>());
+    let written = w.main().to_bytes_snapshot();
+    let written_bits = w.main().position_in_bits() as usize;
+
+    // The written walk, with its own record layout (the two divergent
+    // link words change the bit widths).
+    let mut mine = Bits::new(&written, 0, written_bits);
+    assert_eq!(mine.bit_long().unwrap(), 5, "the kind word");
+    assert_eq!(mine.bit_double().unwrap(), range[0]);
+    assert_eq!(mine.bit_double().unwrap(), range[1]);
+    for _ in 0..3 {
+        mine.bit_double().unwrap();
+    }
+    for _ in 0..3 {
+        mine.bit_short().unwrap();
+    }
+    mine.pos += 10;
+    assert_eq!(mine.bit_long().unwrap() as usize, recorded);
+    // Per record on the written side: its start, its link words' values
+    // and the bits they take.
+    let mut starts = Vec::new();
+    let mut got_links = Vec::new();
+    let mut link_spans = Vec::new();
+    for _ in 0..recorded {
+        starts.push(mine.pos);
+        mine.pos += 11 + 23;
+        let before = mine.pos;
+        got_links.push([mine.bit_long().unwrap(), mine.bit_long().unwrap(), mine.bit_long().unwrap(), mine.bit_long().unwrap()]);
+        link_spans.push(mine.pos - before);
+        mine.pos += 256 + 4;
+    }
+    assert_eq!(written_bits - starts[0], mine.pos - starts[0], "the walk ends at the entries' last bit");
+
+    // Every field but the four link words: bit-exact against the record.
+    let mut differing = 0;
+    for i in 0..recorded {
+        let mine_at = starts[i];
+        let want_at = section_at + vendor_at[i];
+        for k in 0..34 {
+            assert_eq!(bit(&written, mine_at + k), bit(data, want_at + k), "record {} prefix/header", i + 1);
+        }
+        for k in 0..256 + 4 {
+            assert_eq!(
+                bit(&written, mine_at + 34 + link_spans[i] + k),
+                bit(data, want_at + 34 + vendor_link_spans[i] + k),
+                "record {} coordinates/tail",
+                i + 1
+            );
+        }
+        if got_links[i] != links[i] {
+            differing += 1;
+        }
+    }
+    assert_eq!(differing, 2, "only the two link words at the sub-tolerance joint differ");
+    assert_eq!((got_links[28], links[28]), ([0, 29, 28, 0], [0, 29, 28, 30]), "record 29's next: the record breaks the run, the application links across");
+    assert_eq!((got_links[29], links[29]), ([0, 30, 0, 31], [0, 30, 29, 31]), "record 30's previous: the same joint from the other side");
+}
+
+/// The kind word keys the form: the same record bytes with the kind word
+/// flipped from 5 to 7 refuse (a joint breaks the kind-7 chain rule).
+#[test]
+fn the_offset_form_is_keyed_on_the_kind_word() {
+    use crate::classes::civil::bits::Bits;
+    let Some(dir) = std::env::var_os("ACADRUST_CIVIL_TUTORIALS_DIR") else { return };
+    let path = std::path::Path::new(&dir).join("Profile-6C.dwg");
+    let doc = crate::io::dwg::DwgReader::from_file(&path).unwrap().read().unwrap();
+    let arch = doc
+        .entities()
+        .find_map(|e| match e {
+            crate::entities::EntityType::Extended(x) if x.common.handle.value() == 0x1dc1 => match &x.data {
+                crate::entities::ExtendedEntityData::Arch(a) => Some(a.clone()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("Profile-6C carries the offset-sampled profile 0x1dc1");
+    let (data, start, end) = arch.main_stream().unwrap();
+    assert_eq!(crate::classes::civil::profile::surface_chain(data, start, end).map_or(0, |c| c.len()), 151);
+
+    // Where the kind word sits: `BL 5` writes `01 00000101`; the flipped
+    // bit turns it into `BL 7`.
+    let mut bits = Bits::new(data, start, end);
+    crate::classes::civil::alignment::class_keys(&mut bits).unwrap();
+    bits.skip(138).unwrap();
+    let kind_at = bits.pos;
+    let mut flipped = data.to_vec();
+    flipped[(kind_at + 8) / 8] ^= 1 << (7 - (kind_at + 8) % 8);
+    assert_eq!(crate::classes::civil::profile::surface_chain(&flipped, start, end), None, "kind 7 refuses the joints");
+}
+
 

@@ -1056,10 +1056,10 @@ fn run_pvis(segments: &[Segment]) -> Vec<Pvi> {
 }
 
 /// The sampled station/elevation chain a surface profile stores, from its
-/// kind-7 section:
+/// kind-7 or kind-5 section:
 ///
 /// ```text
-/// class keys (see `alignment::class_keys`), 138-bit stamp, `BL 7`,
+/// class keys (see `alignment::class_keys`), 138-bit stamp, `BL kind`,
 /// 5 x BD, 3 x BS, 10 bits, `BL n`, n entity records
 /// ```
 ///
@@ -1067,26 +1067,40 @@ fn run_pvis(segments: &[Segment]) -> Vec<Pvi> {
 /// record (the crate's own write `63 zero bits, BD 2, 9 bits 011011010`;
 /// the application's vary inside the slot — a raw `BD`, or a short code
 /// with 64 raw bits — and across the corpus's 343 profile records the
-/// section always sits 138 bits after the keys). The records are the
-/// design grammar's fixed tangents (11-bit prefix 2, 23-bit header, the
-/// four `BL`s, `2RD start, 2RD end`, 4 bits) chaining end to start: each
-/// record's end is the next record's start bit-exact, the ids run `1..n`
-/// (each record's `previous`/`next` its neighbours), and the stations
-/// ascend. The chain's points are the first record's start and every
-/// record's end — n records, n+1 points (Assembly-2a's "Centerline EG":
-/// 324 records, 325 points, matching the application's
-/// `Profile.Entities`/`Profile.PVIs` counts).
+/// section always sits 138 bits after the keys). The fourth `BD` is the
+/// offset the chain samples at (0 on an alignment's own profile, -25 on
+/// Profile-6C's "EG - Surface - -25.000"). The records are the design
+/// grammar's fixed tangents (11-bit prefix 2, 23-bit header, the four
+/// `BL`s, `2RD start, 2RD end`, 4 bits).
 ///
-/// `None` outside this form: a kind other than 7 (0 design, 5 the
-/// offset-sampled profiles, 0x102 the 2027 offset profiles), a record the
-/// entity grammar refuses, or a list that does not chain (the corpus's
-/// kind-5 sampled profiles chain with gaps; the intersection-quadrant
-/// records keep another schema — neither reads here).
+/// Kind 7 (the whole sampled record, "Centerline EG": 324 records, 325
+/// points, matching the application's `Profile.Entities`/`Profile.PVIs`
+/// counts) chains end to start: each record's end is the next record's
+/// start bit-exact, the ids run `1..n` with each record's
+/// `previous`/`next` its neighbours, and the stations ascend strictly.
+///
+/// Kind 5 (the offset-sampled record, Profile-6C's "EG - Surface -
+/// -25.000": 137 records) is sampled in pieces: where resampling breaks
+/// the surface walk the next record restarts at the same station with a
+/// new elevation (13 joints in the sample, elevation steps of 6.4e-5 to
+/// 0.49 ft; twelve break the entity links, one stays linked across, so
+/// the links are not the form's key — the kind word and the joints are).
+/// The chain reads as every recorded coordinate in order: the first
+/// record's start, each record's end, and at a joint the landing (the
+/// next record's start) before it — 137 records, 13 joints, 151 points.
+///
+/// `None` outside these forms: a kind other than 7 or 5 (0 design, 0x102
+/// the 2027 offset profiles), a record the entity grammar refuses, a kind
+/// 7 list that does not chain, or a kind 5 list whose stations fall or
+/// whose joints move along the station axis (the intersection-quadrant
+/// records keep another schema; none reads here).
 pub(super) fn surface_chain(data: &[u8], start: usize, end: usize) -> Option<Vec<Pvi>> {
     let mut bits = Bits::new(data, start, end);
     super::alignment::class_keys(&mut bits)?;
     bits.skip(138)?;
-    (bits.bit_long()? == 7).then_some(())?;
+    let kind = bits.bit_long()?;
+    (kind == 7 || kind == 5).then_some(())?;
+    let piecewise = kind == 5;
     for _ in 0..5 {
         bits.bit_double()?;
     }
@@ -1096,19 +1110,33 @@ pub(super) fn surface_chain(data: &[u8], start: usize, end: usize) -> Option<Vec
     bits.pos += 10;
     let (records, _) = record_list_at(data, bits.pos, end)?;
     let mut points: Vec<Pvi> = Vec::with_capacity(records.len() + 1);
-    let mut previous = None;
+    let mut previous: Option<Vector2> = None;
     for record in &records {
         let Entity::Tangent(a, b) = record.entity else { return None };
         (record.code == (2, 0)).then_some(())?;
+        // A record runs forward; a kind 5 joint either continues the walk
+        // bit-exact or restarts it at the same station (the resampled
+        // joint's landing is recorded data and joins the chain).
+        (a.x < b.x).then_some(())?;
         if let Some(before) = previous {
-            (before == a).then_some(())?;
+            if before == a {
+                // Bit-exact: the end already in the chain starts this record.
+            } else if piecewise && before.x == a.x {
+                points.push(Pvi { point: a, curve_length: 0.0 });
+            } else {
+                return None;
+            }
         } else {
             points.push(Pvi { point: a, curve_length: 0.0 });
         }
         points.push(Pvi { point: b, curve_length: 0.0 });
         previous = Some(b);
     }
-    points.windows(2).all(|w| w[0].point.x < w[1].point.x).then_some(())?;
+    if piecewise {
+        points.windows(2).all(|w| w[0].point.x <= w[1].point.x).then_some(())?;
+    } else {
+        points.windows(2).all(|w| w[0].point.x < w[1].point.x).then_some(())?;
+    }
     Some(points)
 }
 

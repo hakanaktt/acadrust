@@ -9,7 +9,10 @@
 //! The kind-7 section the writer emits is the recorded record's bit for
 //! bit (the capture test in `create/profile.rs` pins all 110750 bits of
 //! Assembly-2a's "Centerline EG" section, from the kind word after the
-//! 138-bit stamp to the entries' last bit).
+//! 138-bit stamp to the entries' last bit). A chain with resampled joints
+//! (equal stations) writes the application's kind-5 offset-sampled form;
+//! its section pins the same way, save the two link words at the one
+//! sub-tolerance joint the application keeps linked across.
 
 use acadrust::classes::arch::ArchEntityData;
 use acadrust::classes::civil::{add_alignment, add_surface_profile, add_surface_profile_with_chain, add_tin_surface, ensure_civil};
@@ -159,6 +162,92 @@ fn the_captured_chain_round_trips_through_the_writer() {
     let elevations: f64 = read.iter().map(|p| p.point.y).sum();
     assert_eq!(stations, 283043.85668402386);
     assert_eq!(elevations, 34067.12996124381);
+}
+
+/// A chain with resampled joints writes the kind-5 offset-sampled form
+/// and reads back bit-exact: each equal-station pair is a joint, the
+/// landing joins the records without a record of its own, and the joints
+/// come back as the same equal-station pairs.
+#[test]
+fn a_chain_with_resampled_joints_round_trips_bit_exact() {
+    let (mut doc, al, s) = drawing_with_alignment_and_surface();
+    let v = Vector2::new;
+    // Two joints (one step down, one step up), otherwise ascending.
+    let chain = [
+        v(0.0, 10.5),
+        v(3.2719, 11.125),
+        v(8.75, 10.875),
+        v(8.75, 10.25),
+        v(14.125, 10.75),
+        v(14.125, 11.375),
+        v(21.5, 12.0625),
+        v(30.0, 11.8125),
+    ];
+    let eg = add_surface_profile_with_chain(&mut doc, al, s, "EG left", -25.0, None, &chain, None).unwrap();
+    let back = roundtrip(&doc, "joints");
+    let read = arch(&back, eg).profile_surface_chain();
+    assert_eq!(read.len(), chain.len(), "the landings come back as points");
+    for (got, want) in read.iter().zip(&chain) {
+        assert_eq!((got.point.x.to_bits(), got.point.y.to_bits()), (want.x.to_bits(), want.y.to_bits()));
+        assert_eq!(got.curve_length, 0.0);
+    }
+    assert_eq!(read.windows(2).filter(|w| w[0].point.x == w[1].point.x).count(), 2, "the joints");
+    // The jointed record also walks the design grammar run by run (a
+    // chain's tangents are the design records — the sampled section is
+    // the typed read).
+    assert!(!arch(&back, eg).profile_pieces().is_empty());
+    assert_eq!(arch(&back, eg).profile_name().as_deref(), Some("EG left"));
+}
+
+/// The joints the writer refuses: a joint cannot lead the chain (its
+/// landing starts the first record), cannot end it (no record after the
+/// landing) and cannot meet another joint (the point between them would
+/// drop from the record).
+#[test]
+fn the_joint_writer_refuses_joints_without_records_around_them() {
+    let (mut doc, al, s) = drawing_with_alignment_and_surface();
+    let v = Vector2::new;
+    assert!(add_surface_profile_with_chain(&mut doc, al, s, "EG", 0.0, None, &[v(0.0, 1.0), v(0.0, 2.0)], None).is_err(), "a joint alone is no chain");
+    assert!(add_surface_profile_with_chain(&mut doc, al, s, "EG", 0.0, None, &[v(0.0, 1.0), v(0.0, 2.0), v(5.0, 3.0)], None).is_err(), "leading joint");
+    assert!(add_surface_profile_with_chain(&mut doc, al, s, "EG", 0.0, None, &[v(0.0, 1.0), v(5.0, 2.0), v(5.0, 3.0)], None).is_err(), "trailing joint");
+    assert!(add_surface_profile_with_chain(&mut doc, al, s, "EG", 0.0, None, &[v(0.0, 1.0), v(5.0, 2.0), v(5.0, 3.0), v(5.0, 4.0), v(10.0, 5.0)], None).is_err(), "double joint");
+    assert!(add_surface_profile_with_chain(&mut doc, al, s, "EG", 0.0, None, &[v(0.0, 1.0), v(5.0, 3.0), v(2.0, 2.0)], None).is_err(), "falling stations");
+}
+
+/// The captured kind-5 chain (Profile-6C's "EG - Surface - -25.000 (4)",
+/// 151 points over 137 records and 13 resampled joints) flows through the
+/// writer and reads back bit-exact.
+#[test]
+fn the_captured_offset_chain_round_trips_through_the_writer() {
+    // The application's tutorial drawing, from `ACADRUST_CIVIL_TUTORIALS_DIR`.
+    let Some(dir) = std::env::var_os("ACADRUST_CIVIL_TUTORIALS_DIR") else { return };
+    let path = std::path::Path::new(&dir).join("Profile-6C.dwg");
+    let source = DwgReader::from_file(&path).unwrap().read().unwrap();
+    let captured = source
+        .entities()
+        .find_map(|e| match e {
+            EntityType::Extended(x) if x.common.handle.value() == 0x1dc1 => match &x.data {
+                ExtendedEntityData::Arch(a) => Some(a.profile_surface_chain()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("Profile-6C carries the offset-sampled profile 0x1dc1");
+    assert_eq!(captured.len(), 151);
+
+    let (mut doc, al, s) = drawing_with_alignment_and_surface();
+    let points: Vec<Vector2> = captured.iter().map(|p| p.point).collect();
+    let eg = add_surface_profile_with_chain(&mut doc, al, s, "EG - Surface - -25.000", -25.0, None, &points, None).unwrap();
+    let back = roundtrip(&doc, "offset-captured");
+    let read = arch(&back, eg).profile_surface_chain();
+    assert_eq!(read.len(), 151);
+    for (got, want) in read.iter().zip(&captured) {
+        assert_eq!((got.point.x.to_bits(), got.point.y.to_bits()), (want.point.x.to_bits(), want.point.y.to_bits()));
+    }
+    let stations: f64 = read.iter().map(|p| p.point.x).sum();
+    let elevations: f64 = read.iter().map(|p| p.point.y).sum();
+    assert_eq!(stations, 182539.4845999863);
+    assert_eq!(elevations, 102293.83863723064);
 }
 
 /// The chainless surface profile keeps its recorded structural form: no

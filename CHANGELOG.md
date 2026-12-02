@@ -2,6 +2,29 @@
 
 ### Unreleased
 
+- **Civil: the surface profile's offset-sampled chain reads (kind 5)** -
+  The #808 reader's follow-up form: the 104 refusing `AECC_PROFILE`
+  records keep 10 kind-5 offset-sampled surface profiles ("EG - Surface -
+  -25.000 (4)", one per Profile-N tutorial drawing) whose chains now
+  decode. The kind-5 section shares the kind-7 grammar (class keys,
+  138-bit stamp, `BL 5`, `5 x BD` — the fourth the offset, -25 —,
+  `3 x BS`, 10 bits, `BL n`), but the record samples its surface in
+  pieces: where resampling breaks the walk the next fixed-tangent record
+  restarts at the same station with a new elevation (Profile-6C's record:
+  137 records, 13 joints, elevation steps 6.4e-5 to 0.49 ft; twelve
+  joints break the entity link words, one stays linked, so the form keys
+  on the kind word, not the links). `profile::surface_chain` reads both
+  kinds — the chain is every recorded coordinate in order, the landings
+  included (151 points) — and stays `None` on falling stations or joints
+  that move along the station axis. `add_surface_profile_with_chain`
+  writes the form (equal stations are the joints; kind 7 without them)
+  and a decoded record round-trips: the re-emitted section is the
+  recorded record's bits field for field, save the two link words at the
+  one sub-tolerance joint the application keeps linked (named in the
+  capture test). The kind-7 path is bit-identical: the corpus census
+  moves 343 records / 107 chains / 132 design / 104 refusals to
+  343 / 117 / 132 / 94.
+
 - **Tests: the survey-figure fixtures are hand-built synthetics (the
   vendor-content ruling)** - The three class-stream fixtures and the
   three traverse-constant arrays PR #738 shipped — bytes and coordinates
