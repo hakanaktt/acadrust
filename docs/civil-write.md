@@ -868,6 +868,36 @@ bulge differ from the application's in the last bits. An alignment that refers t
 while it opens the drawing (A1); a companion without its topology is
 refused (`Errors Found`, A6).
 
+### Feature-style root (`AECC_FEATURE_STYLE`)
+
+The drawing's feature-line style collection — one `AECC_FEATURE_STYLE`
+record per drawing, owned by the style tree's feature-styles node. The
+application's records open like the companions' but list the drawing's
+feature-line styles as children and carry the site container's EMPTY
+body after the head (no table points, no elements, no graph):
+
+```text
+BS 0x04BE, BL 30 (the collection's own key, the default-style id),
+BL n, n x BL (each child's key in the collection with the vendor
+             records' 0x80000000 flag), BL 0 (the second list),
+BL 32, 7 bits 0111010, BL 1, BL 0 (table: next free key 1, no points),
+BL 1, BL 0 (no elements), BL 0x80000001,
+nodes BL 1, BL 0, BL 0, edges BL 1, BL 0, faces BL 2, BL 0,
+BL 0, 3 x {BL 1, BL 100}, 6 x BL 1, 6 x BL 0   (the empty-collection
+                                                 closing; the
+                                                 companions' variant
+                                                 pairs BL 1, BL 100 six
+                                                 times)
+handles: the children (soft pointers)
+strings: "", then each child's GUID (32 hexadecimal digits)
+```
+
+`write_feature_style_root` writes this form (`feature_style_root` reads
+it); a root read from an application drawing re-encodes its main stream
+bit for bit. The 161 corpus records (one per drawing, 44 to 3597 bytes,
+413 children) decode, every child an `AECC_FEATURE_STYLE` record owned
+by the root.
+
 ### Alignment types
 
 `add_alignment_of_kind(doc, name, vertices, curves, kind, layer)` writes a

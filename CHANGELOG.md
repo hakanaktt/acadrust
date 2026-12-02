@@ -2,6 +2,24 @@
 
 ### Unreleased
 
+- **Civil: the feature-style root records read and write** - The
+  `AECC_FEATURE_STYLE` class's style/name-holding form — the drawing's
+  feature-line style collection, the container-unknowns inventory's U-3
+  (one record per drawing; the recorded 111 were the child-carrying
+  subset, the 50 zero-child ones walked as the satellites' empty form
+  there) — now decodes and writes: the record opens `BS 0x04BE, BL 30`
+  (the inventory's recorded `BL 240, BL 0xA2E000C8` opener was the 40-bit
+  record header read a class word too early), lists its children as
+  0x80000000-flagged collection keys, and carries the container's EMPTY
+  body (no table points, no elements, an empty graph) plus the fixed
+  134-bit closing; the children's handles sit in the reference stream
+  and their GUIDs (32 hex digits each) in the text stream.
+  `feature_style_root` decodes all 161 corpus roots (44 to 3597 bytes,
+  413 children, one root per drawing, every child owner-linked), the
+  forms refuse each other (the site containers keep reading through the
+  shipped topology unchanged, all 548), and `write_feature_style_root`
+  re-encodes a root's main stream bit for bit.
+
 - **Tests: the survey-figure fixtures are hand-built synthetics (the
   vendor-content ruling)** - The three class-stream fixtures and the
   three traverse-constant arrays PR #738 shipped — bytes and coordinates

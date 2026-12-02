@@ -10,6 +10,7 @@ use super::default_styles::{ensure_site_styles, KEY_FEATURE_LINE_STYLES, KEY_PAR
 use super::tree::{ensure_alignment_tree, DEFAULT_STYLE_ID, KEY_STYLES};
 use crate::classes::arch::ArchObject;
 use crate::classes::civil::alignment::same_solved_point;
+use crate::classes::civil::FeatureStyleRoot;
 use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
 use crate::io::dwg::dwg_reference_type::DwgReferenceType;
@@ -684,6 +685,52 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
         Body { refs, strings: vec![String::new()] },
     )?;
     Ok(arrangement)
+}
+
+/// The feature-style root record (`AECC_FEATURE_STYLE` owned by the
+/// style tree's feature-styles node): the drawing's feature-line style
+/// collection. The children sit in the record's references (soft
+/// pointers) and their GUIDs in its text stream after the record's own
+/// empty text; the body is the container's empty form and the fixed
+/// closing (see `super::super::topology::style_root`). The inverse of
+/// the reader ([`crate::classes::civil::ArchObject::feature_style_root`]):
+/// a root read from an application drawing re-encodes its main stream
+/// bit for bit.
+pub fn write_feature_style_root(doc: &mut CadDocument, handle: Handle, owner: Handle, root: &FeatureStyleRoot) -> Result<(), DxfError> {
+    (root.reference_words.len() == root.children.len() && root.children.len() == root.guids.len())
+        .ok_or_else(|| invalid("the root's children, GUIDs and reference words disagree"))?;
+    let refs = root.children.iter().map(|c| soft_pointer(*c)).collect();
+    let mut strings = vec![String::new()];
+    strings.extend(root.guids.iter().cloned());
+    put_object(doc, "AECC_FEATURE_STYLE", handle, owner, Vec::new(), |w| {
+        w.write_bit_long(30);
+        w.write_bit_long(root.reference_words.len() as i32);
+        for &word in &root.reference_words {
+            w.write_bit_long(word);
+        }
+        w.write_bit_long(0);
+        w.write_bit_long(32);
+        bits(w, "0111010");
+        for v in [1, 0, 1, 0] {
+            w.write_bit_long(v);
+        }
+        w.write_bit_long(0x8000_0001_u32 as i32);
+        for v in [1, 0, 0, 1, 0, 2, 0] {
+            w.write_bit_long(v);
+        }
+        w.write_bit_long(0);
+        for _ in 0..3 {
+            for v in [1, 100] {
+                w.write_bit_long(v);
+            }
+        }
+        for _ in 0..6 {
+            w.write_bit_long(1);
+        }
+        for _ in 0..6 {
+            w.write_bit_long(0);
+        }
+    }, Body { refs, strings })
 }
 
 /// A site's container, the members it lists and the parcels of its faces
@@ -2808,5 +2855,46 @@ mod tests {
         // arcs read whole).
         assert!(add_lot_line(&mut doc, s, &[w(-10.0, -10.0), w(110.0, -10.0)], false, None).is_ok());
         assert!(add_lot_line(&mut doc, s, &[w(0.0, 25.0), w(100.0, 25.0)], false, None).is_ok());
+    }
+
+    /// The recorded main stream of Assembly-2a.dwg's feature-style root
+    /// (handle 0x112F, D013 corpus; class body, record bit 40 to the main
+    /// stream's end, 321 bits): one child, the empty container body, the
+    /// fixed closing. The same bytes the topology module's reader pin
+    /// walks.
+    const RECORDED_ROOT: &str =
+        "2f8111e404eb0100809207480c80c00800040203480c815202b2202b2202b220280a0280a0280d5549";
+
+    /// Writing a root with the child, GUID and reference word of the
+    /// recorded one gives its main stream back bit for bit, and the
+    /// written record decodes to what went in (the writer is the
+    /// reader's inverse).
+    #[test]
+    fn a_feature_style_root_reencodes_the_recorded_main_stream() {
+        let root = FeatureStyleRoot {
+            children: vec![0x1494],
+            guids: vec!["ab87e7e522d642ca7ff2cbadfb061883".into()],
+            reference_words: vec![0x8000_01EBu32 as i32],
+        };
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let (owner, handle) = (doc.allocate_handle(), doc.allocate_handle());
+        write_feature_style_root(&mut doc, handle, owner, &root).unwrap();
+        let o = object(&doc, handle).expect("the root record").clone();
+        assert_eq!(o.feature_style_root().as_ref(), Some(&root), "the written root decodes");
+        let (data, start, end) = fields_of(&o).expect("the record's main stream");
+        // `fields_of` reads past the version word, the recorded fixture's
+        // first 18 bits (`BS 0x04BE`): the bodies compare, 303 bits.
+        let recorded = hex_bytes(RECORDED_ROOT);
+        assert_eq!(end - start, 303, "the main-stream width");
+        for i in 0..303 {
+            let want = (recorded[(18 + i) / 8] >> (7 - (18 + i) % 8)) & 1;
+            let got = (data[(start + i) / 8] >> (7 - (start + i) % 8)) & 1;
+            assert_eq!(got, want, "bit {i}");
+        }
+    }
+
+    fn hex_bytes(hex: &str) -> Vec<u8> {
+        (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).expect("hex")).collect()
     }
 }
