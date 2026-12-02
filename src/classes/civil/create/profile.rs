@@ -987,6 +987,11 @@ pub fn add_surface_profile_with_chain(doc: &mut CadDocument, alignment: Handle, 
     if chain.iter().any(|p| !p.x.is_finite() || !p.y.is_finite() || p.x.abs() >= 1e9 || p.y.abs() >= 1e9) || chain.windows(2).any(|w| w[1].x < w[0].x) {
         return Err(invalid("the chain's points must be finite and their stations must not fall"));
     }
+    // A repeated point is no joint: the reader takes a record starting at
+    // the previous end as the walk going on, so the point would drop.
+    if chain.windows(2).any(|w| w[0] == w[1]) {
+        return Err(invalid("a joint changes the elevation at its station (a repeated point is not a joint)"));
+    }
     // A joint's landing starts the next record, so a jump may neither
     // lead the chain, nor end it, nor meet another jump (the point
     // between two jumps would drop from the record).

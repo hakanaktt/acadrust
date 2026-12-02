@@ -470,7 +470,6 @@ mod tests {
                 if ratio >= 0.0 && (ratio - ratio.floor() - 0.5).abs() < 1e-9 {
                     ratio_fits += 1;
                 } else {
-                    eprintln!("DBG {name}: state={state:#x} ratio={ratio:?} x={x:?} y={y:?} start={start}");
                 }
                 if run(604, 66) == raw_bd(0.025) && run(670, 66) == raw_bd(0.05) {
                     constants_fit += 1;
