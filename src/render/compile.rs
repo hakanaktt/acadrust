@@ -2000,11 +2000,23 @@ impl Compiler<'_> {
             self.emit_plain(&points, &[], style, source);
             return;
         }
+        let mut lacks_glyphs = false;
         let produced = match self.font_for(style_name) {
             None => None,
-            Some(FaceFont::Shape(font)) => Some(PreparedLabel::Strokes(
-                super::text_draw::place_label(font, label),
-            )),
+            Some(FaceFont::Shape(font)) => {
+                // A character the shape font has no shape for draws nothing
+                // (CJK text under the stroke font that stands in for a
+                // missing SHX/big font): reported below so a viewer can tell.
+                lacks_glyphs = label.shape_number.is_none()
+                    && label.text.chars().any(|ch| {
+                        !ch.is_whitespace()
+                            && u16::try_from(u32::from(ch))
+                                .map_or(true, |number| !font.contains_number(number))
+                    });
+                Some(PreparedLabel::Strokes(super::text_draw::place_label(
+                    font, label,
+                )))
+            }
             Some(FaceFont::TrueType(font)) => Some(PreparedLabel::TrueType(font.clone())),
         };
         let Some(produced) = produced else {
@@ -2015,6 +2027,18 @@ impl Compiler<'_> {
             });
             return;
         };
+        if lacks_glyphs
+            && !self
+                .scene
+                .fallbacks
+                .last()
+                .is_some_and(|entry| entry.source == source)
+        {
+            self.scene.fallbacks.push(FallbackEntry {
+                kind: kind_of(entity).to_string(),
+                source: source.clone(),
+            });
+        }
         let mut style = resolve_style(self.doc, entity.common(), frame, &self.visual, self.sheet);
         apply_face_color(&mut style.rgb, self.visual.face_color);
         let style = self.styles.share(style);

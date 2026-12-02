@@ -211,7 +211,8 @@ pub struct StrokePattern {
     pub phase: f64,
 }
 
-/// A graphical entity that does not yet have its dedicated arm.
+/// A graphical entity that does not yet have its dedicated arm, or text with
+/// characters its font has no shape for (they draw nothing).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FallbackEntry {
     pub kind: String,
