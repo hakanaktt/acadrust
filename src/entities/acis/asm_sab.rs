@@ -158,15 +158,18 @@ pub struct AsmHeader {
 }
 
 impl Default for AsmHeader {
-    /// The corpus header: the values all 22 captured ShapeManager streams
-    /// carry, timestamps included. Callers producing their own streams may
-    /// want to set their own product id and timestamp.
+    /// The corpus header words, kernel version and tolerances, with this
+    /// library's product id and a neutral timestamp (as [`SatHeader::new`]
+    /// writes) in place of a recorded session's. Callers producing their
+    /// own streams may set their own product id and timestamp.
+    ///
+    /// [`SatHeader::new`]: super::types::SatHeader::new
     fn default() -> Self {
         AsmHeader {
             words: [22300, 0, 2, 4],
-            product_id: "Autodesk AutoCAD".to_string(),
+            product_id: "acadrust".to_string(),
             product_version: "ASM 229.2.0.65535 NT".to_string(),
-            timestamp: "Mon Feb  6 04:27:39 2023".to_string(),
+            timestamp: "Thu Jan  1 00:00:00 2023".to_string(),
             tolerances: [25.4, 1e-06, 1e-10],
             end_word: super::sab::ASM4_END_WORD,
         }
