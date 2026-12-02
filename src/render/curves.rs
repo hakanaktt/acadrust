@@ -147,12 +147,14 @@ pub(crate) fn boundary_curves(hatch: &Hatch, path: &crate::entities::BoundaryPat
                 });
             }
             crate::entities::BoundaryEdge::CircularArc(arc) => {
-                let sweep = signed_sweep(arc.start_angle, arc.end_angle, arc.counter_clockwise);
+                let (start_angle, end_angle) =
+                    edge_angles(arc.start_angle, arc.end_angle, arc.counter_clockwise);
+                let sweep = signed_sweep(start_angle, end_angle, arc.counter_clockwise);
                 curves.push(Curve::Elliptic {
                     center: Vector3::new(arc.center.x, arc.center.y, hatch.elevation),
                     u: Vector3::new(arc.radius, 0.0, 0.0),
                     v: Vector3::new(0.0, arc.radius, 0.0),
-                    start: arc.start_angle,
+                    start: start_angle,
                     sweep,
                 });
             }
@@ -162,7 +164,9 @@ pub(crate) fn boundary_curves(hatch: &Hatch, path: &crate::entities::BoundaryPat
                 if length < 1e-12 {
                     continue;
                 }
-                let sweep = signed_sweep(arc.start_angle, arc.end_angle, arc.counter_clockwise);
+                let (start_angle, end_angle) =
+                    edge_angles(arc.start_angle, arc.end_angle, arc.counter_clockwise);
+                let sweep = signed_sweep(start_angle, end_angle, arc.counter_clockwise);
                 let major_dir = Vector3::new(major.x / length, major.y / length, 0.0);
                 let minor_dir = Vector3::new(-major_dir.y, major_dir.x, 0.0);
                 let minor = length * arc.minor_axis_ratio.abs();
@@ -170,7 +174,7 @@ pub(crate) fn boundary_curves(hatch: &Hatch, path: &crate::entities::BoundaryPat
                     center: Vector3::new(arc.center.x, arc.center.y, hatch.elevation),
                     u: major_dir * length,
                     v: minor_dir * minor,
-                    start: arc.start_angle,
+                    start: start_angle,
                     sweep,
                 });
             }
@@ -236,15 +240,17 @@ pub(crate) fn path_ring(hatch: &Hatch, path: &crate::entities::BoundaryPath) -> 
                 );
             }
             crate::entities::BoundaryEdge::CircularArc(arc) => {
-                let sweep = signed_sweep(arc.start_angle, arc.end_angle, arc.counter_clockwise);
+                let (start_angle, end_angle) =
+                    edge_angles(arc.start_angle, arc.end_angle, arc.counter_clockwise);
+                let sweep = signed_sweep(start_angle, end_angle, arc.counter_clockwise);
                 let samples = arc_points_xy(
                     arc.center,
                     arc.radius,
                     arc.radius,
                     Vector2::new(1.0, 0.0),
                     Vector2::new(0.0, 1.0),
-                    arc.start_angle,
-                    arc.start_angle + sweep,
+                    start_angle,
+                    start_angle + sweep,
                     false,
                 );
                 for sample in samples {
@@ -281,15 +287,17 @@ pub(crate) fn path_ring(hatch: &Hatch, path: &crate::entities::BoundaryPath) -> 
                 }
                 let major_dir = Vector2::new(major.x / length, major.y / length);
                 let minor_dir = Vector2::new(-major_dir.y, major_dir.x);
-                let sweep = signed_sweep(arc.start_angle, arc.end_angle, arc.counter_clockwise);
+                let (start_angle, end_angle) =
+                    edge_angles(arc.start_angle, arc.end_angle, arc.counter_clockwise);
+                let sweep = signed_sweep(start_angle, end_angle, arc.counter_clockwise);
                 for sample in arc_points_xy(
                     arc.center,
                     length,
                     length * arc.minor_axis_ratio.abs(),
                     major_dir,
                     minor_dir,
-                    arc.start_angle,
-                    arc.start_angle + sweep,
+                    start_angle,
+                    start_angle + sweep,
                     false,
                 ) {
                     push_unique(&mut raw, Vector3::new(sample.x, sample.y, hatch.elevation));
@@ -414,6 +422,16 @@ fn arc_points_xy(
         .into_iter()
         .map(|point| Vector2::new(point.x, point.y))
         .collect()
+}
+
+/// A clockwise hatch arc edge stores its angles negated: it runs clockwise
+/// from `-start` to `-end`. Counter-clockwise edges store them as they are.
+fn edge_angles(start: f64, end: f64, counter_clockwise: bool) -> (f64, f64) {
+    if counter_clockwise {
+        (start, end)
+    } else {
+        (-start, -end)
+    }
 }
 
 fn signed_sweep(start: f64, end: f64, counter_clockwise: bool) -> f64 {
@@ -2034,5 +2052,115 @@ mod analytic_tests {
         let reverse_end = point_at_fraction(reversed.last().unwrap(), 1.0);
         assert!((start - reverse_end).length() < 1e-8);
         assert!((end - reverse_start).length() < 1e-8);
+    }
+}
+
+#[cfg(test)]
+mod hatch_clockwise_arc_tests {
+    use super::*;
+    use crate::entities::{
+        BoundaryEdge, BoundaryPath, CircularArcEdge, EllipticArcEdge, LineEdge,
+    };
+    use std::f64::consts::FRAC_PI_2;
+
+    fn line(a: (f64, f64), b: (f64, f64)) -> BoundaryEdge {
+        BoundaryEdge::Line(LineEdge {
+            start: Vector2::new(a.0, a.1),
+            end: Vector2::new(b.0, b.1),
+        })
+    }
+
+    /// Wedge (0,10) -> (10,0) clockwise, closed through the origin. DWG
+    /// stores a clockwise edge's angles negated: the true clockwise arc from
+    /// 90 deg to 0 deg is stored as -90 deg and 0.
+    fn circular_hatch() -> Hatch {
+        let mut path = BoundaryPath::new();
+        path.add_edge(BoundaryEdge::CircularArc(CircularArcEdge {
+            center: Vector2::new(0.0, 0.0),
+            radius: 10.0,
+            start_angle: -FRAC_PI_2,
+            end_angle: 0.0,
+            counter_clockwise: false,
+        }));
+        path.add_edge(line((10.0, 0.0), (0.0, 0.0)));
+        path.add_edge(line((0.0, 0.0), (0.0, 10.0)));
+        let mut hatch = Hatch::new();
+        hatch.paths.push(path);
+        hatch
+    }
+
+    /// Same wedge on an ellipse with semi-axes 10 and 5: (0,5) -> (10,0).
+    fn elliptic_hatch() -> Hatch {
+        let mut path = BoundaryPath::new();
+        path.add_edge(BoundaryEdge::EllipticArc(EllipticArcEdge {
+            center: Vector2::new(0.0, 0.0),
+            major_axis_endpoint: Vector2::new(10.0, 0.0),
+            minor_axis_ratio: 0.5,
+            start_angle: -FRAC_PI_2,
+            end_angle: 0.0,
+            counter_clockwise: false,
+        }));
+        path.add_edge(line((10.0, 0.0), (0.0, 0.0)));
+        path.add_edge(line((0.0, 0.0), (0.0, 5.0)));
+        let mut hatch = Hatch::new();
+        hatch.paths.push(path);
+        hatch
+    }
+
+    fn assert_in_box(points: &[Vector3], max_x: f64, max_y: f64) {
+        for p in points {
+            assert!(
+                p.x > -1e-6 && p.x < max_x + 1e-6 && p.y > -1e-6 && p.y < max_y + 1e-6,
+                "point {p:?} outside [0,{max_x}]x[0,{max_y}]"
+            );
+        }
+    }
+
+    fn near(a: Vector3, x: f64, y: f64) -> bool {
+        (a.x - x).abs() < 1e-6 && (a.y - y).abs() < 1e-6
+    }
+
+    fn check_ring(hatch: &Hatch, max_x: f64, max_y: f64, start: (f64, f64)) {
+        let ring = path_ring(hatch, &hatch.paths[0]);
+        assert!(ring.len() >= 4);
+        assert_in_box(&ring, max_x, max_y);
+        assert!(near(ring[0], start.0, start.1), "ring starts at {:?}", ring[0]);
+    }
+
+    fn check_curves(hatch: &Hatch, max_x: f64, max_y: f64, start: (f64, f64)) {
+        let curves = boundary_curves(hatch, &hatch.paths[0]);
+        match &curves[0] {
+            Curve::Elliptic { center, u, v, start: t0, sweep } => {
+                let at = |t: f64| *center + *u * t.cos() + *v * t.sin();
+                let (a, b) = (at(*t0), at(*t0 + *sweep));
+                assert!(near(a, start.0, start.1), "arc starts at {a:?}");
+                assert!(near(b, 10.0, 0.0), "arc ends at {b:?}");
+                assert!(*sweep < 0.0, "clockwise sweep must be negative");
+                let samples: Vec<Vector3> =
+                    (0..=16).map(|i| at(*t0 + *sweep * i as f64 / 16.0)).collect();
+                assert_in_box(&samples, max_x, max_y);
+            }
+            other => panic!("expected an elliptic curve, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn clockwise_circular_edge_ring_is_continuous() {
+        check_ring(&circular_hatch(), 10.0, 10.0, (0.0, 10.0));
+    }
+
+    #[test]
+    fn clockwise_circular_edge_curve_is_continuous() {
+        check_curves(&circular_hatch(), 10.0, 10.0, (0.0, 10.0));
+    }
+
+    #[test]
+    fn clockwise_elliptic_edge_ring_is_continuous() {
+        check_ring(&elliptic_hatch(), 10.0, 5.0, (0.0, 5.0));
+    }
+
+    #[test]
+    fn clockwise_elliptic_edge_curve_is_continuous() {
+        check_curves(&elliptic_hatch(), 10.0, 5.0, (0.0, 5.0));
     }
 }
