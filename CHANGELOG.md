@@ -117,16 +117,19 @@
   application's recorded form: the collection wrapper and set record
   (380 and 370 main bits), whose streams are bit-identical between the
   app-saved carrier and the application-native control except the head
-  name tags and the two 56-bit date/author carrier slots; the slots are
-  emitted as the recorded form's protocol constants (the create-form
-  precedent — provenance in the module notes), the texts carry the set
-  name and the recorded author strings, and the handle streams follow
-  the recorded form. The named-group writer flow emits the carrier with
-  it, so the write→reopen cycle reads the stored record instead of
-  firing the in-memory fabrication. Bit-exact tests pin the written
-  bits; the app-saved-vs-written carrier bit-diff at the sweep's
-  recorded offsets resolves to zero; the application-side reopen leg is
-  pending host.
+  name tags and the two 56-bit date/author carrier slots; the slots
+  carry the time of writing (milliseconds since the Unix epoch,
+  big-endian — the application reads the stored slot verbatim on
+  reopen), the author strings stay empty (the application rewrites the
+  carrier's date and the authors on its own saves), and the handle
+  streams follow the recorded form. The named-group writer flow does
+  not emit the records: they sit behind `add_grading_criteria_set`
+  alone — the caller's opt-in — so existing callers' output does not
+  change until the application-side reopen leg confirms. Tests pin the
+  written bits (the constant body bit-exact against the recorded form,
+  the slots checked as a fresh write time); the app-saved-vs-written
+  comparison at the carrier offsets resolves outside the slots; the
+  application-side reopen leg is pending host.
 
 - **Civil: the segment label and parcel segment table records read** -
   The corpus's three untyped label-record families —
