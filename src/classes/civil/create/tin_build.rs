@@ -575,3 +575,38 @@ pub(super) fn build(definitions: &[TinDefinition]) -> Option<(Triangulation, Vec
     let hidden = mesh.triangles.iter().zip(&mesh.hidden).map(|(t, h)| *h || t.iter().any(|v| *v < 4)).collect();
     (vertices.len() >= 7).then_some((Triangulation { vertices, triangles }, hidden))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drape_advances_past_a_crossing_that_rounds_to_its_start() {
+        let offset = 1.0e9_f64;
+        let start = Vector3::new(offset, offset, 0.0);
+        let end = Vector3::new(offset + 1000.0, offset, 0.0);
+        let lower = Vector3::new(offset - 1.0, offset - 1.0, 0.0);
+        let upper = Vector3::new(
+            f64::from_bits((offset + 1.0).to_bits() + 1),
+            offset + 1.0,
+            0.0,
+        );
+        let mut mesh = Mesh {
+            vertices: vec![
+                lower,
+                upper,
+                Vector3::new(offset - 100.0, offset, 0.0),
+                Vector3::new(offset + 2000.0, offset, 0.0),
+            ],
+            triangles: vec![[0, 1, 2], [1, 0, 3]],
+            hidden: vec![false; 2],
+            fixed: HashSet::new(),
+            clip: None,
+        };
+
+        mesh.drape(&[start, end], false);
+
+        assert!(mesh.vertex_at(start).is_some());
+        assert!(mesh.vertex_at(end).is_some());
+    }
+}
