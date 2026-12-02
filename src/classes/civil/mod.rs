@@ -318,6 +318,26 @@ impl ArchEntityData {
         grid::find(data, start, end)
     }
 
+    /// A grid surface whose nodes are kept in a file beside the drawing:
+    /// the file's name after the drawing's (`_<handle>.grs`).
+    pub fn grid_surface_file(&self) -> Option<String> {
+        if self.civil_kind() != Some(CivilKind::GridSurface) {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        grid::in_file(data, start, end).then(|| self.decode().strings.into_iter().rev().find(|s| s.ends_with(".grs"))).flatten()
+    }
+
+    /// The grid of a surface whose nodes are kept in a file, from the
+    /// file's member (`grs`, unzipped).
+    pub fn grid_surface_from_file(&self, grs: &[u8]) -> Option<GridSurface> {
+        if self.civil_kind() != Some(CivilKind::GridSurface) {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        grid::from_file(data, start, end, grs)
+    }
+
     /// The surface's name: the first non-empty string after the
     /// definitions' texts. The application stores a created-by name before
     /// them (2027 samples: "", "", "leightkadmin", then the definitions'
