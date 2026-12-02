@@ -4612,6 +4612,63 @@ Survey-5B's 35 placed/moved labels (states 0x20-0x2F, bodies
 constants anywhere in them) do not fit the map and are not written; the
 general segment label's writer is a separate record (`add_general_
 segment_label`).
+## 3u. The general segment label (the attached form)
+
+`add_general_segment_label(doc, target, position, anchors, style,
+alt_style, layer, scaffold)` writes an `AECC_GENERAL_SEGMENT_LABEL`
+(`AeccDbGeneralLabel`, the note-style label a segment of another entity
+carries) attached to a feature line, from typed fields. The map is the
+2026-12-01 six-state capture (a Save-As chain over one feature-line
+label): after the parcel segments' shared head and schema word
+`0x10025F04` and the one-byte state word 0x20, the attached form carries
+
+```text
+scaffold 269b, BD ratio, scaffold 81b, RC revision, scaffold 64b,
+RC 0x05 (the placement byte), scaffold 27b, BD anchor, BD anchor,
+BD dist, scaffold 112b
+```
+
+- `ratio` is the 0-based segment index plus the fraction of that
+  segment's length; `dist` is the station — the sum of the prior
+  segments' lengths plus the fraction times this segment's length (the
+  capture's labels: 0.18197... x 100.0 = 18.197...; index 2's
+  0.48413... x 75.0 + 250.0 = 286.30988...). The writer derives both
+  from the target's decoded edge geometry
+  (`feature_line_vertices`); the position input is a station (the
+  writer finds the segment and the fraction) or an explicit ratio. A
+  bulged segment's length is the arc its bulge subtends (the capture
+  proves only straight segments).
+- `anchors` are the two anchor doubles, carried from the drawing's own
+  records (the capture's carry 0.025 and 0.05; the corpus's other
+  drawings store other values — not class constants).
+- `scaffold` is the record's five carried bit runs (the `ClassRun`
+  rule: never invented, never interpreted). Their interiors are
+  unmapped, and they differ between drawings, so they are neither
+  computed nor embedded as source constants (the vendor-content
+  ruling): a caller rebuilds them from the drawing's own records. The
+  four attached records of the capture re-encode bit for bit through
+  the writer (class body and text stream) with the distance
+  re-derived from the target's geometry.
+- The references are the capture's nine slots: soft 0, soft 0, the
+  target (soft), hard 0, the record itself (hard), soft 0, hard 0, the
+  two `AECC_LABEL_COLLECTOR_STYLE`s (hard). Texts lead with
+  `AeccImpGeneralLabel`, three empty texts after. The label's drawn
+  position is not in the class body: it rides the common data's
+  graphic-image section, which the writer does not emit (the
+  application regenerates the metafile on its own save).
+
+Refused, named: the dragged-off and reversed forms (their inserted bit
+runs — 104 and 146 bits in the capture, resync-proved as widths — do
+not decompose; #518); survey-figure targets (the corpus's figure labels
+carry ratio indices far past the figure's stored vertex run — the
+application's figure segment enumeration is unmapped); and the corpus's
+other body form: the Survey-4D/5B and Grading-7/8 records are 961-bit
+bodies (placement 0x05, a ratio word at the same offset, different
+anchor doubles) that store no distance word derivable from the target's
+geometry — the census (the writer's tests, `ACADRUST_CIVIL_TUTORIALS_DIR`)
+reads all 78 mounted corpus records as unmapped against the capture's
+form, and the live adopt (build a label, open through the bridge,
+census managed/zombie) is pending-host this round.
 
 ## 4. Reference check
 
@@ -4789,6 +4846,7 @@ taken from the records and checked bit for bit against them.
 | assemblies and package subassemblies | partly (corridor's group block) | yes (a new drawing gets the default assembly, code set, link and shape styles, §2c) | yes (§3i, §2c) | not needed | — |
 | corridors: baselines along alignments, regions, frequencies, placement flags, added stations, targets (unbuilt) | yes (fields of built ones; names and references of unbuilt ones) | yes, with assemblies of the drawing (a new drawing gets the default corridor style, §2c) | yes (§3i, §2c) | the corridor is written out of date and built by the application's rebuild | see §3i-a |
 | sample line groups and sample lines through two or more vertices | yes | yes, with the drawing's sample line label style (§3j) | yes (§3j) | not needed | lines with all vertices on one side |
+| the general segment label attached to a feature line (the capture's attached form) | yes (the six-state capture's form; the corpus's 961-bit figure/grading bodies stay unmapped) | yes, from the target's geometry and the drawing's carried scaffold and anchors (§3s) | pending-host (the adopt bridge leg; the bit pins are the proof of form meanwhile) | not needed | the dragged-off/reversed inserted runs; survey-figure targets (the figure segment enumeration is unmapped) |
 | sections of a TIN surface (unsampled) | yes (geometry once sampled) | yes (§3j) | yes (§3j) | the application samples the source | corridor sources, lines added after sampling |
 | section views of a line (default style, unsampled section) | yes (frame) | yes, with the drawing's section view style or the default one (§3j, §2c) | yes (§3j, §2c) | not needed | sampled sections, several sections |
 | intersections of two crossing roads and tee junctions, siteless or on a site, with their offset alignments, locking and intersection actions, location label, curb returns and curb return profiles | yes (stations, angles) | yes, with the drawing's intersection style or the default one (§3k, §2c) | yes (§3k, §2c) | not needed | corridor regions |

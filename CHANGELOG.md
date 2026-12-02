@@ -105,6 +105,33 @@
   getter's empty collection. Pinned by a corpus gate over the nine
   carriers: 2,596 full-chain surface records, 893 empty corridor records.
 
+- **Civil: the general segment label writer (the attached form)** -
+  `add_general_segment_label` writes `AECC_GENERAL_SEGMENT_LABEL`
+  (`AeccDbGeneralLabel`) attached to a feature line from typed fields,
+  closing the write side of the #841 label-reader family for the form
+  the 2026-12-01 six-state capture maps: after the shared head, schema
+  word and state word 0x20, the attached body carries the carried
+  scaffold runs, the ratio word (0-based segment index + fraction of
+  the segment's length), the revision and placement bytes (0x2, 0x05),
+  two carried anchor doubles, and the distance word — the station,
+  derived from the target's decoded edge geometry as the sum of the
+  prior segments plus the fraction times this segment's length (the
+  capture's labels verify to the digits: 0.18197... x 100.0 =
+  18.197...; 0.48413... x 75.0 + 250.0 = 286.30988...). The capture's
+  four attached records re-encode bit for bit through the writer (class
+  body and text stream; the distance re-derived from the target's
+  geometry), env-gated behind `ACADRUST_GSL_CAPTURES_DIR` — no captured
+  byte ships in the tree (the vendor-content ruling): the scaffold runs
+  and anchor doubles are carried inputs (the `ClassRun` rule), and the
+  reader (`general_segment_body`) decodes the attached form and
+  classifies the dragged-off/reversed records by their resync-proved
+  inserted widths (104, 146 bits). Refused, named: the inserted forms,
+  the corpus's other 961-bit body (the census sweep behind
+  `ACADRUST_CIVIL_TUTORIALS_DIR` reads all 78 mounted Survey/Grading
+  records as unmapped against the capture's form), and survey-figure
+  targets (the application's figure segment enumeration is unmapped).
+  The live adopt leg is pending-host this round.
+
 - **Civil: the segment label and parcel segment table records read** -
   The corpus's three untyped label-record families —
   `AECC_PARCEL_SEGMENT_LABEL`, `AECC_GENERAL_SEGMENT_LABEL`, and
