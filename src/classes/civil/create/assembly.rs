@@ -259,6 +259,27 @@ pub(super) fn take_names(doc: &mut CadDocument, template: (i32, &str), count: i3
     Ok(next)
 }
 
+/// The surfaces' name template (`Surface<[Next Counter(CP)]>`).
+pub const SURFACE_NAMES: (i32, &str) = (147, "Surface<[67112990(2449)]>");
+
+/// The next counter of name template `id`, `None` when the drawing has
+/// no node for it.
+pub fn name_counter(doc: &CadDocument, id: i32) -> Option<i32> {
+    name_node(doc, id).map(|n| n.1)
+}
+
+/// Sets the next counter of name template `(id, text)`, adding the
+/// template when the drawing lacks it.
+pub fn set_name_counter(doc: &mut CadDocument, template: (i32, &str), next: i32) -> Result<(), DxfError> {
+    ensure_name_template_from(doc, template, next)?;
+    let (node, _) = name_node(doc, template.0).ok_or_else(|| invalid("a name template node is not one this crate reads"))?;
+    let o = object(doc, node).ok_or_else(|| invalid("name template node not found"))?;
+    // The drawing's own template text stays.
+    let text = o.decode().strings.get(1).cloned().unwrap_or_else(|| template.1.to_string());
+    let owner = o.owner;
+    write_name_node(doc, node, owner, (template.0, &text), next)
+}
+
 fn write_name_node(doc: &mut CadDocument, node: Handle, owner: Handle, template: (i32, &str), next: i32) -> Result<(), DxfError> {
     put_object(
         doc,

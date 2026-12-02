@@ -79,6 +79,72 @@ pub(super) fn triangulate_in(extent: &[Vector3], points: &[Vector3]) -> Triangul
     Triangulation { vertices, triangles }
 }
 
+/// Twice the signed area of `a, b, c` in plan (positive counter-clockwise).
+fn orient(a: Vector3, b: Vector3, c: Vector3) -> f64 {
+    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+/// Makes `a`–`b` an edge of the triangulation by flipping the edges that
+/// cross it (Sloan's edge insertion). The segment must not run through
+/// another vertex; such a segment is left as it is.
+pub(super) fn constrain(tin: &mut Triangulation, a: usize, b: usize) {
+    let v = |i: usize, tin: &Triangulation| tin.vertices[i];
+    let crosses = |p: usize, q: usize, tin: &Triangulation| {
+        if p == a || p == b || q == a || q == b {
+            return false;
+        }
+        let (pa, pb, pp, pq) = (v(a, tin), v(b, tin), v(p, tin), v(q, tin));
+        orient(pa, pb, pp) * orient(pa, pb, pq) < 0.0 && orient(pp, pq, pa) * orient(pp, pq, pb) < 0.0
+    };
+    let (lo_x, hi_x) = (v(a, tin).x.min(v(b, tin).x), v(a, tin).x.max(v(b, tin).x));
+    let (lo_y, hi_y) = (v(a, tin).y.min(v(b, tin).y), v(a, tin).y.max(v(b, tin).y));
+    let mut queue: std::collections::VecDeque<(usize, usize)> = std::collections::VecDeque::new();
+    for t in &tin.triangles {
+        if t.contains(&a) && t.contains(&b) {
+            return;
+        }
+        for k in 0..3 {
+            let (p, q) = (t[k], t[(k + 1) % 3]);
+            // Each edge once: the direction with the smaller index first.
+            if p < q {
+                let (pp, pq) = (v(p, tin), v(q, tin));
+                if pp.x.max(pq.x) < lo_x || pp.x.min(pq.x) > hi_x || pp.y.max(pq.y) < lo_y || pp.y.min(pq.y) > hi_y {
+                    continue;
+                }
+                if crosses(p, q, tin) {
+                    queue.push_back((p, q));
+                }
+            }
+        }
+    }
+    let mut budget = queue.len() * queue.len() + 16;
+    while let Some((p, q)) = queue.pop_front() {
+        if budget == 0 {
+            return;
+        }
+        budget -= 1;
+        // The two triangles on the edge: `p, q, r` and `q, p, s`.
+        let find = |x: usize, y: usize, tin: &Triangulation| {
+            tin.triangles.iter().position(|t| (0..3).any(|k| t[k] == x && t[(k + 1) % 3] == y))
+        };
+        let (p, q) = if find(p, q, tin).is_some() { (p, q) } else { (q, p) };
+        let (Some(i), Some(j)) = (find(p, q, tin), find(q, p, tin)) else { continue };
+        let r = tin.triangles[i].iter().copied().find(|x| *x != p && *x != q).unwrap();
+        let s = tin.triangles[j].iter().copied().find(|x| *x != p && *x != q).unwrap();
+        // Convex quad p, s, q, r: the diagonal r–s crosses p–q.
+        let (vp, vq, vr, vs) = (v(p, tin), v(q, tin), v(r, tin), v(s, tin));
+        if orient(vr, vs, vp) * orient(vr, vs, vq) >= 0.0 || orient(vp, vq, vr) * orient(vp, vq, vs) >= 0.0 {
+            queue.push_back((p, q));
+            continue;
+        }
+        tin.triangles[i] = [p, s, r];
+        tin.triangles[j] = [s, q, r];
+        if crosses(r, s, tin) {
+            queue.push_back((r, s));
+        }
+    }
+}
+
 impl Triangulation {
     /// The triangulation of a surface with no data: the four bounding
     /// corners at the drawing extremes, each with no incident triangle, and

@@ -11,9 +11,9 @@
 //! RL -1, BD 0, BD 0, B 0, BD origin x, BD origin y, BD spacing x,
 //! BD spacing y, BD orientation (radians), BL 29, BL 37, 24 bits,
 //! 3 BD as stored (an empty grid: its spacing and orientation; a DEM
-//!   grid 0, 0, 0; a volume grid 1, 1, 0), BL, BD, BD as stored (a DEM
-//!   grid the "Create Surface from DEM" command makes: 2, -1000, 0;
-//!   others 0, 0, 0),
+//!   grid 0, 0, 0; a volume grid 1, 1, 0), the build options' elevation
+//!   limits (BL flags, BD minimum, BD maximum; a DEM grid the "Create
+//!   Surface from DEM" command makes: below -1000 left out; others 0, 0, 0),
 //! BL columns, BL first column, BL rows, BL first row,
 //! BD minimum elevation, BD maximum elevation (+inf, -inf when empty),
 //! BL nodes with an elevation, BL complete cells,
@@ -76,8 +76,31 @@ pub struct GridSurface {
     pub columns: Vec<GridColumn>,
     /// The three values after the grid mark, as stored (see the module header).
     pub stored: [f64; 3],
-    /// The three values after them, as stored (see the module header).
-    pub stored_options: (i32, f64, f64),
+    /// The surface's build options on elevations.
+    pub build_options: ElevationLimits,
+}
+
+/// Build options that leave out elevations below a minimum or above a
+/// maximum (`BL flags, BD minimum, BD maximum`); the limits are kept while
+/// their flag is off.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ElevationLimits {
+    pub flags: i32,
+    pub minimum: f64,
+    pub maximum: f64,
+}
+
+impl ElevationLimits {
+    /// Elevations below `minimum` are left out.
+    pub const EXCLUDE_MINIMUM: i32 = 2;
+    /// Elevations above `maximum` are left out.
+    pub const EXCLUDE_MAXIMUM: i32 = 4;
+
+    /// `true` when the limits leave elevation `z` out.
+    pub fn excludes(&self, z: f64) -> bool {
+        self.flags & Self::EXCLUDE_MINIMUM != 0 && z < self.minimum || self.flags & Self::EXCLUDE_MAXIMUM != 0 && z > self.maximum
+    }
 }
 
 impl GridSurface {
@@ -190,7 +213,7 @@ pub(super) fn find(data: &[u8], start: usize, end: usize) -> Option<GridSurface>
     for v in &mut stored {
         *v = bits.bit_double()?;
     }
-    let stored_options = (bits.bit_long()?, bits.bit_double()?, bits.bit_double()?);
+    let build_options = ElevationLimits { flags: bits.bit_long()?, minimum: bits.bit_double()?, maximum: bits.bit_double()? };
     let count = usize::try_from(bits.bit_long()?).ok().filter(|n| n * 64 <= bits.remaining())?;
     let first_column = bits.bit_long()?;
     let rows = u32::try_from(bits.bit_long()?).ok()?;
@@ -211,5 +234,5 @@ pub(super) fn find(data: &[u8], start: usize, end: usize) -> Option<GridSurface>
         nodes.push((flags & 1 == 1).then_some(z));
     }
     let columns = starts.iter().enumerate().map(|(c, &first_row)| GridColumn { first_row, nodes: nodes[offsets[c]..offsets[c + 1]].to_vec() }).collect();
-    Some(GridSurface { origin, spacing, orientation, first_column, first_row, rows, columns, stored, stored_options })
+    Some(GridSurface { origin, spacing, orientation, first_column, first_row, rows, columns, stored, build_options })
 }

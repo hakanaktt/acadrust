@@ -3,9 +3,9 @@
 //! comparison definition).
 
 use super::support::*;
-use super::tin::{surface_common, triangulate_in, write_definitions, write_surface, SurfaceProperties, Triangulation};
+use super::tin::{constrain, surface_common, triangulate_in, write_definitions, write_surface, SurfaceProperties, Triangulation};
 use crate::classes::civil::grid::{EMPTY_HEAD, GRID_MARK, NODE_CELL, NODE_HOLE, NODE_VALUE};
-use crate::classes::civil::{GridColumn, GridSurface, TinDefinition, TinOperation, TinSurface};
+use crate::classes::civil::{ElevationLimits, GridColumn, GridSurface, TinDefinition, TinOperation, TinSurface};
 use crate::entities::{EntityType, ExtendedEntityData};
 use crate::error::DxfError;
 use crate::types::{Handle, Vector2, Vector3};
@@ -13,6 +13,9 @@ use crate::CadDocument;
 
 /// The value the DEM definition of "Create Surface from DEM" keeps.
 const DEM_VALUE: u64 = 0x481D_6F28_2FBB_9316;
+/// The build options "Create Surface from DEM" gives its grid: elevations
+/// below -1000 left out (the file's nodes there are not stored).
+pub const DEM_LIMITS: ElevationLimits = ElevationLimits { flags: ElevationLimits::EXCLUDE_MINIMUM, minimum: -1000.0, maximum: 0.0 };
 
 fn definition(operation: TinOperation, texts: Vec<String>, sources: Vec<u64>) -> TinDefinition {
     TinDefinition { operation, id: [0; 16], texts, sources }
@@ -33,21 +36,33 @@ pub fn add_empty_grid_surface(doc: &mut CadDocument, props: &SurfaceProperties, 
         rows: 0,
         columns: Vec::new(),
         stored: [spacing.x, spacing.y, orientation],
-        stored_options: (0, 0.0, 0.0),
+        build_options: ElevationLimits::default(),
     };
     write_grid(doc, props, &[], &grid)
 }
 
 /// Adds a grid surface read from a DEM file, as the application's "Create
-/// Surface from DEM" writes it: `grid` holds the file's nodes (origin the
-/// first cell's centre, first column and row 0), `path` the file,
-/// `file_time` its date (a FILETIME).
+/// Surface from DEM" writes it: `grid` holds the file's nodes (first
+/// column and row 0; the nodes [`DEM_LIMITS`] leave out are dropped),
+/// `path` the file, `file_time` its date (a FILETIME).
 pub fn add_dem_grid_surface(doc: &mut CadDocument, props: &SurfaceProperties, path: &str, file_time: u64, grid: &GridSurface) -> Result<Handle, DxfError> {
     if grid.columns.is_empty() || grid.elevation_range().is_none() {
         return Err(invalid("the DEM holds no elevations"));
     }
     let dem = definition(TinOperation::DemFile { file_time, stored: Some(DEM_VALUE), options: 0b100 }, vec![path.to_string()], Vec::new());
-    let grid = GridSurface { stored: [0.0; 3], stored_options: (2, -1000.0, 0.0), ..grid.clone() };
+    // The command leaves out the nodes its limits exclude.
+    let columns = grid
+        .columns
+        .iter()
+        .map(|c| {
+            let nodes: Vec<Option<f64>> = c.nodes.iter().map(|z| z.filter(|z| !DEM_LIMITS.excludes(*z))).collect();
+            match (nodes.iter().position(Option::is_some), nodes.iter().rposition(Option::is_some)) {
+                (Some(a), Some(b)) => GridColumn { first_row: c.first_row + a as i32, nodes: nodes[a..=b].to_vec() },
+                _ => GridColumn { first_row: 0, nodes: Vec::new() },
+            }
+        })
+        .collect();
+    let grid = GridSurface { stored: [0.0; 3], build_options: DEM_LIMITS, columns, ..grid.clone() };
     write_grid(doc, props, &[dem], &grid)
 }
 
@@ -108,7 +123,7 @@ pub fn add_grid_volume_surface(doc: &mut CadDocument, props: &SurfaceProperties,
     let lo = |f: fn(&(f64, f64)) -> f64| corners.iter().map(f).fold(f64::MAX, f64::min).floor() as i32;
     let hi = |f: fn(&(f64, f64)) -> f64| corners.iter().map(f).fold(f64::MIN, f64::max).floor() as i32;
     let (i0, i1, j0, j1) = (lo(|p| p.0), hi(|p| p.0), lo(|p| p.1), hi(|p| p.1));
-    let mut grid = GridSurface { origin: Vector2::new(0.0, 0.0), spacing, orientation, first_column: i0, first_row: j0, rows: (j1 - j0 + 1) as u32, columns: Vec::new(), stored: [1.0, 1.0, 0.0], stored_options: (0, 0.0, 0.0) };
+    let mut grid = GridSurface { origin: Vector2::new(0.0, 0.0), spacing, orientation, first_column: i0, first_row: j0, rows: (j1 - j0 + 1) as u32, columns: Vec::new(), stored: [1.0, 1.0, 0.0], build_options: ElevationLimits::default() };
     for i in i0..=i1 {
         let mut nodes: Vec<(i32, f64)> = Vec::new();
         for j in j0..=j1 {
@@ -137,25 +152,30 @@ pub fn add_grid_volume_surface(doc: &mut CadDocument, props: &SurfaceProperties,
     write_grid(doc, props, &[definition(op, vec![String::new(); 2], vec![comparison.value(), base.value()])], &grid)
 }
 
-/// Plan crossings of the two triangle sets' edges (each edge once).
-fn edge_crossings(b: &[[Vector3; 3]], c: &[[Vector3; 3]]) -> Vec<Vector2> {
-    let edges = |t: &[[Vector3; 3]]| {
-        let mut seen = std::collections::HashSet::new();
-        let mut out = Vec::new();
-        for tri in t {
-            for k in 0..3 {
-                let (p, q) = (tri[k], tri[(k + 1) % 3]);
-                let key = |v: &Vector3| (v.x.to_bits(), v.y.to_bits());
-                let e = if key(&p) < key(&q) { (key(&p), key(&q)) } else { (key(&q), key(&p)) };
-                if seen.insert(e) {
-                    out.push((Vector2::new(p.x, p.y), Vector2::new(q.x, q.y)));
-                }
+/// The distinct plan edges of a triangle set.
+fn plan_edges(t: &[[Vector3; 3]]) -> Vec<(Vector2, Vector2)> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for tri in t {
+        for k in 0..3 {
+            let (p, q) = (tri[k], tri[(k + 1) % 3]);
+            let key = |v: &Vector3| (v.x.to_bits(), v.y.to_bits());
+            let e = if key(&p) < key(&q) { (key(&p), key(&q)) } else { (key(&q), key(&p)) };
+            if seen.insert(e) {
+                out.push((Vector2::new(p.x, p.y), Vector2::new(q.x, q.y)));
             }
         }
-        out
-    };
-    let (eb, ec) = (edges(b), edges(c));
-    // Bucket the comparison's edges in a coarse grid by their boxes.
+    }
+    out
+}
+
+/// Where the two edge sets meet: each crossing strictly inside an edge of
+/// both sets, and each end point of one set lying inside an edge of the
+/// other, as (point, edge of the first set, edge of the second set) with
+/// the edge a point lies inside (`None` for the edge it ends).
+fn edge_meetings(eb: &[(Vector2, Vector2)], ec: &[(Vector2, Vector2)]) -> Vec<(Vector2, Option<usize>, Option<usize>)> {
+    const E: f64 = 1e-9;
+    // Bucket the second set's edges in a coarse grid by their boxes.
     let size = ec.iter().map(|(p, q)| (q.x - p.x).abs().max((q.y - p.y).abs())).fold(0.0, f64::max).max(1e-9);
     let mut cells: std::collections::HashMap<(i64, i64), Vec<usize>> = std::collections::HashMap::new();
     let cell = |v: f64| (v / size).floor() as i64;
@@ -168,7 +188,7 @@ fn edge_crossings(b: &[[Vector3; 3]], c: &[[Vector3; 3]]) -> Vec<Vector2> {
     }
     let mut out = Vec::new();
     let mut tested = std::collections::HashSet::new();
-    for (p, q) in &eb {
+    for (ib, (p, q)) in eb.iter().enumerate() {
         tested.clear();
         for i in cell(p.x.min(q.x))..=cell(p.x.max(q.x)) {
             for j in cell(p.y.min(q.y))..=cell(p.y.max(q.y)) {
@@ -183,9 +203,14 @@ fn edge_crossings(b: &[[Vector3; 3]], c: &[[Vector3; 3]]) -> Vec<Vector2> {
                     }
                     let u = ((r.x - p.x) * (t.y - r.y) - (r.y - p.y) * (t.x - r.x)) / d;
                     let v = ((r.x - p.x) * (q.y - p.y) - (r.y - p.y) * (q.x - p.x)) / d;
-                    // Strictly inside both edges: shared endpoints are vertices already.
-                    if u > 1e-9 && u < 1.0 - 1e-9 && v > 1e-9 && v < 1.0 - 1e-9 {
-                        out.push(Vector2::new(p.x + u * (q.x - p.x), p.y + u * (q.y - p.y)));
+                    let inner = |w: f64| w > E && w < 1.0 - E;
+                    let end = |w: f64| w.abs() <= E || (w - 1.0).abs() <= E;
+                    if inner(u) && inner(v) {
+                        out.push((Vector2::new(p.x + u * (q.x - p.x), p.y + u * (q.y - p.y)), Some(ib), Some(k)));
+                    } else if inner(u) && end(v) {
+                        out.push((if v.abs() <= E { r } else { t }, Some(ib), None));
+                    } else if end(u) && inner(v) {
+                        out.push((if u.abs() <= E { *p } else { *q }, None, Some(k)));
                     }
                 }
             }
@@ -196,25 +221,51 @@ fn edge_crossings(b: &[[Vector3; 3]], c: &[[Vector3; 3]]) -> Vec<Vector2> {
 
 /// Adds a TIN volume surface: the comparison surface's elevation minus the
 /// base surface's at every drawn vertex of either surface and every
-/// crossing of their edges where both surfaces have one, triangulated;
-/// `factors` are the cut and fill factors.
+/// meeting of their edges where both surfaces have one, triangulated with
+/// the edges of both surfaces kept, so each triangle lies in one triangle
+/// of each surface; `factors` are the cut and fill factors.
 pub fn add_tin_volume_surface(doc: &mut CadDocument, props: &SurfaceProperties, base: Handle, comparison: Handle, factors: (f64, f64)) -> Result<Handle, DxfError> {
     let (b, c) = volume_sources(doc, base, comparison)?;
-    let mut seen = std::collections::HashSet::new();
+    let (eb, ec) = (plan_edges(&b), plan_edges(&c));
+    let meetings = edge_meetings(&eb, &ec);
+    let key = |p: Vector2| (p.x.to_bits(), p.y.to_bits());
+    let mut index = std::collections::HashMap::new();
     let mut points = Vec::new();
-    let crossings: Vec<Vector3> = edge_crossings(&b, &c).into_iter().map(|p| Vector3::new(p.x, p.y, 0.0)).collect();
-    for p in b.iter().chain(&c).flatten().chain(&crossings) {
-        if !seen.insert((p.x.to_bits(), p.y.to_bits())) {
+    let candidates = b.iter().chain(&c).flatten().map(|p| Vector2::new(p.x, p.y)).chain(meetings.iter().map(|m| m.0));
+    for p in candidates {
+        if index.contains_key(&key(p)) {
             continue;
         }
         if let (Some(zb), Some(zc)) = (elevation_at(&b, p.x, p.y), elevation_at(&c, p.x, p.y)) {
+            // The triangulation puts its four corners first.
+            index.insert(key(p), points.len() + 4);
             points.push(Vector3::new(p.x, p.y, zc - zb));
         }
     }
     if points.len() < 3 {
         return Err(invalid("the surfaces do not overlap"));
     }
-    let tin: Triangulation = triangulate_in(&points, &points);
+    let mut tin: Triangulation = triangulate_in(&points, &points);
+    // Each source edge, split where the other surface's edges meet it.
+    let mut on_edge: Vec<Vec<Vector2>> = vec![Vec::new(); eb.len() + ec.len()];
+    for (p, ib, ic) in &meetings {
+        if let Some(i) = ib {
+            on_edge[*i].push(*p);
+        }
+        if let Some(i) = ic {
+            on_edge[eb.len() + *i].push(*p);
+        }
+    }
+    for ((p, q), mut inner) in eb.iter().chain(&ec).zip(on_edge) {
+        let along = |w: &Vector2| (w.x - p.x) * (q.x - p.x) + (w.y - p.y) * (q.y - p.y);
+        inner.sort_by(|u, w| along(u).total_cmp(&along(w)));
+        let chain: Vec<usize> = std::iter::once(*p).chain(inner).chain(std::iter::once(*q)).filter_map(|w| index.get(&key(w)).copied()).collect();
+        for pair in chain.windows(2) {
+            if pair[0] != pair[1] {
+                constrain(&mut tin, pair[0], pair[1]);
+            }
+        }
+    }
     // Hidden: the corners' triangles and those outside either surface.
     let hidden: Vec<bool> = tin
         .triangles
@@ -295,9 +346,9 @@ fn write_grid(doc: &mut CadDocument, props: &SurfaceProperties, definitions: &[T
             for v in grid.stored {
                 w.write_bit_double(v);
             }
-            w.write_bit_long(grid.stored_options.0);
-            w.write_bit_double(grid.stored_options.1);
-            w.write_bit_double(grid.stored_options.2);
+            w.write_bit_long(grid.build_options.flags);
+            w.write_bit_double(grid.build_options.minimum);
+            w.write_bit_double(grid.build_options.maximum);
             w.write_bit_long(grid.columns.len() as i32);
             w.write_bit_long(grid.first_column);
             w.write_bit_long(grid.rows as i32);
@@ -405,7 +456,7 @@ mod tests {
                 GridColumn { first_row: 0, nodes: vec![Some(3.0), None] },
             ],
             stored: [0.0; 3],
-            stored_options: (2, -1000.0, 0.0),
+            build_options: DEM_LIMITS,
         }
     }
 
