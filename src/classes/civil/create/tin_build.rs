@@ -209,19 +209,29 @@ impl Mesh {
         if used.iter().any(|m| *m != a && *m != b && on_segment(self.vertices[a], self.vertices[b], self.vertices[*m])) {
             return;
         }
+        let (pa, pb) = (self.vertices[a], self.vertices[b]);
+        let mut edges = self.edges();
+        // An existing fixed edge cannot be flipped, so reject before changing the mesh.
+        if self.fixed.iter().any(|&(u, v)| {
+            (edges.contains_key(&(u, v)) || edges.contains_key(&(v, u)))
+                && crosses(pa, pb, self.vertices[u], self.vertices[v])
+        }) {
+            return;
+        }
         let mut made = Vec::new();
         for _ in 0..10_000 {
-            let edges = self.edges();
             if edges.contains_key(&(a, b)) || edges.contains_key(&(b, a)) {
                 self.fixed.insert(key(a, b));
                 self.legalize(made);
                 return;
             }
-            let (pa, pb) = (self.vertices[a], self.vertices[b]);
             let crossing: Vec<(usize, usize)> = edges.keys().filter(|(u, v)| u < v && crosses(pa, pb, self.vertices[*u], self.vertices[*v])).copied().collect();
             let flipped = crossing.iter().find_map(|(u, v)| if self.fixed.contains(&key(*u, *v)) { None } else { self.flip(&edges, *u, *v) });
             match flipped {
-                Some(e) => made.push(e),
+                Some(e) => {
+                    made.push(e);
+                    edges = self.edges();
+                }
                 // Only fixed or unflippable edges cross: the line is not forced.
                 None => return,
             }
@@ -574,4 +584,37 @@ pub(super) fn build(definitions: &[TinDefinition]) -> Option<(Triangulation, Vec
     let triangles: Vec<[usize; 3]> = mesh.triangles.iter().map(|t| t.map(|v| index[v])).collect();
     let hidden = mesh.triangles.iter().zip(&mesh.hidden).map(|(t, h)| *h || t.iter().any(|v| *v < 4)).collect();
     (vertices.len() >= 7).then_some((Triangulation { vertices, triangles }, hidden))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn breakline_crossing_a_fixed_edge_keeps_the_existing_mesh() {
+        let triangles = vec![[0, 1, 2], [1, 3, 2], [1, 4, 3]];
+        let fixed = HashSet::from([(1, 3)]);
+        let hidden = vec![false, true, false];
+        for (a, b) in [(0, 4), (4, 0)] {
+            let mut mesh = Mesh {
+                vertices: vec![
+                    Vector3::new(0.0, 0.0, 0.0),
+                    Vector3::new(1.0, -1.0, 0.0),
+                    Vector3::new(1.0, 1.0, 1.0),
+                    Vector3::new(2.0, 0.5, 0.0),
+                    Vector3::new(3.0, 0.0, 0.0),
+                ],
+                triangles: triangles.clone(),
+                hidden: hidden.clone(),
+                fixed: fixed.clone(),
+                clip: None,
+            };
+
+            mesh.force(a, b);
+
+            assert_eq!(mesh.triangles, triangles);
+            assert_eq!(mesh.hidden, hidden);
+            assert_eq!(mesh.fixed, fixed);
+        }
+    }
 }
