@@ -143,16 +143,27 @@ fn cif_escapes_in_dwg_strings_are_decoded() {
     // code page) for characters the code page cannot hold must decode them
     // into the actual characters. GBK holds 中文, so those would not have been
     // escaped by a writer and stay as written (see legacy_cif_escape_content).
-    let doc = text_document("ANSI_936", "\\U+0E01\\U+0E02");
-    let rt = read_dwg(DwgWriter::write_to_vec(&doc).unwrap());
+    // The file holds the TEXT `\U+0E01\U+0E02` (legacy_escape_fixtures.rs).
+    let rt = read_dwg(legacy_escape_fixture("ac1015_ansi_936_cif.dwg"));
+    assert_eq!(rt.header.code_page, "GB2312");
     assert_eq!(first_text_value(&rt), "กข");
 }
 
 #[test]
 fn mif_escapes_in_dwg_strings_are_decoded() {
-    let doc = text_document("ANSI_936", r"\M+5BCFE\M+5BAC5");
-    let rt = read_dwg(DwgWriter::write_to_vec(&doc).unwrap());
+    // The file holds the TEXT `\M+5BCFE\M+5BAC5` (legacy_escape_fixtures.rs).
+    let rt = read_dwg(legacy_escape_fixture("ac1015_ansi_936_mif.dwg"));
+    assert_eq!(rt.header.code_page, "GB2312");
     assert_eq!(first_text_value(&rt), "件号");
+}
+
+/// A pre-2007 DWG holding an escape as it is, which the writer no longer makes
+/// from a literal escape in the text (#868).
+fn legacy_escape_fixture(name: &str) -> Vec<u8> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/legacy_escapes")
+        .join(name);
+    std::fs::read(path).unwrap()
 }
 
 #[test]

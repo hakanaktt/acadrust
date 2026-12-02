@@ -801,4 +801,93 @@ mod tests {
         let text = String::from_utf8(encoded).unwrap();
         assert_eq!(decode_cif_escapes(&text), "a中b😀c");
     }
+
+    #[test]
+    fn test_encode_legacy_string_escapes_a_backslash_that_starts_an_escape() {
+        let w1252 = encoding_rs::WINDOWS_1252;
+        for (text, written) in [
+            (r"\U+00E7", r"\U+005CU+00E7"),
+            (r"\U+00e7", r"\U+005CU+00e7"),
+            (r"\M+5BCFE", r"\U+005CM+5BCFE"),
+            (r"\M+18B5A", r"\U+005CM+18B5A"),
+            (r"\U+005C", r"\U+005CU+005C"),
+            (r"a\\U+0041", r"a\\U+005CU+0041"),
+            ("\\U+2205 \u{2205}", r"\U+005CU+2205 \U+2205"),
+            // `u16::from_str_radix` takes a leading `+`, so the readers decode
+            // this one too.
+            (r"\U++0E7", r"\U+005CU++0E7"),
+        ] {
+            assert_eq!(
+                encode_legacy_string(text, w1252),
+                written.as_bytes(),
+                "{text}"
+            );
+        }
+        // Nothing a reader decodes: written as it is.
+        for text in [
+            "\\",
+            r"C:\dwg\Utils",
+            r"\P\U+00E\U+GGGG",
+            r"end\U+00E",
+            r"\M+9BCFE\M+0BCFE\M+5BCF",
+            r"\M+",
+            r"\u+00e7\m+5bcfe",
+            r"trailing\",
+        ] {
+            assert_eq!(encode_legacy_string(text, w1252), text.as_bytes(), "{text}");
+        }
+        // Shift_JIS writes U+00A5 as 0x5C, which reads back as a backslash, so
+        // the yen sign is escaped as before, and the backslash after it too.
+        assert_eq!(
+            encode_legacy_string("\u{a5}\\U+0041", encoding_rs::SHIFT_JIS),
+            br"\U+00A5\U+005CU+0041"
+        );
+        // UTF-8 keeps every `\U+XXXX` as text, so there is nothing to escape.
+        assert_eq!(
+            encode_legacy_string(r"\U+00E7", encoding_rs::UTF_8),
+            br"\U+00E7"
+        );
+    }
+
+    #[test]
+    fn test_a_legacy_string_reads_back_as_written() {
+        let texts = [
+            r"\U+00E7",
+            r"\U+00e7",
+            r"\M+5BCFE",
+            r"\M+18B5A",
+            r"\M+1FFFF",
+            r"\U+D83D\U+DE00",
+            r"\U+D800",
+            r"\U++0E7",
+            r"\\U+0041",
+            r"\U+005C",
+            "\u{4e2d}\\U+0041\u{1F600}\\M+5BCFE",
+            r"C:\dwg\Utils\U+GGGG\M+9BCFE",
+            "\\",
+            r"end\U+00E",
+            r"trailing\",
+            // In Shift_JIS the second byte of U+8868 is 0x5C, a backslash.
+            "\u{8868}U+0041 \u{8868}\\U+0041",
+            // Shift_JIS escapes U+00A5 itself.
+            "\u{a5}U+0041 \u{a5}\\U+0041 \u{a5}",
+        ];
+        let encodings = [
+            encoding_rs::WINDOWS_1252.into(),
+            encoding_from_code_page("ANSI_1250").unwrap(),
+            encoding_rs::SHIFT_JIS.into(),
+            encoding_rs::GBK.into(),
+            encoding_rs::BIG5.into(),
+            encoding_rs::EUC_KR.into(),
+            LegacyEncoding::Oem(437),
+            LegacyEncoding::Johab,
+        ];
+        for encoding in encodings {
+            for text in texts {
+                let bytes = encode_legacy_string(text, encoding);
+                let read = decode_legacy_escapes_in(&encoding.decode(&bytes).0, encoding);
+                assert_eq!(read, text, "{}", encoding.name());
+            }
+        }
+    }
 }
