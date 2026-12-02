@@ -4613,6 +4613,38 @@ constants anywhere in them) do not fit the map and are not written; the
 general segment label's writer is a separate record (`add_general_
 segment_label`).
 
+## 3u. The grading criteria set (the carrier writer)
+
+`add_grading_criteria_set` writes the two `AECC_GRADING_CRITERIA_SET`
+records the application's own save of a criteria-set drawing stores:
+the collection wrapper (version word, byte-form `BL 0x65`, byte-form
+`BL 1`, the head tag `0x80000000 | tag`, three empty words) and the set
+record (version word, the head tag, four empty words), both followed by
+a constant body that carries two 56-bit date/author slots (created,
+then modified — the recorded form's values agree) and the class's
+handle and text streams: the wrapper soft-owns the set record and keeps
+one null soft pointer; the set record opens with one null soft pointer
+(the criteria records the application's own files hard-pointer after it
+are not written — no writer of this crate produces criteria records).
+The texts carry the set's name and the recorded form's author strings;
+the records are owned up the root tree node (§1: the application
+completes a partial tree).
+
+The recorded form is bit-identical between the application's save of
+the #812 adopt artifact and the application-native control except the
+head tags and the two 56-bit slots. The slots are the date/author
+carrier: the application writes its save-session time there on save and
+reads the stored value verbatim on reopen. A drawing without the record
+is not inert — the application fabricates its standard criteria sets on
+open (the `custom_list_grading_groups` recording of 2026-11-29), dates
+them with the NEW session's open time, and stores that fabricated date
+on save (the 2026-12-01 property sweep's named writer gap, decided by
+its reopen micro-leg on the #812 adopt artifact). The named-group flow
+(§3o) writes the carrier with it (`Standard Set`, the name the
+application fabricates); the constant body is emitted as the recorded
+form's protocol values (the create-form precedent of §3o's tails), not
+copied from a drawing at run time.
+
 ## 4. Reference check
 
 For every written drawing the check opens it in its own reference instance

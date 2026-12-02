@@ -67,6 +67,40 @@
 //! word and its terminator are folded into a longer zero run, giving the
 //! application's 195-bit empty-group resave form (the reader's
 //! adopted-form fixture).
+//!
+//! # The criteria-set carrier (`AECC_GRADING_CRITERIA_SET`)
+//!
+//! A drawing whose grading groups carry no criteria set is not inert:
+//! the application fabricates its standard criteria sets in memory on
+//! open (recorded 2026-11-29: `custom_list_grading_groups` returns
+//! `CRITERIASET "Standard Set"` over a written drawing that stores no
+//! such record), dates them with the NEW session's open time, and stores
+//! that fabricated date when it saves. The 2026-12-01 property sweep
+//! named the gap on the #812 adopt artifact (`ggm_adopt.dwg`): a fresh
+//! reopen read `DateCreated` 21 s before the read; the application's own
+//! save of the same file stores a fixed date; the application-native
+//! control stores real history. The written-file side of the carrier is
+//! the record itself — this module writes the application's recorded
+//! form ([`add_grading_criteria_set`], called by the named-group flow)
+//! so the reopen reads the stored record instead of fabricating one.
+//!
+//! The recorded form below is the application's save of the #812 adopt
+//! artifact (the app-saved carrier of the sweep): the wrapper record and
+//! the set record, whose main streams are identical bit for bit between
+//! that carrier and the application-native control except the head name
+//! tags and two 56-bit regions — one per timestamp slot, created and
+//! modified (equal in both attested records). The 56-bit region is the
+//! date/author carrier: the application writes its save-session time
+//! there on save and reads the stored value verbatim on reopen (the
+//! sweep's decisive micro-leg). No fresh-creation capture of the class
+//! exists, so the carrier region is written as the recorded form's
+//! constant — a protocol value of the create-form precedent (as
+//! `TREE_TAIL`/`GROUP_TAIL` above; the reference application's own save
+//! of the 2026-12-01 08:31:57 session, per the sweep's carrier files,
+//! kept outside the repository), not an extracted-byte embedding. The
+//! author strings the recorded texts carry are that session's
+//! creating/updating user, part of the same recorded form; the
+//! application rewrites both on its own saves.
 
 use super::super::bits::Bits;
 use super::support::*;
@@ -343,7 +377,154 @@ fn named_group(doc: &mut CadDocument, name: &str, gradings: &[u64], parcel: u64)
         w.write_bit_long(0);
         bits(w, TREE_TAIL);
     }, Body { refs, strings })?;
+    // The criteria-set carrier: without it the application fabricates
+    // its standard criteria set on open, dated with the new session's
+    // open time (see the module notes).
+    if criteria_sets(doc).is_empty() {
+        add_grading_criteria_set(doc, STANDARD_CRITERIA_SET)?;
+    }
     Ok(handle)
+}
+
+// ---- the criteria-set carrier (see the module notes above) ----
+
+/// The wrapper record's opening id word (byte-form `BL`), the same in
+/// both attested criteria-set records.
+const WRAPPER_ID: u8 = 0x65;
+
+/// The records' constant run between the head and the created-timestamp
+/// carrier (109 bits), the same in every attested `AECC_GRADING_CRITERIA_SET`
+/// record (the app-saved carrier's set and wrapper, the application-native
+/// control's).
+const SET_OPEN: &str = "0000100000000100000010000000000000000010000000100000001000000000000000001000000011111000100000000000000010110";
+
+/// The date/author carrier: 56 bits, per timestamp slot (created, then
+/// modified — the same value in the recorded form, whose created and
+/// modified stamps agree). The recorded form's value; see the module
+/// notes for the provenance.
+const CARRIER: &str = "10100000011111011001001000001011011001101000000111011101";
+
+/// The constant run between the two carrier slots (42 bits).
+const SET_BETWEEN: &str = "000000010000011110000100000000000000010110";
+
+/// The constant run after the modified-timestamp slot (37 bits).
+const SET_CLOSE: &str = "0000000101001000000011010101010101010";
+
+/// The set record's closing bits after the constant run (the wrapper's
+/// are `10`).
+const SET_TAIL: &str = "0100000001";
+
+/// The author strings the recorded texts carry (see the module notes).
+const RECORDED_AUTHOR: &str = "SebastianSchoeller";
+
+/// The application's standard criteria-set name, the one it fabricates
+/// for drawings without one.
+pub const STANDARD_CRITERIA_SET: &str = "Standard Set";
+
+/// The drawing's grading criteria-set records (`AECC_GRADING_CRITERIA_SET`).
+fn criteria_sets(doc: &CadDocument) -> Vec<crate::classes::arch::ArchObject> {
+    doc.objects
+        .values()
+        .filter_map(|o| match o {
+            crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_GRADING_CRITERIA_SET" => Some(a.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The name tags the drawing's criteria-set records already use: the
+/// wrapper's head tag and every set record's head tag (the wrapper
+/// opens with two positive words before its tag; the set record's tag
+/// is its first word — both carry `0x80000000 | tag`).
+fn used_criteria_tags(doc: &CadDocument) -> Vec<u32> {
+    let mut used = Vec::new();
+    for a in criteria_sets(doc) {
+        let Some((data, start, end)) = fields_of(&a) else { continue };
+        let mut b = Bits::new(data, start, end);
+        for _ in 0..3 {
+            let Some(head) = b.bit_long() else { break };
+            if head < 0 {
+                used.push(head as u32 & 0x7FFF_FFFF);
+            }
+        }
+    }
+    used
+}
+
+/// Writes the drawing's grading criteria set: the two
+/// `AECC_GRADING_CRITERIA_SET` records the application's own save of a
+/// criteria-set drawing stores — the collection wrapper (a byte-form id
+/// word, a count word, the head tag, three empty words) and the set
+/// record (the head tag, four empty words), both followed by the
+/// recorded constant body with its two date/author carrier slots (see
+/// the module notes for the provenance of the recorded form).
+///
+/// The records' texts carry the set's name and the recorded form's
+/// author strings; the handle stream is the recorded form's: the
+/// wrapper soft-owns the set record and keeps one null soft pointer,
+/// the set record opens its stream with one null soft pointer (the
+/// criteria records the application's own files hard-pointer here are
+/// not written — no writer of this crate produces criteria records).
+/// Both records are owned up the root tree node the way a partial
+/// settings tree is (docs/civil-write.md §1: the application completes
+/// the tree; its own files own the records via its collection
+/// dictionary). Refuses when the drawing has a criteria set already.
+/// Returns the set record's handle (the record the application reads
+/// the criteria set through).
+///
+/// Without the record the application fabricates the criteria set on
+/// open, dating it with the new session's open time and storing that
+/// fabricated date on save (the 2026-12-01 property sweep's named
+/// writer gap); with the stored record it reads the carrier verbatim.
+pub fn add_grading_criteria_set(doc: &mut CadDocument, name: &str) -> Result<Handle, DxfError> {
+    if name.is_empty() {
+        return Err(invalid("the criteria set needs a name"));
+    }
+    if !criteria_sets(doc).is_empty() {
+        return Err(invalid("the drawing already has a grading criteria set"));
+    }
+    let root = ensure_civil(doc)?;
+    let used = used_criteria_tags(doc);
+    let tag = (1u32..)
+        .find(|t| !used.contains(t))
+        .ok_or_else(|| invalid("no free grading criteria name tag"))?;
+    let tag_bits = (0x8000_0000u32 | tag) as i32;
+    let wrapper = doc.allocate_handle();
+    let set = doc.allocate_handle();
+    put_object(doc, "AECC_GRADING_CRITERIA_SET", wrapper, root, Vec::new(), |w| {
+        bl_byte(w, WRAPPER_ID);
+        bl_byte(w, 1);
+        w.write_bit_long(tag_bits);
+        w.write_bit_long(0);
+        w.write_bit_long(0);
+        w.write_bit_long(0);
+        bits(w, SET_OPEN);
+        bits(w, CARRIER);
+        bits(w, SET_BETWEEN);
+        bits(w, CARRIER);
+        bits(w, SET_CLOSE);
+        bits(w, "10");
+    }, Body {
+        refs: vec![soft_owner(set.value()), soft_pointer(0)],
+        strings: vec![String::new(), name.to_string(), RECORDED_AUTHOR.into(), RECORDED_AUTHOR.into()],
+    })?;
+    put_object(doc, "AECC_GRADING_CRITERIA_SET", set, wrapper, Vec::new(), |w| {
+        w.write_bit_long(tag_bits);
+        w.write_bit_long(0);
+        w.write_bit_long(0);
+        w.write_bit_long(0);
+        w.write_bit_long(0);
+        bits(w, SET_OPEN);
+        bits(w, CARRIER);
+        bits(w, SET_BETWEEN);
+        bits(w, CARRIER);
+        bits(w, SET_CLOSE);
+        bits(w, SET_TAIL);
+    }, Body {
+        refs: vec![soft_pointer(0)],
+        strings: vec![name.to_string(), String::new(), RECORDED_AUTHOR.into(), RECORDED_AUTHOR.into()],
+    })?;
+    Ok(set)
 }
 
 #[cfg(test)]
@@ -788,5 +969,151 @@ mod tests {
         let members = super::tree_members(&back, tree).unwrap();
         assert_eq!(members.names, ["PARITY-GGM-01"]);
         assert_eq!(members.members, [(tag, made.value())]);
+    }
+
+    // ---- the criteria-set carrier (see the module notes above) ----
+
+    /// The set record's main stream: version word, head tag, four empty
+    /// words, the recorded constant body with its two carrier slots, the
+    /// recorded tail.
+    fn expected_criteria_bits(tag: u32) -> String {
+        let mut b = String::from("00");
+        for x in 0x04BEu16.to_le_bytes() {
+            b.push_str(&format!("{x:08b}"));
+        }
+        b.push_str(&bl(0x8000_0000u32 | tag));
+        b.push_str("10101010");
+        b.push_str(super::SET_OPEN);
+        b.push_str(super::CARRIER);
+        b.push_str(super::SET_BETWEEN);
+        b.push_str(super::CARRIER);
+        b.push_str(super::SET_CLOSE);
+        b.push_str(super::SET_TAIL);
+        b
+    }
+
+    /// The wrapper record's main stream: version word, the byte-form id
+    /// word, a count word, the head tag, three empty words, the recorded
+    /// constant body with its two carrier slots, the recorded tail.
+    fn expected_criteria_wrapper_bits(tag: u32) -> String {
+        let mut b = String::from("00");
+        for x in 0x04BEu16.to_le_bytes() {
+            b.push_str(&format!("{x:08b}"));
+        }
+        b.push_str(&bl_byte(super::WRAPPER_ID));
+        b.push_str(&bl_byte(1));
+        b.push_str(&bl(0x8000_0000u32 | tag));
+        b.push_str("101010");
+        b.push_str(super::SET_OPEN);
+        b.push_str(super::CARRIER);
+        b.push_str(super::SET_BETWEEN);
+        b.push_str(super::CARRIER);
+        b.push_str(super::SET_CLOSE);
+        b.push_str("10");
+        b
+    }
+
+    fn criteria_records(doc: &CadDocument) -> Vec<crate::classes::arch::ArchObject> {
+        let mut records: Vec<_> = doc.objects.iter().filter_map(|(_, o)| match o {
+            crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_GRADING_CRITERIA_SET" => Some(a.clone()),
+            _ => None,
+        }).collect();
+        records.sort_by_key(|a| a.handle);
+        records
+    }
+
+    #[test]
+    fn writes_the_app_recorded_criteria_set_form() {
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let made = add_grading_criteria_set(&mut doc, "Standard Set").unwrap();
+        assert!(add_grading_criteria_set(&mut doc, "Other").is_err());
+        let records = criteria_records(&doc);
+        assert_eq!(records.len(), 2);
+        let root = crate::classes::civil::create::support::root(&doc).unwrap();
+        // The wrapper (lower handle) soft-owns the set record and keeps
+        // one null soft pointer; the set record opens its stream with
+        // one null soft pointer. The wrapper is owned by the root tree
+        // node, the set record by the wrapper.
+        let (wrapper, set) = (&records[0], &records[1]);
+        assert_eq!(set.handle, made);
+        assert_eq!(wrapper.typed_handles(), [(made.value(), 2u8), (0u64, 4u8)]);
+        assert_eq!(set.typed_handles(), [(0u64, 4u8)]);
+        assert_eq!(wrapper.owner, root);
+        assert_eq!(set.owner, wrapper.handle);
+        // The texts: the recorded form's name and author strings.
+        assert_eq!(wrapper.decode().strings, [String::new(), "Standard Set".into(), super::RECORDED_AUTHOR.into(), super::RECORDED_AUTHOR.into()]);
+        assert_eq!(set.decode().strings, ["Standard Set".into(), String::new(), super::RECORDED_AUTHOR.into(), super::RECORDED_AUTHOR.into()]);
+        // The saved bits are the application's recorded form (380 and
+        // 370 main bits); the tags are the smallest unused ones.
+        assert_eq!(main_bits(wrapper), expected_criteria_wrapper_bits(1));
+        assert_eq!(main_bits(wrapper).len(), 380);
+        assert_eq!(main_bits(set), expected_criteria_bits(1));
+        assert_eq!(main_bits(set).len(), 370);
+    }
+
+    /// A named grading group writes the criteria-set carrier with it:
+    /// the named-group flow's one-line emission.
+    #[test]
+    fn a_named_group_writes_the_criteria_set_carrier() {
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        add_grading_group_named(&mut doc, "PARITY-GGW-01").unwrap();
+        let records = criteria_records(&doc);
+        assert_eq!(records.len(), 2);
+        // The carrier region is present in both records.
+        for record in &records {
+            let bits = main_bits(record);
+            let carrier = super::CARRIER;
+            assert_eq!(bits.matches(carrier).count(), 2);
+        }
+    }
+
+    /// The written carrier round-trips: the write→re-read cycle's
+    /// records keep the recorded form's carrier slots bit for bit.
+    #[test]
+    fn the_written_criteria_set_round_trips_in_the_recorded_form() {
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let made = add_grading_criteria_set(&mut doc, "Standard Set").unwrap();
+        let path = std::env::temp_dir().join(format!("civil-grading-csdate-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        let _ = std::fs::remove_file(&path);
+        // The class table entry, as the application's own files carry it.
+        let class = back.classes.get_by_name("AECC_GRADING_CRITERIA_SET").unwrap();
+        assert_eq!(class.cpp_class_name, "AeccDbGradingCriteriaSet");
+        assert_eq!(class.proxy_flags, crate::classes::ProxyFlags(0x81));
+        assert_eq!(class.is_an_entity, false);
+        let records = criteria_records(&back);
+        assert_eq!(records.len(), 2);
+        let set = records.iter().find(|r| r.handle == made).unwrap();
+        assert_eq!(set.decode().strings[0], "Standard Set");
+        assert_eq!(main_bits(set), expected_criteria_bits(1));
+    }
+
+    /// The app-saved-vs-written bit-diff at the carrier offset resolves:
+    /// the written record's two carrier slots are the app-saved carrier's
+    /// bit for bit (the property sweep's recorded offsets, 2026-12-01).
+    /// Runs when the sweep's app-saved carrier is staged.
+    #[test]
+    fn the_criteria_set_carrier_matches_the_app_saved_record() {
+        let Some(path) = std::env::var_os("ACADRUST_CSDATE_SAVED") else { return };
+        let saved = DwgReader::from_file(std::path::Path::new(&path)).unwrap().read().unwrap();
+        // The app-saved set record: the criteria-set record whose first
+        // text is the set's name.
+        let saved_set = criteria_records(&saved).into_iter().find(|r| r.decode().strings.first().is_some_and(|s| s == "Standard Set")).expect("the carrier's set record");
+        let saved_bits = main_bits(&saved_set);
+        let carrier_at = |bits: &str| (bits.find(super::CARRIER).unwrap(), bits.rfind(super::CARRIER).unwrap() + super::CARRIER.len());
+        let (from, to) = carrier_at(&saved_bits);
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        add_grading_criteria_set(&mut doc, "Standard Set").unwrap();
+        let ours = criteria_records(&doc).pop().unwrap();
+        let our_bits = main_bits(&ours);
+        let (our_from, our_to) = carrier_at(&our_bits);
+        // Both carrier slots, taken together, are identical.
+        assert_eq!(&saved_bits[from..to], &our_bits[our_from..our_to]);
+        assert_eq!(to - from, our_to - our_from);
     }
 }
