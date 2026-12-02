@@ -179,12 +179,12 @@ impl Mesh {
     /// make are Delaunay.
     fn legalize(&mut self, mut queue: Vec<(usize, usize)>) {
         let mut budget = 100_000;
+        let mut edges = self.edges();
         while let Some((a, b)) = queue.pop() {
             budget -= 1;
             if budget == 0 || self.fixed.contains(&key(a, b)) {
                 continue;
             }
-            let edges = self.edges();
             let (Some(&t), Some(&n)) = (edges.get(&(a, b)), edges.get(&(b, a))) else { continue };
             let Some(&y) = self.triangles[n].iter().find(|v| **v != a && **v != b) else { continue };
             let [p, q, r] = self.triangles[t];
@@ -192,7 +192,21 @@ impl Mesh {
             if !in_circle(v[p], v[q], v[r], v[y]) {
                 continue;
             }
+            let before = [self.triangles[t], self.triangles[n]];
             if let Some((x, y)) = self.flip(&edges, a, b) {
+                // A flip changes only these two triangles: move their six
+                // directed edges instead of rebuilding the map (#885).
+                for tri in before {
+                    for k in 0..3 {
+                        edges.remove(&(tri[k], tri[(k + 1) % 3]));
+                    }
+                }
+                for tri in [t, n] {
+                    let c = self.triangles[tri];
+                    for k in 0..3 {
+                        edges.insert((c[k], c[(k + 1) % 3]), tri);
+                    }
+                }
                 queue.extend([(x, a), (a, y), (y, b), (b, x)]);
             }
         }
