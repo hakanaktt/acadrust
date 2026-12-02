@@ -209,19 +209,29 @@ impl Mesh {
         if used.iter().any(|m| *m != a && *m != b && on_segment(self.vertices[a], self.vertices[b], self.vertices[*m])) {
             return;
         }
+        let (pa, pb) = (self.vertices[a], self.vertices[b]);
+        let mut edges = self.edges();
+        // An existing fixed edge cannot be flipped, so reject before changing the mesh.
+        if self.fixed.iter().any(|&(u, v)| {
+            (edges.contains_key(&(u, v)) || edges.contains_key(&(v, u)))
+                && crosses(pa, pb, self.vertices[u], self.vertices[v])
+        }) {
+            return;
+        }
         let mut made = Vec::new();
         for _ in 0..10_000 {
-            let edges = self.edges();
             if edges.contains_key(&(a, b)) || edges.contains_key(&(b, a)) {
                 self.fixed.insert(key(a, b));
                 self.legalize(made);
                 return;
             }
-            let (pa, pb) = (self.vertices[a], self.vertices[b]);
             let crossing: Vec<(usize, usize)> = edges.keys().filter(|(u, v)| u < v && crosses(pa, pb, self.vertices[*u], self.vertices[*v])).copied().collect();
             let flipped = crossing.iter().find_map(|(u, v)| if self.fixed.contains(&key(*u, *v)) { None } else { self.flip(&edges, *u, *v) });
             match flipped {
-                Some(e) => made.push(e),
+                Some(e) => {
+                    made.push(e);
+                    edges = self.edges();
+                }
                 // Only fixed or unflippable edges cross: the line is not forced.
                 None => return,
             }
