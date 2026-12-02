@@ -884,6 +884,28 @@ fn query_parts(nodes: &[&str]) -> Option<(Vec<(bool, Comparison, Vec<Kind>)>, us
     Some((parts, at))
 }
 
+/// The numbers of a numbers part's constants, `a-b` runs taken whole.
+/// ponytail: runs expand into the list; a run over a million numbers is
+/// left unread rather than allocated.
+fn number_ranges(values: &[String]) -> Option<Vec<u32>> {
+    let mut out = Vec::new();
+    for t in values {
+        let (a, b) = match t.split_once('-') {
+            Some((a, b)) => (a.trim().parse::<u32>().ok()?, b.trim().parse::<u32>().ok()?),
+            None => {
+                let n = t.trim().parse::<u32>().ok()?;
+                (n, n)
+            }
+        };
+        let (a, b) = (a.min(b), a.max(b));
+        if out.len() as u64 + u64::from(b - a) >= 1_000_000 {
+            return None;
+        }
+        out.extend(a..=b);
+    }
+    Some(out)
+}
+
 /// A part's rule from the attribute its node records name (value type and
 /// flags), its comparison, which constants are ranges and their texts.
 fn rule_query(value_type: u8, flags: u8, comparison: Comparison, ranges: &[bool], values: Vec<String>) -> Option<PointQuery> {
@@ -893,6 +915,9 @@ fn rule_query(value_type: u8, flags: u8, comparison: Comparison, ranges: &[bool]
             let cut = t.char_indices().skip(1).find(|(_, c)| *c == '-')?.0;
             PointQuery::ElevationRange(t[..cut].parse().ok()?, t[cut + 1..].parse().ok()?)
         }
+        // A number range ("1-3", as the application's group properties
+        // store a "With numbers matching" run) reads as its numbers.
+        (1, 0x50, Comparison::Equal, _) if ranges.iter().any(|r| *r) => PointQuery::Numbers(number_ranges(&values)?),
         _ if ranges.iter().any(|r| *r) => return None,
         (1, 0x50, Comparison::Equal, _) => PointQuery::Numbers(values.iter().map(|t| t.parse().ok()).collect::<Option<_>>()?),
         (2, 0x50, c, [false]) => PointQuery::Elevation(c, values[0].parse().ok()?),
