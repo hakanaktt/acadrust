@@ -269,7 +269,7 @@ fn translate_plan_frame(
     graphic_data: &mut Option<Vec<u8>>,
     delta: Vector3,
 ) -> Result<(), ArchEditError> {
-    let Some(frame) = super::geometry::native_plan_frame(data, 569) else {
+    let Some(frame) = super::geometry::wall_plan_frame(data) else {
         return Err(ArchEditError::UnsupportedLayout);
     };
     if frame.values[2].abs() > 1e-9 {
