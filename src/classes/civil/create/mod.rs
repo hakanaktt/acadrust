@@ -25,6 +25,7 @@ mod network_content;
 mod network_families;
 mod network_sizes;
 mod network_structure_sizes;
+mod parcel_segment_label;
 mod points;
 mod pressure;
 mod pressure_content;
@@ -69,6 +70,7 @@ pub use profile::{add_profile, add_profile_entities, add_profile_with_curves, ad
 pub use profile_view::{add_profile_view, add_profile_view_with_bands, add_profile_view_with_range, add_profile_view_style, add_profile_view_with_style, add_profile_view_style_with};
 pub use bands::{BandKind, BandStagger, ProfileViewBand};
 pub use sample_lines::{add_sample_line, add_sample_line_through, add_sample_line_group, add_sections};
+pub use parcel_segment_label::add_parcel_segment_label;
 pub use mass_haul::{add_mass_haul_line, free_haul_shifted, min_line_crossing, zero_crossing, INTERNAL_VOLUME_STEP};
 pub use survey_figure::add_survey_figure;
 pub use section_view::{add_section_view, add_section_view_group};

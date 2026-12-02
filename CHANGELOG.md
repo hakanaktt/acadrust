@@ -25,6 +25,32 @@
   moves 343 records / 107 chains / 132 design / 104 refusals to
   343 / 117 / 132 / 94.
 
+- **Civil: the parcel segment label's attached create form writes** -
+  `add_parcel_segment_label` writes the auto-label record
+  (`AECC_PARCEL_SEGMENT_LABEL`) the application's "Add Labels" command
+  hangs on lot lines. The field map came out of running the general
+  segment label's map against the corpus's 581 parcel segment labels:
+  the family head and state word are shared, and every field from the
+  ratio on sits at exactly +81 bits against the general label's offsets
+  (the field spacings are identical: ratio → 254 bits → BD 0.025 → 66 →
+  BD 0.05 → 66 → next field). All 546 attached records of the three
+  auto-label drawings decode: the ratio is a raw BD whose fraction is
+  the lot-line midpoint (0.5 to within f64 rounding — bit-exact 0.5 on
+  the low indexes — and whose integer part is the 0-based lot-line
+  segment index), the 0.025/0.05
+  constants sit at the shifted positions, and two per-record anchor-point
+  BDs follow (the general label's station slot is the label's X here).
+  The three constant windows are bit-identical across all 546 records,
+  and rebuilding a record from its decoded fields reproduces 129 of 129
+  zero-anchor records bit-exactly — that zero-anchor form (state word
+  0x64, 127-bit zeroed anchor run) is the create form written here, an
+  observed application output. The 127-bit anchor run itself is unnamed
+  (103 distinct values over Assembly-1b's 182 records; the application
+  zeroes it on 129), the state word's low bit (0x65, 26 records) is
+  unnamed, and Survey-5B's 35 placed/moved labels (states 0x20-0x2F,
+  variable-length bodies, no 0.025/0.05 constants) do not fit the map
+  and are not written.
+
 - **Tests: the survey-figure fixtures are hand-built synthetics (the
   vendor-content ruling)** - The three class-stream fixtures and the
   three traverse-constant arrays PR #738 shipped — bytes and coordinates

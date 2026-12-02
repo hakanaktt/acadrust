@@ -4557,6 +4557,62 @@ host-side construction legs are pending (unproven adopt, the pond's V7
 legs not yet replayed for either family); the per-instance key pair
 stays app-private.
 
+## 3t. Parcel segment labels (the attached auto-label create form)
+
+`add_parcel_segment_label(doc, labeled, style, alt, segment_index,
+fraction, position, layer)` writes a parcel segment label
+(`AECC_PARCEL_SEGMENT_LABEL`, an entity in model space) in the attached
+auto-label form the application's "Add Labels" command stores — 546 of
+the corpus's 581 parcel segment labels (Assembly-1b/1c and
+Project Management-1.dwg: 182 each). `labeled` is the lot line
+(`AECC_PARCEL_SEGMENT`) the label anchors, `segment_index` its 0-based
+segment and `fraction` the position along it in `[0, 1)` (the
+application's auto labels use 0.5 — the lot-line midpoint — on all 546),
+`style` and `alt` the drawing's two `AECC_LABEL_COLLECTOR_STYLE`
+objects, and `position` the text anchor in drawing units (the
+application puts it at the segment's midpoint).
+
+The record is the general segment label's family shape with every field
+from the ratio on displaced by exactly 81 bits (the general label's map:
+§3-family head, then ratio → 254 bits → BD 0.025 → 66 → BD 0.05 → 66 →
+next field; the same spacings here):
+
+```text
+BL 80, 0, 80, 80, 0, BL 0x10025F04, BS 0x64   (state word)
+127 zero bits                                 (the anchor run: ZERO on
+  129 of the caps' 546 records — the create form written here)
+145 constant bits                             ([205..350) of the body)
+BD ratio = segment index + fraction           (raw form)
+320 constant bits                             (contain the two constant
+  BDs 0.025 and 0.05 at [604..670) and [670..736))
+BD anchor X, BD anchor Y                      (raw form)
+178 constant bits                             ([868..1046))
+references: soft 0, soft 0, soft lot line, hard 0, hard self, soft 0,
+  hard 0, hard style, hard alt
+texts: "AeccImpParcelSegmentLabel", "", "", ""
+```
+
+Evidence (the 2026-12-01 field-map round, artifacts
+`2026-12-01T03-1x_pslmcp` + `2026-12-01T21-0x_gslcap_fieldmap`): the
+ratio's fraction is the lot-line midpoint — 0.5 to within f64 rounding
+(bit-exact 0.5 on the low indexes; a few ULP once index + fraction
+rounds) — and its integer part runs 0..14 on all 546; the three constant
+windows are bit-identical across all 546 records of all three drawings;
+rebuilding a record from its decoded fields reproduces 129 of 129
+zero-anchor records bit-exactly.
+
+The honest boundary: the 127-bit anchor run is unnamed (103 distinct
+values over Assembly-1b's 182 records, correlating with the labeled lot
+line but not derivable from it; the application itself stores zeros
+there on 129 records — the zeroed form written here is an observed
+application output, and the application renders those labels); the state
+word's low bit (0x65 on 26 of the 182, unnamed) is not written;
+Survey-5B's 35 placed/moved labels (states 0x20-0x2F, bodies
+1043..1253 bits with variable-length inserted runs, no 0.025/0.05
+constants anywhere in them) do not fit the map and are not written; the
+general segment label's writer is a separate record (`add_general_
+segment_label`).
+
 ## 4. Reference check
 
 For every written drawing the check opens it in its own reference instance
