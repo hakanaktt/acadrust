@@ -105,6 +105,32 @@
   getter's empty collection. Pinned by a corpus gate over the nine
   carriers: 2,596 full-chain surface records, 893 empty corridor records.
 
+- **Civil: the grading criteria set's carrier is written** -
+  The 2026-12-01 property sweep named the writer gap on the #812
+  grading-group adopt artifact: our written file stores no
+  `AECC_GRADING_CRITERIA_SET` record, so the reference application
+  fabricates its standard `'Standard Set'` criteria set in memory on
+  open, dates it with the NEW session's open time (a fresh reopen read
+  `DateCreated` 21 s before the read), and stores that fabricated date
+  when it saves — while the application-saved and application-native
+  files store fixed dates. `add_grading_criteria_set` writes the
+  application's recorded form: the collection wrapper and set record
+  (380 and 370 main bits), whose streams are bit-identical between the
+  app-saved carrier and the application-native control except the head
+  name tags and the two 56-bit date/author carrier slots; the slots
+  carry the time of writing (milliseconds since the Unix epoch,
+  big-endian — the application reads the stored slot verbatim on
+  reopen), the author strings stay empty (the application rewrites the
+  carrier's date and the authors on its own saves), and the handle
+  streams follow the recorded form. The named-group writer flow does
+  not emit the records: they sit behind `add_grading_criteria_set`
+  alone — the caller's opt-in — so existing callers' output does not
+  change until the application-side reopen leg confirms. Tests pin the
+  written bits (the constant body bit-exact against the recorded form,
+  the slots checked as a fresh write time); the app-saved-vs-written
+  comparison at the carrier offsets resolves outside the slots; the
+  application-side reopen leg is pending host.
+
 - **Civil: the segment label and parcel segment table records read** -
   The corpus's three untyped label-record families —
   `AECC_PARCEL_SEGMENT_LABEL`, `AECC_GENERAL_SEGMENT_LABEL`, and
