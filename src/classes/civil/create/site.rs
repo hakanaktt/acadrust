@@ -2857,24 +2857,16 @@ mod tests {
         assert!(add_lot_line(&mut doc, s, &[w(0.0, 25.0), w(100.0, 25.0)], false, None).is_ok());
     }
 
-    /// The recorded main stream of Assembly-2a.dwg's feature-style root
-    /// (handle 0x112F, D013 corpus; class body, record bit 40 to the main
-    /// stream's end, 321 bits): one child, the empty container body, the
-    /// fixed closing. The same bytes the topology module's reader pin
-    /// walks.
-    const RECORDED_ROOT: &str =
-        "2f8111e404eb0100809207480c80c00800040203480c815202b2202b2202b220280a0280a0280d5549";
-
-    /// Writing a root with the child, GUID and reference word of the
-    /// recorded one gives its main stream back bit for bit, and the
-    /// written record decodes to what went in (the writer is the
-    /// reader's inverse).
+    /// A root written from made-up values decodes to what went in (the
+    /// writer is the reader's inverse), and its main stream is the frame
+    /// the topology module's tests pin: the collection key, the one
+    /// reference word, the empty container body and the fixed closing.
     #[test]
-    fn a_feature_style_root_reencodes_the_recorded_main_stream() {
+    fn a_feature_style_root_reencodes_what_it_decodes() {
         let root = FeatureStyleRoot {
-            children: vec![0x1494],
-            guids: vec!["ab87e7e522d642ca7ff2cbadfb061883".into()],
-            reference_words: vec![0x8000_01EBu32 as i32],
+            children: vec![0x3A7],
+            guids: vec!["0f1e2d3c4b5a69788796a5b4c3d2e1f0".into()],
+            reference_words: vec![0x8000_020Bu32 as i32],
         };
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1032;
@@ -2883,18 +2875,49 @@ mod tests {
         let o = object(&doc, handle).expect("the root record").clone();
         assert_eq!(o.feature_style_root().as_ref(), Some(&root), "the written root decodes");
         let (data, start, end) = fields_of(&o).expect("the record's main stream");
-        // `fields_of` reads past the version word, the recorded fixture's
-        // first 18 bits (`BS 0x04BE`): the bodies compare, 303 bits.
-        let recorded = hex_bytes(RECORDED_ROOT);
-        assert_eq!(end - start, 303, "the main-stream width");
-        for i in 0..303 {
-            let want = (recorded[(18 + i) / 8] >> (7 - (18 + i) % 8)) & 1;
+        // The frame `topology::tests::root_bytes` builds, past its
+        // version word: the bodies compare, 303 bits.
+        let (frame, bits) =
+            crate::classes::civil::topology::tests::root_bytes(30, &root.reference_words, (1, 0), 0, 3);
+        assert_eq!(end - start, bits - 18, "the main-stream width");
+        for i in 0..bits - 18 {
+            let want = (frame[(18 + i) / 8] >> (7 - (18 + i) % 8)) & 1;
             let got = (data[(start + i) / 8] >> (7 - (start + i) % 8)) & 1;
             assert_eq!(got, want, "bit {i}");
         }
     }
 
-    fn hex_bytes(hex: &str) -> Vec<u8> {
-        (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).expect("hex")).collect()
+    /// The live corpus's root (Assembly-2a.dwg's handle 0x112F, behind
+    /// `ACADRUST_CIVIL_TUTORIALS_DIR`, the #852 pattern): writing what
+    /// the reader decodes gives the recorded main stream back bit for
+    /// bit.
+    #[test]
+    fn the_live_feature_style_root_reencodes_bit_for_bit() {
+        let Some(dir) = std::env::var_os("ACADRUST_CIVIL_TUTORIALS_DIR") else { return };
+        let path = std::path::Path::new(&dir).join("Assembly-2a.dwg");
+        if !path.exists() {
+            return;
+        }
+        let doc = crate::io::dwg::DwgReader::from_file(&path).unwrap().read().unwrap();
+        let arch = match doc.objects.get(&crate::types::Handle::new(0x112f)) {
+            Some(crate::objects::ObjectType::Arch(a)) => a.clone(),
+            _ => panic!("Assembly-2a carries the feature-style root 0x112f"),
+        };
+        let root = arch.feature_style_root().expect("the recorded root decodes");
+        let (want, ws, we) = arch.main_stream().expect("the recorded main stream");
+        let mut out = CadDocument::new();
+        out.version = DxfVersion::AC1032;
+        let (owner, handle) = (out.allocate_handle(), out.allocate_handle());
+        write_feature_style_root(&mut out, handle, owner, &root).unwrap();
+        let written = object(&out, handle).expect("the root record").clone();
+        let (data, start, end) = fields_of(&written).expect("the written main stream");
+        // `fields_of` reads past the version word, the recorded body's
+        // first 18 bits (`BS 0x04BE`): the bodies compare.
+        assert_eq!(end - start, we - ws - 18, "the main-stream width");
+        for i in 0..end - start {
+            let want_bit = (want[(ws + 18 + i) / 8] >> (7 - (ws + 18 + i) % 8)) & 1;
+            let got_bit = (data[(start + i) / 8] >> (7 - (start + i) % 8)) & 1;
+            assert_eq!(got_bit, want_bit, "bit {i}");
+        }
     }
 }

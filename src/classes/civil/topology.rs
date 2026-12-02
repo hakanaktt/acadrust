@@ -672,7 +672,7 @@ pub struct FeatureStyleRoot {
 /// the style tree's feature-styles node, listing the drawing's
 /// feature-line styles. The site containers share the class but not the
 /// form: their head lists no children and their body holds the site's
-/// topology, where the root's is the container's empty form. 111 corpus
+/// topology, where the root's is the container's empty form. 161 corpus
 /// records (one per drawing, 117 to 3597 bytes; the 2026-12-01
 /// container-unknowns inventory's U-3, whose recorded opener
 /// `BL 240, BL 0xA2E000C8` was the 40-bit record header read a class
@@ -699,7 +699,7 @@ pub struct FeatureStyleRoot {
 /// faces: BL 2, BL 0              next free id 2, none ([`face_list`]).
 /// BL 0, 3 x { BL 1, BL 100 }, 6 x BL 1, 6 x BL 0
 ///                 the closing section's empty-collection form (134
-///                 bits, identical in all 111 corpus records; the
+///                 bits, identical in all 161 corpus records; the
 ///                 alignment companions' variant pairs `BL 1, BL 100`
 ///                 six times instead of three).
 /// ```
@@ -777,8 +777,10 @@ pub(super) fn topology(data: &[u8], start: usize, end: usize) -> Option<Topology
     read(bits.pos, t.next_key)
 }
 
+/// Test-only so the create modules' tests can build a root main stream
+/// with the same frame.
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// MSB-first bit writer over a byte buffer, for building the app's
@@ -1575,18 +1577,10 @@ mod tests {
         assert!(probe_edges(&head_words((1, 2), &[Some(0)])).is_none());
     }
 
-    /// The recorded class body of Assembly-2a.dwg's feature-style root
-    /// (handle 0x112F, D013 corpus; record bit 40 to the main stream's
-    /// end, 321 bits, the container-unknowns inventory's U-3): one child
-    /// (reference word 0x800001EB), the empty container body, the fixed
-    /// closing.
-    const ROOT_ONE_CHILD: &str =
-        "2f8111e404eb0100809207480c80c00800040203480c815202b2202b2202b220280a0280a0280d5549";
-
     /// A feature-style root's main stream, built to the recorded frame:
     /// `id`, the children's reference words, the empty container body and
     /// the closing (`pairs` the closing's `(1, 100)` pairs).
-    fn root_bytes(id: i32, children: &[i32], table: (i32, i32), nodes: usize, pairs: usize) -> (Vec<u8>, usize) {
+    pub(crate) fn root_bytes(id: i32, children: &[i32], table: (i32, i32), nodes: usize, pairs: usize) -> (Vec<u8>, usize) {
         let mut w = W::new();
         w.code(0);
         w.raw(&0x04BEu16.to_le_bytes());
@@ -1642,16 +1636,51 @@ mod tests {
         w.take()
     }
 
-    /// The recorded root reads: one child's reference word, the walk
-    /// ending at the main stream's end.
+    /// A hand-built root with one made-up child reads: the child's
+    /// reference word comes back and the walk ends at the frame's end —
+    /// a stream a single bit short of the closing refuses.
     #[test]
-    fn the_recorded_feature_style_root_reads() {
-        let data = hex_bytes(ROOT_ONE_CHILD);
-        let words = style_root(&data, 0, 321).expect("the root reads");
-        assert_eq!(words, vec![0x8000_01EBu32 as i32]);
-        // Anything past the recorded end refuses: the walk is exact, not
+    fn a_one_child_root_reads_and_the_walk_is_exact() {
+        let (data, bits) = root_bytes(30, &[0x8000_020Bu32 as i32], (1, 0), 0, 3);
+        assert_eq!(style_root(&data, 0, bits), Some(vec![0x8000_020Bu32 as i32]));
+        // Anything past the frame's end refuses: the walk is exact, not
         // a prefix match.
-        assert!(style_root(&data, 0, 320).is_none());
+        assert!(style_root(&data, 0, bits - 1).is_none());
+    }
+
+    /// The live corpus's feature-style root (Assembly-2a.dwg's handle
+    /// 0x112F, the container-unknowns inventory's U-3; behind
+    /// `ACADRUST_CIVIL_TUTORIALS_DIR`, the #852 pattern): the recorded
+    /// record walks as one child, its class body is the frame
+    /// `root_bytes` builds bit for bit, and its decode carries the
+    /// recorded child, GUID and reference word.
+    #[test]
+    fn the_live_feature_style_root_walks() {
+        let Some(dir) = std::env::var_os("ACADRUST_CIVIL_TUTORIALS_DIR") else { return };
+        let path = std::path::Path::new(&dir).join("Assembly-2a.dwg");
+        if !path.exists() {
+            return;
+        }
+        let doc = crate::io::dwg::DwgReader::from_file(&path).unwrap().read().unwrap();
+        let arch = match doc.objects.get(&crate::types::Handle::new(0x112f)) {
+            Some(crate::objects::ObjectType::Arch(a)) => a.clone(),
+            _ => panic!("Assembly-2a carries the feature-style root 0x112f"),
+        };
+        let (data, start, end) = arch.main_stream().expect("the recorded main stream");
+        assert_eq!(style_root(data, start, end), Some(vec![0x8000_01EBu32 as i32]));
+        // The recorded class body is the frame bit for bit.
+        let (frame, bits) = root_bytes(30, &[0x8000_01EBu32 as i32], (1, 0), 0, 3);
+        assert_eq!(end - start, bits, "the recorded body's width");
+        for i in 0..bits {
+            let want = (frame[i / 8] >> (7 - i % 8)) & 1;
+            let got = (data[(start + i) / 8] >> (7 - (start + i) % 8)) & 1;
+            assert_eq!(got, want, "bit {i}");
+        }
+        // The decode: the recorded child, GUID and reference word.
+        let root = arch.feature_style_root().expect("the recorded root decodes");
+        assert_eq!(root.children, vec![0x1494u64]);
+        assert_eq!(root.guids, vec!["ab87e7e522d642ca7ff2cbadfb061883".to_string()]);
+        assert_eq!(root.reference_words, vec![0x8000_01EBu32 as i32]);
     }
 
     /// A root built to the frame reads; a word off the form refuses with
