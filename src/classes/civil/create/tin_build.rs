@@ -575,3 +575,36 @@ pub(super) fn build(definitions: &[TinDefinition]) -> Option<(Triangulation, Vec
     let hidden = mesh.triangles.iter().zip(&mesh.hidden).map(|(t, h)| *h || t.iter().any(|v| *v < 4)).collect();
     (vertices.len() >= 7).then_some((Triangulation { vertices, triangles }, hidden))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn breakline_crossing_a_fixed_edge_keeps_the_existing_mesh() {
+        let triangles = vec![[0, 1, 2], [1, 3, 2], [1, 4, 3]];
+        let fixed = HashSet::from([(1, 3)]);
+        let hidden = vec![false, true, false];
+        for (a, b) in [(0, 4), (4, 0)] {
+            let mut mesh = Mesh {
+                vertices: vec![
+                    Vector3::new(0.0, 0.0, 0.0),
+                    Vector3::new(1.0, -1.0, 0.0),
+                    Vector3::new(1.0, 1.0, 1.0),
+                    Vector3::new(2.0, 0.5, 0.0),
+                    Vector3::new(3.0, 0.0, 0.0),
+                ],
+                triangles: triangles.clone(),
+                hidden: hidden.clone(),
+                fixed: fixed.clone(),
+                clip: None,
+            };
+
+            mesh.force(a, b);
+
+            assert_eq!(mesh.triangles, triangles);
+            assert_eq!(mesh.hidden, hidden);
+            assert_eq!(mesh.fixed, fixed);
+        }
+    }
+}
