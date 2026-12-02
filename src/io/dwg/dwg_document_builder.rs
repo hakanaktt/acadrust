@@ -636,6 +636,9 @@ struct Pass2Chunk {
     leader_diagnostics: Vec<ReadDiagnostic>,
     /// (handle, type code, merged bytes, handle bits) — only with ACADRUST_RAW_ALL.
     raw_records: Vec<(u64, i16, Vec<u8>, i64)>,
+    /// Records that decoded into another record (vertices, SEQENDs,
+    /// attributes) or into document state rather than an entity or object.
+    consumed: usize,
 }
 
 struct RecordFailure {
@@ -667,6 +670,7 @@ impl Pass2Chunk {
             failures: Vec::new(),
             leader_diagnostics: Vec::new(),
             raw_records: Vec::new(),
+            consumed: 0,
         }
     }
 }
@@ -675,6 +679,10 @@ pub struct DwgBuildOutcome {
     pub notifications: NotificationCollection,
     pub decoded_records: usize,
     pub skipped_records: usize,
+    /// Records read into another record or into document state.
+    pub consumed_records: usize,
+    /// Records of unused object types, ignored by design.
+    pub ignored_records: usize,
     pub diagnostics: Vec<ReadDiagnostic>,
 }
 
@@ -1039,6 +1047,7 @@ impl DwgDocumentBuilder {
         let mut skipped_pass1 = 0u32;
         let mut skipped_pass2 = 0u32;
         let mut decoded_pass2 = 0usize;
+        let mut consumed_records = 0usize;
         let mut diagnostics = Vec::new();
         let mut leader_diagnostics = Vec::new();
         let mut preserved_diagnostics = Vec::new();
@@ -1510,9 +1519,11 @@ impl DwgDocumentBuilder {
                             ParsedEntry::BlockControl(..) | ParsedEntry::VxControl(..)
                         ) {
                             parsed_entries.push(entry);
+                        } else {
+                            consumed_records += 1;
                         }
                     }
-                    Ok(None) if reader.check_error().is_ok() => {}
+                    Ok(None) if reader.check_error().is_ok() => consumed_records += 1,
                     other => {
                         skipped_pass1 += 1;
                         let reason = reader
@@ -2424,6 +2435,8 @@ impl DwgDocumentBuilder {
                         ));
                     }
                     let entity_start = chunk.output.entities.len();
+                    let object_start = chunk.output.objects.len();
+                    let polyline_start = chunk.pending.polylines.len();
                     let section_style = chunk.output.section_view_style.clone();
                     let section_reps = chunk.output.section_view_reps.len();
                     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -2558,6 +2571,11 @@ impl DwgDocumentBuilder {
                                 )
                             },
                         });
+                    } else if chunk.output.entities.len() == entity_start
+                        && chunk.output.objects.len() == object_start
+                        && chunk.pending.polylines.len() == polyline_start
+                    {
+                        chunk.consumed += 1;
                     }
                 }
                 chunk
@@ -2601,6 +2619,7 @@ impl DwgDocumentBuilder {
                 decoded_pass2 = decoded_pass2
                     .saturating_add(chunk.output.entities.len())
                     .saturating_add(chunk.output.objects.len());
+                consumed_records = consumed_records.saturating_add(chunk.consumed);
                 document
                     .eed_by_handle
                     .extend(chunk.output.eed_by_handle.drain());
@@ -4071,6 +4090,8 @@ impl DwgDocumentBuilder {
             skipped_records: skipped_catalog
                 .saturating_add(skipped_pass1 as usize)
                 .saturating_add(skipped_pass2 as usize),
+            consumed_records,
+            ignored_records: unused_records,
             diagnostics,
         }
     }
