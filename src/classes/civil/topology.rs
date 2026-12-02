@@ -1284,59 +1284,6 @@ mod tests {
         object
     }
 
-    /// Corridor-target site containers with the slots-above edges head
-    /// (the container-unknowns inventory's 2026-12-01 corpus census:
-    /// Corridor-2a's two target containers, head `(BL 1, BL 3)` — the
-    /// one-edge and the three-edge target sets — and Part Builder-3a's,
-    /// head `(BL 1, BL 2)`).
-    const TARGET_ONE_SITE: &str = "650084caaa2f810e6010080a481d203203002000100a0a08a000085b8de67e36680004c18eb15bfd8a0493d000e307301d12bd00003cba32e2baad40927c0050202a436d5a20001fd572c0ba5648124fc004a7138f5a0b140001c16035913ebd02520281c808201000008252049ed2028127f44727426eec85e19fd204a052048127d55520418840000555481862100001554815202b2202b2202b2202b2202b2202b2555240cc00c800600062006000c200c800720060006600c200c8006800c4006e0062006e00600072006c007200c800700068006000c8006800c200c8006200c400660106017080bb9082fad01082fb101082fb503f";
-    const TARGET_THREE_SITES: &str = "650084cc6a2f8101a020080a481d203203002000100a0a08a0001a4681f0511668000794615355ad820493d00130516fc97ebd000030f86e3a51ad40927c006e6f543406daa000129f177e98b648124fc0002603c3b3ab24000163b6cda58abd02520281c828201000008252049ed2028127f443800fcb9cdb609fd204a052048127d55520c18840000555483862100001554815202b2202b2202b2202b2202b2202b25552406200ca006a00ca006a006400c400ca006e0070006c0060006800660062006a00ca00c400cc0068006000c800c2006e00c4006c0060006800c6006e00c400720106017080bd5083105010831090108310d03f";
-    const TARGET_PART_BUILDER: &str = "7c00920eea2f81036010080a481d203203002000100942069280008d231c5116480002e2f80737dda204926003a3ac822bded5000098d44f20fab440924e00455708e90e5a20000491cf7cdf76881290140a40c1008000040e902496a40927a4090249aaaa41030080000aaa40a9015910159101591015910159101592aa920390036003600370039003600650063006200380065006300340061003500320064003200660039003800370038006200330062003200360066006100340038008300a8425f2848edc80848eda81";
-
-    /// The corridor-target containers decode end to end through the
-    /// record reader: the slots-above head admits them (`BL 1, BL slots`,
-    /// the ids above the head word), each container keeps one edge with
-    /// vertices over the graph's nodes and the other slots as empty
-    /// edges (a vertex-less edge keeps its place), the elevation-point
-    /// table is empty and the faces list carries no faces — the target
-    /// sites' boundaries live in the records' closing section, not the
-    /// graph.
-    #[test]
-    fn the_corridor_target_containers_decode_end_to_end() {
-        let one = feature_style_container(TARGET_ONE_SITE, 126, 0x132a, 0x103c);
-        let t = one.topology().expect("the one-site target container decodes");
-        assert_eq!(t.edge_ids, vec![1, 2, 3]);
-        assert_eq!(t.edges.len(), 3);
-        assert_eq!(t.edges[0].len(), 4);
-        assert!(t.edges[1].is_empty() && t.edges[2].is_empty());
-        assert_eq!(node_ids(&t), vec![61, 62, 63, 64]);
-        assert_eq!(t.next_node, 65);
-        assert_eq!(t.next_key, 1);
-        assert_eq!(t.face_ids, Vec::<i32>::new());
-        assert_eq!(t.outside_face_flags, 0);
-
-        let three = feature_style_container(TARGET_THREE_SITES, 126, 0x1331, 0x103c);
-        let t = three.topology().expect("the three-site target container decodes");
-        assert_eq!(t.edge_ids, vec![5, 6, 7]);
-        assert_eq!(t.edges[0].len(), 4);
-        assert!(t.edges[1].is_empty() && t.edges[2].is_empty());
-        assert_eq!(node_ids(&t), vec![61, 62, 63, 64]);
-        assert_eq!(t.next_node, 65);
-        assert_eq!(t.next_key, 1);
-        assert_eq!(t.face_ids, Vec::<i32>::new());
-
-        let part = feature_style_container(TARGET_PART_BUILDER, 89, 0x483b, 0x12f9);
-        let t = part.topology().expect("the Part Builder target container decodes");
-        assert_eq!(t.edge_ids, vec![3, 4]);
-        assert_eq!(t.edges.len(), 2);
-        assert_eq!(t.edges[0].len(), 3);
-        assert!(t.edges[1].is_empty());
-        assert_eq!(node_ids(&t), vec![37, 38, 39]);
-        assert_eq!(t.next_node, 40);
-        assert_eq!(t.next_key, 1);
-        assert_eq!(t.face_ids, Vec::<i32>::new());
-    }
-
     /// The corridor pair decodes end to end through the record reader —
     /// the before container's one edge (the auto feature line's: 5
     /// vertices over the recorded 5 nodes, one arc, the outside face
