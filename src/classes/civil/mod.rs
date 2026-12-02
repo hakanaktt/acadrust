@@ -44,7 +44,7 @@ pub use create::{add_segment_table, add_dem_grid_surface, add_empty_grid_surface
     StormWaterComponentContext, StormWaterComponentVersions, StormWaterModelContext,
     add_basic_analysis_parameters, add_depth_area_volume_table, add_volume_geometry_component, attach_mesh_data_schema, attach_pond_native_records, attach_stage_storage_design_table, add_connection_component, add_drainage_connector,
     add_identity_component, add_outlet_details, attach_component_versions,
-    attach_extension_dictionary, attach_schema_root, set_connection_connector, add_valignment_curve_label_group, CurveKind, CurveLabelGroup, ClassRun, default_class_run, add_valignment_station_label_group, StationLabelGroup, StationLabelGroupKind};
+    attach_extension_dictionary, attach_schema_root, set_connection_connector, add_valignment_curve_label_group, CurveKind, CurveLabelGroup, ClassRun, default_class_run, add_valignment_station_label_group, StationLabelGroup, StationLabelGroupKind, add_general_segment_label, GeneralSegmentPosition};
 pub use corridor::{CorridorBaseline, CorridorBoundary, CorridorDefinition, CorridorRegion, CorridorSurfaceDefinition, CurveStations, RegionFrequency, RegionTarget, TargetCurveStations, TargetKind};
 pub use grading::{CriteriaValue, GradingCriteria, GradingEntity, GradingGroup, GradingGroupRecord, GradingGroupTree};
 pub use intersection::IntersectionLayout;
@@ -55,7 +55,9 @@ pub use network::{PartField, PressurePipe, PressurePort};
 pub use parameters::{Parameter, ParameterValue};
 pub use profile::{CurveMinimumK, OffsetProfile, ProfileCriteria, ProfileLocking, ProfilePiece, ProfileViewFrame, Pvi};
 pub use parcel_segments::ParcelSegmentGeometry;
-pub use segment_labels::{SegmentLabel, SegmentLabelKind, SegmentTable};
+pub use segment_labels::{
+    GeneralSegmentAttached, GeneralSegmentBody, GeneralSegmentScaffold, SegmentLabel, SegmentLabelKind, SegmentTable,
+};
 pub use sample_lines::{SampleLines, SampleLineVertices, SectionViewGroupPlot};
 pub use section::{MassHaulViewFrame, SectionGeometry, SectionViewFrame};
 pub use style::{DisplayComponent, Marker, ProfileViewAxisStyle, ProfileViewAxisTitle, ProfileViewGrid, ProfileViewGridLines, ProfileViewStyleSettings, ProfileViewTicks, ProfileViewTitle, ViewAxes, ViewAxis};
@@ -1805,6 +1807,19 @@ impl ArchEntityData {
         let handles = self.decode().handles;
         let (data, start, end) = self.main_stream()?;
         segment_labels::table(data, start, end, &handles)
+    }
+
+    /// A general segment label's (`AECC_GENERAL_SEGMENT_LABEL`) class
+    /// body in its attached form (or the dragged-off/reversed record's
+    /// classification): the ratio and distance words, the revision and
+    /// placement bytes, and the carried scaffold; see
+    /// [`segment_labels::GeneralSegmentBody`].
+    pub fn general_segment_body(&self) -> Option<GeneralSegmentBody> {
+        if self.dxf_name != "AECC_GENERAL_SEGMENT_LABEL" {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        segment_labels::general_body(data, start, end)
     }
 
     /// The edge id a parcel-segment record carries in its site container's
