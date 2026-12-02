@@ -166,6 +166,12 @@ impl<'a> AssocCursor<'a> {
         self.entries.get(self.position).map(|entry| entry.0)
     }
 
+    /// Groups left to read. An item takes at least one, so a count read
+    /// from the file is capped by this before allocating for it.
+    fn remaining(&self) -> usize {
+        self.entries.len().saturating_sub(self.position)
+    }
+
     fn consecutive_handles(&mut self, code: i32) -> Vec<Handle> {
         let mut values = Vec::new();
         while self.peek_code() == Some(code) {
@@ -1535,7 +1541,11 @@ impl<'a> SectionReader<'a> {
                     String::new()
                 };
                 let flag = cursor.bool(290);
-                let count = cursor.i32(90).max(0);
+                // Each dependency is a 360 and a 90 group, so the groups
+                // left bound how many can follow.
+                let count = (cursor.i32(90).max(0) as usize)
+                    .min(cursor.remaining() / 2)
+                    .min(100_000);
                 let dependencies = (0..count)
                     .map(|_| AssocVariableDependency {
                         dependency: cursor.handle(360),
