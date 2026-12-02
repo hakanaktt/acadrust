@@ -679,6 +679,112 @@ fn elevation_keys(data: &[u8], start: usize, end: usize) -> Option<ElevationKeys
     Some(table)
 }
 
+/// The feature-style collection a drawing's root `AECC_FEATURE_STYLE`
+/// record lists: each child's handle and GUID text, with the header's
+/// reference words (see [`style_root`]).
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct FeatureStyleRoot {
+    /// Each child's handle, in the record's list order.
+    pub children: Vec<u64>,
+    /// Each child's GUID (32 hex digits), in the same order.
+    pub guids: Vec<String>,
+    /// The header's reference word per child: the child's key in the
+    /// collection with the vendor records' 0x80000000 flag. The values
+    /// are the application's, unnamed beyond the flag — carried so a
+    /// re-encode is bit-exact.
+    pub reference_words: Vec<i32>,
+}
+
+/// The feature-style root form of an `AECC_FEATURE_STYLE` record: the
+/// drawing's feature-line style collection — one per drawing, owned by
+/// the style tree's feature-styles node, listing the drawing's
+/// feature-line styles. The site containers share the class but not the
+/// form: their head lists no children and their body holds the site's
+/// topology, where the root's is the container's empty form. 161 corpus
+/// records (one per drawing, 117 to 3597 bytes; the 2026-12-01
+/// container-unknowns inventory's U-3, whose recorded opener
+/// `BL 240, BL 0xA2E000C8` was the 40-bit record header read a class
+/// word too early — the body opens `BS 0x04BE` like every form of the
+/// class).
+///
+/// ```text
+/// BS 0x04BE, BL 30 (the collection's own key, the style tree's
+///                 default-style id),
+/// BL n, n x BL    a reference word per child: the child's key in the
+///                 collection with the vendor records' 0x80000000 flag
+///                 (413 corpus words, every one flagged; the crate's own
+///                 style collections write the keys plain). Carried, not
+///                 interpreted: the writer ([`crate::classes::civil::
+///                 write_feature_style_root`]) writes them back as read.
+/// BL 0            the style head's second list: empty (see `style`).
+/// BL 32, 7 bits 0111010           the container head's gate and flags.
+/// BL 1, BL 0      the elevation-point table: next free key 1, no points.
+/// BL 1, BL 0      the elements: next free id 1, none.
+/// BL 0x80000001   the site graph's gate.
+/// nodes: BL 1, BL 0, BL 0        next free id 1, none (the form of a
+///                 container whose members left, [`node_list`]).
+/// edges: BL 1, BL 0              next free id 1, no slots ([`edges`]).
+/// faces: BL 2, BL 0              next free id 2, none ([`face_list`]).
+/// BL 0, 3 x { BL 1, BL 100 }, 6 x BL 1, 6 x BL 0
+///                 the closing section's empty-collection form (134
+///                 bits, identical in all 161 corpus records; the
+///                 alignment companions' variant pairs `BL 1, BL 100`
+///                 six times instead of three).
+/// ```
+///
+/// The record's text stream keeps each child's GUID (32 hex digits)
+/// after the record's own empty text, and its references the children's
+/// handles; a child style is an `AECC_FEATURE_STYLE` record owned by the
+/// root (see `ArchObject::feature_style_root`). Returns the reference
+/// words, one per child; `None` when the bytes are not the form — a
+/// site container or companion refuses here (its head lists no
+/// children, its table holds points or its graph edges).
+pub(super) fn style_root(data: &[u8], start: usize, end: usize) -> Option<Vec<i32>> {
+    let mut bits = Bits::new(data, start, end);
+    (bits.bit_short()? == 0x04BE).then_some(())?;
+    (bits.bit_long()? == 30).then_some(())?;
+    let n = usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining() / 2)?;
+    let mut words = Vec::with_capacity(n);
+    for _ in 0..n {
+        words.push(bits.bit_long()?);
+    }
+    (bits.bit_long()? == 0).then_some(())?;
+    (bits.bit_long()? == 32).then_some(())?;
+    for flag in [0, 1, 1, 1, 0, 1, 0] {
+        (bits.bits_value(1)? == flag).then_some(())?;
+    }
+    // The empty container body: a table with no points, no elements, the
+    // gate, and no graph — the shared readers walk it, the counts pin it.
+    let table = (bits.bit_long()?, bits.bit_long()?);
+    (table == (1, 0)).then_some(())?;
+    let elements = (bits.bit_long()?, bits.bit_long()?);
+    (elements == (1, 0)).then_some(())?;
+    (bits.bit_long()? as u32 == 0x8000_0001).then_some(())?;
+    let (nodes, after, _) = node_list(data, bits.pos, end)?;
+    nodes.is_empty().then_some(())?;
+    let (edges, _, _, faces_at) = edges(data, after, end, &nodes)?;
+    edges.is_empty().then_some(())?;
+    let (faces, _, _, after) = face_list(data, faces_at, end)?;
+    faces.is_empty().then_some(())?;
+    // The closing section in the empty-collection form, then the main
+    // stream's end.
+    let mut bits = Bits::new(data, after, end);
+    (bits.bit_long()? == 0).then_some(())?;
+    for _ in 0..3 {
+        let pair = (bits.bit_long()?, bits.bit_long()?);
+        (pair == (1, 100)).then_some(())?;
+    }
+    for _ in 0..6 {
+        (bits.bit_long()? == 1).then_some(())?;
+    }
+    for _ in 0..6 {
+        (bits.bit_long()? == 0).then_some(())?;
+    }
+    (bits.pos == end).then_some(())?;
+    Some(words)
+}
+
 /// ```text
 /// BS 0x04BE, BL key (0 for a site container, 0x80000000 | n for a
 /// companion), BL 0, BL 0, [keys,] BL 32, 7 bits 0111010,
@@ -700,8 +806,10 @@ pub(super) fn topology(data: &[u8], start: usize, end: usize) -> Option<Topology
     read(bits.pos, t.next_key)
 }
 
+/// Test-only so the create modules' tests can build a root main stream
+/// with the same frame.
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// MSB-first bit writer over a byte buffer, for building the app's
@@ -1496,5 +1604,137 @@ mod tests {
         assert!(probe_edges(&head_words((1, 2), &[None])).is_none());
         assert!(probe_edges(&head_words((1, 3), &[Some(5), None, Some(7)])).is_none());
         assert!(probe_edges(&head_words((1, 2), &[Some(0)])).is_none());
+    }
+
+    /// A feature-style root's main stream, built to the recorded frame:
+    /// `id`, the children's reference words, the empty container body and
+    /// the closing (`pairs` the closing's `(1, 100)` pairs).
+    pub(crate) fn root_bytes(id: i32, children: &[i32], table: (i32, i32), nodes: usize, pairs: usize) -> (Vec<u8>, usize) {
+        let mut w = W::new();
+        w.code(0);
+        w.raw(&0x04BEu16.to_le_bytes());
+        w.bl(id);
+        w.bl(children.len() as i32);
+        for &word in children {
+            w.bl(word);
+        }
+        w.bl(0);
+        w.bl(32);
+        for b in [0, 1, 1, 1, 0, 1, 0] {
+            w.bit(b);
+        }
+        w.bl(table.0);
+        w.bl(table.1);
+        w.bl(1);
+        w.bl(0);
+        w.bl(0x8000_0001u32 as i32);
+        if nodes == 0 {
+            // The moved-out empty form: next free 1, none.
+            w.bl(1);
+            w.bl(0);
+            w.bl(0);
+        } else {
+            w.bl(2);
+            w.bl(nodes as i32);
+            w.bl(1);
+            for i in 0..nodes as i32 {
+                w.bd(10.0 * i as f64);
+                w.bd(20.0 * i as f64);
+                w.bd(0.0);
+                for b in [0, 1, 0] {
+                    w.bit(b);
+                }
+                w.bl(if i + 1 == nodes as i32 { 0 } else { i + 2 });
+            }
+        }
+        w.bl(1);
+        w.bl(0);
+        w.bl(2);
+        w.bl(0);
+        w.bl(0);
+        for _ in 0..pairs {
+            w.bl(1);
+            w.bl(100);
+        }
+        for _ in 0..6 {
+            w.bl(1);
+        }
+        for _ in 0..6 {
+            w.bl(0);
+        }
+        w.take()
+    }
+
+    /// A hand-built root with one made-up child reads: the child's
+    /// reference word comes back and the walk ends at the frame's end —
+    /// a stream a single bit short of the closing refuses.
+    #[test]
+    fn a_one_child_root_reads_and_the_walk_is_exact() {
+        let (data, bits) = root_bytes(30, &[0x8000_020Bu32 as i32], (1, 0), 0, 3);
+        assert_eq!(style_root(&data, 0, bits), Some(vec![0x8000_020Bu32 as i32]));
+        // Anything past the frame's end refuses: the walk is exact, not
+        // a prefix match.
+        assert!(style_root(&data, 0, bits - 1).is_none());
+    }
+
+    /// The live corpus's feature-style root (Assembly-2a.dwg's handle
+    /// 0x112F, the container-unknowns inventory's U-3; behind
+    /// `ACADRUST_CIVIL_TUTORIALS_DIR`, the #852 pattern): the recorded
+    /// record walks as one child, its class body is the frame
+    /// `root_bytes` builds bit for bit, and its decode carries the
+    /// recorded child, GUID and reference word.
+    #[test]
+    fn the_live_feature_style_root_walks() {
+        let Some(dir) = std::env::var_os("ACADRUST_CIVIL_TUTORIALS_DIR") else { return };
+        let path = std::path::Path::new(&dir).join("Assembly-2a.dwg");
+        if !path.exists() {
+            return;
+        }
+        let doc = crate::io::dwg::DwgReader::from_file(&path).unwrap().read().unwrap();
+        let arch = match doc.objects.get(&crate::types::Handle::new(0x112f)) {
+            Some(crate::objects::ObjectType::Arch(a)) => a.clone(),
+            _ => panic!("Assembly-2a carries the feature-style root 0x112f"),
+        };
+        let (data, start, end) = arch.main_stream().expect("the recorded main stream");
+        assert_eq!(style_root(data, start, end), Some(vec![0x8000_01EBu32 as i32]));
+        // The recorded class body is the frame bit for bit.
+        let (frame, bits) = root_bytes(30, &[0x8000_01EBu32 as i32], (1, 0), 0, 3);
+        assert_eq!(end - start, bits, "the recorded body's width");
+        for i in 0..bits {
+            let want = (frame[i / 8] >> (7 - i % 8)) & 1;
+            let got = (data[(start + i) / 8] >> (7 - (start + i) % 8)) & 1;
+            assert_eq!(got, want, "bit {i}");
+        }
+        // The decode: the recorded child, GUID and reference word.
+        let root = arch.feature_style_root().expect("the recorded root decodes");
+        assert_eq!(root.children, vec![0x1494u64]);
+        assert_eq!(root.guids, vec!["ab87e7e522d642ca7ff2cbadfb061883".to_string()]);
+        assert_eq!(root.reference_words, vec![0x8000_01EBu32 as i32]);
+    }
+
+    /// A root built to the frame reads; a word off the form refuses with
+    /// it: another collection key, a table with a point, a node in the
+    /// node list, the companions' closing variant, a reference word too
+    /// many.
+    #[test]
+    fn the_root_frame_refuses_another_form() {
+        let (data, bits) = root_bytes(30, &[0x8000_01EBu32 as i32, 0x8000_01ECu32 as i32], (1, 0), 0, 3);
+        assert_eq!(style_root(&data, 0, bits), Some(vec![0x8000_01EBu32 as i32, 0x8000_01ECu32 as i32]));
+        // Another collection key.
+        let (data, bits) = root_bytes(31, &[0x8000_01EBu32 as i32], (1, 0), 0, 3);
+        assert_eq!(style_root(&data, 0, bits), None);
+        // A table with a point (count 1): a site container, not a root.
+        let (data, bits) = root_bytes(30, &[], (1, 1), 0, 3);
+        assert_eq!(style_root(&data, 0, bits), None);
+        // A node in the node list: a companion, not a root.
+        let (data, bits) = root_bytes(30, &[], (1, 0), 1, 3);
+        assert_eq!(style_root(&data, 0, bits), None);
+        // The companions' closing variant (six pairs).
+        let (data, bits) = root_bytes(30, &[], (1, 0), 0, 6);
+        assert_eq!(style_root(&data, 0, bits), None);
+        // A stream ten bits short of the recorded form: the closing
+        // cannot fit, the walk refuses.
+        let (data, bits) = root_bytes(30, &[], (1, 0), 0, 3);
+        assert_eq!(style_root(&data, 0, bits - 10), None);
     }
 }
