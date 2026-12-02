@@ -137,22 +137,31 @@ fn gbk_codepage_text_roundtrip() {
     assert_eq!(rt.header.code_page, "GB2312");
 }
 
+/// What the pre-2007 DWG reader makes of a string's bytes in `page`. The
+/// writer never writes the document's own backslash as an escape (#868), so
+/// escapes another program wrote are fed to the reader directly.
+fn dwg_decode(bytes: &str, page: &str) -> String {
+    let encoding = acadrust::io::dxf::code_page::encoding_from_code_page(page).unwrap();
+    acadrust::io::dwg::dwg_stream_readers::bit_reader::DwgBitReader::with_encoding(
+        Vec::new(),
+        acadrust::io::dwg::DwgVersion::AC15,
+        DxfVersion::AC1015,
+        encoding,
+    )
+    .decode_legacy_text(bytes.as_bytes())
+}
+
 #[test]
 fn cif_escapes_in_dwg_strings_are_decoded() {
     // A file whose strings contain CIF \U+XXXX sequences (ASCII-safe for any
     // code page) for characters the code page cannot hold must decode them
-    // into the actual characters. GBK holds 中文, so those would not have been
-    // escaped by a writer and stay as written (see legacy_cif_escape_content).
-    let doc = text_document("ANSI_936", "\\U+0E01\\U+0E02");
-    let rt = read_dwg(DwgWriter::write_to_vec(&doc).unwrap());
-    assert_eq!(first_text_value(&rt), "กข");
+    // into the actual characters.
+    assert_eq!(dwg_decode("\\U+0E01\\U+0E02", "ANSI_936"), "กข");
 }
 
 #[test]
 fn mif_escapes_in_dwg_strings_are_decoded() {
-    let doc = text_document("ANSI_936", r"\M+5BCFE\M+5BAC5");
-    let rt = read_dwg(DwgWriter::write_to_vec(&doc).unwrap());
-    assert_eq!(first_text_value(&rt), "件号");
+    assert_eq!(dwg_decode(r"\M+5BCFE\M+5BAC5", "ANSI_936"), "件号");
 }
 
 #[test]
