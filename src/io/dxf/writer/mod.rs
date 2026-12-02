@@ -441,6 +441,7 @@ impl<'a> DxfWriter<'a> {
         section_writer.write_entities(document)?;
         section_writer.write_objects(document)?;
         section_writer.write_acdsdata()?;
+        section_writer.write_thumbnail(document)?;
 
         // Write EOF
         writer.write_string(0, "EOF")?;

@@ -12631,6 +12631,28 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         }
     }
 
+    /// The drawing's preview as a THUMBNAILIMAGE section (R2000 on). The
+    /// section holds a bitmap; a PNG preview (DWG 2013 on) is left out.
+    pub fn write_thumbnail(&mut self, document: &CadDocument) -> Result<()> {
+        let Some(preview) = document
+            .preview
+            .as_ref()
+            .filter(|p| p.format == crate::document::PreviewFormat::Bmp && !p.data.is_empty())
+        else {
+            return Ok(());
+        };
+        if self.dxf_version < DxfVersion::AC1015 {
+            return Ok(());
+        }
+        self.writer.write_section_start("THUMBNAILIMAGE")?;
+        self.writer.write_i32(90, preview.data.len() as i32)?;
+        for chunk in preview.data.chunks(127) {
+            self.writer.write_binary(310, chunk)?;
+        }
+        self.writer.write_section_end()?;
+        Ok(())
+    }
+
     /// Write the ACDSDATA section (AC1027+ only, for SAB binary ACIS data).
     ///
     /// This section stores ACIS SAB binary data for 3DSOLID, REGION, and BODY

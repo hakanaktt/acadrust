@@ -72,7 +72,7 @@ fn object_data_payload_dxf(fields: &mut ClassDxfFields) -> Vec<u8> {
     payload
 }
 
-fn append_hex_bytes(target: &mut Vec<u8>, value: &str) {
+pub(super) fn append_hex_bytes(target: &mut Vec<u8>, value: &str) {
     let bytes = value.trim().as_bytes();
     let mut index = 0;
     while index + 1 < bytes.len() {

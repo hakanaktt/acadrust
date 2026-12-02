@@ -336,13 +336,7 @@ impl DxfReader {
                                 &mut diagnostics,
                             ),
                             "ACDSDATA" => self.read_acdsdata_section(&mut document),
-                            "THUMBNAILIMAGE" => {
-                                document.notifications.notify(
-                                    crate::notification::NotificationType::NotImplemented,
-                                    "THUMBNAILIMAGE section skipped",
-                                );
-                                self.skip_section()
-                            }
+                            "THUMBNAILIMAGE" => self.read_thumbnail_section(&mut document),
                             _ => {
                                 // Skip unknown section
                                 self.skip_section()
@@ -695,6 +689,28 @@ impl DxfReader {
             }
         }
 
+        Ok(())
+    }
+
+    /// The drawing's preview: group 90 is its byte count, the 310 groups
+    /// carry the image (a DIB without its file header, or a PNG).
+    fn read_thumbnail_section(&mut self, document: &mut CadDocument) -> Result<()> {
+        let mut data = Vec::new();
+        while let Some(pair) = self.reader.read_pair()? {
+            match pair.code {
+                0 if pair.value_string == "ENDSEC" => break,
+                310 => section_reader::append_hex_bytes(&mut data, &pair.value_string),
+                _ => {}
+            }
+        }
+        if !data.is_empty() {
+            let format = if data.starts_with(b"\x89PNG") {
+                crate::document::PreviewFormat::Png
+            } else {
+                crate::document::PreviewFormat::Bmp
+            };
+            document.preview = Some(crate::document::Preview { format, data });
+        }
         Ok(())
     }
 
