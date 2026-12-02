@@ -264,7 +264,10 @@ impl Mesh {
                         let t = orient(c, d, at) / (orient(c, d, at) - orient(c, d, b));
                         (t, Vector3::new(at.x + (b.x - at.x) * t, at.y + (b.y - at.y) * t, 0.0))
                     })
-                }).min_by(|x, y| x.0.total_cmp(&y.0));
+                })
+                // A positive t may still round back to the current plan position.
+                .filter(|(_, p)| p.x != at.x || p.y != at.y)
+                .min_by(|x, y| x.0.total_cmp(&y.0));
                 match next {
                     Some((_, p)) => at = p,
                     None if !same_plan(at, b) && (k + 1 < n || !closed) => at = b,
