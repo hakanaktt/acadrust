@@ -697,8 +697,9 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
 /// a root read from an application drawing re-encodes its main stream
 /// bit for bit.
 pub fn write_feature_style_root(doc: &mut CadDocument, handle: Handle, owner: Handle, root: &FeatureStyleRoot) -> Result<(), DxfError> {
-    (root.reference_words.len() == root.children.len() && root.children.len() == root.guids.len())
-        .ok_or_else(|| invalid("the root's children, GUIDs and reference words disagree"))?;
+    if root.reference_words.len() != root.children.len() || root.children.len() != root.guids.len() {
+        return Err(invalid("the root's children, GUIDs and reference words disagree"));
+    }
     let refs = root.children.iter().map(|c| soft_pointer(*c)).collect();
     let mut strings = vec![String::new()];
     strings.extend(root.guids.iter().cloned());
