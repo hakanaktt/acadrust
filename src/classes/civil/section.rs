@@ -8,8 +8,18 @@
 //! BL m, m x { RC flags, BL from point, BL to point, BL }
 //! ```
 //!
-//! A surface section links each point to the next; a corridor section's
-//! links and the code data after them are not mapped.
+//! A surface section links each point to the next: the record stores the
+//! full `(i, i + 1)` chain, the links touching the points beyond the
+//! section's swath included — the extension points where the sampling ran
+//! past `LeftOffset`/`RightOffset` to the sample line's edge. The
+//! application's live `SectionPoints` getter omits exactly those
+//! swath-edge links (`SegmentTo` reads -1 there); this reader keeps the
+//! stored form (the live gate of 2026-11-29 over the nine section
+//! carriers: 110,364 coordinates bit-exact, and of the 52,486 links every
+//! omitted one touches an out-of-swath point and every reported one stays
+//! inside it — zero counterexamples). A corridor section's record stores
+//! no point or link geometry at all (`BL 0, BL 0`), matching the live
+//! getter's empty collection; the code data after the links is unmapped.
 //!
 //! A section view (`AECC_GRAPH_SECTION_VIEW`) has the profile view's
 //! graph layout (see [`super::profile`]) with shorter band records:
@@ -298,6 +308,94 @@ mod tests {
         let read = geometry(&b, 0, len).unwrap();
         assert_eq!(read.points, vec![Vector2::new(0.0, 1.0), Vector2::new(1.0, 0.0)]);
         assert_eq!(read.links, vec![(0, 1)]);
+    }
+
+    #[test]
+    fn keeps_a_sections_stored_chain_in_full() {
+        // Head, identity frame, then four points whose offsets run past
+        // both edges of a nominal ±150 swath and the full three-link
+        // chain. The reader reads the stored links without exception: the
+        // swath-edge pairs the application's live `SectionPoints` getter
+        // omits (its extension-point exclusion) are the record's own.
+        let raw = |v: f64| v.to_le_bytes().iter().map(|b| format!("{b:08b}")).collect::<String>();
+        let point = |offset: f64| format!("00000000 00{} 10 10", raw(offset));
+        let link = |from: i32, to: i32| {
+            let bl = |v: i32| if v == 0 { "10".to_string() } else { format!("01{v:08b}") };
+            format!("00000000 {} {} 10", bl(from), bl(to))
+        };
+        let zeros = "0".repeat(128);
+        let s = format!(
+            "0101010000 10 0101010000 0101010000 10 10 10 00 {zeros} 00
+             10 10 10 01 10 10 10 01 10 10 10 01
+             0100000100 {} {} {} {} 0100000011 {} {} {}",
+            point(-160.0),
+            point(-10.0),
+            point(130.0),
+            point(160.0),
+            link(0, 1),
+            link(1, 2),
+            link(2, 3)
+        );
+        let b = bits_of(&s);
+        let len = s.bytes().filter(|c| *c == b'0' || *c == b'1').count();
+        let read = geometry(&b, 0, len).unwrap();
+        assert_eq!(
+            read.points.iter().map(|p| p.x).collect::<Vec<_>>(),
+            vec![-160.0, -10.0, 130.0, 160.0]
+        );
+        assert_eq!(read.links, vec![(0, 1), (1, 2), (2, 3)]);
+    }
+
+    /// The stored truth behind the swath-edge ruling: over the nine
+    /// section carriers every `AECC_SECTION` record holds the full
+    /// `(i, i + 1)` chain — the links touching the points beyond the
+    /// section's swath included, which the application's live
+    /// `SectionPoints` getter omits (recorded live 2026-11-29, artifact
+    /// `00-2x_livegates`: 110,364 coordinates bit-exact; every omitted
+    /// link touches an out-of-swath point, every reported link stays
+    /// inside it) — and every `AECC_SECTION_CORRIDOR` record holds no
+    /// geometry at all.
+    #[test]
+    fn every_surface_section_stores_its_full_chain() {
+        let Some(dir) = std::env::var_os("ACADRUST_CIVIL_TUTORIALS_DIR") else { return };
+        let carriers = [
+            ("Sections-Data-Band.dwg", 273, 91),
+            ("Earthworks-1.dwg", 273, 91),
+            ("Earthworks-2.dwg", 273, 91),
+            ("Plan Production-Section Sheets-Create.dwg", 273, 91),
+            ("Sections-Grade-Label.dwg", 273, 91),
+            ("Sections-Views-Create.dwg", 273, 91),
+            ("Mass Haul-1.dwg", 460, 164),
+            ("Mass Haul-2.dwg", 460, 164),
+            ("Sections-Project-Objects.dwg", 38, 19),
+        ];
+        for (name, surface, corridor) in carriers {
+            let path = std::path::Path::new(&dir).join(name);
+            if !path.exists() {
+                continue;
+            }
+            let doc = crate::DwgReader::from_file(&path).unwrap().read().unwrap();
+            let (mut surfaces, mut corridors) = (0u32, 0u32);
+            for e in doc.entities() {
+                let crate::entities::EntityType::Extended(x) = e else { continue };
+                let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { continue };
+                let Some(g) = a.section_geometry() else { continue };
+                if a.dxf_name == "AECC_SECTION_CORRIDOR" {
+                    corridors += 1;
+                    assert!(
+                        g.points.is_empty() && g.links.is_empty(),
+                        "a corridor section record of {name} carries geometry"
+                    );
+                } else {
+                    surfaces += 1;
+                    assert!(!g.points.is_empty(), "a surface section of {name} has no points");
+                    let n = g.points.len() as u32;
+                    let chain: Vec<(u32, u32)> = (0..n.saturating_sub(1)).map(|i| (i, i + 1)).collect();
+                    assert_eq!(g.links, chain, "a surface section's stored chain in {name}");
+                }
+            }
+            assert_eq!((surfaces, corridors), (surface, corridor), "{name}");
+        }
     }
 
     #[test]
