@@ -527,13 +527,30 @@ pub(super) fn build(definitions: &[TinDefinition]) -> Option<(Triangulation, Vec
     // (the same Delaunay triangulation the insertions below make, without
     // their per-point scans of the whole mesh).
     let mut seen = HashSet::new();
-    let seed: &[Vector3] = match definitions.first().map(|d| &d.operation) {
-        Some(TinOperation::AddPoints(p)) if p.iter().all(|q| seen.insert((q.x.to_bits(), q.y.to_bits()))) => p,
-        _ => &[],
+    let seed: Vec<Vector3> = match definitions.first().map(|d| &d.operation) {
+        Some(TinOperation::AddPoints(p)) if p.iter().all(|q| seen.insert((q.x.to_bits(), q.y.to_bits()))) => p.clone(),
+        // Drawing points, as their insertions one by one give them: a
+        // point at a position in plan already taken gives that vertex its
+        // elevation.
+        Some(TinOperation::DrawingObjects { object_type: 0, points, .. }) => {
+            let mut at: HashMap<(u64, u64), usize> = HashMap::new();
+            let mut seed: Vec<Vector3> = Vec::new();
+            for q in points {
+                match at.entry((q.x.to_bits(), q.y.to_bits())) {
+                    std::collections::hash_map::Entry::Occupied(e) => seed[*e.get()].z = q.z,
+                    std::collections::hash_map::Entry::Vacant(e) => {
+                        e.insert(seed.len());
+                        seed.push(*q);
+                    }
+                }
+            }
+            seed
+        }
+        _ => Vec::new(),
     };
     // The corners 100 outside the extents; the lower two at the lowest
     // elevation, the upper two at the highest.
-    let start = triangulate_in(&all, seed);
+    let start = triangulate_in(&all, &seed);
     let (low, high) = all.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), p| (l.min(p.z), h.max(p.z)));
     let mut vertices = start.vertices;
     for (k, c) in vertices[..4].iter_mut().enumerate() {
