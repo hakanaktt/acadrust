@@ -4435,13 +4435,18 @@ head: BL 80, 0, 80, 80, 0, BL 0x10025F04, BL 80, flags (pond 0011,
   storage/channel 0010),
 class keys (pond: BL 0x0B001081 + 2 values, BL 0x100A9100, BL 0x040A9091;
   the storage's and channel's own two key groups),
-terminator and pond tail:
-  pond  — the one-byte-form BL 0 terminator (BL byte-code + a zero byte,
-          not the two-bit zero the other bodies end with), three zero
-          words, the constant word 0x54D4D48B, a 26-bit coda (174 bits)
-  storage/channel — BL 0 (two bits)
+terminator and family tail (each tail includes the one-byte-form BL 0
+  terminator — BL byte-code + a zero byte, not the two-bit zero the
+  #641-era forms ended with):
+  pond/storage — the 174-bit pond tail: three zero words, the constant
+          word 0x54D4D48B, the coda (the storage's recorded body is the
+          pond's minus the pond's extra key-list block, every other bit
+          identical)
+  channel — a 123-bit zero run and the 17-bit block 01011111000000100
+          (the pond tail's final 17 bits; no 0x54D4D48B word), 150 bits
 references: hard style (null when none), soft 0, hard owner 0
-texts: "AeccImpPond" (the family's own implementor word), "", "", "1.0.0"
+texts: "AeccImpPond" / "AeccImpUndergroundStorage" / "AeccImpChannel"
+  (the family's own implementor word), "", "", "1.0.0"
 ```
 
 The pond's 174-bit tail is the construction gate. The record written
@@ -4471,7 +4476,41 @@ the entity-body save-state tail, not the records and not the style.
 Only the per-instance 2-word pair inside the pond's key `0x0B001081`
 varies per app file (a GUID/timestamp-like pair); the writer records the
 DE-2026 pair, as attested a form as any, and the application preserves
-the written form and recomputes only its private pair on save.
+the written form and recomputes only its private pair on save. The
+storage and channel bodies carry no per-instance words at all.
+
+**Storage and channel tails.** The storage family's recorded body ends
+in the pond's 174-bit tail itself: both `DE_Regenwassersteuerung_2027`
+sample-drawing storages write bit-identical 314-bit bodies whose
+post-key region is the pond tail bit for bit (artifacts
+`2026-11-29T03-0x_swvar`, `2026-11-29T14-5x_channel` — the dumper
+validated 41/41 against the prior harvest's dump), the storage body
+being the pond's minus the pond's extra key-list block (112 bits by the
+recorded primitive sizes) and nothing else, and the DE-2026 control's
+storage body ends in the same constant `…0x54D4_D48B` coda run as its
+pond at the same −112-bit structural delta. The channel family's
+recorded body ends in its own 150-bit tail — the same one-byte-form
+terminator, a 123-bit zero run, and the 17-bit block
+`01011111000000100` (the pond tail's final 17 bits; the channel form
+carries no `0x54D4_D48B` word, and in the 2026 control the channel's
+word region is zeros exactly where the pond and storage carry the word)
+— bit-identical across every recorded 2027 channel: three instances in
+two drawings (`variants2027.dwg` and the user's two-channel capture
+`channels2.dwg`) with freely varied origins, extents, wall heights and
+reach parameters (artifacts `2026-11-29T14-5x_channel`). Both are
+constant save-states on record, emittable per the same precedent; the
+writers emit them. Against the recorded totals: the recorded post-head
+payload figures are 426 (pond), 314 (storage) and 290 (channel) bits —
+each the written class body minus the 10-bit one-byte-form `BL` first
+head word (`0x50`) the dumper reports separately as `head=` — and the
+roundtrip test asserts every written body's total length against its
+family's recorded figure, so a dropped key group or a shortened tail
+run fails the test rather than comparing against its own constant.
+The host-side construction legs that proved the
+pond's tail the gate (the V7 legs) are pending for both families — the
+storage and channel records are written in their recorded
+constructible-form bodies on the constant evidence, with the adopt
+legs to be run when the bridge frees up.
 
 The optional staged additions (`stormwater_context`, each independently
 emittable) complete a written pond to the application's own minimal-pond
@@ -4502,9 +4541,10 @@ Limits: the graphic metafile the application writes over a constructed
 pond on its own save is regenerated into a leaner form (kind word 2, no
 schema-text section) that the typed decoder does not yet read — the
 class body stays intact, and the regeneration is the application's
-behavior on its save, not something the writer emits; storage and
-channel carry no tail on record and are written as retained records
-(their construct gates, if any, unobserved); the per-instance key pair
+behavior on its save, not something the writer emits; the storage and
+channel writers emit their families' recorded tails but their
+host-side construction legs are pending (unproven adopt, the pond's V7
+legs not yet replayed for either family); the per-instance key pair
 stays app-private.
 
 ## 4. Reference check
@@ -4692,7 +4732,7 @@ taken from the records and checked bit for bit against them.
 | gradings: the minimal entity (the pool-head form) | yes (the skeleton fields, §3p) | yes (the null-reference pool-head form, `add_grading_pool_head`, §3p) | yes (§3p: the 3/3 adopt leg and the 2026-11-30 pool leg, 4/4 managed with the heads kept bit-identical through the adopt-save; the emitted class stream bit-exact against the recorded adopted emission) | not needed (the application rebuilds the record's solution state on adopt) | the solution-state tail (app-owned, rewritten on adopt); non-null references (§3p) |
 | mass haul lines (the create path) | partly (mass haul line and view frame) | yes (§3q) | yes (§3q: managed MassHaulLine, name and style read back, audit 0, save accepted; the app save rewrites only the unnamed head word) | not needed | the view (`AECC_MASS_HAUL_VIEW`) and the update path's full 166-vertex display construction; of its derived doubles, 10/16 ship bit-exactly as named derivations (§3q': zero crossings under the 2⁻⁴⁰ rule, min-line crossings, ±BD shifts) and the curve-vs-shift family (2 stations + 2 ordinates + their +300 shifts) is the isolated, unrecoverable residue; the line style record |
 | survey figures of the straight 2D database form | yes (name, site, traverse, elevations; §3r) | yes (§3r) | the class stream is bit-exact against the capture's records behind the carried context (§3r); the application-side adopt attempt is recorded in the PR (pending host: the application crashed twice around the attempt — the file's open, audit and census-read all answered before the second crash) | not needed | curved and 3D database-route figures (the bulge and the z values are not projected into the record); open figures (unproven head flags); a drawing without its own survey figure (the database context is not inventable) |
-| stormwater controls: pond (constructible, §3s), underground storage and channel (retained records) | yes (§3s) | yes (§3s; the pond with the recorded 174-bit body tail, the context and style writers as staged additions) | the pond constructs host-side as a managed `AECC_POND` row (audit clean) and survives the application's managed SaveAs + reopen at every staged composition — the V7a/V7b/V7c legs (§3s, artifacts `2026-12-01T02-6x_pondv7`); the earlier record-only variants V0–V6 constructed nothing and were dropped by the app save (artifacts `2026-12-01T00-2x_swadopt`) | not needed | the app's regenerated graphic metafile on its own save (a decode-side gap, not a writer gap); storage/channel construct gates (unobserved); payload-correctness of the four default-pond records beyond the default construct; the per-instance key pair (app-private) |
+| stormwater controls: pond (constructible, §3s), underground storage and channel (recorded tails emitted, §3s) | yes (§3s) | yes (§3s; each family with its recorded body tail — pond/storage the 174-bit form, channel the 150-bit form — the context and style writers as staged additions) | the pond constructs host-side as a managed `AECC_POND` row (audit clean) and survives the application's managed SaveAs + reopen at every staged composition — the V7a/V7b/V7c legs (§3s, artifacts `2026-12-01T02-6x_pondv7`); the earlier record-only variants V0–V6 constructed nothing and were dropped by the app save (artifacts `2026-12-01T00-2x_swadopt`); the storage/channel adopt legs are pending host-side (the tails are recorded constants, not proven gates) | not needed | the app's regenerated graphic metafile on its own save (a decode-side gap, not a writer gap); the storage/channel construct legs; payload-correctness of the four default-pond records beyond the default construct; the per-instance key pair (app-private) |
 
 ### 6b. Options per kind
 
