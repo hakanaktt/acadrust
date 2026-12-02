@@ -137,31 +137,33 @@ fn gbk_codepage_text_roundtrip() {
     assert_eq!(rt.header.code_page, "GB2312");
 }
 
-/// What the pre-2007 DWG reader makes of a string's bytes in `page`. The
-/// writer never writes the document's own backslash as an escape (#868), so
-/// escapes another program wrote are fed to the reader directly.
-fn dwg_decode(bytes: &str, page: &str) -> String {
-    let encoding = acadrust::io::dxf::code_page::encoding_from_code_page(page).unwrap();
-    acadrust::io::dwg::dwg_stream_readers::bit_reader::DwgBitReader::with_encoding(
-        Vec::new(),
-        acadrust::io::dwg::DwgVersion::AC15,
-        DxfVersion::AC1015,
-        encoding,
-    )
-    .decode_legacy_text(bytes.as_bytes())
-}
-
 #[test]
 fn cif_escapes_in_dwg_strings_are_decoded() {
     // A file whose strings contain CIF \U+XXXX sequences (ASCII-safe for any
     // code page) for characters the code page cannot hold must decode them
-    // into the actual characters.
-    assert_eq!(dwg_decode("\\U+0E01\\U+0E02", "ANSI_936"), "กข");
+    // into the actual characters. GBK holds 中文, so those would not have been
+    // escaped by a writer and stay as written (see legacy_cif_escape_content).
+    // The file holds the TEXT `\U+0E01\U+0E02` (legacy_escape_fixtures.rs).
+    let rt = read_dwg(legacy_escape_fixture("ac1015_ansi_936_cif.dwg"));
+    assert_eq!(rt.header.code_page, "GB2312");
+    assert_eq!(first_text_value(&rt), "กข");
 }
 
 #[test]
 fn mif_escapes_in_dwg_strings_are_decoded() {
-    assert_eq!(dwg_decode(r"\M+5BCFE\M+5BAC5", "ANSI_936"), "件号");
+    // The file holds the TEXT `\M+5BCFE\M+5BAC5` (legacy_escape_fixtures.rs).
+    let rt = read_dwg(legacy_escape_fixture("ac1015_ansi_936_mif.dwg"));
+    assert_eq!(rt.header.code_page, "GB2312");
+    assert_eq!(first_text_value(&rt), "件号");
+}
+
+/// A pre-2007 DWG holding an escape as it is, which the writer no longer makes
+/// from a literal escape in the text (#868).
+fn legacy_escape_fixture(name: &str) -> Vec<u8> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/legacy_escapes")
+        .join(name);
+    std::fs::read(path).unwrap()
 }
 
 #[test]

@@ -306,6 +306,8 @@ impl<'a> DxfWriter<'a> {
             let mut stream_writer = DxfTextWriter::new(writer);
             if let Some(encoding) = encoding {
                 stream_writer.set_encoding(encoding);
+            } else if output_version < crate::types::DxfVersion::AC1021 {
+                stream_writer.set_legacy_utf8();
             }
             self.write_dxf(&mut stream_writer, output_version)?;
             stream_writer.flush()?;
@@ -471,6 +473,8 @@ impl<'a> DxfWriter<'a> {
             crate::io::dxf::code_page::encoding_from_code_page(&self.document.header.code_page)
         {
             stream_writer.set_encoding(encoding);
+        } else {
+            stream_writer.set_legacy_utf8();
         }
         r12::write_r12(&mut stream_writer, self.document)?;
         stream_writer.flush()?;

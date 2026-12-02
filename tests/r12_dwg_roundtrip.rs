@@ -246,19 +246,17 @@ fn ac1009_preserves_custom_layer_names() {
 
 #[test]
 fn ac1009_decodes_legacy_entity_string_escapes() {
-    let mut document = CadDocument::with_version(DxfVersion::AC1009);
-    document.header.code_page = "ANSI_1252".into();
-    document
-        .add_entity(EntityType::Text(Text::with_value(
-            r"\U+4E2D\U+6587 \M+5BCFE\M+5BAC5",
-            Vector3::ZERO,
-        )))
-        .unwrap();
-
-    let bytes = DwgWriter::write_to_vec(&document).expect("write escaped R12 text");
-    let restored = DwgReader::from_stream(Cursor::new(bytes))
+    // An ANSI_1252 R12 drawing whose TEXT holds `\U+4E2D\U+6587 \U+4EF6\U+53F7`
+    // as it is; the writer no longer makes one from a literal escape (#868), so
+    // it is a fixture (legacy_escape_fixtures.rs).
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/legacy_escapes/ac1009_escapes.dwg");
+    let restored = DwgReader::from_file(path)
+        .unwrap()
         .read()
         .expect("read escaped R12 text");
+    assert_eq!(restored.version, DxfVersion::AC1009);
+    assert_eq!(restored.header.code_page, "ANSI_1252");
     let EntityType::Text(text) = restored
         .entities()
         .find(|entity| matches!(entity, EntityType::Text(_)))

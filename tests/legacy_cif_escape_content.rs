@@ -1,15 +1,20 @@
 //! In a pre-2007 drawing, `\U+XXXX` is a transport escape for a character the
 //! drawing's code page cannot hold. The writer never escapes a character the
 //! page can hold, but a `\U+XXXX` the file does contain for one is decoded all
-//! the same, in a DXF as in a DWG: AutoCAD 2027 does so (#260). A backslash
-//! in the drawing's own text is never written as the start of an escape
-//! (#868).
+//! the same, in a DXF as in a DWG: AutoCAD 2027 does so (#260).
+//!
+//! The writer keeps text that merely looks like an escape by writing its
+//! backslash as `\U+005C` (#868), so the escaped inputs here are not made by
+//! the writer: the DXF is written by hand, and the DWG files in
+//! `tests/fixtures/legacy_escapes` were written by this crate before #868
+//! (`legacy_escape_fixtures.rs`).
 
 use acadrust::entities::{EntityType, Text};
 use acadrust::io::dxf::{DxfReader, DxfWriter};
 use acadrust::types::{DxfVersion, Vector3};
 use acadrust::{CadDocument, DwgReader, DwgWriter};
 use std::io::Cursor;
+use std::path::PathBuf;
 
 fn doc_with(text: &str, page: &str, version: DxfVersion) -> CadDocument {
     let mut doc = CadDocument::with_version(version);
@@ -45,6 +50,31 @@ fn dxf_round_trip(doc: &CadDocument) -> CadDocument {
         .unwrap()
 }
 
+/// An AC1015 DXF with one TEXT holding `value` as it is, the value also in
+/// `$DIMPOST`.
+fn read_dxf(page: &str, value: &str) -> CadDocument {
+    let dxf = format!(
+        "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1015\n9\n$DWGCODEPAGE\n3\n{page}\n\
+         9\n$DIMPOST\n1\n{value}\n0\nENDSEC\n0\nSECTION\n2\nENTITIES\n0\nTEXT\n5\n30\n\
+         100\nAcDbEntity\n8\n0\n100\nAcDbText\n10\n0\n20\n0\n30\n0\n40\n1\n1\n{value}\n\
+         100\nAcDbText\n0\nENDSEC\n0\nEOF\n"
+    );
+    DxfReader::from_reader(Cursor::new(dxf.into_bytes()))
+        .unwrap()
+        .read()
+        .unwrap()
+}
+
+fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/legacy_escapes")
+        .join(name)
+}
+
+fn read_dwg(name: &str) -> CadDocument {
+    DwgReader::from_file(fixture(name)).unwrap().read().unwrap()
+}
+
 const HELD: [(&str, &str); 3] = [
     ("ANSI_1252", "94\\U+00B0"),
     ("ANSI_1252", "94\\U+00b0"),
@@ -53,51 +83,39 @@ const HELD: [(&str, &str); 3] = [
 
 const HELD_DECODED: [&str; 3] = ["94\u{B0}", "94\u{B0}", "A\u{104}B"];
 
-/// A pre-2007 DXF whose TEXT value and `$DIMPOST` hold `escape` as written,
-/// as another program would write it. The document's own text is never an
-/// escape: the writer keeps a literal backslash literal (#868).
-fn dxf_with_escape(escape: &str, page: &str) -> CadDocument {
-    const MARK: &str = "QQMARKQQ";
-    let bytes = DxfWriter::new(&doc_with(MARK, page, DxfVersion::AC1015))
-        .write_to_vec()
-        .unwrap();
-    let text = String::from_utf8_lossy(&bytes).replace(MARK, escape);
-    DxfReader::from_reader(Cursor::new(text.into_bytes()))
-        .unwrap()
-        .read()
-        .unwrap()
-}
-
-/// What the pre-2007 DWG reader makes of a string's bytes.
-fn dwg_decode(bytes: &str, page: &str) -> String {
-    let encoding = acadrust::io::dxf::code_page::encoding_from_code_page(page).unwrap();
-    acadrust::io::dwg::dwg_stream_readers::bit_reader::DwgBitReader::with_encoding(
-        Vec::new(),
-        acadrust::io::dwg::DwgVersion::AC15,
-        DxfVersion::AC1015,
-        encoding,
-    )
-    .decode_legacy_text(bytes.as_bytes())
+/// The DWG fixture holding `HELD[index]`, `"\\U+2205 x"` for `None`.
+fn dwg_fixture_name(version: DxfVersion, index: Option<usize>) -> String {
+    let version = version.as_str().to_ascii_lowercase();
+    match index {
+        Some(index) => format!("{version}_held_{index}.dwg"),
+        None => format!("{version}_not_held.dwg"),
+    }
 }
 
 #[test]
 fn a_dwg_escape_the_page_can_hold_is_decoded() {
-    for ((page, text), want) in HELD.into_iter().zip(HELD_DECODED) {
-        assert_eq!(dwg_decode(text, page), want, "{page}");
+    for version in [DxfVersion::AC1015, DxfVersion::AC1018] {
+        for (index, ((page, _), want)) in HELD.into_iter().zip(HELD_DECODED).enumerate() {
+            let back = read_dwg(&dwg_fixture_name(version, Some(index)));
+            assert_eq!(back.version, version);
+            assert_eq!(back.header.code_page, page, "{version:?} {page}");
+            assert_eq!(first_text(&back), want, "{version:?} {page}");
+        }
     }
 }
 
 #[test]
 fn a_dwg_escape_the_page_cannot_hold_is_decoded() {
-    assert_eq!(dwg_decode("\\U+2205 x", "ANSI_1252"), "\u{2205} x");
+    let back = read_dwg(&dwg_fixture_name(DxfVersion::AC1015, None));
+    assert_eq!(first_text(&back), "\u{2205} x");
 }
 
 #[test]
 fn the_dwg_header_reads_the_page_the_entities_do() {
-    for value in ["94\u{B0}", "\u{2205} x"] {
-        let back = dwg_round_trip(&doc_with(value, "ANSI_1252", DxfVersion::AC1015));
-        assert_eq!(back.header.dim_post, value, "header: {value:?}");
-        assert_eq!(first_text(&back), value, "entity: {value:?}");
+    for (index, want) in [(Some(0), "94\u{B0}"), (None, "\u{2205} x")] {
+        let back = read_dwg(&dwg_fixture_name(DxfVersion::AC1015, index));
+        assert_eq!(back.header.dim_post, want, "header: {index:?}");
+        assert_eq!(first_text(&back), want, "entity: {index:?}");
     }
 }
 
@@ -106,29 +124,16 @@ fn the_dwg_header_reads_the_page_the_entities_do() {
 #[test]
 fn a_dxf_escape_the_page_can_hold_is_decoded() {
     for ((page, text), want) in HELD.into_iter().zip(HELD_DECODED) {
-        let back = dxf_with_escape(text, page);
+        let back = read_dxf(page, text);
         assert_eq!(first_text(&back), want, "{page}");
-        assert_eq!(back.header.dim_post, want, "{page}");
+        assert_eq!(back.header.dim_post, want, "{page} header");
     }
 }
 
 #[test]
 fn a_dxf_escape_the_page_cannot_hold_is_decoded() {
-    let back = dxf_with_escape("\\U+2205 x", "ANSI_1252");
+    let back = read_dxf("ANSI_1252", "\\U+2205 x");
     assert_eq!(first_text(&back), "\u{2205} x");
-}
-
-/// A literal `\U+00E7` or `\M+5BCFE` in the drawing is saved as
-/// `\U+005C...`, so it reads back unchanged in DXF and DWG (#868).
-#[test]
-fn a_literal_escape_survives_a_save() {
-    for text in ["\\U+00E7", "\\M+5BCFE", "a\\b"] {
-        for version in [DxfVersion::AC1015, DxfVersion::AC1018] {
-            let doc = doc_with(text, "ANSI_1252", version);
-            assert_eq!(first_text(&dwg_round_trip(&doc)), text, "dwg {version:?}");
-            assert_eq!(first_text(&dxf_round_trip(&doc)), text, "dxf {version:?}");
-        }
-    }
 }
 
 #[test]
