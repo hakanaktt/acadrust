@@ -14,6 +14,9 @@ pub struct DxfTextWriter<W: Write> {
     /// Reusable stack buffer for formatting numbers without heap allocation.
     fmt_buf: [u8; 64],
     encoding: Option<crate::io::dxf::code_page::LegacyEncoding>,
+    /// Pre-2007 output without a legacy `encoding`: UTF-8 text whose escapes
+    /// the reader still decodes (see `set_legacy_utf8`).
+    legacy_utf8: bool,
 }
 
 impl<W: Write> DxfTextWriter<W> {
@@ -23,6 +26,7 @@ impl<W: Write> DxfTextWriter<W> {
             writer,
             fmt_buf: [0u8; 64],
             encoding: None,
+            legacy_utf8: false,
         }
     }
 
@@ -31,11 +35,23 @@ impl<W: Write> DxfTextWriter<W> {
         self.encoding = Some(encoding);
     }
 
+    /// Mark a pre-2007 DXF whose code page names no legacy encoding (`ASCII`,
+    /// `UTF-8`). Its text is written as UTF-8, but the reader still decodes its
+    /// escapes, so a backslash that starts one is written as `\U+005C` (#868).
+    pub(crate) fn set_legacy_utf8(&mut self) {
+        self.legacy_utf8 = true;
+    }
+
     fn write_text_crlf(&mut self, value: &str) -> Result<()> {
         if let Some(encoding) = self.encoding {
             let bytes = crate::io::dxf::code_page::encode_legacy_string(value, encoding);
             self.write_value_crlf(&bytes)
         } else {
+            let value = if self.legacy_utf8 {
+                crate::io::dxf::code_page::escape_legacy_backslashes(value)
+            } else {
+                std::borrow::Cow::Borrowed(value)
+            };
             self.write_value_crlf(value.as_bytes())
         }
     }

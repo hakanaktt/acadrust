@@ -490,8 +490,22 @@ pub fn code_page_is_faithful(code_page: &str) -> bool {
 /// escapes) instead of `encoding_rs`'s HTML `&#NNNNN;` references, which
 /// no CAD application understands. Well-formed CIF escapes round-trip
 /// through [`decode_cif_escapes`].
+///
+/// A backslash that starts an escape (`\U+` and four hex digits, or `\M+`, a
+/// digit from 1 to 5 and four hex digits) is written as `\U+005C`, so text such
+/// as `\U+00E7` reads back as it was written (#868). With `encoding` UTF-8, the
+/// encoding R2007+ text is read with, the text is written as it is:
+/// [`decode_cif_escapes_in`] keeps every `\U+XXXX` there, so `\U+005C` would
+/// not be decoded.
 pub fn encode_legacy_string(text: &str, encoding: impl Into<LegacyEncoding>) -> Vec<u8> {
     let encoding = encoding.into();
+    let escaped;
+    let text = if encoding == LegacyEncoding::Whatwg(encoding_rs::UTF_8) {
+        text
+    } else {
+        escaped = escape_legacy_backslashes(text);
+        escaped.as_ref()
+    };
     let (encoded, _, unmappable) = encoding.encode(text);
     if !unmappable && encoding.decode(&encoded).0 == text {
         return encoded.into_owned();
@@ -513,6 +527,50 @@ pub fn encode_legacy_string(text: &str, encoding: impl Into<LegacyEncoding>) -> 
     out
 }
 
+/// Write each backslash that starts a legacy escape as `\U+005C`: `\U+` and
+/// four hex digits ([`decode_cif_escapes`]), or `\M+`, a digit from 1 to 5 and
+/// four hex digits ([`decode_mif_escapes`]; one whose two bytes don't decode
+/// is kept by the reader as it is, and is escaped here all the same). A reader
+/// that decodes the escapes once, as the DXF and R13+ DWG readers do, turns
+/// `\U+005C` into the backslash and goes on after it, so the text reads back as
+/// it is (#868). Every other backslash is left alone.
+///
+/// A character the code page cannot hold becomes an escape only after this,
+/// and an escape starts with a backslash, which is no hex digit: it cannot
+/// complete a sequence that was not one here.
+pub(crate) fn escape_legacy_backslashes(text: &str) -> Cow<'_, str> {
+    if !has_legacy_escape(text) {
+        return Cow::Borrowed(text);
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len() + 6);
+    for (i, &ch) in chars.iter().enumerate() {
+        if starts_legacy_escape(&chars[i..]) {
+            out.push_str("\\U+005C");
+        } else {
+            out.push(ch);
+        }
+    }
+    Cow::Owned(out)
+}
+
+fn starts_legacy_escape(chars: &[char]) -> bool {
+    match chars {
+        ['\\', 'U', '+', rest @ ..] | ['\\', 'M', '+', '1'..='5', rest @ ..] => {
+            hex4(rest).is_some()
+        }
+        _ => false,
+    }
+}
+
+/// The four hexadecimal digits at the start of `chars`, read as both escape
+/// decoders read them: with `u16::from_str_radix`, which also takes a leading
+/// `+`, so the decoders take `\U++0E7` for U+00E7.
+fn hex4(chars: &[char]) -> Option<u16> {
+    let hex: String = chars.get(..4)?.iter().collect();
+    u16::from_str_radix(&hex, 16).ok()
+}
+
 /// Decode ACAD CIF `\U+XXXX` escapes (exactly four hex digits) into
 /// Unicode characters.
 ///
@@ -528,11 +586,12 @@ pub fn decode_cif_escapes(text: &str) -> String {
 /// page is `encoding`.
 ///
 /// [`encode_legacy_string`] escapes a character only when the code page cannot
-/// hold it, but AutoCAD decodes every well-formed escape in a pre-2007 drawing,
-/// DXF or DWG, held by the page or not (some writers escape every non-ASCII
-/// character to keep the file ASCII), so they all decode here (#260). UTF-8
-/// holds every character, so nothing in it was ever written as transport and
-/// its escapes are all text.
+/// hold it (and a backslash that would start an escape, #868), but AutoCAD
+/// decodes every well-formed escape in a pre-2007 drawing, DXF or DWG, held by
+/// the page or not (some writers escape every non-ASCII character to keep the
+/// file ASCII), so they all decode here (#260). UTF-8 holds every character,
+/// so nothing in it was ever written as transport and its escapes are all
+/// text.
 pub fn decode_cif_escapes_in(text: &str, encoding: impl Into<LegacyEncoding>) -> String {
     let encoding = encoding.into();
     if encoding == LegacyEncoding::Whatwg(encoding_rs::UTF_8) {
