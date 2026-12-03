@@ -77,6 +77,10 @@ pub struct AttributeEntity {
     /// The plain attribute text only carries the first line. Keeping the
     /// embedded object preserves its layout, style, background and full value.
     pub embedded_mtext: Option<Box<crate::entities::MText>>,
+    /// For a multiline attribute (R2018+): the single-line value as stored in the DWG, before the
+    /// embedded MTEXT contents replaced it in `value`. `None` otherwise.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub single_line_value: Option<String>,
     /// Handle of the attribute definition this was created from
     pub attdef_handle: Handle,
     /// Lock position in block
@@ -108,6 +112,7 @@ impl AttributeEntity {
             is_multiline: false,
             line_count: 1,
             embedded_mtext: None,
+            single_line_value: None,
             attdef_handle: Handle::NULL,
             lock_position: false,
         }
@@ -125,6 +130,8 @@ impl AttributeEntity {
     ) -> Self {
         // A multiline attribute keeps its text in the embedded MTEXT too; give it the
         // instance value, not the definition's default.
+        // the stored single-line value belongs to the definition's own default only
+        let single_line_value = if value.is_none() { attdef.single_line_value.clone() } else { None };
         let mut embedded_mtext = attdef.embedded_mtext.clone();
         if let (Some(mtext), Some(value)) = (embedded_mtext.as_mut(), value.as_ref()) {
             mtext.value = value.clone();
@@ -162,6 +169,7 @@ impl AttributeEntity {
             is_multiline: attdef.is_multiline,
             line_count: attdef.line_count,
             embedded_mtext,
+            single_line_value,
             attdef_handle: attdef.common.handle,
             lock_position: attdef.lock_position,
         }

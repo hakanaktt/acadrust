@@ -2360,6 +2360,8 @@ pub struct AttributeCommonData {
     pub att_version: u8,
     pub att_type: u8,
     pub embedded_mtext: Option<MTextData>,
+    /// The single-line value as stored, before a multiline attribute's MTEXT replaces it.
+    pub single_line_value: Option<String>,
     pub tag: String,
     /// ATTDEF prompt string. Empty for ATTRIB entities (the stream carries no
     /// prompt for an attribute instance — it lives on the definition).
@@ -4556,6 +4558,7 @@ pub fn read_attribute_definition(
     // A multiline attribute (mtext_type > 1) embeds a full MTEXT here; its text
     // is the real multiline default value, which the single-line field above
     // truncates to the first line.
+    let mut single_line_value = None;
     let embedded_mtext = if att_type > 1 {
         let mtext = read_embedded_mtext(reader, version, dxf_version);
         let annotative_data_size = reader.read_bit_short();
@@ -4564,7 +4567,7 @@ pub fn read_attribute_definition(
             let _application = reader.read_handle();
             let _unknown = reader.read_bit_short();
         }
-        text_data.value = mtext.value.clone();
+        single_line_value = Some(std::mem::replace(&mut text_data.value, mtext.value.clone()));
         Some(mtext)
     } else {
         None
@@ -4590,6 +4593,7 @@ pub fn read_attribute_definition(
         att_version,
         att_type,
         embedded_mtext,
+        single_line_value,
         tag,
         prompt,
         field_length,
@@ -4621,6 +4625,7 @@ pub fn read_attribute_entity(
     // A multiline attribute (mtext_type > 1) embeds a full MTEXT here; its text
     // is the real multiline value, which the single-line field above truncates
     // to the first line ("A" instead of "A\PB").
+    let mut single_line_value = None;
     let embedded_mtext = if att_type > 1 {
         let mtext = read_embedded_mtext(reader, version, dxf_version);
         let annotative_data_size = reader.read_bit_short();
@@ -4629,7 +4634,7 @@ pub fn read_attribute_entity(
             let _application = reader.read_handle();
             let _unknown = reader.read_bit_short();
         }
-        text_data.value = mtext.value.clone();
+        single_line_value = Some(std::mem::replace(&mut text_data.value, mtext.value.clone()));
         Some(mtext)
     } else {
         None
@@ -4651,6 +4656,7 @@ pub fn read_attribute_entity(
         att_version,
         att_type,
         embedded_mtext,
+        single_line_value,
         tag,
         prompt: String::new(),
         field_length,
@@ -6729,6 +6735,7 @@ mod tests {
                 assert_eq!(a.text_data.style_handle, 0x6ae0);
                 assert_eq!(a.embedded_mtext.unwrap().style_handle, 0x6ae1);
                 assert_eq!(a.text_data.value, "first line\\Psecond line");
+                assert_eq!(a.single_line_value.as_deref(), Some("first line"));
                 assert_eq!(a.tag, "TITLE");
                 assert!(a.lock_position);
                 assert_eq!(a.prompt, if definition { "Enter title" } else { "" });

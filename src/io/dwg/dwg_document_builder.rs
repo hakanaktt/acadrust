@@ -5406,6 +5406,7 @@ impl DwgDocumentBuilder {
                     e.mtext_flag = MTextFlag::from_value(data.att_type as i16);
                     e.is_multiline = data.att_type > 1;
                     e.line_count = e.default_value.matches("\\P").count() as i16 + 1;
+                    e.single_line_value = data.single_line_value;
                     e.embedded_mtext = data.embedded_mtext.map(|mtext| {
                         Box::new(mtext_from_data(mtext, EntityCommon::default(), &maps))
                     });
@@ -5467,6 +5468,7 @@ impl DwgDocumentBuilder {
                     e.mtext_flag = MTextFlag::from_value(data.att_type as i16);
                     e.is_multiline = data.att_type > 1;
                     e.line_count = e.value.matches("\\P").count() as i16 + 1;
+                    e.single_line_value = data.single_line_value;
                     e.embedded_mtext = data.embedded_mtext.map(|mtext| {
                         Box::new(mtext_from_data(mtext, EntityCommon::default(), &maps))
                     });
