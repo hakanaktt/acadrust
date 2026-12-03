@@ -53,9 +53,9 @@ be refused. Eligibility depends on the contents of the document at the time of
 reservation. See the [field manifest](handle-reservation-fields.md).
 
 Entities: Point, Line, Circle, Arc, Ellipse, Polyline, Polyline2D, Polyline3D,
-LwPolyline, Text, MText, all nine Dimensions, Hatch, Solid, Insert, Block,
-BlockEnd, Viewport, single-line AttributeDefinition/AttributeEntity, MLine and
-Seqend. Objects: Dictionary, Layout, XRecord, MLineStyle, PlotSettings,
+LwPolyline, Spline, Ray, XLine, Text, MText, all nine Dimensions, Hatch, Solid,
+Insert, Block, BlockEnd, Viewport, single-line AttributeDefinition/AttributeEntity,
+MLine and Seqend. Objects: Dictionary, Layout, XRecord, MLineStyle, PlotSettings,
 MultiLeaderStyle, TableStyle, Scale, ObjectContextData, SortEntitiesTable,
 DictionaryVariable, PlaceHolder, DictionaryWithDefault and only the
 DimensionAssociation associative payload. Contexts: AnnotScale, BlkRef, Text,

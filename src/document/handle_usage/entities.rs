@@ -625,11 +625,44 @@ pub(super) fn visit(e: &EntityType, u: &mut HandleUsage) -> Result<()> {
         EntityType::Seqend(v) => {
             let Seqend { common: _ } = v;
         }
-        EntityType::Spline(_) => return Err(u.unsupported("entity.Spline")),
+        EntityType::Spline(v) => {
+            let Spline {
+                common: _,
+                degree: _,
+                flags: _,
+                knots: _,
+                control_points: _,
+                weights: _,
+                fit_points: _,
+                normal: _,
+                knot_tolerance: _,
+                control_tolerance: _,
+                fit_tolerance: _,
+                begin_tangent: _,
+                end_tangent: _,
+                knot_parameterization: _,
+                cv_frame_visible: _,
+                dwg_flags1: _,
+                dwg_scenario: _,
+                dxf_flags: _,
+            } = v;
+        }
         EntityType::Helix(_) => return Err(u.unsupported("entity.Helix")),
         EntityType::Face3D(_) => return Err(u.unsupported("entity.Face3D")),
-        EntityType::Ray(_) => return Err(u.unsupported("entity.Ray")),
-        EntityType::XLine(_) => return Err(u.unsupported("entity.XLine")),
+        EntityType::Ray(v) => {
+            let Ray {
+                common: _,
+                base_point: _,
+                direction: _,
+            } = v;
+        }
+        EntityType::XLine(v) => {
+            let XLine {
+                common: _,
+                base_point: _,
+                direction: _,
+            } = v;
+        }
         EntityType::Leader(_) => return Err(u.unsupported("entity.Leader")),
         EntityType::MultiLeader(_) => return Err(u.unsupported("entity.MultiLeader")),
         EntityType::Mesh(_) => return Err(u.unsupported("entity.Mesh")),
@@ -953,7 +986,6 @@ mod refusal_tests {
     #[test]
     fn every_excluded_entity_family_refuses() {
         let values = vec![
-            EntityType::Spline(Spline::default()),
             EntityType::Helix(Box::default()),
             EntityType::Face3D(Face3D::new(
                 crate::types::Vector3::ZERO,
@@ -961,8 +993,6 @@ mod refusal_tests {
                 crate::types::Vector3::ZERO,
                 crate::types::Vector3::ZERO,
             )),
-            EntityType::Ray(Ray::default()),
-            EntityType::XLine(XLine::default()),
             EntityType::Leader(Leader::default()),
             EntityType::MultiLeader(Box::default()),
             EntityType::Mesh(Mesh::default()),
@@ -1024,6 +1054,9 @@ mod positive_tests {
             EntityType::Polyline2D(Polyline2D::default()),
             EntityType::Polyline3D(Polyline3D::default()),
             EntityType::LwPolyline(LwPolyline::default()),
+            EntityType::Spline(Spline::default()),
+            EntityType::Ray(Ray::default()),
+            EntityType::XLine(XLine::default()),
             EntityType::Text(Text::default()),
             EntityType::MText(Box::default()),
             EntityType::Hatch(Box::default()),

@@ -92,12 +92,14 @@ I = assigned identity; P = protected reference, including dangling; S = typed sc
 | PolylineFlags | `src/entities/polyline.rs` | No direct handle slots; nested payloads are classified separately |
 | ProxyObjectReference | `src/objects/semantic_property.rs` | `handle` I |
 | R12EntityMetadata | `src/entities/mod.rs` | No direct handle slots; nested payloads are classified separately |
+| Ray | `src/entities/ray.rs` | No direct handle slots; nested payloads are classified separately |
 | RowCellStyle | `src/objects/table_style.rs` | `text_style_handle` P |
 | Scale | `src/objects/scale.rs` | `handle` I, `owner_handle` P |
 | Seqend | `src/entities/seqend.rs` | No direct handle slots; nested payloads are classified separately |
 | Solid | `src/entities/solid.rs` | No direct handle slots; nested payloads are classified separately |
 | SortEntitiesTable | `src/objects/sort_entities_table.rs` | `handle` I, `owner_handle` P, `block_owner_handle` P |
 | SortEntsEntry | `src/objects/sort_entities_table.rs` | `entity_handle` P, `sort_handle` S (rank) |
+| Spline | `src/entities/spline.rs` | No direct handle slots; nested payloads are classified separately |
 | SplineEdge | `src/entities/hatch.rs` | No direct handle slots; nested payloads are classified separately |
 | TableCellBorder | `src/objects/table_style.rs` | No direct handle slots; nested payloads are classified separately |
 | TableCellStyleData | `src/objects/table_style.rs` | No direct handle slots; nested payloads are classified separately |
@@ -117,6 +119,7 @@ I = assigned identity; P = protected reference, including dangling; S = typed sc
 | Viewport | `src/entities/viewport.rs` | `frozen_layers` P, `clip_boundary_handle` P, `ucs_handle` P, `base_ucs_handle` P, `background_handle` P, `shade_plot_handle` P, `visual_style_handle` P, `sun_handle` P |
 | ViewportStatusFlags | `src/entities/viewport.rs` | No direct handle slots; nested payloads are classified separately |
 | VxTableRecord | `src/tables/vx.rs` | `handle` I, `xref_handle` P, `viewport` P, `previous_entry` P |
+| XLine | `src/entities/xline.rs` | No direct handle slots; nested payloads are classified separately |
 | XRecord | `src/objects/xrecord.rs` | `handle` I, `owner` P, `reactors` P, `xdictionary_handle` P |
 | XRecordEntry | `src/objects/xrecord.rs` | No direct handle slots; nested payloads are classified separately |
 
