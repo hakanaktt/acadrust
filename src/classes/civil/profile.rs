@@ -79,6 +79,9 @@ struct Record {
     entity: Entity,
     /// Crest (`true`) or sag where the record says.
     crest: Option<bool>,
+    /// A parabola's K (`0x2000`) or radius (`0x2002`) code and value as
+    /// stored, for the forms that store one beside its points.
+    stored: Option<(i32, f64)>,
     /// A parabola's minimum K values from the list (-1 read as `None`).
     minimum_k: Option<[Option<f64>; 3]>,
     /// Where the fields this crate reads end.
@@ -137,6 +140,7 @@ fn record_at(data: &[u8], pos: usize, end: usize) -> Option<Record> {
     // read as.
     let zero = |bits: &mut Bits| matches!(bits.bit_long()?, 0 | 1).then_some(());
     let mut crest = None;
+    let mut stored = None;
     let entity = match (prefix, constraint) {
         (2, 0) => Entity::Tangent(point(&mut bits)?, point(&mut bits)?),
         (2, 4) => Entity::Dependent(Some(point(&mut bits)?)),
@@ -173,7 +177,9 @@ fn record_at(data: &[u8], pos: usize, end: usize) -> Option<Record> {
             let flag = bits.bit_long()?;
             crest = sag_or_crest(flag);
             let param = bits.bit_long()?;
-            let k = parabola_a(param, bits.bit_double()?, flag == 0x1000)?;
+            let value = bits.bit_double()?;
+            stored = Some((param, value));
+            let k = parabola_a(param, value, flag == 0x1000)?;
             Entity::Curve(CurveDef::ParabolaTwoPoints(a, b, k))
         }
         (6, 32) => {
@@ -181,7 +187,9 @@ fn record_at(data: &[u8], pos: usize, end: usize) -> Option<Record> {
             let through = point(&mut bits)?;
             crest = sag_or_crest(bits.bit_long()?);
             let param = bits.bit_long()?;
-            let a = parabola_a(param, bits.bit_double()?, true)?;
+            let value = bits.bit_double()?;
+            stored = Some((param, value));
+            let a = parabola_a(param, value, true)?;
             Entity::Curve(CurveDef::ParabolaFloating(through, a))
         }
         (6, 34) => {
@@ -211,6 +219,7 @@ fn record_at(data: &[u8], pos: usize, end: usize) -> Option<Record> {
         next,
         entity,
         crest,
+        stored,
         minimum_k: None,
         end: bits.pos,
     })
@@ -595,13 +604,17 @@ fn section(data: &[u8], start: usize, end: usize) -> Option<(usize, usize)> {
 /// The entity records in link order, run by run: each run starts at a
 /// record without a predecessor (a surface profile sampled in pieces has
 /// several, and Civil 3D draws them all).
+/// The entity records as stored; `None` when the grammar refuses the
+/// section.
+fn records(data: &[u8], start: usize, end: usize) -> Option<Vec<Record>> {
+    section(data, start, end).and_then(|(_, list)| match Bits::new(data, list, end).bit_long()? {
+        0 => Some(Vec::new()),
+        _ => record_list_at(data, list, end).map(|(records, _)| records),
+    })
+}
+
 fn runs(data: &[u8], start: usize, end: usize) -> Vec<Vec<Record>> {
-    let records: Vec<Record> = section(data, start, end)
-        .and_then(|(_, list)| match Bits::new(data, list, end).bit_long()? {
-            0 => Some(Vec::new()),
-            _ => record_list_at(data, list, end).map(|(records, _)| records),
-        })
-        .unwrap_or_default();
+    let records = records(data, start, end).unwrap_or_default();
     let mut runs: Vec<Vec<usize>> = Vec::new();
     for (i, _) in records.iter().enumerate().filter(|(_, r)| r.previous == 0) {
         let mut run = vec![i];
@@ -779,6 +792,96 @@ pub(super) fn fixed_entities(data: &[u8], start: usize, end: usize) -> Option<Ve
             Entity::Curve(CurveDef::CircularThreePoints([start, on, end])) => Some(E::CircularThreePoints { start, on, end }),
             Entity::Curve(CurveDef::ParabolaTwoPointsGrade(start, end, at_end, grade)) => Some(E::ParabolaTwoPointsGrade { start, end, grade, at_end }),
             _ => None,
+        })
+        .collect()
+}
+
+/// One entity of a design profile as its record stores it (station,
+/// elevation points; grades as ratios).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StoredProfileEntity {
+    pub id: i32,
+    /// The entity before and after it (0 for none).
+    pub previous: i32,
+    pub next: i32,
+    /// The constraint code (0 fixed, 4/7/9/10/11/12/13/32/34 as in the
+    /// module notes).
+    pub constraint: i32,
+    pub definition: StoredProfileDefinition,
+    /// Crest (`true`) or sag where the record says.
+    pub crest: Option<bool>,
+}
+
+/// How a stored profile entity is given.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum StoredProfileDefinition {
+    /// A fixed tangent.
+    Tangent { start: Vector2, end: Vector2 },
+    /// A floating tangent leaving the curve before towards a point.
+    FloatingTangent { through: Vector2 },
+    /// A free tangent touching the curves on both sides.
+    FreeTangent,
+    /// A symmetric parabola at its PVI by length, K or radius.
+    ParabolaLength(f64),
+    ParabolaK(f64),
+    ParabolaRadius(f64),
+    /// A symmetric parabola at its PVI through a point.
+    ParabolaThrough(Vector2),
+    ParabolaThreePoints { start: Vector2, middle: Vector2, end: Vector2 },
+    /// Two points and the grade at the end (`at_end`) or the start.
+    ParabolaTwoPointsGrade { start: Vector2, end: Vector2, grade: f64, at_end: bool },
+    ParabolaTwoPointsK { start: Vector2, end: Vector2, k: f64 },
+    ParabolaTwoPointsRadius { start: Vector2, end: Vector2, radius: f64 },
+    /// A floating parabola hanging from the tangent before, ending at a
+    /// point.
+    FloatingParabolaK { end: Vector2, k: f64 },
+    FloatingParabolaRadius { end: Vector2, radius: f64 },
+    FloatingParabolaGrade { end: Vector2, grade: f64 },
+    /// A circular curve at its PVI by length, radius or a point on it.
+    CircularLength(f64),
+    CircularRadius(f64),
+    CircularThrough(Vector2),
+    CircularThreePoints { start: Vector2, on: Vector2, end: Vector2 },
+    /// An asymmetric parabola's lengths before and after its PVI.
+    Asymmetric { before: f64, after: f64 },
+}
+
+/// A design profile's entity records in stored order; `None` when the
+/// grammar refuses the entity section.
+pub(super) fn stored_entities(data: &[u8], start: usize, end: usize) -> Option<Vec<StoredProfileEntity>> {
+    use StoredProfileDefinition as D;
+    records(data, start, end)?
+        .iter()
+        .map(|r| {
+            let definition = match r.entity {
+                Entity::Tangent(start, end) => D::Tangent { start, end },
+                Entity::Dependent(Some(through)) => D::FloatingTangent { through },
+                Entity::Dependent(None) => D::FreeTangent,
+                Entity::Curve(c) => match c {
+                    CurveDef::ParabolaLength(v) => D::ParabolaLength(v),
+                    CurveDef::ParabolaK(v) => D::ParabolaK(v),
+                    CurveDef::ParabolaRadius(v) => D::ParabolaRadius(v),
+                    CurveDef::ParabolaThrough(p) => D::ParabolaThrough(p),
+                    CurveDef::ParabolaThreePoints([start, middle, end]) => D::ParabolaThreePoints { start, middle, end },
+                    CurveDef::ParabolaTwoPointsGrade(start, end, at_end, grade) => D::ParabolaTwoPointsGrade { start, end, grade, at_end },
+                    // The record keeps K or a radius beside the points.
+                    CurveDef::ParabolaTwoPoints(start, end, _) => match r.stored? {
+                        (0x2002, radius) => D::ParabolaTwoPointsRadius { start, end, radius },
+                        (_, k) => D::ParabolaTwoPointsK { start, end, k },
+                    },
+                    CurveDef::ParabolaFloating(end, _) => match r.stored? {
+                        (0x2002, radius) => D::FloatingParabolaRadius { end, radius },
+                        (_, k) => D::FloatingParabolaK { end, k },
+                    },
+                    CurveDef::ParabolaFloatingGrade(end, grade) => D::FloatingParabolaGrade { end, grade },
+                    CurveDef::CircularLength(v) => D::CircularLength(v),
+                    CurveDef::CircularRadius(v) => D::CircularRadius(v),
+                    CurveDef::CircularThrough(p) => D::CircularThrough(p),
+                    CurveDef::CircularThreePoints([start, on, end]) => D::CircularThreePoints { start, on, end },
+                    CurveDef::Asymmetric(before, after) => D::Asymmetric { before, after },
+                },
+            };
+            Some(StoredProfileEntity { id: r.id, previous: r.previous, next: r.next, constraint: r.code.1, definition, crest: r.crest })
         })
         .collect()
 }

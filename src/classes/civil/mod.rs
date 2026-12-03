@@ -53,7 +53,7 @@ pub use section_bands::{BandKeyValue, SectionDataBandGroup, SectionDataBandLabel
 pub use label_style::{LabelArrowComponent, LabelBlockComponent, LabelBorder, LabelDraggedState, LabelIteratorComponent, LabelLeader, LabelLineComponent, LabelStyleSettings, LabelTextComponent, LabelTickComponent};
 pub use network::{PartField, PressurePipe, PressurePort};
 pub use parameters::{Parameter, ParameterValue};
-pub use profile::{CurveMinimumK, OffsetProfile, ProfileCriteria, ProfileLocking, ProfilePiece, ProfileViewFrame, Pvi};
+pub use profile::{CurveMinimumK, OffsetProfile, ProfileCriteria, ProfileLocking, ProfilePiece, ProfileViewFrame, Pvi, StoredProfileDefinition, StoredProfileEntity};
 pub use parcel_segments::ParcelSegmentGeometry;
 pub use segment_labels::{
     GeneralSegmentAttached, GeneralSegmentBody, GeneralSegmentScaffold, SegmentLabel, SegmentLabelKind, SegmentTable,
@@ -1040,6 +1040,32 @@ impl ArchEntityData {
         self.main_stream()
             .map(|(data, start, end)| profile::entity_ids(data, start, end))
             .unwrap_or_default()
+    }
+
+    /// A design profile's entities as their records store them, in stored
+    /// order (follow `previous`/`next` for link order): ids, links,
+    /// constraint and the stored parameters, as
+    /// [`Self::alignment_elements`] gives an alignment's. `None` for
+    /// another object or when the grammar refuses the entity section; an
+    /// empty list for a profile without entities.
+    pub fn profile_stored_entities(&self) -> Option<Vec<StoredProfileEntity>> {
+        if self.civil_kind() != Some(CivilKind::Profile) {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        profile::stored_entities(data, start, end)
+    }
+
+    /// The alignment a profile belongs to.
+    pub fn profile_alignment(&self) -> Option<u64> {
+        (self.civil_kind() == Some(CivilKind::Profile)).then_some(())?;
+        self.typed_handles().get(12).map(|r| r.0).filter(|h| *h != 0)
+    }
+
+    /// The surface a surface profile samples.
+    pub fn profile_surface(&self) -> Option<u64> {
+        (self.civil_kind() == Some(CivilKind::Profile)).then_some(())?;
+        self.typed_handles().get(13).map(|r| r.0).filter(|h| *h != 0)
     }
 
     /// Design Criteria settings of a design profile.
