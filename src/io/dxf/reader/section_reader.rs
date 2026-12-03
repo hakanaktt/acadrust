@@ -8268,6 +8268,18 @@ impl<'a> SectionReader<'a> {
     /// Read a MATERIAL object
     fn read_material(&mut self) -> Result<Option<Material>> {
         let mut obj = Material::new();
+        // AutoCAD leaves a map's source code out when it is a file (1), and
+        // writes it only for scene (0) and procedural (2) sources.
+        for map in [
+            &mut obj.diffuse_map,
+            &mut obj.specular_map,
+            &mut obj.reflection_map,
+            &mut obj.opacity_map,
+            &mut obj.bump_map,
+            &mut obj.refraction_map,
+        ] {
+            map.source = 1;
+        }
         let mut diffuse_matrix = 0usize;
         let mut specular_matrix = 0usize;
         let mut reflection_matrix = 0usize;
