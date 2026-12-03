@@ -233,6 +233,10 @@ pub struct AttributeDefinition {
     /// The plain attribute text only carries the first line. Keeping the
     /// embedded object preserves its layout, style, background and full value.
     pub embedded_mtext: Option<Box<crate::entities::MText>>,
+    /// For a multiline attribute (R2018+): the single-line value as stored in the DWG, before the
+    /// embedded MTEXT contents replaced it in `value`. `None` otherwise.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub single_line_value: Option<String>,
     /// Lock position in block
     pub lock_position: bool,
 }
@@ -263,6 +267,7 @@ impl AttributeDefinition {
             is_multiline: false,
             line_count: 1,
             embedded_mtext: None,
+            single_line_value: None,
             lock_position: false,
         }
     }

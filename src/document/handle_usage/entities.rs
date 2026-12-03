@@ -114,6 +114,7 @@ fn attribute(v: &AttributeEntity, u: &mut HandleUsage, inline: bool) -> Result<(
         is_multiline: _,
         line_count: _,
         embedded_mtext: _,
+        single_line_value: _,
         attdef_handle: _,
         lock_position: _,
     } = v;
@@ -596,6 +597,7 @@ pub(super) fn visit(e: &EntityType, u: &mut HandleUsage) -> Result<()> {
                 is_multiline: _,
                 line_count: _,
                 embedded_mtext: _,
+                single_line_value: _,
                 lock_position: _,
             } = v;
             if v.embedded_mtext.is_some() || v.is_multiline || v.mtext_flag != MTextFlag::SingleLine
