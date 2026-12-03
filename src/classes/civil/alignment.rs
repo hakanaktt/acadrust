@@ -3203,11 +3203,11 @@ pub(super) fn equations_and_speeds(
     end: usize,
     first: f64,
     last: f64,
-) -> (Vec<StationEquation>, Vec<DesignSpeed>) {
-    post_cache_starts(data, start, end)
-        .and_then(|at| at.into_iter().find_map(|pos| post_cache_at(data, pos, end, first, last, true)))
+) -> Option<(Vec<StationEquation>, Vec<DesignSpeed>)> {
+    post_cache_starts(data, start, end)?
+        .into_iter()
+        .find_map(|pos| post_cache_at(data, pos, end, first, last, true))
         .map(|(equations, speeds, _)| (equations, speeds))
-    .unwrap_or_default()
 }
 
 /// The station equations and design speeds read at `pos`, and the bit

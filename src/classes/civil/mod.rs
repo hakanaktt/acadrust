@@ -548,14 +548,25 @@ impl ArchEntityData {
             .unwrap_or_default()
     }
 
-    /// Station equations of a Civil 3D alignment, in station order.
+    /// Station equations of a Civil 3D alignment, in station order; empty
+    /// also when the table is not found (see [`Self::alignment_timing`]).
     pub fn alignment_station_equations(&self) -> Vec<StationEquation> {
-        self.alignment_equations_and_speeds().0
+        self.alignment_timing().unwrap_or_default().0
     }
 
-    /// Design speeds of a Civil 3D alignment, in station order.
+    /// Design speeds of a Civil 3D alignment, in station order; empty also
+    /// when the table is not found (see [`Self::alignment_timing`]).
     pub fn alignment_design_speeds(&self) -> Vec<DesignSpeed> {
-        self.alignment_equations_and_speeds().1
+        self.alignment_timing().unwrap_or_default().1
+    }
+
+    /// Station equations and design speeds together: `None` when the table
+    /// holding them is not found in the record, `Some` with empty lists when
+    /// it is found and stores none.
+    pub fn alignment_timing(&self) -> Option<(Vec<StationEquation>, Vec<DesignSpeed>)> {
+        let (first, last) = self.alignment_station_range()?;
+        let (data, start, end) = self.main_stream()?;
+        alignment::equations_and_speeds(data, start, end, first, last)
     }
 
     /// The superelevation curves of an alignment whose superelevation block
@@ -576,15 +587,6 @@ impl ArchEntityData {
         let (first, last) = self.alignment_station_range()?;
         let (data, start, end) = self.main_stream()?;
         alignment::equations_and_speeds_with_ids(data, start, end, first, last)
-    }
-
-    fn alignment_equations_and_speeds(&self) -> (Vec<StationEquation>, Vec<DesignSpeed>) {
-        let Some((first, last)) = self.alignment_station_range() else {
-            return Default::default();
-        };
-        self.main_stream()
-            .map(|(data, start, end)| alignment::equations_and_speeds(data, start, end, first, last))
-            .unwrap_or_default()
     }
 
     /// First and last station of the first solved run.
