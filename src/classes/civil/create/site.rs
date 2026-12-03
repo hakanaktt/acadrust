@@ -2188,6 +2188,62 @@ mod tests {
         }
     }
 
+    fn feature_line_with_edge_marker(marker: i32) -> (CadDocument, Handle, i32) {
+        let mut doc = drawing();
+        let site = add_site(&mut doc, "Edge marker site", "").unwrap();
+        let vertices = [
+            FeatureLineVertex { point: Vector3::new(0.0, 0.0, 10.0), bulge: 0.0, elevation_point: false },
+            FeatureLineVertex { point: Vector3::new(20.0, 0.0, 12.0), bulge: 0.0, elevation_point: false },
+        ];
+        let line = add_feature_line_vertices(&mut doc, site, "Marker fixture", &vertices, None).unwrap();
+        let record = arch(&doc, line);
+        let edge = record.feature_line_edge().unwrap();
+        let container = record.feature_line_container().unwrap();
+        let EntityType::Extended(entity) = doc.get_entity(line).unwrap() else {
+            panic!("the feature line is an extended entity");
+        };
+        let common = entity.common.clone();
+        let refs = vec![soft_pointer(0), hard_pointer(container), hard_pointer(container), soft_pointer(0), hard_pointer(0)];
+        let strings = ["AeccImpFeatureLine", "", "", "Marker fixture"].map(str::to_owned).to_vec();
+        put_entity(
+            &mut doc,
+            "AECC_FEATURE_LINE",
+            common,
+            |writer| {
+                for value in [80, 0, 80, 80, 0, 0x1002_5F04] {
+                    writer.write_bit_long(value);
+                }
+                bits(writer, "010010");
+                bits(writer, &"0".repeat(128));
+                writer.write_bit_long(marker);
+                writer.write_bit_long(edge);
+                bits(writer, "1101000");
+                writer.write_bit_short(VERSION);
+            },
+            Body { refs, strings },
+        )
+        .unwrap();
+        (doc, line, edge)
+    }
+
+    #[test]
+    fn feature_line_edge_marker_one_names_the_site_edge() {
+        let (doc, line, edge) = feature_line_with_edge_marker(1);
+        assert_eq!(arch(&doc, line).feature_line_edge(), Some(edge));
+        let vertices = feature_line_vertices(&doc, line).unwrap();
+        assert_eq!(vertices.len(), 2);
+        assert_eq!(vertices[0].point, Vector3::new(0.0, 0.0, 10.0));
+        assert_eq!(vertices[1].point, Vector3::new(20.0, 0.0, 12.0));
+    }
+
+    #[test]
+    fn feature_line_edge_markers_zero_and_unknown_keep_their_behavior() {
+        let (doc, line, edge) = feature_line_with_edge_marker(0);
+        assert_eq!(arch(&doc, line).feature_line_edge(), Some(edge));
+        let (doc, line, _) = feature_line_with_edge_marker(2);
+        assert_eq!(arch(&doc, line).feature_line_edge(), None);
+    }
+
     #[test]
     fn sites_and_their_alignments_round_trip() {
         let v = Vector2::new;
