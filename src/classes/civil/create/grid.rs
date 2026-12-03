@@ -494,6 +494,20 @@ mod tests {
     }
 
     #[test]
+    fn less_detail_is_kept() {
+        let mut doc = drawing();
+        let h = add_dem_grid_surface(&mut doc, &props("DEM"), "c:/x/a.asc", 0, &dem()).unwrap();
+        let Some(EntityType::Extended(x)) = doc.get_entity_mut(h) else { panic!() };
+        let ExtendedEntityData::Arch(a) = &mut x.data else { panic!() };
+        assert_eq!(a.surface_less_detail(), Some(false));
+        assert!(a.set_surface_less_detail(true));
+        let back = reread(&doc);
+        let e = arch(&back, h);
+        assert_eq!(e.surface_less_detail(), Some(true));
+        assert_eq!(e.grid_surface().unwrap(), dem());
+    }
+
+    #[test]
     fn volumes_take_the_difference() {
         let mut doc = drawing();
         let square = |z: f64| [(0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (0.0, 40.0), (20.0, 20.0)].map(|(x, y)| Vector3::new(x, y, z + x / 10.0));

@@ -330,6 +330,63 @@ impl ArchEntityData {
         grid::in_file(data, start, end).then(|| self.decode().strings.into_iter().rev().find(|s| s.ends_with(".grs"))).flatten()
     }
 
+    /// Whether a surface (TIN or grid) is drawn with less detail: the
+    /// choice the application asks for when a drawing with large surfaces
+    /// opens, kept in the record's header. `None` for other classes or a
+    /// header this does not read.
+    pub fn surface_less_detail(&self) -> Option<bool> {
+        let at = self.less_detail_bit()?;
+        let data = self.raw_dwg_data.as_deref()?;
+        Some(bits::Bits::new(data, at, at + 8).bits_value(8)? != 0)
+    }
+
+    /// Sets the less detail choice in place; `false` when the record has
+    /// no such header.
+    pub fn set_surface_less_detail(&mut self, on: bool) -> bool {
+        let Some(at) = self.less_detail_bit() else { return false };
+        let Some(data) = self.raw_dwg_data.as_mut() else { return false };
+        for k in 0..8 {
+            let (byte, mask) = ((at + k) / 8, 0x80u8 >> ((at + k) % 8));
+            match on && k == 7 {
+                true => data[byte] |= mask,
+                false => data[byte] &= !mask,
+            }
+        }
+        true
+    }
+
+    /// Bit position of the less detail byte. The class body opens with
+    /// BL 80, two bits, BL 0x1554C73D, BL 0x087C1120, BL 5 and the count of
+    /// keyed values, each a BL key and a value whose type the key's high
+    /// byte gives (1 and 13 a BL, 2 a BD, 3 a byte); the switch is key
+    /// 0x03001093. Measured: the application may store the keys in another
+    /// order.
+    fn less_detail_bit(&self) -> Option<usize> {
+        if !matches!(self.civil_kind(), Some(CivilKind::TinSurface | CivilKind::GridSurface)) {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        let mut b = bits::Bits::new(data, start, end);
+        (b.bit_long()? == 80).then_some(())?;
+        b.skip(2)?;
+        for want in [0x1554_C73D, 0x087C_1120, 5] {
+            (b.bit_long()? == want).then_some(())?;
+        }
+        for _ in 0..b.bit_long()? {
+            let key = b.bit_long()?;
+            if key == 0x0300_1093 {
+                return Some(b.pos);
+            }
+            match key >> 24 {
+                1 | 13 => drop(b.bit_long()?),
+                2 => drop(b.bit_double()?),
+                3 => b.skip(8)?,
+                _ => return None,
+            }
+        }
+        None
+    }
+
     /// The grid of a surface whose nodes are kept in a file, from the
     /// file's member (`grs`, unzipped).
     pub fn grid_surface_from_file(&self, grs: &[u8]) -> Option<GridSurface> {
