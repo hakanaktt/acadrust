@@ -1224,9 +1224,10 @@ impl ArchEntityData {
     ///
     /// ```text
     /// BL 80, BL 0, BL 80, BL 80, BL 0, BL 0x10025F04, 6 bits (010010,
-    ///   a keyed class head without keys), 128 zero bits, BL 0, BL edge,
+    ///   a keyed class head without keys), 128 zero bits, BL marker, BL edge,
     ///   7 bits, BS 0x04BE
     /// ```
+    /// The application writes marker 0 or 1 before the edge in this form.
     pub fn feature_line_edge(&self) -> Option<i32> {
         if self.dxf_name != "AECC_FEATURE_LINE" {
             return None;
@@ -1238,7 +1239,7 @@ impl ArchEntityData {
         }
         (bits.bits_value(6)? == 0b010010).then_some(())?;
         bits.skip(128)?;
-        (bits.bit_long()? == 0).then_some(())?;
+        matches!(bits.bit_long()?, 0 | 1).then_some(())?;
         bits.bit_long()
     }
 
