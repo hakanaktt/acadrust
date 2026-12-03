@@ -26,14 +26,15 @@
 //! - `add_general_segment_label` takes typed inputs only: the target
 //!   entity, the position along it (a station, or an explicit ratio),
 //!   the record's two anchor doubles, the layer, the two
-//!   `AECC_LABEL_COLLECTOR_STYLE` handles, and the record's scaffold.
+//!   `AECC_LABEL_COLLECTOR_STYLE` handles, the figure form's optional
+//!   carried anchor point, and the record's scaffold.
 //!   The (index, fraction) pair and the distance are derived from the
 //!   target's own decoded segment geometry — the feature line's
-//!   site-container edge ([`feature_line_vertices`]); a bulged
-//!   feature-line segment's length is the arc its bulge subtends (the
-//!   capture proves only straight segments; the arc math is the
-//!   standard bulge geometry, flagged as unverified against a curved
-//!   capture).
+//!   site-container edge ([`feature_line_vertices`]), or the survey
+//!   figure's cached traverse; a bulged segment's length is the arc
+//!   its bulge subtends (the capture proves only straight segments;
+//!   the arc math is the standard bulge geometry — the figure-target
+//!   map verifies it against the corpus's stored anchor points).
 //! - The record: the head protocol words and state word 0x20, the
 //!   mapped fields computed from the inputs (ratio, distance,
 //!   revision 0x2 — the attached form's observed-at-birth counter — and
@@ -54,26 +55,50 @@
 //!
 //! ## The scaffold, the anchors, and the refused forms
 //!
-//! The scaffold runs (269 + 81 + 64 + 27 + 112 bits) are constant in
-//! every record of the capture — but the corpus's other general labels
-//! carry different scaffolds (their 961-bit bodies store different
-//! anchor doubles and no distance word at all), so nothing here is a
-//! class constant. The scaffold and the two anchor doubles are carried
-//! verbatim from the record being rebuilt (the `ClassRun` rule: never
-//! invented, never interpreted, #518) and, being capture-extracted
+//! The scaffold runs (269 + 81 + 64 + 27 bits, then a tail of 112 in
+//! the DIST form and 174 in the figure-target form) are constant in
+//! every record of a drawing — but the corpus's drawings carry
+//! different scaffolds and different anchor doubles, so nothing here is
+//! a class constant. The scaffold and the two anchor doubles are
+//! carried verbatim from the record being rebuilt (the `ClassRun` rule:
+//! never invented, never interpreted, #518) and, being capture-extracted
 //! bits, are not embedded as source constants (the #852/#856
 //! vendor-content ruling). The dragged-off and reversed forms insert a
 //! bit run the capture diff does not decompose; the writer ships the
-//! attached form only and refuses the rest (the #518 named refusal —
-//! no scan, no try-both): a rebuilt dragged/reversed record would need
-//! the run's internals, which are unmapped.
+//! two attached forms only and refuses the rest (the #518 named
+//! refusal — no scan, no try-both): a rebuilt dragged/reversed record
+//! would need the run's internals, which are unmapped — as are the
+//! figure form's own insert states (the corpus's 82/84/124/168/210-bit
+//! runs, post-placement edits; no fresh-label record carries one).
 //!
-//! Survey-figure targets are refused too, named: the corpus's figure
-//! labels carry ratio indices far past the figure's own stored vertex
-//! run (Survey-4D labels ratio 12.45... on a 5-vertex figure), so the
-//! application's segment enumeration for figures is unmapped and no
-//! typed derivation can stand in for it. Feature-line targets are the
-//! capture-proved path; every other kind is refused.
+//! Survey-figure targets and the figure-target form (the 2026-12-02
+//! enumeration map over the corpus's Survey-4D/5B and Grading-6/7/8
+//! records — the corrected +78 frame): a label on an `AECC_SVFIGURE`
+//! (or on a feature line of a drawing whose labels carry the figure
+//! form, as the gradings' do) has **no distance word** — the DIST slot
+//! carries the label's anchor-point X and an anchor-point Y follows,
+//! and the tail scaffold run widens to 174 bits. The ratio's segment
+//! enumeration is the mapped one: the labeled figure's **cached
+//! traverse segments — the `SvFigureCurveCache` satellite's vertex run
+//! minus one, the closure segment included** (a closed figure's cache
+//! repeats its first vertex once at the end), 0-based; the fraction is
+//! the fraction of that segment's **arc length** (the bulge
+//! `tan(sweep / 4)` math). The anchor point is the point at `fraction`
+//! of segment `index` — linear on a straight, the bulge arc's sweep
+//! interpolation on a curve — and the corpus proves the derivation **to
+//! the bit** on the straight segments: rebuilt through this writer from
+//! the satellite's cached traverse, every resolvable attached record
+//! re-encodes bit for bit. The honest boundary: none of the corpus's
+//! labels sits on an arc segment (the figures carry bulges; the labels
+//! all sit on straights), so the arc branch is the standard bulge
+//! geometry, flagged as unverified against a stored anchor — the same
+//! flag the DIST form's arc length carries. The form is selected by the
+//! carried scaffold's
+//! tail — 112 bits is the capture's DIST form (feature-line targets),
+//! 174 bits the figure-target form — and a survey-figure target
+//! requires the figure form: the DIST form's distance semantics are
+//! the capture's feature-line mapping, and no DIST word exists in a
+//! figure-form body.
 
 use super::support::*;
 use super::ClassRun;
@@ -101,6 +126,9 @@ const SCAFFOLD_MID: usize = 81;
 const SCAFFOLD_BLOCK: usize = 64;
 const SCAFFOLD_GAP: usize = 27;
 const SCAFFOLD_TAIL: usize = 112;
+/// The figure-target form's wider tail (its form marker; the 961-bit
+/// post-state body against the DIST form's 833).
+const SCAFFOLD_TAIL_FIGURE: usize = 174;
 
 /// Where along the labeled entity's segments the label sits.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -115,16 +143,17 @@ pub enum GeneralSegmentPosition {
     Ratio(f64),
 }
 
-/// Writes a general segment label attached to `target` (an
-/// `AECC_FEATURE_LINE` — the capture-proved target kind; the corpus's
-/// figure labels carry an unmapped segment enumeration and are refused
-/// by name), positioned by `position`, labeled with the collector
-/// styles `style` and `alt_style`, on `layer` (the drawing's default
-/// when `None`). `anchors` are the record's two anchor doubles, carried
-/// from the drawing's own records (the capture's carry 0.025, 0.05).
-/// The record's scaffold comes from `scaffold` — the drawing's own
-/// records carry it (see the [module](self) notes for why these are
-/// carried inputs and what the writer refuses).
+/// Writes a general segment label attached to `target` — an
+/// `AECC_FEATURE_LINE` (the capture's DIST form) or an `AECC_SVFIGURE`
+/// (the figure-target form; a feature-line target takes that form too
+/// when the carried scaffold's tail runs 174 bits, as the grading
+/// drawings' labels do) — positioned by `position`, labeled with the
+/// collector styles `style` and `alt_style`, on `layer` (the drawing's
+/// default when `None`). `anchors` are the record's two anchor doubles,
+/// carried from the drawing's own records (the capture's carry 0.025,
+/// 0.05; the corpus's figure-form drawings carry the (1/12, 1/6) pair).
+/// The record's scaffold comes from `scaffold` — its tail's width is
+/// what selects the body form (see the [module](self) notes).
 ///
 /// Returns the record's handle.
 #[allow(clippy::too_many_arguments)]
@@ -138,13 +167,23 @@ pub fn add_general_segment_label(
     layer: Option<&str>,
     scaffold: &GeneralSegmentScaffold,
 ) -> Result<Handle, DxfError> {
-    if !(arch_of(doc, target).is_some_and(|name| name == "AECC_FEATURE_LINE")) {
-        return Err(invalid("the general segment label's target must be an AECC_FEATURE_LINE (the labeled kind whose segment enumeration the capture maps)"));
+    let kind = arch_of(doc, target);
+    let figure_target = kind.as_deref() == Some("AECC_SVFIGURE");
+    let line_target = kind.as_deref() == Some("AECC_FEATURE_LINE");
+    if !figure_target && !line_target {
+        return Err(invalid(
+            "the general segment label's target must be an AECC_FEATURE_LINE or an AECC_SVFIGURE (the two labeled kinds the two attached forms map)",
+        ));
     }
-    let segments = target_segments(doc, target)
-        .ok_or_else(|| invalid("the general segment label's target feature line's geometry cannot be read"))?;
-    let (ratio, dist) = resolve(&segments, position)?;
-    check_scaffold(scaffold)?;
+    // the form follows the carried scaffold's tail (the ClassRun rule:
+    // the form is the record's, not the caller's whim)
+    let figure_form = scaffold.tail.bits == SCAFFOLD_TAIL_FIGURE;
+    if figure_target && !figure_form {
+        return Err(invalid(
+            "a survey figure target's label carries the figure-target form: its scaffold tail runs 174 bits, not the DIST form's 112",
+        ));
+    }
+    check_scaffold(scaffold, if figure_form { SCAFFOLD_TAIL_FIGURE } else { SCAFFOLD_TAIL })?;
     if !(object(doc, style) || arch_of(doc, style).is_some())
         || !(object(doc, alt_style) || arch_of(doc, alt_style).is_some())
     {
@@ -177,7 +216,25 @@ pub fn add_general_segment_label(
     ];
     let strings = vec!["AeccImpGeneralLabel".to_string(), String::new(), String::new(), String::new()];
     let scaffold = scaffold.clone();
-    put_entity(doc, "AECC_GENERAL_SEGMENT_LABEL", common, |w| write_body(w, ratio, dist, anchors, &scaffold), Body { refs, strings })?;
+    if figure_form {
+        // the labeled figure's cached traverse: the segment index from
+        // the ratio, the anchor point at the fraction of that segment
+        let points = target_figure_points(doc, target)
+            .ok_or_else(|| invalid("the general segment label's target figure's cached traverse cannot be read (no class-739 satellite, or the feature line's site edge is unreadable)"))?;
+        let segments = segment_lengths(points.iter().copied());
+        let (ratio, _) = resolve(&segments, position)?;
+        let index = ratio.floor() as usize;
+        let fraction = ratio - ratio.floor();
+        let point = point_at_fraction(points[index], points[index + 1], fraction);
+        put_entity(doc, "AECC_GENERAL_SEGMENT_LABEL", common, |w| {
+            write_figure_body(w, ratio, anchors, point, &scaffold)
+        }, Body { refs, strings })?;
+    } else {
+        let segments = target_segments(doc, target)
+            .ok_or_else(|| invalid("the general segment label's target feature line's geometry cannot be read"))?;
+        let (ratio, dist) = resolve(&segments, position)?;
+        put_entity(doc, "AECC_GENERAL_SEGMENT_LABEL", common, |w| write_body(w, ratio, dist, anchors, &scaffold), Body { refs, strings })?;
+    }
     Ok(handle)
 }
 
@@ -202,6 +259,30 @@ fn write_body(w: &mut DwgMergedWriter, ratio: f64, dist: f64, anchors: [f64; 2],
     run(w, &scaffold.tail);
 }
 
+/// The record's figure-form class body: the same head protocol words
+/// and state word, the carried scaffold runs, and the figure-form
+/// fields between them — no distance word; the anchor point in its
+/// place, one BD more, the 174-bit tail (see the [module](self) notes
+/// for the offsets).
+fn write_figure_body(w: &mut DwgMergedWriter, ratio: f64, anchors: [f64; 2], point: [f64; 2], scaffold: &GeneralSegmentScaffold) {
+    for v in [80, 0, 80, 80, 0, 0x1002_5F04] {
+        w.write_bit_long(v);
+    }
+    w.write_bit_short(STATE);
+    run(w, &scaffold.head);
+    w.write_bit_double(ratio);
+    run(w, &scaffold.mid);
+    w.write_byte(REVISION);
+    run(w, &scaffold.block);
+    w.write_byte(PLACEMENT);
+    run(w, &scaffold.gap);
+    w.write_bit_double(anchors[0]);
+    w.write_bit_double(anchors[1]);
+    w.write_bit_double(point[0]);
+    w.write_bit_double(point[1]);
+    run(w, &scaffold.tail);
+}
+
 /// Writes a carried run's bits (a final partial byte high-aligned, the
 /// `ClassRun` packing).
 fn run(w: &mut DwgMergedWriter, run: &ClassRun) {
@@ -211,14 +292,15 @@ fn run(w: &mut DwgMergedWriter, run: &ClassRun) {
 }
 
 /// The scaffold's runs must be exactly the mapped widths — the writer
-/// never pads or trims a carried run.
-fn check_scaffold(scaffold: &GeneralSegmentScaffold) -> Result<(), DxfError> {
+/// never pads or trims a carried run. `tail_bits` is the form's tail
+/// width (112 DIST, 174 figure-target).
+fn check_scaffold(scaffold: &GeneralSegmentScaffold, tail_bits: usize) -> Result<(), DxfError> {
     let ok = |run: &ClassRun, bits: usize| run.bits == bits && run.bytes.len() == bits.div_ceil(8);
     if ok(&scaffold.head, SCAFFOLD_HEAD)
         && ok(&scaffold.mid, SCAFFOLD_MID)
         && ok(&scaffold.block, SCAFFOLD_BLOCK)
         && ok(&scaffold.gap, SCAFFOLD_GAP)
-        && ok(&scaffold.tail, SCAFFOLD_TAIL)
+        && ok(&scaffold.tail, tail_bits)
     {
         Ok(())
     } else {
@@ -236,6 +318,57 @@ fn target_segments(doc: &CadDocument, target: Handle) -> Option<Vec<f64>> {
     }
     let vertices = super::site::feature_line_vertices(doc, target)?;
     Some(segment_lengths(vertices.iter().map(|v| (Vector2::new(v.point.x, v.point.y), v.bulge))))
+}
+
+/// The labeled target's cached traverse as (xy, bulge) points: a survey
+/// figure's class-739 satellite's curve cache (the
+/// `SvFigureCurveCache` vertex run, closure vertex included when the
+/// figure is closed), or the feature line's site-container edge (the
+/// grading drawings' figure-form labels hang on an edge the same way
+/// the DIST form's do).
+fn target_figure_points(doc: &CadDocument, target: Handle) -> Option<Vec<(Vector2, f64)>> {
+    if arch_of(doc, target).as_deref() == Some("AECC_SVFIGURE") {
+        for o in doc.objects.values() {
+            let crate::objects::ObjectType::Arch(a) = o else { continue };
+            let Some(cache) = a.svfigure_curve_cache() else { continue };
+            if cache.figure == target.value() {
+                return Some(
+                    cache
+                        .vertices
+                        .iter()
+                        .zip(cache.bulges.iter())
+                        .map(|(v, b)| (Vector2::new(v.x, v.y), *b))
+                        .collect(),
+                );
+            }
+        }
+        return None;
+    }
+    let vertices = super::site::feature_line_vertices(doc, target)?;
+    Some(vertices.iter().map(|v| (Vector2::new(v.point.x, v.point.y), v.bulge)).collect())
+}
+
+/// The point at `fraction` of a segment's arc length: linear on a
+/// straight, the bulge arc's sweep interpolation on a curve (the same
+/// math the map verifies against the corpus's stored anchor points —
+/// `b = tan(theta / 4)`, the center on the chord's left for a positive
+/// sweep, arc-length fraction = angle fraction).
+fn point_at_fraction(p0: (Vector2, f64), p1: (Vector2, f64), fraction: f64) -> [f64; 2] {
+    let (a, b) = (p0.0, p1.0);
+    if p0.1 == 0.0 {
+        return [a.x + fraction * (b.x - a.x), a.y + fraction * (b.y - a.y)];
+    }
+    let theta = 4.0 * p0.1.atan();
+    let chord = (b.x - a.x).hypot(b.y - a.y);
+    let radius = chord / (2.0 * (theta.abs() / 2.0).sin());
+    let (mid_x, mid_y) = ((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let length = dx.hypot(dy);
+    let offset = radius * (theta / 2.0).cos() * theta.signum();
+    let (cx, cy) = (mid_x - dy / length * offset, mid_y + dx / length * offset);
+    let start = (a.y - cy).atan2(a.x - cx);
+    let angle = start + theta * fraction;
+    [cx + radius * angle.cos(), cy + radius * angle.sin()]
 }
 
 /// Consecutive segment lengths of a vertex run; a bulged segment's
@@ -520,11 +653,10 @@ mod tests {
     fn the_writer_refuses_out_of_form_input() {
         let (mut doc, target, style, alt_style) = stage();
         // a station past the target's end, a ratio naming no segment,
-        // an unknown layer, a non-target (any non-feature-line kind —
-        // the corpus's figure labels carry ratio indices past the
-        // figure's own vertex run, so the writer refuses every target
-        // that is not an AECC_FEATURE_LINE by name), scaffold runs of
-        // the wrong widths
+        // an unknown layer, a non-target (any kind that is neither an
+        // AECC_FEATURE_LINE nor an AECC_SVFIGURE — the two labeled
+        // kinds the two attached forms map), scaffold runs of the
+        // wrong widths
         assert!(add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Station(500.0), ANCHORS, style, alt_style, None, &synthetic_scaffold()).is_err());
         assert!(add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Ratio(4.0), ANCHORS, style, alt_style, None, &synthetic_scaffold()).is_err());
         assert!(add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Ratio(0.999), ANCHORS, style, alt_style, Some("NO-SUCH"), &synthetic_scaffold()).is_err());
@@ -538,6 +670,197 @@ mod tests {
         // a valid label, for the layer happy path
         let _ = doc.layers.add(crate::tables::Layer::new("C-LABEL"));
         assert!(add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Ratio(0.5), ANCHORS, style, alt_style, Some("C-LABEL"), &synthetic_scaffold()).is_ok());
+    }
+
+    /// A hand-built figure-form scaffold: the mapped widths (174-bit
+    /// tail), zero bits. Owned bytes for the structural tests.
+    fn synthetic_figure_scaffold() -> GeneralSegmentScaffold {
+        let run = |bits: usize| ClassRun { bytes: vec![0u8; bits.div_ceil(8)], bits };
+        GeneralSegmentScaffold { head: run(SCAFFOLD_HEAD), mid: run(SCAFFOLD_MID), block: run(SCAFFOLD_BLOCK), gap: run(SCAFFOLD_GAP), tail: run(SCAFFOLD_TAIL_FIGURE) }
+    }
+
+    #[test]
+    fn the_figure_form_writes_the_mapped_fields() {
+        let (mut doc, target, style, alt_style) = stage();
+        // ratio 2.25 on the capture FL1 geometry: segment 2 runs
+        // (100, 150) -> (25, 150), so the anchor point is (81.25, 150)
+        let h = add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Ratio(2.25), ANCHORS, style, alt_style, None, &synthetic_figure_scaffold()).unwrap();
+        let bits = class_stream(&doc, h);
+        assert_eq!(&bits[..78], &recorded_head());
+        let post = &bits[78..];
+        // the figure form's post-state body is exactly 961 bits
+        assert_eq!(post.len(), 961);
+        assert_eq!(&post[..269], &"0".repeat(269));
+        assert_eq!(body_word(post, 269), 2.25);
+        assert_eq!(u8::from_str_radix(&post[416..424], 2).unwrap(), 0x02);
+        assert_eq!(u8::from_str_radix(&post[488..496], 2).unwrap(), 0x05);
+        assert_eq!(body_word(post, 523), 0.025);
+        assert_eq!(body_word(post, 589), 0.05);
+        // no distance word: the anchor point in its place, one BD more
+        assert_eq!(body_word(post, 655), 81.25);
+        assert_eq!(body_word(post, 721), 150.0);
+        assert_eq!(&post[787..], &"0".repeat(174));
+        // it decodes back as the figure-target form
+        let EntityType::Extended(x) = doc.get_entity(h).unwrap() else { panic!() };
+        let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+        let GeneralSegmentBody::FigureAttached(body) = a.general_segment_body().unwrap() else { panic!("figure form") };
+        assert_eq!(body.ratio, 2.25);
+        assert_eq!(body.anchor_point, [81.25, 150.0]);
+        assert_eq!(body.anchors, [0.025, 0.05]);
+        assert_eq!(body.revision, 0x02);
+        assert_eq!(body.scaffold, synthetic_figure_scaffold());
+        // the same label by station: the arc-length walk lands on the
+        // same segment and fraction (250 + 0.25 x 75)
+        let h2 = add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Station(250.0 + 0.25 * 75.0), ANCHORS, style, alt_style, None, &synthetic_figure_scaffold()).unwrap();
+        let bits2 = class_stream(&doc, h2);
+        assert_eq!(&bits2[78..][269..271], "00");
+        assert_eq!(body_word(&bits2[78..], 269), 2.25);
+        assert_eq!(body_word(&bits2[78..], 655), 81.25);
+    }
+
+    #[test]
+    fn the_writer_refuses_out_of_form_figure_input() {
+        let (mut doc, target, style, alt_style) = stage();
+        let fig = synthetic_figure_scaffold();
+        // the figure form's index out of the cached traverse's range
+        // (the FL1 target has four segments: 0..=3), a non-finite
+        // station, a station past the end
+        assert!(add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Ratio(4.0), ANCHORS, style, alt_style, None, &fig).is_err());
+        assert!(add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Station(f64::NAN), ANCHORS, style, alt_style, None, &fig).is_err());
+        assert!(add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Station(500.0), ANCHORS, style, alt_style, None, &fig).is_err());
+        // a non-target still refuses (a style record is no figure)
+        assert!(add_general_segment_label(&mut doc, style, GeneralSegmentPosition::Ratio(0.5), ANCHORS, style, alt_style, None, &fig).is_err());
+        // a DIST-form scaffold carries no figure-form body
+        assert!(add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Ratio(0.5), ANCHORS, style, alt_style, None, &synthetic_scaffold()).is_ok());
+    }
+
+    /// The arc branch of the anchor-point interpolation is standard
+    /// bulge geometry: no corpus label sits on an arc segment (the
+    /// figures carry bulges, the labels sit on straights), so this pins
+    /// the math's shape — a bulge-1 half-turn on chord (0,0) → (2,0)
+    /// traverses counterclockwise (the positive-bulge convention) and
+    /// passes through (1, −1) at the half; the endpoints come back at
+    /// fractions 0 and 1.
+    #[test]
+    fn the_arc_interpolation_follows_the_bulge_geometry() {
+        let p0 = (Vector2::new(0.0, 0.0), 1.0);
+        let p1 = (Vector2::new(2.0, 0.0), 0.0);
+        let close = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).abs() < 1e-12 && (a[1] - b[1]).abs() < 1e-12;
+        assert!(close(point_at_fraction(p0, p1, 0.0), [0.0, 0.0]));
+        assert!(close(point_at_fraction(p0, p1, 1.0), [2.0, 0.0]));
+        let [mx, my] = point_at_fraction(p0, p1, 0.5);
+        assert!(close([mx, my], [1.0, -1.0]), "got ({mx}, {my})");
+        // a negative bulge sweeps the other way
+        let n0 = (Vector2::new(0.0, 0.0), -1.0);
+        let [mx, my] = point_at_fraction(n0, p1, 0.5);
+        assert!(close([mx, my], [1.0, 1.0]), "got ({mx}, {my})");
+        // the arc its bulge subtends: chord 2, bulge 1 -> theta = pi,
+        // radius 1, length pi
+        let len = segment_lengths([(p0.0, p0.1), (p1.0, p1.1)].into_iter());
+        assert!((len[0] - std::f64::consts::PI).abs() < 1e-12, "got {}", len[0]);
+    }
+
+    #[test]
+    fn a_figure_form_label_survives_a_file_round_trip() {
+        let (doc, target, style, alt_style) = stage();
+        let mut doc = doc;
+        let h = add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Ratio(2.25), ANCHORS, style, alt_style, None, &synthetic_figure_scaffold()).unwrap();
+        let before = class_stream(&doc, h);
+        let path = std::env::temp_dir().join(format!("civil-general-segment-label-figure-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        let _ = std::fs::remove_file(&path);
+        let EntityType::Extended(x) = back.get_entity(h).unwrap() else { panic!("missing after round trip") };
+        let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+        assert_eq!(a.dxf_name, "AECC_GENERAL_SEGMENT_LABEL");
+        let GeneralSegmentBody::FigureAttached(body) = a.general_segment_body().unwrap() else { panic!("decodes as the figure form") };
+        assert_eq!(body.ratio, 2.25);
+        assert_eq!(body.anchor_point, [81.25, 150.0]);
+        let label = a.segment_label().unwrap();
+        assert_eq!(label.labeled, target.value());
+        assert_eq!(class_stream(&back, h), before);
+    }
+
+    /// The corpus pins (`ACADRUST_CIVIL_TUTORIALS_DIR`, the
+    /// figure-form drawings of the 2026-12-02 map — the map's four
+    /// (Survey-4D/5B, Grading-7/8) plus Grading-6, whose pair the same
+    /// form maps): every resolvable attached figure-target record
+    /// re-encodes **bit for bit through the fully typed path** (class
+    /// body and text stream; the ratio from the record, the anchor
+    /// point derived from the cached traverse — the writer's
+    /// interpolation equals the stored anchor to the bit, the map's T3
+    /// at full strength). The two dangling records —
+    /// their labeled figure the file no longer carries — refuse (no
+    /// traverse to derive from), and the inserted-run records stay the
+    /// named refusal (the #518 pattern). No corpus byte ships in the
+    /// tree (the vendor-content ruling).
+    #[test]
+    fn the_figure_corpus_records_reencode_bit_exact() {
+        let Some(dir) = std::env::var_os("ACADRUST_CIVIL_TUTORIALS_DIR") else { return };
+        let dir = std::path::PathBuf::from(dir);
+        let (mut exact, mut dangling, mut other, mut arcs, mut t3_checked) = (0usize, 0usize, 0usize, 0usize, 0usize);
+        for name in ["Survey-4D.dwg", "Survey-5B.dwg", "Grading-6.dwg", "Grading-7.dwg", "Grading-8.dwg"] {
+            let mut doc = DwgReader::from_file(dir.join(name)).unwrap().read().unwrap();
+            // decode everything before the rebuild mutates the drawing
+            let mut records = Vec::new();
+            for e in doc.entities() {
+                let EntityType::Extended(x) = e else { continue };
+                let ExtendedEntityData::Arch(a) = &x.data else { continue };
+                if a.dxf_name != "AECC_GENERAL_SEGMENT_LABEL" {
+                    continue;
+                }
+                let handle = x.common.handle;
+                let label = a.segment_label().unwrap();
+                match a.general_segment_body() {
+                    Some(GeneralSegmentBody::FigureAttached(body)) => {
+                        records.push((handle, label.labeled, label.label_style, label.alt_label_style, body.clone(), class_stream(&doc, handle), text_stream(&doc, handle)));
+                    }
+                    // the inserted-run states: out of the writer's reach
+                    // by name (the #518 pattern)
+                    _ => other += 1,
+                }
+            }
+            for (handle, labeled, style, alt_style, body, class, text) in records {
+                let labeled = Handle::new(labeled);
+                let h = match add_general_segment_label(&mut doc, labeled, GeneralSegmentPosition::Ratio(body.ratio), body.anchors, Handle::new(style), Handle::new(alt_style), None, &body.scaffold) {
+                    Ok(h) => h,
+                    Err(_) => {
+                        // the dangling records: the labeled figure the
+                        // file no longer carries — no traverse, no
+                        // derivation
+                        dangling += 1;
+                        continue;
+                    }
+                };
+                // the class body: bit for bit, anchor point derived
+                assert_eq!(class_stream(&doc, h), class, "{name} {handle:?}");
+                // the text stream: the four strings, bit for bit
+                assert_eq!(text_stream(&doc, h), text, "{name} {handle:?}: text");
+                exact += 1;
+                // the anchor the writer derived equals the stored one to
+                // the bit (the map's T3), on the segment the ratio names
+                let EntityType::Extended(x) = doc.get_entity(h).unwrap() else { panic!() };
+                let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+                let GeneralSegmentBody::FigureAttached(computed) = a.general_segment_body().unwrap() else { panic!("figure form") };
+                assert_eq!(computed.anchor_point, body.anchor_point, "{name} {handle:?}: T3 to the bit");
+                // count the labels whose segment is an arc (the bulge
+                // interpolation's share of the pin; the corpus's is
+                // zero — every label sits on a straight, so the arc
+                // branch stays the standard-geometry flag)
+                if let Some(points) = target_figure_points(&doc, labeled) {
+                    let index = body.ratio.floor() as usize;
+                    if points[index].1 != 0.0 {
+                        arcs += 1;
+                    }
+                }
+                t3_checked += 1;
+            }
+        }
+        println!("figure corpus: {exact} bit-exact typed re-encodes ({arcs} on arc segments), {dangling} dangling refusals, {other} other-form records; T3 to the bit on {t3_checked} records");
+        assert_eq!(exact + dangling + other, 80, "the corpus's figure-form drawings' 80 records");
+        assert_eq!(exact, 44, "every resolvable attached record re-encodes bit for bit");
+        assert_eq!(dangling, 2, "the two dangling records refuse (no cached traverse)");
+        assert_eq!(t3_checked, 44, "T3 to the bit on every resolvable record");
     }
 
     /// The capture pins: the six-state capture's four attached records
@@ -613,16 +936,17 @@ mod tests {
 
     /// The corpus sweep (`ACADRUST_CIVIL_TUTORIALS_DIR`): the census of
     /// the general segment labels in the survey and grading drawings —
-    /// how many decode as the writer's attached form, how many as the
-    /// capture's inserted (dragged-off/reversed) widths, and how many
-    /// are the corpus's other body form (961-bit bodies, different
-    /// anchors, no distance word — unmapped, out of the writer's
-    /// reach). The split is reported, not forced.
+    /// how many decode as the writer's two attached forms (the capture's
+    /// DIST form, the figure-target form), how many as the capture's
+    /// inserted (dragged-off/reversed) widths, and how many are
+    /// unclassified (the figure form's own inserted-run states, 82 to
+    /// 210 bits). The split is reported, not forced.
     #[test]
     fn the_corpus_sweep() {
         let Some(dir) = std::env::var_os("ACADRUST_CIVIL_TUTORIALS_DIR") else { return };
         let dir = std::path::PathBuf::from(dir);
         let mut attached = 0;
+        let mut figure = 0;
         let mut inserted = 0;
         let mut unmapped = 0;
         for name in ["Survey-4D.dwg", "Survey-5B.dwg", "Grading-6.dwg", "Grading-7.dwg", "Grading-8.dwg"] {
@@ -635,7 +959,7 @@ mod tests {
                 println!("sweep: {name} does not read");
                 continue;
             };
-            let (mut a_count, mut i_count, mut u_count) = (0, 0, 0);
+            let (mut a_count, mut f_count, mut i_count, mut u_count) = (0, 0, 0, 0);
             for e in doc.entities() {
                 let EntityType::Extended(x) = e else { continue };
                 let ExtendedEntityData::Arch(a) = &x.data else { continue };
@@ -644,19 +968,21 @@ mod tests {
                 }
                 match a.general_segment_body() {
                     Some(GeneralSegmentBody::Attached(_)) => a_count += 1,
+                    Some(GeneralSegmentBody::FigureAttached(_)) => f_count += 1,
                     Some(GeneralSegmentBody::Inserted { .. }) => i_count += 1,
                     None => u_count += 1,
                 }
             }
-            if a_count + i_count + u_count == 0 {
+            if a_count + f_count + i_count + u_count == 0 {
                 println!("sweep: {name}: no general segment labels (a rebuilt copy? the corpus census's file is not mounted)");
                 continue;
             }
-            println!("sweep: {name}: {a_count} attached, {i_count} inserted, {u_count} unmapped");
+            println!("sweep: {name}: {a_count} DIST-attached, {f_count} figure-attached, {i_count} inserted, {u_count} unmapped");
             attached += a_count;
+            figure += f_count;
             inserted += i_count;
             unmapped += u_count;
         }
-        println!("sweep: {attached} attached, {inserted} inserted, {unmapped} unmapped — the attached subset is the writer's form; the rest is the named refusal census");
+        println!("sweep: {attached} DIST-attached, {figure} figure-attached, {inserted} inserted, {unmapped} unmapped — the two attached subsets are the writer's forms; the rest is the named refusal census");
     }
 }

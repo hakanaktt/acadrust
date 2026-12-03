@@ -4647,7 +4647,9 @@ segment_label`).
 `add_general_segment_label(doc, target, position, anchors, style,
 alt_style, layer, scaffold)` writes an `AECC_GENERAL_SEGMENT_LABEL`
 (`AeccDbGeneralLabel`, the note-style label a segment of another entity
-carries) attached to a feature line, from typed fields. The map is the
+carries) attached to a feature line (the DIST form below) or a survey
+figure (the figure-target form, at the end of this section), from typed
+fields. The DIST map is the
 2026-12-01 six-state capture (a Save-As chain over one feature-line
 label): after the parcel segments' shared head and schema word
 `0x10025F04` and the one-byte state word 0x20, the attached form carries
@@ -4689,16 +4691,61 @@ BD dist, scaffold 112b
 
 Refused, named: the dragged-off and reversed forms (their inserted bit
 runs — 104 and 146 bits in the capture, resync-proved as widths — do
-not decompose; #518); survey-figure targets (the corpus's figure labels
-carry ratio indices far past the figure's stored vertex run — the
-application's figure segment enumeration is unmapped); and the corpus's
-other body form: the Survey-4D/5B and Grading-7/8 records are 961-bit
-bodies (placement 0x05, a ratio word at the same offset, different
-anchor doubles) that store no distance word derivable from the target's
-geometry — the census (the writer's tests, `ACADRUST_CIVIL_TUTORIALS_DIR`)
-reads all 78 mounted corpus records as unmapped against the capture's
-form, and the live adopt (build a label, open through the bridge,
-census managed/zombie) is pending-host this round.
+not decompose; #518); and the corpus's inserted-run states of its own
+(the figure form's 82/84/124/168/210-bit post-placement runs, below).
+The live adopt (build a label, open through the bridge, census
+managed/zombie) is pending-host this round.
+
+### 3u (cont.) — the figure-target form (the 2026-12-02 enumeration map)
+
+The same writer takes a survey figure (`AECC_SVFIGURE`) — and a
+feature line on a drawing whose labels carry the figure form
+(Grading-6/7/8): the labeled-kind gate admits the two kinds the two
+attached forms map. The **figure-target form** is the corpus's
+figure-label frame (44 attached records; the corrected +78 head of the
+figgsl round, cited to the 2026-12-02 `figgsl` artifact): after the
+same head, schema word and state word 0x20,
+
+```text
+scaffold 269b, BD ratio, scaffold 81b, RC revision, scaffold 64b,
+RC 0x05 (the placement byte), scaffold 27b, BD anchor, BD anchor,
+BD anchor-point X, BD anchor-point Y, scaffold 174b
+```
+
+— **no distance word**: the DIST slot carries the label's anchor-point
+X, an anchor-point Y follows, and the tail run widens to 174 bits (the
+form marker; the writer selects the form on the carried scaffold's
+tail — 112 bits is the DIST form, 174 the figure form, and a
+survey-figure target requires the figure form).
+
+- The **enumeration rule** (the map's deliverable, proved T1–T3 on the
+  corpus): the ratio's index counts the labeled figure's **cached
+  traverse segments — the `SvFigureCurveCache` satellite's vertex run
+  minus one, the closure segment included** (a closed figure's cache
+  repeats its first vertex once at the end, so cache vertices − 1 is
+  the true segment count), 0-based; the fraction is a fraction of that
+  segment's **arc length** (the bulge `tan(sweep / 4)` arc), the same
+  semantics the DIST form proves on the capture.
+- The **anchor point** is the point at the fraction of that segment —
+  linear on a straight, the bulge arc's sweep interpolation on a curve.
+  The writer derives it from the figure's cached traverse; the corpus
+  proves the derivation **to the bit**: all 44 resolvable attached
+  records re-encode bit-exact through the fully typed path (class body
+  and text stream; env-gated `ACADRUST_CIVIL_TUTORIALS_DIR`). All 44
+  sit on straight segments — the figures carry bulges, but no label
+  sits on an arc — so the arc branch stays the standard bulge geometry,
+  flagged as unverified against a stored anchor.
+- The **anchors** are per-drawing constants in a fixed 2:1 pair —
+  (1/12, 1/6) on all four figure-form drawings, the capture's
+  (0.025, 0.05) the same shape — carried from the drawing's own
+  records, like the scaffold.
+- Refused, named: the **dangling records** (Survey-5B's two labels on
+  an erased figure — no cached traverse to derive from), the figure
+  form's **inserted-run states** (82/84/124/168/210-bit post-placement
+  runs between the ratio word and the first anchor double; the #518
+  pattern), **ratio indices outside the cached traverse**, and
+  **non-finite stations**. The DIST-form path (above) is untouched:
+  its capture pins still run.
 
 ## 3u. The grading criteria set (the carrier writer)
 

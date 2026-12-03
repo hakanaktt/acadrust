@@ -56,7 +56,7 @@ pub use parameters::{Parameter, ParameterValue};
 pub use profile::{CurveMinimumK, OffsetProfile, ProfileCriteria, ProfileForm, ProfileHeader, ProfileLocking, ProfilePiece, ProfileViewFrame, Pvi, StoredProfileDefinition, StoredProfileEntity};
 pub use parcel_segments::ParcelSegmentGeometry;
 pub use segment_labels::{
-    GeneralSegmentAttached, GeneralSegmentBody, GeneralSegmentScaffold, SegmentLabel, SegmentLabelKind, SegmentTable,
+    GeneralSegmentAttached, GeneralSegmentBody, GeneralSegmentFigureAttached, GeneralSegmentScaffold, SegmentLabel, SegmentLabelKind, SegmentTable,
 };
 pub use sample_lines::{SampleLines, SampleLineVertices, SectionViewGroupPlot};
 pub use section::{MassHaulViewFrame, SectionGeometry, SectionViewFrame};
