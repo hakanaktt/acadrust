@@ -10335,9 +10335,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             for size in &ctx.column_sizes {
                 self.writer.write_double(144, *size)?;
             }
-            if self.dxf_version >= DxfVersion::AC1027 {
-                self.writer.write_bool(295, ctx.word_break)?;
-            }
+            self.writer.write_bool(295, ctx.word_break)?;
         }
 
         self.writer.write_bool(296, ctx.has_block_contents)?;
@@ -10477,9 +10475,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             for size in &ctx.column_sizes {
                 self.writer.write_double(144, *size)?;
             }
-            if self.dxf_version >= DxfVersion::AC1027 {
-                self.writer.write_bool(295, ctx.word_break)?;
-            }
+            self.writer.write_bool(295, ctx.word_break)?;
         }
 
         // Has block contents
