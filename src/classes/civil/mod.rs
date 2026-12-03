@@ -53,7 +53,7 @@ pub use section_bands::{BandKeyValue, SectionDataBandGroup, SectionDataBandLabel
 pub use label_style::{LabelArrowComponent, LabelBlockComponent, LabelBorder, LabelDraggedState, LabelIteratorComponent, LabelLeader, LabelLineComponent, LabelStyleSettings, LabelTextComponent, LabelTickComponent};
 pub use network::{PartField, PressurePipe, PressurePort};
 pub use parameters::{Parameter, ParameterValue};
-pub use profile::{CurveMinimumK, OffsetProfile, ProfileCriteria, ProfileLocking, ProfilePiece, ProfileViewFrame, Pvi, StoredProfileDefinition, StoredProfileEntity};
+pub use profile::{CurveMinimumK, OffsetProfile, ProfileCriteria, ProfileForm, ProfileHeader, ProfileLocking, ProfilePiece, ProfileViewFrame, Pvi, StoredProfileDefinition, StoredProfileEntity};
 pub use parcel_segments::ParcelSegmentGeometry;
 pub use segment_labels::{
     GeneralSegmentAttached, GeneralSegmentBody, GeneralSegmentScaffold, SegmentLabel, SegmentLabelKind, SegmentTable,
@@ -1054,6 +1054,16 @@ impl ArchEntityData {
         }
         let (data, start, end) = self.main_stream()?;
         profile::stored_entities(data, start, end)
+    }
+
+    /// The fields a profile record stores before its entity list: the
+    /// kind word, the station range, the offset a sampled chain is sampled
+    /// at and an offset profile's offset, as stored. `None` for another
+    /// object or when the section does not read.
+    pub fn profile_header(&self) -> Option<ProfileHeader> {
+        (self.civil_kind() == Some(CivilKind::Profile)).then_some(())?;
+        let (data, start, end) = self.main_stream()?;
+        profile::header(data, start, end)
     }
 
     /// The alignment a profile belongs to.

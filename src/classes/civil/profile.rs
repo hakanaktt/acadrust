@@ -601,6 +601,77 @@ fn section(data: &[u8], start: usize, end: usize) -> Option<(usize, usize)> {
     (bits.pos < end).then_some((criteria_at, bits.pos))
 }
 
+/// The fields a profile record stores before its entity list (see
+/// [`section`]), as stored.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ProfileHeader {
+    /// The kind word: 0 design, 7 and 0x47 sampled, 5 sampled in pieces at
+    /// an offset, 0x102 offset profile, 0x202 curb return (see
+    /// [`Self::form`]).
+    pub kind: i32,
+    /// The first `BD` after the kind word.
+    pub start_station: f64,
+    /// The second `BD`.
+    pub end_station: f64,
+    /// The fourth `BD`: the offset a sampled chain is sampled at.
+    pub sample_offset: f64,
+    /// The fifth `BD`: an offset profile's offset (0 otherwise).
+    pub offset: f64,
+}
+
+/// What a profile's kind word names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum ProfileForm {
+    /// 0.
+    Design,
+    /// 7 (whole range) and 0x47.
+    Sampled,
+    /// 5: sampled in pieces at an offset.
+    SampledInPieces,
+    /// 0x102.
+    Offset,
+    /// 0x202.
+    CurbReturn,
+    /// Any other word.
+    Other(i32),
+}
+
+impl ProfileHeader {
+    /// The form the kind word names.
+    pub fn form(&self) -> ProfileForm {
+        match self.kind {
+            0 => ProfileForm::Design,
+            7 | 0x47 => ProfileForm::Sampled,
+            5 => ProfileForm::SampledInPieces,
+            0x102 => ProfileForm::Offset,
+            0x202 => ProfileForm::CurbReturn,
+            other => ProfileForm::Other(other),
+        }
+    }
+}
+
+/// The header fields of a profile record whose section reads (see
+/// [`section`]).
+pub(super) fn header(data: &[u8], start: usize, end: usize) -> Option<ProfileHeader> {
+    section(data, start, end)?;
+    let mut bits = Bits::new(data, start, end);
+    super::alignment::read_keys(&mut bits)?;
+    let kind = bits.bit_long()?;
+    let mut bd = [0.0; 5];
+    for v in &mut bd {
+        *v = bits.bit_double()?;
+    }
+    Some(ProfileHeader {
+        kind,
+        start_station: bd[0],
+        end_station: bd[1],
+        sample_offset: bd[3],
+        offset: bd[4],
+    })
+}
+
 /// The entity records in link order, run by run: each run starts at a
 /// record without a predecessor (a surface profile sampled in pieces has
 /// several, and Civil 3D draws them all).
@@ -1199,8 +1270,9 @@ fn run_pvis(segments: &[Segment]) -> Vec<Pvi> {
 /// records keep another schema; none reads here).
 pub(super) fn surface_chain(data: &[u8], start: usize, end: usize) -> Option<Vec<Pvi>> {
     let mut bits = Bits::new(data, start, end);
-    super::alignment::class_keys(&mut bits)?;
-    bits.skip(138)?;
+    // The kind word sits where `section` finds it: after the keys, 65
+    // bits, a `BD` and 7 bits.
+    super::alignment::read_keys(&mut bits)?;
     let kind = bits.bit_long()?;
     (kind == 7 || kind == 5).then_some(())?;
     let piecewise = kind == 5;

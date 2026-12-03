@@ -1506,6 +1506,9 @@ mod tests {
         assert_eq!((sr[0].constraint, sr[0].crest), (13, Some(true)));
         assert_eq!(arch(r).profile_alignment(), Some(al.value()));
         assert_eq!(arch(al).profile_stored_entities(), None);
+        let h = arch(k).profile_header().unwrap();
+        assert_eq!((h.form(), h.offset), (crate::classes::civil::ProfileForm::Design, 0.0));
+        assert_eq!(arch(al).profile_header(), None);
     }
 
     #[test]
@@ -1557,6 +1560,8 @@ mod tests {
         // The parabola crossing the arc's start is cut in two (OB01).
         let o = a.profile_offset().unwrap();
         assert_eq!((o.source, o.slope, o.offset), (fg.value(), 0.02, -10.0));
+        let h = a.profile_header().unwrap();
+        assert_eq!((h.form(), h.offset), (crate::classes::civil::ProfileForm::Offset, -10.0));
         assert_eq!(o.entity_map, vec![(1, vec![1]), (2, vec![4, 5]), (3, vec![2, 3])]);
         let pvis = a.profile_pvis();
         assert!((pvis[0].point.y - 10.2).abs() < 1e-12);
