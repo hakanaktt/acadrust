@@ -1,0 +1,3 @@
+The two binary fragments in this directory come from a synthetic Civil 3D 2027 drawing. The generator in issue #894 makes each surface with parallel three-point breaklines on a regular grid. The two extracted surfaces had 31 and 32 standard breakline operations, respectively. Civil 3D reopened the drawing with 120 and 124 visible triangles on the surfaces.
+
+Each file begins at the definition header and contains the remaining main bits of that TIN class body, packed MSB-first. The string and handle streams and the rest of the DWG are outside these excerpts. All geometry in the excerpts was generated for this test.

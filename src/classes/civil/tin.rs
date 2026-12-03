@@ -328,11 +328,12 @@ pub(super) const AUTO_REBUILD: i32 = 0x0100_0000;
 /// The definitions block:
 ///
 /// ```text
-/// head: 10 bits 8 + 32 x count, RC 2 + 8 x count, RC (4 with a boundary,
-///   else 2), RC (0x81 with contours, else 0x80);
+/// head: 10 bits count (`unpack_count`), RC 2 + 8 x (count & 31),
+///   RC (4 with a boundary, else 2), RC (0x81 with contours, else 0x80);
 /// 2 bits, BL 0, 2 bits 00, RC 0x0C (0x0A and a byte, 8 x the snapshot's
-///   index, once the application rebuilt the snapshot: TS03, TO03 to TO05),
-///   RC 0x80 + breakline count / 2, B,
+///   index, once the application rebuilt the snapshot: TS03, TO03 to TO05)
+///   whose last bit is the first code bit of BL serial (8 bits for a small
+///   serial, 32 for a large one: a 255-operation surface),
 /// count x { BL kind, BL flags, BL 16, GUID, BL named, data (`read_operation`) },
 /// elevation ranges (`elevation_ranges`), BL options (0x01000000: rebuild
 /// automatically), 2 bits
@@ -343,19 +344,20 @@ pub(super) fn read_definitions(bits: &mut Bits) -> Option<Definitions> {
     let first = usize::from(bits.bits_value(2)?) << 8 | usize::from(bits.bits_value(8)?);
     let count = bits.raw_short_byte()?;
     bits.raw_short_byte()?;
-    // The byte keeps the highest count the surface had (a removed snapshot
-    // leaves it one above: TS05); the ten bits hold the current one.
-    let n = (first >= 8 && (first - 8) % 32 == 0).then(|| (first - 8) / 32)?;
-    if bits.raw_short_byte()? & 0x80 == 0 || usize::from(count >> 3) < n {
+    // The byte keeps the low five bits of the highest count the surface had
+    // (a removed snapshot leaves it one above: TS05); the ten bits hold the
+    // current one. Past 31 the byte wraps, so it only bounds smaller counts.
+    let n = unpack_count(first)?;
+    if bits.raw_short_byte()? & 0x80 == 0 || (n < 32 && usize::from(count >> 3) < n) {
         return None;
     }
     bits.skip(2)?;
     bits.bit_long()?;
     bits.skip(2)?;
-    if bits.bits_value(8)? == 0x0A {
+    if bits.bits_value(7)? == 0x0A >> 1 {
         bits.skip(8)?;
     }
-    bits.skip(9)?;
+    bits.bit_long()?;
     let list = (0..n).map(|_| read_operation(bits)).collect::<Option<_>>()?;
     let ranges = elevation_ranges(bits)?;
     let options = bits.bit_long()?;
@@ -605,7 +607,14 @@ pub(super) fn definitions_count(data: &[u8], start: usize, end: usize) -> Option
     let at = definitions_at(data, start, end)?;
     let mut bits = Bits::new(data, at, end);
     let first = usize::from(bits.bits_value(2)?) << 8 | usize::from(bits.bits_value(8)?);
-    (first >= 8 && (first - 8) % 32 == 0).then(|| (first - 8) / 32)
+    unpack_count(first)
+}
+
+/// The head's 10-bit definitions count: the low 5 bits are 8 + count / 32,
+/// the high 5 bits count % 32 (`8 + 32 x count` up to 31 definitions).
+/// Proved on Civil 3D surfaces of 2 to 255 build operations (#894).
+fn unpack_count(first: usize) -> Option<usize> {
+    Some((first & 31).checked_sub(8)? * 32 + (first >> 5))
 }
 
 /// Where the definitions start: the graph head (see
@@ -856,6 +865,47 @@ impl TinSurface {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const NATIVE_TIN_31_DEFINITIONS: &[u8] = include_bytes!(
+        "../../../tests/fixtures/civil-tin-definition-count/tin-31-definitions.bin"
+    );
+    const NATIVE_TIN_32_DEFINITIONS: &[u8] = include_bytes!(
+        "../../../tests/fixtures/civil-tin-definition-count/tin-32-definitions.bin"
+    );
+
+    #[test]
+    fn reads_native_tin_definitions_across_the_31_operation_threshold() {
+        for (body, expected) in [
+            (NATIVE_TIN_31_DEFINITIONS, 31),
+            (NATIVE_TIN_32_DEFINITIONS, 32),
+        ] {
+            let mut bits = Bits::new(body, 0, body.len() * 8);
+            let definitions = read_definitions(&mut bits)
+                .unwrap_or_else(|| panic!("read all {expected} stored definitions"));
+            assert_eq!(definitions.list.len(), expected);
+            assert!(definitions.list.iter().all(|d| matches!(
+                d.operation,
+                TinOperation::Breaklines(TinBreaklineType::Standard, _)
+            )));
+            assert!(marker(&mut bits).is_some());
+        }
+    }
+
+    #[test]
+    fn finds_native_tin_mesh_after_extended_definitions() {
+        for (body, vertices, visible_triangles) in [
+            (NATIVE_TIN_31_DEFINITIONS, 97, 120),
+            (NATIVE_TIN_32_DEFINITIONS, 100, 124),
+        ] {
+            let end = body.len() * 8;
+            let mut bits = Bits::new(body, 0, end);
+            read_definitions(&mut bits).expect("read the mesh's preceding definitions");
+            let start = marker(&mut bits).expect("find the mesh marker after the definitions");
+            let (surface, _) = read_at(body, start, end).expect("read the native TIN mesh");
+            assert_eq!(surface.vertices.len(), vertices);
+            assert_eq!(surface.visible_triangles().count(), visible_triangles);
+        }
+    }
 
     fn bits_of(s: &str) -> Vec<u8> {
         let s: Vec<u8> = s.bytes().filter(|b| *b == b'0' || *b == b'1').collect();
