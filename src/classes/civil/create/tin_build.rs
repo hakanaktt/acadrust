@@ -322,6 +322,7 @@ impl Mesh {
                     }
                 }
                 _ => {
+                    let line = &weed(line, lines.weeding_distance, lines.weeding_angle);
                     for (k, p) in line.iter().enumerate() {
                         if k > 0 && lines.maximum_distance > 0.0 {
                             let q = line[k - 1];
@@ -536,6 +537,30 @@ impl Mesh {
 
 /// The triangulation of `definitions` (the four bounding corners first,
 /// then the vertices in use) and the hidden flag of each triangle.
+/// Weeding of a breakline: an inner vertex goes when the two segments
+/// through it (from the last vertex kept) are shorter together than
+/// `distance` and the chord replacing them misses it, seen from either
+/// end, by less than `angle` degrees. Measured against Civil 3D 2027
+/// (acadrust#895): the thresholds of its sweep fall exactly there.
+fn weed(line: &[Vector3], distance: f64, angle: f64) -> Vec<Vector3> {
+    let plan = |a: Vector3, b: Vector3| (b.x - a.x).hypot(b.y - a.y);
+    // Angle at `a` between the directions to `b` and to `c`, in degrees.
+    let apart = |a: Vector3, b: Vector3, c: Vector3| {
+        let turn = (c.y - a.y).atan2(c.x - a.x) - (b.y - a.y).atan2(b.x - a.x);
+        turn.sin().atan2(turn.cos()).abs().to_degrees()
+    };
+    let mut kept: Vec<Vector3> = Vec::with_capacity(line.len());
+    for (k, v) in line.iter().copied().enumerate() {
+        if let (Some(&a), Some(&b)) = (kept.last(), line.get(k + 1)) {
+            if plan(a, v) + plan(v, b) < distance && apart(a, b, v).max(apart(b, a, v)) < angle {
+                continue;
+            }
+        }
+        kept.push(v);
+    }
+    kept
+}
+
 pub(super) fn build(definitions: &[TinDefinition]) -> Option<(Triangulation, Vec<bool>)> {
     // Every position a definition brings in spans the corners.
     let mut all: Vec<Vector3> = Vec::new();
@@ -606,6 +631,28 @@ pub(super) fn build(definitions: &[TinDefinition]) -> Option<(Triangulation, Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn weeding_matches_the_measured_thresholds() {
+        let v = |x, y| Vector3::new(x, y, 10.0);
+        let line = [v(3.0, 5.0), v(3.2, 5.002), v(8.0, 5.0), v(8.0, 8.0)];
+        // (distance, angle, vertices kept), from acadrust#895.
+        for (distance, angle, kept) in [
+            (0.0, 0.0, 4),
+            (5.0, 0.26, 4),
+            (4.99, 15.0, 4),
+            (5.0, 15.0, 4),
+            (5.01, 15.0, 3),
+            (6.0, 15.0, 3),
+            (100.0, 0.01, 4),
+            (100.0, 0.6, 3),
+            (100.0, 89.9, 2),
+            (100.0, 90.0, 2),
+            (0.0, 90.0, 4),
+        ] {
+            assert_eq!(weed(&line, distance, angle).len(), kept, "{distance} {angle}");
+        }
+    }
 
     #[test]
     fn breakline_crossing_a_fixed_edge_keeps_the_existing_mesh() {
