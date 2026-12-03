@@ -33,6 +33,23 @@ fn on_segment(a: Vector3, b: Vector3, p: Vector3) -> bool {
     t > EPS && t < 1.0 - EPS
 }
 
+/// How near a fixed edge a new vertex lies on it. Civil 3D 2027 splits a
+/// breakline edge with a vertex 0.0001 off it and keeps one 0.0002 off
+/// (acadrust#896).
+// ponytail: an absolute plan distance from that one sweep; relate it to
+// the drawing's units or extents once a case tells them apart.
+const SNAP: f64 = 1.5e-4;
+
+/// `p` within [`SNAP`] of the segment `a b`, beside its inside.
+fn near_segment(a: Vector3, b: Vector3, p: Vector3) -> bool {
+    let len = ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt();
+    if len < EPS || orient(a, b, p).abs() > SNAP * len {
+        return false;
+    }
+    let t = ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / (len * len);
+    t > EPS && t < 1.0 - EPS
+}
+
 /// Segments `a b` and `c d` cross at a point inside both.
 fn crosses(a: Vector3, b: Vector3, c: Vector3, d: Vector3) -> bool {
     let (d1, d2, d3, d4) = (orient(a, b, c), orient(a, b, d), orient(c, d, a), orient(c, d, b));
@@ -100,8 +117,10 @@ impl Mesh {
         let start = self.locate(p)?;
         let i = self.vertices.len();
         self.vertices.push(p);
-        // A fixed edge through `p` is split.
-        let cut: Vec<(usize, usize)> = self.fixed.iter().copied().filter(|&(a, b)| on_segment(self.vertices[a], self.vertices[b], p)).collect();
+        // A fixed edge through `p` is split; outside a drape one passing
+        // within SNAP of it too.
+        let on = |a: Vector3, b: Vector3| if split { on_segment(a, b, p) } else { near_segment(a, b, p) };
+        let cut: Vec<(usize, usize)> = self.fixed.iter().copied().filter(|&(a, b)| on(self.vertices[a], self.vertices[b])).collect();
         for e in &cut {
             self.fixed.remove(e);
         }
@@ -631,6 +650,28 @@ pub(super) fn build(definitions: &[TinDefinition]) -> Option<(Triangulation, Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// acadrust#896: a vertex of the second line 0.000075 off the first
+    /// line's short edge splits it, so both its edges are kept; 0.0002 off
+    /// it does not.
+    #[test]
+    fn a_breakline_vertex_next_to_a_fixed_edge_splits_it() {
+        let v = Vector3::new;
+        let def = |operation| TinDefinition { operation, id: [0; 16], texts: Vec::new(), sources: Vec::new() };
+        let line = |pl: Vec<Vector3>| TinOperation::Breaklines(TinBreaklineType::Standard, TinLines { objects: 0, polylines: vec![pl], mid_ordinate: 0.1, maximum_distance: 0.0, weeding_distance: 0.0, weeding_angle: 0.0 });
+        // (offset, second line first, short edge omitted and the second's kept)
+        for (off, reversed, split) in [(0.000075, false, true), (0.0002, false, false), (0.000075, true, true)] {
+            let first = vec![v(-3.0, -0.12, 0.0), v(-0.2, off, 0.0), v(0.3, off, 0.0), v(3.0, -0.12, 0.0)];
+            let second = vec![v(-4.0, 0.2, 0.3), v(0.0, 0.0, 0.3), v(4.0, 0.2, 0.3)];
+            let support = vec![v(-6.0, -3.0, 0.0), v(6.0, -3.0, 0.0), v(6.0, 3.0, 0.3), v(-6.0, 3.0, 0.3)];
+            let lines = if reversed { [def(line(second)), def(line(first))] } else { [def(line(first)), def(line(second))] };
+            let (tin, hidden) = build(&[&[def(TinOperation::AddPoints(support))][..], &lines[..]].concat()).unwrap();
+            let at = |x: f64, y: f64| tin.vertices.iter().position(|p| p.x == x && p.y == y).unwrap();
+            let edge = |a: usize, b: usize| tin.triangles.iter().zip(&hidden).any(|(t, h)| !h && t.contains(&a) && t.contains(&b));
+            let (s, m, e) = (at(-4.0, 0.2), at(0.0, 0.0), at(4.0, 0.2));
+            assert_eq!((edge(at(-0.2, off), at(0.3, off)), edge(s, m) && edge(m, e)), (!split, split), "{off} {reversed}");
+        }
+    }
 
     #[test]
     fn weeding_matches_the_measured_thresholds() {
