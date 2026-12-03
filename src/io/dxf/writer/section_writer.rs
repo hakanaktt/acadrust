@@ -495,6 +495,8 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             w.write_string(7, &hdr.current_text_style_name)
         })?;
         self.write_header_variable("$CMLSTYLE", |w| w.write_string(2, &hdr.multiline_style))?;
+        self.write_header_variable("$CMLJUST", |w| w.write_i16(70, hdr.multiline_justification))?;
+        self.write_header_variable("$CMLSCALE", |w| w.write_double(40, hdr.multiline_scale))?;
         // $CTABLESTYLE / $CMLEADERSTYLE are only written when they differ
         // from the "Standard" default: BricsCAD (V20) does not write them
         // itself and its audit reports them as unknown system variables,
@@ -824,6 +826,10 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             self.write_header_variable("$SHOWHIST", |w| {
                 w.write_byte(280, hdr.show_solid_history.clamp(0, 2) as u8)
             })?;
+            self.write_header_variable("$STEPSPERSEC", |w| {
+                w.write_double(40, hdr.steps_per_second)
+            })?;
+            self.write_header_variable("$STEPSIZE", |w| w.write_double(40, hdr.step_size))?;
             self.write_header_variable("$3DDWFPREC", |w| {
                 w.write_double(40, hdr.dwf_3d_precision.clamp(1.0, 6.0))
             })?;
