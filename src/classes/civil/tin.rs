@@ -345,12 +345,18 @@ pub(super) fn read_definitions(bits: &mut Bits) -> Option<Definitions> {
     if let Some(found) = read_counted_definitions(bits, 0) {
         return Some(found);
     }
-    // The extended head can raise the decoded count by 256. Validate the
-    // alternative against its trailer before publishing any definitions.
+    // Validate the compact alternate count and the full-width count
+    // against an extended trailer before publishing any definitions.
     bits.pos = start;
-    let found = read_counted_definitions(bits, 256)?;
+    let (found, expectation) = match read_counted_definitions(bits, 256) {
+        Some(found) => (found, TrailerExpectation::AlternateCompactCount),
+        None => {
+            bits.pos = start;
+            (read_wide_definitions(bits)?, TrailerExpectation::WideCount)
+        }
+    };
     let after_definitions = bits.pos;
-    read_marker(bits, true)?;
+    read_marker(bits, expectation)?;
     bits.pos = after_definitions;
     Some(found)
 }
@@ -373,7 +379,27 @@ fn read_counted_definitions(bits: &mut Bits, count_bias: usize) -> Option<Defini
         bits.skip(8)?;
     }
     bits.bit_long()?;
-    let list = (0..n).map(|_| read_operation(bits)).collect::<Option<_>>()?;
+    read_definition_records(bits, n)
+}
+
+/// A wide count uses a zero packed field, the flag 0xA0, eight and five
+/// zero bits, the raw 32-bit count, and BL 2, 1, 1, 0, 1.
+fn read_wide_definitions(bits: &mut Bits) -> Option<Definitions> {
+    (bits.bits_value(2)? == 0
+        && bits.raw_short_byte()? == 0
+        && bits.raw_short_byte()? == 0xA0
+        && bits.raw_short_byte()? == 0
+        && bits.bits_value(5)? == 0).then_some(())?;
+    let count = usize::try_from(bits.raw_long()?).ok()?;
+    // The packed form represents at most 767 entries. Each entry in
+    // either form has a 128-bit operation identifier.
+    (count >= 768 && count <= bits.remaining() / 128).then_some(())?;
+    [2, 1, 1, 0, 1].into_iter().all(|expected| bits.bit_long() == Some(expected)).then_some(())?;
+    read_definition_records(bits, count)
+}
+
+fn read_definition_records(bits: &mut Bits, count: usize) -> Option<Definitions> {
+    let list = (0..count).map(|_| read_operation(bits)).collect::<Option<_>>()?;
     let ranges = elevation_ranges(bits)?;
     let options = bits.bit_long()?;
     bits.skip(2)?;
@@ -654,20 +680,31 @@ pub(super) fn definitions_at(data: &[u8], start: usize, end: usize) -> Option<us
 /// (the tutorials' "EG" in Corridor-5b and Corridor-5c, the same record
 /// as Corridor-5a's but for that reference).
 fn marker(bits: &mut Bits) -> Option<usize> {
-    read_marker(bits, false)
+    read_marker(bits, TrailerExpectation::Any)
 }
 
-fn read_marker(bits: &mut Bits, extended_count_only: bool) -> Option<usize> {
+enum TrailerExpectation {
+    Any,
+    AlternateCompactCount,
+    WideCount,
+}
+
+fn read_marker(bits: &mut Bits, expectation: TrailerExpectation) -> Option<usize> {
     let header = bits.raw_long()?;
     let reactors = usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining())?;
     let tag = (bits.bits_value(6)?, bits.raw_short_byte()?);
     let extended_count = header == 0x01df_ffff && matches!(tag, (17, 130) | (20, 98));
     let extended_reference = header == -1 && matches!(tag, (16, 18) | (16, 34));
-    if reactors == 0 && (extended_count || (!extended_count_only && extended_reference)) {
+    let extended = match expectation {
+        TrailerExpectation::Any => extended_count || extended_reference,
+        TrailerExpectation::AlternateCompactCount => extended_count,
+        TrailerExpectation::WideCount => extended_reference && tag.1 == 18,
+    };
+    if reactors == 0 && extended {
         // These layouts place the format byte before the word count.
         (bits.raw_short_byte()? == 5).then_some(())?;
     } else {
-        (!extended_count_only && matches!(tag, (0b10_0010, 4 | 5))).then_some(())?;
+        (matches!(expectation, TrailerExpectation::Any) && matches!(tag, (0b10_0010, 4 | 5))).then_some(())?;
     }
     let k = usize::from(bits.raw_short_byte()?);
     bits.skip(16 * k)?;
