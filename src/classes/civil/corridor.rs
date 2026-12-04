@@ -535,8 +535,9 @@ fn station(bits: &mut Bits, after_first: bool) -> Option<Option<u32>> {
     }
     assembly(bits)?;
     let mut words = None;
-    for _ in 0..bits.bit_long()? {
-        words = Some(body(bits)?);
+    let bodies = bits.bit_long()?;
+    for index in 0..bodies {
+        words = Some(body(bits, index + 1 < bodies)?);
     }
     (bits.bit_long()? == 19).then_some(words)
 }
@@ -576,6 +577,8 @@ const WORDS: u32 = 18;
 /// One applied subassembly: `object, BL 8, object`, its shape, its parameter
 /// set, then 18 words, each a count of target items or `0x8004xxxx` with no
 /// items, and `BL -1` (0 when the shape and parameter set are empty).
+/// Some stations write `BL 3` before the next applied subassembly; its
+/// normal object headers are still required by the following body read.
 /// Returns the number of words.
 ///
 /// ```text
@@ -586,7 +589,7 @@ const WORDS: u32 = 18;
 // ponytail: the word list is read as 18 words and its end; every sample
 // (all versions, 39084 lists) has 18. A list ending earlier with -1 is still
 // read.
-fn body(bits: &mut Bits) -> Option<u32> {
+fn body(bits: &mut Bits, has_next_body: bool) -> Option<u32> {
     object(bits)?;
     (bits.bit_long()? == 8).then_some(())?;
     object(bits)?;
@@ -614,7 +617,8 @@ fn body(bits: &mut Bits) -> Option<u32> {
     let mut words = 0;
     loop {
         if words == WORDS {
-            return matches!(bits.bit_long()?, -1 | 0).then_some(words);
+            let tail = bits.bit_long()?;
+            return (matches!(tail, -1 | 0) || (tail == 3 && has_next_body)).then_some(words);
         }
         let count = bits.bit_long()?;
         match count {
@@ -995,6 +999,28 @@ mod tests {
         assert_eq!((surface.build, flags(&surface.link_codes), flags(&surface.feature_line_codes)), (true, vec![true, true], vec![true]));
         assert_eq!(bits.bit_double(), Some(0.0));
         assert_eq!(outlines(&mut bits).unwrap()[0][0].kind, 0x8000_0002);
+        assert_eq!(bits.pos, len);
+    }
+
+    #[test]
+    fn reads_station_with_a_separator_before_the_next_applied_subassembly() {
+        let bl80 = "01 01010000";
+        let object = format!("{bl80} {bl80} 00 00000000 00000000 10111110 00000100");
+        let guid = "0".repeat(128);
+        let target_words = "10 ".repeat(18);
+        // No points, links, areas or parameters. Each target list is empty.
+        let body = format!(
+            "{object} 01 00001000 {object} 10 10 10 10 10 01 1010 10 10 10 {target_words}"
+        );
+        // A station with one assembly node and two applied subassemblies.
+        let s = format!(
+            "10 {guid} 10 10 10 10 {object} {object} 10 10 10 10 01 00000010
+             {body} 01 00000011 {body} 10 01 00010011"
+        );
+        let data = bits_of(&s);
+        let len = s.bytes().filter(|b| *b == b'0' || *b == b'1').count();
+        let mut bits = Bits::new(&data, 0, len);
+        assert_eq!(station(&mut bits, false), Some(Some(18)));
         assert_eq!(bits.pos, len);
     }
 
