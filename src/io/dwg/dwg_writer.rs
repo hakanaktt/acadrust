@@ -1358,6 +1358,7 @@ fn add_missing_classes(document: &mut CadDocument) {
     }
 }
 
+mod down_level;
 mod solid_history;
 
 /// Bring a document into shape for a version older than the one it came from.
@@ -1422,13 +1423,18 @@ fn prepare_legacy_document(document: &mut CadDocument) {
         });
     }
 
+    let mut removed = Vec::new();
     for handle in obsolete {
         if let Some(ObjectType::Dictionary(dictionary)) = document.objects.remove(&handle) {
+            removed.push(handle);
             for (_, child) in dictionary.entries {
                 document.objects.remove(&child);
+                removed.push(child);
             }
         }
     }
+    removed.extend(down_level::drop_suns(document));
+    down_level::drop_owned(document, removed);
 
     // A pre-R2010 MLEADERSTYLE names its record version in ACAD_MLEADERVER
     // xdata (1070 = 2), as AutoCAD and ZWCAD write it. ZWCAD 2025 drops an
