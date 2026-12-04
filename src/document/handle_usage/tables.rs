@@ -240,6 +240,8 @@ pub(super) fn visit(d: &CadDocument, u: &mut HandleUsage) -> Result<()> {
         paper_ucs_ortho_ref: _,
         paper_ucs_ortho_view: _,
         paper_ucs_base: _,
+        model_space_ucs_handle: _,
+        paper_space_ucs_handle: _,
         handle_seed: _,
         current_layer_handle: _,
         current_text_style_handle: _,
@@ -312,6 +314,8 @@ pub(super) fn visit(d: &CadDocument, u: &mut HandleUsage) -> Result<()> {
     } = h;
     u.protect(h.ucs_ortho_ref);
     u.protect(h.paper_ucs_ortho_ref);
+    u.protect(h.model_space_ucs_handle);
+    u.protect(h.paper_space_ucs_handle);
     u.protect(h.current_layer_handle);
     u.protect(h.current_text_style_handle);
     u.protect(h.current_linetype_handle);
