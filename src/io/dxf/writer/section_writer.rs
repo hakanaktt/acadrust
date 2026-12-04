@@ -7970,7 +7970,10 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.writer.write_subclass("AcDbDictionary")?;
         self.writer
             .write_byte(280, if dict.hard_owner { 1 } else { 0 })?;
-        self.writer.write_byte(281, dict.duplicate_cloning as u8)?;
+        // The cloning flag is new in R2000: R13/R14 have no group for it.
+        if self.dxf_version >= DxfVersion::AC1015 {
+            self.writer.write_byte(281, dict.duplicate_cloning as u8)?;
+        }
 
         for (key, handle) in &dict.entries {
             // Skip entries pointing to objects that don't exist in the document,
@@ -9963,8 +9966,11 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.writer.write_subclass("AcDbDictionary")?;
         // BricsCAD's own DXF export does not write the hard-owner flag (280)
         // for ACDBDICTIONARYWDFLT records; emitting it makes BricsCAD's
-        // audit reject the plot style references (issue #51).
-        self.writer.write_i16(281, obj.duplicate_cloning)?;
+        // audit reject the plot style references (issue #51). The cloning
+        // flag is new in R2000.
+        if self.dxf_version >= DxfVersion::AC1015 {
+            self.writer.write_i16(281, obj.duplicate_cloning)?;
+        }
         for (key, handle) in &obj.entries {
             if !objects.contains_key(handle) {
                 continue;

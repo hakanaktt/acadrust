@@ -780,7 +780,9 @@ fn clean_dict_key(name: String) -> String {
 pub fn read_dictionary(reader: &mut DwgMergedReader, version: DwgVersion) -> DictionaryData {
     let num_entries = safe_count(reader.read_bit_long(), reader);
 
-    let mut duplicate_cloning = 0i16;
+    // R13/R14 records have no cloning flag: such a dictionary takes the
+    // default, keep existing (1), as `Dictionary::new()` gives it.
+    let mut duplicate_cloning = 1i16;
     let mut hard_owner = false;
     if reader.dxf_version() == DxfVersion::AC1014 {
         hard_owner = reader.read_byte() != 0;
