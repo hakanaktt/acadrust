@@ -658,6 +658,25 @@ pub(super) fn build(definitions: &[TinDefinition]) -> Option<(Triangulation, Vec
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn snapping_near_a_fixed_edge_keeps_triangle_orientation() {
+        let v = Vector3::new;
+        let mut mesh = Mesh {
+            vertices: vec![v(0.0, 0.0, 0.0), v(2.0, 0.0, 0.0), v(5.0, -0.00001, 0.0), v(0.0, 1.0, 0.0)],
+            triangles: vec![[0, 1, 3], [1, 0, 2]],
+            hidden: vec![false; 2],
+            fixed: HashSet::from([(0, 1)]),
+            clip: None,
+        };
+
+        assert_eq!(mesh.insert(v(1.0, 0.00005, 0.7), false), Some(4));
+        assert!(mesh.triangles.iter().all(|triangle| {
+            let [a, b, c] = triangle.map(|index| mesh.vertices[index]);
+            orient(a, b, c) > 0.0
+        }), "TIN insertion must keep all faces counterclockwise");
+        assert!(mesh.fixed.contains(&(0, 1)));
+    }
+
     use super::*;
 
     /// acadrust#896: a vertex of the second line 0.000075 off the first
