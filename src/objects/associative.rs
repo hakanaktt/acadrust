@@ -834,6 +834,37 @@ pub struct AssocAnnotationBase {
     pub dependency: Handle,
 }
 
+impl AssocAnnotationBase {
+    /// The annotation's version and dependency in the layout from R2013
+    /// (after the action body version): as read, or, for a body read in the
+    /// older layout, the empty-value marker and dependency its parameter-based
+    /// body holds in their place.
+    pub(crate) fn later_fields(&self) -> (i16, Handle) {
+        let older = &self.parameter_body;
+        if self.version == 0
+            && self.dependency.is_null()
+            && *older != AssocParamBasedActionBody::default()
+        {
+            return (older.empty_value_marker as i16, older.dependency);
+        }
+        (self.version, self.dependency)
+    }
+
+    /// The parameter-based body in the layout before R2013: as read, or, for
+    /// a body read in the later layout, one holding only its version and
+    /// dependency.
+    pub(crate) fn older_body(&self) -> std::borrow::Cow<'_, AssocParamBasedActionBody> {
+        if self.parameter_body != AssocParamBasedActionBody::default() {
+            return std::borrow::Cow::Borrowed(&self.parameter_body);
+        }
+        std::borrow::Cow::Owned(AssocParamBasedActionBody {
+            empty_value_marker: i32::from(self.version),
+            dependency: self.dependency,
+            ..AssocParamBasedActionBody::default()
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum AssocAnnotationKind {

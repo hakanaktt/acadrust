@@ -7,6 +7,10 @@ use crate::types::{Handle, Vector2, Vector3};
 
 use super::{parse_dxf_handle, SectionReader};
 
+/// The subclass of an action body that holds its action's parameters and
+/// values (the annotation action body's layout before R2013).
+const PARAM_BASED_BODY: &str = "AcDbAssocParamBasedActionBody";
+
 #[derive(Default)]
 struct AssocDxfRecord {
     handle: Handle,
@@ -817,7 +821,7 @@ fn read_action_param(record: &AssocDxfRecord) -> AssocActionParam {
 }
 
 fn read_parameter_body(record: &AssocDxfRecord) -> AssocParamBasedActionBody {
-    let mut cursor = AssocCursor::new(record, "AcDbAssocParamBasedActionBody");
+    let mut cursor = AssocCursor::new(record, PARAM_BASED_BODY);
     let version = cursor.i32(90);
     let minor = cursor.i32(90);
     let count = cursor.i32(90).max(0).min(100_000);
@@ -844,6 +848,28 @@ fn read_parameter_body(record: &AssocDxfRecord) -> AssocParamBasedActionBody {
         values,
         empty_value_marker,
         dependency,
+    }
+}
+
+/// An annotation action body's base: the action body version, then the
+/// parameter-based body (the layout before R2013) or the annotation's
+/// version and dependency (from R2013).
+fn read_annotation_base(record: &AssocDxfRecord) -> AssocAnnotationBase {
+    let action_body = AssocActionBody {
+        version: record.i32("AcDbAssocActionBody", 90, 0),
+    };
+    if record.sections.contains_key(PARAM_BASED_BODY) {
+        return AssocAnnotationBase {
+            action_body,
+            parameter_body: read_parameter_body(record),
+            ..AssocAnnotationBase::default()
+        };
+    }
+    AssocAnnotationBase {
+        action_body,
+        version: record.i16("AcDbAssocActionBody", 90, 1),
+        dependency: record.handle("AcDbAssocActionBody", 330, 0),
+        parameter_body: AssocParamBasedActionBody::default(),
     }
 }
 
@@ -1308,14 +1334,7 @@ impl<'a> SectionReader<'a> {
                 }
                 AssociativeData::AnnotationActionBody(AssocAnnotationActionBody {
                     kind: AssocAnnotationKind::MLeader,
-                    annotation: AssocAnnotationBase {
-                        action_body: AssocActionBody {
-                            version: record.i32("AcDbAssocActionBody", 90, 0),
-                        },
-                        version: record.i16("AcDbAssocActionBody", 90, 1),
-                        dependency: record.handle("AcDbAssocActionBody", 330, 0),
-                        parameter_body: AssocParamBasedActionBody::default(),
-                    },
+                    annotation: read_annotation_base(&record),
                     class_version: record.i32("AcDbAssocMLeaderActionBody", 90, 0),
                     actions,
                     ..AssocAnnotationActionBody::default()
@@ -1345,14 +1364,7 @@ impl<'a> SectionReader<'a> {
                 };
                 AssociativeData::AnnotationActionBody(AssocAnnotationActionBody {
                     kind,
-                    annotation: AssocAnnotationBase {
-                        action_body: AssocActionBody {
-                            version: record.i32("AcDbAssocActionBody", 90, 0),
-                        },
-                        version: record.i16("AcDbAssocActionBody", 90, 1),
-                        dependency: record.handle("AcDbAssocActionBody", 330, 0),
-                        parameter_body: AssocParamBasedActionBody::default(),
-                    },
+                    annotation: read_annotation_base(&record),
                     class_version: record.i32(section, 90, 0),
                     read_node: record.handle(section, 330, 0),
                     dimension_node: record.handle(section, 330, 1),

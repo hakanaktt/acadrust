@@ -427,15 +427,20 @@ fn read_annotation_base(
     version: DwgVersion,
     dxf_version: DxfVersion,
 ) -> AssocAnnotationBase {
-    if version.r2010_plus() {
+    // The action body version comes first in both layouts. Before R2013 the
+    // parameter-based body follows it (the 2010 format included), from R2013
+    // the annotation's version and dependency.
+    let action_body = read_action_body(reader);
+    if version.r2013_plus(dxf_version) {
         AssocAnnotationBase {
+            action_body,
             version: reader.read_bit_short(),
             dependency: handle(reader),
             ..AssocAnnotationBase::default()
         }
     } else {
         AssocAnnotationBase {
-            action_body: read_action_body(reader),
+            action_body,
             parameter_body: read_parameter_body(reader, version, dxf_version),
             ..AssocAnnotationBase::default()
         }

@@ -181,13 +181,16 @@ impl<'a> DwgObjectWriter<'a> {
         }
     }
 
+    /// The action body version, then before R2013 the parameter-based body
+    /// and from R2013 the annotation's version and dependency.
     fn write_assoc_annotation_base(&mut self, value: &AssocAnnotationBase) {
-        if self.version.r2010_plus() {
-            self.writer.write_bit_short(value.version);
-            self.write_assoc_handle(DwgReferenceType::HardPointer, value.dependency);
+        self.write_assoc_action_body(&value.action_body);
+        if self.version.r2013_plus(self.dxf_version) {
+            let (version, dependency) = value.later_fields();
+            self.writer.write_bit_short(version);
+            self.write_assoc_handle(DwgReferenceType::HardPointer, dependency);
         } else {
-            self.write_assoc_action_body(&value.action_body);
-            self.write_assoc_parameter_body(&value.parameter_body);
+            self.write_assoc_parameter_body(&value.older_body());
         }
     }
 
