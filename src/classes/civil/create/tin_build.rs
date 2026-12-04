@@ -79,20 +79,78 @@ struct Mesh {
     hidden: Vec<bool>,
     fixed: HashSet<(usize, usize)>,
     clip: Option<Vec<Vector3>>,
+    /// Directed edge → the triangle holding it, kept with `triangles`.
+    edges: HashMap<(usize, usize), usize>,
+    /// Triangles using each vertex.
+    uses: Vec<u32>,
 }
 
-// ponytail: every step scans all triangles or edges (quadratic on the
-// whole build); a spatial index and kept adjacency when surfaces of many
-// thousand points are written.
+// ponytail: point location and the crossing searches of `force` and
+// `drape` still scan every triangle or edge (no allocation, but linear per
+// step); a walk from a known triangle when that dominates.
 impl Mesh {
-    fn edges(&self) -> HashMap<(usize, usize), usize> {
-        let mut m = HashMap::new();
-        for (t, tri) in self.triangles.iter().enumerate() {
-            for k in 0..3 {
-                m.insert((tri[k], tri[(k + 1) % 3]), t);
+    fn new(vertices: Vec<Vector3>, triangles: Vec<[usize; 3]>) -> Self {
+        let mut mesh = Mesh { uses: vec![0; vertices.len()], vertices, triangles: Vec::new(), hidden: Vec::new(), fixed: HashSet::new(), clip: None, edges: HashMap::new() };
+        for tri in triangles {
+            mesh.push(tri, false);
+        }
+        mesh
+    }
+
+    fn link(&mut self, t: usize) {
+        let tri = self.triangles[t];
+        for k in 0..3 {
+            self.edges.insert((tri[k], tri[(k + 1) % 3]), t);
+        }
+    }
+
+    fn unlink(&mut self, t: usize) {
+        let tri = self.triangles[t];
+        for k in 0..3 {
+            let e = (tri[k], tri[(k + 1) % 3]);
+            if self.edges.get(&e) == Some(&t) {
+                self.edges.remove(&e);
             }
         }
-        m
+    }
+
+    fn push(&mut self, tri: [usize; 3], hidden: bool) {
+        self.triangles.push(tri);
+        self.hidden.push(hidden);
+        self.uses.resize(self.vertices.len(), 0);
+        for v in tri {
+            self.uses[v] += 1;
+        }
+        self.link(self.triangles.len() - 1);
+    }
+
+    /// Removes triangle `t`; the last one takes its index.
+    fn drop_triangle(&mut self, t: usize) {
+        self.unlink(t);
+        for v in self.triangles[t] {
+            self.uses[v] -= 1;
+        }
+        self.triangles.swap_remove(t);
+        self.hidden.swap_remove(t);
+        if t < self.triangles.len() {
+            self.link(t);
+        }
+    }
+
+    fn replace(&mut self, t: usize, tri: [usize; 3]) {
+        self.unlink(t);
+        for v in self.triangles[t] {
+            self.uses[v] -= 1;
+        }
+        for v in tri {
+            self.uses[v] += 1;
+        }
+        self.triangles[t] = tri;
+        self.link(t);
+    }
+
+    fn used(&self, i: usize) -> bool {
+        self.uses.get(i).is_some_and(|n| *n > 0)
     }
 
     fn locate(&self, p: Vector3) -> Option<usize> {
@@ -103,8 +161,7 @@ impl Mesh {
     }
 
     fn vertex_at(&self, p: Vector3) -> Option<usize> {
-        let used: HashSet<usize> = self.triangles.iter().flatten().copied().collect();
-        (0..self.vertices.len()).find(|i| used.contains(i) && same_plan(self.vertices[*i], p))
+        (0..self.vertices.len()).find(|i| self.used(*i) && same_plan(self.vertices[*i], p))
     }
 
     /// Inserts `p`; a vertex already at its plan position takes its
@@ -129,7 +186,7 @@ impl Mesh {
             let meet = |(a, b): (usize, usize), (c, d): (usize, usize)| a == c || a == d || b == c || b == d;
             near.iter().filter(|(e, d)| *d < SNAP && near.iter().all(|(f, df)| meet(*e, *f) || 3.0 * d < *df)).map(|(e, _)| *e).collect()
         };
-        let edges = self.edges();
+        let edges = &self.edges;
         let mut split_only = split;
         let (mut cavity, border) = loop {
             let mut cavity = vec![start];
@@ -181,13 +238,11 @@ impl Mesh {
         }
         cavity.sort_unstable();
         for t in cavity.iter().rev() {
-            self.triangles.swap_remove(*t);
-            self.hidden.swap_remove(*t);
+            self.drop_triangle(*t);
         }
         for (a, b) in border {
             if orient(self.vertices[a], self.vertices[b], p).abs() > EPS {
-                self.triangles.push([a, b, i]);
-                self.hidden.push(hidden);
+                self.push([a, b, i], hidden);
             }
         }
         for (a, b) in cut {
@@ -198,8 +253,8 @@ impl Mesh {
     }
 
     /// Flips the edge `a b` of triangles `[a, b, x]` and `[b, a, y]` to `x y`.
-    fn flip(&mut self, edges: &HashMap<(usize, usize), usize>, a: usize, b: usize) -> Option<(usize, usize)> {
-        let (t1, t2) = (*edges.get(&(a, b))?, *edges.get(&(b, a))?);
+    fn flip(&mut self, a: usize, b: usize) -> Option<(usize, usize)> {
+        let (t1, t2) = (*self.edges.get(&(a, b))?, *self.edges.get(&(b, a))?);
         let x = *self.triangles[t1].iter().find(|v| **v != a && **v != b)?;
         let y = *self.triangles[t2].iter().find(|v| **v != a && **v != b)?;
         let v = &self.vertices;
@@ -208,8 +263,8 @@ impl Mesh {
             return None;
         }
         let hidden = self.hidden[t1] && self.hidden[t2];
-        self.triangles[t1] = [x, a, y];
-        self.triangles[t2] = [y, b, x];
+        self.replace(t1, [x, a, y]);
+        self.replace(t2, [y, b, x]);
         self.hidden[t1] = hidden;
         self.hidden[t2] = hidden;
         Some((x, y))
@@ -219,34 +274,19 @@ impl Mesh {
     /// make are Delaunay.
     fn legalize(&mut self, mut queue: Vec<(usize, usize)>) {
         let mut budget = 100_000;
-        let mut edges = self.edges();
         while let Some((a, b)) = queue.pop() {
             budget -= 1;
             if budget == 0 || self.fixed.contains(&key(a, b)) {
                 continue;
             }
-            let (Some(&t), Some(&n)) = (edges.get(&(a, b)), edges.get(&(b, a))) else { continue };
+            let (Some(&t), Some(&n)) = (self.edges.get(&(a, b)), self.edges.get(&(b, a))) else { continue };
             let Some(&y) = self.triangles[n].iter().find(|v| **v != a && **v != b) else { continue };
             let [p, q, r] = self.triangles[t];
             let v = &self.vertices;
             if !in_circle(v[p], v[q], v[r], v[y]) {
                 continue;
             }
-            let before = [self.triangles[t], self.triangles[n]];
-            if let Some((x, y)) = self.flip(&edges, a, b) {
-                // A flip changes only these two triangles: move their six
-                // directed edges instead of rebuilding the map (#885).
-                for tri in before {
-                    for k in 0..3 {
-                        edges.remove(&(tri[k], tri[(k + 1) % 3]));
-                    }
-                }
-                for tri in [t, n] {
-                    let c = self.triangles[tri];
-                    for k in 0..3 {
-                        edges.insert((c[k], c[(k + 1) % 3]), tri);
-                    }
-                }
+            if let Some((x, y)) = self.flip(a, b) {
                 queue.extend([(x, a), (a, y), (y, b), (b, x)]);
             }
         }
@@ -259,33 +299,30 @@ impl Mesh {
         if a == b {
             return;
         }
-        let used: HashSet<usize> = self.triangles.iter().flatten().copied().collect();
-        if used.iter().any(|m| *m != a && *m != b && on_segment(self.vertices[a], self.vertices[b], self.vertices[*m])) {
+        if (0..self.vertices.len()).any(|m| m != a && m != b && self.used(m) && on_segment(self.vertices[a], self.vertices[b], self.vertices[m])) {
             return;
         }
         let (pa, pb) = (self.vertices[a], self.vertices[b]);
-        let mut edges = self.edges();
         // An existing fixed edge cannot be flipped, so reject before changing the mesh.
         if self.fixed.iter().any(|&(u, v)| {
-            (edges.contains_key(&(u, v)) || edges.contains_key(&(v, u)))
+            (self.edges.contains_key(&(u, v)) || self.edges.contains_key(&(v, u)))
                 && crosses(pa, pb, self.vertices[u], self.vertices[v])
         }) {
             return;
         }
         let mut made = Vec::new();
         for _ in 0..10_000 {
-            if edges.contains_key(&(a, b)) || edges.contains_key(&(b, a)) {
+            if self.edges.contains_key(&(a, b)) || self.edges.contains_key(&(b, a)) {
                 self.fixed.insert(key(a, b));
                 self.legalize(made);
                 return;
             }
-            let crossing: Vec<(usize, usize)> = edges.keys().filter(|(u, v)| u < v && crosses(pa, pb, self.vertices[*u], self.vertices[*v])).copied().collect();
-            let flipped = crossing.iter().find_map(|(u, v)| if self.fixed.contains(&key(*u, *v)) { None } else { self.flip(&edges, *u, *v) });
+            let mut crossing: Vec<(usize, usize)> = self.edges.keys().filter(|(u, v)| u < v && crosses(pa, pb, self.vertices[*u], self.vertices[*v])).copied().collect();
+            // The map's order is not the mesh's: take them in index order.
+            crossing.sort_unstable();
+            let flipped = crossing.iter().find_map(|(u, v)| if self.fixed.contains(&key(*u, *v)) { None } else { self.flip(*u, *v) });
             match flipped {
-                Some(e) => {
-                    made.push(e);
-                    edges = self.edges();
-                }
+                Some(e) => made.push(e),
                 // Only fixed or unflippable edges cross: the line is not forced.
                 None => return,
             }
@@ -321,8 +358,7 @@ impl Mesh {
                     }
                 }
                 last = i.or(last);
-                let edges = self.edges();
-                let next = edges.keys().filter(|(u, v)| u < v).filter_map(|&(u, v)| {
+                let next = self.edges.keys().filter(|(u, v)| u < v).filter_map(|&(u, v)| {
                     let (c, d) = (self.vertices[u], self.vertices[v]);
                     crosses(at, b, c, d).then(|| {
                         let t = orient(c, d, at) / (orient(c, d, at) - orient(c, d, b));
@@ -355,10 +391,9 @@ impl Mesh {
                     continue;
                 }
                 Some(TinBreaklineType::Proximity) => {
-                    let used: HashSet<usize> = self.triangles.iter().flatten().copied().filter(|v| *v >= 4).collect();
                     for p in line {
                         let d = |i: &usize| (self.vertices[*i].x - p.x).powi(2) + (self.vertices[*i].y - p.y).powi(2);
-                        ids.extend(used.iter().min_by(|m, n| d(m).total_cmp(&d(n))).copied());
+                        ids.extend((4..self.vertices.len()).filter(|v| self.used(*v)).min_by(|m, n| d(m).total_cmp(&d(n))));
                     }
                 }
                 _ => {
@@ -439,8 +474,7 @@ impl Mesh {
             ring.push(n);
         }
         for t in around.iter().rev() {
-            self.triangles.swap_remove(*t);
-            self.hidden.swap_remove(*t);
+            self.drop_triangle(*t);
         }
         self.fixed.retain(|(a, b)| *a != i && *b != i);
         let mut made = Vec::new();
@@ -469,14 +503,12 @@ impl Mesh {
                 break;
             };
             let (a, c) = (ring[(k + n - 1) % n], ring[(k + 1) % n]);
-            self.triangles.push([a, ring[k], c]);
-            self.hidden.push(hidden);
+            self.push([a, ring[k], c], hidden);
             made.push((a, c));
             ring.remove(k);
         }
         if ring.len() == 3 {
-            self.triangles.push([ring[0], ring[1], ring[2]]);
-            self.hidden.push(hidden);
+            self.push([ring[0], ring[1], ring[2]], hidden);
         }
         self.legalize(made);
     }
@@ -490,7 +522,7 @@ impl Mesh {
             let t = (((q.x - s.x) * (e.x - s.x) + (q.y - s.y) * (e.y - s.y)) / len2).clamp(0.0, 1.0);
             (s.x + (e.x - s.x) * t - q.x).hypot(s.y + (e.y - s.y) * t - q.y)
         };
-        self.edges().keys().copied().filter(|(a, b)| a < b).min_by(|(a, b), (c, d)| dist(*a, *b).total_cmp(&dist(*c, *d)))
+        self.edges.keys().copied().filter(|(a, b)| a < b).min_by(|(a, b), (c, d)| dist(*a, *b).total_cmp(&dist(*c, *d)))
     }
 
     /// Inserts data points, unless a data clip leaves them out.
@@ -544,8 +576,7 @@ impl Mesh {
             }
             TinOperation::SwapEdge(p) => {
                 if let Some((a, b)) = self.edge_at(*p) {
-                    let edges = self.edges();
-                    if let Some((x, y)) = self.flip(&edges, a, b).or_else(|| self.flip(&edges, b, a)) {
+                    if let Some((x, y)) = self.flip(a, b).or_else(|| self.flip(b, a)) {
                         self.fixed.insert(key(x, y));
                     }
                 }
@@ -648,8 +679,7 @@ pub(super) fn build(definitions: &[TinDefinition]) -> Option<(Triangulation, Vec
     for (k, c) in vertices[..4].iter_mut().enumerate() {
         c.z = if k < 2 { low } else { high };
     }
-    let hidden = vec![false; start.triangles.len()];
-    let mut mesh = Mesh { vertices, triangles: start.triangles, hidden, fixed: HashSet::new(), clip: None };
+    let mut mesh = Mesh::new(vertices, start.triangles);
     for d in &definitions[usize::from(!seed.is_empty())..] {
         mesh.apply(&d.operation);
     }
@@ -674,11 +704,8 @@ mod tests {
     fn snapping_near_a_fixed_edge_keeps_triangle_orientation() {
         let v = Vector3::new;
         let mut mesh = Mesh {
-            vertices: vec![v(0.0, 0.0, 0.0), v(2.0, 0.0, 0.0), v(5.0, -0.00001, 0.0), v(0.0, 1.0, 0.0)],
-            triangles: vec![[0, 1, 3], [1, 0, 2]],
-            hidden: vec![false; 2],
             fixed: HashSet::from([(0, 1)]),
-            clip: None,
+            ..Mesh::new(vec![v(0.0, 0.0, 0.0), v(2.0, 0.0, 0.0), v(5.0, -0.00001, 0.0), v(0.0, 1.0, 0.0)], vec![[0, 1, 3], [1, 0, 2]])
         };
 
         assert_eq!(mesh.insert(v(1.0, 0.00005, 0.7), false), Some(4));
@@ -765,17 +792,15 @@ mod tests {
         let hidden = vec![false, true, false];
         for (a, b) in [(0, 4), (4, 0)] {
             let mut mesh = Mesh {
-                vertices: vec![
+                hidden: hidden.clone(),
+                fixed: fixed.clone(),
+                ..Mesh::new(vec![
                     Vector3::new(0.0, 0.0, 0.0),
                     Vector3::new(1.0, -1.0, 0.0),
                     Vector3::new(1.0, 1.0, 1.0),
                     Vector3::new(2.0, 0.5, 0.0),
                     Vector3::new(3.0, 0.0, 0.0),
-                ],
-                triangles: triangles.clone(),
-                hidden: hidden.clone(),
-                fixed: fixed.clone(),
-                clip: None,
+                ], triangles.clone())
             };
 
             mesh.force(a, b);
@@ -798,16 +823,14 @@ mod tests {
             0.0,
         );
         let mut mesh = Mesh {
-            vertices: vec![
+            hidden: vec![false; 2],
+            fixed: HashSet::new(),
+            ..Mesh::new(vec![
                 lower,
                 upper,
                 Vector3::new(offset - 100.0, offset, 0.0),
                 Vector3::new(offset + 2000.0, offset, 0.0),
-            ],
-            triangles: vec![[0, 1, 2], [1, 0, 3]],
-            hidden: vec![false; 2],
-            fixed: HashSet::new(),
-            clip: None,
+            ], vec![[0, 1, 2], [1, 0, 3]])
         };
 
         mesh.drape(&[start, end], false);
