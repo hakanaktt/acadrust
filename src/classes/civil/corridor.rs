@@ -1,7 +1,7 @@
 //! Corridor feature lines.
 //!
 //! A corridor body stores its feature lines as groups, one per point code
-//! in the order of the corridor's code list:
+//! used by the baseline:
 //!
 //! ```text
 //! BL  segment count
@@ -207,9 +207,8 @@ pub struct CorridorDefinition {
     pub baselines: Vec<CorridorBaseline>,
 }
 
-/// Feature lines of a corridor per baseline: each baseline's groups, one
-/// per point code in the order of the corridor's code list, each group
-/// holding that code's segments. Empty for a record [`walk`] does not read.
+/// Feature lines of a corridor per baseline, in stored group order. Each
+/// group holds a point code's segments. Empty for an unreadable record.
 pub(super) fn baselines(data: &[u8], start: usize, end: usize) -> Vec<Groups> {
     walk(&mut Bits::new(data, start, end)).map(|found| found.groups).unwrap_or_default()
 }
@@ -438,13 +437,6 @@ fn walk(bits: &mut Bits) -> Option<Walked> {
     w.unbuilt = records == 0;
     for baseline in 0..baselines {
         if baseline > 0 {
-            if !w.unbuilt {
-                bits.skip(2)?;
-                let stations = added_stations(bits)?;
-                if let Some(last) = w.definition.baselines.last_mut() {
-                    last.stations = stations;
-                }
-            }
             regions = u32::try_from(bits.bit_long()?).ok()?;
             records = u32::try_from(bits.bit_long()?).ok()?;
         }
@@ -483,9 +475,7 @@ fn walk(bits: &mut Bits) -> Option<Walked> {
         bits.skip(128)?;
         let n = bits.bit_long()?;
         w.groups.push((0..n).map(|_| fields_group(bits)).collect::<Option<Groups>>()?);
-        bits.bit()?;
-        bits.bit()?;
-        bits.skip(128)?;
+        line.stations = built_baseline_tail(bits, baseline + 1 < baselines)?;
         w.definition.baselines.push(line);
     }
     // The settings kept in keys, one value per region.
@@ -503,6 +493,39 @@ fn walk(bits: &mut Bits) -> Option<Walked> {
         }
     }
     Some(w)
+}
+
+/// The ordinary tail has two bits and an identifier. Between baselines it
+/// includes the added stations after two more bits. The observed tagged
+/// tail begins with B 1, the one-byte BL 2, a bit and an identifier. Its
+/// transition is BL 0, or BL 2 followed by three identifiers separated by
+/// the bit pairs 00 and 10.
+fn built_baseline_tail(bits: &mut Bits, has_next: bool) -> Option<Vec<(f64, String)>> {
+    let start = bits.pos;
+    if bits.bit()? && bits.bits_value(2)? == 1 && bits.raw_short_byte()? == 2 {
+        bits.skip(1 + 128)?;
+        if has_next {
+            match bits.bit_long()? {
+                0 => {}
+                2 => {
+                    bits.skip(128)?;
+                    (bits.bits_value(2)? == 0).then_some(())?;
+                    bits.skip(128)?;
+                    (bits.bits_value(2)? == 2).then_some(())?;
+                    bits.skip(128)?;
+                }
+                _ => return None,
+            }
+        }
+    } else {
+        bits.pos = start;
+        bits.skip(2 + 128)?;
+        if has_next {
+            bits.skip(2)?;
+            return added_stations(bits);
+        }
+    }
+    Some(Vec::new())
 }
 
 /// `BL n, n x BD`: a baseline's added stations (descriptions are texts).
@@ -826,8 +849,7 @@ pub(super) fn definition(data: &[u8], start: usize, end: usize, strings: &[Strin
     Some(w.definition)
 }
 
-/// The corridor's point codes that have feature lines, in the order of its
-/// code list (the order of each baseline's feature line groups): the texts
+/// The corridor-wide point codes that have feature lines: the texts
 /// after the name, the description and one text per text key.
 pub(super) fn point_codes(data: &[u8], start: usize, end: usize, strings: &[String]) -> Option<Vec<String>> {
     let w = walk(&mut Bits::new(data, start, end))?;
@@ -1022,6 +1044,56 @@ mod tests {
         let mut bits = Bits::new(&data, 0, len);
         assert_eq!(station(&mut bits, false), Some(Some(18)));
         assert_eq!(bits.pos, len);
+    }
+
+
+    // A built corridor with two baselines and one station and point per baseline.
+    fn two_built_baselines(transition: &str) -> Option<Walked> {
+        let bl80 = "01 01010000";
+        let zero = "10";
+        let one = "01 00000001";
+        let guid = "0".repeat(128);
+        let object = format!("{bl80} {bl80} 00 00000000 00000000 10111110 00000100");
+        let assembly = format!("{object} {object} {zero} {zero} {zero} {zero}");
+        let station = format!("{zero} {guid} {zero} {zero} {zero} {zero} {assembly} {zero} 01 00010011");
+        let region = format!(
+            "0 {guid} {zero} {zero} {zero} {zero} {assembly}
+             {zero} 01 00 {zero} {zero} {zero} {zero} {zero} {zero}
+             {guid} {zero} {zero} {zero} {zero} {zero} 000 {one}"
+        );
+        let baseline = format!("{station} {region} 0 {guid} {one} {one} {one} {zero} 01 {zero} 01 0");
+        let s = format!(
+            "{bl80} {zero} {bl80} {bl80} {zero} {zero} {zero} 0000 00000000
+             00 {guid} 00 01010010 {one} 00 {zero} {zero} {zero} {zero} {zero}
+             01 00100000 01001000 00010000 0 000001 {one}
+             {baseline} {transition} {one} {one} {baseline} 1 {zero} 0 {guid}"
+        );
+        let data = bits_of(&s);
+        let end = s.bytes().filter(|b| matches!(b, b'0' | b'1')).count();
+        walk(&mut Bits::new(&data, 0, end))
+    }
+
+    #[test]
+    fn reads_extended_built_baseline_transition() {
+        let guid = "0".repeat(128);
+        let common = two_built_baselines(&format!("1 10 0 {guid} 10")).unwrap();
+        let compact = two_built_baselines(&format!("1 01 00000010 0 {guid} 10")).unwrap();
+        assert_eq!(common.groups, compact.groups);
+        assert_eq!(common.definition, compact.definition);
+    }
+
+    #[test]
+    fn reads_built_baseline_transition_with_additional_ids() {
+        let guid = "0".repeat(128);
+        let first = two_built_baselines(&format!("1 10 0 {guid} 10")).unwrap();
+        let extended = two_built_baselines(&format!(
+            "1 01 00000010 1 {guid} 01 00000010 {guid} 00 {guid} 10 {guid}"
+        )).unwrap();
+        assert_eq!(first.groups, extended.groups);
+        assert_eq!(first.definition, extended.definition);
+        assert!(two_built_baselines(&format!(
+            "1 01 00000010 1 {guid} 01 00000010 {guid} 11 {guid} 10 {guid}"
+        )).is_none());
     }
 
     #[test]
