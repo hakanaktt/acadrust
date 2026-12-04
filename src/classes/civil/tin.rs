@@ -1141,6 +1141,31 @@ mod tests {
     }
 
     #[test]
+    fn reads_wide_definition_count_before_an_extended_trailer() {
+        let count = 1536_i32;
+        let count_bits: String = count.to_le_bytes().into_iter().map(|byte| format!("{byte:08b}")).collect();
+        let head = format!("0000000000 10100000 00000000 00000 {count_bits} 0100000010 0100000001 0100000001 10 0100000001");
+        let definition = format!("10 0100001001 0100010000 {} 10", "0".repeat(128));
+        let trailer: String = [0xff, 0xff, 0xff, 0xff, 0x90, 0x12, 5, 6].into_iter()
+            .chain([0; 12]).chain(*b"MMS01")
+            .map(|byte| format!("{byte:08b}")).collect();
+        let body = format!("{head} {} {}1000 {trailer}", definition.repeat(count as usize), "0".repeat(34));
+        let end = body.bytes().filter(|byte| matches!(byte, b'0' | b'1')).count();
+        let bytes = bits_of(&body);
+        let mut bits = Bits::new(&bytes, 0, end);
+        let found = read_definitions(&mut bits).expect("read the wide count");
+        assert_eq!(found.list.len(), count as usize);
+        assert!(found.list.iter().all(|d| d.operation == TinOperation::PointGroup));
+        assert_eq!(marker(&mut bits), Some(end));
+        assert!(read_definitions(&mut Bits::new(&bytes, 0, end - 1)).is_none());
+
+        let wrong_count = format!("0000000000 10100000 00000000 00000 {}",
+            (count + 1).to_le_bytes().into_iter().map(|byte| format!("{byte:08b}")).collect::<String>());
+        let broken = bits_of(&body.replacen(&format!("0000000000 10100000 00000000 00000 {count_bits}"), &wrong_count, 1));
+        assert!(read_definitions(&mut Bits::new(&broken, 0, end)).is_none());
+    }
+
+    #[test]
     fn reads_the_head_of_a_created_and_of_a_rebuilt_snapshot() {
         let guid = "0".repeat(128);
         let kind_40 = format!("0100101000 0100001001 0100010000 {guid} 10 10");
