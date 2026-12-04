@@ -6633,6 +6633,13 @@ impl DwgDocumentBuilder {
                     let mut obj = crate::objects::UnderlayDefinition::new(utype);
                     obj.handle = Handle::from(handle);
                     obj.owner_handle = owner_handle;
+                    // The underlays that use the definition.
+                    obj.reactors = non_entity_data
+                        .reactors
+                        .iter()
+                        .copied()
+                        .map(Handle::from)
+                        .collect();
                     obj.file_path = data.file_path;
                     obj.page_name = data.page_name;
                     document.objects.insert(
