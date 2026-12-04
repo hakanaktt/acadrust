@@ -15949,17 +15949,44 @@ impl<'a> SectionReader<'a> {
         let mut current_path_flags = BoundaryPathFlags::new();
         let mut current_path_handles: Vec<Handle> = Vec::new();
         let mut reading_boundary = false;
+        // An MPOLYGON is read in the DXF reference's group order (`70` its
+        // version, `71` the solid-fill flag, `63` the fill colour), or in the
+        // hatch-like order earlier versions of this library wrote, which
+        // starts with a `75` (`70` the solid-fill flag, `71` associativity,
+        // `62` the fill colour).
+        let mut mpolygon_first = false;
+        let mut mpolygon_hatch_order = false;
 
         while let Some(pair) = self.reader.read_pair()? {
             if pair.code == 0 {
                 self.reader.push_back(pair);
                 break;
             }
+            if mpolygon_first && pair.code != 100 {
+                mpolygon_first = false;
+                mpolygon_hatch_order = pair.code == 75;
+            }
+            let mpolygon_data = is_mpolygon && current_subclass == "AcDbMPolygon";
 
             match pair.code {
+                100 if is_mpolygon && pair.value_string == "AcDbMPolygon" => {
+                    current_subclass = pair.value_string.clone();
+                    mpolygon_first = true;
+                }
+                70 if mpolygon_data && !mpolygon_hatch_order => {}
+                71 if mpolygon_data && !mpolygon_hatch_order => {
+                    if let Some(solid_fill) = pair.as_i16() {
+                        hatch.is_solid = solid_fill != 0;
+                    }
+                }
+                63 if mpolygon_data => {
+                    if let Some(color_index) = pair.as_i16() {
+                        hatch.mpolygon_hatch_color = Color::from_index(color_index);
+                    }
+                }
                 100 => current_subclass = pair.value_string.clone(),
                 8 => layer = pair.value_string.clone(),
-                62 if is_mpolygon && current_subclass == "AcDbMPolygon" => {
+                62 if mpolygon_data => {
                     if let Some(color_index) = pair.as_i16() {
                         hatch.mpolygon_hatch_color = Color::from_index(color_index);
                     }
@@ -15981,7 +16008,7 @@ impl<'a> SectionReader<'a> {
                 210 | 220 | 230 => {
                     normal.add_coordinate(&pair);
                 }
-                11 | 21 if is_mpolygon && current_subclass == "AcDbMPolygon" => {
+                11 | 21 if mpolygon_data => {
                     mpolygon_x_direction.add_coordinate(&pair);
                 }
                 // Invalid-loop count; the loops themselves are not read from DXF.

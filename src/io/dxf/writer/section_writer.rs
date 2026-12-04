@@ -5204,31 +5204,27 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         Ok(())
     }
 
+    /// MPOLYGON in the DXF reference's group order: version `70`,
+    /// elevation, extrusion, pattern name, solid-fill flag `71`, the loops,
+    /// pattern type and pattern, fill colour `63`, X direction, degenerate
+    /// loop count `99`, then the gradient groups from AC1018. MPOLYGON has no
+    /// hatch style or associativity group.
     fn write_mpolygon_dxf(&mut self, hatch: &Hatch, owner: Handle) -> Result<()> {
         self.writer.write_entity_type("MPOLYGON")?;
         self.write_common_entity_data(&hatch.common, owner)?;
         self.writer.write_subclass("AcDbMPolygon")?;
-        self.writer.write_i16(75, hatch.style as i16)?;
+        self.writer.write_i16(70, MPOLYGON_VERSION)?;
         self.writer.write_double(10, 0.0)?;
         self.writer.write_double(20, 0.0)?;
         self.writer.write_double(30, hatch.elevation)?;
         self.writer.write_point3d(210, hatch.normal)?;
         self.writer.write_string(2, &hatch.pattern.name)?;
         self.writer
-            .write_i16(70, if hatch.is_solid { 1 } else { 0 })?;
-        let effective_associative = hatch.is_associative
-            && hatch.paths.iter().any(|path| {
-                path.boundary_handles
-                    .iter()
-                    .any(|handle| *handle != Handle::NULL)
-            });
-        self.writer
-            .write_i16(71, if effective_associative { 1 } else { 0 })?;
+            .write_i16(71, if hatch.is_solid { 1 } else { 0 })?;
         self.writer.write_i32(91, hatch.paths.len() as i32)?;
         for path in &hatch.paths {
-            self.write_hatch_boundary_path(path)?;
+            self.write_mpolygon_path(path)?;
         }
-        self.writer.write_i16(75, hatch.style as i16)?;
         self.writer.write_i16(76, hatch.pattern_type as i16)?;
         if !hatch.is_solid {
             self.writer
@@ -5250,12 +5246,67 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 }
             }
         }
-        self.writer.write_color(62, hatch.mpolygon_hatch_color)?;
+        self.writer.write_color(63, hatch.mpolygon_hatch_color)?;
         self.writer.write_double(11, hatch.mpolygon_x_direction.x)?;
         self.writer.write_double(21, hatch.mpolygon_x_direction.y)?;
         // Invalid loops are not written to DXF.
         self.writer.write_i32(99, 0)?;
-        self.write_hatch_gradient(hatch)?;
+        if self.dxf_version >= DxfVersion::AC1018 {
+            self.write_mpolygon_gradient(hatch)?;
+        }
+        Ok(())
+    }
+
+    /// One MPOLYGON loop. A polyline loop writes its closed flag (`73`)
+    /// before its bulge flag (`72`) and has no source objects; any other loop
+    /// is written as a hatch's.
+    fn write_mpolygon_path(&mut self, path: &BoundaryPath) -> Result<()> {
+        let [BoundaryEdge::Polyline(polyline)] = path.edges.as_slice() else {
+            return self.write_hatch_boundary_path(path);
+        };
+        if !path.flags.is_polyline() {
+            return self.write_hatch_boundary_path(path);
+        }
+        let has_bulge = polyline.has_bulge();
+        self.writer
+            .write_i32(92, get_boundary_path_bits(&path.flags) as i32)?;
+        self.writer
+            .write_i16(73, if polyline.is_closed { 1 } else { 0 })?;
+        self.writer.write_i16(72, if has_bulge { 1 } else { 0 })?;
+        self.writer.write_i32(93, polyline.vertices.len() as i32)?;
+        for vertex in &polyline.vertices {
+            self.writer.write_double(10, vertex.x)?;
+            self.writer.write_double(20, vertex.y)?;
+            if has_bulge {
+                // The vertex's z holds its bulge.
+                self.writer.write_double(42, vertex.z)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// MPOLYGON's gradient groups, written whether the gradient is on or
+    /// not (`450` says which).
+    fn write_mpolygon_gradient(&mut self, hatch: &Hatch) -> Result<()> {
+        let gradient = &hatch.gradient_color;
+        self.writer
+            .write_i32(450, if gradient.enabled { 1 } else { 0 })?;
+        self.writer.write_i32(451, gradient.reserved)?;
+        self.writer.write_double(460, gradient.angle)?;
+        self.writer.write_double(461, gradient.shift)?;
+        self.writer
+            .write_i32(452, if gradient.is_single_color { 1 } else { 0 })?;
+        self.writer.write_double(462, gradient.color_tint)?;
+        self.writer.write_i32(453, gradient.colors.len() as i32)?;
+        for entry in &gradient.colors {
+            self.writer.write_double(463, entry.value)?;
+            self.writer.write_color(63, entry.color)?;
+            if let Color::Rgb { r, g, b } = entry.color {
+                let rgb = ((r as i32) << 16) | ((g as i32) << 8) | b as i32;
+                self.writer.write_i32(421, rgb)?;
+            }
+        }
+        self.writer.write_string(470, &gradient.name)?;
         Ok(())
     }
 
@@ -12897,6 +12948,9 @@ fn get_invisible_edge_bits(flags: &InvisibleEdgeFlags) -> u8 {
     }
     bits
 }
+
+/// `70` of `AcDbMPolygon`: the record's version.
+const MPOLYGON_VERSION: i16 = 1;
 
 /// Helper to extract boundary path flag bits
 fn get_boundary_path_bits(flags: &BoundaryPathFlags) -> u32 {
