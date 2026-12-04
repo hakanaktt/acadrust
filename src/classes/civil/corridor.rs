@@ -999,6 +999,28 @@ mod tests {
     }
 
     #[test]
+    fn reads_station_with_a_separator_before_the_next_applied_subassembly() {
+        let bl80 = "01 01010000";
+        let object = format!("{bl80} {bl80} 00 00000000 00000000 10111110 00000100");
+        let guid = "0".repeat(128);
+        let target_words = "10 ".repeat(18);
+        // No points, links, areas or parameters. Each target list is empty.
+        let body = format!(
+            "{object} 01 00001000 {object} 10 10 10 10 10 01 1010 10 10 10 {target_words}"
+        );
+        // A station with one assembly node and two applied subassemblies.
+        let s = format!(
+            "10 {guid} 10 10 10 10 {object} {object} 10 10 10 10 01 00000010
+             {body} 01 00000011 {body} 10 01 00010011"
+        );
+        let data = bits_of(&s);
+        let len = s.bytes().filter(|b| *b == b'0' || *b == b'1').count();
+        let mut bits = Bits::new(&data, 0, len);
+        assert_eq!(station(&mut bits, false), Some(Some(18)));
+        assert_eq!(bits.pos, len);
+    }
+
+    #[test]
     fn reads_assembly_groups_and_a_target() {
         let bl80 = "01 01010000";
         let rest = "00 00000000 00000000 10111110 00000100";
