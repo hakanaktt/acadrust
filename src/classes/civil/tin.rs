@@ -224,6 +224,8 @@ pub enum TinOperation {
     Import { file_time: u64, value: i32 },
     /// The vertices inside this plan polygon.
     Polygon(Vec<Vector2>),
+    /// Kind 36 as stored, with a count and raw XY pairs.
+    Kind36(Vec<Vector2>),
     /// A 4x4 matrix, row by row.
     Transform([f64; 16]),
     /// Another surface pasted in (the definition's source).
@@ -532,9 +534,10 @@ pub(super) fn read_operation(bits: &mut Bits) -> Option<TinDefinition> {
             let low = bits.bit_long()? as u32;
             TinOperation::Import { file_time: (u64::from(high) << 32) | u64::from(low), value: bits.bit_long()? }
         }
-        35 => {
-            let n = usize::try_from(bits.bit_long()?).ok().filter(|n| n * 128 <= bits.remaining())?;
-            TinOperation::Polygon((0..n).map(|_| Some(Vector2::new(bits.raw_double()?, bits.raw_double()?))).collect::<Option<_>>()?)
+        35 | 36 => {
+            let n = usize::try_from(bits.bit_long()?).ok().filter(|n| n.checked_mul(128).is_some_and(|size| size <= bits.remaining()))?;
+            let vertices = (0..n).map(|_| Some(Vector2::new(bits.raw_double()?, bits.raw_double()?))).collect::<Option<_>>()?;
+            if kind == 35 { TinOperation::Polygon(vertices) } else { TinOperation::Kind36(vertices) }
         }
         34 => {
             let mut m = [0.0; 16];
@@ -1040,6 +1043,31 @@ mod tests {
             read_operation(&mut bits).unwrap().operation,
             TinOperation::Simplify { method: 1, options: 1, percentage: 25.0, elevation_change: 0.0, region: 0, removed: 2 }
         );
+    }
+
+    #[test]
+    fn reads_kind_36_vertices_and_the_following_definition() {
+        let guid = "0".repeat(128);
+        let vertices = [1.25f64, -2.5, 3.0, 4.0, 5.0, -6.0];
+        let coordinates: String = vertices
+            .into_iter()
+            .flat_map(f64::to_le_bytes)
+            .map(|byte| format!("{byte:08b}"))
+            .collect();
+        // BL kind, flags and GUID length, GUID, BL named, BL vertex count, RD pairs.
+        let first = format!("0100100100 0100001001 0100010000 {guid} 10 0100000011 {coordinates}");
+        let next = format!("10 0100001001 0100010000 {guid} 10");
+        let data = bits_of(&format!("{first} {next}"));
+        let end = first.bytes().chain(next.bytes()).filter(|b| matches!(b, b'0' | b'1')).count();
+        let mut bits = Bits::new(&data, 0, end);
+
+        assert_eq!(
+            read_operation(&mut bits).unwrap().operation,
+            TinOperation::Kind36(vec![Vector2::new(1.25, -2.5), Vector2::new(3.0, 4.0), Vector2::new(5.0, -6.0)])
+        );
+        assert_eq!(bits.pos, end - 152);
+        assert_eq!(read_operation(&mut bits).unwrap().operation, TinOperation::PointGroup);
+        assert_eq!(bits.pos, end);
     }
 
     #[test]
