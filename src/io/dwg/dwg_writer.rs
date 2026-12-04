@@ -75,6 +75,7 @@ impl DwgWriter {
         prepare_table_keys(&mut prepared);
         prepare_active_viewport_elevation(&mut prepared);
         prepare_roundtrip_records(&mut prepared);
+        solid_history::fold(&mut prepared);
         prepare_plot_style_name_dictionary(&mut prepared);
         // R2010+ style records own their starting table; older ones keep it
         // in the extension dictionary.
@@ -173,6 +174,7 @@ impl DwgWriter {
         prepare_table_keys(&mut prepared);
         prepare_active_viewport_elevation(&mut prepared);
         prepare_roundtrip_records(&mut prepared);
+        solid_history::fold(&mut prepared);
         prepare_plot_style_name_dictionary(&mut prepared);
         // R2010+ style records own their starting table; older ones keep it
         // in the extension dictionary.
@@ -1355,6 +1357,8 @@ fn add_missing_classes(document: &mut CadDocument) {
         document.classes.add_or_update(class);
     }
 }
+
+mod solid_history;
 
 /// Bring a document into shape for a version older than the one it came from.
 ///
