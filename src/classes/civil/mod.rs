@@ -1795,8 +1795,8 @@ impl ArchEntityData {
         subassembly::assembly_layout(data, start, end, &handles)
     }
 
-    /// Feature lines of a Civil 3D corridor per baseline, each grouped by
-    /// point code in the order of the corridor's code list.
+    /// Feature lines of a Civil 3D corridor per baseline in its stored group
+    /// order. A baseline can use a subset of the corridor's point codes.
     pub fn corridor_baselines(&self) -> Vec<Vec<Vec<Vec<(f64, crate::types::Vector3)>>>> {
         if self.civil_kind() != Some(CivilKind::Corridor) {
             return Vec::new();
@@ -1806,9 +1806,8 @@ impl ArchEntityData {
             .unwrap_or_default()
     }
 
-    /// The point codes a corridor draws feature lines for, in the order of
-    /// [`Self::corridor_baselines`]' groups; empty when the record is not
-    /// read.
+    /// The corridor-wide point-code catalog. A baseline can use a subset
+    /// of these codes. The catalog is empty when the record cannot be read.
     pub fn corridor_point_codes(&self) -> Vec<String> {
         if self.civil_kind() != Some(CivilKind::Corridor) {
             return Vec::new();
@@ -1832,9 +1831,8 @@ impl ArchEntityData {
         corridor::definition(data, start, end, &strings, &refs)
     }
 
-    /// Feature lines of a Civil 3D corridor grouped by point code, in the
-    /// order of the corridor's code list (the feature line styles its body
-    /// references follow the same order).
+    /// Feature-line groups of each Civil 3D corridor baseline, concatenated
+    /// in their stored order.
     pub fn corridor_feature_line_groups(&self) -> Vec<Vec<Vec<(f64, crate::types::Vector3)>>> {
         if self.civil_kind() != Some(CivilKind::Corridor) {
             return Vec::new();
