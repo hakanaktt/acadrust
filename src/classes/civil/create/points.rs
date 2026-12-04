@@ -2,7 +2,7 @@
 
 use super::groups::{all_points_query, refresh_groups, set_query, write_group, write_group_node, Entry, Group, ALL_POINTS_ID};
 use super::support::*;
-use crate::classes::civil::cogo::key_code;
+use crate::classes::civil::cogo::{self, key_code};
 use crate::classes::civil::{CogoPoint, PropertyValue};
 use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
@@ -192,7 +192,7 @@ fn write_database<'a>(doc: &mut CadDocument, handle: Handle, root: Handle, point
                 w.write_bit_double(p.position.y);
                 w.write_bit_double(p.position.z);
                 w.write_bit_long(p.number as i32);
-                w.write_bit_short(0x0420);
+                w.write_bit_short((cogo::RECORD_MARKER ^ p.marker_flags) as i16);
             }
             list(w, &styled);
             list(w, &labelled);
@@ -216,7 +216,31 @@ fn write_database<'a>(doc: &mut CadDocument, handle: Handle, root: Handle, point
                 w.write_bit_long(*tag);
             }
             for (k, slot) in slots.iter().enumerate() {
-                if super::super::cogo::OVERRIDE_SLOTS.contains(&k) {
+                if k == cogo::LABEL_OFFSET_SLOT {
+                    let set: Vec<&CogoPoint> = points.iter().filter(|p| !p.label_offsets.is_empty()).collect();
+                    w.write_bit_long(set.len() as i32);
+                    for p in set {
+                        w.write_bit_long(p.number as i32);
+                        w.write_bit_long(p.label_offsets.len() as i32);
+                        for (component, offset) in &p.label_offsets {
+                            w.write_bit_long(*component);
+                            w.write_bit_double(offset.x);
+                            w.write_bit_double(offset.y);
+                            w.write_bit_double(offset.z);
+                        }
+                    }
+                    continue;
+                }
+                if k == cogo::LEADER_SLOT {
+                    let set: Vec<(u32, i32)> = points.iter().filter_map(|p| p.leader_attachment.map(|a| (p.number, a))).collect();
+                    w.write_bit_long(set.len() as i32);
+                    for (number, a) in set {
+                        w.write_bit_long(number as i32);
+                        w.write_bit_long(a);
+                    }
+                    continue;
+                }
+                if cogo::OVERRIDE_SLOTS.contains(&k) {
                     let set: Vec<(u32, f64)> = points.iter().filter_map(|p| p.overrides.get(k).map(|v| (p.number, v))).collect();
                     w.write_bit_long(set.len() as i32);
                     for (number, v) in set {

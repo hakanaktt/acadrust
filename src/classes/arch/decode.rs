@@ -166,7 +166,7 @@ pub(crate) fn open_object(object: &ArchObject) -> crate::error::Result<DwgMerged
 fn read_strings(reader: &DwgMergedReader) -> Vec<String> {
     let mut reader = reader.clone();
     let mut strings = Vec::new();
-    while reader.text_remaining_bits() > 0 && strings.len() < 10_000 {
+    while reader.text_remaining_bits() > 0 {
         let remaining = reader.text_remaining_bits();
         let Some(text) = reader.try_read_variable_text() else {
             break;
@@ -197,7 +197,7 @@ impl ArchEntityData {
 fn read_typed_handles(reader: &DwgMergedReader) -> Vec<(u64, u8)> {
     let mut reader = reader.clone();
     let mut handles = Vec::new();
-    while reader.handle_remaining_bits() >= 8 && handles.len() < 10_000 {
+    while reader.handle_remaining_bits() >= 8 {
         let remaining = reader.handle_remaining_bits();
         let (value, kind) = reader.read_typed_handle();
         if reader.check_error().is_err() || reader.handle_remaining_bits() >= remaining {
@@ -211,7 +211,7 @@ fn read_typed_handles(reader: &DwgMergedReader) -> Vec<(u64, u8)> {
 fn read_handles(reader: &DwgMergedReader) -> Vec<u64> {
     let mut reader = reader.clone();
     let mut handles = Vec::new();
-    while reader.handle_remaining_bits() >= 8 && handles.len() < 10_000 {
+    while reader.handle_remaining_bits() >= 8 {
         let remaining = reader.handle_remaining_bits();
         let value = reader.read_handle();
         if reader.check_error().is_err() || reader.handle_remaining_bits() >= remaining {

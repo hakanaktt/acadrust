@@ -12,9 +12,9 @@
 //!
 //! ```text
 //! BS 0x04BE, BL 34 (its key in the root tree node), BL 0, BL 0, 3 bits (010)
-//! BL count, count × { BL 1, 3BD position, BL number, BS 0x0420 marker }
-//!   (the marker is `0x0420` in this crate's records; the application
-//!   writes `0x0421`, and `0x0621` for points a survey created)
+//! BL count, count × { BL 1, 3BD position, BL number, BS marker word }
+//!   (`0x0420` for an unchanged point, with flags: see
+//!   [`CogoPoint::marker_flags`])
 //! BL n, n × BL number           points with their own point style
 //! BL m, m × BL number           points with their own label style
 //! BL jA, jA × { BL number, BL tag }     description formats: the format
@@ -27,6 +27,11 @@
 //!   point's own marker X-Y scale, marker Z scale, marker rotation and
 //!   label rotation (radians); a point at the default (scale 1, rotation
 //!   0) is not listed
+//!   slot 8: BL e, e × { BL number, BL k, k × { BL component, 3BD offset } },
+//!   the point's dragged label: each offset is the label's from the point
+//!   (component 63 in every sample)
+//!   slot 12: BL e, e × { BL number, BL attachment }, the point's own leader
+//!   attachment (0 to the point)
 //! handles: n × point style, m × label style, the AeccDbCogoPoint class node
 //! strings: "", the description formats in list order, the names of
 //!          the j points, the same names again, the raw description of each
@@ -116,6 +121,17 @@ pub struct CogoPoint {
     pub builtin_description: Option<u32>,
     /// The point's own marker and label settings.
     pub overrides: PointOverrides,
+    /// The bits of the record's marker word that differ from an unchanged
+    /// point's `0x0420`: `0x0010` locked, `0x0020` label hidden, `0x0400`
+    /// tool tip off, `0x1000` leader hidden, `0x2000` leader tail hidden;
+    /// `0x0001` the application sets on its points, `0x0200` points a
+    /// survey created.
+    pub marker_flags: u16,
+    /// A dragged label: (component, offset of the label from the point).
+    pub label_offsets: Vec<(i32, Vector3)>,
+    /// The point's own leader attachment (0 to the point), `None` when it
+    /// takes its marker style's.
+    pub leader_attachment: Option<i32>,
 }
 
 /// A point's own marker scale and rotations; `None` takes the default
@@ -133,6 +149,13 @@ pub struct PointOverrides {
 
 /// Slots of the database holding [`PointOverrides`], in its field order.
 pub(super) const OVERRIDE_SLOTS: [usize; 4] = [1, 2, 3, 11];
+/// Slots of the database holding [`CogoPoint::label_offsets`] and
+/// [`CogoPoint::leader_attachment`].
+pub(super) const LABEL_OFFSET_SLOT: usize = 8;
+pub(super) const LEADER_SLOT: usize = 12;
+
+/// An unchanged point's marker word.
+pub(super) const RECORD_MARKER: u16 = 0x0420;
 
 impl PointOverrides {
     pub(super) fn get(&self, slot: usize) -> Option<f64> {
@@ -329,18 +352,18 @@ pub(super) fn entity_number(data: &[u8], start: usize, end: usize) -> Option<u32
     u32::try_from(bits.bit_long()?).ok().filter(|n| *n > 0)
 }
 
-/// Flag bits a point record's marker short carries beyond its fixed
-/// `0x0420` base: `0x0001` the application sets on its points, `0x0200`
-/// points a survey created (both observed over the whole tutorial
-/// corpus; the record's layout does not change with them).
-const RECORD_MARKER_FLAGS: i16 = 0x0201;
+/// The marker word bits seen (see [`CogoPoint::marker_flags`]); the
+/// record's layout does not change with them.
+const RECORD_MARKER_BITS: u16 = 0x3631;
 
-fn record(bits: &mut Bits) -> Option<(u32, Vector3)> {
+/// Number, position and marker flags of a point record.
+fn record(bits: &mut Bits) -> Option<(u32, Vector3, u16)> {
     (bits.bit_long()? == 1).then_some(())?;
     let position = Vector3::new(bits.bit_double()?, bits.bit_double()?, bits.bit_double()?);
     let number = u32::try_from(bits.bit_long()?).ok().filter(|n| *n > 0)?;
-    (bits.bit_short()? & !RECORD_MARKER_FLAGS == 0x0420).then_some(())?;
-    Some((number, position))
+    let word = bits.bit_short()? as u16;
+    (word & !RECORD_MARKER_BITS == 0).then_some(())?;
+    Some((number, position, word ^ RECORD_MARKER))
 }
 
 fn numbers(bits: &mut Bits) -> Option<Vec<u32>> {
@@ -350,7 +373,7 @@ fn numbers(bits: &mut Bits) -> Option<Vec<u32>> {
 
 /// The fields of a point database (see the module docs).
 struct PointDatabase {
-    records: Vec<(u32, Vector3)>,
+    records: Vec<(u32, Vector3, u16)>,
     styled: Vec<u32>,
     labelled: Vec<u32>,
     /// Points with a description format (their texts precede the names).
@@ -364,6 +387,10 @@ struct PointDatabase {
     values: Vec<(i32, Vec<(u32, Option<PropertyValue>)>)>,
     /// Override slots: (slot, number, value).
     overrides: Vec<(usize, u32, f64)>,
+    /// Slot 8: (number, dragged label components).
+    label_offsets: Vec<(u32, Vec<(i32, Vector3)>)>,
+    /// Slot 12: (number, leader attachment).
+    leaders: Vec<(u32, i32)>,
 }
 
 /// `BL k, k × { BL number, BL text tag }`: the numbers and tags.
@@ -416,7 +443,27 @@ fn database(bits: &mut Bits) -> Option<PointDatabase> {
     let described = tagged(bits)?;
     let mut values = Vec::new();
     let mut overrides = Vec::new();
+    let mut label_offsets = Vec::new();
+    let mut leaders = Vec::new();
     for slot in 0..13 {
+        if slot == LABEL_OFFSET_SLOT {
+            for _ in 0..bits.bit_long()? {
+                let number = u32::try_from(bits.bit_long()?).ok()?;
+                let k = usize::try_from(bits.bit_long()?).ok().filter(|k| *k <= bits.remaining() / 8)?;
+                let list = (0..k)
+                    .map(|_| Some((bits.bit_long()?, Vector3::new(bits.bit_double()?, bits.bit_double()?, bits.bit_double()?))))
+                    .collect::<Option<Vec<_>>>()?;
+                label_offsets.push((number, list));
+            }
+            continue;
+        }
+        if slot == LEADER_SLOT {
+            for _ in 0..bits.bit_long()? {
+                let number = u32::try_from(bits.bit_long()?).ok()?;
+                leaders.push((number, bits.bit_long()?));
+            }
+            continue;
+        }
         if OVERRIDE_SLOTS.contains(&slot) {
             for _ in 0..bits.bit_long()? {
                 let number = u32::try_from(bits.bit_long()?).ok()?;
@@ -443,7 +490,7 @@ fn database(bits: &mut Bits) -> Option<PointDatabase> {
             values.push((key, list));
         }
     }
-    Some(PointDatabase { records, styled, labelled, tagged_leading, named, again, described, values, overrides })
+    Some(PointDatabase { records, styled, labelled, tagged_leading, named, again, described, values, overrides, label_offsets, leaders })
 }
 
 /// Every point of a point database, in record order. `handles` and
@@ -476,7 +523,7 @@ pub(super) fn points(data: &[u8], start: usize, end: usize, handles: &[u64], str
     };
     db.records
         .iter()
-        .map(|&(number, position)| CogoPoint {
+        .map(|&(number, position, marker_flags)| CogoPoint {
             number,
             position,
             style: handle(&db.styled, 0, number),
@@ -493,6 +540,9 @@ pub(super) fn points(data: &[u8], start: usize, end: usize, handles: &[u64], str
                 o.set(slot, v);
                 o
             }),
+            marker_flags,
+            label_offsets: db.label_offsets.iter().find(|e| e.0 == number).map(|e| e.1.clone()).unwrap_or_default(),
+            leader_attachment: db.leaders.iter().find(|e| e.0 == number).map(|e| e.1),
         })
         .collect()
 }
@@ -795,5 +845,60 @@ mod tests {
         let b = bits_of(s);
         let len = s.bytes().filter(|c| *c == b'0' || *c == b'1').count();
         assert_eq!(group_numbers(&b, 0, len), Some(vec![5, 7]));
+    }
+
+    #[test]
+    fn marker_flags_dragged_labels_and_leader_attachments_are_read() {
+        // A Civil 3D 2026 point node (AC1032): 17 points, each with one
+        // change (its raw description names it).
+        let hex = [
+        "9c01009c3f2a2f81122a488a0200000000004c53a000000000000815e8000000000004828a0202100220200000000006",
+        "053a000000000000815e8000000000005028a0204100220200000000007453a000000000000815e8000000000005828a",
+        "02061002202000000000008542000000000000815e8000000000006028a0208100220200000000001c54200000000000",
+        "0815e8000000000006828a020a1002202000000000030542000000000000815e8000000000007028a020c101a2020000",
+        "00000044542000000000000815e8000000000007828a020e1002202000000000058542000000000000815e8000000000",
+        "00002920210000220200000000006c542000000000000815e800000000000082920212180220200000000000054a0000",
+        "00000000815e800000000000102920214100220200000000001454a000000000000815e8000000000001829202161002",
+        "20200000000002854a000000000000815e800000000000202920218101220200000000003c54a000000000000815e800",
+        "00000000028292021a100a20200000000005054a000000000000815e80000000000030292021c1002202000000000064",
+        "54a000000000000815e80000000000038292021e100220200000000007854a000000000000815e800000000000402920",
+        "220100220200000000000c552000000000000815e8000000000004829202229022280a0481a0882a0c83a1084a1485a1",
+        "886a1c87a2088a2280a0481a0882a0c83a1084a1485a1886a1c87a2088d488a021d0580402041d8580402061e0580402",
+        "081e85804020a1f05804020c1f85804020e2005804021020858040212210580402142185804021622058040218228580",
+        "4021a2305804021c2385804021e240580402202485804022225058040480a1e000000000000022020288000000000000",
+        "0088080a1c000000000000701fd520a812029f800000000000028800000000000000220481a029f80000000000003d80",
+        "0000000000007a1fc822029f800000000000048800000000000000a60482a029f8000000000000288000000000000002",
+        "204832029f800000000000028800000000000000220548120a000000000000701fa14000000000000701fa0483485d20",
+        "e86009e009c00a800a4009e00980082a200290020802380188020a8800a40082008e00640082a2002900208023801980",
+        "20a8800a40082008e00680082a2002900208023801a8021ea00074009200e6009800c200c400ca00d800a000d200dc00",
+        "dc00ca00c8008828001d0024803980260030803100328036002b00348039803480310036003280214a00074009200e60",
+        "09800de00c600d600ca00c80087a8001d0026003080310032803600290037803a0030803a00348037803700224a00074",
+        "009800ca00c200c800ca00e4008200e800e800c200c600d000da00ca00dc00e8008b28001d0026003280308032003280",
+        "39002a003080348036002b0034803980348031003480360034803a003c80224a00074009800ca00c200c800ca00e400a",
+        "c00d200e600d200c400d200d800d200e800f2008828001d00268030803900358032803900290037803a0030803a00348",
+        "037803700212a0007400a600c600c200d800ca00b000b2008428001d00298031803080360032802d0021aa0007400a60",
+        "0d000de00ee00a800de00de00d800a800d200e0015819418b52248052248052248052248052248052248052248052248",
+        "05224805224805224805224805224805224805224805224805224805224b95224b95224b95224b95224b95224b95224b",
+        "95224b95224b95224b95224b95224b95224b95224b95224b95224b95224b9420c0af",
+        ]
+        .concat();
+        let mut node = crate::classes::arch::ArchObject::new("AECC_POINT_NODE", crate::types::Handle::new(0x2A0), crate::types::Handle::new(0x1));
+        node.raw_dwg_data = Some((0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()).collect());
+        node.raw_dwg_handle_bits = 860;
+        node.raw_dwg_version = Some(crate::types::DxfVersion::AC1032);
+        let points = node.cogo_points();
+        assert_eq!(points.len(), 17);
+        let p = |n: u32| points.iter().find(|p| p.number == n).unwrap();
+        assert_eq!(p(1).description.as_deref(), Some("CONTROL"));
+        assert_eq!(p(17).description.as_deref(), Some("P:ShowToolTip"));
+        assert_eq!(p(9).position, Vector3::new(3180.0, 4000.0, 72.25));
+        let flags: Vec<u16> = [1, 6, 8, 9, 12, 13, 17].map(|n| p(n).marker_flags & !0x0001).to_vec();
+        assert_eq!(flags, [0, 0x3000, 0x0020, 0x0010, 0x2000, 0x1000, 0x0400]);
+        let offsets: Vec<Vec<(i32, Vector3)>> = (2..=6).map(|n| p(n).label_offsets.clone()).collect();
+        let v = |x, y| vec![(63, Vector3::new(x, y, 0.0))];
+        assert_eq!(offsets, [v(5.0, 2.5), v(-7.5, 1.25), v(10.0, -5.0), v(5.0, 2.5), v(5.0, 2.5)]);
+        assert!(p(1).label_offsets.is_empty());
+        assert_eq!((p(6).leader_attachment, p(11).leader_attachment, p(1).leader_attachment), (Some(0), Some(0), None));
+        assert_eq!(p(10).overrides.label_rotation, Some(0.5));
     }
 }
