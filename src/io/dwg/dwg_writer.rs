@@ -1054,7 +1054,11 @@ fn prepare_roundtrip_records(document: &mut std::borrow::Cow<'_, CadDocument>) {
     let mut drops: Vec<(Handle, Handle, String, bool)> = Vec::new();
     for (handle, object) in &document.objects {
         let roundtrip_owner = match object {
-            ObjectType::VisualStyle(style) => style.properties.len() >= 58,
+            // Only a record the style's values were restored from stands in
+            // for them; one beside values the style holds itself is kept.
+            ObjectType::VisualStyle(style) => {
+                style.properties.len() >= 58 && style.restored_from_roundtrip
+            }
             ObjectType::TableStyle(style) => !style.modern_overrides.is_empty(),
             _ => false,
         };
