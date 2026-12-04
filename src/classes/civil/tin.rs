@@ -224,6 +224,8 @@ pub enum TinOperation {
     Import { file_time: u64, value: i32 },
     /// The vertices inside this plan polygon.
     Polygon(Vec<Vector2>),
+    /// Kind 36 as stored, with a count and raw XY pairs.
+    Kind36(Vec<Vector2>),
     /// A 4x4 matrix, row by row.
     Transform([f64; 16]),
     /// Another surface pasted in (the definition's source).
@@ -532,9 +534,10 @@ pub(super) fn read_operation(bits: &mut Bits) -> Option<TinDefinition> {
             let low = bits.bit_long()? as u32;
             TinOperation::Import { file_time: (u64::from(high) << 32) | u64::from(low), value: bits.bit_long()? }
         }
-        35 => {
-            let n = usize::try_from(bits.bit_long()?).ok().filter(|n| n * 128 <= bits.remaining())?;
-            TinOperation::Polygon((0..n).map(|_| Some(Vector2::new(bits.raw_double()?, bits.raw_double()?))).collect::<Option<_>>()?)
+        35 | 36 => {
+            let n = usize::try_from(bits.bit_long()?).ok().filter(|n| n.checked_mul(128).is_some_and(|size| size <= bits.remaining()))?;
+            let vertices = (0..n).map(|_| Some(Vector2::new(bits.raw_double()?, bits.raw_double()?))).collect::<Option<_>>()?;
+            if kind == 35 { TinOperation::Polygon(vertices) } else { TinOperation::Kind36(vertices) }
         }
         34 => {
             let mut m = [0.0; 16];
@@ -1058,7 +1061,10 @@ mod tests {
         let end = first.bytes().chain(next.bytes()).filter(|b| matches!(b, b'0' | b'1')).count();
         let mut bits = Bits::new(&data, 0, end);
 
-        assert!(read_operation(&mut bits).is_some());
+        assert_eq!(
+            read_operation(&mut bits).unwrap().operation,
+            TinOperation::Kind36(vec![Vector2::new(1.25, -2.5), Vector2::new(3.0, 4.0), Vector2::new(5.0, -6.0)])
+        );
         assert_eq!(bits.pos, end - 152);
         assert_eq!(read_operation(&mut bits).unwrap().operation, TinOperation::PointGroup);
         assert_eq!(bits.pos, end);
