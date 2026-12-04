@@ -45,7 +45,9 @@ fn header_variables(dxf: &[u8]) -> Vec<String> {
     let text = String::from_utf8_lossy(dxf);
     let lines: Vec<&str> = text.lines().collect();
     lines
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .take_while(|pair| !(pair[0].trim() == "0" && pair[1].trim() == "ENDSEC"))
         .filter(|pair| pair[0].trim() == "9")
         .map(|pair| pair[1].trim().to_string())
