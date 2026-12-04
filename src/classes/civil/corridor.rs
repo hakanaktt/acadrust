@@ -535,8 +535,9 @@ fn station(bits: &mut Bits, after_first: bool) -> Option<Option<u32>> {
     }
     assembly(bits)?;
     let mut words = None;
-    for _ in 0..bits.bit_long()? {
-        words = Some(body(bits)?);
+    let bodies = bits.bit_long()?;
+    for index in 0..bodies {
+        words = Some(body(bits, index + 1 < bodies)?);
     }
     (bits.bit_long()? == 19).then_some(words)
 }
@@ -576,6 +577,8 @@ const WORDS: u32 = 18;
 /// One applied subassembly: `object, BL 8, object`, its shape, its parameter
 /// set, then 18 words, each a count of target items or `0x8004xxxx` with no
 /// items, and `BL -1` (0 when the shape and parameter set are empty).
+/// Some stations write `BL 3` before the next applied subassembly; its
+/// normal object headers are still required by the following body read.
 /// Returns the number of words.
 ///
 /// ```text
@@ -586,7 +589,7 @@ const WORDS: u32 = 18;
 // ponytail: the word list is read as 18 words and its end; every sample
 // (all versions, 39084 lists) has 18. A list ending earlier with -1 is still
 // read.
-fn body(bits: &mut Bits) -> Option<u32> {
+fn body(bits: &mut Bits, has_next_body: bool) -> Option<u32> {
     object(bits)?;
     (bits.bit_long()? == 8).then_some(())?;
     object(bits)?;
@@ -614,7 +617,8 @@ fn body(bits: &mut Bits) -> Option<u32> {
     let mut words = 0;
     loop {
         if words == WORDS {
-            return matches!(bits.bit_long()?, -1 | 0).then_some(words);
+            let tail = bits.bit_long()?;
+            return (matches!(tail, -1 | 0) || (tail == 3 && has_next_body)).then_some(words);
         }
         let count = bits.bit_long()?;
         match count {
