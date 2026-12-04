@@ -1105,6 +1105,19 @@ mod tests {
     }
 
     #[test]
+    fn reads_extended_marker_with_an_all_ones_header() {
+        for (layout, words) in [(0x12, 6), (0x22, 2)] {
+            let bytes: Vec<u8> = [0xff, 0xff, 0xff, 0xff, 0x90, layout, 5, words]
+                .into_iter()
+                .chain(vec![0; 2 * usize::from(words)])
+                .chain(*b"MMS01")
+                .collect();
+            let end = bytes.len() * 8;
+            assert_eq!(marker(&mut Bits::new(&bytes, 0, end)), Some(end));
+        }
+    }
+
+    #[test]
     fn reads_legacy_count_with_a_validated_definition_trailer() {
         let guid = "0".repeat(128);
         let definition = format!("10 0100001001 0100010000 {guid} 10");
