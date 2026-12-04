@@ -1058,6 +1058,48 @@ mod tests {
         assert!(read_operation(&mut bits).is_none());
     }
 
+    fn legacy_test_trailer(flags: u8, layout: u8) -> Vec<u8> {
+        [0xff, 0xff, 0xdf, 0x01, 0x80 | flags, layout, 5, 6]
+            .into_iter()
+            .chain([0; 12])
+            .chain(*b"MMS01")
+            .collect()
+    }
+
+    #[test]
+    fn reads_extended_marker_metadata_for_legacy_tin_definitions() {
+        for (flags, layout) in [(17, 130), (20, 98)] {
+            let mut bytes = legacy_test_trailer(flags, layout);
+            let end = bytes.len() * 8;
+            assert_eq!(marker(&mut Bits::new(&bytes, 0, end)), Some(end));
+
+            bytes[7] = 5;
+            assert!(marker(&mut Bits::new(&bytes, 0, end)).is_none());
+        }
+    }
+
+    #[test]
+    fn reads_legacy_count_with_a_validated_definition_trailer() {
+        let guid = "0".repeat(128);
+        let definition = format!("10 0100001001 0100010000 {guid} 10");
+        let trailer: String = legacy_test_trailer(20, 98).into_iter()
+            .map(|byte| format!("{byte:08b}"))
+            .collect();
+        let body = format!(
+            "0011010010 00000010 00000010 10100000 10 10 00 00001100 10000000 1 {} {}1000 {trailer}",
+            definition.repeat(70),
+            "0".repeat(34),
+        );
+        let bytes = bits_of(&body);
+        let end = body.bytes().filter(|b| matches!(b, b'0' | b'1')).count();
+        let mut bits = Bits::new(&bytes, 0, end);
+
+        let found = read_definitions(&mut bits).expect("read the legacy count");
+        assert_eq!(found.list.len(), 70);
+        assert!(found.list.iter().all(|d| d.operation == TinOperation::PointGroup));
+        assert_eq!(marker(&mut bits), Some(end));
+    }
+
     #[test]
     fn reads_the_head_of_a_created_and_of_a_rebuilt_snapshot() {
         let guid = "0".repeat(128);
