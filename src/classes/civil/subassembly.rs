@@ -410,6 +410,73 @@ mod tests {
         s.chunks(8).map(|c| c.iter().enumerate().fold(0u8, |a, (i, b)| a | ((b - b'0') << (7 - i)))).collect()
     }
 
+    fn assembly_body(prefix: usize, links: &[(i32, f64, f64)]) -> (Vec<u8>, usize) {
+        use crate::io::dwg::{dwg_stream_writers::DwgBitWriter, dwg_version::DwgVersion};
+        use crate::types::DxfVersion;
+
+        let mut writer = DwgBitWriter::new(DwgVersion::AC24, DxfVersion::AC1032);
+        for value in [80, 0, 80, 80, 0, 0x1002_5F04, 0, 128] {
+            writer.write_bit_long(value);
+        }
+        for _ in 0..98 {
+            writer.write_bit(false);
+        }
+        for coordinate in [11.25, -7.5, 2.0] {
+            writer.write_bit_double(coordinate);
+        }
+        for _ in 0..prefix {
+            writer.write_bit(false);
+        }
+        if !links.is_empty() {
+            writer.write_bit_long(links.len() as i32);
+        }
+        for &(point, first, second) in links {
+            for _ in 0..2 {
+                for value in [80, 80, 0] {
+                    writer.write_bit_short(value);
+                }
+                writer.write_bit(true);
+                writer.write_bit_long(240);
+                for bit in [false, false, true, false, false] {
+                    writer.write_bit(bit);
+                }
+            }
+            writer.write_bit_long(point);
+            writer.write_bit_double(first);
+            writer.write_bit_double(second);
+        }
+        writer.write_bit_long(0);
+        for _ in 0..36 {
+            writer.write_bit(false);
+        }
+        let len = writer.position_in_bits() as usize;
+        (writer.into_bytes(), len)
+    }
+
+    #[test]
+    fn reads_assembly_attachment_doubles_without_losing_the_following_node() {
+        let (body, len) = assembly_body(160, &[(0, 2.25, -1.5), (3, 0.0, 0.0)]);
+        let handles = [0, 0, 1, 44, 0, 55, 44, 2];
+        let layout = assembly_layout(&body, 0, len, &handles).expect("assembly attachments");
+        assert_eq!(layout.origin, Vector3::new(11.25, -7.5, 2.0));
+        assert_eq!(layout.attachments, vec![
+            Attachment { subassembly: 44, parent: 0, point: 0 },
+            Attachment { subassembly: 55, parent: 44, point: 3 },
+        ]);
+        assert!(assembly_layout(&body, 0, len - 1, &handles).is_none());
+    }
+
+    #[test]
+    fn reads_empty_assembly_with_compact_attachment_prefix() {
+        let (body, len) = assembly_body(152, &[]);
+        let handles = [0, 0, 1, 2];
+        let layout = assembly_layout(&body, 0, len, &handles).expect("compact empty assembly");
+        assert_eq!(layout.origin, Vector3::new(11.25, -7.5, 2.0));
+        assert!(layout.attachments.is_empty());
+        assert!(assembly_layout(&body, 0, len - 1, &handles).is_none());
+        assert!(assembly_layout(&body, 0, len, &[0, 0, 1, 44, 0, 2]).is_none());
+    }
+
     #[test]
     fn finds_the_point_list_after_an_older_header() {
         // Class header, tag 000101, 20 bits, BL 1, BL 2, two keys
