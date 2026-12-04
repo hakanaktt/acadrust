@@ -341,13 +341,28 @@ pub(super) const AUTO_REBUILD: i32 = 0x0100_0000;
 // ponytail: the head's other bits, the two bits after it, the 0x0C field
 // and the bit are skipped here; the writer stores them as the samples show them.
 pub(super) fn read_definitions(bits: &mut Bits) -> Option<Definitions> {
+    let start = bits.pos;
+    if let Some(found) = read_counted_definitions(bits, 0) {
+        return Some(found);
+    }
+    // The extended head can raise the decoded count by 256. Validate the
+    // alternative against its trailer before publishing any definitions.
+    bits.pos = start;
+    let found = read_counted_definitions(bits, 256)?;
+    let after_definitions = bits.pos;
+    read_marker(bits, true)?;
+    bits.pos = after_definitions;
+    Some(found)
+}
+
+fn read_counted_definitions(bits: &mut Bits, count_bias: usize) -> Option<Definitions> {
     let first = usize::from(bits.bits_value(2)?) << 8 | usize::from(bits.bits_value(8)?);
     let count = bits.raw_short_byte()?;
     bits.raw_short_byte()?;
     // The byte keeps the low five bits of the highest count the surface had
     // (a removed snapshot leaves it one above: TS05); the ten bits hold the
     // current one. Past 31 the byte wraps, so it only bounds smaller counts.
-    let n = unpack_count(first)?;
+    let n = unpack_count(first)?.checked_sub(count_bias)?;
     if bits.raw_short_byte()? & 0x80 == 0 || (n < 32 && usize::from(count >> 3) < n) {
         return None;
     }
@@ -639,9 +654,20 @@ pub(super) fn definitions_at(data: &[u8], start: usize, end: usize) -> Option<us
 /// (the tutorials' "EG" in Corridor-5b and Corridor-5c, the same record
 /// as Corridor-5a's but for that reference).
 fn marker(bits: &mut Bits) -> Option<usize> {
-    bits.raw_long()?;
-    usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining())?;
-    (bits.bits_value(6)? == 0b10_0010 && matches!(bits.raw_short_byte()?, 4 | 5)).then_some(())?;
+    read_marker(bits, false)
+}
+
+fn read_marker(bits: &mut Bits, extended_only: bool) -> Option<usize> {
+    let header = bits.raw_long()?;
+    let reactors = usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining())?;
+    let tag = (bits.bits_value(6)?, bits.raw_short_byte()?);
+    let extended = header == 0x01df_ffff && reactors == 0 && matches!(tag, (17, 130) | (20, 98));
+    if extended {
+        // This layout places the format byte before the word count.
+        (bits.raw_short_byte()? == 5).then_some(())?;
+    } else {
+        (!extended_only && matches!(tag, (0b10_0010, 4 | 5))).then_some(())?;
+    }
     let k = usize::from(bits.raw_short_byte()?);
     bits.skip(16 * k)?;
     (b"MMS01".iter().all(|c| bits.raw_short_byte() == Some(*c))).then_some(bits.pos)
