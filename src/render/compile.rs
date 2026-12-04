@@ -6103,21 +6103,26 @@ fn clip_recent_geometry(
             }
             continue;
         }
+        // Kept pieces that follow each other stay one polyline: a piece starts
+        // exactly where the previous one ended unless the boundary cut it.
+        // One two-point stroke per segment multiplied the strokes of a layout
+        // whose viewports show long polylines (contour lines: 12 times more
+        // strokes and twice the points of the model space).
+        let mut run: Vec<Vector3> = Vec::new();
         for pair in stroke.points.windows(2) {
-            if let Some((start, end)) = super::clip::clip_segment(pair[0], pair[1], polygon) {
-                scene.strokes.push(Stroke {
-                    points: vec![start, end],
-                    closed: false,
-                    dot: stroke.dot,
-                    style: stroke.style.clone(),
-                    source: stroke.source.clone(),
-                    path: stroke.path,
-                    curves: Vec::new(),
-                    pattern: None,
-                    order: stroke.order,
-                });
+            if pair[0] == pair[1] {
+                continue;
+            }
+            match super::clip::clip_segment(pair[0], pair[1], polygon) {
+                Some((start, end)) if run.last() == Some(&start) => run.push(end),
+                Some((start, end)) => {
+                    push_clipped_run(scene, &stroke, std::mem::take(&mut run));
+                    run.extend([start, end]);
+                }
+                None => push_clipped_run(scene, &stroke, std::mem::take(&mut run)),
             }
         }
+        push_clipped_run(scene, &stroke, run);
     }
     for fill in &mut scene.fills[fill_from..] {
         let mut triangles = Vec::new();
@@ -6185,6 +6190,25 @@ fn clip_recent_geometry(
                 .is_some()
         })
     }));
+}
+
+/// Pushes one run of kept segments of `stroke` as an open solid stroke; runs of
+/// fewer than two points draw nothing.
+fn push_clipped_run(scene: &mut Scene, stroke: &Stroke, points: Vec<Vector3>) {
+    if points.len() < 2 {
+        return;
+    }
+    scene.strokes.push(Stroke {
+        points,
+        closed: false,
+        dot: stroke.dot,
+        style: stroke.style.clone(),
+        source: stroke.source.clone(),
+        path: stroke.path,
+        curves: Vec::new(),
+        pattern: None,
+        order: stroke.order,
+    });
 }
 
 /// Pieces of a stroke kept whole with its pattern that lie inside `polygon`.

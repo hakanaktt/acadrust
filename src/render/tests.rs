@@ -1562,6 +1562,92 @@ fn insert_clip_cuts_a_line_to_the_rectangle() {
     assert!(max_x > 4.0, "clipped line was too short, max x={max_x}");
 }
 
+/// An INSERT of a block holding `entity`, clipped (XCLIP) to the rectangle
+/// from `min` to `max`.
+fn clipped_insert(doc: &mut CadDocument, entity: EntityType, min: Vector2, max: Vector2) {
+    let mut record = BlockRecord::new("CLIPPED");
+    let block_handle = doc.allocate_handle();
+    record.set_handle(block_handle);
+    doc.block_records.add(record).unwrap();
+    let mut entity = entity;
+    entity.common_mut().owner_handle = block_handle;
+    doc.add_entity(entity).unwrap();
+
+    let mut filter = crate::objects::SpatialFilter::new();
+    filter.handle = doc.allocate_handle();
+    filter.boundary_points = vec![min, max];
+    let mut spatial = crate::objects::Dictionary::new();
+    spatial.handle = doc.allocate_handle();
+    spatial.entries.push(("SPATIAL".to_string(), filter.handle));
+    let mut filters = crate::objects::Dictionary::new();
+    filters.handle = doc.allocate_handle();
+    filters
+        .entries
+        .push(("ACAD_FILTER".to_string(), spatial.handle));
+    doc.objects
+        .insert(filter.handle, ObjectType::SpatialFilter(filter));
+    doc.objects
+        .insert(spatial.handle, ObjectType::Dictionary(spatial));
+    let filters_handle = filters.handle;
+    doc.objects
+        .insert(filters_handle, ObjectType::Dictionary(filters));
+
+    let mut insert = Insert::new("CLIPPED", Vector3::ZERO);
+    insert.common.xdictionary_handle = Some(filters_handle);
+    doc.add_entity(EntityType::Insert(insert)).unwrap();
+}
+
+fn polyline(points: &[(f64, f64)]) -> EntityType {
+    let mut poly = LwPolyline::new();
+    poly.vertices = points
+        .iter()
+        .map(|&(x, y)| LwVertex::new(Vector2::new(x, y)))
+        .collect();
+    EntityType::LwPolyline(poly)
+}
+
+#[test]
+fn insert_clip_keeps_a_polyline_inside_as_one_stroke() {
+    let mut doc = doc();
+    let points = [(1.0, 0.0), (2.0, 0.5), (3.0, -0.5), (4.0, 0.0)];
+    clipped_insert(
+        &mut doc,
+        polyline(&points),
+        Vector2::new(0.0, -1.0),
+        Vector2::new(5.0, 1.0),
+    );
+    let scene = compile(&doc, &CompileOptions::default());
+    assert_eq!(scene.strokes.len(), 1, "one polyline, one stroke");
+    let got: Vec<(f64, f64)> = scene.strokes[0]
+        .points
+        .iter()
+        .map(|point| (point.x, point.y))
+        .collect();
+    assert_eq!(got, points);
+}
+
+#[test]
+fn insert_clip_splits_a_polyline_where_it_leaves_the_boundary() {
+    let mut doc = doc();
+    // In, out above the rectangle, back in, then a repeated vertex.
+    clipped_insert(
+        &mut doc,
+        polyline(&[(1.0, 0.0), (2.0, 0.0), (2.5, 3.0), (3.0, 0.0), (4.0, 0.0), (4.0, 0.0)]),
+        Vector2::new(0.0, -1.0),
+        Vector2::new(5.0, 1.0),
+    );
+    let scene = compile(&doc, &CompileOptions::default());
+    assert_eq!(scene.strokes.len(), 2, "one stroke per piece inside");
+    let first = &scene.strokes[0].points;
+    let second = &scene.strokes[1].points;
+    assert_eq!(first.len(), 3);
+    assert_eq!((first[0].x, first[1].x), (1.0, 2.0));
+    assert!((first[2].y - 1.0).abs() < 1e-9, "first piece ends on the boundary");
+    assert_eq!(second.len(), 3);
+    assert!((second[0].y - 1.0).abs() < 1e-9, "second piece starts on the boundary");
+    assert_eq!((second[1].x, second[2].x), (3.0, 4.0));
+}
+
 #[cfg(feature = "gpu")]
 #[test]
 fn ttf_style_becomes_a_glyph_run() {
