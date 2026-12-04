@@ -451,6 +451,19 @@ impl Insert {
             EntityType::Region(region) => region.history_handle = None,
             EntityType::Body(body) => body.history_handle = None,
             EntityType::Surface(surface) => surface.history_handle = None,
+            // A heavy polyline's VERTEX and SEQEND records belong to the source;
+            // the copy's are allocated when written.
+            EntityType::Polyline2D(polyline) => {
+                for vertex in &mut polyline.vertices {
+                    vertex.handle = Handle::NULL;
+                }
+                polyline.seqend_handle = None;
+            }
+            EntityType::Polyline3D(polyline) => {
+                for vertex in &mut polyline.vertices {
+                    vertex.handle = Handle::NULL;
+                }
+            }
             _ => {}
         }
     }

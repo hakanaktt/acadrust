@@ -506,8 +506,11 @@ fn count_extra_handles(document: &CadDocument, version: crate::types::DxfVersion
                 {
                     continue;
                 }
-                // Vertices + SEQEND all use allocate_handle()
-                count += polyline.vertices.len() as u64 + 1;
+                // Kept VERTEX/SEQEND handles are reused; only missing ones are allocated
+                count += polyline.vertices.iter().filter(|v| v.handle.is_null()).count() as u64;
+                if polyline.seqend_handle.is_none_or(|h| h.is_null()) {
+                    count += 1;
+                }
             }
             EntityType::Polyline3D(polyline) => {
                 for vertex in &polyline.vertices {

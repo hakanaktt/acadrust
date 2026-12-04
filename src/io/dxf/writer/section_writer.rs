@@ -4493,7 +4493,11 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
 
         // Write vertices with proper subclass markers
         for vertex in polyline.vertices.iter() {
-            let vertex_handle = self.allocate_handle();
+            let vertex_handle = if vertex.handle.is_null() {
+                self.allocate_handle()
+            } else {
+                vertex.handle
+            };
             self.writer.write_entity_type("VERTEX")?;
             self.writer.write_handle(5, vertex_handle)?;
             self.writer.write_handle(330, polyline_handle)?;
@@ -4521,7 +4525,10 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         }
 
         // Write SEQEND
-        let seqend_handle = self.allocate_handle();
+        let seqend_handle = polyline
+            .seqend_handle
+            .filter(|h| !h.is_null())
+            .unwrap_or_else(|| self.allocate_handle());
         self.writer.write_entity_type("SEQEND")?;
         self.writer.write_handle(5, seqend_handle)?;
         self.writer.write_handle(330, polyline_handle)?;

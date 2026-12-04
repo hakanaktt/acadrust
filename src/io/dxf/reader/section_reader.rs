@@ -12998,6 +12998,7 @@ impl<'a> SectionReader<'a> {
         let mut geom_vertices: Vec<RawVertex> = Vec::new();
         let mut pface_vertices: Vec<PolyfaceVertex> = Vec::new();
         let mut pface_faces: Vec<PolyfaceFace> = Vec::new();
+        let mut seqend_handle: Option<Handle> = None;
 
         while let Some(pair) = self.reader.read_pair()? {
             if pair.code == 0 {
@@ -13155,6 +13156,9 @@ impl<'a> SectionReader<'a> {
                             self.reader.push_back(seqend_pair);
                             break;
                         }
+                        if seqend_pair.code == 5 {
+                            seqend_handle = seqend_pair.as_handle().map(Handle::new);
+                        }
                     }
                     break;
                 } else {
@@ -13249,6 +13253,7 @@ impl<'a> SectionReader<'a> {
             mesh.elevation = elevation;
             mesh.vertices = pface_vertices;
             mesh.faces = pface_faces;
+            mesh.seqend_handle = seqend_handle;
             Ok(Some(EntityType::PolyfaceMesh(mesh)))
         } else if (flags & 16) != 0 {
             let mut mesh = PolygonMesh::new();
@@ -13303,6 +13308,7 @@ impl<'a> SectionReader<'a> {
             pl.thickness = thickness;
             pl.elevation = elevation;
             pl.normal = normal_v;
+            pl.seqend_handle = seqend_handle;
             // A VERTEX without codes 40/41 inherits the POLYLINE default width;
             // one that carries them (even as 0) keeps its own value. Bake the
             // effective width into each vertex so tapered polylines survive —
@@ -13324,6 +13330,7 @@ impl<'a> SectionReader<'a> {
                     };
                     v.bulge = rv.bulge;
                     v.curve_tangent = rv.tangent;
+                    v.handle = Handle::new(rv.handle);
                     v
                 })
                 .collect();

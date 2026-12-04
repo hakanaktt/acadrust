@@ -652,6 +652,13 @@ fn normalize_entity_for_comparison(entity: &mut EntityType) {
                 v.layer = String::new();
             }
         }
+        // Polyline2D: vertex and seqend handles
+        EntityType::Polyline2D(p) => {
+            p.seqend_handle = None;
+            for v in &mut p.vertices {
+                v.handle = Handle::NULL;
+            }
+        }
         // PolyfaceMesh: seqend handle + nested vertex/face EntityCommon
         EntityType::PolyfaceMesh(pf) => {
             pf.seqend_handle = None;
@@ -933,6 +940,48 @@ fn dwg_roundtrip(doc: &CadDocument) -> CadDocument {
     let bytes = DwgWriter::write_to_vec(doc).expect("DWG write failed");
     let mut reader = DwgReader::from_stream(Cursor::new(bytes));
     reader.read().expect("DWG read failed")
+}
+
+/// A heavy 2D polyline keeps its VERTEX and SEQEND handles through a DWG
+/// round trip; a copy still naming its source's records gets fresh ones.
+#[test]
+fn dwg_roundtrip_keeps_polyline2d_child_handles() {
+    fn child_handles(doc: &CadDocument) -> Vec<Vec<Handle>> {
+        doc.entities()
+            .filter_map(|e| match e {
+                EntityType::Polyline2D(p) => Some(
+                    p.vertices.iter().map(|v| v.handle).chain(p.seqend_handle).collect(),
+                ),
+                _ => None,
+            })
+            .collect()
+    }
+    let mut doc = CadDocument::new();
+    let mut pl = Polyline2D::new();
+    pl.add_vertex(Vertex2D::new(Vector3::new(0.0, 0.0, 0.0)));
+    pl.add_vertex(Vertex2D::new(Vector3::new(5.0, 0.0, 0.0)).with_bulge(0.5));
+    doc.add_entity(EntityType::Polyline2D(pl)).unwrap();
+
+    let first = dwg_roundtrip(&doc);
+    let kept = child_handles(&first);
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].len(), 3);
+    assert!(kept[0].iter().all(|h| !h.is_null()));
+    assert_eq!(child_handles(&dwg_roundtrip(&first)), kept);
+
+    let mut copied = first.clone();
+    let mut copy = copied
+        .entities()
+        .find(|e| matches!(e, EntityType::Polyline2D(_)))
+        .unwrap()
+        .clone();
+    copy.common_mut().handle = Handle::NULL;
+    copied.add_entity(copy).unwrap();
+    let both = child_handles(&dwg_roundtrip(&copied));
+    assert_eq!(both.len(), 2);
+    let all: std::collections::HashSet<_> = both.iter().flatten().collect();
+    assert_eq!(all.len(), 6, "{both:?}");
+    assert!(both.contains(&kept[0]));
 }
 
 // ── AcDs SAB round-trip (issue 225) ───────────────────────────────────────

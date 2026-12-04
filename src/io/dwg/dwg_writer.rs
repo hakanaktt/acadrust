@@ -960,23 +960,35 @@ fn prepare_unique_seqends(document: &mut std::borrow::Cow<'_, CadDocument>) {
             _ => {}
         }
     }
+    let mut claims = |h: Handle| h.is_null() || used.insert(h.value());
     let clashes: Vec<Handle> = doc
         .entities()
-        .filter_map(|e| match e {
-            EntityType::Insert(i) => i
-                .seqend_handle
-                .filter(|h| !h.is_null() && !used.insert(h.value()))
-                .map(|_| i.common.handle),
-            _ => None,
+        .filter(|e| match e {
+            EntityType::Insert(i) => i.seqend_handle.is_some_and(|h| !claims(h)),
+            // A copied heavy 2D polyline keeps its source's VERTEX and SEQEND handles.
+            EntityType::Polyline2D(p) => {
+                let vertices = p.vertices.iter().filter(|v| !claims(v.handle)).count();
+                let seqend = p.seqend_handle.is_some_and(|h| !claims(h));
+                vertices > 0 || seqend
+            }
+            _ => false,
         })
+        .map(|e| e.common().handle)
         .collect();
     if clashes.is_empty() {
         return;
     }
     let output = document.to_mut();
     for handle in clashes {
-        if let Some(EntityType::Insert(i)) = output.get_entity_mut(handle) {
-            i.seqend_handle = None;
+        match output.get_entity_mut(handle) {
+            Some(EntityType::Insert(i)) => i.seqend_handle = None,
+            Some(EntityType::Polyline2D(p)) => {
+                for v in &mut p.vertices {
+                    v.handle = Handle::NULL;
+                }
+                p.seqend_handle = None;
+            }
+            _ => {}
         }
     }
 }

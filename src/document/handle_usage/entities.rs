@@ -358,7 +358,18 @@ pub(super) fn visit(e: &EntityType, u: &mut HandleUsage) -> Result<()> {
                 elevation: _,
                 normal: _,
                 vertices: _,
+                seqend_handle: _,
             } = v;
+            for (index, p) in v.vertices.iter().enumerate() {
+                if !p.handle.is_null() {
+                    u.primary(p.handle, &format!("polyline2d.vertices[{index}].handle"))?;
+                }
+            }
+            if let Some(h) = v.seqend_handle {
+                if !h.is_null() {
+                    u.primary(h, "polyline2d.seqend_handle")?;
+                }
+            }
         }
         EntityType::Polyline3D(v) => {
             let Polyline3D {
@@ -819,6 +830,7 @@ const _: fn(&Vertex2D) = |v| {
         bulge: _,
         curve_tangent: _,
         id: _,
+        handle: _,
     } = v;
 };
 const _: fn(&Vertex3D) = |v| {
