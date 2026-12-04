@@ -1054,7 +1054,11 @@ fn prepare_roundtrip_records(document: &mut std::borrow::Cow<'_, CadDocument>) {
     let mut drops: Vec<(Handle, Handle, String, bool)> = Vec::new();
     for (handle, object) in &document.objects {
         let roundtrip_owner = match object {
-            ObjectType::VisualStyle(style) => style.properties.len() >= 58,
+            // Only a record the style's values were restored from stands in
+            // for them; one beside values the style holds itself is kept.
+            ObjectType::VisualStyle(style) => {
+                style.properties.len() >= 58 && style.restored_from_roundtrip
+            }
             ObjectType::TableStyle(style) => !style.modern_overrides.is_empty(),
             _ => false,
         };
@@ -4281,5 +4285,79 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    /// A 2010+ document with one visual style whose property bag is
+    /// `properties` and whose extension dictionary holds an RTVS round-trip
+    /// record under `ACAD_XREC_ROUNDTRIP`. Returns the document, the style
+    /// and the record.
+    fn visual_style_with_roundtrip_record(
+        properties: Vec<crate::objects::VisualStyleProperty>,
+    ) -> (CadDocument, Handle, Handle) {
+        use crate::objects::{ObjectType, VisualStyle, XRecordEntry, XRecordValue};
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let mut style = VisualStyle::new();
+        style.handle = doc.allocate_handle();
+        style.owner = doc.header.named_objects_dict_handle;
+        style.properties = properties;
+        let handle = style.handle;
+        doc.objects.insert(handle, ObjectType::VisualStyle(style));
+        let record = doc.ensure_xrecord(handle, "ACAD_XREC_ROUNDTRIP");
+        let dictionary = doc.extension_dictionary_handle(handle);
+        assert!(dictionary.is_some());
+        if let Some(ObjectType::VisualStyle(style)) = doc.objects.get_mut(&handle) {
+            style.xdictionary_handle = dictionary;
+        }
+        match doc.objects.get_mut(&record) {
+            Some(ObjectType::XRecord(xrecord)) => {
+                xrecord.entries = vec![
+                    XRecordEntry::new(102, XRecordValue::String("RTVSPropertyOp0".to_string())),
+                    XRecordEntry::new(70, XRecordValue::Int16(1)),
+                ];
+            }
+            other => panic!("no round-trip record: {other:?}"),
+        }
+        (doc, handle, record)
+    }
+
+    #[test]
+    fn visual_style_roundtrip_record_of_a_style_with_its_own_values_is_kept() {
+        // A style that holds its 2010+ property bag itself (as one read from a
+        // 2010+ file does) next to a round-trip record the file holds: the
+        // record is the file's own data, not a stand-in for the bag.
+        let style = crate::objects::VisualStyle::new();
+        let mut properties = style.core_properties();
+        properties.extend(style.extended_properties());
+        assert!(properties.len() >= 58);
+        let (doc, _, record) = visual_style_with_roundtrip_record(properties);
+        let mut prepared = std::borrow::Cow::Borrowed(&doc);
+        prepare_roundtrip_records(&mut prepared);
+        assert!(
+            prepared.objects.contains_key(&record),
+            "the round-trip record was dropped"
+        );
+    }
+
+    #[test]
+    fn visual_style_roundtrip_record_the_values_were_restored_from_is_folded() {
+        // A pre-2010 style (24 properties) whose 2010+ values come from its
+        // round-trip record: a 2010+ write holds them in the style itself, so
+        // the record is folded away.
+        use crate::objects::ObjectType;
+        let style = crate::objects::VisualStyle::new();
+        let properties: Vec<_> = style.core_properties().into_iter().take(24).collect();
+        let (mut doc, handle, record) = visual_style_with_roundtrip_record(properties);
+        crate::objects::restore_visual_style_roundtrip(&mut doc);
+        match doc.objects.get(&handle) {
+            Some(ObjectType::VisualStyle(style)) => assert!(style.properties.len() >= 58),
+            other => panic!("no visual style: {other:?}"),
+        }
+        let mut prepared = std::borrow::Cow::Borrowed(&doc);
+        prepare_roundtrip_records(&mut prepared);
+        assert!(
+            !prepared.objects.contains_key(&record),
+            "the round-trip record was kept"
+        );
     }
 }

@@ -73,6 +73,12 @@ pub struct VisualStyle {
     /// complete raw object record, makes visual styles editable and portable
     /// across DWG versions without silently resetting the unexposed fields.
     pub properties: Vec<VisualStyleProperty>,
+    /// Whether the 2010+ part of `properties` was restored from the style's
+    /// `ACAD_XREC_ROUNDTRIP` record (a style read from a pre-2010 file). Only
+    /// then is that record a stand-in for the properties, folded into the
+    /// style when a 2010+ DWG is written; a record next to properties the
+    /// style held itself is written as it is.
+    pub restored_from_roundtrip: bool,
 }
 
 impl VisualStyle {
@@ -94,6 +100,7 @@ impl VisualStyle {
             internal_use_only: false,
             extended_lighting_model: 2,
             properties: Vec::new(),
+            restored_from_roundtrip: false,
         }
     }
 
@@ -426,6 +433,7 @@ impl VisualStyle {
         }
         if found {
             self.properties = properties;
+            self.restored_from_roundtrip = true;
         }
         found
     }
