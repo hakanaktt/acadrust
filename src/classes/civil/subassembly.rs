@@ -333,30 +333,30 @@ fn attachment_tag(bits: &mut Bits) -> Option<i16> {
 }
 
 /// Parent point indices in subassembly order, read after the baseline
-/// point: 160 bits, then lists until an empty one, each `BL n` and `n`
-/// nodes (two attachment records, `BL point`, `BL`, `BL`), then 36 bits to
-/// the end of the body.
-// ponytail: the 160 and 36 bits are skipped by length (the same length in
-// every assembly seen); read them field by field once a drawing varies them.
-fn attachment_points(data: &[u8], pos: usize, end: usize) -> Option<Vec<u32>> {
+/// point: a 160-bit prefix (152 for the compact empty form), then lists
+/// until an empty one, each `BL n` and `n` nodes. A node holds two
+/// attachment records, `BL point` and two `BD` values. The trailer is 36 bits.
+fn attachment_points(data: &[u8], pos: usize, end: usize, expected: usize) -> Option<Vec<u32>> {
     let mut bits = Bits::new(data, pos, end);
-    (bits.remaining() >= 160).then_some(())?;
-    bits.pos += 160;
+    let prefix = if expected == 0 && bits.remaining() == 190 { 152 } else { 160 };
+    bits.skip(prefix)?;
     let mut points = Vec::new();
     loop {
-        let n = bits.bit_long()?;
+        let n = usize::try_from(bits.bit_long()?).ok()?;
         if n == 0 {
             break;
         }
+        (n <= expected - points.len()).then_some(())?;
         for _ in 0..n {
             attachment_tag(&mut bits)?;
             attachment_tag(&mut bits)?;
             points.push(u32::try_from(bits.bit_long()?).ok()?);
-            bits.bit_long()?;
-            bits.bit_long()?;
+            let first = bits.bit_double()?;
+            let second = bits.bit_double()?;
+            (first.is_finite() && second.is_finite()).then_some(())?;
         }
     }
-    (bits.remaining() == 36).then_some(points)
+    (points.len() == expected && bits.remaining() == 36).then_some(points)
 }
 
 /// The baseline point is a `3BD` after the class header
@@ -388,10 +388,10 @@ pub(super) fn assembly_layout(data: &[u8], start: usize, end: usize, handles: &[
     // (subassembly, parent) pairs, then the drawing's Civil root.
     let style = handles.iter().take(3).position(|h| *h != 0)?;
     let pairs = handles.get(style + 1..handles.len().checked_sub(1)?)?;
-    let points = attachment_points(data, bits.pos, end)?;
-    if pairs.len() % 2 != 0 || pairs.len() / 2 != points.len() {
+    if pairs.len() % 2 != 0 {
         return None;
     }
+    let points = attachment_points(data, bits.pos, end, pairs.len() / 2)?;
     let attachments = pairs
         .chunks(2)
         .zip(points)
@@ -412,6 +412,73 @@ mod tests {
     fn bits_of(s: &str) -> Vec<u8> {
         let s: Vec<u8> = s.bytes().filter(|b| *b == b'0' || *b == b'1').collect();
         s.chunks(8).map(|c| c.iter().enumerate().fold(0u8, |a, (i, b)| a | ((b - b'0') << (7 - i)))).collect()
+    }
+
+    fn assembly_body(prefix: usize, links: &[(i32, f64, f64)]) -> (Vec<u8>, usize) {
+        use crate::io::dwg::{dwg_stream_writers::DwgBitWriter, dwg_version::DwgVersion};
+        use crate::types::DxfVersion;
+
+        let mut writer = DwgBitWriter::new(DwgVersion::AC24, DxfVersion::AC1032);
+        for value in [80, 0, 80, 80, 0, 0x1002_5F04, 0, 128] {
+            writer.write_bit_long(value);
+        }
+        for _ in 0..98 {
+            writer.write_bit(false);
+        }
+        for coordinate in [11.25, -7.5, 2.0] {
+            writer.write_bit_double(coordinate);
+        }
+        for _ in 0..prefix {
+            writer.write_bit(false);
+        }
+        if !links.is_empty() {
+            writer.write_bit_long(links.len() as i32);
+        }
+        for &(point, first, second) in links {
+            for _ in 0..2 {
+                for value in [80, 80, 0] {
+                    writer.write_bit_short(value);
+                }
+                writer.write_bit(true);
+                writer.write_bit_long(240);
+                for bit in [false, false, true, false, false] {
+                    writer.write_bit(bit);
+                }
+            }
+            writer.write_bit_long(point);
+            writer.write_bit_double(first);
+            writer.write_bit_double(second);
+        }
+        writer.write_bit_long(0);
+        for _ in 0..36 {
+            writer.write_bit(false);
+        }
+        let len = writer.position_in_bits() as usize;
+        (writer.into_bytes(), len)
+    }
+
+    #[test]
+    fn reads_assembly_attachment_doubles_without_losing_the_following_node() {
+        let (body, len) = assembly_body(160, &[(0, 2.25, -1.5), (3, 0.0, 0.0)]);
+        let handles = [0, 0, 1, 44, 0, 55, 44, 2];
+        let layout = assembly_layout(&body, 0, len, &handles).expect("assembly attachments");
+        assert_eq!(layout.origin, Vector3::new(11.25, -7.5, 2.0));
+        assert_eq!(layout.attachments, vec![
+            Attachment { subassembly: 44, parent: 0, point: 0 },
+            Attachment { subassembly: 55, parent: 44, point: 3 },
+        ]);
+        assert!(assembly_layout(&body, 0, len - 1, &handles).is_none());
+    }
+
+    #[test]
+    fn reads_empty_assembly_with_compact_attachment_prefix() {
+        let (body, len) = assembly_body(152, &[]);
+        let handles = [0, 0, 1, 2];
+        let layout = assembly_layout(&body, 0, len, &handles).expect("compact empty assembly");
+        assert_eq!(layout.origin, Vector3::new(11.25, -7.5, 2.0));
+        assert!(layout.attachments.is_empty());
+        assert!(assembly_layout(&body, 0, len - 1, &handles).is_none());
+        assert!(assembly_layout(&body, 0, len, &[0, 0, 1, 44, 0, 2]).is_none());
     }
 
     #[test]
