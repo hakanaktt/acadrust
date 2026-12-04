@@ -131,6 +131,32 @@ impl TinSurface {
     }
 }
 
+/// The local name in a compact TIN data-reference text stream.
+pub(super) fn compact_reference_name(strings: &[String]) -> Option<&str> {
+    let [first, second, path, class, qualified, local, _, last] = strings else {
+        return None;
+    };
+    if !first.is_empty() || !second.is_empty() || !last.is_empty() || class != "AeccDbSurfaceTin" {
+        return None;
+    }
+    let (source, source_name) = qualified.rsplit_once(':')?;
+    if source_name.trim().is_empty() || source_name.eq_ignore_ascii_case(class) {
+        return None;
+    }
+    let filename = path.rsplit(['\\', '/']).next()?;
+    let source_filename = source.rsplit(['\\', '/']).next()?;
+    if !filename.to_ascii_lowercase().ends_with(".dwg") || !filename.eq_ignore_ascii_case(source_filename) {
+        return None;
+    }
+    let numbered = local.strip_prefix(source_name)
+        .and_then(|suffix| suffix.strip_prefix(" ("))
+        .and_then(|suffix| suffix.strip_suffix(')'))
+        .is_some_and(|suffix| suffix.split(") (").all(|number| {
+            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+        }));
+    (local == source_name || numbered).then_some(local)
+}
+
 /// The triangulation block of a surface body, after its definitions (see
 /// [`triangulation_at`]); `None` when the definitions do not read.
 pub(super) fn find(data: &[u8], start: usize, end: usize) -> Option<TinSurface> {
@@ -1056,6 +1082,18 @@ mod tests {
         assert_eq!(read_operation(&mut bits).unwrap().operation, TinOperation::Kind40(1));
         assert_eq!(bits.pos, 2 * (30 + 128 + 2) + 66 + 10);
         assert!(read_operation(&mut bits).is_none());
+    }
+
+    #[test]
+    fn compact_reference_requires_agreeing_filenames_and_decimal_suffixes() {
+        let mut strings = ["", "", "../Terrain.dwg", "AeccDbSurfaceTin", "Old/Terrain.dwg:Survey",
+            "Survey (2) (1)", "Description", ""].map(String::from);
+        assert_eq!(compact_reference_name(&strings), Some("Survey (2) (1)"));
+        strings[2] = "../Different.dwg".to_owned();
+        assert_eq!(compact_reference_name(&strings), None);
+        strings[2] = "../Terrain.dwg".to_owned();
+        strings[5] = "Survey (2) (west)".to_owned();
+        assert_eq!(compact_reference_name(&strings), None);
     }
 
     #[test]
