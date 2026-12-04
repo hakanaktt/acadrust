@@ -1043,6 +1043,28 @@ mod tests {
     }
 
     #[test]
+    fn reads_kind_36_vertices_and_the_following_definition() {
+        let guid = "0".repeat(128);
+        let vertices = [1.25f64, -2.5, 3.0, 4.0, 5.0, -6.0];
+        let coordinates: String = vertices
+            .into_iter()
+            .flat_map(f64::to_le_bytes)
+            .map(|byte| format!("{byte:08b}"))
+            .collect();
+        // BL kind, flags and GUID length, GUID, BL named, BL vertex count, RD pairs.
+        let first = format!("0100100100 0100001001 0100010000 {guid} 10 0100000011 {coordinates}");
+        let next = format!("10 0100001001 0100010000 {guid} 10");
+        let data = bits_of(&format!("{first} {next}"));
+        let end = first.bytes().chain(next.bytes()).filter(|b| matches!(b, b'0' | b'1')).count();
+        let mut bits = Bits::new(&data, 0, end);
+
+        assert!(read_operation(&mut bits).is_some());
+        assert_eq!(bits.pos, end - 152);
+        assert_eq!(read_operation(&mut bits).unwrap().operation, TinOperation::PointGroup);
+        assert_eq!(bits.pos, end);
+    }
+
+    #[test]
     fn reads_a_raise_and_a_kind_40_then_stops_at_an_unknown_kind() {
         // BL 17, BL 9, BL 16, GUID, BL 0, BD 1.5; BL 40, BL 9, BL 16, GUID,
         // BL 0, BL 1; then BL 41, BL 9, BL 16.
