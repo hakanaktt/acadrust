@@ -329,30 +329,30 @@ fn attachment_tag(bits: &mut Bits) -> Option<i16> {
 }
 
 /// Parent point indices in subassembly order, read after the baseline
-/// point: 160 bits, then lists until an empty one, each `BL n` and `n`
-/// nodes (two attachment records, `BL point`, `BL`, `BL`), then 36 bits to
-/// the end of the body.
-// ponytail: the 160 and 36 bits are skipped by length (the same length in
-// every assembly seen); read them field by field once a drawing varies them.
-fn attachment_points(data: &[u8], pos: usize, end: usize) -> Option<Vec<u32>> {
+/// point: a 160-bit prefix (152 for the compact empty form), then lists
+/// until an empty one, each `BL n` and `n` nodes. A node holds two
+/// attachment records, `BL point` and two `BD` values. The trailer is 36 bits.
+fn attachment_points(data: &[u8], pos: usize, end: usize, expected: usize) -> Option<Vec<u32>> {
     let mut bits = Bits::new(data, pos, end);
-    (bits.remaining() >= 160).then_some(())?;
-    bits.pos += 160;
+    let prefix = if expected == 0 && bits.remaining() == 190 { 152 } else { 160 };
+    bits.skip(prefix)?;
     let mut points = Vec::new();
     loop {
-        let n = bits.bit_long()?;
+        let n = usize::try_from(bits.bit_long()?).ok()?;
         if n == 0 {
             break;
         }
+        (n <= expected - points.len()).then_some(())?;
         for _ in 0..n {
             attachment_tag(&mut bits)?;
             attachment_tag(&mut bits)?;
             points.push(u32::try_from(bits.bit_long()?).ok()?);
-            bits.bit_long()?;
-            bits.bit_long()?;
+            let first = bits.bit_double()?;
+            let second = bits.bit_double()?;
+            (first.is_finite() && second.is_finite()).then_some(())?;
         }
     }
-    (bits.remaining() == 36).then_some(points)
+    (points.len() == expected && bits.remaining() == 36).then_some(points)
 }
 
 /// The baseline point is a `3BD` after the class header
@@ -384,10 +384,10 @@ pub(super) fn assembly_layout(data: &[u8], start: usize, end: usize, handles: &[
     // (subassembly, parent) pairs, then the drawing's Civil root.
     let style = handles.iter().take(3).position(|h| *h != 0)?;
     let pairs = handles.get(style + 1..handles.len().checked_sub(1)?)?;
-    let points = attachment_points(data, bits.pos, end)?;
-    if pairs.len() % 2 != 0 || pairs.len() / 2 != points.len() {
+    if pairs.len() % 2 != 0 {
         return None;
     }
+    let points = attachment_points(data, bits.pos, end, pairs.len() / 2)?;
     let attachments = pairs
         .chunks(2)
         .zip(points)
