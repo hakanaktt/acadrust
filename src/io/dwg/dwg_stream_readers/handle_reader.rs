@@ -150,11 +150,17 @@ fn read_smc(data: &[u8]) -> Result<(i64, usize)> {
         }
     }
 
-    let signed_value = value as i64;
-    if (last_byte & 0x40) != 0 {
-        Ok((-signed_value, i))
+    // A negative magnitude of 2^63 is i64::MIN; a positive one does not fit.
+    let signed_value = if (last_byte & 0x40) != 0 {
+        0i64.checked_sub_unsigned(value)
     } else {
-        Ok((signed_value, i))
+        i64::try_from(value).ok()
+    };
+    match signed_value {
+        Some(signed_value) => Ok((signed_value, i)),
+        None => Err(DxfError::InvalidFormat(format!(
+            "AcDb:Handles: an offset of magnitude {value} does not fit in an i64"
+        ))),
     }
 }
 
@@ -341,5 +347,22 @@ mod tests {
             handles.sort_unstable();
             assert_eq!(handles, [5, 8]);
         }
+    }
+
+    /// Nine continuation bytes and a final byte of 0x41: magnitude 2^63,
+    /// negative, which is exactly i64::MIN.
+    #[test]
+    fn an_offset_of_minus_two_to_the_63_reads_as_i64_min() {
+        let mut bytes = vec![0x80; 9];
+        bytes.push(0x41);
+        assert_eq!(read_smc(&bytes).unwrap(), (i64::MIN, 10));
+    }
+
+    /// The same magnitude, positive, does not fit in an i64.
+    #[test]
+    fn a_positive_offset_of_two_to_the_63_is_an_error() {
+        let mut bytes = vec![0x80; 9];
+        bytes.push(0x01);
+        assert!(read_smc(&bytes).is_err());
     }
 }

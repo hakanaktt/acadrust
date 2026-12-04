@@ -2996,8 +2996,9 @@ pub fn read_viewport(
         0
     };
 
-    // Status/UCS data (read for all versions)
-    let frozen_layer_count = reader.read_bit_long();
+    // Status/UCS data (read for all versions). The frozen layer handles
+    // follow in the handle stream, so the count is checked like any other.
+    let frozen_layer_count = reader.read_count();
     let status_flags = reader.read_bit_long();
     let style_sheet = reader.read_variable_text();
     let render_mode = reader.read_byte();
@@ -7318,6 +7319,59 @@ mod tests {
             assert_eq!(value.horizontal_cell_margin, Some(0.0864), "{dxf:?}");
             assert_eq!(value.vertical_cell_margin, Some(0.0432), "{dxf:?}");
         }
+    }
+
+    /// The fields of an R2004 VIEWPORT up to its frozen layer count, then
+    /// `count`, then the rest of the record.
+    fn viewport_record(count: i32) -> DwgMergedReader {
+        make_reader(DwgVersion::AC18, DxfVersion::AC1018, |w| {
+            w.write_3bit_double(Vector3::ZERO); // center
+            w.write_bit_double(10.0); // width
+            w.write_bit_double(10.0); // height
+            w.write_3bit_double(Vector3::ZERO); // view target
+            w.write_3bit_double(Vector3::new(0.0, 0.0, 1.0)); // view direction
+            for _ in 0..6 {
+                // twist, view height, lens, front and back clip, snap angle
+                w.write_bit_double(0.0);
+            }
+            for _ in 0..4 {
+                // view center, snap base, snap spacing, grid spacing
+                w.write_2raw_double(Vector2::new(0.0, 0.0));
+            }
+            w.write_bit_short(100); // circle sides
+            w.write_bit_long(count); // frozen layer count
+            w.write_bit_long(0); // status flags
+            w.write_variable_text(""); // style sheet
+            w.write_byte(0); // render mode
+            w.write_bit(false); // UCS at origin
+            w.write_bit(false); // UCS per viewport
+            for _ in 0..3 {
+                // UCS origin, x axis, y axis
+                w.write_3bit_double(Vector3::ZERO);
+            }
+            w.write_bit_double(0.0); // UCS elevation
+            w.write_bit_short(0); // UCS ortho type
+            w.write_bit_short(0); // shade plot mode
+        })
+    }
+
+    #[test]
+    fn a_viewport_frozen_layer_count_within_the_record_reads() {
+        let mut reader = viewport_record(2);
+        let data = read_viewport(&mut reader, DwgVersion::AC18, DxfVersion::AC1018);
+        assert_eq!(data.frozen_layer_count, 2);
+        assert!(!reader.has_error());
+    }
+
+    /// A count larger than the bits the record has left is damaged: the
+    /// document builder would otherwise read that many handles past the
+    /// record's end (up to two billion).
+    #[test]
+    fn a_viewport_frozen_layer_count_past_the_record_is_rejected() {
+        let mut reader = viewport_record(2_000_000_000);
+        let data = read_viewport(&mut reader, DwgVersion::AC18, DxfVersion::AC1018);
+        assert_eq!(data.frozen_layer_count, 0);
+        assert!(reader.has_error());
     }
 }
 
