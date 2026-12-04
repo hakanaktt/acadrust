@@ -1795,14 +1795,17 @@ impl ArchEntityData {
         subassembly::assembly_layout(data, start, end, &handles)
     }
 
-    /// Feature lines of a Civil 3D corridor per baseline in its stored group
-    /// order. A baseline can use a subset of the corridor's point codes.
+    /// Feature lines per baseline aligned to the corridor's point-code
+    /// catalog. Groups for codes the baseline does not use are empty.
+    /// Returns empty when the stored code association cannot be verified.
     pub fn corridor_baselines(&self) -> Vec<Vec<Vec<Vec<(f64, crate::types::Vector3)>>>> {
         if self.civil_kind() != Some(CivilKind::Corridor) {
             return Vec::new();
         }
         self.main_stream()
-            .map(|(data, start, end)| corridor::baselines(data, start, end))
+            .and_then(|(data, start, end)| corridor::aligned_baselines(data, start, end, || {
+                super::arch::decode::open_entity(self).ok()
+            }))
             .unwrap_or_default()
     }
 
