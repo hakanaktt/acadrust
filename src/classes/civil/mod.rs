@@ -405,7 +405,8 @@ impl ArchEntityData {
     /// records this crate writes keep the name
     /// right after the texts, so it is read there as a fallback. A record
     /// whose definitions this grammar does not read names `None` — its
-    /// text boundary is unknown.
+    /// text boundary is unknown. A compact TIN data reference can supply its
+    /// local name when both DWG filenames and the source name agree.
     pub fn surface_name(&self) -> Option<String> {
         let grid = match self.civil_kind() {
             Some(CivilKind::TinSurface) => false,
@@ -413,6 +414,12 @@ impl ArchEntityData {
             _ => return None,
         };
         let (data, start, end) = self.main_stream()?;
+        let strings = self.decode().strings;
+        if !grid {
+            if let Some(name) = tin::compact_reference_name(&strings) {
+                return Some(name.to_owned());
+            }
+        }
         let found = if grid {
             let mut bits = bits::Bits::new(data, tin::definitions_at(data, start, end)?, end);
             Some(grid::definitions(&mut bits)?)
@@ -426,7 +433,6 @@ impl ArchEntityData {
                 Some(_) => return None,
             },
         };
-        let strings = self.decode().strings;
         // The stream ends with the name, the description and one empty
         // text; without a created-by name it runs exactly that long (the
         // records this crate writes and the application's own surfaces made
