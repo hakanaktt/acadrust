@@ -117,55 +117,67 @@ impl Mesh {
         }
         let start = self.locate(p)?;
         let i = self.vertices.len();
-        self.vertices.push(p);
         // A fixed edge through `p` is split; outside a drape one passing
         // within SNAP of it too, unless another fixed edge (not meeting it)
         // lies less than three times as far: in a narrow strip between two
         // edges Civil 3D 2027 splits only below a quarter of its width
         // (acadrust#898).
-        let cut: Vec<(usize, usize)> = if split {
+        let mut cut: Vec<(usize, usize)> = if split {
             self.fixed.iter().copied().filter(|&(a, b)| on_segment(self.vertices[a], self.vertices[b], p)).collect()
         } else {
             let near: Vec<((usize, usize), f64)> = self.fixed.iter().filter_map(|&(a, b)| beside(self.vertices[a], self.vertices[b], p).filter(|d| *d < 3.0 * SNAP).map(|d| ((a, b), d))).collect();
             let meet = |(a, b): (usize, usize), (c, d): (usize, usize)| a == c || a == d || b == c || b == d;
             near.iter().filter(|(e, d)| *d < SNAP && near.iter().all(|(f, df)| meet(*e, *f) || 3.0 * d < *df)).map(|(e, _)| *e).collect()
         };
-        for e in &cut {
-            self.fixed.remove(e);
-        }
         let edges = self.edges();
-        let mut cavity = vec![start];
-        let mut seen: HashSet<usize> = cavity.iter().copied().collect();
-        let mut k = 0;
-        while k < cavity.len() {
-            let tri = self.triangles[cavity[k]];
-            k += 1;
-            for e in 0..3 {
-                let (a, b) = (tri[e], tri[(e + 1) % 3]);
-                let Some(&n) = edges.get(&(b, a)) else { continue };
-                if seen.contains(&n) {
-                    continue;
-                }
-                let v = &self.vertices;
-                let [x, y, z] = self.triangles[n];
-                let on_edge = orient(v[a], v[b], p).abs() < EPS;
-                let grow = if split { on_edge } else { cut.contains(&key(a, b)) || on_edge || (!self.fixed.contains(&key(a, b)) && in_circle(v[x], v[y], v[z], p)) };
-                if grow {
-                    seen.insert(n);
-                    cavity.push(n);
+        let mut split_only = split;
+        let (mut cavity, border) = loop {
+            let mut cavity = vec![start];
+            let mut seen: HashSet<usize> = cavity.iter().copied().collect();
+            let mut k = 0;
+            while k < cavity.len() {
+                let tri = self.triangles[cavity[k]];
+                k += 1;
+                for e in 0..3 {
+                    let (a, b) = (tri[e], tri[(e + 1) % 3]);
+                    let Some(&n) = edges.get(&(b, a)) else { continue };
+                    if seen.contains(&n) {
+                        continue;
+                    }
+                    let v = &self.vertices;
+                    let [x, y, z] = self.triangles[n];
+                    let on_edge = orient(v[a], v[b], p).abs() < EPS;
+                    let grow = if split_only { on_edge } else { cut.contains(&key(a, b)) || on_edge || (!self.fixed.contains(&key(a, b)) && in_circle(v[x], v[y], v[z], p)) };
+                    if grow {
+                        seen.insert(n);
+                        cavity.push(n);
+                    }
                 }
             }
-        }
+            let mut border = Vec::new();
+            for t in &cavity {
+                let tri = self.triangles[*t];
+                for e in 0..3 {
+                    let (a, b) = (tri[e], tri[(e + 1) % 3]);
+                    if !edges.get(&(b, a)).is_some_and(|n| seen.contains(n)) {
+                        border.push((a, b));
+                    }
+                }
+            }
+            // A cavity fan is valid only when the inserted point can see its boundary.
+            if border.iter().all(|&(a, b)| orient(self.vertices[a], self.vertices[b], p) >= -EPS) {
+                break (cavity, border);
+            }
+            if split_only {
+                return None;
+            }
+            cut.retain(|&(a, b)| on_segment(self.vertices[a], self.vertices[b], p));
+            split_only = true;
+        };
         let hidden = cavity.iter().all(|t| self.hidden[*t]);
-        let mut border = Vec::new();
-        for t in &cavity {
-            let tri = self.triangles[*t];
-            for e in 0..3 {
-                let (a, b) = (tri[e], tri[(e + 1) % 3]);
-                if !edges.get(&(b, a)).is_some_and(|n| seen.contains(n)) {
-                    border.push((a, b));
-                }
-            }
+        self.vertices.push(p);
+        for edge in &cut {
+            self.fixed.remove(edge);
         }
         cavity.sort_unstable();
         for t in cavity.iter().rev() {
@@ -658,6 +670,25 @@ pub(super) fn build(definitions: &[TinDefinition]) -> Option<(Triangulation, Vec
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn snapping_near_a_fixed_edge_keeps_triangle_orientation() {
+        let v = Vector3::new;
+        let mut mesh = Mesh {
+            vertices: vec![v(0.0, 0.0, 0.0), v(2.0, 0.0, 0.0), v(5.0, -0.00001, 0.0), v(0.0, 1.0, 0.0)],
+            triangles: vec![[0, 1, 3], [1, 0, 2]],
+            hidden: vec![false; 2],
+            fixed: HashSet::from([(0, 1)]),
+            clip: None,
+        };
+
+        assert_eq!(mesh.insert(v(1.0, 0.00005, 0.7), false), Some(4));
+        assert!(mesh.triangles.iter().all(|triangle| {
+            let [a, b, c] = triangle.map(|index| mesh.vertices[index]);
+            orient(a, b, c) > 0.0
+        }), "TIN insertion must keep all faces counterclockwise");
+        assert!(mesh.fixed.contains(&(0, 1)));
+    }
+
     use super::*;
 
     /// acadrust#896: a vertex of the second line 0.000075 off the first
