@@ -343,13 +343,34 @@ pub(super) const AUTO_REBUILD: i32 = 0x0100_0000;
 // ponytail: the head's other bits, the two bits after it, the 0x0C field
 // and the bit are skipped here; the writer stores them as the samples show them.
 pub(super) fn read_definitions(bits: &mut Bits) -> Option<Definitions> {
+    let start = bits.pos;
+    if let Some(found) = read_counted_definitions(bits, 0) {
+        return Some(found);
+    }
+    // Validate the compact alternate count and the full-width count
+    // against an extended trailer before publishing any definitions.
+    bits.pos = start;
+    let (found, expectation) = match read_counted_definitions(bits, 256) {
+        Some(found) => (found, TrailerExpectation::AlternateCompactCount),
+        None => {
+            bits.pos = start;
+            (read_wide_definitions(bits)?, TrailerExpectation::WideCount)
+        }
+    };
+    let after_definitions = bits.pos;
+    read_marker(bits, expectation)?;
+    bits.pos = after_definitions;
+    Some(found)
+}
+
+fn read_counted_definitions(bits: &mut Bits, count_bias: usize) -> Option<Definitions> {
     let first = usize::from(bits.bits_value(2)?) << 8 | usize::from(bits.bits_value(8)?);
     let count = bits.raw_short_byte()?;
     bits.raw_short_byte()?;
     // The byte keeps the low five bits of the highest count the surface had
     // (a removed snapshot leaves it one above: TS05); the ten bits hold the
     // current one. Past 31 the byte wraps, so it only bounds smaller counts.
-    let n = unpack_count(first)?;
+    let n = unpack_count(first)?.checked_sub(count_bias)?;
     if bits.raw_short_byte()? & 0x80 == 0 || (n < 32 && usize::from(count >> 3) < n) {
         return None;
     }
@@ -360,7 +381,27 @@ pub(super) fn read_definitions(bits: &mut Bits) -> Option<Definitions> {
         bits.skip(8)?;
     }
     bits.bit_long()?;
-    let list = (0..n).map(|_| read_operation(bits)).collect::<Option<_>>()?;
+    read_definition_records(bits, n)
+}
+
+/// A wide count uses a zero packed field, the flag 0xA0, eight and five
+/// zero bits, the raw 32-bit count, and BL 2, 1, 1, 0, 1.
+fn read_wide_definitions(bits: &mut Bits) -> Option<Definitions> {
+    (bits.bits_value(2)? == 0
+        && bits.raw_short_byte()? == 0
+        && bits.raw_short_byte()? == 0xA0
+        && bits.raw_short_byte()? == 0
+        && bits.bits_value(5)? == 0).then_some(())?;
+    let count = usize::try_from(bits.raw_long()?).ok()?;
+    // The packed form represents at most 767 entries. Each entry in
+    // either form has a 128-bit operation identifier.
+    (count >= 768 && count <= bits.remaining() / 128).then_some(())?;
+    [2, 1, 1, 0, 1].into_iter().all(|expected| bits.bit_long() == Some(expected)).then_some(())?;
+    read_definition_records(bits, count)
+}
+
+fn read_definition_records(bits: &mut Bits, count: usize) -> Option<Definitions> {
+    let list = (0..count).map(|_| read_operation(bits)).collect::<Option<_>>()?;
     let ranges = elevation_ranges(bits)?;
     let options = bits.bit_long()?;
     bits.skip(2)?;
@@ -642,9 +683,32 @@ pub(super) fn definitions_at(data: &[u8], start: usize, end: usize) -> Option<us
 /// (the tutorials' "EG" in Corridor-5b and Corridor-5c, the same record
 /// as Corridor-5a's but for that reference).
 fn marker(bits: &mut Bits) -> Option<usize> {
-    bits.raw_long()?;
-    usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining())?;
-    (bits.bits_value(6)? == 0b10_0010 && matches!(bits.raw_short_byte()?, 4 | 5)).then_some(())?;
+    read_marker(bits, TrailerExpectation::Any)
+}
+
+enum TrailerExpectation {
+    Any,
+    AlternateCompactCount,
+    WideCount,
+}
+
+fn read_marker(bits: &mut Bits, expectation: TrailerExpectation) -> Option<usize> {
+    let header = bits.raw_long()?;
+    let reactors = usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining())?;
+    let tag = (bits.bits_value(6)?, bits.raw_short_byte()?);
+    let extended_count = header == 0x01df_ffff && matches!(tag, (17, 130) | (20, 98));
+    let extended_reference = header == -1 && matches!(tag, (16, 18) | (16, 34));
+    let extended = match expectation {
+        TrailerExpectation::Any => extended_count || extended_reference,
+        TrailerExpectation::AlternateCompactCount => extended_count,
+        TrailerExpectation::WideCount => extended_reference && tag.1 == 18,
+    };
+    if reactors == 0 && extended {
+        // These layouts place the format byte before the word count.
+        (bits.raw_short_byte()? == 5).then_some(())?;
+    } else {
+        (matches!(expectation, TrailerExpectation::Any) && matches!(tag, (0b10_0010, 4 | 5))).then_some(())?;
+    }
     let k = usize::from(bits.raw_short_byte()?);
     bits.skip(16 * k)?;
     (b"MMS01".iter().all(|c| bits.raw_short_byte() == Some(*c))).then_some(bits.pos)
@@ -1084,6 +1148,86 @@ mod tests {
         assert_eq!(read_operation(&mut bits).unwrap().operation, TinOperation::Kind40(1));
         assert_eq!(bits.pos, 2 * (30 + 128 + 2) + 66 + 10);
         assert!(read_operation(&mut bits).is_none());
+    }
+
+    fn legacy_test_trailer(flags: u8, layout: u8) -> Vec<u8> {
+        [0xff, 0xff, 0xdf, 0x01, 0x80 | flags, layout, 5, 6]
+            .into_iter()
+            .chain([0; 12])
+            .chain(*b"MMS01")
+            .collect()
+    }
+
+    #[test]
+    fn reads_extended_marker_metadata_for_legacy_tin_definitions() {
+        for (flags, layout) in [(17, 130), (20, 98)] {
+            let mut bytes = legacy_test_trailer(flags, layout);
+            let end = bytes.len() * 8;
+            assert_eq!(marker(&mut Bits::new(&bytes, 0, end)), Some(end));
+
+            bytes[7] = 5;
+            assert!(marker(&mut Bits::new(&bytes, 0, end)).is_none());
+        }
+    }
+
+    #[test]
+    fn reads_extended_marker_with_an_all_ones_header() {
+        for (layout, words) in [(0x12, 6), (0x22, 2)] {
+            let bytes: Vec<u8> = [0xff, 0xff, 0xff, 0xff, 0x90, layout, 5, words]
+                .into_iter()
+                .chain(vec![0; 2 * usize::from(words)])
+                .chain(*b"MMS01")
+                .collect();
+            let end = bytes.len() * 8;
+            assert_eq!(marker(&mut Bits::new(&bytes, 0, end)), Some(end));
+        }
+    }
+
+    #[test]
+    fn reads_legacy_count_with_a_validated_definition_trailer() {
+        let guid = "0".repeat(128);
+        let definition = format!("10 0100001001 0100010000 {guid} 10");
+        let trailer: String = legacy_test_trailer(20, 98).into_iter()
+            .map(|byte| format!("{byte:08b}"))
+            .collect();
+        let body = format!(
+            "0011010010 00000010 00000010 10100000 10 10 00 00001100 10000000 1 {} {}1000 {trailer}",
+            definition.repeat(70),
+            "0".repeat(34),
+        );
+        let bytes = bits_of(&body);
+        let end = body.bytes().filter(|b| matches!(b, b'0' | b'1')).count();
+        let mut bits = Bits::new(&bytes, 0, end);
+
+        let found = read_definitions(&mut bits).expect("read the legacy count");
+        assert_eq!(found.list.len(), 70);
+        assert!(found.list.iter().all(|d| d.operation == TinOperation::PointGroup));
+        assert_eq!(marker(&mut bits), Some(end));
+    }
+
+    #[test]
+    fn reads_wide_definition_count_before_an_extended_trailer() {
+        let count = 1536_i32;
+        let count_bits: String = count.to_le_bytes().into_iter().map(|byte| format!("{byte:08b}")).collect();
+        let head = format!("0000000000 10100000 00000000 00000 {count_bits} 0100000010 0100000001 0100000001 10 0100000001");
+        let definition = format!("10 0100001001 0100010000 {} 10", "0".repeat(128));
+        let trailer: String = [0xff, 0xff, 0xff, 0xff, 0x90, 0x12, 5, 6].into_iter()
+            .chain([0; 12]).chain(*b"MMS01")
+            .map(|byte| format!("{byte:08b}")).collect();
+        let body = format!("{head} {} {}1000 {trailer}", definition.repeat(count as usize), "0".repeat(34));
+        let end = body.bytes().filter(|byte| matches!(byte, b'0' | b'1')).count();
+        let bytes = bits_of(&body);
+        let mut bits = Bits::new(&bytes, 0, end);
+        let found = read_definitions(&mut bits).expect("read the wide count");
+        assert_eq!(found.list.len(), count as usize);
+        assert!(found.list.iter().all(|d| d.operation == TinOperation::PointGroup));
+        assert_eq!(marker(&mut bits), Some(end));
+        assert!(read_definitions(&mut Bits::new(&bytes, 0, end - 1)).is_none());
+
+        let wrong_count = format!("0000000000 10100000 00000000 00000 {}",
+            (count + 1).to_le_bytes().into_iter().map(|byte| format!("{byte:08b}")).collect::<String>());
+        let broken = bits_of(&body.replacen(&format!("0000000000 10100000 00000000 00000 {count_bits}"), &wrong_count, 1));
+        assert!(read_definitions(&mut Bits::new(&broken, 0, end)).is_none());
     }
 
     #[test]
