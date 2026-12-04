@@ -150,6 +150,7 @@ fn indices(bits: &mut Bits, limit: usize) -> Option<Vec<u32>> {
 /// 010101 (keyed):  RC n, n x key (see alignment::class_keys), BL, 121 bits
 /// 00xxxx (older):  20 bits, BL 1, BL n, n x key, BL, 121 bits
 ///                  or 20 bits, BL 0, BL 0, 128 bits
+/// 010010 (no keys): 128 bits
 /// other (no keys): RC 0, 120 bits
 /// ```
 ///
@@ -179,6 +180,9 @@ fn shape_at(data: &[u8], start: usize, end: usize) -> Option<usize> {
             }
             _ => return None,
         }
+    } else if tag == 0b01_0010 {
+        // The unkeyed tag 18 prefix has the same width when populated.
+        bits.skip(128)?;
     } else {
         (bits.bits_value(8)? == 0).then_some(())?;
         bits.pos += 120;
@@ -453,6 +457,34 @@ mod tests {
             .chain(extra)
             .map(|s| s.to_string())
             .collect()
+    }
+
+    #[test]
+    fn reads_tag_18_with_a_nonzero_prefix() {
+        // The 128-bit block can contain data in any position. The shape
+        // follows the usual frame and uses the standard point and link lists.
+        let header = "01010100001001010100000101010000100000000100010111110000001000010000";
+        let frame = "10 10 10 01 10 10 10 01 10 10 10 01 01";
+        let link = "01 00000001 01 00000001 10 01 00000010 00000000 00000000 00000000 00000000 00000001 00000000 00000000 00000000";
+        let s = |tag: &str, prefix: &str| {
+            format!("{header} {tag} {prefix} {frame} {} {} {link} 10 {PARAMS}",
+                "0".repeat(62), two_points())
+        };
+        let strings = texts(&["P0", "P1", "L0", "ParName", "ParDisplay", "", "", "END"]);
+        for prefix in ["10100101".repeat(16), "1".repeat(128)] {
+            let bytes = bits_of(&s("010010", &prefix));
+            let shape = find(&bytes, 0, bytes.len() * 8, &strings).expect("tag 18 shape");
+            assert_eq!(shape.points, vec![Vector2::new(0.0, 0.0), Vector2::new(1.0, 0.0)]);
+            assert_eq!(shape.links, vec![vec![0, 1]]);
+            assert!(shape.areas.is_empty());
+            assert_eq!(shape.link_codes, vec![vec!["L0".to_string()]]);
+            let params = parameters(&bytes, 0, bytes.len() * 8, &strings).unwrap();
+            assert_eq!(params[0].value, ParameterValue::Integer(1));
+            assert!(find(&bytes, 0, 201, &strings).is_none());
+
+            let other = bits_of(&s("010011", &prefix));
+            assert!(find(&other, 0, other.len() * 8, &strings).is_none());
+        }
     }
 
     #[test]
