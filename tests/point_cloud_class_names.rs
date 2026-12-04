@@ -96,7 +96,9 @@ fn pairs(dxf: &[u8]) -> Vec<(i32, String)> {
     let text = String::from_utf8_lossy(dxf);
     let lines: Vec<&str> = text.lines().collect();
     lines
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| {
             (
                 pair[0].trim().parse().expect("group code"),
