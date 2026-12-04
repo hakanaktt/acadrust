@@ -456,6 +456,34 @@ mod tests {
     }
 
     #[test]
+    fn reads_tag_18_with_a_nonzero_prefix() {
+        // The 128-bit block can contain data in any position. The shape
+        // follows the usual frame and uses the standard point and link lists.
+        let header = "01010100001001010100000101010000100000000100010111110000001000010000";
+        let frame = "10 10 10 01 10 10 10 01 10 10 10 01 01";
+        let link = "01 00000001 01 00000001 10 01 00000010 00000000 00000000 00000000 00000000 00000001 00000000 00000000 00000000";
+        let s = |tag: &str, prefix: &str| {
+            format!("{header} {tag} {prefix} {frame} {} {} {link} 10 {PARAMS}",
+                "0".repeat(62), two_points())
+        };
+        let strings = texts(&["P0", "P1", "L0", "ParName", "ParDisplay", "", "", "END"]);
+        for prefix in ["10100101".repeat(16), "1".repeat(128)] {
+            let bytes = bits_of(&s("010010", &prefix));
+            let shape = find(&bytes, 0, bytes.len() * 8, &strings).expect("tag 18 shape");
+            assert_eq!(shape.points, vec![Vector2::new(0.0, 0.0), Vector2::new(1.0, 0.0)]);
+            assert_eq!(shape.links, vec![vec![0, 1]]);
+            assert!(shape.areas.is_empty());
+            assert_eq!(shape.link_codes, vec![vec!["L0".to_string()]]);
+            let params = parameters(&bytes, 0, bytes.len() * 8, &strings).unwrap();
+            assert_eq!(params[0].value, ParameterValue::Integer(1));
+            assert!(find(&bytes, 0, 201, &strings).is_none());
+
+            let other = bits_of(&s("010011", &prefix));
+            assert!(find(&other, 0, other.len() * 8, &strings).is_none());
+        }
+    }
+
+    #[test]
     fn reads_an_empty_shape_with_parameters() {
         // The no-shape form: three empty counts, then the parameter set.
         let mut s = PREAMBLE.to_string();
