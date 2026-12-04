@@ -326,7 +326,9 @@ pub(super) fn write_definitions(w: &mut DwgMergedWriter, definitions: &[TinDefin
     w.write_bytes(&(0x800C_u16 | ((breaklines >> 1) << 8)).to_le_bytes());
     w.write_bit(breaklines & 1 == 1);
     for (k, d) in definitions.iter().enumerate() {
-        write_operation(w, &d.operation, new_guid(seed ^ ((k as u64 + 1) << 32)));
+        // A caller's own id is kept, so a surface built twice writes the same record.
+        let guid = if d.id == [0; 16] { new_guid(seed ^ ((k as u64 + 1) << 32)) } else { d.id };
+        write_operation(w, &d.operation, guid);
     }
     w.write_2bits(0);
     w.write_raw_long(0);
@@ -705,8 +707,8 @@ pub fn add_empty_tin_surface(doc: &mut CadDocument, name: &str, layer: Option<&s
     add_tin_surface_with(doc, name, &[], false, layer)
 }
 
-/// Adds a TIN surface built from `definitions` in order (each one's `id`
-/// is replaced by a new one; texts and sources are written as given),
+/// Adds a TIN surface built from `definitions` in order (an all-zero `id`
+/// gets a new one, any other is written as given, as are texts and sources),
 /// rebuilding itself on a source change when `auto_rebuild`. The stored
 /// triangulation applies the definitions in order (`tin_build`), with the
 /// geometry of their sources read from the drawing.
@@ -1136,6 +1138,9 @@ mod tests {
             def(TinOperation::DeleteVertex(Vector2::new(25.0, 75.0)), &[]),
             def(TinOperation::Raise(2.0), &[]),
         ];
+        // A caller's id is kept; an all-zero one gets a new id.
+        let mut defs = defs;
+        defs[0].id = [7; 16];
         // Texts must match the kinds.
         assert!(add_tin_surface_with(&mut doc, "S", &defs[1..2].iter().map(|d| TinDefinition { texts: Vec::new(), ..d.clone() }).collect::<Vec<_>>(), false, None).is_err());
         let h = add_tin_surface_with(&mut doc, "S", &defs, true, None).unwrap();
@@ -1148,6 +1153,8 @@ mod tests {
         let (read, auto) = r.tin_definitions().unwrap();
         assert!(auto);
         assert_eq!(read.iter().map(|d| (&d.operation, &d.texts)).collect::<Vec<_>>(), defs.iter().map(|d| (&d.operation, &d.texts)).collect::<Vec<_>>());
+        assert_eq!(read[0].id, [7; 16]);
+        assert_ne!(read[1].id, [0; 16]);
         let tin = r.tin_surface().unwrap();
         // The breakline is an edge, raised with everything; the deleted
         // vertex is gone; the hide boundary hides the cell it holds.
