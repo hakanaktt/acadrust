@@ -307,10 +307,10 @@ impl<'a> DwgObjectWriter<'a> {
                 self.class_type_code("COORDINATION_MODEL", common::OBJ_NAVISWORKSMODEL)
             }
             ExtendedEntityData::PointCloud(_) => {
-                self.class_type_code("ACDBPOINTCLOUD", common::OBJ_POINTCLOUD)
+                self.class_type_code("POINTCLOUD", common::OBJ_POINTCLOUD)
             }
             ExtendedEntityData::PointCloudEx(_) => {
-                self.class_type_code("ACDBPOINTCLOUDEX", common::OBJ_POINTCLOUDEX)
+                self.class_type_code("POINTCLOUDEX", common::OBJ_POINTCLOUDEX)
             }
             ExtendedEntityData::Proxy(_) => common::OBJ_PROXY_ENTITY,
             ExtendedEntityData::OleFrame(_) => common::OBJ_OLEFRAME,
