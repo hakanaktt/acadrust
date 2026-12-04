@@ -635,6 +635,51 @@ mod tests {
     use crate::io::dwg::{DwgReader, DwgWriter};
     use crate::types::{DxfVersion, Vector2};
 
+    fn mixed_baseline_code_record(second_code: &str) -> ArchEntityData {
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let handle = doc.allocate_handle();
+        let common = EntityCommon { handle, owner_handle: doc.header.model_space_block_handle, layer: "0".into(), layer_handle: doc.layers.get("0").map(|l| l.handle), ..EntityCommon::default() };
+        let bl80 = "01 01010000";
+        let zero = "10";
+        let one = "01 00000001";
+        let guid = "0".repeat(128);
+        let object = format!("{bl80} {bl80} 00 00000000 00000000 10111110 00000100");
+        let assembly = format!("{object} {object} {zero} {zero} {zero} {zero}");
+        let station = format!("{zero} {guid} {zero} {zero} {zero} {zero} {assembly} {zero} 01 00010011");
+        let region = format!(
+            "0 {guid} {zero} {zero} {zero} {zero} {assembly}
+             {zero} 01 00 {zero} {zero} {zero} {zero} {zero} {zero}
+             {guid} {zero} {zero} {zero} {zero} {zero} 000 {one}"
+        );
+        let baseline = format!("{station} {region} 0 {guid} {one} {one} {one} {zero} 01 {zero} 01 0");
+        let main = format!(
+            "{bl80} {zero} {bl80} {bl80} {zero} {zero} {zero} 0000 00000000
+             00 {guid} 00 01010010 01 00000010 00 {zero} 00 {zero} {zero} {zero} {zero} {zero}
+             01 00100000 01001000 00010000 0 000001 {one}
+             {baseline} 1 10 0 {guid} 10 {one} {one} {baseline} 1 10 0 {guid}"
+        );
+        let mut strings = ["AeccImpCorridor", "", "Corridor", "", "Crown", "Edge"].map(String::from).to_vec();
+        for (code, name) in [("Edge", "East"), (second_code, "West")] {
+            strings.extend(std::iter::repeat_n(String::new(), 15));
+            strings.extend([code.to_string(),name.to_string()]);
+        }
+        let encoded: String = main.chars().filter(|bit| matches!(bit, '0' | '1')).collect();
+        put_entity(&mut doc, "AECC_CORRIDOR", common, |w| bits(w, &encoded), Body { strings, refs: vec![] }).unwrap();
+        arch(&doc, handle).unwrap().clone()
+    }
+
+    #[test]
+    fn aligns_a_built_baselines_feature_groups_to_the_corridor_code_catalog() {
+        let record = mixed_baseline_code_record("Crown");
+        assert_eq!(record.corridor_point_codes(), ["Crown", "Edge"]);
+        let groups = record.corridor_baselines();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].iter().map(Vec::len).collect::<Vec<_>>(), [0, 1]);
+        assert_eq!(groups[1].iter().map(Vec::len).collect::<Vec<_>>(), [1, 0]);
+        assert!(mixed_baseline_code_record("Unregistered").corridor_baselines().is_empty());
+    }
+
     /// A stand-in assembly record of the grammar `read_assembly` reads:
     /// one group, one subassembly.
     fn assembly(doc: &mut CadDocument, sub: u64, code_set: u64) -> Handle {
