@@ -694,6 +694,12 @@ pub struct HeaderVariables {
     pub paper_ucs_ortho_view: i16,
     /// PUCSBASE - name of the UCS the paper space orthographic origins are relative to
     pub paper_ucs_base: String,
+    /// UCSNAME (MSPACE) - handle of the UCS record `model_space_ucs_name` names.
+    /// A DWG stores this handle; the DWG writer sets it from the name.
+    pub model_space_ucs_handle: Handle,
+    /// UCSNAME (PSPACE) - handle of the UCS record `paper_space_ucs_name` names.
+    /// A DWG stores this handle; the DWG writer sets it from the name.
+    pub paper_space_ucs_handle: Handle,
 
     // ==================== Handles/References ====================
     /// HANDSEED - Next available handle
@@ -1125,6 +1131,8 @@ impl Default for HeaderVariables {
             paper_ucs_ortho_ref: Handle::NULL,
             paper_ucs_ortho_view: 0,
             paper_ucs_base: String::new(),
+            model_space_ucs_handle: Handle::NULL,
+            paper_space_ucs_handle: Handle::NULL,
 
             // Handles
             handle_seed: 1,

@@ -1253,6 +1253,7 @@ impl<R: Read + Seek> DwgReader<R> {
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.read_drawing(visit))) {
             Ok(result) => result.map(|mut outcome| {
                 current_style_names(&mut outcome.document);
+                current_ucs_names(&mut outcome.document);
                 outcome
             }),
             Err(payload) => Err(DxfError::Parse(format!(
@@ -4538,5 +4539,22 @@ fn current_style_names(doc: &mut crate::document::CadDocument) {
         .find(|s| !h.is_null() && s.handle == h)
     {
         doc.header.current_dimstyle_name = s.name.clone();
+    }
+}
+
+/// The current model and paper space UCS names from the header's UCSNAME
+/// handles: a DWG stores only the handles of the named UCS records.
+fn current_ucs_names(doc: &mut crate::document::CadDocument) {
+    let name = |doc: &crate::document::CadDocument, handle: crate::types::Handle| {
+        doc.ucss
+            .iter()
+            .find(|u| !handle.is_null() && u.handle == handle)
+            .map(|u| u.name.clone())
+    };
+    if let Some(n) = name(doc, doc.header.model_space_ucs_handle) {
+        doc.header.model_space_ucs_name = n;
+    }
+    if let Some(n) = name(doc, doc.header.paper_space_ucs_handle) {
+        doc.header.paper_space_ucs_name = n;
     }
 }

@@ -515,7 +515,7 @@ fn read_header_fields(r: &mut SectionReader, v: DxfVersion, h: &mut HeaderVariab
     h.paper_space_ucs_y_axis = r.read_3bit_double();
 
     // UCSNAME (PSPACE)
-    let _ = r.read_handle();
+    h.paper_space_ucs_handle = Handle::new(r.read_handle());
 
     if r2000_plus(v) {
         h.paper_ucs_ortho_ref = Handle::new(r.read_handle());
@@ -540,7 +540,7 @@ fn read_header_fields(r: &mut SectionReader, v: DxfVersion, h: &mut HeaderVariab
     h.model_space_ucs_y_axis = r.read_3bit_double();
 
     // UCSNAME (MSPACE)
-    let _ = r.read_handle();
+    h.model_space_ucs_handle = Handle::new(r.read_handle());
 
     if r2000_plus(v) {
         h.ucs_ortho_ref = Handle::new(r.read_handle());

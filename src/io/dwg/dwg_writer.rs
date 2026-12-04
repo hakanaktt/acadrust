@@ -1850,6 +1850,24 @@ fn prepare_header(
         }
     }
 
+    // ── Current named UCS (UCSNAME) from its name ──
+    // The document keeps the model and paper space UCS by name ($UCSNAME,
+    // $PUCSNAME); a DWG stores the UCS record's handle, null when unnamed.
+    {
+        let named_ucs = |name: &str| -> Handle {
+            if name.is_empty() {
+                return Handle::NULL;
+            }
+            document
+                .ucss
+                .get(name)
+                .map(|u| u.handle)
+                .unwrap_or(Handle::NULL)
+        };
+        h.model_space_ucs_handle = named_ucs(&h.model_space_ucs_name);
+        h.paper_space_ucs_handle = named_ucs(&h.paper_space_ucs_name);
+    }
+
     // ── Resolve and validate dim linetype handles against actual linetypes ──
     // DXF names them and a DWG stores their handles, so a null or dangling
     // handle takes the handle of the linetype the name gives.
