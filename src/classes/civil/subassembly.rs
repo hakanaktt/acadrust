@@ -150,6 +150,7 @@ fn indices(bits: &mut Bits, limit: usize) -> Option<Vec<u32>> {
 /// 010101 (keyed):  RC n, n x key (see alignment::class_keys), BL, 121 bits
 /// 00xxxx (older):  20 bits, BL 1, BL n, n x key, BL, 121 bits
 ///                  or 20 bits, BL 0, BL 0, 128 bits
+/// 010010 (no keys): 128 bits
 /// other (no keys): RC 0, 120 bits
 /// ```
 ///
@@ -179,6 +180,9 @@ fn shape_at(data: &[u8], start: usize, end: usize) -> Option<usize> {
             }
             _ => return None,
         }
+    } else if tag == 0b01_0010 {
+        // The unkeyed tag 18 prefix has the same width when populated.
+        bits.skip(128)?;
     } else {
         (bits.bits_value(8)? == 0).then_some(())?;
         bits.pos += 120;
