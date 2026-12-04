@@ -657,16 +657,17 @@ fn marker(bits: &mut Bits) -> Option<usize> {
     read_marker(bits, false)
 }
 
-fn read_marker(bits: &mut Bits, extended_only: bool) -> Option<usize> {
+fn read_marker(bits: &mut Bits, extended_count_only: bool) -> Option<usize> {
     let header = bits.raw_long()?;
     let reactors = usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining())?;
     let tag = (bits.bits_value(6)?, bits.raw_short_byte()?);
-    let extended = header == 0x01df_ffff && reactors == 0 && matches!(tag, (17, 130) | (20, 98));
-    if extended {
-        // This layout places the format byte before the word count.
+    let extended_count = header == 0x01df_ffff && matches!(tag, (17, 130) | (20, 98));
+    let extended_reference = header == -1 && matches!(tag, (16, 18) | (16, 34));
+    if reactors == 0 && (extended_count || (!extended_count_only && extended_reference)) {
+        // These layouts place the format byte before the word count.
         (bits.raw_short_byte()? == 5).then_some(())?;
     } else {
-        (!extended_only && matches!(tag, (0b10_0010, 4 | 5))).then_some(())?;
+        (!extended_count_only && matches!(tag, (0b10_0010, 4 | 5))).then_some(())?;
     }
     let k = usize::from(bits.raw_short_byte()?);
     bits.skip(16 * k)?;
