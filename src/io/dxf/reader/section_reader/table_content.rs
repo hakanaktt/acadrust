@@ -91,6 +91,16 @@ pub(super) fn data_map_from_pairs(pairs: &[(i32, String)]) -> Vec<TableCustomDat
 
 impl<'a> SectionReader<'a> {
     fn read_table_value_dxf(&mut self) -> Result<CellValue> {
+        // A value written before AC1021 has no flags (93) first and no
+        // ACVALUE_END after it: only its type (90) and that type's groups.
+        match self.reader.read_pair()? {
+            Some(pair) if pair.code != 93 && pair.code != 304 => {
+                self.reader.push_back(pair);
+                return self.read_pre2007_table_value_dxf();
+            }
+            Some(pair) => self.reader.push_back(pair),
+            None => {}
+        }
         let mut value = CellValue::new();
         while let Some(pair) = self.reader.read_pair()? {
             if pair.code == 0 {
@@ -124,6 +134,48 @@ impl<'a> SectionReader<'a> {
                 310..=319 => {
                     append_hex_bytes(&mut value.binary_value, &pair.value_string);
                 }
+                330 => {
+                    let handle = parse_dxf_handle(&pair.value_string);
+                    value.handle_value = (!handle.is_null()).then_some(handle);
+                }
+                _ => {}
+            }
+        }
+        Ok(value)
+    }
+
+    /// A value in the layout before AC1021: its type (90), then the groups
+    /// that type holds, each once (a text or binary value may run on over
+    /// several), ended by the first group that is not one of them.
+    fn read_pre2007_table_value_dxf(&mut self) -> Result<CellValue> {
+        let mut value = CellValue::new();
+        let mut seen: Vec<i32> = Vec::new();
+        while let Some(pair) = self.reader.read_pair()? {
+            let code = pair.code;
+            let runs_on = matches!(code, 1 | 2 | 310..=319);
+            let belongs = match code {
+                90 => seen.is_empty(),
+                _ if seen.is_empty() => false,
+                _ => pre2007_value_groups(value.raw_type_code).contains(&code),
+            };
+            if !belongs || (!runs_on && seen.contains(&code)) {
+                self.reader.push_back(pair);
+                break;
+            }
+            seen.push(code);
+            match code {
+                90 => {
+                    value.raw_type_code = pair.as_i32().unwrap_or(0);
+                    value.value_type = CellValueType::from(value.raw_type_code as u32);
+                }
+                91 => value.numeric_value = pair.as_i32().unwrap_or(0) as f64,
+                140 => value.numeric_value = pair.as_double().unwrap_or(0.0),
+                1 | 2 => value.text.push_str(&pair.value_string),
+                92 => value.data_size = pair.as_i32().unwrap_or(0),
+                11 => value.point_value.x = pair.as_double().unwrap_or(0.0),
+                21 => value.point_value.y = pair.as_double().unwrap_or(0.0),
+                31 => value.point_value.z = pair.as_double().unwrap_or(0.0),
+                310..=319 => append_hex_bytes(&mut value.binary_value, &pair.value_string),
                 330 => {
                     let handle = parse_dxf_handle(&pair.value_string);
                     value.handle_value = (!handle.is_null()).then_some(handle);
@@ -812,5 +864,22 @@ impl<'a> SectionReader<'a> {
         }
         table.sync_cells_from_merged_ranges();
         Ok(Some(table))
+    }
+}
+
+/// The groups a table value of each type holds in the DXF layout before
+/// AC1021, after its type (90): a long's 91, a double's 140, a string's text,
+/// a point's size and coordinates, a handle's 330, and the size and bytes of
+/// a date, buffer, result buffer or general value.
+fn pre2007_value_groups(type_code: i32) -> &'static [i32] {
+    const BYTES: &[i32] = &[92, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319];
+    match type_code {
+        0 | 1 => &[91],
+        2 => &[140],
+        4 => &[1, 2],
+        16 | 32 => &[92, 11, 21, 31],
+        64 => &[330],
+        8 | 128 | 256 | 512 => BYTES,
+        _ => &[],
     }
 }
