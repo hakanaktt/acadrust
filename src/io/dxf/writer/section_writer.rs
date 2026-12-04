@@ -972,6 +972,12 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
 
         // === UCS ===
         self.write_header_variable("$UNITMODE", |w| w.write_i16(70, hdr.unit_mode))?;
+        // A named UCS by its name; the world (unnamed) UCS has none.
+        if !hdr.model_space_ucs_name.is_empty() {
+            self.write_header_variable("$UCSNAME", |w| {
+                w.write_string(2, &hdr.model_space_ucs_name)
+            })?;
+        }
         self.write_header_variable("$UCSORG", |w| {
             let v = &hdr.model_space_ucs_origin;
             w.write_double(10, v.x)?;
@@ -990,6 +996,23 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             w.write_double(20, v.y)?;
             w.write_double(30, v.z)
         })?;
+        // The paper space UCS.
+        if !hdr.paper_space_ucs_name.is_empty() {
+            self.write_header_variable("$PUCSNAME", |w| {
+                w.write_string(2, &hdr.paper_space_ucs_name)
+            })?;
+        }
+        for (name, v) in [
+            ("$PUCSORG", &hdr.paper_space_ucs_origin),
+            ("$PUCSXDIR", &hdr.paper_space_ucs_x_axis),
+            ("$PUCSYDIR", &hdr.paper_space_ucs_y_axis),
+        ] {
+            self.write_header_variable(name, |w| {
+                w.write_double(10, v.x)?;
+                w.write_double(20, v.y)?;
+                w.write_double(30, v.z)
+            })?;
+        }
 
         self.writer.write_section_end()?;
         Ok(())
