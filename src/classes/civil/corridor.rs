@@ -1024,6 +1024,56 @@ mod tests {
         assert_eq!(bits.pos, len);
     }
 
+
+    // A built corridor with two baselines and one station and point per baseline.
+    fn two_built_baselines(transition: &str) -> Option<Walked> {
+        let bl80 = "01 01010000";
+        let zero = "10";
+        let one = "01 00000001";
+        let guid = "0".repeat(128);
+        let object = format!("{bl80} {bl80} 00 00000000 00000000 10111110 00000100");
+        let assembly = format!("{object} {object} {zero} {zero} {zero} {zero}");
+        let station = format!("{zero} {guid} {zero} {zero} {zero} {zero} {assembly} {zero} 01 00010011");
+        let region = format!(
+            "0 {guid} {zero} {zero} {zero} {zero} {assembly}
+             {zero} 01 00 {zero} {zero} {zero} {zero} {zero} {zero}
+             {guid} {zero} {zero} {zero} {zero} {zero} 000 {one}"
+        );
+        let baseline = format!("{station} {region} 0 {guid} {one} {one} {one} {zero} 01 {zero} 01 0");
+        let s = format!(
+            "{bl80} {zero} {bl80} {bl80} {zero} {zero} {zero} 0000 00000000
+             00 {guid} 00 01010010 {one} 00 {zero} {zero} {zero} {zero} {zero}
+             01 00100000 01001000 00010000 0 000001 {one}
+             {baseline} {transition} {one} {one} {baseline} 1 {zero} 0 {guid}"
+        );
+        let data = bits_of(&s);
+        let end = s.bytes().filter(|b| matches!(b, b'0' | b'1')).count();
+        walk(&mut Bits::new(&data, 0, end))
+    }
+
+    #[test]
+    fn reads_extended_built_baseline_transition() {
+        let guid = "0".repeat(128);
+        let common = two_built_baselines(&format!("1 10 0 {guid} 10")).unwrap();
+        let compact = two_built_baselines(&format!("1 01 00000010 0 {guid} 10")).unwrap();
+        assert_eq!(common.groups, compact.groups);
+        assert_eq!(common.definition, compact.definition);
+    }
+
+    #[test]
+    fn reads_built_baseline_transition_with_additional_ids() {
+        let guid = "0".repeat(128);
+        let first = two_built_baselines(&format!("1 10 0 {guid} 10")).unwrap();
+        let extended = two_built_baselines(&format!(
+            "1 01 00000010 1 {guid} 01 00000010 {guid} 00 {guid} 10 {guid}"
+        )).unwrap();
+        assert_eq!(first.groups, extended.groups);
+        assert_eq!(first.definition, extended.definition);
+        assert!(two_built_baselines(&format!(
+            "1 01 00000010 1 {guid} 01 00000010 {guid} 11 {guid} 10 {guid}"
+        )).is_none());
+    }
+
     #[test]
     fn reads_assembly_groups_and_a_target() {
         let bl80 = "01 01010000";
