@@ -5397,6 +5397,11 @@ impl<'a> SectionReader<'a> {
         let mut owner_seen = false;
         let is_mleader = dxf_name.eq_ignore_ascii_case("ACDB_MLEADEROBJECTCONTEXTDATA_CLASS");
         let mut mleader_context = crate::entities::multileader::MultiLeaderAnnotContext::new();
+        // A multileader context's fields follow its scale handle (340)
+        // directly; older output of this library put them after an
+        // AcDbMLeaderObjectContextData marker, inside CONTEXT_DATA{ }.
+        let mut mleader_scale_seen = false;
+        let mut mleader_read = false;
 
         while let Some(pair) = self.reader.read_pair()? {
             if pair.code == 0 {
@@ -5421,6 +5426,20 @@ impl<'a> SectionReader<'a> {
                 }
                 300 if is_mleader && pair.value_string.starts_with("CONTEXT_DATA") => {
                     self.read_mleader_context(&mut mleader_context)?;
+                    mleader_read = true;
+                }
+                _ if is_mleader
+                    && mleader_scale_seen
+                    && !mleader_read
+                    && section == "AcDbAnnotScaleObjectContextData" =>
+                {
+                    self.reader.push_back(pair);
+                    self.read_mleader_context(&mut mleader_context)?;
+                    mleader_read = true;
+                }
+                340 if is_mleader && section == "AcDbAnnotScaleObjectContextData" => {
+                    mleader_scale_seen = true;
+                    fields.push(&section, pair.code, pair.value_string);
                 }
                 _ => fields.push(&section, pair.code, pair.value_string),
             }
@@ -5698,7 +5717,13 @@ impl<'a> SectionReader<'a> {
                 })
             }
             "ACDB_FCFOBJECTCONTEXTDATA_CLASS" => {
-                let section = "AcDbFcfObjectContextData";
+                // The fields follow the annotation scale groups. Older
+                // acadrust output: an AcDbFcfObjectContextData marker.
+                let section = if fields.has("AcDbFcfObjectContextData", 10) {
+                    "AcDbFcfObjectContextData"
+                } else {
+                    "AcDbAnnotScaleObjectContextData"
+                };
                 ObjectContextKind::Fcf {
                     location: fields.point3(section, 10),
                     horizontal_direction: fields.point3(section, 11),

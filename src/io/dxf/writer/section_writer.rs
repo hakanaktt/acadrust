@@ -9027,7 +9027,8 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 }
             }
             ObjectContextKind::MLeader(context) => {
-                self.writer.write_subclass("AcDbMLeaderObjectContextData")?;
+                // No AcDbMLeaderObjectContextData marker, as for TEXT and
+                // MTEXT: the fields follow the scale handle directly.
                 self.write_mleader_context_data(context)?;
             }
             ObjectContextKind::MTextAttribute(value) => {
@@ -9086,7 +9087,8 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 location,
                 horizontal_direction,
             } => {
-                self.writer.write_subclass("AcDbFcfObjectContextData")?;
+                // No AcDbFcfObjectContextData marker, as for TEXT and MTEXT:
+                // the fields follow the scale handle directly.
                 self.writer.write_point3d(10, *location)?;
                 self.writer.write_point3d(11, *horizontal_direction)?;
             }
@@ -10292,11 +10294,13 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         Ok(())
     }
 
+    /// The fields of a standalone multileader annotation context. Unlike the
+    /// context inside a MULTILEADER entity, they are not wrapped in
+    /// `300 CONTEXT_DATA{` / `301 }`: they follow the object's scale handle.
     fn write_mleader_context_data(
         &mut self,
         ctx: &crate::entities::multileader::MultiLeaderAnnotContext,
     ) -> Result<()> {
-        self.writer.write_string(300, "CONTEXT_DATA{")?;
         self.writer.write_double(40, ctx.scale_factor)?;
         self.writer.write_point3d(10, ctx.content_base_point)?;
         self.writer.write_double(41, ctx.text_height)?;
@@ -10385,14 +10389,14 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 self.writer.write_i32(91, line.index)?;
                 self.writer.write_i16(170, line.path_type as i16)?;
                 self.write_color_i32(92, line.line_color)?;
-                if let Some(handle) = line.line_type_handle {
-                    self.writer.write_handle(340, handle)?;
-                }
+                // As in the MULTILEADER entity: 340 and 341 are always
+                // written, as 0 when the line has none.
+                self.writer
+                    .write_handle(340, line.line_type_handle.unwrap_or(Handle::NULL))?;
                 self.writer.write_i16(171, line.line_weight.value())?;
                 self.writer.write_double(40, line.arrowhead_size)?;
-                if let Some(handle) = line.arrowhead_handle {
-                    self.writer.write_handle(341, handle)?;
-                }
+                self.writer
+                    .write_handle(341, line.arrowhead_handle.unwrap_or(Handle::NULL))?;
                 self.writer
                     .write_i32(93, line.override_flags.bits() as i32)?;
                 self.writer.write_string(305, "}")?;
@@ -10409,7 +10413,6 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 .write_i16(272, ctx.text_bottom_attachment as i16)?;
             self.writer.write_i16(273, ctx.text_top_attachment as i16)?;
         }
-        self.writer.write_string(301, "}")?;
         Ok(())
     }
 
