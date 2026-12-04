@@ -1026,6 +1026,52 @@ mod tests {
     }
 
     #[test]
+    fn a_compact_data_reference_uses_its_numbered_local_name() {
+        use crate::entities::{EntityType, ExtendedEntityData};
+
+        let mut doc = drawing();
+        let source = add_empty_tin_surface(&mut doc, "Source terrain", None).unwrap();
+        let EntityType::Extended(entity) = doc.get_entity(source).unwrap() else {
+            panic!("expected a custom TIN entity");
+        };
+        let ExtendedEntityData::Arch(data) = &entity.data else {
+            panic!("expected an architectural record");
+        };
+        let (raw, start, end) = data.main_stream().unwrap();
+        let fields: String = (start..end)
+            .map(|bit| if raw[bit / 8] & (0x80 >> (bit % 8)) != 0 { '1' } else { '0' })
+            .collect();
+        let mut common = entity.common.clone();
+        common.handle = doc.allocate_handle();
+        let local_name = "Survey terrain (2) (1)";
+        let strings = [
+            "",
+            "",
+            "../references/Terrain.dwg",
+            "AeccDbSurfaceTin",
+            "C:/Source/TERRAIN.DWG:Survey terrain",
+            local_name,
+            "Existing terrain reference",
+            "",
+        ].map(String::from).to_vec();
+        let handle = put_entity(
+            &mut doc,
+            "AECC_TIN_SURFACE",
+            common,
+            |writer| bits(writer, &fields),
+            Body { refs: Vec::new(), strings },
+        ).unwrap();
+        let EntityType::Extended(entity) = doc.get_entity(handle).unwrap() else {
+            panic!("expected a custom TIN entity");
+        };
+        let ExtendedEntityData::Arch(data) = &entity.data else {
+            panic!("expected an architectural record");
+        };
+        assert!(data.tin_surface().is_some());
+        assert_eq!(data.surface_name().as_deref(), Some(local_name));
+    }
+
+    #[test]
     fn the_triangulation_is_delaunay_with_hidden_corner_triangles() {
         let pts: Vec<Vector3> = [(0.0, 0.0, 0.0), (10.0, 0.0, 1.0), (0.0, 10.0, 2.0), (10.0, 10.0, 3.0), (20.0, 0.0, 1.5), (20.0, 10.0, 2.5), (5.0, 5.0, 4.0), (15.0, 5.0, 3.5), (0.0, 20.0, 2.0), (20.0, 20.0, 5.0)].iter().map(|p| Vector3::new(p.0, p.1, p.2)).collect();
         let t = triangulate_in(&pts, &pts);
