@@ -623,8 +623,21 @@ fn weed(line: &[Vector3], distance: f64, angle: f64) -> Vec<Vector3> {
     let mut kept: Vec<Vector3> = Vec::with_capacity(line.len());
     for (k, v) in line.iter().copied().enumerate() {
         if let (Some(&a), Some(&b)) = (kept.last(), line.get(k + 1)) {
-            if plan(a, v) + plan(v, b) < distance && apart(a, b, v).max(apart(b, a, v)) < angle {
-                continue;
+            if plan(a, v) + plan(v, b) < distance {
+                let redundant = if angle == 0.0 {
+                    // Civil still weeds straight 3D stations at zero angle.
+                    // A plan-collinear elevation kink must remain a breakline control.
+                    let before = v - a;
+                    let after = b - v;
+                    let scale = before.length() * after.length();
+                    before.dot(&after) > 0.0
+                        && before.cross(&after).length() <= 16.0 * f64::EPSILON * scale
+                } else {
+                    apart(a, b, v).max(apart(b, a, v)) < angle
+                };
+                if redundant {
+                    continue;
+                }
             }
         }
         kept.push(v);
