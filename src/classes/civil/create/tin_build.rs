@@ -629,9 +629,13 @@ fn weed(line: &[Vector3], distance: f64, angle: f64) -> Vec<Vector3> {
                     // A plan-collinear elevation kink must remain a breakline control.
                     let before = v - a;
                     let after = b - v;
-                    let scale = before.length() * after.length();
+                    // At survey coordinates the source XYZ values already
+                    // carry rounding at their original coordinate scale.
+                    let coordinate_scale = |p: Vector3| p.x.abs().max(p.y.abs()).max(p.z.abs());
+                    let scale = coordinate_scale(a).max(coordinate_scale(v)).max(coordinate_scale(b));
+                    let roundoff = 4.0 * f64::EPSILON * scale;
                     before.dot(&after) > 0.0
-                        && before.cross(&after).length() <= 16.0 * f64::EPSILON * scale
+                        && before.cross(&after).length() <= roundoff * (b - a).length()
                 } else {
                     apart(a, b, v).max(apart(b, a, v)) < angle
                 };
