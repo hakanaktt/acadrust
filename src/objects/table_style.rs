@@ -1266,6 +1266,7 @@ pub(crate) fn restore_table_style_roundtrip(document: &mut crate::document::CadD
         };
         if let Some(cells) = cells {
             style.modern_overrides = cells.into_iter().map(|cell| (cell.id, cell)).collect();
+            fill_row_borders_from_cell_styles(style);
         }
         for (row, types) in legacy_rows_mut(style).into_iter().zip(row_types) {
             if let Some((data_type, unit_type, format)) = types {
@@ -1273,6 +1274,37 @@ pub(crate) fn restore_table_style_roundtrip(document: &mut crate::document::CadD
                 row.unit_type = unit_type;
                 row.format_string = format;
             }
+        }
+    }
+}
+
+/// The DXF row record has no field for a border's double-line spacing or
+/// border type; the R2010+ cell styles of the title, header and data rows
+/// have them, and the DWG reader takes the rows from those cell styles.
+fn fill_row_borders_from_cell_styles(style: &mut TableStyle) {
+    let cells: Vec<(String, Vec<TableGridFormat>)> = style
+        .cell_styles()
+        .map(|cell| (cell.name.clone(), cell.cell_style.borders.clone()))
+        .collect();
+    for (name, grids) in cells {
+        let row = match name.as_str() {
+            TITLE_CELL_STYLE => &mut style.title_row_style,
+            HEADER_CELL_STYLE => &mut style.header_row_style,
+            DATA_CELL_STYLE => &mut style.data_row_style,
+            _ => continue,
+        };
+        for grid in grids {
+            let border = match grid.index_mask {
+                1 => &mut row.top_border,
+                2 => &mut row.horizontal_inside_border,
+                4 => &mut row.bottom_border,
+                8 => &mut row.left_border,
+                16 => &mut row.vertical_inside_border,
+                32 => &mut row.right_border,
+                _ => continue,
+            };
+            border.double_line_spacing = grid.border.double_line_spacing;
+            border.border_type = grid.border.border_type;
         }
     }
 }
