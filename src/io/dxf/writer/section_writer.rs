@@ -9465,6 +9465,22 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             "BYLAYER" | "BYBLOCK" | "GLOBAL"
         ) {
             self.writer.write_i16(72, obj.diffuse_map.source as i16)?;
+            // AutoCAD keeps a built-in material's map matrices that are not
+            // the identity (its Global material has 43, 49, 142 and 144).
+            for (map, code) in [
+                (&obj.diffuse_map, 43),
+                (&obj.specular_map, 47),
+                (&obj.reflection_map, 49),
+                (&obj.opacity_map, 142),
+                (&obj.bump_map, 144),
+                (&obj.refraction_map, 147),
+            ] {
+                if map.transform != MaterialMap::default().transform {
+                    for item in map.transform {
+                        self.writer.write_double(code, item)?;
+                    }
+                }
+            }
             self.writer.write_i32(94, obj.channel_flags)?;
             return Ok(());
         }
