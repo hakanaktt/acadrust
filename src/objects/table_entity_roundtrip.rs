@@ -151,6 +151,44 @@ pub(crate) fn prepare_table_recompose_data(document: &mut std::borrow::Cow<'_, C
     let existing = document
         .named_objects_dictionary()
         .and_then(|dictionary| dictionary.get(RECOMPOSE_KEY));
+    // AutoCAD lists other objects too (MTEXT, multiline attributes, MESH):
+    // keep the ones read with the record that are still in the drawing. Table
+    // styles and tables are listed from their current data above.
+    if let Some(Some(ObjectType::XRecord(record))) =
+        existing.map(|record| document.objects.get(&record))
+    {
+        // Attributes live in their insert, not in the entity index.
+        let attributes: std::collections::HashSet<Handle> = document
+            .entities()
+            .filter_map(|entity| match entity {
+                EntityType::Insert(insert) => Some(insert),
+                _ => None,
+            })
+            .flat_map(|insert| insert.attributes.iter().map(|a| a.common.handle))
+            .collect();
+        let kept: Vec<Handle> = record
+            .entries
+            .iter()
+            .filter(|entry| entry.code == 330)
+            .filter_map(|entry| match entry.value {
+                crate::objects::XRecordValue::Handle(handle) => Some(handle),
+                _ => None,
+            })
+            .filter(|handle| !targets.contains(handle))
+            .filter(|handle| match document.objects.get(handle) {
+                Some(ObjectType::TableStyle(_)) => false,
+                Some(_) => true,
+                None => match document.get_entity(*handle) {
+                    Some(EntityType::Table(_)) => false,
+                    Some(_) => true,
+                    None => attributes.contains(handle),
+                },
+            })
+            .collect();
+        targets.extend(kept);
+        targets.sort();
+        targets.dedup();
+    }
     let entries: Vec<XRecordEntry> = std::iter::once(XRecordEntry::int32(90, 1))
         .chain(targets.iter().map(|handle| XRecordEntry::handle(330, *handle)))
         .collect();
