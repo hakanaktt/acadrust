@@ -623,8 +623,25 @@ fn weed(line: &[Vector3], distance: f64, angle: f64) -> Vec<Vector3> {
     let mut kept: Vec<Vector3> = Vec::with_capacity(line.len());
     for (k, v) in line.iter().copied().enumerate() {
         if let (Some(&a), Some(&b)) = (kept.last(), line.get(k + 1)) {
-            if plan(a, v) + plan(v, b) < distance && apart(a, b, v).max(apart(b, a, v)) < angle {
-                continue;
+            if plan(a, v) + plan(v, b) < distance {
+                let redundant = if angle == 0.0 {
+                    // Civil still weeds straight 3D stations at zero angle.
+                    // A plan-collinear elevation kink must remain a breakline control.
+                    let before = v - a;
+                    let after = b - v;
+                    // At survey coordinates the source XYZ values already
+                    // carry rounding at their original coordinate scale.
+                    let coordinate_scale = |p: Vector3| p.x.abs().max(p.y.abs()).max(p.z.abs());
+                    let scale = coordinate_scale(a).max(coordinate_scale(v)).max(coordinate_scale(b));
+                    let roundoff = 4.0 * f64::EPSILON * scale;
+                    before.dot(&after) > 0.0
+                        && before.cross(&after).length() <= roundoff * (b - a).length()
+                } else {
+                    apart(a, b, v).max(apart(b, a, v)) < angle
+                };
+                if redundant {
+                    continue;
+                }
             }
         }
         kept.push(v);
@@ -782,6 +799,70 @@ mod tests {
             (0.0, 90.0, 4),
         ] {
             assert_eq!(weed(&line, distance, angle).len(), kept, "{distance} {angle}");
+        }
+    }
+
+    #[test]
+    fn zero_angle_weeding_drops_only_redundant_3d_stations() {
+        let v = Vector3::new;
+        let def = |operation| TinDefinition {
+            operation, id: [0; 16], texts: Vec::new(), sources: Vec::new(),
+        };
+        let support = vec![
+            v(-3.0, -3.0, 10.0),
+            v(15.0, -3.0, 10.0),
+            v(15.0, 3.0, 10.0),
+            v(-3.0, 3.0, 10.0),
+        ];
+        for (name, b, c, d, preserves_b) in [
+            ("flat", v(1.0, 0.0, 10.0), v(2.0, 0.0, 10.0), v(12.0, 0.0, 10.0), false),
+            ("slope", v(1.0, 0.0, 10.1), v(2.0, 0.0, 10.2), v(12.0, 0.0, 11.2), false),
+            ("elevation kink", v(1.0, 0.0, 10.5), v(2.0, 0.0, 10.0), v(12.0, 0.0, 10.0), true),
+            ("plan bend", v(1.0, 0.000001, 10.0), v(2.0, 0.0, 10.0), v(12.0, 0.0, 10.0), true),
+        ] {
+            for distance in [0.0, 5.0] {
+                let line = TinLines {
+                    objects: 0,
+                    polylines: vec![vec![v(0.0, 0.0, 10.0), b, c, d]],
+                    mid_ordinate: 0.1,
+                    maximum_distance: 0.0,
+                    weeding_distance: distance,
+                    weeding_angle: 0.0,
+                };
+                let defs = [
+                    def(TinOperation::AddPoints(support.clone())),
+                    def(TinOperation::Breaklines(TinBreaklineType::Standard, line)),
+                ];
+                let (tin, hidden) = build(&defs).unwrap();
+                let visible = tin.triangles.iter().zip(&hidden).filter(|(_, h)| !**h);
+                let has_b = visible
+                    .clone()
+                    .flat_map(|(triangle, _)| *triangle)
+                    .any(|index| tin.vertices[index] == b);
+                let expected = distance == 0.0 || preserves_b;
+                assert_eq!(has_b, expected, "{name}, weeding distance {distance}");
+                assert_eq!(visible.count(), if expected { 10 } else { 8 }, "{name}, weeding distance {distance}");
+            }
+        }
+    }
+
+    #[test]
+    fn zero_angle_weeding_handles_survey_coordinate_roundoff() {
+        let (sin, cos) = 0.41_f64.sin_cos();
+        let world = |x, y, z| {
+            Vector3::new(500_000.0 + cos * x - sin * y, 1_500_000.0 + sin * x + cos * y, z)
+        };
+        for (name, y, elevations, kept) in [
+            ("flat", 0.0, [10.0, 10.0, 10.0], false),
+            ("sloped", 0.0, [10.1, 10.2, 11.2], false),
+            ("elevation kink", 0.0, [10.5, 10.0, 10.0], true),
+            ("plan bend", 0.000001, [10.0, 10.0, 10.0], true),
+        ] {
+            let b = world(1.0, y, elevations[0]);
+            let line = [
+                world(0.0, 0.0, 10.0), b, world(2.0, 0.0, elevations[1]), world(12.0, 0.0, elevations[2]),
+            ];
+            assert_eq!(weed(&line, 5.0, 0.0).contains(&b), kept, "{name}");
         }
     }
 
