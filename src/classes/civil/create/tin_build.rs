@@ -843,6 +843,26 @@ mod tests {
     }
 
     #[test]
+    fn zero_angle_weeding_handles_survey_coordinate_roundoff() {
+        let (sin, cos) = 0.41_f64.sin_cos();
+        let world = |x, y, z| {
+            Vector3::new(500_000.0 + cos * x - sin * y, 1_500_000.0 + sin * x + cos * y, z)
+        };
+        for (name, y, elevations, kept) in [
+            ("flat", 0.0, [10.0, 10.0, 10.0], false),
+            ("sloped", 0.0, [10.1, 10.2, 11.2], false),
+            ("elevation kink", 0.0, [10.5, 10.0, 10.0], true),
+            ("plan bend", 0.000001, [10.0, 10.0, 10.0], true),
+        ] {
+            let b = world(1.0, y, elevations[0]);
+            let line = [
+                world(0.0, 0.0, 10.0), b, world(2.0, 0.0, elevations[1]), world(12.0, 0.0, elevations[2]),
+            ];
+            assert_eq!(weed(&line, 5.0, 0.0).contains(&b), kept, "{name}");
+        }
+    }
+
+    #[test]
     fn breakline_crossing_a_fixed_edge_keeps_the_existing_mesh() {
         let triangles = vec![[0, 1, 2], [1, 3, 2], [1, 4, 3]];
         let fixed = HashSet::from([(1, 3)]);
