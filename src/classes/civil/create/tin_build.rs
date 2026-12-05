@@ -788,6 +788,9 @@ mod tests {
     #[test]
     fn zero_angle_weeding_drops_only_redundant_3d_stations() {
         let v = Vector3::new;
+        let def = |operation| TinDefinition {
+            operation, id: [0; 16], texts: Vec::new(), sources: Vec::new(),
+        };
         let support = vec![
             v(-3.0, -3.0, 10.0),
             v(15.0, -3.0, 10.0),
