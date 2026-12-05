@@ -187,8 +187,16 @@ fn node_list(data: &[u8], pos: usize, end: usize) -> Option<(Vec<(i32, Vector2, 
     let mut nodes: Vec<(i32, Vector2, f64)> = Vec::with_capacity(n as usize);
     for i in 0..n {
         let (x, y, z) = (bits.bit_double()?, bits.bit_double()?, bits.bit_double()?);
-        if ![x, y, z].iter().all(|v| v.is_finite() && v.abs() < 1e12) || bits.bits_value(3)? != 0b010 {
+        if ![x, y, z].iter().all(|v| v.is_finite() && v.abs() < 1e12) {
             return None;
+        }
+        match bits.bits_value(3)? {
+            0b010 => {}
+            // The extended node stores an additional raw double before the next node ID.
+            0b000 => {
+                bits.raw_double()?.is_finite().then_some(())?;
+            }
+            _ => return None,
         }
         let next = bits.bit_long()?;
         let last = i + 1 == n;
