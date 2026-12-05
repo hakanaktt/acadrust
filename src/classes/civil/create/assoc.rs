@@ -152,10 +152,10 @@ fn ensure_network(doc: &mut CadDocument, holder: Handle, owning: Handle) -> Resu
     o.handle = net;
     o.owner = dict;
     o.reactors = vec![dict];
-    o.data = AssociativeData::Network(AssocNetwork {
+    o.data = AssociativeData::Network(Box::new(AssocNetwork {
         action: AssocAction { class_version: 2, owning_network: owning, ..AssocAction::default() },
         ..AssocNetwork::default()
-    });
+    }));
     doc.objects.insert(net, ObjectType::Associative(o));
     match doc.objects.get_mut(&holder) {
         Some(ObjectType::Dictionary(h)) => h.add_entry(NETWORK, dict),

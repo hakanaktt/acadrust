@@ -139,7 +139,7 @@ fn properties_table_numeric_rows_roundtrip_in_dxf_and_dwg() {
     };
     object.dxf_name = "BLOCKPROPERTIESTABLE".into();
     object.cpp_class_name = "AcDbBlockPropertiesTable".into();
-    object.data = DynamicBlockData::PropertiesTable(BlockPropertiesTable {
+    object.data = DynamicBlockData::PropertiesTable(Box::new(BlockPropertiesTable {
         parameter: Default::default(),
         fields: vec![
             BlockPropertiesTableField {
@@ -339,7 +339,7 @@ fn properties_table_numeric_rows_roundtrip_in_dxf_and_dwg() {
                 value: BlockPropertiesTableValue::Boolean(false),
             },
         ],
-    });
+    }));
     let mut class = doc
         .classes
         .get_by_name("BLOCKPOINTPARAMETER")

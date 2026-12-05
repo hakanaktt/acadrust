@@ -127,7 +127,7 @@ fn dxf_unlisted_mleader_style_uses_group_3_for_its_name() {
     let handle = style.handle;
     document
         .objects
-        .insert(handle, ObjectType::MultiLeaderStyle(style));
+        .insert(handle, ObjectType::MultiLeaderStyle(Box::new(style)));
     let bytes = DxfWriter::new(&document).write_to_vec().unwrap();
     let back = DxfReader::from_reader(Cursor::new(bytes))
         .unwrap()

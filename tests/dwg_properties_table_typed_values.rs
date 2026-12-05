@@ -122,10 +122,10 @@ fn drawing(version: DxfVersion, fields: Vec<Field>) -> CadDocument {
     let mut object = DynamicBlockObject::new("BLOCKPROPERTIESTABLE", "AcDbBlockPropertiesTable");
     object.handle = handle;
     object.owner = root;
-    object.data = DynamicBlockData::PropertiesTable(BlockPropertiesTable {
+    object.data = DynamicBlockData::PropertiesTable(Box::new(BlockPropertiesTable {
         fields,
         ..Default::default()
-    });
+    }));
     doc.objects.insert(handle, ObjectType::DynamicBlock(object));
     if let Some(ObjectType::Dictionary(named)) = doc.objects.get_mut(&root) {
         named.add_entry("SIZES", handle);

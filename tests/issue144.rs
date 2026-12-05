@@ -11,10 +11,10 @@ fn drawing() -> (CadDocument, Handle) {
     let mut object = DynamicBlockObject::new("BLOCKALIGNMENTGRIP", SUBCLASS);
     object.handle = doc.allocate_handle();
     object.owner = doc.header.named_objects_dict_handle;
-    object.data = DynamicBlockData::AlignmentGrip(BlockOrientedGrip {
+    object.data = DynamicBlockData::AlignmentGrip(Box::new(BlockOrientedGrip {
         orientation: ORIENTATION,
         ..Default::default()
-    });
+    }));
     let handle = object.handle;
     doc.objects.insert(handle, ObjectType::DynamicBlock(object));
     (doc, handle)

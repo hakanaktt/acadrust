@@ -139,12 +139,12 @@ fn array_body_item_handles_participate_in_reference_remapping() {
             AssociativeObject::new("ACDBASSOCARRAYACTIONBODY", "AcDbAssocArrayActionBody")
         };
         object.data = if modify {
-            AssociativeData::ArrayModifyActionBody(AssocArrayModifyActionBody {
+            AssociativeData::ArrayModifyActionBody(Box::new(AssocArrayModifyActionBody {
                 body,
                 ..Default::default()
-            })
+            }))
         } else {
-            AssociativeData::ArrayActionBody(body)
+            AssociativeData::ArrayActionBody(Box::new(body))
         };
         assert!(object.references_handle(colliding));
         let handle = document.allocate_handle();

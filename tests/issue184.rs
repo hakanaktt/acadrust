@@ -23,7 +23,7 @@ fn main_reader(build: impl FnOnce(&mut DwgBitWriter)) -> DwgMergedReader {
 
 fn read_vba(reader: &mut DwgMergedReader) -> VbaProject {
     match read_class_object_data(reader, "VBA_PROJECT", DWG_VERSION, DXF_VERSION) {
-        Some(ClassObjectData::VbaProject(project)) => project,
+        Some(ClassObjectData::VbaProject(project)) => *(project),
         other => panic!("expected VBA_PROJECT, got {other:?}"),
     }
 }

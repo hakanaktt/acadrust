@@ -1540,7 +1540,7 @@ fn insert_clip_cuts_a_line_to_the_rectangle() {
         .entries
         .push(("ACAD_FILTER".to_string(), spatial.handle));
     doc.objects
-        .insert(filter.handle, ObjectType::SpatialFilter(filter));
+        .insert(filter.handle, ObjectType::SpatialFilter(Box::new(filter)));
     doc.objects
         .insert(spatial.handle, ObjectType::Dictionary(spatial));
     let filters_handle = filters.handle;
@@ -1585,7 +1585,7 @@ fn clipped_insert(doc: &mut CadDocument, entity: EntityType, min: Vector2, max: 
         .entries
         .push(("ACAD_FILTER".to_string(), spatial.handle));
     doc.objects
-        .insert(filter.handle, ObjectType::SpatialFilter(filter));
+        .insert(filter.handle, ObjectType::SpatialFilter(Box::new(filter)));
     doc.objects
         .insert(spatial.handle, ObjectType::Dictionary(spatial));
     let filters_handle = filters.handle;
@@ -3760,7 +3760,7 @@ fn table_strokes_y(flow: crate::objects::TableFlowDirection) -> (f64, f64) {
     style.flow_direction = flow;
     let style_handle = style.handle;
     doc.objects
-        .insert(style_handle, ObjectType::TableStyle(style));
+        .insert(style_handle, ObjectType::TableStyle(Box::new(style)));
     let mut table = Table::new(Vector3::new(0.0, 100.0, 0.0), 2, 2);
     table.set_uniform_row_height(5.0);
     table.set_uniform_column_width(10.0);

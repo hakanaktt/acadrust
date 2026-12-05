@@ -495,7 +495,7 @@ pub enum ObjectType {
     /// Dictionary object
     Dictionary(Dictionary),
     /// Layout object
-    Layout(Layout),
+    Layout(Box<Layout>),
     /// XRecord object - extended data storage
     XRecord(XRecord),
     /// Group object - named collection of entities
@@ -507,26 +507,26 @@ pub enum ObjectType {
     /// UnderlayDefinition object - PDF/DWF/DGN underlay file reference
     UnderlayDefinition(UnderlayDefinition),
     /// PlotSettings object - plot configuration
-    PlotSettings(PlotSettings),
+    PlotSettings(Box<PlotSettings>),
     /// MultiLeaderStyle object - multileader style definition
-    MultiLeaderStyle(MultiLeaderStyle),
+    MultiLeaderStyle(Box<MultiLeaderStyle>),
     /// TableStyle object - table style definition
-    TableStyle(TableStyle),
+    TableStyle(Box<TableStyle>),
     /// Standalone AcDbTableContent object.
     ///
     /// The binary/DXF payload is the same linked/formatted table-data tree
     /// embedded by modern ACAD_TABLE entities, so it deliberately reuses the
     /// complete semantic `Table` model.
-    TableContent(crate::entities::Table),
+    TableContent(Box<crate::entities::Table>),
     /// AcDbTableTemplate: a table style's starting table. Same table-data
     /// tree as `TableContent`; owned by the style (by its extension
     /// dictionary in DXF).
-    TableTemplate(crate::entities::Table),
+    TableTemplate(Box<crate::entities::Table>),
     /// Scale object - named scale definition
     Scale(Scale),
     /// Annotative per-object context data (`AcDb*ObjectContextData` leaf) — one
     /// per-scale representation of an annotative object.
-    ObjectContextData(ObjectContextData),
+    ObjectContextData(Box<ObjectContextData>),
     /// SortEntitiesTable object - entity draw order
     SortEntitiesTable(SortEntitiesTable),
     /// DictionaryVariable object - named variable in dictionary
@@ -534,13 +534,13 @@ pub enum ObjectType {
     /// VisualStyle object
     VisualStyle(VisualStyle),
     /// Material object
-    Material(Material),
+    Material(Box<Material>),
     /// ImageDefinitionReactor object
     ImageDefinitionReactor(ImageDefinitionReactor),
     /// GeoData object
-    GeoData(GeoData),
+    GeoData(Box<GeoData>),
     /// SpatialFilter object
-    SpatialFilter(SpatialFilter),
+    SpatialFilter(Box<SpatialFilter>),
     /// RasterVariables object
     RasterVariables(RasterVariables),
     /// BookColor (DBCOLOR) object
@@ -552,7 +552,7 @@ pub enum ObjectType {
     /// WipeoutVariables object
     WipeoutVariables(WipeoutVariables),
     /// Dynamic-block visibility parameter.
-    BlockVisibilityParameter(BlockVisibilityParameter),
+    BlockVisibilityParameter(Box<BlockVisibilityParameter>),
     /// Dynamic-block parameter, grip, action or evaluation/history object.
     DynamicBlock(DynamicBlockObject),
     /// Associative network, dependency, action-body or action-parameter object.
@@ -562,15 +562,15 @@ pub enum ObjectType {
     /// Database helper object carrying an index/filter/reference graph.
     DataObject(DataObject),
     /// Dynamic text field definition.
-    Field(Field),
+    Field(Box<Field>),
     /// Collection of field handles.
     FieldList(FieldList),
     /// Registered application object represented by typed DXF properties.
-    RegisteredClass(RegisteredClassObject),
+    RegisteredClass(Box<RegisteredClassObject>),
     /// DGN line-style definition or component object.
     DgnLineStyle(DgnLineStyleObject),
     /// Fixed ACAD proxy-object schema.
-    ProxyObject(ProxyObject),
+    ProxyObject(Box<ProxyObject>),
     /// ACAD Arch non-graphical class (style, display rep, anchor, list).
     Arch(crate::classes::arch::ArchObject),
     /// Unknown object type (stored as raw data)
@@ -962,5 +962,17 @@ mod tests {
         assert_eq!(raw_dxf_codes, Some(vec![(1, "source".into())]));
         assert_eq!(raw_dwg_data, Some(vec![1, 2, 3]));
         assert_eq!(raw_dwg_version, Some(crate::types::DxfVersion::AC1032));
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    /// Every object in `CadDocument::objects` takes a slot this large, so
+    /// payloads above a couple of hundred bytes live behind a `Box`.
+    #[test]
+    fn object_type_stays_small() {
+        let size = std::mem::size_of::<super::ObjectType>();
+        println!("ObjectType = {size} bytes");
+        assert!(size <= 256, "ObjectType grew to {size} bytes");
     }
 }

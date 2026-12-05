@@ -205,7 +205,7 @@ fn standalone_variable_empty_value_keeps_code_zero() {
             owner: document.header.named_objects_dict_handle,
             dxf_name: "ASSOCVARIABLE".to_string(),
             cpp_class_name: "AcDbAssocVariable".to_string(),
-            data: AssociativeData::Variable(variable.clone()),
+            data: AssociativeData::Variable(Box::new(variable.clone())),
             ..Default::default()
         }),
     );
@@ -223,7 +223,7 @@ fn standalone_variable_empty_value_keeps_code_zero() {
         })
         .unwrap();
 
-    assert_eq!(actual, &variable);
+    assert_eq!(&**actual, &variable);
 }
 
 #[test]
@@ -248,7 +248,7 @@ fn standalone_variable_handle_value_does_not_require_parameter_handles() {
             owner: document.header.named_objects_dict_handle,
             dxf_name: "ASSOCVARIABLE".to_string(),
             cpp_class_name: "AcDbAssocVariable".to_string(),
-            data: AssociativeData::Variable(variable.clone()),
+            data: AssociativeData::Variable(Box::new(variable.clone())),
             ..Default::default()
         }),
     );
@@ -270,5 +270,5 @@ fn standalone_variable_handle_value_does_not_require_parameter_handles() {
         })
         .unwrap();
 
-    assert_eq!(actual, &variable);
+    assert_eq!(&**actual, &variable);
 }

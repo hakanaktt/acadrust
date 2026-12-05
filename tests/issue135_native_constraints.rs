@@ -111,7 +111,7 @@ fn assert_native_routes(version: DxfVersion) {
         let Some(ObjectType::Associative(object)) = decoded.objects.get_mut(&handle) else {
             unreachable!()
         };
-        object.data = AssociativeData::ConstraintGroup(actual);
+        object.data = AssociativeData::ConstraintGroup(Box::new(actual));
     }
     assert_native_coverage(&decoded);
     assert_codec_routes(&source);

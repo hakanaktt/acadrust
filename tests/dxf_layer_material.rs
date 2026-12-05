@@ -17,7 +17,7 @@ fn drawing(version: DxfVersion) -> CadDocument {
     material.name = "Tiles".to_string();
     material.handle = handle;
     material.owner = dictionary;
-    doc.objects.insert(handle, ObjectType::Material(material));
+    doc.objects.insert(handle, ObjectType::Material(Box::new(material)));
     if let Some(ObjectType::Dictionary(entries)) = doc.objects.get_mut(&dictionary) {
         entries.add_entry("Tiles", handle);
     }

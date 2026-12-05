@@ -20,14 +20,14 @@ fn document() -> (CadDocument, Handle) {
             owner: document.header.named_objects_dict_handle,
             dxf_name: "ASSOC2DCONSTRAINTGROUP".into(),
             cpp_class_name: "AcDbAssoc2dConstraintGroup".into(),
-            data: AssociativeData::ConstraintGroup(Assoc2dConstraintGroup {
+            data: AssociativeData::ConstraintGroup(Box::new(Assoc2dConstraintGroup {
                 action: AssocAction {
                     class_version: 2,
                     ..Default::default()
                 },
                 version: 2,
                 ..Default::default()
-            }),
+            })),
             ..Default::default()
         }),
     );
@@ -176,7 +176,7 @@ fn mental_ray_render_settings_survive_dxf_to_dwg_without_stream_shift() {
         ObjectType::ClassObject(ClassObject {
             handle,
             owner,
-            data: ClassObjectData::MentalRayRenderSettings(value.clone()),
+            data: ClassObjectData::MentalRayRenderSettings(Box::new(value.clone())),
             ..Default::default()
         }),
     );
@@ -194,5 +194,5 @@ fn mental_ray_render_settings_survive_dxf_to_dwg_without_stream_shift() {
     let ClassObjectData::MentalRayRenderSettings(actual) = &object.data else {
         panic!("wrong class object after round trip")
     };
-    assert_eq!(actual, &value);
+    assert_eq!(&**actual, &value);
 }

@@ -35,7 +35,7 @@ fn document(version: DxfVersion) -> CadDocument {
         });
     table.common.handle = doc.allocate_handle();
     doc.objects
-        .insert(table.common.handle, ObjectType::TableContent(table));
+        .insert(table.common.handle, ObjectType::TableContent(Box::new(table)));
     doc
 }
 

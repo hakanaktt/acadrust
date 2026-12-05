@@ -205,13 +205,13 @@ fn erasing_an_exploded_solid_history_keeps_the_block_definition_history() {
     let mut document = CadDocument::new();
     let block = add_block(&mut document, "BOX");
     let member = add_member(&mut document, block, EntityType::Solid3D(binary_box()));
-    let step = SolidHistoryOperation::Box(SolidHistoryBox {
+    let step = SolidHistoryOperation::Box(Box::new(SolidHistoryBox {
         base: SolidHistoryNodeBase::new(1),
         length: 10.0,
         width: 10.0,
         height: 10.0,
         ..SolidHistoryBox::default()
-    });
+    }));
     let history = document.create_solid_history(member, step).unwrap();
 
     let parts = explode_in_model_space(&mut document, reference("BOX"));

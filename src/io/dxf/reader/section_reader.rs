@@ -4473,26 +4473,26 @@ impl<'a> SectionReader<'a> {
                     height: fields.f64(section, 42),
                 };
                 DynamicBlockData::SolidHistoryNode(if dxf_name == "ACSH_BOX_CLASS" {
-                    SolidHistoryOperation::Box(value)
+                    SolidHistoryOperation::Box(Box::new(value))
                 } else {
-                    SolidHistoryOperation::Wedge(value)
+                    SolidHistoryOperation::Wedge(Box::new(value))
                 })
             }
             "ACSH_SPHERE_CLASS" => {
                 let section = "AcDbShSphere";
                 DynamicBlockData::SolidHistoryNode(SolidHistoryOperation::Sphere(
-                    SolidHistorySphere {
+                    Box::new(SolidHistorySphere {
                         base: dynamic_dxf_history_base(&fields),
                         operation_major: fields.i32(section, 90),
                         operation_minor: fields.i32(section, 91),
                         radius: fields.f64(section, 40),
-                    },
+                    }),
                 ))
             }
             "ACSH_CYLINDER_CLASS" => {
                 let section = "AcDbShCylinder";
                 DynamicBlockData::SolidHistoryNode(SolidHistoryOperation::Cylinder(
-                    SolidHistoryCylinder {
+                    Box::new(SolidHistoryCylinder {
                         base: dynamic_dxf_history_base(&fields),
                         operation_major: fields.i32(section, 90),
                         operation_minor: fields.i32(section, 91),
@@ -4500,7 +4500,7 @@ impl<'a> SectionReader<'a> {
                         major_radius: fields.f64(section, 41),
                         minor_radius: fields.f64(section, 42),
                         x_radius: fields.f64(section, 43),
-                    },
+                    }),
                 ))
             }
             "ACSH_CONE_CLASS" => {
@@ -4511,7 +4511,7 @@ impl<'a> SectionReader<'a> {
                 } else {
                     "AcDbShCone"
                 };
-                DynamicBlockData::SolidHistoryNode(SolidHistoryOperation::Cone(SolidHistoryCone {
+                DynamicBlockData::SolidHistoryNode(SolidHistoryOperation::Cone(Box::new(SolidHistoryCone {
                     base: dynamic_dxf_history_base(&fields),
                     operation_major: fields.i32(section, 90),
                     operation_minor: fields.i32(section, 91),
@@ -4519,12 +4519,12 @@ impl<'a> SectionReader<'a> {
                     base_x_radius: fields.f64(section, 41),
                     base_y_radius: fields.f64(section, 42),
                     top_radius: fields.f64(section, 43),
-                }))
+                })))
             }
             "ACSH_PYRAMID_CLASS" => {
                 let section = "AcDbShPyramid";
                 DynamicBlockData::SolidHistoryNode(SolidHistoryOperation::Pyramid(
-                    SolidHistoryPyramid {
+                    Box::new(SolidHistoryPyramid {
                         base: dynamic_dxf_history_base(&fields),
                         operation_major: fields.i32(section, 90),
                         operation_minor: fields.i32(section, 91),
@@ -4532,38 +4532,38 @@ impl<'a> SectionReader<'a> {
                         sides: fields.i32(section, 92),
                         radius: fields.f64(section, 41),
                         top_radius: fields.f64(section, 42),
-                    },
+                    }),
                 ))
             }
             "ACSH_TORUS_CLASS" => {
                 let section = "AcDbShTorus";
                 DynamicBlockData::SolidHistoryNode(SolidHistoryOperation::Torus(
-                    SolidHistoryTorus {
+                    Box::new(SolidHistoryTorus {
                         base: dynamic_dxf_history_base(&fields),
                         operation_major: fields.i32(section, 90),
                         operation_minor: fields.i32(section, 91),
                         major_radius: fields.f64(section, 40),
                         minor_radius: fields.f64(section, 41),
-                    },
+                    }),
                 ))
             }
             "ACSH_BOOLEAN_CLASS" => {
                 let section = "AcDbShBoolean";
                 DynamicBlockData::SolidHistoryNode(SolidHistoryOperation::Boolean(
-                    SolidHistoryBoolean {
+                    Box::new(SolidHistoryBoolean {
                         base: dynamic_dxf_history_base(&fields),
                         operation_major: fields.i32(section, 90),
                         operation_minor: fields.i32(section, 91),
                         operation: fields.i16(section, 280).clamp(0, 255) as u8,
                         first_operand: fields.i32(section, 92),
                         second_operand: fields.i32(section, 93),
-                    },
+                    }),
                 ))
             }
             "ACSH_CHAMFER_CLASS" => {
                 let section = "AcDbShChamfer";
                 DynamicBlockData::SolidHistoryNode(SolidHistoryOperation::Chamfer(
-                    SolidHistoryChamfer {
+                    Box::new(SolidHistoryChamfer {
                         base: dynamic_dxf_history_base(&fields),
                         operation_major: fields.i32(section, 90),
                         operation_minor: fields.i32(section, 91),
@@ -4576,13 +4576,13 @@ impl<'a> SectionReader<'a> {
                             .filter_map(|value| value.parse().ok())
                             .collect(),
                         base_face: fields.i32(section, 95),
-                    },
+                    }),
                 ))
             }
             "ACSH_FILLET_CLASS" => {
                 let section = "AcDbShFillet";
                 DynamicBlockData::SolidHistoryNode(SolidHistoryOperation::Fillet(
-                    SolidHistoryFillet {
+                    Box::new(SolidHistoryFillet {
                         base: dynamic_dxf_history_base(&fields),
                         operation_major: fields.i32(section, 90),
                         operation_minor: fields.i32(section, 91),
@@ -4607,7 +4607,7 @@ impl<'a> SectionReader<'a> {
                             .into_iter()
                             .filter_map(|value| value.trim().parse().ok())
                             .collect(),
-                    },
+                    }),
                 ))
             }
             "ACSH_BREP_CLASS" => {
@@ -4633,18 +4633,18 @@ impl<'a> SectionReader<'a> {
                     text = AcisData::decode_sat_binary(&text);
                 }
                 acis_data.sat_data = AcisData::strip_sat_terminator(&text);
-                DynamicBlockData::SolidHistoryNode(SolidHistoryOperation::Brep(SolidHistoryBrep {
+                DynamicBlockData::SolidHistoryNode(SolidHistoryOperation::Brep(Box::new(SolidHistoryBrep {
                     base: dynamic_dxf_history_base(&fields),
                     operation_major: fields.i32(section, 90),
                     operation_minor: fields.i32(section, 91),
                     acis_data,
-                }))
+                })))
             }
             "ACSH_SWEEP_CLASS" => DynamicBlockData::SolidHistoryNode(SolidHistoryOperation::Sweep(
-                dynamic_dxf_history_sweep(&fields, dxf_version),
+                Box::new(dynamic_dxf_history_sweep(&fields, dxf_version)),
             )),
             "ACSH_EXTRUSION_CLASS" => DynamicBlockData::SolidHistoryNode(
-                SolidHistoryOperation::Extrusion(dynamic_dxf_history_sweep(&fields, dxf_version)),
+                SolidHistoryOperation::Extrusion(Box::new(dynamic_dxf_history_sweep(&fields, dxf_version))),
             ),
             "ACSH_LOFT_CLASS" => {
                 let section = "AcDbShLoft";
@@ -4694,7 +4694,7 @@ impl<'a> SectionReader<'a> {
                 for (index, flag) in flags.iter_mut().enumerate() {
                     *flag = fields.bool(section, 290 + index as i32);
                 }
-                DynamicBlockData::SolidHistoryNode(SolidHistoryOperation::Loft(SolidHistoryLoft {
+                DynamicBlockData::SolidHistoryNode(SolidHistoryOperation::Loft(Box::new(SolidHistoryLoft {
                     base: dynamic_dxf_history_base(&fields),
                     operation_major: fields.i32(section, 90),
                     operation_minor: fields.i32(section, 91),
@@ -4715,7 +4715,7 @@ impl<'a> SectionReader<'a> {
                         }
                     },
                     ..Default::default()
-                }))
+                })))
             }
             "ACSH_REVOLVE_CLASS" => {
                 let section = "AcDbShRevolve";
@@ -4741,7 +4741,7 @@ impl<'a> SectionReader<'a> {
                     dxf_version,
                 );
                 DynamicBlockData::SolidHistoryNode(SolidHistoryOperation::Revolve(
-                    SolidHistoryRevolve {
+                    Box::new(SolidHistoryRevolve {
                         base: dynamic_dxf_history_base(&fields),
                         operation_major: values_90
                             .first()
@@ -4759,7 +4759,7 @@ impl<'a> SectionReader<'a> {
                         flag_290: fields.bool(section, 290),
                         close_to_axis: fields.bool(section, 291),
                         sweep_entity,
-                    },
+                    }),
                 ))
             }
             "ACDB_BLOCKREPRESENTATION_DATA" => {
@@ -4782,45 +4782,45 @@ impl<'a> SectionReader<'a> {
                     expression: fields.text("AcDbBlockGripExpr", 300),
                 })
             }
-            "BLOCKALIGNMENTGRIP" => DynamicBlockData::AlignmentGrip(BlockOrientedGrip {
+            "BLOCKALIGNMENTGRIP" => DynamicBlockData::AlignmentGrip(Box::new(BlockOrientedGrip {
                 grip: dynamic_dxf_grip(&fields),
                 orientation: fields.vector_140("AcDbBlockAlignmentGrip"),
-            }),
-            "BLOCKFLIPGRIP" => DynamicBlockData::FlipGrip(BlockFlipGrip {
+            })),
+            "BLOCKFLIPGRIP" => DynamicBlockData::FlipGrip(Box::new(BlockFlipGrip {
                 grip: dynamic_dxf_grip(&fields),
                 combined_state: fields.i32("AcDbBlockFlipGrip", 93),
                 orientation: fields.vector_140("AcDbBlockFlipGrip"),
-            }),
-            "BLOCKLINEARGRIP" => DynamicBlockData::LinearGrip(BlockOrientedGrip {
+            })),
+            "BLOCKLINEARGRIP" => DynamicBlockData::LinearGrip(Box::new(BlockOrientedGrip {
                 grip: dynamic_dxf_grip(&fields),
                 orientation: fields.vector_140("AcDbBlockLinearGrip"),
-            }),
+            })),
             "BLOCKLOOKUPGRIP" => DynamicBlockData::LookupGrip(dynamic_dxf_grip(&fields)),
             "BLOCKPOLARGRIP" => DynamicBlockData::PolarGrip(dynamic_dxf_grip(&fields)),
             "BLOCKROTATIONGRIP" => DynamicBlockData::RotationGrip(dynamic_dxf_grip(&fields)),
             "BLOCKVISIBILITYGRIP" => DynamicBlockData::VisibilityGrip(dynamic_dxf_grip(&fields)),
             "BLOCKXYGRIP" => DynamicBlockData::XYGrip(dynamic_dxf_grip(&fields)),
-            "BLOCKPROPERTIESTABLE" => DynamicBlockData::PropertiesTable(BlockPropertiesTable {
+            "BLOCKPROPERTIESTABLE" => DynamicBlockData::PropertiesTable(Box::new(BlockPropertiesTable {
                 parameter: dynamic_dxf_one_point(&fields),
                 fields: fields.properties_table_fields("AcDbBlockPropertiesTable"),
-            }),
+            })),
             "BLOCKPROPERTIESTABLEGRIP" => {
                 DynamicBlockData::PropertiesTableGrip(dynamic_dxf_grip(&fields))
             }
             "BLOCKALIGNMENTPARAMETER" => {
-                DynamicBlockData::AlignmentParameter(BlockAlignmentParameter {
+                DynamicBlockData::AlignmentParameter(Box::new(BlockAlignmentParameter {
                     parameter: dynamic_dxf_two_point(&fields),
                     align_perpendicular: fields.bool("AcDbBlockAlignmentParameter", 280),
-                })
+                }))
             }
             "BLOCKBASEPOINTPARAMETER" => {
-                DynamicBlockData::BasePointParameter(BlockBasePointParameter {
+                DynamicBlockData::BasePointParameter(Box::new(BlockBasePointParameter {
                     parameter: dynamic_dxf_one_point(&fields),
                     point: fields.point("AcDbBlockBasepointParameter", 1011),
                     base_point: fields.point("AcDbBlockBasepointParameter", 1012),
-                })
+                }))
             }
-            "BLOCKFLIPPARAMETER" => DynamicBlockData::FlipParameter(BlockFlipParameter {
+            "BLOCKFLIPPARAMETER" => DynamicBlockData::FlipParameter(Box::new(BlockFlipParameter {
                 parameter: dynamic_dxf_two_point(&fields),
                 flip_label: fields.text("AcDbBlockFlipParameter", 305),
                 flip_label_description: fields.text("AcDbBlockFlipParameter", 306),
@@ -4829,32 +4829,32 @@ impl<'a> SectionReader<'a> {
                 definition_label_point: fields.point("AcDbBlockFlipParameter", 1012),
                 flags_96: fields.i32("AcDbBlockFlipParameter", 96),
                 tooltip: fields.text("AcDbBlockFlipParameter", 309),
-            }),
+            })),
             "BLOCKLINEARPARAMETER" => {
                 let section = "AcDbBlockLinearParameter";
-                DynamicBlockData::LinearParameter(BlockLinearParameter {
+                DynamicBlockData::LinearParameter(Box::new(BlockLinearParameter {
                     parameter: dynamic_dxf_two_point(&fields),
                     distance_name: fields.text(section, 305),
                     distance_description: fields.text(section, 306),
                     distance: fields.f64(section, 140),
                     value_set: dynamic_dxf_value_set(&fields, section, 96, 141, 307),
-                })
+                }))
             }
-            "BLOCKLOOKUPPARAMETER" => DynamicBlockData::LookupParameter(BlockLookupParameter {
+            "BLOCKLOOKUPPARAMETER" => DynamicBlockData::LookupParameter(Box::new(BlockLookupParameter {
                 parameter: dynamic_dxf_one_point(&fields),
                 index: fields.i32("AcDbBlockLookupParameter", 94),
                 lookup_name: fields.text("AcDbBlockLookupParameter", 303),
                 lookup_description: fields.text("AcDbBlockLookupParameter", 304),
-            }),
-            "BLOCKPOINTPARAMETER" => DynamicBlockData::PointParameter(BlockPointParameter {
+            })),
+            "BLOCKPOINTPARAMETER" => DynamicBlockData::PointParameter(Box::new(BlockPointParameter {
                 parameter: dynamic_dxf_one_point(&fields),
                 position_name: fields.text("AcDbBlockPointParameter", 303),
                 position_description: fields.text("AcDbBlockPointParameter", 304),
                 definition_label_point: fields.point("AcDbBlockPointParameter", 1011),
-            }),
+            })),
             "BLOCKPOLARPARAMETER" => {
                 let section = "AcDbBlockPolarParameter";
-                DynamicBlockData::PolarParameter(BlockPolarParameter {
+                DynamicBlockData::PolarParameter(Box::new(BlockPolarParameter {
                     parameter: dynamic_dxf_two_point(&fields),
                     distance_name: fields.text(section, 305),
                     distance_description: fields.text(section, 306),
@@ -4863,22 +4863,22 @@ impl<'a> SectionReader<'a> {
                     offset: fields.f64(section, 140),
                     distance_value_set: dynamic_dxf_value_set(&fields, section, 96, 141, 309),
                     angle_value_set: dynamic_dxf_value_set(&fields, section, 97, 145, 410),
-                })
+                }))
             }
             "BLOCKROTATIONPARAMETER" => {
                 let section = "AcDbBlockRotationParameter";
-                DynamicBlockData::RotationParameter(BlockRotationParameter {
+                DynamicBlockData::RotationParameter(Box::new(BlockRotationParameter {
                     parameter: dynamic_dxf_two_point(&fields),
                     definition_base_angle_point: fields.point(section, 1011),
                     angle_name: fields.text(section, 305),
                     angle_description: fields.text(section, 306),
                     angle: fields.f64(section, 140),
                     value_set: dynamic_dxf_value_set(&fields, section, 96, 141, 307),
-                })
+                }))
             }
             "BLOCKXYPARAMETER" => {
                 let section = "AcDbBlockXYParameter";
-                DynamicBlockData::XYParameter(BlockXYParameter {
+                DynamicBlockData::XYParameter(Box::new(BlockXYParameter {
                     parameter: dynamic_dxf_two_point(&fields),
                     y_label: fields.text(section, 305),
                     x_label: fields.text(section, 306),
@@ -4888,7 +4888,7 @@ impl<'a> SectionReader<'a> {
                     y_value: fields.f64(section, 140),
                     x_value_set: dynamic_dxf_value_set(&fields, section, 96, 142, 410),
                     y_value_set: dynamic_dxf_value_set(&fields, section, 97, 146, 309),
-                })
+                }))
             }
             "BLOCKUSERPARAMETER" => {
                 let section = "AcDbBlockUserParameter";
@@ -4901,7 +4901,7 @@ impl<'a> SectionReader<'a> {
                     70 => BlockEvalValue::Short(fields.i16(section, 70)),
                     _ => BlockEvalValue::None,
                 };
-                DynamicBlockData::UserParameter(BlockUserParameter {
+                DynamicBlockData::UserParameter(Box::new(BlockUserParameter {
                     parameter: dynamic_dxf_one_point(&fields),
                     flags: fields.i16(section, 90),
                     associated_variable: fields.handle(section, 330),
@@ -4909,11 +4909,11 @@ impl<'a> SectionReader<'a> {
                     value_code,
                     value: eval_value,
                     value_type: fields.i16(section, 170),
-                })
+                }))
             }
             "BLOCKANGULARCONSTRAINTPARAMETER" => {
                 let section = "AcDbBlockAngularConstraintParameter";
-                DynamicBlockData::AngularConstraintParameter(BlockAngularConstraintParameter {
+                DynamicBlockData::AngularConstraintParameter(Box::new(BlockAngularConstraintParameter {
                     constraint: dynamic_dxf_constraint(&fields),
                     center_point: fields.point(section, 1011),
                     end_point: fields.point(section, 1012),
@@ -4922,7 +4922,7 @@ impl<'a> SectionReader<'a> {
                     angle: fields.f64(section, 140),
                     orientation_on_both_grips: fields.bool(section, 280),
                     value_set: dynamic_dxf_value_set(&fields, section, 96, 128, 307),
-                })
+                }))
             }
             "BLOCKDIAMETRICCONSTRAINTPARAMETER" | "BLOCKRADIALCONSTRAINTPARAMETER" => {
                 let section = if dxf_name == "BLOCKDIAMETRICCONSTRAINTPARAMETER" {
@@ -4938,24 +4938,24 @@ impl<'a> SectionReader<'a> {
                     value_set: dynamic_dxf_value_set(&fields, section, 96, 128, 307),
                 };
                 if dxf_name == "BLOCKDIAMETRICCONSTRAINTPARAMETER" {
-                    DynamicBlockData::DiametricConstraintParameter(value)
+                    DynamicBlockData::DiametricConstraintParameter(Box::new(value))
                 } else {
-                    DynamicBlockData::RadialConstraintParameter(value)
+                    DynamicBlockData::RadialConstraintParameter(Box::new(value))
                 }
             }
             "BLOCKALIGNEDCONSTRAINTPARAMETER" => {
-                DynamicBlockData::AlignedConstraintParameter(dynamic_dxf_linear_constraint(&fields))
+                DynamicBlockData::AlignedConstraintParameter(Box::new(dynamic_dxf_linear_constraint(&fields)))
             }
             "BLOCKLINEARCONSTRAINTPARAMETER" => {
-                DynamicBlockData::LinearConstraintParameter(dynamic_dxf_linear_constraint(&fields))
+                DynamicBlockData::LinearConstraintParameter(Box::new(dynamic_dxf_linear_constraint(&fields)))
             }
             "BLOCKHORIZONTALCONSTRAINTPARAMETER" => {
-                DynamicBlockData::HorizontalConstraintParameter(dynamic_dxf_linear_constraint(
+                DynamicBlockData::HorizontalConstraintParameter(Box::new(dynamic_dxf_linear_constraint(
                     &fields,
-                ))
+                )))
             }
             "BLOCKVERTICALCONSTRAINTPARAMETER" => DynamicBlockData::VerticalConstraintParameter(
-                dynamic_dxf_linear_constraint(&fields),
+                Box::new(dynamic_dxf_linear_constraint(&fields)),
             ),
             "ACDBBLOCKPARAMDEPENDENCYBODY" | "BLOCKPARAMDEPENDENCYBODY" => {
                 DynamicBlockData::ParameterDependencyBody(BlockParameterDependencyBody {
@@ -4968,7 +4968,7 @@ impl<'a> SectionReader<'a> {
             "BLOCKMOVEACTION" => {
                 let section = "AcDbBlockMoveAction";
                 let connections = dynamic_dxf_sequential_connections(&fields, section, 92, 301, 2);
-                DynamicBlockData::MoveAction(BlockMoveAction {
+                DynamicBlockData::MoveAction(Box::new(BlockMoveAction {
                     action: dynamic_dxf_action(&fields),
                     connections: [
                         connections.first().cloned().unwrap_or_default(),
@@ -4979,17 +4979,17 @@ impl<'a> SectionReader<'a> {
                         angle_offset: fields.f64(section, 141),
                         flags: fields.i32(section, 280) as u8,
                     },
-                })
+                }))
             }
             "BLOCKFLIPACTION" => {
                 let section = "AcDbBlockFlipAction";
                 let values = dynamic_dxf_sequential_connections(&fields, section, 92, 301, 4);
-                DynamicBlockData::FlipAction(BlockFlipAction {
+                DynamicBlockData::FlipAction(Box::new(BlockFlipAction {
                     action: dynamic_dxf_action(&fields),
                     connections: std::array::from_fn(|index| {
                         values.get(index).cloned().unwrap_or_default()
                     }),
-                })
+                }))
             }
             "BLOCKROTATEACTION" | "BLOCKSCALEACTION" => {
                 let section = if dxf_name == "BLOCKROTATEACTION" {
@@ -5013,22 +5013,22 @@ impl<'a> SectionReader<'a> {
                     dwg_tail_byte: 0,
                 };
                 if dxf_name == "BLOCKROTATEACTION" {
-                    DynamicBlockData::RotateAction(value)
+                    DynamicBlockData::RotateAction(Box::new(value))
                 } else {
-                    DynamicBlockData::ScaleAction(value)
+                    DynamicBlockData::ScaleAction(Box::new(value))
                 }
             }
             "BLOCKARRAYACTION" => {
                 let section = "AcDbBlockArrayAction";
                 let values = dynamic_dxf_sequential_connections(&fields, section, 92, 301, 4);
-                DynamicBlockData::ArrayAction(BlockArrayAction {
+                DynamicBlockData::ArrayAction(Box::new(BlockArrayAction {
                     action: dynamic_dxf_action(&fields),
                     connections: std::array::from_fn(|index| {
                         values.get(index).cloned().unwrap_or_default()
                     }),
                     column_offset: fields.f64(section, 141),
                     row_offset: fields.f64(section, 140),
-                })
+                }))
             }
             "BLOCKLOOKUPACTION" => {
                 let section = "AcDbBlockLookupAction";
@@ -5070,7 +5070,7 @@ impl<'a> SectionReader<'a> {
                             != 0,
                     })
                     .collect();
-                DynamicBlockData::LookupAction(BlockLookupAction {
+                DynamicBlockData::LookupAction(Box::new(BlockLookupAction {
                     action: dynamic_dxf_action(&fields),
                     row_count,
                     column_count,
@@ -5082,7 +5082,7 @@ impl<'a> SectionReader<'a> {
                         .collect(),
                     columns,
                     flag_280: fields.bool(section, 280),
-                })
+                }))
             }
             "BLOCKSTRETCHACTION" => {
                 let section = "AcDbBlockStretchAction";
@@ -5139,7 +5139,7 @@ impl<'a> SectionReader<'a> {
                         }
                     })
                     .collect();
-                DynamicBlockData::StretchAction(BlockStretchAction {
+                DynamicBlockData::StretchAction(Box::new(BlockStretchAction {
                     action: dynamic_dxf_action(&fields),
                     connections: [
                         connections.first().cloned().unwrap_or_default(),
@@ -5159,7 +5159,7 @@ impl<'a> SectionReader<'a> {
                         angle_offset: fields.f64(section, 141),
                         flags: fields.i32(section, 280) as u8,
                     },
-                })
+                }))
             }
             "BLOCKPOLARSTRETCHACTION" => {
                 let section = "AcDbBlockPolarStretchAction";
@@ -5204,7 +5204,7 @@ impl<'a> SectionReader<'a> {
                         indexes: take_indexes(count),
                     })
                     .collect();
-                DynamicBlockData::PolarStretchAction(BlockPolarStretchAction {
+                DynamicBlockData::PolarStretchAction(Box::new(BlockPolarStretchAction {
                     action: dynamic_dxf_action(&fields),
                     connections: std::array::from_fn(|index| {
                         connections.get(index).cloned().unwrap_or_default()
@@ -5226,7 +5226,7 @@ impl<'a> SectionReader<'a> {
                     distance_multiplier: fields.f64(section, 141),
                     angle_offset: fields.f64(section, 140),
                     extra: Vec::new(),
-                })
+                }))
             }
             "BLOCKVISIBILITYPARAMETER" => {
                 let one = dynamic_dxf_one_point(&fields);
@@ -5276,7 +5276,7 @@ impl<'a> SectionReader<'a> {
                         }
                     })
                     .collect();
-                DynamicBlockData::VisibilityParameter(BlockVisibilityParameter {
+                DynamicBlockData::VisibilityParameter(Box::new(BlockVisibilityParameter {
                     handle: object.handle,
                     owner: object.owner,
                     eval_parent_id: one.parameter.element.eval.parent_id,
@@ -5309,7 +5309,7 @@ impl<'a> SectionReader<'a> {
                     unknown_bool: fields.bool(section, 91),
                     all_blocks,
                     states,
-                })
+                }))
             }
             "ACAD_EVALUATION_GRAPH" => {
                 let entries = fields
@@ -5899,9 +5899,9 @@ impl<'a> SectionReader<'a> {
                 for value in fields.strings(section, 310) {
                     append_hex_bytes(&mut data, &value);
                 }
-                ClassObjectData::VbaProject(VbaProject {
+                ClassObjectData::VbaProject(Box::new(VbaProject {
                     storage: crate::compound_file::StructuredStoragePayload::decode(&data),
-                })
+                }))
             }
             "SECTION_MANAGER" => {
                 let section = "AcDbSectionManager";
@@ -6005,7 +6005,7 @@ impl<'a> SectionReader<'a> {
             "MENTALRAYRENDERSETTINGS" => {
                 let base = class_dxf_render_settings(&mut fields, false, version);
                 let section = "AcDbMentalRayRenderSettings";
-                ClassObjectData::MentalRayRenderSettings(MentalRayRenderSettings {
+                ClassObjectData::MentalRayRenderSettings(Box::new(MentalRayRenderSettings {
                     base,
                     version: fields.i32(section, 90),
                     sampling_min: fields.i32(section, 90),
@@ -6061,7 +6061,7 @@ impl<'a> SectionReader<'a> {
                     memory_limit: fields.i32(section, 90),
                     diagnostics_samples_mode: fields.bool(section, 290),
                     energy_multiplier: fields.f64(section, 40),
-                })
+                }))
             }
             "RAPIDRTRENDERSETTINGS" => {
                 let section = "AcDbRapidRTRenderSettings";
@@ -6150,7 +6150,7 @@ impl<'a> SectionReader<'a> {
             }
             "RENDERENTRY" => {
                 let section = "AcDbRenderEntry";
-                ClassObjectData::RenderEntry(RenderEntry {
+                ClassObjectData::RenderEntry(Box::new(RenderEntry {
                     class_version: fields.i32(section, 90),
                     image_filename: fields.string(section, 1),
                     preset_name: fields.string(section, 1),
@@ -6177,7 +6177,7 @@ impl<'a> SectionReader<'a> {
                     light_count: fields.i32(section, 90),
                     triangle_count: fields.i32(section, 90),
                     display_index: fields.i32(section, 90),
-                })
+                }))
             }
             "RENDERENVIRONMENT" => {
                 let section = "AcDbRenderEnvironment";
@@ -6350,7 +6350,7 @@ impl<'a> SectionReader<'a> {
                 for _ in 0..fields.i32(section, 91).max(0).min(10_000) {
                     hours.push(fields.bool(section, 290));
                 }
-                ClassObjectData::SunStudy(SunStudy {
+                ClassObjectData::SunStudy(Box::new(SunStudy {
                     class_version,
                     setup_name,
                     description,
@@ -6376,7 +6376,7 @@ impl<'a> SectionReader<'a> {
                     view: fields.handle(section, 341),
                     visual_style: fields.handle(section, 342),
                     text_style: fields.handle(section, 343),
-                })
+                }))
             }
             "DATATABLE" | "ACDBDATATABLE" => {
                 let section = "AcDbDataTable";
@@ -6449,7 +6449,7 @@ impl<'a> SectionReader<'a> {
                         value: fields.string(section, 304),
                     });
                 }
-                ClassObjectData::DataLink(DataLink {
+                ClassObjectData::DataLink(Box::new(DataLink {
                     data_adapter,
                     description,
                     tooltip,
@@ -6470,7 +6470,7 @@ impl<'a> SectionReader<'a> {
                     custom_data,
                     data_map: table_content::data_map_from_pairs(&fields.ordered),
                     hard_owner: fields.handle(section, 360),
-                })
+                }))
             }
             "ACDBPERSSUBENTMANAGER" | "PERSUBENTMGR" => {
                 let section = "AcDbPersSubentManager";
@@ -6545,7 +6545,7 @@ impl<'a> SectionReader<'a> {
                 let view_label_alignment = fields.i32(section, 90);
                 let view_label_pattern = fields.string(section, 300);
                 let _connection_group = fields.i16(section, 71);
-                ClassObjectData::DetailViewStyle(ClassDetailViewStyle {
+                ClassObjectData::DetailViewStyle(Box::new(ClassDetailViewStyle {
                     base,
                     class_version: fields.i16(section, 70),
                     flags,
@@ -6575,7 +6575,7 @@ impl<'a> SectionReader<'a> {
                     border_lineweight: fields.i32(section, 90),
                     border_color: Color::from_index(fields.i16(section, 62)),
                     model_edge: fields.i16(section, 280) as u8,
-                })
+                }))
             }
             "ACDBSECTIONVIEWSTYLE" | "SECTIONVIEWSTYLE" => {
                 let base_section = "AcDbModelDocViewStyle";
@@ -6630,7 +6630,7 @@ impl<'a> SectionReader<'a> {
                 for _ in 0..fields.i32(section, 90).max(0).min(100_000) {
                     hatch_angles.push(fields.f64(section, 40));
                 }
-                ClassObjectData::SectionViewStyle(ClassSectionViewStyle {
+                ClassObjectData::SectionViewStyle(Box::new(ClassSectionViewStyle {
                     base,
                     class_version: fields.i16(section, 70),
                     flags,
@@ -6669,7 +6669,7 @@ impl<'a> SectionReader<'a> {
                     arrow_position,
                     end_line_overshoot,
                     hatch_angles,
-                })
+                }))
             }
             "ACMECOMMANDHISTORY" => {
                 ClassObjectData::AcMeCommandHistory(AcMeCommandHistory::default())
@@ -6757,7 +6757,7 @@ impl<'a> SectionReader<'a> {
                     None
                 };
                 let style = fields.handle(section, 340);
-                ClassObjectData::ViewRep(ViewRep {
+                ClassObjectData::ViewRep(Box::new(ViewRep {
                     header_values,
                     name,
                     scale,
@@ -6800,7 +6800,7 @@ impl<'a> SectionReader<'a> {
                     has_block_path,
                     block_path,
                     style,
-                })
+                }))
             }
             "ACDBVIEWREPMODELSPACESOURCE" => {
                 let section = "AcDbViewRepModelSpaceSource";
@@ -6827,7 +6827,7 @@ impl<'a> SectionReader<'a> {
                 for item in &mut data4 {
                     *item = fields.i32(section, 280) as u8;
                 }
-                ClassObjectData::ViewRepModelSpaceSource(ViewRepModelSpaceSource {
+                ClassObjectData::ViewRepModelSpaceSource(Box::new(ViewRepModelSpaceSource {
                     enabled,
                     header_values,
                     transform,
@@ -6843,7 +6843,7 @@ impl<'a> SectionReader<'a> {
                     references: [fields.handle(section, 330), fields.handle(section, 330)],
                     tail_values: [fields.i32(section, 90), fields.i32(section, 90)],
                     orientation: fields.handle(section, 350),
-                })
+                }))
             }
             "ACDBVIEWREPSOURCEMGR" => {
                 let section = "AcDbViewRepSourceMgr";
@@ -6928,7 +6928,7 @@ impl<'a> SectionReader<'a> {
                         }
                         "LAYOUT" => {
                             if let Some(obj) = self.read_layout()? {
-                                document.objects.insert(obj.handle, ObjectType::Layout(obj));
+                                document.objects.insert(obj.handle, ObjectType::Layout(Box::new(obj)));
                             }
                         }
                         "XRECORD" => {
@@ -6974,35 +6974,35 @@ impl<'a> SectionReader<'a> {
                             if let Some(obj) = self.read_multileader_style()? {
                                 document
                                     .objects
-                                    .insert(obj.handle, ObjectType::MultiLeaderStyle(obj));
+                                    .insert(obj.handle, ObjectType::MultiLeaderStyle(Box::new(obj)));
                             }
                         }
                         "PLOTSETTINGS" => {
                             if let Some(obj) = self.read_plot_settings()? {
                                 document
                                     .objects
-                                    .insert(obj.handle, ObjectType::PlotSettings(obj));
+                                    .insert(obj.handle, ObjectType::PlotSettings(Box::new(obj)));
                             }
                         }
                         "TABLESTYLE" => {
                             if let Some(obj) = self.read_table_style()? {
                                 document
                                     .objects
-                                    .insert(obj.handle, ObjectType::TableStyle(obj));
+                                    .insert(obj.handle, ObjectType::TableStyle(Box::new(obj)));
                             }
                         }
                         "TABLECONTENT" => {
                             if let Some(obj) = self.read_table_content_object_typed_dxf()? {
                                 document
                                     .objects
-                                    .insert(obj.common.handle, ObjectType::TableContent(obj));
+                                    .insert(obj.common.handle, ObjectType::TableContent(Box::new(obj)));
                             }
                         }
                         "TABLETEMPLATE" => {
                             if let Some(obj) = self.read_table_content_object_typed_dxf()? {
                                 document
                                     .objects
-                                    .insert(obj.common.handle, ObjectType::TableTemplate(obj));
+                                    .insert(obj.common.handle, ObjectType::TableTemplate(Box::new(obj)));
                             }
                         }
                         "SCALE" => {
@@ -7035,7 +7035,7 @@ impl<'a> SectionReader<'a> {
                             if let Some(obj) = self.read_material()? {
                                 document
                                     .objects
-                                    .insert(obj.handle, ObjectType::Material(obj));
+                                    .insert(obj.handle, ObjectType::Material(Box::new(obj)));
                             }
                         }
                         "IMAGEDEF_REACTOR" => {
@@ -7049,7 +7049,7 @@ impl<'a> SectionReader<'a> {
                             let obj = self.read_geodata()?;
                             document
                                 .objects
-                                .insert(obj.handle, ObjectType::GeoData(obj));
+                                .insert(obj.handle, ObjectType::GeoData(Box::new(obj)));
                         }
                         "BREAKDATA"
                         | "BREAKPOINTREF"
@@ -7075,7 +7075,7 @@ impl<'a> SectionReader<'a> {
                             if let Some(obj) = self.read_spatial_filter()? {
                                 document
                                     .objects
-                                    .insert(obj.handle, ObjectType::SpatialFilter(obj));
+                                    .insert(obj.handle, ObjectType::SpatialFilter(Box::new(obj)));
                             }
                         }
                         "RASTERVARIABLES" => {
@@ -7125,7 +7125,7 @@ impl<'a> SectionReader<'a> {
                                     objects: obj.referenced_objects.clone(),
                                 },
                             );
-                            document.objects.insert(obj.handle, ObjectType::Field(obj));
+                            document.objects.insert(obj.handle, ObjectType::Field(Box::new(obj)));
                         }
                         "FIELDLIST" | "ACDBFIELDLIST" => {
                             let obj = self.read_field_list_dxf()?;
@@ -7148,7 +7148,7 @@ impl<'a> SectionReader<'a> {
                                 }
                                 document
                                     .block_visibility_params
-                                    .insert(parameter.handle, parameter.clone());
+                                    .insert(parameter.handle, (**parameter).clone());
                                 document.objects.insert(
                                     parameter.handle,
                                     ObjectType::BlockVisibilityParameter(parameter.clone()),
@@ -7183,7 +7183,7 @@ impl<'a> SectionReader<'a> {
                             }
                             document
                                 .objects
-                                .insert(object.handle, ObjectType::ObjectContextData(object));
+                                .insert(object.handle, ObjectType::ObjectContextData(Box::new(object)));
                         }
                         name if is_associative_object_name(name) => {
                             let object = self.read_associative_object_dxf(
@@ -7234,7 +7234,7 @@ impl<'a> SectionReader<'a> {
                                 crate::objects::semantic_property::decode_registered_class_envelope(
                                     &object.payload,
                                 ) {
-                                ObjectType::RegisteredClass(RegisteredClassObject {
+                                ObjectType::RegisteredClass(Box::new(RegisteredClassObject {
                                     handle: object.handle,
                                     owner: object.owner,
                                     reactors: object.reactors,
@@ -7247,9 +7247,9 @@ impl<'a> SectionReader<'a> {
                                     raw_dwg_data: None,
                                     raw_dwg_handle_bits: 0,
                                     raw_dwg_version: None,
-                                })
+                                }))
                             } else {
-                                ObjectType::ProxyObject(object)
+                                ObjectType::ProxyObject(Box::new(object))
                             };
                             document.objects.insert(handle, object_type);
                         }
@@ -7257,7 +7257,7 @@ impl<'a> SectionReader<'a> {
                             let object = self.read_registered_class_object(name)?;
                             document
                                 .objects
-                                .insert(object.handle, ObjectType::RegisteredClass(object));
+                                .insert(object.handle, ObjectType::RegisteredClass(Box::new(object)));
                         }
                         _ => {
                             let type_name = pair.value_string.clone();
@@ -14367,7 +14367,7 @@ impl<'a> SectionReader<'a> {
         Ok(Some(ExtendedEntity {
             common,
             data: ExtendedEntityData::DynamicBlock(
-                DynamicBlockData::AngularConstraintParameterEntity(value),
+                DynamicBlockData::AngularConstraintParameterEntity(Box::new(value)),
             ),
         }))
     }
@@ -23511,7 +23511,7 @@ mod tests {
         let h = crate::types::Handle::new(0xC1);
         doc.objects.insert(
             h,
-            ObjectType::SpatialFilter(crate::objects::SpatialFilter::new()),
+            ObjectType::SpatialFilter(Box::new(crate::objects::SpatialFilter::new())),
         );
         let bytes = crate::io::dxf::writer::DxfWriter::new(&doc)
             .write_to_vec()
@@ -23604,7 +23604,7 @@ mod tests {
                 [0.0, 0.0, 0.0, 1.0],
             ],
         };
-        doc.objects.insert(h, ObjectType::SpatialFilter(sf));
+        doc.objects.insert(h, ObjectType::SpatialFilter(Box::new(sf)));
 
         let doc2 = roundtrip(doc);
         let Some(ObjectType::SpatialFilter(back)) = doc2.objects.get(&h) else {

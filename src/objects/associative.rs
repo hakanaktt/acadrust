@@ -62,16 +62,16 @@ pub enum AssociativeData {
     #[default]
     Unknown,
     Dependency(AssocDependency),
-    ValueDependency(AssocValueDependency),
-    GeomDependency(AssocGeomDependency),
-    SurfaceActionBody(AssocSurfaceActionBody),
+    ValueDependency(Box<AssocValueDependency>),
+    GeomDependency(Box<AssocGeomDependency>),
+    SurfaceActionBody(Box<AssocSurfaceActionBody>),
     Action(AssocAction),
-    Network(AssocNetwork),
-    AnnotationActionBody(AssocAnnotationActionBody),
+    Network(Box<AssocNetwork>),
+    AnnotationActionBody(Box<AssocAnnotationActionBody>),
     PersSubentManager(AssocPersSubentManager),
     EdgeActionParam(AssocEdgeActionParam),
-    ConstraintGroup(Assoc2dConstraintGroup),
-    Variable(AssocVariable),
+    ConstraintGroup(Box<Assoc2dConstraintGroup>),
+    Variable(Box<AssocVariable>),
     ActionParam(AssocActionParam),
     CompoundActionParam(AssocCompoundActionParam),
     OsnapPointRefActionParam(AssocOsnapPointRefActionParam),
@@ -81,15 +81,15 @@ pub enum AssociativeData {
     DimDependencyBody(AssocDimDependencyBody),
     FaceActionParam(AssocFaceActionParam),
     VertexActionParam(AssocVertexActionParam),
-    AsmBodyActionParam(AssocAsmBodyActionParam),
+    AsmBodyActionParam(Box<AssocAsmBodyActionParam>),
     ArrayParameters(AssocArrayParameters),
-    ArrayActionBody(AssocArrayActionBody),
-    ArrayModifyActionBody(AssocArrayModifyActionBody),
+    ArrayActionBody(Box<AssocArrayActionBody>),
+    ArrayModifyActionBody(Box<AssocArrayModifyActionBody>),
     DimensionAssociation(AssocDimensionAssociation),
     PersSubentManagerStatic(PersSubentManager),
     ViewRepActionBody(AssocViewRepActionBody),
     ViewObjectActionParam(AssocViewObjectActionParam),
-    ViewRepHatchManager(AssocViewRepHatchManager),
+    ViewRepHatchManager(Box<AssocViewRepHatchManager>),
     ViewRepHatchActionParam(AssocViewRepHatchActionParam),
     ViewLabelActionParam(AssocViewLabelActionParam),
     SmartCenterActionBody(AssocSmartCenterActionBody),
@@ -402,10 +402,10 @@ impl AssociativeData {
                 single_dependency: value,
                 ..
             })
-            | Self::AsmBodyActionParam(AssocAsmBodyActionParam {
-                single_dependency: value,
-                ..
-            }) => visit_single_dependency(value, visit),
+            => visit_single_dependency(value, visit),
+            Self::AsmBodyActionParam(param) => {
+                visit_single_dependency(&mut param.single_dependency, visit)
+            }
             Self::ArrayParameters(value) => {
                 visit_array_items(&mut value.items, visit);
             }

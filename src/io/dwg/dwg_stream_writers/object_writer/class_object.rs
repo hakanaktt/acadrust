@@ -1197,7 +1197,7 @@ mod object_data_tests {
             owner: Handle::new(0x7F),
             reactors: vec![Handle::new(0x7F)],
             xdictionary_handle: None,
-            data: ClassObjectData::MentalRayRenderSettings(MentalRayRenderSettings {
+            data: ClassObjectData::MentalRayRenderSettings(Box::new(MentalRayRenderSettings {
                 base: RenderSettings {
                     class_version: 2,
                     name: "Draft".into(),
@@ -1205,7 +1205,7 @@ mod object_data_tests {
                 },
                 version: 2,
                 ..MentalRayRenderSettings::default()
-            }),
+            })),
         };
         let write = |version| {
             let mut document = CadDocument::with_version(version);

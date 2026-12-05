@@ -3130,10 +3130,10 @@ mod tests {
         history.handle = doc.allocate_handle();
         let handle = history.handle;
         history.data = DynamicBlockData::SolidHistoryNode(SolidHistoryOperation::Extrusion(
-            SolidHistorySweep {
+            Box::new(SolidHistorySweep {
                 direction: Vector3::UNIT_Z,
                 ..Default::default()
-            },
+            }),
         ));
         doc.objects
             .insert(handle, ObjectType::DynamicBlock(history));
@@ -4219,7 +4219,7 @@ mod tests {
                 owner,
                 dxf_name: "ASSOC2DCONSTRAINTGROUP".to_string(),
                 cpp_class_name: "AcDbAssoc2dConstraintGroup".to_string(),
-                data: AssociativeData::ConstraintGroup(Assoc2dConstraintGroup {
+                data: AssociativeData::ConstraintGroup(Box::new(Assoc2dConstraintGroup {
                     action: AssocAction {
                         class_version: 2,
                         ..Default::default()
@@ -4244,7 +4244,7 @@ mod tests {
                         },
                     ],
                     ..Default::default()
-                }),
+                })),
                 ..Default::default()
             }),
         );

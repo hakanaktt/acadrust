@@ -41,7 +41,7 @@ fn drawing(name: &str) -> CadDocument {
     material.reflection_map.transform = scaled();
     material.opacity_map.transform = scaled();
     material.bump_map.transform = scaled();
-    doc.objects.insert(handle, ObjectType::Material(material));
+    doc.objects.insert(handle, ObjectType::Material(Box::new(material)));
     if let Some(ObjectType::Dictionary(entries)) = doc.objects.get_mut(&dictionary) {
         entries.add_entry(name, handle);
     }

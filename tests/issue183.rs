@@ -154,10 +154,10 @@ fn document_with_table(
     };
     object.dxf_name = "BLOCKPROPERTIESTABLE".into();
     object.cpp_class_name = "AcDbBlockPropertiesTable".into();
-    object.data = DynamicBlockData::PropertiesTable(BlockPropertiesTable {
+    object.data = DynamicBlockData::PropertiesTable(Box::new(BlockPropertiesTable {
         parameter: Default::default(),
         fields,
-    });
+    }));
 
     let mut class = doc
         .classes

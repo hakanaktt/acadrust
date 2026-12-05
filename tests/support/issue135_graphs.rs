@@ -470,7 +470,7 @@ pub fn document(version: DxfVersion) -> CadDocument {
                 owner: document.header.named_objects_dict_handle,
                 dxf_name: "ASSOC2DCONSTRAINTGROUP".into(),
                 cpp_class_name: "AcDbAssoc2dConstraintGroup".into(),
-                data: AssociativeData::ConstraintGroup(group),
+                data: AssociativeData::ConstraintGroup(Box::new(group)),
                 ..Default::default()
             }),
         );

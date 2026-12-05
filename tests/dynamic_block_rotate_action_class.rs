@@ -35,14 +35,14 @@ fn drawing(version: DxfVersion) -> CadDocument {
     object.handle = handle;
     object.owner = root;
     // Two connections for the base point and one for the angle.
-    object.data = DynamicBlockData::RotateAction(BlockBasePointAction {
+    object.data = DynamicBlockData::RotateAction(Box::new(BlockBasePointAction {
         action: BlockActionWithBasePoint {
             connections: vec![connection("BaseX"), connection("BaseY")],
             ..Default::default()
         },
         connections: vec![connection("Angle")],
         dwg_tail_byte: 0,
-    });
+    }));
     doc.objects.insert(handle, ObjectType::DynamicBlock(object));
     if let Some(ObjectType::Dictionary(named)) = doc.objects.get_mut(&root) {
         named.add_entry("ROTATE", handle);

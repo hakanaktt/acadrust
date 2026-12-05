@@ -155,10 +155,10 @@ fn test_associative_object_header_handles_filtered() {
             xdictionary_handle: Some(dangling),
             dxf_name: "ACDBASSOCVARIABLE".to_string(),
             cpp_class_name: "AcDbAssocVariable".to_string(),
-            data: AssociativeData::Variable(AssocVariable {
+            data: AssociativeData::Variable(Box::new(AssocVariable {
                 name: "gap".to_string(),
                 ..Default::default()
-            }),
+            })),
             ..Default::default()
         }),
     );

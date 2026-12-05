@@ -45,7 +45,7 @@ fn data_map_pairs() -> Vec<(i32, String)> {
 fn link_dxf() -> String {
     let mut document = CadDocument::new();
     let handle = document.allocate_handle();
-    let mut object = ClassObject::new(ClassObjectData::DataLink(DataLink {
+    let mut object = ClassObject::new(ClassObjectData::DataLink(Box::new(DataLink {
         data_adapter: "AcExcel".to_string(),
         description: "Quantities".to_string(),
         connection_string: CONNECTION.to_string(),
@@ -57,7 +57,7 @@ fn link_dxf() -> String {
         day: 1,
         hour: 12,
         ..DataLink::default()
-    }));
+    })));
     object.handle = handle;
     object.owner = document.header.named_objects_dict_handle;
     document
@@ -176,7 +176,7 @@ fn dwg_option_carries_the_data_map_bit_only_with_a_map() {
 }
 
 fn data_link(document: &CadDocument) -> DataLink {
-    document
+    *(document
         .objects
         .values()
         .find_map(|object| match object {
@@ -186,7 +186,7 @@ fn data_link(document: &CadDocument) -> DataLink {
             }) => Some(link.clone()),
             _ => None,
         })
-        .expect("a data link")
+        .expect("a data link"))
 }
 
 /// The groups from `DATAMAP_BEGIN` to `DATAMAP_END` of a written DXF.

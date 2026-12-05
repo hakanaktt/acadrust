@@ -35,12 +35,12 @@ fn document(version: DxfVersion, base: Base) -> (CadDocument, Handle) {
     let (param, dependency) = (held[0], held[1]);
     let mut object = AssociativeObject::new(DXF_NAME, CLASS);
     object.handle = doc.allocate_handle();
-    object.data = AssociativeData::AnnotationActionBody(AssocAnnotationActionBody {
+    object.data = AssociativeData::AnnotationActionBody(Box::new(AssocAnnotationActionBody {
         kind: AssocAnnotationKind::AlignedDimension,
         annotation: base(param, dependency),
         dimension_node: param,
         ..AssocAnnotationActionBody::default()
-    });
+    }));
     let handle = object.handle;
     doc.objects.insert(handle, ObjectType::Associative(object));
     doc.classes.update_defaults();
@@ -77,7 +77,7 @@ fn later(_: Handle, dependency: Handle) -> AssocAnnotationBase {
 fn body(doc: &CadDocument, handle: Handle) -> AssocAnnotationActionBody {
     match doc.objects.get(&handle) {
         Some(ObjectType::Associative(object)) => match &object.data {
-            AssociativeData::AnnotationActionBody(body) => body.clone(),
+            AssociativeData::AnnotationActionBody(body) => *(body.clone()),
             other => panic!("not an annotation action body: {other:?}"),
         },
         other => panic!("no associative object at {handle:?}: {other:?}"),

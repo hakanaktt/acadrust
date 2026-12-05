@@ -51,7 +51,7 @@ fn proxy_entity(doc: &CadDocument, handle: u64) -> ProxyEntityData {
 
 fn proxy_object(doc: &CadDocument, handle: u64) -> ProxyObject {
     match doc.objects.get(&Handle::new(handle)) {
-        Some(ObjectType::ProxyObject(proxy)) => proxy.clone(),
+        Some(ObjectType::ProxyObject(proxy)) => *(proxy.clone()),
         other => panic!("{handle:X}: expected a proxy object, read {other:?}"),
     }
 }

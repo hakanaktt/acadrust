@@ -43,7 +43,7 @@ fn drawing(version: DxfVersion) -> (CadDocument, Handle, Handle) {
     };
     doc.block_visibility_params.insert(parameter, value.clone());
     doc.objects
-        .insert(parameter, ObjectType::BlockVisibilityParameter(value));
+        .insert(parameter, ObjectType::BlockVisibilityParameter(Box::new(value)));
     doc.add_object_reactor(parameter, holder);
     (doc, parameter, holder)
 }

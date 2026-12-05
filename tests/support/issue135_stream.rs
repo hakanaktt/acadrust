@@ -321,7 +321,7 @@ pub fn read_native_group(
     assert!(reader.text_remaining_bits() < 8);
     assert!(reader.handle_remaining_bits() < 8);
     match value {
-        AssociativeData::ConstraintGroup(value) => value,
+        AssociativeData::ConstraintGroup(value) => *(value),
         _ => unreachable!(),
     }
 }

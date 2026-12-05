@@ -192,7 +192,7 @@ fn assoc_variable_keeps_only_the_dependencies_present() {
         .values()
         .filter_map(|object| match object {
             ObjectType::Associative(associative) => match &associative.data {
-                AssociativeData::Variable(variable) => Some(variable),
+                AssociativeData::Variable(variable) => Some(&**variable),
                 _ => None,
             },
             _ => None,

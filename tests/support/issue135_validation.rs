@@ -38,7 +38,7 @@ pub fn constraint_groups(document: &CadDocument) -> ValidationResult<ConstraintG
         match object {
             ObjectType::Associative(value) => {
                 if let AssociativeData::ConstraintGroup(group) = &value.data {
-                    groups.insert(*handle, group.clone());
+                    groups.insert(*handle, (**group).clone());
                 } else if value
                     .cpp_class_name
                     .eq_ignore_ascii_case("AcDbAssoc2dConstraintGroup")

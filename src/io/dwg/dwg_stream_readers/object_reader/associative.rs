@@ -1117,20 +1117,20 @@ pub fn read_associative_data(
     let name = associative_canonical_name(dxf_name);
     let value = match name.as_str() {
         "ASSOCDEPENDENCY" => AssociativeData::Dependency(read_dependency(reader)),
-        "ASSOCVALUEDEPENDENCY" => AssociativeData::ValueDependency(AssocValueDependency {
+        "ASSOCVALUEDEPENDENCY" => AssociativeData::ValueDependency(Box::new(AssocValueDependency {
             dependency: read_dependency(reader),
             class_version: reader.read_bit_long(),
             name: reader.read_variable_text(),
             value: read_eval_variant(reader),
-        }),
+        })),
         "ASSOCGEOMDEPENDENCY" => {
             let dependency = read_dependency(reader);
-            AssociativeData::GeomDependency(AssocGeomDependency {
+            AssociativeData::GeomDependency(Box::new(AssocGeomDependency {
                 dependency,
                 class_version: reader.read_bit_short(),
                 enabled: reader.read_bit(),
                 persistent_subent: read_persistent_subent(reader, version, dxf_version),
-            })
+            }))
         }
         "ASSOCACTION" => AssociativeData::Action(read_action(reader)),
         "ASSOCNETWORK" => {
@@ -1147,62 +1147,62 @@ pub fn read_associative_data(
             }
             let count = reader.read_bit_long();
             let owned_actions = read_handles(reader, count);
-            AssociativeData::Network(AssocNetwork {
+            AssociativeData::Network(Box::new(AssocNetwork {
                 action,
                 network_version,
                 network_action_index,
                 actions,
                 owned_actions,
-            })
+            }))
         }
         name if surface_kind(name).is_some() => AssociativeData::SurfaceActionBody(
-            read_surface_action(reader, version, dxf_version, surface_kind(name).unwrap()),
+            Box::new(read_surface_action(reader, version, dxf_version, surface_kind(name).unwrap())),
         ),
         "ASSOCRESTOREENTITYSTATEACTIONBODY" => {
-            AssociativeData::AnnotationActionBody(read_annotation_action(
+            AssociativeData::AnnotationActionBody(Box::new(read_annotation_action(
                 reader,
                 version,
                 dxf_version,
                 AssocAnnotationKind::RestoreEntityState,
-            ))
+            )))
         }
-        "ASSOCMLEADERACTIONBODY" => AssociativeData::AnnotationActionBody(read_annotation_action(
+        "ASSOCMLEADERACTIONBODY" => AssociativeData::AnnotationActionBody(Box::new(read_annotation_action(
             reader,
             version,
             dxf_version,
             AssocAnnotationKind::MLeader,
-        )),
+        ))),
         "ASSOCALIGNEDDIMACTIONBODY" => {
-            AssociativeData::AnnotationActionBody(read_annotation_action(
+            AssociativeData::AnnotationActionBody(Box::new(read_annotation_action(
                 reader,
                 version,
                 dxf_version,
                 AssocAnnotationKind::AlignedDimension,
-            ))
+            )))
         }
         "ASSOC3POINTANGULARDIMACTIONBODY" => {
-            AssociativeData::AnnotationActionBody(read_annotation_action(
+            AssociativeData::AnnotationActionBody(Box::new(read_annotation_action(
                 reader,
                 version,
                 dxf_version,
                 AssocAnnotationKind::ThreePointAngularDimension,
-            ))
+            )))
         }
         "ASSOCORDINATEDIMACTIONBODY" => {
-            AssociativeData::AnnotationActionBody(read_annotation_action(
+            AssociativeData::AnnotationActionBody(Box::new(read_annotation_action(
                 reader,
                 version,
                 dxf_version,
                 AssocAnnotationKind::OrdinateDimension,
-            ))
+            )))
         }
         "ASSOCROTATEDDIMACTIONBODY" => {
-            AssociativeData::AnnotationActionBody(read_annotation_action(
+            AssociativeData::AnnotationActionBody(Box::new(read_annotation_action(
                 reader,
                 version,
                 dxf_version,
                 AssocAnnotationKind::RotatedDimension,
-            ))
+            )))
         }
         "ASSOCPERSSUBENTMANAGER" => {
             let class_version = reader.read_bit_long();
@@ -1381,7 +1381,7 @@ pub fn read_associative_data(
                     }
                 }
             }
-            AssociativeData::ConstraintGroup(Assoc2dConstraintGroup {
+            AssociativeData::ConstraintGroup(Box::new(Assoc2dConstraintGroup {
                 action,
                 version: if legacy { 2 } else { group_version },
                 flag,
@@ -1390,7 +1390,7 @@ pub fn read_associative_data(
                 actions,
                 next_node_id,
                 nodes,
-            })
+            }))
         }
         "ASSOCVARIABLE" => {
             let action = read_action(reader);
@@ -1420,7 +1420,7 @@ pub fn read_associative_data(
                     flags: reader.read_bit_long(),
                 });
             }
-            AssociativeData::Variable(AssocVariable {
+            AssociativeData::Variable(Box::new(AssocVariable {
                 action,
                 class_version,
                 name,
@@ -1432,7 +1432,7 @@ pub fn read_associative_data(
                 cached_value,
                 flag,
                 dependencies,
-            })
+            }))
         }
         "ASSOCACTIONPARAM" => {
             AssociativeData::ActionParam(read_action_param(reader, version, dxf_version))
@@ -1491,10 +1491,10 @@ pub fn read_associative_data(
             if reader.read_bit() {
                 return None;
             }
-            AssociativeData::AsmBodyActionParam(AssocAsmBodyActionParam {
+            AssociativeData::AsmBodyActionParam(Box::new(AssocAsmBodyActionParam {
                 single_dependency,
                 ..AssocAsmBodyActionParam::default()
-            })
+            }))
         }
         "ASSOCARRAYMODIFYPARAMETERS"
         | "ASSOCARRAYPATHPARAMETERS"
@@ -1503,7 +1503,7 @@ pub fn read_associative_data(
             AssociativeData::ArrayParameters(read_array_parameters(reader))
         }
         "ASSOCARRAYACTIONBODY" => {
-            AssociativeData::ArrayActionBody(read_array_action_body(reader, version, dxf_version))
+            AssociativeData::ArrayActionBody(Box::new(read_array_action_body(reader, version, dxf_version)))
         }
         "ASSOCARRAYMODIFYACTIONBODY" => {
             let body = read_array_action_body(reader, version, dxf_version);
@@ -1517,11 +1517,11 @@ pub fn read_associative_data(
                     reader.read_bit_long(),
                 ]);
             }
-            AssociativeData::ArrayModifyActionBody(AssocArrayModifyActionBody {
+            AssociativeData::ArrayModifyActionBody(Box::new(AssocArrayModifyActionBody {
                 body,
                 status,
                 item_locations,
-            })
+            }))
         }
         "DIMASSOC" => AssociativeData::DimensionAssociation(read_dimension_association(reader)),
         "PERSUBENTMGR" => {
@@ -1570,11 +1570,11 @@ pub fn read_associative_data(
                     parameter: handle(reader),
                 });
             }
-            AssociativeData::ViewRepHatchManager(AssocViewRepHatchManager {
+            AssociativeData::ViewRepHatchManager(Box::new(AssocViewRepHatchManager {
                 compound,
                 class_version,
                 items,
-            })
+            }))
         }
         "ASSOCVIEWREPHATCHACTIONPARAM" => {
             AssociativeData::ViewRepHatchActionParam(AssocViewRepHatchActionParam {

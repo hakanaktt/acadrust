@@ -590,7 +590,7 @@ fn valid_mleader_context_still_decodes_to_fields_without_recovery() {
     };
     source
         .objects
-        .insert(auxiliary, ObjectType::ObjectContextData(object.clone()));
+        .insert(auxiliary, ObjectType::ObjectContextData(Box::new(object.clone())));
     let bytes = DwgWriter::write_to_vec(&source).unwrap();
     let outcome = DwgReader::from_stream(Cursor::new(bytes))
         .read_with_stats()
@@ -602,7 +602,7 @@ fn valid_mleader_context_still_decodes_to_fields_without_recovery() {
     native_object.uses_legacy_mleader_context_base = true;
     assert_eq!(
         outcome.document.objects[&auxiliary],
-        ObjectType::ObjectContextData(native_object)
+        ObjectType::ObjectContextData(Box::new(native_object))
     );
     assert_eq!(outcome.document.context_scales[&auxiliary], scale_handle);
 

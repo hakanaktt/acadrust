@@ -426,7 +426,7 @@ pub fn read_class_object_data(
             let references = [read_view_rep_handle(reader), read_view_rep_handle(reader)];
             let tail_values = [reader.read_bit_long(), reader.read_bit_long()];
             let orientation = read_view_rep_handle(reader);
-            ClassObjectData::ViewRepModelSpaceSource(ViewRepModelSpaceSource {
+            ClassObjectData::ViewRepModelSpaceSource(Box::new(ViewRepModelSpaceSource {
                 enabled,
                 header_values,
                 transform,
@@ -437,9 +437,9 @@ pub fn read_class_object_data(
                 references,
                 tail_values,
                 orientation,
-            })
+            }))
         }
-        "ACDBVIEWREP" => ClassObjectData::ViewRep(read_view_rep(reader)),
+        "ACDBVIEWREP" => ClassObjectData::ViewRep(Box::new(read_view_rep(reader))),
         "ACDBVIEWREPSOURCEMGR" => {
             let has_source = reader.read_bit();
             // The handle stream carries the source only when there is one.
@@ -523,14 +523,14 @@ pub fn read_class_object_data(
             let inline_size = usize::try_from(data_size)
                 .ok()
                 .filter(|&size| (size as i64).saturating_mul(8) <= reader.main_remaining_bits());
-            ClassObjectData::VbaProject(VbaProject {
+            ClassObjectData::VbaProject(Box::new(VbaProject {
                 storage: match inline_size {
                     Some(size) => crate::compound_file::StructuredStoragePayload::decode(
                         &reader.read_bytes(size),
                     ),
                     None => crate::compound_file::StructuredStoragePayload::default(),
                 },
-            })
+            }))
         }
         "SECTION_MANAGER" => {
             let is_live = reader.read_bit();
@@ -625,7 +625,7 @@ pub fn read_class_object_data(
         )),
         "MENTALRAYRENDERSETTINGS" => {
             let base = read_render_settings(reader, false, false);
-            ClassObjectData::MentalRayRenderSettings(MentalRayRenderSettings {
+            ClassObjectData::MentalRayRenderSettings(Box::new(MentalRayRenderSettings {
                 base,
                 version: reader.read_bit_long(),
                 sampling_min: reader.read_bit_long(),
@@ -678,7 +678,7 @@ pub fn read_class_object_data(
                 memory_limit: reader.read_bit_long(),
                 diagnostics_samples_mode: reader.read_bit(),
                 energy_multiplier: reader.read_bit_double(),
-            })
+            }))
         }
         "RAPIDRTRENDERSETTINGS" => {
             let mut base = read_render_settings(reader, true, false);
@@ -750,7 +750,7 @@ pub fn read_class_object_data(
             class_version: reader.read_bit_long(),
             color: reader.read_bit_long() as u32,
         }),
-        "RENDERENTRY" => ClassObjectData::RenderEntry(RenderEntry {
+        "RENDERENTRY" => ClassObjectData::RenderEntry(Box::new(RenderEntry {
             class_version: reader.read_bit_long(),
             image_filename: reader.read_variable_text(),
             preset_name: reader.read_variable_text(),
@@ -777,7 +777,7 @@ pub fn read_class_object_data(
             light_count: reader.read_bit_long(),
             triangle_count: reader.read_bit_long(),
             display_index: reader.read_bit_long(),
-        }),
+        })),
         "RENDERENVIRONMENT" => ClassObjectData::RenderEnvironment(RenderEnvironment {
             class_version: reader.read_bit_long(),
             fog_enabled: reader.read_bit(),
@@ -920,7 +920,7 @@ pub fn read_class_object_data(
             for _ in 0..count(reader.read_bit_long(), reader).min(10_000) {
                 hours.push(reader.read_bit());
             }
-            ClassObjectData::SunStudy(SunStudy {
+            ClassObjectData::SunStudy(Box::new(SunStudy {
                 class_version,
                 setup_name,
                 description,
@@ -946,7 +946,7 @@ pub fn read_class_object_data(
                 view: Handle::from(reader.read_handle()),
                 visual_style: Handle::from(reader.read_handle()),
                 text_style: Handle::from(reader.read_handle()),
-            })
+            }))
         }
         "DATATABLE" => {
             let flags = reader.read_bit_short();
@@ -1036,7 +1036,7 @@ pub fn read_class_object_data(
                 }
             }
             let option = option & !DataLink::HAS_DATA_MAP;
-            ClassObjectData::DataLink(DataLink {
+            ClassObjectData::DataLink(Box::new(DataLink {
                 data_adapter,
                 description,
                 tooltip,
@@ -1057,7 +1057,7 @@ pub fn read_class_object_data(
                 custom_data,
                 data_map,
                 hard_owner: Handle::from(reader.read_handle()),
-            })
+            }))
         }
         "ACDBPERSSUBENTMANAGER" | "PERSUBENTMGR" => {
             let class_version = reader.read_bit_long();
@@ -1113,7 +1113,7 @@ pub fn read_class_object_data(
                     0
                 },
             };
-            ClassObjectData::DetailViewStyle(DetailViewStyle {
+            ClassObjectData::DetailViewStyle(Box::new(DetailViewStyle {
                 base,
                 class_version: reader.read_bit_short(),
                 flags: reader.read_bit_long(),
@@ -1143,7 +1143,7 @@ pub fn read_class_object_data(
                 border_lineweight: reader.read_bit_long(),
                 border_color: reader.read_cm_color(),
                 model_edge: reader.read_byte(),
-            })
+            }))
         }
         "ACDBSECTIONVIEWSTYLE" | "SECTIONVIEWSTYLE" => {
             let base = ModelDocViewStyle {
@@ -1161,7 +1161,7 @@ pub fn read_class_object_data(
                     0
                 },
             };
-            ClassObjectData::SectionViewStyle(SectionViewStyle {
+            ClassObjectData::SectionViewStyle(Box::new(SectionViewStyle {
                 base,
                 class_version: reader.read_bit_short(),
                 flags: reader.read_bit_long(),
@@ -1206,7 +1206,7 @@ pub fn read_class_object_data(
                     }
                     angles
                 },
-            })
+            }))
         }
         "ACMECOMMANDHISTORY" => ClassObjectData::AcMeCommandHistory(AcMeCommandHistory {
             class_version: reader.read_bit_short(),

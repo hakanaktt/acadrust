@@ -1747,6 +1747,7 @@ fn host_layout<'a>(
         .find(|l| Some(l.block_record) == owner)
         .or_else(|| layouts().find(|l| Some(l.name.as_str()) == ctab.as_deref()))
         .or_else(|| layouts().find(|l| l.name.eq_ignore_ascii_case("Model")))
+        .map(|l| &**l)
 }
 
 pub(crate) fn plot_scale_text(doc: &CadDocument, scale: f64, fmt: &str) -> String {
@@ -3585,7 +3586,7 @@ impl CadDocument {
                     objects: f.referenced_objects.clone(),
                 },
             );
-            self.objects.insert(f.handle, ObjectType::Field(f));
+            self.objects.insert(f.handle, ObjectType::Field(Box::new(f)));
         }
     }
 

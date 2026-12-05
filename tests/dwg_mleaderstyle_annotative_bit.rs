@@ -22,13 +22,13 @@ const DXF: &str = concat!(
 );
 
 fn style(doc: &CadDocument, name: &str) -> MultiLeaderStyle {
-    doc.objects
+    *(doc.objects
         .values()
         .find_map(|object| match object {
             ObjectType::MultiLeaderStyle(style) if style.name == name => Some(style.clone()),
             _ => None,
         })
-        .unwrap_or_else(|| panic!("no multileader style {name:?}"))
+        .unwrap_or_else(|| panic!("no multileader style {name:?}")))
 }
 
 fn from_dwg(bytes: Vec<u8>) -> CadDocument {

@@ -103,7 +103,7 @@ fn dwg_constraint_group_counts_only_registered_nodes() {
             owner,
             dxf_name: "ASSOC2DCONSTRAINTGROUP".to_string(),
             cpp_class_name: "AcDbAssoc2dConstraintGroup".to_string(),
-            data: AssociativeData::ConstraintGroup(Assoc2dConstraintGroup {
+            data: AssociativeData::ConstraintGroup(Box::new(Assoc2dConstraintGroup {
                 action: AssocAction {
                     class_version: 2,
                     ..Default::default()
@@ -123,7 +123,7 @@ fn dwg_constraint_group_counts_only_registered_nodes() {
                     },
                 ],
                 ..Default::default()
-            }),
+            })),
             ..Default::default()
         }),
     );
@@ -168,7 +168,7 @@ fn document_with_axis_and_rigid_set() -> CadDocument {
             owner,
             dxf_name: "ASSOC2DCONSTRAINTGROUP".to_string(),
             cpp_class_name: "AcDbAssoc2dConstraintGroup".to_string(),
-            data: AssociativeData::ConstraintGroup(Assoc2dConstraintGroup {
+            data: AssociativeData::ConstraintGroup(Box::new(Assoc2dConstraintGroup {
                 action: AssocAction {
                     class_version: 2,
                     ..Default::default()
@@ -271,7 +271,7 @@ fn document_with_axis_and_rigid_set() -> CadDocument {
                     },
                 ],
                 ..Default::default()
-            }),
+            })),
             ..Default::default()
         }),
     );

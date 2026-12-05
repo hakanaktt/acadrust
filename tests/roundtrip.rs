@@ -2862,12 +2862,12 @@ fn build_annotative_document() -> CadDocument {
     mls.handle = doc.allocate_handle();
     mls.is_annotative = true;
     doc.objects
-        .insert(mls.handle, ObjectType::MultiLeaderStyle(mls));
+        .insert(mls.handle, ObjectType::MultiLeaderStyle(Box::new(mls)));
 
     let mut tbs = TableStyle::new("AnnoTS");
     tbs.handle = doc.allocate_handle();
     tbs.annotative = true;
-    doc.objects.insert(tbs.handle, ObjectType::TableStyle(tbs));
+    doc.objects.insert(tbs.handle, ObjectType::TableStyle(Box::new(tbs)));
 
     doc
 }
@@ -3303,7 +3303,7 @@ fn scale_action_survives_dwg_and_dxf_roundtrips() {
         DynamicBlockObject, ObjectType,
     };
 
-    let data = DynamicBlockData::ScaleAction(BlockBasePointAction {
+    let data = DynamicBlockData::ScaleAction(Box::new(BlockBasePointAction {
         action: BlockActionWithBasePoint {
             offset: Vector3::new(1.5, -2.5, 0.0),
             connections: vec![
@@ -3335,7 +3335,7 @@ fn scale_action_survives_dwg_and_dxf_roundtrips() {
             },
         ],
         dwg_tail_byte: 0,
-    });
+    }));
 
     let mut doc = CadDocument::new();
     let handle = doc.allocate_handle();
@@ -3376,7 +3376,7 @@ fn user_parameter_survives_dwg_and_dxf_roundtrips() {
         DynamicBlockObject, ObjectType,
     };
 
-    let data = DynamicBlockData::UserParameter(BlockUserParameter {
+    let data = DynamicBlockData::UserParameter(Box::new(BlockUserParameter {
         parameter: BlockOnePointParameter {
             definition_point: Vector3::new(4.0, 5.0, 0.0),
             ..Default::default()
@@ -3387,7 +3387,7 @@ fn user_parameter_survives_dwg_and_dxf_roundtrips() {
         value_code: 40,
         value: BlockEvalValue::Real(7.5),
         value_type: 1,
-    });
+    }));
 
     let mut doc = CadDocument::new();
     let handle = doc.allocate_handle();
@@ -3436,7 +3436,7 @@ fn horizontal_constraint_parameter_survives_dwg_and_dxf_roundtrips() {
         increment: 5.0,
         values: vec![0.0, 5.0, 10.0],
     };
-    let data = DynamicBlockData::HorizontalConstraintParameter(BlockLinearConstraintParameter {
+    let data = DynamicBlockData::HorizontalConstraintParameter(Box::new(BlockLinearConstraintParameter {
         constraint: BlockConstraintParameter {
             dependency: Handle::new(0x55),
             ..Default::default()
@@ -3445,7 +3445,7 @@ fn horizontal_constraint_parameter_survives_dwg_and_dxf_roundtrips() {
         expression_description: "horizontal spacing".into(),
         value: 42.5,
         value_set: value_set.clone(),
-    });
+    }));
 
     let build = || {
         let mut doc = CadDocument::new();

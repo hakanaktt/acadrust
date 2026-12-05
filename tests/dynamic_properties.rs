@@ -301,7 +301,7 @@ fn reflected_rotation_keeps_its_parameter_orientation_and_rejects_broken_caches(
         action_handle,
         ObjectType::DynamicBlock(DynamicBlockObject {
             handle: action_handle,
-            data: DynamicBlockData::FlipAction(action),
+            data: DynamicBlockData::FlipAction(Box::new(action)),
             ..Default::default()
         }),
     );

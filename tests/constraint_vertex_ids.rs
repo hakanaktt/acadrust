@@ -29,7 +29,7 @@ fn add_edge_dependency(document: &mut CadDocument, host: Handle, from: i32, to: 
             owner,
             dxf_name: "ACDBASSOCGEOMDEPENDENCY".to_string(),
             cpp_class_name: "AcDbAssocGeomDependency".to_string(),
-            data: AssociativeData::GeomDependency(AssocGeomDependency {
+            data: AssociativeData::GeomDependency(Box::new(AssocGeomDependency {
                 dependency: AssocDependency {
                     dependent_on: host,
                     ..Default::default()
@@ -40,7 +40,7 @@ fn add_edge_dependency(document: &mut CadDocument, host: Handle, from: i32, to: 
                     ..Default::default()
                 },
                 ..Default::default()
-            }),
+            })),
             ..Default::default()
         }),
     );
@@ -153,7 +153,7 @@ fn ignores_non_edge_subentity_dependencies() {
             owner,
             dxf_name: "ACDBASSOCGEOMDEPENDENCY".to_string(),
             cpp_class_name: "AcDbAssocGeomDependency".to_string(),
-            data: AssociativeData::GeomDependency(AssocGeomDependency {
+            data: AssociativeData::GeomDependency(Box::new(AssocGeomDependency {
                 dependency: AssocDependency {
                     dependent_on: host,
                     ..Default::default()
@@ -164,7 +164,7 @@ fn ignores_non_edge_subentity_dependencies() {
                     ..Default::default()
                 },
                 ..Default::default()
-            }),
+            })),
             ..Default::default()
         }),
     );

@@ -27,13 +27,13 @@ fn document(version: DxfVersion, keys: &[&str]) -> (CadDocument, Handle, Handle,
     let history = doc
         .create_solid_history(
             solid,
-            SolidHistoryOperation::Box(SolidHistoryBox {
+            SolidHistoryOperation::Box(Box::new(SolidHistoryBox {
                 base: SolidHistoryNodeBase::new(1),
                 length: 2.0,
                 width: 3.0,
                 height: 4.0,
                 ..SolidHistoryBox::default()
-            }),
+            })),
         )
         .unwrap()
         .root;
