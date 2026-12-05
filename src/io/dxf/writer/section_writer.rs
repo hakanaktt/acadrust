@@ -1508,6 +1508,14 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             }
         }
 
+        // R2007+ material (hard pointer), after the plot style as AutoCAD writes it.
+        if self.dxf_version >= DxfVersion::AC1021
+            && !layer.material.is_null()
+            && document.objects.contains_key(&layer.material)
+        {
+            self.writer.write_handle(347, layer.material)?;
+        }
+
         // Plot flag (code 290 is Bool type - single byte in binary)
         self.writer.write_bool(290, layer.is_plottable)?;
 

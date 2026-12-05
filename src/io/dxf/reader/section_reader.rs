@@ -9916,6 +9916,11 @@ impl<'a> SectionReader<'a> {
                         layer.plotstyle_handle = Handle::new(h);
                     }
                 }
+                347 => {
+                    if let Ok(h) = u64::from_str_radix(pair.value_string.trim(), 16) {
+                        layer.material = Handle::new(h);
+                    }
+                }
                 1001 => {
                     self.reader.push_back(pair);
                     let (xdata, next_pair) = self.read_extended_data()?;
