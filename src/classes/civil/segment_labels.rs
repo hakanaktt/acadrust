@@ -80,13 +80,60 @@
 //! capture's resync proofs fix), and the writer refuses them (see
 //! [`super::create::general_segment_labels`]).
 //!
-//! The corpus's other general labels do not carry this form: the
-//! Survey-4D/5B and Grading-7/8 records are 961-bit bodies (placement
-//! 0x05, a ratio word at the same offset — with indices past the
-//! figure's own stored vertex run — and different anchor doubles) that
-//! store no distance word derivable from the target's geometry; their
-//! layout past the placement byte is unmapped and they read as `None`
-//! (the census in the writer's tests reports the split).
+//! The corpus's survey-figure labels (Survey-4D/5B) and the gradings'
+//! feature-line labels (Grading-6/7/8) carry the **figure-target form**
+//! (the 2026-12-02 enumeration map, the corrected +78 frame; the map's
+//! four-drawing record set holds 44 attached of its 78 records, and
+//! Grading-6 — outside that set — adds the same form's pair): the head
+//! runs the same 68-bit words and
+//! one-byte state word, but the body behind the placement byte holds no
+//! distance word — the DIST slot carries the label's **anchor-point X**
+//! and an **anchor-point Y** follows, one BD more than the capture's
+//! form, and the tail run widens to 174 bits:
+//!
+//! ```text
+//! scaffold            269 bits (as the capture's form)
+//! BD ratio            the 0-based segment index + fraction of that
+//!                     segment's length
+//! scaffold            81 bits
+//! RC revision         0x02 on every attached record
+//! scaffold            64 bits
+//! RC placement        0x05
+//! scaffold            27 bits
+//! BD, BD              two anchor doubles — per-drawing constants in a
+//!                     fixed 2:1 pair ((1/12, 1/6) on all four corpus
+//!                     drawings; the capture's (0.025, 0.05) pair has
+//!                     the same shape — carried, not class constants)
+//! BD                  the anchor-point X
+//! BD                  the anchor-point Y
+//! scaffold            the last 174 bits
+//! ```
+//!
+//! The ratio's enumeration (the map's deliverable, proved T1–T3 on all
+//! 76 resolvable corpus labels): the index counts the labeled figure's
+//! **cached traverse segments — the `SvFigureCurveCache` satellite's
+//! vertex run minus one, the closure segment included** (a closed
+//! figure's cache repeats its first vertex once at the end, so cache
+//! vertices − 1 is the true segment count; an open run gives the same
+//! count the same way), 0-based; the fraction is the fraction of that
+//! segment's **arc length** (a bulge's `tan(sweep / 4)` arc), the same
+//! semantics the capture's DIST form proves. The anchor point is the
+//! point at `fraction` of segment `index` — linear on a straight, the
+//! bulge arc's sweep interpolation on a curve — and the writer's
+//! interpolation equals the stored X/Y **to the bit** on all 44
+//! resolvable attached labels (all of which sit on straight segments;
+//! the figures carry arcs, but no label sits on one — the arc branch
+//! stays the standard bulge geometry, flagged as unverified against a
+//! stored anchor). No distance word exists
+//! in the form (verified: the station value appears in no body double).
+//! The form's 34 other corpus records carry inserted runs (82/84/124/
+//! 168/210 bits, strictly between the ratio word and the first anchor
+//! double — post-placement edit states) that do not decompose; they
+//! read as `None` and the writer refuses them (the #518 named
+//! refusal). The writer's own derivation from the cached traverse
+//! reproduces the stored anchor points to the bit, so a rebuilt record
+//! re-encodes bit-exact through it — see
+//! [`super::create::general_segment_labels`].
 //!
 //! Corpus (the 163-file D013 tutorial set, 2026-12-01 census): 672
 //! records in 15 files — 581 `AECC_PARCEL_SEGMENT_LABEL` (Assembly-1b/1c
@@ -237,8 +284,10 @@ pub struct GeneralSegmentScaffold {
     /// The run between the placement byte and the anchor doubles
     /// ([496..523)).
     pub gap: ClassRun,
-    /// The run after the distance word (the post-state body's last 112
-    /// bits, [721..833)).
+    /// The run after the last mapped double: the post-state body's last
+    /// 112 bits ([721..833)) in the capture's DIST form, its last 174
+    /// bits ([787..961)) in the figure-target form — the tail's width is
+    /// what distinguishes the two attached forms.
     pub tail: ClassRun,
 }
 
@@ -265,6 +314,37 @@ pub struct GeneralSegmentAttached {
     pub scaffold: GeneralSegmentScaffold,
 }
 
+/// A general segment label's figure-target-form body, by its fields (see
+/// the [module](self) notes: the 2026-12-02 enumeration map — the
+/// survey-figure and grading feature-line labels; no distance word, the
+/// anchor point in its place, the 174-bit tail).
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct GeneralSegmentFigureAttached {
+    /// The 0-based segment index plus the fraction of that segment's
+    /// arc length the label sits at (the RATIO word). The index counts
+    /// the labeled figure's cached traverse segments — the
+    /// [`SvFigureCurveCache`][crate::classes::civil::SvFigureCurveCache]
+    /// vertex run minus one, the closure segment included.
+    pub ratio: f64,
+    /// The revision counter byte (0x02 on every attached record).
+    pub revision: u8,
+    /// The two anchor doubles — a per-drawing constant pair in a fixed
+    /// 2:1 ratio ((1/12, 1/6) on all four corpus drawings; the capture's
+    /// DIST form carries its own (0.025, 0.05) pair).
+    pub anchors: [f64; 2],
+    /// The label's anchor point: the point at the ratio's fraction of
+    /// its segment (linear on a straight, the bulge arc's sweep
+    /// interpolation on a curve), stored in place of the DIST form's
+    /// distance word — bit for bit the cached traverse's interpolation
+    /// (the writer's derivation reproduces it exactly; see the
+    /// [module](self) notes).
+    pub anchor_point: [f64; 2],
+    /// The record's scaffold runs, carried verbatim (the tail runs 174
+    /// bits — the form's marker).
+    pub scaffold: GeneralSegmentScaffold,
+}
+
 /// What a general segment label's class body carries (see the
 /// [module](self) notes).
 #[derive(Debug, Clone, PartialEq)]
@@ -273,6 +353,10 @@ pub enum GeneralSegmentBody {
     /// The attached form: placement byte 0x05, the post-state body
     /// exactly 833 bits, every field at its mapped offset.
     Attached(GeneralSegmentAttached),
+    /// The figure-target form: placement byte 0x05, the post-state body
+    /// exactly 961 bits — the anchor point in the DIST slot's place and
+    /// one BD more, the 174-bit tail.
+    FigureAttached(GeneralSegmentFigureAttached),
     /// A dragged-off or reversed record: the placement byte stores 0x00
     /// and an inserted bit run (the capture's drag-off 104 bits, its
     /// reverse 146; the runs do not decompose into civil forms) shifts
@@ -325,12 +409,15 @@ fn post_state(data: &[u8], start: usize, end: usize) -> Option<usize> {
 /// record's class stream.
 pub(super) fn general_body(data: &[u8], start: usize, end: usize) -> Option<GeneralSegmentBody> {
     const ATTACHED_BITS: usize = 833;
+    const FIGURE_ATTACHED_BITS: usize = 961;
     const RATIO: usize = 269;
     const REVISION: usize = 416;
     const PLACEMENT: usize = 488;
     const ANCHOR_1: usize = 523;
     const ANCHOR_2: usize = 589;
     const DIST: usize = 655;
+    const POINT_X: usize = 655;
+    const POINT_Y: usize = 721;
     let post = post_state(data, start, end)?;
     let total = end.checked_sub(post)?;
     (total >= ATTACHED_BITS).then_some(())?;
@@ -341,29 +428,55 @@ pub(super) fn general_body(data: &[u8], start: usize, end: usize) -> Option<Gene
         // a dragged-off or reversed record: the placement byte stores 0
         // and an inserted run shifts the tail. The run widths are the
         // capture's resync-proved two (104 drag-off, 146 reverse); a
-        // body of another size is not classified.
+        // body of another size is not classified — the corpus's figure
+        // insert states (82/84/124/168/210-bit runs, post-placement
+        // edits) read as `None` here and the writer refuses them.
         let run_bits = total - ATTACHED_BITS;
         (matches!(run_bits, 104 | 146) && ratio_form_ok(RATIO)).then_some(())?;
         return Some(GeneralSegmentBody::Inserted { ratio, run_bits });
     }
-    (total == ATTACHED_BITS && placement == 0x05).then_some(())?;
-    for p in [RATIO, ANCHOR_1, ANCHOR_2, DIST] {
-        ratio_form_ok(p).then_some(())?;
+    (placement == 0x05).then_some(())?;
+    if total == ATTACHED_BITS {
+        for p in [RATIO, ANCHOR_1, ANCHOR_2, DIST] {
+            ratio_form_ok(p).then_some(())?;
+        }
+        let run = |p: usize, bits: usize| ClassRun { bytes: bit_bytes(data, post + p, bits), bits };
+        return Some(GeneralSegmentBody::Attached(GeneralSegmentAttached {
+            ratio,
+            dist: bit_f64(data, post + DIST + 2),
+            revision: bit_bytes(data, post + REVISION, 8)[0],
+            anchors: [bit_f64(data, post + ANCHOR_1 + 2), bit_f64(data, post + ANCHOR_2 + 2)],
+            scaffold: GeneralSegmentScaffold {
+                head: run(0, RATIO),
+                mid: run(RATIO + 66, REVISION - RATIO - 66),
+                block: run(REVISION + 8, PLACEMENT - REVISION - 8),
+                gap: run(PLACEMENT + 8, ANCHOR_1 - PLACEMENT - 8),
+                tail: run(DIST + 66, ATTACHED_BITS - DIST - 66),
+            },
+        }));
     }
-    let run = |p: usize, bits: usize| ClassRun { bytes: bit_bytes(data, post + p, bits), bits };
-    Some(GeneralSegmentBody::Attached(GeneralSegmentAttached {
-        ratio,
-        dist: bit_f64(data, post + DIST + 2),
-        revision: bit_bytes(data, post + REVISION, 8)[0],
-        anchors: [bit_f64(data, post + ANCHOR_1 + 2), bit_f64(data, post + ANCHOR_2 + 2)],
-        scaffold: GeneralSegmentScaffold {
-            head: run(0, RATIO),
-            mid: run(RATIO + 66, REVISION - RATIO - 66),
-            block: run(REVISION + 8, PLACEMENT - REVISION - 8),
-            gap: run(PLACEMENT + 8, ANCHOR_1 - PLACEMENT - 8),
-            tail: run(DIST + 66, ATTACHED_BITS - DIST - 66),
-        },
-    }))
+    if total == FIGURE_ATTACHED_BITS {
+        // the figure-target form: the anchor point in the DIST slot's
+        // place, one BD more, the 174-bit tail (the 2026-12-02 map)
+        for p in [RATIO, ANCHOR_1, ANCHOR_2, POINT_X, POINT_Y] {
+            ratio_form_ok(p).then_some(())?;
+        }
+        let run = |p: usize, bits: usize| ClassRun { bytes: bit_bytes(data, post + p, bits), bits };
+        return Some(GeneralSegmentBody::FigureAttached(GeneralSegmentFigureAttached {
+            ratio,
+            revision: bit_bytes(data, post + REVISION, 8)[0],
+            anchors: [bit_f64(data, post + ANCHOR_1 + 2), bit_f64(data, post + ANCHOR_2 + 2)],
+            anchor_point: [bit_f64(data, post + POINT_X + 2), bit_f64(data, post + POINT_Y + 2)],
+            scaffold: GeneralSegmentScaffold {
+                head: run(0, RATIO),
+                mid: run(RATIO + 66, REVISION - RATIO - 66),
+                block: run(REVISION + 8, PLACEMENT - REVISION - 8),
+                gap: run(PLACEMENT + 8, ANCHOR_1 - PLACEMENT - 8),
+                tail: run(POINT_Y + 66, FIGURE_ATTACHED_BITS - POINT_Y - 66),
+            },
+        }));
+    }
+    None
 }
 
 #[cfg(test)]
@@ -539,6 +652,77 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn reads_the_figure_target_form() {
+        // the 2026-12-02 figure-target map: the same head and state
+        // word, then a 961-bit post-state body — the anchor point in the
+        // DIST slot's place, one BD more, the 174-bit tail
+        let mut bits = String::new();
+        let bl = |v: u32, bits: &mut String| match v {
+            0 => bits.push_str("10"),
+            v if v < 256 => bits.push_str(&format!("01{v:08b}")),
+            v => {
+                bits.push_str("00");
+                for b in v.to_le_bytes() {
+                    bits.push_str(&format!("{b:08b}"));
+                }
+            }
+        };
+        for v in [80, 0, 80, 80, 0, super::super::parcel_segments::SCHEMA] {
+            bl(v, &mut bits);
+        }
+        bits.push_str(&format!("01{:08b}", 0x20u8));
+        let bd = |v: f64, bits: &mut String| {
+            bits.push_str("00");
+            for b in v.to_le_bytes() {
+                bits.push_str(&format!("{b:08b}"));
+            }
+        };
+        bits.push_str(&"0".repeat(269));
+        bd(12.45, &mut bits);
+        bits.push_str(&"0".repeat(81));
+        bits.push_str(&format!("{:08b}", 0x02u8));
+        bits.push_str(&"0".repeat(64));
+        bits.push_str(&format!("{:08b}", 0x05u8));
+        bits.push_str(&"0".repeat(27));
+        bd(1.0 / 12.0, &mut bits);
+        bd(1.0 / 6.0, &mut bits);
+        bd(5408.856185444408, &mut bits);
+        bd(5090.9825098, &mut bits);
+        bits.push_str(&"0".repeat(174));
+        // the record's raw buffer pads to a whole byte
+        bits.push_str(&"0".repeat(bits.len().next_multiple_of(8) - bits.len()));
+        let data: Vec<u8> = bits
+            .as_bytes()
+            .chunks(8)
+            .map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap(), 2).unwrap())
+            .collect();
+        // the reader frames on the class body's own bit count (the raw
+        // buffer's final pad bit is not body)
+        let read = general_body(&data, 0, 78 + 961).expect("the figure form decodes");
+        let GeneralSegmentBody::FigureAttached(body) = read else { panic!("figure form") };
+        assert_eq!(body.ratio, 12.45);
+        assert_eq!(body.revision, 0x02);
+        assert_eq!(body.anchors, [1.0 / 12.0, 1.0 / 6.0]);
+        assert_eq!(body.anchor_point, [5408.856185444408, 5090.9825098]);
+        assert_eq!(body.scaffold.head.bits, 269);
+        assert_eq!(body.scaffold.mid.bits, 81);
+        assert_eq!(body.scaffold.block.bits, 64);
+        assert_eq!(body.scaffold.gap.bits, 27);
+        assert_eq!(body.scaffold.tail.bits, 174);
+        // a body a byte short is not the form (954 post-state bits:
+        // neither the DIST form's 833 nor the figure form's 961)
+        let mut short = bits.clone();
+        short.truncate(short.len() - 8);
+        let data: Vec<u8> = short
+            .as_bytes()
+            .chunks(8)
+            .map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap(), 2).unwrap())
+            .collect();
+        assert_eq!(general_body(&data, 0, data.len() * 8), None);
     }
 
     #[test]
