@@ -187,8 +187,16 @@ fn node_list(data: &[u8], pos: usize, end: usize) -> Option<(Vec<(i32, Vector2, 
     let mut nodes: Vec<(i32, Vector2, f64)> = Vec::with_capacity(n as usize);
     for i in 0..n {
         let (x, y, z) = (bits.bit_double()?, bits.bit_double()?, bits.bit_double()?);
-        if ![x, y, z].iter().all(|v| v.is_finite() && v.abs() < 1e12) || bits.bits_value(3)? != 0b010 {
+        if ![x, y, z].iter().all(|v| v.is_finite() && v.abs() < 1e12) {
             return None;
+        }
+        match bits.bits_value(3)? {
+            0b010 => {}
+            // The extended node stores an additional raw double before the next node ID.
+            0b000 => {
+                bits.raw_double()?.is_finite().then_some(())?;
+            }
+            _ => return None,
         }
         let next = bits.bit_long()?;
         let last = i + 1 == n;
@@ -898,6 +906,42 @@ pub(crate) mod tests {
         fn take(self) -> (Vec<u8>, usize) {
             (self.bytes[..(self.n + 7) / 8].to_vec(), self.n)
         }
+    }
+
+    #[test]
+    fn site_nodes_read_the_extra_coordinate_before_the_next_id() {
+        let mut w = W::new();
+        w.bl(9); // next free id
+        w.bl(3); // occupied nodes
+        w.bl(4); // first node id
+        for (point, flag, next) in [
+            ([10., 20., 2.], 0b010, 7),
+            ([11., 22., 3.], 0b000, 5),
+            ([15., 23., 4.], 0b010, 0),
+        ] {
+            for coordinate in point {
+                w.bd(coordinate);
+            }
+            for shift in (0..3).rev() {
+                w.bit((flag >> shift) & 1);
+            }
+            if flag == 0b000 {
+                w.raw(&8.75_f64.to_le_bytes());
+            }
+            w.bl(next);
+        }
+        let (data, end) = w.take();
+        let (nodes, after, next_free) = node_list(&data, 0, end).expect("complete linked site node table");
+        assert_eq!(after, end);
+        assert_eq!(next_free, 9);
+        assert_eq!(
+            nodes,
+            vec![
+                (4, Vector2::new(10., 20.), 2.),
+                (7, Vector2::new(11., 22.), 3.),
+                (5, Vector2::new(15., 23.), 4.),
+            ]
+        );
     }
 
     /// The point forms the application writes: `k2` 21 with the elevation
