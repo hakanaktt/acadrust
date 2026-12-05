@@ -57,10 +57,33 @@ impl<'a> Bits<'a> {
     }
 
     fn bytes<const N: usize>(&mut self) -> Option<[u8; N]> {
-        let mut out = [0u8; N];
-        for byte in &mut out {
-            *byte = self.byte()?;
+        if self.remaining() < N * 8 {
+            return None;
         }
+        let index = self.pos / 8;
+        let shift = self.pos % 8;
+        let mut out = [0u8; N];
+        if shift == 0 {
+            out.copy_from_slice(&self.data[index..index + N]);
+        } else if N <= 8 {
+            // N bytes at a non-byte-aligned offset: the stream is MSB-first,
+            // so the value is the big-endian window shifted left by `shift`;
+            // only the last byte (N == 8) reaches past the 8-byte word, into
+            // the ninth window byte.
+            let mut window = [0u8; 9];
+            window[..N + 1].copy_from_slice(&self.data[index..index + N + 1]);
+            let low = u64::from_be_bytes(window[..8].try_into().unwrap());
+            let mut word = low << shift;
+            if N == 8 {
+                word |= u64::from(window[8]) >> (8 - shift);
+            }
+            out.copy_from_slice(&word.to_be_bytes()[..N]);
+        } else {
+            for (item, i) in out.iter_mut().zip(0..N) {
+                *item = (self.data[index + i] << shift) | (self.data[index + i + 1] >> (8 - shift));
+            }
+        }
+        self.pos += N * 8;
         Some(out)
     }
 
@@ -115,6 +138,37 @@ impl<'a> Bits<'a> {
             1 => self.byte().map(i32::from),
             2 => Some(0),
             _ => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Bits;
+
+    /// The word-at-a-time bulk reads (`bytes`) must agree with a per-byte
+    /// walk at every bit offset — both paths of the bulk reader.
+    #[test]
+    fn bulk_reads_match_the_per_byte_reference_at_every_bit_offset() {
+        let data: Vec<u8> = (0..=64u8).collect();
+        let reference = |start: usize, n: usize| -> Vec<u8> {
+            (0..n)
+                .map(|i| {
+                    let at = start + i * 8;
+                    let (index, shift) = (at / 8, at % 8);
+                    if shift == 0 {
+                        data[index]
+                    } else {
+                        (data[index] << shift) | (data[index + 1] >> (8 - shift))
+                    }
+                })
+                .collect()
+        };
+        for start in 0..(data.len() - 1) * 8 - 64 {
+            let mut bits = Bits::new(&data, start, data.len() * 8);
+            assert_eq!(bits.raw_long().unwrap(), i32::from_le_bytes(reference(start, 4).try_into().unwrap()), "raw_long at {start}");
+            let mut bits = Bits::new(&data, start, data.len() * 8);
+            assert_eq!(bits.raw_double().unwrap().to_bits(), f64::from_le_bytes(reference(start, 8).try_into().unwrap()).to_bits(), "raw_double at {start}");
         }
     }
 }
