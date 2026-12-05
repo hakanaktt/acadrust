@@ -77,6 +77,7 @@ pub mod eed_codec;
 pub(crate) mod embedded_entity;
 pub(crate) mod file_dependencies;
 pub mod file_headers;
+pub mod filer_record;
 pub(crate) mod legacy_viewport;
 mod mesh_budget;
 mod parallel;
