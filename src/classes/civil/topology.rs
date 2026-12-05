@@ -900,6 +900,42 @@ pub(crate) mod tests {
         }
     }
 
+    #[test]
+    fn site_nodes_read_the_extra_coordinate_before_the_next_id() {
+        let mut w = W::new();
+        w.bl(9); // next free id
+        w.bl(3); // occupied nodes
+        w.bl(4); // first node id
+        for (point, flag, next) in [
+            ([10., 20., 2.], 0b010, 7),
+            ([11., 22., 3.], 0b000, 5),
+            ([15., 23., 4.], 0b010, 0),
+        ] {
+            for coordinate in point {
+                w.bd(coordinate);
+            }
+            for shift in (0..3).rev() {
+                w.bit((flag >> shift) & 1);
+            }
+            if flag == 0b000 {
+                w.raw(&8.75_f64.to_le_bytes());
+            }
+            w.bl(next);
+        }
+        let (data, end) = w.take();
+        let (nodes, after, next_free) = node_list(&data, 0, end).expect("complete linked site node table");
+        assert_eq!(after, end);
+        assert_eq!(next_free, 9);
+        assert_eq!(
+            nodes,
+            vec![
+                (4, Vector2::new(10., 20.), 2.),
+                (7, Vector2::new(11., 22.), 3.),
+                (5, Vector2::new(15., 23.), 4.),
+            ]
+        );
+    }
+
     /// The point forms the application writes: `k2` 21 with the elevation
     /// in the table (the form every observed container kept before an
     /// application extended it) and `k2` 22 without an elevation, as
