@@ -171,20 +171,9 @@ impl<W: Write> DxfStreamWriter for DxfBinaryWriter<W> {
             return Ok(());
         }
         self.write_code(code)?;
-        // Sanitize embedded newlines to DXF paragraph markers, matching the
-        // ASCII writer.  While binary DXF uses null-terminated strings (so raw
-        // newlines won't structurally break the file), many ACAD consumers
-        // still expect \P instead of literal line breaks in string values.
-        if value.contains('\n') || value.contains('\r') {
-            let sanitized = value
-                .replace("\r\n", "\\P")
-                .replace('\r', "\\P")
-                .replace('\n', "\\P");
-            self.write_null_string(&sanitized)?;
-        } else {
-            self.write_null_string(value)?;
-        }
-        Ok(())
+        // Binary DXF strings are null-terminated, so line breaks are kept as
+        // raw bytes, as AutoCAD writes them.
+        self.write_null_string(value)
     }
 
     fn write_xrecord_string(&mut self, code: i32, value: &str) -> Result<()> {
@@ -355,7 +344,8 @@ mod tests {
         let str_start = sentinel_len + 2;
         let str_end = buf[str_start..].iter().position(|&b| b == 0).unwrap() + str_start;
         let written = std::str::from_utf8(&buf[str_start..str_end]).unwrap();
-        assert_eq!(written, "Hello\\PWorld\\PFoo\\PBar");
+        // Binary strings are null-terminated: line breaks are kept as AutoCAD writes them.
+        assert_eq!(written, "Hello\r\nWorld\nFoo\rBar");
     }
 
     #[test]
@@ -399,7 +389,7 @@ mod tests {
     #[test]
     fn nul_filtering_preserves_each_string_paths_newline_behavior() {
         for (xrecord, expected_string) in [
-            (false, b"one\\Ptwo\\Pthree".as_slice()),
+            (false, b"one\r\ntwo\nthree".as_slice()),
             (true, b"one\r\ntwo\nthree".as_slice()),
         ] {
             let mut writer = DxfBinaryWriter::new(Vec::new()).unwrap();
