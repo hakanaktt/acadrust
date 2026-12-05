@@ -4788,18 +4788,9 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     }
 
     fn write_mtext_value(&mut self, value: &str) -> Result<()> {
-        // DXF text format is line-based, so literal \n / \r in the value would
-        // corrupt the file.  Replace them with the MText paragraph mark \P.
-        let sanitized;
-        let text: &str = if value.contains('\n') || value.contains('\r') {
-            sanitized = value
-                .replace("\r\n", "\\P")
-                .replace('\r', "\\P")
-                .replace('\n', "\\P");
-            &sanitized
-        } else {
-            value
-        };
+        // Line breaks are encoded by the stream writer (^J/^M in ASCII DXF,
+        // raw bytes in binary DXF).
+        let text = value;
         if text.len() > 250 {
             // Split into chunks at char boundaries
             let mut remaining = text;
@@ -6049,11 +6040,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             Some(mtext) if multiline => mtext.value.as_str(),
             _ => value,
         };
-        // DXF is line based: a line break in the value would end the group.
-        if value.contains(['\n', '\r']) {
-            let value = value.replace("\r\n", "\\P").replace(['\r', '\n'], "\\P");
-            return self.writer.write_string(1, &value);
-        }
+        // Line breaks are encoded by the stream writer (^J/^M in ASCII DXF).
         self.writer.write_string(1, value)
     }
 

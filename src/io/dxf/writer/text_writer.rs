@@ -193,14 +193,11 @@ impl<W: Write> DxfStreamWriter for DxfTextWriter<W> {
         } else {
             value
         };
-        // DXF text format is line-based: literal newlines in string values
-        // would corrupt the file.  Replace them with the MText paragraph
-        // marker \P which is the standard convention in DXF/DWG ecosystems.
+        // DXF text format is line-based: a line feed or carriage return in a
+        // value is written with the caret convention AutoCAD uses (^J, ^M),
+        // which the reader decodes back.
         if value.contains('\n') || value.contains('\r') {
-            let sanitized = value
-                .replace("\r\n", "\\P")
-                .replace('\r', "\\P")
-                .replace('\n', "\\P");
+            let sanitized = value.replace('\r', "^M").replace('\n', "^J");
             self.write_text_crlf(&sanitized)?;
         } else {
             self.write_text_crlf(value)?;

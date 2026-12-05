@@ -23441,16 +23441,8 @@ mod tests {
         let entities: Vec<_> = doc2.entities().collect();
         assert_eq!(entities.len(), 1);
         if let EntityType::MText(ref m) = entities[0] {
-            // Newlines should have been converted to \P paragraph markers
-            assert!(
-                m.value.contains("\\P"),
-                "Expected \\P paragraph marker, got: {}",
-                m.value
-            );
-            assert!(
-                !m.value.contains('\n'),
-                "Literal newline should not survive roundtrip"
-            );
+            // Binary DXF keeps the line break as a raw byte, as AutoCAD writes it.
+            assert_eq!(m.value, "Hello\nWorld");
         } else {
             panic!("Expected MText entity");
         }
