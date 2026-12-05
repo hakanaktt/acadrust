@@ -786,6 +786,47 @@ mod tests {
     }
 
     #[test]
+    fn zero_angle_weeding_drops_only_redundant_3d_stations() {
+        let v = Vector3::new;
+        let support = vec![
+            v(-3.0, -3.0, 10.0),
+            v(15.0, -3.0, 10.0),
+            v(15.0, 3.0, 10.0),
+            v(-3.0, 3.0, 10.0),
+        ];
+        for (name, b, c, d, preserves_b) in [
+            ("flat", v(1.0, 0.0, 10.0), v(2.0, 0.0, 10.0), v(12.0, 0.0, 10.0), false),
+            ("slope", v(1.0, 0.0, 10.1), v(2.0, 0.0, 10.2), v(12.0, 0.0, 11.2), false),
+            ("elevation kink", v(1.0, 0.0, 10.5), v(2.0, 0.0, 10.0), v(12.0, 0.0, 10.0), true),
+            ("plan bend", v(1.0, 0.000001, 10.0), v(2.0, 0.0, 10.0), v(12.0, 0.0, 10.0), true),
+        ] {
+            for distance in [0.0, 5.0] {
+                let line = TinLines {
+                    objects: 0,
+                    polylines: vec![vec![v(0.0, 0.0, 10.0), b, c, d]],
+                    mid_ordinate: 0.1,
+                    maximum_distance: 0.0,
+                    weeding_distance: distance,
+                    weeding_angle: 0.0,
+                };
+                let defs = [
+                    def(TinOperation::AddPoints(support.clone())),
+                    def(TinOperation::Breaklines(TinBreaklineType::Standard, line)),
+                ];
+                let (tin, hidden) = build(&defs).unwrap();
+                let visible = tin.triangles.iter().zip(&hidden).filter(|(_, h)| !**h);
+                let has_b = visible
+                    .clone()
+                    .flat_map(|(triangle, _)| *triangle)
+                    .any(|index| tin.vertices[index] == b);
+                let expected = distance == 0.0 || preserves_b;
+                assert_eq!(has_b, expected, "{name}, weeding distance {distance}");
+                assert_eq!(visible.count(), if expected { 10 } else { 8 }, "{name}, weeding distance {distance}");
+            }
+        }
+    }
+
+    #[test]
     fn breakline_crossing_a_fixed_edge_keeps_the_existing_mesh() {
         let triangles = vec![[0, 1, 2], [1, 3, 2], [1, 4, 3]];
         let fixed = HashSet::from([(1, 3)]);
