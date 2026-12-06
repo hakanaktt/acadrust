@@ -124,7 +124,8 @@ pub use polyline3d::{Polyline3D, Polyline3DFlags, Vertex3DPolyline};
 pub use proxy_graphics::{
     CheckedProxyGraphicRecord, CheckedProxyGraphics, ProxyGraphicCommand, ProxyGraphicError,
     ProxyGraphicErrorReason, ProxyGraphicRecord, ProxyGraphics, ProxyLegacyText,
-    ProxyLegacyTextStyle, ProxyStyledUnicodeText, ProxyUnicodeText,
+    ProxyLegacyTextStyle, ProxyLwPolyline, ProxyStyledUnicodeText, ProxyUnicodeText,
+    MAX_PROXY_GRAPHICS_BYTES, MAX_PROXY_GRAPHICS_RECORDS, MAX_PROXY_TRANSFORM_DEPTH,
 };
 pub use raster_image::{
     ClipBoundary, ClipMode, ClipType, ImageDefinition, ImageDisplayFlags, ImageDisplayQuality,
@@ -911,6 +912,35 @@ impl EntityType {
     /// Get a mutable reference to the entity's common data
     pub fn common_mut(&mut self) -> &mut EntityCommon {
         Entity::common_mut(self)
+    }
+
+    /// The proxy-graphics bytes this entity saved, whatever its class.
+    ///
+    /// An ACAD_PROXY_ENTITY keeps them in its proxy data; every other class (native, AEC, registered
+    /// class, unknown) keeps them in the common data (DXF 92 and 310, DWG graphic data). The proxy
+    /// data wins when both are there. Empty data counts as none.
+    pub fn proxy_graphics_bytes(&self) -> Option<Vec<u8>> {
+        if let EntityType::Extended(extended) = self {
+            if let ExtendedEntityData::Proxy(proxy) = &extended.data {
+                let data = proxy.graphics.data();
+                if !data.is_empty() {
+                    return Some(data);
+                }
+            }
+        }
+        self.common()
+            .graphic_data
+            .clone()
+            .filter(|data| !data.is_empty())
+    }
+
+    /// The saved graphics decoded with limits, whatever the entity's class. None when it saved none.
+    pub fn checked_proxy_graphics(
+        &self,
+    ) -> Option<Result<CheckedProxyGraphics, ProxyGraphicError>> {
+        Some(CheckedProxyGraphics::decode_checked(
+            &self.proxy_graphics_bytes()?,
+        ))
     }
 }
 

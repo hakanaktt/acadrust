@@ -264,7 +264,7 @@ pub use entities::{
     Arc, CheckedProxyGraphicRecord, CheckedProxyGraphics, Circle, Ellipse, EmbeddedEntity, Entity,
     EntityType, Line, LwPolyline, MText, Point, Polyline, ProxyGraphicCommand, ProxyGraphicError,
     ProxyGraphicErrorReason, ProxyGraphicRecord, ProxyGraphics, ProxyLegacyText,
-    ProxyLegacyTextStyle, ProxyStyledUnicodeText, ProxyUnicodeText, Spline, Text,
+    ProxyLegacyTextStyle, ProxyLwPolyline, ProxyStyledUnicodeText, ProxyUnicodeText, Spline, Text,
 };
 
 // Re-export table types
