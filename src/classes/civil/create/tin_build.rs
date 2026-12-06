@@ -507,7 +507,13 @@ impl Mesh {
             for t in 0..self.triangles.len() {
                 let tri = self.triangles[t].map(|v| self.vertices[v]);
                 let centre = Vector3::new((tri[0].x + tri[1].x + tri[2].x) / 3.0, (tri[0].y + tri[1].y + tri[2].y) / 3.0, 0.0);
-                let all_in = tri.iter().all(|p| inside(&polygon, *p) || polygon.iter().any(|q| same_plan(*q, *p)));
+                let all_in = tri.iter().all(|&p| {
+                    inside(&polygon, p) || polygon.iter().enumerate().any(|(i, &a)| {
+                        same_plan(a, p)
+                            || (boundary_type == TinBoundaryType::Outer && !non_destructive
+                                && on_segment(a, polygon[(i + 1) % polygon.len()], p))
+                    })
+                });
                 let any_in = inside(&polygon, centre);
                 match boundary_type {
                     TinBoundaryType::Outer => self.hidden[t] |= if non_destructive { !any_in } else { !all_in },
@@ -900,6 +906,30 @@ mod tests {
                 assert!((z - 6.0).abs() < 1e-6, "toe reversed {reverse_toe}, top reversed {reverse_top}, top first {top_first}, x={x}: {z}");
             }
         }
+    }
+
+    #[test]
+    fn destructive_outer_keeps_faces_on_pre_noded_boundary_edges() {
+        let v = Vector3::new;
+        let def = |operation| TinDefinition { operation, id: [0; 16], texts: vec![], sources: vec![] };
+        let ring = vec![v(0.0, 0.0, 10.0), v(4.0, 0.0, 10.0),
+                        v(4.0, 4.0, 10.0), v(0.0, 4.0, 10.0)];
+        let points = (0..=4).flat_map(|x| (0..=4).map(move |y| v(x.into(), y.into(), 10.0))).collect();
+        let (tin, hidden) = build(&[
+            def(TinOperation::AddPoints(points)),
+            def(TinOperation::Boundary {
+                boundary_type: TinBoundaryType::Outer,
+                non_destructive: false,
+                lines: TinLines { objects: 0, polylines: vec![ring], mid_ordinate: 1.0,
+                    maximum_distance: 0.0, weeding_distance: 0.0, weeding_angle: 0.0 },
+            }),
+        ]).unwrap();
+        let area = tin.triangles.iter().zip(hidden).filter(|(_, hidden)| !hidden)
+            .map(|(face, _)| {
+                let [a, b, c] = face.map(|i| tin.vertices[i]);
+                orient(a, b, c).abs() / 2.0
+            }).sum::<f64>();
+        assert!((area - 16.0).abs() < 1e-9, "expected 16 square units, got {area}");
     }
 
     /// acadrust#896: a vertex of the second line 0.000075 off the first
