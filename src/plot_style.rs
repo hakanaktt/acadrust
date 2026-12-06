@@ -471,6 +471,9 @@ fn decompress_ctb(data: &[u8]) -> crate::error::Result<(String, Vec<String>)> {
     // Named tables (.stb) share the header layout, tagged STBVER1.
     const STB_PREFIX: &[u8] = b"PIAFILEVERSION_2.0,STBVER1,compress\r\npmzlibcodec";
     const TTB_PREFIX: &[u8] = b"PIAFILEVERSION_2.0,TTBVER1,compress\r\npmzlibcodec";
+    // A real table is about 90 KB (255 entries), so a header that announces
+    // more than this is refused before anything is inflated.
+    const MAX_ANNOUNCED_TEXT_BYTES: usize = 4 * 1024 * 1024;
     let mut warnings = Vec::new();
     let mut decoded;
     if [PREFIX, STB_PREFIX, TTB_PREFIX]
@@ -483,6 +486,13 @@ fn decompress_ctb(data: &[u8]) -> crate::error::Result<(String, Vec<String>)> {
         let checksum = u32::from_le_bytes(data[48..52].try_into().unwrap());
         let text_len = u32::from_le_bytes(data[52..56].try_into().unwrap()) as usize;
         let compressed_len = u32::from_le_bytes(data[56..60].try_into().unwrap()) as usize;
+        if text_len > MAX_ANNOUNCED_TEXT_BYTES {
+            return Err(format!(
+                "CTB header announces {text_len} bytes of text, over the \
+                 {MAX_ANNOUNCED_TEXT_BYTES}-byte limit"
+            )
+            .into());
+        }
         let available = data.len() - 60;
         let payload = if compressed_len > available {
             warnings.push(format!(

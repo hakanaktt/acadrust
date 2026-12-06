@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+- **Fix: a CTB header's announced text length is limited** - a header announcing more than 4 MiB of text is refused as soon as it is read, with the announced length and the limit in the error, before anything is inflated. A real table is about 90 KB. The 64 MiB cap on the inflated size stays. (#995)
+
 - **Civil TIN: `UseLast` gives an earlier breakline's endpoint on a later line the later line's elevation** - when an earlier line ends on (rather than crosses) a later one, `TinCrossingElevation::UseLast` now sets the shared vertex to the later line's elevation there, as Civil 3D 2027 does. (#982)
 
 - **Fix: the GEOMAPIMAGE class is declared the way a real drawing declares it** - the class table now says `AcDbGeoMap` / `AcGeolocationObj`, proxy flags 1, entity, instead of `AcDbGeomapImage` / `ObjectDBX Classes` with no flags. The crate still models the record as a class object, so a DWG written with such an object in it declares the class as an object, otherwise it would not read back. The map picture entity itself is still not read. (#981)
