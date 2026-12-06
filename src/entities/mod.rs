@@ -915,13 +915,32 @@ impl EntityType {
     }
 
     /// The proxy-graphics bytes this entity saved, whatever its class.
+    ///
+    /// An ACAD_PROXY_ENTITY keeps them in its proxy data; every other class (native, AEC, registered
+    /// class, unknown) keeps them in the common data (DXF 92 and 310, DWG graphic data). The proxy
+    /// data wins when both are there. Empty data counts as none.
     pub fn proxy_graphics_bytes(&self) -> Option<Vec<u8>> {
-        None
+        if let EntityType::Extended(extended) = self {
+            if let ExtendedEntityData::Proxy(proxy) = &extended.data {
+                let data = proxy.graphics.data();
+                if !data.is_empty() {
+                    return Some(data);
+                }
+            }
+        }
+        self.common()
+            .graphic_data
+            .clone()
+            .filter(|data| !data.is_empty())
     }
 
     /// The saved graphics decoded with limits, whatever the entity's class. None when it saved none.
-    pub fn checked_proxy_graphics(&self) -> Option<Result<CheckedProxyGraphics, ProxyGraphicError>> {
-        None
+    pub fn checked_proxy_graphics(
+        &self,
+    ) -> Option<Result<CheckedProxyGraphics, ProxyGraphicError>> {
+        Some(CheckedProxyGraphics::decode_checked(
+            &self.proxy_graphics_bytes()?,
+        ))
     }
 }
 

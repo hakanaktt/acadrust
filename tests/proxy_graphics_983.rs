@@ -40,10 +40,21 @@ fn one(kind: u32, payload: Vec<u8>) -> Rec {
 fn round_trip(kind: u32, payload: Vec<u8>, expected: Cmd) {
     let rec = one(kind, payload);
     assert_eq!(rec, Rec::Command(expected.clone()));
-    let Rec::Command(cmd) = &rec else { unreachable!() };
+    let Rec::Command(cmd) = &rec else {
+        unreachable!()
+    };
     assert_eq!(cmd.record_type(), kind);
-    let bytes = CheckedProxyGraphics { records: vec![rec.clone()] }.encode_checked().unwrap();
-    assert_eq!(CheckedProxyGraphics::decode_checked(&bytes).unwrap().records, vec![rec]);
+    let bytes = CheckedProxyGraphics {
+        records: vec![rec.clone()],
+    }
+    .encode_checked()
+    .unwrap();
+    assert_eq!(
+        CheckedProxyGraphics::decode_checked(&bytes)
+            .unwrap()
+            .records,
+        vec![rec]
+    );
 }
 
 #[test]
@@ -51,8 +62,19 @@ fn mesh_8() {
     let mut payload = u32s(&[2, 3]);
     payload.extend(f64s(&(0..18).map(|i| i as f64).collect::<Vec<_>>()));
     payload.extend([9, 9, 9, 9]);
-    let vertices = (0..6).map(|i| v(3.0 * i as f64, 3.0 * i as f64 + 1.0, 3.0 * i as f64 + 2.0)).collect();
-    round_trip(8, payload, Cmd::Mesh { rows: 2, columns: 3, vertices, traits: vec![9, 9, 9, 9] });
+    let vertices = (0..6)
+        .map(|i| v(3.0 * i as f64, 3.0 * i as f64 + 1.0, 3.0 * i as f64 + 2.0))
+        .collect();
+    round_trip(
+        8,
+        payload,
+        Cmd::Mesh {
+            rows: 2,
+            columns: 3,
+            vertices,
+            traits: vec![9, 9, 9, 9],
+        },
+    );
 }
 
 #[test]
@@ -92,12 +114,20 @@ fn shell_9_face_running_past_the_list_is_typed_error() {
 
 #[test]
 fn xline_12() {
-    round_trip(12, f64s(&[1., 2., 3., 4., 5., 6.]), Cmd::XLine([v(1., 2., 3.), v(4., 5., 6.)]));
+    round_trip(
+        12,
+        f64s(&[1., 2., 3., 4., 5., 6.]),
+        Cmd::XLine([v(1., 2., 3.), v(4., 5., 6.)]),
+    );
 }
 
 #[test]
 fn ray_13() {
-    round_trip(13, f64s(&[0., 0., 0., 0., 1., 0.]), Cmd::Ray([v(0., 0., 0.), v(0., 1., 0.)]));
+    round_trip(
+        13,
+        f64s(&[0., 0., 0., 0., 1., 0.]),
+        Cmd::Ray([v(0., 0., 0.), v(0., 1., 0.)]),
+    );
 }
 
 #[test]
@@ -108,7 +138,10 @@ fn plot_style_name_26() {
 
 #[test]
 fn push_pop_clip_27_28() {
-    let payload = u32s(&[2]).into_iter().chain(f64s(&[0., 0., 5., 5.])).collect::<Vec<u8>>();
+    let payload = u32s(&[2])
+        .into_iter()
+        .chain(f64s(&[0., 0., 5., 5.]))
+        .collect::<Vec<u8>>();
     round_trip(27, payload.clone(), Cmd::PushClip(payload));
     round_trip(28, vec![], Cmd::PopClip);
     let err = CheckedProxyGraphics::decode_checked(&stream(&[(28, vec![0; 4])])).unwrap_err();
@@ -117,7 +150,9 @@ fn push_pop_clip_27_28() {
 
 #[test]
 fn push_transform_30() {
-    let payload = f64s(&[1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 5., 6., 7., 1.]);
+    let payload = f64s(&[
+        1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 5., 6., 7., 1.,
+    ]);
     round_trip(30, payload.clone(), Cmd::PushTransform2(payload));
 }
 
@@ -135,11 +170,16 @@ fn lwpolyline_33() {
         widths: vec![[0.1, 0.1]; 4],
     };
     assert!(poly.is_closed());
-    let bytes = CheckedProxyGraphics { records: vec![Rec::Command(Cmd::LwPolyline(Box::new(poly.clone())))] }
-        .encode_checked()
-        .unwrap();
+    let bytes = CheckedProxyGraphics {
+        records: vec![Rec::Command(Cmd::LwPolyline(Box::new(poly.clone())))],
+    }
+    .encode_checked()
+    .unwrap();
     let back = CheckedProxyGraphics::decode_checked(&bytes).unwrap();
-    assert_eq!(back.records, vec![Rec::Command(Cmd::LwPolyline(Box::new(poly)))]);
+    assert_eq!(
+        back.records,
+        vec![Rec::Command(Cmd::LwPolyline(Box::new(poly)))]
+    );
     // the record type and a length that fits in the stream
     assert_eq!(u32::from_le_bytes(bytes[12..16].try_into().unwrap()), 33);
 }
@@ -175,14 +215,22 @@ fn lwpolyline_33_decodes_default_double_forms() {
     while payload.len() % 4 != 0 {
         payload.push(0);
     }
-    let Rec::Command(Cmd::LwPolyline(poly)) = one(33, payload) else { panic!("not typed") };
+    let Rec::Command(Cmd::LwPolyline(poly)) = one(33, payload) else {
+        panic!("not typed")
+    };
     assert_eq!(poly.points, vec![[1.0, 2.0], [1.0, 2.0]]);
 }
 
 #[test]
 fn lwpolyline_33_malformed_stays_unknown() {
     let payload = vec![200, 0, 0, 0, 1, 2, 3, 4];
-    assert_eq!(one(33, payload.clone()), Rec::Unknown { record_type: 33, data: payload });
+    assert_eq!(
+        one(33, payload.clone()),
+        Rec::Unknown {
+            record_type: 33,
+            data: payload
+        }
+    );
 }
 
 #[test]
@@ -190,7 +238,13 @@ fn unknown_record_round_trips() {
     let data = vec![1, 2, 3, 4, 5, 6, 7, 8];
     let bytes = stream(&[(99, data.clone()), (21, vec![])]);
     let decoded = CheckedProxyGraphics::decode_checked(&bytes).unwrap();
-    assert_eq!(decoded.records[0], Rec::Unknown { record_type: 99, data });
+    assert_eq!(
+        decoded.records[0],
+        Rec::Unknown {
+            record_type: 99,
+            data
+        }
+    );
     assert_eq!(decoded.encode_checked().unwrap(), bytes);
 }
 
@@ -200,9 +254,20 @@ fn record_count_over_cap_is_typed_error() {
     let err = CheckedProxyGraphics::decode_checked(&stream(&fill_off)).unwrap_err();
     assert_eq!(err.reason, Why::TooManyRecords);
     let at_cap = vec![(21u32, vec![]); 65_536];
-    assert_eq!(CheckedProxyGraphics::decode_checked(&stream(&at_cap)).unwrap().records.len(), 65_536);
-    let too_many = CheckedProxyGraphics { records: vec![Rec::FillOff; 65_537] };
-    assert_eq!(too_many.encode_checked().unwrap_err().reason, Why::TooManyRecords);
+    assert_eq!(
+        CheckedProxyGraphics::decode_checked(&stream(&at_cap))
+            .unwrap()
+            .records
+            .len(),
+        65_536
+    );
+    let too_many = CheckedProxyGraphics {
+        records: vec![Rec::FillOff; 65_537],
+    };
+    assert_eq!(
+        too_many.encode_checked().unwrap_err().reason,
+        Why::TooManyRecords
+    );
 }
 
 #[test]
@@ -214,7 +279,9 @@ fn stream_over_1_mib_is_typed_error() {
 
 #[test]
 fn transform_nesting_over_16_is_typed_error() {
-    let identity = f64s(&[1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.]);
+    let identity = f64s(&[
+        1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+    ]);
     let nest = |n: usize, kind: u32| {
         let mut records: Vec<(u32, Vec<u8>)> = (0..n).map(|_| (kind, identity.clone())).collect();
         records.extend((0..n).map(|_| (31u32, vec![])));
@@ -236,9 +303,9 @@ fn transform_nesting_over_16_is_typed_error() {
 }
 
 fn proxy_entity_with(graphics: &[u8]) -> EntityType {
+    use acadrust::entities::EntityCommon;
     use acadrust::entities::{ExtendedEntity, ExtendedEntityData, ProxyEntityData};
     use acadrust::objects::ProxyPayload;
-    use acadrust::entities::EntityCommon;
     EntityType::Extended(Box::new(ExtendedEntity {
         common: EntityCommon::new(),
         data: ExtendedEntityData::Proxy(ProxyEntityData {
@@ -253,6 +320,7 @@ fn proxy_entity_with(graphics: &[u8]) -> EntityType {
             payload: ProxyPayload::default(),
             text_payload: ProxyPayload::default(),
             object_ids: vec![],
+            dxf_data: Vec::new(),
         }),
     }))
 }
@@ -261,29 +329,48 @@ fn proxy_entity_with(graphics: &[u8]) -> EntityType {
 fn graphics_reachable_for_every_entity_class() {
     use acadrust::entities::{Line, UnknownEntity};
     let bytes = stream(&[(12, f64s(&[0., 0., 0., 1., 0., 0.])), (31, vec![])]);
-    let expect = vec![Rec::Command(Cmd::XLine([v(0., 0., 0.), v(1., 0., 0.)])), Rec::Command(Cmd::PopTransform)];
+    let expect = vec![
+        Rec::Command(Cmd::XLine([v(0., 0., 0.), v(1., 0., 0.)])),
+        Rec::Command(Cmd::PopTransform),
+    ];
 
     // ACAD_PROXY_ENTITY: the payload of the proxy data
     let proxy = proxy_entity_with(&bytes);
     assert_eq!(proxy.proxy_graphics_bytes().as_deref(), Some(&bytes[..]));
-    assert_eq!(proxy.checked_proxy_graphics().unwrap().unwrap().records, expect);
+    assert_eq!(
+        proxy.checked_proxy_graphics().unwrap().unwrap().records,
+        expect
+    );
 
     // a proxy that only has the common graphic data (DXF 92/310)
     let mut proxy = proxy_entity_with(&[]);
     proxy.common_mut().graphic_data = Some(bytes.clone());
-    assert_eq!(proxy.checked_proxy_graphics().unwrap().unwrap().records, expect);
+    assert_eq!(
+        proxy.checked_proxy_graphics().unwrap().unwrap().records,
+        expect
+    );
 
     // a native entity, an unknown entity and an AEC wrapper keep it in the common data
     let mut line = EntityType::Line(Line::new());
     line.common_mut().graphic_data = Some(bytes.clone());
-    assert_eq!(line.checked_proxy_graphics().unwrap().unwrap().records, expect);
+    assert_eq!(
+        line.checked_proxy_graphics().unwrap().unwrap().records,
+        expect
+    );
     let mut unknown = EntityType::Unknown(UnknownEntity::new("CUSTOM"));
     unknown.common_mut().graphic_data = Some(bytes.clone());
-    assert_eq!(unknown.checked_proxy_graphics().unwrap().unwrap().records, expect);
+    assert_eq!(
+        unknown.checked_proxy_graphics().unwrap().unwrap().records,
+        expect
+    );
 
     // nothing saved: None, not an error; garbage saved: a typed error
-    assert!(EntityType::Line(Line::new()).checked_proxy_graphics().is_none());
-    assert!(EntityType::Line(Line::new()).proxy_graphics_bytes().is_none());
+    assert!(EntityType::Line(Line::new())
+        .checked_proxy_graphics()
+        .is_none());
+    assert!(EntityType::Line(Line::new())
+        .proxy_graphics_bytes()
+        .is_none());
     let mut bad = EntityType::Line(Line::new());
     bad.common_mut().graphic_data = Some(vec![1, 2, 3]);
     assert!(bad.checked_proxy_graphics().unwrap().is_err());
@@ -298,8 +385,20 @@ fn mutated_streams_never_panic() {
     shell.extend(f64s(&[0.; 9]));
     shell.extend(u32s(&[4, 3, 0, 1, 2]));
     let seeds = vec![
-        stream(&[(8, mesh), (9, shell), (12, f64s(&[0.; 6])), (13, f64s(&[1.; 6])), (28, vec![]), (31, vec![]), (26, vec![1, 2, 3, 4])]),
-        stream(&[(29, f64s(&[0.; 16])), (30, f64s(&[0.; 16])), (33, vec![4, 0, 0, 0, 0x80, 0x50, 0, 0])]),
+        stream(&[
+            (8, mesh),
+            (9, shell),
+            (12, f64s(&[0.; 6])),
+            (13, f64s(&[1.; 6])),
+            (28, vec![]),
+            (31, vec![]),
+            (26, vec![1, 2, 3, 4]),
+        ]),
+        stream(&[
+            (29, f64s(&[0.; 16])),
+            (30, f64s(&[0.; 16])),
+            (33, vec![4, 0, 0, 0, 0x80, 0x50, 0, 0]),
+        ]),
     ];
     for seed in &seeds {
         for at in 0..seed.len() {

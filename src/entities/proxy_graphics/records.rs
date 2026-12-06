@@ -224,6 +224,11 @@ impl Input<'_> {
         }
         String::from_utf16(&units).map_err(|_| Error::InvalidString)
     }
+    fn rest(&mut self) -> Vec<u8> {
+        let rest = self.bytes.get(self.offset..).unwrap_or_default().to_vec();
+        self.offset = self.bytes.len();
+        rest
+    }
     fn byte_text(&mut self) -> Result<Vec<u8>, Error> {
         let mut bytes = Vec::new();
         loop {
@@ -423,6 +428,71 @@ pub(super) fn decode(kind: u32, bytes: &[u8]) -> Result<Option<ProxyGraphicComma
                 big_font_file,
             }))
         }
+        8 => {
+            let rows = input.word()?;
+            let columns = input.word()?;
+            let count = (rows as usize)
+                .checked_mul(columns as usize)
+                .ok_or(Error::Overflow)?;
+            if count > bytes.len().saturating_sub(8) / 24 {
+                return Err(Error::PayloadLength);
+            }
+            let mut vertices = Vec::with_capacity(count);
+            for _ in 0..count {
+                vertices.push(input.point()?);
+            }
+            C::Mesh {
+                rows,
+                columns,
+                vertices,
+                traits: input.rest(),
+            }
+        }
+        9 => {
+            let count = input.word()? as usize;
+            if count > bytes.len().saturating_sub(4) / 24 {
+                return Err(Error::PayloadLength);
+            }
+            let mut vertices = Vec::with_capacity(count);
+            for _ in 0..count {
+                vertices.push(input.point()?);
+            }
+            let entries = input.word()? as usize;
+            if entries > bytes.len().saturating_sub(input.offset) / 4 {
+                return Err(Error::PayloadLength);
+            }
+            let mut face_list = Vec::with_capacity(entries);
+            for _ in 0..entries {
+                face_list.push(input.word()? as i32);
+            }
+            let mut at = 0usize;
+            while at < entries {
+                at = at
+                    .saturating_add(1)
+                    .saturating_add(face_list[at].unsigned_abs() as usize);
+                if at > entries {
+                    return Err(Error::InvalidValue);
+                }
+            }
+            C::Shell {
+                vertices,
+                face_list,
+                traits: input.rest(),
+            }
+        }
+        12 => C::XLine([input.point()?, input.point()?]),
+        13 => C::Ray([input.point()?, input.point()?]),
+        26 => C::PlotStyleName(input.rest()),
+        27 => C::PushClip(input.rest()),
+        28 => C::PopClip,
+        30 => C::PushTransform2(input.rest()),
+        33 => match super::lwpolyline::decode(bytes) {
+            Some(polyline) => {
+                input.offset = bytes.len();
+                C::LwPolyline(Box::new(polyline))
+            }
+            None => return Ok(None),
+        },
         51 if bytes == [0, 0, 0, 0] => {
             input.offset = 4;
             C::Compatibility51Zero
@@ -574,15 +644,62 @@ pub(super) fn encode(command: &ProxyGraphicCommand) -> Option<(u32, Vec<u8>)> {
             bytes.extend_from_slice(&0u32.to_le_bytes());
             51
         }
-        C::Mesh { .. }
-        | C::Shell { .. }
-        | C::XLine(_)
-        | C::Ray(_)
-        | C::PlotStyleName(_)
-        | C::PushClip(_)
-        | C::PopClip
-        | C::PushTransform2(_)
-        | C::LwPolyline(_) => return None,
+        C::Mesh {
+            rows,
+            columns,
+            vertices,
+            traits,
+        } => {
+            if (*rows as usize).checked_mul(*columns as usize)? != vertices.len() {
+                return None;
+            }
+            bytes.extend_from_slice(&rows.to_le_bytes());
+            bytes.extend_from_slice(&columns.to_le_bytes());
+            for value in vertices {
+                point(&mut bytes, *value);
+            }
+            bytes.extend_from_slice(traits);
+            8
+        }
+        C::Shell {
+            vertices,
+            face_list,
+            traits,
+        } => {
+            bytes.extend_from_slice(&u32::try_from(vertices.len()).ok()?.to_le_bytes());
+            for value in vertices {
+                point(&mut bytes, *value);
+            }
+            bytes.extend_from_slice(&u32::try_from(face_list.len()).ok()?.to_le_bytes());
+            for value in face_list {
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+            bytes.extend_from_slice(traits);
+            9
+        }
+        C::XLine(points) | C::Ray(points) => {
+            for value in points {
+                point(&mut bytes, *value);
+            }
+            if matches!(command, C::XLine(_)) {
+                12
+            } else {
+                13
+            }
+        }
+        C::PlotStyleName(data) | C::PushClip(data) | C::PushTransform2(data) => {
+            bytes.extend_from_slice(data);
+            match command {
+                C::PlotStyleName(_) => 26,
+                C::PushClip(_) => 27,
+                _ => 30,
+            }
+        }
+        C::PopClip => 28,
+        C::LwPolyline(polyline) => {
+            bytes = super::lwpolyline::encode(polyline)?;
+            33
+        }
         C::StyledUnicodeText(t) => {
             for value in [t.position, t.normal, t.direction] {
                 point(&mut bytes, value);

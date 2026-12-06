@@ -8,10 +8,10 @@ use crate::types::Vector3;
 mod checked;
 mod lwpolyline;
 mod records;
-pub use lwpolyline::ProxyLwPolyline;
 pub use checked::{
     CheckedProxyGraphicRecord, CheckedProxyGraphics, ProxyGraphicError, ProxyGraphicErrorReason,
 };
+pub use lwpolyline::ProxyLwPolyline;
 pub use records::{
     ProxyGraphicCommand, ProxyLegacyText, ProxyLegacyTextStyle, ProxyStyledUnicodeText,
 };

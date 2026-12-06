@@ -184,14 +184,33 @@ impl Out {
 /// Decodes the record payload. None when it is not a well formed type 33 record.
 pub(super) fn decode(payload: &[u8]) -> Option<ProxyLwPolyline> {
     let length = u32::from_le_bytes(payload.get(..4)?.try_into().ok()?) as usize;
-    let mut bits = Bits { data: payload.get(4..4usize.checked_add(length)?)?, pos: 0 };
+    let mut bits = Bits {
+        data: payload.get(4..4usize.checked_add(length)?)?,
+        pos: 0,
+    };
     let limit = length * 8;
     let flags = bits.bit_short()?;
-    let const_width = if flags & 4 != 0 { Some(bits.bit_double()?) } else { None };
-    let elevation = if flags & 8 != 0 { Some(bits.bit_double()?) } else { None };
-    let thickness = if flags & 2 != 0 { Some(bits.bit_double()?) } else { None };
+    let const_width = if flags & 4 != 0 {
+        Some(bits.bit_double()?)
+    } else {
+        None
+    };
+    let elevation = if flags & 8 != 0 {
+        Some(bits.bit_double()?)
+    } else {
+        None
+    };
+    let thickness = if flags & 2 != 0 {
+        Some(bits.bit_double()?)
+    } else {
+        None
+    };
     let extrusion = if flags & 1 != 0 {
-        Some(Vector3::new(bits.bit_double()?, bits.bit_double()?, bits.bit_double()?))
+        Some(Vector3::new(
+            bits.bit_double()?,
+            bits.bit_double()?,
+            bits.bit_double()?,
+        ))
     } else {
         None
     };
@@ -228,7 +247,11 @@ pub(super) fn decode(payload: &[u8]) -> Option<ProxyLwPolyline> {
     for _ in 0..width_count {
         widths.push([bits.bit_double()?, bits.bit_double()?]);
     }
-    let all = points.iter().flatten().chain(&bulges).chain(widths.iter().flatten());
+    let all = points
+        .iter()
+        .flatten()
+        .chain(&bulges)
+        .chain(widths.iter().flatten());
     if all.into_iter().any(|v| !v.is_finite()) {
         return None;
     }
@@ -249,7 +272,11 @@ pub(super) fn decode(payload: &[u8]) -> Option<ProxyLwPolyline> {
 pub(super) fn encode(p: &ProxyLwPolyline) -> Option<Vec<u8>> {
     let n = p.points.len();
     let aligned = |len: usize| len == 0 || len == n;
-    if n == 0 || !aligned(p.bulges.len()) || !aligned(p.vertex_ids.len()) || !aligned(p.widths.len()) {
+    if n == 0
+        || !aligned(p.bulges.len())
+        || !aligned(p.vertex_ids.len())
+        || !aligned(p.widths.len())
+    {
         return None;
     }
     let mut flags = p.flags & !CLOSED_KNOWN;
@@ -268,7 +295,10 @@ pub(super) fn encode(p: &ProxyLwPolyline) -> Option<Vec<u8>> {
     }
     let mut out = Out::default();
     out.bit_short(flags);
-    for v in [p.const_width, p.elevation, p.thickness].into_iter().flatten() {
+    for v in [p.const_width, p.elevation, p.thickness]
+        .into_iter()
+        .flatten()
+    {
         out.bit_double(v);
     }
     if let Some(e) = p.extrusion {
