@@ -1121,3 +1121,63 @@ mod tests {
         assert!(mesh.vertex_at(end).is_some());
     }
 }
+
+#[cfg(test)]
+mod standard_spatial_distance_tests {
+    use super::*;
+
+    fn stations(line: Vec<Vector3>, maximum_distance: f64, weeding_distance: f64, weeding_angle: f64) -> Vec<f64> {
+        let point = Vector3::new;
+        let def = |operation| TinDefinition {
+            operation,
+            id: [0; 16],
+            texts: vec![],
+            sources: vec![],
+        };
+        let (mesh, hidden) = build(&[
+            def(TinOperation::AddPoints(vec![
+                point(-2.0, -2.0, 10.0),
+                point(10.0, -2.0, 10.0),
+                point(10.0, 2.0, 10.0),
+                point(-2.0, 2.0, 10.0),
+            ])),
+            def(TinOperation::Breaklines(TinBreaklineType::Standard, TinLines {
+                objects: 0,
+                polylines: vec![line],
+                mid_ordinate: 0.1,
+                maximum_distance,
+                weeding_distance,
+                weeding_angle,
+            })),
+        ]).unwrap();
+        let mut xs: Vec<_> = mesh.triangles.iter().zip(hidden)
+            .filter(|(_, hidden)| !hidden)
+            .flat_map(|(triangle, _)| triangle.map(|i| mesh.vertices[i]))
+            .filter(|p| p.y == 0.0)
+            .map(|p| p.x)
+            .collect();
+        xs.sort_by(f64::total_cmp);
+        xs.dedup();
+        xs
+    }
+
+    #[test]
+    fn supplements_a_span_longer_in_3d_than_in_plan() {
+        let point = Vector3::new;
+        let sloped = vec![point(0.0, 0.0, 10.0), point(4.99, 0.0, 10.3992)];
+        let flat = vec![point(0.0, 0.0, 10.0), point(4.99, 0.0, 10.0)];
+        assert_eq!(stations(sloped, 5.0, 0.0, 0.0), [0.0, 2.495, 4.99]);
+        assert_eq!(stations(flat, 5.0, 0.0, 0.0), [0.0, 4.99]);
+    }
+
+    #[test]
+    fn weeds_by_spatial_distance_at_zero_and_nonzero_angle() {
+        let point = Vector3::new;
+        let sloped = vec![point(0.0, 0.0, 10.0), point(2.495, 0.0, 10.1996), point(4.99, 0.0, 10.3992)];
+        let flat = vec![point(0.0, 0.0, 10.0), point(2.495, 0.0, 10.0), point(4.99, 0.0, 10.0)];
+        for angle in [0.0, 15.0] {
+            assert_eq!(stations(sloped.clone(), 0.0, 5.0, angle), [0.0, 2.495, 4.99]);
+            assert_eq!(stations(flat.clone(), 0.0, 5.0, angle), [0.0, 4.99]);
+        }
+    }
+}
