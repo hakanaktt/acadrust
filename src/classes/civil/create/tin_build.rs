@@ -342,6 +342,19 @@ impl Mesh {
             return self.force(a, b);
         }
         let (pa, pb) = (self.vertices[a], self.vertices[b]);
+        // An earlier line ending on this one (no proper crossing) takes this
+        // line's elevation there too under `UseLast`, as Civil 3D 2027 does
+        // (acadrust#982).
+        if self.crossing == TinCrossingElevation::UseLast {
+            let len2 = (pb.x - pa.x).powi(2) + (pb.y - pa.y).powi(2);
+            for m in 0..self.vertices.len() {
+                let pm = self.vertices[m];
+                if m != a && m != b && self.used(m) && self.fixed.iter().any(|&(u, v)| u == m || v == m) && on_segment(pa, pb, pm) {
+                    let t = ((pm.x - pa.x) * (pb.x - pa.x) + (pm.y - pa.y) * (pb.y - pa.y)) / len2;
+                    self.vertices[m].z = pa.z + (pb.z - pa.z) * t;
+                }
+            }
+        }
         let mut hits: Vec<(f64, Vector3)> = self
             .fixed
             .iter()
@@ -960,6 +973,34 @@ mod tests {
             let crossing = tin.vertices.iter().find(|p| p.x.abs() < 1e-12 && p.y.abs() < 1e-12);
             assert_eq!(crossing.map(|p| p.z), vertex, "{name}");
         }
+    }
+
+    /// acadrust#982: the earlier (graded) line ends on the later (road)
+    /// line. Civil 3D 2027 under `UseLast` gives the shared endpoint the
+    /// road's elevation: 0 there, 1/12 at (0, 0.25), 0 at (0, -0.25).
+    #[test]
+    fn use_last_takes_the_later_line_at_an_earlier_endpoint_on_it() {
+        let v = Vector3::new;
+        let def = |operation| TinDefinition { operation, id: [0; 16], texts: Vec::new(), sources: Vec::new() };
+        let line = |a: Vector3, b: Vector3| def(TinOperation::Breaklines(TinBreaklineType::Standard, TinLines { objects: 0, polylines: vec![vec![a, b]], mid_ordinate: 0.1, maximum_distance: 0.0, weeding_distance: 0.0, weeding_angle: 0.0 }));
+        let support = def(TinOperation::AddPoints(vec![v(-4.0, -3.0, 0.0), v(4.0, -3.0, 0.0), v(4.0, -1.0, 0.0), v(-4.0, -1.0, 0.0)]));
+        let grade = line(v(0.0, 0.0, 1.0), v(0.0, 3.0, 1.0));
+        let road = line(v(-3.0, 0.0, 0.0), v(3.0, 0.0, 0.0));
+        let (tin, hidden) = build_with(&[support, grade, road], TinCrossingElevation::UseLast).unwrap();
+        let z_at = |x: f64, y: f64| {
+            let q = v(x, y, 0.0);
+            tin.triangles.iter().zip(&hidden).filter(|(_, h)| !**h).find_map(|(t, _)| {
+                let [a, b, c] = t.map(|i| tin.vertices[i]);
+                let area = orient(a, b, c);
+                let (wa, wb) = (orient(b, c, q) / area, orient(c, a, q) / area);
+                let wc = 1.0 - wa - wb;
+                (wa >= -1e-12 && wb >= -1e-12 && wc >= -1e-12).then(|| wa * a.z + wb * b.z + wc * c.z)
+            }).unwrap()
+        };
+        assert!(z_at(0.0, 0.0).abs() < 1e-9, "{}", z_at(0.0, 0.0));
+        assert!((z_at(0.0, 0.25) - 1.0 / 12.0).abs() < 1e-9, "{}", z_at(0.0, 0.25));
+        assert!(z_at(0.0, -0.25).abs() < 1e-9, "{}", z_at(0.0, -0.25));
+        assert_eq!(hidden.iter().filter(|h| !**h).count(), 7);
     }
 
     #[test]

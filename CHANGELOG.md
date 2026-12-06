@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+- **Civil TIN: `UseLast` gives an earlier breakline's endpoint on a later line the later line's elevation** - when an earlier line ends on (rather than crosses) a later one, `TinCrossingElevation::UseLast` now sets the shared vertex to the later line's elevation there, as Civil 3D 2027 does. (#982)
+
 - **Fix: the GEOMAPIMAGE class is declared the way a real drawing declares it** - the class table now says `AcDbGeoMap` / `AcGeolocationObj`, proxy flags 1, entity, instead of `AcDbGeomapImage` / `ObjectDBX Classes` with no flags. The crate still models the record as a class object, so a DWG written with such an object in it declares the class as an object, otherwise it would not read back. The map picture entity itself is still not read. (#981)
 
 - **Proxy graphics: more typed records, limits and an any-class accessor** - the checked decoder now types the mesh, shell, xline, ray, lwpolyline (`ProxyLwPolyline`), plot style name, clip push and pop and second transform push records, refuses saved graphics past `MAX_PROXY_GRAPHICS_BYTES`, `MAX_PROXY_GRAPHICS_RECORDS` or `MAX_PROXY_TRANSFORM_DEPTH` with a typed error, and `EntityType::proxy_graphics_bytes` / `checked_proxy_graphics` reach the saved graphics of an entity whatever its class. (#983)
