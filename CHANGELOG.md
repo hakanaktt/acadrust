@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+- **A public reader for compiled SHX files** - `acadrust::shx` reads compiled shape, font and big font files (`shapes 1.0`, `shapes 1.1`, `unifont 1.0`, `bigfont 1.0`) from bytes into glyphs of pen-up and pen-down strokes with arcs kept as arcs, in font units. Every limit (file size, glyph count, glyph code bytes, subshape depth, strokes and codes per glyph) is a typed `ShxError`. (#984)
+
 - **Civil: the general segment label's figure-target form** - The #881
   writer's extension branch: `add_general_segment_label` now takes a
   survey figure (`AECC_SVFIGURE`) — and a feature line on a drawing

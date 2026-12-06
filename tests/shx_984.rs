@@ -1,4 +1,4 @@
-//! Compiled SHX reader (acadrust#78). Every file here is built by the encoder below from the
+//! Compiled SHX reader (#984). Every file here is built by the encoder below from the
 //! published description of the format; no Autodesk font is used or shipped.
 use acadrust::shx::{ShxErrorReason as R, ShxFont, ShxKind, MAX_FILE_BYTES};
 use std::f64::consts::{FRAC_PI_2, PI};
@@ -93,7 +93,10 @@ fn shapes_1_0_and_1_1_headers() {
         let font = ShxFont::parse(&bytes).unwrap();
         assert_eq!(font.kind, kind);
         let info = font.info.as_ref().unwrap();
-        assert_eq!((info.name.as_str(), info.above, info.below, info.modes), ("SIMPLEX", 21, 7, 0));
+        assert_eq!(
+            (info.name.as_str(), info.above, info.below, info.modes),
+            ("SIMPLEX", 21, 7, 0)
+        );
         assert_eq!(info.encoding, None);
         let glyph = font.glyph(65).unwrap();
         assert_eq!(glyph.name, "A");
@@ -105,7 +108,11 @@ fn shapes_1_0_and_1_1_headers() {
 
 #[test]
 fn bad_header_is_typed_error() {
-    for bytes in [&b""[..], b"AutoCAD-86 shapes 2.0\r\n\x1a", b"not a font at all......."] {
+    for bytes in [
+        &b""[..],
+        b"AutoCAD-86 shapes 2.0\r\n\x1a",
+        b"not a font at all.......",
+    ] {
         assert_eq!(ShxFont::parse(bytes).unwrap_err().reason, R::BadHeader);
     }
 }
@@ -118,7 +125,10 @@ fn unifont_glyph_strokes() {
     let font = ShxFont::parse(&unifont(&info, &[(0x4E00, glyph)])).unwrap();
     assert_eq!(font.kind, ShxKind::Unifont);
     let i = font.info.as_ref().unwrap();
-    assert_eq!((i.name.as_str(), i.above, i.below, i.modes), ("UNI", 18, 4, 2));
+    assert_eq!(
+        (i.name.as_str(), i.above, i.below, i.modes),
+        ("UNI", 18, 4, 2)
+    );
     assert_eq!((i.encoding, i.embedding), (Some(1), Some(0)));
     let s = font.strokes(0x4E00, false).unwrap();
     assert_eq!(s.strokes.len(), 3);
@@ -144,11 +154,23 @@ fn unifont_subshape_uses_two_byte_number() {
 fn bigfont_escape_ranges() {
     let glyph_a = vec![0x20, 0x14, 0];
     let glyph_b = vec![0x40, 0];
-    let bytes = bigfont(&[(0x81, 0x9F), (0xE0, 0xFC)], &[(0x8140, glyph_a), (0xE040, glyph_b)]);
+    let bytes = bigfont(
+        &[(0x81, 0x9F), (0xE0, 0xFC)],
+        &[(0x8140, glyph_a), (0xE040, glyph_b)],
+    );
     let font = ShxFont::parse(&bytes).unwrap();
     assert_eq!(font.kind, ShxKind::Bigfont);
     assert_eq!(font.escape_ranges, vec![(0x81, 0x9F), (0xE0, 0xFC)]);
-    for (b, lead) in [(0x80, false), (0x81, true), (0x9F, true), (0xA0, false), (0xE0, true), (0xFC, true), (0xFD, false), (0x41, false)] {
+    for (b, lead) in [
+        (0x80, false),
+        (0x81, true),
+        (0x9F, true),
+        (0xA0, false),
+        (0xE0, true),
+        (0xFC, true),
+        (0xFD, false),
+        (0x41, false),
+    ] {
         assert_eq!(font.is_lead_byte(b), lead, "{b:#x}");
     }
     assert_eq!(font.glyph(0x8140).unwrap().name, "");
@@ -161,7 +183,10 @@ fn bigfont_subshape_is_big_endian_and_skips_placement() {
     let sub = vec![0x20, 0];
     let direct = vec![7, 0x81, 0x40, 0];
     let placed = vec![7, 0, 0, 1, 2, 3, 4, 0x81, 0x40, 0];
-    let bytes = bigfont(&[(0x81, 0xFE)], &[(0x8140, sub), (0x8200, direct), (0x8300, placed)]);
+    let bytes = bigfont(
+        &[(0x81, 0xFE)],
+        &[(0x8140, sub), (0x8200, direct), (0x8300, placed)],
+    );
     let font = ShxFont::parse(&bytes).unwrap();
     point(font.strokes(0x8200, false).unwrap().end, 2.0, 0.0);
     point(font.strokes(0x8300, false).unwrap().end, 2.0, 0.0);
@@ -193,7 +218,11 @@ fn fractional_arc_matches_the_published_example() {
     let arc = s.strokes[0].arc.unwrap();
     close(arc.radius, 3.0);
     let deg = |r: f64| r.to_degrees();
-    assert!((deg(arc.start_angle) - 55.0).abs() < 0.2, "{}", deg(arc.start_angle));
+    assert!(
+        (deg(arc.start_angle) - 55.0).abs() < 0.2,
+        "{}",
+        deg(arc.start_angle)
+    );
     assert!((deg(arc.start_angle + arc.sweep) - 95.0).abs() < 0.2);
     // high radius byte: 1 * 256 + 4
     let s = one(&[0x0B, 0, 0, 1, 4, 0x01]);
@@ -231,7 +260,24 @@ fn multiple_bulge_arcs_end_at_zero_zero() {
 #[test]
 fn vectors_scale_pen_and_position_stack() {
     // all sixteen directions at length 2 land on the published unit vectors
-    let expect = [(2.0, 0.0), (2.0, 1.0), (2.0, 2.0), (1.0, 2.0), (0.0, 2.0), (-1.0, 2.0), (-2.0, 2.0), (-2.0, 1.0), (-2.0, 0.0), (-2.0, -1.0), (-2.0, -2.0), (-1.0, -2.0), (0.0, -2.0), (1.0, -2.0), (2.0, -2.0), (2.0, -1.0)];
+    let expect = [
+        (2.0, 0.0),
+        (2.0, 1.0),
+        (2.0, 2.0),
+        (1.0, 2.0),
+        (0.0, 2.0),
+        (-1.0, 2.0),
+        (-2.0, 2.0),
+        (-2.0, 1.0),
+        (-2.0, 0.0),
+        (-2.0, -1.0),
+        (-2.0, -2.0),
+        (-1.0, -2.0),
+        (0.0, -2.0),
+        (1.0, -2.0),
+        (2.0, -2.0),
+        (2.0, -1.0),
+    ];
     for (d, (x, y)) in expect.iter().enumerate() {
         let s = one(&[0x20 | d as u8]);
         point(s.end, *x, *y);
@@ -260,7 +306,9 @@ fn vertical_only_code_applies_to_vertical_text_only() {
 fn subshape_depth_over_8_refused() {
     // glyph k calls glyph k + 1; the last one draws a line
     let chain = |n: u16| {
-        let mut g: Vec<(u16, Vec<u8>)> = (1..n).map(|k| (k, named("c", &[7, (k + 1) as u8, 0]))).collect();
+        let mut g: Vec<(u16, Vec<u8>)> = (1..n)
+            .map(|k| (k, named("c", &[7, (k + 1) as u8, 0])))
+            .collect();
         g.push((n, named("end", &[0x20, 0])));
         ShxFont::parse(&shapes(SHAPES10, &g)).unwrap()
     };
@@ -272,19 +320,36 @@ fn subshape_depth_over_8_refused() {
 
 #[test]
 fn subshape_missing_and_recursion_are_typed_errors() {
-    let font = ShxFont::parse(&shapes(SHAPES10, &[(1, named("a", &[7, 9, 0])), (2, named("b", &[7, 2, 0]))])).unwrap();
-    assert_eq!(font.strokes(1, false).unwrap_err().reason, R::SubshapeMissing);
+    let font = ShxFont::parse(&shapes(
+        SHAPES10,
+        &[(1, named("a", &[7, 9, 0])), (2, named("b", &[7, 2, 0]))],
+    ))
+    .unwrap();
+    assert_eq!(
+        font.strokes(1, false).unwrap_err().reason,
+        R::SubshapeMissing
+    );
     assert_eq!(font.strokes(2, false).unwrap_err().reason, R::SubshapeDepth);
     assert_eq!(font.strokes(3, false).unwrap_err().reason, R::NoSuchGlyph);
 }
 
 #[test]
 fn bad_state_and_bad_codes_are_typed_errors() {
-    for (codes, reason) in [(vec![3, 0, 0], R::BadState), (vec![6, 0], R::BadState), (vec![0x0F, 0], R::BadCode), (vec![8, 1], R::BadCode), (vec![0x0A, 3], R::BadCode)] {
+    for (codes, reason) in [
+        (vec![3, 0, 0], R::BadState),
+        (vec![6, 0], R::BadState),
+        (vec![0x0F, 0], R::BadCode),
+        (vec![8], R::BadCode),
+        (vec![0x0A], R::BadCode),
+    ] {
         let mut d = named("G", &codes);
         d.push(0);
         let font = ShxFont::parse(&shapes(SHAPES10, &[(1, d)])).unwrap();
-        assert_eq!(font.strokes(1, false).unwrap_err().reason, reason, "{codes:?}");
+        assert_eq!(
+            font.strokes(1, false).unwrap_err().reason,
+            reason,
+            "{codes:?}"
+        );
     }
     let pushes = vec![5; 17];
     let font = ShxFont::parse(&shapes(SHAPES10, &[(1, named("G", &pushes))])).unwrap();
@@ -296,8 +361,15 @@ fn stroke_count_is_capped() {
     // 1000 strokes a glyph, called 100 times: 100,000 strokes, over the 65,536 cap
     let body = vec![0x10; 1000];
     let caller = [7, 2].repeat(100);
-    let font = ShxFont::parse(&shapes(SHAPES10, &[(1, named("c", &caller)), (2, named("b", &body))])).unwrap();
-    assert_eq!(font.strokes(1, false).unwrap_err().reason, R::TooManyStrokes);
+    let font = ShxFont::parse(&shapes(
+        SHAPES10,
+        &[(1, named("c", &caller)), (2, named("b", &body))],
+    ))
+    .unwrap();
+    assert_eq!(
+        font.strokes(1, false).unwrap_err().reason,
+        R::TooManyStrokes
+    );
 }
 
 #[test]
@@ -316,10 +388,15 @@ fn glyph_codes_over_4096_refused() {
     // no name terminator: refused on the name first, so give it one
     assert_eq!(font.unwrap_err().reason, R::BadGlyphName);
     ok[0] = 0;
-    ok.truncate(4097);
+    ok.resize(4097, 0x10);
     assert!(ShxFont::parse(&shapes(SHAPES10, &[(1, ok.clone())])).is_ok());
     ok.push(0x10);
-    assert_eq!(ShxFont::parse(&shapes(SHAPES10, &[(1, ok.clone())])).unwrap_err().reason, R::GlyphTooLong);
+    assert_eq!(
+        ShxFont::parse(&shapes(SHAPES10, &[(1, ok.clone())]))
+            .unwrap_err()
+            .reason,
+        R::GlyphTooLong
+    );
     let big = bigfont(&[(0x81, 0xFE)], &[(0x8140, vec![0x10; 4097])]);
     assert_eq!(ShxFont::parse(&big).unwrap_err().reason, R::GlyphTooLong);
 }
@@ -335,8 +412,17 @@ fn glyph_count_over_65536_refused() {
 #[test]
 fn truncated_file_is_typed_error() {
     let files = [
-        shapes(SHAPES11, &[(0, named("F", &[9, 2, 0])), (65, named("A", &[0x20, 0x14, 0]))]),
-        unifont(&named("U", &[9, 2, 0, 1, 0, 0]), &[(65, named("A", &[0x20, 0]))]),
+        shapes(
+            SHAPES11,
+            &[
+                (0, named("F", &[9, 2, 0])),
+                (65, named("A", &[0x20, 0x14, 0])),
+            ],
+        ),
+        unifont(
+            &named("U", &[9, 2, 0, 1, 0, 0]),
+            &[(65, named("A", &[0x20, 0]))],
+        ),
         bigfont(&[(0x81, 0xFE)], &[(0x8140, vec![0x20, 0])]),
     ];
     for full in files {
@@ -345,13 +431,23 @@ fn truncated_file_is_typed_error() {
         for cut in 0..full.len() - 1 {
             // every prefix either parses (the tail was optional) or fails with a typed error; never panics
             if let Err(e) = ShxFont::parse(&full[..cut]) {
-                assert!(matches!(e.reason, R::Truncated | R::BadHeader | R::BadGlyphName), "{e}");
+                assert!(
+                    matches!(e.reason, R::Truncated | R::BadHeader | R::BadGlyphName),
+                    "{e}"
+                );
                 typed += 1;
             }
         }
         assert!(typed > full.len() / 2, "{typed} of {}", full.len());
         // the last byte of a table-driven file is the end of a glyph: cutting it is refused
-        assert_eq!(ShxFont::parse(&full[..full.len() - 1]).map(|_| ()).err().map(|e| e.reason).unwrap_or(R::Truncated), R::Truncated);
+        assert_eq!(
+            ShxFont::parse(&full[..full.len() - 1])
+                .map(|_| ())
+                .err()
+                .map(|e| e.reason)
+                .unwrap_or(R::Truncated),
+            R::Truncated
+        );
     }
 }
 
@@ -359,9 +455,31 @@ fn truncated_file_is_typed_error() {
 fn mutated_files_never_panic() {
     // the deterministic stand-in for a fuzz corpus: flip every byte of three valid files
     let files = [
-        shapes(SHAPES10, &[(0, named("F", &[9, 2, 0])), (65, named("A", &[0x20, 7, 66, 0x0A, 5, 0x12, 0x0C, 4, 4, 100, 0])), (66, named("B", &[0x14, 0]))]),
-        unifont(&named("U", &[9, 2, 0, 1, 0, 0]), &[(65, named("A", &[0x20, 7, 66, 0, 0x0D, 2, 2, 50, 0, 0, 0])), (66, named("B", &[0x14, 0]))]),
-        bigfont(&[(0x81, 0xFE)], &[(0x8140, vec![0x20, 7, 0x81, 0x41, 0]), (0x8141, vec![0x0B, 1, 2, 0, 9, 0x93, 0])]),
+        shapes(
+            SHAPES10,
+            &[
+                (0, named("F", &[9, 2, 0])),
+                (
+                    65,
+                    named("A", &[0x20, 7, 66, 0x0A, 5, 0x12, 0x0C, 4, 4, 100, 0]),
+                ),
+                (66, named("B", &[0x14, 0])),
+            ],
+        ),
+        unifont(
+            &named("U", &[9, 2, 0, 1, 0, 0]),
+            &[
+                (65, named("A", &[0x20, 7, 66, 0, 0x0D, 2, 2, 50, 0, 0, 0])),
+                (66, named("B", &[0x14, 0])),
+            ],
+        ),
+        bigfont(
+            &[(0x81, 0xFE)],
+            &[
+                (0x8140, vec![0x20, 7, 0x81, 0x41, 0]),
+                (0x8141, vec![0x0B, 1, 2, 0, 9, 0x93, 0]),
+            ],
+        ),
     ];
     for full in &files {
         for at in 0..full.len() {
@@ -392,7 +510,13 @@ fn real_file_from_environment_if_given() {
     assert!(font.glyphs().count() > 0);
     for g in font.glyphs() {
         let s = font.strokes(g.code, false).unwrap();
-        eprintln!("glyph {} {:?}: {} strokes, ends {:?}", g.code, g.name, s.strokes.len(), s.end);
+        eprintln!(
+            "glyph {} {:?}: {} strokes, ends {:?}",
+            g.code,
+            g.name,
+            s.strokes.len(),
+            s.end
+        );
         assert!(!s.strokes.is_empty());
     }
 }
