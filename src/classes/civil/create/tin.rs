@@ -631,9 +631,9 @@ pub(super) fn write_surface(doc: &mut CadDocument, common: EntityCommon, name: &
 /// a point group's points (from the drawing's COGO points), the vertices of
 /// the lines, 2D and 3D polylines and feature lines lines come from (a
 /// feature line's arcs tessellated to the operation's mid-ordinate
-/// distance). Pasted surfaces,
-/// point files and corridor surfaces bring none (the application adds
-/// them when it rebuilds the surface).
+/// distance). Point files and corridor surfaces bring none (the
+/// application adds them when it rebuilds the surface); pasted surfaces
+/// are read by `add_surface`.
 fn with_source_geometry(doc: &CadDocument, definitions: &[TinDefinition]) -> Result<Vec<TinDefinition>, DxfError> {
     use crate::entities::EntityType;
     let shape = |h: u64, mid_ordinate: f64| -> Result<Vec<Vector3>, DxfError> {
@@ -755,7 +755,13 @@ pub fn add_empty_tin_surface(doc: &mut CadDocument, name: &str, layer: Option<&s
 /// gets a new one, any other is written as given, as are texts and sources),
 /// rebuilding itself on a source change when `auto_rebuild`. The stored
 /// triangulation applies the definitions in order (`tin_build`), with the
-/// geometry of their sources read from the drawing.
+/// geometry of their sources read from the drawing. A paste definition
+/// ([`TinOperation::PasteSurface`]; its text the pasted surface's name, its
+/// source the surface) replaces the surface built so far wherever the
+/// pasted surface has drawn triangles, keeps it elsewhere, and meets it
+/// with a 1 mm wall outside the pasted edge (keep new, as
+/// [`MergeKeep::Last`][super::merge::MergeKeep::Last]); the pasted
+/// surface is read as it is in the drawing now.
 pub fn add_tin_surface_with(doc: &mut CadDocument, name: &str, definitions: &[TinDefinition], auto_rebuild: bool, layer: Option<&str>) -> Result<Handle, DxfError> {
     add_tin_surface_with_hidden(doc, name, definitions, auto_rebuild, layer, &[])
 }
@@ -890,11 +896,20 @@ fn add_surface(doc: &mut CadDocument, props: &SurfaceProperties, definitions: &[
         }
     }
     let resolved = with_source_geometry(doc, definitions)?;
+    // Each pasted surface's drawn triangles.
+    let pasted = definitions
+        .iter()
+        .map(|d| match d.operation {
+            TinOperation::PasteSurface => super::merge::source_triangles(doc, Handle::new(d.sources[0])).map_err(|_| invalid("a pasted surface is not a surface with triangles")),
+            _ => Ok(Vec::new()),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let unit = super::merge::metres_per_unit(doc);
     // Whether the definitions bring any geometry in: a surface without any
     // stores the empty shell (the four bounding corners, no triangles), as
     // the application does for a surface it has not built.
     let geometry = |ds: &[TinDefinition]| {
-        ds.iter().any(|d| match &d.operation {
+        !pasted[..ds.len()].iter().all(|p| p.is_empty()) || ds.iter().any(|d| match &d.operation {
             TinOperation::AddPoints(p) | TinOperation::DrawingObjects { points: p, .. } => !p.is_empty(),
             TinOperation::Breaklines(_, l) | TinOperation::Contours(l) | TinOperation::Boundary { lines: l, .. } => l.polylines.iter().flatten().next().is_some(),
             TinOperation::AddVertex(_) | TinOperation::VertexElevation(_) => true,
@@ -913,7 +928,7 @@ fn add_surface(doc: &mut CadDocument, props: &SurfaceProperties, definitions: &[
             if !all_finite {
                 return Err(invalid("a surface needs three or more finite points, distinct in plan"));
             }
-            super::tin_build::build_with(ds, crossing).ok_or_else(|| invalid("a surface needs three or more finite points, distinct in plan"))
+            super::tin_build::build_pasting(ds, crossing, &pasted[..ds.len()], unit).ok_or_else(|| invalid("a surface needs three or more finite points, distinct in plan, and pasted surfaces that overlay"))
         } else {
             Ok((Triangulation::empty(), Vec::new()))
         }
@@ -964,6 +979,11 @@ pub fn add_tin_surface_from_triangles(doc: &mut CadDocument, name: &str, vertice
 /// The stored triangulation of [`add_tin_surface_from_triangles`]: the
 /// corners, the used points, the given triangles and the hidden fill.
 pub(super) fn triangulation_from(vertices: &[Vector3], triangles: &[[usize; 3]], hidden: &[bool]) -> Result<(Triangulation, Vec<bool>), DxfError> {
+    triangulation_within(vertices, triangles, hidden, &[])
+}
+
+/// [`triangulation_from`] with the corners also outside `extent`.
+pub(super) fn triangulation_within(vertices: &[Vector3], triangles: &[[usize; 3]], hidden: &[bool], extent: &[Vector3]) -> Result<(Triangulation, Vec<bool>), DxfError> {
     use std::collections::HashSet;
     if triangles.is_empty() {
         return Err(invalid("a surface needs one or more triangles"));
@@ -1014,7 +1034,7 @@ pub(super) fn triangulation_from(vertices: &[Vector3], triangles: &[[usize; 3]],
     // clockwise from the lower left; the lower two at the lowest
     // elevation, the upper two at the highest (as `tin_build`).
     let (mut lo, mut hi) = (points[0], points[0]);
-    for p in &points {
+    for p in points.iter().chain(extent) {
         lo = Vector3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
         hi = Vector3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
     }

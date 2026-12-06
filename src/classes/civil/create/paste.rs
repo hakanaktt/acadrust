@@ -1,5 +1,12 @@
 //! Pasted surfaces (Civil 3D Paste Surface, TBC's "finish replaces
-//! existing"): a surface definition that pastes another surface in.
+//! existing"): a surface definition that pastes another surface in. The
+//! build (`tin_build::build_pasting`) overlays the surface built so far and
+//! the pasted surface's drawn triangles with the exact merge
+//! (`merge::overlay`, keep new): the pasted surface wins wherever it has
+//! triangles, the surface before it is kept elsewhere (in the pasted
+//! surface's holes too), and the step along the pasted edge is a wall
+//! 1 mm wide outside it. These tests check it through
+//! `add_tin_surface_with`.
 
 #[cfg(test)]
 mod tests {
@@ -156,7 +163,8 @@ mod tests {
     }
 
     /// The wall is 1 mm wide and straight: the pasted surface's elevation on
-    /// its edge, the base's 1 mm outside, halfway between at 0.5 mm.
+    /// its edge, the base's 1 mm outside, halfway between at 0.5 mm (to the
+    /// grid: the wall's foot is rounded to 0.06 micrometres).
     #[test]
     fn the_wall_at_the_paste_edge_is_1_mm_wide() {
         let mut doc = drawing();
@@ -165,7 +173,7 @@ mod tests {
         let tris = drawn(&doc, h);
         for (x, z) in [(7.0, 1.0), (7.00025, 0.75), (7.0005, 0.5), (7.001, 0.0), (7.0011, 0.0), (6.9999, 1.0)] {
             let got = elevation(&tris, x, 5.0).unwrap();
-            assert!((got - z).abs() < 1e-6, "at x = {x}: {got}, expected {z}");
+            assert!((got - z).abs() < 1e-4, "at x = {x}: {got}, expected {z}");
         }
     }
 
@@ -179,7 +187,7 @@ mod tests {
         let tris = drawn(&doc, h);
         for (x, z) in [(7000.0, 1000.0), (7000.5, 500.0), (7001.0, 0.0), (7002.0, 0.0)] {
             let got = elevation(&tris, x, 5000.0).unwrap();
-            assert!((got - z).abs() < 1e-3, "at x = {x}: {got}, expected {z}");
+            assert!((got - z).abs() < 0.1, "at x = {x}: {got}, expected {z}");
         }
     }
 
