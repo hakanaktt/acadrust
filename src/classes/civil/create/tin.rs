@@ -1605,7 +1605,13 @@ pub(super) mod tests {
         for (k, p) in pts.iter().enumerate() {
             assert!(((p.x * p.x + p.y * p.y).sqrt() - 10.0).abs() < 1e-9, "on the arc: {p:?}");
             assert!(p.x >= -1e-9 && p.y >= -1e-9, "counterclockwise quarter: {p:?}");
-            assert!((p.z - 4.0 * k as f64 / (pts.len() - 1) as f64).abs() < 1e-9, "z along the arc: {p:?}");
+            let fraction = if k + 1 == pts.len() {
+                1.0
+            } else {
+                let step = 2.0 * (1.0_f64 - 0.1 / 10.0).acos();
+                k as f64 * step / std::f64::consts::FRAC_PI_2
+            };
+            assert!((p.z - 4.0 * fraction).abs() < 1e-9, "z along the arc: {p:?}");
         }
         for w in pts.windows(2) {
             let half = ((w[1].x - w[0].x).powi(2) + (w[1].y - w[0].y).powi(2)).sqrt() / 2.0;
