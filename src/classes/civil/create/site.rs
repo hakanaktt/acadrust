@@ -2188,7 +2188,7 @@ mod tests {
         }
     }
 
-    fn feature_line_with_edge_marker(marker: i32) -> (CadDocument, Handle, i32) {
+    fn feature_line_with_edge_marker(marker: i32, keyed: bool) -> (CadDocument, Handle, i32) {
         let mut doc = drawing();
         let site = add_site(&mut doc, "Edge marker site", "").unwrap();
         let vertices = [
@@ -2213,8 +2213,17 @@ mod tests {
                 for value in [80, 0, 80, 80, 0, 0x1002_5F04] {
                     writer.write_bit_long(value);
                 }
-                bits(writer, "010010");
-                bits(writer, &"0".repeat(128));
+                if keyed {
+                    bits(writer, "010101");
+                    bits(writer, "00000001");
+                    writer.write_bit_long(0x0D00_0001);
+                    writer.write_bit_long(42);
+                    writer.write_bit_long(0);
+                    bits(writer, &"0".repeat(121));
+                } else {
+                    bits(writer, "010010");
+                    bits(writer, &"0".repeat(128));
+                }
                 writer.write_bit_long(marker);
                 writer.write_bit_long(edge);
                 bits(writer, "1101000");
@@ -2228,7 +2237,7 @@ mod tests {
 
     #[test]
     fn feature_line_edge_marker_one_names_the_site_edge() {
-        let (doc, line, edge) = feature_line_with_edge_marker(1);
+        let (doc, line, edge) = feature_line_with_edge_marker(1, false);
         assert_eq!(arch(&doc, line).feature_line_edge(), Some(edge));
         let vertices = feature_line_vertices(&doc, line).unwrap();
         assert_eq!(vertices.len(), 2);
@@ -2238,9 +2247,28 @@ mod tests {
 
     #[test]
     fn feature_line_edge_markers_zero_and_unknown_keep_their_behavior() {
-        let (doc, line, edge) = feature_line_with_edge_marker(0);
+        let (doc, line, edge) = feature_line_with_edge_marker(0, false);
         assert_eq!(arch(&doc, line).feature_line_edge(), Some(edge));
-        let (doc, line, _) = feature_line_with_edge_marker(2);
+        let (doc, line, _) = feature_line_with_edge_marker(2, false);
+        assert_eq!(arch(&doc, line).feature_line_edge(), None);
+    }
+
+    #[test]
+    fn feature_line_keyed_head_resolves_the_site_edge() {
+        for marker in [0, 1] {
+            let (doc, line, edge) = feature_line_with_edge_marker(marker, true);
+            let record = arch(&doc, line);
+            assert_eq!(record.feature_line_edge(), Some(edge));
+            let vertices = feature_line_vertices(&doc, line).unwrap();
+            assert_eq!(vertices.len(), 2);
+            assert_eq!(vertices[0].point, Vector3::new(0.0, 0.0, 10.0));
+            assert_eq!(vertices[1].point, Vector3::new(20.0, 0.0, 12.0));
+        }
+    }
+
+    #[test]
+    fn feature_line_keyed_head_rejects_unknown_edge_marker() {
+        let (doc, line, _) = feature_line_with_edge_marker(2, true);
         assert_eq!(arch(&doc, line).feature_line_edge(), None);
     }
 
