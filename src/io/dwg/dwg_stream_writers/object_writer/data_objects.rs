@@ -44,6 +44,11 @@ impl<'a> DwgObjectWriter<'a> {
             } else {
                 object.reactors.clone()
             };
+            // The rewrite below replaces what write_common_non_entity_data
+            // already put in the handle stream; keep its live-handle filter
+            // (5592115a), or a handle that will not be in the file takes a
+            // live reactor's slot in the main stream's count.
+            let reactors = self.live_reactors(&reactors);
             let xdictionary = object.xdictionary_handle.or_else(|| {
                 self.document
                     .xdic_by_handle
