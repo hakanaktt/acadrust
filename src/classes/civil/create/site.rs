@@ -239,6 +239,10 @@ pub(super) struct NextIds {
     /// The gradings of faces no parcel covers, by face id: the second
     /// reference of the face's slot (acadrust#1012).
     gradings: Vec<(i32, u64)>,
+    /// The container lists no feature line style after its faces (the
+    /// count word before the tail's ones is 0): the form Civil 3D 2027
+    /// saved in acadrust#1012's `parcel-free-double-crossing.dwg`.
+    unstyled: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -500,7 +504,9 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
         [soft_pointer(if *f == 0 { site.value() } else { parcels.get(*f - 1).copied().unwrap_or(0) }), soft_pointer(grading)]
     }));
     refs.extend(next.styles.iter().copied());
-    refs.push(hard_pointer(style));
+    if !next.unstyled {
+        refs.push(hard_pointer(style));
+    }
     let a = &arrangement;
     put_object(
         doc,
@@ -683,7 +689,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
             distinct.sort_unstable();
             distinct.dedup();
             let p = if distinct.len() < parcels.len() { distinct.len() as i32 } else { p };
-            let tail = [next.styles.len() as i32 + 1, 1, p + 1].into_iter().chain([1; 10]).chain([p]).chain(slot_order(p as usize).into_iter().map(|i| i as i32 + 1));
+            let tail = [if next.unstyled { 0 } else { next.styles.len() as i32 + 1 }, 1, p + 1].into_iter().chain([1; 10]).chain([p]).chain(slot_order(p as usize).into_iter().map(|i| i as i32 + 1));
             for v in tail.chain([0; 5]) {
                 w.write_bit_long(v);
             }
@@ -766,7 +772,7 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
         // A node's half-edges: the segments of the runs it lies on.
         let degree = |id: i32| t.edges.iter().map(|e| e.windows(2).filter(|w| w[0].node != w[1].node && (w[0].node == id || w[1].node == id)).count()).sum::<usize>();
         let outside_entries = t.outside_entries.iter().map(|&(n, k)| (n, k, degree(n))).collect();
-        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), outside_entries })
+        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), unstyled: false, outside_entries })
     };
     let elevation_points = edges.iter().flatten().filter(|v| v.is_elevation_point()).count();
     let slots: Vec<u64> = refs.iter().skip(elevation_points).step_by(2).take(edges.len()).map(|r| r.0).collect();
@@ -799,6 +805,22 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
     if next.styles.iter().zip(refs.get(first_face + 2 * face_ids.len()..).unwrap_or_default()).any(|(r, x)| !matches!(x.1, 4 | 5) || r.1 != x.0) {
         return Err(refused());
     }
+    // Without a style in the container its feature lines name theirs.
+    next.unstyled = refs.len() == first_face + 2 * face_ids.len();
+    let style = if next.unstyled {
+        handles
+            .iter()
+            .find_map(|h| match doc.get_entity(Handle::new(*h)) {
+                Some(EntityType::Extended(x)) => match &x.data {
+                    ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_FEATURE_LINE" => a.typed_handles().get(4).map(|r| r.0).filter(|s| *s != 0),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .ok_or_else(refused)?
+    } else {
+        style
+    };
     let dxf = |h: u64| match doc.get_entity(Handle::new(h)) {
         Some(EntityType::Extended(x)) => match &x.data {
             ExtendedEntityData::Arch(a) => Some(a.dxf_name.clone()),
@@ -3097,4 +3119,3 @@ mod tests {
         }
     }
 }
-
