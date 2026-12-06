@@ -84,7 +84,7 @@ struct Mesh {
     hidden: Vec<bool>,
     fixed: HashSet<(usize, usize)>,
     clip: Option<Vec<Vector3>>,
-    /// Directed edge â†’ the triangle holding it, kept with `triangles`.
+    /// Directed edge → the triangle holding it, kept with `triangles`.
     edges: HashMap<(usize, usize), usize>,
     /// Triangles using each vertex.
     uses: Vec<u32>,
