@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+- **Fix: the OLE compound file reader is bounded by the blob length** - a crafted blob (a DIFAT sector pointing at itself, a looping FAT or mini-FAT chain, header counts or a stream size past the blob, thousands of entries sharing one chain, tens of thousands of chained directory entries) could allocate gigabytes or overflow the stack. Header counts past the blob, looping chains and a FAT sector listed twice are now refused, a stream never reserves more than the blob holds, the total stream data handed out is capped at the blob length, and the directory tree is walked without recursion (nested storages stop at 64 levels). `entities::try_extract_presentation` returns the typed `OleError`; `extract_presentation` and `ole_user_type` keep their signatures. (#980)
+
 - **Civil: the general segment label's figure-target form** - The #881
   writer's extension branch: `add_general_segment_label` now takes a
   survey figure (`AECC_SVFIGURE`) — and a feature line on a drawing
