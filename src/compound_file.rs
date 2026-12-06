@@ -274,7 +274,7 @@ impl CompoundFile {
     fn decode(data: &[u8]) -> Option<(Self, usize)> {
         let decoder = CompoundDecoder::new(data)?;
         let root_index = decoder.directory.iter().position(|entry| entry.kind == 5)?;
-        let root = decoder.storage(root_index, true, &mut std::collections::HashSet::new())?;
+        let root = decoder.storage(root_index, true, 0, &mut std::collections::HashSet::new())?;
         let sector_count = decoder
             .fat
             .iter()
@@ -327,9 +327,14 @@ impl<'a> CompoundDecoder<'a> {
             .collect();
         let mut difat_sector = read_u32(data, 68)?;
         let difat_count = read_u32(data, 72)? as usize;
-        for _ in 0..difat_count.min(data.len() / sector_size) {
+        let sector_count = data.len() / sector_size;
+        let mut difat_seen = std::collections::HashSet::new();
+        for _ in 0..difat_count.min(sector_count) {
             if difat_sector >= DIFAT_SECTOR {
                 break;
+            }
+            if !difat_seen.insert(difat_sector) {
+                return None; // DIFAT loop
             }
             let bytes = sector(difat_sector)?;
             let entries = sector_size / 4;
@@ -343,7 +348,11 @@ impl<'a> CompoundDecoder<'a> {
         }
         let fat_sector_count = read_u32(data, 44)? as usize;
         let mut fat = Vec::new();
-        for sector_index in difat.into_iter().take(fat_sector_count) {
+        let mut fat_seen = std::collections::HashSet::new();
+        for sector_index in difat.into_iter().take(fat_sector_count.min(sector_count)) {
+            if !fat_seen.insert(sector_index) {
+                return None; // a FAT sector listed twice
+            }
             let bytes = sector(sector_index)?;
             fat.extend(bytes.chunks_exact(4).filter_map(|chunk| read_u32(chunk, 0)));
         }
@@ -417,9 +426,12 @@ impl<'a> CompoundDecoder<'a> {
         &self,
         index: usize,
         root: bool,
+        depth: usize,
         visited: &mut std::collections::HashSet<usize>,
     ) -> Option<CompoundStorage> {
-        if !visited.insert(index) {
+        // Real files nest a few storages deep; a crafted directory could
+        // nest thousands and overflow the stack.
+        if depth > 64 || !visited.insert(index) {
             return None;
         }
         let entry = self.directory.get(index)?;
@@ -444,7 +456,7 @@ impl<'a> CompoundDecoder<'a> {
             };
             match child.kind {
                 1 => {
-                    if let Some(storage) = self.storage(child_index, false, visited) {
+                    if let Some(storage) = self.storage(child_index, false, depth + 1, visited) {
                         entries.push(CompoundEntry::Storage(storage));
                     }
                 }
@@ -495,31 +507,27 @@ impl<'a> CompoundDecoder<'a> {
         })
     }
 
+    /// The in-order walk of a red-black sibling tree. Iterative: a crafted
+    /// directory can chain tens of thousands of left siblings.
     fn sibling_tree(&self, root: u32) -> Vec<usize> {
-        fn visit(
-            directory: &[DirectoryEntry],
-            index: u32,
-            output: &mut Vec<usize>,
-            visited: &mut std::collections::HashSet<u32>,
-        ) {
-            if index == FREE_SECTOR || !visited.insert(index) {
-                return;
-            }
-            let Some(entry) = directory.get(index as usize) else {
-                return;
-            };
-            visit(directory, entry.left, output, visited);
-            output.push(index as usize);
-            visit(directory, entry.right, output, visited);
-        }
         let mut output = Vec::new();
-        visit(
-            &self.directory,
-            root,
-            &mut output,
-            &mut std::collections::HashSet::new(),
-        );
-        output
+        let mut visited = std::collections::HashSet::new();
+        let mut stack = Vec::new();
+        let mut current = root;
+        loop {
+            while current != FREE_SECTOR && visited.insert(current) {
+                let Some(entry) = self.directory.get(current as usize) else {
+                    break;
+                };
+                stack.push(current);
+                current = entry.left;
+            }
+            let Some(index) = stack.pop() else {
+                return output;
+            };
+            output.push(index as usize);
+            current = self.directory[index as usize].right;
+        }
     }
 
     fn stream_data(&self, entry: &DirectoryEntry) -> Vec<u8> {

@@ -346,12 +346,23 @@ impl<'a> Cfb<'a> {
             // sector as absent.
             data.get(off..off + sector_size)
         };
+        // Every count and chain below is bounded by the sectors the blob
+        // actually holds, so a crafted header or a looping chain cannot
+        // make the reader allocate or spin past the blob's own size.
+        let sector_count = (data.len() - 512) / sector_size;
+        if num_difat > sector_count || num_minifat > sector_count {
+            return None;
+        }
         let mut s = difat_start;
-        for _ in 0..num_difat.min(4096) {
+        let mut difat_seen = vec![false; sector_count];
+        for _ in 0..num_difat {
             if s == END_OF_CHAIN || s == FREE_SECT {
                 break;
             }
             let Some(sec) = sector(s) else { break };
+            if std::mem::replace(&mut difat_seen[s as usize], true) {
+                return None; // DIFAT loop
+            }
             let n = sector_size / 4;
             for i in 0..n - 1 {
                 difat.push(u32::from_le_bytes(
@@ -363,11 +374,15 @@ impl<'a> Cfb<'a> {
 
         // FAT.
         let mut fat: Vec<u32> = Vec::new();
+        let mut fat_seen = vec![false; sector_count];
         for &fs in &difat {
             if fs == END_OF_CHAIN || fs == FREE_SECT {
                 continue;
             }
             let Some(sec) = sector(fs) else { continue };
+            if std::mem::replace(&mut fat_seen[fs as usize], true) {
+                return None; // a FAT sector listed twice
+            }
             for c in sec.chunks_exact(4) {
                 fat.push(u32::from_le_bytes(c.try_into().unwrap()));
             }
@@ -378,18 +393,11 @@ impl<'a> Cfb<'a> {
 
         let chain = |start: u32| -> Vec<u8> {
             let mut out = Vec::new();
-            let mut n = start;
-            let mut seen = 0usize;
-            while n != END_OF_CHAIN && n != FREE_SECT && (n as usize) < fat.len() {
-                seen += 1;
-                if seen > fat.len() + 1 {
-                    break; // cycle guard
-                }
+            for n in chain_ids(start, &fat) {
                 match sector(n) {
                     Some(sec) => out.extend_from_slice(sec),
                     None => break,
                 }
-                n = fat[n as usize];
             }
             out
         };
@@ -416,15 +424,11 @@ impl<'a> Cfb<'a> {
 
         // Mini FAT + mini stream (the root storage's chain).
         let mut minifat: Vec<u32> = Vec::new();
-        let mut n = minifat_start;
-        let mut count = 0usize;
-        while n != END_OF_CHAIN && n != FREE_SECT && count < num_minifat.max(1) {
+        for n in chain_ids(minifat_start, &fat).into_iter().take(num_minifat.max(1)) {
             let Some(sec) = sector(n) else { break };
             for c in sec.chunks_exact(4) {
                 minifat.push(u32::from_le_bytes(c.try_into().unwrap()));
             }
-            n = *fat.get(n as usize).unwrap_or(&END_OF_CHAIN);
-            count += 1;
         }
         let ministream = dir
             .iter()
@@ -447,41 +451,32 @@ impl<'a> Cfb<'a> {
     fn stream(&self, name: &str) -> Option<Vec<u8>> {
         let e = self.dir.iter().find(|e| e.kind == 2 && e.name == name)?;
         let size = e.size as usize;
-        let mut out = if size < self.mini_cutoff as usize {
-            let mut out = Vec::with_capacity(size);
-            let mut n = e.start;
-            let mut seen = 0usize;
-            while n != END_OF_CHAIN && n != FREE_SECT && (n as usize) < self.minifat.len() {
-                seen += 1;
-                if seen > self.minifat.len() + 1 {
-                    break;
-                }
+        // The declared size is only a hint: never reserve more than the
+        // blob holds.
+        let mut out = Vec::with_capacity(size.min(self.data.len()));
+        if size < self.mini_cutoff as usize {
+            for n in chain_ids(e.start, &self.minifat) {
                 let off = n as usize * self.mini_size;
                 match self.ministream.get(off..off + self.mini_size) {
                     Some(chunk) => out.extend_from_slice(chunk),
                     None => break,
                 }
-                n = self.minifat[n as usize];
-            }
-            out
-        } else {
-            let mut out = Vec::with_capacity(size);
-            let mut n = e.start;
-            let mut seen = 0usize;
-            while n != END_OF_CHAIN && n != FREE_SECT && (n as usize) < self.fat.len() {
-                seen += 1;
-                if seen > self.fat.len() + 1 {
+                if out.len() >= size {
                     break;
                 }
+            }
+        } else {
+            for n in chain_ids(e.start, &self.fat) {
                 let off = 512 + n as usize * self.sector_size;
                 match self.data.get(off..off + self.sector_size) {
                     Some(sec) => out.extend_from_slice(sec),
                     None => break,
                 }
-                n = self.fat[n as usize];
+                if out.len() >= size {
+                    break;
+                }
             }
-            out
-        };
+        }
         if out.is_empty() {
             return None;
         }
@@ -490,9 +485,81 @@ impl<'a> Cfb<'a> {
     }
 }
 
+/// The sectors of the chain starting at `start` in `table`, in order. It
+/// ends at the chain's end, at an index outside the table, or where the chain
+/// comes back to a sector it already passed, so it never yields a sector twice.
+fn chain_ids(start: u32, table: &[u32]) -> Vec<u32> {
+    let mut seen = vec![false; table.len()];
+    let mut out = Vec::new();
+    let mut n = start;
+    while let Some(was) = seen.get_mut(n as usize) {
+        if std::mem::replace(was, true) {
+            break;
+        }
+        out.push(n);
+        n = table[n as usize];
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A 512-byte-sector compound file: header + `sectors`, with the header
+    /// fields given as (offset, value) pairs.
+    fn cfb(fields: &[(usize, u32)], sectors: &[[u32; 128]]) -> Vec<u8> {
+        let mut d = vec![0u8; 512];
+        d[30..32].copy_from_slice(&9u16.to_le_bytes());
+        d[32..34].copy_from_slice(&6u16.to_le_bytes());
+        for i in 0..109 {
+            d[76 + i * 4..80 + i * 4].copy_from_slice(&FREE_SECT.to_le_bytes());
+        }
+        for &(o, v) in fields {
+            d[o..o + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        for s in sectors {
+            for v in s {
+                d.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        d
+    }
+
+    #[test]
+    fn looping_chains_and_oversized_counts_are_bounded() {
+        // DIFAT sector 0 points at itself.
+        let mut difat = [0u32; 128];
+        difat[127] = 0;
+        assert!(Cfb::parse(&cfb(&[(68, 0), (72, 1)], &[difat])).is_none());
+        // Header counts the blob cannot hold.
+        assert!(Cfb::parse(&cfb(&[(68, END_OF_CHAIN), (72, u32::MAX)], &[[0; 128]])).is_none());
+        // FAT sector 0 listed twice.
+        let mut fat = [FREE_SECT; 128];
+        fat[0] = 0xFFFF_FFFD;
+        assert!(Cfb::parse(&cfb(&[(76, 0), (80, 0)], &[fat])).is_none());
+        // A FAT whose chains loop (1 -> 2 -> 1), with a huge minifat count and
+        // a stream declaring 4 GB: parse and read stay within the blob.
+        let mut fat = [FREE_SECT; 128];
+        fat[0] = 0xFFFF_FFFD;
+        fat[1] = 2;
+        fat[2] = 1;
+        let mut dir = [0u32; 128];
+        // Root entry (kind 5) then a stream "A" (kind 2), both on chain 1.
+        dir[16] = 2 | (5 << 16); // name length 2, kind 5
+        dir[29] = 1;
+        dir[32] = u32::from(b'A');
+        dir[32 + 16] = 4 | (2 << 16);
+        dir[32 + 29] = 1;
+        dir[32 + 30] = u32::MAX;
+        let d = cfb(
+            &[(76, 0), (48, 1), (56, 4096), (60, 1), (64, 1)],
+            &[fat, dir, [0; 128]],
+        );
+        let c = Cfb::parse(&d).unwrap();
+        assert_eq!(c.dir.len(), 2);
+        assert_eq!(c.stream("A").unwrap().len(), 1024);
+    }
 
     #[test]
     fn contents_with_enhmetaheader_prefix_yields_the_emf() {
