@@ -733,17 +733,12 @@ fn weed_by<T: Copy>(line: &[T], distance: f64, angle: f64, spatial: bool, point:
             let (a, b) = (point(a), point(b));
             if length(a, v) + length(v, b) < distance {
                 let redundant = if angle == 0.0 {
-                    // Civil still weeds straight 3D stations at zero angle.
-                    // A plan-collinear elevation kink must remain a breakline control.
+                    // Civil treats the turn as zero when the normalized dot product
+                    // rounds to one. Use XYZ so a meaningful elevation kink still stays.
                     let before = v - a;
                     let after = b - v;
-                    // At survey coordinates the source XYZ values already
-                    // carry rounding at their original coordinate scale.
-                    let coordinate_scale = |p: Vector3| p.x.abs().max(p.y.abs()).max(p.z.abs());
-                    let scale = coordinate_scale(a).max(coordinate_scale(v)).max(coordinate_scale(b));
-                    let roundoff = 4.0 * f64::EPSILON * scale;
-                    before.dot(&after) > 0.0
-                        && before.cross(&after).length() <= roundoff * (b - a).length()
+                    let dot = before.dot(&after);
+                    dot > 0.0 && dot >= before.length() * after.length()
                 } else {
                     apart(a, b, v).max(apart(b, a, v)) < angle
                 };
