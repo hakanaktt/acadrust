@@ -345,7 +345,7 @@ fn write_points(w: &mut DwgMergedWriter, points: &[Vector3]) {
     }
 }
 
-/// `BL kind, BL flags (9; 4 from objects, 2 proximity), BL 16, GUID, BL k`
+/// `BL kind, BL flags (9; 4 for other object-backed operations, 2 proximity), BL 16, GUID, BL k`
 /// and the kind's data (see `tin::read_operation`).
 fn write_operation(w: &mut DwgMergedWriter, operation: &TinOperation, guid: [u8; 16]) {
     let lines = match operation {
@@ -384,10 +384,13 @@ fn write_operation(w: &mut DwgMergedWriter, operation: &TinOperation, guid: [u8;
         TinOperation::DemFile { .. } => 7,
     };
     let k = lines.map_or(0, |l| l.objects as i32 + l.polylines.len() as i32);
-    let from_objects = lines.is_some_and(|l| l.objects > 0);
+    // Civil's rebuilt Standard operations leave 0x04 clear even when the
+    // source remains linked. Setting it opens the computed mesh as out of date.
+    let object_flag = lines.is_some_and(|l| l.objects > 0)
+        && !matches!(operation, TinOperation::Breaklines(TinBreaklineType::Standard, _));
     let proximity = matches!(operation, TinOperation::Breaklines(TinBreaklineType::Proximity, _));
     w.write_bit_long(kind);
-    w.write_bit_long(9 | if from_objects { 4 } else { 0 } | if proximity { 2 } else { 0 });
+    w.write_bit_long(9 | if object_flag { 4 } else { 0 } | if proximity { 2 } else { 0 });
     w.write_bit_long(16);
     w.write_bytes(&guid);
     w.write_bit_long(k);
