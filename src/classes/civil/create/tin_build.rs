@@ -458,11 +458,18 @@ impl Mesh {
                     }
                 }
                 _ => {
-                    let line = &weed(line, lines.weeding_distance, lines.weeding_angle);
+                    let spatial = matches!(kind, Some(TinBreaklineType::Standard));
+                    let line = weed(line, lines.weeding_distance, lines.weeding_angle, spatial);
                     for (k, p) in line.iter().enumerate() {
                         if k > 0 && lines.maximum_distance > 0.0 {
                             let q = line[k - 1];
-                            let n = ((((p.x - q.x).powi(2) + (p.y - q.y).powi(2)).sqrt() / lines.maximum_distance).ceil() as usize).max(1);
+                            let delta = *p - q;
+                            let length = if spatial {
+                                delta.x.hypot(delta.y).hypot(delta.z)
+                            } else {
+                                (delta.x.powi(2) + delta.y.powi(2)).sqrt()
+                            };
+                            let n = ((length / lines.maximum_distance).ceil() as usize).max(1);
                             for s in 1..n {
                                 let t = s as f64 / n as f64;
                                 let at = Vector3::new(q.x + (p.x - q.x) * t, q.y + (p.y - q.y) * t, q.z + (p.z - q.z) * t);
@@ -678,8 +685,11 @@ impl Mesh {
 /// `distance` and the chord replacing them misses it, seen from either
 /// end, by less than `angle` degrees. Measured against Civil 3D 2027
 /// (acadrust#895): the thresholds of its sweep fall exactly there.
-fn weed(line: &[Vector3], distance: f64, angle: f64) -> Vec<Vector3> {
-    let plan = |a: Vector3, b: Vector3| (b.x - a.x).hypot(b.y - a.y);
+fn weed(line: &[Vector3], distance: f64, angle: f64, spatial: bool) -> Vec<Vector3> {
+    let length = |a: Vector3, b: Vector3| {
+        let plan = (b.x - a.x).hypot(b.y - a.y);
+        if spatial { plan.hypot(b.z - a.z) } else { plan }
+    };
     // Angle at `a` between the directions to `b` and to `c`, in degrees.
     let apart = |a: Vector3, b: Vector3, c: Vector3| {
         let turn = (c.y - a.y).atan2(c.x - a.x) - (b.y - a.y).atan2(b.x - a.x);
@@ -688,7 +698,7 @@ fn weed(line: &[Vector3], distance: f64, angle: f64) -> Vec<Vector3> {
     let mut kept: Vec<Vector3> = Vec::with_capacity(line.len());
     for (k, v) in line.iter().copied().enumerate() {
         if let (Some(&a), Some(&b)) = (kept.last(), line.get(k + 1)) {
-            if plan(a, v) + plan(v, b) < distance {
+            if length(a, v) + length(v, b) < distance {
                 let redundant = if angle == 0.0 {
                     // Civil still weeds straight 3D stations at zero angle.
                     // A plan-collinear elevation kink must remain a breakline control.
@@ -928,7 +938,7 @@ mod tests {
             (100.0, 90.0, 2),
             (0.0, 90.0, 4),
         ] {
-            assert_eq!(weed(&line, distance, angle).len(), kept, "{distance} {angle}");
+            assert_eq!(weed(&line, distance, angle, true).len(), kept, "{distance} {angle}");
         }
     }
 
@@ -992,7 +1002,7 @@ mod tests {
             let line = [
                 world(0.0, 0.0, 10.0), b, world(2.0, 0.0, elevations[1]), world(12.0, 0.0, elevations[2]),
             ];
-            assert_eq!(weed(&line, 5.0, 0.0).contains(&b), kept, "{name}");
+            assert_eq!(weed(&line, 5.0, 0.0, true).contains(&b), kept, "{name}");
         }
     }
 
