@@ -1010,6 +1010,37 @@ mod tests {
     use crate::io::dwg::{DwgReader, DwgWriter};
     use crate::types::DxfVersion;
 
+    #[test]
+    fn written_standard_breaklines_have_the_native_current_operation_flags() {
+        use crate::classes::civil::bits::Bits;
+        use crate::classes::civil::TinLines;
+        use crate::io::dwg::DwgVersion;
+
+        // Civil 3D saves 0x09 after rebuilding a standard operation with
+        // either inline data or a live source. With 0x04 set in the live
+        // operation, it opens the same stored mesh as out of date.
+        for objects in [0, 1] {
+            let operation = TinOperation::Breaklines(TinBreaklineType::Standard, TinLines {
+                objects,
+                polylines: if objects == 0 {
+                    vec![vec![Vector3::new(2.0, 3.0, 2.0), Vector3::new(8.0, 7.0, 3.0)]]
+                } else {
+                    Vec::new()
+                },
+                mid_ordinate: 0.1,
+                maximum_distance: 5.0,
+                weeding_distance: 5.0,
+                weeding_angle: 0.0,
+            });
+            let mut writer = DwgMergedWriter::new(DwgVersion::AC24, DxfVersion::AC1032);
+            write_operation(&mut writer, &operation, [0; 16]);
+            let raw = writer.main().to_bytes_snapshot();
+            let mut bits = Bits::new(&raw, 0, raw.len() * 8);
+            assert_eq!(bits.bit_long(), Some(TinBreaklineType::Standard as i32));
+            assert_eq!(bits.bit_long(), Some(0x09), "source object count {objects}");
+        }
+    }
+
     fn orient(a: Vector3, b: Vector3, c: Vector3) -> f64 {
         (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
     }
