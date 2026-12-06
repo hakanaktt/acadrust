@@ -71,10 +71,7 @@ fn doc_with_stray_default_dict(
 /// the writer substitutes the Normal plot style), read back from the file.
 /// A fresh document per call: the object map is a new HashMap every time, so
 /// a run-to-run dependent choice shows up as two different handles.
-fn written_layer_plot_style(
-    version: DxfVersion,
-    with_stray: bool,
-) -> (Handle, Handle, Handle) {
+fn written_layer_plot_style(version: DxfVersion, with_stray: bool) -> (Handle, Handle, Handle) {
     let (doc, normal, stray) = doc_with_stray_default_dict(version, with_stray);
     let dxf = DxfWriter::new(&doc).write_to_vec().expect("write dxf");
     let back = DxfReader::from_reader(Cursor::new(dxf))

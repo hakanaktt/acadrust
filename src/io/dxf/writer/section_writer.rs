@@ -344,18 +344,8 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         set.insert(document.ucss.handle());
         set.insert(document.block_records.handle());
         self.root_dict_handle = Self::find_root_dict_handle(&document.objects);
-        self.normal_plotstyle_handle = document
-            .objects
-            .values()
-            .find_map(|object| {
-                if let ObjectType::DictionaryWithDefault(dict) = object {
-                    if dict.entries.iter().any(|(name, _)| name == "Normal") {
-                        return dict.default_handle.into();
-                    }
-                }
-                None
-            })
-            .unwrap_or(Handle::NULL);
+        self.normal_plotstyle_handle =
+            Self::normal_plotstyle_handle(&document.objects, self.root_dict_handle);
         self.valid_handles = set;
         // Store ByLayer/ByBlock linetype handles for use as default in MLeader etc.
         if let Some(lt) = document.line_types.get("ByLayer") {
@@ -7996,6 +7986,33 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             }
         }
         best
+    }
+
+    /// The Normal plot style: the default record of the NOD's
+    /// ACAD_PLOTSTYLENAME dictionary. Files written by other programs may
+    /// also carry a second dictionary with default holding a Normal record (a
+    /// stray ACDBDICTIONARYWDFLT NOD entry), so the dictionary is looked up
+    /// by name: scanning the object map follows HashMap order and picks a
+    /// different record from run to run. Without an ACAD_PLOTSTYLENAME
+    /// dictionary with default there is no record to point at.
+    fn normal_plotstyle_handle(
+        objects: &std::collections::HashMap<Handle, ObjectType>,
+        root_dict_handle: Handle,
+    ) -> Handle {
+        let Some(ObjectType::Dictionary(root)) = objects.get(&root_dict_handle) else {
+            return Handle::NULL;
+        };
+        let Some(plot_style_names) = root.get("ACAD_PLOTSTYLENAME") else {
+            return Handle::NULL;
+        };
+        match objects.get(&plot_style_names) {
+            Some(ObjectType::DictionaryWithDefault(dict))
+                if dict.entries.iter().any(|(name, _)| name == "Normal") =>
+            {
+                dict.default_handle
+            }
+            _ => Handle::NULL,
+        }
     }
 
     fn write_dictionary(&mut self, dict: &Dictionary, document: &CadDocument) -> Result<()> {
