@@ -84,7 +84,7 @@ struct Mesh {
     hidden: Vec<bool>,
     fixed: HashSet<(usize, usize)>,
     clip: Option<Vec<Vector3>>,
-    /// Directed edge → the triangle holding it, kept with `triangles`.
+    /// Directed edge â†’ the triangle holding it, kept with `triangles`.
     edges: HashMap<(usize, usize), usize>,
     /// Triangles using each vertex.
     uses: Vec<u32>,
@@ -458,19 +458,24 @@ impl Mesh {
                     }
                 }
                 _ => {
-                    let line = &weed(line, lines.weeding_distance, lines.weeding_angle);
-                    for (k, p) in line.iter().enumerate() {
-                        if k > 0 && lines.maximum_distance > 0.0 {
-                            let q = line[k - 1];
-                            let n = ((((p.x - q.x).powi(2) + (p.y - q.y).powi(2)).sqrt() / lines.maximum_distance).ceil() as usize).max(1);
-                            for s in 1..n {
-                                let t = s as f64 / n as f64;
-                                let at = Vector3::new(q.x + (p.x - q.x) * t, q.y + (p.y - q.y) * t, q.z + (p.z - q.z) * t);
-                                // A supplementing point on a vertex leaves it as it is.
-                                ids.extend(self.vertex_at(at).or_else(|| self.insert(at, false)));
-                            }
+                    let stations = if matches!(kind, Some(TinBreaklineType::Standard))
+                        && lines.maximum_distance > 0.0
+                        && lines.weeding_distance > 0.0
+                    {
+                        // Civil weeds the authored and supplemental stations together.
+                        let supplied = supplement(line, lines.maximum_distance);
+                        weed_by(&supplied, lines.weeding_distance, lines.weeding_angle, |station| station.0)
+                    } else {
+                        let retained = weed(line, lines.weeding_distance, lines.weeding_angle);
+                        supplement(&retained, lines.maximum_distance)
+                    };
+                    for (point, supplied) in stations {
+                        if supplied {
+                            // A supplementing point on a vertex leaves it as it is.
+                            ids.extend(self.vertex_at(point).or_else(|| self.insert(point, false)));
+                        } else {
+                            ids.extend(self.insert(point, false));
                         }
-                        ids.extend(self.insert(*p, false));
                     }
                 }
             }
@@ -671,6 +676,25 @@ impl Mesh {
     }
 }
 
+/// Add evenly spaced plan stations along the original segments. Keep their
+/// provenance because a supplemental vertex never overwrites an existing one.
+fn supplement(line: &[Vector3], maximum_distance: f64) -> Vec<(Vector3, bool)> {
+    let mut stations = Vec::with_capacity(line.len());
+    for (index, &point) in line.iter().enumerate() {
+        if index > 0 && maximum_distance > 0.0 {
+            let previous = line[index - 1];
+            let delta = point - previous;
+            let segments = (((delta.x.powi(2) + delta.y.powi(2)).sqrt() / maximum_distance).ceil() as usize).max(1);
+            for step in 1..segments {
+                let proportion = step as f64 / segments as f64;
+                stations.push((previous + delta * proportion, true));
+            }
+        }
+        stations.push((point, false));
+    }
+    stations
+}
+
 /// The triangulation of `definitions` (the four bounding corners first,
 /// then the vertices in use) and the hidden flag of each triangle.
 /// Weeding of a breakline: an inner vertex goes when the two segments
@@ -679,15 +703,21 @@ impl Mesh {
 /// end, by less than `angle` degrees. Measured against Civil 3D 2027
 /// (acadrust#895): the thresholds of its sweep fall exactly there.
 fn weed(line: &[Vector3], distance: f64, angle: f64) -> Vec<Vector3> {
+    weed_by(line, distance, angle, |point| point)
+}
+
+fn weed_by<T: Copy>(line: &[T], distance: f64, angle: f64, point: impl Fn(T) -> Vector3) -> Vec<T> {
     let plan = |a: Vector3, b: Vector3| (b.x - a.x).hypot(b.y - a.y);
     // Angle at `a` between the directions to `b` and to `c`, in degrees.
     let apart = |a: Vector3, b: Vector3, c: Vector3| {
         let turn = (c.y - a.y).atan2(c.x - a.x) - (b.y - a.y).atan2(b.x - a.x);
         turn.sin().atan2(turn.cos()).abs().to_degrees()
     };
-    let mut kept: Vec<Vector3> = Vec::with_capacity(line.len());
-    for (k, v) in line.iter().copied().enumerate() {
+    let mut kept: Vec<T> = Vec::with_capacity(line.len());
+    for (k, station) in line.iter().copied().enumerate() {
+        let v = point(station);
         if let (Some(&a), Some(&b)) = (kept.last(), line.get(k + 1)) {
+            let (a, b) = (point(a), point(b));
             if plan(a, v) + plan(v, b) < distance {
                 let redundant = if angle == 0.0 {
                     // Civil still weeds straight 3D stations at zero angle.
@@ -709,7 +739,7 @@ fn weed(line: &[Vector3], distance: f64, angle: f64) -> Vec<Vector3> {
                 }
             }
         }
-        kept.push(v);
+        kept.push(station);
     }
     kept
 }
