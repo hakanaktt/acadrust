@@ -629,12 +629,14 @@ pub(super) fn write_surface(doc: &mut CadDocument, common: EntityCommon, name: &
 
 /// The geometry a definition's sources bring in, for the triangulation:
 /// a point group's points (from the drawing's COGO points), the vertices of
-/// the lines, 2D and 3D polylines lines come from. Pasted surfaces,
+/// the lines, 2D and 3D polylines and feature lines lines come from (a
+/// feature line's arcs tessellated to the operation's mid-ordinate
+/// distance). Pasted surfaces,
 /// point files and corridor surfaces bring none (the application adds
 /// them when it rebuilds the surface).
 fn with_source_geometry(doc: &CadDocument, definitions: &[TinDefinition]) -> Result<Vec<TinDefinition>, DxfError> {
     use crate::entities::EntityType;
-    let shape = |h: u64| -> Result<Vec<Vector3>, DxfError> {
+    let shape = |h: u64, mid_ordinate: f64| -> Result<Vec<Vector3>, DxfError> {
         match doc.get_entity(Handle::new(h)) {
             Some(EntityType::Line(l)) => Ok(vec![l.start, l.end]),
             Some(EntityType::LwPolyline(p)) => {
@@ -651,7 +653,9 @@ fn with_source_geometry(doc: &CadDocument, definitions: &[TinDefinition]) -> Res
                 }
                 Ok(v)
             }
-            _ => Err(invalid("a line source is not a line, a polyline or a 3D polyline")),
+            _ => super::site::feature_line_vertices(doc, Handle::new(h))
+                .map(|v| feature_line_points(&v, mid_ordinate))
+                .ok_or_else(|| invalid("a line source is not a line, a polyline, a 3D polyline or a feature line")),
         }
     };
     let points = super::points::cogo_points(doc);
@@ -666,7 +670,7 @@ fn with_source_geometry(doc: &CadDocument, definitions: &[TinDefinition]) -> Res
                 }
                 TinOperation::Breaklines(_, l) | TinOperation::Contours(l) | TinOperation::Boundary { lines: l, .. } => {
                     for h in &d.sources {
-                        l.polylines.push(shape(*h)?);
+                        l.polylines.push(shape(*h, l.mid_ordinate)?);
                     }
                 }
                 _ => {}
@@ -674,6 +678,37 @@ fn with_source_geometry(doc: &CadDocument, definitions: &[TinDefinition]) -> Res
             Ok(d)
         })
         .collect()
+}
+
+/// A feature line's points: its PIs and elevation points, each arc
+/// (a nonzero bulge) split so no chord strays more than `mid_ordinate`
+/// from the arc, the elevation interpolated along the arc.
+fn feature_line_points(vertices: &[super::site::FeatureLineVertex], mid_ordinate: f64) -> Vec<Vector3> {
+    let mut out = Vec::new();
+    for (i, v) in vertices.iter().enumerate() {
+        out.push(v.point);
+        let Some(next) = vertices.get(i + 1) else { break };
+        let (a, b) = (v.point, next.point);
+        let chord = ((b.x - a.x).powi(2) + (b.y - a.y).powi(2)).sqrt();
+        if v.bulge == 0.0 || chord == 0.0 {
+            continue;
+        }
+        let angle = 4.0 * v.bulge.atan();
+        let radius = chord / (2.0 * (angle / 2.0).sin()).abs();
+        let step = if mid_ordinate > 0.0 && mid_ordinate < radius { 2.0 * (1.0 - mid_ordinate / radius).acos() } else { std::f64::consts::FRAC_PI_2 };
+        let n = (angle.abs() / step).ceil().max(1.0) as usize;
+        // Centre: the chord midpoint moved along the chord's left normal.
+        let (mx, my) = ((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
+        let offset = chord / 2.0 / (angle / 2.0).tan();
+        let (cx, cy) = (mx - (b.y - a.y) / chord * offset, my + (b.x - a.x) / chord * offset);
+        let start = (a.y - cy).atan2(a.x - cx);
+        for k in 1..n {
+            let t = k as f64 / n as f64;
+            let theta = start + angle * t;
+            out.push(Vector3::new(cx + radius * theta.cos(), cy + radius * theta.sin(), a.z + (b.z - a.z) * t));
+        }
+    }
+    out
 }
 
 /// Adds a TIN surface triangulated from `points` (three or more, distinct
@@ -1538,6 +1573,43 @@ pub(super) mod tests {
             let (tin, _) = read_back(&doc, h, "island");
             assert_eq!(drawn_set(&tin), given_set(&rv, &rt, &hidden), "rotation {k}");
             assert_eq!(tin.triangles.len(), 2 * tin.vertices.len() - 6, "rotation {k}");
+        }
+    }
+
+    #[test]
+    fn feature_lines_are_breakline_sources() {
+        use super::super::site::{add_feature_line, add_feature_line_vertices, add_site, FeatureLineVertex};
+        use crate::classes::civil::TinLines;
+        let mut doc = CadDocument::new();
+        let site = add_site(&mut doc, "Site", "").unwrap();
+        let south = [Vector3::new(0.0, -5.0, 0.0), Vector3::new(10.0, -5.0, 1.0)];
+        let straight = add_feature_line(&mut doc, site, "South", &south, None).unwrap();
+        // A quarter circle of radius 10 about the origin, counterclockwise.
+        let bulge = (std::f64::consts::FRAC_PI_2 / 4.0).tan();
+        let arc = [
+            FeatureLineVertex { point: Vector3::new(10.0, 0.0, 0.0), bulge, elevation_point: false },
+            FeatureLineVertex { point: Vector3::new(0.0, 10.0, 4.0), bulge: 0.0, elevation_point: false },
+        ];
+        let arc = add_feature_line_vertices(&mut doc, site, "Arc", &arc, None).unwrap();
+        let def = TinDefinition {
+            operation: TinOperation::Breaklines(TinBreaklineType::Standard, TinLines { objects: 2, polylines: Vec::new(), mid_ordinate: 0.1, maximum_distance: 0.0, weeding_distance: 0.0, weeding_angle: 0.0 }),
+            texts: Vec::new(),
+            id: [0; 16],
+            sources: vec![straight.value(), arc.value()],
+        };
+        let out = with_source_geometry(&doc, &[def]).unwrap();
+        let TinOperation::Breaklines(_, l) = &out[0].operation else { panic!() };
+        assert_eq!(l.polylines[0], south.to_vec());
+        let pts = &l.polylines[1];
+        assert!(pts.len() > 3, "the arc is tessellated: {pts:?}");
+        for (k, p) in pts.iter().enumerate() {
+            assert!(((p.x * p.x + p.y * p.y).sqrt() - 10.0).abs() < 1e-9, "on the arc: {p:?}");
+            assert!(p.x >= -1e-9 && p.y >= -1e-9, "counterclockwise quarter: {p:?}");
+            assert!((p.z - 4.0 * k as f64 / (pts.len() - 1) as f64).abs() < 1e-9, "z along the arc: {p:?}");
+        }
+        for w in pts.windows(2) {
+            let half = ((w[1].x - w[0].x).powi(2) + (w[1].y - w[0].y).powi(2)).sqrt() / 2.0;
+            assert!(10.0 - (100.0 - half * half).sqrt() <= 0.1 + 1e-9, "mid-ordinate within 0.1");
         }
     }
 }
