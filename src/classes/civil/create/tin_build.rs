@@ -761,17 +761,12 @@ fn weed_by<T: Copy>(line: &[T], distance: f64, angle: f64, spatial: bool, point:
             let (a, b) = (point(a), point(b));
             if length(a, v) + length(v, b) < distance {
                 let redundant = if angle == 0.0 {
-                    // Civil still weeds straight 3D stations at zero angle.
-                    // A plan-collinear elevation kink must remain a breakline control.
+                    // Civil treats the turn as zero when the normalized dot product
+                    // rounds to one. Use XYZ so a meaningful elevation kink still stays.
                     let before = v - a;
                     let after = b - v;
-                    // At survey coordinates the source XYZ values already
-                    // carry rounding at their original coordinate scale.
-                    let coordinate_scale = |p: Vector3| p.x.abs().max(p.y.abs()).max(p.z.abs());
-                    let scale = coordinate_scale(a).max(coordinate_scale(v)).max(coordinate_scale(b));
-                    let roundoff = 4.0 * f64::EPSILON * scale;
-                    before.dot(&after) > 0.0
-                        && before.cross(&after).length() <= roundoff * (b - a).length()
+                    let dot = before.dot(&after);
+                    dot > 0.0 && dot >= before.length() * after.length()
                 } else {
                     apart(a, b, v).max(apart(b, a, v)) < angle
                 };
@@ -1095,6 +1090,27 @@ mod tests {
                 assert_eq!(visible.count(), if expected { 10 } else { 8 }, "{name}, weeding distance {distance}");
             }
         }
+    }
+
+    // Civil 3D, standard breakline, 5 ft weeding and no supplementation.
+    #[test]
+    fn zero_angle_weeding_removes_a_nearly_straight_local_station() {
+        let line = [
+            Vector3::new(0.0, 0.0, 10.0),
+            Vector3::new(1.23, -1e-8, 10.0),
+            Vector3::new(2.7, 0.0, 10.0),
+        ];
+        assert_eq!(weed(&line, 5.0, 0.0, true), [line[0], line[2]]);
+    }
+
+    #[test]
+    fn zero_angle_weeding_retains_a_nearly_straight_survey_station() {
+        let line = [
+            Vector3::new(500_000.0, 1_500_000.0, 10.0),
+            Vector3::new(500_001.114_758_578_5, 1_500_000.519_820_461, 10.0),
+            Vector3::new(500_002.447_031_025, 1_500_001.141_069_306_8, 10.0),
+        ];
+        assert_eq!(weed(&line, 5.0, 0.0, true), line);
     }
 
     #[test]
