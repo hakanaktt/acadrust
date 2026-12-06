@@ -1233,20 +1233,14 @@ impl ArchEntityData {
     ///   a keyed class head without keys), 128 zero bits, BL marker, BL edge,
     ///   7 bits, BS 0x04BE
     /// ```
-    /// The application writes marker 0 or 1 before the edge in this form.
+    /// The keyed form uses the same header as [`Self::auto_feature_line_edge`].
+    /// Both forms accept marker 0 or 1 before the edge.
     pub fn feature_line_edge(&self) -> Option<i32> {
         if self.dxf_name != "AECC_FEATURE_LINE" {
             return None;
         }
-        let (data, start, end) = self.main_stream()?;
-        let mut bits = bits::Bits::new(data, start, end);
-        for _ in 0..6 {
-            bits.bit_long()?;
-        }
-        (bits.bits_value(6)? == 0b010010).then_some(())?;
-        bits.skip(128)?;
-        matches!(bits.bit_long()?, 0 | 1).then_some(())?;
-        bits.bit_long()
+        let (marker, edge) = self.site_feature_line_edge()?;
+        matches!(marker, 0 | 1).then_some(edge)
     }
 
     /// Name and description of a feature line. Records the application
@@ -1326,6 +1320,12 @@ impl ArchEntityData {
         if self.dxf_name != "AECC_AUTO_FEATURE_LINE" {
             return None;
         }
+        let (marker, edge) = self.site_feature_line_edge()?;
+        (marker == 0).then_some(edge)
+    }
+
+    /// Feature-line site-edge header shared by the regular and auto classes.
+    fn site_feature_line_edge(&self) -> Option<(i32, i32)> {
         let (data, start, end) = self.main_stream()?;
         let mut b = bits::Bits::new(data, start, end);
         for _ in 0..6 {
@@ -1337,13 +1337,12 @@ impl ArchEntityData {
                     alignment::key(&mut b)?;
                 }
                 b.bit_long()?;
-                b.pos += 121;
+                b.skip(121)?;
             }
             0b01_0010 => b.skip(128)?,
             _ => return None,
         }
-        (b.bit_long()? == 0).then_some(())?;
-        b.bit_long()
+        Some((b.bit_long()?, b.bit_long()?))
     }
 
     /// Name and creator of a corridor-generated feature line
