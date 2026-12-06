@@ -801,6 +801,65 @@ mod tests {
 
     use super::*;
 
+    /// acadrust#979: the translated 45-degree wall has two nearly cocircular
+    /// panels. For these source orders Civil 3D 2027 reports 6 ft at both
+    /// midpoints. The old absolute predicate misses the second diagonal.
+    #[test]
+    fn translated_narrow_wall_preserves_native_midpoint_heights() {
+        let (sin, cos) = (45_f64 * std::f64::consts::PI / 180.0).sin_cos();
+        let point = |x, y, z| Vector3::new(
+            500000.0 + cos * x - sin * y,
+            1500000.0 + sin * x + cos * y,
+            z,
+        );
+        let def = |operation| TinDefinition {
+            operation,
+            id: [0; 16],
+            texts: Vec::new(),
+            sources: Vec::new(),
+        };
+        for (reverse_toe, reverse_top, top_first) in [
+            (false, false, true),
+            (false, true, false),
+            (false, true, true),
+            (true, true, false),
+        ] {
+            let mut toe = vec![point(0.0, 0.0, 2.0), point(4.0, 0.0, 0.0), point(8.0, 0.0, 2.0)];
+            let mut top = vec![point(0.0, 0.01, 10.0), point(4.0, 0.01, 10.0), point(8.0, 0.01, 10.0)];
+            if reverse_toe {
+                toe.reverse();
+            }
+            if reverse_top {
+                top.reverse();
+            }
+            let support = vec![point(-2.0, -2.0, 2.0), point(10.0, -2.0, 2.0), point(10.0, 2.0, 10.0), point(-2.0, 2.0, 10.0)];
+            let (tin, hidden) = build(&[
+                def(TinOperation::AddPoints(support)),
+                def(TinOperation::Breaklines(TinBreaklineType::Standard, TinLines {
+                    objects: 0,
+                    polylines: if top_first { vec![top, toe] } else { vec![toe, top] },
+                    mid_ordinate: 0.1,
+                    maximum_distance: 5.0,
+                    weeding_distance: 5.0,
+                    weeding_angle: 0.0,
+                })),
+            ]).unwrap();
+            let faces = tin.triangles.iter().zip(&hidden).filter(|(_, hidden)| !**hidden);
+            assert_eq!(faces.clone().count(), 14);
+            for x in [2.0, 6.0] {
+                let at = point(x, 0.005, 0.0);
+                let z = faces.clone().find_map(|(face, _)| {
+                    let [a, b, c] = face.map(|i| tin.vertices[i]);
+                    let area = orient(a, b, c);
+                    let weights = [orient(b, c, at) / area, orient(c, a, at) / area, orient(a, b, at) / area];
+                    weights.iter().all(|weight| *weight >= -1e-8)
+                        .then_some(a.z * weights[0] + b.z * weights[1] + c.z * weights[2])
+                }).expect("sample is inside a visible triangle");
+                assert!((z - 6.0).abs() < 1e-6, "toe reversed {reverse_toe}, top reversed {reverse_top}, top first {top_first}, x={x}: {z}");
+            }
+        }
+    }
+
     /// acadrust#896: a vertex of the second line 0.000075 off the first
     /// line's short edge splits it, so both its edges are kept; 0.0002 off
     /// it does not.
