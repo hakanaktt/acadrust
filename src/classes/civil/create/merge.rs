@@ -4,7 +4,8 @@
 //! The surfaces are cut on an integer grid ([`GRID`]) with exact
 //! predicates, so edges that two surfaces share, or that lie on one line,
 //! are handled exactly; a point of one surface within a micrometre of
-//! another's edge is put on it ([`ON`]). All triangle edges of all sources, and the lines
+//! another's edge is put on it ([`ON`]), and a surface ending inside
+//! another meets it with a wall 1 mm wide ([`WALL`]). All triangle edges of all sources, and the lines
 //! where two overlapping planes cross, are snap rounded (each segment is
 //! routed through the grid cells of every end point and crossing point it
 //! passes), which leaves segments that meet only at their ends. Those are
@@ -36,8 +37,9 @@ pub enum MergeKeep {
 /// surface covers them. Inside one triangle of each surface both are
 /// planes, so each triangle overlap is kept whole, or split along the line
 /// where the two planes cross. Along the edge of a surface the lowest
-/// (highest) elevation wins, so where a lower surface ends inside a higher
-/// one the step between them is in the triangles next to that edge.
+/// (highest) elevation wins, so the overlap is exact; where a lower
+/// surface ends inside a higher one, the step between them is a wall 1 mm
+/// wide outside that edge (a TIN cannot hold a vertical step).
 /// Surfaces that share an edge (adjacent design surfaces) join along it.
 ///
 /// Points are placed on a grid of 2^-24 m (about 0.06 micrometres), so a
@@ -240,6 +242,53 @@ fn weld(segs: Vec<Seg>) -> Vec<Seg> {
     out
 }
 
+/// How far outside a surface's edge the foot of its wall is, in grid
+/// points: 1 mm.
+const WALL: f64 = 0.001 / GRID;
+
+/// Where a surface ends inside another one, a TIN cannot hold the step
+/// between them, so it is made a wall 1 mm wide: each source's outer edges
+/// (with the source on one side only, holes included) are copied [`WALL`]
+/// outward, and at each corner the two copies are joined. Points on the
+/// edge then keep the lowest (highest) of the surfaces there, and points on
+/// the copy only have the surfaces outside it. Where nothing is outside an
+/// edge, its copy lies in hidden triangles and changes nothing.
+fn walls(edges: &[Seg]) -> Vec<Seg> {
+    let mut out: Vec<(P, P)> = Vec::new();
+    // Per source, each corner's copied ends of the edges into it and out of
+    // it, with the source on the left of each edge.
+    let mut corners: HashMap<(u32, P), (Vec<P>, Vec<P>)> = HashMap::new();
+    for s in edges {
+        let (a, b) = match (s.left == NONE, s.right == NONE) {
+            (false, true) => (s.p, s.q),
+            (true, false) => (s.q, s.p),
+            _ => continue,
+        };
+        let (dx, dy) = ((b.0 - a.0) as f64, (b.1 - a.1) as f64);
+        let f = WALL / dx.hypot(dy);
+        // Outward is to the right of a -> b.
+        let (nx, ny) = ((dy * f).round() as i64, (-dx * f).round() as i64);
+        let (oa, ob) = ((a.0 + nx, a.1 + ny), (b.0 + nx, b.1 + ny));
+        out.push((oa, ob));
+        corners.entry((s.source, b)).or_default().0.push(ob);
+        corners.entry((s.source, a)).or_default().1.push(oa);
+    }
+    let mut keys: Vec<(u32, P)> = corners.keys().copied().collect();
+    keys.sort_unstable();
+    for key in keys {
+        let (ins, outs) = &corners[&key];
+        for i in ins {
+            for o in outs {
+                out.push((*i, *o));
+            }
+        }
+    }
+    let mut out: Vec<(P, P)> = out.into_iter().filter(|(p, q)| p != q).map(|(p, q)| if p < q { (p, q) } else { (q, p) }).collect();
+    out.sort_unstable();
+    out.dedup();
+    out.into_iter().map(|(p, q)| Seg { p, q, source: NONE, left: NONE, right: NONE }).collect()
+}
+
 /// The lowest (highest) of the sources, as grid points, their elevations
 /// and counter-clockwise triangles, each hidden where no source is (the
 /// gaps and holes inside the merged surface's outline, so its hidden fill
@@ -247,7 +296,10 @@ fn weld(segs: Vec<Seg>) -> Vec<Seg> {
 /// find where planes overlap; then again with the lines where overlapping
 /// planes cross added, so each triangle of the result lies on one plane.
 fn merge(sources: &[Source], keep: MergeKeep) -> Result<(Vec<P>, Vec<f64>, Vec<[usize; 3]>, Vec<bool>), DxfError> {
-    let mut segs = weld(source_segments(sources));
+    let edges = source_segments(sources);
+    let walls = walls(&edges);
+    let mut segs = weld(edges);
+    segs.extend(walls);
     let first = Arrangement::new(&segs, sources.len())?;
     segs.extend(first.crossings(sources, keep));
     let last = Arrangement::new(&segs, sources.len())?;
@@ -988,19 +1040,35 @@ mod tests {
     }
 
     /// Where a lower surface ends inside a higher one a TIN cannot hold
-    /// the step: the lower wins along its edge, so the overlap is exact and
-    /// the step is a slope in the higher surface's triangles beside it.
+    /// the step, so it is a wall 1 mm wide: the lower wins on its edge, so
+    /// the overlap is exact, and 1 mm outside it the higher is exact again.
     #[test]
-    fn the_lower_surface_wins_along_its_edge() {
+    fn the_lower_surface_ends_in_a_wall_at_its_edge() {
         let mut doc = drawing();
         let a = square(&mut doc, "A", (0.0, 0.0), (10.0, 10.0), |_, _| 2.0);
         let b = square(&mut doc, "B", (4.0, 4.0), (6.0, 6.0), |_, _| 0.0);
         let h = add_tin_surface_merged(&mut doc, "M", &[a, b], MergeKeep::Minimum, None).unwrap();
         let tris = drawn(&doc, h);
-        let inside = |x: f64, y: f64| (4.0..=6.0).contains(&x) && (4.0..=6.0).contains(&y);
-        for (x, y) in [(5.0, 5.0), (4.0, 4.0), (4.0, 5.0), (6.0, 4.5), (0.0, 0.0), (10.0, 10.0), (0.0, 10.0), (10.0, 0.0)] {
-            assert_eq!(elevation(&tris, x, y), Some(if inside(x, y) { 0.0 } else { 2.0 }), "at ({x}, {y})");
+        // Away from the inner square by 2 mm or more (corners included), 2.
+        let away = |x: f64, y: f64| (x - x.clamp(4.0, 6.0)).hypot(y - y.clamp(4.0, 6.0));
+        assert_matches(&tris, (4.0, 4.0), (6.0, 6.0), |_, _| Some(0.0));
+        for (x0, x1) in [(3.9, 4.1), (5.9, 6.1)] {
+            for (lo, hi) in [((x0, 3.9), (x1, 6.1)), ((3.9, x0), (6.1, x1))] {
+                let n = 200;
+                for i in 0..=n {
+                    for j in 0..=n {
+                        let (x, y) = (lo.0 + (hi.0 - lo.0) * i as f64 / n as f64, lo.1 + (hi.1 - lo.1) * j as f64 / n as f64);
+                        let z = elevation(&tris, x, y).unwrap();
+                        if away(x, y) == 0.0 {
+                            assert!(z.abs() < 1e-9, "at ({x}, {y}): {z}");
+                        } else if away(x, y) >= 0.002 {
+                            assert!((z - 2.0).abs() < 1e-9, "at ({x}, {y}): {z}");
+                        }
+                    }
+                }
+            }
         }
+        assert_matches(&tris, (0.0, 0.0), (10.0, 10.0), |x, y| Some(if away(x, y) == 0.0 { 0.0 } else if away(x, y) >= 0.002 { 2.0 } else { elevation(&tris, x, y).unwrap() }));
         assert!(tris.iter().flatten().all(|p| (0.0..=2.0).contains(&p.z)));
         assert!((plan_area(&tris) - 100.0).abs() < 1e-6);
     }
