@@ -16,7 +16,12 @@ fn orient(a: Vector3, b: Vector3, c: Vector3) -> f64 {
 
 fn in_circle(a: Vector3, b: Vector3, c: Vector3, p: Vector3) -> bool {
     let (ax, ay, bx, by, cx, cy) = (a.x - p.x, a.y - p.y, b.x - p.x, b.y - p.y, c.x - p.x, c.y - p.y);
-    (ax * ax + ay * ay) * (bx * cy - cx * by) - (bx * bx + by * by) * (ax * cy - cx * ay) + (cx * cx + cy * cy) * (ax * by - bx * ay) > EPS
+    let term_a = (ax * ax + ay * ay) * (bx * cy - cx * by);
+    let term_b = (bx * bx + by * by) * (ax * cy - cx * ay);
+    let term_c = (cx * cx + cy * cy) * (ax * by - bx * ay);
+    // Treat cancellation at the determinant's own scale as a tie.
+    let tolerance = 16.0 * f64::EPSILON * (term_a.abs() + term_b.abs() + term_c.abs());
+    term_a - term_b + term_c > tolerance
 }
 
 fn same_plan(a: Vector3, b: Vector3) -> bool {
