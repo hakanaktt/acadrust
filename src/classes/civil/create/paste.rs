@@ -8,31 +8,247 @@
 //! 1 mm wide outside it. These tests check it through
 //! `add_tin_surface_with`.
 
+use super::merge::source_triangles;
 use super::support::invalid;
-use crate::classes::civil::TinDefinition;
+use super::tin::{add_tin_surface_with, default_style, rebuild, write_surface};
+use crate::classes::civil::{CivilKind, TinCrossingElevation, TinDefinition, TinOperation};
+use crate::entities::{EntityType, ExtendedEntityData};
 use crate::error::DxfError;
-use crate::types::Handle;
+use crate::types::{Handle, Vector3};
 use crate::CadDocument;
+use std::collections::{HashMap, HashSet};
 
-/// Adds a composite surface: one paste definition per member, in order, so
-/// the last member wins wherever it has triangles.
-pub fn add_tin_surface_composite(_doc: &mut CadDocument, _name: &str, _members: &[Handle], _layer: Option<&str>) -> Result<Handle, DxfError> {
-    Err(invalid("composite surfaces are not built yet"))
+type Triangles = Vec<[Vector3; 3]>;
+
+/// A TIN surface's definitions and whether it rebuilds itself when a
+/// source changes; `None` for anything else, or a record whose definitions
+/// are not read.
+fn definitions_of(doc: &CadDocument, h: Handle) -> Option<(Vec<TinDefinition>, bool)> {
+    let Some(EntityType::Extended(x)) = doc.get_entity(h) else { return None };
+    let ExtendedEntityData::Arch(a) = &x.data else { return None };
+    (a.civil_kind() == Some(CivilKind::TinSurface)).then(|| a.tin_definitions()).flatten()
 }
 
-/// Replaces a surface's definitions and rebuilds it in place.
-pub fn set_tin_surface_definitions(_doc: &mut CadDocument, _surface: Handle, _definitions: &[TinDefinition], _auto_rebuild: bool) -> Result<(), DxfError> {
-    Err(invalid("composite surfaces are not built yet"))
+/// The surfaces the definitions paste, in order.
+fn pasted(definitions: &[TinDefinition]) -> impl Iterator<Item = Handle> + '_ {
+    definitions.iter().filter(|d| d.operation == TinOperation::PasteSurface).filter_map(|d| d.sources.first().map(|&h| Handle::new(h)))
 }
 
-/// Rebuilds a surface in place from its definitions.
-pub fn rebuild_tin_surface(_doc: &mut CadDocument, _surface: Handle) -> Result<(), DxfError> {
-    Err(invalid("composite surfaces are not built yet"))
+/// A composite's members: a surface that rebuilds itself and only pastes
+/// surfaces.
+fn members(doc: &CadDocument, h: Handle) -> Option<Vec<Handle>> {
+    let (definitions, auto) = definitions_of(doc, h)?;
+    (auto && !definitions.is_empty() && definitions.iter().all(|d| d.operation == TinOperation::PasteSurface)).then(|| pasted(&definitions).collect())
 }
 
-/// Rebuilds the surfaces that paste `changed`.
-pub fn rebuild_surfaces_pasting(_doc: &mut CadDocument, _changed: Handle) -> Result<Vec<Handle>, DxfError> {
-    Err(invalid("composite surfaces are not built yet"))
+/// The drawn triangles a paste of `h` brings in, in order: a composite's
+/// members' (its members' members' ...), so a stack is cut once from the
+/// surfaces themselves, else the surface's own.
+fn leaves(doc: &CadDocument, h: Handle, path: &mut Vec<Handle>, out: &mut Vec<Triangles>) -> Result<(), DxfError> {
+    if path.contains(&h) {
+        return Err(invalid("surfaces paste each other in a cycle"));
+    }
+    match members(doc, h) {
+        Some(list) => {
+            path.push(h);
+            for m in list {
+                leaves(doc, m, path, out)?;
+            }
+            path.pop();
+        }
+        None => out.push(source_triangles(doc, h).map_err(|_| invalid("a pasted surface is not a surface with triangles"))?),
+    }
+    Ok(())
+}
+
+/// Per definition, the drawn triangles of the surfaces it pastes (none for
+/// a definition that pastes nothing), for `tin_build::build_pasting`.
+pub(super) fn pasted_surfaces(doc: &CadDocument, definitions: &[TinDefinition]) -> Result<Vec<Vec<Triangles>>, DxfError> {
+    definitions
+        .iter()
+        .map(|d| {
+            let mut out = Vec::new();
+            if d.operation == TinOperation::PasteSurface {
+                let &source = d.sources.first().ok_or_else(|| invalid("a paste definition names no surface"))?;
+                leaves(doc, Handle::new(source), &mut Vec::new(), &mut out)?;
+            }
+            Ok(out)
+        })
+        .collect()
+}
+
+/// Whether `target` is `from` or a surface `from` pastes, directly or
+/// through other surfaces.
+fn reaches(doc: &CadDocument, from: Handle, target: Handle, seen: &mut HashSet<Handle>) -> bool {
+    if from == target {
+        return true;
+    }
+    if !seen.insert(from) {
+        return false;
+    }
+    let next: Vec<Handle> = definitions_of(doc, from).map(|(d, _)| pasted(&d).collect()).unwrap_or_default();
+    next.into_iter().any(|h| reaches(doc, h, target, seen))
+}
+
+/// A paste definition of `h`, named as the surface.
+fn paste_of(doc: &CadDocument, h: Handle) -> Result<TinDefinition, DxfError> {
+    let Some(EntityType::Extended(x)) = doc.get_entity(h) else { return Err(invalid("a member is not a surface")) };
+    let ExtendedEntityData::Arch(a) = &x.data else { return Err(invalid("a member is not a surface")) };
+    let name = a.surface_name().ok_or_else(|| invalid("a member is not a surface"))?;
+    Ok(TinDefinition { operation: TinOperation::PasteSurface, id: [0; 16], texts: vec![name], sources: vec![h.value()] })
+}
+
+/// Adds a composite surface (TBC's composite, a stack of Civil 3D Paste
+/// Surface definitions): one paste definition per member, in order, so each
+/// member wins over the ones before it wherever it has drawn triangles —
+/// for example original ground, then the stripping, then today's pickup.
+/// Holes in a member show the ones before it; where a member ends inside
+/// the ones before it, the step is a wall 1 mm wide outside its edge (see
+/// [`add_tin_surface_with`]). The composite rebuilds itself when a member
+/// changes: it is stored with the automatic rebuild option, which Civil 3D
+/// follows, and [`rebuild_surfaces_pasting`] rebuilds it here. A member
+/// that is itself a composite brings in its own members.
+///
+/// Refused when no members are given, one is given twice, or a member is
+/// not a TIN or grid surface with triangles.
+pub fn add_tin_surface_composite(doc: &mut CadDocument, name: &str, members: &[Handle], layer: Option<&str>) -> Result<Handle, DxfError> {
+    if members.is_empty() {
+        return Err(invalid("a composite needs one or more members"));
+    }
+    let mut seen = HashSet::new();
+    if !members.iter().all(|h| seen.insert(*h)) {
+        return Err(invalid("a composite member is given twice"));
+    }
+    let definitions = members.iter().map(|h| paste_of(doc, *h)).collect::<Result<Vec<_>, _>>()?;
+    add_tin_surface_with(doc, name, &definitions, true, layer)
+}
+
+/// Replaces a TIN surface's definitions and rebuilds it in place: the same
+/// handle, entity properties (layer, colour ...), name, description and
+/// style, with the triangulation the new definitions build from the
+/// drawing as it is now (as [`add_tin_surface_with`]). The record is
+/// written in this crate's form, so other surface settings the
+/// application stored (elevation analysis ranges ...) are not kept.
+/// Surfaces that paste this one are not rebuilt: call
+/// [`rebuild_surfaces_pasting`] for them.
+///
+/// Refused, changing nothing, when `surface` is not a TIN surface, a
+/// definition pastes the surface itself (directly or through other
+/// surfaces), or a definition's geometry is not kept in the drawing (a
+/// snapshot of stored triangles, an import, a point, TIN or DEM file, a
+/// corridor or grading surface, a volume comparison, a transform or a
+/// simplification), so it cannot be rebuilt here.
+pub fn set_tin_surface_definitions(doc: &mut CadDocument, surface: Handle, definitions: &[TinDefinition], auto_rebuild: bool) -> Result<(), DxfError> {
+    let Some(EntityType::Extended(x)) = doc.get_entity(surface) else { return Err(invalid("not a TIN surface")) };
+    let ExtendedEntityData::Arch(a) = &x.data else { return Err(invalid("not a TIN surface")) };
+    if a.civil_kind() != Some(CivilKind::TinSurface) {
+        return Err(invalid("not a TIN surface"));
+    }
+    if pasted(definitions).any(|h| reaches(doc, h, surface, &mut HashSet::new())) {
+        return Err(invalid("surfaces paste each other in a cycle"));
+    }
+    let rebuildable = |o: &TinOperation| {
+        matches!(
+            o,
+            TinOperation::AddPoints(_)
+                | TinOperation::PointGroup
+                | TinOperation::Breaklines(..)
+                | TinOperation::Contours(_)
+                | TinOperation::Boundary { .. }
+                | TinOperation::AddVertex(_)
+                | TinOperation::DeleteVertex(_)
+                | TinOperation::MoveVertex { .. }
+                | TinOperation::VertexElevation(_)
+                | TinOperation::SwapEdge(_)
+                | TinOperation::AddLine(..)
+                | TinOperation::DeleteLine(_)
+                | TinOperation::Raise(_)
+                | TinOperation::PasteSurface
+                | TinOperation::DrawingObjects { .. }
+        )
+    };
+    if !definitions.iter().all(|d| rebuildable(&d.operation)) {
+        return Err(invalid("a definition's geometry is not kept in the drawing, so the surface cannot be rebuilt"));
+    }
+    let common = x.common.clone();
+    let name = a.surface_name().unwrap_or_default();
+    let strings = a.decode().strings;
+    let description = if strings.len() >= 3 { strings[strings.len() - 2].clone() } else { String::new() };
+    let style = match a.typed_handles().last() {
+        Some((h, 5)) if *h != 0 => *h,
+        _ => default_style(doc).ok_or_else(|| invalid("drawing has no surface styles"))?,
+    };
+    let (tin, hidden, _) = rebuild(doc, definitions, TinCrossingElevation::UseNone)?;
+    write_surface(doc, common, &name, &description, definitions, auto_rebuild, &tin, &hidden, None, style, true)?;
+    Ok(())
+}
+
+/// Rebuilds a TIN surface in place from its own definitions and the
+/// drawing as it is now (see [`set_tin_surface_definitions`], which
+/// refuses the same surfaces), for example after a pasted surface changed.
+pub fn rebuild_tin_surface(doc: &mut CadDocument, surface: Handle) -> Result<(), DxfError> {
+    let (definitions, auto) = definitions_of(doc, surface).ok_or_else(|| invalid("not a TIN surface whose definitions are read"))?;
+    set_tin_surface_definitions(doc, surface, &definitions, auto)
+}
+
+/// Rebuilds, after `changed` changed, every surface that pastes it and
+/// rebuilds itself when a source changes (a composite, or a surface whose
+/// definitions paste it with the automatic rebuild option), and in turn
+/// the ones that paste those: each after the surfaces it pastes. Returns
+/// them in the order rebuilt. A surface without the option keeps its
+/// triangles (as Civil 3D marks it out of date), and the surfaces pasting
+/// it are not rebuilt through it.
+///
+/// Refused, at the first surface that cannot be rebuilt, when surfaces
+/// paste each other in a cycle or one cannot be rebuilt here (see
+/// [`set_tin_surface_definitions`]).
+pub fn rebuild_surfaces_pasting(doc: &mut CadDocument, changed: Handle) -> Result<Vec<Handle>, DxfError> {
+    // The surfaces that rebuild themselves, with the surfaces they paste.
+    let mut pastes: HashMap<Handle, Vec<Handle>> = HashMap::new();
+    let handles: Vec<Handle> = doc
+        .entities()
+        .filter_map(|e| match e {
+            EntityType::Extended(x) => match &x.data {
+                ExtendedEntityData::Arch(a) if a.civil_kind() == Some(CivilKind::TinSurface) => Some(x.common.handle),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    for h in handles {
+        if let Some((d, true)) = definitions_of(doc, h) {
+            pastes.insert(h, pasted(&d).collect());
+        }
+    }
+    // The ones `changed` reaches.
+    let mut reached: HashSet<Handle> = HashSet::new();
+    let mut todo = vec![changed];
+    while let Some(h) = todo.pop() {
+        for (s, list) in &pastes {
+            if list.contains(&h) && reached.insert(*s) {
+                todo.push(*s);
+            }
+        }
+    }
+    if reached.contains(&changed) {
+        return Err(invalid("surfaces paste each other in a cycle"));
+    }
+    // Each after the reached surfaces it pastes.
+    let mut order = Vec::new();
+    let mut left: Vec<Handle> = reached.iter().copied().collect();
+    left.sort_unstable_by_key(|h| h.value());
+    while !left.is_empty() {
+        let ready: Vec<Handle> = left.iter().copied().filter(|s| !pastes[s].iter().any(|p| left.contains(p))).collect();
+        if ready.is_empty() {
+            return Err(invalid("surfaces paste each other in a cycle"));
+        }
+        left.retain(|s| !ready.contains(s));
+        order.extend(ready);
+    }
+    for h in &order {
+        rebuild_tin_surface(doc, *h)?;
+    }
+    Ok(order)
 }
 
 #[cfg(test)]

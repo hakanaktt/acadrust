@@ -1116,20 +1116,14 @@ pub(super) fn rebuild(doc: &CadDocument, definitions: &[TinDefinition], crossing
         }
     }
     let resolved = with_source_geometry(doc, definitions)?;
-    // Each pasted surface's drawn triangles.
-    let pasted = definitions
-        .iter()
-        .map(|d| match d.operation {
-            TinOperation::PasteSurface => d.sources.first().ok_or_else(|| invalid("a paste definition names no surface")).and_then(|&h| super::merge::source_triangles(doc, Handle::new(h)).map(|t| vec![t]).map_err(|_| invalid("a pasted surface is not a surface with triangles"))),
-            _ => Ok(Vec::new()),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    // Each pasted surface's drawn triangles (a composite's members').
+    let pasted = super::paste::pasted_surfaces(doc, definitions)?;
     let unit = super::merge::metres_per_unit(doc);
     // Whether the definitions bring any geometry in: a surface without any
     // stores the empty shell (the four bounding corners, no triangles), as
     // the application does for a surface it has not built.
     let geometry = |ds: &[TinDefinition]| {
-        !pasted[..ds.len()].iter().all(|p| p.is_empty()) || ds.iter().any(|d| match &d.operation {
+        pasted[..ds.len()].iter().flatten().any(|p| !p.is_empty()) || ds.iter().any(|d| match &d.operation {
             TinOperation::AddPoints(p) | TinOperation::DrawingObjects { points: p, .. } => !p.is_empty(),
             TinOperation::Breaklines(_, l) | TinOperation::Contours(l) | TinOperation::Boundary { lines: l, .. } => l.polylines.iter().flatten().next().is_some(),
             TinOperation::AddVertex(_) | TinOperation::VertexElevation(_) => true,
