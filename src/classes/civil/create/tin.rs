@@ -923,7 +923,7 @@ pub fn add_tin_surface_from_triangles(doc: &mut CadDocument, name: &str, vertice
 
 /// The stored triangulation of [`add_tin_surface_from_triangles`]: the
 /// corners, the used points, the given triangles and the hidden fill.
-fn triangulation_from(vertices: &[Vector3], triangles: &[[usize; 3]], hidden: &[bool]) -> Result<(Triangulation, Vec<bool>), DxfError> {
+pub(super) fn triangulation_from(vertices: &[Vector3], triangles: &[[usize; 3]], hidden: &[bool]) -> Result<(Triangulation, Vec<bool>), DxfError> {
     use std::collections::HashSet;
     if triangles.is_empty() {
         return Err(invalid("a surface needs one or more triangles"));
@@ -1008,7 +1008,7 @@ fn triangulation_from(vertices: &[Vector3], triangles: &[[usize; 3]], hidden: &[
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::io::dwg::{DwgReader, DwgWriter};
     use crate::types::DxfVersion;
@@ -1050,7 +1050,7 @@ mod tests {
 
     /// A drawing with a stand-in style tree (only the keys and references
     /// the surface writer looks up).
-    fn drawing() -> CadDocument {
+    pub(in crate::classes::civil::create) fn drawing() -> CadDocument {
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1032;
         let root = ensure_civil(&mut doc).unwrap();
