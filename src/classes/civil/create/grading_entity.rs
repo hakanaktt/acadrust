@@ -150,6 +150,19 @@ pub fn add_grading_pool_head(doc: &mut CadDocument, anchor: [f64; 3], layer: Opt
     add_grading_minimal(doc, Handle::NULL, Handle::NULL, &GradingSkeleton::pool(), anchor, layer)
 }
 
+/// Adds the grading the application gives a face of a site that a
+/// feature line closes outside every parcel (FX04, FX07; acadrust#1012),
+/// at `anchor` (the face's label point, at the mean elevation of the
+/// nodes round it). The skeleton is the record the application wrote for
+/// the lens in acadrust#1012's `parcel-free-double-crossing.dwg`: the
+/// pool head with every slot 0, one section with counter 2, the 744-bit
+/// run, on layer 0; the references are null, as [`add_grading_minimal`]
+/// writes them.
+pub(super) fn add_face_grading(doc: &mut CadDocument, anchor: [f64; 3]) -> Result<Handle, DxfError> {
+    let skeleton = GradingSkeleton { head_bits: pool_head_bits(&[(0, 0); 4]), section_counters: vec![2], run: [0, 0, 0], ..GradingSkeleton::pool() };
+    add_grading_minimal(doc, Handle::NULL, Handle::NULL, &skeleton, anchor, None)
+}
+
 /// Adds a minimal grading entity: `skeleton` (verbatim from a source
 /// record the application wrote) around the typed `anchor`. This is the
 /// adopt-test writer, verified against the reference application end to

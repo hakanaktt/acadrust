@@ -236,6 +236,9 @@ pub(super) struct NextIds {
     /// The outside face's entries read (node id, index, the node's number
     /// of half-edges then).
     outside_entries: Vec<(i32, i32, usize)>,
+    /// The gradings of faces no parcel covers, by face id: the second
+    /// reference of the face's slot (acadrust#1012).
+    gradings: Vec<(i32, u64)>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -491,8 +494,11 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
     refs.extend(edge_slots.iter().flat_map(|e| [soft_pointer(members[*e].handle), soft_pointer(0)]));
     // The site is listed with the outside face, the parcels with theirs
     // (no faces once the application has opened a container of members
-    // without points again: WT04R).
-    refs.extend(face_slots.iter().flat_map(|f| [soft_pointer(if *f == 0 { site.value() } else { parcels.get(*f - 1).copied().unwrap_or(0) }), soft_pointer(0)]));
+    // without points again: WT04R), and a face's grading after it.
+    refs.extend(face_slots.iter().flat_map(|f| {
+        let grading = next.gradings.iter().find(|g| Some(&g.0) == arrangement.face_ids.get(*f)).map_or(0, |g| g.1);
+        [soft_pointer(if *f == 0 { site.value() } else { parcels.get(*f - 1).copied().unwrap_or(0) }), soft_pointer(grading)]
+    }));
     refs.extend(next.styles.iter().copied());
     refs.push(hard_pointer(style));
     let a = &arrangement;
@@ -760,7 +766,7 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
         // A node's half-edges: the segments of the runs it lies on.
         let degree = |id: i32| t.edges.iter().map(|e| e.windows(2).filter(|w| w[0].node != w[1].node && (w[0].node == id || w[1].node == id)).count()).sum::<usize>();
         let outside_entries = t.outside_entries.iter().map(|&(n, k)| (n, k, degree(n))).collect();
-        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), outside_entries })
+        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), outside_entries })
     };
     let elevation_points = edges.iter().flatten().filter(|v| v.is_elevation_point()).count();
     let slots: Vec<u64> = refs.iter().skip(elevation_points).step_by(2).take(edges.len()).map(|r| r.0).collect();
@@ -780,6 +786,9 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
     let mut face_refs: Vec<(i32, u64)> = Vec::with_capacity(face_ids.len());
     for (k, f) in face_ids.iter().enumerate() {
         face_refs.push((*f, refs.get(first_face + 2 * k).map(|r| r.0).ok_or_else(refused)?));
+        if let Some(&(g, _)) = refs.get(first_face + 2 * k + 1).filter(|r| r.0 != 0) {
+            next.gradings.push((*f, g));
+        }
     }
     next.styles = refs
         .get(first_face + 2 * face_ids.len()..refs.len().saturating_sub(1))
@@ -1224,7 +1233,7 @@ pub fn add_feature_line_vertices(doc: &mut CadDocument, site: Handle, name: &str
     let path: Vec<PathPoint> = vertices.iter().enumerate().map(|(i, v)| (Vector2::new(v.point.x, v.point.y), Some(v.bulge).filter(|b| *b != 0.0 && i + 1 < n))).collect();
     let layer = layer.unwrap_or("0");
     let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
-    let (container, mut members, parcels, line_style, next) = members_of(doc, site)?;
+    let (container, mut members, parcels, line_style, mut next) = members_of(doc, site)?;
     let arrange = |members: &[Member]| {
         let inputs = member_inputs(members);
         if inputs.is_empty() { Ok(None) } else { build(&inputs).map(Some).map_err(invalid) }
@@ -1248,9 +1257,10 @@ pub fn add_feature_line_vertices(doc: &mut CadDocument, site: Handle, name: &str
     });
     // A feature line that splits a parcel's face leaves the parcel over
     // the parts (PD01, PD05, PD06, PD09: one parcel over two faces; PD08:
-    // over four). One that closes or splits a region no parcel covers
-    // makes the application add a grading of that face (FX04, FX07),
-    // which is not written.
+    // over four). One that closes a region outside every parcel makes the
+    // application add a grading of that face (FX04, FX07; acadrust#1012:
+    // the lens a line crossing an arc twice closes, the grading at
+    // (5, -2, 1) inside it). Splitting a face no parcel covers is refused.
     let after = arrange(&members)?;
     let (Some(old), Some(new)) = (&before, &after) else {
         write_container(doc, container, site, &members, &parcels, line_style, next)?;
@@ -1271,10 +1281,19 @@ pub fn add_feature_line_vertices(doc: &mut CadDocument, site: Handle, name: &str
         }
         return Ok(line);
     }
-    let owners: Vec<u64> = (1..new.faces.len())
-        .map(|i| old.face_at(new.faces[i].label, 0).and_then(|f| parcels.get(f as usize - 2).copied()).filter(|h| *h != 0))
+    let was: Vec<Option<i32>> = (1..new.faces.len()).map(|i| old.face_at(new.faces[i].label, 0)).collect();
+    let owners: Vec<u64> = was
+        .iter()
+        .map(|f| match f {
+            None => Some(0),
+            Some(f) => match parcels.get(*f as usize - 2).copied() {
+                Some(h) if h != 0 => Some(h),
+                // A face no parcel covers that the line left whole.
+                _ => (was.iter().filter(|x| *x == &Some(*f)).count() == 1).then_some(0),
+            },
+        })
         .collect::<Option<_>>()
-        .ok_or_else(|| invalid("the feature line closes or splits a region of the site no parcel covers"))?;
+        .ok_or_else(|| invalid("the feature line splits a region of the site no parcel covers"))?;
     let mut distinct = parcels.clone();
     distinct.sort_unstable();
     distinct.dedup();
@@ -1293,6 +1312,13 @@ pub fn add_feature_line_vertices(doc: &mut CadDocument, site: Handle, name: &str
         })
         .collect::<Option<_>>()
         .ok_or_else(|| invalid("a parcel of the site cannot be read"))?;
+    for i in (0..was.len()).filter(|i| was[*i].is_none()) {
+        let f = &new.faces[i + 1];
+        let nodes = face_nodes(&new, i as i32 + 2);
+        let z = nodes.iter().map(|n| new.nodes[*n as usize - 1].1).sum::<f64>() / nodes.len().max(1) as f64;
+        let grading = super::grading_entity::add_face_grading(doc, [f.label.x, f.label.y, z])?;
+        next.gradings.push((new.face_ids[i + 1], grading.value()));
+    }
     write_container(doc, container, site, &members, &owners, line_style, next)?;
     let line = write_feature_line(doc, common, name, members.len() as i32, container, line_style)?;
     for (h, number, label, style, label_style, common) in earlier {
@@ -1318,6 +1344,23 @@ pub fn add_feature_line_vertices(doc: &mut CadDocument, site: Handle, name: &str
         write_parcel_over(doc, common, site, number, &ids, &[], label, z, style, label_style)?;
     }
     Ok(line)
+}
+
+/// The nodes on the outline of face `face` (number).
+fn face_nodes(a: &Arrangement, face: i32) -> Vec<i32> {
+    let mut out: Vec<i32> = Vec::new();
+    for e in &a.edges {
+        for (k, v) in e.vertices.iter().enumerate() {
+            if let Some(next) = e.vertices.get(k + 1).or(e.vertices.first().filter(|_| k + 1 == e.vertices.len() && v.faces != (0, 0))) {
+                if (v.faces.0 == face) != (v.faces.1 == face) {
+                    out.extend([v.node, next.node]);
+                }
+            }
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 /// Replaces the vertices of `feature_line` (a feature line on a site this
@@ -2424,14 +2467,62 @@ mod tests {
         let s = add_site(&mut doc, "Site 1", "").unwrap();
         add_feature_line(&mut doc, s, "FL1", &[p(0.0, 0.0, 10.0), p(50.0, 0.0, 12.0), p(100.0, 30.0, 11.0)], None).unwrap();
         add_feature_line(&mut doc, s, "FLZ", &[p(25.0, -20.0, 8.0), p(25.0, 20.0, 9.0)], None).unwrap();
-        // A third line closing a region with them is refused.
-        assert!(add_feature_line(&mut doc, s, "FLW", &[p(10.0, 10.0, 5.0), p(90.0, 10.0, 7.0)], None).is_err());
+        // A third line closing a region with them adds a grading of the
+        // face, listed with it in the container.
+        let before = doc.entities().count();
+        add_feature_line(&mut doc, s, "FLW", &[p(10.0, 10.0, 5.0), p(90.0, 10.0, 7.0)], None).unwrap();
+        let grading = doc.entities().filter_map(|e| match e {
+            EntityType::Extended(x) => match &x.data {
+                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_GRADING" => Some(x.common.handle.value()),
+                _ => None,
+            },
+            _ => None,
+        });
+        let grading: Vec<u64> = grading.collect();
+        assert_eq!((doc.entities().count() - before, grading.len()), (2, 1));
         let container = arch(&doc, s).typed_handles()[5].0;
+        assert!(object(&doc, Handle::new(container)).unwrap().typed_handles().contains(&(grading[0], 4)));
         let edges = object(&doc, Handle::new(container)).unwrap().topology().unwrap().edges;
         let at = |e: &Vec<crate::classes::civil::TopologyVertex>| e.iter().map(|v| (v.point.x, v.z, v.flags)).collect::<Vec<_>>();
         assert_eq!(at(&edges[0])[1], (25.0, 8.5, 0x430));
-        // The new line's points are marked as the earlier lines' are.
-        assert_eq!(at(&edges[1]), vec![(25.0, 8.0, 0xB2), (25.0, 8.5, 0x430), (25.0, 9.0, 0xA)]);
+        // The new line's points are marked as the earlier lines' are; the
+        // third line crosses it at its own elevation there.
+        assert_eq!(at(&edges[1]), vec![(25.0, 8.0, 0xB2), (25.0, 8.5, 0x430), (25.0, 5.375, 0x430), (25.0, 9.0, 0xA)]);
+    }
+
+    /// acadrust#1012: a line crossing an arc twice on an empty site. The
+    /// container is the one Civil 3D 2027 saved for it
+    /// (`parcel-free-double-crossing.dwg`): crossings 5 and 6, the arc and
+    /// the line both run from 5 to 6 with the lens (face 2) between them,
+    /// and the lens gets a grading at (5, -2, 1) listed in its slot.
+    #[test]
+    fn a_line_crossing_an_arc_twice_closes_a_graded_lens() {
+        let v = |x: f64, y: f64, bulge: f64| FeatureLineVertex { point: crate::types::Vector3::new(x, y, 1.0), bulge, elevation_point: false };
+        let mut doc = drawing();
+        let s = add_site(&mut doc, "Site 1", "").unwrap();
+        add_feature_line_vertices(&mut doc, s, "A", &[v(0.0, 0.0, 0.5), v(10.0, 0.0, 0.0)], None).unwrap();
+        add_feature_line_vertices(&mut doc, s, "B", &[v(-2.0, -1.5, 0.0), v(12.0, -1.5, 0.0)], None).unwrap();
+        let path = std::env::temp_dir().join(format!("civil-fl-lens-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        let _ = std::fs::remove_file(&path);
+        let container = object(&back, Handle::new(arch(&back, s).typed_handles()[5].0)).unwrap();
+        let t = container.topology().unwrap();
+        assert_eq!((t.next_node, t.edge_ids.clone(), t.face_ids.clone(), t.outside_entries.clone()), (7, vec![1, 2], vec![1, 2], vec![(1, 0)]));
+        let run = |e: &Vec<crate::classes::civil::TopologyVertex>| e.iter().map(|v| (v.node, v.flags, v.faces)).collect::<Vec<_>>();
+        assert_eq!(run(&t.edges[0]), vec![(1, 0x10F0032, (1, 1)), (5, 0x10F0430, (2, 1)), (6, 0x10F0430, (1, 1)), (2, 0xA, (0, 0))]);
+        assert_eq!(run(&t.edges[1]), vec![(3, 0xB2, (1, 1)), (5, 0x430, (1, 2)), (6, 0x430, (1, 1)), (4, 0xA, (0, 0))]);
+        let lens = t.edges[0][1].bulge;
+        assert!((lens - 0.29488391230952893).abs() < 1e-9, "{lens}");
+        let grading = back.entities().find_map(|e| match e {
+            EntityType::Extended(x) => match &x.data {
+                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_GRADING" => Some(x.common.handle.value()),
+                _ => None,
+            },
+            _ => None,
+        });
+        let grading = grading.expect("the lens has a grading");
+        assert_eq!(container.typed_handles()[6..8], [(0, 4), (grading, 4)]);
     }
 
     #[test]
@@ -3006,3 +3097,4 @@ mod tests {
         }
     }
 }
+

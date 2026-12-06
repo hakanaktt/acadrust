@@ -1880,7 +1880,21 @@ programming interface lists both lines with their points.
 A line that closes or splits a region no parcel covers makes the
 application add an `AECC_GRADING` for the face (FX04: 744 bits) and list
 the face without a parcel; written without the grading such drawings open
-with errors, so the writer refuses the line.
+with errors. The writer adds the grading for a face a line closes outside
+every parcel, in the form the application wrote for the lens of
+acadrust#1012 (`parcel-free-double-crossing.dwg`, Civil 3D 2027: a line
+crossing an arc twice): the pool head with every slot 0, one section with
+counter 2, the 744-bit run, on layer 0, anchored at the face's label point
+((5, -2, 1) there) and listed as the second reference of the face's slot
+in the container (the first, the parcel's, null). Its references are
+written null, as the adopt-tested grading writer writes them (§3p). A line
+that splits a face no parcel covers is still refused.
+
+Two pieces between the same two nodes (that lens: the arc and the line
+both run from crossing 5 to crossing 6) are two segments, told apart by
+their bulges; the arrangement keys its half-edges by their nodes and
+bulge. The container written for that case matches the application's
+node for node, flag for flag and face for face.
 
 A line that splits a parcel's face adds no grading: the parcel lies over
 the parts (PD01, PD05, PD06, PD09: a line across a rectangle, straight,
@@ -5101,7 +5115,7 @@ Corridors are listed in §3i-a.
 | feature lines | edits: points, arcs, elevations and elevation points replaced, in containers this crate or the application wrote (ids and keys kept) | yes | yes | §3g |
 | feature lines | crossing and touching other members on a site (straight segments), where no region closes | yes | yes | §3g (feature lines that cross) |
 | feature lines | crossings that split a parcel's face (the parcel over the parts); lot lines added across such a parcel | yes | yes | §3g (PD01 to PD09, PD20) |
-| feature lines | crossings that close or split a region no parcel covers (the application adds a grading of the face), styles other than the default | yes | no | §3g (FX04, FX07); gradings are not written (§6a) |
+| feature lines | crossings that split a region no parcel covers, styles other than the default | yes | no | §3g (FX04, FX07); a face a line closes outside every parcel gets its grading (acadrust#1012) |
 | sample line groups | lines by station or through vertices on both sides | yes | yes | §3j |
 | sample line groups | lines with all vertices on one side | yes | yes | §3j |
 | sample line groups | section sources other than a TIN surface (corridors, corridor surfaces, pipe networks) | yes | no | not sampled |
