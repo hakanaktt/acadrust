@@ -696,14 +696,19 @@ fn feature_line_points(vertices: &[super::site::FeatureLineVertex], mid_ordinate
         let angle = 4.0 * v.bulge.atan();
         let radius = chord / (2.0 * (angle / 2.0).sin()).abs();
         let step = if mid_ordinate > 0.0 && mid_ordinate < radius { 2.0 * (1.0 - mid_ordinate / radius).acos() } else { std::f64::consts::FRAC_PI_2 };
-        let n = (angle.abs() / step).ceil().max(1.0) as usize;
+        let sweep = angle.abs();
+        let n = (sweep / step).ceil() as usize;
         // Centre: the chord midpoint moved along the chord's left normal.
         let (mx, my) = ((a.x + b.x) / 2.0, (a.y + b.y) / 2.0);
         let offset = chord / 2.0 / (angle / 2.0).tan();
         let (cx, cy) = (mx - (b.y - a.y) / chord * offset, my + (b.x - a.x) / chord * offset);
         let start = (a.y - cy).atan2(a.x - cx);
         for k in 1..n {
-            let t = k as f64 / n as f64;
+            // Civil takes full mid-ordinate steps and leaves the remainder to the endpoint.
+            let t = k as f64 * step / sweep;
+            if t >= 1.0 {
+                break;
+            }
             let theta = start + angle * t;
             out.push(Vector3::new(cx + radius * theta.cos(), cy + radius * theta.sin(), a.z + (b.z - a.z) * t));
         }
