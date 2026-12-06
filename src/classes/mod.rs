@@ -673,7 +673,9 @@ pub(crate) fn default_classes() -> Vec<DxfClass> {
         ("DATATABLE", "AcDbDataTable", 0, "ObjectDBX Classes", false),
         ("DATALINK", "AcDbDataLink", 0, "ObjectDBX Classes", false),
         ("ACDBPERSSUBENTMANAGER", "AcDbPersSubentManager", 0, "ObjectDBX Classes", false),
-        ("GEOMAPIMAGE", "AcDbGeomapImage", 0, "ObjectDBX Classes", false),
+        // As a real drawing declares it, an entity (#981). The DWG writer turns
+        // the entity flag off when it writes the crate's own map object.
+        ("GEOMAPIMAGE", "AcDbGeoMap", 1, "AcGeolocationObj", true),
         ("ACDBDETAILVIEWSTYLE", "AcDbDetailViewStyle", 0, "ObjectDBX Classes", false),
         ("ACDBSECTIONVIEWSTYLE", "AcDbSectionViewStyle", 0, "ObjectDBX Classes", false),
         ("ACAD_PROXY_ENTITY_WRAPPER", "AcDbProxyEntityWrapper", 0, "ObjectDBX Classes", true),

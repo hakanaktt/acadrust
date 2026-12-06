@@ -30,6 +30,8 @@ fn geomap_class(document: &CadDocument) -> &DxfClass {
         .expect("GEOMAPIMAGE is declared")
 }
 
+// The zombie flag is left to each test: a DWG save marks any class nothing
+// uses as unloaded, whatever it is.
 fn assert_real_record(class: &DxfClass, from: &str) {
     assert_eq!(class.cpp_class_name, "AcDbGeoMap", "{from}: C++ name");
     assert_eq!(
@@ -37,7 +39,6 @@ fn assert_real_record(class: &DxfClass, from: &str) {
         "{from}: application name"
     );
     assert_eq!(class.proxy_flags, ProxyFlags(1), "{from}: proxy flags");
-    assert!(!class.was_zombie, "{from}: zombie flag");
     assert!(class.is_an_entity, "{from}: entity flag");
     assert_eq!(class.item_class_id, 498, "{from}: item class id");
 }
@@ -77,7 +78,9 @@ fn assert_map_object(document: &CadDocument, handle: Handle, map: &GeoMapImage, 
 
 #[test]
 fn a_new_drawing_declares_geomapimage_like_a_real_one() {
-    assert_real_record(geomap_class(&CadDocument::new()), "new drawing");
+    let document = CadDocument::new();
+    assert_real_record(geomap_class(&document), "new drawing");
+    assert!(!geomap_class(&document).was_zombie);
 }
 
 #[test]

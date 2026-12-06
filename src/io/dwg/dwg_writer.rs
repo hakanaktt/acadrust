@@ -70,6 +70,7 @@ impl DwgWriter {
         }
         let mut prepared = crate::io::loft_parameters::prepared(document);
         prepare_surface_classes(&mut prepared);
+        prepare_map_image_class(&mut prepared);
         prepare_unique_seqends(&mut prepared);
         prepare_database_references(&mut prepared);
         prepare_table_keys(&mut prepared);
@@ -169,6 +170,7 @@ impl DwgWriter {
         validate_version(document.version)?;
         let mut prepared = crate::io::loft_parameters::prepared(document);
         prepare_surface_classes(&mut prepared);
+        prepare_map_image_class(&mut prepared);
         prepare_unique_seqends(&mut prepared);
         prepare_database_references(&mut prepared);
         prepare_table_keys(&mut prepared);
@@ -912,6 +914,32 @@ fn prepare_surface_classes(document: &mut std::borrow::Cow<'_, CadDocument>) {
         output
             .classes
             .add_or_update(crate::classes::DxfClass::new_entity(name, cpp));
+    }
+}
+
+/// The crate models GEOMAPIMAGE as a class object and writes it as an object
+/// record, while the class is declared an entity. A reader goes by that flag,
+/// so on the output copy of a drawing that holds such an object the class says
+/// object, or the record is read as an entity and the map is lost.
+fn prepare_map_image_class(document: &mut std::borrow::Cow<'_, CadDocument>) {
+    use crate::objects::{ClassObject, ClassObjectData, ObjectType};
+
+    if !document.objects.values().any(|object| {
+        matches!(
+            object,
+            ObjectType::ClassObject(ClassObject {
+                data: ClassObjectData::GeoMapImage(_),
+                ..
+            })
+        )
+    }) {
+        return;
+    }
+    let classes = &mut document.to_mut().classes;
+    classes.ensure_default("GEOMAPIMAGE");
+    if let Some(class) = classes.get_mut_by_name("GEOMAPIMAGE") {
+        class.is_an_entity = false;
+        class.item_class_id = 499;
     }
 }
 

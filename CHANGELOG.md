@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+- **Fix: the GEOMAPIMAGE class is declared the way a real drawing declares it** - the class table now says `AcDbGeoMap` / `AcGeolocationObj`, proxy flags 1, entity, instead of `AcDbGeomapImage` / `ObjectDBX Classes` with no flags. The crate still models the record as a class object, so a DWG written with such an object in it declares the class as an object, otherwise it would not read back. The map picture entity itself is still not read. (#981)
+
 - **Civil: the general segment label's figure-target form** - The #881
   writer's extension branch: `add_general_segment_label` now takes a
   survey figure (`AECC_SVFIGURE`) — and a feature line on a drawing
