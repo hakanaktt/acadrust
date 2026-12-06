@@ -900,7 +900,7 @@ fn add_surface(doc: &mut CadDocument, props: &SurfaceProperties, definitions: &[
     let pasted = definitions
         .iter()
         .map(|d| match d.operation {
-            TinOperation::PasteSurface => super::merge::source_triangles(doc, Handle::new(d.sources[0])).map_err(|_| invalid("a pasted surface is not a surface with triangles")),
+            TinOperation::PasteSurface => super::merge::source_triangles(doc, Handle::new(d.sources[0])).map(|t| vec![t]).map_err(|_| invalid("a pasted surface is not a surface with triangles")),
             _ => Ok(Vec::new()),
         })
         .collect::<Result<Vec<_>, _>>()?;
