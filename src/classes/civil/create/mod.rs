@@ -49,6 +49,7 @@ mod grid;
 mod tin_build;
 mod tin_fill;
 mod merge;
+mod paste;
 mod tree;
 mod user_properties;
 mod valignment_labels;

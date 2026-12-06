@@ -611,6 +611,34 @@ impl Mesh {
         self.insert(p, false)
     }
 
+    /// Pastes surfaces on (their drawn triangles, in order): the overlay of
+    /// the mesh's drawn triangles and the pasted ones, each winning over the
+    /// ones before it wherever it is (`merge::overlay`, keep new, with its
+    /// 1 mm wall at the pasted edge), becomes the mesh, spanning `extent` (every
+    /// position the definitions bring in). Its edges are fixed, so later
+    /// definitions split the pasted triangles rather than flip them, and
+    /// the pasted outline stays. `None` when the overlay is refused.
+    fn paste(&mut self, pasted: &[&[[Vector3; 3]]], extent: &[Vector3], unit: f64) -> Option<()> {
+        let base: Vec<[Vector3; 3]> = self.triangles.iter().zip(&self.hidden).filter(|(t, h)| !**h && t.iter().all(|v| *v >= 4)).map(|(t, _)| t.map(|v| self.vertices[v])).collect();
+        let mut sources = if base.is_empty() { Vec::new() } else { vec![base] };
+        sources.extend(pasted.iter().map(|p| p.to_vec()));
+        let (vertices, triangles, hidden) = super::merge::overlay(&sources, super::merge::MergeKeep::Last, unit).ok()?;
+        let (tin, hidden) = super::tin::triangulation_within(&vertices, &triangles, &hidden, extent).ok()?;
+        let mut mesh = Mesh::new(tin.vertices, Vec::new());
+        for (tri, h) in tin.triangles.into_iter().zip(hidden) {
+            if tri.iter().all(|v| *v >= 4) {
+                for k in 0..3 {
+                    mesh.fixed.insert(key(tri[k], tri[(k + 1) % 3]));
+                }
+            }
+            mesh.push(tri, h);
+        }
+        mesh.crossing = self.crossing;
+        mesh.clip = self.clip.take();
+        *self = mesh;
+        Some(())
+    }
+
     fn apply(&mut self, operation: &TinOperation) {
         match operation {
             TinOperation::AddPoints(points) | TinOperation::DrawingObjects { object_type: 0, points, .. } => {
@@ -763,9 +791,24 @@ pub(super) fn build(definitions: &[TinDefinition]) -> Option<(Triangulation, Vec
 
 /// [`build`] with breaklines crossing fixed edges under `crossing`.
 pub(super) fn build_with(definitions: &[TinDefinition], crossing: TinCrossingElevation) -> Option<(Triangulation, Vec<bool>)> {
+    build_pasting(definitions, crossing, &[], 1.0)
+}
+
+/// [`build_with`] with each paste definition's surface: `pasted` holds,
+/// per definition, the drawn triangles of the surfaces it pastes in order
+/// (one surface, or a composite's members; none for the other definitions,
+/// and a paste without any changes nothing), `unit` the metres per drawing
+/// unit (the wall at a pasted edge is 1 mm). Consecutive pastes are one
+/// overlay, so a stack of surfaces is cut once, from the surfaces
+/// themselves.
+pub(super) fn build_pasting(definitions: &[TinDefinition], crossing: TinCrossingElevation, pasted: &[Vec<Vec<[Vector3; 3]>>], unit: f64) -> Option<(Triangulation, Vec<bool>)> {
+    let pasted_at = |i: usize| pasted.get(i).filter(|p| p.iter().any(|s| !s.is_empty()) && matches!(definitions[i].operation, TinOperation::PasteSurface));
     // Every position a definition brings in spans the corners.
     let mut all: Vec<Vector3> = Vec::new();
-    for d in definitions {
+    for (i, d) in definitions.iter().enumerate() {
+        if let Some(p) = pasted_at(i) {
+            all.extend(p.iter().flatten().flatten());
+        }
         match &d.operation {
             TinOperation::AddPoints(p) | TinOperation::DrawingObjects { points: p, .. } => all.extend(p),
             TinOperation::AddVertex(p) => all.push(*p),
@@ -811,8 +854,19 @@ pub(super) fn build_with(definitions: &[TinDefinition], crossing: TinCrossingEle
     }
     let mut mesh = Mesh::new(vertices, start.triangles);
     mesh.crossing = crossing;
-    for d in &definitions[usize::from(!seed.is_empty())..] {
-        mesh.apply(&d.operation);
+    let mut i = usize::from(!seed.is_empty());
+    while i < definitions.len() {
+        let mut run: Vec<&[[Vector3; 3]]> = Vec::new();
+        while let Some(p) = pasted_at(i) {
+            run.extend(p.iter().filter(|s| !s.is_empty()).map(|s| s.as_slice()));
+            i += 1;
+        }
+        if run.is_empty() {
+            mesh.apply(&definitions[i].operation);
+            i += 1;
+        } else {
+            mesh.paste(&run, &all, unit)?;
+        }
     }
     // Keep the corners and the vertices in use, in order.
     let used: HashSet<usize> = mesh.triangles.iter().flatten().copied().collect();

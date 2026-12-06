@@ -28,6 +28,10 @@ pub enum MergeKeep {
     Minimum,
     /// The highest surface.
     Maximum,
+    /// The later surface: each one wins wherever it is, over the ones
+    /// before it (keep new; Civil 3D's Paste Surface, TBC's "finish
+    /// replaces existing").
+    Last,
 }
 
 /// Adds a TIN surface that is the lowest (or highest) of `surfaces`:
@@ -42,8 +46,17 @@ pub enum MergeKeep {
 /// wide outside that edge (a TIN cannot hold a vertical step).
 /// Surfaces that share an edge (adjacent design surfaces) join along it.
 ///
+/// With [`MergeKeep::Last`] each surface wins wherever it is over the ones
+/// before it, whatever the elevations: where a later surface ends inside
+/// an earlier one, the step is the same 1 mm wall outside the later
+/// surface's edge (its elevation on the edge, the earlier surface's 1 mm
+/// outside), and in a later surface's hole the earlier one shows.
+///
 /// Points are placed on a grid of 2^-24 m (about 0.06 micrometres), so a
-/// source point moves by at most 0.05 micrometres in plan.
+/// source point moves by at most 0.05 micrometres in plan. The grid, the
+/// micrometre and the wall are in metres: the drawing's coordinates are
+/// converted by its linear unit (INSUNITS; a unitless drawing is taken to
+/// be in metres), so the wall is 1 mm in a millimetre or a feet drawing too.
 ///
 /// The result is a static surface of its own triangles (as
 /// [`add_tin_surface_from_triangles`]); the sources are read, not kept as
@@ -59,6 +72,45 @@ pub fn add_tin_surface_merged(doc: &mut CadDocument, name: &str, surfaces: &[Han
         return Err(invalid("a merge source is given twice"));
     }
     let sources = surfaces.iter().map(|h| source_triangles(doc, *h)).collect::<Result<Vec<_>, _>>()?;
+    let (vertices, triangles, hidden) = overlay(&sources, keep, metres_per_unit(doc))?;
+    add_tin_surface_from_triangles(doc, name, &vertices, &triangles, &hidden, layer)
+}
+
+/// Metres per drawing unit (INSUNITS); a unitless drawing is taken to be
+/// in metres.
+pub(super) fn metres_per_unit(doc: &CadDocument) -> f64 {
+    match doc.header.insertion_units {
+        1 => 0.0254,
+        2 => 0.3048,
+        3 => 1609.344,
+        4 => 0.001,
+        5 => 0.01,
+        7 => 1000.0,
+        8 => 2.54e-8,
+        9 => 2.54e-5,
+        10 => 0.9144,
+        11 => 1e-10,
+        12 => 1e-9,
+        13 => 1e-6,
+        14 => 0.1,
+        15 => 10.0,
+        16 => 100.0,
+        17 => 1e9,
+        18 => 1.495_978_707e11,
+        19 => 9.460_730_472_580_8e15,
+        20 => 3.085_677_581_491_367e16,
+        21 => 1200.0 / 3937.0,
+        _ => 1.0,
+    }
+}
+
+/// The overlay of `sources` (each one's drawn triangles, in drawing units
+/// of `unit` metres) under `keep`, as [`add_tin_surface_merged`] describes
+/// it: its points, counter-clockwise triangles and hidden flags (hidden
+/// where no source is), ready for [`add_tin_surface_from_triangles`].
+pub(super) fn overlay(sources: &[Vec<[Vector3; 3]>], keep: MergeKeep, unit: f64) -> Result<(Vec<Vector3>, Vec<[usize; 3]>, Vec<bool>), DxfError> {
+    // The cut is in metres.
+    let sources: Vec<Vec<[Vector3; 3]>> = sources.iter().map(|s| s.iter().map(|t| t.map(|p| Vector3::new(p.x * unit, p.y * unit, p.z))).collect()).collect();
     // Everything is cut on the grid, local to the sources' lowest corner
     // (itself on the grid, so a grid point plus the origin is a float).
     let (ox, oy) = sources.iter().flatten().flatten().fold((f64::INFINITY, f64::INFINITY), |(x, y), p| (x.min(p.x), y.min(p.y)));
@@ -71,12 +123,12 @@ pub fn add_tin_surface_merged(doc: &mut CadDocument, name: &str, surfaces: &[Han
     if hidden.iter().all(|h| *h) {
         return Err(invalid("the merged surface has no triangles"));
     }
-    let vertices: Vec<Vector3> = points.iter().zip(&z).map(|(p, z)| Vector3::new(p.0 as f64 * GRID + origin.0, p.1 as f64 * GRID + origin.1, *z)).collect();
-    add_tin_surface_from_triangles(doc, name, &vertices, &triangles, &hidden, layer)
+    let vertices: Vec<Vector3> = points.iter().zip(&z).map(|(p, z)| Vector3::new((p.0 as f64 * GRID + origin.0) / unit, (p.1 as f64 * GRID + origin.1) / unit, *z)).collect();
+    Ok((vertices, triangles, hidden))
 }
 
 /// A source surface's drawn triangles with a plan area.
-fn source_triangles(doc: &CadDocument, h: Handle) -> Result<Vec<[Vector3; 3]>, DxfError> {
+pub(super) fn source_triangles(doc: &CadDocument, h: Handle) -> Result<Vec<[Vector3; 3]>, DxfError> {
     use crate::entities::{EntityType, ExtendedEntityData};
     let Some(EntityType::Extended(x)) = doc.get_entity(h) else { return Err(invalid("a merge source is not a surface")) };
     let ExtendedEntityData::Arch(a) = &x.data else { return Err(invalid("a merge source is not a surface")) };
@@ -201,8 +253,9 @@ fn source_segments(sources: &[Source]) -> Vec<Seg> {
 
 /// Each source edge split at the points of other sources lying on it
 /// (within [`ON`]), so it passes through them: both pieces keep the edge's
-/// triangles on either side.
-fn weld(segs: Vec<Seg>) -> Vec<Seg> {
+/// triangles on either side. A point is left out where moving the edge onto
+/// it would turn one of those triangles over (one thinner than [`ON`]).
+fn weld(segs: Vec<Seg>, sources: &[Source]) -> Vec<Seg> {
     let size = 1i64 << 22;
     let cell = |p: P| (p.0.div_euclid(size), p.1.div_euclid(size));
     let mut bins: HashMap<(i64, i64), Vec<(P, u32)>> = HashMap::new();
@@ -221,7 +274,12 @@ fn weld(segs: Vec<Seg>) -> Vec<Seg> {
         for x in c0.0..=c1.0 {
             for y in c0.1..=c1.1 {
                 for (v, src) in bins.get(&(x, y)).into_iter().flatten() {
-                    if *src != s.source && *v != s.p && *v != s.q && touches((s.p, s.q), *v, 2 * ON) {
+                    // A point within reach of the edge's end is at that
+                    // end already: splitting the edge there would split
+                    // every edge out of the end, with wedges thinner than
+                    // the grid between them, which snap rounding may swap.
+                    let near = |e: P| (v.0 - e.0).abs() <= ON && (v.1 - e.1).abs() <= ON;
+                    if *src != s.source && !near(s.p) && !near(s.q) && touches((s.p, s.q), *v, 2 * ON) {
                         on.push(((v.0 - s.p.0) as i128 * (s.q.0 - s.p.0) as i128 + (v.1 - s.p.1) as i128 * (s.q.1 - s.p.1) as i128, *v));
                     }
                 }
@@ -233,11 +291,23 @@ fn weld(segs: Vec<Seg>) -> Vec<Seg> {
         }
         on.sort_unstable();
         on.dedup_by_key(|(_, v)| *v);
+        // The third corner of the triangle on each side: each piece keeps
+        // the left one on its left and the right one on its right.
+        let apex = |t: u32| {
+            (t != NONE).then(|| *sources[s.source as usize].triangles[t as usize].iter().find(|c| **c != s.p && **c != s.q).expect("a triangle on its edge"))
+        };
+        let (left, right) = (apex(s.left), apex(s.right));
+        // A sliver may collapse onto the edge (its corner is the point),
+        // not turn over.
+        let keeps = |a: P, b: P| left.map_or(true, |l| orient(a, b, l) >= 0) && right.map_or(true, |r| orient(a, b, r) <= 0);
         let mut from = s.p;
-        for v in on.into_iter().map(|(_, v)| v).chain([s.q]) {
-            out.push(Seg { p: from, q: v, ..s });
-            from = v;
+        for v in on.into_iter().map(|(_, v)| v) {
+            if keeps(from, v) && keeps(v, s.q) {
+                out.push(Seg { p: from, q: v, ..s });
+                from = v;
+            }
         }
+        out.push(Seg { p: from, q: s.q, ..s });
     }
     out
 }
@@ -298,14 +368,22 @@ fn walls(edges: &[Seg]) -> Vec<Seg> {
 fn merge(sources: &[Source], keep: MergeKeep) -> Result<(Vec<P>, Vec<f64>, Vec<[usize; 3]>, Vec<bool>), DxfError> {
     let edges = source_segments(sources);
     let walls = walls(&edges);
-    let mut segs = weld(edges);
+    let mut segs = weld(edges, sources);
     segs.extend(walls);
     let first = Arrangement::new(&segs, sources.len())?;
-    segs.extend(first.crossings(sources, keep));
-    let last = Arrangement::new(&segs, sources.len())?;
+    // Keeping the later surface needs no crossing lines: each triangle is
+    // on its latest source's plane.
+    let last = if keep == MergeKeep::Last {
+        first
+    } else {
+        segs.extend(first.crossings(sources, keep));
+        Arrangement::new(&segs, sources.len())?
+    };
     let n = sources.len();
     let cdt = &last.cdt;
     let mut z = vec![f64::NAN; cdt.pts.len()];
+    // The latest source a point's elevation comes from (keep new).
+    let mut from = vec![0usize; cdt.pts.len()];
     let (mut triangles, mut hidden) = (Vec::new(), Vec::new());
     for (t, tri) in cdt.tri.iter().enumerate() {
         let covering = &last.state[t * n..(t + 1) * n];
@@ -317,16 +395,24 @@ fn merge(sources: &[Source], keep: MergeKeep) -> Result<(Vec<P>, Vec<f64>, Vec<[
         if *hidden.last().unwrap() {
             continue;
         }
-        // A point is at the lowest (highest) plane of the triangles
-        // around it: on a crossing line both planes agree, and along a
-        // surface's edge the lowest (highest) wins.
+        // A point is at the lowest (highest, latest) plane of the
+        // triangles around it: on a crossing line both planes agree, and
+        // along a surface's edge the lowest (highest, latest) wins.
         for v in tri {
-            let p = metres(cdt.pts[*v as usize]);
+            let v = *v as usize;
+            let p = metres(cdt.pts[v]);
             for (s, c) in covering.iter().enumerate() {
                 if *c != NONE {
                     let e = sources[s].planes[*c as usize].at(p);
-                    let old = z[*v as usize];
-                    z[*v as usize] = if old.is_nan() { e } else if keep == MergeKeep::Minimum { old.min(e) } else { old.max(e) };
+                    let old = z[v];
+                    z[v] = match keep {
+                        _ if old.is_nan() => e,
+                        MergeKeep::Minimum => old.min(e),
+                        MergeKeep::Maximum => old.max(e),
+                        MergeKeep::Last if s >= from[v] => e,
+                        MergeKeep::Last => old,
+                    };
+                    from[v] = from[v].max(s);
                 }
             }
         }
@@ -1198,6 +1284,43 @@ mod tests {
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
         let _ = std::fs::remove_file(&path);
         assert_eq!(drawn(&back, h), drawn(&doc, h));
+    }
+
+    /// Keep new: the later surface wins wherever it is, whatever the
+    /// elevations, so the order matters. A higher square given last
+    /// replaces the plane inside it (with the 1 mm wall outside its edge);
+    /// given first, the plane covers it and wins everywhere.
+    #[test]
+    fn the_later_surface_wins_where_it_is() {
+        let mut doc = drawing();
+        let a = square(&mut doc, "A", (0.0, 0.0), (10.0, 10.0), |_, _| 2.0);
+        let b = square(&mut doc, "B", (4.0, 4.0), (6.0, 6.0), |_, _| 3.0);
+        let new = add_tin_surface_merged(&mut doc, "NEW", &[a, b], MergeKeep::Last, None).unwrap();
+        let old = add_tin_surface_merged(&mut doc, "OLD", &[b, a], MergeKeep::Last, None).unwrap();
+        let (new, old) = (drawn(&doc, new), drawn(&doc, old));
+        let away = |x: f64, y: f64| (x - x.clamp(4.0, 6.0)).hypot(y - y.clamp(4.0, 6.0));
+        assert_matches(&new, (0.0, 0.0), (10.0, 10.0), |x, y| Some(if away(x, y) == 0.0 { 3.0 } else if away(x, y) >= 0.002 { 2.0 } else { elevation(&new, x, y).unwrap() }));
+        assert!(new.iter().flatten().all(|p| (2.0..=3.0).contains(&p.z)));
+        assert_matches(&old, (0.0, 0.0), (10.0, 10.0), |_, _| Some(2.0));
+        assert!((plan_area(&new) - 100.0).abs() < 1e-6 && (plan_area(&old) - 100.0).abs() < 1e-6);
+    }
+
+    /// A triangle thinner than the welding reach (4 grid points high) with
+    /// another surface's point 10 grid points from its long edge, beyond its
+    /// corner: moving the edge onto the point would turn the triangle over,
+    /// so the edge is not split there; nor is the short edge whose end the
+    /// point is next to. Both surfaces then merge.
+    #[test]
+    fn welding_never_turns_a_thin_triangle_over() {
+        let at = |x: i64, y: i64| Vector3::new(x as f64 * GRID, y as f64 * GRID, 0.0);
+        let thin = Source::new(&[[at(0, 0), at(1000, 0), at(500, 4)]], (0.0, 0.0));
+        let other = Source::new(&[[at(500, 10), at(400, 3000), at(-200, 3000)]], (0.0, 0.0));
+        let sources = [thin, other];
+        let welded = weld(source_segments(&sources), &sources);
+        assert!(welded.iter().filter(|s| s.source == 0).all(|s| s.p != (500, 10) && s.q != (500, 10)));
+        assert_eq!(welded.iter().filter(|s| s.source == 0).count(), 3);
+        assert!(merge(&sources, MergeKeep::Minimum).is_ok());
+        assert!(merge(&sources, MergeKeep::Last).is_ok());
     }
 
     /// Fewer than two surfaces, a surface given twice, or a handle that is
