@@ -458,16 +458,18 @@ impl Mesh {
                     }
                 }
                 _ => {
-                    let stations = if matches!(kind, Some(TinBreaklineType::Standard))
+                    // Civil measures Standard breakline spans in 3D (#996).
+                    let spatial = matches!(kind, Some(TinBreaklineType::Standard));
+                    let stations = if spatial
                         && lines.maximum_distance > 0.0
                         && lines.weeding_distance > 0.0
                     {
                         // Civil weeds the authored and supplemental stations together.
-                        let supplied = supplement(line, lines.maximum_distance);
-                        weed_by(&supplied, lines.weeding_distance, lines.weeding_angle, |station| station.0)
+                        let supplied = supplement(line, lines.maximum_distance, spatial);
+                        weed_by(&supplied, lines.weeding_distance, lines.weeding_angle, spatial, |station| station.0)
                     } else {
-                        let retained = weed(line, lines.weeding_distance, lines.weeding_angle);
-                        supplement(&retained, lines.maximum_distance)
+                        let retained = weed(line, lines.weeding_distance, lines.weeding_angle, spatial);
+                        supplement(&retained, lines.maximum_distance, spatial)
                     };
                     for (point, supplied) in stations {
                         if supplied {
@@ -678,13 +680,15 @@ impl Mesh {
 
 /// Add evenly spaced plan stations along the original segments. Keep their
 /// provenance because a supplemental vertex never overwrites an existing one.
-fn supplement(line: &[Vector3], maximum_distance: f64) -> Vec<(Vector3, bool)> {
+fn supplement(line: &[Vector3], maximum_distance: f64, spatial: bool) -> Vec<(Vector3, bool)> {
     let mut stations = Vec::with_capacity(line.len());
     for (index, &point) in line.iter().enumerate() {
         if index > 0 && maximum_distance > 0.0 {
             let previous = line[index - 1];
             let delta = point - previous;
-            let segments = (((delta.x.powi(2) + delta.y.powi(2)).sqrt() / maximum_distance).ceil() as usize).max(1);
+            let plan = delta.x.hypot(delta.y);
+            let length = if spatial { plan.hypot(delta.z) } else { plan };
+            let segments = ((length / maximum_distance).ceil() as usize).max(1);
             for step in 1..segments {
                 let proportion = step as f64 / segments as f64;
                 stations.push((previous + delta * proportion, true));
@@ -702,12 +706,15 @@ fn supplement(line: &[Vector3], maximum_distance: f64) -> Vec<(Vector3, bool)> {
 /// `distance` and the chord replacing them misses it, seen from either
 /// end, by less than `angle` degrees. Measured against Civil 3D 2027
 /// (acadrust#895): the thresholds of its sweep fall exactly there.
-fn weed(line: &[Vector3], distance: f64, angle: f64) -> Vec<Vector3> {
-    weed_by(line, distance, angle, |point| point)
+fn weed(line: &[Vector3], distance: f64, angle: f64, spatial: bool) -> Vec<Vector3> {
+    weed_by(line, distance, angle, spatial, |point| point)
 }
 
-fn weed_by<T: Copy>(line: &[T], distance: f64, angle: f64, point: impl Fn(T) -> Vector3) -> Vec<T> {
-    let plan = |a: Vector3, b: Vector3| (b.x - a.x).hypot(b.y - a.y);
+fn weed_by<T: Copy>(line: &[T], distance: f64, angle: f64, spatial: bool, point: impl Fn(T) -> Vector3) -> Vec<T> {
+    let length = |a: Vector3, b: Vector3| {
+        let plan = (b.x - a.x).hypot(b.y - a.y);
+        if spatial { plan.hypot(b.z - a.z) } else { plan }
+    };
     // Angle at `a` between the directions to `b` and to `c`, in degrees.
     let apart = |a: Vector3, b: Vector3, c: Vector3| {
         let turn = (c.y - a.y).atan2(c.x - a.x) - (b.y - a.y).atan2(b.x - a.x);
@@ -718,7 +725,7 @@ fn weed_by<T: Copy>(line: &[T], distance: f64, angle: f64, point: impl Fn(T) -> 
         let v = point(station);
         if let (Some(&a), Some(&b)) = (kept.last(), line.get(k + 1)) {
             let (a, b) = (point(a), point(b));
-            if plan(a, v) + plan(v, b) < distance {
+            if length(a, v) + length(v, b) < distance {
                 let redundant = if angle == 0.0 {
                     // Civil still weeds straight 3D stations at zero angle.
                     // A plan-collinear elevation kink must remain a breakline control.
@@ -958,7 +965,7 @@ mod tests {
             (100.0, 90.0, 2),
             (0.0, 90.0, 4),
         ] {
-            assert_eq!(weed(&line, distance, angle).len(), kept, "{distance} {angle}");
+            assert_eq!(weed(&line, distance, angle, true).len(), kept, "{distance} {angle}");
         }
     }
 
@@ -1022,7 +1029,7 @@ mod tests {
             let line = [
                 world(0.0, 0.0, 10.0), b, world(2.0, 0.0, elevations[1]), world(12.0, 0.0, elevations[2]),
             ];
-            assert_eq!(weed(&line, 5.0, 0.0).contains(&b), kept, "{name}");
+            assert_eq!(weed(&line, 5.0, 0.0, true).contains(&b), kept, "{name}");
         }
     }
 
@@ -1183,5 +1190,64 @@ fn civil_standard_breakline_supplements_before_weeding() {
         retained.sort_by(f64::total_cmp);
         retained.dedup();
         assert_eq!(retained, expected, "maximum distance {maximum_distance}");
+    }
+}
+#[cfg(test)]
+mod standard_spatial_distance_tests {
+    use super::*;
+
+    fn stations(line: Vec<Vector3>, maximum_distance: f64, weeding_distance: f64, weeding_angle: f64) -> Vec<f64> {
+        let point = Vector3::new;
+        let def = |operation| TinDefinition {
+            operation,
+            id: [0; 16],
+            texts: vec![],
+            sources: vec![],
+        };
+        let (mesh, hidden) = build(&[
+            def(TinOperation::AddPoints(vec![
+                point(-2.0, -2.0, 10.0),
+                point(10.0, -2.0, 10.0),
+                point(10.0, 2.0, 10.0),
+                point(-2.0, 2.0, 10.0),
+            ])),
+            def(TinOperation::Breaklines(TinBreaklineType::Standard, TinLines {
+                objects: 0,
+                polylines: vec![line],
+                mid_ordinate: 0.1,
+                maximum_distance,
+                weeding_distance,
+                weeding_angle,
+            })),
+        ]).unwrap();
+        let mut xs: Vec<_> = mesh.triangles.iter().zip(hidden)
+            .filter(|(_, hidden)| !hidden)
+            .flat_map(|(triangle, _)| triangle.map(|i| mesh.vertices[i]))
+            .filter(|p| p.y == 0.0)
+            .map(|p| p.x)
+            .collect();
+        xs.sort_by(f64::total_cmp);
+        xs.dedup();
+        xs
+    }
+
+    #[test]
+    fn supplements_a_span_longer_in_3d_than_in_plan() {
+        let point = Vector3::new;
+        let sloped = vec![point(0.0, 0.0, 10.0), point(4.99, 0.0, 10.3992)];
+        let flat = vec![point(0.0, 0.0, 10.0), point(4.99, 0.0, 10.0)];
+        assert_eq!(stations(sloped, 5.0, 0.0, 0.0), [0.0, 2.495, 4.99]);
+        assert_eq!(stations(flat, 5.0, 0.0, 0.0), [0.0, 4.99]);
+    }
+
+    #[test]
+    fn weeds_by_spatial_distance_at_zero_and_nonzero_angle() {
+        let point = Vector3::new;
+        let sloped = vec![point(0.0, 0.0, 10.0), point(2.495, 0.0, 10.1996), point(4.99, 0.0, 10.3992)];
+        let flat = vec![point(0.0, 0.0, 10.0), point(2.495, 0.0, 10.0), point(4.99, 0.0, 10.0)];
+        for angle in [0.0, 15.0] {
+            assert_eq!(stations(sloped.clone(), 0.0, 5.0, angle), [0.0, 2.495, 4.99]);
+            assert_eq!(stations(flat.clone(), 0.0, 5.0, angle), [0.0, 4.99]);
+        }
     }
 }
