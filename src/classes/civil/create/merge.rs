@@ -253,8 +253,9 @@ fn source_segments(sources: &[Source]) -> Vec<Seg> {
 
 /// Each source edge split at the points of other sources lying on it
 /// (within [`ON`]), so it passes through them: both pieces keep the edge's
-/// triangles on either side.
-fn weld(segs: Vec<Seg>) -> Vec<Seg> {
+/// triangles on either side. A point is left out where moving the edge onto
+/// it would turn one of those triangles over (one thinner than [`ON`]).
+fn weld(segs: Vec<Seg>, sources: &[Source]) -> Vec<Seg> {
     let size = 1i64 << 22;
     let cell = |p: P| (p.0.div_euclid(size), p.1.div_euclid(size));
     let mut bins: HashMap<(i64, i64), Vec<(P, u32)>> = HashMap::new();
@@ -273,7 +274,12 @@ fn weld(segs: Vec<Seg>) -> Vec<Seg> {
         for x in c0.0..=c1.0 {
             for y in c0.1..=c1.1 {
                 for (v, src) in bins.get(&(x, y)).into_iter().flatten() {
-                    if *src != s.source && *v != s.p && *v != s.q && touches((s.p, s.q), *v, 2 * ON) {
+                    // A point within reach of the edge's end is at that
+                    // end already: splitting the edge there would split
+                    // every edge out of the end, with wedges thinner than
+                    // the grid between them, which snap rounding may swap.
+                    let near = |e: P| (v.0 - e.0).abs() <= ON && (v.1 - e.1).abs() <= ON;
+                    if *src != s.source && !near(s.p) && !near(s.q) && touches((s.p, s.q), *v, 2 * ON) {
                         on.push(((v.0 - s.p.0) as i128 * (s.q.0 - s.p.0) as i128 + (v.1 - s.p.1) as i128 * (s.q.1 - s.p.1) as i128, *v));
                     }
                 }
@@ -285,11 +291,23 @@ fn weld(segs: Vec<Seg>) -> Vec<Seg> {
         }
         on.sort_unstable();
         on.dedup_by_key(|(_, v)| *v);
+        // The third corner of the triangle on each side: each piece keeps
+        // the left one on its left and the right one on its right.
+        let apex = |t: u32| {
+            (t != NONE).then(|| *sources[s.source as usize].triangles[t as usize].iter().find(|c| **c != s.p && **c != s.q).expect("a triangle on its edge"))
+        };
+        let (left, right) = (apex(s.left), apex(s.right));
+        // A sliver may collapse onto the edge (its corner is the point),
+        // not turn over.
+        let keeps = |a: P, b: P| left.map_or(true, |l| orient(a, b, l) >= 0) && right.map_or(true, |r| orient(a, b, r) <= 0);
         let mut from = s.p;
-        for v in on.into_iter().map(|(_, v)| v).chain([s.q]) {
-            out.push(Seg { p: from, q: v, ..s });
-            from = v;
+        for v in on.into_iter().map(|(_, v)| v) {
+            if keeps(from, v) && keeps(v, s.q) {
+                out.push(Seg { p: from, q: v, ..s });
+                from = v;
+            }
         }
+        out.push(Seg { p: from, q: s.q, ..s });
     }
     out
 }
@@ -350,7 +368,7 @@ fn walls(edges: &[Seg]) -> Vec<Seg> {
 fn merge(sources: &[Source], keep: MergeKeep) -> Result<(Vec<P>, Vec<f64>, Vec<[usize; 3]>, Vec<bool>), DxfError> {
     let edges = source_segments(sources);
     let walls = walls(&edges);
-    let mut segs = weld(edges);
+    let mut segs = weld(edges, sources);
     segs.extend(walls);
     let first = Arrangement::new(&segs, sources.len())?;
     // Keeping the later surface needs no crossing lines: each triangle is
@@ -1285,6 +1303,24 @@ mod tests {
         assert!(new.iter().flatten().all(|p| (2.0..=3.0).contains(&p.z)));
         assert_matches(&old, (0.0, 0.0), (10.0, 10.0), |_, _| Some(2.0));
         assert!((plan_area(&new) - 100.0).abs() < 1e-6 && (plan_area(&old) - 100.0).abs() < 1e-6);
+    }
+
+    /// A triangle thinner than the welding reach (4 grid points high) with
+    /// another surface's point 10 grid points from its long edge, beyond its
+    /// corner: moving the edge onto the point would turn the triangle over,
+    /// so the edge is not split there; nor is the short edge whose end the
+    /// point is next to. Both surfaces then merge.
+    #[test]
+    fn welding_never_turns_a_thin_triangle_over() {
+        let at = |x: i64, y: i64| Vector3::new(x as f64 * GRID, y as f64 * GRID, 0.0);
+        let thin = Source::new(&[[at(0, 0), at(1000, 0), at(500, 4)]], (0.0, 0.0));
+        let other = Source::new(&[[at(500, 10), at(400, 3000), at(-200, 3000)]], (0.0, 0.0));
+        let sources = [thin, other];
+        let welded = weld(source_segments(&sources), &sources);
+        assert!(welded.iter().filter(|s| s.source == 0).all(|s| s.p != (500, 10) && s.q != (500, 10)));
+        assert_eq!(welded.iter().filter(|s| s.source == 0).count(), 3);
+        assert!(merge(&sources, MergeKeep::Minimum).is_ok());
+        assert!(merge(&sources, MergeKeep::Last).is_ok());
     }
 
     /// Fewer than two surfaces, a surface given twice, or a handle that is
