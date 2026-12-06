@@ -212,6 +212,22 @@ pub enum TinBreaklineType {
     NonDestructive = 24,
 }
 
+/// The elevation a standard or proximity breakline takes where it crosses
+/// an earlier breakline (the surface build option of the same name).
+/// `UseNone` keeps the earlier breakline and leaves the crossing segment
+/// out; the others split both at the crossing with one shared vertex at
+/// the earlier line's (`UseFirst`), the later line's (`UseLast`) or their
+/// average (`UseAverage`) interpolated elevation there.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum TinCrossingElevation {
+    #[default]
+    UseNone,
+    UseFirst,
+    UseLast,
+    UseAverage,
+}
+
 /// One step of a surface definition.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

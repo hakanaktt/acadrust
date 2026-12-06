@@ -6,7 +6,7 @@ use crate::entities::EntityCommon;
 use crate::error::DxfError;
 use crate::io::dwg::dwg_stream_writers::DwgMergedWriter;
 use crate::classes::civil::tin::AUTO_REBUILD;
-use crate::classes::civil::{TinBreaklineType, TinDefinition, TinOperation};
+use crate::classes::civil::{TinBreaklineType, TinCrossingElevation, TinDefinition, TinOperation};
 use crate::types::{Handle, Vector2, Vector3};
 use crate::CadDocument;
 
@@ -758,7 +758,7 @@ fn mark_hidden(tin: &mut Triangulation, hidden: &mut [bool], tris: &[[Vector3; 3
 /// engine's triangulation adds over the imported data's own face list.
 pub fn add_tin_surface_with_hidden(doc: &mut CadDocument, name: &str, definitions: &[TinDefinition], auto_rebuild: bool, layer: Option<&str>, hidden_tris: &[[Vector3; 3]]) -> Result<Handle, DxfError> {
     let props = SurfaceProperties { name: name.into(), layer: layer.map(String::from), ..SurfaceProperties::default() };
-    add_surface(doc, &props, definitions, auto_rebuild, hidden_tris)
+    add_surface(doc, &props, definitions, auto_rebuild, hidden_tris, TinCrossingElevation::UseNone)
 }
 
 /// Adds a TIN surface built from `definitions` (as
@@ -766,7 +766,16 @@ pub fn add_tin_surface_with_hidden(doc: &mut CadDocument, name: &str, definition
 /// of `props`. Without definitions it is the empty surface's shell (see
 /// [`add_empty_tin_surface`]).
 pub fn add_tin_surface_with_properties(doc: &mut CadDocument, props: &SurfaceProperties, definitions: &[TinDefinition], auto_rebuild: bool) -> Result<Handle, DxfError> {
-    add_surface(doc, props, definitions, auto_rebuild, &[])
+    add_surface(doc, props, definitions, auto_rebuild, &[], TinCrossingElevation::UseNone)
+}
+
+/// [`add_tin_surface_with_properties`] with breaklines that cross an
+/// earlier breakline built under `crossing` (opt-in; the other builders
+/// use `UseNone`). Only the stored triangulation follows it: the
+/// surface's own build option is not written, so a rebuild in the
+/// application applies the drawing's setting.
+pub fn add_tin_surface_with_crossing(doc: &mut CadDocument, props: &SurfaceProperties, definitions: &[TinDefinition], auto_rebuild: bool, crossing: TinCrossingElevation) -> Result<Handle, DxfError> {
+    add_surface(doc, props, definitions, auto_rebuild, &[], crossing)
 }
 
 /// Adds a static TIN surface that keeps a copy of `source`'s
@@ -825,7 +834,7 @@ pub(super) fn surface_common(doc: &mut CadDocument, props: &SurfaceProperties) -
     Ok((common, style))
 }
 
-fn add_surface(doc: &mut CadDocument, props: &SurfaceProperties, definitions: &[TinDefinition], auto_rebuild: bool, hidden_tris: &[[Vector3; 3]]) -> Result<Handle, DxfError> {
+fn add_surface(doc: &mut CadDocument, props: &SurfaceProperties, definitions: &[TinDefinition], auto_rebuild: bool, hidden_tris: &[[Vector3; 3]], crossing: TinCrossingElevation) -> Result<Handle, DxfError> {
     if definitions.len() > 31 {
         return Err(invalid("a surface holds at most 31 definitions"));
     }
@@ -861,7 +870,7 @@ fn add_surface(doc: &mut CadDocument, props: &SurfaceProperties, definitions: &[
             if !all_finite {
                 return Err(invalid("a surface needs three or more finite points, distinct in plan"));
             }
-            super::tin_build::build(ds).ok_or_else(|| invalid("a surface needs three or more finite points, distinct in plan"))
+            super::tin_build::build_with(ds, crossing).ok_or_else(|| invalid("a surface needs three or more finite points, distinct in plan"))
         } else {
             Ok((Triangulation::empty(), Vec::new()))
         }

@@ -4,7 +4,7 @@
 //! boundaries hide triangles, edits change vertices and edges.
 
 use super::tin::{triangulate_in, Triangulation};
-use crate::classes::civil::{TinBoundaryType, TinBreaklineType, TinDefinition, TinLines, TinOperation};
+use crate::classes::civil::{TinBoundaryType, TinBreaklineType, TinCrossingElevation, TinDefinition, TinLines, TinOperation};
 use crate::types::{Vector2, Vector3};
 use std::collections::{HashMap, HashSet};
 
@@ -83,6 +83,8 @@ struct Mesh {
     edges: HashMap<(usize, usize), usize>,
     /// Triangles using each vertex.
     uses: Vec<u32>,
+    /// What a breakline crossing a fixed edge does.
+    crossing: TinCrossingElevation,
 }
 
 // ponytail: point location and the crossing searches of `force` and
@@ -90,7 +92,7 @@ struct Mesh {
 // step); a walk from a known triangle when that dominates.
 impl Mesh {
     fn new(vertices: Vec<Vector3>, triangles: Vec<[usize; 3]>) -> Self {
-        let mut mesh = Mesh { uses: vec![0; vertices.len()], vertices, triangles: Vec::new(), hidden: Vec::new(), fixed: HashSet::new(), clip: None, edges: HashMap::new() };
+        let mut mesh = Mesh { uses: vec![0; vertices.len()], vertices, triangles: Vec::new(), hidden: Vec::new(), fixed: HashSet::new(), clip: None, edges: HashMap::new(), crossing: TinCrossingElevation::UseNone };
         for tri in triangles {
             mesh.push(tri, false);
         }
@@ -329,6 +331,47 @@ impl Mesh {
         }
     }
 
+    /// [`Self::force`] for a breakline under the crossing policy: with a
+    /// policy other than `UseNone`, each fixed edge `a b` properly crosses
+    /// is split at the crossing by a vertex at the policy's elevation (the
+    /// fixed edge's, the breakline's or their average there), and the
+    /// breakline is forced through those vertices, so both constraints
+    /// survive and share the crossing vertex.
+    fn force_crossing(&mut self, a: usize, b: usize) {
+        if self.crossing == TinCrossingElevation::UseNone || a == b {
+            return self.force(a, b);
+        }
+        let (pa, pb) = (self.vertices[a], self.vertices[b]);
+        let mut hits: Vec<(f64, Vector3)> = self
+            .fixed
+            .iter()
+            .filter(|&&(u, v)| self.edges.contains_key(&(u, v)) || self.edges.contains_key(&(v, u)))
+            .filter_map(|&(u, v)| {
+                let (pu, pv) = (self.vertices[u], self.vertices[v]);
+                crosses(pa, pb, pu, pv).then(|| {
+                    let t = orient(pu, pv, pa) / (orient(pu, pv, pa) - orient(pu, pv, pb));
+                    let s = orient(pa, pb, pu) / (orient(pa, pb, pu) - orient(pa, pb, pv));
+                    let (new, old) = (pa.z + (pb.z - pa.z) * t, pu.z + (pv.z - pu.z) * s);
+                    let z = match self.crossing {
+                        TinCrossingElevation::UseFirst => old,
+                        TinCrossingElevation::UseAverage => (old + new) / 2.0,
+                        _ => new,
+                    };
+                    (t, Vector3::new(pa.x + (pb.x - pa.x) * t, pa.y + (pb.y - pa.y) * t, z))
+                })
+            })
+            .collect();
+        hits.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let mut ids = vec![a];
+        for (_, p) in hits {
+            ids.extend(self.insert(p, true));
+        }
+        ids.push(b);
+        for w in ids.windows(2) {
+            self.force(w[0], w[1]);
+        }
+    }
+
     /// Elevation of the drawn surface at `p` (plan), from the triangle holding it.
     fn elevation(&self, p: Vector2) -> Option<f64> {
         let q = Vector3::new(p.x, p.y, 0.0);
@@ -414,7 +457,11 @@ impl Mesh {
                 }
             }
             for w in ids.windows(2) {
-                self.force(w[0], w[1]);
+                if kind.is_some() {
+                    self.force_crossing(w[0], w[1]);
+                } else {
+                    self.force(w[0], w[1]);
+                }
             }
         }
     }
@@ -650,6 +697,11 @@ fn weed(line: &[Vector3], distance: f64, angle: f64) -> Vec<Vector3> {
 }
 
 pub(super) fn build(definitions: &[TinDefinition]) -> Option<(Triangulation, Vec<bool>)> {
+    build_with(definitions, TinCrossingElevation::UseNone)
+}
+
+/// [`build`] with breaklines crossing fixed edges under `crossing`.
+pub(super) fn build_with(definitions: &[TinDefinition], crossing: TinCrossingElevation) -> Option<(Triangulation, Vec<bool>)> {
     // Every position a definition brings in spans the corners.
     let mut all: Vec<Vector3> = Vec::new();
     for d in definitions {
@@ -697,6 +749,7 @@ pub(super) fn build(definitions: &[TinDefinition]) -> Option<(Triangulation, Vec
         c.z = if k < 2 { low } else { high };
     }
     let mut mesh = Mesh::new(vertices, start.triangles);
+    mesh.crossing = crossing;
     for d in &definitions[usize::from(!seed.is_empty())..] {
         mesh.apply(&d.operation);
     }
@@ -863,6 +916,49 @@ mod tests {
                 world(0.0, 0.0, 10.0), b, world(2.0, 0.0, elevations[1]), world(12.0, 0.0, elevations[2]),
             ];
             assert_eq!(weed(&line, 5.0, 0.0).contains(&b), kept, "{name}");
+        }
+    }
+
+    /// acadrust#977: two crossing standard breaklines over four support
+    /// points, measured against Civil 3D 2027 at (0, 0) and along the
+    /// later (grade) line at (0, 0.25): `UseNone` keeps the road, the
+    /// others share a crossing vertex at the policy's elevation; reversed,
+    /// `UseLast` takes the road's.
+    #[test]
+    fn crossing_breaklines_follow_the_elevation_policy() {
+        let v = Vector3::new;
+        let def = |operation| TinDefinition { operation, id: [0; 16], texts: Vec::new(), sources: Vec::new() };
+        let line = |a: Vector3, b: Vector3| def(TinOperation::Breaklines(TinBreaklineType::Standard, TinLines { objects: 0, polylines: vec![vec![a, b]], mid_ordinate: 0.1, maximum_distance: 0.0, weeding_distance: 0.0, weeding_angle: 0.0 }));
+        let road = line(v(-3.0, 0.0, 0.0), v(3.0, 0.0, 0.0));
+        let grade = line(v(0.0, -3.0, 1.0), v(0.0, 3.0, 1.0));
+        let support = def(TinOperation::AddPoints(vec![v(-4.0, -4.0, 0.0), v(4.0, -4.0, 0.0), v(4.0, 4.0, 0.0), v(-4.0, 4.0, 0.0)]));
+        let z_at = |tin: &Triangulation, hidden: &[bool], x: f64, y: f64| {
+            let q = v(x, y, 0.0);
+            tin.triangles.iter().zip(hidden).filter(|(_, h)| !**h).find_map(|(t, _)| {
+                let [a, b, c] = t.map(|i| tin.vertices[i]);
+                let area = orient(a, b, c);
+                let (wa, wb) = (orient(b, c, q) / area, orient(c, a, q) / area);
+                let wc = 1.0 - wa - wb;
+                (wa >= -1e-12 && wb >= -1e-12 && wc >= -1e-12).then(|| wa * a.z + wb * b.z + wc * c.z)
+            }).unwrap()
+        };
+        let cases = [
+            (TinCrossingElevation::UseNone, false, 0.0, 1.0 / 12.0, None),
+            (TinCrossingElevation::UseLast, false, 1.0, 1.0, Some(1.0)),
+            (TinCrossingElevation::UseAverage, false, 0.5, 0.5416666666666666, Some(0.5)),
+            (TinCrossingElevation::UseFirst, false, 0.0, 1.0 / 12.0, Some(0.0)),
+            (TinCrossingElevation::UseLast, true, 0.0, 0.0, Some(0.0)),
+        ];
+        for (policy, reversed, at_origin, along, vertex) in cases {
+            let defs = if reversed { [support.clone(), grade.clone(), road.clone()] } else { [support.clone(), road.clone(), grade.clone()] };
+            let (tin, hidden) = build_with(&defs, policy).unwrap();
+            let name = format!("{policy:?} reversed={reversed}");
+            assert!((z_at(&tin, &hidden, 0.0, 0.0) - at_origin).abs() < 1e-9, "{name}");
+            if !reversed {
+                assert!((z_at(&tin, &hidden, 0.0, 0.25) - along).abs() < 1e-9, "{name}");
+            }
+            let crossing = tin.vertices.iter().find(|p| p.x.abs() < 1e-12 && p.y.abs() < 1e-12);
+            assert_eq!(crossing.map(|p| p.z), vertex, "{name}");
         }
     }
 
