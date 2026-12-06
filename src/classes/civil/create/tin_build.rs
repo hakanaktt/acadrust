@@ -1043,6 +1043,27 @@ mod tests {
         }
     }
 
+    // Civil 3D, standard breakline, 5 ft weeding and no supplementation.
+    #[test]
+    fn zero_angle_weeding_removes_a_nearly_straight_local_station() {
+        let line = [
+            Vector3::new(0.0, 0.0, 10.0),
+            Vector3::new(1.23, -1e-8, 10.0),
+            Vector3::new(2.7, 0.0, 10.0),
+        ];
+        assert_eq!(weed(&line, 5.0, 0.0, true), [line[0], line[2]]);
+    }
+
+    #[test]
+    fn zero_angle_weeding_retains_a_nearly_straight_survey_station() {
+        let line = [
+            Vector3::new(500_000.0, 1_500_000.0, 10.0),
+            Vector3::new(500_001.114_758_578_5, 1_500_000.519_820_461, 10.0),
+            Vector3::new(500_002.447_031_025, 1_500_001.141_069_306_8, 10.0),
+        ];
+        assert_eq!(weed(&line, 5.0, 0.0, true), line);
+    }
+
     #[test]
     fn zero_angle_weeding_handles_survey_coordinate_roundoff() {
         let (sin, cos) = 0.41_f64.sin_cos();
