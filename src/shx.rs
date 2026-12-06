@@ -11,8 +11,9 @@
 //! glyph, subshape depth 8, 65,536 strokes and 1,000,000 codes a glyph expansion.
 //!
 //! Not verified against an Autodesk file (none is shipped or available to the tests): the bigfont
-//! layout (no glyph names, code 0 left raw), the bigfont subshape placement bytes, and the
-//! direction of fractional arcs drawn clockwise. The tests build their own files with an encoder
+//! layout (no glyph names, code 0 left raw) and the direction of fractional arcs drawn clockwise.
+//! The subshape forms (unifont `7, hi, lo`; big font `7, n` and `7, 0, hi, lo, x, y, w, h`) follow
+//! the reader Open CAD Studio renders real fonts with. The tests build their own files with an encoder
 //! written from the published description of the format.
 
 use std::collections::BTreeMap;
@@ -443,24 +444,25 @@ impl Run<'_> {
             6 => Cmd::Pop,
             7 => match self.font.kind {
                 ShxKind::Shapes10 | ShxKind::Shapes11 => Cmd::Sub(self.operand(def, i)? as u32),
+                // A unifont names its subshape by a two-byte code, high byte first.
                 ShxKind::Unifont => {
-                    let lo = self.operand(def, i)? as u32;
-                    Cmd::Sub(lo | (self.operand(def, i)? as u32) << 8)
+                    let hi = self.operand(def, i)? as u32;
+                    Cmd::Sub(hi << 8 | self.operand(def, i)? as u32)
                 }
-                ShxKind::Bigfont => {
-                    let mut number = (self.operand(def, i)? as u32) << 8;
-                    number |= self.operand(def, i)? as u32;
-                    if number == 0 {
-                        // origin x, origin y, width, height; this reader places the
-                        // subshape at the pen and does not use them
+                // A big font names it in one byte; `7, 0` is the extended form: a
+                // two-byte code (high byte first), then origin x, origin y, width and
+                // height. This reader places the subshape at the pen and does not use them.
+                ShxKind::Bigfont => match self.operand(def, i)? {
+                    0 => {
+                        let hi = self.operand(def, i)? as u32;
+                        let number = hi << 8 | self.operand(def, i)? as u32;
                         for _ in 0..4 {
                             self.operand(def, i)?;
                         }
-                        number = (self.operand(def, i)? as u32) << 8;
-                        number |= self.operand(def, i)? as u32;
+                        Cmd::Sub(number)
                     }
-                    Cmd::Sub(number)
-                }
+                    number => Cmd::Sub(number as u32),
+                },
             },
             8 => Cmd::Step(self.operand(def, i)? as i8, self.operand(def, i)? as i8),
             9 => {
@@ -575,10 +577,11 @@ impl Run<'_> {
     fn bulge(&mut self, dx: i8, dy: i8, bulge: i8) -> Result<(), ShxError> {
         let (cx, cy) = (dx as f64 * self.scale, dy as f64 * self.scale);
         let b = bulge as f64 / 127.0;
-        if b == 0.0 {
+        let chord = (cx * cx + cy * cy).sqrt();
+        // A zero chord has no arc through it (the centre would be NaN).
+        if b == 0.0 || chord == 0.0 {
             return self.step(dx as f64, dy as f64);
         }
-        let chord = (cx * cx + cy * cy).sqrt();
         let mid = [self.pos[0] + cx / 2.0, self.pos[1] + cy / 2.0];
         // the centre sits on the left of the chord for a counter-clockwise arc
         let offset = chord * (1.0 - b * b) / (4.0 * b);

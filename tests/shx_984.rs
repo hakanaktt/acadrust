@@ -143,7 +143,7 @@ fn unifont_glyph_strokes() {
 fn unifont_subshape_uses_two_byte_number() {
     let info = named("UNI", &[10, 2, 0, 1, 0, 0]);
     let sub = named("sub", &[0x30, 0]);
-    let main = named("main", &[7, 0x34, 0x12, 0x14, 0]);
+    let main = named("main", &[7, 0x12, 0x34, 0x14, 0]);
     let font = ShxFont::parse(&unifont(&info, &[(0x1234, sub), (0x2000, main)])).unwrap();
     let s = font.strokes(0x2000, false).unwrap();
     assert_eq!(s.strokes.len(), 2);
@@ -179,16 +179,17 @@ fn bigfont_escape_ranges() {
 }
 
 #[test]
-fn bigfont_subshape_is_big_endian_and_skips_placement() {
+fn bigfont_subshape_one_byte_or_extended_big_endian() {
     let sub = vec![0x20, 0];
-    let direct = vec![7, 0x81, 0x40, 0];
-    let placed = vec![7, 0, 0, 1, 2, 3, 4, 0x81, 0x40, 0];
+    let small = vec![0x40, 0];
+    let direct = vec![7, 0x41, 0];
+    let placed = vec![7, 0, 0x81, 0x40, 1, 2, 3, 4, 0];
     let bytes = bigfont(
         &[(0x81, 0xFE)],
-        &[(0x8140, sub), (0x8200, direct), (0x8300, placed)],
+        &[(0x8140, sub), (0x41, small), (0x8200, direct), (0x8300, placed)],
     );
     let font = ShxFont::parse(&bytes).unwrap();
-    point(font.strokes(0x8200, false).unwrap().end, 2.0, 0.0);
+    point(font.strokes(0x8200, false).unwrap().end, 4.0, 0.0);
     point(font.strokes(0x8300, false).unwrap().end, 2.0, 0.0);
 }
 
@@ -469,14 +470,14 @@ fn mutated_files_never_panic() {
         unifont(
             &named("U", &[9, 2, 0, 1, 0, 0]),
             &[
-                (65, named("A", &[0x20, 7, 66, 0, 0x0D, 2, 2, 50, 0, 0, 0])),
+                (65, named("A", &[0x20, 7, 0, 66, 0x0D, 2, 2, 50, 0, 0, 0])),
                 (66, named("B", &[0x14, 0])),
             ],
         ),
         bigfont(
             &[(0x81, 0xFE)],
             &[
-                (0x8140, vec![0x20, 7, 0x81, 0x41, 0]),
+                (0x8140, vec![0x20, 7, 0, 0x81, 0x41, 0, 0, 1, 1, 0]),
                 (0x8141, vec![0x0B, 1, 2, 0, 9, 0x93, 0]),
             ],
         ),
@@ -519,4 +520,10 @@ fn real_file_from_environment_if_given() {
         );
         assert!(!s.strokes.is_empty());
     }
+}
+
+#[test]
+fn zero_chord_bulge_is_a_plain_step() {
+    let s = one(&[0x0C, 0, 0, 100]);
+    assert!(s.strokes.iter().all(|k| k.arc.is_none() && k.to.iter().all(|v| v.is_finite())));
 }
