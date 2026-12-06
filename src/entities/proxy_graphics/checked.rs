@@ -10,6 +10,12 @@ pub enum ProxyGraphicErrorReason {
     PayloadLength,
     InvalidValue,
     InvalidString,
+    /// The stream is over 1 MiB.
+    TooLarge,
+    /// More than 65,536 records.
+    TooManyRecords,
+    /// Transform pushes nested deeper than 16.
+    TransformNesting,
 }
 
 /// Location of a checked proxy decoding or encoding failure.

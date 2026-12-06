@@ -1,5 +1,5 @@
 //! Typed metafile commands. Coordinates are source values, never tessellated or transformed here.
-use super::{ProxyGraphicErrorReason as Error, Vector3};
+use super::{lwpolyline::ProxyLwPolyline, ProxyGraphicErrorReason as Error, Vector3};
 
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -45,6 +45,36 @@ pub enum ProxyGraphicCommand {
     LegacyText(Box<ProxyLegacyText>),
     /// Exact type51/u32(0) compatibility control; no renderer no-op claim.
     Compatibility51Zero,
+    /// Type 8: a rows by columns grid of vertices. `traits` is the edge and face trait data after
+    /// the vertices, kept as bytes.
+    Mesh {
+        rows: u32,
+        columns: u32,
+        vertices: Vec<Vector3>,
+        traits: Vec<u8>,
+    },
+    /// Type 9: vertices and a face list. `face_list` is the stored list: each face is its vertex
+    /// count (negative for a hole) followed by that many vertex indices. `traits` is the trait data
+    /// after the list, kept as bytes.
+    Shell {
+        vertices: Vec<Vector3>,
+        face_list: Vec<i32>,
+        traits: Vec<u8>,
+    },
+    /// Type 12: an infinite line through two points.
+    XLine([Vector3; 2]),
+    /// Type 13: a ray from the first point through the second.
+    Ray([Vector3; 2]),
+    /// Type 26: the plot style name trait, payload kept as bytes.
+    PlotStyleName(Vec<u8>),
+    /// Type 27: begin a clip, payload kept as bytes.
+    PushClip(Vec<u8>),
+    /// Type 28: end the clip.
+    PopClip,
+    /// Type 30: the second form of the transform push, payload kept as bytes. It nests like type 29.
+    PushTransform2(Vec<u8>),
+    /// Type 33: a lightweight polyline.
+    LwPolyline(Box<ProxyLwPolyline>),
 }
 
 impl ProxyGraphicCommand {
@@ -59,6 +89,15 @@ impl ProxyGraphicCommand {
             C::CircularArc3 { .. } => 5,
             C::Polyline(_) => 6,
             C::Polygon(_) => 7,
+            C::Mesh { .. } => 8,
+            C::Shell { .. } => 9,
+            C::XLine(_) => 12,
+            C::Ray(_) => 13,
+            C::PlotStyleName(_) => 26,
+            C::PushClip(_) => 27,
+            C::PopClip => 28,
+            C::PushTransform2(_) => 30,
+            C::LwPolyline(_) => 33,
             C::ColorIndex(_) => 14,
             C::LayerIndex(_) => 16,
             C::LineTypeIndex(_) => 18,
@@ -535,6 +574,15 @@ pub(super) fn encode(command: &ProxyGraphicCommand) -> Option<(u32, Vec<u8>)> {
             bytes.extend_from_slice(&0u32.to_le_bytes());
             51
         }
+        C::Mesh { .. }
+        | C::Shell { .. }
+        | C::XLine(_)
+        | C::Ray(_)
+        | C::PlotStyleName(_)
+        | C::PushClip(_)
+        | C::PopClip
+        | C::PushTransform2(_)
+        | C::LwPolyline(_) => return None,
         C::StyledUnicodeText(t) => {
             for value in [t.position, t.normal, t.direction] {
                 point(&mut bytes, value);

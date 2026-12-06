@@ -124,7 +124,8 @@ pub use polyline3d::{Polyline3D, Polyline3DFlags, Vertex3DPolyline};
 pub use proxy_graphics::{
     CheckedProxyGraphicRecord, CheckedProxyGraphics, ProxyGraphicCommand, ProxyGraphicError,
     ProxyGraphicErrorReason, ProxyGraphicRecord, ProxyGraphics, ProxyLegacyText,
-    ProxyLegacyTextStyle, ProxyStyledUnicodeText, ProxyUnicodeText,
+    ProxyLegacyTextStyle, ProxyLwPolyline, ProxyStyledUnicodeText, ProxyUnicodeText,
+    MAX_PROXY_GRAPHICS_BYTES, MAX_PROXY_GRAPHICS_RECORDS, MAX_PROXY_TRANSFORM_DEPTH,
 };
 pub use raster_image::{
     ClipBoundary, ClipMode, ClipType, ImageDefinition, ImageDisplayFlags, ImageDisplayQuality,
@@ -911,6 +912,16 @@ impl EntityType {
     /// Get a mutable reference to the entity's common data
     pub fn common_mut(&mut self) -> &mut EntityCommon {
         Entity::common_mut(self)
+    }
+
+    /// The proxy-graphics bytes this entity saved, whatever its class.
+    pub fn proxy_graphics_bytes(&self) -> Option<Vec<u8>> {
+        None
+    }
+
+    /// The saved graphics decoded with limits, whatever the entity's class. None when it saved none.
+    pub fn checked_proxy_graphics(&self) -> Option<Result<CheckedProxyGraphics, ProxyGraphicError>> {
+        None
     }
 }
 
