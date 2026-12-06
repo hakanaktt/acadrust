@@ -1121,3 +1121,37 @@ mod tests {
         assert!(mesh.vertex_at(end).is_some());
     }
 }
+
+#[cfg(test)]
+#[test]
+fn civil_standard_breakline_supplements_before_weeding() {
+    let point = |x, y| Vector3::new(x, y, 10.0);
+    let definition = |operation| TinDefinition { operation, id: [0; 16], texts: vec![], sources: vec![] };
+    for (maximum_distance, expected) in [
+        (5.0, vec![-1.36, 3.61, 7.22]),
+        (2.0, vec![-1.36, 3.61, 7.22]),
+    ] {
+        let (mesh, hidden) = build(&[
+            definition(TinOperation::AddPoints(vec![
+                point(-5.0, -1.0), point(8.6, -1.0), point(8.6, 1.0), point(-5.0, 1.0),
+            ])),
+            definition(TinOperation::Breaklines(TinBreaklineType::Standard, TinLines {
+                objects: 0,
+                polylines: vec![vec![point(-1.36, 0.0), point(0.0, 0.0), point(7.22, 0.0)]],
+                mid_ordinate: 0.1,
+                maximum_distance,
+                weeding_distance: 5.0,
+                weeding_angle: 0.0,
+            })),
+        ]).unwrap();
+        let mut retained: Vec<_> = mesh.triangles.iter().zip(hidden)
+            .filter(|(_, hidden)| !hidden)
+            .flat_map(|(triangle, _)| triangle.map(|index| mesh.vertices[index]))
+            .filter(|point| point.y == 0.0)
+            .map(|point| point.x)
+            .collect();
+        retained.sort_by(f64::total_cmp);
+        retained.dedup();
+        assert_eq!(retained, expected, "maximum distance {maximum_distance}");
+    }
+}
