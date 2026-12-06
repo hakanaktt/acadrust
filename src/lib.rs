@@ -243,6 +243,7 @@ pub mod notification;
 pub mod objects;
 pub mod plot_style;
 pub mod sheet_set;
+pub mod shx;
 pub mod tables;
 pub mod types;
 pub mod vba;
