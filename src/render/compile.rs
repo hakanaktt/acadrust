@@ -2226,7 +2226,7 @@ impl Compiler<'_> {
                 return Some(font);
             }
             for name in [&style.font_file, &style.true_type_font] {
-                if name.is_empty() || !(is_ttf_name(name) || *name == style.true_type_font) {
+                if name.is_empty() {
                     continue;
                 }
                 let name = lower_file_name(name);

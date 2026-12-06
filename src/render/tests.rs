@@ -1368,7 +1368,7 @@ fn standalone_attdef_draws_the_tag_instead_of_default_value() {
     // (ATTDEF) would produce only three because D, E and F are absent.
     std::fs::write(
         dir.join("mini.shp"),
-        "*0,4,TEST\n6,2,0,0\n*65,8,A\n1,8,(0,6),0\n*84,8,T\n1,8,(0,6),0\n*71,14,G\n1,8,(0,6),2,1,8,(4,0),0\n",
+        "*0,4,TEST\n6,2,0,0\n*65,8,A\n1,8,(0,6),0\n*84,8,T\n1,8,(0,6),0\n*71,17,G\n1,8,(0,6),2,8,(1,0),1,8,(4,0),0\n",
     )
     .unwrap();
     let mut doc = doc();

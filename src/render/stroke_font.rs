@@ -7,7 +7,7 @@
 
 use std::sync::OnceLock;
 
-use super::shx::{parse_shx, ShapeFont};
+use super::shx::{parse_shx, write_shapes10, ShapeFont};
 
 const ABOVE: u8 = 72;
 const BELOW: u8 = 20;
@@ -1541,24 +1541,13 @@ fn encode_shx() -> Vec<u8> {
     let mut glyphs = library();
     glyphs.sort_by_key(|glyph| glyph.number);
     glyphs.dedup_by_key(|glyph| glyph.number);
-    let mut out = b"AutoCAD-86 shapes 1.0\r\n".to_vec();
-    out.push(0x1A);
-    out.extend_from_slice(&((glyphs.len() + 1) as u16).to_le_bytes());
-    push_record(&mut out, 0, "ACADRUST", &[ABOVE, BELOW, 0, 0]);
-    for glyph in &glyphs {
-        let codes = encode_codes(glyph);
-        push_record(&mut out, glyph.number, &glyph.name, &codes);
-    }
-    out
-}
-
-fn push_record(out: &mut Vec<u8>, number: u16, name: &str, codes: &[u8]) {
-    let mut payload = name.as_bytes().to_vec();
-    payload.push(0);
-    payload.extend_from_slice(codes);
-    out.extend_from_slice(&number.to_le_bytes());
-    out.extend_from_slice(&(payload.len() as u16).to_le_bytes());
-    out.extend_from_slice(&payload);
+    let mut records = vec![(0, "ACADRUST".to_string(), vec![ABOVE, BELOW, 0, 0])];
+    records.extend(
+        glyphs
+            .iter()
+            .map(|glyph| (glyph.number, glyph.name.clone(), encode_codes(glyph))),
+    );
+    write_shapes10(&records)
 }
 
 fn encode_codes(glyph: &Glyph) -> Vec<u8> {
@@ -1602,15 +1591,15 @@ fn encode_shp() -> String {
     let bytes = acadrust_shx();
     let end = bytes.iter().position(|byte| *byte == 0x1A).unwrap();
     let rest = &bytes[end + 1..];
-    let count = u16::from_le_bytes([rest[0], rest[1]]) as usize;
+    let count = u16::from_le_bytes([rest[4], rest[5]]) as usize;
+    let index = &rest[6..6 + count * 4];
     let mut text = String::from(
         "; Acadrust Stroke. Original single-stroke font, shapes 1.0.\n; Cap height 72, descender 20.\n",
     );
-    let mut offset = 2;
-    for _ in 0..count {
-        let number = u16::from_le_bytes([rest[offset], rest[offset + 1]]);
-        let length = u16::from_le_bytes([rest[offset + 2], rest[offset + 3]]) as usize;
-        offset += 4;
+    let mut offset = 6 + count * 4;
+    for entry in index.chunks(4) {
+        let number = u16::from_le_bytes([entry[0], entry[1]]);
+        let length = u16::from_le_bytes([entry[2], entry[3]]) as usize;
         let record = &rest[offset..offset + length];
         offset += length;
         let name_end = record.iter().position(|byte| *byte == 0).unwrap();
