@@ -189,7 +189,11 @@ fn segment_count(e: &EdgeState) -> usize {
 }
 
 fn near(a: Vector2, b: Vector2) -> bool {
-    (a - b).length() <= 1e-8 * (1.0 + a.x.abs().max(a.y.abs()))
+    // A survey translation can add rounding error, but must not increase the
+    // geometric join distance enough to merge separately authored points.
+    let magnitude = a.x.abs().max(a.y.abs()).max(b.x.abs()).max(b.y.abs());
+    let roundoff = 8.0 * f64::EPSILON * magnitude;
+    (a - b).length() <= 1e-8 + roundoff
 }
 
 impl State {
@@ -1256,6 +1260,26 @@ fn curved_triangle_label(ends: &[(Vector2, Vector2, f64)]) -> Option<Vector2> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn survey_crest_site_keeps_parallel_nodes_and_shares_exact_endpoints() {
+        for origin in [Vector2::new(0.0, 0.0), Vector2::new(500_000.0, 1_500_000.0)] {
+            let toe = [(origin, None), (origin + Vector2::new(8.0, 0.0), None)];
+            let crest = [
+                (origin + Vector2::new(0.0, 0.01), None),
+                (origin + Vector2::new(8.0, 0.01), None),
+            ];
+            let extension = [crest[1], (origin + Vector2::new(12.0, 0.01), None)];
+            let members = [(&toe, &[0.0, 0.0]), (&crest, &[2.0, 2.0]), (&extension, &[2.0, 2.0])]
+                .map(|(path, elevations)| Input {
+                    path, elevations, closed: false, feature_line: true, lot_line: false,
+                });
+            let result = build(&members).unwrap();
+            assert_eq!(result.nodes.len(), 5, "site around {origin:?}");
+            assert_ne!(result.edges[0].vertices[1].node, result.edges[1].vertices[1].node);
+            assert_eq!(result.edges[1].vertices[1].node, result.edges[2].vertices[0].node);
+        }
+    }
 
     fn label(points: &[(f64, f64)]) -> Vector2 {
         let path: Vec<(Vector2, Option<f64>)> = points.iter().map(|p| (Vector2::new(p.0, p.1), None)).collect();

@@ -1656,3 +1656,41 @@ pub(super) mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[test]
+fn survey_crest_linked_breakline_keeps_upper_rail() {
+    use crate::classes::civil::TinLines;
+
+    let mut doc = CadDocument::new();
+    let site = super::site::add_site(&mut doc, "Walls", "").unwrap();
+    let point = |x, y, z| Vector3::new(500_000.0 + x, 1_500_000.0 + y, z);
+    let toe = [point(0.0, 0.0, 0.0), point(8.0, 0.0, 0.0)];
+    let crest = [point(0.0, 0.01, 2.0), point(8.0, 0.01, 2.0)];
+    let definition = |operation, sources| TinDefinition {
+        operation, id: [0; 16], texts: vec![], sources,
+    };
+
+    let mut definitions = vec![definition(TinOperation::AddPoints(vec![
+        point(-2.0, -2.0, 0.0), point(10.0, -2.0, 0.0),
+        point(10.0, 2.0, 2.0), point(-2.0, 2.0, 2.0),
+    ]), vec![])];
+    for (name, rail) in [("Toe", toe), ("Crest", crest)] {
+        let line = super::site::add_feature_line(&mut doc, site, name, &rail, None).unwrap();
+        definitions.push(definition(TinOperation::Breaklines(
+            TinBreaklineType::Standard,
+            TinLines {
+                objects: 1, polylines: vec![], mid_ordinate: 0.1,
+                maximum_distance: 0.0, weeding_distance: 0.0, weeding_angle: 0.0,
+            },
+        ), vec![line.value()]));
+    }
+
+    let resolved = with_source_geometry(&doc, &definitions).unwrap();
+    let (mesh, hidden) = super::tin_build::build(&resolved).unwrap();
+    for point in crest {
+        assert!(mesh.triangles.iter().zip(&hidden).any(|(triangle, &hidden)| {
+            !hidden && triangle.iter().any(|i| (mesh.vertices[*i] - point).length() < 1e-8)
+        }), "missing visible crest vertex {point:?}");
+    }
+}
