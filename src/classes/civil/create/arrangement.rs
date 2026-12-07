@@ -189,7 +189,11 @@ fn segment_count(e: &EdgeState) -> usize {
 }
 
 fn near(a: Vector2, b: Vector2) -> bool {
-    (a - b).length() <= 1e-8 * (1.0 + a.x.abs().max(a.y.abs()))
+    // A survey translation can add rounding error, but must not increase the
+    // geometric join distance enough to merge separately authored points.
+    let magnitude = a.x.abs().max(a.y.abs()).max(b.x.abs()).max(b.y.abs());
+    let roundoff = 8.0 * f64::EPSILON * magnitude;
+    (a - b).length() <= 1e-8 + roundoff
 }
 
 impl State {
