@@ -654,7 +654,7 @@ fn with_source_geometry(doc: &CadDocument, definitions: &[TinDefinition]) -> Res
                 Ok(v)
             }
             _ => super::site::feature_line_vertices(doc, Handle::new(h))
-                .map(|v| feature_line_points(&v, mid_ordinate))
+                .map(|v| feature_line_points(&v, mid_ordinate).into_iter().map(|p| Vector3::new(feature_line_plan(p.x), feature_line_plan(p.y), p.z)).collect())
                 .ok_or_else(|| invalid("a line source is not a line, a polyline, a 3D polyline or a feature line")),
         }
     };
@@ -678,6 +678,14 @@ fn with_source_geometry(doc: &CadDocument, definitions: &[TinDefinition]) -> Res
             Ok(d)
         })
         .collect()
+}
+
+/// A feature line's plan coordinate as Civil 3D 2027 hands it to the
+/// triangulation: rounded to the binary64 grid of a value biased by
+/// 3 * 2^20 (2^-31 ft near zero, 2^-30 ft at 1,500,000 ft), which predicts
+/// every measured coordinate in acadrust#979. Polyline sources keep theirs.
+fn feature_line_plan(value: f64) -> f64 {
+    (value + 3_145_728.0) - 3_145_728.0
 }
 
 /// A feature line's points: its PIs and elevation points, each arc
@@ -1641,6 +1649,10 @@ pub(super) mod tests {
         for w in pts.windows(2) {
             let half = ((w[1].x - w[0].x).powi(2) + (w[1].y - w[0].y).powi(2)).sqrt() / 2.0;
             assert!(10.0 - (100.0 - half * half).sqrt() <= 0.1 + 1e-9, "mid-ordinate within 0.1");
+        }
+        // Coordinates Civil 3D 2027 returned for feature lines (acadrust#979).
+        for (authored, civil) in [(500000.9823216774, 500000.98232167726), (1500000.7402324784, 1500000.7402324788), (500004.03907070815, 500004.0390707082), (1500003.0561794476, 1500003.056179447)] {
+            assert_eq!(feature_line_plan(authored), civil);
         }
     }
 }
