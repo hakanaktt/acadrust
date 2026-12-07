@@ -1058,6 +1058,9 @@ impl<'a> DwgObjectWriter<'a> {
                         self.version.r2007_plus(),
                         style.true_type_font.trim(),
                         style.true_type_font_flags,
+                        crate::io::dxf::code_page::dwg_code_page_index(
+                            &self.document.header.code_page,
+                        ),
                     ),
                 ));
             }
