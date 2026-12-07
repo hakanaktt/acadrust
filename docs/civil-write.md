@@ -1242,6 +1242,50 @@ index keys, Parcel-1A's flipped end labels with a type 3 override in the
 label's own property set) rebuild through the writer bit for bit: every
 main stream equals the oracle's.
 
+### Editing an existing alignment label group
+
+`set_alignment_label_group(doc, group, update)` rewrites the labels of
+an existing station, minor station or geometry point group — the
+application's edits of such a group (the Properties-palette toggles,
+text overrides and drags, the increment and range): which labels the
+group places (the rows), each label's overrides, the settings' words and
+doubles, the band range and the kind's tail. The record is qualified
+first — it must decode through the lossless label grammar (`LabelGroupRecord`)
+and re-encode bit for bit, its class run must be the kind's own (a
+station group's range and increment, a geometry point group's kinds), its
+settings must name the kind's label set and its reference list a label
+group's — and the rewrite keeps the record's own header words, residual
+tag bytes, settings keys, stagger and class texts, and its handle,
+owner, layer, graphic data, alignment and label style references (a
+minor station group's sibling tail carried); only the labels, the mapped
+settings and the class run are written from `update`.
+
+A label's edits are its override blocks, in the shape the application
+records (the 2026-12-07 captures, the ladder under `stage1..stage6`):
+`{set C0 0C, id 0x0C, a byte}` is the label's visibility (0 hidden, 1
+shown), `{C0 0C, id 0x02, a type 9 point}` its dragged offset,
+`{C0 0C, id 0x2C, type 24, text}` beside `{C0 0C, id 0x2A, a byte}` its
+text override — the text as recorded, its property ids numeric and its
+trailing zero carried. Each block is `words (0, 0), 2 bits 00,
+RC 8 x property count`; an edited label carries one override whose
+blocks are its edited states. An increment or range change re-lays the
+rows — the marks kept at the range's own ends (an automatic range is
+flags `111` with zero start/end, a fixed one `100` with the stations)
+— and the rows are the typed input: the application lays them (an
+increment edit of the captured group re-laid it end mark first); the
+saved increment is the label set's, not the create call's. Refused with
+named errors: the qualification failures above and every out-of-form
+input of the create writer (an empty label list, a range wider than 3
+bits, a tail that does not match the kind, and a third settings double
+other than 0.0 — it sits where the recorded settings' stagger reads).
+
+Captured against Civil 3D 2027 with staged edits on a scratch drawing's
+application-generated station group: every captured record (four groups
+across the ladder's seven stages) decodes and re-encodes bit for bit,
+and each one-edit update equals the application's own edited record in
+every decoded field — the toggle, the text override, the increment
+re-lay, the fixed range and the drag.
+
 ### Offset alignments
 
 `add_offset_alignment(doc, parent, name, offset, range, layer)` writes an
