@@ -1539,6 +1539,35 @@ application's identifier the same records open (E-P9). A profile written
 without the alignment's anchor opens but is not listed under the
 alignment, and is left out when the drawing is saved (E-R1).
 
+### Updating a layout profile's PVIs
+
+`set_profile_pvis(doc, profile, pvis, curves)` rewrites an existing
+layout profile's record with new PVIs (station, elevation) and one
+`VerticalCurve` per inner PVI — the application's profile-gradient edit
+(move a PVI, insert or delete one, change a curve). The record keeps its
+handle, name, layer, style, helper records and identifier, so the
+alignment's record (its profile list and its anchor by the identifier)
+does not change. Beside the geometry the writer carries the record's own
+form: the class keys as stored (order, values, texts, helpers — the
+application's 2027 records carry more keys than the create form and swap
+adjacent ones), the keys' closing `BL`, the app-private bits between the
+keys and the kind word, the record's 107 tail bits, the feature style
+and design check set it lists, the design-criteria bits, and, per inner
+PVI that had a curve, that curve's opening `BL`, crest word and minimum
+K values (the design criteria's stopping-sight, passing-sight and
+headlight K values). With all of this carried, an update with a
+record's own PVIs rewrites it bit for bit — the application's layout
+profiles of the tutorial drawings re-encode exactly where the crate
+writes their sites and containers (2026-12-07).
+
+Only a kind-0 design profile of the free-curve form is rewritten: a
+surface profile's chain, an offset profile's copy and a static copy's
+kept stations are refused, as are falling stations (two PVIs may share a
+station only without a curve at either, WC68) and curves that do not
+fit their tangents. `profile_vertical_curves()` reads a record back as
+the values the writer takes. Not re-laid by this writer: profile label
+groups (a profile view's grid follows when the application reopens).
+
 ### Profiles laid out entity by entity
 
 `add_profile_entities(doc, alignment, name, entities, layer)` writes a
