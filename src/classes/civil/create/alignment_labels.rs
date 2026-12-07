@@ -691,7 +691,6 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
     record.labels = labels_in(update.kind, &update.labels);
     record.settings.words = (update.words.0, update.words.1);
     record.settings.doubles = [update.doubles[0], update.doubles[1], update.doubles[3], update.doubles[4]];
-    record.residual_bits = run_bits(update.range, update.increment, &update.point_kinds).1;
     let (residual, residual_bits) = run_bits(update.range, update.increment, &update.point_kinds);
     record.residual = residual;
     record.residual_bits = residual_bits;
@@ -700,8 +699,6 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
     }, Body { refs: new_refs, strings })?;
     Ok(())
 }
-
-
 
 #[cfg(test)]
 mod tests {
@@ -968,7 +965,8 @@ mod tests {
     }
 
     /// A decoded record's labels as typed update labels.
-    fn labels_of(record: &LabelGroupRecord) -> Vec<AlignmentUpdateLabel> {        record
+    fn labels_of(record: &LabelGroupRecord) -> Vec<AlignmentUpdateLabel> {
+        record
             .labels
             .iter()
             .map(|l| AlignmentUpdateLabel {
