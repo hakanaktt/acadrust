@@ -282,7 +282,7 @@ pub fn add_tin_volume_surface(doc: &mut CadDocument, props: &SurfaceProperties, 
         .collect();
     let op = definition(TinOperation::TinVolume { cut_factor: factors.0, fill_factor: factors.1 }, vec![String::new(); 2], vec![comparison.value(), base.value()]);
     let (common, style) = surface_common(doc, props)?;
-    write_surface(doc, common, &props.name, &props.description, &[op], false, &tin, &hidden, None, style)
+    write_surface(doc, common, &props.name, &props.description, &[op], false, &tin, &hidden, None, style, false)
 }
 
 /// The grid record (see `grid.rs`): the TIN head with the grid class'
@@ -337,7 +337,7 @@ fn write_grid(doc: &mut CadDocument, props: &SurfaceProperties, definitions: &[T
                 bits(w, "00");
             } else {
                 bits(w, "01000");
-                write_definitions(w, definitions, false, seed);
+                write_definitions(w, definitions, false, seed, false);
             }
             w.write_raw_long(-1);
             for v in [0.0, 0.0] {

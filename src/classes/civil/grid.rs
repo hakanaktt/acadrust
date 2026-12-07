@@ -210,7 +210,7 @@ pub(super) fn definitions(bits: &mut Bits) -> Option<Definitions> {
     let ranges = tin::elevation_ranges(bits)?;
     bits.bit_long()?;
     bits.skip(2)?;
-    Some(Definitions { list: Vec::new(), auto_rebuild: false, ranges })
+    Some(Definitions { list: Vec::new(), auto_rebuild: false, ranges, form: tin::DefinitionsForm::Counted })
 }
 
 /// The record up to the grid's orientation: the bits there, the origin,
