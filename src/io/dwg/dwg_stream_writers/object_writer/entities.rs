@@ -2345,7 +2345,12 @@ impl<'a> DwgObjectWriter<'a> {
         } else {
             0
         };
-        self.writer.write_bit_long(e.status.to_bits() | grid_bits);
+        // DWG has no group 68: an off viewport must carry 0x20000, the bit
+        // AutoCAD (and the reader) take as "off". A viewport that is only
+        // missing 0x8000 ("currently always enabled") reads back as on.
+        let off_bit = if e.status.is_on { 0 } else { 0x20000 };
+        self.writer
+            .write_bit_long(e.status.to_bits() | off_bit | grid_bits);
         // Style Sheet TV 1
         self.writer.write_variable_text(&e.style_sheet);
         // Render Mode RC 281

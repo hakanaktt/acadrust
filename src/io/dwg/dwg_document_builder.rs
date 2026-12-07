@@ -4900,6 +4900,14 @@ impl DwgDocumentBuilder {
                         e.grid_major = data.grid_major;
                     }
                     e.status = ViewportStatusFlags::from_bits(data.status_flags);
+                    // Bit 0x8000 is only "currently always enabled", which some
+                    // writers leave clear (AutoCAD keeps such a value when it
+                    // saves the drawing); only 0x20000 turns the viewport off.
+                    // DWG has no group 68 to fall back on, as the DXF reader
+                    // does, so a viewport not explicitly off is on.
+                    if !e.status.is_off {
+                        e.status.is_on = true;
+                    }
                     // VIEWPORT grid behavior uses status bits 18..21.
                     e.grid_flags = crate::entities::GridFlags::from_bits(
                         ((data.status_flags >> 18) & 0xf) as i16,
