@@ -532,8 +532,8 @@ fn write_operation(w: &mut DwgMergedWriter, operation: &TinOperation, guid: [u8;
 ///   hard pointer 0, style
 /// texts: "", "", the definitions' names, name, "", ""
 /// ```
-#[allow(clippy::too_many_arguments)]
-/// The surface record (see the module header); `rebuilt` writes the
+///
+/// `rebuilt` writes the
 /// definitions' operation flags the way the application records them
 /// after the rebuild it runs on an edit (see [`write_operation`]).
 #[allow(clippy::too_many_arguments)]
@@ -846,12 +846,6 @@ pub fn add_tin_surface_with_crossing(doc: &mut CadDocument, props: &SurfacePrope
     add_surface(doc, props, definitions, auto_rebuild, &[], crossing)
 }
 
-/// Adds a static TIN surface that keeps a copy of `source`'s
-/// triangulation: one snapshot definition (kind 40, value 0) whose
-/// snapshot and the surface's own triangulation are both the copy, as the
-/// application writes a surface extracted from a corridor surface. The
-/// copy keeps every vertex and every triangle not deleted, the hidden ones
-/// hidden; `source` needs its four bounding corners and a triangle.
 /// Appends a boundary to the definitions of `surface`, a TIN surface
 /// this crate can read and rewrite (the application's surface-editor
 /// edit, which adds the boundary operation and rebuilds the stored mesh).
@@ -1004,6 +998,12 @@ fn update_tin_surface(doc: &mut CadDocument, surface: Handle, operation: TinOper
     write_surface(doc, common, &name, &description, &definitions, auto_rebuild, &tin, &hidden, snapshot.as_ref().map(|(t, h)| (t, h.as_slice())), style, true).map(|_| ())
 }
 
+/// Adds a static TIN surface that keeps a copy of `source`'s
+/// triangulation: one snapshot definition (kind 40, value 0) whose
+/// snapshot and the surface's own triangulation are both the copy, as the
+/// application writes a surface extracted from a corridor surface. The
+/// copy keeps every vertex and every triangle not deleted, the hidden ones
+/// hidden; `source` needs its four bounding corners and a triangle.
 pub fn add_tin_surface_copy(doc: &mut CadDocument, props: &SurfaceProperties, source: &crate::classes::civil::TinSurface) -> Result<Handle, DxfError> {
     // The corners first, as the writer stores them.
     let corners: Vec<usize> = source.corners.iter().map(|c| *c as usize).collect();
