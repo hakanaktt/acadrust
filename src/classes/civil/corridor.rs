@@ -366,6 +366,9 @@ struct Walked {
     outline_lists: Vec<Vec<CorridorBoundary>>,
     /// Per region in corridor order: nodes of each assembly group.
     region_groups: Vec<Vec<usize>>,
+    /// Per region in corridor order: the bit position and form (the 2-bit
+    /// selector, 0 carrying 64 raw bits) of its start and end station.
+    region_stations: Vec<[(usize, u8); 2]>,
     /// Per region: its target entries, each a list of (list, object count)
     /// per target item, `None` for an item that holds no object.
     region_items: Vec<Vec<Vec<Option<(usize, usize, bool)>>>>,
@@ -935,6 +938,27 @@ pub(super) fn definition(data: &[u8], start: usize, end: usize, strings: &[Strin
     Some(w.definition)
 }
 
+/// Where a region's stations sit in the record: the bit position and form
+/// (the 2-bit selector; 0 carries 64 raw bits) of each region's start and
+/// end station, in corridor order.
+pub(super) struct RegionStations {
+    /// The record holds no built station (the update writer's form).
+    pub unbuilt: bool,
+    /// The regions are locked to their alignments' geometry: a station
+    /// follows the alignment's anchors, not the record's word.
+    pub geometry_lock: bool,
+    /// `(bit position, selector form)` of the start and the end station
+    /// per region.
+    pub stations: Vec<[(usize, u8); 2]>,
+}
+
+/// Reads a corridor record for its region-station positions (the update
+/// writer's map). `None` for a record that gives no definition.
+pub(super) fn region_stations(data: &[u8], start: usize, end: usize) -> Option<RegionStations> {
+    let w = walk(&mut Bits::new(data, start, end))?;
+    Some(RegionStations { unbuilt: w.unbuilt, geometry_lock: w.definition.geometry_lock, stations: w.region_stations })
+}
+
 /// The corridor-wide point codes that have feature lines: the texts
 /// after the name, the description and one text per text key.
 pub(super) fn point_codes(data: &[u8], start: usize, end: usize, strings: &[String]) -> Option<Vec<String>> {
@@ -976,12 +1000,23 @@ fn region(bits: &mut Bits, guids: bool, words: Option<u32>, lead: bool, w: &mut 
     *text_slots = text_slots.checked_add(4 + assembly_group_texts(&groups))?;
     w.region_groups.push(groups);
     let mut ends = [0.0; 2];
-    for end in &mut ends {
+    let mut ats = [(0usize, 0u8); 2];
+    for (end, at) in ends.iter_mut().zip(&mut ats) {
         if guids {
             bits.skip(128)?;
         }
-        *end = bits.bit_double()?;
+        // The form of the double (see [`Bits::bit_double`]), kept for the
+        // update writer's map.
+        let form = bits.bits_value(2)?;
+        *at = (bits.pos - 2, form);
+        *end = match form {
+            0 => bits.raw_double()?,
+            1 => 1.0,
+            2 => 0.0,
+            _ => return None,
+        };
     }
+    w.region_stations.push(ats);
     bits.skip(2)?;
     let mut f = RegionFrequency { along_tangents: bits.bit_double()?, along_curves: bits.bit_double()?, ..RegionFrequency::default() };
     let flags = bits.bit_long()?;

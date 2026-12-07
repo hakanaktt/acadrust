@@ -62,7 +62,7 @@ pub use alignment_labels::{add_alignment_label_group, AlignmentGroupLabel, Align
 pub use valignment_labels::{add_valignment_curve_label_group, CurveKind, CurveLabelGroup, ClassRun, default_class_run};
 pub use general_segment_labels::{add_general_segment_label, GeneralSegmentPosition};
 pub use valignment_station_labels::{add_valignment_station_label_group, StationLabelGroup, StationLabelGroupKind};
-pub use corridor::{add_corridor, add_corridor_with};
+pub use corridor::{add_corridor, add_corridor_with, set_corridor_region_stations};
 pub use intersection::{add_intersection, add_intersection_with, add_intersection_with_curb_returns, IntersectionOffsets, CURB_RETURN_MARGIN, add_intersection_with_curb_return_profiles, CurbReturnProfiles};
 pub use network::{add_pipe, add_pipe_network, add_pipe_of_family, add_structure, add_structure_of_family, connect_pipe, set_network_part_name, network_part_families, add_pipe_of_size, network_pipe_sizes};
 pub use network_structure_sizes::{add_structure_of_size, network_structure_size_fields, StructureSizeChoice};
