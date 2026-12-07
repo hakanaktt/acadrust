@@ -17,8 +17,7 @@ use acadrust::types::{DxfVersion, Handle, Vector3};
 use acadrust::{CadDocument, DwgReader, DwgWriter};
 use std::io::Cursor;
 
-const FIXTURE: &[u8] =
-    include_bytes!("fixtures/viewport-status-flags/viewport-status-flags.dwg");
+const FIXTURE: &[u8] = include_bytes!("fixtures/viewport-status-flags/viewport-status-flags.dwg");
 
 fn fixture_viewport(handle: u64) -> Viewport {
     let doc = DwgReader::from_stream(Cursor::new(FIXTURE.to_vec()))
@@ -86,7 +85,10 @@ fn off_viewports_stay_off_through_dwg() {
             let Some(EntityType::Viewport(vp)) = back.get_entity(handle) else {
                 panic!("viewport lost");
             };
-            assert!(!vp.is_on(), "{version:?}: off viewport {handle:?} read as on");
+            assert!(
+                !vp.is_on(),
+                "{version:?}: off viewport {handle:?} read as on"
+            );
         }
     }
 }
