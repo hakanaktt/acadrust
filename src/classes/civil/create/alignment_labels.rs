@@ -124,6 +124,10 @@ pub enum LabelOverrideValue {
     Point([f64; 3]),
     /// Types 13 and 25: a BL.
     Long(u32),
+    /// Type 24: the label's overridden text (the string the record
+    /// stores, its property ids numeric and its trailing zero included,
+    /// as the crate's own reader surfaces it).
+    Text(String),
     /// Type 16: the property names a reference; no value.
     None,
 }
@@ -135,6 +139,7 @@ impl LabelOverrideValue {
             Self::Byte(_) => 3,
             Self::Point(_) => 9,
             Self::Long(_) => 13,
+            Self::Text(_) => 24,
             Self::None => 16,
         }
     }
@@ -250,6 +255,14 @@ fn override_property(w: &mut crate::io::dwg::dwg_stream_writers::merged_writer::
             }
         }
         LabelOverrideValue::Long(v) => w.write_bit_long(*v as i32),
+        LabelOverrideValue::Text(text) => {
+            let units: Vec<u16> = text.encode_utf16().collect();
+            w.write_bit_long((units.len() * 2) as i32);
+            for u in units {
+                w.write_byte(u as u8);
+                w.write_byte((u >> 8) as u8);
+            }
+        }
         LabelOverrideValue::None => {}
     }
     bits(w, if last { "010" } else { "000" });
@@ -276,7 +289,7 @@ pub fn add_alignment_label_group(
     }
     let layer = layer.unwrap_or("0");
     let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
-    let (range_bits, range_start, range_end) = group.range;
+    let (range_bits, _, _) = group.range;
     if range_bits > 7 || group.labels.is_empty() {
         return Err(invalid("alignment label group out of the recorded form"));
     }
@@ -368,23 +381,7 @@ pub fn add_alignment_label_group(
             for d in &group.doubles {
                 w.write_bit_double(*d);
             }
-            // The range: 3 flag bits, start, end.
-            bits(w, &format!("{range_bits:03b}"));
-            w.write_bit_double(range_start);
-            w.write_bit_double(range_end);
-            // The kind's tail: a station increment, or the kinds (each a
-            // full 32-bit long, as the samples write them).
-            if let Some(inc) = group.increment {
-                w.write_bit_double(inc);
-            } else {
-                w.write_bit_long(group.point_kinds.len() as i32);
-                for k in &group.point_kinds {
-                    // The samples write each kind as a full BL (mode 00,
-                    // 32 raw bits) even for one-digit kinds.
-                    w.write_2bits(0);
-                    w.write_raw_long(*k as i32);
-                }
-            }
+            write_class_run(w, group.range, group.increment, &group.point_kinds);
             // Close: B, BS 0x04BE.
             w.write_bit(false);
             w.write_bit_short(0x04BE);
@@ -392,6 +389,40 @@ pub fn add_alignment_label_group(
         Body { refs, strings },
     )?;
     Ok(handle)
+}
+
+/// The class run after the shared settings: the band range (3 flag bits,
+/// start, end) and the kind's tail — a station increment, or the kinds
+/// (each a full 32-bit long, as the samples write them). Shared by the
+/// create writer and the update writer's residual builder.
+fn write_class_run(w: &mut crate::io::dwg::dwg_stream_writers::merged_writer::DwgMergedWriter, range: (u32, f64, f64), increment: Option<f64>, point_kinds: &[u32]) {
+    let (range_bits, range_start, range_end) = range;
+    bits(w, &format!("{range_bits:03b}"));
+    w.write_bit_double(range_start);
+    w.write_bit_double(range_end);
+    if let Some(inc) = increment {
+        w.write_bit_double(inc);
+    } else {
+        w.write_bit_long(point_kinds.len() as i32);
+        for k in point_kinds {
+            // The samples write each kind as a full BL (mode 00,
+            // 32 raw bits) even for one-digit kinds.
+            w.write_2bits(0);
+            w.write_raw_long(*k as i32);
+        }
+    }
+}
+
+/// The class run (see [`write_class_run`]) as a residual bit run: the
+/// bytes and the exact bit count.
+fn run_bits(range: (u32, f64, f64), increment: Option<f64>, point_kinds: &[u32]) -> (Vec<u8>, usize) {
+    let mut w = crate::io::dwg::dwg_stream_writers::merged_writer::DwgMergedWriter::new(
+        crate::io::dwg::DwgVersion::AC24,
+        crate::types::DxfVersion::AC1032,
+    );
+    write_class_run(&mut w, range, increment, point_kinds);
+    let nbits = w.main().position_in_bits() as usize;
+    (w.main().to_bytes_snapshot(), nbits)
 }
 
 /// The dxf name of the entity at `handle`, when it is an Arch entity.
@@ -404,6 +435,273 @@ fn arch_of(doc: &CadDocument, handle: Handle) -> Option<String> {
         _ => None,
     }
 }
+
+// ---- The update writer ----
+//
+// An existing group's labels are edited in place (the application's label
+// toggles, text overrides, drags, increment and range): the record is read
+// losslessly, qualified by a bit-for-bit re-encode, and rewritten with the
+// typed labels — the record's own header words, settings keys, stagger and
+// texts carried, the references rebuilt per label from the record's own
+// alignment and style pointers. The 2026-12-07 Civil 3D 2027 captures
+// (the staged-edit ladder under C:\Temp\labeltext) show the application's
+// edited form of these records is exactly the form this file writes: a
+// label's edits are override blocks in the label's own property set (C0
+// 0C) — a visibility toggle property (id 0x0C, a byte), a text override
+// (id 0x2C, type 24, the text with numeric property ids and its trailing
+// zero) beside an id 0x2A byte, a drag (id 0x02, a type 9 offset) — each
+// block `words (0, 0), 2 bits 00, RC 8 x property count`; an increment or
+// range change re-lays the rows (the marks kept at the range's own ends)
+// and writes the residual's range words and increment.
+
+/// One label of an update: its keys with their values, in stored order,
+/// the key ids it lists, and its overrides — each override's blocks, each
+/// block's properties (the application records one override per edited
+/// label, whose blocks are its edited states).
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct AlignmentUpdateLabel {
+    pub keys: Vec<(u32, LabelKeyValue)>,
+    /// The key ids the label lists; the group's kind gives the sample
+    /// order when empty.
+    pub ids: Vec<u32>,
+    /// The label's overrides: override → blocks → properties.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub overrides: Vec<Vec<Vec<LabelOverrideProperty>>>,
+}
+
+/// An alignment label group's update, by its fields (the same fields as
+/// [`AlignmentLabelGroup`], with the labels' overrides in the record's
+/// own override → blocks → properties shape).
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct AlignmentLabelGroupUpdate {
+    /// Which labels the group places — the record's own kind must match.
+    pub kind: AlignmentLabelGroupKind,
+    /// The labels, in stored order.
+    pub labels: Vec<AlignmentUpdateLabel>,
+    /// The two words of the settings block (`69, 1` in the samples).
+    pub words: (u32, u32),
+    /// The five doubles of the settings block (text heights as fractions
+    /// of the drawing scale in the samples). The third sits where the
+    /// recorded settings' stagger reads and must be 0.0 (the recorded
+    /// stagger is 0); the record's own stagger is carried.
+    pub doubles: [f64; 5],
+    /// The band range: flag bits, start station, end station (`7, 0, 0`
+    /// — an automatic range — in the samples; a fixed range is the
+    /// application's `SetRange` edit).
+    pub range: (u32, f64, f64),
+    /// The station increment (station and minor station groups only).
+    pub increment: Option<f64>,
+    /// The geometry point kinds (geometry point groups only), each a full
+    /// word as the samples write them (`0x0100 | kind`).
+    pub point_kinds: Vec<u32>,
+}
+
+/// The update's label set as the record's own lossless labels (the
+/// create form's constant node head; one block per input block, in the
+/// create form's constant block shape `words (0, 0), 2 bits 00,
+/// RC 8 x property count` — the shape the application records).
+fn labels_in(kind: AlignmentLabelGroupKind, labels: &[AlignmentUpdateLabel]) -> Vec<crate::classes::civil::LabelGroupLabel> {
+    let flag = kind.label_flag();
+    let default_ids = kind.label_ids();
+    labels
+        .iter()
+        .map(|label| crate::classes::civil::LabelGroupLabel {
+            node: crate::classes::civil::LabelNode {
+                keys: label
+                    .keys
+                    .iter()
+                    .map(|(k, v)| {
+                        (
+                            *k,
+                            match v {
+                                LabelKeyValue::Double(v) => super::super::alignment::KeyValue::Double(*v),
+                                LabelKeyValue::Long(v) => super::super::alignment::KeyValue::Long(*v as i32),
+                                LabelKeyValue::Byte(v) => super::super::alignment::KeyValue::Byte(*v),
+                            },
+                        )
+                    })
+                    .collect(),
+                head: (0b00, 1, flag),
+                ids: if label.ids.is_empty() { default_ids.to_vec() } else { label.ids.clone() },
+                nested: Vec::new(),
+            },
+            overrides: label
+                .overrides
+                .iter()
+                .map(|blocks| crate::classes::civil::LabelOverride {
+                    blocks: blocks
+                        .iter()
+                        .map(|properties| crate::classes::civil::LabelOverrideBlock {
+                            words: (0, 0),
+                            bits: 0b00,
+                            rc: (properties.len() * 8) as u8,
+                            properties: properties
+                                .iter()
+                                .map(|p| crate::classes::civil::LabelProperty {
+                                    id: p.id,
+                                    set: p.set,
+                                    value: match &p.value {
+                                        LabelOverrideValue::Double(v) => crate::classes::civil::LabelValue::Double(*v),
+                                        LabelOverrideValue::Byte(v) => crate::classes::civil::LabelValue::Byte(*v),
+                                        LabelOverrideValue::Point(v) => crate::classes::civil::LabelValue::Offset(*v),
+                                        LabelOverrideValue::Long(v) => crate::classes::civil::LabelValue::Long(*v),
+                                        LabelOverrideValue::Text(t) => crate::classes::civil::LabelValue::Text(t.clone()),
+                                        LabelOverrideValue::None => crate::classes::civil::LabelValue::Ref,
+                                    },
+                                })
+                                .collect(),
+                        })
+                        .collect(),
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+/// Whether the record's bits re-encode from `record` exactly (the update
+/// writer's qualification: an edited record is written only over a record
+/// this crate reproduces bit for bit).
+fn reencodes(data: &[u8], record: &crate::classes::civil::LabelGroupRecord, start: usize, end: usize) -> bool {
+    let out = record.encoded();
+    let nbits = end - start;
+    out.len() * 8 >= nbits
+        && (0..nbits).all(|i| (out[i / 8] >> (7 - i % 8)) & 1 == (data[(start + i) / 8] >> (7 - (start + i) % 8)) & 1)
+}
+
+/// Rewrites the labels of an existing alignment label group (`group`, a
+/// station, minor station or geometry point group) with `update` — the
+/// application's edits of such a group: which labels the group places
+/// (the rows), each label's overrides (a visibility toggle, a text
+/// override, a drag — the properties the 2026-12-07 captures record),
+/// the settings' words and doubles, the band range and the kind's tail
+/// (the increment, or the geometry point kinds).
+///
+/// The record is qualified first: it must decode losslessly and re-encode
+/// bit for bit, its class run must be the kind's own (a station group's
+/// range and increment, a geometry point group's kinds), its settings
+/// must name the kind's label set, and its reference list must be a label
+/// group's. The rewrite keeps the record's own header words, residual tag
+/// bytes, settings keys, stagger and class texts, and its handle, owner,
+/// layer, graphic data — the alignment and label style the record already
+/// names (the references rebuilt one per label from them, a minor station
+/// group's sibling tail carried when the record holds one). Only the
+/// labels, the mapped settings and the kind's tail are written from
+/// `update`.
+///
+/// Refused, by name: a `group` that is not an alignment label group; an
+/// update whose [`AlignmentLabelGroupKind`] does not match the record's;
+/// a record that is not one this crate reads or does not re-encode bit
+/// for bit; a class run that is not the kind's form; settings that do not
+/// name the kind's label set; a reference list that is not a label
+/// group's; and every out-of-form input of the create writer (an empty
+/// label list, a range wider than 3 bits, a tail that does not match the
+/// kind, and a third settings double other than 0.0 — it sits where the
+/// recorded settings' stagger reads, and the recorded form's stagger is
+/// 0).
+pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &AlignmentLabelGroupUpdate) -> Result<(), DxfError> {
+    // The typed input's form (the create writer's checks, plus the one
+    // field the shared settings grammar carries where the create form
+    // writes a double).
+    if update.labels.is_empty() {
+        return Err(invalid("the update carries no labels"));
+    }
+    if update.range.0 > 7 {
+        return Err(invalid("alignment label group out of the recorded form"));
+    }
+    let tailed = match update.kind {
+        AlignmentLabelGroupKind::GeomPoint => update.increment.is_none(),
+        _ => update.increment.is_some() && update.point_kinds.is_empty(),
+    };
+    if !tailed {
+        return Err(invalid("the label group's kind does not match its tail"));
+    }
+    if update.doubles[2] != 0.0 {
+        return Err(invalid("the settings' third double sits where the recorded settings' stagger reads (only 0.0 is the recorded form)"));
+    }
+    // The record as it is.
+    let (common, refs, strings, mut record) = {
+        let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(group) else {
+            return Err(invalid("the label group was not found"));
+        };
+        let crate::entities::ExtendedEntityData::Arch(a) = &x.data else {
+            return Err(invalid("the record is not an alignment label group"));
+        };
+        let kind = match a.dxf_name.as_str() {
+            "AECC_ALIGNMENT_STATION_LABEL_GROUP" => AlignmentLabelGroupKind::Station,
+            "AECC_ALIGNMENT_MINOR_STATION_LABEL_GROUP" => AlignmentLabelGroupKind::MinorStation,
+            "AECC_ALIGNMENT_GEOMPOINT_LABEL_GROUP" => AlignmentLabelGroupKind::GeomPoint,
+            _ => return Err(invalid("the record is not an alignment label group")),
+        };
+        if update.kind != kind {
+            return Err(invalid("the update's kind does not match the record's"));
+        }
+        let data = a.raw_dwg_data.clone().unwrap_or_default();
+        let Some((record, start, end)) = a.label_group_record_at() else {
+            return Err(invalid("the label group's record is not one this crate reads"));
+        };
+        if !reencodes(&data, &record, start, end) {
+            return Err(invalid("the record does not re-encode bit for bit"));
+        }
+        let ok_run = match kind {
+            AlignmentLabelGroupKind::GeomPoint => super::super::labels::group_point_kinds(&data, start, end).is_some(),
+            _ => super::super::labels::group_stations(&data, start, end).is_some(),
+        };
+        if !ok_run {
+            return Err(invalid("the record's class run is not the kind's form"));
+        }
+        if record.settings.keys.len() != 1 || record.settings.keys[0] != (kind.set_key(), super::super::alignment::KeyValue::None) {
+            return Err(invalid("the record's settings do not name the kind's label set"));
+        }
+        // The reference list: soft 0, soft 0, the alignment (soft), the
+        // label style (hard), one alignment pointer per label (hard), and
+        // a minor station group's sibling tail (hard) when the record
+        // holds one.
+        let refs = a.typed_handles();
+        let n = record.labels.len();
+        let tail = match kind {
+            AlignmentLabelGroupKind::MinorStation if refs.len() == 5 + n => 1,
+            _ if refs.len() == 4 + n => 0,
+            _ => return Err(invalid("the record's reference list is not a label group's")),
+        };
+        if refs[0].1 != 4 || refs[1].1 != 4 || refs[2].1 != 4 || refs[3].1 != 5 || !refs[4..4 + n].iter().all(|r| r.1 == 5) {
+            return Err(invalid("the record's reference list is not a label group's"));
+        }
+        if tail == 1 && refs[4 + n].1 != 5 {
+            return Err(invalid("the record's reference list is not a label group's"));
+        }
+        (x.common.clone(), refs, a.decode().strings, record)
+    };
+    // The record's own references: the alignment (third) and the label
+    // style (fourth), one alignment pointer per label, the sibling tail
+    // carried when the record holds one.
+    let alignment = refs[2].0;
+    let style = refs[3].0;
+    let mut new_refs = vec![soft_pointer(0), soft_pointer(0), soft_pointer(alignment), hard_pointer(style)];
+    for _ in &update.labels {
+        new_refs.push(hard_pointer(alignment));
+    }
+    let n_old = record.labels.len();
+    if update.kind == AlignmentLabelGroupKind::MinorStation && refs.len() == 5 + n_old {
+        new_refs.push(hard_pointer(refs[4 + n_old].0));
+    }
+    // The mapped parts from the typed input; the record's own header
+    // words, keys and stagger carry.
+    record.labels = labels_in(update.kind, &update.labels);
+    record.settings.words = (update.words.0, update.words.1);
+    record.settings.doubles = [update.doubles[0], update.doubles[1], update.doubles[3], update.doubles[4]];
+    record.residual_bits = run_bits(update.range, update.increment, &update.point_kinds).1;
+    let (residual, residual_bits) = run_bits(update.range, update.increment, &update.point_kinds);
+    record.residual = residual;
+    record.residual_bits = residual_bits;
+    put_entity(doc, update.kind.dxf(), common, |w| {
+        super::super::labels::write_record(w, &record);
+    }, Body { refs: new_refs, strings })?;
+    Ok(())
+}
+
+
 
 #[cfg(test)]
 mod tests {
@@ -647,5 +945,370 @@ mod tests {
         let mut group = align2_station();
         group.labels.clear();
         assert!(add_alignment_label_group(&mut doc, al, style, None, &group).is_err());
+    }
+
+    // ---- the update writer ----
+
+    use crate::classes::civil::{LabelGroupRecord, LabelValue};
+
+    /// The typed update equivalent of a decoded record: its labels, its
+    /// settings words and doubles (the shared grammar's stagger where the
+    /// create form's third double sits), with the class run's typed
+    /// fields given (the range, the increment or the point kinds).
+    fn update_of(record: &LabelGroupRecord, kind: AlignmentLabelGroupKind, range: (u32, f64, f64), increment: Option<f64>, point_kinds: &[u32]) -> AlignmentLabelGroupUpdate {
+        AlignmentLabelGroupUpdate {
+            kind,
+            labels: labels_of(record),
+            words: record.settings.words,
+            doubles: [record.settings.doubles[0], record.settings.doubles[1], 0.0, record.settings.doubles[2], record.settings.doubles[3]],
+            range,
+            increment,
+            point_kinds: point_kinds.to_vec(),
+        }
+    }
+
+    /// A decoded record's labels as typed update labels.
+    fn labels_of(record: &LabelGroupRecord) -> Vec<AlignmentUpdateLabel> {        record
+            .labels
+            .iter()
+            .map(|l| AlignmentUpdateLabel {
+                keys: l
+                    .node
+                    .keys
+                    .iter()
+                    .map(|(k, v)| {
+                        (
+                            *k,
+                            match v {
+                                crate::classes::civil::KeyValue::Double(v) => LabelKeyValue::Double(*v),
+                                crate::classes::civil::KeyValue::Long(v) => LabelKeyValue::Long(*v as u32),
+                                crate::classes::civil::KeyValue::Byte(v) => LabelKeyValue::Byte(*v),
+                                other => panic!("key not in the typed form: {other:?}"),
+                            },
+                        )
+                    })
+                    .collect(),
+                ids: l.node.ids.clone(),
+                overrides: l
+                    .overrides
+                    .iter()
+                    .map(|o| {
+                        o.blocks
+                            .iter()
+                            .map(|b| b.properties.iter().map(prop_of).collect::<Vec<_>>())
+                            .collect::<Vec<_>>()
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
+    /// A decoded override property as a typed one.
+    fn prop_of(p: &crate::classes::civil::LabelProperty) -> LabelOverrideProperty {
+        LabelOverrideProperty {
+            id: p.id,
+            set: p.set,
+            value: match &p.value {
+                LabelValue::Double(v) => LabelOverrideValue::Double(*v),
+                LabelValue::Byte(v) | LabelValue::Byte26(v) => LabelOverrideValue::Byte(*v),
+                LabelValue::Point(v) | LabelValue::Offset(v) => LabelOverrideValue::Point(*v),
+                LabelValue::Long(v) | LabelValue::Long25(v) => LabelOverrideValue::Long(*v),
+                LabelValue::Text(t) => LabelOverrideValue::Text(t.clone()),
+                LabelValue::Ref => LabelOverrideValue::None,
+            },
+        }
+    }
+
+    /// A zero-change update of a crate-written group reproduces the
+    /// record bit for bit — the qualification the update writer demands
+    /// of application records, holding for this crate's own.
+    #[test]
+    fn a_zero_change_update_reproduces_the_record_bit_for_bit() {
+        let mut doc = drawing();
+        let al = add_alignment(&mut doc, "AL-Z", &[Vector2::new(0.0, 0.0), Vector2::new(1400.0, 0.0)], None).unwrap();
+        let style = crate::classes::civil::add_point_label_style(&mut doc, "GROUP LABEL", |_| {}).unwrap();
+        let group = align2_station();
+        let h = add_alignment_label_group(&mut doc, al, style, None, &group).unwrap();
+        let (record, start, end) = entity(&doc, h).label_group_record_at().unwrap();
+        let before = entity(&doc, h).raw_dwg_data.clone().unwrap();
+        let update = update_of(&record, AlignmentLabelGroupKind::Station, group.range, group.increment, &[]);
+        set_alignment_label_group(&mut doc, h, &update).unwrap();
+        let (after, start2, end2) = entity(&doc, h).label_group_record_at().unwrap();
+        assert_eq!((start, end), (start2, end2));
+        assert_eq!(record, after);
+        assert_eq!(before, entity(&doc, h).raw_dwg_data.clone().unwrap());
+    }
+
+    /// A zero-change update qualifies a record read back from a file and
+    /// leaves it byte for byte.
+    #[test]
+    fn a_zero_change_update_qualifies_a_round_tripped_record() {
+        let mut doc = drawing();
+        let al = add_alignment(&mut doc, "AL-Q", &[Vector2::new(0.0, 0.0), Vector2::new(1400.0, 0.0)], None).unwrap();
+        let style = crate::classes::civil::add_point_label_style(&mut doc, "GROUP LABEL", |_| {}).unwrap();
+        let group = align2_minor();
+        let hs = add_alignment_label_group(&mut doc, al, style, None, &align2_station()).unwrap();
+        let h = add_alignment_label_group(&mut doc, al, style, None, &group).unwrap();
+        let back = roundtrip(&doc, "update_qualify");
+        let (record, start, end) = entity(&back, h).label_group_record_at().unwrap();
+        let before = entity(&back, h).raw_dwg_data.clone().unwrap();
+        let mut back = back;
+        let update = update_of(&record, AlignmentLabelGroupKind::MinorStation, group.range, group.increment, &[]);
+        set_alignment_label_group(&mut back, h, &update).unwrap();
+        let (after, start2, end2) = entity(&back, h).label_group_record_at().unwrap();
+        assert_eq!((start, end), (start2, end2));
+        assert_eq!(record, after);
+        assert_eq!(before, entity(&back, h).raw_dwg_data.clone().unwrap());
+        // The sibling tail carried (the minor group's last reference).
+        let refs = |d: &CadDocument, k: Handle| entity(d, k).typed_handles();
+        assert_eq!(refs(&back, h).len(), 4 + group.labels.len() + 1);
+        assert_eq!(refs(&back, h).last().unwrap().0, hs.value());
+    }
+
+    /// An update re-lays rows and writes overrides in place: the stations,
+    /// the dragged offset and the text override read back as given, the
+    /// references follow the label count, and a file roundtrip keeps them.
+    #[test]
+    fn an_update_re_lays_rows_and_writes_overrides() {
+        let mut doc = drawing();
+        let al = add_alignment(&mut doc, "AL-U", &[Vector2::new(0.0, 0.0), Vector2::new(1400.0, 0.0)], None).unwrap();
+        let style = crate::classes::civil::add_point_label_style(&mut doc, "GROUP LABEL", |_| {}).unwrap();
+        let h = add_alignment_label_group(&mut doc, al, style, None, &align2_station()).unwrap();
+        // Five stations every 200, the second dragged, the third's text
+        // overridden (the recorded form: the property ids numeric, the
+        // trailing zero carried).
+        let row = |station: f64| AlignmentUpdateLabel {
+            keys: vec![(0x0200_D61F, LabelKeyValue::Double(200.0)), (0x0200_D020, LabelKeyValue::Double(station))],
+            ids: vec![0x0200_D020, 0x0300_D622, 0x0300_D623],
+            overrides: Vec::new(),
+        };
+        let mut labels: Vec<AlignmentUpdateLabel> = (1..=5).map(|i| row(i as f64 * 200.0)).collect();
+        labels[1].overrides = vec![vec![vec![LabelOverrideProperty { id: 0x02, set: 0x0CC0, value: LabelOverrideValue::Point([3.0, -2.0, 0.0]) }]]];
+        labels[2].overrides = vec![vec![vec![LabelOverrideProperty { id: 0x2C, set: 0x0CC0, value: LabelOverrideValue::Text("OVR <[3148]>".to_owned()) }]]];
+        let update = AlignmentLabelGroupUpdate {
+            kind: AlignmentLabelGroupKind::Station,
+            labels,
+            words: (69, 1),
+            doubles: align2_station().doubles,
+            range: (7, 0.0, 0.0),
+            increment: Some(200.0),
+            point_kinds: Vec::new(),
+        };
+        set_alignment_label_group(&mut doc, h, &update).unwrap();
+        let e = entity(&doc, h);
+        assert_eq!(e.label_stations(), (1..=5).map(|i| i as f64 * 200.0).collect::<Vec<_>>());
+        assert_eq!(e.label_dragged_offsets()[1].map(|d| (d.x, d.y)), Some((3.0, -2.0)));
+        let refs = e.typed_handles();
+        assert_eq!(refs.len(), 4 + 5);
+        assert!(refs[4..].iter().all(|r| *r == (al.value(), 5)));
+        let back = roundtrip(&doc, "update_edit");
+        let e = entity(&back, h);
+        assert_eq!(e.label_stations(), (1..=5).map(|i| i as f64 * 200.0).collect::<Vec<_>>());
+        assert_eq!(e.label_dragged_offsets()[1].map(|d| (d.x, d.y)), Some((3.0, -2.0)));
+        assert_eq!(e.label_dragged_offsets()[2], None);
+    }
+
+    /// The named refusals of the update writer.
+    #[test]
+    fn updates_out_of_form_are_refused_by_name() {
+        let mut doc = drawing();
+        let al = add_alignment(&mut doc, "AL-RU", &[Vector2::new(0.0, 0.0), Vector2::new(1400.0, 0.0)], None).unwrap();
+        let style = crate::classes::civil::add_point_label_style(&mut doc, "GROUP LABEL", |_| {}).unwrap();
+        let h = add_alignment_label_group(&mut doc, al, style, None, &align2_station()).unwrap();
+        let (record, _, _) = entity(&doc, h).label_group_record_at().unwrap();
+        let good = update_of(&record, AlignmentLabelGroupKind::Station, (7, 0.0, 0.0), Some(100.0), &[]);
+        // the update's kind does not match the record's
+        let mut u = good.clone();
+        u.kind = AlignmentLabelGroupKind::MinorStation;
+        assert!(set_alignment_label_group(&mut doc, h, &u).is_err());
+        // an empty label list, a range wider than 3 bits, a tail that does
+        // not match the kind, a third settings double other than 0.0
+        let mut u = good.clone();
+        u.labels.clear();
+        assert!(set_alignment_label_group(&mut doc, h, &u).is_err());
+        let mut u = good.clone();
+        u.range = (8, 0.0, 0.0);
+        assert!(set_alignment_label_group(&mut doc, h, &u).is_err());
+        let mut u = good.clone();
+        u.increment = None;
+        assert!(set_alignment_label_group(&mut doc, h, &u).is_err());
+        let mut u = good.clone();
+        u.doubles[2] = 0.5;
+        assert!(set_alignment_label_group(&mut doc, h, &u).is_err());
+        // a group handle that is not an alignment label group
+        assert!(set_alignment_label_group(&mut doc, al, &good).is_err());
+        assert!(set_alignment_label_group(&mut doc, Handle::new(0xDEAD), &good).is_err());
+        // a record that does not re-encode bit for bit (a corrupted class
+        // body bit)
+        let (_, start, _) = entity(&doc, h).label_group_record_at().unwrap();
+        let bit = start + 300;
+        let broken = {
+            let raw = match doc.get_entity(h) {
+                Some(crate::entities::EntityType::Extended(x)) => match &x.data {
+                    crate::entities::ExtendedEntityData::Arch(a) => a.raw_dwg_data.clone().unwrap(),
+                    _ => panic!("not arch"),
+                },
+                _ => panic!("missing"),
+            };
+            let mut raw = raw;
+            raw[bit / 8] ^= 1 << (7 - bit % 8);
+            raw
+        };
+        match doc.get_entity_mut(h) {
+            Some(crate::entities::EntityType::Extended(x)) => match &mut x.data {
+                crate::entities::ExtendedEntityData::Arch(a) => a.raw_dwg_data = Some(broken),
+                _ => panic!("not arch"),
+            },
+            _ => panic!("missing"),
+        }
+        let mut u = good.clone();
+        assert!(set_alignment_label_group(&mut doc, h, &u).is_err());
+        // restore, then: settings that do not name the kind's label set,
+        // and a class run that is not the kind's form
+        let mut rewrite = |doc: &mut CadDocument, r: LabelGroupRecord| {
+            let common = match doc.get_entity(h) {
+                Some(crate::entities::EntityType::Extended(x)) => x.common.clone(),
+                _ => panic!("missing"),
+            };
+            put_entity(doc, "AECC_ALIGNMENT_STATION_LABEL_GROUP", common, |w| super::super::super::labels::write_record(w, &r), Body { refs: vec![], strings: vec![] }).unwrap();
+        };
+        let mut u = good.clone();
+        u.labels = labels_of(&record);
+        let mut r = record.clone();
+        r.settings.keys[0].0 = 0x0F00_B409;
+        rewrite(&mut doc, r);
+        assert!(set_alignment_label_group(&mut doc, h, &u).is_err());
+        let mut r = record.clone();
+        r.residual.push(0);
+        r.residual_bits += 8;
+        rewrite(&mut doc, r);
+        assert!(set_alignment_label_group(&mut doc, h, &u).is_err());
+    }
+
+    /// The captured application records (the LABELTEXT_CAP_DIR ladder:
+    /// stage1's four groups and the five edited forms of its station
+    /// group 0x1043) decode and re-encode bit for bit, and the one-edit
+    /// updates equal the application's own edited records — every decoded
+    /// field, bit for bit. Skipped without the captures.
+    #[test]
+    fn captured_application_records_update_to_the_application_edited_records() {
+        let Some(dir) = std::env::var_os("LABELTEXT_CAP_DIR").map(std::path::PathBuf::from) else { return };
+        let open = |name: &str| {
+            crate::io::dwg::DwgReader::from_file(dir.join(name)).unwrap().read().unwrap()
+        };
+        let group = |doc: &CadDocument, handle: u64| {
+            doc.entities()
+                .find_map(|e| match e {
+                    crate::entities::EntityType::Extended(x) if x.common.handle.value() == handle => match &x.data {
+                        crate::entities::ExtendedEntityData::Arch(a) => Some(a.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .unwrap()
+        };
+        // (1) every captured application record decodes and re-encodes
+        // bit for bit.
+        for name in ["stage1.dwg", "stage2off.dwg", "stage2on.dwg", "stage3text.dwg", "stage4inc.dwg", "stage5range.dwg", "stage6drag.dwg"] {
+            let doc = open(name);
+            for h in [0x1043u64, 0x1044, 0x1047, 0x1048] {
+                let a = group(&doc, h);
+                let (record, start, end) = a.label_group_record_at().unwrap_or_else(|| panic!("{name} {h:#x} does not decode"));
+                let data = a.raw_dwg_data.clone().unwrap();
+                assert!(
+                    (0..end - start).all(|i| (record.encoded()[i / 8] >> (7 - i % 8)) & 1 == (data[(start + i) / 8] >> (7 - (start + i) % 8)) & 1),
+                    "{name} {h:#x} does not re-encode bit for bit"
+                );
+            }
+        }
+        // (2) one-edit updates equal the application's edited records.
+        let handle_of = |doc: &CadDocument, handle: u64| {
+            doc.entities()
+                .find_map(|e| match e {
+                    crate::entities::EntityType::Extended(x) if x.common.handle.value() == handle => Some(x.common.handle),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let pre_doc = open("stage1.dwg");
+        let hp = handle_of(&pre_doc, 0x1043);
+        let (pre, _, _) = group(&pre_doc, 0x1043).label_group_record_at().unwrap();
+        let toggle = |vis: u8| {
+            let mut u = update_of(&pre, AlignmentLabelGroupKind::Station, (7, 0.0, 0.0), Some(20.0), &[]);
+            u.labels[3].overrides = vec![vec![vec![LabelOverrideProperty { id: 0x0C, set: 0x0CC0, value: LabelOverrideValue::Byte(vis) }]]];
+            u
+        };
+        // The visibility toggle: the application's record is this record
+        // with the one override block — every decoded field equal.
+        let mut doc = open("stage1.dwg");
+        let h = handle_of(&doc, 0x1043);
+        set_alignment_label_group(&mut doc, h, &toggle(0)).unwrap();
+        let (got, _, _) = group(&doc, 0x1043).label_group_record_at().unwrap();
+        let (want, _, _) = group(&open("stage2off.dwg"), 0x1043).label_group_record_at().unwrap();
+        assert_eq!(got, want, "the visibility toggle's record");
+        // The text override: a second block in the same override, the
+        // text as recorded (property ids numeric, trailing zero carried).
+        let mut doc = open("stage1.dwg");
+        let h = handle_of(&doc, 0x1043);
+        let mut u = toggle(1);
+        u.labels[3].overrides = vec![vec![
+            vec![LabelOverrideProperty { id: 0x0C, set: 0x0CC0, value: LabelOverrideValue::Byte(1) }],
+            vec![
+                LabelOverrideProperty { id: 0x2C, set: 0x0CC0, value: LabelOverrideValue::Text("OVR <[3148(2593|2385|2706)]>\0".to_owned()) },
+                LabelOverrideProperty { id: 0x2A, set: 0x0CC0, value: LabelOverrideValue::Byte(1) },
+            ],
+        ]];
+        set_alignment_label_group(&mut doc, h, &u).unwrap();
+        let (got, _, _) = group(&doc, 0x1043).label_group_record_at().unwrap();
+        let (want, _, _) = group(&open("stage3text.dwg"), 0x1043).label_group_record_at().unwrap();
+        assert_eq!(got, want, "the text override's record");
+        // The increment: the re-laid rows as the application records them
+        // (end mark first) and the new increment in the class run.
+        let station_row = |station: f64| AlignmentUpdateLabel {
+            keys: vec![(0x0200_D61F, LabelKeyValue::Double(100.0)), (0x0200_D020, LabelKeyValue::Double(station))],
+            ids: vec![0x0200_D020, 0x0300_D622, 0x0300_D623],
+            overrides: Vec::new(),
+        };
+        let mut rows = vec![
+            AlignmentUpdateLabel {
+                keys: vec![(0x0200_D61F, LabelKeyValue::Double(100.0)), (0x0300_D623, LabelKeyValue::Byte(1))],
+                ids: vec![0x0200_D020, 0x0300_D622, 0x0300_D623],
+                overrides: Vec::new(),
+            },
+            AlignmentUpdateLabel {
+                keys: vec![(0x0300_D622, LabelKeyValue::Byte(1)), (0x0200_D61F, LabelKeyValue::Double(100.0))],
+                ids: vec![0x0200_D020, 0x0300_D622, 0x0300_D623],
+                overrides: Vec::new(),
+            },
+        ];
+        rows.extend((1..=5u32).map(|i| station_row(i as f64 * 100.0)));
+        let mut doc = open("stage1.dwg");
+        let h = handle_of(&doc, 0x1043);
+        let mut u = update_of(&pre, AlignmentLabelGroupKind::Station, (7, 0.0, 0.0), Some(100.0), &[]);
+        u.labels = rows;
+        set_alignment_label_group(&mut doc, h, &u).unwrap();
+        let (got, _, _) = group(&doc, 0x1043).label_group_record_at().unwrap();
+        let (want, _, _) = group(&open("stage4inc.dwg"), 0x1043).label_group_record_at().unwrap();
+        assert_eq!(got, want, "the increment edit's record");
+        // The fixed range: five station rows, no marks, the range words
+        // in the class run.
+        let mut doc = open("stage1.dwg");
+        let h = handle_of(&doc, 0x1043);
+        let mut u = update_of(&pre, AlignmentLabelGroupKind::Station, (4, 100.0, 500.0), Some(100.0), &[]);
+        u.labels = (1..=5u32).map(|i| station_row(i as f64 * 100.0)).collect();
+        set_alignment_label_group(&mut doc, h, &u).unwrap();
+        let (got, _, _) = group(&doc, 0x1043).label_group_record_at().unwrap();
+        let (want, _, _) = group(&open("stage5range.dwg"), 0x1043).label_group_record_at().unwrap();
+        assert_eq!(got, want, "the range edit's record");
+        // The drag: the ranged rows with the dragged label's offset block.
+        let mut doc = open("stage1.dwg");
+        let h = handle_of(&doc, 0x1043);
+        let mut u = update_of(&pre, AlignmentLabelGroupKind::Station, (4, 100.0, 500.0), Some(100.0), &[]);
+        u.labels = (1..=5u32).map(|i| station_row(i as f64 * 100.0)).collect();
+        u.labels[3].overrides = vec![vec![vec![LabelOverrideProperty { id: 0x02, set: 0x0CC0, value: LabelOverrideValue::Point([5.0, 3.0, 0.0]) }]]];
+        set_alignment_label_group(&mut doc, h, &u).unwrap();
+        let (got, _, _) = group(&doc, 0x1043).label_group_record_at().unwrap();
+        let (want, _, _) = group(&open("stage6drag.dwg"), 0x1043).label_group_record_at().unwrap();
+        assert_eq!(got, want, "the drag edit's record");
     }
 }
