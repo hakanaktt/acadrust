@@ -55,7 +55,7 @@ mod user_properties;
 mod valignment_labels;
 mod valignment_station_labels;
 
-pub use assembly::{add_assembly, add_pkt_subassembly, add_pkt_subassembly_on, name_counter, set_name_counter, PktSource, SURFACE_NAMES};
+pub use assembly::{add_assembly, add_pkt_subassembly, add_pkt_subassembly_on, name_counter, set_name_counter, set_subassembly_cells, PktSource, SubassemblyUpdate, SURFACE_NAMES};
 pub use section_band::add_section_data_band_label_group;
 pub use alignment::{add_curb_return, add_curb_return_with, add_curb_return_with_profile, CurbReturnProfile, CurbReturnCurve, add_alignment, add_alignment_with_curves, add_offset_alignment, add_offset_alignment_with_widenings, add_alignment_of_kind, add_alignment_with_best_fit_regression, add_design_speeds, add_station_equations, add_superelevation, CriticalStation, CriticalStationKind, SuperelevationCurve, AlignmentKind, BestFitRegression, VertexCurve, Widening};
 pub use alignment_labels::{add_alignment_label_group, set_alignment_label_group, AlignmentGroupLabel, AlignmentLabelGroup, AlignmentLabelGroupKind, AlignmentLabelGroupUpdate, AlignmentUpdateLabel, LabelKeyValue, LabelOverrideProperty, LabelOverrideValue};

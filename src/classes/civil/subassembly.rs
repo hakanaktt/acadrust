@@ -157,7 +157,7 @@ fn indices(bits: &mut Bits, limit: usize) -> Option<Vec<u32>> {
 /// then 3BD origin, 9 BD (rotation), BD, 62 bits.
 // ponytail: the 120/121/128, 20 and 62-bit runs are skipped by length
 // (zero or constant in every sample; the 20 bits vary between drawings).
-fn shape_at(data: &[u8], start: usize, end: usize) -> Option<usize> {
+pub(super) fn shape_at(data: &[u8], start: usize, end: usize) -> Option<usize> {
     let mut bits = Bits::new(data, start, end);
     let tag = super::alignment::class_header(&mut bits)?;
     if tag == super::alignment::KEYED {
@@ -196,7 +196,7 @@ fn shape_at(data: &[u8], start: usize, end: usize) -> Option<usize> {
 /// Where the codes start in a subassembly's texts: six texts after the
 /// script name `Subassembly.<name>` (a stock script: three empty texts, the
 /// resource module, an empty text; a package's: five empty texts).
-fn codes_start(strings: &[String]) -> Option<usize> {
+pub(super) fn codes_start(strings: &[String]) -> Option<usize> {
     // The first three texts are the class name and two empty texts; older
     // records name the script as their eighth text.
     strings.iter().enumerate().skip(3).find(|(_, s)| s.starts_with("Subassembly.")).map(|(i, _)| i + 6)

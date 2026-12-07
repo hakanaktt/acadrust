@@ -578,6 +578,561 @@ fn subassembly_record(w: &mut DwgMergedWriter, origin: Vector3, layout: &PktLayo
     run(w, SUBASSEMBLY_TAIL.0, SUBASSEMBLY_TAIL.1);
 }
 
+/// One point of a subassembly record's shape, as the record stores it: its
+/// code count, the two header bits, the code index (or, at a dynamic
+/// script's origin point, a raw word in the index's place) and the
+/// offset/elevation its last generated layout gave it.
+struct CellsPoint {
+    codes: usize,
+    first: bool,
+    second: bool,
+    index: i32,
+    word: Option<i32>,
+    offset: f64,
+    elevation: f64,
+}
+
+/// One link of the shape: header as a point's, then the point indices it
+/// runs through.
+struct CellsLink {
+    codes: usize,
+    first: bool,
+    second: bool,
+    points: Vec<u32>,
+}
+
+/// One shape area: header, the link indices bounding it and the long that
+/// closes it (0 in every record this crate writes).
+struct CellsArea {
+    codes: usize,
+    first: bool,
+    second: bool,
+    links: Vec<u32>,
+    close: i32,
+}
+
+/// One parameter of the record's set, as stored: the raw type word (flag
+/// bits included), the field after it, the value, the flag bit, the choice
+/// keys, the declaration index, the parameter's name and where a string
+/// value's text sits in the record's texts.
+struct CellsItem {
+    type_word: i32,
+    kind: i32,
+    value: crate::classes::civil::ParameterValue,
+    flag: bool,
+    choices: Vec<i32>,
+    index: i32,
+    name: String,
+    value_text: Option<usize>,
+}
+
+/// Item types of the record's set (the type's flag bits above the low
+/// 16 bits are carried in the type word).
+const CELLS_INTEGER: i32 = 0x1002;
+const CELLS_DOUBLE: i32 = 0x1003;
+const CELLS_STRING: i32 = 0x1004;
+/// The type bits that are not flags.
+const CELLS_TYPE: i32 = 0xFFCF;
+/// An item count the record's set can carry.
+const CELLS_MAX_ITEMS: i32 = 10_000;
+
+/// A subassembly record read for a cell update: everything it holds, so
+/// the writer can write it again with edits — bit for bit when there are
+/// none. The header (class keys, origin, scale frame, the runs around
+/// them) and the tail (the run after the parameter set) are carried as the
+/// record's own bits; the shape, the parameter set, the references and the
+/// texts are carried field by field.
+struct SubassemblyCells {
+    common: EntityCommon,
+    header: String,
+    points: Vec<CellsPoint>,
+    links: Vec<CellsLink>,
+    areas: Vec<CellsArea>,
+    items: Vec<CellsItem>,
+    tail: String,
+    refs: Vec<Ref>,
+    strings: Vec<String>,
+    /// Where the subassembly's name sits in the texts: three before the
+    /// script name (a package's version and MD5, a stock script's MD5 or
+    /// nothing sit between them).
+    name_slot: usize,
+    /// Where the point, link and shape codes sit in the texts.
+    codes_at: usize,
+    code_slots: usize,
+}
+
+/// `BL n, n x RL point index`, every index below `limit` (the shape
+/// readers' index list).
+fn cells_indices(b: &mut Bits, limit: usize) -> Option<Vec<u32>> {
+    let n = b.bit_long()?;
+    (1..=64).contains(&n).then_some(())?;
+    let mut out = Vec::with_capacity(n as usize);
+    for _ in 0..n {
+        let index = u32::try_from(b.raw_long()?).ok()?;
+        ((index as usize) < limit).then_some(())?;
+        out.push(index);
+    }
+    Some(out)
+}
+
+/// Reads `handle`'s subassembly record for a cell update and qualifies it
+/// by writing it again unchanged: the rewrite must give back the record's
+/// own bits (so nothing the application stores is lost). Refused by name:
+/// not a subassembly, a body whose link/area list is a dynamic script's
+/// combined one (not rewritten), references that are not a subassembly's
+/// six, and one that does not re-encode bit for bit.
+fn read_cells(doc: &mut CadDocument, handle: Handle) -> Result<SubassemblyCells, DxfError> {
+    let refused = || invalid("the subassembly is not one this crate writes");
+    let Some(EntityType::Extended(x)) = doc.get_entity(handle) else {
+        return Err(invalid("subassembly not found"));
+    };
+    let ExtendedEntityData::Arch(a) = &x.data else {
+        return Err(refused());
+    };
+    if a.dxf_name != "AECC_SUBASSEMBLY" {
+        return Err(refused());
+    }
+    let common = x.common.clone();
+    let strings = a.decode().strings;
+    let (data, start, end) = a.main_stream().ok_or_else(refused)?;
+    // The header through the frame's last run: everything before the point
+    // list is the record's own (class keys, origin, scale frame, the runs
+    // around them) and no cell edit lives there.
+    let list_at = super::super::subassembly::shape_at(data, start, end).ok_or_else(refused)?;
+    let bit_run = |from: usize, to: usize| -> String {
+        (from..to)
+            .map(|i| char::from(b'0' + (data[i / 8] >> (7 - i % 8) & 1)))
+            .collect()
+    };
+    let header = bit_run(start, list_at);
+    let mut b = Bits::new(data, list_at, end);
+    let count = |b: &mut Bits| -> Option<usize> {
+        let n = b.bit_long()?;
+        (0..=100_000).contains(&n).then_some(n as usize)
+    };
+    let flags = |b: &mut Bits| -> Option<(usize, bool, bool)> {
+        let at = b.pos;
+        let codes = b.bit_long()?;
+        let first = b.bit()?;
+        let second = b.bit()?;
+        (0..64)
+            .contains(&codes)
+            .then_some((codes as usize, first, second))
+            .or_else(|| {
+                b.pos = at;
+                None
+            })
+    };
+    let point_count = count(&mut b).ok_or_else(refused)?;
+    let mut points = Vec::with_capacity(point_count.min(1024));
+    for p in 0..point_count {
+        let (codes, first, second) = flags(&mut b).ok_or_else(refused)?;
+        // A dynamic script's origin point carries a raw word where the code
+        // index would be; carried verbatim.
+        let (index, word) = if p == 0 && !first && !second {
+            (0, Some(b.bit_long().ok_or_else(refused)?))
+        } else {
+            (b.bit_long().ok_or_else(refused)?, None)
+        };
+        let offset = b.bit_double().ok_or_else(refused)?;
+        let elevation = b.bit_double().ok_or_else(refused)?;
+        (offset.abs() < 1e4 && elevation.abs() < 1e4)
+            .then_some(())
+            .ok_or_else(refused)?;
+        points.push(CellsPoint {
+            codes,
+            first,
+            second,
+            index,
+            word,
+            offset,
+            elevation,
+        });
+    }
+    // The link and area lists as the standard form keeps them. A walk that
+    // does not read is a dynamic script's combined link/area list when the
+    // crate's own shape reader still reads the record as a shape (it falls
+    // back to the mixed list); that form is refused by name, anything else
+    // is not this crate's form.
+    let lists = (|| {
+        let link_count = count(&mut b)?;
+        let mut links = Vec::with_capacity(link_count.min(1024));
+        for _ in 0..link_count {
+            let (codes, first, second) = flags(&mut b)?;
+            let pts = cells_indices(&mut b, point_count)?;
+            links.push(CellsLink {
+                codes,
+                first,
+                second,
+                points: pts,
+            });
+        }
+        let area_count = count(&mut b)?;
+        let mut areas = Vec::with_capacity(area_count.min(1024));
+        for _ in 0..area_count {
+            let (codes, first, second) = flags(&mut b)?;
+            let idx = cells_indices(&mut b, link_count)?;
+            let close = b.bit_long()?;
+            areas.push(CellsArea {
+                codes,
+                first,
+                second,
+                links: idx,
+                close,
+            });
+        }
+        Some((links, areas))
+    })()
+    .ok_or_else(|| {
+        if super::super::subassembly::find(data, start, end, &strings).is_some() {
+            invalid("a dynamic script's combined link/area list is not rewritten")
+        } else {
+            refused()
+        }
+    })?;
+    let (links, areas) = lists;
+    // The parameter set, field by field, texts from the record's own in
+    // order: name, display name, description, an empty text, an integer's
+    // choices (name, display name each), a string's value text. Its texts
+    // start after the shape's codes.
+    let mut cursor = points.iter().map(|c| c.codes).sum::<usize>()
+        + links.iter().map(|c| c.codes).sum::<usize>()
+        + areas.iter().map(|c| c.codes).sum::<usize>();
+    let codes_at = super::super::subassembly::codes_start(&strings).ok_or_else(refused)?;
+    cursor += codes_at;
+    for _ in 0..2 {
+        (b.bit_long().ok_or_else(refused)? == 0)
+            .then_some(())
+            .ok_or_else(refused)?;
+    }
+    (b.bits_value(6).ok_or_else(refused)? == 0b01_1010)
+        .then_some(())
+        .ok_or_else(refused)?;
+    let mut items = Vec::new();
+    for kind in [CELLS_INTEGER, CELLS_DOUBLE, CELLS_STRING] {
+        let n = b.bit_long().ok_or_else(refused)?;
+        (0..=CELLS_MAX_ITEMS)
+            .contains(&n)
+            .then_some(())
+            .ok_or_else(refused)?;
+        for _ in 0..n {
+            let type_word = b.bit_long().ok_or_else(refused)?;
+            (type_word & CELLS_TYPE == kind)
+                .then_some(())
+                .ok_or_else(refused)?;
+            let field = b.bit_long().ok_or_else(refused)?;
+            let value = match kind {
+                CELLS_INTEGER => crate::classes::civil::ParameterValue::Integer(
+                    b.bit_long().ok_or_else(refused)?,
+                ),
+                CELLS_DOUBLE => crate::classes::civil::ParameterValue::Double(
+                    b.bit_double().ok_or_else(refused)?,
+                ),
+                _ => crate::classes::civil::ParameterValue::Text(String::new()),
+            };
+            let flag = b.bit().ok_or_else(refused)?;
+            let mut choices = Vec::new();
+            if b.bit().ok_or_else(refused)? {
+                let n = b.bit_long().ok_or_else(refused)?;
+                (0..=CELLS_MAX_ITEMS)
+                    .contains(&n)
+                    .then_some(())
+                    .ok_or_else(refused)?;
+                for _ in 0..n {
+                    choices.push(b.bit_long().ok_or_else(refused)?);
+                }
+            }
+            let index = b.bit_long().ok_or_else(refused)?;
+            let name = strings.get(cursor).ok_or_else(refused)?.clone();
+            let value_text = (kind == CELLS_STRING).then(|| cursor + 4 + 2 * choices.len());
+            cursor += 4 + 2 * choices.len() + usize::from(kind == CELLS_STRING);
+            items.push(CellsItem {
+                type_word,
+                kind: field,
+                value,
+                flag,
+                choices,
+                index,
+                name,
+                value_text,
+            });
+        }
+    }
+    let tail = bit_run(b.pos, end);
+    // The record's own references, read back into the writer's forms: a
+    // subassembly's six (soft 0, hard owner 0, the assembly, the style,
+    // itself, the code set).
+    let typed = a.typed_handles();
+    if typed.len() != 6
+        || typed[0] != (0, 4)
+        || typed[1] != (0, 3)
+        || typed[4].0 != handle.value()
+        || typed[2].1 != 4
+        || typed[3].1 != 5
+        || typed[5].1 != 5
+    {
+        return Err(refused());
+    }
+    let refs = vec![
+        soft_pointer(0),
+        Ref(DwgReferenceType::HardOwnership, 0),
+        soft_pointer(typed[2].0),
+        hard_pointer(typed[3].0),
+        soft_pointer(typed[4].0),
+        hard_pointer(typed[5].0),
+    ];
+    // The name sits three texts before the script name (a package's
+    // version and MD5, a stock script's MD5 or nothing between them); the
+    // codes six after the script name (the readers' own rule).
+    let name_slot = codes_at.checked_sub(9).ok_or_else(refused)?;
+    let code_slots = points.iter().map(|c| c.codes).sum::<usize>()
+        + links.iter().map(|c| c.codes).sum::<usize>()
+        + areas.iter().map(|c| c.codes).sum::<usize>();
+    let cells = SubassemblyCells {
+        common,
+        header,
+        points,
+        links,
+        areas,
+        items,
+        tail,
+        refs,
+        strings,
+        name_slot,
+        codes_at,
+        code_slots,
+    };
+    // Qualify: writing the record again unchanged must give back its own
+    // bits (the byte check, not a form guess).
+    let original = doc.get_entity(handle).cloned();
+    let before = main_bits(doc, handle);
+    cells_write(doc, &cells)?;
+    if main_bits(doc, handle) != before {
+        if let (Some(o), Some(slot)) = (original, doc.get_entity_mut(handle)) {
+            *slot = o;
+        }
+        return Err(invalid("the subassembly does not re-encode bit for bit"));
+    }
+    Ok(cells)
+}
+
+/// Writes `cells`' record again (edits applied to its fields before the
+/// call): the same form the record was read from.
+fn cells_write(doc: &mut CadDocument, cells: &SubassemblyCells) -> Result<(), DxfError> {
+    let bit_run = |w: &mut DwgMergedWriter, s: &str| {
+        for c in s.chars() {
+            w.write_bit(c == '1');
+        }
+    };
+    put_entity(
+        doc,
+        "AECC_SUBASSEMBLY",
+        cells.common.clone(),
+        |w| {
+            bit_run(w, &cells.header);
+            w.write_bit_long(cells.points.len() as i32);
+            for p in &cells.points {
+                w.write_bit_long(p.codes as i32);
+                w.write_bit(p.first);
+                w.write_bit(p.second);
+                match p.word {
+                    Some(word) => w.write_bit_long(word),
+                    None => w.write_bit_long(p.index),
+                }
+                w.write_bit_double(p.offset);
+                w.write_bit_double(p.elevation);
+            }
+            w.write_bit_long(cells.links.len() as i32);
+            for l in &cells.links {
+                w.write_bit_long(l.codes as i32);
+                w.write_bit(l.first);
+                w.write_bit(l.second);
+                w.write_bit_long(l.points.len() as i32);
+                for i in &l.points {
+                    w.write_raw_long(*i as i32);
+                }
+            }
+            w.write_bit_long(cells.areas.len() as i32);
+            for a in &cells.areas {
+                w.write_bit_long(a.codes as i32);
+                w.write_bit(a.first);
+                w.write_bit(a.second);
+                w.write_bit_long(a.links.len() as i32);
+                for i in &a.links {
+                    w.write_raw_long(*i as i32);
+                }
+                w.write_bit_long(a.close);
+            }
+            w.write_bit_long(0);
+            w.write_bit_long(0);
+            bits(w, "011010");
+            for kind in [CELLS_INTEGER, CELLS_DOUBLE, CELLS_STRING] {
+                let these: Vec<&CellsItem> = cells
+                    .items
+                    .iter()
+                    .filter(|i| i.type_word & CELLS_TYPE == kind)
+                    .collect();
+                w.write_bit_long(these.len() as i32);
+                for i in these {
+                    w.write_bit_long(i.type_word);
+                    w.write_bit_long(i.kind);
+                    match &i.value {
+                        crate::classes::civil::ParameterValue::Integer(v) => w.write_bit_long(*v),
+                        crate::classes::civil::ParameterValue::Double(v) => w.write_bit_double(*v),
+                        crate::classes::civil::ParameterValue::Text(_) => {}
+                    }
+                    w.write_bit(i.flag);
+                    w.write_bit(!i.choices.is_empty());
+                    if !i.choices.is_empty() {
+                        w.write_bit_long(i.choices.len() as i32);
+                        for c in &i.choices {
+                            w.write_bit_long(*c);
+                        }
+                    }
+                    w.write_bit_long(i.index);
+                }
+            }
+            bit_run(w, &cells.tail);
+        },
+        Body {
+            refs: cells.refs.clone(),
+            strings: cells.strings.clone(),
+        },
+    )
+    .map(|_| ())
+}
+
+/// The editable cells of an existing subassembly: its name, its parameter
+/// values and its point/link/shape code names.
+#[derive(Default)]
+pub struct SubassemblyUpdate {
+    /// The subassembly's new name.
+    pub name: Option<String>,
+    /// Parameter values by name (matching is case-insensitive, the create
+    /// writers'): an integer value must be one of the parameter's choice
+    /// keys when it has choices, a double must be finite, a text replaces
+    /// a string parameter's value.
+    pub parameters: Vec<(String, crate::classes::civil::ParameterValue)>,
+    /// Code renames: every point, link or shape code named `0` becomes
+    /// `1`. The shape's code counts do not change.
+    pub codes: Vec<(String, String)>,
+}
+
+/// Edits the cells of an EXISTING subassembly the way the application's
+/// properties grid does: the name, parameter values and code names are
+/// written in the record's own form, everything else (handle, layer,
+/// style, references, source texts, identifier, the shape its last
+/// generation left) is kept. The record must be one this crate writes —
+/// it qualifies by re-encoding bit for bit before the edit (see
+/// [`read_cells`]); a dynamic script's combined link/area list is not
+/// rewritten.
+///
+/// A parameter edit changes the value the record stores; the stored shape
+/// is the one the subassembly's last generation left and is not re-laid
+/// (the application re-lays it at its next rebuild, a form a captured edit
+/// proves — until then this writer keeps the record's own shape). A name
+/// edit writes the name in its slot (three texts before the script name)
+/// and, when the record's third text holds the old name (the application's
+/// renamed records keep it there too), that text as well.
+pub fn set_subassembly_cells(
+    doc: &mut CadDocument,
+    subassembly: Handle,
+    update: &SubassemblyUpdate,
+) -> Result<(), DxfError> {
+    let mut cells = read_cells(doc, subassembly)?;
+    if update.name.is_none() && update.parameters.is_empty() && update.codes.is_empty() {
+        return Ok(());
+    }
+    if let Some(name) = &update.name {
+        if name.is_empty() {
+            return Err(invalid("a subassembly needs a name"));
+        }
+        let old = cells
+            .strings
+            .get(cells.name_slot)
+            .ok_or_else(|| invalid("the subassembly's name cannot be read"))?
+            .clone();
+        cells.strings[cells.name_slot] = name.clone();
+        if cells.strings.get(2).map(|s| s == &old).unwrap_or(false) {
+            cells.strings[2] = name.clone();
+        }
+    }
+    // Code renames: applied in order over the codes region; a rename must
+    // not take a code's name that stays (a merge) or chain through another
+    // rename's target.
+    if !update.codes.is_empty() {
+        let sources: Vec<&str> = update.codes.iter().map(|(o, _)| o.as_str()).collect();
+        if sources.iter().any(|o| o.is_empty()) {
+            return Err(invalid("a code rename needs the code's name"));
+        }
+        if update.codes.iter().any(|(_, n)| n.is_empty()) {
+            return Err(invalid("a code rename needs the new name"));
+        }
+        let mut renamed: Vec<String> =
+            cells.strings[cells.codes_at..cells.codes_at + cells.code_slots].to_vec();
+        for (old, new) in &update.codes {
+            if !renamed.iter().any(|s| s == old) {
+                return Err(invalid("the code is not one of the subassembly's"));
+            }
+            if renamed.iter().any(|s| s == new) && !sources.contains(&new.as_str()) {
+                return Err(invalid(
+                    "a code rename must not take an existing code's name",
+                ));
+            }
+            for s in renamed.iter_mut() {
+                if s == old {
+                    *s = new.clone();
+                }
+            }
+        }
+        cells.strings[cells.codes_at..cells.codes_at + cells.code_slots].clone_from_slice(&renamed);
+    }
+    let mut seen: Vec<String> = Vec::new();
+    for (name, value) in &update.parameters {
+        let key = name.to_ascii_lowercase();
+        if seen.contains(&key) {
+            return Err(invalid("one update per parameter"));
+        }
+        seen.push(key);
+        let item = cells
+            .items
+            .iter_mut()
+            .find(|i| i.name.eq_ignore_ascii_case(name))
+            .ok_or_else(|| invalid("the parameter is not one of the subassembly's"))?;
+        match (&item.value, value) {
+            (
+                crate::classes::civil::ParameterValue::Integer(_),
+                crate::classes::civil::ParameterValue::Integer(v),
+            ) => {
+                if !item.choices.is_empty() && !item.choices.contains(v) {
+                    return Err(invalid("the key is not one of the parameter's choices"));
+                }
+                item.value = crate::classes::civil::ParameterValue::Integer(*v);
+            }
+            (
+                crate::classes::civil::ParameterValue::Double(_),
+                crate::classes::civil::ParameterValue::Double(v),
+            ) => {
+                if !v.is_finite() {
+                    return Err(invalid("a parameter value needs a finite number"));
+                }
+                item.value = crate::classes::civil::ParameterValue::Double(*v);
+            }
+            (
+                crate::classes::civil::ParameterValue::Text(_),
+                crate::classes::civil::ParameterValue::Text(v),
+            ) => {
+                let slot = item
+                    .value_text
+                    .ok_or_else(|| invalid("the parameter's value text cannot be read"))?;
+                cells.strings[slot] = v.clone();
+            }
+            _ => return Err(invalid("the value's type is not the parameter's")),
+        }
+    }
+    cells_write(doc, &cells).map(|_| ())
+}
+
 /// Adds a subassembly built from the package `pkt` to `assembly`, as a
 /// group of its own attached at the assembly's location, on `layer`
 /// (layer "0" when `None`). Its geometry is the package's layout on
@@ -793,6 +1348,357 @@ mod tests {
         let want: Vec<(u64, u64, u32)> = asm.groups.iter().flatten().map(|n| (n.subassembly, n.parent, n.point)).collect();
         assert_eq!(read, want);
         assert_eq!(record.decode().strings.iter().filter(|t| t.starts_with("Group - (")).count(), 2);
+    }
+
+    /// A subassembly's record fields (main bits, texts, references) after
+    /// `f` ran over a fresh copy of `doc`.
+    fn cells_of(doc: &CadDocument, handle: Handle) -> (Vec<u8>, Vec<String>, Vec<(u64, u8)>) {
+        match doc.get_entity(handle) {
+            Some(EntityType::Extended(x)) => match &x.data {
+                ExtendedEntityData::Arch(a) => {
+                    let (data, start, end) = a.main_stream().unwrap();
+                    let bits: Vec<u8> = (start..end)
+                        .step_by(8)
+                        .map(|i| {
+                            (0..8).fold(0u8, |acc, j| {
+                                acc << 1
+                                    | if i + j < end {
+                                        data[(i + j) / 8] >> (7 - (i + j) % 8) & 1
+                                    } else {
+                                        0
+                                    }
+                            })
+                        })
+                        .collect();
+                    (bits, a.decode().strings, a.typed_handles())
+                }
+                _ => panic!(),
+            },
+            _ => panic!(),
+        }
+    }
+
+    #[test]
+    fn cells_update_edits_name_parameters_and_codes_in_place() {
+        let pkg = crate::classes::civil::pkt::tests::lane();
+        let source = PktSource {
+            library: "[ \"lane.pkt\" ]".into(),
+            path: "lane.pkt".into(),
+        };
+        let mut doc = drawing();
+        let a = add_assembly(&mut doc, "ASM1", Vector3::new(20.0, -60.0, 0.0), None).unwrap();
+        let wide = [
+            ("Width".to_string(), PktValue::Double(4.0)),
+            ("Depth".to_string(), PktValue::Double(0.25)),
+            ("Slope".to_string(), PktValue::Double(-0.03)),
+        ];
+        let r = add_pkt_subassembly(
+            &mut doc,
+            a,
+            "LaneR",
+            &source,
+            &pkg,
+            PktSide::Right,
+            &wide,
+            None,
+        )
+        .unwrap();
+        // A zero-change update leaves the record as its own (idempotence).
+        let before = cells_of(&doc, r);
+        set_subassembly_cells(&mut doc, r, &SubassemblyUpdate::default()).unwrap();
+        assert_eq!(before, cells_of(&doc, r));
+        // Name, one double, one slope-field double, one choice key, and a
+        // code rename: each reads back from the rewritten record.
+        let update = SubassemblyUpdate {
+            name: Some("Outer Lane".into()),
+            parameters: vec![
+                (
+                    "width".into(),
+                    crate::classes::civil::ParameterValue::Double(4.5),
+                ),
+                (
+                    "Slope".into(),
+                    crate::classes::civil::ParameterValue::Double(-0.04),
+                ),
+                (
+                    "Side".into(),
+                    crate::classes::civil::ParameterValue::Integer(1),
+                ),
+            ],
+            codes: vec![("Crown".into(), "Edge_of_Traveway".into())],
+        };
+        set_subassembly_cells(&mut doc, r, &update).unwrap();
+        let (bits, strings, refs) = cells_of(&doc, r);
+        assert_eq!(strings[7], "Outer Lane");
+        let (data, start, end) = match doc.get_entity(r) {
+            Some(EntityType::Extended(x)) => match &x.data {
+                ExtendedEntityData::Arch(a2) => a2.main_stream().unwrap(),
+                _ => panic!(),
+            },
+            _ => panic!(),
+        };
+        let params =
+            crate::classes::civil::subassembly::parameters(data, start, end, &strings).unwrap();
+        let v: Vec<(String, crate::classes::civil::ParameterValue)> =
+            params.into_iter().map(|p| (p.name, p.value)).collect();
+        use crate::classes::civil::ParameterValue::{Double, Integer};
+        assert!(v.contains(&("Width".into(), Double(4.5))));
+        assert!(v.contains(&("Slope".into(), Double(-0.04))));
+        assert!(v.contains(&("Side".into(), Integer(1))));
+        let shape = crate::classes::civil::subassembly::find(data, start, end, &strings).unwrap();
+        assert_eq!(shape.point_codes[0], vec!["Edge_of_Traveway".to_string()]);
+        assert_eq!(
+            shape.points.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>(),
+            [(0.0, 0.0), (4.0, -0.12), (4.0, -0.37), (0.0, -0.49)],
+            "the stored shape is kept"
+        );
+        // The identity is the record's own: same handle, references and
+        // source texts, and the bits differ only where the edits are.
+        assert_eq!(refs, before.2);
+        assert_eq!(&strings[..6], &before.1[..6]);
+        assert_ne!(bits, before.0);
+        // The edited record survives a file roundtrip; a zero-change
+        // update over it stays idempotent there too.
+        let path = std::env::temp_dir().join(format!("civil-cells-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        let _ = std::fs::remove_file(&path);
+        let after = cells_of(&back, r);
+        assert_eq!(after.0, bits);
+        assert_eq!(after.1, strings);
+        assert_eq!(after.2, refs);
+        set_subassembly_cells(&mut back, r, &SubassemblyUpdate::default()).unwrap();
+        assert_eq!(after, cells_of(&back, r));
+    }
+
+    #[test]
+    fn cells_update_refuses_out_of_form_inputs_by_name() {
+        let pkg = crate::classes::civil::pkt::tests::lane();
+        let source = PktSource {
+            library: "[ \"lane.pkt\" ]".into(),
+            path: "lane.pkt".into(),
+        };
+        let mut doc = drawing();
+        let a = add_assembly(&mut doc, "ASM1", Vector3::new(20.0, -60.0, 0.0), None).unwrap();
+        let r = add_pkt_subassembly(
+            &mut doc,
+            a,
+            "LaneR",
+            &source,
+            &pkg,
+            PktSide::Right,
+            &[],
+            None,
+        )
+        .unwrap();
+        let text = crate::classes::civil::ParameterValue::Text("x".into());
+        let err = |doc: &mut CadDocument, update: &SubassemblyUpdate| {
+            set_subassembly_cells(doc, r, update)
+                .unwrap_err()
+                .to_string()
+        };
+        // Not a subassembly, and nothing by that handle.
+        assert!(
+            set_subassembly_cells(&mut doc, a, &SubassemblyUpdate::default())
+                .unwrap_err()
+                .to_string()
+                .contains("not one this crate writes")
+        );
+        assert!(set_subassembly_cells(
+            &mut doc,
+            Handle::new(0xDEAD),
+            &SubassemblyUpdate::default()
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("not found"));
+        // Names.
+        let empty_name = SubassemblyUpdate {
+            name: Some(String::new()),
+            ..Default::default()
+        };
+        assert!(err(&mut doc, &empty_name).contains("needs a name"));
+        // Parameters: unknown, wrong type, a choice key the parameter's
+        // choices do not hold, non-finite, twice the same parameter.
+        let unknown = SubassemblyUpdate {
+            parameters: vec![(
+                "Nope".into(),
+                crate::classes::civil::ParameterValue::Double(1.0),
+            )],
+            ..Default::default()
+        };
+        assert!(err(&mut doc, &unknown).contains("not one of the subassembly's"));
+        let wrong_type = SubassemblyUpdate {
+            parameters: vec![("Width".into(), text.clone())],
+            ..Default::default()
+        };
+        assert!(err(&mut doc, &wrong_type).contains("type is not the parameter's"));
+        let bad_key = SubassemblyUpdate {
+            parameters: vec![(
+                "Side".into(),
+                crate::classes::civil::ParameterValue::Integer(5),
+            )],
+            ..Default::default()
+        };
+        assert!(err(&mut doc, &bad_key).contains("not one of the parameter's choices"));
+        let infinite = SubassemblyUpdate {
+            parameters: vec![(
+                "Width".into(),
+                crate::classes::civil::ParameterValue::Double(f64::NAN),
+            )],
+            ..Default::default()
+        };
+        assert!(err(&mut doc, &infinite).contains("finite"));
+        let twice = SubassemblyUpdate {
+            parameters: vec![
+                (
+                    "Width".into(),
+                    crate::classes::civil::ParameterValue::Double(1.0),
+                ),
+                (
+                    "WIDTH".into(),
+                    crate::classes::civil::ParameterValue::Double(2.0),
+                ),
+            ],
+            ..Default::default()
+        };
+        assert!(err(&mut doc, &twice).contains("one update per parameter"));
+        // Codes: unknown, empty, a collision with a code that stays.
+        let unknown_code = SubassemblyUpdate {
+            codes: vec![("Nope".into(), "X".into())],
+            ..Default::default()
+        };
+        assert!(err(&mut doc, &unknown_code).contains("not one of the subassembly's"));
+        let empty_code = SubassemblyUpdate {
+            codes: vec![("Crown".into(), String::new())],
+            ..Default::default()
+        };
+        assert!(err(&mut doc, &empty_code).contains("needs the new name"));
+        let collision = SubassemblyUpdate {
+            codes: vec![("Crown".into(), "ETW".into())],
+            ..Default::default()
+        };
+        assert!(err(&mut doc, &collision).contains("must not take an existing code's name"));
+        // A refused update leaves the record as its own.
+        let kept = cells_of(&doc, r);
+        err(&mut doc, &collision);
+        err(&mut doc, &twice);
+        assert_eq!(cells_of(&doc, r), kept);
+        set_subassembly_cells(
+            &mut doc,
+            r,
+            &SubassemblyUpdate {
+                name: Some("Kept".into()),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        assert_ne!(kept.1, cells_of(&doc, r).1);
+    }
+
+    /// The captured application records: a drawing the application wrote
+    /// with stock subassemblies. Every AECC_SUBASSEMBLY in it must
+    /// re-encode bit for bit through the cell writer, with its texts and
+    /// references as its own after the rewrite — except a dynamic script's
+    /// combined link/area list, a named refusal (counted). Skipped (in CI
+    /// too) without SUBCELLS_STAGE1 (a captured .dwg path).
+    #[test]
+    fn subcells_captured_records_reencode_bit_for_bit() {
+        let Ok(path) = std::env::var("SUBCELLS_STAGE1") else {
+            return;
+        };
+        let mut doc = DwgReader::from_file(std::path::Path::new(&path))
+            .unwrap()
+            .read()
+            .unwrap();
+        let handles: Vec<Handle> = doc
+            .entities()
+            .filter_map(|e| match e {
+                EntityType::Extended(x) => match &x.data {
+                    ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_SUBASSEMBLY" => {
+                        Some(x.common.handle)
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        println!("{} subassemblies in the capture", handles.len());
+        let mut dynamic = 0;
+        for h in handles {
+            let before = cells_of(&doc, h);
+            match set_subassembly_cells(&mut doc, h, &SubassemblyUpdate::default()) {
+                Ok(()) => assert_eq!(cells_of(&doc, h), before, "0x{:X} changed", h.value()),
+                Err(e) => {
+                    assert!(
+                        e.to_string().contains("dynamic script"),
+                        "0x{:X}: {e}",
+                        h.value()
+                    );
+                    dynamic += 1;
+                }
+            }
+        }
+        if dynamic > 0 {
+            println!("{dynamic} dynamic scripts refused by name");
+        }
+    }
+
+    /// The corpus: every .dwg in the folder SUBCELLS_CORPUS names, swept
+    /// like the capture. Skipped without the variable.
+    #[test]
+    fn subcells_corpus_reencodes_bit_for_bit() {
+        let Ok(dir) = std::env::var("SUBCELLS_CORPUS") else {
+            return;
+        };
+        let mut checked = 0usize;
+        let mut dynamic = 0usize;
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().map(|e| e != "dwg").unwrap_or(true) {
+                continue;
+            }
+            let mut doc = match DwgReader::from_file(&path).map(|mut r| r.read()) {
+                Ok(Ok(doc)) => doc,
+                _ => continue,
+            };
+            let handles: Vec<Handle> = doc
+                .entities()
+                .filter_map(|e| match e {
+                    EntityType::Extended(x) => match &x.data {
+                        ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_SUBASSEMBLY" => {
+                            Some(x.common.handle)
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect();
+            for h in handles {
+                checked += 1;
+                let before = cells_of(&doc, h);
+                match set_subassembly_cells(&mut doc, h, &SubassemblyUpdate::default()) {
+                    Ok(()) => assert_eq!(
+                        cells_of(&doc, h),
+                        before,
+                        "{} 0x{:X} changed",
+                        path.display(),
+                        h.value()
+                    ),
+                    Err(e) => {
+                        assert!(
+                            e.to_string().contains("dynamic script"),
+                            "{} 0x{:X}: {e}",
+                            path.display(),
+                            h.value()
+                        );
+                        dynamic += 1;
+                    }
+                }
+            }
+        }
+        println!("{checked} subassemblies checked, {dynamic} dynamic scripts refused by name");
+        assert!(checked > 0, "the corpus held no subassembly record");
     }
 
 }
