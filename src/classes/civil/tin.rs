@@ -358,6 +358,16 @@ impl TinDefinition {
     }
 }
 
+/// Which of the three head forms `read_definitions` read the block
+/// through: the counted form the writer emits, or one of the two
+/// alternate counts (see [`read_definitions`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DefinitionsForm {
+    Counted,
+    AlternateCount,
+    Wide,
+}
+
 /// The definitions of a surface record.
 pub(super) struct Definitions {
     pub list: Vec<TinDefinition>,
@@ -365,6 +375,7 @@ pub(super) struct Definitions {
     /// The elevation analysis ranges (see [`elevation_ranges`]); each keeps
     /// two texts after the definitions' texts.
     pub ranges: usize,
+    pub form: DefinitionsForm,
 }
 
 pub(super) const AUTO_REBUILD: i32 = 0x0100_0000;
@@ -386,19 +397,24 @@ pub(super) const AUTO_REBUILD: i32 = 0x0100_0000;
 // and the bit are skipped here; the writer stores them as the samples show them.
 pub(super) fn read_definitions(bits: &mut Bits) -> Option<Definitions> {
     let start = bits.pos;
-    if let Some(found) = read_counted_definitions(bits, 0) {
+    if let Some(mut found) = read_counted_definitions(bits, 0) {
+        found.form = DefinitionsForm::Counted;
         return Some(found);
     }
     // Validate the compact alternate count and the full-width count
     // against an extended trailer before publishing any definitions.
     bits.pos = start;
-    let (found, expectation) = match read_counted_definitions(bits, 256) {
-        Some(found) => (found, TrailerExpectation::AlternateCompactCount),
+    let (mut found, expectation) = match read_counted_definitions(bits, 256) {
+        Some(mut found) => {
+            found.form = DefinitionsForm::AlternateCount;
+            (found, TrailerExpectation::AlternateCompactCount)
+        }
         None => {
             bits.pos = start;
             (read_wide_definitions(bits)?, TrailerExpectation::WideCount)
         }
     };
+    found.form = DefinitionsForm::Wide;
     let after_definitions = bits.pos;
     read_marker(bits, expectation)?;
     bits.pos = after_definitions;
@@ -447,7 +463,7 @@ fn read_definition_records(bits: &mut Bits, count: usize) -> Option<Definitions>
     let ranges = elevation_ranges(bits)?;
     let options = bits.bit_long()?;
     bits.skip(2)?;
-    Some(Definitions { list, auto_rebuild: options & AUTO_REBUILD != 0, ranges })
+    Some(Definitions { list, auto_rebuild: options & AUTO_REBUILD != 0, ranges, form: DefinitionsForm::Counted })
 }
 
 /// The surface's elevation analysis ranges, after the definitions:

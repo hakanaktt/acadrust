@@ -1435,6 +1435,59 @@ recovery, AUDIT 0 errors, every definition listed in order; the
 application's rebuild of it differs in five triangles of the deleted
 vertex's hole (not convex there).
 
+### Updating a surface's definitions (the surface editor)
+
+`add_tin_surface_boundary(doc, surface, boundary_type, non_destructive,
+lines, mid_ordinate, name)`, `add_tin_surface_breakline(doc, surface,
+kind, lines, mid_ordinate, maximum_distance, weeding_distance,
+weeding_angle, name)` and `add_tin_surface_point_file(doc, surface,
+path, format, points, file_time, options)` append one definition to an
+existing TIN surface's record — the application's surface-editor edit
+(the Boundaries/Breaklines/Point files tabs of the surface editor,
+E-188). The boundary and the breaklines run along lines, 2D/3D polylines
+or feature lines already in the drawing, which the operation links as
+its sources (the application's recorded form: the operation holds no
+polyline of its own); the point file keeps the file's path (its text),
+the drawing's point-file format object (its source) and the file's date
+as a FILETIME, and takes the file's parsed points to rebuild the mesh
+with (the operation stores only the reference; the application adds the
+points when it rebuilds the surface, and this crate cannot read the
+file).
+
+The record keeps its handle, common fields, name, description, style,
+layer, identifier and the definitions before it — identifiers included,
+as the application's edits do — and its auto-rebuild flag; the stored
+triangulation is rebuilt (`rebuild`) and the record rewritten. The
+appended operations are written the way the application records them
+after the rebuild it runs on every edit: flags 9 with the source linked
+(0x04 clear — set, the same stored mesh opens as out of date). Captured
+against Civil 3D 2027 (a staged edit: the surface saved after every
+edit, the appended operation's bits compared per stage): the boundary,
+breakline and point-file operations re-encode the application's
+recorded form bit for bit, the identifier apart (a fresh one per edit,
+as the application's own).
+
+Refused, with nothing changed: the entity is not a TIN surface; its
+definitions do not read (a surface without a definitions block — the
+application's shell — is not updated); the definitions head is one of
+the two alternate counts (a rewrite would re-lay the record); the
+surface keeps elevation analysis ranges; it holds 31 definitions
+already; the new operation's inputs do not fit (no lines, an empty
+name, a non-finite option, a source that is not a line, polyline, 3D
+polyline or feature line, a point file without its parsed points or
+with more than the three option bits, a format that is not an object of
+the drawing); or the resulting surface cannot be rebuilt (a source no
+longer in the drawing, fewer than three points).
+
+The application's rebuilt mesh differs from this crate's in one respect
+the capture shows: a triangle born in a later edit's re-triangulation
+over a region a destructive boundary had emptied stays visible where the
+application keeps its deleted triangles by identity and leaves the new
+neighbours of the deleted set drawn (the captured breakline-after-boundary
+mesh draws 10 triangles where the rebuild draws 6, the four more along
+the boundary's outside). The record is valid either way; the
+application's next rebuild settles it.
+
 ## 3d. Surface style of a new drawing
 
 The surface style collection (style tree key 77, `AECC_SURFACE_STYLE` id
