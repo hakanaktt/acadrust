@@ -628,6 +628,111 @@ pub fn add_corridor(doc: &mut CadDocument, name: &str, baseline: &str, region: &
     add_corridor_with(doc, &CorridorDefinition { name: name.into(), baselines: vec![line], ..CorridorDefinition::default() }, layer)
 }
 
+/// Writes `value`'s station word at the bit position `at` of the record:
+/// the two selector bits of a raw double followed by its 64 bits.
+fn write_station(data: &mut [u8], at: usize, value: f64) {
+    let bytes = value.to_le_bytes();
+    for i in 0..66 {
+        let bit = if i < 2 { 0 } else { (bytes[(i - 2) / 8] >> (7 - (i - 2) % 8)) & 1 };
+        let p = at + i;
+        let mask = 1 << (7 - p % 8);
+        if bit == 1 {
+            data[p / 8] |= mask;
+        } else {
+            data[p / 8] &= !mask;
+        }
+    }
+}
+
+/// Changes the stations of region `region` (0-based, in corridor order
+/// across the baselines) of `corridor` to `start` .. `end`. Written into
+/// the record's own station words: the application's edited form of such
+/// a record is this record with the new station words (its regions keep
+/// their identifiers), so the corridor is read first and only the
+/// stations are written. A region edit keeps the regions contiguous as
+/// the application's does: a region before that ended at the old start
+/// ends at the new one, and a region after that started at the old end
+/// starts at the new one. Refused, by name: a corridor whose record is
+/// not one this crate reads or that holds no regions; a region index past
+/// the corridor's regions; a corridor that holds built stations (their
+/// record is not written again here); regions locked to their alignments'
+/// geometry (their stations follow the alignments' anchors); a start at or
+/// after its end; moving the first region's start (the baseline's start)
+/// or the last region's end (the baseline's end); a boundary that would
+/// overtake the region before it or the region after it; and a station at
+/// 0 or 1, which the record writes in its two-bit form (a boundary at the
+/// baseline's start).
+pub fn set_corridor_region_stations(doc: &mut CadDocument, corridor: Handle, region: usize, start: f64, end: f64) -> Result<(), DxfError> {
+    let (data, map, regions) = {
+        let Some(EntityType::Extended(x)) = doc.get_entity(corridor) else { return Err(invalid("corridor not found")) };
+        let ExtendedEntityData::Arch(a) = &x.data else { return Err(invalid("the record is not a corridor")) };
+        if a.dxf_name != "AECC_CORRIDOR" {
+            return Err(invalid("the record is not a corridor"));
+        }
+        let strings = a.decode().strings;
+        let refs: Vec<u64> = a.typed_handles().iter().map(|r| r.0).collect();
+        let (data, start, end) = a.main_stream().ok_or_else(|| invalid("the corridor record is not one this crate reads"))?;
+        let map = super::super::corridor::region_stations(data, start, end).ok_or_else(|| invalid("the corridor record is not one this crate reads"))?;
+        let def = super::super::corridor::definition(data, start, end, &strings, &refs).ok_or_else(|| invalid("the corridor record is not one this crate reads"))?;
+        (a.raw_dwg_data.clone(), map, def.baselines.iter().flat_map(|b| &b.regions).cloned().collect::<Vec<_>>())
+    };
+    if regions.is_empty() {
+        return Err(invalid("the corridor holds no regions"));
+    }
+    if region >= regions.len() {
+        return Err(invalid("a region index past the corridor's regions"));
+    }
+    if !map.unbuilt {
+        return Err(invalid("the corridor holds built stations (a region's stations are set before it is rebuilt)"));
+    }
+    if map.geometry_lock {
+        return Err(invalid("the corridor's regions are locked to their alignments' geometry (their stations follow the alignments' anchors)"));
+    }
+    if !start.is_finite() || !end.is_finite() || start >= end {
+        return Err(invalid("a region needs a start station before its end"));
+    }
+    let cur = regions[region].clone();
+    if region == 0 && start != cur.start {
+        return Err(invalid("the first region starts at its baseline's start"));
+    }
+    if region + 1 == regions.len() && end != cur.end {
+        return Err(invalid("the last region ends at its baseline's end"));
+    }
+    if region > 0 && start <= regions[region - 1].start {
+        return Err(invalid("the region's start would not follow the region before it"));
+    }
+    if region + 1 < regions.len() && end >= regions[region + 1].end {
+        return Err(invalid("the region's end would not precede the region after it"));
+    }
+    let mut plan: Vec<((usize, u8), f64)> = Vec::new();
+    if start != cur.start {
+        plan.push((map.stations[region][0], start));
+    }
+    if end != cur.end {
+        plan.push((map.stations[region][1], end));
+    }
+    if region > 0 && regions[region - 1].end == cur.start && start != regions[region - 1].end {
+        plan.push((map.stations[region - 1][1], start));
+    }
+    if region + 1 < regions.len() && regions[region + 1].start == cur.end && end != regions[region + 1].start {
+        plan.push((map.stations[region + 1][0], end));
+    }
+    let mut raw = data.ok_or_else(|| invalid("the corridor record is not one this crate reads"))?;
+    for ((at, form), value) in plan {
+        if value == 0.0 || value == 1.0 {
+            return Err(invalid("a station at 0 or 1 is written in its two-bit form (move the boundary off 0 and 1)"));
+        }
+        if form != 0 {
+            return Err(invalid("the recorded station takes its two-bit form (move the boundary off 0 and 1)"));
+        }
+        write_station(&mut raw, at, value);
+    }
+    let Some(EntityType::Extended(x)) = doc.get_entity_mut(corridor) else { return Err(invalid("corridor not found")) };
+    let ExtendedEntityData::Arch(a) = &mut x.data else { return Err(invalid("the record is not a corridor")) };
+    a.raw_dwg_data = Some(raw);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -862,5 +967,171 @@ mod tests {
         let read = arch(&back, h).unwrap().corridor_definition().unwrap();
         assert_eq!((read.name.as_str(), read.baselines.len()), ("C1", 0));
         assert_ne!(arch(&back, h).unwrap().typed_handles()[2].0, 0);
+    }
+
+    /// A two-region corridor whose regions sit end to end, the form the
+    /// application keeps.
+    fn two_region_corridor() -> (CadDocument, Handle) {
+        let v = Vector2::new;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let al = crate::classes::civil::add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(100.0, 0.0)], None).unwrap();
+        let p = crate::classes::civil::add_profile(&mut doc, al, "P1", &[v(0.0, 10.0), v(100.0, 15.0)], &[], None).unwrap();
+        let [sub, code_set] = [(); 2].map(|_| doc.allocate_handle());
+        let asm = assembly(&mut doc, sub.value(), code_set.value());
+        let region = |name: &str, start, end| CorridorRegion { name: name.into(), assembly: asm.value(), start, end, frequency: RegionFrequency::default(), targets: vec![] };
+        let line = CorridorBaseline { name: "BL1".into(), feature_line: 0, alignment: al.value(), profile: p.value(), regions: vec![region("RG1", 0.0, 40.0), region("RG2", 40.0, 90.0)], stations: vec![], built: false };
+        let c = add_corridor_with(&mut doc, &CorridorDefinition { name: "COR1".into(), baselines: vec![line], ..CorridorDefinition::default() }, None).unwrap();
+        (doc, c)
+    }
+
+    /// The same corridor with its regions locked to the alignment's
+    /// geometry.
+    fn locked_region_corridor() -> (CadDocument, Handle) {
+        let v = Vector2::new;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let al = crate::classes::civil::add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(100.0, 0.0)], None).unwrap();
+        let p = crate::classes::civil::add_profile(&mut doc, al, "P1", &[v(0.0, 10.0), v(100.0, 15.0)], &[], None).unwrap();
+        let [sub, code_set] = [(); 2].map(|_| doc.allocate_handle());
+        let asm = assembly(&mut doc, sub.value(), code_set.value());
+        let region = |name: &str, start, end| CorridorRegion { name: name.into(), assembly: asm.value(), start, end, frequency: RegionFrequency::default(), targets: vec![] };
+        let line = CorridorBaseline { name: "BL1".into(), feature_line: 0, alignment: al.value(), profile: p.value(), regions: vec![region("RG1", 0.0, 40.0), region("RG2", 40.0, 90.0)], stations: vec![], built: false };
+        let c = add_corridor_with(&mut doc, &CorridorDefinition { name: "COR1".into(), geometry_lock: true, baselines: vec![line], ..CorridorDefinition::default() }, None).unwrap();
+        (doc, c)
+    }
+
+    fn raw_record(doc: &CadDocument, c: Handle) -> Vec<u8> {
+        arch(doc, c).unwrap().raw_dwg_data.clone().unwrap()
+    }
+
+    fn bit_at(data: &[u8], i: usize) -> u8 {
+        (data[i / 8] >> (7 - i % 8)) & 1
+    }
+
+
+    /// A built corridor record (the reader tests' template): its regions
+    /// come with built stations, which no writer here writes again.
+    fn built_corridor_doc() -> (CadDocument, Handle) {
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let handle = doc.allocate_handle();
+        let common = EntityCommon { handle, owner_handle: doc.header.model_space_block_handle, layer: "0".into(), layer_handle: doc.layers.get("0").map(|l| l.handle), ..EntityCommon::default() };
+        let bl80 = "01 01010000";
+        let zero = "10";
+        let one = "01 00000001";
+        let guid = "0".repeat(128);
+        let object = format!("{bl80} {bl80} 00 00000000 00000000 10111110 00000100");
+        let assembly_bits = format!("{object} {object} {zero} {zero} {zero} {zero}");
+        let station = format!("{zero} {guid} {zero} {zero} {zero} {zero} {assembly_bits} {zero} 01 00010011");
+        let region = format!(
+            "0 {guid} {zero} {zero} {zero} {zero} {assembly_bits}
+             {zero} 01 00 {zero} {zero} {zero} {zero} {zero} {zero}
+             {guid} {zero} {zero} {zero} {zero} {zero} 000 {one}"
+        );
+        let baseline = format!("{station} {region} 0 {guid} {one} {one} {one} {zero} 01 {zero} 01 0");
+        let main = format!(
+            "{bl80} {zero} {bl80} {bl80} {zero} {zero} {zero} 0000 00000000
+             00 {guid} 00 01010010 {one} 00 {zero} {zero} {zero} {zero} {zero}
+             01 00100000 01001000 00010000 0 000001 {one}
+             {baseline} 1 10 0 {guid} 10 {one} {one} {baseline} 1 10 0 {guid}"
+        );
+        let strings = ["AeccImpCorridor", "", "Corridor", ""].iter().map(|s| s.to_string()).collect();
+        let encoded: String = main.chars().filter(|bit| matches!(bit, '0' | '1')).collect();
+        put_entity(&mut doc, "AECC_CORRIDOR", common, |w| bits(w, &encoded), Body { strings, refs: vec![] }).unwrap();
+        (doc, handle)
+    }
+
+    /// Moving a region's start takes the region before it with it (the
+    /// application's recorded form: only the two station words change,
+    /// the record's other bytes stay) and reads back and round-trips with
+    /// the new stations.
+    #[test]
+    fn region_stations_edit_in_place() {
+        let (mut doc, c) = two_region_corridor();
+        let before = raw_record(&doc, c);
+        set_corridor_region_stations(&mut doc, c, 1, 30.0, 90.0).unwrap();
+        let after = raw_record(&doc, c);
+        assert_eq!(before.len(), after.len());
+        // Only the two changed station words differ: RG2's start and, with
+        // it, RG1's end (40 to 30); each a two-bit selector plus 64 bits,
+        // of which only the bits where the two doubles differ are written.
+        let diff: Vec<usize> = (0..before.len() * 8).filter(|i| bit_at(&before, *i) != bit_at(&after, *i)).collect();
+        assert!(!diff.is_empty());
+        let (data, start, end) = arch(&doc, c).unwrap().main_stream().unwrap();
+        let map = crate::classes::civil::corridor::region_stations(data, start, end).unwrap();
+        // region 1's start and, dragged with it, region 0's end:
+        let moved = [map.stations[1][0], map.stations[0][1]];
+        let untouched = [map.stations[0][0], map.stations[1][1]];
+        let len = |(_, form)| if form == 0 { 66 } else { 2 };
+        for (at, form) in untouched {
+            assert!(!diff.iter().any(|i| (at..at + len((at, form))).contains(i)));
+        }
+        for (at, form) in moved {
+            assert!(diff.iter().any(|i| (at..at + len((at, form))).contains(i)));
+        }
+        let in_span = |i: usize| moved.iter().any(|&(at, _)| (at..at + 66).contains(&i));
+        assert!(diff.iter().all(|i| in_span(*i)));
+        let def = arch(&doc, c).unwrap().corridor_definition().unwrap();
+        let stations: Vec<(f64, f64)> = def.baselines[0].regions.iter().map(|r| (r.start, r.end)).collect();
+        assert_eq!(stations, vec![(0.0, 30.0), (30.0, 90.0)]);
+        assert_eq!([def.baselines[0].regions[0].name.as_str(), def.baselines[0].regions[1].name.as_str()], ["RG1", "RG2"]);
+        let path = std::env::temp_dir().join(format!("civil-corridor-set-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(arch(&back, c).unwrap().corridor_definition(), Some(def));
+    }
+
+    /// A region edit away from the ends of its baseline: the neighbours
+    /// keep their far ends and take the moved boundary, as the
+    /// application's contiguous regions do.
+    #[test]
+    fn region_station_edit_moves_the_neighbours_to_the_boundary() {
+        let (mut doc, c) = two_region_corridor();
+        set_corridor_region_stations(&mut doc, c, 0, 0.0, 60.0).unwrap();
+        let def = arch(&doc, c).unwrap().corridor_definition().unwrap();
+        let stations: Vec<(f64, f64)> = def.baselines[0].regions.iter().map(|r| (r.start, r.end)).collect();
+        assert_eq!(stations, vec![(0.0, 60.0), (60.0, 90.0)]);
+    }
+
+    /// The named refusals.
+    #[test]
+    fn region_station_edits_out_of_form_are_refused() {
+        let (mut doc, c) = two_region_corridor();
+        // a region index past the corridor's regions
+        assert!(set_corridor_region_stations(&mut doc, c, 2, 10.0, 20.0).is_err());
+        // a start at or after its end
+        assert!(set_corridor_region_stations(&mut doc, c, 1, 50.0, 50.0).is_err());
+        // the first region's start and the last region's end are the
+        // baseline's own
+        assert!(set_corridor_region_stations(&mut doc, c, 0, 10.0, 40.0).is_err());
+        assert!(set_corridor_region_stations(&mut doc, c, 1, 40.0, 80.0).is_err());
+        // a corridor whose regions are locked to their alignments' geometry
+        let (mut locked, lc) = locked_region_corridor();
+        assert!(set_corridor_region_stations(&mut locked, lc, 1, 30.0, 90.0).is_err());
+        // a corridor that holds built stations
+        let (mut built, bc) = built_corridor_doc();
+        assert!(set_corridor_region_stations(&mut built, bc, 0, 10.0, 20.0).is_err());
+    }
+
+    /// A boundary that overtakes a neighbouring region's own start or end
+    /// is refused (the regions would cross).
+    #[test]
+    fn region_station_edits_that_cross_are_refused() {
+        let v = Vector2::new;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let al = crate::classes::civil::add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(100.0, 0.0)], None).unwrap();
+        let p = crate::classes::civil::add_profile(&mut doc, al, "P1", &[v(0.0, 10.0), v(100.0, 15.0)], &[], None).unwrap();
+        let [sub, code_set] = [(); 2].map(|_| doc.allocate_handle());
+        let asm = assembly(&mut doc, sub.value(), code_set.value());
+        let region = |name: &str, start, end| CorridorRegion { name: name.into(), assembly: asm.value(), start, end, frequency: RegionFrequency::default(), targets: vec![] };
+        let line = CorridorBaseline { name: "BL1".into(), feature_line: 0, alignment: al.value(), profile: p.value(), regions: vec![region("RG1", 0.0, 30.0), region("RG2", 30.0, 60.0), region("RG3", 60.0, 90.0)], stations: vec![], built: false };
+        let c = add_corridor_with(&mut doc, &CorridorDefinition { name: "COR1".into(), baselines: vec![line], ..CorridorDefinition::default() }, None).unwrap();
+        // RG3's start over RG2's start
+        assert!(set_corridor_region_stations(&mut doc, c, 2, 20.0, 90.0).is_err());
+        // RG1's end over RG3's end
+        assert!(set_corridor_region_stations(&mut doc, c, 0, 0.0, 70.0).is_err());
     }
 }
