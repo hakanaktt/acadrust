@@ -244,7 +244,7 @@ pub(super) fn default_style(doc: &CadDocument) -> Option<u64> {
     let tree = root_node(doc, 31)?;
     let o = object(doc, tree)?;
     let (data, start, end) = fields_of(o)?;
-    let mut b = super::super::bits::Bits::new(data, start, end);
+    let mut b = super::super::bits::Bits::new(&data, start, end);
     (b.bit_long()? == 31).then_some(())?;
     let n = usize::try_from(b.bit_long()?).ok()?;
     let keys = (0..n).map(|_| b.bit_long()).collect::<Option<Vec<_>>>()?;
@@ -1781,6 +1781,31 @@ pub(super) fn write_alignment_of(doc: &mut CadDocument, common: EntityCommon, na
             w.write_bit(false);
             w.write_bit_long(first_id);
             w.write_bit_long(elements.len() as i32);
+            // Each curve element's head design speed: the speed in effect
+            // at the element's end (the last speed row at or before it;
+            // the offset alignment's own start speed is not one of them —
+            // the application leaves an offset's element heads at BD -1).
+            let head_speeds: Vec<(i16, (bool, f64))> = {
+                let ends: Vec<(i16, f64)> = spans(elements)
+                    .map(|sp| {
+                        sp.into_iter()
+                            .map(|(e, from, pieces)| (e.id, from + piece_lengths(e, &pieces).iter().sum::<f64>()))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                elements
+                    .iter()
+                    .map(|e| {
+                        let Some(end) = ends.iter().find(|(id, _)| *id == e.id).map(|(_, s)| *s) else {
+                            return (e.id, (false, -1.0));
+                        };
+                        match timing.speeds.iter().filter(|(s, _, _)| *s <= end).max_by(|a, b| a.0.total_cmp(&b.0)) {
+                            Some((_, v, _)) => (e.id, (true, *v)),
+                            None => (e.id, (false, -1.0)),
+                        }
+                    })
+                    .collect()
+            };
             let point = |w: &mut DwgMergedWriter, p: Vector2| {
                 w.write_raw_double(p.x);
                 w.write_raw_double(p.y);
@@ -1791,14 +1816,18 @@ pub(super) fn write_alignment_of(doc: &mut CadDocument, common: EntityCommon, na
                     w.write_bit_short(e.previous);
                     w.write_bit_short(e.next);
                 };
-                // A curve element's head: no design speed (BD -1), the
+                // A curve element's head: its design speed (the speed in
+                // effect at the element's end, present flag set; none as
+                // the present flag clear and BD -1 — the application's
+                // stored form, the 2026-12-07 sub-row captures), the
                 // parameter block, the constraint.
+                let head = head_speeds.iter().find(|(id, _)| *id == e.id).map(|(_, h)| *h).unwrap_or((false, -1.0));
                 let curve = |w: &mut DwgMergedWriter, kind: i32, flags: i16, constraint: i32| {
                     w.write_bit_long(kind);
                     w.write_bit_short(flags);
                     w.write_bit(false);
-                    w.write_bit(false);
-                    w.write_bit_double(-1.0);
+                    w.write_bit(head.0);
+                    w.write_bit_double(head.1);
                     w.write_bit_double(-1.0);
                     w.write_bit_short(1);
                     w.write_bit_double(-1.0);
@@ -2527,7 +2556,7 @@ fn write_offset_alignment(doc: &mut CadDocument, parent: Handle, name: &str, off
     }
     // An offset of an alignment on a site joins that site (WC64).
     let site = on_site(doc, parent);
-    if written.elements.iter().any(|e| !matches!(e.kind, AlignmentElementKind::FixedLine { .. } | AlignmentElementKind::FreeArc { .. })) {
+    if written.elements.iter().any(|e| !matches!(e.kind, AlignmentElementKind::FixedLine { .. } | AlignmentElementKind::FreeArc { .. } | AlignmentElementKind::FixedArc { .. })) {
         return Err(invalid("the parent has elements other than lines and arcs"));
     }
     let spans = spans(&written.elements).ok_or_else(|| invalid("the parent cannot be solved"))?;
@@ -2887,6 +2916,29 @@ pub fn add_design_speeds(doc: &mut CadDocument, alignment: Handle, speeds: &[(f6
     add_timing(doc, alignment, speeds.iter().map(|(s, v)| (*s, Some(*v), None)).collect())
 }
 
+/// One design-speed row on an existing alignment (the application's
+/// Design Speeds edit): a `(station, speed)` row joining the alignment's
+/// table in station order, an anchor at its station, and every curve
+/// element the speed governs (the elements ending at or after its
+/// station, until a later row takes over) carries the speed in its
+/// record head. The alignment must be one this crate writes — an
+/// application-written record qualifies when the writer re-encodes it
+/// bit for bit, which the update checks before it writes.
+pub fn add_alignment_design_speed_row(doc: &mut CadDocument, alignment: Handle, station: f64, speed: f64) -> Result<(), DxfError> {
+    add_design_speeds(doc, alignment, &[(station, speed)])
+}
+
+/// One station equation on an existing alignment: `(raw station, station
+/// ahead, increasing)`. It joins the alignment's table in station order
+/// wherever the raw station falls — an equation inserted before later
+/// ones recomputes the stations back they store (the application's own
+/// behaviour, 2026-12-07) — with an anchor at its raw station. Refused
+/// at an alignment's end or twice at one raw station. The alignment must
+/// be one this crate writes.
+pub fn add_alignment_station_equation(doc: &mut CadDocument, alignment: Handle, raw: f64, ahead: f64, increasing: bool) -> Result<(), DxfError> {
+    add_station_equations(doc, alignment, &[(raw, ahead, increasing)])
+}
+
 /// Adds station equations `(raw station, station ahead, increasing)` to
 /// `alignment`, after the ones it has: each ties to an anchor at its raw
 /// station and keeps the station back the equations before it give. The
@@ -2899,13 +2951,21 @@ pub fn add_station_equations(doc: &mut CadDocument, alignment: Handle, equations
 }
 
 /// Writes `alignment` again with design speeds (`Some` speed) or station
-/// equations (`Some` (ahead, increasing)) at the given raw stations.
+/// equations (`Some` (ahead, increasing)) at the given raw stations. The
+/// equations join the alignment's table in station order wherever they
+/// fall (the application inserts them out of order the same way,
+/// 2026-12-07) and every equation's station back is recomputed over the
+/// merged table.
 fn add_timing(doc: &mut CadDocument, alignment: Handle, items: Vec<(f64, Option<f64>, Option<(f64, bool)>)>) -> Result<(), DxfError> {
     let (written, profiles) = rewritable(doc, alignment, |h| super::profile::identifier(doc, h)).ok_or_else(|| invalid("the alignment is not one this crate writes"))?;
     let seed = written.common.handle.value() ^ (written.anchors.len() as u64) << 20;
     let mut extra = Vec::new();
     let mut timing = Timing::default();
     let mut equations: Vec<crate::classes::civil::StationEquation> = written.timing.equations.iter().map(|e| crate::classes::civil::StationEquation { raw: e.0, back: e.2, ahead: e.3, increasing: e.4 }).collect();
+    // The alignment's station range: an equation at either end is refused
+    // (the anchor's element placement and the display station it would
+    // give the whole run are forms this crate does not write).
+    let total = spans(&written.elements).ok_or_else(|| invalid("the alignment cannot be solved"))?.iter().map(|(e, _, p)| piece_lengths(e, p).iter().sum::<f64>()).sum::<f64>();
     for (i, (station, speed, equation)) in items.into_iter().enumerate() {
         let id = super::profile::new_identifier(seed ^ i as u64);
         let kind = if equation.is_some() { EQUATION_ANCHOR } else { SPEED_ANCHOR };
@@ -2913,18 +2973,39 @@ fn add_timing(doc: &mut CadDocument, alignment: Handle, items: Vec<(f64, Option<
         match (speed, equation) {
             (Some(v), _) => timing.speeds.push((station, v, id)),
             (_, Some((ahead, increasing))) => {
-                if equations.last().is_some_and(|e| e.raw >= station) {
-                    return Err(invalid("station equations must follow the alignment's"));
+                if station <= 0.0 || station >= total {
+                    return Err(invalid("a station equation needs a raw station inside the alignment's stations, not at an end"));
                 }
-                let back = crate::classes::civil::display_station(&equations, station);
-                equations.push(crate::classes::civil::StationEquation { raw: station, back, ahead, increasing });
-                timing.equations.push((station, id, back, ahead, increasing));
+                if equations.iter().any(|e| e.raw == station) {
+                    return Err(invalid("one station equation per raw station"));
+                }
+                equations.push(crate::classes::civil::StationEquation { raw: station, back: station, ahead, increasing });
             }
             _ => {}
         }
     }
+    // The merged table in station order, every station back recomputed
+    // over the equations before it (the application recomputes the later
+    // rows' backs when an equation joins before them, 2026-12-07).
+    equations.sort_by(|a, b| a.raw.total_cmp(&b.raw));
+    let backs: Vec<f64> = equations
+        .iter()
+        .enumerate()
+        .map(|(i, e)| crate::classes::civil::display_station(&equations[..i], e.raw))
+        .collect();
+    for (e, back) in equations.iter_mut().zip(backs) {
+        e.back = back;
+    }
+    for e in &equations {
+        timing.equations.push((e.raw, written.timing.equations.iter().find(|x| x.0 == e.raw).map(|x| x.1).unwrap_or_else(|| {
+            extra.iter().find(|a| a.kind == EQUATION_ANCHOR && a.station == e.raw).map(|a| a.id).unwrap()
+        }), e.back, e.ahead, e.increasing));
+    }
+    timing.speeds = [&written.timing.speeds[..], &timing.speeds[..]].concat();
+    timing.speeds.sort_by(|a, b| a.0.total_cmp(&b.0));
+    timing.superelevation = written.timing.superelevation.clone();
     let groups = written.groups.clone();
-    rewrite_adding(doc, alignment, written, &profiles, &profiles, None, &groups, &extra, &timing)
+    rewrite_with_timing(doc, alignment, written, &profiles, &profiles, None, &groups, &extra, timing)
 }
 
 /// Anchor kind of a corridor region's end locked to the alignment's
@@ -2991,7 +3072,12 @@ pub(super) fn rewritable(doc: &CadDocument, alignment: Handle, profile_id: impl 
     };
     let fits = |e: &AlignmentElement| match e.kind {
         AlignmentElementKind::FixedLine { .. } | AlignmentElementKind::FreeArc { .. } | AlignmentElementKind::FreeSpiralCurveSpiral { .. } => true,
-        AlignmentElementKind::FixedArc { .. } | AlignmentElementKind::Points { .. } => offset.is_some(),
+        // The application's records also carry these forms on centerlines
+        // (the 2026-12-07 sub-row capture: a fixed-arc centerline the
+        // writer re-encodes bit for bit); whatever else such a record
+        // holds, the rewrite's own byte check refuses what the writer
+        // cannot reproduce.
+        AlignmentElementKind::FixedArc { .. } | AlignmentElementKind::Points { .. } | AlignmentElementKind::BestFitArc { .. } | AlignmentElementKind::ThreeCenteredArc { .. } | AlignmentElementKind::FloatingSpiralSpiralCurve { .. } | AlignmentElementKind::SpiralIn { .. } | AlignmentElementKind::SpiralOut { .. } => true,
         _ => false,
     };
     elements.iter().all(fits).then_some(())?;
@@ -3012,7 +3098,7 @@ pub(super) fn rewritable(doc: &CadDocument, alignment: Handle, profile_id: impl 
     let d = a.decode();
     let name = d.strings.get(3)?.clone();
     let (data, start, end) = a.main_stream()?;
-    let mut b = super::super::bits::Bits::new(data, start, end);
+    let mut b = super::super::bits::Bits::new(&data, start, end);
     for _ in 0..6 {
         b.bit_long()?;
     }
@@ -3166,6 +3252,19 @@ pub(super) fn rewrite_with(doc: &mut CadDocument, alignment: Handle, w: Written,
 /// [`rewrite_with`], adding the anchors `extra`.
 #[allow(clippy::too_many_arguments)]
 fn rewrite_adding(doc: &mut CadDocument, alignment: Handle, w: Written, before: &[ProfileRef], profiles: &[ProfileRef], views: Option<&[u64]>, groups: &[u64], extra: &[AlignmentAnchor], extra_timing: &Timing) -> Result<(), DxfError> {
+    let mut timing = w.timing.clone();
+    timing.equations.extend_from_slice(&extra_timing.equations);
+    timing.speeds.extend_from_slice(&extra_timing.speeds);
+    if !extra_timing.superelevation.is_empty() {
+        timing.superelevation = extra_timing.superelevation.clone();
+    }
+    rewrite_with_timing(doc, alignment, w, before, profiles, views, groups, extra, timing)
+}
+
+/// [`rewrite_adding`] with the alignment's full new timing (the update
+/// writers merge the tables themselves: an equation inserted before
+/// later ones changes the stations back they store).
+fn rewrite_with_timing(doc: &mut CadDocument, alignment: Handle, w: Written, before: &[ProfileRef], profiles: &[ProfileRef], views: Option<&[u64]>, groups: &[u64], extra: &[AlignmentAnchor], timing: Timing) -> Result<(), DxfError> {
     let bits_of = |doc: &CadDocument| -> Option<Vec<u8>> {
         match doc.get_entity(alignment)? {
             crate::entities::EntityType::Extended(x) => match &x.data {
@@ -3195,13 +3294,9 @@ fn rewrite_adding(doc: &mut CadDocument, alignment: Handle, w: Written, before: 
         anchors.push(anchor_at(&w.elements, start, PROFILE_ANCHOR, p.id, start).ok_or_else(|| invalid("the alignment's start cannot be placed"))?);
     }
     anchors.sort_by(|a, b| a.id.cmp(&b.id));
-    // The speeds stay in station order.
-    let mut speeds = [&w.timing.speeds[..], &extra_timing.speeds[..]].concat();
-    speeds.sort_by(|a, b| a.0.total_cmp(&b.0));
-    // New superelevation curves replace the alignment's.
-    let superelevation = if extra_timing.superelevation.is_empty() { w.timing.superelevation.clone() } else { extra_timing.superelevation.clone() };
-    let keys = if superelevation.is_empty() { &w.keys } else { &w.keys_superelevation };
-    let timing = Timing { equations: [&w.timing.equations[..], &extra_timing.equations[..]].concat(), speeds, superelevation, connected: None };
+    // New superelevation curves replace the alignment's; the keys carry
+    // the superelevation type key when the record gains its block.
+    let keys = if timing.superelevation.is_empty() { &w.keys } else { &w.keys_superelevation };
     write_alignment_of(doc, w.common.clone(), &w.name, &w.elements, w.style, w.feature, w.edge, Some(keys), &handles(profiles), &anchors, views.unwrap_or(&w.views), groups, w.offset.as_ref(), w.kind, &timing)?;
     Ok(())
 }
@@ -3217,7 +3312,7 @@ mod tests {
     /// alignment writer looks up): a style tree whose alignment styles
     /// list one style, and the node of siteless alignments with its
     /// default feature style.
-    fn drawing() -> CadDocument {
+    pub(super) fn drawing() -> CadDocument {
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1032;
         let root = ensure_civil(&mut doc).unwrap();
@@ -3466,7 +3561,10 @@ mod tests {
         add_design_speeds(&mut doc, a, &[(60.0, 30.0), (0.0, 50.0)]).unwrap();
         add_station_equations(&mut doc, a, &[(80.0, 1000.0, true)]).unwrap();
         add_station_equations(&mut doc, a, &[(150.0, 2000.0, false)]).unwrap();
-        assert!(add_station_equations(&mut doc, a, &[(100.0, 0.0, true)]).is_err());
+        // An equation joining before later ones recomputes the stations
+        // back they store (the application's own behaviour, 2026-12-07).
+        add_station_equations(&mut doc, a, &[(100.0, 0.0, true)]).unwrap();
+        assert!(add_station_equations(&mut doc, a, &[(150.0, 0.0, true)]).is_err());
         let path = std::env::temp_dir().join(format!("civil-alignment-timing-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
@@ -3476,11 +3574,12 @@ mod tests {
         assert_eq!(r.alignment_design_speeds(), [DesignSpeed { station: 0.0, speed: 50.0 }, DesignSpeed { station: 60.0, speed: 30.0 }]);
         assert_eq!(r.alignment_station_equations(), [
             StationEquation { raw: 80.0, back: 80.0, ahead: 1000.0, increasing: true },
-            StationEquation { raw: 150.0, back: 1070.0, ahead: 2000.0, increasing: false },
+            StationEquation { raw: 100.0, back: 1020.0, ahead: 0.0, increasing: true },
+            StationEquation { raw: 150.0, back: 50.0, ahead: 2000.0, increasing: false },
         ]);
         let mut kinds: Vec<i32> = r.alignment_anchors().unwrap().iter().map(|a| a.kind).collect();
         kinds.sort();
-        assert_eq!(kinds, [2, 2, 3, 3]);
+        assert_eq!(kinds, [2, 2, 3, 3, 3]);
     }
 
     #[test]
@@ -3738,5 +3837,292 @@ mod tests {
         assert_eq!(elements.len(), 255);
         assert_eq!(elements.iter().map(|e| e.id).max(), Some(255));
         assert_eq!(elements.iter().map(|e| e.id).min(), Some(1));
+    }
+}
+
+
+#[cfg(test)]
+mod subrow_update {
+    use super::*;
+    use crate::io::dwg::{DwgReader, DwgWriter};
+
+    /// The record's main-stream bits of `handle` in `doc`.
+    fn record_bits(doc: &CadDocument, handle: Handle) -> Option<Vec<bool>> {
+        match doc.get_entity(handle) {
+            Some(crate::entities::EntityType::Extended(x)) => match &x.data {
+                crate::entities::ExtendedEntityData::Arch(a) => {
+                    let (data, start, end) = a.main_stream()?;
+                    Some((start..end).map(|i| data[i / 8] >> (7 - i % 8) & 1 == 1).collect())
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn read(path: &str) -> CadDocument {
+        DwgReader::from_file(std::path::Path::new(path)).unwrap().read().unwrap()
+    }
+
+    /// A zero-item update re-encodes an application-written record bit for
+    /// bit. Env `ALIGN_SUBROW_DWG` + `ALIGN_SUBROW_HANDLE` (hex); skipped
+    /// unset — the capture evidence runs live, CI skips it.
+    #[test]
+    fn app_written_record_reencodes_bit_for_bit() {
+        let (Ok(path), Ok(handle)) = (std::env::var("ALIGN_SUBROW_DWG"), std::env::var("ALIGN_SUBROW_HANDLE")) else {
+            return;
+        };
+        let handle = Handle::new(u64::from_str_radix(handle.trim_start_matches("0x"), 16).unwrap());
+        let mut doc = read(&path);
+        let (written, profiles) = rewritable(&doc, handle, |h| super::super::profile::identifier(&doc, h)).unwrap_or_else(|| panic!("rewritable refuses {path} {handle:?}"));
+        let before = record_bits(&doc, handle).unwrap();
+        let groups = written.groups.clone();
+        rewrite_adding(&mut doc, handle, written, &profiles, &profiles, None, &groups, &[], &Timing::default()).unwrap();
+        let after = record_bits(&doc, handle).unwrap();
+        assert_eq!(before, after, "{path} {handle:?}: the zero-item update changed the record");
+    }
+
+    /// A one-row update on the captured pre-edit record reproduces the
+    /// application's own edited record, every differing bit inside an
+    /// identifier (the 16-byte GUIDs the application draws randomly and
+    /// the writer derives). Env `ALIGN_SUBROW_PRE` (the pre-edit DWG),
+    /// `ALIGN_SUBROW_HANDLE`, `ALIGN_SUBROW_POST` (the app's edited DWG)
+    /// and `ALIGN_SUBROW_EDIT` = `speed | equation | offset`; skipped
+    /// unset.
+    #[test]
+    fn update_matches_the_app_edit_save_the_identifiers() {
+        let (Ok(pre), Ok(handle), Ok(post), Ok(edit)) = (
+            std::env::var("ALIGN_SUBROW_PRE"),
+            std::env::var("ALIGN_SUBROW_HANDLE"),
+            std::env::var("ALIGN_SUBROW_POST"),
+            std::env::var("ALIGN_SUBROW_EDIT"),
+        ) else {
+            return;
+        };
+        let handle = Handle::new(u64::from_str_radix(handle.trim_start_matches("0x"), 16).unwrap());
+        let mut doc = read(&pre);
+        match edit.as_str() {
+            "speed" => add_alignment_design_speed_row(&mut doc, handle, 300.0, 60.0).unwrap(),
+            "equation" => add_alignment_station_equation(&mut doc, handle, 400.0, 500.0, true).unwrap(),
+            "equation_before" => add_alignment_station_equation(&mut doc, handle, 200.0, 300.0, true).unwrap(),
+            "offset" => {
+                add_offset_alignment(&mut doc, handle, "SUB1-Right-25.000", 25.0, None, None).unwrap();
+            }
+            other => panic!("unknown edit {other}"),
+        }
+        let app = read(&post);
+        // The edited alignment's record (for an offset edit, the parent's).
+        let ours = record_bits(&doc, handle).unwrap();
+        let theirs = record_bits(&app, handle).unwrap();
+        if edit == "offset" {
+            // The parent record: two anchors joined, their identifiers the
+            // only difference. The child is a new record of the writer's
+            // own identifiers; checked by decode below.
+            assert_eq!(ours.len(), theirs.len(), "the parent record's length changed");
+        }
+        // Every differing bit lies within a 16-byte identifier window of
+        // its record: find each record's GUID byte runs and mask ±130
+        // bits around them.
+        let guid_windows = |bits: &[bool], bytes: &[u8]| -> Vec<(usize, usize)> {
+            let mut out = Vec::new();
+            if bytes.len() != 16 {
+                return out;
+            }
+            for at in 0..bits.len().saturating_sub(128) {
+                let aligned = (0..16).all(|i| {
+                    let base = at + i * 8;
+                    let byte = (0..8).fold(0u8, |acc, j| acc << 1 | bits[base + j] as u8);
+                    byte == bytes[i]
+                });
+                if aligned {
+                    out.push((at.saturating_sub(130), (at + 128 + 130).min(bits.len())));
+                }
+            }
+            out
+        };
+        let dump = std::env::var("ALIGN_SUBROW_DUMP").ok();
+        if let Some(dir) = &dump {
+            for (tag, d) in [("ours", &doc), ("theirs", &app)] {
+                let Some(crate::entities::EntityType::Extended(x)) = d.get_entity(handle) else { continue };
+                let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { continue };
+                if let Some(bytes) = a.raw_dwg_data.as_deref() {
+                    std::fs::write(std::path::Path::new(&dir).join(format!("{tag}.bin")), bytes).ok();
+                }
+            }
+        }
+
+        // The record's keys region (the class keys as stored, whose
+        // per-instance stamp fingerprint the application refreshes on
+        // every definition edit and the writer leaves as it finds it):
+        // masked like the identifiers.
+        let keys_span = |d: &CadDocument| -> Option<(usize, usize)> {
+            let Some(crate::entities::EntityType::Extended(x)) = d.get_entity(handle) else { return None };
+            let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { return None };
+            let (data, start, end) = a.main_stream()?;
+            let mut b = crate::classes::civil::bits::Bits::new(data, start, end);
+            for _ in 0..6 {
+                b.bit_long()?;
+            }
+            b.skip(6)?;
+            for _ in 0..b.bits_value(8)? {
+                crate::classes::civil::alignment::read_key(&mut b)?;
+            }
+            Some((0, b.pos - start + 8))
+        };
+        let mut windows: Vec<(usize, usize)> = Vec::new();
+        for d in [&doc, &app] {
+            match keys_span(d) {
+                Some((lo, hi)) => windows.push((lo, hi)),
+                None => {}
+            }
+        }
+        // Mask windows from both records' known identifiers: decode each
+        // record's anchors and timing-with-ids via a full read.
+        let anchor_ids = |d: &CadDocument| -> Vec<[u8; 16]> {
+            let Some(crate::entities::EntityType::Extended(x)) = d.get_entity(handle) else { return Vec::new() };
+            let Some(crate::entities::ExtendedEntityData::Arch(a)) = Some(&x.data) else { return Vec::new() };
+            a.alignment_anchors().map(|v| v.iter().map(|x| x.id).collect()).unwrap_or_default()
+        };
+        for id in anchor_ids(&app) {
+            windows.extend(guid_windows(&theirs, &id));
+        }
+        for id in anchor_ids(&doc) {
+            windows.extend(guid_windows(&ours, &id));
+        }
+        // An identifier occurrence covers its whole row: the application
+        // recomputes the anchor rows' solved-geometry fields (along,
+        // remaining, the point) with its own float rounding when a row
+        // joins — the values stay within 1e-9 (checked below) — and the
+        // writer leaves the stored bits of the rows it carries.
+        let windows = windows
+            .into_iter()
+            .map(|(lo, hi)| (lo, hi + 810))
+            .collect::<Vec<_>>();
+        let in_window = |at: usize| windows.iter().any(|(lo, hi)| at >= *lo && at < *hi);
+        let diffs: Vec<usize> = ours.iter().zip(theirs.iter()).enumerate().filter(|(_, (a, b))| a != b).map(|(i, _)| i).collect();
+        assert!(!diffs.is_empty() || edit == "offset", "no identifiers changed: the writer's derived ids matched by chance");
+        let outside: Vec<usize> = diffs.into_iter().filter(|i| !in_window(*i)).collect();
+        assert!(outside.is_empty(), "{edit}: {outside:?} differing bits outside identifier windows (of {} total windows)", windows.len());
+        // The decode-level check: the application's edited values.
+        // The application's edited values. The new row's solved-geometry
+        // fields (along, remaining, the point) come from independent
+        // float paths and may differ in their last bits; the fields that
+        // identify the edit (kinds, stations, timing, offsets) compare
+        // exactly, the geometry within 1e-9.
+        let values = |d: &CadDocument| {
+            let Some(crate::entities::EntityType::Extended(x)) = d.get_entity(handle) else { panic!("gone") };
+            let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { panic!("not arch") };
+            (
+                a.alignment_anchors().map(|mut v| {
+                    v.sort_by(|x, y| x.station.total_cmp(&y.station));
+                    // The solved stations (an offset's region ends) carry
+                    // each solver's own float rounding; compared within
+                    // 1e-9.
+                    v.iter().map(|x| (x.kind, (x.station * 1e9).round() / 1e9)).collect::<Vec<_>>()
+                }),
+                a.alignment_timing(),
+                a.alignment_offset_parameters().map(|o| (o.offset, o.dynamic, o.regions.iter().map(|r| (r.offset, r.parent_start, r.parent_end, r.kind)).collect::<Vec<_>>())),
+            )
+        };
+        assert_eq!(values(&doc), values(&app), "{edit}: the edited values differ from the application's");
+        let geometry = |d: &CadDocument| -> Vec<(i32, i64, f64, f64, [f64; 2])> {
+            let Some(crate::entities::EntityType::Extended(x)) = d.get_entity(handle) else { panic!("gone") };
+            let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { panic!("not arch") };
+            let mut v: Vec<_> = a.alignment_anchors().map(|v| v.iter().map(|x| (x.kind, (x.station * 1e9).round() as i64, x.along, x.remaining, [x.point.x, x.point.y])).collect()).unwrap_or_default();
+            v.sort_by_key(|(k, s, ..)| (*k, *s));
+            v
+        };
+        let (g0, g1) = (geometry(&doc), geometry(&app));
+        assert_eq!(g0.len(), g1.len());
+        for (a, b) in g0.iter().zip(g1.iter()) {
+            assert_eq!((a.0, a.1), (b.0, b.1), "kind/station {:?} vs {:?}", (a.0, a.1), (b.0, b.1));
+            assert!((a.2 - b.2).abs() < 1e-9, "along {} vs {}", a.2, b.2);
+            assert!((a.3 - b.3).abs() < 1e-9, "remaining {} vs {}", a.3, b.3);
+            assert!((a.4[0] - b.4[0]).abs() < 1e-9 && (a.4[1] - b.4[1]).abs() < 1e-9, "point {:?} vs {:?}", a.4, b.4);
+        }
+        // Roundtrip: write and re-read, the sub-rows survive.
+        let path = std::env::temp_dir().join(format!("alignsub-update-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = read(path.to_str().unwrap());
+        assert_eq!(values(&back), values(&app), "{edit}: the roundtrip lost the edit");
+        // For an offset edit: the child record, both sides, decoded.
+        if edit == "offset" {
+            let child = |d: &CadDocument| {
+                let mut out = None;
+                for e in d.entities() {
+                    let crate::entities::EntityType::Extended(x) = e else { continue };
+                    let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { continue };
+                    if a.alignment_offset_parent() == Some(handle.value()) {
+                        out = Some((
+                            a.alignment_elements().map(|v| v.iter().map(|e| (e.id, e.previous, e.next)).collect::<Vec<_>>()),
+                            a.alignment_timing(),
+                            a.alignment_offset_parameters().map(|o| (o.offset, o.dynamic, o.station_locking, o.regions.iter().map(|r| (r.offset, (r.parent_start * 1e9).round() / 1e9, (r.parent_end * 1e9).round() / 1e9, r.kind)).collect::<Vec<_>>())),
+                        ));
+                    }
+                }
+                out
+            };
+            assert_eq!(child(&doc), child(&app), "offset: the child record differs from the application's");
+            assert_eq!(child(&back), child(&app), "offset: the roundtrip lost the child");
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// The update-writer refusals, in-tree.
+    #[test]
+    fn refusals() {
+        let mut doc = super::tests::drawing();
+        let v = [Vector2::new(0.0, 0.0), Vector2::new(600.0, 0.0)];
+        let al = add_alignment(&mut doc, "AL1", &v, None).unwrap();
+        // A speed row needs a finite station on the alignment and a
+        // finite speed.
+        assert!(add_alignment_design_speed_row(&mut doc, al, 300.0, 60.0).is_ok());
+        assert!(add_alignment_design_speed_row(&mut doc, al, 700.0, 60.0).is_err());
+        assert!(add_alignment_design_speed_row(&mut doc, al, 200.0, -1.0).is_err());
+        assert!(add_alignment_design_speed_row(&mut doc, al, f64::NAN, 60.0).is_err());
+        // An equation inside the stations joins; at an end or twice at a
+        // raw station it is refused.
+        assert!(add_alignment_station_equation(&mut doc, al, 400.0, 500.0, true).is_ok());
+        assert!(add_alignment_station_equation(&mut doc, al, 0.0, 100.0, true).is_err());
+        assert!(add_alignment_station_equation(&mut doc, al, 600.0, 700.0, true).is_err());
+        assert!(add_alignment_station_equation(&mut doc, al, 400.0, 450.0, true).is_err());
+    }
+
+    /// An equation inserted before later ones recomputes the stations
+    /// back they store (the application's own behaviour, 2026-12-07).
+    #[test]
+    fn an_equation_inserted_before_recomputes_the_later_backs() {
+        let mut doc = super::tests::drawing();
+        let v = [Vector2::new(0.0, 0.0), Vector2::new(600.0, 0.0)];
+        let al = add_alignment(&mut doc, "AL1", &v, None).unwrap();
+        add_alignment_station_equation(&mut doc, al, 400.0, 500.0, true).unwrap();
+        add_alignment_station_equation(&mut doc, al, 200.0, 300.0, true).unwrap();
+        let path = std::env::temp_dir().join(format!("alignsub-eq-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = read(path.to_str().unwrap());
+        let _ = std::fs::remove_file(&path);
+        let Some(crate::entities::EntityType::Extended(x)) = back.get_entity(al) else { panic!("gone") };
+        let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { panic!("not arch") };
+        let equations = a.alignment_station_equations();
+        eprintln!("DEBUG equations={equations:?} anchors={:?}", a.alignment_anchors().map(|v| v.len()));
+        assert_eq!(equations.len(), 2);
+        assert_eq!((equations[0].raw, equations[0].back, equations[0].ahead), (200.0, 200.0, 300.0));
+        assert_eq!((equations[1].raw, equations[1].back, equations[1].ahead), (400.0, 500.0, 500.0));
+    }
+
+    /// A speed row governs the curve elements it covers: the writer's
+    /// record re-encodes bit for bit (the guard), and a zero-item update
+    /// on the record with the row keeps every bit.
+    #[test]
+    fn a_speed_row_reencodes_with_governed_element_heads() {
+        let mut doc = super::tests::drawing();
+        let v = [Vector2::new(0.0, 0.0), Vector2::new(200.0, 0.0), Vector2::new(300.0, 100.0)];
+        let al = add_alignment_with_curves(&mut doc, "AL1", &v, &[VertexCurve::Arc(100.0)], None).unwrap();
+        add_alignment_design_speed_row(&mut doc, al, 300.0, 60.0).unwrap();
+        let before = record_bits(&doc, al).unwrap();
+        let (written, profiles) = rewritable(&doc, al, |h| super::super::profile::identifier(&doc, h)).unwrap();
+        let groups = written.groups.clone();
+        rewrite_adding(&mut doc, al, written, &profiles, &profiles, None, &groups, &[], &Timing::default()).unwrap();
+        assert_eq!(before, record_bits(&doc, al).unwrap(), "the zero-item update changed the record");
     }
 }

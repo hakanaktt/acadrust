@@ -1088,9 +1088,37 @@ back is the station the equations before give at the raw station (80 then
 1070 for 1000 ahead from 80, AS04). One more text per speed, two per
 equation. `add_design_speeds(doc, alignment, &[(station, speed)])` and
 `add_station_equations(doc, alignment, &[(raw, ahead, increasing)])`
-write the alignment again with them (equations after its last one); the
-application lists and edits them (E-SE1: AUDIT 0, both lists as written,
-a speed and an equation added on top).
+write the alignment again with them; the application lists and edits them
+(E-SE1: AUDIT 0, both lists as written, a speed and an equation added on
+top).
+
+### Adding a sub-row to an existing alignment
+
+`add_alignment_design_speed_row(doc, alignment, station, speed)` and
+`add_alignment_station_equation(doc, alignment, raw, ahead, increasing)`
+add one row to an alignment that already has them — one the application
+wrote as much as one this crate wrote. The record is rewritten with the
+row and its anchor, and every curve element's head design speed (the `BD`
+after the element's two flag bits) is written as the speed in effect at
+the element's end: the last speed row at or before that station, present
+flag set; an element no row reaches keeps the flag clear and `BD -1`.
+This is the application's own stored form: adding a speed row to a
+captured alignment and the application's own edit of the same alignment
+differ only in the row identifiers, the keys' stamp fingerprint (which
+the application refreshes on every definition edit) and the last bits of
+the recomputed anchor geometry (2026-12-07 captures). An equation that
+joins before later ones recomputes the stations back they store, as the
+application's own out-of-order insert does; the backs of a
+`station back` chain are derived again over the merged table. Refused:
+an equation at either end of the alignment (the anchor placement and the
+display station it would give the run are forms this crate does not
+write) and two equations at one raw station. An alignment qualifies when
+a zero-item rewrite of it re-encodes bit for bit — the rewrite checks
+that first and refuses by name what it cannot reproduce.
+
+`add_offset_alignment` takes an application-written parent on the same
+terms: the parent's record gains the range-end anchors (kind 6) the
+child's offset block names.
 
 ### Superelevation
 
