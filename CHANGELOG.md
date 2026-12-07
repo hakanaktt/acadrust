@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+- **Civil corridor: `set_corridor_region_stations`** - an existing corridor's region stations (the assembly-change stations between regions) are editable in place from typed inputs (region index, new start, new end): the record is read for its station-word map first, the named out-of-form cases are refused (built stations, geometry lock, a boundary overtaking a neighbour, the baseline's own ends), and the new stations are written into the record's own words, which is the application's edited form of such a record (the regions keep their identifiers, and a neighbour flush with the moved boundary is dragged with it as the application's edit does). Captured against Civil 3D 2027: the writer's patched record equals the application's edited record in every bit but the `0x0B001081` stamp's fingerprint word, whose derivation is not mapped. (#1026)
+
 - **A public reader for compiled SHX files** - `acadrust::shx` reads compiled shape, font and big font files (`shapes 1.0`, `shapes 1.1`, `unifont 1.0`, `bigfont 1.0`) from bytes into glyphs of pen-up and pen-down strokes with arcs kept as arcs, in font units. Every limit (file size, glyph count, glyph code bytes, subshape depth, strokes and codes per glyph) is a typed `ShxError`. (#984)
 
 - **Fix: a CTB header's announced text length is limited** - a header announcing more than 4 MiB of text is refused as soon as it is read, with the announced length and the limit in the error, before anything is inflated. A real table is about 90 KB. The 64 MiB cap on the inflated size stays. (#995)
