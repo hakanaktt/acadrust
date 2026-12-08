@@ -3132,6 +3132,46 @@ The host resolves the package from either text when it is absolute (an
 environment variable at its start expanded); a relative path is not
 resolved against the drawing's folder.
 
+### Updating a subassembly's cells
+
+`set_subassembly_cells(doc, subassembly, update)` edits the cells the
+application's properties grid edits on an EXISTING subassembly — its
+name, its parameter values and its point/link/shape code names — keeping
+everything else the record holds: handle, layer, style, references,
+source texts, identifier and the shape the last generation left. The
+record is read field by field first and qualifies by re-encoding bit for
+bit (the byte check, not a form guess); the header (class keys, origin,
+scale frame and the runs around them) and the tail (the run after the
+parameter set) are carried as the record's own bits, the shape, the
+parameter set, the references and the texts are carried field by field.
+
+The same reader reads the application's stock-subassembly records: their
+name sits three texts before the script name `Subassembly.<name>` (a
+package's version and MD5, a stock script's MD5 or nothing between
+them), their parameter items may be string items (the value a text after
+the item's four texts) with flagged type words, and their display names
+are resource ids of the record's resource module. Every
+AECC_SUBASSEMBLY of the application's tutorial drawings re-encodes bit
+for bit through the writer (2026-12-08: 514 records across the corpus;
+the dynamic scripts — a combined link/area list — refused by name).
+
+An update's forms: the name is written in its slot and, when the
+record's third text holds the old name (the application's renamed
+records keep it there too), that text as well; a parameter value is
+written into its item (an integer must be one of the item's choice keys,
+a double must be finite, a text replaces a string item's value text); a
+code rename replaces every point, link and shape code of that name, the
+shape's code counts unchanged. The stored shape is not re-laid — a
+parameter edit changes the value the record stores, and the application
+re-lays the shape at its next rebuild (a form a captured edit proves;
+the in-app capture is pending). Refused by name: a dynamic script's
+combined link/area list, records that do not re-encode bit for bit,
+references that are not a subassembly's six, an empty name or code
+name, an unknown parameter or code, a value of another item type, a
+choice key the item's choices do not hold, a non-finite number, two
+updates of one parameter, and a code rename that takes a code's name
+that stays (a merge) or chains through another rename's target.
+
 ### OpenCAD Studio's road package
 
 The package OpenCAD Studio builds in code (`OCSRoad`: lane, shoulder and
