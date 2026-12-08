@@ -18,7 +18,7 @@ use crate::types::{Handle, Vector2, Vector3};
 use crate::CadDocument;
 
 mod parcel_edit;
-pub use parcel_edit::{dissolve_parcel_union, lot_line_pieces, remove_lot_line_piece, union_parcels, LotLinePiece};
+pub use parcel_edit::{dissolve_parcel_union, lot_line_pieces, parcel_at, remove_lot_line_piece, union_parcels, LotLinePiece};
 
 /// Root key of the node that lists the sites.
 const KEY_SITES: i32 = 2;

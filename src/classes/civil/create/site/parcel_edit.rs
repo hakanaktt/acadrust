@@ -370,3 +370,36 @@ pub fn dissolve_parcel_union(doc: &mut CadDocument, parcel: Handle, layer: Optio
     }
     Ok(made)
 }
+
+/// The parcel whose faces hold `p` (the smallest when several do): the
+/// layout tools take a parcel by a point inside it.
+pub fn parcel_at(doc: &CadDocument, p: Vector2) -> Option<Handle> {
+    let mut best: Option<(f64, Handle)> = None;
+    for e in doc.entities() {
+        let EntityType::Extended(x) = e else { continue };
+        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let (Some(site), Some((_, parts))) = (a.parcel_site(), a.parcel_entries()) else { continue };
+        let Some(EntityType::Extended(s)) = doc.get_entity(Handle::new(site)) else { continue };
+        let ExtendedEntityData::Arch(sa) = &s.data else { continue };
+        let Some(t) = sa.typed_handles().get(5).and_then(|r| object(doc, Handle::new(r.0))).and_then(|o| o.topology()) else { continue };
+        for f in parts.iter().flat_map(|e| &e.faces) {
+            let rings = t.face_polylines(*f);
+            let mut inside = false;
+            let mut area = 0.0;
+            for ring in &rings {
+                let n = ring.len();
+                for i in 0..n {
+                    let (a, b) = (ring[i], ring[(i + 1) % n]);
+                    area += a.cross(&b) / 2.0;
+                    if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (p.y - a.y) * (b.x - a.x) / (b.y - a.y) {
+                        inside = !inside;
+                    }
+                }
+            }
+            if inside && best.is_none_or(|b| area.abs() < b.0) {
+                best = Some((area.abs(), x.common.handle));
+            }
+        }
+    }
+    best.map(|b| b.1)
+}
