@@ -404,6 +404,47 @@ fn post_state(data: &[u8], start: usize, end: usize) -> Option<usize> {
     Some(at + 10)
 }
 
+/// Where an attached parcel segment label sits on its lot line (see
+/// [`parcel_body`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ParcelSegmentLabelPlace {
+    /// The 0-based segment of the labeled lot line.
+    pub segment: usize,
+    /// The position along that segment, in `[0, 1)` of its length.
+    pub fraction: f64,
+    /// The label's anchor in drawing units (the labeled piece's middle on
+    /// the application's auto labels).
+    pub anchor: crate::types::Vector2,
+}
+
+/// Reads an attached parcel segment label's place: after the state word
+/// an anchor run (127 bits in the 0x6x states — the "Add Labels" form —,
+/// 124 in the 0x2x state the parcel creation commands' automatic labels
+/// store), 145 bits, the ratio `BD` (segment index + fraction), 320 bits,
+/// the anchor's two `BD`s and the 178-bit tail. `None` for a body of
+/// another layout (the placed/moved labels with inserted runs).
+pub(super) fn parcel_body(data: &[u8], start: usize, end: usize) -> Option<ParcelSegmentLabelPlace> {
+    let state = head(data, start, end)?;
+    let run = match state & 0xF0 {
+        0x60 => 127,
+        0x20 => 124,
+        _ => return None,
+    };
+    let mut bits = Bits::new(data, post_state(data, start, end)? + run, end);
+    bits.skip(145)?;
+    let ratio = bits.bit_double()?;
+    bits.skip(320)?;
+    let (x, y) = (bits.bit_double()?, bits.bit_double()?);
+    (bits.remaining() == 178 && ratio.is_finite() && ratio >= 0.0 && x.is_finite() && y.is_finite()).then_some(())?;
+    let segment = ratio.floor();
+    Some(ParcelSegmentLabelPlace {
+        segment: segment as usize,
+        fraction: ratio - segment,
+        anchor: crate::types::Vector2::new(x, y),
+    })
+}
+
 /// Reads a general segment label's class body (see the [module](self)
 /// notes and [`GeneralSegmentBody`]). `data`/`start`/`end` is the
 /// record's class stream.

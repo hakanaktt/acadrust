@@ -56,7 +56,7 @@ pub use parameters::{Parameter, ParameterValue};
 pub use profile::{CurveMinimumK, OffsetProfile, ProfileCriteria, ProfileForm, ProfileHeader, ProfileLocking, ProfilePiece, ProfileViewBandRow, ProfileViewFrame, Pvi, StoredProfileDefinition, StoredProfileEntity};
 pub use parcel_segments::ParcelSegmentGeometry;
 pub use segment_labels::{
-    GeneralSegmentAttached, GeneralSegmentBody, GeneralSegmentFigureAttached, GeneralSegmentScaffold, SegmentLabel, SegmentLabelKind, SegmentTable,
+    GeneralSegmentAttached, GeneralSegmentBody, GeneralSegmentFigureAttached, GeneralSegmentScaffold, ParcelSegmentLabelPlace, SegmentLabel, SegmentLabelKind, SegmentTable,
 };
 pub use sample_lines::{SampleLines, SampleLineVertices, SectionViewGroupPlot};
 pub use section::{MassHaulViewFrame, SectionGeometry, SectionViewFrame};
@@ -1972,6 +1972,17 @@ impl ArchEntityData {
         let handles = self.decode().handles;
         let (data, start, end) = self.main_stream()?;
         segment_labels::label(kind, data, start, end, &handles)
+    }
+
+    /// Where an attached parcel segment label (`AECC_PARCEL_SEGMENT_LABEL`)
+    /// sits: its lot line segment, the fraction along it and its anchor;
+    /// see [`segment_labels::ParcelSegmentLabelPlace`].
+    pub fn parcel_segment_label_place(&self) -> Option<ParcelSegmentLabelPlace> {
+        if self.dxf_name != "AECC_PARCEL_SEGMENT_LABEL" {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        segment_labels::parcel_body(data, start, end)
     }
 
     /// What a parcel segment table (`AECC_PARCEL_SEGMENT_TABLE`) record

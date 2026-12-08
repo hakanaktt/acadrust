@@ -384,6 +384,9 @@ mod tests {
         let h = add_parcel_segment_label(&mut doc, lot, style, alt, 2, 0.25, (1.0, 2.0), None).unwrap();
         let (bits, _) = body_bits(&doc, h);
         assert_bits_eq(&bits, &expected_body(2.25, 1.0, 2.0));
+        // the reader gives the segment, the fraction and the anchor back
+        let place = arch(&doc, h).unwrap().parcel_segment_label_place().unwrap();
+        assert_eq!((place.segment, place.fraction, place.anchor.x, place.anchor.y), (2, 0.25, 1.0, 2.0));
     }
 
     /// The corpus pin: every attached auto-label record of the three
