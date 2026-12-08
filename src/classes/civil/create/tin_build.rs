@@ -879,6 +879,10 @@ pub(super) fn build_pasting(definitions: &[TinDefinition], crossing: TinCrossing
 }
 
 #[cfg(test)]
+#[path = "tin_crossing_tests.rs"]
+mod crossing_tests;
+
+#[cfg(test)]
 mod tests {
     #[test]
     fn snapping_near_a_fixed_edge_keeps_triangle_orientation() {
