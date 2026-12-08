@@ -65,6 +65,16 @@ pub struct ParcelSegmentGeometry {
     pub corners: [Vector2; 4],
 }
 
+/// One part of a parcel (see [`super::ArchEntityData::parcel_entries`]):
+/// the label location it keeps and the faces of its site's topology it
+/// covers.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ParcelEntry {
+    pub label: Vector2,
+    pub faces: Vec<i32>,
+}
+
 /// The geometry of a parcel segment record: `graphic` is its
 /// graphic-image section, `data`/`start`/`end` its class stream.
 pub(super) fn geometry(data: &[u8], start: usize, end: usize, graphic: &[u8]) -> Option<ParcelSegmentGeometry> {

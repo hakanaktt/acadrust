@@ -17,6 +17,9 @@ use crate::io::dwg::dwg_reference_type::DwgReferenceType;
 use crate::types::{Handle, Vector2, Vector3};
 use crate::CadDocument;
 
+mod parcel_edit;
+pub use parcel_edit::{dissolve_parcel_union, lot_line_pieces, parcel_at, remove_lot_line_piece, union_parcels, LotLinePiece};
+
 /// Root key of the node that lists the sites.
 const KEY_SITES: i32 = 2;
 /// First text id given to a written site (kept apart from the other
@@ -243,6 +246,24 @@ pub(super) struct NextIds {
     /// count word before the tail's ones is 0): the form Civil 3D 2027
     /// saved in acadrust#1012's `parcel-free-double-crossing.dwg`.
     unstyled: bool,
+    /// The edge ids the container gave its members, in member order (none
+    /// when written anew: ids 1..n), and its next free edge id: the
+    /// application does not reuse the id of a member that left (a removed
+    /// lot line, or one a removed piece opened or split).
+    edge_ids: Vec<i32>,
+    next_edge: i32,
+}
+
+/// The edge ids of `count` members: those the container gave its members,
+/// then the next free ones.
+fn member_edge_ids(next: &NextIds, count: usize) -> Vec<i32> {
+    let mut ids: Vec<i32> = next.edge_ids.iter().copied().take(count).collect();
+    let mut free = next.next_edge.max(ids.iter().max().map_or(1, |m| m + 1));
+    while ids.len() < count {
+        ids.push(free);
+        free += 1;
+    }
+    ids
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -493,7 +514,8 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
     let id_of = |node: i32| if node > 0 { node_ids[node as usize - 1] } else { node };
     let elevation_points = members.iter().map(|m| m.elevation_points.iter().filter(|x| **x).count()).sum();
     let mut refs: Vec<Ref> = vec![hard_pointer(0); elevation_points];
-    let edge_slots = slot_order(members.len());
+    let edge_ids = member_edge_ids(&next, members.len());
+    let edge_slots = id_slot_order(&edge_ids);
     let face_slots = id_slot_order(&arrangement.face_ids);
     refs.extend(edge_slots.iter().flat_map(|e| [soft_pointer(members[*e].handle), soft_pointer(0)]));
     // The site is listed with the outside face, the parcels with theirs
@@ -562,7 +584,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                 bits(w, "010");
                 w.write_bit_long(ids.get(k + 1).copied().unwrap_or(0));
             }
-            w.write_bit_long(members.len() as i32 + 1);
+            w.write_bit_long(next.next_edge.max(edge_ids.iter().max().map_or(1, |m| m + 1)));
             w.write_bit_long(members.len() as i32);
             for &e in &edge_slots {
                 let (m, edge, member_keys) = (&members[e], &a.edges[e], &point_keys[e]);
@@ -590,7 +612,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                     flags
                 };
                 let marked = new_line.is_some() && lot_line && met_by_new[e];
-                for v in [0, e as i32 + 1, flags, n as i32, 0] {
+                for v in [0, edge_ids[e], flags, n as i32, 0] {
                     w.write_bit_long(v);
                 }
                 let last_member = e + 1 == members.len();
@@ -764,6 +786,10 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), NextIds::default())
     } else {
         let t = o.topology().ok_or_else(refused)?;
+        // Slots a removed member left (lone 2s) are not written back.
+        if !t.vacant_slots.is_empty() {
+            return Err(refused());
+        }
         // Members without points leave the outside face without entries;
         // its flags (6, or none) are kept as read.
         let pointless = t.edges.iter().all(|e| e.is_empty());
@@ -772,17 +798,16 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
         // A node's half-edges: the segments of the runs it lies on.
         let degree = |id: i32| t.edges.iter().map(|e| e.windows(2).filter(|w| w[0].node != w[1].node && (w[0].node == id || w[1].node == id)).count()).sum::<usize>();
         let outside_entries = t.outside_entries.iter().map(|&(n, k)| (n, k, degree(n))).collect();
-        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), unstyled: false, outside_entries })
+        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), unstyled: false, outside_entries, edge_ids: Vec::new(), next_edge: t.next_edge })
     };
     let elevation_points = edges.iter().flatten().filter(|v| v.is_elevation_point()).count();
     let slots: Vec<u64> = refs.iter().skip(elevation_points).step_by(2).take(edges.len()).map(|r| r.0).collect();
     // The members in id order (the container lists them in hash order);
-    // the ids must run from 1.
+    // the ids need not run from 1 once members have left (a removed lot
+    // line keeps the others' ids).
     let mut order: Vec<usize> = (0..edges.len()).collect();
     order.sort_by_key(|i| edge_ids[*i]);
-    if order.iter().enumerate().any(|(k, i)| edge_ids[*i] != k as i32 + 1) {
-        return Err(refused());
-    }
+    next.edge_ids = order.iter().map(|i| edge_ids[*i]).collect();
     let handles: Vec<u64> = order.iter().map(|i| slots[*i]).collect();
     let edges: Vec<_> = order.iter().map(|i| edges[*i].clone()).collect();
     let edge_flags: Vec<i32> = order.iter().map(|i| edge_flags[*i]).collect();
@@ -976,15 +1001,16 @@ pub(super) fn join_profile(doc: &mut CadDocument, container: Handle, profile: Ha
     let site = object(doc, container).map(|o| o.owner).ok_or_else(|| invalid("the site's container is missing"))?;
     let (container, mut members, parcels, style, next) = members_of(doc, site)?;
     if let Some(i) = members.iter().position(|m| m.handle == profile.value()) {
-        return Ok(i as i32 + 1);
+        return Ok(member_edge_ids(&next, members.len())[i]);
     }
     // The profile record holds its edge id in one byte.
     if members.len() >= 255 {
         return Err(invalid("the site's container has too many members for a profile"));
     }
     members.push(Member { handle: profile.value(), path: Vec::new(), elevations: Vec::new(), elevation_points: Vec::new(), kind: MemberKind::Profile, ids: Vec::new(), read: None });
+    let id = *member_edge_ids(&next, members.len()).last().unwrap_or(&1);
     write_container(doc, container, site, &members, &parcels, style, next)?;
-    Ok(members.len() as i32)
+    Ok(id)
 }
 
 /// Adds an empty site named `name` with `description`. It takes the
@@ -1277,6 +1303,7 @@ pub fn add_feature_line_vertices(doc: &mut CadDocument, site: Handle, name: &str
         ids: Vec::new(),
         read: None,
     });
+    let new_id = *member_edge_ids(&next, members.len()).last().unwrap_or(&1);
     // A feature line that splits a parcel's face leaves the parcel over
     // the parts (PD01, PD05, PD06, PD09: one parcel over two faces; PD08:
     // over four). One that closes a region outside every parcel makes the
@@ -1286,11 +1313,11 @@ pub fn add_feature_line_vertices(doc: &mut CadDocument, site: Handle, name: &str
     let after = arrange(&members)?;
     let (Some(old), Some(new)) = (&before, &after) else {
         write_container(doc, container, site, &members, &parcels, line_style, next)?;
-        return write_feature_line(doc, common, name, members.len() as i32, container, line_style);
+        return write_feature_line(doc, common, name, new_id, container, line_style);
     };
     if old.faces.len() == new.faces.len() {
         write_container(doc, container, site, &members, &parcels, line_style, next)?;
-        let line = write_feature_line(doc, common, name, members.len() as i32, container, line_style)?;
+        let line = write_feature_line(doc, common, name, new_id, container, line_style)?;
         // A parcel whose face the line entered takes the face's new id and
         // label (PD03: face 3, (25, 25)).
         for (i, h) in parcels.iter().enumerate().filter(|(i, h)| **h != 0 && old.face_ids.get(i + 1) != new.face_ids.get(i + 1)) {
@@ -1342,7 +1369,7 @@ pub fn add_feature_line_vertices(doc: &mut CadDocument, site: Handle, name: &str
         next.gradings.push((new.face_ids[i + 1], grading.value()));
     }
     write_container(doc, container, site, &members, &owners, line_style, next)?;
-    let line = write_feature_line(doc, common, name, members.len() as i32, container, line_style)?;
+    let line = write_feature_line(doc, common, name, new_id, container, line_style)?;
     for (h, number, label, style, label_style, common) in earlier {
         let faces: Vec<i32> = owners.iter().enumerate().filter(|(_, o)| **o == h).map(|(i, _)| i as i32 + 2).collect();
         // The label's elevation: the mean of the nodes on the parcel's
@@ -1508,7 +1535,16 @@ fn write_parcel(doc: &mut CadDocument, common: EntityCommon, site: Handle, numbe
 /// feature line splitting a parcel's face leaves the parcel over the
 /// parts, PD01) with the label at elevation `z`.
 #[allow(clippy::too_many_arguments)]
-fn write_parcel_over(doc: &mut CadDocument, mut common: EntityCommon, site: Handle, number: i32, faces: &[i32], outline: &[Vec<Vector3>], label: Vector2, z: f64, style: u64, label_style: u64) -> Result<Handle, DxfError> {
+fn write_parcel_over(doc: &mut CadDocument, common: EntityCommon, site: Handle, number: i32, faces: &[i32], outline: &[Vec<Vector3>], label: Vector2, z: f64, style: u64, label_style: u64) -> Result<Handle, DxfError> {
+    write_parcel_parts(doc, common, site, number, label, &[(label, faces.to_vec())], outline, z, style, label_style)
+}
+
+/// [`write_parcel_over`] for a parcel of several parts (`BL 80, BL k,
+/// k x {3BD label location, BL 2, BL n, n x BL face}`): a parcel union
+/// lists the parts it joined after its own, each with the label location
+/// the joined parcel had (U1).
+#[allow(clippy::too_many_arguments)]
+fn write_parcel_parts(doc: &mut CadDocument, mut common: EntityCommon, site: Handle, number: i32, label: Vector2, parts: &[(Vector2, Vec<i32>)], outline: &[Vec<Vector3>], z: f64, style: u64, label_style: u64) -> Result<Handle, DxfError> {
     let byte = |w: &mut crate::io::dwg::dwg_stream_writers::DwgMergedWriter, v: u8| bits(w, &format!("{v:08b}"));
     // The outline the record's proxy graphics sketch (one closed piece
     // per boundary loop); a parcel over several faces has no single face
@@ -1541,16 +1577,20 @@ fn write_parcel_over(doc: &mut CadDocument, mut common: EntityCommon, site: Hand
                 w.write_bit_long(v);
             }
             w.write_bit_double(0.0);
-            for round in 0..2 {
-                for v in [label.x, label.y, z] {
+            for v in [label.x, label.y, z] {
+                w.write_bit_double(v);
+            }
+            w.write_bit_long(80);
+            w.write_bit_long(parts.len() as i32);
+            for (at, faces) in parts {
+                for v in [at.x, at.y, z] {
                     w.write_bit_double(v);
                 }
-                for v in if round == 0 { [80, 1] } else { [2, faces.len() as i32] } {
-                    w.write_bit_long(v);
+                w.write_bit_long(2);
+                w.write_bit_long(faces.len() as i32);
+                for face in faces {
+                    w.write_bit_long(*face);
                 }
-            }
-            for face in faces {
-                w.write_bit_long(*face);
             }
             w.write_bit_long(0);
             w.write_bit(false);
@@ -1755,8 +1795,9 @@ fn join_site_with(doc: &mut CadDocument, site: Handle, line: EntityCommon, path:
         made.push((c, number, i as i32 + 1));
     }
     let parcels: Vec<u64> = owner[1.min(faces)..].iter().map(|o| o.map_or(0, |o| o.0)).collect();
+    let new_id = *member_edge_ids(&next, members.len()).last().unwrap_or(&1);
     let arrangement = write_container(doc, container, site, &members, &parcels, line_style, next)?;
-    let segment = record(doc, line, members.len() as i32, container)?;
+    let segment = record(doc, line, new_id, container)?;
     // The earlier parcels keep their records and numbers; their faces and
     // labels follow the split.
     if !met.is_empty() {
@@ -1914,8 +1955,9 @@ fn join_groups(
         }
     }
     let per_face: Vec<u64> = (1..faces).map(|i| owner[group[i]].map_or(0, |o| o.0)).collect();
+    let new_id = *member_edge_ids(&next, members.len()).last().unwrap_or(&1);
     let arrangement = write_container(doc, container, site, members, &per_face, line_style, next)?;
-    let segment = record(doc, line, members.len() as i32, container)?;
+    let segment = record(doc, line, new_id, container)?;
     let mut out = Vec::new();
     for root in (1..faces).filter(|i| group[*i] == *i) {
         let Some((h, number)) = owner[root] else { continue };
@@ -2013,7 +2055,7 @@ pub fn add_parcel_without_segment(doc: &mut CadDocument, site: Handle, record: H
     // gets it in [`join_site`]). A record whose edge id disagrees with
     // the slot it is adopted into would read back as another member's
     // boundary — refuse instead of writing the slot.
-    let (_, members, _, _, _) = members_of(doc, site)?;
+    let (_, members, _, _, next) = members_of(doc, site)?;
     let own = match doc.get_entity(record) {
         Some(EntityType::Extended(x)) => match &x.data {
             ExtendedEntityData::Arch(a) => a.parcel_segment_edge(),
@@ -2022,7 +2064,7 @@ pub fn add_parcel_without_segment(doc: &mut CadDocument, site: Handle, record: H
         _ => None,
     }
     .ok_or_else(|| invalid("the adopted record's edge id cannot be read"))?;
-    if own != members.len() as i32 + 1 {
+    if own != *member_edge_ids(&next, members.len() + 1).last().unwrap_or(&1) {
         return Err(invalid("the adopted record's edge id does not match its slot in the container"));
     }
     let (_, parcels) = add_lot_line_on(doc, site, &points, true, false, layer, Some(record.value()), &LotLineOptions::default(), |_, _, _, _| Ok(record))?;

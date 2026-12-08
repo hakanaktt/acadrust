@@ -69,6 +69,11 @@ pub(super) struct Face {
 }
 
 impl Face {
+    /// The face's area (its boundary loops, arcs flattened).
+    pub(super) fn area(&self) -> f64 {
+        loop_area_abs(&self.loops)
+    }
+
     /// The face's boundary as closed vertex rings (one per loop, each
     /// ring's first point repeated at the end; arcs come flattened),
     /// counterclockwise — the direction the record's topology reads back

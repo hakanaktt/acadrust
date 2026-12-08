@@ -103,6 +103,13 @@ pub struct Topology {
     /// The outside face's entries (node id, index of the half-edge among
     /// the node's).
     pub outside_entries: Vec<(i32, i32)>,
+    /// The next free edge id and face id the container records (the
+    /// application does not reuse the ids of removed members and faces).
+    pub next_edge: i32,
+    pub next_face: i32,
+    /// The positions, among the edge list's slots, of the slots a removed
+    /// member left (a lone `BL 2`).
+    pub vacant_slots: Vec<usize>,
 }
 
 impl Topology {
@@ -253,7 +260,7 @@ fn node_list(data: &[u8], pos: usize, end: usize) -> Option<(Vec<(i32, Vector2, 
 /// satisfies two rules, so the branch is total and no second parse is
 /// ever tried; the slots themselves decode by the shared grammar.
 #[allow(clippy::type_complexity)]
-fn edges(data: &[u8], pos: usize, end: usize, nodes: &[(i32, Vector2, f64)]) -> Option<(Vec<Vec<TopologyVertex>>, Vec<i32>, Vec<i32>, usize)> {
+fn edges(data: &[u8], pos: usize, end: usize, nodes: &[(i32, Vector2, f64)]) -> Option<(Vec<Vec<TopologyVertex>>, Vec<i32>, Vec<i32>, usize, Vec<usize>)> {
     let mut bits = Bits::new(data, pos, end);
     let first = bits.bit_long()?;
     let slots = bits.bit_long()?;
@@ -267,11 +274,15 @@ fn edges(data: &[u8], pos: usize, end: usize, nodes: &[(i32, Vector2, f64)]) -> 
     let mut out = Vec::new();
     let mut all_flags = Vec::new();
     let mut ids = Vec::new();
-    for _ in 0..slots {
+    let mut vacant = Vec::new();
+    for slot in 0..slots {
         // A member that left keeps its slot as a lone 2.
         match bits.bit_long()? {
             2 if count_form || slots_above => return None,
-            2 => continue,
+            2 => {
+                vacant.push(slot as usize);
+                continue;
+            }
             0 => {}
             _ => return None,
         }
@@ -292,7 +303,7 @@ fn edges(data: &[u8], pos: usize, end: usize, nodes: &[(i32, Vector2, f64)]) -> 
         all_flags.push(edge_flags);
         ids.push(id);
     }
-    Some((out, all_flags, ids, bits.pos))
+    Some((out, all_flags, ids, bits.pos, vacant))
 }
 
 /// An edge's body after its slot tag and id: flags, the vertex run (a
@@ -396,7 +407,7 @@ fn face_list(data: &[u8], pos: usize, end: usize) -> Option<(Vec<i32>, i32, Vec<
 /// faces.
 fn graph_end(data: &[u8], pos: usize, end: usize) -> Option<usize> {
     let (nodes, after, _) = node_list(data, pos, end)?;
-    let (_, _, _, faces) = edges(data, after, end, &nodes)?;
+    let (_, _, _, faces, _) = edges(data, after, end, &nodes)?;
     face_list(data, faces, end).map(|f| f.3)
 }
 
@@ -771,7 +782,7 @@ pub(super) fn style_root(data: &[u8], start: usize, end: usize) -> Option<Vec<i3
     (bits.bit_long()? as u32 == 0x8000_0001).then_some(())?;
     let (nodes, after, _) = node_list(data, bits.pos, end)?;
     nodes.is_empty().then_some(())?;
-    let (edges, _, _, faces_at) = edges(data, after, end, &nodes)?;
+    let (edges, _, _, faces_at, _) = edges(data, after, end, &nodes)?;
     edges.is_empty().then_some(())?;
     let (faces, _, _, after) = face_list(data, faces_at, end)?;
     faces.is_empty().then_some(())?;
@@ -803,10 +814,12 @@ pub(super) fn style_root(data: &[u8], start: usize, end: usize) -> Option<Vec<i3
 pub(super) fn topology(data: &[u8], start: usize, end: usize) -> Option<Topology> {
     let read = |pos: usize, next_key: i32| -> Option<Topology> {
         let (nodes, after, next_node) = node_list(data, pos, end)?;
-        let (edges, edge_flags, edge_ids, faces) = edges(data, after, end, &nodes)?;
+        let (edges, edge_flags, edge_ids, faces, vacant_slots) = edges(data, after, end, &nodes)?;
         (!edges.is_empty()).then_some(())?;
+        let next_edge = Bits::new(data, after, end).bit_long()?;
+        let next_face = Bits::new(data, faces, end).bit_long().unwrap_or(0);
         let (face_ids, outside_face_flags, outside_entries) = face_list(data, faces, end).map(|f| (f.0, f.1, f.2)).unwrap_or_default();
-        Some(Topology { edges, edge_flags, edge_ids, face_ids, next_node, next_key, outside_face_flags, outside_entries })
+        Some(Topology { edges, edge_flags, edge_ids, face_ids, next_node, next_key, outside_face_flags, outside_entries, next_edge, next_face, vacant_slots })
     };
     let t = elevation_keys(data, start, end)?;
     let mut bits = Bits::new(data, elements(data, t.after, end)?, end);
@@ -1517,7 +1530,7 @@ pub(crate) mod tests {
     /// The edge area at the record's graph, for head-word probes: the
     /// fixed prefix (empty table, no elements, the graph's gate, two
     /// chained nodes) parsed by the same functions `topology` uses.
-    fn probe_edges(data: &[u8]) -> Option<(Vec<Vec<TopologyVertex>>, Vec<i32>, Vec<i32>, usize)> {
+    fn probe_edges(data: &[u8]) -> Option<(Vec<Vec<TopologyVertex>>, Vec<i32>, Vec<i32>, usize, Vec<usize>)> {
         let end = data.len() * 8;
         let table = elevation_keys(data, 0, end)?;
         let at = elements(data, table.after, end)?;
@@ -1634,17 +1647,17 @@ pub(crate) mod tests {
         // free slot contradicts the corridor forms' occupied-slot count
         // (word2 == the occupied slots) but keeps its place in the
         // standard form.
-        assert_eq!(probe_edges(&head_words((3, 1), &[Some(2)])).map(|(_, _, ids, _)| ids).as_deref(), Some(&[2][..]));
+        assert_eq!(probe_edges(&head_words((3, 1), &[Some(2)])).map(|(_, _, ids, _, _)| ids).as_deref(), Some(&[2][..]));
         assert!(probe_edges(&head_words((3, 1), &[Some(3)])).is_none());
-        assert_eq!(probe_edges(&head_words((1, 1), &[Some(3)])).map(|(_, _, ids, _)| ids).as_deref(), Some(&[3][..]));
-        assert_eq!(probe_edges(&head_words((2, 2), &[Some(1), Some(3)])).map(|(_, _, ids, _)| ids).as_deref(), Some(&[1, 3][..]));
+        assert_eq!(probe_edges(&head_words((1, 1), &[Some(3)])).map(|(_, _, ids, _, _)| ids).as_deref(), Some(&[3][..]));
+        assert_eq!(probe_edges(&head_words((2, 2), &[Some(1), Some(3)])).map(|(_, _, ids, _, _)| ids).as_deref(), Some(&[1, 3][..]));
         assert!(probe_edges(&head_words((1, 1), &[None])).is_none());
-        assert_eq!(probe_edges(&head_words((2, 1), &[None])).map(|(edges, _, _, _)| edges.len()), Some(0));
+        assert_eq!(probe_edges(&head_words((2, 1), &[None])).map(|(edges, _, _, _, _)| edges.len()), Some(0));
         // The slots-above form: the recorded heads admit their recorded
         // slot structure — ids above the head word, every slot occupied;
         // a free slot or an id of 0 refuses.
-        assert_eq!(probe_edges(&head_words((1, 2), &[Some(3), Some(4)])).map(|(_, _, ids, _)| ids).as_deref(), Some(&[3, 4][..]));
-        assert_eq!(probe_edges(&head_words((1, 3), &[Some(5), Some(6), Some(7)])).map(|(_, _, ids, _)| ids).as_deref(), Some(&[5, 6, 7][..]));
+        assert_eq!(probe_edges(&head_words((1, 2), &[Some(3), Some(4)])).map(|(_, _, ids, _, _)| ids).as_deref(), Some(&[3, 4][..]));
+        assert_eq!(probe_edges(&head_words((1, 3), &[Some(5), Some(6), Some(7)])).map(|(_, _, ids, _, _)| ids).as_deref(), Some(&[5, 6, 7][..]));
         assert!(probe_edges(&head_words((1, 2), &[None])).is_none());
         assert!(probe_edges(&head_words((1, 3), &[Some(5), None, Some(7)])).is_none());
         assert!(probe_edges(&head_words((1, 2), &[Some(0)])).is_none());
