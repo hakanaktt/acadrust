@@ -4778,6 +4778,52 @@ Mass Haul-2.dwg with the written line added by the codec, 2026-11-27):
 - the saved records re-parse under the reader's grammar; the written
   line's curve reads back value-identical.
 
+### 3q". The balance words (the Mass Haul Balancing save; 2026-12-08 capture)
+
+The application's Mass Haul Balancing editor stores the move of one
+balance point in the LINE record — the view record stays byte-identical
+(wizard line 0x664E before/after, `mhl_view1`/`mhl_view2`; the crate's
+typed point reader decodes the rebalanced record as 0 points because the
+head framing shifts). The saved record keeps the create-path framing
+(§3q) with four named classes:
+
+- **The head stamp.** After the per-record word, the create path's
+  `[2 bits 00][BL 0]` (GUID 1 next) becomes
+  `[2 bits 01][BL 2][135 opaque bits]`, shifting GUID 1 (still 128 zero
+  bits) 143 bits down. The opaque span has no token decomposition (an
+  exhaustive parse search over `B/BS/BL/BD` reaches neither boundary) and
+  no structural length bound; the application's own resave of the same
+  record carries no stamp. App-private, per-balance-save, not derivable —
+  **the reason no balance writer ships**: an emission without the stamp
+  would be a record form no release writes, and a carrying writer cannot
+  bound the span without a marker search (ruling #518).
+- **The balance entry list** (in the free-haul section): the create
+  path's `BL 0` count becomes `[BL count][count × {BL 1, BD station,
+  BD adjustment}]`. The capture's single entry: station 861.325384941292,
+  adjustment 27000.0.
+- **The rebalanced display curve** (the drawn curve, the list after
+  vertex table 1; the STORED curve, first list, is untouched): the stored
+  curve with two points inserted at the balance station — the stored
+  segment's natural interpolation `y1 + (x − x1)/(x2 − x1)·(y2 − y1)`
+  (bit-exact on the capture) and that plus the adjustment — and every
+  point right of the station shifted by the exact `f64` add
+  `y + adjustment` (bit-exact on all 132 captured points). Ships as
+  `curve_interpolation` and `balance_display_curve` beside the §3q'
+  derivations.
+- **The derived counts and extrema.** Vertex table 1's closing row points
+  at the display curve's count ((131, 132) → (131, 134)); vertex table 2
+  maps the display curve and keeps its last row 0 (polyline 2 stays
+  empty); the volume minimum is the display curve's minimum (unchanged in
+  the capture), the maximum the display curve's maximum (the stored
+  maximum + the adjustment, bit-exact). The 13 zero doubles and the
+  19-bit closing run are unchanged.
+
+The save also stamps the record's text stream with the login name (user
+data; never emitted by a writer) and the drawn graphic's ordinate moves by
+the adjustment times the view's vertical scale. The whole +112-byte record
+reconciles bit-exactly: +143 (stamp) +150 (entry) +268 (two display
+points) +40 (table 2's two extra rows) +295 (the text stamp).
+
 ## 3r. Survey figures (the straight 2D form)
 
 `add_survey_figure(doc, site_face, display_style, figure_style, name, site,
