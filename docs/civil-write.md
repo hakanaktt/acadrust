@@ -4836,6 +4836,55 @@ corners — runs against the capture drawings directly, behind the
 the svfig capture's `state1.dwg` and `captures.dwg`), and is skipped
 without it.
 
+### 3r-d. Updating a straight figure's vertex elevations
+
+`set_survey_figure_elevation(doc, figure, index, z)` sets one vertex's
+elevation on an existing straight 2D survey figure — the application's
+`SetPointElevation` surface (the typed reads of the 2027 assemblies:
+`FeatureLine.SetPointElevation(index, elevation)`, inherited; the closing
+repeat of the first vertex is not a vertex). The application's own edit
+(the 2026-12-08 stage capture: `SetPointElevation(1, 3.5)` on an
+app-written figure, saved by the application itself) keeps the figure
+record's class stream **verbatim** — the 2D traverse cache stays the
+planar cache the creation wrote — and carries the new state in the two
+places the record family keeps it: the graphic-image section's
+bounding-box solid, which turns from the flat one-ring rectangle into the
+two-ring solid with four corner connectors (rings at the elevation range,
+the section word 8 and the solid's recorded axis run) and the class-739
+satellite, whose node takes the new `BD z` and whose edge word takes the
+elevated bit (`0x1_0031` → `0x1_0831`; the satellites born elevated — the
+tutorial figures' curve caches — keep it set, so the writer sets the bit
+and never clears it). The writer reproduces exactly that: the figure
+record is re-put with its own class bits, references and texts verbatim
+and a fresh bbox graphic over the satellite's nodes (the quantized node
+bbox — on the captured record the application's own recomputed corners,
+to the bit), the satellite re-put over its own carried form (the
+container grammar of §3r-c, the record's own edge word, references and
+display-component layers) with the one node's z set. Over the stage
+capture the one-edit update equals the application's own edited record
+bit for bit — satellite class body, figure class stream and bbox graphic
+alike — and a zero-change update of the captured record re-encodes it
+exactly. Both records qualify before either is written (the
+all-or-nothing rule): the figure must be the straight 2D form this crate
+writes, the satellite the figure's single-edge curve cache with every
+bulge zero. Named refusals: a figure record of another form (a 3D,
+described 3D or survey-database-projection record — not a record this
+crate writes), no curve-cache satellite or a satellite the figure's
+display-style slots do not point at, a curved figure (the arc's
+application-side write route is the recorded save-drop wall), an index
+past the last vertex, a non-finite `z`. Not re-laid: the planar traverse
+cache (the application's own display cache — the record keeps it as it
+is), and the count-changing PI edits are refused altogether: the
+application's `InsertPIPoint` raises its modal Traverse Editor and its
+`DeletePIPoint` (non-modal) leaves the traverse cache stale — still the
+pre-delete PIs — while reshuffling the satellite's references, so no
+typed capture of a count-changed record pair exists for a writer to
+reproduce; the same holds for an x/y vertex move, for which the typed
+surface has no member at all (the UI grip edit is user-only). The
+env-gated comparisons run behind `SVFIGVTX_CAPTURES_DIR` (the directory
+holding the stage capture's `base_a.dwg`, `stage_z.dwg` and
+`stage_del.dwg`), skipped without it.
+
 ## 3s. Stormwater controls (pond, underground storage, channel)
 
 `add_pond(doc, origin, outline, style, layer)` (and `add_underground_storage`,

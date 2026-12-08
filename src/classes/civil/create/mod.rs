@@ -77,7 +77,7 @@ pub use bands::{BandKind, BandStagger, ProfileViewBand};
 pub use sample_lines::{add_sample_line, add_sample_line_through, add_sample_line_group, add_sections, set_sample_line_stations, SampleLineUpdate};
 pub use parcel_segment_label::add_parcel_segment_label;
 pub use mass_haul::{add_mass_haul_line, free_haul_shifted, min_line_crossing, zero_crossing, INTERNAL_VOLUME_STEP};
-pub use survey_figure::{add_survey_figure, add_survey_figure_curved};
+pub use survey_figure::{add_survey_figure, add_survey_figure_curved, set_survey_figure_elevation};
 pub use section_view::{add_section_view, add_section_view_group};
 pub use segment_tables::add_segment_table;
 pub use right_of_way::{add_right_of_way, RightOfWay, RowCleanup};
