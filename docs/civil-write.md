@@ -3501,6 +3501,26 @@ The reader gives a group's plots (`section_view_group_plots()`) and
 reads a view's section count as a `BL` (a view of a line without a
 section, `BL 0`, gave no frame before).
 
+#### Reading a section sheet's frame
+
+A sheet of a section-view production run (`AECC_SHEET`) keeps its frame
+rectangle in the graphic-image section, not the class body: the
+section's one point chain is a closed five-point walk of the rectangle
+at elevation 0 (`section_sheet_frame()` on the record, reading it as
+`SectionSheetFrame { corners }`). The two-chain plan-production form
+`sheet_geometry()` reads (the sheet rectangle plus an unnamed inner one)
+reads here too — the frame reader takes both forms and refuses every
+other (no chain, a third chain, a walk that does not close or leaves
+the axes) as `None`; `sheet_geometry()` itself is unchanged and still
+refuses one chain. No view record references its sheet: the tie the
+records keep is spatial, a view belongs to the sheet whose rectangle its
+origin falls into (`SectionSheetFrame::contains(origin)`). Over the
+tutorial corpus's three sheet-bearing saves this puts each save's 53
+views into exactly one of its 14 sheets — four per sheet for sheets
+1..13, one on sheet 14 — the cells stepping 1480 drawing units apart on
+a 1440-wide frame at one y band. The per-cell 2×2 slot grid the views
+sit in is stored in no record, so the reader does not name slots.
+
 ## 3k. Intersections
 
 `add_intersection(doc, name, main, main_profile, other, other_profile,
