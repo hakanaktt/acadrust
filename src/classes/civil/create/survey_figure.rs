@@ -134,6 +134,7 @@ use crate::classes::arch::decode::open_entity;
 use crate::classes::arch::ArchEntityData;
 use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
+use crate::io::dwg::dwg_reference_type::DwgReferenceType;
 use crate::io::dwg::dwg_stream_writers::DwgMergedWriter;
 use crate::types::{Handle, Vector3};
 use crate::CadDocument;
@@ -153,10 +154,26 @@ const IMPS: &str = "AeccImpSvFigure";
 /// The graphic-image section's kind word (2D one-ring rectangle) and schema
 /// word, as the capture's records keep them.
 const GRAPHIC_KIND: u32 = 3;
+/// The graphic-image section's word for the two-ring bbox solid (the
+/// elevated form's record count: the text, two rings and four connectors).
+const GRAPHIC_SOLID_WORD: u32 = 8;
+/// The two-ring solid's recorded header block — the section's axis run as
+/// the application's own solid records keep it: the tutorials' Survey-4D
+/// lot record and the 2026-12-08 stage capture agree bit for bit (the
+/// flat 2D form's identity axes are the create form's, `graphic_image`'s).
+const SOLID_AXES: [f64; 9] = [0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.2, 1.0, 0.0];
 const GRAPHIC_WORD: &str = "AeccDbSvFigure (AeccSurvey130)";
 /// The graphic rectangle's inset from the bbox's low corner, in drawing
 /// units (the capture's records: the origin sits 0.1 past the low corner).
 const GRAPHIC_INSET: f64 = 0.1;
+/// The curve-cache satellite's straight edge word (the create form's
+/// class word; the application's elevated edges carry `0x800` beside it).
+const EDGE_WORD_STRAIGHT: i32 = 0x1_0031;
+/// The edge word bit the application's elevated edges carry (the
+/// 2026-12-08 stage capture: a planar figure's `0x1_0031` edge becomes
+/// `0x1_0831` when its vertices hold elevations; the satellite records
+/// born elevated — the tutorial figures' curve caches — keep it set).
+const EDGE_WORD_ELEVATED: i32 = 0x800;
 
 /// Rounds a double's mantissa to the nearest multiple of 256 ulps (ties
 /// up): the quantization the application's display path applies and the
@@ -406,6 +423,57 @@ fn check_references(
     Ok(())
 }
 
+/// The figure's bounding-box graphic over the quantized traverse bbox: the
+/// flat one-ring rectangle at `lo` when the elevation range collapses
+/// (`lo == hi`, the planar 2D form), the two-ring solid with the four
+/// high-to-low corner connectors when it spans — the two forms the
+/// application's records keep (the 2026-12-08 stage capture: a planar
+/// record's flat rectangle, the same record after one
+/// `SetPointElevation` as the solid).
+fn bbox_graphic(min_x: f64, min_y: f64, max_x: f64, max_y: f64, lo: f64, hi: f64) -> Vec<u8> {
+    let (lo_x, lo_y) = (quantize(min_x), quantize(min_y));
+    let (hi_x, hi_y) = (quantize(max_x), quantize(max_y));
+    let origin = Vector3::new(lo_x + GRAPHIC_INSET, lo_y + GRAPHIC_INSET, 0.0);
+    if lo == hi {
+        let ring = vec![
+            Vector3::new(lo_x, lo_y, lo),
+            Vector3::new(hi_x, lo_y, lo),
+            Vector3::new(hi_x, hi_y, lo),
+            Vector3::new(lo_x, hi_y, lo),
+            Vector3::new(lo_x, lo_y, lo),
+        ];
+        return graphic_image(GRAPHIC_KIND, GRAPHIC_WORD, 2, origin, &[ring]);
+    }
+    let low = vec![
+        Vector3::new(lo_x, lo_y, lo),
+        Vector3::new(hi_x, lo_y, lo),
+        Vector3::new(hi_x, hi_y, lo),
+        Vector3::new(lo_x, hi_y, lo),
+        Vector3::new(lo_x, lo_y, lo),
+    ];
+    // the high ring runs the opposite winding, from the top-right corner
+    let high = vec![
+        Vector3::new(hi_x, hi_y, hi),
+        Vector3::new(hi_x, lo_y, hi),
+        Vector3::new(lo_x, lo_y, hi),
+        Vector3::new(lo_x, hi_y, hi),
+        Vector3::new(hi_x, hi_y, hi),
+    ];
+    let connectors: Vec<Vec<Vector3>> = [(hi_x, hi_y), (hi_x, lo_y), (lo_x, lo_y), (lo_x, hi_y)]
+        .iter()
+        .map(|&(x, y)| vec![Vector3::new(x, y, hi), Vector3::new(x, y, lo)])
+        .collect();
+    let mut rings = vec![low, high];
+    rings.extend(connectors);
+    let mut blob = graphic_image(GRAPHIC_SOLID_WORD, GRAPHIC_WORD, 2, origin, &rings);
+    // the solid form's recorded axis run (see [`SOLID_AXES`])
+    for (i, v) in SOLID_AXES.iter().enumerate() {
+        let at = 40 + i * 8;
+        blob[at..at + 8].copy_from_slice(&v.to_le_bytes());
+    }
+    blob
+}
+
 /// Writes the straight 2D figure record over `traverse` (the vertices in
 /// cache order, the closure repeat last) at the pre-allocated `handle`,
 /// with `display` in the record's two display-style slots (the capture's
@@ -425,26 +493,22 @@ fn write_figure_record(
 ) -> Result<Handle, DxfError> {
     let n = traverse.len();
     let layer = layer.unwrap_or("0");
-    let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
+    let layer_handle = doc
+        .layers
+        .get(layer)
+        .map(|l| l.handle)
+        .ok_or_else(|| invalid("layer does not exist"))?;
     let (min_x, min_y, max_x, max_y) = traverse.iter().fold(
-        (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
+        (
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ),
         |(a, b, c, d), p| (a.min(p.0), b.min(p.1), c.max(p.0), d.max(p.1)),
     );
-    let (lo_x, lo_y) = (quantize(min_x), quantize(min_y));
-    let ring = vec![
-        Vector3::new(lo_x, lo_y, 0.0),
-        Vector3::new(quantize(max_x), lo_y, 0.0),
-        Vector3::new(quantize(max_x), quantize(max_y), 0.0),
-        Vector3::new(lo_x, quantize(max_y), 0.0),
-        Vector3::new(lo_x, lo_y, 0.0),
-    ];
-    let graphic = graphic_image(
-        GRAPHIC_KIND,
-        GRAPHIC_WORD,
-        2,
-        Vector3::new(lo_x + GRAPHIC_INSET, lo_y + GRAPHIC_INSET, 0.0),
-        &[ring],
-    );
+    let graphic = bbox_graphic(min_x, min_y, max_x, max_y, 0.0, 0.0);
+
     let common = EntityCommon {
         handle,
         owner_handle: doc.header.model_space_block_handle,
@@ -521,6 +585,113 @@ fn write_figure_record(
     )
 }
 
+/// The curve-cache satellite's container fields (see
+/// [`write_curve_cache_satellite`]): the site-container grammar at
+/// display-cache size over the stored `nodes` (each `BD x, BD y, BD z` —
+/// the elevation an update carries lives here), `bulges` (the bulge of
+/// the segment that starts at each node, 0.0 straight) and the single
+/// edge's class word `edge_word` (the create form's `0x1_0031`; the
+/// application's elevated edges carry `0x800` beside it — see
+/// [`set_survey_figure_elevation`]).
+fn write_curve_cache_fields(
+    w: &mut DwgMergedWriter,
+    nodes: &[Vector3],
+    bulges: &[f64],
+    edge_word: i32,
+) {
+    let n = nodes.len();
+    // the container head behind the object framing's marker word
+    w.write_bit_long(0); // the container key (a site container's)
+    w.write_bit_long(0);
+    w.write_bit_long(0);
+    w.write_bit_long(32);
+    bits(w, "0111010");
+    // the empty elevation-point table and element list
+    w.write_bit_long(1);
+    w.write_bit_long(0);
+    w.write_bit_long(1);
+    w.write_bit_long(0);
+    // the container gate
+    w.write_bit_long(0x8000_0001_u32 as i32);
+    // the node list: the PIs chained by id 1..=n, each closed by
+    // the 010 tag and the next id's BL (0 last)
+    w.write_bit_long(n as i32 + 1);
+    w.write_bit_long(n as i32);
+    w.write_bit_long(1);
+    for (i, p) in nodes.iter().enumerate() {
+        w.write_bit_double(p.x);
+        w.write_bit_double(p.y);
+        w.write_bit_double(p.z);
+        bits(w, "010");
+        w.write_bit_long(if i + 1 == n { 0 } else { i as i32 + 2 });
+    }
+    // the single edge: next free id 2, one occupied slot, the
+    // closed feature-line-style edge the capture carries (bit 1
+    // closed, the class word 0x1_0030, the read mark 0x800)
+    w.write_bit_long(2);
+    w.write_bit_long(1);
+    w.write_bit_long(0); // the slot tag
+    w.write_bit_long(1); // the edge's id
+    w.write_bit_long(edge_word);
+    // the stored vertices (the closing copy is not stored)
+    w.write_bit_long(n as i32);
+    w.write_bit_long(0);
+    for (i, b) in bulges.iter().enumerate() {
+        let arc = *b != 0.0;
+        // kind: 1 an arc starts here, 0 a line (the last stored
+        // vertex starts the closing segment back to the first)
+        w.write_bit_long(if arc { 1 } else { 0 });
+        // the point flags: the capture's vertices carry the read
+        // mark 0x800, the point's own 2, the follow mark 0x10
+        // while another segment follows and the arc word
+        // 0x10F_0000 on an arc (0x812, 0x10F_0812, 0x802 there)
+        w.write_bit_long(
+            0x800 | 0x2 | if i + 1 < n { 0x10 } else { 0 } | if arc { 0x10F_0000 } else { 0 },
+        );
+        w.write_bit_long(i as i32 + 1); // the node
+                                        // the faces on the segment's two sides: the closed edge's
+                                        // two faces (the reader appends the closing copy from
+                                        // them)
+        w.write_bit_long(1);
+        w.write_bit_long(2);
+        if arc {
+            w.write_bit_double(*b);
+            w.write_bit_long(0);
+        }
+    }
+    // the edge's elevation-point keys and the three closing lists
+    w.write_bit_long(0);
+    w.write_bit_long(0);
+    w.write_bit_long(0);
+    w.write_bit_long(0);
+    // the faces the closed edge separates: the outside face and
+    // the face the figure bounds, each one loop through its entry
+    // half-edge (the capture's recorded entries)
+    w.write_bit_long(3); // the face list's next free id
+    w.write_bit_long(2);
+    for (id, entry) in [(1, 1), (2, n as i32)] {
+        w.write_bit_long(id);
+        w.write_bit_long(id);
+        w.write_bit_long(0xE); // the face flags
+        w.write_bit_long(1); // the loop count
+        w.write_bit_long(entry);
+        w.write_bit_long(1); // the entry's half-edge index
+    }
+    // the container's close: the recorded 8-bit word, the close's
+    // BL words and its final bits — the display-cache form's own
+    // close (byte-identical across the corpus census's satellites
+    // and the capture; the reader reads the topology off the
+    // graph and does not walk it)
+    bits(w, "01000100");
+    w.write_bit_long(0);
+    for _ in 0..12 {
+        w.write_bit_long(1);
+    }
+    w.write_bit_long(0);
+    w.write_bit_long(0);
+    bits(w, "10101010");
+}
+
 /// Writes the curve-cache satellite of the figure at `figure`: the
 /// `AECC_FEATURE_STYLE` record that carries the curve
 /// ([`add_survey_figure_curved`]). The satellite is a site container at
@@ -550,105 +721,18 @@ fn write_curve_cache_satellite(
     bulges: &[f64],
     display_layers: &[u64],
 ) -> Result<(), DxfError> {
-    let n = vertices.len();
+    // the 2D form's z: the planar cache the create form writes
+    let nodes: Vec<Vector3> = vertices
+        .iter()
+        .map(|p| Vector3::new(p.0, p.1, 0.0))
+        .collect();
     put_object(
         doc,
         "AECC_FEATURE_STYLE",
         satellite,
         site_face,
         vec![],
-        |w| {
-            // the container head behind the object framing's marker word
-            w.write_bit_long(0); // the container key (a site container's)
-            w.write_bit_long(0);
-            w.write_bit_long(0);
-            w.write_bit_long(32);
-            bits(w, "0111010");
-            // the empty elevation-point table and element list
-            w.write_bit_long(1);
-            w.write_bit_long(0);
-            w.write_bit_long(1);
-            w.write_bit_long(0);
-            // the container gate
-            w.write_bit_long(0x8000_0001_u32 as i32);
-            // the node list: the PIs chained by id 1..=n, each closed by
-            // the 010 tag and the next id's BL (0 last)
-            w.write_bit_long(n as i32 + 1);
-            w.write_bit_long(n as i32);
-            w.write_bit_long(1);
-            for (i, p) in vertices.iter().enumerate() {
-                w.write_bit_double(p.0);
-                w.write_bit_double(p.1);
-                w.write_bit_double(0.0); // the 2D form's z
-                bits(w, "010");
-                w.write_bit_long(if i + 1 == n { 0 } else { i as i32 + 2 });
-            }
-            // the single edge: next free id 2, one occupied slot, the
-            // closed feature-line-style edge the capture carries (bit 1
-            // closed, the class word 0x1_0030, the read mark 0x800)
-            w.write_bit_long(2);
-            w.write_bit_long(1);
-            w.write_bit_long(0); // the slot tag
-            w.write_bit_long(1); // the edge's id
-            w.write_bit_long(0x1_0031);
-            // the stored vertices (the closing copy is not stored)
-            w.write_bit_long(n as i32);
-            w.write_bit_long(0);
-            for (i, b) in bulges.iter().enumerate() {
-                let arc = *b != 0.0;
-                // kind: 1 an arc starts here, 0 a line (the last stored
-                // vertex starts the closing segment back to the first)
-                w.write_bit_long(if arc { 1 } else { 0 });
-                // the point flags: the capture's vertices carry the read
-                // mark 0x800, the point's own 2, the follow mark 0x10
-                // while another segment follows and the arc word
-                // 0x10F_0000 on an arc (0x812, 0x10F_0812, 0x802 there)
-                w.write_bit_long(
-                    0x800 | 0x2 | if i + 1 < n { 0x10 } else { 0 } | if arc { 0x10F_0000 } else { 0 },
-                );
-                w.write_bit_long(i as i32 + 1); // the node
-                // the faces on the segment's two sides: the closed edge's
-                // two faces (the reader appends the closing copy from
-                // them)
-                w.write_bit_long(1);
-                w.write_bit_long(2);
-                if arc {
-                    w.write_bit_double(*b);
-                    w.write_bit_long(0);
-                }
-            }
-            // the edge's elevation-point keys and the three closing lists
-            w.write_bit_long(0);
-            w.write_bit_long(0);
-            w.write_bit_long(0);
-            w.write_bit_long(0);
-            // the faces the closed edge separates: the outside face and
-            // the face the figure bounds, each one loop through its entry
-            // half-edge (the capture's recorded entries)
-            w.write_bit_long(3); // the face list's next free id
-            w.write_bit_long(2);
-            for (id, entry) in [(1, 1), (2, n as i32)] {
-                w.write_bit_long(id);
-                w.write_bit_long(id);
-                w.write_bit_long(0xE); // the face flags
-                w.write_bit_long(1); // the loop count
-                w.write_bit_long(entry);
-                w.write_bit_long(1); // the entry's half-edge index
-            }
-            // the container's close: the recorded 8-bit word, the close's
-            // BL words and its final bits — the display-cache form's own
-            // close (byte-identical across the corpus census's satellites
-            // and the capture; the reader reads the topology off the
-            // graph and does not walk it)
-            bits(w, "01000100");
-            w.write_bit_long(0);
-            for _ in 0..12 {
-                w.write_bit_long(1);
-            }
-            w.write_bit_long(0);
-            w.write_bit_long(0);
-            bits(w, "10101010");
-        },
+        |w| write_curve_cache_fields(w, &nodes, bulges, EDGE_WORD_STRAIGHT),
         Body {
             refs: vec![
                 // the association: the figure, first (the reader's anchor);
@@ -673,6 +757,212 @@ fn write_curve_cache_satellite(
             strings: vec![String::new()],
         },
     )
+}
+
+/// Sets the elevation of one vertex of an existing straight 2D survey
+/// figure `figure` to `z` — vertex `index` in traverse order (the
+/// application's `SetPointElevation` surface; the closing repeat of the
+/// first vertex is not a vertex).
+///
+/// The application's own elevation edit (the 2026-12-08 stage capture on
+/// an app-written figure) keeps the figure record's class stream
+/// **verbatim** — the 2D traverse cache stays the planar cache the
+/// creation wrote, z = 0 included — and carries the new state in the two
+/// places the record family keeps it: the graphic-image section's
+/// bounding-box solid (the flat one-ring rectangle while all vertices
+/// share one elevation, the two-ring solid with four corner connectors
+/// once they do not, `MinElevation`/`MaxElevation` as the ring z values)
+/// and the figure's class-739 satellite record, whose node for the vertex
+/// takes the new `BD z` and whose edge word takes the elevated bit
+/// (`0x1_0031` becomes `0x1_0831`; the satellite records born elevated —
+/// the tutorial figures' curve caches — keep it set, so the writer sets
+/// the bit and never clears it). This writer reproduces exactly that: the
+/// figure record is re-put with its own class bits, references and texts
+/// verbatim and a fresh bbox graphic over the satellite's nodes (the
+/// quantized node bbox — on the captured record the application's own
+/// recomputed corners, to the bit), and the satellite is re-put over its
+/// own carried form (the container grammar of
+/// [`write_curve_cache_satellite`], the record's own edge word,
+/// references and display-component layers) with the one node's z set.
+/// Over the 2026-12-08 stage capture the update equals the application's
+/// own edited record bit for bit — satellite class body, figure class
+/// stream and bbox graphic alike.
+///
+/// Both records are qualified before either is written: the figure must
+/// decode as the straight 2D form this crate writes (the frame arithmetic
+/// of [`super::super::survey::is_straight_2d`]), and its class-739
+/// satellite must decode as the figure's curve cache (the single-edge
+/// container tied to the figure by its first reference and the figure's
+/// two display-style slots) with every bulge zero.
+///
+/// Named refusals: a figure record of another form (a 3D, described 3D or
+/// survey-database-projection record — not a record this crate writes); a
+/// figure with no curve-cache satellite, or whose display-style slots do
+/// not point at the satellite tied to it; a **curved** figure (a non-zero
+/// bulge — the arc's application-side write route is a recorded wall: the
+/// application's own save drops written curves); an index past the last
+/// vertex; a non-finite `z`.
+///
+/// Not re-laid by this writer: the figure record's planar traverse cache
+/// is the application's own display cache and stays as the record keeps
+/// it, and the count-changing PI edits are refused altogether — the
+/// application's `InsertPIPoint` runs its modal Traverse Editor and its
+/// `DeletePIPoint` leaves the traverse cache stale (still the pre-delete
+/// PIs) while reshuffling the satellite's references, so no typed capture
+/// of a count-changed record pair exists for a writer to reproduce.
+pub fn set_survey_figure_elevation(
+    doc: &mut CadDocument,
+    figure: Handle,
+    index: usize,
+    z: f64,
+) -> Result<(), DxfError> {
+    if !z.is_finite() {
+        return Err(invalid("a survey figure vertex elevation must be finite"));
+    }
+    let Some(EntityType::Extended(x)) = doc.get_entity(figure) else {
+        return Err(invalid("survey figure not found"));
+    };
+    let ExtendedEntityData::Arch(a) = &x.data else {
+        return Err(invalid("survey figure not found"));
+    };
+    if a.dxf_name != "AECC_SVFIGURE" {
+        return Err(invalid("survey figure not found"));
+    }
+    let Some((data, start, end)) = record_stream(a) else {
+        return Err(invalid("the survey figure's record cannot be read"));
+    };
+    if !is_straight_2d(data, start, end) {
+        return Err(invalid(
+            "the figure's record is not the straight 2D form this crate writes: only a straight 2D survey figure is rewritten",
+        ));
+    }
+    let class_bits = {
+        let all = bit_string(data);
+        all[start..end].to_string()
+    };
+    let refs: Vec<(u64, u8)> = a.typed_handles();
+    let strings: Vec<String> = a.decode().strings.clone();
+    let common = x.common.clone();
+    // the recorded association: the figure's two display-style slots name
+    // its class-739 satellite, whose first reference names the figure
+    let display = match (refs.get(1), refs.get(2)) {
+        (Some(p), Some(q)) if p == q && p.1 == 5 => Handle::new(p.0),
+        _ => {
+            return Err(invalid(
+                "the figure's display-style slots do not point at a class-739 satellite (the recorded association): the pair is not rewritten",
+            ))
+        }
+    };
+    // the figure's curve cache: the single-edge container tied to the
+    // figure (the reader's anchor), resolved by the association
+    let Some(satellite) = object(doc, display).filter(|s| s.dxf_name == "AECC_FEATURE_STYLE")
+    else {
+        return Err(invalid(
+            "the figure keeps no curve-cache satellite record: a survey figure's vertex elevations live in its class-739 satellite, and this record is not one",
+        ));
+    };
+    let satellite = satellite.clone();
+    let Some(cache) = satellite.svfigure_curve_cache() else {
+        return Err(invalid(
+            "the figure keeps no curve-cache satellite record: a survey figure's vertex elevations live in its class-739 satellite, and this record keeps no single-edge curve cache",
+        ));
+    };
+    if cache.figure != figure.value() {
+        return Err(invalid(
+            "the figure's display-style slots do not point at its curve-cache satellite (the recorded association): the pair is not rewritten",
+        ));
+    }
+    if cache.bulges.iter().any(|b| *b != 0.0) {
+        return Err(invalid(
+            "a curved survey figure is not rewritten: the arc's application-side write route is a recorded wall (the application's own save drops written curves)",
+        ));
+    }
+    // the stored nodes: the reader appends the closing copy of a closed
+    // edge's first vertex — it is not a vertex of the figure
+    let closed = cache.vertices.len() >= 2 && cache.vertices.last() == cache.vertices.first();
+    let mut nodes = cache.vertices.clone();
+    let mut bulges = cache.bulges.clone();
+    if closed {
+        nodes.pop();
+        bulges.pop();
+    }
+    if index >= nodes.len() {
+        return Err(invalid(&format!(
+            "vertex index {index} is out of range: the figure has {} vertices (the closing repeat of the first vertex is not one)",
+            nodes.len()
+        )));
+    }
+    nodes[index].z = z;
+    let (lo, hi) = nodes
+        .iter()
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| {
+            (a.min(p.z), b.max(p.z))
+        });
+    // the edge word: the record's own, with the elevated bit set — never
+    // cleared — when the vertices hold elevations (the capture's edit:
+    // `0x1_0031` becomes `0x1_0831`)
+    let mut edge_word = satellite
+        .topology()
+        .and_then(|t| t.edge_flags.first().copied())
+        .ok_or_else(|| invalid("the figure keeps no curve-cache satellite record: a survey figure's vertex elevations live in its class-739 satellite, and this record keeps no single-edge curve cache"))?;
+    if nodes.iter().any(|p| p.z != 0.0) {
+        edge_word |= EDGE_WORD_ELEVATED;
+    }
+    // qualification complete — write the satellite, then the figure
+    // record with its own class bits verbatim and the fresh bbox graphic
+    let sat_refs: Vec<Ref> = satellite
+        .typed_handles()
+        .into_iter()
+        .map(|(v, k)| Ref(reference_kind(k), v))
+        .collect();
+    let sat_strings = satellite.decode().strings.clone();
+    rewrite_object(
+        doc,
+        display,
+        |w| write_curve_cache_fields(w, &nodes, &bulges, edge_word),
+        Body {
+            refs: sat_refs,
+            strings: sat_strings,
+        },
+    )?;
+    let (min_x, min_y, max_x, max_y) = nodes.iter().fold(
+        (
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ),
+        |(a, b, c, d), p| (a.min(p.x), b.min(p.y), c.max(p.x), d.max(p.y)),
+    );
+    let graphic = bbox_graphic(min_x, min_y, max_x, max_y, lo, hi);
+    put_entity(
+        doc,
+        "AECC_SVFIGURE",
+        EntityCommon {
+            graphic_data: Some(graphic),
+            ..common
+        },
+        |w| bits(w, &class_bits),
+        Body {
+            refs: refs
+                .into_iter()
+                .map(|(v, k)| Ref(reference_kind(k), v))
+                .collect(),
+            strings,
+        },
+    )?;
+    Ok(())
+}
+
+/// The record reference kind a typed handle's code names (2 soft owner,
+/// 3 hard owner, 4 soft pointer, 5 hard pointer).
+fn reference_kind(code: u8) -> DwgReferenceType {
+    match code {
+        2 => DwgReferenceType::SoftOwnership,
+        3 => DwgReferenceType::HardOwnership,
+        5 => DwgReferenceType::HardPointer,
+        _ => DwgReferenceType::SoftPointer,
+    }
 }
 
 #[cfg(test)]
@@ -1717,5 +2007,444 @@ mod tests {
         write_donor(&mut blind, f3, d3, s3);
         let err = add_survey_figure_curved(&mut blind, f3, s3, "F", "S", &pis, 1.0, None).unwrap_err();
         assert!(err.to_string().contains("display-component layer block"), "{err}");
+    }
+
+    // ─── the elevation update (set_survey_figure_elevation) ────────────
+
+    /// A straight figure with its own curve-cache satellite — the pair
+    /// form the app-written records keep (the figure's display-style
+    /// slots point at the satellite, the satellite's first reference at
+    /// the figure) — over `pis` with every bulge zero.
+    fn write_straight_pair(
+        doc: &mut CadDocument,
+        face: Handle,
+        style: Handle,
+        name: &str,
+        pis: &[(f64, f64)],
+    ) -> (Handle, Handle) {
+        let figure = doc.allocate_handle();
+        let sat = doc.allocate_handle();
+        let mut traverse = pis.to_vec();
+        traverse.push(pis[0]);
+        let context = SYNTH_STRAIGHT_STREAM[CONTEXT_AT..CONTEXT_AT + CONTEXT_BITS].to_string();
+        write_figure_record(
+            doc,
+            figure,
+            &context,
+            name,
+            "Survey Site",
+            &traverse,
+            sat,
+            style,
+            face,
+            None,
+        )
+        .unwrap();
+        write_curve_cache_satellite(doc, sat, figure, face, pis, &vec![0.0; pis.len()], &[])
+            .unwrap();
+        (figure, sat)
+    }
+
+    /// The type-6 polylines of a graphic-image section, in record order.
+    fn graphic_polylines(g: &[u8]) -> Vec<Vec<Vector3>> {
+        let graphics = crate::entities::ProxyGraphics::decode(g).unwrap();
+        graphics
+            .records
+            .iter()
+            .filter_map(|r| match r {
+                crate::entities::ProxyGraphicRecord::Unknown {
+                    record_type: 6,
+                    data,
+                } => crate::classes::arch::polyline_from_type6(data),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The raw entity record bits of `h` (whole `raw_dwg_data`).
+    fn entity_raw(doc: &CadDocument, h: Handle) -> Vec<u8> {
+        let EntityType::Extended(x) = doc.get_entity(h).unwrap() else {
+            panic!("entity")
+        };
+        let ExtendedEntityData::Arch(a) = &x.data else {
+            panic!("arch")
+        };
+        a.raw_dwg_data.clone().unwrap()
+    }
+
+    #[test]
+    fn sets_a_built_figures_vertex_elevation() {
+        let (mut doc, face, _display, style) = setup();
+        let (fig, sat) = write_straight_pair(&mut doc, face, style, "ELEV", &SYNTH_STRAIGHT_PIS);
+        let class_before = class_bits(&doc, fig);
+        let sat_before = satellite_bits(&doc, sat);
+        set_survey_figure_elevation(&mut doc, fig, 1, 2.5).unwrap();
+        // the figure record's class stream carried verbatim; the handle stands
+        assert_eq!(class_bits(&doc, fig), class_before);
+        // the satellite: the one node's z set, the carried nodes' x/y exact
+        let cache = match doc.objects.get(&sat) {
+            Some(crate::objects::ObjectType::Arch(a)) => a.svfigure_curve_cache().unwrap(),
+            _ => panic!("satellite"),
+        };
+        assert_eq!(cache.figure, fig.value());
+        assert_eq!(cache.vertices.len(), SYNTH_STRAIGHT_PIS.len() + 1);
+        assert_eq!(cache.vertices[1].z, 2.5);
+        assert_eq!(
+            (cache.vertices[1].x, cache.vertices[1].y),
+            (SYNTH_STRAIGHT_PIS[1].0, SYNTH_STRAIGHT_PIS[1].1)
+        );
+        assert_eq!(cache.vertices.iter().filter(|v| v.z == 0.0).count(), 4);
+        assert_eq!(cache.bulges, vec![0.0; 5]);
+        assert_ne!(
+            satellite_bits(&doc, sat),
+            sat_before,
+            "the node's z bits moved"
+        );
+        // the graphic: the two-ring solid at 0 / 2.5 with four connectors
+        let EntityType::Extended(x) = doc.get_entity(fig).unwrap() else {
+            panic!("entity")
+        };
+        assert_eq!(x.common.handle, fig);
+        let polylines = graphic_polylines(&x.common.graphic_data.as_ref().unwrap());
+        assert_eq!(polylines.len(), 6, "two rings + four connectors");
+        assert_eq!(polylines[0].len(), 5);
+        assert_eq!(polylines[0][0].z, 0.0);
+        assert_eq!(polylines[1].len(), 5);
+        assert_eq!(polylines[1][0].z, 2.5);
+        assert!(polylines[2..].iter().all(|p| p.len() == 2));
+        assert!(polylines[2..]
+            .iter()
+            .all(|p| p[0].z == 2.5 && p[1].z == 0.0));
+        // the rings cover the quantized node bbox
+        let (min_x, min_y) = (quantize(1234.56), quantize(771.53));
+        let (max_x, max_y) = (quantize(1381.62), quantize(902.41));
+        assert_eq!((polylines[0][0].x, polylines[0][0].y), (min_x, min_y));
+        assert_eq!((polylines[1][0].x, polylines[1][0].y), (max_x, max_y));
+    }
+
+    #[test]
+    fn an_elevation_update_survives_a_save_reopen() {
+        let (mut doc, face, _display, style) = setup();
+        let (fig, sat) = write_straight_pair(&mut doc, face, style, "ELEV", &SYNTH_STRAIGHT_PIS);
+        set_survey_figure_elevation(&mut doc, fig, 1, 2.5).unwrap();
+        let (class_before, sat_before) = (class_bits(&doc, fig), satellite_bits(&doc, sat));
+        let path =
+            std::env::temp_dir().join(format!("civil-svfig-elev-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(
+            class_bits(&back, fig),
+            class_before,
+            "the figure class bits survive"
+        );
+        assert_eq!(
+            satellite_bits(&back, sat),
+            sat_before,
+            "the satellite class bits survive"
+        );
+        let cache = match back.objects.get(&sat) {
+            Some(crate::objects::ObjectType::Arch(a)) => a.svfigure_curve_cache().unwrap(),
+            _ => panic!("satellite"),
+        };
+        assert_eq!(cache.vertices[1].z, 2.5);
+    }
+
+    #[test]
+    fn a_zero_change_elevation_update_is_bit_exact() {
+        // setting a vertex's elevation to the value it already has
+        // rewrites neither record (a built pair: the graphic is the
+        // record's own quantized form, the satellite its own carry)
+        let (mut doc, face, _display, style) = setup();
+        let (fig, sat) = write_straight_pair(&mut doc, face, style, "ELEV", &SYNTH_STRAIGHT_PIS);
+        let (fig_raw, sat_bits) = (entity_raw(&doc, fig), satellite_bits(&doc, sat));
+        set_survey_figure_elevation(&mut doc, fig, 0, 0.0).unwrap();
+        assert_eq!(
+            entity_raw(&doc, fig),
+            fig_raw,
+            "the figure record is untouched"
+        );
+        assert_eq!(
+            satellite_bits(&doc, sat),
+            sat_bits,
+            "the satellite is untouched"
+        );
+    }
+
+    #[test]
+    fn a_second_elevation_update_moves_the_range() {
+        let (mut doc, face, _display, style) = setup();
+        let (fig, sat) = write_straight_pair(&mut doc, face, style, "ELEV", &SYNTH_STRAIGHT_PIS);
+        set_survey_figure_elevation(&mut doc, fig, 1, 2.5).unwrap();
+        set_survey_figure_elevation(&mut doc, fig, 2, -1.0).unwrap();
+        let cache = match doc.objects.get(&sat) {
+            Some(crate::objects::ObjectType::Arch(a)) => a.svfigure_curve_cache().unwrap(),
+            _ => panic!("satellite"),
+        };
+        assert_eq!((cache.vertices[1].z, cache.vertices[2].z), (2.5, -1.0));
+        let EntityType::Extended(x) = doc.get_entity(fig).unwrap() else {
+            panic!("entity")
+        };
+        let polylines = graphic_polylines(&x.common.graphic_data.as_ref().unwrap());
+        assert_eq!(polylines[0][0].z, -1.0, "the low ring at the new minimum");
+        assert_eq!(polylines[1][0].z, 2.5, "the high ring at the maximum");
+    }
+
+    #[test]
+    fn the_elevation_update_refuses_by_name() {
+        let (mut doc, face, _display, style) = setup();
+        // non-finite z, unknown handle
+        let (fig, sat) = write_straight_pair(&mut doc, face, style, "ELEV", &SYNTH_STRAIGHT_PIS);
+        assert!(set_survey_figure_elevation(&mut doc, fig, 0, f64::NAN).is_err());
+        assert!(set_survey_figure_elevation(&mut doc, fig, 0, f64::INFINITY).is_err());
+        assert!(set_survey_figure_elevation(&mut doc, Handle::new(0xdead), 0, 1.0).is_err());
+        // the index past the last vertex, the closing repeat included
+        let err = set_survey_figure_elevation(&mut doc, fig, 4, 1.0).unwrap_err();
+        assert!(err.to_string().contains("out of range"), "{err}");
+        assert!(set_survey_figure_elevation(&mut doc, fig, 40, 1.0).is_err());
+        // a figure whose class-739 satellite is no curve cache: the
+        // all-or-nothing leg — nothing is written, the figure record
+        // keeps its every bit
+        let donor = write_donor(&mut doc, face, _display, style);
+        let raw_before = entity_raw(&doc, donor);
+        let err = set_survey_figure_elevation(&mut doc, donor, 0, 1.0).unwrap_err();
+        assert!(
+            err.to_string().contains("keeps no curve-cache satellite"),
+            "{err}"
+        );
+        assert_eq!(
+            entity_raw(&doc, donor),
+            raw_before,
+            "the refused update wrote nothing"
+        );
+        // a curved figure (the recorded wall): the arc route is refused
+        let (cfig, _csat) = add_survey_figure_curved(
+            &mut doc,
+            face,
+            style,
+            "CURVED",
+            "Survey Site",
+            &SYNTH_CURVED_PIS,
+            SYNTH_CURVED_BULGE,
+            None,
+        )
+        .unwrap();
+        let err = set_survey_figure_elevation(&mut doc, cfig, 0, 1.0).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("curved survey figure is not rewritten"),
+            "{err}"
+        );
+        // a figure whose display-style slots point at a satellite tied
+        // to another figure: the association does not walk
+        let other = doc.allocate_handle();
+        let tied = doc.allocate_handle();
+        write_curve_cache_satellite(
+            &mut doc,
+            other,
+            tied,
+            face,
+            &SYNTH_CURVED_PIS[..2],
+            &[0.0, 0.0],
+            &[],
+        )
+        .unwrap();
+        let mut traverse = SYNTH_STRAIGHT_PIS.to_vec();
+        traverse.push(SYNTH_STRAIGHT_PIS[0]);
+        let context = SYNTH_STRAIGHT_STREAM[CONTEXT_AT..CONTEXT_AT + CONTEXT_BITS].to_string();
+        let stray_handle = doc.allocate_handle();
+        let stray = write_figure_record(
+            &mut doc,
+            stray_handle,
+            &context,
+            "STRAY",
+            "Survey Site",
+            &traverse,
+            other,
+            style,
+            face,
+            None,
+        )
+        .unwrap();
+        let err = set_survey_figure_elevation(&mut doc, stray, 0, 1.0).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("do not point at its curve-cache satellite"),
+            "{err}"
+        );
+        // a figure record of another form (the 2D frame does not close)
+        let broken = write_donor_ext(&mut doc, face, _display, style, "0");
+        let err = set_survey_figure_elevation(&mut doc, broken, 0, 1.0).unwrap_err();
+        assert!(
+            err.to_string().contains("not the straight 2D form"),
+            "{err}"
+        );
+    }
+
+    // ─── the svfigvtx capture checks (env-gated) ────────────────────────
+    //
+    // The 2026-12-08 vertex-edit stage capture: C:\Temp\svfigvtx holds the
+    // pristine base_a.dwg (the app-written straight-2D figures TESTFIG1,
+    // FIGURE 0x2678, CONFIRM-LONG-NAME) and the application's own edits of
+    // FIGURE — stage_z.dwg (SetPointElevation(1, 3.5)) and stage_del.dwg
+    // (DeletePIPoint). The comparisons run behind `SVFIGVTX_CAPTURES_DIR`;
+    // without the variable they return and the synthetic tests above carry
+    // the grammar.
+
+    /// The capture drawings' directory, from `SVFIGVTX_CAPTURES_DIR`.
+    fn vtx_dir() -> Option<std::path::PathBuf> {
+        std::env::var_os("SVFIGVTX_CAPTURES_DIR").map(std::path::PathBuf::from)
+    }
+
+    /// The FIGURE record (0x2678) and its class-739 satellite (0x2677).
+    fn vtx_figure(doc: &CadDocument) -> (Handle, Handle) {
+        let fig = Handle::new(0x2678);
+        let EntityType::Extended(x) = doc.get_entity(fig).unwrap() else {
+            panic!("figure")
+        };
+        let ExtendedEntityData::Arch(a) = &x.data else {
+            panic!("arch")
+        };
+        assert_eq!(a.survey_figure().unwrap().name, "FIGURE");
+        (fig, Handle::new(a.typed_handles()[1].0))
+    }
+
+    #[test]
+    fn the_captured_satellite_carries_bit_for_bit() {
+        // the zero-change update of the app-written record: the satellite
+        // re-emitted over its own carried form is the record's own bits,
+        // and the figure's class stream stands verbatim
+        let Some(dir) = vtx_dir() else { return };
+        let mut doc = DwgReader::from_file(dir.join("base_a.dwg"))
+            .unwrap()
+            .read()
+            .unwrap();
+        let (fig, sat) = vtx_figure(&doc);
+        let (class_before, sat_before) = (class_bits(&doc, fig), satellite_bits(&doc, sat));
+        set_survey_figure_elevation(&mut doc, fig, 1, 0.0).unwrap();
+        assert_eq!(
+            class_bits(&doc, fig),
+            class_before,
+            "the class stream is carried verbatim"
+        );
+        assert_eq!(
+            satellite_bits(&doc, sat),
+            sat_before,
+            "the satellite re-encodes bit for bit"
+        );
+    }
+
+    #[test]
+    fn the_captured_setpointelevation_edit_reproduces() {
+        // one edit, equal to the application's own: the satellite's class
+        // body bit for bit, the figure's class stream bit for bit, and the
+        // graphic differing only where the application recomputes the bbox
+        // corners from its survey database (the ring/origin coordinate
+        // doubles; the record's own cache determines them only within the
+        // shared solved-point tolerance)
+        let Some(dir) = vtx_dir() else { return };
+        let mut doc = DwgReader::from_file(dir.join("base_a.dwg"))
+            .unwrap()
+            .read()
+            .unwrap();
+        let (fig, sat) = vtx_figure(&doc);
+        set_survey_figure_elevation(&mut doc, fig, 1, 3.5).unwrap();
+        let app = DwgReader::from_file(dir.join("stage_z.dwg"))
+            .unwrap()
+            .read()
+            .unwrap();
+        // the satellite: exact
+        let mine = satellite_bits(&doc, sat);
+        let theirs = satellite_bits(&app, sat);
+        if std::env::var("DUMP_BITS").is_ok() && mine != theirs {
+            let _ = std::fs::create_dir_all("/tmp/opencode/svfigvtx/decode");
+            let _ = std::fs::write("/tmp/opencode/svfigvtx/decode/oneedit_mine_sat.txt", &mine);
+            let _ = std::fs::write("/tmp/opencode/svfigvtx/decode/oneedit_app_sat.txt", &theirs);
+        }
+        assert_eq!(mine, theirs, "the satellite class body");
+        // the figure's class stream: exact (the application keeps it too)
+        assert_eq!(
+            class_bits(&doc, fig),
+            class_bits(&app, fig),
+            "the class stream"
+        );
+        // the bbox graphic: identical here — the record's quantized node
+        // bbox is the application's recomputed bbox for this figure, to
+        // the bit — and the ring z values are the exact elevations
+        let mine = graphic_bytes(&doc, fig);
+        let theirs = graphic_bytes(&app, fig);
+        if std::env::var("DUMP_BITS").is_ok() && mine != theirs {
+            let _ = std::fs::create_dir_all("/tmp/opencode/svfigvtx/decode");
+            let _ = std::fs::write("/tmp/opencode/svfigvtx/decode/oneedit_mine_gfx.bin", &mine);
+            let _ = std::fs::write("/tmp/opencode/svfigvtx/decode/oneedit_app_gfx.bin", &theirs);
+        }
+        assert_eq!(mine, theirs, "the bbox graphic");
+        let polylines = graphic_polylines(&mine);
+        assert_eq!(polylines.len(), 6);
+        assert_eq!(polylines[0][0].z.to_bits(), 0.0f64.to_bits());
+        assert_eq!(polylines[1][0].z.to_bits(), 3.5f64.to_bits());
+    }
+
+    #[test]
+    fn the_captured_delete_leaves_the_traverse_cache_stale() {
+        // the application's own DeletePIPoint (non-modal) keeps the figure
+        // record's class stream verbatim — the traverse cache still reads
+        // the 7 pre-delete PIs + closure while the satellite stores 6 —
+        // the app-shaped fact a count-changing update writer would have to
+        // reproduce; the crate refuses those edits by name (the insert
+        // route is the application's modal Traverse Editor, uncapturable)
+        let Some(dir) = vtx_dir() else { return };
+        let doc = DwgReader::from_file(dir.join("stage_del.dwg"))
+            .unwrap()
+            .read()
+            .unwrap();
+        let base = DwgReader::from_file(dir.join("base_a.dwg"))
+            .unwrap()
+            .read()
+            .unwrap();
+        let (fig, sat) = vtx_figure(&doc);
+        assert_eq!(
+            class_bits(&doc, fig),
+            class_bits(&base, fig),
+            "the class stream stands"
+        );
+        let g = doc
+            .get_entity_arc(fig)
+            .and_then(|e| match &*e {
+                EntityType::Extended(x) => {
+                    let ExtendedEntityData::Arch(a) = &x.data else {
+                        return None;
+                    };
+                    a.survey_figure_geometry()
+                }
+                _ => None,
+            })
+            .expect("the stale record still decodes: flat bbox + planar traverse");
+        assert_eq!(
+            g.vertices.len(),
+            8,
+            "the stale traverse: 7 PIs + the closure"
+        );
+        let cache = doc
+            .objects
+            .get(&sat)
+            .map(|o| match o {
+                crate::objects::ObjectType::Arch(a) => a.svfigure_curve_cache().unwrap(),
+                _ => panic!("satellite"),
+            })
+            .unwrap();
+        assert_eq!(
+            cache.vertices.len(),
+            7,
+            "the satellite: 6 stored nodes + the closing copy"
+        );
+    }
+
+    /// The graphic-image section bytes of a figure record.
+    fn graphic_bytes(doc: &CadDocument, h: Handle) -> Vec<u8> {
+        let EntityType::Extended(x) = doc.get_entity(h).unwrap() else {
+            panic!("entity")
+        };
+        x.common.graphic_data.clone().unwrap()
     }
 }
