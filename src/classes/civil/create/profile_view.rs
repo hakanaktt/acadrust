@@ -462,6 +462,9 @@ fn write_group(doc: &mut CadDocument, common: EntityCommon, kind: Group, ids: &[
 /// stored order: the graph's title, axes, ticks, grid and annotation
 /// settings (the 16 keys of type 0x10 refer to the text style "Standard";
 /// the type 0x18 texts are label format codes).
+// 1.5707963 is the angle as the application stores it, not a rounded
+// FRAC_PI_2: the exact constant would write different bytes.
+#[allow(clippy::approx_constant)]
 fn view_style_keys() -> Vec<(u32, StyleValue)> {
     vec![
         (0x1001_6114, StyleValue::Reference(Shared::Standard)),
