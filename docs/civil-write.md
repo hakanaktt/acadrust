@@ -2823,6 +2823,50 @@ for value (key order within a label aside). E-BW1 to E-BW4
 view) open with AUDIT 0 and the API lists the written weeding, stagger
 and label visibility.
 
+### Updating a view's bands and name
+
+`set_profile_view_band(doc, view, row, update)` replaces one band row's
+style and profile references in an existing view's bands table — the
+application's band edit that gives a row another band style of its kind
+or reads other profiles of the view's alignment. The row is named by its
+number in the record's stored order
+(`profile_view_bands()` reads the rows back: each row's flags, gap,
+weeding, stagger and stored intervals, its band id word and its style and
+profile references; the application's display order, bottom bands first,
+differs). The record's class body does not change: the edited members
+are references of the view, so the record's rows — their private runs,
+id lists and band ids — stand, and so does the row order the record
+keeps. (The application's save form re-orders rows beside such an edit —
+its band-set rebuild writes the new order, a style edit re-appends the
+edited row, a profile edit re-sorts the rows bottom-first — while the
+bands' identity, styles and profiles stay the same records; beside a
+profile edit it also re-saves each row's intervals per the view's grid
+and clears the label-at flags the row's kind does not use. None of this
+is claimed.) The row's label group is not re-laid by this writer: a band
+restyled in the application re-lays its group, and the drawing re-lays
+the labels when it reopens.
+
+`set_profile_view_name(doc, view, name)` renames an existing view: the
+name the record keeps in its two name slots. The graph, its title (a
+format code of the view style) and every other record stand.
+
+A view qualifies when its record and references are the layout this
+crate writes (`nb` band rows, `np` x profile references and six null
+tail references; a view whose graph draws network parts holds more and
+is refused). The style must be a band style of the row's kind (the class
+of the style the row holds now), the profiles profiles of the view's
+alignment; every other input is refused by name, and a refused update
+writes nothing. With a zero-change update the record re-encodes bit for
+bit — the application's 2027 view records of a staged capture (created
+with a band set, bands reordered and restyled, the style changed, the
+view renamed, a band's profiles changed) qualify as written, and each
+captured edit's row, keyed by its band id, equals the application's
+edited row. Not claimed: the view style reassignment (the application
+rewrites the graph settings from the style; only the default style's
+graph runs are named), band reordering (the application's route rebuilds
+the rows it moves with its defaults), and the rows' gap, flags, stagger
+and interval members (no single-field capture).
+
 ## 3i. Corridors
 
 `add_corridor_with(doc, &CorridorDefinition, layer)` writes a corridor
