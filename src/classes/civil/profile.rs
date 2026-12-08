@@ -620,8 +620,8 @@ fn section(data: &[u8], start: usize, end: usize) -> Option<(usize, usize)> {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct ProfileHeader {
     /// The kind word: 0 design, 7 and 0x47 sampled, 5 sampled in pieces at
-    /// an offset, 0x102 offset profile, 0x202 curb return (see
-    /// [`Self::form`]).
+    /// an offset, 0x24 imported from a file, 0x102 offset profile, 0x202
+    /// curb return (see [`Self::form`]).
     pub kind: i32,
     /// The first `BD` after the kind word.
     pub start_station: f64,
@@ -643,6 +643,9 @@ pub enum ProfileForm {
     Sampled,
     /// 5: sampled in pieces at an offset.
     SampledInPieces,
+    /// 0x24: imported from a file (a LandXML `ProfSurf`); Civil 3D's
+    /// `ProfileType.File`.
+    File,
     /// 0x102.
     Offset,
     /// 0x202.
@@ -658,6 +661,7 @@ impl ProfileHeader {
             0 => ProfileForm::Design,
             7 | 0x47 => ProfileForm::Sampled,
             5 => ProfileForm::SampledInPieces,
+            0x24 => ProfileForm::File,
             0x102 => ProfileForm::Offset,
             0x202 => ProfileForm::CurbReturn,
             other => ProfileForm::Other(other),
