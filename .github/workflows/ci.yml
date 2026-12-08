@@ -45,6 +45,23 @@ jobs:
       - name: Test all features
         run: cargo test --all-features
 
+  clippy:
+    name: Clippy
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: clippy
+      # Fails on the lints Clippy denies by default (the correctness group);
+      # its warnings are reported but do not fail the job yet.
+      - name: Clippy all targets and features
+        run: cargo clippy --all-targets --all-features
+
   wasm:
     name: Check WebAssembly
     runs-on: ubuntu-latest

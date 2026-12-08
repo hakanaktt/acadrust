@@ -214,10 +214,10 @@ mod tests {
 
     #[test]
     fn test_as_f64() {
-        let var = DictionaryVariable::with_value("3.14159");
+        let var = DictionaryVariable::with_value("1.23456");
         let result = var.as_f64();
         assert!(result.is_some());
-        assert!((result.unwrap() - 3.14159).abs() < 1e-5);
+        assert!((result.unwrap() - 1.23456).abs() < 1e-5);
 
         let invalid = DictionaryVariable::with_value("not_a_number");
         assert!(invalid.as_f64().is_none());
