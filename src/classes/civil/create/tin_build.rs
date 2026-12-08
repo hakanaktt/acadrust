@@ -3,7 +3,7 @@
 //! non-destructive lines and boundaries split the triangles they cross,
 //! boundaries hide triangles, edits change vertices and edges.
 
-use super::tin::{triangulate_in, Triangulation};
+use super::tin::{triangulate_in, triangulate_with_corners, Triangulation, CORNER_MARGIN};
 use crate::classes::civil::{TinBoundaryType, TinBreaklineType, TinCrossingElevation, TinDefinition, TinLines, TinOperation};
 use crate::types::{Vector2, Vector3};
 use std::collections::{HashMap, HashSet};
@@ -611,6 +611,133 @@ impl Mesh {
         self.insert(p, false)
     }
 
+    /// Move the corners before inserting a definition's vertices. An inverted
+    /// triangle identifies a change needed in the outer triangulation.
+    fn move_corners(&mut self, &[lo, hi]: &[Vector3; 2]) -> Option<()> {
+        let old = &self.vertices[..4];
+        // A paste can put vertices just outside its inputs at the wall.
+        let left = old[0].x.min(lo.x - CORNER_MARGIN);
+        let right = old[1].x.max(hi.x + CORNER_MARGIN);
+        let bottom = old[0].y.min(lo.y - CORNER_MARGIN);
+        let top = old[2].y.max(hi.y + CORNER_MARGIN);
+        let corners = [
+            Vector3::new(left, bottom, old[0].z),
+            Vector3::new(right, bottom, old[1].z),
+            Vector3::new(right, top, old[2].z),
+            Vector3::new(left, top, old[3].z),
+        ];
+        if corners == self.vertices[..4] {
+            return Some(());
+        }
+
+        let outer = |tri: &[usize; 3]| tri.iter().any(|&v| v < 4);
+        let inverted = self.triangles.iter().any(|tri| {
+            if !outer(tri) {
+                return false;
+            }
+            let [a, b, c] = tri.map(|v| corners.get(v).copied().unwrap_or(self.vertices[v]));
+            orient(a, b, c) <= 0.0
+        });
+        if !inverted {
+            self.vertices[..4].copy_from_slice(&corners);
+            return Some(());
+        }
+
+        // A mark is provisional when its edge has no incident real face.
+        // Keep it as an edge through the repair, then drop the mark before
+        // the new points can make those corner-backed faces real.
+        let provisional = |a, b| {
+            self.crossing == TinCrossingElevation::UseNone
+                && a >= 4
+                && b >= 4
+                && [(a, b), (b, a)].iter().all(|edge| {
+                    self.edges
+                        .get(edge)
+                        .is_some_and(|&face| outer(&self.triangles[face]))
+                })
+        };
+        let mut remap = vec![usize::MAX; self.vertices.len()];
+        for (i, mapped) in remap[..4].iter_mut().enumerate() {
+            *mapped = i;
+        }
+        let mut points = Vec::new();
+        for (i, mapped) in remap.iter_mut().enumerate().skip(4) {
+            if self.used(i) {
+                *mapped = 4 + points.len();
+                points.push(self.vertices[i]);
+            }
+        }
+        let start = triangulate_with_corners(corners, &points);
+        let mut rebuilt = Self::new(start.vertices, start.triangles);
+
+        let mut real_edges = Vec::new();
+        let face_key = |mut tri: [usize; 3]| {
+            tri.sort_unstable();
+            tri
+        };
+        let mut prev_hidden = HashMap::new();
+        for (&tri, &hidden) in self.triangles.iter().zip(&self.hidden) {
+            let [a, b, c] = tri.map(|i| remap[i]);
+            prev_hidden.insert(face_key([a, b, c]), hidden);
+            if !outer(&tri) {
+                real_edges.extend([key(a, b), key(b, c), key(c, a)]);
+            }
+        }
+        real_edges.sort_unstable();
+        real_edges.dedup();
+        let mut authored: Vec<_> = self
+            .fixed
+            .iter()
+            .copied()
+            .filter(|&(a, b)| self.edges.contains_key(&(a, b)) || self.edges.contains_key(&(b, a)))
+            .map(|(a, b)| (key(remap[a], remap[b]), provisional(a, b)))
+            .collect();
+        authored.sort_unstable();
+        // The outer cavity can span several triangles. Re-triangulate with
+        // every real face edge and authored edge held as a constraint.
+        let edge_present = |mesh: &Self, a, b| {
+            mesh.edges.contains_key(&(a, b)) || mesh.edges.contains_key(&(b, a))
+        };
+        for &(a, b) in real_edges
+            .iter()
+            .chain(authored.iter().map(|(edge, _)| edge))
+        {
+            if !edge_present(&rebuilt, a, b) {
+                rebuilt.force(a, b);
+                if !edge_present(&rebuilt, a, b) {
+                    return None;
+                }
+            }
+            rebuilt.fixed.insert((a, b));
+        }
+        let hide_outer = self
+            .triangles
+            .iter()
+            .zip(&self.hidden)
+            .filter(|(tri, _)| outer(tri))
+            .all(|(_, hidden)| *hidden);
+        for (tri, hidden) in rebuilt.triangles.iter().zip(&mut rebuilt.hidden) {
+            let [a, b, c] = tri.map(|v| rebuilt.vertices[v]);
+            if orient(a, b, c) <= 0.0 {
+                return None;
+            }
+            *hidden = prev_hidden
+                .remove(&face_key(*tri))
+                .unwrap_or(outer(tri) && hide_outer);
+        }
+        if prev_hidden.keys().any(|tri| !outer(tri)) {
+            return None;
+        }
+        rebuilt.fixed = authored
+            .into_iter()
+            .filter_map(|(edge, provisional)| (!provisional).then_some(edge))
+            .collect();
+        rebuilt.crossing = self.crossing;
+        rebuilt.clip = self.clip.take();
+        *self = rebuilt;
+        Some(())
+    }
+
     /// Pastes surfaces on (their drawn triangles, in order): the overlay of
     /// the mesh's drawn triangles and the pasted ones, each winning over the
     /// ones before it wherever it is (`merge::overlay`, keep new, with its
@@ -639,7 +766,7 @@ impl Mesh {
         Some(())
     }
 
-    fn apply(&mut self, operation: &TinOperation) {
+    fn apply(&mut self, operation: &TinOperation) -> Option<()> {
         match operation {
             TinOperation::AddPoints(points) | TinOperation::DrawingObjects { object_type: 0, points, .. } => {
                 for p in points {
@@ -669,10 +796,13 @@ impl Mesh {
                 }
             }
             TinOperation::MoveVertex { from, to } => {
-                if let Some(i) = self.vertex_at(Vector3::new(from.x, from.y, 0.0)) {
-                    let z = self.vertices[i].z;
+                let from = Vector3::new(from.x, from.y, 0.0);
+                if let Some(i) = self.vertex_at(from) {
+                    let to = Vector3::new(to.x, to.y, self.vertices[i].z);
+                    self.move_corners(&[to; 2])?;
+                    let i = self.vertex_at(from)?;
                     self.remove(i);
-                    self.insert(Vector3::new(to.x, to.y, z), false);
+                    self.insert(to, false);
                 }
             }
             TinOperation::VertexElevation(p) => {
@@ -709,6 +839,7 @@ impl Mesh {
             }
             _ => {}
         }
+        Some(())
     }
 }
 
@@ -798,22 +929,27 @@ pub(super) fn build_with(definitions: &[TinDefinition], crossing: TinCrossingEle
 /// themselves.
 pub(super) fn build_pasting(definitions: &[TinDefinition], crossing: TinCrossingElevation, pasted: &[Vec<Vec<[Vector3; 3]>>], unit: f64) -> Option<(Triangulation, Vec<bool>)> {
     let pasted_at = |i: usize| pasted.get(i).filter(|p| p.iter().any(|s| !s.is_empty()) && matches!(definitions[i].operation, TinOperation::PasteSurface));
-    // Every position a definition brings in spans the corners.
-    let mut all: Vec<Vector3> = Vec::new();
+    // Only positions introduced so far span the corners.
+    let mut extent: Option<[Vector3; 2]> = None;
+    let mut extents = Vec::with_capacity(definitions.len());
     for (i, d) in definitions.iter().enumerate() {
+        let mut include = |p: &Vector3| {
+            let [low, high] = extent.get_or_insert([*p; 2]);
+            *low = Vector3::new(low.x.min(p.x), low.y.min(p.y), low.z.min(p.z));
+            *high = Vector3::new(high.x.max(p.x), high.y.max(p.y), high.z.max(p.z));
+        };
         if let Some(p) = pasted_at(i) {
-            all.extend(p.iter().flatten().flatten());
+            p.iter().flatten().flatten().for_each(&mut include);
         }
         match &d.operation {
-            TinOperation::AddPoints(p) | TinOperation::DrawingObjects { points: p, .. } => all.extend(p),
-            TinOperation::AddVertex(p) => all.push(*p),
-            TinOperation::Breaklines(_, l) | TinOperation::Contours(l) => all.extend(l.polylines.iter().flatten()),
+            TinOperation::AddPoints(p) | TinOperation::DrawingObjects { points: p, .. } => p.iter().for_each(include),
+            TinOperation::AddVertex(p) => include(p),
+            TinOperation::Breaklines(_, l) | TinOperation::Contours(l) => l.polylines.iter().flatten().for_each(include),
             _ => {}
         }
+        extents.push(extent);
     }
-    if all.is_empty() {
-        return None;
-    }
+    let first_extent = extents.iter().flatten().next()?;
     // A first list of points distinct in plan is triangulated in one pass
     // (the same Delaunay triangulation the insertions below make, without
     // their per-point scans of the whole mesh).
@@ -839,13 +975,13 @@ pub(super) fn build_pasting(definitions: &[TinDefinition], crossing: TinCrossing
         }
         _ => Vec::new(),
     };
-    // The corners 100 outside the extents; the lower two at the lowest
-    // elevation, the upper two at the highest.
-    let start = triangulate_in(&all, &seed);
-    let (low, high) = all.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), p| (l.min(p.z), h.max(p.z)));
+    // XY bounds follow the operations. Keep the four corner elevations at
+    // the overall extrema, with the lower two at the lowest.
+    let start = triangulate_in(first_extent, &seed);
+    let [low, high] = extent?;
     let mut vertices = start.vertices;
     for (k, c) in vertices[..4].iter_mut().enumerate() {
-        c.z = if k < 2 { low } else { high };
+        c.z = if k < 2 { low.z } else { high.z };
     }
     let mut mesh = Mesh::new(vertices, start.triangles);
     mesh.crossing = crossing;
@@ -857,10 +993,11 @@ pub(super) fn build_pasting(definitions: &[TinDefinition], crossing: TinCrossing
             i += 1;
         }
         if run.is_empty() {
-            mesh.apply(&definitions[i].operation);
+            mesh.move_corners(extents[i].as_ref().unwrap_or(first_extent))?;
+            mesh.apply(&definitions[i].operation)?;
             i += 1;
         } else {
-            mesh.paste(&run, &all, unit)?;
+            mesh.paste(&run, extents[i - 1].as_ref()?, unit)?;
         }
     }
     // Keep the corners and the vertices in use, in order.
@@ -877,6 +1014,10 @@ pub(super) fn build_pasting(definitions: &[TinDefinition], crossing: TinCrossing
     let hidden = mesh.triangles.iter().zip(&mesh.hidden).map(|(t, h)| *h || t.iter().any(|v| *v < 4)).collect();
     (vertices.len() >= 7).then_some((Triangulation { vertices, triangles }, hidden))
 }
+
+#[cfg(test)]
+#[path = "tin_crossing_tests.rs"]
+mod crossing_tests;
 
 #[cfg(test)]
 mod tests {
