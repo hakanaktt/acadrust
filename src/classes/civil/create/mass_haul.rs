@@ -54,6 +54,33 @@
 //! parameterizations, and all ordinate evaluation orders). A writer can
 //! therefore emit the derivable pieces above; the curve-vs-shift
 //! construction stays a named, isolated residue.
+//!
+//! # The balance words (the Mass Haul Balancing save, 2026-12-08 capture)
+//!
+//! The application's Mass Haul Balancing editor writes the move of one
+//! balance point into the LINE record (the view record stays
+//! byte-identical), and the record form it saves differs from the create
+//! path in four named classes (mhl_view1/view2 capture pair; full offset
+//! map in `docs/civil-write.md` §3q"):
+//!
+//! - a **head stamp** the balancing save inserts after the per-record word:
+//!   `[2 bits 01][BL 2][135 opaque bits]`, shifting GUID 1 by 143 bits. The
+//!   135-bit span has no token decomposition and no structural bound (one
+//!   capture; the application's own resave of the same record carries no
+//!   stamp) — app-private, not derivable, and the reason no balance writer
+//!   ships: an emission without the stamp would be a record form no release
+//!   writes.
+//! - a **balance entry list** in the free-haul section: the create path's
+//!   `BL 0` count becomes `[BL count][count × {BL 1, BD station,
+//!   BD adjustment}]` (the capture: one entry, station 861.325…,
+//!   adjustment 27000.0).
+//! - the **rebalanced display curve** (the list after vertex table 1):
+//!   [`balance_display_curve`] below — bit-exact on the whole captured
+//!   curve.
+//! - vertex tables 1/2 and the volume extrema follow the display curve's
+//!   count (the stored curve, first list, is untouched), and the save also
+//!   stamps the record's text stream with the login name (user data, never
+//!   emitted).
 
 use super::sample_lines::arch;
 use super::support::*;
@@ -190,6 +217,87 @@ pub fn min_line_crossing(left: (f64, f64), right: (f64, f64), level: f64) -> Opt
 /// honest boundary).
 pub fn free_haul_shifted(value: f64, free_haul: f64) -> f64 {
     value + free_haul
+}
+
+/// The stored curve's volume at `station` inside one segment: the natural
+/// `f64` interpolation `y1 + (station − x1)/(x2 − x1)·(y2 − y1)` over the
+/// segment's stored (station, volume) endpoints (`left.0 < right.0`).
+///
+/// This is the ordinate the application's balance-point move stores for the
+/// moved point: on the 2026-12-08 capture (the balancing save of a wizard
+/// line, handle 0x664E) the moved point's unshifted ordinate
+/// −65535.689632698806 in the stored segment (860, −66891.76209500416) →
+/// (870, −56660.22542926046) reproduces bit-exactly in this form.
+/// Returns `None` for a non-increasing or non-finite segment or a `station`
+/// outside `[left.0, right.0]`.
+pub fn curve_interpolation(left: (f64, f64), right: (f64, f64), station: f64) -> Option<f64> {
+    let (x1, y1) = left;
+    let (x2, y2) = right;
+    if x1 >= x2
+        || !x1.is_finite()
+        || !x2.is_finite()
+        || !y1.is_finite()
+        || !y2.is_finite()
+        || !station.is_finite()
+        || station < x1
+        || station > x2
+    {
+        return None;
+    }
+    Some(y1 + (station - x1) / (x2 - x1) * (y2 - y1))
+}
+
+/// The balance display curve the application's Mass Haul Balancing save
+/// stores as the record's drawn curve (the list after vertex table 1) when
+/// one balance point moves to `station` with the adjustment volume
+/// `adjustment`: the stored balance curve with
+///
+/// - two points INSERTED at `station` — `(station, curve_interpolation(…))`
+///   then `(station, that + adjustment)` — the capture's two points at
+///   861.325384941292 (−65535.689632698806, −38535.689632698806), and
+/// - every point right of `station` shifted by the exact `f64` add
+///   `y + adjustment` (bit-exact on all 132 captured points; the points at
+///   or left of `station` are stored verbatim).
+///
+/// The record's stored curve (its first point list) is NOT touched by the
+/// move — only this display curve is rebalanced. Returns `None` for a curve
+/// this crate's grammar does not store (fewer than two points, non-finite
+/// values, stations not strictly increasing), a `station` outside the
+/// curve's station range or ON a stored station (the inserted pair would
+/// collide with a stored point; the capture has no such move), or a
+/// non-finite `adjustment`.
+pub fn balance_display_curve(
+    curve: &[(f64, f64)],
+    station: f64,
+    adjustment: f64,
+) -> Option<Vec<(f64, f64)>> {
+    let n = curve.len();
+    let sorted = curve.windows(2).all(|w| w[0].0 < w[1].0);
+    let finite = curve.iter().all(|p| p.0.is_finite() && p.1.is_finite());
+    if n < 2
+        || !sorted
+        || !finite
+        || !station.is_finite()
+        || !adjustment.is_finite()
+        || station <= curve[0].0
+        || station >= curve[n - 1].0
+        || curve.iter().any(|p| p.0 == station)
+    {
+        return None;
+    }
+    let at = curve.partition_point(|p| p.0 < station);
+    let (left, right) = (curve[at - 1], curve[at]);
+    let ordinate = curve_interpolation(left, right, station)?;
+    let mut out = Vec::with_capacity(n + 2);
+    for &(x, y) in &curve[..at] {
+        out.push((x, y));
+    }
+    out.push((station, ordinate));
+    out.push((station, ordinate + adjustment));
+    for &(x, y) in &curve[at..] {
+        out.push((x, y + adjustment));
+    }
+    Some(out)
 }
 
 /// Adds a mass haul line `name` over `curve` (station, cumulative volume;
@@ -509,6 +617,163 @@ mod tests {
     fn the_internal_volume_step_is_two_to_the_minus_forty() {
         assert_eq!(INTERNAL_VOLUME_STEP, 2.0_f64.powi(-40));
         assert_eq!(INTERNAL_VOLUME_STEP.to_bits(), 0x3D70_0000_0000_0000);
+    }
+
+    // --- The balance display curve (the Mass Haul Balancing save) ---
+    //
+    // Fixtures are the 2026-12-08 capture pair (a wizard line, handle
+    // 0x664E, before/after one balance-point move in the Mass Haul
+    // Balancing editor; the full offset map is §3q" of
+    // docs/civil-write.md). The reduced fixture curve splices the captured
+    // segment (860 → 870) between three further captured points; the whole
+    // 132 → 134-point reproduction was verified against the two records
+    // bit for bit outside the repository (all 132 shifted points and the
+    // inserted pair, 0 mismatches).
+
+    /// The captured balance-point move: station and adjustment volume.
+    const BALANCE_STATION: f64 = 861.325384941292;
+    const BALANCE_ADJUSTMENT: f64 = 27000.0;
+
+    /// The captured fixture curve (stored points; stations in meters,
+    /// cumulative volumes).
+    fn balance_curve() -> Vec<(f64, f64)> {
+        vec![
+            (800.0, -89055.10911632466),
+            (860.0, -66891.76209500416),
+            (870.0, -56660.22542926046),
+            (1650.0, -69805.71997877816),
+        ]
+    }
+
+    #[test]
+    fn balance_fixtures_round_trip_the_recorded_bits() {
+        // Guards the fixture literals: each decimal parses back to the
+        // exact recorded double.
+        assert_eq!(861.325384941292_f64.to_bits(), 0x408A_EA9A_636B_8BAE);
+        assert_eq!(27000.0_f64.to_bits(), 0x40DA_5E00_0000_0000);
+        assert_eq!((-66891.76209500416_f64).to_bits(), 0xC0F0_54BC_318A_87F5);
+        assert_eq!((-56660.22542926046_f64).to_bits(), 0xC0EB_AA87_36B7_6CA8);
+        assert_eq!((-65535.689632698806_f64).to_bits(), 0xC0EF_FFF6_1178_97F4);
+        assert_eq!((-38535.689632698806_f64).to_bits(), 0xC0E2_D0F6_1178_97F4);
+        assert_eq!((-29660.225429260463_f64).to_bits(), 0xC0DC_F70E_6D6E_D950);
+        assert_eq!((-42805.71997877816_f64).to_bits(), 0xC0E4_E6B7_0A10_EF40);
+    }
+
+    #[test]
+    fn the_balance_ordinate_reproduces_the_captured_ordinate_bit_exactly() {
+        // The moved point's unshifted ordinate: the stored segment's
+        // natural interpolation, 0 ULP on the capture.
+        let got = curve_interpolation(
+            (860.0, -66891.76209500416),
+            (870.0, -56660.22542926046),
+            BALANCE_STATION,
+        )
+        .unwrap();
+        assert_eq!(got.to_bits(), 0xC0EF_FFF6_1178_97F4);
+        assert_eq!(ulp(got, -65535.689632698806), 0);
+    }
+
+    #[test]
+    fn the_balance_display_curve_reproduces_the_captured_curve_bit_exactly() {
+        // The rebalanced display curve over the fixture curve: the
+        // inserted pair at the balance station (unshifted then shifted)
+        // and the shifted points right of it, all bit-exact.
+        let got =
+            balance_display_curve(&balance_curve(), BALANCE_STATION, BALANCE_ADJUSTMENT).unwrap();
+        let want: Vec<(f64, f64)> = vec![
+            (800.0, -89055.10911632466),
+            (860.0, -66891.76209500416),
+            (BALANCE_STATION, -65535.689632698806),
+            (BALANCE_STATION, -38535.689632698806),
+            (870.0, -29660.225429260463),
+            (1650.0, -42805.71997877816),
+        ];
+        assert_eq!(got.len(), want.len());
+        for (g, w) in got.iter().zip(&want) {
+            assert_eq!(
+                (g.0.to_bits(), g.1.to_bits()),
+                (w.0.to_bits(), w.1.to_bits())
+            );
+        }
+    }
+
+    #[test]
+    fn the_balance_adjustment_is_the_exact_f64_add() {
+        // The captured shifted points right of the balance station are the
+        // stored volumes plus exactly one f64 add of the adjustment (both
+        // endpoints of the shifted range: the first shifted stored point
+        // and the last stored point).
+        assert_eq!(
+            free_haul_shifted(-56660.22542926046, BALANCE_ADJUSTMENT).to_bits(),
+            (-29660.225429260463_f64).to_bits()
+        );
+        assert_eq!(
+            free_haul_shifted(-69805.71997877816, BALANCE_ADJUSTMENT).to_bits(),
+            (-42805.71997877816_f64).to_bits()
+        );
+    }
+
+    #[test]
+    fn degenerate_balance_inputs_return_none() {
+        let c = balance_curve();
+        assert_eq!(
+            balance_display_curve(&c, BALANCE_STATION, f64::NAN),
+            None,
+            "non-finite adjustment"
+        );
+        assert_eq!(
+            balance_display_curve(&c, 800.0, BALANCE_ADJUSTMENT),
+            None,
+            "station on the first stored point"
+        );
+        assert_eq!(
+            balance_display_curve(&c, 1650.0, BALANCE_ADJUSTMENT),
+            None,
+            "station on the last stored point"
+        );
+        assert_eq!(
+            balance_display_curve(&c, 870.0, BALANCE_ADJUSTMENT),
+            None,
+            "station on a stored point"
+        );
+        assert_eq!(
+            balance_display_curve(&c, 2000.0, BALANCE_ADJUSTMENT),
+            None,
+            "station past the curve"
+        );
+        assert_eq!(
+            balance_display_curve(&[(0.0, 0.0)], BALANCE_STATION, BALANCE_ADJUSTMENT),
+            None,
+            "one point"
+        );
+        assert_eq!(
+            balance_display_curve(
+                &[(0.0, 0.0), (0.0, 1.0)],
+                BALANCE_STATION,
+                BALANCE_ADJUSTMENT
+            ),
+            None,
+            "stations not increasing"
+        );
+        assert_eq!(
+            balance_display_curve(
+                &[(0.0, 0.0), (f64::NAN, 1.0)],
+                BALANCE_STATION,
+                BALANCE_ADJUSTMENT
+            ),
+            None,
+            "non-finite curve"
+        );
+        assert_eq!(
+            curve_interpolation((870.0, 1.0), (860.0, 2.0), BALANCE_STATION),
+            None,
+            "non-increasing segment"
+        );
+        assert_eq!(
+            curve_interpolation((860.0, 1.0), (870.0, 2.0), 900.0),
+            None,
+            "station outside the segment"
+        );
     }
 
     #[test]
