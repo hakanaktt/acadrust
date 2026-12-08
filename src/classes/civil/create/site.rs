@@ -1073,7 +1073,7 @@ pub fn add_alignment_on_site(doc: &mut CadDocument, site: Handle, name: &str, ve
     }
     let style = alignment_style(doc).ok_or_else(|| invalid("drawing has no alignment styles"))?;
     let elevations = vec![0.0; path.len()];
-    let (alignment, _) = join_site(doc, site, path, &elevations, MemberKind::Alignment, true, layer, None, |doc, common, edge, container| write_alignment(doc, common, name, &elements, style, container.value(), edge, None, &[], &[], &[], &[], None))?;
+    let (alignment, _) = join_site(doc, site, path, &elevations, MemberKind::Alignment, true, layer, None, &LotLineOptions::default(), |doc, common, edge, container| write_alignment(doc, common, name, &elements, style, container.value(), edge, None, &[], &[], &[], &[], None))?;
     Ok(alignment)
 }
 
@@ -1567,7 +1567,8 @@ fn write_parcel_over(doc: &mut CadDocument, mut common: EntityCommon, site: Hand
 /// split and the parcels of the parts are written (every parcel's label
 /// moves into what is left of its face). Returns the segment and the new
 /// parcels.
-fn add_lot_line_on(doc: &mut CadDocument, site: Handle, points: &[(Vector2, f64)], closed: bool, meet: bool, layer: Option<&str>, member_record: Option<u64>, record: impl FnOnce(&mut CadDocument, EntityCommon, i32, Handle) -> Result<Handle, DxfError>) -> Result<(Handle, Vec<Handle>), DxfError> {
+#[allow(clippy::too_many_arguments)]
+fn add_lot_line_on(doc: &mut CadDocument, site: Handle, points: &[(Vector2, f64)], closed: bool, meet: bool, layer: Option<&str>, member_record: Option<u64>, opts: &LotLineOptions, record: impl FnOnce(&mut CadDocument, EntityCommon, i32, Handle) -> Result<Handle, DxfError>) -> Result<(Handle, Vec<Handle>), DxfError> {
     let n = points.len();
     let vertices: Vec<Vector2> = points.iter().map(|p| p.0).collect();
     let path: Vec<PathPoint> = points.iter().enumerate().map(|(i, p)| (p.0, Some(p.1).filter(|b| *b != 0.0 && (closed || i + 1 < n)))).collect();
@@ -1590,7 +1591,7 @@ fn add_lot_line_on(doc: &mut CadDocument, site: Handle, points: &[(Vector2, f64)
         return Err(invalid("a lot line crosses or touches itself"));
     }
     let elevations = vec![0.0; n];
-    join_site(doc, site, path, &elevations, MemberKind::LotLine { closed }, meet, layer, member_record, record)
+    join_site(doc, site, path, &elevations, MemberKind::LotLine { closed }, meet, layer, member_record, opts, record)
 }
 
 /// The standalone parcel-segment record (a decoded lot line) on `site`'s
@@ -1631,7 +1632,8 @@ pub fn add_parcel_segment_record(doc: &mut CadDocument, site: Handle, edge: i32,
 /// carries): the member joins under that handle — the container's edge
 /// slots point at it — and `record` is not called. Returns the record and
 /// the new parcels.
-fn join_site(doc: &mut CadDocument, site: Handle, path: Vec<PathPoint>, elevations: &[f64], kind: MemberKind, meet: bool, layer: Option<&str>, member_record: Option<u64>, record: impl FnOnce(&mut CadDocument, EntityCommon, i32, Handle) -> Result<Handle, DxfError>) -> Result<(Handle, Vec<Handle>), DxfError> {
+#[allow(clippy::too_many_arguments)]
+fn join_site(doc: &mut CadDocument, site: Handle, path: Vec<PathPoint>, elevations: &[f64], kind: MemberKind, meet: bool, layer: Option<&str>, member_record: Option<u64>, opts: &LotLineOptions, record: impl FnOnce(&mut CadDocument, EntityCommon, i32, Handle) -> Result<Handle, DxfError>) -> Result<(Handle, Vec<Handle>), DxfError> {
     let layer = layer.unwrap_or("0");
     let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
     let line = EntityCommon {
@@ -1641,14 +1643,39 @@ fn join_site(doc: &mut CadDocument, site: Handle, path: Vec<PathPoint>, elevatio
         layer_handle: Some(layer_handle),
         ..EntityCommon::default()
     };
-    join_site_as(doc, site, line, path, elevations, kind, meet, record)
+    join_site_with(doc, site, line, path, elevations, kind, meet, opts, record)
 }
 
 /// [`join_site`] for a member whose record is `line` (its handle and
 /// layer, which the parcels it makes take too).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn join_site_as(doc: &mut CadDocument, site: Handle, line: EntityCommon, path: Vec<PathPoint>, elevations: &[f64], kind: MemberKind, meet: bool, record: impl FnOnce(&mut CadDocument, EntityCommon, i32, Handle) -> Result<Handle, DxfError>) -> Result<(Handle, Vec<Handle>), DxfError> {
-    let (layer, layer_handle) = (line.layer.clone(), line.layer_handle);
+    join_site_with(doc, site, line, path, elevations, kind, meet, &LotLineOptions::default(), record)
+}
+
+/// What a new lot line gives the parcels it makes besides their geometry:
+/// their layer (the lot line's own when `None`), their parcel style and
+/// their area label style (the drawing's defaults when `None`). The
+/// application's create forms pick the three apart from the line's layer
+/// (measured: Create Parcels - From objects puts the parcels on C-PROP and
+/// their lot lines on C-PROP-LINE, styled "Property" and labelled "Parcel
+/// Name").
+#[derive(Clone, Debug, Default)]
+pub struct LotLineOptions {
+    /// The parcels' layer, which must exist.
+    pub parcel_layer: Option<String>,
+    /// An `AECC_PARCEL_STYLE`.
+    pub parcel_style: Option<Handle>,
+    /// An area label style (`AECC_LABEL_COLLECTOR_STYLE` of faces).
+    pub area_label_style: Option<Handle>,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn join_site_with(doc: &mut CadDocument, site: Handle, line: EntityCommon, path: Vec<PathPoint>, elevations: &[f64], kind: MemberKind, meet: bool, opts: &LotLineOptions, record: impl FnOnce(&mut CadDocument, EntityCommon, i32, Handle) -> Result<Handle, DxfError>) -> Result<(Handle, Vec<Handle>), DxfError> {
+    let (layer, layer_handle) = match &opts.parcel_layer {
+        Some(name) => (name.clone(), Some(doc.layers.get(name).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?)),
+        None => (line.layer.clone(), line.layer_handle),
+    };
     let (container, mut members, parcels, line_style, next) = members_of(doc, site)?;
     let probe = Member { handle: 0, path: path.clone(), elevations: Vec::new(), elevation_points: Vec::new(), kind, ids: Vec::new(), read: None };
     let outline = probe.outline();
@@ -1658,7 +1685,7 @@ pub(super) fn join_site_as(doc: &mut CadDocument, site: Handle, line: EntityComm
     }
     // New parcels take the drawing's default parcel style (WC64: the site
     // "Property", its parcels "Basic"), else the site's.
-    let style = match default_style_of(doc, KEY_PARCEL_STYLES) {
+    let style = match opts.parcel_style.map(|h| h.value()).or_else(|| default_style_of(doc, KEY_PARCEL_STYLES)) {
         Some(s) => s,
         None => match doc.get_entity(site) {
             Some(EntityType::Extended(x)) => match &x.data {
@@ -1668,7 +1695,7 @@ pub(super) fn join_site_as(doc: &mut CadDocument, site: Handle, line: EntityComm
             _ => 0,
         },
     };
-    let label_style = PARCEL_AREA_LABELS.iter().find_map(|p| super::labels::default_label_style(doc, *p)).unwrap_or(0);
+    let label_style = opts.area_label_style.map(|h| h.value()).or_else(|| PARCEL_AREA_LABELS.iter().find_map(|p| super::labels::default_label_style(doc, *p))).unwrap_or(0);
     let common = |doc: &mut CadDocument| EntityCommon {
         handle: doc.allocate_handle(),
         owner_handle: doc.header.model_space_block_handle,
@@ -1940,7 +1967,7 @@ fn join_groups(
 /// without one); the application names it from the style and its number.
 pub fn add_parcel(doc: &mut CadDocument, site: Handle, vertices: &[Vector2], layer: Option<&str>) -> Result<Handle, DxfError> {
     let points: Vec<(Vector2, f64)> = vertices.iter().map(|p| (*p, 0.0)).collect();
-    let (_, parcels) = add_lot_line_on(doc, site, &points, true, false, layer, None, |doc, common, edge, container| write_lot_line(doc, common, edge, container, None))?;
+    let (_, parcels) = add_lot_line_on(doc, site, &points, true, false, layer, None, &LotLineOptions::default(), |doc, common, edge, container| write_lot_line(doc, common, edge, container, None))?;
     parcels.into_iter().next().ok_or_else(|| invalid("the lot line closes no face"))
 }
 
@@ -1998,7 +2025,7 @@ pub fn add_parcel_without_segment(doc: &mut CadDocument, site: Handle, record: H
     if own != members.len() as i32 + 1 {
         return Err(invalid("the adopted record's edge id does not match its slot in the container"));
     }
-    let (_, parcels) = add_lot_line_on(doc, site, &points, true, false, layer, Some(record.value()), |_, _, _, _| Ok(record))?;
+    let (_, parcels) = add_lot_line_on(doc, site, &points, true, false, layer, Some(record.value()), &LotLineOptions::default(), |_, _, _, _| Ok(record))?;
     parcels.into_iter().next().ok_or_else(|| invalid("the lot line closes no face"))
 }
 
@@ -2025,7 +2052,7 @@ pub fn add_parcel_without_segment(doc: &mut CadDocument, site: Handle, record: H
 /// instead of refusing every ring that touches a placed member.
 pub fn add_parcel_meeting(doc: &mut CadDocument, site: Handle, vertices: &[Vector2], layer: Option<&str>) -> Result<Vec<Handle>, DxfError> {
     let points: Vec<(Vector2, f64)> = vertices.iter().map(|p| (*p, 0.0)).collect();
-    let (_, parcels) = add_lot_line_on(doc, site, &points, true, true, layer, None, |doc, common, edge, container| write_lot_line(doc, common, edge, container, None))?;
+    let (_, parcels) = add_lot_line_on(doc, site, &points, true, true, layer, None, &LotLineOptions::default(), |doc, common, edge, container| write_lot_line(doc, common, edge, container, None))?;
     Ok(parcels)
 }
 
@@ -2200,7 +2227,129 @@ pub fn add_parcel_drawn_rings(doc: &mut CadDocument, site: Handle, rings: &[Draw
 /// application gives it. Parcels take the site's parcel style and the
 /// drawing's default parcel area label style.
 pub fn add_lot_line(doc: &mut CadDocument, site: Handle, vertices: &[(Vector2, f64)], closed: bool, layer: Option<&str>) -> Result<(Handle, Vec<Handle>), DxfError> {
-    add_lot_line_on(doc, site, vertices, closed, true, layer, None, |doc, common, edge, container| write_lot_line(doc, common, edge, container, None))
+    add_lot_line_with(doc, site, vertices, closed, layer, &LotLineOptions::default())
+}
+
+/// [`add_lot_line`] whose parcels take the layer and styles of `opts`
+/// (the lot line itself stays on `layer`). A style that is not one of the
+/// drawing's parcel styles (or area label styles) is refused.
+pub fn add_lot_line_with(doc: &mut CadDocument, site: Handle, vertices: &[(Vector2, f64)], closed: bool, layer: Option<&str>, opts: &LotLineOptions) -> Result<(Handle, Vec<Handle>), DxfError> {
+    if let Some(h) = opts.parcel_style {
+        object(doc, h).filter(|o| o.dxf_name == "AECC_PARCEL_STYLE").ok_or_else(|| invalid("the parcel style is not a parcel style"))?;
+    }
+    if let Some(h) = opts.area_label_style {
+        object(doc, h).filter(|o| o.dxf_name == "AECC_LABEL_COLLECTOR_STYLE").ok_or_else(|| invalid("the area label style is not a label style"))?;
+    }
+    add_lot_line_on(doc, site, vertices, closed, true, layer, None, opts, |doc, common, edge, container| write_lot_line(doc, common, edge, container, None))
+}
+
+/// A site's alignments (their paths as pieces: start, end, bulge) and its
+/// parcels' outer rings (counterclockwise, not closed).
+pub(super) struct SiteGeometry {
+    pub alignments: Vec<Vec<(Vector2, Vector2, f64)>>,
+    pub faces: Vec<(Handle, Vec<Vector2>)>,
+}
+
+/// The geometry of `site` as its container arranges it.
+pub(super) fn site_geometry(doc: &mut CadDocument, site: Handle) -> Result<SiteGeometry, DxfError> {
+    let (_, members, parcels, _, _) = members_of(doc, site)?;
+    let arrangement = arrangement_of(&members, 0)?;
+    let alignments = members
+        .iter()
+        .filter(|m| m.kind == MemberKind::Alignment && m.path.len() >= 2)
+        .map(|m| m.path.windows(2).map(|w| (w[0].0, w[1].0, w[0].1.unwrap_or(0.0))).collect())
+        .collect();
+    let mut faces = Vec::new();
+    for &h in &parcels {
+        let Some(EntityType::Extended(x)) = doc.get_entity(Handle::new(h)) else { continue };
+        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let (Some((_, face)), Some(label)) = (a.parcel_face(), a.parcel_label()) else { continue };
+        let prefer = arrangement.face_number(face).unwrap_or(0);
+        let Some(f) = arrangement.face_at(label, prefer) else { continue };
+        let Some(mut ring) = arrangement.faces.get((f - 1) as usize).and_then(|f| f.outline().into_iter().next()) else { continue };
+        ring.pop();
+        faces.push((Handle::new(h), ring.into_iter().map(|p| Vector2::new(p.x, p.y)).collect()));
+    }
+    Ok(SiteGeometry { alignments, faces })
+}
+
+/// The styles a parcel create form offers and the ones it starts on.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ParcelStyleChoices {
+    /// The drawing's parcel styles, by name in the collection's order.
+    pub parcel_styles: Vec<(String, Handle)>,
+    /// The parcel area label styles.
+    pub area_label_styles: Vec<(String, Handle)>,
+    /// The parcel line (straight segment) label styles.
+    pub line_label_styles: Vec<(String, Handle)>,
+    /// The parcel curve segment label styles.
+    pub curve_label_styles: Vec<(String, Handle)>,
+    /// The ones the command's settings give (the settings node named after
+    /// the command, then the nodes it inherits from).
+    pub parcel_style: Option<Handle>,
+    pub area_label_style: Option<Handle>,
+    pub line_label_style: Option<Handle>,
+    pub curve_label_style: Option<Handle>,
+}
+
+/// The styles a style collection node holds, by name in its order: a child
+/// keyed by a text id takes the collection's name for it, one keyed by a
+/// number (the collection's default) its record's own first text. A style
+/// listed twice (the default is also named) is listed once.
+fn collection_styles(doc: &CadDocument, collection: Handle) -> Vec<(String, Handle)> {
+    let Some(node) = read_node(doc, collection) else { return Vec::new() };
+    let text = |k: i32| k as u32 & 0x8000_0000 != 0;
+    let mut names = node.names.iter();
+    let mut out: Vec<(String, Handle)> = Vec::new();
+    for (key, h) in &node.children {
+        let name = if text(*key) { names.next().cloned() } else { object(doc, Handle::new(*h)).and_then(|o| o.decode().strings.into_iter().next()) };
+        if *h == 0 || out.iter().any(|o| o.1.value() == *h) {
+            continue;
+        }
+        out.push((name.unwrap_or_default(), Handle::new(*h)));
+    }
+    out
+}
+
+/// The style lists of a parcel create form (Create Parcels - From objects,
+/// Create Parcels - Layout) and the styles `command`'s settings give: the
+/// parcel styles of the style tree, and the parcel label root's three
+/// collections — area, line and curve label styles, in that order
+/// (measured: the root lists "Name Area & Perimeter"/"Parcel Name", then
+/// "Bearing over Distance", then "Delta over Length and Radius"). The
+/// settings of `AeccCreateParcelFromObjects` inherit `AeccParcel`'s:
+/// "Property", "Parcel Name", "Bearing over Distance" and "Delta over Length
+/// and Radius" in the metric template.
+pub fn parcel_style_choices(doc: &CadDocument, command: &str) -> ParcelStyleChoices {
+    let mut out = ParcelStyleChoices::default();
+    let tree = root_node(doc, KEY_STYLES).and_then(|n| read_node(doc, n));
+    if let Some(head) = tree.as_ref().and_then(|t| t.children.iter().find(|c| c.0 == KEY_PARCEL_STYLES)) {
+        out.parcel_styles = collection_styles(doc, Handle::new(head.1));
+    }
+    let labels = tree.as_ref().and_then(|t| t.children.iter().find(|c| c.0 == super::labels::KEY_LABELS)).and_then(|c| read_node(doc, Handle::new(c.1)));
+    if let Some(root) = labels.and_then(|l| l.children.iter().find(|c| c.0 == KEY_PARCEL_STYLES).map(|c| c.1)).and_then(|h| read_node(doc, Handle::new(h))) {
+        let lists: Vec<Vec<(String, Handle)>> = root.children.iter().filter(|c| c.1 != 0).map(|c| collection_styles(doc, Handle::new(c.1))).collect();
+        let mut lists = lists.into_iter();
+        out.area_label_styles = lists.next().unwrap_or_default();
+        out.line_label_styles = lists.next().unwrap_or_default();
+        out.curve_label_styles = lists.next().unwrap_or_default();
+    }
+    // The settings chain: the command's node, then its owners.
+    let node = |a: &ArchObject| a.dxf_name == "AECC_SETTINGS_NODE";
+    let mut at = doc.objects.values().find_map(|o| match o {
+        crate::objects::ObjectType::Arch(a) if node(a) && a.decode().strings.first().is_some_and(|s| s == command) => Some(a),
+        _ => None,
+    });
+    let pick = |list: &[(String, Handle)], handles: &[u64]| handles.iter().find_map(|h| list.iter().find(|s| s.1.value() == *h).map(|s| s.1));
+    while let Some(a) = at {
+        let handles = a.decode().handles;
+        out.parcel_style = out.parcel_style.or_else(|| pick(&out.parcel_styles, &handles));
+        out.area_label_style = out.area_label_style.or_else(|| pick(&out.area_label_styles, &handles));
+        out.line_label_style = out.line_label_style.or_else(|| pick(&out.line_label_styles, &handles));
+        out.curve_label_style = out.curve_label_style.or_else(|| pick(&out.curve_label_styles, &handles));
+        at = object(doc, a.owner).filter(|o| node(o));
+    }
+    out
 }
 
 #[cfg(test)]
