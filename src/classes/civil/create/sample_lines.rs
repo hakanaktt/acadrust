@@ -32,6 +32,12 @@ const SOURCE_RUN: &str = "100000000000000000000000000000000000000000000000000000
 /// The run that closes a sample line record after its section and section
 /// view counts.
 const LINE_TAIL: &str = "110101000111111111111111111111111111111110011111111111111111111111111111111100001011111000000100";
+/// The application's save form of a line record: after the schema word, 6
+/// tag bits and a 275-bit run (the record's word, its GUID and the kind's
+/// constants; one word in the run is the application's save stamp) before
+/// the station. The run is not derived from typed input — the record keeps
+/// it as its own.
+const APP_PREFIX_BITS: usize = 6 + 275;
 /// The group's texts after its name (the same in every sample).
 const GROUP_TEXTS: [&str; 7] = ["", "", "0", "0", "", "", ""];
 /// A group plot's constant values (the same in every sample, WX21 to
@@ -150,16 +156,22 @@ pub(super) fn write_group(doc: &mut CadDocument, g: &Group) -> Result<Handle, Dx
     )
 }
 
-/// A sample line (`AECC_SAMPLE_LINE`):
+/// A sample line (`AECC_SAMPLE_LINE`), in the layout this crate writes or
+/// in the application's save form:
 ///
 /// ```text
-/// BL 80, 0, 80, 80, 0, BL 0x10025F04, BL 0x40008353, 4 bits 0010, RC 0,
-/// 120 zero bits, 3BD 0 (origin), 9 BD (identity), BD station,
-/// the vertices left of the alignment, then those right of it, each side
-/// `BL n, n x {BD 0, BD offset (left negative), BD station less the
-/// line's}` from the alignment outwards,
-/// BL sections, BL section views, LINE_TAIL (a line with all its vertices
-///   on one side: its first bit, BL 1, its bits after the first three)
+/// both forms: BL 80, 0, 80, 80, 0, BL 0x10025F04, then
+/// create form: BL 0x40008353, 4 bits 0010, RC 0, 120 zero bits,
+///   3BD 0 (origin), 9 BD (identity), BD station,
+/// save form:   6 tag bits, 275 bits (the record's word, GUID and the
+///   kind's constants), BD station,
+/// both: the vertices left of the alignment, then those right of it, each
+///   side `BL n, n x {BD 0, BD offset (left negative), BD station less
+///   the line's}` from the alignment outwards,
+///   BL sections, BL section views, then the closing run (the create
+///   form's LINE_TAIL; a line with all its vertices on one side: its
+///   first bit, BL 1, its bits after the first three; the save form's
+///   run is the record's own)
 /// references: soft 0, hard owner 0, hard 0, soft 0 per vertex, style,
 ///   group (hard), the sections, the section views (soft)
 /// texts: "AeccImpSampleLine", "", name, ""
@@ -170,6 +182,10 @@ pub(super) fn write_group(doc: &mut CadDocument, g: &Group) -> Result<Handle, Dx
 /// vertices, stations away from the line's) equal the samples' records bit
 /// for bit, and so do the one-sided lines of LV03 and LW01 to LW04 (left
 /// or right, two or three vertices, square or skewed to the alignment).
+/// The save form is known from the application's own edit of
+/// Sections-Project-Objects' SL-05 (station 500 to 512.5, saved by the
+/// application): its prefix is not derived from typed input, the record
+/// keeps it as its own, and the edit changes only the station after it.
 pub(super) fn write_line(doc: &mut CadDocument, l: &Line) -> Result<Handle, DxfError> {
     let (name, station) = (l.name.as_str(), l.station);
     let mut refs = vec![soft_pointer(0), Ref(DwgReferenceType::HardOwnership, 0), hard_pointer(0)];
@@ -182,13 +198,23 @@ pub(super) fn write_line(doc: &mut CadDocument, l: &Line) -> Result<Handle, DxfE
         "AECC_SAMPLE_LINE",
         l.common.clone(),
         |w| {
-            head(w, l.word);
-            bits(w, "0010");
-            bits(w, "00000000");
-            bits(w, &"0".repeat(120));
-            for v in [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, station] {
-                w.write_bit_double(v);
+            if let Some(prefix) = &l.app {
+                // The application's save form: the head without the class
+                // word, then the record's own prefix.
+                for v in [80, 0, 80, 80, 0, 0x1002_5F04] {
+                    w.write_bit_long(v);
+                }
+                bits(w, prefix);
+            } else {
+                head(w, l.word);
+                bits(w, "0010");
+                bits(w, "00000000");
+                bits(w, &"0".repeat(120));
+                for v in [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0] {
+                    w.write_bit_double(v);
+                }
             }
+            w.write_bit_double(station);
             for side in &l.sides {
                 w.write_bit_long(side.len() as i32);
                 for (offset, delta) in side {
@@ -199,6 +225,13 @@ pub(super) fn write_line(doc: &mut CadDocument, l: &Line) -> Result<Handle, DxfE
             }
             w.write_bit_long(l.sections.len() as i32);
             w.write_bit_long(l.views.len() as i32);
+            if let Some(tail) = &l.tail {
+                // The save form: both sides hold vertices (the reader
+                // refuses a one-sided record), the closing run is the
+                // record's own.
+                bits(w, tail);
+                return;
+            }
             if l.sides.iter().any(|s| s.is_empty()) {
                 bits(w, &LINE_TAIL[..1]);
                 w.write_bit_long(1);
@@ -290,6 +323,15 @@ pub(super) struct Line {
     /// The vertices left and right of the alignment as (offset, left
     /// negative; station less the line's), from the alignment outwards.
     pub(super) sides: [Vec<(f64, f64)>; 2],
+    /// The application's save-form prefix (the record's word, the tag
+    /// bits, its GUID and the kind's constants), carried as the record's
+    /// own; `None` for the layout this crate writes.
+    pub(super) app: Option<String>,
+    /// The application's save-form closing run (after the section and
+    /// section-view counts — the create form's constant tail run with a
+    /// record-private value inside), carried as the record's own; `None`
+    /// with `app`.
+    pub(super) tail: Option<String>,
     pub(super) style: u64,
     pub(super) group: u64,
     pub(super) sections: Vec<u64>,
@@ -355,8 +397,9 @@ pub(super) fn read_group(doc: &CadDocument, group: Handle) -> Option<Group> {
     })
 }
 
-/// A sample line record read back (see [`write_line`]), `None` for
-/// another record.
+/// A sample line record read back (see [`write_line`]) — the layout this
+/// crate writes or the application's save form —, `None` for another
+/// record.
 pub(super) fn read_line(doc: &CadDocument, line: Handle) -> Option<Line> {
     let Some(EntityType::Extended(x)) = doc.get_entity(line) else { return None };
     let ExtendedEntityData::Arch(a) = &x.data else { return None };
@@ -366,10 +409,22 @@ pub(super) fn read_line(doc: &CadDocument, line: Handle) -> Option<Line> {
     for _ in 0..6 {
         b.bit_long()?;
     }
+    let after_schema = b.pos;
     let word = b.bit_long()?;
-    b.skip(4 + 8 + 120)?;
-    for _ in 0..12 {
-        b.bit_double()?;
+    let mut app = None;
+    if word == WORD_LINE {
+        // The layout this crate writes: 4 bits, RC 0, 120 bits, the
+        // origin and the identity (12 BD), then the station.
+        b.skip(4 + 8 + 120)?;
+        for _ in 0..12 {
+            b.bit_double()?;
+        }
+    } else {
+        // The application's save form: its word, 6 tag bits and a
+        // 275-bit run before the station, carried as the record's own.
+        b.pos = after_schema;
+        b.skip(APP_PREFIX_BITS)?;
+        app = Some(bits_between(data, after_schema, after_schema + APP_PREFIX_BITS));
     }
     let station = b.bit_double()?;
     let mut sides = [Vec::new(), Vec::new()];
@@ -380,6 +435,15 @@ pub(super) fn read_line(doc: &CadDocument, line: Handle) -> Option<Line> {
         }
     }
     let (n, m) = (usize::try_from(b.bit_long()?).ok()?, usize::try_from(b.bit_long()?).ok()?);
+    let mut tail = None;
+    if app.is_some() {
+        // The save form closes with the both-sides run (a one-sided
+        // record keeps another form and is not mapped): the run after
+        // the counts, carried as the record's own.
+        sides.iter().all(|s| !s.is_empty()).then_some(())?;
+        let tail_at = b.pos;
+        tail = Some(bits_between(data, tail_at, tail_at + b.remaining()));
+    }
     let refs = a.typed_handles();
     let at = 3 + sides.iter().map(Vec::len).sum::<usize>();
     (refs.len() == at + 2 + n + m).then_some(())?;
@@ -390,6 +454,8 @@ pub(super) fn read_line(doc: &CadDocument, line: Handle) -> Option<Line> {
         name,
         station,
         sides,
+        app,
+        tail,
         style: refs[at].0,
         group: refs[at + 1].0,
         sections: refs[at + 2..at + 2 + n].iter().map(|r| r.0).collect(),
@@ -397,8 +463,33 @@ pub(super) fn read_line(doc: &CadDocument, line: Handle) -> Option<Line> {
     })
 }
 
+/// The bits of `data` from `start` to `end` as `0`/`1`.
+fn bits_between(data: &[u8], start: usize, end: usize) -> String {
+    (start..end.min(data.len() * 8))
+        .map(|i| char::from(b'0' + ((data[i / 8] >> (7 - i % 8)) & 1)))
+        .collect()
+}
+
 pub(super) fn station(doc: &CadDocument, line: u64) -> Option<f64> {
     read_line(doc, Handle::new(line)).map(|l| l.station)
+}
+
+/// A sample line group as the application's save form of the record keeps
+/// it — its alignment and its lines (the leading `AECC_SAMPLE_LINE`
+/// references after the alignment, in the record's order, station order in
+/// every sample). The record is never written here: its sources, plots and
+/// label tags are the application's save state and are not mapped, so an
+/// update over such a group must keep every line in the recorded order.
+/// `None` for a group [`read_group`] maps or for another record.
+fn application_group(doc: &CadDocument, group: Handle) -> Option<(u64, Vec<u64>)> {
+    let Some(EntityType::Extended(x)) = doc.get_entity(group) else { return None };
+    let ExtendedEntityData::Arch(a) = &x.data else { return None };
+    (a.dxf_name == "AECC_SAMPLE_LINE_GROUP").then_some(())?;
+    let refs = a.typed_handles();
+    (refs.len() >= 4).then_some(())?;
+    let is_line = |h: u64| arch(doc, Handle::new(h)).is_some_and(|l| l.dxf_name == "AECC_SAMPLE_LINE");
+    let n = refs[4..].iter().take_while(|r| is_line(r.0)).count();
+    Some((refs[2].0, refs[4..4 + n].iter().map(|r| r.0).collect()))
 }
 
 /// Adds a sample line `name` to `group` at `station`, reaching `left` to
@@ -453,7 +544,7 @@ pub fn add_sample_line_through(doc: &mut CadDocument, group: Handle, name: &str,
     let mut lines: Vec<(f64, u64)> = g.lines.iter().map(|l| Some((station(doc, *l)?, *l))).collect::<Option<Vec<_>>>().ok_or_else(|| invalid("a line of the group cannot be read"))?;
     let handle = doc.allocate_handle();
     let c = common(doc, handle, layer)?;
-    let line = Line { common: c, word: WORD_LINE, name: name.to_string(), station: station_value, sides, style: g.line_style, group: group.value(), sections: Vec::new(), views: Vec::new() };
+    let line = Line { common: c, word: WORD_LINE, name: name.to_string(), station: station_value, sides, app: None, tail: None, style: g.line_style, group: group.value(), sections: Vec::new(), views: Vec::new() };
     write_line(doc, &line)?;
     let at = lines.partition_point(|l| l.0 <= station_value);
     lines.insert(at, (station_value, handle.value()));
@@ -598,51 +689,72 @@ fn qualifies(
         .ok_or_else(|| invalid("the record does not re-encode bit for bit"))
 }
 
-/// Moves the sample lines of an existing `group` this crate writes: each
+/// Moves the sample lines of an existing `group`: each
 /// [`SampleLineUpdate`] sets its line's station and/or its swath widths,
-/// the application's in-place edit of such a line.
+/// the application's in-place edit of such a line. Both record forms are
+/// written — the layout this crate writes and the application's save
+/// form.
 ///
 /// The map (the AutoCAD 2027 tutorial corpus, 893 sample lines: 19 over
 /// an alignment with curves in Sections-Project-Objects.dwg, the twin
 /// groups of Mass Haul-1/2, the 91-line groups of the Sections,
-/// Earthworks and Plan Production drawings): a line's record holds its
-/// station in one BD after its origin and identity, and its swath in its
-/// side vertices' offsets — every corpus line is one vertex per side at
-/// its group's width (30, 100, 150 or 300, left negative) with the
-/// vertex deltas 0 whatever the station, and two groups over the same
-/// corridor differ only in that width — so a station edit is that one
-/// word and a width edit is the two offsets. The group keeps its lines
-/// in station order (the order of its references in every corpus record
+/// Earthworks and Plan Production drawings; and the application's own
+/// edit of Sections-Project-Objects' SL-05, station 500 to 512.5, saved
+/// by the application): a line's record holds its station in one BD —
+/// after the origin and identity in the create form, after 6 tag bits
+/// and a 275-bit run (the record's word, GUID and the kind's constants)
+/// in the save form — and its swath in its side vertices' offsets.
+/// Every corpus line is one vertex per side at its group's width (30,
+/// 100, 150 or 300, left negative) with the vertex deltas 0 whatever
+/// the station, and two groups over the same corridor differ only in
+/// that width — so a station edit is that one word and a width edit is
+/// the two offsets. The application's own edit proves the save form's
+/// rule: its edited record differs from its source in the station word
+/// alone; the 275-bit run keeps the record's own bits, the save stamp
+/// among them (a word the application re-seeds per save, not per edit —
+/// its edited line's stamp keeps its old slot), so the run is carried
+/// as the record's own and never derived. The group keeps its lines in
+/// station order (the order of its references in every corpus record
 /// and this crate's create form), so a moved line is written back into
 /// that order. A station is an arc length: the bound is the alignment's
 /// arc length (Sections-Project-Objects' SL-17.30 stands at
 /// 1729.048573328, past the chord bound).
 ///
-/// Every updated line and the group qualify first: each reads back and
-/// re-encodes bit for bit before anything is written. The rewrite keeps
-/// the line's name, word, style, group, sections and section views, its
-/// vertices' station deltas (the line moves along the alignment; its
-/// shape keeps its vertices' station offsets) and its handle, layer and
-/// graphic data; the group keeps everything but its line order.
+/// Every updated line qualifies first — it reads back and re-encodes
+/// bit for bit — and, for a group this crate writes, the group
+/// qualifies the same way, all before anything is written. The rewrite
+/// keeps the line's name, word, style, group, sections and section
+/// views, its vertices' station deltas (the line moves along the
+/// alignment; its shape keeps its vertices' station offsets) and its
+/// handle, layer and graphic data; the group keeps everything but its
+/// line order.
 ///
-/// Refused, by name: a `group` that is not one this crate writes or does
-/// not re-encode bit for bit; an update whose line is not of the group;
-/// a line updated twice; a line whose record is not one this crate
-/// writes (the application's save form — its edited form is not
-/// captured) or does not re-encode bit for bit; a station that is not
-/// finite or is off the alignment (the arc-aware bound); a station move
-/// of a one-sided line (it stands at the station of its vertex nearest
-/// the alignment); swath widths that are not finite, negative, or both
-/// zero; a width edit of a line whose sides do not hold exactly one
-/// vertex each (a through-line's widths follow its vertices; a
-/// one-sided line has no swath on its empty side).
+/// A group the application saved (its save form: sources, plots and
+/// label tags that are the application's save state, not mapped) is
+/// never written: its edited lines keep the recorded reference order,
+/// and a move that would reorder the group's references is refused
+/// before any line is written.
 ///
-/// Not claimed: the application's own edited form of the records (no
-/// capture — the host was down; the per-record GUID and tag bits of its
-/// save form may change on its edit), the re-sampling of the sections a
-/// moved line stands for (a section written here holds no points; the
-/// application re-samples on its next update) and section views'
-/// placements.
+/// Refused, by name: a `group` that is not one this crate reads or
+/// (this crate's form) does not re-encode bit for bit; an update whose
+/// line is not of the group; a line updated twice; a line whose record
+/// is not one this crate writes or does not re-encode bit for bit; a
+/// station that is not finite or is off the alignment (the arc-aware
+/// bound); a station move of a one-sided line (it stands at the station
+/// of its vertex nearest the alignment); a reorder of an
+/// application-saved group's references; swath widths that are not
+/// finite, negative, or both zero; a width edit of a line whose sides
+/// do not hold exactly one vertex each (a through-line's widths follow
+/// its vertices; a one-sided line has no swath on its empty side).
+///
+/// Not claimed: the application's save stamp (the word it re-seeds per
+/// save inside the 275-bit run — an edited record re-encoded here keeps
+/// the source's stamp, the application's own save re-seeds it), the
+/// group-side records of an application-saved group on its own save
+/// (the application refreshes data in its group records this crate does
+/// not map), the re-sampling of the sections a moved line stands for (a
+/// section written here holds no points; the application re-samples on
+/// its next update) and section views' placements.
 pub fn set_sample_line_stations(
     doc: &mut CadDocument,
     group: Handle,
@@ -651,8 +763,15 @@ pub fn set_sample_line_stations(
     if updates.is_empty() {
         return Ok(());
     }
-    let g = read_group(doc, group)
-        .ok_or_else(|| invalid("the sample line group is not one this crate writes"))?;
+    let owned = read_group(doc, group);
+    let (alignment, lines, application) = match &owned {
+        Some(g) => (g.alignment, g.lines.clone(), None),
+        None => {
+            let (alignment, lines) = application_group(doc, group)
+                .ok_or_else(|| invalid("the sample line group is not one this crate writes"))?;
+            (alignment, lines.clone(), Some(lines))
+        }
+    };
     // The typed inputs, against the records as they are: every refusal
     // fires before anything is written.
     let mut seen = Vec::new();
@@ -662,11 +781,11 @@ pub fn set_sample_line_stations(
             return Err(invalid("the same sample line is updated twice"));
         }
         seen.push(u.line);
-        g.lines
+        lines
             .iter()
             .find(|&&l| l == u.line.value())
             .ok_or_else(|| invalid("the line is not of the group"))?;
-        let l = read_line(doc, u.line).ok_or_else(|| invalid("the line's record is not one this crate writes (the application's save form is not edited here)"))?;
+        let l = read_line(doc, u.line).ok_or_else(|| invalid("the line's record is not one this crate writes"))?;
         let mut line = l.clone();
         if let Some(s) = u.station {
             if !s.is_finite() {
@@ -675,8 +794,8 @@ pub fn set_sample_line_stations(
             if line.sides.iter().any(|side| side.is_empty()) {
                 return Err(invalid("a one-sided sample line stands at the station of its vertex nearest the alignment"));
             }
-            let al = arch(doc, Handle::new(g.alignment))
-                .ok_or_else(|| invalid("the group's alignment is missing"))?;
+            let al =
+                arch(doc, Handle::new(alignment)).ok_or_else(|| invalid("the group's alignment is missing"))?;
             let start = al
                 .alignment_start_station()
                 .ok_or_else(|| invalid("the alignment has no start station"))?;
@@ -705,13 +824,49 @@ pub fn set_sample_line_stations(
         }
         edits.push((u.line, l, line));
     }
-    // The group qualifies: written back as it is, it reproduces its
-    // record bit for bit.
-    qualifies(doc, group, |doc| write_group(doc, &g).map(|_| ()))?;
     // Every changed line qualifies on its own record before any edit is
     // written, so a refusal of a later line leaves the earlier ones as
     // they were.
     let edits: Vec<_> = edits.into_iter().filter(|(_, l, line)| line != l).collect();
+    if let Some(lines) = application {
+        if edits.is_empty() {
+            return Ok(());
+        }
+        // The application's save form of the group is not written here
+        // (its sources, plots and label tags are the application's save
+        // state): the edited lines must stay in the group's recorded
+        // order. The check runs before any line is written, so a refusal
+        // leaves the drawing as it was.
+        let moved = |l: u64| {
+            edits.iter().find(|(h, _, _)| h.value() == l).map(|(_, _, line)| line.station)
+        };
+        let mut order: Vec<(f64, usize)> = lines
+            .iter()
+            .enumerate()
+            .map(|(i, &l)| {
+                moved(l)
+                    .or_else(|| station(doc, l))
+                    .map(|s| (s, i))
+                    .ok_or_else(|| invalid("a line of the group cannot be read"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        order.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let ordered: Vec<u64> = order.iter().map(|(_, i)| lines[*i]).collect();
+        if ordered != lines {
+            return Err(invalid("moving a line across its neighbours reorders the group's references, and the application's save form of the group is not written here"));
+        }
+        for (handle, l, _) in &edits {
+            qualifies(doc, *handle, |doc| write_line(doc, l).map(|_| ()))?;
+        }
+        for (_, _, line) in &edits {
+            write_line(doc, line)?;
+        }
+        return Ok(());
+    }
+    let g = owned.expect("the group form was decided above");
+    // The group qualifies: written back as it is, it reproduces its
+    // record bit for bit.
+    qualifies(doc, group, |doc| write_group(doc, &g).map(|_| ()))?;
     for (handle, l, _) in &edits {
         qualifies(doc, *handle, |doc| write_line(doc, l).map(|_| ()))?;
     }
@@ -1163,21 +1318,133 @@ mod tests {
         );
     }
 
+    /// A group the application saved (here: the group's record with one
+    /// text more than the create form keeps, so [`read_group`] refuses
+    /// it) is never written: a station move within the line's neighbours
+    /// updates the line alone, and a move across them is the named
+    /// refusal that leaves every record as it was.
+    #[test]
+    fn an_application_saved_group_is_never_written() {
+        let v = Vector2::new;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let al = crate::classes::civil::add_alignment(
+            &mut doc,
+            "AL1",
+            &[v(0.0, 0.0), v(100.0, 0.0)],
+            None,
+        )
+        .unwrap();
+        let g = add_sample_line_group(&mut doc, al, "SLG1", None).unwrap();
+        let a = add_sample_line(&mut doc, g, "SL1", 20.0, 10.0, 10.0, None).unwrap();
+        let b = add_sample_line(&mut doc, g, "SL2", 80.0, 10.0, 10.0, None).unwrap();
+        application_form_group(&mut doc, g);
+        assert!(read_group(&doc, g).is_none());
+        assert_eq!(
+            application_group(&doc, g).unwrap(),
+            (al.value(), vec![a.value(), b.value()])
+        );
+        let raw = |doc: &CadDocument, h: Handle| arch(doc, h).unwrap().raw_dwg_data.clone().unwrap();
+        let before: Vec<_> = [g, a, b].map(|h| raw(&doc, h)).to_vec();
+        // The move within the neighbours: the line alone is written.
+        set_sample_line_stations(
+            &mut doc,
+            g,
+            &[SampleLineUpdate { line: a, station: Some(50.0), swath: None }],
+        )
+        .unwrap();
+        assert_eq!(station(&doc, a.value()), Some(50.0));
+        assert_eq!(raw(&doc, g), before[0], "the group's record must stay");
+        assert_eq!(raw(&doc, b), before[2], "the other line's record must stay");
+        assert_ne!(raw(&doc, a), before[1]);
+        // The move across the neighbours: the named refusal, nothing
+        // written.
+        let before: Vec<_> = [g, a, b].map(|h| raw(&doc, h)).to_vec();
+        let err = set_sample_line_stations(
+            &mut doc,
+            g,
+            &[SampleLineUpdate { line: a, station: Some(90.0), swath: None }],
+        )
+        .err()
+        .expect("a move across the neighbours must refuse");
+        assert!(
+            err.to_string().contains("the application's save form of the group"),
+            "the refusal names the group's save form: {err}"
+        );
+        assert_eq!(before, [g, a, b].map(|h| raw(&doc, h)).to_vec());
+        // A zero-change update touches nothing either.
+        set_sample_line_stations(
+            &mut doc,
+            g,
+            &[SampleLineUpdate { line: a, station: Some(50.0), swath: None }],
+        )
+        .unwrap();
+        assert_eq!(before, [g, a, b].map(|h| raw(&doc, h)).to_vec());
+    }
+
+    /// The maintainer's all-or-nothing rule: an update whose LAST line is
+    /// refused writes nothing — the earlier lines' and the group's
+    /// records stay exactly as they were.
+    #[test]
+    fn a_refusal_of_the_last_line_leaves_every_record_as_it_was() {
+        let v = Vector2::new;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let al = crate::classes::civil::add_alignment(
+            &mut doc,
+            "AL1",
+            &[v(0.0, 0.0), v(100.0, 0.0)],
+            None,
+        )
+        .unwrap();
+        let g = add_sample_line_group(&mut doc, al, "SLG1", None).unwrap();
+        let a = add_sample_line(&mut doc, g, "SL1", 20.0, 10.0, 10.0, None).unwrap();
+        let b = add_sample_line(&mut doc, g, "SL2", 50.0, 10.0, 10.0, None).unwrap();
+        let c = add_sample_line(&mut doc, g, "SL3", 80.0, 10.0, 10.0, None).unwrap();
+        let raw = |doc: &CadDocument, h: Handle| arch(doc, h).unwrap().raw_dwg_data.clone().unwrap();
+        let before: Vec<_> = [g, a, b, c].map(|h| raw(&doc, h)).to_vec();
+        let upd = |line: Handle, s: f64| {
+            SampleLineUpdate {
+                line,
+                station: Some(s),
+                swath: None,
+            }
+        };
+        // The last line's station is off the alignment; the first two
+        // would have been written by now under a write-as-you-qualify
+        // order.
+        let err = set_sample_line_stations(&mut doc, g, &[upd(a, 40.0), upd(b, 45.0), upd(c, 150.0)])
+            .err()
+            .expect("the last line must refuse");
+        assert!(err.to_string().contains("off the alignment"), "{err}");
+        assert_eq!(before, [g, a, b, c].map(|h| raw(&doc, h)).to_vec());
+        // The same with a not-a-number station.
+        let err = set_sample_line_stations(&mut doc, g, &[upd(a, 40.0), upd(b, 45.0), upd(c, f64::NAN)])
+            .err()
+            .expect("the last line must refuse");
+        assert!(err.to_string().contains("not a finite number"), "{err}");
+        assert_eq!(before, [g, a, b, c].map(|h| raw(&doc, h)).to_vec());
+    }
+
     /// The corpus sample lines (the AutoCAD 2027 Civil Tutorials
     /// Drawings, env-gated behind `SLSTAT_CORPUS_DIR`; no corpus byte
-    /// ships in the tree): all of them decode through the reader (the
-    /// application's save form maps its station and sides), every one is
-    /// the named refusal of the update writer (its save form is not
-    /// edited here), and every qualifying record — the codec's own form —
-    /// re-encodes bit for bit (none in the corpus; the in-tree tests
-    /// hold the form's own zero-change and roundtrip proofs).
+    /// ships in the tree): all 893 are the application's save form, all
+    /// decode through the reader and re-encode bit for bit, every group
+    /// is the application's save form too (the create-form reader
+    /// refuses it) and keeps its lines in station order, a zero-change
+    /// update over a group leaves every record untouched, a station move
+    /// within the line's neighbours updates the line alone (the group's
+    /// records are not written), and a move across the neighbours is the
+    /// named refusal and leaves everything as it was. The decode census
+    /// (one vertex per side, deltas 0, the group's width) is the earlier
+    /// one, unchanged.
     #[test]
-    fn the_corpus_sample_lines_decode_and_their_save_form_refuses() {
+    fn the_corpus_save_form_decodes_reencodes_and_updates_in_place() {
         let Some(dir) = std::env::var_os("SLSTAT_CORPUS_DIR") else {
             return;
         };
         let dir = std::path::PathBuf::from(dir);
-        let (mut records, mut refused) = (0usize, 0usize);
+        let (mut records, mut moved, mut reorder_refused) = (0usize, 0usize, 0usize);
         for name in [
             "Earthworks-1.dwg",
             "Earthworks-2.dwg",
@@ -1193,6 +1460,52 @@ mod tests {
                 .unwrap()
                 .read()
                 .unwrap();
+            // The groups of the drawing: the application's save form.
+            let mut groups = Vec::new();
+            for e in doc.entities() {
+                let crate::entities::EntityType::Extended(x) = e else {
+                    continue;
+                };
+                let crate::entities::ExtendedEntityData::Arch(a) = &x.data else {
+                    continue;
+                };
+                if a.dxf_name != "AECC_SAMPLE_LINE_GROUP" {
+                    continue;
+                }
+                let h = x.common.handle;
+                assert!(
+                    read_group(&doc, h).is_none(),
+                    "{name}: the create-form reader must refuse the application's group"
+                );
+                let (alignment, lines) = application_group(&doc, h)
+                    .unwrap_or_else(|| panic!("{name}: the application's group does not decode"));
+                assert!(
+                    arch(&doc, Handle::new(alignment)).is_some(),
+                    "{name}: the group's alignment"
+                );
+                let stations: Vec<f64> = lines
+                    .iter()
+                    .map(|&l| {
+                        station(&doc, l)
+                            .unwrap_or_else(|| panic!("{name}: a line of the group does not decode"))
+                    })
+                    .collect();
+                assert!(
+                    stations.windows(2).all(|w| w[0] <= w[1]),
+                    "{name}: the group's lines are not in station order"
+                );
+                groups.push((h, lines));
+            }
+            assert!(!groups.is_empty(), "{name}: no sample line group");
+            let raw =
+                |doc: &CadDocument, h: Handle| arch(doc, h).unwrap().raw_dwg_data.clone().unwrap();
+            let all = |doc: &CadDocument| -> Vec<(Handle, Vec<u8>)> {
+                groups
+                    .iter()
+                    .flat_map(|(g, ls)| std::iter::once(*g).chain(ls.iter().map(|&l| Handle::new(l))))
+                    .map(|h| (h, raw(doc, h)))
+                    .collect()
+            };
             for e in doc.entities() {
                 let crate::entities::EntityType::Extended(x) = e else {
                     continue;
@@ -1206,11 +1519,7 @@ mod tests {
                 let v = a
                     .sample_line_vertices()
                     .unwrap_or_else(|| panic!("{name}: a corpus sample line does not decode"));
-                assert_eq!(
-                    v.left.len() + v.right.len(),
-                    2,
-                    "{name}: a corpus line's sides"
-                );
+                assert_eq!(v.left.len() + v.right.len(), 2, "{name}: a corpus line's sides");
                 assert_eq!(
                     (v.left[0].1, v.right[0].1),
                     (0.0, 0.0),
@@ -1224,16 +1533,329 @@ mod tests {
                     v.right[0].0 > 0.0 && v.left[0].0 < 0.0,
                     "{name}: a corpus line's sides' sides"
                 );
-                // The update writer's named refusal: the application's
-                // save form is not one this crate writes.
-                assert!(
-                    read_line(&doc, x.common.handle).is_none(),
-                    "{name}: the save form must refuse"
+                // The record re-encodes bit for bit (the qualification:
+                // the same body bits, references and texts).
+                let l = read_line(&doc, x.common.handle)
+                    .unwrap_or_else(|| panic!("{name}: the save form does not decode"));
+                assert!(l.app.is_some(), "{name}: the record is not the save form");
+                let mut probe = doc.clone();
+                write_line(&mut probe, &l).unwrap();
+                let snap = |d: &CadDocument, h: Handle| {
+                    let a = arch(d, h).unwrap();
+                    (
+                        body_bits(a).unwrap(),
+                        a.typed_handles(),
+                        a.decode().strings,
+                    )
+                };
+                assert_eq!(
+                    snap(&probe, x.common.handle),
+                    snap(&doc, x.common.handle),
+                    "{name}: the save form does not re-encode bit for bit"
                 );
                 records += 1;
-                refused += 1;
+            }
+            for (group, lines) in &groups {
+                // A zero-change update over the application's group: no
+                // record changes.
+                let mut probe = doc.clone();
+                let before = all(&probe);
+                let updates: Vec<SampleLineUpdate> = lines
+                    .iter()
+                    .map(|&l| SampleLineUpdate { line: Handle::new(l), station: None, swath: None })
+                    .collect();
+                set_sample_line_stations(&mut probe, *group, &updates)
+                    .unwrap_or_else(|e| panic!("{name}: a zero-change update refused: {e}"));
+                assert_eq!(before, all(&probe), "{name}: a zero-change update changed records");
+                // A station move within the line's neighbours updates the
+                // line alone; the groups' records are not written.
+                let stations: Vec<f64> =
+                    lines.iter().map(|&l| station(&doc, l).unwrap()).collect();
+                let Some(index) = (0..lines.len().saturating_sub(1))
+                    .find(|&i| stations[i + 1] - stations[i] > 2.0)
+                else {
+                    continue;
+                };
+                let (line, to) = (Handle::new(lines[index]), stations[index] + 1.0);
+                let mut probe = doc.clone();
+                set_sample_line_stations(
+                    &mut probe,
+                    *group,
+                    &[SampleLineUpdate { line, station: Some(to), swath: None }],
+                )
+                .unwrap_or_else(|e| panic!("{name}: an in-place move refused: {e}"));
+                assert_eq!(station(&probe, line.value()), Some(to), "{name}: the moved line");
+                let after = all(&probe);
+                for (h, bytes) in all(&doc) {
+                    if h == line {
+                        continue;
+                    }
+                    assert_eq!(
+                        after.iter().find(|(g, _)| *g == h).unwrap().1,
+                        bytes,
+                        "{name}: a record the move must not touch changed"
+                    );
+                }
+                moved += 1;
+                // The same move across the next neighbour (to between
+                // it and the one after): the named refusal, and no
+                // record changes.
+                let mut probe = doc.clone();
+                let before = all(&probe);
+                if index + 2 >= lines.len() {
+                    continue;
+                }
+                let across = (stations[index + 1] + stations[index + 2]) / 2.0;
+                let err = set_sample_line_stations(
+                    &mut probe,
+                    *group,
+                    &[SampleLineUpdate {
+                        line,
+                        station: Some(across),
+                        swath: None,
+                    }],
+                )
+                .err()
+                .expect("{name}: a move across the neighbours must refuse");
+                println!("  {name}: the reorder refusal: {err}");
+                assert_eq!(before, all(&probe), "{name}: the refused move changed records");
+                reorder_refused += 1;
             }
         }
-        assert_eq!((records, refused), (893, 893));
+        assert_eq!(records, 893);
+        assert!(moved > 0, "no in-place move checked");
+        assert!(reorder_refused > 0, "no reorder refusal checked");
     }
+
+    /// The captured one-edit update (the bridge drill: the application's
+    /// own edit of Sections-Project-Objects' SL-05, handle 0x68E8, station
+    /// 500 to 512.5, saved by the application; env-gated behind
+    /// `SLFORM_EVIDENCE_DIR`, no capture byte ships in the tree): the
+    /// writer's edit of the source record equals the application's own
+    /// edited record except the save stamp (the word the application
+    /// re-seeds per save), every other record of the drawing keeps its
+    /// bits (the application's own save refreshes its group records — not
+    /// claimed), and the edited record's station word is the typed one.
+    #[test]
+    fn the_captured_one_edit_update_equals_the_applications_own_record() {
+        let Some(dir) = std::env::var_os("SLFORM_EVIDENCE_DIR") else {
+            return;
+        };
+        let dir = std::path::PathBuf::from(dir);
+        let mut doc = DwgReader::from_file(dir.join("spo_copy.dwg"))
+            .unwrap()
+            .read()
+            .unwrap();
+        let edited = DwgReader::from_file(dir.join("spo_edit.dwg"))
+            .unwrap()
+            .read()
+            .unwrap();
+        let (group, line) = (Handle::new(0x65F5), Handle::new(0x68E8));
+        assert_eq!(read_line(&doc, line).unwrap().station, 500.0);
+        assert_eq!(read_line(&edited, line).unwrap().station, 512.5);
+        assert!(application_group(&doc, group).is_some());
+        let raw = |doc: &CadDocument, h: Handle| arch(doc, h).unwrap().raw_dwg_data.clone().unwrap();
+        let others: Vec<(Handle, Vec<u8>)> = doc
+            .entities()
+            .filter_map(|e| match e {
+                EntityType::Extended(x)
+                    if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_SAMPLE_LINE" || a.dxf_name == "AECC_SAMPLE_LINE_GROUP") =>
+                {
+                    Some(x.common.handle)
+                }
+                _ => None,
+            })
+            .map(|h| (h, raw(&doc, h)))
+            .collect();
+        set_sample_line_stations(
+            &mut doc,
+            group,
+            &[SampleLineUpdate { line, station: Some(512.5), swath: None }],
+        )
+        .unwrap_or_else(|e| panic!("the captured edit refused: {e}"));
+        // Our edited record against the application's: differing bits
+        // confined to the save stamp (the body's bits 70 to 85, the word
+        // the application re-seeds per save).
+        let bits = |d: &CadDocument| {
+            let a = arch(d, line).unwrap();
+            let (data, start, end) = a.main_stream().unwrap();
+            (start..end)
+                .map(|i| (data[i / 8] >> (7 - i % 8)) & 1)
+                .collect::<Vec<_>>()
+        };
+        let (ours, theirs) = (bits(&doc), bits(&edited));
+        assert_eq!(ours.len(), theirs.len());
+        let diffs: Vec<usize> = (0..ours.len()).filter(|&i| ours[i] != theirs[i]).collect();
+        assert!(
+            diffs.iter().all(|i| (70..86).contains(i)),
+            "differing bits outside the save stamp: {diffs:?}"
+        );
+        assert!(!diffs.is_empty(), "the save stamp is expected to differ");
+        // The group and the other 18 lines keep their bits (the writer
+        // never writes the application's save form of the group).
+        for (h, before) in &others {
+            if *h == line {
+                continue;
+            }
+            assert_eq!(raw(&doc, *h), *before, "a record the edit must not touch changed");
+        }
+        // The typed station is the record's station.
+        assert_eq!(read_line(&doc, line).unwrap().station, 512.5);
+        // The application's own save refreshed its group records (not
+        // claimed here).
+        assert_ne!(raw(&edited, group), raw(&doc, group));
+    }
+
+    /// An application-form record built by hand in the save-form shape:
+    /// it decodes, a zero-change update leaves it untouched, the
+    /// captured edit (the station word alone) applies, a width edit
+    /// moves the offsets, and a one-sided record is the named refusal.
+    #[test]
+    fn an_application_save_form_record_roundtrips_and_takes_the_edit() {
+        let v = Vector2::new;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let al = crate::classes::civil::add_alignment(
+            &mut doc,
+            "AL1",
+            &[v(0.0, 0.0), v(2000.0, 0.0)],
+            None,
+        )
+        .unwrap();
+        let g = add_sample_line_group(&mut doc, al, "SLG1", None).unwrap();
+        let a = add_sample_line(&mut doc, g, "SL-05", 500.0, 300.0, 300.0, None).unwrap();
+        app_form_line(&mut doc, a, 500.0, &[(-300.0, 0.0)], &[(300.0, 0.0)], LINE_TAIL);
+        let l = read_line(&doc, a).unwrap();
+        assert!(l.app.is_some());
+        assert_eq!(l.station, 500.0);
+        assert_eq!(l.sides, [vec![(-300.0, 0.0)], vec![(300.0, 0.0)]]);
+        let raw = |doc: &CadDocument, h: Handle| arch(doc, h).unwrap().raw_dwg_data.clone().unwrap();
+        let before = raw(&doc, a);
+        // A zero-change update leaves the record untouched.
+        set_sample_line_stations(
+            &mut doc,
+            g,
+            &[SampleLineUpdate { line: a, station: None, swath: None }],
+        )
+        .unwrap();
+        assert_eq!(raw(&doc, a), before);
+        let before = body_bits(arch(&doc, a).unwrap()).unwrap();
+        // The captured edit: the station word alone.
+        set_sample_line_stations(
+            &mut doc,
+            g,
+            &[SampleLineUpdate { line: a, station: Some(512.5), swath: None }],
+        )
+        .unwrap();
+        assert_eq!(read_line(&doc, a).unwrap().station, 512.5);
+        // The edit changed the station word alone: the carried prefix and
+        // everything from the sides on are the record's own bits.
+        let body = |doc: &CadDocument| body_bits(arch(doc, a).unwrap()).unwrap();
+        let after = body(&doc);
+        assert_eq!(after.len(), before.len());
+        assert_eq!(&after[..349], &before[..349], "the carried prefix changed");
+        assert_eq!(&after[415..], &before[415..], "the sides changed");
+        assert_ne!(&after[349..415], &before[349..415], "the station word did not move");
+        // A width edit moves the offsets, the deltas stay.
+        set_sample_line_stations(
+            &mut doc,
+            g,
+            &[SampleLineUpdate { line: a, station: None, swath: Some((250.0, 320.0)) }],
+        )
+        .unwrap();
+        assert_eq!(
+            read_line(&doc, a).unwrap().sides,
+            [vec![(-250.0, 0.0)], vec![(320.0, 0.0)]]
+        );
+        // A one-sided save-form record is not mapped (its closing run is
+        // another form).
+        let b = add_sample_line(&mut doc, g, "SL-06", 600.0, 300.0, 300.0, None).unwrap();
+        app_form_line(&mut doc, b, 600.0, &[], &[(300.0, 0.0)], LINE_TAIL);
+        assert!(read_line(&doc, b).is_none());
+    }
+}
+
+/// Writes the group's record again with one text more than the create
+/// form keeps, so [`read_group`] refuses it and the update writer treats
+/// it as the application's save form.
+#[cfg(test)]
+fn application_form_group(doc: &mut CadDocument, g: Handle) {
+    let group = read_group(doc, g).unwrap();
+    assert!(group.sources.is_empty() && group.plots.is_empty());
+    let mut refs = vec![soft_pointer(0), Ref(DwgReferenceType::HardOwnership, 0), hard_pointer(group.alignment), hard_pointer(0)];
+    refs.extend(group.lines.iter().map(|&l| soft_pointer(l)));
+    refs.extend([soft_pointer(0), soft_pointer(0), soft_pointer(0), hard_pointer(group.line_style), hard_pointer(group.label_style)]);
+    let mut strings = vec!["AeccImpSampleLineGroup".to_string(), String::new(), group.name.clone(), String::new()];
+    strings.push("saved".to_string());
+    let common = group.common;
+    put_entity(
+        doc,
+        "AECC_SAMPLE_LINE_GROUP",
+        common,
+        |w| {
+            head(w, WORD_GROUP);
+            bits(w, "0101");
+            bits(w, "00000001");
+            for v in [STAMP, 2, 0, 0] {
+                w.write_bit_long(v);
+            }
+            bits(w, GROUP_HEAD);
+            w.write_bit_long(2);
+            w.write_bit_long(0);
+            bits(w, &GROUP_TAIL[..2]);
+            w.write_bit_long(0);
+            bits(w, &GROUP_TAIL[4..]);
+        },
+        Body { refs, strings },
+    )
+    .unwrap();
+}
+
+/// Writes `h`'s sample line record in the application's save form (the
+/// tests'): the head without the class word, a carried 281-bit prefix
+/// whose first word is the application's line word, then the station, the
+/// sides, the counts and `tail`, with the record's references and texts.
+#[cfg(test)]
+fn app_form_line(doc: &mut CadDocument, h: Handle, station: f64, left: &[(f64, f64)], right: &[(f64, f64)], tail: &str) {
+    let l = read_line(doc, h).unwrap();
+    let mut prefix = String::from("00");
+    for b in 0x4000_813Du32.to_le_bytes() {
+        prefix.push_str(&format!("{b:08b}"));
+    }
+    prefix.push_str(&"0100110101".repeat(24));
+    prefix.push_str("0100110");
+    assert_eq!(prefix.len(), APP_PREFIX_BITS);
+    let sides = [left.to_vec(), right.to_vec()];
+    let mut refs = vec![soft_pointer(0), Ref(DwgReferenceType::HardOwnership, 0), hard_pointer(0)];
+    refs.extend(sides.iter().flatten().map(|_| soft_pointer(0)));
+    refs.extend([hard_pointer(l.style), hard_pointer(l.group)]);
+    refs.extend(l.sections.iter().chain(&l.views).map(|&v| soft_pointer(v)));
+    let strings = ["AeccImpSampleLine", "", l.name.as_str(), ""].iter().map(|s| s.to_string()).collect();
+    let sections = l.sections.len();
+    let views = l.views.len();
+    put_entity(
+        doc,
+        "AECC_SAMPLE_LINE",
+        l.common.clone(),
+        |w| {
+            for v in [80, 0, 80, 80, 0, 0x1002_5F04] {
+                w.write_bit_long(v);
+            }
+            bits(w, &prefix);
+            w.write_bit_double(station);
+            for side in &sides {
+                w.write_bit_long(side.len() as i32);
+                for (offset, delta) in side {
+                    w.write_bit_double(0.0);
+                    w.write_bit_double(*offset);
+                    w.write_bit_double(*delta);
+                }
+            }
+            w.write_bit_long(sections as i32);
+            w.write_bit_long(views as i32);
+            bits(w, tail);
+        },
+        Body { refs, strings },
+    )
+    .unwrap();
 }

@@ -3306,42 +3306,57 @@ not written).
 `set_sample_line_stations(doc, group, updates)` moves the lines an
 existing group already holds: each `SampleLineUpdate { line, station,
 swath }` sets its line's station and/or its swath widths (left, right;
-`None` keeps the recorded value). The map (the 2027 tutorial corpus, 893
-sample lines: 19 over an alignment with curves in
-Sections-Project-Objects, the twin groups of Mass Haul-1/2, the 91-line
-groups of the Sections, Earthworks and Plan Production drawings): a
-line's station is the one BD after its origin and identity, its swath
-lives in its side vertices' offsets — every corpus line is one vertex
-per side at its group's width (30, 100, 150 or 300, left negative) with
-the vertex deltas 0 whatever the station, and two groups over the same
-corridor differ only in that width — so a station edit is that one word
-and a width edit the two offsets. The group keeps its lines in station
-order (the order of its references in every corpus record and the create
-form), so a moved line is written back into that order. A station is an
-arc length: the bound is the alignment's arc length
-(Sections-Project-Objects' SL-17.30 stands at 1729.048573328, past the
-chord bound).
+`None` keeps the recorded value). Both record forms are written — the
+layout the codec writes and the application's save form. The map (the
+2027 tutorial corpus, 893 sample lines: 19 over an alignment with curves
+in Sections-Project-Objects, the twin groups of Mass Haul-1/2, the
+91-line groups of the Sections, Earthworks and Plan Production drawings;
+and the application's own edit of Sections-Project-Objects' SL-05,
+station 500 to 512.5, saved by the application): a line's station is one
+BD — after its origin and identity in the create form, after 6 tag bits
+and a 275-bit run (the record's word, GUID and the kind's constants) in
+the save form — and its swath lives in its side vertices' offsets. Every
+corpus line is one vertex per side at its group's width (30, 100, 150 or
+300, left negative) with the vertex deltas 0 whatever the station, and
+two groups over the same corridor differ only in that width — so a
+station edit is that one word and a width edit the two offsets. The
+application's own edit pins the save form's rule: its edited record
+differs from its source in the station word alone; the 275-bit run and
+the record's closing run keep the record's own bits and are carried (the
+run holds a save stamp the application re-seeds per save, not per edit —
+its edited line's stamp keeps the source's slot). The group keeps its
+lines in station order (the order of its references in every corpus
+record and the create form), so a moved line is written back into that
+order. A station is an arc length: the bound is the alignment's arc
+length (Sections-Project-Objects' SL-17.30 stands at 1729.048573328,
+past the chord bound).
 
-Each updated line and the group qualify first: each reads back and
-re-encodes bit for bit before anything is written (a refusal leaves the
-drawing's bits as they were). The rewrite keeps the line's name, word,
-style, group, sections and views, its vertices' station deltas (the line
-moves along the alignment; its shape keeps its vertices' station
-offsets) and its handle, layer and graphic data; the group keeps
-everything but its line order. Refused, by name: a group that is not one
-this crate writes or does not re-encode bit for bit; a line not of the
-group; a line updated twice; a line whose record is not one this crate
-writes (the application's save form — the corpus's 893 records are all
-of it, and each is that refusal); a station that is not finite or is off
-the alignment; a station move of a one-sided line (it stands at the
-station of its vertex nearest the alignment); swath widths that are not
-finite, negative, or both zero; a width edit of a line whose sides do
-not hold exactly one vertex each (a through-line's widths follow its
-vertices). Not claimed: the application's own edited form of the records
-(no capture — its save form's per-record GUID and tag bits may change on
-its edit), the re-sampling of the sections a moved line stands for (the
-section records keep their bits; the application re-samples on its next
-update) and section views' placements.
+Each updated line qualifies first: it reads back and re-encodes bit for
+bit before anything is written (a refusal leaves the drawing's bits as
+they were); for a group the codec writes, the group qualifies the same
+way and is written again with the moved line in its station order. The
+rewrite keeps the line's name, word, style, group, sections and views,
+its vertices' station deltas (the line moves along the alignment; its
+shape keeps its vertices' station offsets) and its handle, layer and
+graphic data. A group the application saved (its save form: sources,
+plots and label tags that are the application's save state) is never
+written: the edited lines keep the recorded reference order. Refused, by
+name: a group that is not one this crate reads or does not re-encode
+bit for bit; a line not of the group; a line updated twice; a line whose
+record is not one this crate writes or does not re-encode bit for bit; a
+station that is not finite or is off the alignment; a station move of a
+one-sided line (it stands at the station of its vertex nearest the
+alignment); a move that would reorder an application-saved group's
+references (refused before any line is written); swath widths that are
+not finite, negative, or both zero; a width edit of a line whose sides
+do not hold exactly one vertex each (a through-line's widths follow its
+vertices). Not claimed: the application's save stamp (an edited record
+re-encoded here keeps the source's stamp; the application's own save
+re-seeds it), the group-side records of an application-saved group on
+the application's own save (it refreshes data in its group records this
+crate does not map), the re-sampling of the sections a moved line stands
+for (the section records keep their bits; the application re-samples on
+its next update) and section views' placements.
 
 ### Section views
 
