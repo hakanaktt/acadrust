@@ -76,12 +76,15 @@ pub use profile_view::{add_profile_view, add_profile_view_with_bands, add_profil
 pub use bands::{BandKind, BandStagger, ProfileViewBand};
 pub use sample_lines::{add_sample_line, add_sample_line_through, add_sample_line_group, add_sections, set_sample_line_stations, SampleLineUpdate};
 pub use parcel_segment_label::add_parcel_segment_label;
-pub use mass_haul::{add_mass_haul_line, free_haul_shifted, min_line_crossing, zero_crossing, INTERNAL_VOLUME_STEP};
+pub use mass_haul::{
+    add_mass_haul_line, balance_display_curve, curve_interpolation, free_haul_shifted,
+    min_line_crossing, zero_crossing, INTERNAL_VOLUME_STEP,
+};
 pub use survey_figure::{add_survey_figure, add_survey_figure_curved, set_survey_figure_elevation};
 pub use section_view::{add_section_view, add_section_view_group};
 pub use segment_tables::add_segment_table;
 pub use right_of_way::{add_right_of_way, RightOfWay, RowCleanup};
-pub use site::{dissolve_parcel_union, lot_line_pieces, parcel_at, remove_lot_line_piece, union_parcels, LotLinePiece, add_alignment_on_site, add_feature_line, add_lot_line, add_lot_line_with, LotLineOptions, parcel_style_choices, ParcelStyleChoices, add_parcel, add_parcel_meeting, add_parcel_without_segment, add_parcel_segment_record, add_parcel_drawn_rings, add_feature_line_vertices, feature_line_vertices, parcel_name, FeatureLineVertex, DrawnRing, add_site, set_feature_line_vertices, PARCEL_STYLE_NAME, PARCEL_NUMBER, auto_feature_line_vertices, write_feature_style_root};
+pub use site::{dissolve_parcel_union, lot_line_pieces, parcel_at, remove_lot_line_piece, union_parcels, LotLinePiece, add_alignment_on_site, add_feature_line, add_lot_line, add_lot_line_with, LotLineOptions, parcel_style_choices, ParcelStyleChoices, add_parcel, add_parcel_meeting, add_parcel_without_segment, add_parcel_segment_record, add_parcel_drawn_rings, add_feature_line_vertices, feature_line_vertices, parcel_name, FeatureLineVertex, DrawnRing, add_site, set_feature_line_vertices, set_site_name, set_site_description, PARCEL_STYLE_NAME, PARCEL_NUMBER, auto_feature_line_vertices, write_feature_style_root};
 pub use stormwater::{
     add_channel, add_pond, add_underground_storage, set_pond_style, stormwater_component_versions,
     stormwater_model_context, stormwater_schema_root, StormWaterComponentContext,

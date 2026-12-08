@@ -2494,6 +2494,50 @@ to WP03) and E-PA3 (PC24's and PC12's lines written to PC10) open with
 AUDIT 0 errors; the API lists every parcel with its number, area and
 extents (E-PA2 as PB03).
 
+### 3g-c. Updating a site's name and description
+
+`set_site_name(doc, site, name)` renames an existing site: the typed edit
+of the name the record keeps in its name slot and the node of the sites
+keeps in the site's text. `set_site_description(doc, site,
+description)` sets the text the record keeps after the name slot. A
+site's record (`AECC_PARCEL` over `AeccImpFace`) keeps five texts — the
+class tag, an empty reserved text, the name, the description, and a
+created-by name the record carries (the writer keeps it, never invents
+it) — and the node of the sites keeps one text per site, the site's name
+at its list place plus one.
+
+The map (the application's own staged edits of Civil 3D 2027, one site
+on a corpus drawing and one site of three): the rename moved exactly the
+two texts — the record's name slot and the node's text at the renamed
+site's list place, its siblings' standing; the description edit moved
+the record's description slot alone (the node carries no description).
+Both records kept their references and their other texts, and no other
+record changed beyond the application's per-save churn of its settings
+and style objects. No parcel of the captured drawings stores its site's
+name (the corpus's parcel names are style-number names), so a rename
+moves no parcel name; what a rename does to a parcel named from a
+template that names the site is not claimed.
+
+Both edited records qualify first — each re-encodes bit for bit — all
+before anything is edited (all-or-nothing): a refusal leaves every
+record's bits as they were. The rewrite carries the records' class body
+bits, references, texts and graphic data; an update with a record's own
+texts re-encodes bit for bit, through a file roundtrip.
+
+Refused, by name: an empty `name` (the application's rename refuses the
+empty name — "Name is empty" — while `add_site` accepts an unnamed site);
+a duplicate name, any case (the application refuses it — "The name may
+exist"); a drawing without a readable node of sites; a `site` the node
+does not list; a record that is not a site over `AeccImpFace` or keeps
+fewer than its four head texts; a record or the node that does not
+re-encode bit for bit. An empty description is the recorded state of the
+corpus's own sites and is written as any other.
+
+Not claimed: the application's save stamps — a word of at most 16 body
+bits beside each record's, and each node entry's, identity, which every
+save re-seeds (the application's zero-edit save-as of the captured
+drawing rewrites exactly them); the writer keeps the records' own.
+
 ## 3h. Profile views
 
 `add_profile_view(doc, alignment, name, origin, layer)` writes a profile
@@ -4777,6 +4821,52 @@ Mass Haul-2.dwg with the written line added by the codec, 2026-11-27):
   bytes from the codec-written file.
 - the saved records re-parse under the reader's grammar; the written
   line's curve reads back value-identical.
+
+### 3q". The balance words (the Mass Haul Balancing save; 2026-12-08 capture)
+
+The application's Mass Haul Balancing editor stores the move of one
+balance point in the LINE record — the view record stays byte-identical
+(wizard line 0x664E before/after, `mhl_view1`/`mhl_view2`; the crate's
+typed point reader decodes the rebalanced record as 0 points because the
+head framing shifts). The saved record keeps the create-path framing
+(§3q) with four named classes:
+
+- **The head stamp.** After the per-record word, the create path's
+  `[2 bits 00][BL 0]` (GUID 1 next) becomes
+  `[2 bits 01][BL 2][135 opaque bits]`, shifting GUID 1 (still 128 zero
+  bits) 143 bits down. The opaque span has no token decomposition (an
+  exhaustive parse search over `B/BS/BL/BD` reaches neither boundary) and
+  no structural length bound; the application's own resave of the same
+  record carries no stamp. App-private, per-balance-save, not derivable —
+  **the reason no balance writer ships**: an emission without the stamp
+  would be a record form no release writes, and a carrying writer cannot
+  bound the span without a marker search (ruling #518).
+- **The balance entry list** (in the free-haul section): the create
+  path's `BL 0` count becomes `[BL count][count × {BL 1, BD station,
+  BD adjustment}]`. The capture's single entry: station 861.325384941292,
+  adjustment 27000.0.
+- **The rebalanced display curve** (the drawn curve, the list after
+  vertex table 1; the STORED curve, first list, is untouched): the stored
+  curve with two points inserted at the balance station — the stored
+  segment's natural interpolation `y1 + (x − x1)/(x2 − x1)·(y2 − y1)`
+  (bit-exact on the capture) and that plus the adjustment — and every
+  point right of the station shifted by the exact `f64` add
+  `y + adjustment` (bit-exact on all 132 captured points). Ships as
+  `curve_interpolation` and `balance_display_curve` beside the §3q'
+  derivations.
+- **The derived counts and extrema.** Vertex table 1's closing row points
+  at the display curve's count ((131, 132) → (131, 134)); vertex table 2
+  maps the display curve and keeps its last row 0 (polyline 2 stays
+  empty); the volume minimum is the display curve's minimum (unchanged in
+  the capture), the maximum the display curve's maximum (the stored
+  maximum + the adjustment, bit-exact). The 13 zero doubles and the
+  19-bit closing run are unchanged.
+
+The save also stamps the record's text stream with the login name (user
+data; never emitted by a writer) and the drawn graphic's ordinate moves by
+the adjustment times the view's vertical scale. The whole +112-byte record
+reconciles bit-exactly: +143 (stamp) +150 (entry) +268 (two display
+points) +40 (table 2's two extra rows) +295 (the text stamp).
 
 ## 3r. Survey figures (the straight 2D form)
 

@@ -123,6 +123,13 @@ pub(super) fn mass_haul_view_frame(data: &[u8], start: usize, end: usize) -> Opt
 /// recorded, 38.59318348450661 from the natural formulas), and the vertex
 /// order, the resampling step and the smaller paths' composition are
 /// unnamed.
+///
+/// A record the Mass Haul Balancing save rewrote (one balance point moved,
+/// 2026-12-08 capture) decodes as none: its head inserts the balance
+/// save's stamp — `[2 bits 01][BL 2][135 opaque bits]` after the per-record
+/// word, GUID 1 143 bits down — so the `BL 0` guard here fails, and the
+/// balance words proper (the balance entry list and the rebalanced display
+/// curve) sit behind that stamp; docs/civil-write.md §3q" maps them.
 // ponytail: the 2-bit runs and the 127 bits (zero in every record) are
 // read past by their sizes; name them once a drawing varies them.
 // ponytail: name the application's floating-point pipeline for the derived
