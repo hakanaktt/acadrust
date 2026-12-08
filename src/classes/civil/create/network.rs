@@ -772,6 +772,493 @@ pub fn set_network_part_name(doc: &mut CadDocument, part: Handle, name: &str) ->
     Ok(())
 }
 
+/// The `BD` bits of `value` (0 is the two-bit code `10`, 1 is `01`,
+/// anything else `00` and the raw little-endian double).
+fn bd_bits(value: f64) -> Vec<bool> {
+    match value {
+        0.0 => vec![true, false],
+        1.0 => vec![false, true],
+        _ => {
+            let mut out = vec![false, false];
+            out.extend(
+                value
+                    .to_le_bytes()
+                    .iter()
+                    .flat_map(|b| (0..8).map(move |i| b >> (7 - i) & 1 == 1)),
+            );
+            out
+        }
+    }
+}
+
+/// Replaces the `BD` span `at` of `bits` with `value` (the span's length
+/// may change: a 0 or 1 takes 2 bits where another value takes 66).
+fn patch_bd(bits: &mut Vec<bool>, at: (usize, usize), value: f64) {
+    bits.splice(at.0..at.1, bd_bits(value));
+}
+
+/// Replaces the raw-double span `at` of `bits` with `value` (64
+/// little-endian bits, the plan arcs' coordinate form).
+fn patch_raw(bits: &mut Vec<bool>, at: (usize, usize), value: f64) {
+    let raw: Vec<bool> = value
+        .to_le_bytes()
+        .iter()
+        .flat_map(|b| (0..8).map(move |i| b >> (7 - i) & 1 == 1))
+        .collect();
+    bits.splice(at.0..at.1, raw);
+}
+
+/// One record patch: a `BD` word or a raw double (the plan arcs'
+/// coordinate form), with the span it replaces.
+enum Patch {
+    Bd((usize, usize), f64),
+    Raw((usize, usize), f64),
+}
+
+impl Patch {
+    fn at(&self) -> usize {
+        match self {
+            Patch::Bd(at, _) | Patch::Raw(at, _) => at.0,
+        }
+    }
+}
+
+/// Applies the patches of one record, from the record's end backwards: a
+/// patch's length may differ from its span's, and the spans of the
+/// earlier patches were read from the record as it was.
+fn apply_patches(bits: &mut Vec<bool>, mut patches: Vec<Patch>) {
+    patches.sort_by_key(|p| std::cmp::Reverse(p.at()));
+    for patch in patches {
+        match patch {
+            Patch::Bd(at, value) => patch_bd(bits, at, value),
+            Patch::Raw(at, value) => patch_raw(bits, at, value),
+        }
+    }
+}
+
+/// A record's class body bits, references and texts (what
+/// [`qualifies_values`] compares).
+#[derive(PartialEq)]
+struct ValueSnapshot {
+    bits: Vec<bool>,
+    refs: Vec<(u64, u8)>,
+    texts: Vec<String>,
+}
+
+/// A part record's class body bits, references and texts.
+fn value_snapshot(doc: &CadDocument, handle: Handle) -> Option<ValueSnapshot> {
+    let a = arch_entity(doc, handle)?;
+    let (data, start, end) = a.main_stream()?;
+    Some(ValueSnapshot {
+        bits: (start..end)
+            .map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1)
+            .collect(),
+        refs: a.typed_handles(),
+        texts: a.decode().strings,
+    })
+}
+
+/// Writes `bits` over `handle`'s record, keeping its references, texts,
+/// handle, layer and graphic data.
+fn write_part_bits(doc: &mut CadDocument, handle: Handle, bits: &[bool]) -> Result<(), DxfError> {
+    let refused = || invalid("the part's record is not one this crate reads");
+    let a = arch_entity(doc, handle).ok_or_else(refused)?;
+    let dxf = a.dxf_name.clone();
+    let strings = a.decode().strings;
+    let refs: Vec<Ref> = a.typed_handles().into_iter().map(typed).collect();
+    let common = doc.get_entity(handle).ok_or_else(refused)?.common().clone();
+    put_entity(
+        doc,
+        &dxf,
+        common,
+        |w| bits.iter().for_each(|b| w.write_bit(*b)),
+        Body { refs, strings },
+    )?;
+    Ok(())
+}
+
+/// The part's record qualifies: on a copy of the drawing it is rewritten
+/// as it is and must re-encode bit for bit, so the drawing itself is
+/// touched only after every record of the call has qualified.
+fn qualifies_values(doc: &CadDocument, handle: Handle) -> Result<(), DxfError> {
+    let before = value_snapshot(doc, handle)
+        .ok_or_else(|| invalid("the record is not one this crate reads"))?;
+    let mut copy = doc.clone();
+    write_part_bits(&mut copy, handle, &before.bits)?;
+    let after = value_snapshot(&copy, handle)
+        .ok_or_else(|| invalid("the record is not one this crate reads"))?;
+    (before == after)
+        .then_some(())
+        .ok_or_else(|| invalid("the record does not re-encode bit for bit"))
+}
+
+/// The pipes meeting `structure`: (pipe, which end: `false` start, `true`
+/// end), in the pipes' record order. A pipe's connector names the
+/// structure's connector it meets in its pair reference. `None` when any
+/// pipe's record cannot be read for its connectors — whether a pipe meets
+/// the structure cannot be told, so the caller refuses rather than write
+/// past it.
+fn connected_pipe_ends(doc: &CadDocument, structure: Handle) -> Option<Vec<(Handle, bool)>> {
+    let mine = connectors_of(doc, structure, true)?;
+    let mut out = Vec::new();
+    for e in doc.entities() {
+        let crate::entities::EntityType::Extended(x) = e else {
+            continue;
+        };
+        let crate::entities::ExtendedEntityData::Arch(a) = &x.data else {
+            continue;
+        };
+        if a.dxf_name != "AECC_PIPE" {
+            continue;
+        }
+        let pipe = x.common.handle;
+        for (k, c) in connectors_of(doc, pipe, false)?.into_iter().enumerate() {
+            let pairs = arch_entity(doc, Handle::new(c))
+                .and_then(|a| a.typed_handles().get(2).map(|r| r.0));
+            if pairs.is_some_and(|p| mine.contains(&p)) {
+                out.push((pipe, k == 1));
+            }
+        }
+    }
+    Some(out)
+}
+
+/// The outline arcs' coordinate spans of this crate's own structure
+/// record (four quarter arcs about the insertion point, as
+/// [`add_structure`] writes them: the record run, the identifier, the
+/// tail's prefix, then four arcs of two raw coordinates, a bulge and a
+/// flag, then the tail's closing run). `None` for any other form — the
+/// application's records carry their own cached plan, which stays as the
+/// record's own bits (the application recomputes it from the insertion
+/// point when it opens the drawing).
+fn outline_slots(
+    data: &[u8],
+    start: usize,
+    slots: &crate::classes::civil::StructureSlots,
+    end: usize,
+) -> Option<Vec<[(usize, usize); 2]>> {
+    // The record run holds the part record's words with the connector
+    // count last: its length is the create form's less the two bits of
+    // the count's `BL 0` plus the count word the record actually keeps
+    // (`connect_pipe`'s rewrite grows it to a `BL n`).
+    let (count_at, count_after, _) =
+        crate::classes::civil::network_connector_count(data, start, end, true)?;
+    let mut bits = crate::classes::civil::Bits::new(data, slots.after_axes, end);
+    bits.skip(STRUCTURE_RECORD.0 - 4 + (count_after - count_at))?;
+    bits.skip(130)?;
+    bits.skip(OUTLINE.0)?;
+    let coord = |bits: &mut crate::classes::civil::Bits| {
+        let at = bits.pos;
+        bits.skip(2)?;
+        bits.skip(64)?;
+        Some((at + 2, at + 66))
+    };
+    let mut arcs = Vec::new();
+    for _ in 0..4 {
+        let x = coord(&mut bits)?;
+        let y = coord(&mut bits)?;
+        bits.skip(2 + 64)?;
+        bits.skip(1)?;
+        arcs.push([x, y]);
+    }
+    (bits.pos + STRUCTURE_TAIL.0 - OUTLINE.1 == end).then_some(arcs)
+}
+
+/// A connected pipe's end an insertion move translates: the pipe, the
+/// end's two coordinate spans and where they move.
+struct EndMove {
+    pipe: Handle,
+    coords: [(usize, usize); 2],
+    to: [f64; 2],
+}
+
+/// One structure's in-place value edit: which of its stored values to set
+/// (`None` keeps the recorded value).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StructureValuesUpdate {
+    /// The insertion point. Its Z is the elevation the application reads
+    /// back as the structure's `RimElevation` (captured: `Location.Z` ==
+    /// `RimElevation` in every read).
+    pub insertion: Option<Vector3>,
+    /// The rotation (radians) about the Z axis.
+    pub rotation: Option<f64>,
+}
+
+/// Edits the stored values of an existing `structure` this crate reads
+/// (the layout `add_structure` writes and the application's save form
+/// alike): `update` sets its insertion point and/or its rotation, the
+/// application's properties-grid edit of such a structure.
+///
+/// The map (Civil 3D 2027, Pipe Networks-3B scratch copies, one typed
+/// edit per stage): the record's insertion point holds X, Y and the
+/// elevation the application reads back as the rim (`Location.Z` ==
+/// `RimElevation` in every read); a rim edit writes that one `BD` and the
+/// record's `RimToSumpHeight` word (the application's own, at a slot its
+/// head layout does not pin for this writer — an edited record keeps the
+/// source's, and the application recomputes the rim, sump and cached plan
+/// from the insertion point when it opens the drawing); a rotation edit
+/// rewrites the X and Y axes; an insertion move rewrites the cached plan
+/// arcs about the insertion point (the application rewrites its four arc
+/// vertices) and moves the X and Y of every connected pipe's end with it,
+/// each end keeping its offset from the structure (captured: the
+/// application's move took the connected pipe's start X with it, its Z
+/// and everything else standing). The record qualifies first: on a copy
+/// of the drawing it is rewritten as it is and must re-encode bit for
+/// bit, so the drawing itself is written only after every record of the
+/// call has qualified (all-or-nothing: a move qualifies the structure and
+/// every connected pipe before any of them is written).
+///
+/// Refused, by name: a `structure` that is not a structure this crate
+/// reads, whose record is not laid out as a structure, or does not
+/// re-encode bit for bit; a pipe whose record is not laid out as a pipe
+/// (whether it meets the structure cannot be told) or does not re-encode
+/// bit for bit; an insertion point or rotation that is not finite.
+///
+/// Not claimed: the record's sump and `RimToSumpHeight` words (this
+/// crate's structure record holds no sump field and the application's
+/// head layout does not pin the words for this writer; the application
+/// derives a structure's sump from its part definition and the connected
+/// pipes' inverts, and rewrites `RimToSumpHeight` on its own edit), a
+/// connected pipe end's elevation move (see [`set_pipe_values`]) and the
+/// network's cached per-part data (the application rewrites it on its own
+/// save; the records this crate writes hold none).
+pub fn set_structure_values(
+    doc: &mut CadDocument,
+    structure: Handle,
+    update: &StructureValuesUpdate,
+) -> Result<(), DxfError> {
+    let refused = || invalid("not a pipe network structure this crate reads");
+    if let Some(p) = update.insertion {
+        if ![p.x, p.y, p.z].iter().all(|v| v.is_finite()) {
+            return Err(invalid(
+                "the structure's insertion point is not a finite position",
+            ));
+        }
+    }
+    if update.rotation.is_some_and(|r| !r.is_finite()) {
+        return Err(invalid("the structure's rotation is not a finite angle"));
+    }
+    let a = arch_entity(doc, structure)
+        .filter(|a| a.dxf_name == "AECC_STRUCTURE")
+        .ok_or_else(refused)?;
+    let (data, start, end) = a.main_stream().ok_or_else(refused)?;
+    let slots = crate::classes::civil::structure_slots(data, start, end)
+        .ok_or_else(|| invalid("the structure's record is not laid out as a structure"))?;
+    let old: [f64; 3] = (0..3)
+        .map(|k| crate::classes::civil::bd_at_span(data, slots.insertion[k]))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(refused)?
+        .try_into()
+        .unwrap();
+    let new = update
+        .insertion
+        .unwrap_or(Vector3::new(old[0], old[1], old[2]));
+    let moved = update.insertion.is_some() && new != Vector3::new(old[0], old[1], old[2]);
+    let arcs = if moved {
+        outline_slots(data, start, &slots, end)
+    } else {
+        None
+    };
+    // The connected pipes' ends move with an insertion move, each keeping
+    // its offset from the structure.
+    let mut ends: Vec<EndMove> = Vec::new();
+    if moved {
+        let (dx, dy) = (new.x - old[0], new.y - old[1]);
+        let refused = || {
+            invalid("a pipe's record is not laid out as a pipe (whether it meets the structure cannot be told)")
+        };
+        for (pipe, is_end) in connected_pipe_ends(doc, structure).ok_or_else(refused)? {
+            let a = arch_entity(doc, pipe).ok_or_else(refused)?;
+            let (pdata, pstart, pend) = a.main_stream().ok_or_else(refused)?;
+            let pslots =
+                crate::classes::civil::pipe_slots(pdata, pstart, pend).ok_or_else(refused)?;
+            let which = if is_end { pslots.end } else { pslots.start };
+            let at = [which[0], which[1]].map(|s| {
+                crate::classes::civil::bd_at_span(pdata, s)
+                    .ok_or_else(refused)
+                    .unwrap()
+            });
+            ends.push(EndMove { pipe, coords: [which[0], which[1]], to: [at[0] + dx, at[1] + dy] });
+        }
+    }
+    // The records as they will be written: the structure's, then every
+    // connected pipe's. The patches of one record apply from its end
+    // backwards; the walks' spans are positions in
+    // the drawing's data, the bits vector is the record alone.
+    let rel = |s: (usize, usize)| (s.0 - start, s.1 - start);
+    let mut bits: Vec<bool> = (start..end)
+        .map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1)
+        .collect();
+    let mut patches: Vec<Patch> = Vec::new();
+    if update.insertion.is_some() {
+        for (k, v) in [new.x, new.y, new.z].iter().enumerate() {
+            patches.push(Patch::Bd(rel(slots.insertion[k]), *v));
+        }
+    }
+    if let Some(r) = update.rotation {
+        let (c, s) = (r.cos(), r.sin());
+        for (k, v) in [c, s, 0.0, -s, c, 0.0].iter().enumerate() {
+            patches.push(Patch::Bd(rel(slots.axes[k]), *v));
+        }
+    }
+    if let Some(arcs) = arcs {
+        let (dx, dy) = (new.x - old[0], new.y - old[1]);
+        for arc in arcs {
+            for (k, d) in [(0usize, dx), (1, dy)] {
+                let span = arc[k];
+                let v = crate::classes::civil::raw_at_span(data, span)
+                    .ok_or_else(|| invalid("the structure's plan arc does not read"))?
+                    + d;
+                patches.push(Patch::Raw(rel(span), v));
+            }
+        }
+    }
+    apply_patches(&mut bits, patches);
+    let mut edits: Vec<(Handle, Vec<bool>)> = vec![(structure, bits)];
+    for EndMove { pipe, coords, to } in ends {
+        let refused = || invalid("a pipe's record is not laid out as a pipe");
+        let a = arch_entity(doc, pipe).ok_or_else(refused)?;
+        let (pdata, pstart, pend) = a.main_stream().ok_or_else(refused)?;
+        let mut pbits: Vec<bool> = (pstart..pend)
+            .map(|p| pdata[p / 8] >> (7 - p % 8) & 1 == 1)
+            .collect();
+        apply_patches(
+            &mut pbits,
+            vec![
+                Patch::Bd((coords[0].0 - pstart, coords[0].1 - pstart), to[0]),
+                Patch::Bd((coords[1].0 - pstart, coords[1].1 - pstart), to[1]),
+            ],
+        );
+        edits.push((pipe, pbits));
+    }
+    // No-op edits write nothing; every changed record qualifies before
+    // anything is written.
+    edits.retain(|(h, bits)| value_snapshot(doc, *h).is_some_and(|s| s.bits != *bits));
+    for (handle, _) in &edits {
+        qualifies_values(doc, *handle)?;
+    }
+    for (handle, bits) in &edits {
+        write_part_bits(doc, *handle, bits)?;
+    }
+    Ok(())
+}
+
+/// One pipe's in-place value edit: which of its ends to set (`None` keeps
+/// the recorded value).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PipeValuesUpdate {
+    /// Where the pipe starts.
+    pub start: Option<Vector3>,
+    /// Where the pipe ends.
+    pub end: Option<Vector3>,
+}
+
+/// Edits the stored ends of an existing `pipe` this crate reads (the
+/// layout `add_pipe` writes and the application's save form alike):
+/// `update` sets the pipe's start and/or its end, the application's
+/// in-place edit of a pipe's start/end elevation or position (the
+/// application's properties grid exposes the ends' elevations through
+/// them; its `Slope` is a read-only derived member).
+///
+/// The map (Civil 3D 2027, Pipe Networks-3B scratch copies, one typed
+/// edit per stage): the record's last six `BD`s are its start and end;
+/// an end edit is those three words (the application additionally
+/// refreshes its cached slope and length words, which it recomputes from
+/// the ends when it opens the drawing — this crate's records hold the
+/// create form's words and keep them). The pipe qualifies first: on a
+/// copy of the drawing it is rewritten as it is and must re-encode bit
+/// for bit.
+///
+/// Refused, by name: a `pipe` that is not a pipe this crate reads, whose
+/// record is not laid out as a pipe, or does not re-encode bit for bit;
+/// an end that is not a finite position; an edit that would leave the two
+/// ends equal (a pipe needs two distinct ends, the create writer's rule);
+/// and a move of an end a connector ties to a structure — the
+/// application's own edit moves the connected structure with the end (its
+/// rim follows by the structure's own recompute, which the captures show
+/// is not a function of the pipe's move alone) and that recompute is not
+/// claimed here.
+///
+/// Not claimed: the application's cached slope/length words beside an end
+/// edit and the connected structure's rim recompute (see the refusal
+/// above); a pipe's size or part is not edited here.
+pub fn set_pipe_values(
+    doc: &mut CadDocument,
+    pipe: Handle,
+    update: &PipeValuesUpdate,
+) -> Result<(), DxfError> {
+    let refused = || invalid("not a pipe network pipe this crate reads");
+    for p in [update.start, update.end].into_iter().flatten() {
+        if ![p.x, p.y, p.z].iter().all(|v| v.is_finite()) {
+            return Err(invalid("the pipe's end is not a finite position"));
+        }
+    }
+    let a = arch_entity(doc, pipe)
+        .filter(|a| a.dxf_name == "AECC_PIPE")
+        .ok_or_else(refused)?;
+    let (data, start, end) = a.main_stream().ok_or_else(refused)?;
+    let slots = crate::classes::civil::pipe_slots(data, start, end)
+        .ok_or_else(|| invalid("the pipe's record is not laid out as a pipe"))?;
+    let old_start: [f64; 3] = (0..3)
+        .map(|k| crate::classes::civil::bd_at_span(data, slots.start[k]))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(refused)?
+        .try_into()
+        .unwrap();
+    let old_end: [f64; 3] = (0..3)
+        .map(|k| crate::classes::civil::bd_at_span(data, slots.end[k]))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(refused)?
+        .try_into()
+        .unwrap();
+    let old_start = Vector3::new(old_start[0], old_start[1], old_start[2]);
+    let old_end = Vector3::new(old_end[0], old_end[1], old_end[2]);
+    let new_start = update.start.unwrap_or(old_start);
+    let new_end = update.end.unwrap_or(old_end);
+    if new_start.distance(&new_end) < 1e-9 {
+        return Err(invalid("a pipe needs two distinct ends"));
+    }
+    // The application's own end edit moves the connected structure with
+    // the end (its rim follows by the structure's own recompute); a
+    // connected pipe's tied end is not edited here.
+    let connected = !connectors_of(doc, pipe, false)
+        .unwrap_or_default()
+        .is_empty();
+    if connected
+        && (update.start.is_some_and(|p| p != old_start)
+            || update.end.is_some_and(|p| p != old_end))
+    {
+        return Err(invalid("the pipe is connected to a structure: the application moves the structure with a connected end by its own recompute, which is not claimed here"));
+    }
+    let mut bits: Vec<bool> = (start..end)
+        .map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1)
+        .collect();
+    let mut patches: Vec<Patch> = Vec::new();
+    if let Some(p) = update.start {
+        for (k, v) in [p.x, p.y, p.z].iter().enumerate() {
+            patches.push(Patch::Bd(
+                (slots.start[k].0 - start, slots.start[k].1 - start),
+                *v,
+            ));
+        }
+    }
+    if let Some(p) = update.end {
+        for (k, v) in [p.x, p.y, p.z].iter().enumerate() {
+            patches.push(Patch::Bd(
+                (slots.end[k].0 - start, slots.end[k].1 - start),
+                *v,
+            ));
+        }
+    }
+    apply_patches(&mut bits, patches);
+    let unchanged = value_snapshot(doc, pipe).is_some_and(|s| s.bits == bits);
+    qualifies_values(doc, pipe)?;
+    if !unchanged {
+        write_part_bits(doc, pipe, &bits)?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1131,5 +1618,514 @@ mod tests {
         assert!(set_network_part_name(&mut doc, p1, "Storm 3").is_err());
         rebody(&mut doc, p1, vec![false; 512], texts(PIPE_STRINGS));
         assert!(set_network_part_name(&mut doc, p1, "Storm 3").is_err());
+    }
+
+    /// The value update writers: a rotation rewrites the axes, an
+    /// insertion move drags the connected pipes' ends and the plan arcs,
+    /// a zero-change update writes nothing, an open pipe's ends edit, and
+    /// every refusal (including a last record's) fires before any record
+    /// is written.
+    #[test]
+    fn structure_and_pipe_values_edit_in_place() {
+        let v = Vector3::new;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let n = add_pipe_network(&mut doc, "NW-VAL", None).unwrap();
+        let s1 = add_structure(&mut doc, n, v(10.0, 20.0, 3.0), 0.0).unwrap();
+        let s2 = add_structure(&mut doc, n, v(110.0, 20.0, 2.0), 0.0).unwrap();
+        let s3 = add_structure(&mut doc, n, v(160.0, 20.0, 2.0), 0.0).unwrap();
+        let p1 = add_pipe(&mut doc, n, v(10.0, 20.0, -2.0), v(110.0, 20.0, -3.0)).unwrap();
+        let p2 = add_pipe(&mut doc, n, v(110.0, 20.0, -3.0), v(160.0, 20.0, -4.0)).unwrap();
+        connect_pipe(&mut doc, p1, Some(s1), Some(s2)).unwrap();
+        connect_pipe(&mut doc, p2, Some(s2), Some(s3)).unwrap();
+        let bits_of = |doc: &CadDocument, h: Handle| {
+            let a = arch_entity(doc, h).unwrap();
+            let (data, start, end) = a.main_stream().unwrap();
+            (start..end)
+                .map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1)
+                .collect::<Vec<bool>>()
+        };
+
+        // A zero-change update writes nothing (a connected pipe's
+        // zero-change update included).
+        let before = bits_of(&doc, s1);
+        set_structure_values(
+            &mut doc,
+            s1,
+            &StructureValuesUpdate {
+                insertion: None,
+                rotation: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(bits_of(&doc, s1), before);
+        let p1_before = bits_of(&doc, p1);
+        set_pipe_values(
+            &mut doc,
+            p1,
+            &PipeValuesUpdate {
+                start: None,
+                end: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(bits_of(&doc, p1), p1_before);
+
+        // A rotation rewrites the axes; the insertion point and the
+        // connected pipes stand.
+        set_structure_values(
+            &mut doc,
+            s1,
+            &StructureValuesUpdate {
+                insertion: None,
+                rotation: Some(0.5),
+            },
+        )
+        .unwrap();
+        let a = arch_entity(&doc, s1).unwrap();
+        assert!((a.network_part_rotation().unwrap() - 0.5).abs() < 1e-12);
+        assert_eq!(a.structure_position(), Some(v(10.0, 20.0, 3.0)));
+        assert_eq!(
+            arch_entity(&doc, p1).unwrap().pipe_ends(),
+            Some((v(10.0, 20.0, -2.0), v(110.0, 20.0, -3.0)))
+        );
+
+        // An insertion move drags the connected pipe's start (X and Y; Z
+        // is the pipe's own), leaves the far pipe alone and moves the
+        // plan arcs (the null structure's circle keeps its shape about
+        // the new insertion point).
+        set_structure_values(
+            &mut doc,
+            s1,
+            &StructureValuesUpdate {
+                insertion: Some(v(15.0, 22.0, 3.0)),
+                rotation: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            arch_entity(&doc, s1).unwrap().structure_position(),
+            Some(v(15.0, 22.0, 3.0))
+        );
+        assert_eq!(
+            arch_entity(&doc, p1).unwrap().pipe_ends(),
+            Some((v(15.0, 22.0, -2.0), v(110.0, 20.0, -3.0)))
+        );
+        assert_eq!(
+            arch_entity(&doc, p2).unwrap().pipe_ends(),
+            Some((v(110.0, 20.0, -3.0), v(160.0, 20.0, -4.0)))
+        );
+        let a = arch_entity(&doc, s1).unwrap();
+        let (data, start, end) = a.main_stream().unwrap();
+        let slots = crate::classes::civil::structure_slots(&data, start, end).unwrap();
+        for (i, arc) in outline_slots(&data, start, &slots, end)
+            .unwrap()
+            .iter()
+            .enumerate()
+        {
+            for (k, want) in [
+                [(0usize, 15.0), (1, 22.5)],
+                [(0, 14.5), (1, 22.0)],
+                [(0, 15.0), (1, 21.5)],
+                [(0, 15.5), (1, 22.0)],
+            ][i]
+            {
+                let at = crate::classes::civil::raw_at_span(data, arc[k]).unwrap();
+                assert!(
+                    (at - want).abs() < 1e-9,
+                    "arc {i} coordinate {at} != {want}"
+                );
+            }
+        }
+
+        // An open pipe's ends edit; a connected pipe's end move is
+        // refused (the application moves the structure with the end), as
+        // are the out-of-form inputs.
+        let p3 = add_pipe(&mut doc, n, v(0.0, 0.0, 0.0), v(5.0, 0.0, -1.0)).unwrap();
+        set_pipe_values(
+            &mut doc,
+            p3,
+            &PipeValuesUpdate {
+                start: Some(v(1.0, 1.0, 1.0)),
+                end: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            arch_entity(&doc, p3).unwrap().pipe_ends(),
+            Some((v(1.0, 1.0, 1.0), v(5.0, 0.0, -1.0)))
+        );
+        assert!(set_pipe_values(
+            &mut doc,
+            p1,
+            &PipeValuesUpdate {
+                start: Some(v(0.0, 0.0, 0.0)),
+                end: None
+            }
+        )
+        .is_err());
+        assert!(
+            set_pipe_values(
+                &mut doc,
+                p3,
+                &PipeValuesUpdate {
+                    start: Some(v(5.0, 0.0, -1.0)),
+                    end: None
+                }
+            )
+            .is_err(),
+            "the two ends would be equal"
+        );
+        assert!(set_pipe_values(
+            &mut doc,
+            p3,
+            &PipeValuesUpdate {
+                start: Some(v(f64::NAN, 0.0, 0.0)),
+                end: None
+            }
+        )
+        .is_err());
+        assert!(set_structure_values(
+            &mut doc,
+            s1,
+            &StructureValuesUpdate {
+                insertion: Some(v(f64::NAN, 0.0, 0.0)),
+                rotation: None
+            }
+        )
+        .is_err());
+        assert!(set_structure_values(
+            &mut doc,
+            s1,
+            &StructureValuesUpdate {
+                insertion: None,
+                rotation: Some(f64::NAN)
+            }
+        )
+        .is_err());
+        assert!(
+            set_structure_values(
+                &mut doc,
+                p1,
+                &StructureValuesUpdate {
+                    insertion: None,
+                    rotation: None
+                }
+            )
+            .is_err(),
+            "not a structure"
+        );
+        assert!(
+            set_pipe_values(
+                &mut doc,
+                s1,
+                &PipeValuesUpdate {
+                    start: None,
+                    end: None
+                }
+            )
+            .is_err(),
+            "not a pipe"
+        );
+        // A record that is not laid out as a pipe is refused (the zeros
+        // do not walk as a pipe record), and a connected record is
+        // refused by name even on a pipe of the drawing that carries no
+        // connector of its own.
+        rebody(&mut doc, p3, vec![false; 512], texts(PIPE_STRINGS));
+        assert!(set_pipe_values(
+            &mut doc,
+            p3,
+            &PipeValuesUpdate {
+                start: Some(v(2.0, 2.0, 2.0)),
+                end: None
+            }
+        )
+        .is_err());
+        let p2_bits = bits_of(&doc, p2);
+        rebody(&mut doc, p3, p2_bits, texts(PIPE_STRINGS));
+        assert!(set_pipe_values(
+            &mut doc,
+            p3,
+            &PipeValuesUpdate {
+                start: Some(v(2.0, 2.0, 2.0)),
+                end: None
+            }
+        )
+        .is_err());
+        let p5 = add_pipe(&mut doc, n, v(0.0, 40.0, 0.0), v(5.0, 40.0, -1.0)).unwrap();
+        let p5_bits = bits_of(&doc, p5);
+        rebody(&mut doc, p3, p5_bits, texts(PIPE_STRINGS));
+        set_pipe_values(
+            &mut doc,
+            p3,
+            &PipeValuesUpdate {
+                start: Some(v(2.0, 2.0, 2.0)),
+                end: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            arch_entity(&doc, p3).unwrap().pipe_ends(),
+            Some((v(2.0, 2.0, 2.0), v(5.0, 40.0, -1.0)))
+        );
+
+        // All-or-nothing: with a pipe whose record cannot be read for its
+        // connectors (whether it meets the structure cannot be told),
+        // the structure move is refused and every record keeps its bits.
+        let p4 = add_pipe(&mut doc, n, v(15.0, 22.0, -2.0), v(60.0, 22.0, -2.0)).unwrap();
+        connect_pipe(&mut doc, p4, Some(s1), None).unwrap();
+        rebody(&mut doc, p4, vec![false; 512], texts(PIPE_STRINGS));
+        let (s1b, p1b) = (bits_of(&doc, s1), bits_of(&doc, p1));
+        assert!(set_structure_values(
+            &mut doc,
+            s1,
+            &StructureValuesUpdate {
+                insertion: Some(v(25.0, 22.0, 3.0)),
+                rotation: None
+            }
+        )
+        .is_err());
+        assert_eq!(bits_of(&doc, s1), s1b);
+        assert_eq!(bits_of(&doc, p1), p1b);
+
+        // The edits roundtrip through a file.
+        let path =
+            std::env::temp_dir().join(format!("civil-part-values-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(
+            arch_entity(&back, s1).unwrap().structure_position(),
+            Some(v(15.0, 22.0, 3.0))
+        );
+        assert!(
+            (arch_entity(&back, s1)
+                .unwrap()
+                .network_part_rotation()
+                .unwrap()
+                - 0.5)
+                .abs()
+                < 1e-12
+        );
+        assert_eq!(
+            arch_entity(&back, p1).unwrap().pipe_ends(),
+            Some((v(15.0, 22.0, -2.0), v(110.0, 20.0, -3.0)))
+        );
+        // A zero-change update after the roundtrip writes nothing.
+        let s1 = Handle::new(s1.value());
+        let before = bits_of(&back, s1);
+        let mut back = back;
+        set_structure_values(
+            &mut back,
+            s1,
+            &StructureValuesUpdate {
+                insertion: None,
+                rotation: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(bits_of(&back, s1), before);
+    }
+
+    /// The captured application records (the PARTSVAL_CAP_DIR ladder: the
+    /// base and the seven edited stages on a scratch copy of Pipe
+    /// Networks-3B) decode and re-encode bit for bit — every structure
+    /// and pipe record of every stage — and the writer's one-edit rim
+    /// update equals the application's own edited record in every bit but
+    /// the record's RimToSumpHeight word (the application rewrites it on
+    /// its own edit; its slot is not pinned for this writer) and the
+    /// reference the application re-allocates on its save. The captured
+    /// values the readers report equal the application's typed
+    /// read-backs. Skipped without the captures.
+    #[test]
+    fn captured_application_records_qualify_and_the_rim_edit_equals_the_application_s() {
+        let Some(dir) = std::env::var_os("PARTSVAL_CAP_DIR").map(std::path::PathBuf::from) else {
+            return;
+        };
+        let open = |name: &str| {
+            crate::io::dwg::DwgReader::from_file(dir.join(name))
+                .unwrap()
+                .read()
+                .unwrap()
+        };
+        let part = |doc: &CadDocument, handle: u64| {
+            doc.entities()
+                .find_map(|e| match e {
+                    crate::entities::EntityType::Extended(x)
+                        if x.common.handle.value() == handle =>
+                    {
+                        match &x.data {
+                            crate::entities::ExtendedEntityData::Arch(a) => Some(a.clone()),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        // (1) Every structure and pipe record of every stage walks by its
+        // own layout and re-encodes bit for bit.
+        for name in [
+            "pn3b_base.dwg",
+            "pn3b_stage1_rim.dwg",
+            "pn3b_stage2_pipestart.dwg",
+            "pn3b_stage3_sump.dwg",
+            "pn3b_stage4_loc.dwg",
+            "pn3b_stage5_pipeend.dwg",
+            "pn3b_stage6_rim2.dwg",
+            "pn3b_stage7_rim3.dwg",
+            "pn3b_stage8_rot.dwg",
+        ] {
+            let doc = open(name);
+            let mut parts = 0;
+            for e in doc.entities() {
+                let crate::entities::EntityType::Extended(x) = e else {
+                    continue;
+                };
+                let crate::entities::ExtendedEntityData::Arch(a) = &x.data else {
+                    continue;
+                };
+                let structure = match a.dxf_name.as_str() {
+                    "AECC_STRUCTURE" => true,
+                    "AECC_PIPE" => false,
+                    _ => continue,
+                };
+                parts += 1;
+                let (data, start, end) = a
+                    .main_stream()
+                    .unwrap_or_else(|| panic!("{name} does not read"));
+                if structure {
+                    crate::classes::civil::structure_slots(&data, start, end)
+                        .unwrap_or_else(|| panic!("{name} structure does not walk"));
+                } else {
+                    crate::classes::civil::pipe_slots(&data, start, end)
+                        .unwrap_or_else(|| panic!("{name} pipe does not walk"));
+                }
+                let mut copy = doc.clone();
+                let h = x.common.handle;
+                let record: Vec<bool> = (start..end)
+                    .map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1)
+                    .collect();
+                super::write_part_bits(&mut copy, h, &record).unwrap();
+                let back = part(&copy, h.value());
+                let (bdata, bstart, bend) = back.main_stream().unwrap();
+                assert_eq!(
+                    bend - bstart,
+                    end - start,
+                    "{name} {} re-encode length",
+                    a.dxf_name
+                );
+                assert!(
+                    (0..end - start)
+                        .all(|i| (bdata[(bstart + i) / 8] >> (7 - (bstart + i) % 8)) & 1
+                            == (data[(start + i) / 8] >> (7 - (start + i) % 8)) & 1),
+                    "{name} {} does not re-encode bit for bit",
+                    a.dxf_name
+                );
+            }
+            assert!(parts >= 23, "{name} holds fewer parts than the network's");
+        }
+
+        // (2) The captured values the readers report equal the
+        // application's typed read-backs.
+        let rim = |doc: &CadDocument, want: f64| {
+            let a = part(doc, 0xEEC);
+            let (data, start, end) = a.main_stream().unwrap();
+            let slots = crate::classes::civil::structure_slots(&data, start, end).unwrap();
+            let at = crate::classes::civil::bd_at_span(data, slots.insertion[2]).unwrap();
+            assert!((at - want).abs() < 1e-9, "rim {at} != {want}");
+        };
+        let base = open("pn3b_base.dwg");
+        rim(&base, 651.8943877619387);
+        let s7 = open("pn3b_stage7_rim3.dwg");
+        rim(&s7, 652.5610544286053);
+        let s8 = open("pn3b_stage8_rot.dwg");
+        let a8 = part(&s8, 0xEEC);
+        assert!((a8.network_part_rotation().unwrap() - 0.7).abs() < 1e-12);
+        let s2 = open("pn3b_stage2_pipestart.dwg");
+        let a2 = part(&s2, 0xEEE);
+        let (data, start, end) = a2.main_stream().unwrap();
+        let slots = crate::classes::civil::pipe_slots(&data, start, end).unwrap();
+        let start_z = crate::classes::civil::bd_at_span(data, slots.start[2]).unwrap();
+        let end_z = crate::classes::civil::bd_at_span(data, slots.end[2]).unwrap();
+        assert_eq!((start_z, end_z), (647.4360544286053, 643.8116513831129));
+
+        // (3) The one-edit rim update equals the application's own edited
+        // record: stage6's structure with the rim set to the
+        // application's stage7 value differs from stage7's record in the
+        // record's RimToSumpHeight word (the application rewrites it; the
+        // slot its head layout keeps is not pinned for this writer) —
+        // every other bit stands, and only the reference the application
+        // re-allocates on its save differs.
+        let s6 = open("pn3b_stage6_rim2.dwg");
+        let a6 = part(&s6, 0xEEC);
+        let (data, start, end) = a6.main_stream().unwrap();
+        let slots = crate::classes::civil::structure_slots(&data, start, end).unwrap();
+        let x = crate::classes::civil::bd_at_span(data, slots.insertion[0]).unwrap();
+        let y = crate::classes::civil::bd_at_span(data, slots.insertion[1]).unwrap();
+        let mut doc = s6;
+        let h = doc
+            .entities()
+            .find_map(|e| match e {
+                crate::entities::EntityType::Extended(x) if x.common.handle.value() == 0xEEC => {
+                    Some(x.common.handle)
+                }
+                _ => None,
+            })
+            .unwrap();
+        set_structure_values(
+            &mut doc,
+            h,
+            &StructureValuesUpdate {
+                insertion: Some(Vector3::new(x, y, 652.5610544286053)),
+                rotation: None,
+            },
+        )
+        .unwrap();
+        let got = part(&doc, 0xEEC);
+        let want = part(&open("pn3b_stage7_rim3.dwg"), 0xEEC);
+        let (gdata, gstart, gend) = got.main_stream().unwrap();
+        let (wdata, wstart, wend) = want.main_stream().unwrap();
+        assert_eq!(gend - gstart, end - start, "the edited record's length");
+        assert_eq!(
+            wend - wstart,
+            end - start,
+            "the application's record's length"
+        );
+        let differing: Vec<usize> = (0..end - start)
+            .filter(|i| {
+                (gdata[(gstart + i) / 8] >> (7 - (gstart + i) % 8)) & 1
+                    != (wdata[(wstart + i) / 8] >> (7 - (wstart + i) % 8)) & 1
+            })
+            .collect();
+        // The one differing run lies before the insertion point — the
+        // record's RimToSumpHeight word, the application's rewrite.
+        assert!(
+            !differing.is_empty() && differing.first().unwrap() + 66 < slots.insertion[2].0 - start,
+            "differing bits outside the RimToSumpHeight word: {:?}",
+            differing
+        );
+        assert!(
+            differing
+                .iter()
+                .zip(differing.iter().skip(1))
+                .all(|(a, b)| b - a < 70),
+            "the differing bits are not one run: {:?}",
+            differing
+        );
+        let got_refs = got.typed_handles();
+        let want_refs = want.typed_handles();
+        assert_eq!(got_refs.len(), want_refs.len(), "the reference count");
+        let drifts = got_refs
+            .iter()
+            .zip(want_refs.iter())
+            .filter(|(a, b)| a != b)
+            .count();
+        assert_eq!(
+            drifts, 1,
+            "only the application's re-allocated reference differs: {:?} vs {:?}",
+            got_refs, want_refs
+        );
+        assert_eq!(got.decode().strings, want.decode().strings, "the texts");
     }
 }

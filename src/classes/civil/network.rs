@@ -500,6 +500,104 @@ pub(super) fn pipe_ends(data: &[u8], start: usize, end: usize) -> Option<(Vector
     pipe_record(data, start, end).map(|(_, a, b)| (a, b))
 }
 
+/// The bit spans of a structure's insertion point and axes, walked from
+/// the record's own layout: the three `BD`s of the insertion point, then
+/// the nine of the X, Y and Z axes. `after_axes` is where the axes end.
+pub(crate) struct StructureSlots {
+    pub insertion: [(usize, usize); 3],
+    pub axes: [(usize, usize); 9],
+    pub after_axes: usize,
+}
+
+/// Walks a structure's head, insertion point and axes (see
+/// [`StructureSlots`]).
+pub(crate) fn structure_slots(data: &[u8], start: usize, end: usize) -> Option<StructureSlots> {
+    let mut bits = Bits::new(data, start, end);
+    part_head(&mut bits)?;
+    let span = |bits: &mut Bits| {
+        let at = bits.pos;
+        let v = bits.bit_double()?;
+        v.is_finite().then_some((at, bits.pos))
+    };
+    let insertion: [(usize, usize); 3] = (0..3)
+        .map(|_| span(&mut bits))
+        .collect::<Option<Vec<_>>>()?
+        .try_into()
+        .unwrap();
+    let axes: [(usize, usize); 9] = (0..9)
+        .map(|_| span(&mut bits))
+        .collect::<Option<Vec<_>>>()?
+        .try_into()
+        .unwrap();
+    Some(StructureSlots {
+        insertion,
+        axes,
+        after_axes: bits.pos,
+    })
+}
+
+/// The bit spans of a pipe's start and end (see the module docs for the
+/// record they close).
+pub(crate) struct PipeSlots {
+    pub start: [(usize, usize); 3],
+    pub end: [(usize, usize); 3],
+}
+
+/// Walks a pipe's record to its ends (see [`PipeSlots`]).
+pub(crate) fn pipe_slots(data: &[u8], start: usize, end: usize) -> Option<PipeSlots> {
+    let mut bits = Bits::new(data, start, end);
+    part_head(&mut bits)?;
+    bits.skip(26)?;
+    part_record(&mut bits, &mut (0, 0))?;
+    for _ in 0..3 {
+        bits.bit_long()?;
+    }
+    bits.skip(128 + 1)?;
+    for _ in 0..8 {
+        bits.bit_double()?;
+    }
+    cached_values(&mut bits)?;
+    for _ in 0..5 {
+        bits.bit_double()?;
+    }
+    bits.skip(1)?;
+    let span = |bits: &mut Bits| {
+        let at = bits.pos;
+        let v = bits.bit_double()?;
+        v.is_finite().then_some((at, bits.pos))
+    };
+    let start: [(usize, usize); 3] = (0..3)
+        .map(|_| span(&mut bits))
+        .collect::<Option<Vec<_>>>()?
+        .try_into()
+        .unwrap();
+    let end: [(usize, usize); 3] = (0..3)
+        .map(|_| span(&mut bits))
+        .collect::<Option<Vec<_>>>()?
+        .try_into()
+        .unwrap();
+    Some(PipeSlots { start, end })
+}
+
+/// The `f64` a `BD` span of a record holds.
+pub(crate) fn bd_at_span(data: &[u8], span: (usize, usize)) -> Option<f64> {
+    let mut bits = Bits::new(data, span.0, span.1);
+    bits.bit_double()
+}
+
+/// The `f64` a raw-double span of a record holds (64 little-endian bits,
+/// as the cached plan arcs store their coordinates).
+pub(crate) fn raw_at_span(data: &[u8], span: (usize, usize)) -> Option<f64> {
+    let mut bits = Bits::new(data, span.0, span.1);
+    let bytes: [u8; 8] = (0..8)
+        .map(|_| bits.byte())
+        .collect::<Option<Vec<_>>>()?
+        .try_into()
+        .ok()?;
+    Some(f64::from_le_bytes(bytes))
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
