@@ -2894,27 +2894,26 @@ fn facet_trimmed_torus(
             }
         }
         return;
-    } else {
-        // Put holes in the same periodic copy as the exterior, even when
-        // their first points lie on opposite sides of atan2's branch cut.
-        let mean = |ring: &Vec<(f64, f64)>| {
-            ring.iter()
-                .fold((0.0, 0.0), |sum, p| (sum.0 + p.0, sum.1 + p.1))
-        };
-        let reference = parameters.iter().max_by_key(|ring| ring.len()).unwrap();
-        let reference_mean = mean(reference);
-        let reference_mean = (
-            reference_mean.0 / reference.len() as f64,
-            reference_mean.1 / reference.len() as f64,
-        );
-        for ring in &mut parameters {
-            let center = mean(ring);
-            let shift_u = ((reference_mean.0 - center.0 / ring.len() as f64) / TAU).round() * TAU;
-            let shift_v = ((reference_mean.1 - center.1 / ring.len() as f64) / TAU).round() * TAU;
-            for point in ring {
-                point.0 += shift_u;
-                point.1 += shift_v;
-            }
+    }
+    // Put holes in the same periodic copy as the exterior, even when
+    // their first points lie on opposite sides of atan2's branch cut.
+    let mean = |ring: &Vec<(f64, f64)>| {
+        ring.iter()
+            .fold((0.0, 0.0), |sum, p| (sum.0 + p.0, sum.1 + p.1))
+    };
+    let reference = parameters.iter().max_by_key(|ring| ring.len()).unwrap();
+    let reference_mean = mean(reference);
+    let reference_mean = (
+        reference_mean.0 / reference.len() as f64,
+        reference_mean.1 / reference.len() as f64,
+    );
+    for ring in &mut parameters {
+        let center = mean(ring);
+        let shift_u = ((reference_mean.0 - center.0 / ring.len() as f64) / TAU).round() * TAU;
+        let shift_v = ((reference_mean.1 - center.1 / ring.len() as f64) / TAU).round() * TAU;
+        for point in ring {
+            point.0 += shift_u;
+            point.1 += shift_v;
         }
     }
     let Some((parameters, indices, sources)) =

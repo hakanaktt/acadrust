@@ -791,9 +791,8 @@ impl DwgBitWriter {
             if v == 0 {
                 self.write_byte(byte);
                 break;
-            } else {
-                self.write_byte(byte | 0x80);
             }
+            self.write_byte(byte | 0x80);
         }
     }
 

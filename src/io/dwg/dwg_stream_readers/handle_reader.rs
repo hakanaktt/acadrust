@@ -144,10 +144,9 @@ fn read_smc(data: &[u8]) -> Result<(i64, usize)> {
             // Final byte: bits 0-5 = value, bit 6 = sign
             add_bits(&mut value, (b & 0x3F) as u64, shift)?;
             break;
-        } else {
-            add_bits(&mut value, (b & 0x7F) as u64, shift)?;
-            shift += 7;
         }
+        add_bits(&mut value, (b & 0x7F) as u64, shift)?;
+        shift += 7;
     }
 
     // A negative magnitude of 2^63 is i64::MIN; a positive one does not fit.
