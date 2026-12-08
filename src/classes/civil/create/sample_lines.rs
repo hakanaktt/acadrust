@@ -708,13 +708,14 @@ pub fn set_sample_line_stations(
     // The group qualifies: written back as it is, it reproduces its
     // record bit for bit.
     qualifies(doc, group, |doc| write_group(doc, &g).map(|_| ()))?;
-    // Each changed line: qualified on its own record, then written with
-    // the edit.
-    for (handle, l, line) in &edits {
-        if line == l {
-            continue;
-        }
+    // Every changed line qualifies on its own record before any edit is
+    // written, so a refusal of a later line leaves the earlier ones as
+    // they were.
+    let edits: Vec<_> = edits.into_iter().filter(|(_, l, line)| line != l).collect();
+    for (handle, l, _) in &edits {
         qualifies(doc, *handle, |doc| write_line(doc, l).map(|_| ()))?;
+    }
+    for (_, _, line) in &edits {
         write_line(doc, line)?;
     }
     // The group's lines stay in station order (stable: equal stations
