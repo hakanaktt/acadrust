@@ -72,7 +72,7 @@ pub use groups::{add_point_group, add_point_group_query, set_point_group, set_po
 pub use grading::{add_grading_criteria_set, add_grading_group_named, add_grading_group_tree, add_grading_group_with_members, STANDARD_CRITERIA_SET};
 pub use grading_entity::{add_grading_minimal, add_grading_pool_head, GradingSkeleton};
 pub use profile::{add_profile, add_profile_entities, add_profile_with_curves, add_static_profile, set_profile_pvis, add_surface_profile, add_surface_profile_with_chain, ProfileEntity, VerticalCurve, add_offset_profile};
-pub use profile_view::{add_profile_view, add_profile_view_with_bands, add_profile_view_with_range, add_profile_view_style, add_profile_view_with_style, add_profile_view_style_with};
+pub use profile_view::{add_profile_view, add_profile_view_with_bands, add_profile_view_with_range, add_profile_view_style, add_profile_view_with_style, add_profile_view_style_with, set_profile_view_band, set_profile_view_name, ProfileViewBandUpdate};
 pub use bands::{BandKind, BandStagger, ProfileViewBand};
 pub use sample_lines::{add_sample_line, add_sample_line_through, add_sample_line_group, add_sections, set_sample_line_stations, SampleLineUpdate};
 pub use parcel_segment_label::add_parcel_segment_label;

@@ -1066,6 +1066,116 @@ fn add_view(doc: &mut CadDocument, alignment: Handle, name: &str, origin: Vector
     Ok(handle)
 }
 
+/// A typed update of one band row of an existing profile view's bands
+/// table (see [`set_profile_view_band`]); a `None` member leaves it as
+/// the record holds it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ProfileViewBandUpdate {
+    /// A band style of the row's kind (the class of the style the row
+    /// holds now).
+    pub style: Option<Handle>,
+    /// Profiles of the view's alignment.
+    pub profile1: Option<Handle>,
+    /// Profiles of the view's alignment.
+    pub profile2: Option<Handle>,
+}
+
+/// Replaces one band row's style and profile references in an existing
+/// profile view's bands table: the application's band edit that gives a
+/// row another band style of its kind or reads other profiles of the
+/// view's alignment. The row is named by its number in the record's
+/// stored order (see
+/// [`ArchEntityData::profile_view_bands`](crate::classes::arch::ArchEntityData::profile_view_bands);
+/// the application's display order, bottom bands first, differs). The
+/// record's other contents stand: its name, style and graph, its rows'
+/// private fields and band ids, and the row order the record keeps (the
+/// application's save form re-orders rows beside such an edit; the bands'
+/// identity, styles and profiles are the same). The row's label group is
+/// not re-laid by this writer: a band restyled in the application re-lays
+/// its group, and the drawing re-lays the labels when it reopens.
+///
+/// Only a view whose record and references are the layout this crate
+/// writes is updated (a view whose graph draws network parts holds more
+/// references). The style must be a band style of the row's kind, and the
+/// profiles profiles of the view's alignment.
+pub fn set_profile_view_band(doc: &mut CadDocument, view: Handle, row: usize, update: &ProfileViewBandUpdate) -> Result<(), DxfError> {
+    let refused = || invalid("not a profile view this crate writes");
+    if update.style.is_some_and(|s| s.value() == 0) {
+        return Err(invalid("a band style is a style of the drawing"));
+    }
+    for p in [update.profile1, update.profile2].into_iter().flatten() {
+        if p.value() == 0 {
+            return Err(invalid("a band reads a profile of the drawing"));
+        }
+    }
+    let a = super::network::arch_entity(doc, view).filter(|a| a.dxf_name == "AECC_PROFILE_VIEW").ok_or_else(refused)?;
+    let (data, start, end) = a.main_stream().ok_or_else(refused)?;
+    let mut refs = a.typed_handles();
+    let rows = super::super::profile::view_band_rows(data, start, end, &refs).ok_or_else(refused)?;
+    if row >= rows.len() {
+        return Err(invalid("the view has no band row of that number"));
+    }
+    let alignment = refs[rows.len() + 3].0;
+    for p in [update.profile1, update.profile2].into_iter().flatten() {
+        let profile = super::network::arch_entity(doc, p).filter(|a| a.dxf_name == "AECC_PROFILE").ok_or_else(|| invalid("not a profile of the drawing"))?;
+        if profile.typed_handles().get(12).map(|r| r.0) != Some(alignment) {
+            return Err(invalid("the band's profile is not a profile of the view's alignment"));
+        }
+    }
+    if let Some(style) = update.style {
+        let kind = |h: u64| object(doc, Handle::new(h)).map(|o| o.dxf_name.clone());
+        let Some(current) = kind(rows[row].style).filter(|d| d.starts_with("AECC_PROFILE_VIEW_") && d.ends_with("_BAND_STYLE")) else {
+            return Err(invalid("the row's kind cannot be established (its style is not a band style)"));
+        };
+        if kind(style.value()).as_deref() != Some(current.as_str()) {
+            return Err(invalid("the band's style is not a band style of the row's kind"));
+        }
+    }
+    let base = refs.len() - 6 - 5 * rows.len();
+    let slot = base + 5 * row;
+    if let Some(s) = update.style {
+        refs[slot].0 = s.value();
+    }
+    if let Some(p) = update.profile1 {
+        refs[slot + 3].0 = p.value();
+    }
+    if let Some(p) = update.profile2 {
+        refs[slot + 4].0 = p.value();
+    }
+    let dxf = a.dxf_name.clone();
+    let strings = a.decode().strings;
+    let common = doc.get_entity(view).ok_or_else(refused)?.common().clone();
+    let bits: Vec<bool> = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
+    put_entity(doc, &dxf, common, |w| bits.iter().for_each(|b| w.write_bit(*b)), Body { refs: refs.into_iter().map(super::network::typed).collect(), strings })?;
+    Ok(())
+}
+
+/// Renames an existing profile view: the typed edit of the name the
+/// record keeps in its two name slots. The view's graph and its title
+/// (a format code of the view style) stand; the drawing's other records
+/// name the view by its handle and do not change.
+pub fn set_profile_view_name(doc: &mut CadDocument, view: Handle, name: &str) -> Result<(), DxfError> {
+    if name.trim().is_empty() {
+        return Err(invalid("a profile view needs a name"));
+    }
+    let refused = || invalid("not a profile view this crate writes");
+    let a = super::network::arch_entity(doc, view).filter(|a| a.dxf_name == "AECC_PROFILE_VIEW").ok_or_else(refused)?;
+    let (data, start, end) = a.main_stream().ok_or_else(refused)?;
+    let mut strings = a.decode().strings;
+    if strings.len() <= 4 || strings[2] != strings[4] {
+        return Err(invalid("the view's name is not in the record's name slots"));
+    }
+    strings[2] = name.to_string();
+    strings[4] = name.to_string();
+    let dxf = a.dxf_name.clone();
+    let common = doc.get_entity(view).ok_or_else(refused)?.common().clone();
+    let bits: Vec<bool> = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
+    let refs: Vec<Ref> = a.typed_handles().into_iter().map(super::network::typed).collect();
+    put_entity(doc, &dxf, common, |w| bits.iter().for_each(|b| w.write_bit(*b)), Body { refs, strings })?;
+    Ok(())
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1074,6 +1184,17 @@ mod tests {
 
     fn entity(doc: &CadDocument, h: Handle) -> ArchEntityData {
         arch(doc, h.value()).cloned().unwrap()
+    }
+
+    /// The class-body bits, typed references and strings of an entity.
+    fn record(doc: &CadDocument, h: Handle) -> (Vec<bool>, Vec<(u64, u8)>, Vec<String>) {
+        let a = entity(doc, h);
+        let mut reader = crate::classes::arch::decode::open_entity(&a).unwrap();
+        let start = usize::try_from(reader.position_in_bits()).unwrap();
+        let len = usize::try_from(reader.main_remaining_bits()).unwrap();
+        let data = a.raw_dwg_data.as_deref().unwrap();
+        let bits: Vec<bool> = (start..start + len).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
+        (bits, a.typed_handles(), a.decode().strings)
     }
 
     fn round_trip(doc: &CadDocument, tag: &str) -> CadDocument {
@@ -1322,4 +1443,251 @@ mod tests {
         let fb = entity(&back, b).profile_view_frame().unwrap();
         assert_eq!((fb.origin, fb.station_min, fb.station_max, fb.elevation_min, fb.elevation_max), (v(400.0, -200.0), -20.0, 320.0, -5.5, 30.25));
     }
+
+    /// A view with bands reads its rows back: the typed members of each
+    /// row, its band style and the profiles it reads, in the record's
+    /// stored row order.
+    #[test]
+    fn band_rows_read_back_the_view_bands() {
+        use super::super::bands::{BandKind, BandStagger, ProfileViewBand};
+        let v = Vector2::new;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let al = crate::classes::civil::add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(100.0, 0.0)], None).unwrap();
+        let p = crate::classes::civil::add_profile(&mut doc, al, "P1", &[v(0.0, 10.0), v(50.0, 20.0), v(100.0, 15.0)], &[0.0], None).unwrap();
+        let mut shown = ProfileViewBand::new(BandKind::ProfileData);
+        shown.top = true;
+        let mut hidden = ProfileViewBand::new(BandKind::VerticalGeometry);
+        hidden.show_labels = false;
+        hidden.stagger = BandStagger::Right;
+        let view = add_profile_view_with_bands(&mut doc, al, "PV", v(0.0, -100.0), None, &[hidden, shown], None).unwrap();
+        let rows = entity(&doc, view).profile_view_bands().unwrap();
+        assert_eq!(rows.len(), 2);
+        // The stored row order is the create order: the vertical geometry
+        // band first, the profile data band above the view second.
+        assert!(!rows[0].top && rows[1].top);
+        assert!(!rows[0].show_labels && rows[0].stagger == 2);
+        assert!(rows[1].show_labels && rows[1].label_at_start && rows[1].label_at_end);
+        for row in &rows {
+            assert_eq!(row.profile1, p.value());
+            assert_eq!(row.profile2, p.value());
+            assert!(row.style != 0);
+            assert_eq!(row.weeding, 100.0);
+        }
+        // A view without bands reads no rows; an entity of another class
+        // reads none.
+        let view2 = add_profile_view(&mut doc, al, "PV2", v(0.0, -300.0), None).unwrap();
+        assert!(entity(&doc, view2).profile_view_bands().unwrap().is_empty());
+        assert!(entity(&doc, al).profile_view_bands().is_none());
+    }
+
+    /// A band row update changes the row's style and profile references
+    /// and nothing else: the record's bits stand, the other rows and the
+    /// view's other references stand, and the update survives a file
+    /// roundtrip.
+    #[test]
+    fn a_band_row_updates_its_style_and_profiles_in_place() {
+        use super::super::bands::{BandKind, ProfileViewBand};
+        let v = Vector2::new;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let al = crate::classes::civil::add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(100.0, 0.0)], None).unwrap();
+        let p1 = crate::classes::civil::add_profile(&mut doc, al, "P1", &[v(0.0, 10.0), v(50.0, 20.0), v(100.0, 15.0)], &[0.0], None).unwrap();
+        let p2 = crate::classes::civil::add_profile(&mut doc, al, "P2", &[v(0.0, 12.0), v(100.0, 18.0)], &[], None).unwrap();
+        let bands = [ProfileViewBand::new(BandKind::ProfileData), ProfileViewBand::new(BandKind::HorizontalGeometry)];
+        let view = add_profile_view_with_bands(&mut doc, al, "PV", v(0.0, -100.0), None, &bands, None).unwrap();
+        // A second data band style of the drawing (the default set writes
+        // two; the style tree lists the first).
+        let first = entity(&doc, view).profile_view_bands().unwrap()[0].style;
+        let other = Handle::new(doc.objects.iter().find_map(|(h, o)| match o {
+            crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_PROFILE_VIEW_DATA_BAND_STYLE" && h.value() != first => Some(h.value()),
+            _ => None,
+        }).expect("the drawing has a second data band style"));
+        let before = record(&doc, view);
+        let rows = entity(&doc, view).profile_view_bands().unwrap();
+        assert_ne!(rows[0].style, other.value());
+        set_profile_view_band(&mut doc, view, 0, &ProfileViewBandUpdate { style: Some(other), profile1: Some(p2), profile2: None }).unwrap();
+        let after = entity(&doc, view).profile_view_bands().unwrap();
+        assert_eq!(after[0].style, other.value());
+        assert_eq!(after[0].profile1, p2.value());
+        assert_eq!(after[0].profile2, p1.value());
+        assert_eq!(&after[1], &rows[1]);
+        // The record's class body is untouched: only references changed.
+        let after_record = record(&doc, view);
+        assert_eq!(after_record.0, before.0);
+        assert_eq!(after_record.2, before.2);
+        assert_ne!(after_record.1, before.1);
+        // The update survives a file roundtrip.
+        let back = round_trip(&doc, "band-update");
+        let rows = entity(&back, view).profile_view_bands().unwrap();
+        assert_eq!(rows[0].style, other.value());
+        assert_eq!(rows[0].profile1, p2.value());
+    }
+
+    #[test]
+    fn band_row_updates_refuse_out_of_form_inputs() {
+        use super::super::bands::{BandKind, ProfileViewBand};
+        let v = Vector2::new;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let al = crate::classes::civil::add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(100.0, 0.0)], None).unwrap();
+        let al2 = crate::classes::civil::add_alignment(&mut doc, "AL2", &[v(0.0, 500.0), v(600.0, 500.0)], None).unwrap();
+        crate::classes::civil::add_profile(&mut doc, al, "P1", &[v(0.0, 10.0), v(100.0, 15.0)], &[], None).unwrap();
+        let p2 = crate::classes::civil::add_profile(&mut doc, al2, "Q1", &[v(0.0, 10.0), v(100.0, 15.0)], &[], None).unwrap();
+        let view = add_profile_view_with_bands(&mut doc, al, "PV", v(0.0, -100.0), None, &[ProfileViewBand::new(BandKind::ProfileData)], None).unwrap();
+        let styles = read_node(&doc, Handle::new(read_node(&doc, root_node(&doc, KEY_STYLES).unwrap()).unwrap().children.iter().find(|c| c.0 == super::super::band_styles::KEY_VERTICAL_GEOMETRY_BANDS).unwrap().1)).unwrap();
+        let geometry_style = Handle::new(styles.children[0].1);
+        assert!(set_profile_view_band(&mut doc, al, 0, &ProfileViewBandUpdate::default()).is_err());
+        assert!(set_profile_view_band(&mut doc, view, 1, &ProfileViewBandUpdate::default()).is_err());
+        // A vertical geometry band style is not a data band style.
+        assert!(set_profile_view_band(&mut doc, view, 0, &ProfileViewBandUpdate { style: Some(geometry_style), ..Default::default() }).is_err());
+        // A profile of another alignment is refused; so is a non-profile.
+        assert!(set_profile_view_band(&mut doc, view, 0, &ProfileViewBandUpdate { profile1: Some(p2), ..Default::default() }).is_err());
+        assert!(set_profile_view_band(&mut doc, view, 0, &ProfileViewBandUpdate { profile1: Some(al), ..Default::default() }).is_err());
+        assert!(set_profile_view_band(&mut doc, view, 0, &ProfileViewBandUpdate { style: Some(Handle::new(0)), ..Default::default() }).is_err());
+        // A refused update leaves every reference as it was.
+        let rows = entity(&doc, view).profile_view_bands().unwrap();
+        assert!(set_profile_view_band(&mut doc, view, 0, &ProfileViewBandUpdate { profile1: Some(p2), profile2: Some(p2), ..Default::default() }).is_err());
+        assert_eq!(entity(&doc, view).profile_view_bands().unwrap(), rows);
+        // The rename writer refuses other classes and empty names.
+        assert!(set_profile_view_name(&mut doc, al, "X").is_err());
+        assert!(set_profile_view_name(&mut doc, view, " ").is_err());
+    }
+
+    /// A zero-change update rewrites the record bit for bit, straight and
+    /// through a file roundtrip; so does a rename to the same name.
+    #[test]
+    fn a_zero_change_update_rewrites_the_record_bit_for_bit() {
+        use super::super::bands::{BandKind, ProfileViewBand};
+        let v = Vector2::new;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let al = crate::classes::civil::add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(100.0, 0.0)], None).unwrap();
+        crate::classes::civil::add_profile(&mut doc, al, "P1", &[v(0.0, 10.0), v(100.0, 15.0)], &[], None).unwrap();
+        let view = add_profile_view_with_bands(&mut doc, al, "PV", v(0.0, -100.0), None, &[ProfileViewBand::new(BandKind::ProfileData)], None).unwrap();
+        let before = record(&doc, view);
+        set_profile_view_band(&mut doc, view, 0, &ProfileViewBandUpdate::default()).unwrap();
+        assert_eq!(record(&doc, view), before);
+        set_profile_view_name(&mut doc, view, "PV").unwrap();
+        assert_eq!(record(&doc, view), before);
+        let back = round_trip(&doc, "zero-change");
+        assert_eq!(record(&back, view), before);
+    }
+
+    /// Renaming a view changes its two name slots and nothing else.
+    #[test]
+    fn renaming_a_view_changes_its_name_slots() {
+        let v = Vector2::new;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let al = crate::classes::civil::add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(100.0, 0.0)], None).unwrap();
+        crate::classes::civil::add_profile(&mut doc, al, "P1", &[v(0.0, 10.0), v(100.0, 15.0)], &[], None).unwrap();
+        let view = add_profile_view(&mut doc, al, "PV - (1)", v(0.0, -100.0), None).unwrap();
+        set_profile_view_name(&mut doc, view, "PV - (2)").unwrap();
+        let strings = entity(&doc, view).decode().strings;
+        assert_eq!(strings[2], "PV - (2)");
+        assert_eq!(strings[4], "PV - (2)");
+        let back = round_trip(&doc, "rename");
+        assert_eq!(entity(&back, view).decode().strings[2], "PV - (2)");
+        let frame = entity(&back, view).profile_view_frame().unwrap();
+        assert_eq!(frame.origin, v(0.0, -100.0));
+    }
+
+    /// The captured application stages (env `PVBANDS_DIR`; no capture byte
+    /// ships in the tree): every stage's view decodes its band rows and a
+    /// zero-change update re-encodes the record bit for bit, straight and
+    /// through a file roundtrip.
+    #[test]
+    fn pvbands_the_captured_views_decode_and_reencode_bit_for_bit() {
+        let Some(dir) = std::env::var_os("PVBANDS_DIR") else { return };
+        for stage in ["stage0", "stage_a", "stage_b", "stage_c", "stage_d", "stage_e"] {
+            let path = std::path::Path::new(&dir).join(format!("{stage}.dwg"));
+            let mut doc = DwgReader::from_file(&path).unwrap().read().unwrap();
+            let view = doc.entities().find_map(|e| match e {
+                EntityType::Extended(x) => match &x.data {
+                    ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PROFILE_VIEW" => Some(x.common.handle),
+                    _ => None,
+                },
+                _ => None,
+            }).unwrap_or_else(|| panic!("{stage}: no profile view"));
+            let rows = entity(&doc, view).profile_view_bands().unwrap_or_else(|| panic!("{stage}: rows unreadable"));
+            assert!(!rows.is_empty(), "{stage}");
+            let before = record(&doc, view);
+            let name = entity(&doc, view).decode().strings[2].clone();
+            for r in 0..rows.len() {
+                set_profile_view_band(&mut doc, view, r, &ProfileViewBandUpdate::default()).unwrap();
+            }
+            set_profile_view_name(&mut doc, view, &name).unwrap();
+            assert_eq!(record(&doc, view), before, "{stage}");
+            let back = round_trip(&doc, stage);
+            assert_eq!(record(&back, view), before, "{stage}");
+            assert_eq!(entity(&back, view).profile_view_bands().unwrap(), rows, "{stage}");
+        }
+    }
+
+    /// The captured single edits (see the lane runlog): an update with the
+    /// application's typed inputs gives, per band id, the application's
+    /// edited row — the application's save form re-orders the record's
+    /// private rows beside the edit, this writer keeps the record's own
+    /// order.
+    #[test]
+    fn pvbands_a_band_update_equals_the_application_s_edited_row() {
+        let Some(dir) = std::env::var_os("PVBANDS_DIR") else { return };
+        let dir = std::path::PathBuf::from(dir);
+        let open = |name: &str| DwgReader::from_file(&dir.join(format!("{name}.dwg"))).unwrap().read().unwrap();
+        let view_of = |doc: &CadDocument| doc.entities().find_map(|e| match e {
+            EntityType::Extended(x) => match &x.data {
+                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PROFILE_VIEW" => Some(x.common.handle),
+                _ => None,
+            },
+            _ => None,
+        }).unwrap();
+        // Rows keyed by the record's band id word.
+        let keyed = |doc: &CadDocument, h: Handle| entity(doc, h).profile_view_bands().unwrap().into_iter().map(|r| (r.id, r)).collect::<std::collections::BTreeMap<i32, _>>();
+        // stage_d → stage_e: the vertical geometry band reads FG. Beside
+        // the edit the application's save form re-saves each row's minor
+        // interval per the view's grid (10 → 5, the "Full Grid" matching)
+        // and clears the label-at flags of the geometry rows they do not
+        // use — members this writer does not claim.
+        let (d, e) = (open("stage_d"), open("stage_e"));
+        let (vd, ve) = (view_of(&d), view_of(&e));
+        let e_rows = keyed(&e, ve);
+        let target = e_rows.values().find(|r| r.id == 5).unwrap();
+        let fg = target.profile1;
+        let mut doc = d;
+        let before = keyed(&doc, vd);
+        set_profile_view_band(&mut doc, vd, 0, &ProfileViewBandUpdate { profile1: Some(Handle::new(fg)), profile2: Some(Handle::new(fg)), ..Default::default() }).unwrap();
+        // The updated record: the edited row's profiles equal the
+        // application's, per band id; the other rows' stand.
+        let after = keyed(&doc, vd);
+        assert_eq!(after.len(), before.len());
+        for (id, row) in &after {
+            let app = e_rows.get(id).unwrap();
+            if *id == 5 {
+                assert_eq!((row.style, row.profile1, row.profile2), (app.style, app.profile1, app.profile2), "stage_e edited row");
+            } else {
+                assert_eq!((row.style, row.profile1, row.profile2), (before[id].style, before[id].profile1, before[id].profile2), "stage_e untouched row {id}");
+            }
+            assert_eq!((row.top, row.show_labels, row.gap, row.weeding, row.stagger, row.stagger_height, row.major_interval), (app.top, app.show_labels, app.gap, app.weeding, app.stagger, app.stagger_height, app.major_interval), "stage_e row {id}");
+        }
+        assert_eq!(record(&doc, vd).2, record(&e, ve).2, "stage_e strings");
+        // stage_a → stage_b: the bottom band takes the "Stations" style.
+        let (a, b) = (open("stage_a"), open("stage_b"));
+        let (va, vb) = (view_of(&a), view_of(&b));
+        let stations = keyed(&b, vb).get(&1).unwrap().style;
+        let mut doc = a;
+        let before = keyed(&doc, va);
+        // stage_a's stored row order: the profile data band first (its id
+        // word is 1).
+        set_profile_view_band(&mut doc, va, 0, &ProfileViewBandUpdate { style: Some(Handle::new(stations)), ..Default::default() }).unwrap();
+        let after = keyed(&doc, va);
+        for (id, row) in &after {
+            if *id == 1 {
+                assert_eq!(row, keyed(&b, vb).get(id).unwrap(), "stage_b edited row");
+            } else {
+                assert_eq!(row, &before[id], "stage_b untouched row {id}");
+            }
+        }
+    }
+
 }

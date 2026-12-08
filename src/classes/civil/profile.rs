@@ -1539,6 +1539,111 @@ pub(super) fn view_frame_stored(data: &[u8], start: usize, end: usize) -> Option
     view_frame_fields(data, start, end)
 }
 
+/// One band row of a profile view's bands table, read field by field (see
+/// [`view_frame_fields`]): the row's typed members and its band id word.
+/// The run and the two id lists the record keeps beside them are the
+/// application's save state and are not read.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct ProfileViewBandRow {
+    /// Above the view (the flags word's below-view bit is its negation).
+    pub top: bool,
+    pub label_at_start: bool,
+    pub label_at_end: bool,
+    pub show_labels: bool,
+    /// Gap between the view (or the band before) and the band.
+    pub gap: f64,
+    pub weeding: f64,
+    /// 0 none, 1 both, 2 right, 3 left.
+    pub stagger: i32,
+    pub stagger_height: f64,
+    /// The record's band id word (1, 2, … at creation; the application
+    /// allocates new ids when it rebuilds rows).
+    pub id: i32,
+    /// The stored label intervals (the band style's, or the view grid's
+    /// where the application saved a grid-matched view).
+    pub major_interval: f64,
+    pub minor_interval: f64,
+    /// The row's band style, and the profiles it reads (hard and soft
+    /// references of the view, one row per band in the record's row
+    /// order).
+    pub style: u64,
+    pub profile1: u64,
+    pub profile2: u64,
+}
+
+/// The band rows of a view record, in the record's stored order, with
+/// each row's style and profile references from the view's typed
+/// references: `nb` x (the band's label group), soft 0, hard-owner 0, the
+/// view style, the alignment, `np` x (profile, profile style, hard 0),
+/// `nb` x (band style, data source, alignment, profile1, profile2), then
+/// six null tail references. `None` outside the record grammar or where
+/// the references are not this layout (a view whose graph draws network
+/// parts holds more).
+pub(super) fn view_band_rows(data: &[u8], start: usize, end: usize, refs: &[(u64, u8)]) -> Option<Vec<ProfileViewBandRow>> {
+    let mut b = Bits::new(data, start, end);
+    graph_head(&mut b)?;
+    let origin = |b: &mut Bits| -> Option<Vector2> {
+        let p = Vector2::new(b.bit_double()?, b.bit_double()?);
+        (p.x.is_finite() && p.y.is_finite() && b.bit_double()? == 0.0).then_some(p)
+    };
+    origin(&mut b)?;
+    for _ in 0..10 {
+        b.bit_double()?;
+    }
+    let items = usize::from(b.bits_value(8)?);
+    b.pos += 5 * items;
+    let count = usize::try_from(b.bit_long()?).ok()?;
+    let mut rows = Vec::new();
+    for _ in 0..count {
+        let gap = b.bit_double()?;
+        let flags = u32::try_from(b.bit_long()?).ok()?;
+        let weeding = b.bit_double()?;
+        let stagger = b.bit_long()?;
+        let height = b.bit_double()?;
+        b.pos += 258;
+        for _ in 0..2 {
+            for _ in 0..b.bit_long()? {
+                b.bit_long()?;
+            }
+        }
+        let id = b.bit_long()?;
+        let major = b.bit_double()?;
+        let minor = b.bit_double()?;
+        rows.push((gap, flags, weeding, stagger, height, id, major, minor));
+    }
+    let nb = count;
+    let rest = refs.len().checked_sub(10 + 6 * nb)?;
+    (rest % 3 == 0).then_some(())?;
+    let tail = refs.get(refs.len() - 6..)?;
+    for (r, kind) in tail.iter().zip([5u8, 5, 5, 5, 4, 5]) {
+        (r.1 == kind && r.0 == 0).then_some(())?;
+    }
+    let alignment = refs.get(nb + 3)?.0;
+    let base = refs.len() - 6 - 5 * nb;
+    rows.into_iter().enumerate().map(|(i, r)| {
+        let row = refs.get(base + 5 * i..base + 5 * i + 5)?;
+        (row[2].0 == alignment).then_some(())?;
+        Some(ProfileViewBandRow {
+            top: r.1 & 1 == 0,
+            label_at_start: r.1 & 0x10 != 0,
+            label_at_end: r.1 & 0x20 != 0,
+            show_labels: r.1 & 0x100 != 0,
+            gap: r.0,
+            weeding: r.2,
+            stagger: r.3,
+            stagger_height: r.4,
+            id: r.5,
+            major_interval: r.6,
+            minor_interval: r.7,
+            style: row[0].0,
+            profile1: row[3].0,
+            profile2: row[4].0,
+        })
+    }).collect()
+}
+
+
 /// Profile Locking settings of a profile, from the
 /// `AECC_NOTIFICATIONINFOS` object it owns.
 #[derive(Debug, Clone, PartialEq, Eq)]
