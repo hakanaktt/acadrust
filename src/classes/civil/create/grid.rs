@@ -536,4 +536,120 @@ mod tests {
         assert_eq!(tin.visible_triangles().count(), 4);
         assert!(tin.visible_triangles().flatten().all(|p| (p.z - 5.0).abs() < 1e-9));
     }
+
+    /// A surface of the given counter-clockwise triangles, all drawn.
+    fn from_triangles(doc: &mut CadDocument, name: &str, v: &[Vector3], t: &[[usize; 3]]) -> Handle {
+        super::super::tin::add_tin_surface_from_triangles(doc, name, v, t, &vec![false; t.len()], None).unwrap()
+    }
+
+    /// Cut and fill (both positive) of a volume surface's drawn triangles,
+    /// as Open CAD Studio sums them: each triangle a prism of its depths,
+    /// split along its zero line where they change sign.
+    fn cut_fill(triangles: impl Iterator<Item = [Vector3; 3]>) -> (f64, f64) {
+        let (mut cut, mut fill) = (0.0, 0.0);
+        for [p, q, r] in triangles {
+            let area = ((q.x - p.x) * (r.y - p.y) - (r.x - p.x) * (q.y - p.y)).abs() / 2.0;
+            let d = [p.z, q.z, r.z];
+            let total = area * (d[0] + d[1] + d[2]) / 3.0;
+            let corner = |i: usize| {
+                let (a, b, c) = (d[i], d[(i + 1) % 3], d[(i + 2) % 3]);
+                area * a.powi(3) / (3.0 * (a - b) * (a - c))
+            };
+            let above = match d.iter().filter(|z| **z > 0.0).count() {
+                0 => 0.0,
+                1 => corner(d.iter().position(|z| *z > 0.0).unwrap()),
+                2 => total - corner(d.iter().position(|z| *z <= 0.0).unwrap()),
+                _ => total,
+            };
+            fill += above;
+            cut += above - total;
+        }
+        (cut, fill)
+    }
+
+    /// An L-shaped base (20 x 10 with 10 x 10 on top of its left half) and
+    /// a square comparison from (-5, -5) to (15, 15) overlap in an L of
+    /// 200 m²: 150 below y = 10 and 50 above. Both slope with y alike, and
+    /// the comparison is x - 5 above the base, so the depth is x - 5 and
+    /// the cut and fill are exact: below y = 10, 10 x 12.5 cut (x < 5) and
+    /// 10 x 50 fill; above it, 5 x 12.5 of each.
+    #[test]
+    fn an_l_shaped_overlap_cuts_and_fills_exactly() {
+        let mut doc = drawing();
+        let lb = |x: f64, y: f64| Vector3::new(x, y, 100.0 + 0.1 * y);
+        let l = [(0.0, 0.0), (10.0, 0.0), (20.0, 0.0), (20.0, 10.0), (10.0, 10.0), (10.0, 20.0), (0.0, 20.0), (0.0, 10.0)].map(|(x, y)| lb(x, y));
+        let base = from_triangles(&mut doc, "L", &l, &[[0, 1, 4], [0, 4, 7], [1, 2, 3], [1, 3, 4], [7, 4, 5], [7, 5, 6]]);
+        let sq = |x: f64, y: f64| Vector3::new(x, y, 100.0 + 0.1 * y + x - 5.0);
+        let s = [(-5.0, -5.0), (15.0, -5.0), (15.0, 15.0), (-5.0, 15.0), (3.0, 7.0)].map(|(x, y)| sq(x, y));
+        let comparison = from_triangles(&mut doc, "S", &s, &[[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]]);
+        let h = add_tin_volume_surface(&mut doc, &props("V"), base, comparison, (1.0, 1.0)).unwrap();
+        let tin = arch(&reread(&doc), h).tin_surface().unwrap();
+        let drawn: Vec<_> = tin.visible_triangles().collect();
+        let area: f64 = drawn.iter().map(|[a, b, c]| ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) / 2.0).sum();
+        assert!((area - 200.0).abs() < 1e-6, "overlap area {area}");
+        assert!(drawn.iter().flatten().all(|p| (p.z - (p.x - 5.0)).abs() < 1e-6), "a depth is not comparison - base");
+        let (cut, fill) = cut_fill(drawn.into_iter());
+        assert!((cut - 187.5).abs() < 1e-6, "cut {cut}");
+        assert!((fill - 562.5).abs() < 1e-6, "fill {fill}");
+    }
+
+    /// Surfaces that only touch along an edge do not overlap: refused, for
+    /// both kinds of volume surface.
+    #[test]
+    fn surfaces_touching_along_an_edge_do_not_overlap() {
+        let mut doc = drawing();
+        let sq = |x0: f64| [(x0, 0.0), (x0 + 10.0, 0.0), (x0 + 10.0, 10.0), (x0, 10.0)].map(|(x, y)| Vector3::new(x, y, 1.0));
+        let a = from_triangles(&mut doc, "A", &sq(0.0), &[[0, 1, 2], [0, 2, 3]]);
+        let b = from_triangles(&mut doc, "B", &sq(10.0), &[[0, 1, 2], [0, 2, 3]]);
+        let started = std::time::Instant::now();
+        assert!(add_tin_volume_surface(&mut doc, &props("V"), a, b, (1.0, 1.0)).is_err());
+        assert!(add_grid_volume_surface(&mut doc, &props("G"), a, b, Vector2::new(1.0, 1.0), 0.0, (1.0, 1.0)).is_err());
+        assert!(started.elapsed().as_secs_f64() < 1.0);
+    }
+
+    /// A grid of `n` x `n` points `step` apart, turned by `angle` about
+    /// `at`, as two triangles per cell.
+    fn synthetic(n: usize, step: f64, angle: f64, at: (f64, f64), z: impl Fn(f64, f64) -> f64) -> (Vec<Vector3>, Vec<[usize; 3]>) {
+        let (s, c) = angle.sin_cos();
+        let mut v = Vec::with_capacity(n * n);
+        for j in 0..n {
+            for i in 0..n {
+                let (u, w) = (i as f64 * step, j as f64 * step);
+                let (x, y) = (at.0 + u * c - w * s, at.1 + u * s + w * c);
+                v.push(Vector3::new(x, y, z(x, y)));
+            }
+        }
+        let mut t = Vec::with_capacity(2 * (n - 1) * (n - 1));
+        for j in 0..n - 1 {
+            for i in 0..n - 1 {
+                let k = j * n + i;
+                t.push([k, k + 1, k + n + 1]);
+                t.push([k, k + n + 1, k + n]);
+            }
+        }
+        (v, t)
+    }
+
+    /// Two surfaces of about 100,000 triangles each, one turned against the
+    /// other, give their volume surfaces in seconds.
+    #[test]
+    fn large_volume_surfaces_take_seconds() {
+        let mut doc = drawing();
+        let (v, t) = synthetic(225, 1.0, 0.0, (500_000.0, 7_000_000.0), |x, y| 20.0 + 0.01 * x.sin() * 30.0 + 0.2 * (y * 0.13).cos());
+        let base = from_triangles(&mut doc, "B", &v, &t);
+        let (v, t) = synthetic(215, 1.05, 0.3, (500_040.0, 6_999_980.0), |x, y| 20.5 + 0.3 * (x * 0.07).sin() * (y * 0.05).cos());
+        let comparison = from_triangles(&mut doc, "C", &v, &t);
+        let started = std::time::Instant::now();
+        let h = add_tin_volume_surface(&mut doc, &props("V"), base, comparison, (1.0, 1.0)).unwrap();
+        let tin_time = started.elapsed().as_secs_f64();
+        assert!(arch(&doc, h).tin_surface().unwrap().visible_triangles().count() > 100_000);
+        let started = std::time::Instant::now();
+        add_grid_volume_surface(&mut doc, &props("G"), base, comparison, Vector2::new(1.0, 1.0), 0.0, (1.0, 1.0)).unwrap();
+        let grid_time = started.elapsed().as_secs_f64();
+        assert!(tin_time < LARGE_SECONDS && grid_time < LARGE_SECONDS, "TIN volume {tin_time:.1} s, grid volume {grid_time:.1} s");
+    }
+
+    /// The timing guard's limit: an unoptimised test build is several times
+    /// slower than a release build.
+    const LARGE_SECONDS: f64 = if cfg!(debug_assertions) { 30.0 } else { 5.0 };
 }
