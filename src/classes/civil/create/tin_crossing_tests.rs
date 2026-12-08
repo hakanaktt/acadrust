@@ -1,9 +1,9 @@
-use super::orient;
+use super::{build, orient};
 use crate::classes::civil::create::{add_feature_line, add_site, tin::rebuild};
 use crate::classes::civil::{
     TinBreaklineType, TinCrossingElevation, TinDefinition, TinLines, TinOperation,
 };
-use crate::types::Vector3;
+use crate::types::{Vector2, Vector3};
 use crate::CadDocument;
 
 // Civil 3D 2027 FindElevationAtXY at the generated crossing in #1020.
@@ -275,4 +275,31 @@ fn expanding_point_operation_crossings_match_civil() {
         mismatches.len(),
         mismatches.join("\n")
     );
+}
+
+#[test]
+fn move_vertex_expands_bounds_before_a_later_point_operation() {
+    let point = Vector3::new;
+    let from = point(0.0, 0.0, 1.0);
+    let to = point(200.0, 0.0, from.z);
+    let (tin, _) = build(&[
+        definition(
+            TinOperation::AddPoints(vec![from, point(5.0, 5.0, 2.0), point(0.0, 10.0, 3.0)]),
+            Vec::new(),
+        ),
+        definition(
+            TinOperation::MoveVertex {
+                from: Vector2::new(from.x, from.y),
+                to: Vector2::new(to.x, to.y),
+            },
+            Vec::new(),
+        ),
+        definition(
+            TinOperation::AddPoints(vec![point(300.0, 0.0, 4.0)]),
+            Vec::new(),
+        ),
+    ])
+    .unwrap();
+    assert!(tin.vertices[4..].contains(&to));
+    assert!(!tin.vertices[4..].contains(&from));
 }

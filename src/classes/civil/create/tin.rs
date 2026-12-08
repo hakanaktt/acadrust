@@ -11,7 +11,7 @@ use crate::types::{Handle, Vector2, Vector3};
 use crate::CadDocument;
 
 /// How far the four bounding corners lie outside the points' extents.
-const CORNER_MARGIN: f64 = 100.0;
+pub(super) const CORNER_MARGIN: f64 = 100.0;
 /// Flags of a bounding corner and of a surface point.
 const CORNER: u32 = 0x8440;
 const POINT: u32 = 0x80;
@@ -53,7 +53,17 @@ pub(super) fn triangulate_in(extent: &[Vector3], points: &[Vector3]) -> Triangul
         let near = extent.iter().min_by(|a, b| ((a.x - x).powi(2) + (a.y - y).powi(2)).total_cmp(&((b.x - x).powi(2) + (b.y - y).powi(2)))).unwrap();
         Vector3::new(x, y, near.z)
     };
-    let mut vertices = vec![corner(lo.x - m, lo.y - m), corner(hi.x + m, lo.y - m), corner(hi.x + m, hi.y + m), corner(lo.x - m, hi.y + m)];
+    let corners = [
+        corner(lo.x - m, lo.y - m),
+        corner(hi.x + m, lo.y - m),
+        corner(hi.x + m, hi.y + m),
+        corner(lo.x - m, hi.y + m),
+    ];
+    triangulate_with_corners(corners, points)
+}
+
+pub(super) fn triangulate_with_corners(corners: [Vector3; 4], points: &[Vector3]) -> Triangulation {
+    let mut vertices = corners.to_vec();
     let mut triangles: Vec<[usize; 3]> = vec![[0, 1, 2], [0, 2, 3]];
     // The triangle on the left of each directed edge.
     let mut by_edge: std::collections::HashMap<(usize, usize), usize> = std::collections::HashMap::new();
