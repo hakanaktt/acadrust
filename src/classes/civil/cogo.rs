@@ -30,13 +30,19 @@
 //!   slot 8: BL e, e × { BL number, BL k, k × { BL component, 3BD offset } },
 //!   the point's dragged label: each offset is the label's from the point
 //!   (component 63 in every sample)
+//!   slot 9: BL e, e × { BL number, BL k, k × BL justification }, the
+//!   point's label text component overrides (see
+//!   [`CogoPoint::label_text_overrides`]); each takes one handle and one
+//!   text
 //!   slot 12: BL e, e × { BL number, BL attachment }, the point's own leader
 //!   attachment (0 to the point)
-//! handles: n × point style, m × label style, the AeccDbCogoPoint class node
+//! handles: n × point style, m × label style, the AeccDbCogoPoint class node,
+//!          then the overridden text component of each slot 9 override
 //! strings: "", the description formats in list order, the names of
 //!          the j points, the same names again, the raw description of each
 //!          of the k points in order, then for each slot entry its
-//!          property's key text and its text values
+//!          property's key text and its text values, then the text of each
+//!          slot 9 override
 //! ```
 //!
 //! The description formats list holds only the points a description key
@@ -125,13 +131,31 @@ pub struct CogoPoint {
     /// point's `0x0420`: `0x0010` locked, `0x0020` label hidden, `0x0400`
     /// tool tip off, `0x1000` leader hidden, `0x2000` leader tail hidden;
     /// `0x0001` the application sets on its points, `0x0200` points a
-    /// survey created.
+    /// survey created; `0x0800` label pinned.
     pub marker_flags: u16,
     /// A dragged label: (component, offset of the label from the point).
+    /// For a pinned label (`marker_flags` `0x0800`) the three doubles are
+    /// the label's location in the drawing, not an offset.
     pub label_offsets: Vec<(i32, Vector3)>,
     /// The point's own leader attachment (0 to the point), `None` when it
     /// takes its marker style's.
     pub leader_attachment: Option<i32>,
+    /// The point's label text component overrides.
+    pub label_text_overrides: Vec<LabelTextOverride>,
+}
+
+/// One overridden text component of a point's label.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct LabelTextOverride {
+    /// The label style's text component (`AECC_LABEL_TEXT_STYLE`).
+    pub component: u64,
+    /// The component's justification (Left 4, Center 5, Right 6), stored
+    /// with a text override too.
+    pub justification: i32,
+    /// The override text; empty when only the justification is
+    /// overridden.
+    pub text: String,
 }
 
 /// A point's own marker scale and rotations; `None` takes the default
@@ -152,6 +176,8 @@ pub(super) const OVERRIDE_SLOTS: [usize; 4] = [1, 2, 3, 11];
 /// Slots of the database holding [`CogoPoint::label_offsets`] and
 /// [`CogoPoint::leader_attachment`].
 pub(super) const LABEL_OFFSET_SLOT: usize = 8;
+/// Slot of the database holding [`CogoPoint::label_text_overrides`].
+pub(super) const LABEL_TEXT_SLOT: usize = 9;
 pub(super) const LEADER_SLOT: usize = 12;
 
 /// An unchanged point's marker word.
@@ -354,7 +380,7 @@ pub(super) fn entity_number(data: &[u8], start: usize, end: usize) -> Option<u32
 
 /// The marker word bits seen (see [`CogoPoint::marker_flags`]); the
 /// record's layout does not change with them.
-const RECORD_MARKER_BITS: u16 = 0x3631;
+const RECORD_MARKER_BITS: u16 = 0x3E31;
 
 /// Number, position and marker flags of a point record.
 fn record(bits: &mut Bits) -> Option<(u32, Vector3, u16)> {
@@ -391,6 +417,8 @@ struct PointDatabase {
     label_offsets: Vec<(u32, Vec<(i32, Vector3)>)>,
     /// Slot 12: (number, leader attachment).
     leaders: Vec<(u32, i32)>,
+    /// Slot 9: (number, justification of each overridden component).
+    label_texts: Vec<(u32, Vec<i32>)>,
 }
 
 /// `BL k, k × { BL number, BL text tag }`: the numbers and tags.
@@ -445,6 +473,7 @@ fn database(bits: &mut Bits) -> Option<PointDatabase> {
     let mut overrides = Vec::new();
     let mut label_offsets = Vec::new();
     let mut leaders = Vec::new();
+    let mut label_texts = Vec::new();
     for slot in 0..13 {
         if slot == LABEL_OFFSET_SLOT {
             for _ in 0..bits.bit_long()? {
@@ -454,6 +483,15 @@ fn database(bits: &mut Bits) -> Option<PointDatabase> {
                     .map(|_| Some((bits.bit_long()?, Vector3::new(bits.bit_double()?, bits.bit_double()?, bits.bit_double()?))))
                     .collect::<Option<Vec<_>>>()?;
                 label_offsets.push((number, list));
+            }
+            continue;
+        }
+        if slot == LABEL_TEXT_SLOT {
+            for _ in 0..bits.bit_long()? {
+                let number = u32::try_from(bits.bit_long()?).ok()?;
+                let k = usize::try_from(bits.bit_long()?).ok().filter(|k| *k <= bits.remaining() / 2)?;
+                let list = (0..k).map(|_| bits.bit_long()).collect::<Option<Vec<_>>>()?;
+                label_texts.push((number, list));
             }
             continue;
         }
@@ -490,7 +528,7 @@ fn database(bits: &mut Bits) -> Option<PointDatabase> {
             values.push((key, list));
         }
     }
-    Some(PointDatabase { records, styled, labelled, tagged_leading, named, again, described, values, overrides, label_offsets, leaders })
+    Some(PointDatabase { records, styled, labelled, tagged_leading, named, again, described, values, overrides, label_offsets, leaders, label_texts })
 }
 
 /// Every point of a point database, in record order. `handles` and
@@ -516,6 +554,17 @@ pub(super) fn points(data: &[u8], start: usize, end: usize, handles: &[u64], str
             }
         }
         values.push((key, entry));
+    }
+    // Slot 9: each override's component (after the class node) and text.
+    let mut components = handles.iter().skip(db.styled.len() + db.labelled.len() + 1);
+    let mut label_texts: Vec<(u32, Vec<LabelTextOverride>)> = Vec::new();
+    for (number, justifications) in &db.label_texts {
+        let mut list = Vec::new();
+        for &justification in justifications {
+            let (Some(&component), Some(text)) = (components.next(), texts.next()) else { return Vec::new() };
+            list.push(LabelTextOverride { component, justification, text });
+        }
+        label_texts.push((*number, list));
     }
     let described_base = 1 + formats + names + again;
     let handle = |list: &[u32], offset: usize, number: u32| {
@@ -543,6 +592,7 @@ pub(super) fn points(data: &[u8], start: usize, end: usize, handles: &[u64], str
             marker_flags,
             label_offsets: db.label_offsets.iter().find(|e| e.0 == number).map(|e| e.1.clone()).unwrap_or_default(),
             leader_attachment: db.leaders.iter().find(|e| e.0 == number).map(|e| e.1),
+            label_text_overrides: label_texts.iter().find(|e| e.0 == number).map(|e| e.1.clone()).unwrap_or_default(),
         })
         .collect()
 }
@@ -900,5 +950,58 @@ mod tests {
         assert!(p(1).label_offsets.is_empty());
         assert_eq!((p(6).leader_attachment, p(11).leader_attachment, p(1).leader_attachment), (Some(0), Some(0), None));
         assert_eq!(p(10).overrides.label_rotation, Some(0.5));
+    }
+
+    fn node(hex: &str, handle_bits: i64) -> crate::classes::arch::ArchObject {
+        let mut node = crate::classes::arch::ArchObject::new("AECC_POINT_NODE", crate::types::Handle::new(0x2A0), crate::types::Handle::new(0x1));
+        node.raw_dwg_data = Some((0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()).collect());
+        node.raw_dwg_handle_bits = handle_bits;
+        node.raw_dwg_version = Some(crate::types::DxfVersion::AC1032);
+        node
+    }
+
+    #[test]
+    fn pinned_labels_and_label_text_overrides_are_read() {
+        // Civil 3D 2026 point nodes (AC1032, issue #1036): point 3's label
+        // is pinned; point 2's "Point Description" component (24BA) has its
+        // text, then only its justification (Right), overridden.
+        let pinned = [
+            "9c01009c382a2f81122a48220200000000004c53a000000000000815e8000000000004828a0202100220200000000006",
+            "053a000000000000815e8000000000005028a0204100220200000000007453a000000000000815e8000000000005828a",
+            "02061006202000000000008542000000000000815e8000000000006028a0208100220880a0481a088220281206825482",
+            "202498580402044a0580402064a8580402084b0580405555204812029f800000000000028800000000000000220481a0",
+            "29f80000000001e54e80000000000022d7a00000000000160a2815520e86009e009c00a800a4009e00980083a2002900",
+            "2080238023802280220020ca00092009c009c008a008800892800248027002700228022001680270027802a001680220",
+            "029002080238023802280220045015062d4892014892014892014892014892e54892e54892e54892e508302b",
+        ]
+        .concat();
+        let points = node(&pinned, 234).cogo_points();
+        assert_eq!(points.iter().map(|p| p.number).collect::<Vec<_>>(), [1, 2, 3, 4]);
+        let p = |n: u32| points.iter().find(|p| p.number == n).unwrap();
+        assert_eq!(p(3).marker_flags & !0x0001, 0x0800);
+        assert_eq!(p(3).label_offsets, vec![(63, Vector3::new(3065.0, 4002.5, 70.75))]);
+        assert_eq!(p(2).label_offsets, vec![(63, Vector3::new(5.0, 2.5, 0.0))]);
+        assert_eq!(p(4).marker_flags & !0x0001, 0);
+        let text = [
+            "9c01009c382a2f81122a48120200000000004c53a000000000000815e8000000000004828a0202100220200000000006",
+            "053a000000000000815e8000000000005028a0204100220480a048120281548120249858040204528580405555480a04",
+            "80a095483a180278027002a002900278026002149800820084008a0098005a00a8008a00b000a8008227802b0029001c",
+            "003800d062d4892014892014892e54892e50830290892ebf",
+        ]
+        .concat();
+        let justification = [
+            "9c01009c382a2f81122a48120200000000004c53a000000000000815e8000000000004828a0202100220200000000006",
+            "053a000000000000815e8000000000005028a0204100220480a048120281548120249858040204530580405555480a04",
+            "80a0d5483a180278027002a002900278026002269800820084008a0098005a009400aa00a600a80092008c0092008600",
+            "8200a80092009e009c015c00d062d4892014892014892e54892e50830290892ebf",
+        ]
+        .concat();
+        for (hex, expected) in [(text, (4, "OVR8")), (justification, (6, ""))] {
+            let points = node(&hex, 166).cogo_points();
+            assert_eq!(points.len(), 2);
+            let p = |n: u32| points.iter().find(|p| p.number == n).unwrap();
+            assert!(p(1).label_text_overrides.is_empty());
+            assert_eq!(p(2).label_text_overrides, vec![LabelTextOverride { component: 0x24BA, justification: expected.0, text: expected.1.into() }]);
+        }
     }
 }

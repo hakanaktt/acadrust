@@ -146,6 +146,8 @@ fn write_database<'a>(doc: &mut CadDocument, handle: Handle, root: Handle, point
     let mut refs: Vec<Ref> = styled.iter().map(|p| hard_pointer(p.style)).collect();
     refs.extend(labelled.iter().map(|p| hard_pointer(p.label_style)));
     refs.push(soft_pointer(class_node));
+    let text_overrides: Vec<&CogoPoint> = points.iter().filter(|p| !p.label_text_overrides.is_empty()).collect();
+    refs.extend(text_overrides.iter().flat_map(|p| &p.label_text_overrides).map(|o| soft_pointer(o.component)));
     let mut strings = vec![String::new()];
     strings.extend(formatted.iter().map(|p| p.description_format.clone().unwrap_or_default()));
     for _ in 0..2 {
@@ -168,6 +170,7 @@ fn write_database<'a>(doc: &mut CadDocument, handle: Handle, root: Handle, point
             _ => None,
         }));
     }
+    strings.extend(text_overrides.iter().flat_map(|p| &p.label_text_overrides).map(|o| o.text.clone()));
     let list = |w: &mut DwgMergedWriter, v: &[&CogoPoint]| {
         w.write_bit_long(v.len() as i32);
         for p in v {
@@ -227,6 +230,17 @@ fn write_database<'a>(doc: &mut CadDocument, handle: Handle, root: Handle, point
                             w.write_bit_double(offset.x);
                             w.write_bit_double(offset.y);
                             w.write_bit_double(offset.z);
+                        }
+                    }
+                    continue;
+                }
+                if k == cogo::LABEL_TEXT_SLOT {
+                    w.write_bit_long(text_overrides.len() as i32);
+                    for p in &text_overrides {
+                        w.write_bit_long(p.number as i32);
+                        w.write_bit_long(p.label_text_overrides.len() as i32);
+                        for o in &p.label_text_overrides {
+                            w.write_bit_long(o.justification);
                         }
                     }
                     continue;
@@ -1088,6 +1102,30 @@ mod tests {
         assert_eq!(back[0].full_description().as_deref(), Some("TREE KEY"));
         let mh = CogoPoint { description: Some("MH1".into()), description_format: Some("MANHOLE $1".into()), ..back[2].clone() };
         assert_eq!(mh.full_description().as_deref(), Some("MANHOLE "));
+    }
+
+    #[test]
+    fn pinned_labels_and_label_text_overrides_survive_a_rewrite() {
+        use crate::classes::civil::LabelTextOverride;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        create_cogo_point(&mut doc, Vector3::new(1.0, 2.0, 3.0), Some("A"), None).unwrap();
+        create_cogo_point(&mut doc, Vector3::new(4.0, 2.0, 3.0), Some("B"), None).unwrap();
+        let mut points = cogo_points(&doc);
+        points[0].marker_flags |= 0x0800;
+        points[0].label_offsets = vec![(63, Vector3::new(6.0, 4.5, 3.0))];
+        let overrides = vec![
+            LabelTextOverride { component: 0x24BA, justification: 4, text: "OVR8".into() },
+            LabelTextOverride { component: 0x24BB, justification: 6, text: String::new() },
+        ];
+        points[1].label_text_overrides = overrides.clone();
+        store_points(&mut doc, &points).unwrap();
+        let back = cogo_points(&round_trip(&doc));
+        assert_eq!(back.len(), 2);
+        assert_eq!(back[0].marker_flags & 0x0800, 0x0800);
+        assert_eq!(back[0].label_offsets, points[0].label_offsets);
+        assert_eq!(back[1].label_text_overrides, overrides);
+        assert_eq!(back[1].description.as_deref(), Some("B"));
     }
 
     #[test]
