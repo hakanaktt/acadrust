@@ -19,7 +19,12 @@ use super::tin::add_tin_surface_from_triangles;
 use crate::error::DxfError;
 use crate::types::{Handle, Vector3};
 use crate::CadDocument;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::VecDeque;
+
+// The cut's maps hash with foldhash at a fixed seed: fast, and the same
+// order every run.
+type HashMap<K, V> = std::collections::HashMap<K, V, foldhash::fast::FixedState>;
+type HashSet<K> = std::collections::HashSet<K, foldhash::fast::FixedState>;
 
 /// Which elevation a merge keeps where surfaces overlap.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,7 +72,7 @@ pub fn add_tin_surface_merged(doc: &mut CadDocument, name: &str, surfaces: &[Han
     if surfaces.len() < 2 {
         return Err(invalid("a merge needs two or more surfaces"));
     }
-    let mut seen = HashSet::new();
+    let mut seen = HashSet::default();
     if !surfaces.iter().all(|h| seen.insert(*h)) {
         return Err(invalid("a merge source is given twice"));
     }
@@ -109,22 +114,74 @@ pub(super) fn metres_per_unit(doc: &CadDocument) -> f64 {
 /// it: its points, counter-clockwise triangles and hidden flags (hidden
 /// where no source is), ready for [`add_tin_surface_from_triangles`].
 pub(super) fn overlay(sources: &[Vec<[Vector3; 3]>], keep: MergeKeep, unit: f64) -> Result<(Vec<Vector3>, Vec<[usize; 3]>, Vec<bool>), DxfError> {
-    // The cut is in metres.
-    let sources: Vec<Vec<[Vector3; 3]>> = sources.iter().map(|s| s.iter().map(|t| t.map(|p| Vector3::new(p.x * unit, p.y * unit, p.z))).collect()).collect();
-    // Everything is cut on the grid, local to the sources' lowest corner
-    // (itself on the grid, so a grid point plus the origin is a float).
-    let (ox, oy) = sources.iter().flatten().flatten().fold((f64::INFINITY, f64::INFINITY), |(x, y), p| (x.min(p.x), y.min(p.y)));
-    let origin = ((ox / GRID).floor() * GRID, (oy / GRID).floor() * GRID);
-    if !sources.iter().flatten().flatten().all(|p| (p.x - origin.0) / GRID < EXTENT && (p.y - origin.1) / GRID < EXTENT) {
-        return Err(invalid("the merge sources are spread over more than 65 km"));
-    }
-    let sources: Vec<Source> = sources.iter().map(|s| Source::new(s, origin)).collect();
+    let (sources, origin) = on_grid(sources, unit)?;
     let (points, z, triangles, hidden) = merge(&sources, keep)?;
     if hidden.iter().all(|h| *h) {
         return Err(invalid("the merged surface has no triangles"));
     }
-    let vertices: Vec<Vector3> = points.iter().zip(&z).map(|(p, z)| Vector3::new((p.0 as f64 * GRID + origin.0) / unit, (p.1 as f64 * GRID + origin.1) / unit, *z)).collect();
-    Ok((vertices, triangles, hidden))
+    Ok((drawing_points(&points, &z, origin, unit), triangles, hidden))
+}
+
+/// The overlay of a volume surface's `base` and `comparison` (each one's
+/// drawn triangles, in drawing units of `unit` metres): its points, at the
+/// comparison's elevation minus the base's, its counter-clockwise
+/// triangles, and their hidden flags (hidden where either surface is
+/// missing). The surfaces are cut along all their edges as a merge cuts
+/// them, and each triangle knows the triangle of each surface it lies in
+/// from the walk across the cut, not from a point tested near an edge; so
+/// on each triangle the depth is one plane, and a prism of its corners'
+/// depths is its exact volume. Refused when the surfaces share no area
+/// (only touching along an edge is no overlap).
+pub(super) fn volume_overlay(base: &[[Vector3; 3]], comparison: &[[Vector3; 3]], unit: f64) -> Result<(Vec<Vector3>, Vec<[usize; 3]>, Vec<bool>), DxfError> {
+    let (sources, origin) = on_grid(&[base.to_vec(), comparison.to_vec()], unit)?;
+    let segs = weld(source_segments(&sources), &sources);
+    let cut = Arrangement::new(&segs, 2)?;
+    let cdt = &cut.cdt;
+    let mut z = vec![f64::NAN; cdt.pts.len()];
+    let (mut triangles, mut hidden) = (Vec::new(), Vec::new());
+    for (t, tri) in cdt.tri.iter().enumerate() {
+        if tri.iter().any(|v| *v < 4) {
+            continue;
+        }
+        let (b, c) = (cut.state[2 * t], cut.state[2 * t + 1]);
+        triangles.push(tri.map(|v| v as usize));
+        hidden.push(b == NONE || c == NONE);
+        if b == NONE || c == NONE {
+            continue;
+        }
+        let (pb, pc) = (sources[0].planes[b as usize], sources[1].planes[c as usize]);
+        for v in tri {
+            let v = *v as usize;
+            if z[v].is_nan() {
+                let p = metres(cdt.pts[v]);
+                z[v] = pc.at(p) - pb.at(p);
+            }
+        }
+    }
+    if hidden.iter().all(|h| *h) {
+        return Err(invalid("the surfaces do not overlap"));
+    }
+    // A point only hidden triangles use has no depth.
+    let z: Vec<f64> = z.into_iter().map(|e| if e.is_nan() { 0.0 } else { e }).collect();
+    Ok((drawing_points(&cdt.pts, &z, origin, unit), triangles, hidden))
+}
+
+/// The sources in metres on the grid, local to their lowest corner (itself
+/// on the grid, so a grid point plus the origin is a float), and that
+/// origin.
+fn on_grid(sources: &[Vec<[Vector3; 3]>], unit: f64) -> Result<(Vec<Source>, (f64, f64)), DxfError> {
+    let sources: Vec<Vec<[Vector3; 3]>> = sources.iter().map(|s| s.iter().map(|t| t.map(|p| Vector3::new(p.x * unit, p.y * unit, p.z))).collect()).collect();
+    let (ox, oy) = sources.iter().flatten().flatten().fold((f64::INFINITY, f64::INFINITY), |(x, y), p| (x.min(p.x), y.min(p.y)));
+    let origin = ((ox / GRID).floor() * GRID, (oy / GRID).floor() * GRID);
+    if !sources.iter().flatten().flatten().all(|p| (p.x - origin.0) / GRID < EXTENT && (p.y - origin.1) / GRID < EXTENT) {
+        return Err(invalid("the surfaces are spread over more than 65 km"));
+    }
+    Ok((sources.iter().map(|s| Source::new(s, origin)).collect(), origin))
+}
+
+/// Grid points with elevations, back in drawing units.
+fn drawing_points(points: &[P], z: &[f64], origin: (f64, f64), unit: f64) -> Vec<Vector3> {
+    points.iter().zip(z).map(|(p, z)| Vector3::new((p.0 as f64 * GRID + origin.0) / unit, (p.1 as f64 * GRID + origin.1) / unit, *z)).collect()
 }
 
 /// A source surface's drawn triangles with a plan area.
@@ -230,7 +287,7 @@ struct Seg {
 fn source_segments(sources: &[Source]) -> Vec<Seg> {
     let mut segs = Vec::new();
     for (s, src) in sources.iter().enumerate() {
-        let mut index: HashMap<(P, P), usize> = HashMap::new();
+        let mut index: HashMap<(P, P), usize> = HashMap::default();
         for (t, tri) in src.triangles.iter().enumerate() {
             for k in 0..3 {
                 let (a, b) = (tri[k], tri[(k + 1) % 3]);
@@ -258,8 +315,8 @@ fn source_segments(sources: &[Source]) -> Vec<Seg> {
 fn weld(segs: Vec<Seg>, sources: &[Source]) -> Vec<Seg> {
     let size = 1i64 << 22;
     let cell = |p: P| (p.0.div_euclid(size), p.1.div_euclid(size));
-    let mut bins: HashMap<(i64, i64), Vec<(P, u32)>> = HashMap::new();
-    let mut seen = HashSet::new();
+    let mut bins: HashMap<(i64, i64), Vec<(P, u32)>> = HashMap::default();
+    let mut seen = HashSet::default();
     for s in &segs {
         for v in [s.p, s.q] {
             if seen.insert((v, s.source)) {
@@ -327,7 +384,7 @@ fn walls(edges: &[Seg]) -> Vec<Seg> {
     let mut out: Vec<(P, P)> = Vec::new();
     // Per source, each corner's copied ends of the edges into it and out of
     // it, with the source on the left of each edge.
-    let mut corners: HashMap<(u32, P), (Vec<P>, Vec<P>)> = HashMap::new();
+    let mut corners: HashMap<(u32, P), (Vec<P>, Vec<P>)> = HashMap::default();
     for s in edges {
         let (a, b) = match (s.left == NONE, s.right == NONE) {
             (false, true) => (s.p, s.q),
@@ -453,11 +510,11 @@ struct Arrangement {
 impl Arrangement {
     fn new(segs: &[Seg], sources: usize) -> Result<Arrangement, DxfError> {
         let chains = snap_round(&segs.iter().map(|s| (s.p, s.q)).collect::<Vec<_>>());
-        let mut ids: HashMap<P, u32> = HashMap::new();
+        let mut ids: HashMap<P, u32> = HashMap::default();
         let mut nodes: Vec<P> = Vec::new();
         // Each piece once, with the segments along it and whether each
         // runs from its lower to its higher point.
-        let mut pieces: HashMap<(u32, u32), Vec<(u32, bool)>> = HashMap::new();
+        let mut pieces: HashMap<(u32, u32), Vec<(u32, bool)>> = HashMap::default();
         for (i, chain) in chains.iter().enumerate() {
             let chain: Vec<u32> = chain
                 .iter()
@@ -475,7 +532,7 @@ impl Arrangement {
         let mut cdt = Cdt::new(&nodes);
         let mut keys: Vec<(u32, u32)> = pieces.keys().copied().collect();
         keys.sort_unstable();
-        let mut sides: HashMap<(u32, u32), Vec<(u32, bool)>> = HashMap::new();
+        let mut sides: HashMap<(u32, u32), Vec<(u32, bool)>> = HashMap::default();
         for key in keys {
             for (x, y) in cdt.constrain(key.0, key.1)? {
                 let k = (x.min(y), x.max(y));
@@ -492,6 +549,7 @@ impl Arrangement {
         let start = cdt.vt[0] as usize;
         seen[start] = true;
         let mut todo = vec![start];
+        let (mut s, mut steps): (Vec<u32>, Vec<(usize, u32, u32)>) = (Vec::with_capacity(sources), Vec::new());
         while let Some(t) = todo.pop() {
             for k in 0..3 {
                 let n = cdt.nbr[t][k];
@@ -501,20 +559,23 @@ impl Arrangement {
                 let n = n as usize;
                 let check = seen[n];
                 let (u, w) = (cdt.tri[t][k], cdt.tri[t][(k + 1) % 3]);
-                let mut s: Vec<u32> = state[t * sources..(t + 1) * sources].to_vec();
+                s.clear();
+                s.extend_from_slice(&state[t * sources..(t + 1) * sources]);
                 // `t` is left of u -> w: each source edge on it is crossed
                 // from one side to the other. Where several edges of one
                 // source were rounded onto it (a thin triangle between
                 // them), they are crossed in turn, each from the triangle
                 // the last one led into.
-                let mut steps: Vec<(usize, u32, u32)> = sides
-                    .get(&(u.min(w), u.max(w)))
-                    .into_iter()
-                    .flatten()
-                    .map(|(seg, up)| (segs[*seg as usize], *up == (u < w)))
-                    .filter(|(seg, _)| seg.source != NONE)
-                    .map(|(seg, along)| if along { (seg.source as usize, seg.left, seg.right) } else { (seg.source as usize, seg.right, seg.left) })
-                    .collect();
+                steps.clear();
+                steps.extend(
+                    sides
+                        .get(&(u.min(w), u.max(w)))
+                        .into_iter()
+                        .flatten()
+                        .map(|(seg, up)| (segs[*seg as usize], *up == (u < w)))
+                        .filter(|(seg, _)| seg.source != NONE)
+                        .map(|(seg, along)| if along { (seg.source as usize, seg.left, seg.right) } else { (seg.source as usize, seg.right, seg.left) }),
+                );
                 while let Some(i) = steps.iter().position(|(src, from, _)| s[*src] == *from) {
                     let (src, _, to) = steps.swap_remove(i);
                     s[src] = to;
@@ -542,7 +603,7 @@ impl Arrangement {
     fn crossings(&self, sources: &[Source], keep: MergeKeep) -> Vec<Seg> {
         let n = sources.len();
         let cdt = &self.cdt;
-        let mut out: HashSet<(P, P)> = HashSet::new();
+        let mut out: HashSet<(P, P)> = HashSet::default();
         for (t, tri) in cdt.tri.iter().enumerate() {
             let planes: Vec<Plane> = self.state[t * n..(t + 1) * n].iter().enumerate().filter(|(_, c)| **c != NONE).map(|(s, c)| sources[s].planes[*c as usize]).collect();
             if planes.len() < 2 || tri.iter().any(|v| *v < 4) {
@@ -656,7 +717,7 @@ fn snap_round(segs: &[(P, P)]) -> Vec<Vec<P>> {
     let size = ((total / segs.len() as f64) as i64).max(16);
     let cell = |p: P| (p.0.div_euclid(size), p.1.div_euclid(size));
     let bbox = |(p, q): (P, P), m: i64| (cell((p.0.min(q.0) - m, p.1.min(q.1) - m)), cell((p.0.max(q.0) + m, p.1.max(q.1) + m)));
-    let mut bins: HashMap<(i64, i64), Vec<u32>> = HashMap::new();
+    let mut bins: HashMap<(i64, i64), Vec<u32>> = HashMap::default();
     for (i, s) in segs.iter().enumerate() {
         let (c0, c1) = bbox(*s, 0);
         for x in c0.0..=c1.0 {
@@ -681,7 +742,7 @@ fn snap_round(segs: &[(P, P)]) -> Vec<Vec<P>> {
             }
         }
     }
-    let mut hot_bins: HashMap<(i64, i64), Vec<P>> = HashMap::new();
+    let mut hot_bins: HashMap<(i64, i64), Vec<P>> = HashMap::default();
     for h in hot {
         hot_bins.entry(cell(h)).or_default().push(h);
     }
@@ -746,7 +807,7 @@ impl Cdt {
         let m = (hi.0 - lo.0).max(hi.1 - lo.1) + 16;
         let mut pts = vec![(lo.0 - m, lo.1 - m), (hi.0 + m, lo.1 - m), (hi.0 + m, hi.1 + m), (lo.0 - m, hi.1 + m)];
         pts.extend_from_slice(nodes);
-        let mut cdt = Cdt { vt: vec![0; pts.len()], pts, tri: vec![[0, 1, 2], [0, 2, 3]], nbr: vec![[NONE, NONE, 1], [0, NONE, NONE]], fixed: HashSet::new() };
+        let mut cdt = Cdt { vt: vec![0; pts.len()], pts, tri: vec![[0, 1, 2], [0, 2, 3]], nbr: vec![[NONE, NONE, 1], [0, NONE, NONE]], fixed: HashSet::default() };
         cdt.vt[3] = 1;
         // Inserted along rows of cells, back and forth, so each walk is short.
         let rows = ((nodes.len() as f64).sqrt() / 2.0).ceil().max(1.0) as i64;
