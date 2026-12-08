@@ -1236,7 +1236,8 @@ pub fn parcel_name(doc: &CadDocument, parcel: Handle) -> Option<String> {
     let strings = o.decode().strings;
     let template_at = strings.iter().position(|s| s.contains("<["))?;
     let style_name = strings[..template_at].iter().find(|s| !s.is_empty())?;
-    let number = a.parcel_face()?.0;
+    // A parcel union keeps its number with its parts.
+    let number = a.parcel_face().map(|f| f.0).or_else(|| a.parcel_entries().map(|(n, _)| n))?;
     let mut name = String::new();
     for part in super::super::labels::parse_format(&strings[template_at]) {
         match part {
