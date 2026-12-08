@@ -282,6 +282,18 @@ pub enum TinOperation {
     /// faces), whether the faces' edges are kept as triangle edges, the
     /// faces' corners and their edges as pairs of corner indices.
     Faces { object_type: i32, maintain_edges: bool, points: Vec<Vector3>, edges: Vec<[i32; 2]> },
+    /// Kind 11, smoothing: the Kriging variogram's A and C values and its
+    /// nugget effect, as stored (with natural neighbour interpolation they
+    /// are whatever the application left there, not inputs), a word of
+    /// option bits (the method: 0x2 Kriging, 0x4 natural neighbour; the
+    /// output locations: 0x10_0000 grid, 0x20_0000 centroids, 0x40_0000
+    /// random points, 0x80_0000 edge midpoints; the Kriging model: 0x800
+    /// linear, 0x1000 monomial, 0x2000 spherical, 0x4000 exponential,
+    /// 0x8000 gaussian; other bits as stored), Kriging's sample vertices
+    /// (none for natural neighbour) and the output points. The grid's
+    /// spacing, orientation and region are not stored, only the points
+    /// they give.
+    Smooth { a: f64, c: f64, nugget: f64, options: i32, samples: Vec<Vector3>, points: Vec<Vector3> },
     /// A 4x4 matrix, row by row.
     Transform([f64; 16]),
     /// Another surface pasted in (the definition's source).
@@ -600,6 +612,8 @@ fn guid(bits: &mut Bits) -> Option<[u8; 16]> {
 /// 42 3D faces:                  BL object type, BL maintain edges, BL n,
 ///                               n x 3BD, BL m, m x { BL, BL }
 /// 28 DEM file (TIN):            as 7
+/// 11 smoothing:                 BD a, BD c, BD nugget, BL options, BL n,
+///                               n x 3BD (samples), BL m, m x 3BD (points)
 /// 34 transform:                 16 RD (row by row), BL
 /// 40:                           BL
 /// 12 paste surface:             nothing (the surface is a source)
@@ -700,6 +714,14 @@ pub(super) fn read_operation(bits: &mut Bits) -> Option<TinDefinition> {
             let edges = (0..m).map(|_| Some([bits.bit_long()?, bits.bit_long()?])).collect::<Option<_>>()?;
             TinOperation::Faces { object_type, maintain_edges, points, edges }
         }
+        11 => TinOperation::Smooth {
+            a: bits.bit_double()?,
+            c: bits.bit_double()?,
+            nugget: bits.bit_double()?,
+            options: bits.bit_long()?,
+            samples: points(bits)?,
+            points: points(bits)?,
+        },
         34 => {
             let mut m = [0.0; 16];
             for v in &mut m {

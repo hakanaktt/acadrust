@@ -397,6 +397,7 @@ fn write_operation(w: &mut DwgMergedWriter, operation: &TinOperation, guid: [u8;
         TinOperation::VerticesElevation { .. } => 37,
         TinOperation::WallBreaklines { .. } => 16,
         TinOperation::Faces { .. } => 42,
+        TinOperation::Smooth { .. } => 11,
         TinOperation::TinDemFile { .. } => 28,
         TinOperation::Kind40(_) => 40,
         TinOperation::PasteSurface => 12,
@@ -498,6 +499,14 @@ fn write_operation(w: &mut DwgMergedWriter, operation: &TinOperation, guid: [u8;
                 w.write_bit_long(*a);
                 w.write_bit_long(*b);
             }
+        }
+        TinOperation::Smooth { a, c, nugget, options, samples, points } => {
+            w.write_bit_double(*a);
+            w.write_bit_double(*c);
+            w.write_bit_double(*nugget);
+            w.write_bit_long(*options);
+            write_points(w, samples);
+            write_points(w, points);
         }
         TinOperation::Transform(m) => {
             for v in m {
@@ -1107,7 +1116,7 @@ pub(super) fn rebuild(doc: &CadDocument, definitions: &[TinDefinition], crossing
         // holding one is refused rather than rebuilt without it.
         if matches!(
             d.operation,
-            TinOperation::DeleteLines(_) | TinOperation::DeleteVertices(_) | TinOperation::VerticesElevation { .. } | TinOperation::WallBreaklines { .. } | TinOperation::Faces { .. } | TinOperation::TinDemFile { .. }
+            TinOperation::DeleteLines(_) | TinOperation::DeleteVertices(_) | TinOperation::VerticesElevation { .. } | TinOperation::WallBreaklines { .. } | TinOperation::Faces { .. } | TinOperation::TinDemFile { .. } | TinOperation::Smooth { .. }
         ) {
             return Err(invalid("rebuilding a surface with this TIN definition kind is unsupported"));
         }
@@ -1379,6 +1388,41 @@ pub(super) mod tests {
                     assert_eq!((*elevation, *delta), if *delta { (0.75, true) } else { (99.5, false) });
                 }
                 other => panic!("{other:?}"),
+            }
+            let mut writer = DwgMergedWriter::new(DwgVersion::AC24, DxfVersion::AC1032);
+            write_operation(&mut writer, &read.operation, read.id, true);
+            let raw = writer.main().to_bytes_snapshot();
+            let bit = |d: &[u8], i: usize| d[i / 8] >> (7 - i % 8) & 1;
+            assert!(raw.len() * 8 >= len && (0..len).all(|i| bit(&raw, i) == bit(&data, i)), "{hex}");
+        }
+    }
+
+    /// Civil 3D 2026 smoothing definitions (kind 11, #1037: natural
+    /// neighbour on a grid and at centroids, Kriging spherical; each from
+    /// its header to its end, realigned to a byte) read field by field and
+    /// are written back bit for bit.
+    #[test]
+    fn civil_smoothing_definitions_read_and_write_back() {
+        use crate::classes::civil::bits::Bits;
+        use crate::classes::civil::tin::read_operation;
+        use crate::io::dwg::DwgVersion;
+        let cases: [(&str, usize, i32, usize, usize); 3] = [
+            ("42d09440fd69d3833dfd31269ff976bed11042ba1409238cf98040000354a4d54f87f00000e37c7c8de8000000e401100091900000000002023d000000000000609f4080000000000a08f4000000000001827d0200000000003023d000000000000609f4080000000000e08f4000000000001827d02000000000000241000000000000609f4080000000000808f4000000000001c27d0200000000002823d000000000000709f4080000000000c08f4000000000001c27d0200000000003823d000000000000709f408000000000000904000000000001c27d0200000000002023d000000000000809f4080000000000a08f4000000000002027d0200000000003023d000000000000809f4080000000000e08f4000000000002027d02000000000000241000000000000809f4080000000000808f4000000000002427d0200000000002823d000000000000909f4080000000000c08f4000000000002427d0200000000003823d000000000000909f408000000000000904000000000002427d0200000000002023d000000000000a09f4080000000000a08f4000000000002827d0200000000003023d000000000000a09f4080000000000e08f4000000000002827d02000000000000241000000000000a09f4080", 3754, 0x0010_01E4, 0, 25),
+            ("42d0944250d080cca081612a479cfc1d492cf9ce8de0d8df4f77f000000000000001827d000400200090815555555556563d00aaaaaaaaaa6a9f40000000000010165005555555555d58f402aaaaaaaaa9aa7d00aaaaaaaaaa5259402aaaaaaaaaaaa3d005555555555759f402aaaaaaaaa9496500aaaaaaaaaaea8f4015555555555d67d00aaaaaaaaaa62594015555555556563d00aaaaaaaaaa8a9f402aaaaaaaaa98965005555555555d58f402aaaaaaaaaa2a7d00aaaaaaaaaa7259402aaaaaaaaaaaa3d005555555555959f402aaaaaaaaa9c96500aaaaaaaaaaea8f4015555555556567d0000000000008059400", 1924, 0x0020_0004, 0, 8),
+            ("42d094438ea018909e7e8d26c686aa30bb70f6ca0000000000000a5000000000000000240000000000000360fc8a2110004640000000000408f4000000000001027d00000000000000594000000000002023d000000000000409f40000000000004165000000000000c08f4000000000001027d000000000000205940000000000000241000000000000409f4000000000000c16500000000000020904000000000001027d00000000000040594000000000001023d000000000000609f40000000000008165000000000000808f4000000000001827d00000000000030594000000000003023d000000000000609f4000000000001016500000000000000904000000000001827d000000000000505940000000000008241000000000000609f40000000000018165000000000000408f4000000000002027d00000000000040594000000000002023d000000000000809f40000000000014165000000000000c08f4000000000002027d000000000000685940000000000000241000000000000809f4000000000001c16500000000000020904000000000002027d00000000000080594000000000001023d000000000000a09f40000000000018165000000000000808f4000000000002827d00000000000070594000000000003023d000000000000a09f4000000000002016500000000000000904000000000002827d000000000000905940000000000008241000000000000a09f40000000000028165000000000000408f4000000000003027d00000000000080594000000000002023d000000000000c09f40000000000024165000000000000c08f4000000000003027d000000000000a05940000000000000241000000000000c09f4000000000002c16500000000000020904000000000003027d000000000000c059404640000000000808f4000000000001827d0200000000002823d000000000000609f4080000000000c08f4000000000001827d0200000000003823d000000000000609f408000000000000904000000000001827d0200000000002023d000000000000709f4080000000000a08f4000000000001c27d0200000000003023d000000000000709f4080000000000e08f4000000000001c27d02000000000000241000000000000709f4080000000000808f4000000000002027d0200000000002823d000000000000809f4080000000000c08f4000000000002027d0200000000003823d000000000000809f408000000000000904000000000002027d0200000000002023d000000000000909f4080000000000a08f4000000000002427d0200000000003023d000000000000909f4080000000000e08f4000000000002427d02000000000000241000000000000909f4080000000000808f4000000000002827d0200000000002823d000000000000a09f4080000000000c08f4000000000002827d0200000000003823d000000000000a09f408000000000000904000000000002827d02", 8712, 0x0010_218A, 25, 25),
+        ];
+        for (hex, len, word, sample_count, point_count) in cases {
+            let data: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect();
+            let mut bits = Bits::new(&data, 0, data.len() * 8);
+            let read = read_operation(&mut bits).unwrap_or_else(|| panic!("{hex}"));
+            assert_eq!(bits.pos, len);
+            let TinOperation::Smooth { a, c, nugget, options, samples, points } = &read.operation else {
+                panic!("{:?}", read.operation)
+            };
+            assert_eq!((*options, samples.len(), points.len()), (word, sample_count, point_count));
+            if sample_count > 0 {
+                assert_eq!((*a, *c, *nugget), (12.5, 2.25, 0.375));
+                assert_eq!((samples[0].x, samples[0].y), (1000.0, 2000.0));
             }
             let mut writer = DwgMergedWriter::new(DwgVersion::AC24, DxfVersion::AC1032);
             write_operation(&mut writer, &read.operation, read.id, true);
