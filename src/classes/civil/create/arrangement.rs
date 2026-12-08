@@ -1102,8 +1102,8 @@ impl Arrangement {
 /// a notch up (WP18), a diagonal side to where the side stops mattering
 /// (WP19). A middle off a triangle gives its centroid (WP17).
 // ponytail: the slide samples 4096 points along each line, then refines;
-// other faces whose middle is off the face take the middle of the widest
-// run of the horizontal line through it.
+// a face whose middle is off it and whose two lines through the middle
+// miss it takes the middle of the widest run of the horizontal line.
 fn label_point(s: &State, loops: &[Vec<Half>]) -> Vector2 {
     let ends: Vec<(Vector2, Vector2, f64)> = loops.iter().flatten().map(|h| (s.nodes[h.0].0, s.nodes[h.1].0, h.2)).collect();
     let Some(first) = ends.first() else { return Vector2::new(0.0, 0.0) };
@@ -1115,13 +1115,6 @@ fn label_point(s: &State, loops: &[Vec<Half>]) -> Vector2 {
     let triangle = ends.len() == 3;
     if triangle && ends.iter().any(|e| e.2 != 0.0) {
         return curved_triangle_label(&ends).unwrap_or(c);
-    }
-    if !face_holds(&pieces, c) && !triangle {
-        let halves: Vec<(Vector2, Vector2)> = pieces.iter().flatten().copied().collect();
-        let mut xs: Vec<f64> = halves.iter().filter(|(a, b)| (a.y <= c.y) != (b.y <= c.y)).map(|(a, b)| a.x + (c.y - a.y) * (b.x - a.x) / (b.y - a.y)).collect();
-        xs.sort_by(f64::total_cmp);
-        let runs: Vec<(f64, f64)> = xs.chunks_exact(2).map(|r| (r[0], r[1])).collect();
-        return runs.iter().max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0))).map_or(c, |r| Vector2::new((r.0 + r.1) / 2.0, c.y));
     }
     let depth = |p: Vector2| if face_holds(&pieces, p) { distance(&pieces, p) } else { -1.0 };
     let tol = 1e-12 * scale;
@@ -1179,6 +1172,21 @@ fn label_point(s: &State, loops: &[Vec<Half>]) -> Vector2 {
     }
     best.unwrap_or((depth(c), c))
     };
+    if !face_holds(&pieces, c) && !triangle {
+        // The slide finds the label from a middle off the face too
+        // (measured: a right-of-way strip between a parcel's side lines,
+        // its fillets and the offset line, whose extents' middle (50, 120)
+        // lies on its own offset edge, is labelled at (50, 110)).
+        let (d, p) = slide();
+        if d > 0.0 {
+            return p;
+        }
+        let halves: Vec<(Vector2, Vector2)> = pieces.iter().flatten().copied().collect();
+        let mut xs: Vec<f64> = halves.iter().filter(|(a, b)| (a.y <= c.y) != (b.y <= c.y)).map(|(a, b)| a.x + (c.y - a.y) * (b.x - a.x) / (b.y - a.y)).collect();
+        xs.sort_by(f64::total_cmp);
+        let runs: Vec<(f64, f64)> = xs.chunks_exact(2).map(|r| (r[0], r[1])).collect();
+        return runs.iter().max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0))).map_or(c, |r| Vector2::new((r.0 + r.1) / 2.0, c.y));
+    }
     let (slid_depth, slid) = slide();
     if !triangle {
         return slid;
