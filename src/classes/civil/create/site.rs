@@ -2352,6 +2352,176 @@ pub fn parcel_style_choices(doc: &CadDocument, command: &str) -> ParcelStyleChoi
     out
 }
 
+/// The bits, references and texts of a record (what the site update
+/// writers' qualification compares).
+#[derive(PartialEq, Debug)]
+struct RecordState {
+    bits: String,
+    refs: Vec<(u64, u8)>,
+    texts: Vec<String>,
+}
+
+/// The class body bits of a record as `0`/`1`.
+fn bit_run(data: &[u8], start: usize, end: usize) -> String {
+    let mut bits = String::with_capacity(end - start);
+    for p in start..end {
+        bits.push(char::from(b'0' + ((data[p / 8] >> (7 - p % 8)) & 1)));
+    }
+    bits
+}
+
+/// A site record's state.
+fn entity_state(doc: &CadDocument, handle: Handle) -> Option<RecordState> {
+    let a = super::network::arch_entity(doc, handle)?;
+    let (data, start, end) = a.main_stream()?;
+    Some(RecordState { bits: bit_run(data, start, end), refs: a.typed_handles(), texts: a.decode().strings })
+}
+
+/// The node of the sites' state.
+fn node_state(doc: &CadDocument, handle: Handle) -> Option<RecordState> {
+    let o = object(doc, handle)?;
+    let (data, start, end) = fields_of(o)?;
+    Some(RecordState { bits: bit_run(data, start, end), refs: o.typed_handles(), texts: o.decode().strings })
+}
+
+/// Writes the site record `handle` back over its own handle with `edit`
+/// applied to its texts: the record's class body bits, references, class
+/// name, handle, layer and graphic data stand.
+fn rewrite_site_record(doc: &mut CadDocument, handle: Handle, edit: impl FnOnce(&mut [String])) -> Result<(), DxfError> {
+    let refused = || invalid("the site's record is not one this crate writes");
+    let a = super::network::arch_entity(doc, handle).filter(|a| a.dxf_name == "AECC_PARCEL").ok_or_else(refused)?;
+    let (data, start, end) = a.main_stream().ok_or_else(refused)?;
+    let mut strings = a.decode().strings;
+    (strings.first().map(String::as_str) == Some("AeccImpFace") && strings.len() >= 4)
+        .then_some(())
+        .ok_or_else(|| invalid("the site's record does not keep its name and description in the record's text slots"))?;
+    edit(&mut strings);
+    let dxf = a.dxf_name.clone();
+    let common = doc.get_entity(handle).ok_or_else(refused)?.common().clone();
+    let bits: Vec<bool> = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
+    let refs: Vec<Ref> = a.typed_handles().into_iter().map(super::network::typed).collect();
+    put_entity(doc, &dxf, common, |w| bits.iter().for_each(|b| w.write_bit(*b)), Body { refs, strings })?;
+    Ok(())
+}
+
+/// Writes the node of the sites `handle` back over its own handle with
+/// `edit` applied to its texts: the node's class body bits, references
+/// and class name stand.
+fn rewrite_site_node(doc: &mut CadDocument, handle: Handle, edit: impl FnOnce(&mut [String])) -> Result<(), DxfError> {
+    let refused = || invalid("the node of sites is not one this crate writes");
+    let o = object(doc, handle).ok_or_else(refused)?;
+    let (data, start, end) = fields_of(o).ok_or_else(refused)?;
+    let mut strings = o.decode().strings;
+    edit(&mut strings);
+    let owner = o.owner;
+    let reactors = o.reactors.clone();
+    let bits: Vec<bool> = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
+    let refs: Vec<Ref> = o.typed_handles().into_iter().map(super::network::typed).collect();
+    put_object(doc, "AECC_PARCEL_NODE", handle, owner, reactors, |w| bits.iter().for_each(|b| w.write_bit(*b)), Body { refs, strings })?;
+    Ok(())
+}
+
+/// Qualifies the site record `handle`: re-writing it with its own texts
+/// must read back bit for bit (so the record is one this crate
+/// reproduces exactly, and a refusal so far has written nothing).
+fn qualifies_site_record(doc: &mut CadDocument, handle: Handle) -> Result<(), DxfError> {
+    let before = entity_state(doc, handle).ok_or_else(|| invalid("the site's record is not one this crate reads"))?;
+    rewrite_site_record(doc, handle, |_| {})?;
+    let after = entity_state(doc, handle).ok_or_else(|| invalid("the site's record is not one this crate reads"))?;
+    (before == after).then_some(()).ok_or_else(|| invalid("the site's record does not re-encode bit for bit"))
+}
+
+/// Qualifies the node of the sites the same way.
+fn qualifies_site_node(doc: &mut CadDocument, handle: Handle) -> Result<(), DxfError> {
+    let before = node_state(doc, handle).ok_or_else(|| invalid("the node of sites is not one this crate reads"))?;
+    rewrite_site_node(doc, handle, |_| {})?;
+    let after = node_state(doc, handle).ok_or_else(|| invalid("the node of sites is not one this crate reads"))?;
+    (before == after).then_some(()).ok_or_else(|| invalid("the node of sites does not re-encode bit for bit"))
+}
+
+/// The site record `site` and its place in the drawing's node of sites.
+/// Every site edit is this pair: the record's name slot (its third text,
+/// after the class tag and an empty reserved text; the fourth is the
+/// description, the fifth a created-by name the record carries) and the
+/// node's text for the site's list place. Both records qualify (each
+/// re-encodes bit for bit) before either is edited.
+fn site_and_node(doc: &mut CadDocument, site: Handle) -> Result<(Handle, usize), DxfError> {
+    let node = root_node(doc, KEY_SITES).ok_or_else(|| invalid("the drawing has no node of sites"))?;
+    let list = read_site_node(doc, node).ok_or_else(|| invalid("the node of sites cannot be read"))?;
+    let at = list.sites.iter().position(|s| s.1 == site.value()).ok_or_else(|| invalid("the site is not in the drawing's node of sites"))?;
+    Ok((node, at))
+}
+
+/// Renames an existing `site`: the typed edit of the name the record
+/// keeps in its name slot and the node of the sites keeps in the site's
+/// text. The application's own rename of a site on a staged capture
+/// (Civil 3D 2027, one site, no parcels) moved exactly those two texts:
+/// the site record (`AECC_PARCEL` over `AeccImpFace`) kept its
+/// description and created-by texts, references and graphic data, the
+/// node kept its other texts and both records their references, and no
+/// other record changed beyond the application's per-save churn of its
+/// settings and style objects. On a three-site capture the node text
+/// that moved was the renamed site's own list place, its siblings'
+/// texts standing.
+///
+/// The record and the node qualify first — each re-encodes bit for bit —
+/// all before anything is edited, so a refusal leaves every record's
+/// bits as they were.
+///
+/// Refused, by name: an empty `name` (the application's rename refuses
+/// the empty name — "Name is empty" — while a created site may be
+/// unnamed); a drawing without a readable node of sites; a `site` the
+/// node does not list; a record that is not a site over `AeccImpFace`
+/// or keeps fewer than its four head texts; a `name` another site
+/// already carries, any case (the application refuses the duplicate —
+/// "The name may exist"); a record or the node that does not re-encode
+/// bit for bit.
+///
+/// Not claimed: the application's save stamps (a word of at most 16
+/// body bits beside each record's, and each node entry's, identity,
+/// which every save re-seeds — the zero-edit save-as of the captured
+/// drawing rewrites exactly them; the writer keeps the records' own),
+/// the per-save churn of the application's settings and style objects,
+/// and what a rename does to a parcel name shown from a template that
+/// names the site (no parcel in the captured drawing carries its name;
+/// the corpus's parcel names are style-number names, not site names).
+pub fn set_site_name(doc: &mut CadDocument, site: Handle, name: &str) -> Result<(), DxfError> {
+    if name.is_empty() {
+        return Err(invalid("a site rename needs a name (the application's rename refuses the empty name; only a created site may be unnamed)"));
+    }
+    let (node, at) = site_and_node(doc, site)?;
+    let list = read_site_node(doc, node).ok_or_else(|| invalid("the node of sites cannot be read"))?;
+    if list.sites.iter().any(|s| s.1 != site.value() && s.2.eq_ignore_ascii_case(name)) {
+        return Err(invalid("a site of that name exists"));
+    }
+    qualifies_site_record(doc, site)?;
+    qualifies_site_node(doc, node)?;
+    rewrite_site_record(doc, site, |texts| texts[2] = name.to_string())?;
+    rewrite_site_node(doc, node, |texts| texts[at + 1] = name.to_string())?;
+    Ok(())
+}
+
+/// Sets an existing `site`'s description: the typed edit of the text the
+/// site record keeps after its name slot. The application's own edit of
+/// a staged capture (Civil 3D 2027) moved that one text: the record kept
+/// its name, created-by text, references and graphic data, and the node
+/// of the sites — which carries no description — stood unchanged.
+///
+/// The record qualifies first (it re-encodes bit for bit), so a refusal
+/// leaves the drawing's bits as they were. An empty description is the
+/// recorded state of the corpus's own sites and is written as any other.
+///
+/// Refused, by name: a drawing without a readable node of sites; a
+/// `site` the node does not list; a record that is not a site over
+/// `AeccImpFace` or keeps fewer than its four head texts; a record that
+/// does not re-encode bit for bit.
+pub fn set_site_description(doc: &mut CadDocument, site: Handle, description: &str) -> Result<(), DxfError> {
+    site_and_node(doc, site)?;
+    qualifies_site_record(doc, site)?;
+    rewrite_site_record(doc, site, |texts| texts[3] = description.to_string())?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2400,6 +2570,255 @@ mod tests {
             },
             _ => panic!(),
         }
+    }
+
+    /// The node of sites of a drawing, with its read site list.
+    fn node_of(doc: &CadDocument) -> (Handle, SiteNode) {
+        let node = root_node(doc, KEY_SITES).unwrap();
+        (node, read_site_node(doc, node).unwrap())
+    }
+
+    /// The record's state (bits, references, texts) of a site entity.
+    fn record_state(doc: &CadDocument, h: Handle) -> RecordState {
+        entity_state(doc, h).unwrap()
+    }
+
+    fn round_trip(doc: &CadDocument, tag: &str) -> CadDocument {
+        let path = std::env::temp_dir().join(format!("civil-site-{tag}-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        let _ = std::fs::remove_file(&path);
+        back
+    }
+
+    /// The typed rename moves the record's name slot and the node's text
+    /// for the site's list place, and nothing else: bits, references and
+    /// every other text stand on both records.
+    #[test]
+    fn a_rename_moves_the_name_slot_and_the_node_text() {
+        let mut doc = drawing();
+        let first = add_site(&mut doc, "Site 1", "first").unwrap();
+        let second = add_site(&mut doc, "Second", "").unwrap();
+        let (node, list) = node_of(&doc);
+        let at = list.sites.iter().position(|s| s.1 == second.value()).unwrap();
+        let (record_before, node_before) = (record_state(&doc, second), node_state(&doc, node).unwrap());
+        set_site_name(&mut doc, second, "Renamed").unwrap();
+        assert_eq!(arch(&doc, second).face_name(), Some(("Renamed".into(), String::new())));
+        assert_eq!(arch(&doc, first).face_name(), Some(("Site 1".into(), "first".into())));
+        let (record_after, node_after) = (record_state(&doc, second), node_state(&doc, node).unwrap());
+        assert_eq!(record_after.bits, record_before.bits);
+        assert_eq!(record_after.refs, record_before.refs);
+        for (i, (was, now)) in record_before.texts.iter().zip(&record_after.texts).enumerate() {
+            if i != 2 {
+                assert_eq!(was, now, "record text {i}");
+            }
+        }
+        assert_eq!(record_after.texts[2], "Renamed");
+        assert_eq!(node_after.bits, node_before.bits);
+        assert_eq!(node_after.refs, node_before.refs);
+        for (i, (was, now)) in node_before.texts.iter().zip(&node_after.texts).enumerate() {
+            if i != at + 1 {
+                assert_eq!(was, now, "node text {i}");
+            }
+        }
+        assert_eq!(node_after.texts[at + 1], "Renamed");
+        // The sibling's node text keeps its name.
+        assert_eq!(node_after.texts[list.sites.iter().position(|s| s.1 == first.value()).unwrap() + 1], "Site 1");
+    }
+
+    /// The named refusals, each leaving every record's bits as they were.
+    #[test]
+    fn renames_take_the_named_refusals_and_write_nothing() {
+        let mut doc = drawing();
+        let first = add_site(&mut doc, "Site 1", "").unwrap();
+        let second = add_site(&mut doc, "Second", "").unwrap();
+        let (node, _) = node_of(&doc);
+        let before = (record_state(&doc, first), record_state(&doc, second), node_state(&doc, node).unwrap());
+        // The empty name: the application's rename refuses it.
+        assert!(set_site_name(&mut doc, first, "").is_err());
+        // A duplicate name, any case.
+        assert!(set_site_name(&mut doc, second, "SITE 1").is_err());
+        // Not a site: an unlisted handle.
+        let stranger = doc.allocate_handle();
+        assert!(set_site_name(&mut doc, stranger, "Third").is_err());
+        // A node the crate cannot read leaves the site record as it was:
+        // the drawing's node rewritten with a stray count word refuses
+        // the read, and the record is not touched.
+        let mut broken = doc.clone();
+        let broken_node = root_node(&broken, KEY_SITES).unwrap();
+        let owner = object(&broken, broken_node).unwrap().owner;
+        put_object(&mut broken, "AECC_PARCEL_NODE", broken_node, owner, Vec::new(), |w| {
+            w.write_bit_long(KEY_SITES);
+            w.write_bit_long(1);
+            w.write_bit_long(0);
+            w.write_bit_long(32);
+            bits(w, "001");
+        }, Body { refs: vec![soft_pointer(0)], strings: vec![String::new()] }).unwrap();
+        assert!(set_site_name(&mut broken, first, "Third").is_err());
+        assert_eq!(record_state(&broken, first), before.0);
+        let after = (record_state(&doc, first), record_state(&doc, second), node_state(&doc, node).unwrap());
+        assert_eq!(after, before);
+    }
+
+    /// A zero-change rename rewrites both records bit for bit, straight
+    /// and through a file roundtrip.
+    #[test]
+    fn a_zero_change_rename_rewrites_the_records_bit_for_bit() {
+        let mut doc = drawing();
+        let site = add_site(&mut doc, "Site 1", "first").unwrap();
+        let (node, _) = node_of(&doc);
+        let before = (record_state(&doc, site), node_state(&doc, node).unwrap());
+        set_site_name(&mut doc, site, "Site 1").unwrap();
+        assert_eq!((record_state(&doc, site), node_state(&doc, node).unwrap()), before);
+        let back = round_trip(&doc, "zero-change");
+        assert_eq!((record_state(&back, site), node_state(&back, node).unwrap()), before);
+        assert_eq!(arch(&back, site).face_name(), Some(("Site 1".into(), "first".into())));
+    }
+
+    /// A rename roundtrips: the file reads back with the new name in the
+    /// record and the node, and a further rename stands.
+    #[test]
+    fn a_rename_roundtrips_and_renames_again() {
+        let mut doc = drawing();
+        let site = add_site(&mut doc, "Site 1", "").unwrap();
+        set_site_name(&mut doc, site, "Renamed").unwrap();
+        let back = round_trip(&doc, "rename");
+        assert_eq!(arch(&back, site).face_name(), Some(("Renamed".into(), String::new())));
+        let (_, list) = node_of(&back);
+        assert_eq!(list.sites.iter().find(|s| s.1 == site.value()).unwrap().2, "Renamed");
+        let mut back = back;
+        set_site_name(&mut back, site, "Again").unwrap();
+        assert_eq!(arch(&back, site).face_name(), Some(("Again".into(), String::new())));
+    }
+
+    /// The description edit moves the record's description slot alone:
+    /// the node stands, the empty description is the recorded state and
+    /// is written as any other, and the edit roundtrips.
+    #[test]
+    fn a_description_edit_moves_the_record_text_alone() {
+        let mut doc = drawing();
+        let site = add_site(&mut doc, "Site 1", "").unwrap();
+        let (node, _) = node_of(&doc);
+        let node_before = node_state(&doc, node).unwrap();
+        set_site_description(&mut doc, site, "described").unwrap();
+        assert_eq!(arch(&doc, site).face_name(), Some(("Site 1".into(), "described".into())));
+        assert_eq!(node_state(&doc, node).unwrap(), node_before);
+        set_site_description(&mut doc, site, "").unwrap();
+        assert_eq!(arch(&doc, site).face_name(), Some(("Site 1".into(), String::new())));
+        set_site_description(&mut doc, site, "kept").unwrap();
+        let back = round_trip(&doc, "description");
+        assert_eq!(arch(&back, site).face_name(), Some(("Site 1".into(), "kept".into())));
+        // The named refusal: an unlisted handle.
+        let stranger = doc.allocate_handle();
+        assert!(set_site_description(&mut doc, stranger, "x").is_err());
+    }
+
+    /// The captured application stages (env `SITENAME_CAP_DIR`; no
+    /// capture byte ships in the tree): every stage's site records and
+    /// node of sites decode, and a zero-change update re-encodes them bit
+    /// for bit, straight and through a file roundtrip.
+    #[test]
+    fn sitename_the_captured_records_decode_and_reencode_bit_for_bit() {
+        let Some(dir) = std::env::var_os("SITENAME_CAP_DIR").map(std::path::PathBuf::from) else { return };
+        let site_records = |doc: &CadDocument| doc.entities().filter_map(|e| match e {
+            EntityType::Extended(x) => match &x.data {
+                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PARCEL" && a.decode().strings.first().map(String::as_str) == Some("AeccImpFace") => Some(x.common.handle),
+                _ => None,
+            },
+            _ => None,
+        }).collect::<Vec<_>>();
+        for stage in ["sitename_in", "sitename_s0", "sitename_a", "sitename_b", "align_in", "align_e"] {
+            let mut doc = DwgReader::from_file(dir.join(format!("{stage}.dwg"))).unwrap().read().unwrap();
+            let sites = site_records(&doc);
+            assert!(!sites.is_empty(), "{stage}: no site record");
+            let node = root_node(&doc, KEY_SITES).unwrap_or_else(|| panic!("{stage}: no node of sites"));
+            let before = (record_state(&doc, sites[0]), node_state(&doc, node).unwrap());
+            for site in &sites {
+                let name = arch(&doc, *site).face_name().unwrap().0;
+                set_site_name(&mut doc, *site, &name).unwrap();
+            }
+            assert_eq!((record_state(&doc, sites[0]), node_state(&doc, node).unwrap()), before, "{stage}");
+            let back = round_trip(&doc, stage);
+            assert_eq!((record_state(&back, sites[0]), node_state(&back, node).unwrap()), before, "{stage}");
+            assert_eq!(arch(&back, sites[0]).face_name(), arch(&doc, sites[0]).face_name(), "{stage}");
+        }
+    }
+
+    /// The captured single edits: the writer's edit of the source stage
+    /// equals the application's edited records — texts, references and
+    /// class body bits — for the rename, the description and the
+    /// three-site rename. The application's per-save stamp (a word of at
+    /// most 16 body bits per record, one beside each node site entry,
+    /// re-seeded every save — the zero-edit save-as rewrites exactly it)
+    /// is the only body difference from the application's records, and
+    /// the writer keeps the records' own stamps.
+    #[test]
+    fn sitename_a_one_edit_update_equals_the_application_edited_records() {
+        let Some(dir) = std::env::var_os("SITENAME_CAP_DIR").map(std::path::PathBuf::from) else { return };
+        let open = |name: &str| DwgReader::from_file(dir.join(format!("{name}.dwg"))).unwrap().read().unwrap();
+        let with_handle = |doc: &CadDocument, handle: u64| doc.entities().find_map(|e| match e {
+            EntityType::Extended(x) if x.common.handle.value() == handle => Some(x.common.handle),
+            _ => None,
+        }).unwrap();
+        let node_of = |doc: &CadDocument| root_node(doc, KEY_SITES).unwrap();
+        // The differing body bits are the application's save stamps: the
+        // same runs two of its own saves differ in (the writer keeps the
+        // source record's bits — `ours.bits == source.bits`).
+        let stamp_of = |ours: &RecordState, source: &RecordState, edited: &RecordState, entries: usize, what: &str| {
+            assert_eq!(ours.bits, source.bits, "{what}: the writer keeps the record's own bits");
+            assert_eq!(ours.refs, edited.refs, "{what} refs");
+            assert_eq!(ours.texts, edited.texts, "{what} texts");
+            let runs = |a: &RecordState, b: &RecordState| {
+                let mut runs: Vec<(usize, usize)> = Vec::new();
+                for (i, (x, y)) in a.bits.bytes().zip(b.bits.bytes()).enumerate() {
+                    if x != y {
+                        match runs.last_mut() {
+                            Some((_, end)) if *end == i => *end = i + 1,
+                            _ => runs.push((i, i + 1)),
+                        }
+                    }
+                }
+                runs
+            };
+            assert_eq!(runs(ours, edited), runs(source, edited), "{what}: the differing runs are the application's save stamps");
+            let (first, last) = runs(ours, edited).first().map(|r| r.0).zip(runs(ours, edited).last().map(|r| r.1)).unwrap_or((0, 0));
+            // One stamp word (17 bits of span; its zero bits do not
+            // differ) per record — the node carries one beside each
+            // site entry's 34-bit key.
+            assert!(last - first <= 17 + 34 * (entries - 1), "{what}: the stamps span more than the records' words: {first}..{last}");
+        };
+        // The rename: the application's own edited record of the one-site
+        // stage, and its node.
+        let (source, edited) = (open("sitename_in"), open("sitename_a"));
+        let edited_site = with_handle(&edited, 0xC68);
+        let edited_name = arch(&edited, edited_site).face_name().unwrap().0;
+        let mut doc = source;
+        let site = with_handle(&doc, 0xC68);
+        set_site_name(&mut doc, site, &edited_name).unwrap();
+        let node_count = read_site_node(&doc, node_of(&doc)).unwrap().sites.len();
+        stamp_of(&record_state(&doc, site), &record_state(&open("sitename_in"), with_handle(&open("sitename_in"), 0xC68)), &record_state(&edited, edited_site), 1, "rename record");
+        stamp_of(&node_state(&doc, node_of(&doc)).unwrap(), &node_state(&open("sitename_in"), node_of(&open("sitename_in"))).unwrap(), &node_state(&edited, node_of(&edited)).unwrap(), node_count, "rename node");
+        // The description edit.
+        let (source, edited) = (open("sitename_in"), open("sitename_b"));
+        let edited_site = with_handle(&edited, 0xC68);
+        let edited_description = arch(&edited, edited_site).face_name().unwrap().1;
+        let mut doc = source;
+        let site = with_handle(&doc, 0xC68);
+        set_site_description(&mut doc, site, &edited_description).unwrap();
+        stamp_of(&record_state(&doc, site), &record_state(&open("sitename_in"), with_handle(&open("sitename_in"), 0xC68)), &record_state(&edited, edited_site), 1, "description record");
+        // The three-site rename: the renamed site's own node place moves,
+        // its siblings' texts stand.
+        let (source, edited) = (open("align_in"), open("align_e"));
+        let edited_site = with_handle(&edited, 0xC29F);
+        let edited_name = arch(&edited, edited_site).face_name().unwrap().0;
+        let mut doc = source;
+        let site = with_handle(&doc, 0xC29F);
+        set_site_name(&mut doc, site, &edited_name).unwrap();
+        let node_count = read_site_node(&doc, node_of(&doc)).unwrap().sites.len();
+        stamp_of(&record_state(&doc, site), &record_state(&open("align_in"), with_handle(&open("align_in"), 0xC29F)), &record_state(&edited, edited_site), 1, "three-site record");
+        let node = node_state(&doc, node_of(&doc)).unwrap();
+        stamp_of(&node, &node_state(&open("align_in"), node_of(&open("align_in"))).unwrap(), &node_state(&edited, node_of(&edited)).unwrap(), node_count, "three-site node");
+        assert_eq!(node.texts, node_state(&edited, node_of(&edited)).unwrap().texts, "three-site node texts");
     }
 
     fn feature_line_with_edge_marker(marker: i32, keyed: bool) -> (CadDocument, Handle, i32) {

@@ -2494,6 +2494,50 @@ to WP03) and E-PA3 (PC24's and PC12's lines written to PC10) open with
 AUDIT 0 errors; the API lists every parcel with its number, area and
 extents (E-PA2 as PB03).
 
+### 3g-c. Updating a site's name and description
+
+`set_site_name(doc, site, name)` renames an existing site: the typed edit
+of the name the record keeps in its name slot and the node of the sites
+keeps in the site's text. `set_site_description(doc, site,
+description)` sets the text the record keeps after the name slot. A
+site's record (`AECC_PARCEL` over `AeccImpFace`) keeps five texts — the
+class tag, an empty reserved text, the name, the description, and a
+created-by name the record carries (the writer keeps it, never invents
+it) — and the node of the sites keeps one text per site, the site's name
+at its list place plus one.
+
+The map (the application's own staged edits of Civil 3D 2027, one site
+on a corpus drawing and one site of three): the rename moved exactly the
+two texts — the record's name slot and the node's text at the renamed
+site's list place, its siblings' standing; the description edit moved
+the record's description slot alone (the node carries no description).
+Both records kept their references and their other texts, and no other
+record changed beyond the application's per-save churn of its settings
+and style objects. No parcel of the captured drawings stores its site's
+name (the corpus's parcel names are style-number names), so a rename
+moves no parcel name; what a rename does to a parcel named from a
+template that names the site is not claimed.
+
+Both edited records qualify first — each re-encodes bit for bit — all
+before anything is edited (all-or-nothing): a refusal leaves every
+record's bits as they were. The rewrite carries the records' class body
+bits, references, texts and graphic data; an update with a record's own
+texts re-encodes bit for bit, through a file roundtrip.
+
+Refused, by name: an empty `name` (the application's rename refuses the
+empty name — "Name is empty" — while `add_site` accepts an unnamed site);
+a duplicate name, any case (the application refuses it — "The name may
+exist"); a drawing without a readable node of sites; a `site` the node
+does not list; a record that is not a site over `AeccImpFace` or keeps
+fewer than its four head texts; a record or the node that does not
+re-encode bit for bit. An empty description is the recorded state of the
+corpus's own sites and is written as any other.
+
+Not claimed: the application's save stamps — a word of at most 16 body
+bits beside each record's, and each node entry's, identity, which every
+save re-seeds (the application's zero-edit save-as of the captured
+drawing rewrites exactly them); the writer keeps the records' own.
+
 ## 3h. Profile views
 
 `add_profile_view(doc, alignment, name, origin, layer)` writes a profile
