@@ -106,3 +106,22 @@ codegen-units = 1
 
 [profile.bench]
 inherits = "release"
+
+# Clippy lints the CI job enforces on top of its deny-by-default ones. Each
+# has no hit in the crate today: the table keeps it that way.
+[lints.clippy]
+# Development leftovers that should never reach a release.
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+# A float literal that no f64 represents exactly is silently rounded.
+lossy_float_literal = "deny"
+# Evaluation order a reader cannot see.
+mixed_read_write_in_expression = "deny"
+# Leaks and misused types.
+empty_drop = "deny"
+mem_forget = "deny"
+rc_mutex = "deny"
+# Roundabout forms of a plain one.
+try_err = "deny"
+verbose_file_reads = "deny"
