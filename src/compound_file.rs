@@ -268,6 +268,9 @@ struct CompoundDecoder<'a> {
     mini_fat: Vec<u32>,
     mini_stream: Vec<u8>,
     directory: Vec<DirectoryEntry>,
+    /// Bytes of stream data left to hand out, across all streams. It starts at
+    /// the blob length, so entries sharing one chain can't each keep a copy.
+    budget: std::cell::Cell<usize>,
 }
 
 impl CompoundFile {
@@ -419,6 +422,7 @@ impl<'a> CompoundDecoder<'a> {
             mini_fat,
             mini_stream,
             directory,
+            budget: std::cell::Cell::new(data.len()),
         })
     }
 
@@ -437,18 +441,21 @@ impl<'a> CompoundDecoder<'a> {
         let entry = self.directory.get(index)?;
         let mut entries = Vec::new();
         let child_indices = self.sibling_tree(entry.child);
-        let vba_directory = if entry.name.eq_ignore_ascii_case("VBA") {
+        let mut vba_directory = if entry.name.eq_ignore_ascii_case("VBA") {
             child_indices
                 .iter()
-                .filter_map(|index| self.directory.get(*index))
-                .find(|child| child.kind == 2 && child.name.eq_ignore_ascii_case("dir"))
-                .and_then(|child| crate::vba::VbaDirectoryStream::decode(&self.stream_data(child)))
+                .filter_map(|index| Some((*index, self.directory.get(*index)?)))
+                .find(|(_, child)| child.kind == 2 && child.name.eq_ignore_ascii_case("dir"))
+                .and_then(|(index, child)| {
+                    let data = self.stream_data(child);
+                    crate::vba::VbaDirectoryStream::decode(&data).map(|decoded| (index, decoded))
+                })
         } else {
             None
         };
         let module_descriptors = vba_directory
             .as_ref()
-            .map(|directory| directory.module_descriptors())
+            .map(|(_, directory)| directory.module_descriptors())
             .unwrap_or_default();
         for child_index in child_indices {
             let Some(child) = self.directory.get(child_index) else {
@@ -461,25 +468,29 @@ impl<'a> CompoundDecoder<'a> {
                     }
                 }
                 2 => {
-                    let data = self.stream_data(child);
-                    let content = if child.name.eq_ignore_ascii_case("dir") {
-                        vba_directory
-                            .clone()
-                            .map(CompoundStreamContent::VbaDirectory)
-                            .unwrap_or_else(|| CompoundStreamContent::decode(&child.name, &data))
-                    } else if let Some(module) = module_descriptors
-                        .iter()
-                        .find(|module| module.stream_name.eq_ignore_ascii_case(&child.name))
+                    // The `dir` stream decoded above is moved in, not read or
+                    // copied again. Another entry of that name is read like any
+                    // stream, so it counts against the budget.
+                    let content = if let Some((_, directory)) =
+                        vba_directory.take_if(|(index, _)| *index == child_index)
                     {
-                        crate::vba::VbaModuleStream::decode(
-                            &data,
-                            module.source_offset,
-                            module.code_page,
-                        )
-                        .map(CompoundStreamContent::VbaModule)
-                        .unwrap_or_else(|| CompoundStreamContent::decode(&child.name, &data))
+                        CompoundStreamContent::VbaDirectory(directory)
                     } else {
-                        CompoundStreamContent::decode(&child.name, &data)
+                        let data = self.stream_data(child);
+                        if let Some(module) = module_descriptors
+                            .iter()
+                            .find(|module| module.stream_name.eq_ignore_ascii_case(&child.name))
+                        {
+                            crate::vba::VbaModuleStream::decode(
+                                &data,
+                                module.source_offset,
+                                module.code_page,
+                            )
+                            .map(CompoundStreamContent::VbaModule)
+                            .unwrap_or_else(|| CompoundStreamContent::decode(&child.name, &data))
+                        } else {
+                            CompoundStreamContent::decode(&child.name, &data)
+                        }
                     };
                     entries.push(CompoundEntry::Stream(CompoundStream {
                         name: child.name.clone(),
@@ -531,7 +542,7 @@ impl<'a> CompoundDecoder<'a> {
     }
 
     fn stream_data(&self, entry: &DirectoryEntry) -> Vec<u8> {
-        let size = entry.size as usize;
+        let size = (entry.size as usize).min(self.budget.get());
         if size == 0 {
             return Vec::new();
         }
@@ -556,6 +567,7 @@ impl<'a> CompoundDecoder<'a> {
             })
         };
         output.truncate(size);
+        self.budget.set(self.budget.get() - output.len());
         output
     }
 }
