@@ -1427,7 +1427,7 @@ mod tests {
     }
 
     /// The corpus sample lines (the AutoCAD 2027 Civil Tutorials
-    /// Drawings, env-gated behind `SLFORM_CORPUS_DIR`; no corpus byte
+    /// Drawings, env-gated behind `SLSTAT_CORPUS_DIR`; no corpus byte
     /// ships in the tree): all 893 are the application's save form, all
     /// decode through the reader and re-encode bit for bit, every group
     /// is the application's save form too (the create-form reader
@@ -1440,7 +1440,7 @@ mod tests {
     /// one, unchanged.
     #[test]
     fn the_corpus_save_form_decodes_reencodes_and_updates_in_place() {
-        let Some(dir) = std::env::var_os("SLFORM_CORPUS_DIR") else {
+        let Some(dir) = std::env::var_os("SLSTAT_CORPUS_DIR") else {
             return;
         };
         let dir = std::path::PathBuf::from(dir);
