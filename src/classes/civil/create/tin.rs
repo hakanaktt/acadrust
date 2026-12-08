@@ -348,6 +348,14 @@ pub(super) fn write_definitions(w: &mut DwgMergedWriter, definitions: &[TinDefin
     bits(w, "00");
 }
 
+fn write_raw_vertices(w: &mut DwgMergedWriter, vertices: &[Vector2]) {
+    w.write_bit_long(vertices.len() as i32);
+    for v in vertices {
+        w.write_raw_double(v.x);
+        w.write_raw_double(v.y);
+    }
+}
+
 fn write_points(w: &mut DwgMergedWriter, points: &[Vector3]) {
     w.write_bit_long(points.len() as i32);
     for p in points {
@@ -365,7 +373,7 @@ fn write_points(w: &mut DwgMergedWriter, points: &[Vector3]) {
 /// mesh opens as out of date).
 fn write_operation(w: &mut DwgMergedWriter, operation: &TinOperation, guid: [u8; 16], rebuilt: bool) {
     let lines = match operation {
-        TinOperation::Breaklines(_, l) | TinOperation::Contours(l) | TinOperation::Boundary { lines: l, .. } => Some(l),
+        TinOperation::Breaklines(_, l) | TinOperation::Contours(l) | TinOperation::Boundary { lines: l, .. } | TinOperation::WallBreaklines { lines: l, .. } => Some(l),
         _ => None,
     };
     let kind = match operation {
@@ -384,8 +392,12 @@ fn write_operation(w: &mut DwgMergedWriter, operation: &TinOperation, guid: [u8;
         TinOperation::DeleteLine(_) => 23,
         TinOperation::Import { .. } => 33,
         TinOperation::Transform(_) => 34,
-        TinOperation::Polygon(_) => 35,
-        TinOperation::Kind36(_) => 36,
+        TinOperation::DeleteLines(_) => 35,
+        TinOperation::DeleteVertices(_) => 36,
+        TinOperation::VerticesElevation { .. } => 37,
+        TinOperation::WallBreaklines { .. } => 16,
+        TinOperation::Faces { .. } => 42,
+        TinOperation::TinDemFile { .. } => 28,
         TinOperation::Kind40(_) => 40,
         TinOperation::PasteSurface => 12,
         TinOperation::DrawingObjects { .. } => 31,
@@ -406,8 +418,9 @@ fn write_operation(w: &mut DwgMergedWriter, operation: &TinOperation, guid: [u8;
         && lines.is_some_and(|l| l.objects > 0)
         && !matches!(operation, TinOperation::Breaklines(TinBreaklineType::Standard, _));
     let proximity = matches!(operation, TinOperation::Breaklines(TinBreaklineType::Proximity, _));
+    let delta = matches!(operation, TinOperation::VerticesElevation { delta: true, .. });
     w.write_bit_long(kind);
-    w.write_bit_long(9 | if object_flag { 4 } else { 0 } | if proximity { 2 } else { 0 });
+    w.write_bit_long(9 | if object_flag { 4 } else { 0 } | if proximity { 2 } else { 0 } | if delta { 0x20 } else { 0 });
     w.write_bit_long(16);
     w.write_bytes(&guid);
     w.write_bit_long(k);
@@ -462,11 +475,28 @@ fn write_operation(w: &mut DwgMergedWriter, operation: &TinOperation, guid: [u8;
             w.write_bit_long(*file_time as i32);
             bits(w, &format!("{:03b}", options & 7));
         }
-        TinOperation::Polygon(p) | TinOperation::Kind36(p) => {
-            w.write_bit_long(p.len() as i32);
-            for v in p {
-                w.write_raw_double(v.x);
-                w.write_raw_double(v.y);
+        TinOperation::DeleteLines(p) | TinOperation::DeleteVertices(p) => write_raw_vertices(w, p),
+        TinOperation::VerticesElevation { vertices, elevation, .. } => {
+            write_raw_vertices(w, vertices);
+            w.write_bit_double(*elevation);
+        }
+        TinOperation::WallBreaklines { stored, elevations, .. } => {
+            for v in stored {
+                w.write_bit_long(*v);
+            }
+            w.write_bit_long(elevations.len() as i32);
+            for e in elevations {
+                w.write_bit_double(*e);
+            }
+        }
+        TinOperation::Faces { object_type, maintain_edges, points, edges } => {
+            w.write_bit_long(*object_type);
+            w.write_bit_long(i32::from(*maintain_edges));
+            write_points(w, points);
+            w.write_bit_long(edges.len() as i32);
+            for [a, b] in edges {
+                w.write_bit_long(*a);
+                w.write_bit_long(*b);
             }
         }
         TinOperation::Transform(m) => {
@@ -508,7 +538,7 @@ fn write_operation(w: &mut DwgMergedWriter, operation: &TinOperation, guid: [u8;
                 w.write_bit_double(v);
             }
         }
-        TinOperation::DemFile { file_time, stored, options } => {
+        TinOperation::DemFile { file_time, stored, options } | TinOperation::TinDemFile { file_time, stored, options } => {
             w.write_bit_long((file_time >> 32) as i32);
             w.write_bit_long(*file_time as i32);
             if let Some(v) = stored {
@@ -1073,8 +1103,13 @@ pub(super) fn rebuild(doc: &CadDocument, definitions: &[TinDefinition], crossing
         return Err(invalid("a surface holds at most 31 definitions"));
     }
     for d in definitions {
-        if matches!(d.operation, TinOperation::Kind36(_)) {
-            return Err(invalid("rebuilding TIN definition kind 36 is unsupported"));
+        // ponytail: these kinds read and write but do not build; a surface
+        // holding one is refused rather than rebuilt without it.
+        if matches!(
+            d.operation,
+            TinOperation::DeleteLines(_) | TinOperation::DeleteVertices(_) | TinOperation::VerticesElevation { .. } | TinOperation::WallBreaklines { .. } | TinOperation::Faces { .. } | TinOperation::TinDemFile { .. }
+        ) {
+            return Err(invalid("rebuilding a surface with this TIN definition kind is unsupported"));
         }
         if d.sources.len() != d.source_count() || d.texts.len() != d.text_count() {
             return Err(invalid("a definition's texts or sources do not match its kind"));
@@ -1306,6 +1341,98 @@ pub(super) mod tests {
             let written: String = raw.iter().flat_map(|b| (0..8).rev().map(move |s| char::from(b'0' + (b >> s & 1)))).collect();
             assert_eq!(&written[..recorded.len()], recorded, "the {label} edit's recorded form");
         }
+    }
+
+    /// Civil 3D 2026 definitions of kinds 16, 42, 28 and 37 (#1037, each
+    /// from its header to its end, realigned to a byte) read field by field
+    /// and are written back bit for bit.
+    #[test]
+    fn civil_definitions_of_kinds_16_42_28_37_read_and_write_back() {
+        use crate::classes::civil::bits::Bits;
+        use crate::classes::civil::tin::read_operation;
+        use crate::io::dwg::DwgVersion;
+        let cases: [(&str, usize); 5] = [
+            ("4410944002a071741406413af49117fdacc7379501404000000000000c03f901406a40501405030000000000003e0fc000000000000f83f0000000000003e0fc", 510),
+            ("4a909441d08b69b42a124532d39f1d1783e532da411014100000000000a08f4000000000001c27d00000000000080594000000000003823d000000000000709f40000000000028165000000000000e08f4000000000002427d000000000000c0594000000000002823d000000000000909f40000000000028165010490140e4050240903", 1056),
+            ("47109441bf9d6b9d6052691ad747415e6f2af92636e1b7404f851f06c4", 231),
+            ("4950944122097573f18d390608a8035603d6107e4080000000002023d000000000001827d0000000000000241000000000002827d000000000000e058400", 492),
+            ("49529443fa5ae881c7d641021e882a92ea84b7f64080000000002023d000000000001827d0000000000000241000000000002827d00000000000000e83f0", 492),
+        ];
+        let v2 = Vector2::new;
+        for (hex, len) in cases {
+            let data: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect();
+            let mut bits = Bits::new(&data, 0, data.len() * 8);
+            let read = read_operation(&mut bits).unwrap_or_else(|| panic!("{hex}"));
+            assert_eq!(bits.pos, len);
+            match &read.operation {
+                TinOperation::WallBreaklines { lines, stored, elevations } => {
+                    assert_eq!((lines.objects, lines.mid_ordinate), (1, 0.125));
+                    assert_eq!(*stored, [1, 1, 1]);
+                    assert_eq!(*elevations, vec![1.5; 3]);
+                }
+                TinOperation::Faces { object_type, maintain_edges, points, edges } => {
+                    assert_eq!((*object_type, *maintain_edges), (4, true));
+                    assert_eq!(points[0], Vector3::new(1012.0, 2012.0, 102.0));
+                    assert_eq!(points.len(), 4);
+                    assert_eq!(*edges, vec![[0, 1], [3, 0], [1, 2], [2, 3]]);
+                }
+                TinOperation::TinDemFile { stored, options, file_time } => {
+                    assert_eq!((*file_time, *stored, *options), (0x01DD_86DB_6CF0_51F8, None, 0b010));
+                    assert_eq!(read.text_count(), 2);
+                }
+                TinOperation::VerticesElevation { vertices, elevation, delta } => {
+                    assert_eq!(*vertices, vec![v2(1008.0, 2008.0), v2(1024.0, 2024.0)]);
+                    assert_eq!((*elevation, *delta), if *delta { (0.75, true) } else { (99.5, false) });
+                }
+                other => panic!("{other:?}"),
+            }
+            let mut writer = DwgMergedWriter::new(DwgVersion::AC24, DxfVersion::AC1032);
+            write_operation(&mut writer, &read.operation, read.id, true);
+            let raw = writer.main().to_bytes_snapshot();
+            let bit = |d: &[u8], i: usize| d[i / 8] >> (7 - i % 8) & 1;
+            assert!(raw.len() * 8 >= len && (0..len).all(|i| bit(&raw, i) == bit(&data, i)), "{hex}");
+        }
+    }
+
+    /// Civil 3D 2026's empty surface (#1037 S26-EMPTY: created and rebuilt,
+    /// nothing else) is in the no-definitions form: it reads an empty
+    /// definition list, its name and its corner shell.
+    #[test]
+    fn a_civil_empty_surface_reads_an_empty_definition_list() {
+        let hex = [
+            "7a809c89aab002b002000008000000a800000024000000408cb5781daf1544408cb5781daf1544408cb5781daf154400",
+            "000000000000000000000000000000000000000000f03f000000000000f03f000000000000000000000000000000009a",
+            "9999999999c93f000000000000f03f000000000000000041006500630063004400620053007500720066006100630065",
+            "00540069006e002000280041006500630063004c0061006e006400310033003000290000000000840000000600000005",
+            "000000408cb5781daf1544408cb5781daf1544408cb5781daf1544408cb5781daf1544408cb5781daf1544408cb5781d",
+            "af1544408cb5781daf1544408cb5781daf1544408cb5781daf1544408cb5781daf1544408cb5781daf1544408cb5781d",
+            "af1544408cb5781daf1544408cb5781daf1544408cb5781daf1544840000000600000005000000408cb5781daf154440",
+            "8cb5781daf1544408cb5781daf15c4408cb5781daf1544408cb5781daf1544408cb5781daf15c4408cb5781daf154440",
+            "8cb5781daf1544408cb5781daf15c4408cb5781daf1544408cb5781daf1544408cb5781daf15c4408cb5781daf154440",
+            "8cb5781daf1544408cb5781daf15c43c0000000600000002000000408cb5781daf1544408cb5781daf1544408cb5781d",
+            "af15c4408cb5781daf1544408cb5781daf1544408cb5781daf15443c0000000600000002000000408cb5781daf154440",
+            "8cb5781daf1544408cb5781daf15c4408cb5781daf1544408cb5781daf1544408cb5781daf15443c0000000600000002",
+            "000000408cb5781daf1544408cb5781daf1544408cb5781daf15c4408cb5781daf1544408cb5781daf1544408cb5781d",
+            "af15443c0000000600000002000000408cb5781daf1544408cb5781daf1544408cb5781daf15c4408cb5781daf154440",
+            "8cb5781daf1544408cb5781daf15440800000015000000a3400010eaa18718ea82a1008be0420a840523c020602128f0",
+            "086c130f00811ffffffffffffdefe40880005a046f3eaddea02498800018001846020504e3c02047ffffffffffff7bf8",
+            "503c020284200000000000000000000000000000000a9a9a940690140501901000000000000a15ac3fffffffe8810080",
+            "000f0a935354cc0c5049014090340000000ffffffffffffffffffffef7fffffffffffffef7fffffffffffffef7f40000",
+            "000ffffffffffffffffffffefffffffffffffffef7fffffffffffffef7f40000000ffffffffffffffffffffeffffffff",
+            "fffffffefffffffffffffffefff40000000ffffffffffffffffffffef7fffffffffffffefffffffffffffffefffaa17c",
+            "09484a98019001b0016802280268028002a002c80228dc00de004000c800ca00cc00d200dc00d200e800d200de00dc00",
+            "4000c200e8004000c200d800d8017500cc9c909444100c141489643f",
+        ]
+        .concat();
+        let mut a = crate::classes::arch::ArchEntityData::from_parts("AECC_TIN_SURFACE", "AeccDbSurfaceTin", None);
+        a.raw_dwg_data = Some((0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect());
+        a.dwg_type_code = 730;
+        a.dwg_handle_bits = 94;
+        a.dwg_source_version = Some(DxfVersion::AC1032);
+        assert_eq!(a.tin_definitions(), Some((Vec::new(), false)));
+        assert_eq!(a.surface_name().as_deref(), Some("S26-EMPTY"));
+        let shell = a.tin_surface().unwrap();
+        assert_eq!((shell.vertices.len(), shell.triangles.len()), (4, 0));
     }
 
     #[test]
@@ -1631,6 +1758,8 @@ pub(super) mod tests {
             assert_eq!(shell.vertices[0].position, Vector3::new(m, m, m));
             assert_eq!(shell.vertices[3].position, Vector3::new(m, -m, -m));
             assert_eq!(a.tin_snapshot().is_some(), snapshot);
+            // An empty surface reads an empty list, not "unread" (#1037).
+            assert_eq!(a.tin_definitions().map(|(d, _)| d.len()), Some(usize::from(snapshot)));
             if snapshot {
                 assert_eq!(a.tin_snapshot().unwrap().triangles.len(), 0);
             }

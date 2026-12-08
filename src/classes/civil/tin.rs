@@ -264,10 +264,24 @@ pub enum TinOperation {
     /// that face list (see the module header's "Flag words"); the `value`
     /// is 0 in the corpus samples.
     Import { file_time: u64, value: i32 },
-    /// The vertices inside this plan polygon.
-    Polygon(Vec<Vector2>),
-    /// Kind 36 as stored, with a count and raw XY pairs.
-    Kind36(Vec<Vector2>),
+    /// Kind 35, lines deleted together: the edges through these plan
+    /// positions (their midpoints).
+    DeleteLines(Vec<Vector2>),
+    /// Kind 36, vertices deleted together: the vertices at these plan
+    /// positions.
+    DeleteVertices(Vec<Vector2>),
+    /// Kind 37, several vertices' elevations: the vertices at these plan
+    /// positions take `elevation`, or are raised by it when `delta` (the
+    /// flags word's 0x20 bit).
+    VerticesElevation { vertices: Vec<Vector2>, elevation: f64, delta: bool },
+    /// Kind 16, wall breaklines: the lines as the other breaklines keep
+    /// them, three values as stored (1, 1, 1 in the sample; one of them is
+    /// the wall's side) and one wall elevation per vertex.
+    WallBreaklines { lines: TinLines, stored: [i32; 3], elevations: Vec<f64> },
+    /// Kind 42, 3D faces copied from drawing objects: the object type (4
+    /// faces), whether the faces' edges are kept as triangle edges, the
+    /// faces' corners and their edges as pairs of corner indices.
+    Faces { object_type: i32, maintain_edges: bool, points: Vec<Vector3>, edges: Vec<[i32; 2]> },
     /// A 4x4 matrix, row by row.
     Transform([f64; 16]),
     /// Another surface pasted in (the definition's source).
@@ -319,6 +333,9 @@ pub enum TinOperation {
     /// the value (0x481D_6F28_2FBB_9316 in every sample) and the bits
     /// `100`; a grid made through the API keeps no value and `010`.
     DemFile { file_time: u64, stored: Option<u64>, options: u8 },
+    /// Kind 28, a DEM file read into a TIN surface: kind 7's data. It keeps
+    /// two texts, the file's path and one more (empty in the sample).
+    TinDemFile { file_time: u64, stored: Option<u64>, options: u8 },
 }
 
 /// One definition: its operation and identifier, and its texts and
@@ -341,8 +358,8 @@ impl TinDefinition {
     /// Texts the definition takes from the record's text list.
     pub fn text_count(&self) -> usize {
         match &self.operation {
-            TinOperation::Import { .. } | TinOperation::TinVolume { .. } | TinOperation::GridVolume { .. } => 2,
-            TinOperation::PointGroup | TinOperation::Breaklines(..) | TinOperation::Contours(_) | TinOperation::Boundary { .. } | TinOperation::PasteSurface | TinOperation::DrawingObjects { .. } | TinOperation::PointFile { .. } | TinOperation::CorridorSurface(_) | TinOperation::TinFile { .. } | TinOperation::GradingGroup | TinOperation::DemFile { .. } => 1,
+            TinOperation::Import { .. } | TinOperation::TinVolume { .. } | TinOperation::GridVolume { .. } | TinOperation::TinDemFile { .. } => 2,
+            TinOperation::WallBreaklines { .. } | TinOperation::Faces { .. } | TinOperation::PointGroup | TinOperation::Breaklines(..) | TinOperation::Contours(_) | TinOperation::Boundary { .. } | TinOperation::PasteSurface | TinOperation::DrawingObjects { .. } | TinOperation::PointFile { .. } | TinOperation::CorridorSurface(_) | TinOperation::TinFile { .. } | TinOperation::GradingGroup | TinOperation::DemFile { .. } => 1,
             _ => 0,
         }
     }
@@ -352,7 +369,7 @@ impl TinDefinition {
         match &self.operation {
             TinOperation::PointGroup | TinOperation::PasteSurface | TinOperation::PointFile { .. } | TinOperation::CorridorSurface(_) => 1,
             TinOperation::TinVolume { .. } | TinOperation::GridVolume { .. } => 2,
-            TinOperation::Breaklines(_, l) | TinOperation::Contours(l) | TinOperation::Boundary { lines: l, .. } => l.objects as usize,
+            TinOperation::Breaklines(_, l) | TinOperation::Contours(l) | TinOperation::Boundary { lines: l, .. } | TinOperation::WallBreaklines { lines: l, .. } => l.objects as usize,
             _ => 0,
         }
     }
@@ -364,6 +381,9 @@ impl TinDefinition {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum DefinitionsForm {
     Counted,
+    /// The application's no-definitions form (see [`definitions_count`]):
+    /// no definitions block at all.
+    Empty,
     AlternateCount,
     Wide,
 }
@@ -574,7 +594,12 @@ fn guid(bits: &mut Bits) -> Option<[u8; 16]> {
 ///  8 move vertex, 22 add line:  4BD
 /// 17 raise:                     BD
 /// 33 import:                    BL, BL (a FILETIME, high half first), BL
-/// 35 polygon:                   BL n, n x { RD x, RD y }
+/// 35 delete lines, 36 delete vertices: BL n, n x { RD x, RD y }
+/// 37 vertices' elevation:       BL n, n x { RD x, RD y }, BD (flags 0x20: a raise)
+/// 16 wall breaklines:           lines, 3 BL, BL n, n x BD
+/// 42 3D faces:                  BL object type, BL maintain edges, BL n,
+///                               n x 3BD, BL m, m x { BL, BL }
+/// 28 DEM file (TIN):            as 7
 /// 34 transform:                 16 RD (row by row), BL
 /// 40:                           BL
 /// 12 paste surface:             nothing (the surface is a source)
@@ -592,9 +617,33 @@ fn guid(bits: &mut Bits) -> Option<[u8; 16]> {
 ///  7 DEM file:                  BL, BL (a FILETIME, high half first),
 ///                               [RL, RL: a value, low half first], 3 bits
 /// ```
+fn raw_vertices(bits: &mut Bits) -> Option<Vec<Vector2>> {
+    let n = usize::try_from(bits.bit_long()?).ok().filter(|n| n.checked_mul(128).is_some_and(|size| size <= bits.remaining()))?;
+    (0..n).map(|_| Some(Vector2::new(bits.raw_double()?, bits.raw_double()?))).collect()
+}
+
+/// A DEM file's data (kinds 7 and 28): `BL, BL` a FILETIME, high half
+/// first, `[RL, RL]` a value, low half first, and 3 option bits.
+fn dem_file(bits: &mut Bits) -> Option<(u64, Option<u64>, u8)> {
+    let high = bits.bit_long()? as u32;
+    let low = bits.bit_long()? as u32;
+    let file_time = (u64::from(high) << 32) | u64::from(low);
+    // The option bits are never 000; three zero bits open the value.
+    let at = bits.pos;
+    match bits.bits_value(3)? {
+        0 => {
+            bits.pos = at;
+            let low = bits.raw_long()? as u32;
+            let high = bits.raw_long()? as u32;
+            Some((file_time, Some((u64::from(high) << 32) | u64::from(low)), bits.bits_value(3)?))
+        }
+        options => Some((file_time, None, options)),
+    }
+}
+
 pub(super) fn read_operation(bits: &mut Bits) -> Option<TinDefinition> {
     let kind = bits.bit_long()?;
-    bits.bit_long()?;
+    let flags = bits.bit_long()?;
     bits.bit_long()?;
     let id = guid(bits)?;
     bits.bit_long()?;
@@ -633,10 +682,23 @@ pub(super) fn read_operation(bits: &mut Bits) -> Option<TinDefinition> {
             let low = bits.bit_long()? as u32;
             TinOperation::Import { file_time: (u64::from(high) << 32) | u64::from(low), value: bits.bit_long()? }
         }
-        35 | 36 => {
-            let n = usize::try_from(bits.bit_long()?).ok().filter(|n| n.checked_mul(128).is_some_and(|size| size <= bits.remaining()))?;
-            let vertices = (0..n).map(|_| Some(Vector2::new(bits.raw_double()?, bits.raw_double()?))).collect::<Option<_>>()?;
-            if kind == 35 { TinOperation::Polygon(vertices) } else { TinOperation::Kind36(vertices) }
+        35 => TinOperation::DeleteLines(raw_vertices(bits)?),
+        36 => TinOperation::DeleteVertices(raw_vertices(bits)?),
+        37 => TinOperation::VerticesElevation { vertices: raw_vertices(bits)?, elevation: bits.bit_double()?, delta: flags & 0x20 != 0 },
+        16 => {
+            let lines = lines(bits)?;
+            let stored = [bits.bit_long()?, bits.bit_long()?, bits.bit_long()?];
+            let n = usize::try_from(bits.bit_long()?).ok().filter(|n| n.checked_mul(2).is_some_and(|size| size <= bits.remaining()))?;
+            let elevations = (0..n).map(|_| bits.bit_double()).collect::<Option<_>>()?;
+            TinOperation::WallBreaklines { lines, stored, elevations }
+        }
+        42 => {
+            let object_type = bits.bit_long()?;
+            let maintain_edges = bits.bit_long()? != 0;
+            let points = points(bits)?;
+            let m = usize::try_from(bits.bit_long()?).ok().filter(|m| m.checked_mul(4).is_some_and(|size| size <= bits.remaining()))?;
+            let edges = (0..m).map(|_| Some([bits.bit_long()?, bits.bit_long()?])).collect::<Option<_>>()?;
+            TinOperation::Faces { object_type, maintain_edges, points, edges }
         }
         34 => {
             let mut m = [0.0; 16];
@@ -679,20 +741,12 @@ pub(super) fn read_operation(bits: &mut Bits) -> Option<TinDefinition> {
             orientation: bits.bit_double()?,
         },
         7 => {
-            let high = bits.bit_long()? as u32;
-            let low = bits.bit_long()? as u32;
-            let file_time = (u64::from(high) << 32) | u64::from(low);
-            // The option bits are never 000; three zero bits open the value.
-            let at = bits.pos;
-            match bits.bits_value(3)? {
-                0 => {
-                    bits.pos = at;
-                    let low = bits.raw_long()? as u32;
-                    let high = bits.raw_long()? as u32;
-                    TinOperation::DemFile { file_time, stored: Some((u64::from(high) << 32) | u64::from(low)), options: bits.bits_value(3)? }
-                }
-                options => TinOperation::DemFile { file_time, stored: None, options },
-            }
+            let (file_time, stored, options) = dem_file(bits)?;
+            TinOperation::DemFile { file_time, stored, options }
+        }
+        28 => {
+            let (file_time, stored, options) = dem_file(bits)?;
+            TinOperation::TinDemFile { file_time, stored, options }
         }
         _ => return None,
     };
@@ -773,11 +827,21 @@ fn read_marker(bits: &mut Bits, expectation: TrailerExpectation) -> Option<usize
 }
 
 /// The definitions of a surface body, checked by the marker that follows.
+/// A surface in the no-definitions form reads an empty list (form
+/// [`DefinitionsForm::Empty`]), so `None` keeps meaning "not read".
 pub(super) fn definitions(data: &[u8], start: usize, end: usize) -> Option<Definitions> {
-    let mut bits = Bits::new(data, definitions_at(data, start, end)?, end);
-    let found = read_definitions(&mut bits)?;
+    let at = definitions_at(data, start, end)?;
+    let mut bits = Bits::new(data, at, end);
+    if let Some(found) = read_definitions(&mut bits).filter(|_| marker(&mut bits).is_some()) {
+        return Some(found);
+    }
+    if definitions_count(data, start, end).is_some() {
+        return None;
+    }
+    let mut bits = Bits::new(data, at, end);
+    bits.skip(111)?;
     marker(&mut bits)?;
-    Some(found)
+    Some(Definitions { list: Vec::new(), auto_rebuild: false, ranges: 0, form: DefinitionsForm::Empty })
 }
 
 /// Where the triangulation starts: after the definitions, or (a surface
@@ -1185,7 +1249,7 @@ mod tests {
 
         assert_eq!(
             read_operation(&mut bits).unwrap().operation,
-            TinOperation::Kind36(vec![Vector2::new(1.25, -2.5), Vector2::new(3.0, 4.0), Vector2::new(5.0, -6.0)])
+            TinOperation::DeleteVertices(vec![Vector2::new(1.25, -2.5), Vector2::new(3.0, 4.0), Vector2::new(5.0, -6.0)])
         );
         assert_eq!(bits.pos, end - 152);
         assert_eq!(read_operation(&mut bits).unwrap().operation, TinOperation::PointGroup);
