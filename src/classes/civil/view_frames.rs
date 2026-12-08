@@ -41,6 +41,16 @@
 //! corpus' frames and match lines (`Plan Production-Plan Profile
 //! Sheets-Create.dwg`) kind-6 polylines — same payload either way.
 //!
+//! A **section sheet's** (`AECC_SHEET` of a section-view production run)
+//! section carries one chain fewer: its only point chain is the sheet
+//! rectangle itself, a closed five-point walk — `(x_low, y_low)`,
+//! `(x_high, y_low)`, `(x_high, y_high)`, `(x_low, y_high)`, back onto the
+//! first — at elevation 0 (the `Plan Production-Section Sheets-Create.dwg`
+//! corpus' 14 sheets per save, three saves bit-identical per index). No
+//! section-view record references its sheet: the tie the application
+//! keeps is spatial — a view belongs to the sheet whose rectangle its
+//! origin falls into ([`SectionSheetFrame::contains`]).
+//!
 //! **A match line's** single chain is its rectangle walked around its
 //! four corners at a common elevation and closed back onto the first; its
 //! bounds are the live API's `GeometricExtents` exactly. A view frame's
@@ -49,7 +59,7 @@
 use super::bits::Bits;
 use crate::classes::arch::polyline_from_type6;
 use crate::entities::{ProxyGraphicRecord, ProxyGraphics};
-use crate::types::Vector3;
+use crate::types::{Vector2, Vector3};
 
 /// The plan-production class bodies' shared schema word — the parcel
 /// segments' word (upstream PR #591); `AECC_PLANPROD`, `AECC_VIEWFRAME`
@@ -186,6 +196,30 @@ pub struct MatchLineGeometry {
     pub corners: [Vector3; 4],
 }
 
+/// The frame rectangle a section sheet (`AECC_SHEET` of a section-view
+/// production run) record keeps in its graphic-image section (see the
+/// [module](self) documentation): an axis-aligned rectangle at one
+/// elevation — the cell a section view belongs to by its origin.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct SectionSheetFrame {
+    /// The frame's corners in walk order — low, low-right, high,
+    /// high-left — at one elevation.
+    pub corners: [Vector3; 4],
+}
+
+impl SectionSheetFrame {
+    /// Whether `origin` — a section view's origin, the only per-view
+    /// position its record keeps — falls on or inside the frame
+    /// rectangle. The sheets do not share edges (the application steps a
+    /// run's cells 1480 drawing units apart on a 1440-wide frame in the
+    /// sample), so a view that falls in any sheet falls in exactly one.
+    pub fn contains(&self, origin: Vector2) -> bool {
+        let [low, low_right, high, _] = self.corners;
+        low.x <= origin.x && origin.x <= low_right.x && low.y <= origin.y && origin.y <= high.y
+    }
+}
+
 /// The plan-production class bodies' shared opening — the parcel
 /// segments' head (upstream PR #591) with the plan-production schema
 /// word (see the [module](self) documentation).
@@ -259,6 +293,36 @@ pub(super) fn view_frame_geometry(data: &[u8], start: usize, end: usize, graphic
     let chains = point_chains(graphic)?;
     let [chain]: [_; 1] = chains.try_into().ok()?;
     Some(ViewFrameGeometry { corners: rectangle(chain)? })
+}
+
+/// The closed four-corner walk of an axis-aligned rectangle: five points
+/// whose last returns onto the first (a section sheet's chain — see the
+/// [module](self) documentation).
+fn closed_axis_aligned_rectangle(chain: Vec<Vector3>) -> Option<[Vector3; 4]> {
+    let [a, b, c, d, closing]: [Vector3; 5] = chain.try_into().ok()?;
+    (closing == a).then_some(())?;
+    axis_aligned_rectangle(&[a, b, c, d])
+}
+
+/// A section sheet record's frame rectangle: `graphic` is the entity's
+/// graphic-image section, `data`/`start`/`end` its class stream.
+///
+/// Two record forms are known (see the [module](self) documentation): one
+/// chain — the closed five-point axis-aligned walk of the sheet rectangle
+/// (a section-view production run's sheets) — or the two-chain form
+/// [`sheet_geometry`] reads, whose second rectangle is the sheet
+/// rectangle. Any other form — no chain, a third chain, a walk that does
+/// not close, or one that leaves the axes — is `None`: no other chain
+/// layout carries a sheet frame.
+pub(super) fn section_sheet_frame(data: &[u8], start: usize, end: usize, graphic: &[u8]) -> Option<SectionSheetFrame> {
+    let mut bits = Bits::new(data, start, end);
+    plan_production_head(&mut bits)?;
+    let chains = point_chains(graphic)?;
+    match chains.as_slice() {
+        [chain] => Some(SectionSheetFrame { corners: closed_axis_aligned_rectangle(chain.clone())? }),
+        [_, _] => sheet_geometry(data, start, end, graphic).map(|at| SectionSheetFrame { corners: at.extents }),
+        _ => None,
+    }
 }
 
 /// A sheet record's rectangles: `graphic` is the entity's graphic-image
@@ -417,6 +481,163 @@ mod tests {
         assert_eq!(sheet_geometry(&class, 0, class.len() * 8, &g), None);
     }
 
+    /// A section sheet's frame: a closed five-point walk of an
+    /// axis-aligned rectangle (made-up coordinates), carried as the
+    /// tutorial corpus' section sheets carry theirs — a kind-6 polyline.
+    fn section_sheet_chain() -> Vec<(f64, f64, f64)> {
+        [(100.0, 50.0, 0.0), (200.0, 50.0, 0.0), (200.0, 100.0, 0.0), (100.0, 100.0, 0.0), (100.0, 50.0, 0.0)].into()
+    }
+
+    #[test]
+    fn reads_a_section_sheets_closed_chain() {
+        let class = class_stream();
+        let g = section_of_kind(6, &[&section_sheet_chain()], false);
+        let at = section_sheet_frame(&class, 0, class.len() * 8, &g).expect("frame decodes");
+        assert_eq!(at.corners[0], Vector3::new(100.0, 50.0, 0.0));
+        assert_eq!(at.corners[2], Vector3::new(200.0, 100.0, 0.0));
+        // The membership rule: a view's origin inside the rectangle —
+        // inside counts, the edges count, and one step outside does not.
+        assert!(at.contains(Vector2::new(150.0, 75.0)));
+        assert!(at.contains(Vector2::new(100.0, 50.0)));
+        assert!(at.contains(Vector2::new(200.0, 100.0)));
+        assert!(!at.contains(Vector2::new(200.1, 75.0)));
+        assert!(!at.contains(Vector2::new(150.0, 49.9)));
+    }
+
+    #[test]
+    fn a_section_sheet_frame_refuses_every_other_form() {
+        let class = class_stream();
+        // A walk that does not close: not the recorded form.
+        let mut open = section_sheet_chain();
+        open[4].0 += 1.0;
+        let g = section_of_kind(6, &[&open], false);
+        assert_eq!(section_sheet_frame(&class, 0, class.len() * 8, &g), None);
+        // Four points, no closing repeat: the chain count and point
+        // count of the two-chain form's rectangles, not of a frame.
+        let mut short = section_sheet_chain();
+        short.truncate(4);
+        let g = section_of_kind(6, &[&short], false);
+        assert_eq!(section_sheet_frame(&class, 0, class.len() * 8, &g), None);
+        // A rotated walk closes but leaves the axes.
+        let mut rotated = rotated_corners();
+        rotated.push(rotated[0]);
+        let g = section_of_kind(6, &[&rotated], false);
+        assert_eq!(section_sheet_frame(&class, 0, class.len() * 8, &g), None);
+        // Three chains: no sheet form carries a third.
+        let g = section_of_kind(6, &[&section_sheet_chain(), &section_sheet_chain(), &section_sheet_chain()], false);
+        assert_eq!(section_sheet_frame(&class, 0, class.len() * 8, &g), None);
+        // No chain at all (only the unparsed filler record).
+        let g = section(&[], true);
+        assert_eq!(section_sheet_frame(&class, 0, class.len() * 8, &g), None);
+    }
+
+    #[test]
+    fn a_two_chain_sheet_reads_the_same_frame_as_its_geometry() {
+        let class = class_stream();
+        let inner = [
+            (5522166.0, 4350250.0, 273.4),
+            (5523636.0, 4350250.0, 273.4),
+            (5523636.0, 4350844.0, 273.4),
+            (5522166.0, 4350844.0, 273.4),
+        ];
+        let extents = [
+            (5521956.012249335, 4350250.0, 273.4),
+            (5523636.012249335, 4350250.0, 273.4),
+            (5523636.012249335, 4350844.0, 273.4),
+            (5521956.012249335, 4350844.0, 273.4),
+        ];
+        let g = section(&[&inner, &extents], true);
+        let geometry = sheet_geometry(&class, 0, class.len() * 8, &g).expect("geometry decodes");
+        let at = section_sheet_frame(&class, 0, class.len() * 8, &g).expect("frame decodes");
+        assert_eq!(at.corners, geometry.extents);
+        assert!(at.contains(Vector2::new(5523000.0, 4350500.0)));
+    }
+
+    #[test]
+    fn a_view_falls_into_at_most_one_of_two_neighbouring_frames() {
+        // Two cells stepped 1480 apart on a 1440-wide frame: a 40-unit
+        // gap, so no origin falls into both.
+        let cell = |low_x: f64| [(low_x, 50.0, 0.0), (low_x + 1440.0, 50.0, 0.0), (low_x + 1440.0, 1010.0, 0.0), (low_x, 1010.0, 0.0), (low_x, 50.0, 0.0)];
+        let class = class_stream();
+        let g = section_of_kind(6, &[&cell(100.0), &cell(1580.0)], false);
+        let frames: Vec<_> = point_chains(&g).unwrap().iter().map(|c| SectionSheetFrame { corners: closed_axis_aligned_rectangle(c.clone()).unwrap() }).collect();
+        let inside_first = Vector2::new(100.0 + 287.646, 50.0 + 79.7013);
+        let inside_second = Vector2::new(1580.0 + 827.646, 50.0 + 439.7013);
+        assert_eq!(frames.iter().filter(|f| f.contains(inside_first)).count(), 1);
+        assert_eq!(frames.iter().filter(|f| f.contains(inside_second)).count(), 1);
+        assert!(frames.iter().all(|f| !f.contains(Vector2::new(1545.0, 500.0))));
+    }
+
+    /// The section-view tutorial corpus (`SHEETFRAME_CORPUS_DIR`): every
+    /// `AECC_SHEET` record of the three sheet-bearing saves decodes to a
+    /// frame — 14 per save, the one-chain closed form (two-chain
+    /// `sheet_geometry` stays `None` on them) — and each save's 53 section
+    /// views fall into exactly one sheet, four on each of sheets 1..13 and
+    /// one on sheet 14, whose cells step 1480 apart on a 1440-wide frame
+    /// at one y band. The reads leave every sheet record's raw bytes bit
+    /// for bit.
+    #[test]
+    fn the_corpus_sheet_records_read_their_frames_and_their_views_membership() {
+        let Some(dir) = std::env::var_os("SHEETFRAME_CORPUS_DIR") else { return };
+        for name in [
+            "Plan Production-Section Sheets-Create.dwg",
+            "Sections-Data-Band.dwg",
+            "Sections-Grade-Label.dwg",
+        ] {
+            let path = std::path::Path::new(&dir).join(name);
+            if !path.exists() {
+                continue;
+            }
+            let doc = crate::DwgReader::from_file(&path).unwrap().read().unwrap();
+            let mut sheets: Vec<(Sheet, SectionSheetFrame)> = Vec::new();
+            let mut views = Vec::new();
+            for e in doc.entities() {
+                let crate::entities::EntityType::Extended(x) = e else { continue };
+                let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { continue };
+                match a.dxf_name.as_str() {
+                    "AECC_SHEET" => {
+                        let before = a.raw_dwg_data.clone();
+                        let frame = a.section_sheet_frame().expect("every sheet record decodes to a frame");
+                        assert!(a.sheet_geometry().is_none(), "{name}: a section sheet carries one chain, not two");
+                        let typed = a.sheet().expect("typed sheet");
+                        assert_eq!(
+                            before.as_deref(),
+                            a.raw_dwg_data.as_deref(),
+                            "{name}: the reads left the record's raw bytes bit for bit"
+                        );
+                        sheets.push((typed, frame));
+                    }
+                    "AECC_GRAPH_SECTION_VIEW" => views.push(a.section_view_frame().expect("view frame").origin),
+                    _ => {}
+                }
+            }
+            assert_eq!(sheets.len(), 14, "{name}");
+            assert_eq!(views.len(), 53, "{name}");
+            for (i, (sheet, _)) in sheets.iter().enumerate() {
+                assert_eq!(sheet.label, format!("Sheet {} of 14", i + 1), "{name}");
+            }
+            let mut per_sheet = vec![0usize; sheets.len()];
+            for origin in &views {
+                let hits: Vec<usize> = sheets.iter().enumerate().filter(|(.., (_, f))| f.contains(*origin)).map(|(i, ..)| i).collect();
+                assert_eq!(hits.len(), 1, "{name}: a view falls into exactly one sheet");
+                per_sheet[hits[0]] += 1;
+            }
+            let expected: Vec<usize> = (0..13).map(|_| 4).chain(std::iter::once(1)).collect();
+            assert_eq!(per_sheet, expected, "{name}");
+            // The strip rule the records show: each cell steps 1480 on a
+            // 1440-wide frame at one common y band (the application
+            // accumulates the add, so the stored corners drift a few
+            // 1e-5 per step — the step and width hold to 1e-3).
+            for pair in sheets.windows(2) {
+                let step = pair[1].1.corners[0].x - pair[0].1.corners[0].x;
+                assert!((step - 1480.0).abs() < 1e-3, "{name}: cell step {step}");
+                assert_eq!(pair[0].1.corners[0].y, pair[1].1.corners[0].y, "{name}: one y band");
+                let width = pair[0].1.corners[1].x - pair[0].1.corners[0].x;
+                assert!((width - 1440.0).abs() < 1e-3, "{name}: cell width {width}");
+            }
+        }
+    }
+
     /// The tutorial drawing's first match line (`ML - 1` of `Plan
     /// Production-Plan Profile Sheets-Create.dwg`): a closed axis-aligned
     /// rectangle carried in a kind-6 polyline, whose bounds are the live
@@ -515,6 +736,8 @@ mod tests {
         assert_eq!(sheet_geometry(&data, 0, data.len() * 8, &g), None);
         let g6 = section_of_kind(6, &[&match_line_chain()], false);
         assert_eq!(match_line_geometry(&data, 0, data.len() * 8, &g6), None);
+        let g6 = section_of_kind(6, &[&section_sheet_chain()], false);
+        assert_eq!(section_sheet_frame(&data, 0, data.len() * 8, &g6), None);
     }
 
     #[test]

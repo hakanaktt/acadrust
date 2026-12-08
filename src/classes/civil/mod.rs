@@ -63,7 +63,7 @@ pub use section::{MassHaulViewFrame, SectionGeometry, SectionViewFrame};
 pub use style::{DisplayComponent, Marker, ProfileViewAxisStyle, ProfileViewAxisTitle, ProfileViewGrid, ProfileViewGridLines, ProfileViewStyleSettings, ProfileViewTicks, ProfileViewTitle, ViewAxes, ViewAxis};
 pub use subassembly::{AssemblyLayout, Attachment, SubassemblyShape};
 pub use survey::{SurveyFigure, SurveyFigureGeometry, SvFigureCurveCache};
-pub use view_frames::{MatchLine, MatchLineGeometry, SheetGeometry, ViewFrame, ViewFrameGeometry};
+pub use view_frames::{MatchLine, MatchLineGeometry, SectionSheetFrame, SheetGeometry, ViewFrame, ViewFrameGeometry};
 pub use topology::{FeatureStyleRoot, Topology, TopologyVertex};
 pub use grid::{grid_file_member, ElevationLimits, GridColumn, GridSurface, FILE_NODES};
 pub use tin::{TinBoundaryType, TinBreaklineType, TinCrossingElevation, TinDefinition, TinLines, TinOperation, TinSurface, TinTriangle, TinVertex};
@@ -1765,6 +1765,21 @@ impl ArchEntityData {
         let graphic = super::arch::decode::entity_graphic_data(self)?;
         let (data, start, end) = self.main_stream()?;
         view_frames::sheet_geometry(data, start, end, &graphic)
+    }
+
+    /// The frame rectangle a section sheet (`AECC_SHEET` of a section-view
+    /// production run) record keeps in its graphic-image section — the
+    /// cell a section view belongs to by its origin; see
+    /// [`view_frames::SectionSheetFrame`]. Reads both known sheet forms:
+    /// the one-chain closed walk of a section-view run's sheets, and the
+    /// two-chain plan-production form [`Self::sheet_geometry`] reads.
+    pub fn section_sheet_frame(&self) -> Option<view_frames::SectionSheetFrame> {
+        if self.dxf_name != "AECC_SHEET" {
+            return None;
+        }
+        let graphic = super::arch::decode::entity_graphic_data(self)?;
+        let (data, start, end) = self.main_stream()?;
+        view_frames::section_sheet_frame(data, start, end, &graphic)
     }
 
     /// A match line (`AECC_MATCHLINE`) between two view frames: its name,
