@@ -4334,6 +4334,67 @@ differ in field order and in the bounding shape only).
 | WT01 with a structure of the family's own size, of its last list values and ranges raised (SRS +150, SBH +24) and of its first field's second value for each of the 21 families (E-SS1); the same in a new drawing (E-SS2) | AUDIT 0; the 63 structures listed with their families and size names, sumps at the chosen rim to sump heights, extents of the scaled bodies |
 | a 72 inch cylindrical junction structure (E-SS3); every family's own size through `add_structure_of_size` (E-SS4) | AUDIT 0; size names and extents as the application's |
 
+### The parts' value updates
+
+`set_structure_values(doc, structure, &StructureValuesUpdate { insertion,
+rotation })` and `set_pipe_values(doc, pipe, &PipeValuesUpdate { start,
+end })` edit the stored values of an existing part the way the
+application's properties grid does: a structure's insertion point (whose
+Z is the elevation the application reads back as the rim — `Location.Z`
+== `RimElevation` in every captured read) and its rotation about Z; a
+pipe's start and end (the ends the application's grid exposes as the
+start/end elevations; its `Slope` is a read-only derived member). Both
+record forms are written — the layout this crate writes and the
+application's save form (all 23 parts of a Pipe Networks-3B copy and its
+seven staged application edits re-encode bit for bit). The map (Civil 3D
+2027, one typed edit per stage): a rim edit writes the insertion point's
+Z and the record's `RimToSumpHeight` word; a rotation rewrites the X and
+Y axes; an insertion move rewrites the cached plan arcs about the
+insertion point (the application rewrites its four arc vertices) and
+moves the X and Y of every connected pipe's end with it, each end keeping
+its offset from the structure (the application's move took the connected
+pipe's start X with it, its Z and everything else standing); an end edit
+is the record's last six `BD`s, the application additionally refreshing
+its cached slope and length words, which it recomputes from the ends
+when it opens the drawing. A zero-change update writes nothing. Every
+edited record qualifies first — on a copy of the drawing it is rewritten
+as it is and must re-encode bit for bit — and a move qualifies the
+structure and every connected pipe before any of them is written, the
+all-or-nothing rule: a move whose last pipe's record cannot be read
+(whether it meets the structure cannot be told) leaves every record as it
+was. The writer's one-edit rim update equals the application's own
+edited record in every bit but the record's `RimToSumpHeight` word (the
+application rewrites it; its slot's head layout is not pinned for this
+writer) and the reference the application re-allocates on its save.
+
+Refused, by name: a part that is not a structure/pipe this crate reads,
+whose record is not laid out as one, or does not re-encode bit for bit;
+a pipe whose record cannot be read for its connectors beside a structure
+move; an insertion point, rotation or pipe end that is not finite; an
+end edit that would leave a pipe's two ends equal (the create writer's
+rule); and a move of an end a connector ties to a structure — the
+application's own edit moves the connected structure with the end (its
+rim follows by the structure's own recompute, which the captures show is
+not a function of the pipe's move alone: one structure followed the pipe
+exactly, another recomputed 6.57 feet for a 1.00 foot move) and that
+recompute is not claimed here.
+
+Not claimed: the record's sump and `RimToSumpHeight` words (this crate's
+structure record holds no sump field and the application's head layout
+does not pin the words; the application derives a sump from the part
+definition and the connected pipes' inverts — its own `SumpElevation`
+setter is a no-op while the sump is controlled by depth, and its
+`RimElevation` setter is overridden while the automatic surface
+adjustment is on), the application's cached slope/length words beside an
+end edit, the network record's cached per-part data (the application
+rewrites it on its own save; the records this crate writes hold none),
+and a pipe's size or part (no typed setter; a size change is a part
+definition edit, not a value edit).
+
+| written | result |
+|---|---|
+| PN-3B scratch copy (12 structures, 11 pipes) with one typed edit per stage — rim (snapped, then with the automatic adjustment off, then the pure rim edit), pipe start Z, sump (by elevation), insertion move, pipe end Z, rotation — each saved by the application (8 stages, md5s in the round log) | every structure and pipe record of every stage decodes and re-encodes bit for bit; the readers report the application's typed read-backs (rim 652.5610544286053, rotation 0.7, the moved pipe start); the writer's rim update equals the application's edited record outside the named drift |
+
 ## 3n. Pressure pipe networks
 
 `add_pressure_network`, `add_pressure_pipe_of_size` (straight or curved),

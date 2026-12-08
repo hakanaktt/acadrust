@@ -4,7 +4,7 @@
 //! return `None` past `end` instead of putting a shared reader into an error
 //! state, so a caller can probe a position and move on.
 
-pub(super) struct Bits<'a> {
+pub(crate) struct Bits<'a> {
     data: &'a [u8],
     pub pos: usize,
     end: usize,
@@ -41,7 +41,7 @@ impl<'a> Bits<'a> {
         Some(value)
     }
 
-    fn byte(&mut self) -> Option<u8> {
+    pub(crate) fn byte(&mut self) -> Option<u8> {
         if self.remaining() < 8 {
             return None;
         }
