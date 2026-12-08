@@ -20,11 +20,13 @@
 //! |---|---|---|
 //! | 257/0 | 2RD start, 2RD end | fixed line |
 //! | 257/5 | BD length | line continuing the previous element |
+//! | 257/6 | BD length | line ending where the next element starts, along it |
 //! | 257/9 | — | line tangent to the curves before and after it |
 //! | 257/10 | BD, BS, BS, 2BD, BD, BD, 2BD first point, BL, 3 x BS, 2BD second point | line through two points |
 //! | 258/0 | 2RD centre, BD radius | whole circle |
 //! | 258/1 | 2RD centre, 2RD start | whole circle |
 //! | 258/2 | 2RD start, mid, end | fixed arc |
+//! | 258/9 | 2RD start | arc from the start point, ending tangent to the next element |
 //! | 258/21 | BD radius, BD length, B clockwise | arc continuing the previous element |
 //! | 258/13 | BD radius, 2RD end | arc from the previous line, through the end point |
 //! | 258/15 | BD radius, 2RD start | arc from the start point onto the next line |
@@ -66,6 +68,10 @@ pub enum AlignmentElementKind {
     FixedLine { start: Vector2, end: Vector2 },
     /// Line continuing the previous element.
     FloatingLine { length: f64 },
+    /// Line of `length` ending where the next element starts, along it.
+    FloatingLineOnNext { length: f64 },
+    /// Arc from `start`, ending tangent to the start of the next element.
+    FloatingArcOnNext { start: Vector2 },
     /// Line tangent to the fixed arcs before and after it.
     FreeLine,
     /// Arc through start, mid, and end points.
@@ -789,6 +795,10 @@ fn read_element(bits: &mut Bits, member: Option<usize>, after_type: Option<usize
         (257, Some(5)) => AlignmentElementKind::FloatingLine {
             length: bits.bit_double()?,
         },
+        (257, Some(6)) => AlignmentElementKind::FloatingLineOnNext {
+            length: bits.bit_double()?,
+        },
+        (258, Some(9)) => AlignmentElementKind::FloatingArcOnNext { start: point(bits)? },
         (257, Some(10)) => {
             let bd_point = |bits: &mut Bits| Some(Vector2::new(bits.bit_double()?, bits.bit_double()?));
             bits.bit_double()?;
@@ -1147,7 +1157,8 @@ fn read_element(bits: &mut Bits, member: Option<usize>, after_type: Option<usize
     };
     let positive = |v: f64| v.is_finite() && v > 0.0;
     let valid = match &kind {
-        AlignmentElementKind::FloatingLine { length } => positive(*length),
+        AlignmentElementKind::FloatingLine { length }
+        | AlignmentElementKind::FloatingLineOnNext { length } => positive(*length),
         AlignmentElementKind::FloatingArc { radius, length, .. } => {
             positive(*radius) && positive(*length)
         }
@@ -1673,12 +1684,60 @@ pub(super) fn geometry_points(elements: &[AlignmentElement]) -> Vec<GeometryPoin
 fn raw_polylines(elements: &[AlignmentElement]) -> Vec<Vec<Vector2>> {
     let mut out = Vec::new();
     for run in chains(elements) {
-        let placed = lines_at_open_circles(&run);
+        let placed = fixed_from_next(lines_at_open_circles(&run));
         let run: Vec<&AlignmentElement> = placed.iter().collect();
         solve_run(&run, &mut out);
     }
     out.retain(|points| points.len() > 1);
     out
+}
+
+/// Elements that float on the next one take their place from where the next
+/// one starts, last first, as fixed lines and arcs.
+fn fixed_from_next(mut run: Vec<AlignmentElement>) -> Vec<AlignmentElement> {
+    for i in (0..run.len().saturating_sub(1)).rev() {
+        let Some((end, h)) = start_of(run.get(i + 1)) else {
+            continue;
+        };
+        let t = direction(h);
+        let fixed = match run[i].kind {
+            AlignmentElementKind::FloatingLineOnNext { length } => Some(AlignmentElementKind::FixedLine {
+                start: end - t * length,
+                end,
+            }),
+            AlignmentElementKind::FloatingArcOnNext { start } => arc_ending_along(start, end, t),
+            _ => None,
+        };
+        if let Some(kind) = fixed {
+            run[i].kind = kind;
+        }
+    }
+    run
+}
+
+/// The arc from `start` to `end` that arrives along `t`.
+fn arc_ending_along(start: Vector2, end: Vector2, t: Vector2) -> Option<AlignmentElementKind> {
+    let n = Vector2::new(-t.y, t.x);
+    let d = end - start;
+    let across = 2.0 * n.dot(&d);
+    if across.abs() < 1e-12 {
+        return None;
+    }
+    let center = end + n * (-d.dot(&d) / across);
+    let radius = center.distance(&end);
+    let a0 = (start.y - center.y).atan2(start.x - center.x);
+    let a1 = (end.y - center.y).atan2(end.x - center.x);
+    let sweep = if cross(end - center, t) > 0.0 {
+        (a1 - a0).rem_euclid(TAU)
+    } else {
+        -(a0 - a1).rem_euclid(TAU)
+    };
+    let am = a0 + sweep / 2.0;
+    Some(AlignmentElementKind::FixedArc {
+        start,
+        mid: center + Vector2::new(am.cos(), am.sin()) * radius,
+        end,
+    })
 }
 
 /// Solve one chain of elements. Where an element cannot be solved exactly
@@ -2235,9 +2294,13 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                     })
                 })
             }
+            // Elements floating on the next one are placed before the walk
+            // when the next one carries its start; otherwise unsolved.
             AlignmentElementKind::FloatingReverseSpiralsThrough { .. }
             | AlignmentElementKind::FloatingLineTo { .. }
-            | AlignmentElementKind::FloatingLineFrom { .. } => None,
+            | AlignmentElementKind::FloatingLineFrom { .. }
+            | AlignmentElementKind::FloatingLineOnNext { .. }
+            | AlignmentElementKind::FloatingArcOnNext { .. } => None,
             AlignmentElementKind::FloatingSpiralSpiralCurve {
                 spiral_out,
                 spiral_in,
@@ -4610,6 +4673,47 @@ pub(super) fn superelevation_view(strings: &[String], refs: &[(u64, u8)]) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_and_places_elements_floating_on_the_next_one() {
+        // A10-FLOAT-NEXT (hakanaktt/acadrust#1052): a fixed line, an arc
+        // floating on it (constraint 9) and a line floating on the arc
+        // (constraint 6); the record's raw data, list from bit 2973.
+        const RECORD_HEX: &str = concat!(
+            "be40c09c31ea38013801000003000000a400000024000000cdcccccc0cd4c1406666666666409d400000000000000000",
+            "00000000000000000000000000000000000000000000f03f000000000000f03f00000000000000000000000000000000",
+            "9a9999999999c93f000000000000f03f000000000000000041006500630063004400620041006c00690067006e006d00",
+            "65006e0074002000280041006500630063004c0061006e00640031003300300029000000840000000600000005000000",
+            "0000000000d4c1400000000000409d400000000000000000000000000034c2400000000000409d400000000000000000",
+            "000000000034c2400000000000409f4000000000000000000000000000d4c1400000000000409f400000000000000000",
+            "0000000000d4c1400000000000409d4000000000000000000800000015000000ab400010eaa12a0a84022f81082a0240",
+            "880005a045c343baa827cec1f2800000000000000000000000000000002407480d03881a060080800020490140a00000",
+            "00000f4c1400000000000409f40000000000034c2400000000000409f40008040001020000000000000f0bf000000000",
+            "0003c2fd010000000000003c2fd0920481a020000000001a982800000000000813c80008080002044190390200000000",
+            "000014102aa4060000000000001650240d000000000000001000000000000000840405024090290317c0888208032803",
+            "1803180248036803800208036003480338037003680328037003a004a23080100033003600378030803a003480370033",
+            "8010003600348037003280100030803700320010003080100033003600378030803a0034803700338010003080390031",
+            "80100030803a003a003080318034003280320010003a00378010003a00340032801000328037003a0034803a003c8010",
+            "00308033003a003280390010003a0034003280368021c8200620060005a008c0098009e008200a8005a009c008a00b00",
+            "0a8015555554b80d5110405270c65270c640524b4c50",
+        );
+        let data: Vec<u8> = (0..RECORD_HEX.len() / 2)
+            .map(|i| u8::from_str_radix(&RECORD_HEX[i * 2..i * 2 + 2], 16).unwrap())
+            .collect();
+        let elements = element_list_at(&data, 2973, data.len() * 8).expect("the list reads");
+        assert_eq!(elements.len(), 3);
+        assert_eq!(elements[1].kind, AlignmentElementKind::FloatingArcOnNext { start: Vector2::new(9128.0, 1936.0) });
+        assert_eq!(elements[2].kind, AlignmentElementKind::FloatingLineOnNext { length: 64.0 });
+        let runs = raw_polylines(&elements);
+        assert_eq!(runs.len(), 1);
+        let run = &runs[0];
+        let near = |a: Vector2, b: Vector2| a.distance(&b) < 1e-6;
+        assert!(near(run[0], Vector2::new(9128.0, 1872.0)), "{:?}", run[0]);
+        assert!(near(*run.last().unwrap(), Vector2::new(9320.0, 2000.0)));
+        // The arc's points keep radius 64 about (9192, 1936).
+        let center = Vector2::new(9192.0, 1936.0);
+        assert!(run.iter().any(|p| (p.distance(&center) - 64.0).abs() < 1e-6 && p.x > 9130.0 && p.x < 9190.0));
+    }
 
     #[test]
     fn reads_the_best_fit_arc_in_a_recorded_alignment() {
