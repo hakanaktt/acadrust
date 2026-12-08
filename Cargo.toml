@@ -123,5 +123,8 @@ empty_drop = "deny"
 mem_forget = "deny"
 rc_mutex = "deny"
 # Roundabout forms of a plain one.
+redundant_else = "deny"
 try_err = "deny"
 verbose_file_reads = "deny"
+# `Arc::clone(&x)` says a pointer is copied, not the data behind it.
+clone_on_ref_ptr = "deny"

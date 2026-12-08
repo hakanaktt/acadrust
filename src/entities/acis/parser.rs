@@ -563,12 +563,11 @@ impl<'a> SatTokenizer<'a> {
                 let s = &self.text[self.pos..self.pos + len];
                 self.pos += len;
                 return Some(SatToken::String(s.to_string()));
-            } else {
-                // Read remaining as string
-                let s = &self.text[self.pos..];
-                self.pos = self.text.len();
-                return Some(SatToken::String(s.trim().to_string()));
             }
+            // Read remaining as string
+            let s = &self.text[self.pos..];
+            self.pos = self.text.len();
+            return Some(SatToken::String(s.trim().to_string()));
         }
 
         // Pointer: $<index>

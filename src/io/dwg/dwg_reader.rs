@@ -1725,7 +1725,7 @@ impl<R: Read + Seek> DwgReader<R> {
                         builder.set_failsafe(failsafe);
                         builder.set_skip_roundtrip_data(self.options.skip_roundtrip_data);
                         if let Some(progress) = &self.progress {
-                            builder.set_progress_callback(progress.clone());
+                            builder.set_progress_callback(std::sync::Arc::clone(progress));
                         }
                         let build_outcome = match visit {
                             Some(visit) => builder.build_with_visitor_stats(&mut document, visit),
@@ -3081,12 +3081,11 @@ impl<R: Read + Seek> DwgReader<R> {
                     );
                 }
                 return Ok(buf);
-            } else {
-                return Err(DxfError::Parse(format!(
-                    "Section '{}' not found in AC15 locator records",
-                    section_name
-                )));
             }
+            return Err(DxfError::Parse(format!(
+                "Section '{}' not found in AC15 locator records",
+                section_name
+            )));
         }
 
         // ── AC18 path: page-based with LZ77 AC18 compression ──

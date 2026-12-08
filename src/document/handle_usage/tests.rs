@@ -405,12 +405,12 @@ fn failure_and_success_preserve_private_raw_nan_and_history_state() {
         let before = format!("{:?}", d);
         let next = d.next_handle;
         let seed = d.header.handle_seed;
-        let image = d
-            .entities
-            .iter()
-            .find(|e| e.common().handle == h)
-            .unwrap()
-            .clone();
+        let image = std::sync::Arc::clone(
+            d.entities
+                .iter()
+                .find(|e| e.common().handle == h)
+                .unwrap(),
+        );
         let raw = d.raw_acds_data.clone();
         let order = rec.inner.lock().unwrap().order.clone();
         let before_count = rec.inner.lock().unwrap().before.len();

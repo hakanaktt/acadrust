@@ -641,11 +641,10 @@ fn encode_literal_length(dest: &mut Vec<u8>, length: u32) {
                     dest.push((remaining & 0xFF) as u8);
                     dest.push(((remaining >> 8) & 0xFF) as u8);
                     break;
-                } else {
-                    dest.push(0xFF);
-                    dest.push(0xFF);
-                    remaining -= 0xFFFF;
                 }
+                dest.push(0xFF);
+                dest.push(0xFF);
+                remaining -= 0xFFFF;
             }
         }
     }

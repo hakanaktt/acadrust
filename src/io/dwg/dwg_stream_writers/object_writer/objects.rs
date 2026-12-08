@@ -394,7 +394,7 @@ impl<'a> DwgObjectWriter<'a> {
             {
                 if let Some((_, raw)) = self.document.raw_records.get(&handle.value()) {
                     if raw.version == self.dxf_version {
-                        let raw = raw.clone();
+                        let raw = std::sync::Arc::clone(raw);
                         self.register_raw_object(handle, &raw.data, raw.handle_bits);
                         return;
                     }
