@@ -45,7 +45,7 @@
 //! | `\p...;` | Paragraph properties (sub-codes comma-separated) |
 //! | `\b<n>;` | Legacy strikethrough (1=on, 0=off) |
 //! | `{...}` | Style group (push/pop context) |
-//! | `%%c` | Diameter symbol (Ø) |
+//! | `%%c` | Diameter symbol (⌀) |
 //! | `%%d` | Degree symbol (°) |
 //! | `%%p` | Plus-minus symbol (±) |
 //! | `%%%%` | Literal percent sign (%) |
@@ -98,6 +98,7 @@ pub mod types;
 
 pub use parser::parse_mtext;
 pub use parser::parse_plain_text;
+pub use parser::{decode_single_line, SingleLineText, TextLine, TextLineKind};
 pub use types::{
     MTextColor, MTextDocument, MTextFont, MTextLineAlignment, MTextLineSpacing, MTextParagraph,
     MTextParagraphAlignment, MTextScalar, MTextSpan, MTextStroke, ParagraphProperties,

@@ -1471,10 +1471,10 @@ fn stroke_advance(text: &str) -> f64 {
         .sum()
 }
 
-/// An underline sits below the baseline, within half the text height.
-const UNDERLINE_BAND: (f64, f64) = (-0.5, 0.0);
-/// An overline sits above the cap height, within half the text height.
-const OVERLINE_BAND: (f64, f64) = (1.0, 1.5);
+/// An underline sits 0.2 text heights below the baseline.
+const UNDERLINE_BAND: (f64, f64) = (-0.2 - 1e-9, -0.2 + 1e-9);
+/// An overline sits 0.2 text heights above the cap height.
+const OVERLINE_BAND: (f64, f64) = (1.2 - 1e-9, 1.2 + 1e-9);
 
 /// Asserts the TEXT `value` draws exactly the glyphs of `plain` plus one
 /// horizontal line spanning the advance of `span`, which starts after
@@ -1567,6 +1567,7 @@ fn text_without_codes_reaches_the_glyphs_unchanged() {
             normal: Vector3::UNIT_Z,
             backward: false,
             upside_down: false,
+            lines: &[],
         },
     );
     assert_same_strokes(value, &text_strokes(value), &expected);
