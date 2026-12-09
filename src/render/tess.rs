@@ -2271,6 +2271,10 @@ impl ConeFrame {
     }
 
     fn normal_at(&self, point: Vector3, flip: bool) -> Vector3 {
+        // A cone/cylinder record can carry cos(half_angle) = -1: the same
+        // geometry with the opposite surface orientation (BricsCAD emits this
+        // for bore walls whose normals point towards the hole axis).
+        let orientation = if self.cos_half < 0.0 { -1.0 } else { 1.0 };
         let height = self.height(point);
         let angle = self.angle(point);
         let scale = self.scale_at(height);
@@ -2287,6 +2291,7 @@ impl ConeFrame {
         if self.major.cross(&self.minor).dot(&self.axis) < 0.0 {
             normal = normal * -1.0;
         }
+        normal = normal * orientation;
         if flip {
             normal = normal * -1.0;
         }
@@ -2729,6 +2734,10 @@ fn facet_torus(
     let north = unit(normal.cross(&east)).unwrap_or(Vector3::UNIT_Y);
     let major = torus.major_radius().abs().max(1e-9);
     let minor = torus.minor_radius().abs().max(1e-9);
+    // ACIS stores a signed minor radius; a negative value is the same tube
+    // traversed with the opposite surface normal. The sampled geometry is
+    // unchanged, but the analytic normal must follow the stored sign.
+    let minor_sign = if torus.minor_radius() < 0.0 { -1.0 } else { 1.0 };
     let major = (place.point(vec3(torus.center()) + east * major) - center).length();
     let minor = (place.point(vec3(torus.center()) + normal * minor) - center).length();
     let flip = sense == Sense::Reversed;
@@ -2745,6 +2754,7 @@ fn facet_torus(
         let v = TAU * (row as f64 / rows as f64);
         let tube = east * u.cos() + north * u.sin();
         let mut normal = unit(tube * v.cos() + normal * v.sin()).unwrap_or(tube);
+        normal = normal * minor_sign;
         if flip {
             normal = normal * -1.0;
         }
@@ -2833,6 +2843,9 @@ fn facet_trimmed_torus(
     let north = axis.cross(&east);
     let major = torus.major_radius().abs();
     let minor = torus.minor_radius().abs();
+    // A negative stored minor radius traverses the same tube with the
+    // opposite surface normal; the sampled geometry stays identical.
+    let minor_sign = if torus.minor_radius() < 0.0 { -1.0 } else { 1.0 };
     let stretch = place
         .linear
         .m
@@ -2850,7 +2863,10 @@ fn facet_trimmed_torus(
     };
     let normal_at = |u: f64, v: f64| {
         let radial = east * u.cos() + north * u.sin();
-        place.normal(oriented(radial * v.cos() + axis * v.sin(), sense))
+        place.normal(oriented(
+            (radial * v.cos() + axis * v.sin()) * minor_sign,
+            sense,
+        ))
     };
     let mut emit = |vertices: [(f64, f64, Vector3); 3]| {
         let uv = vertices.map(|(u, v, _)| (u, v));
