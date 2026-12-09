@@ -89,6 +89,30 @@ impl Bounds {
 struct LoopGeometry {
     /// A polygonal representation used only for the point-in-loop test.
     polygon: Vec<Vector2>,
+    /// The polygon's box, grown by the on-edge tolerance: a point outside it is outside the
+    /// loop, so the test skips walking its edges (#1075).
+    reach: [f64; 4],
+}
+
+impl LoopGeometry {
+    fn new(polygon: Vec<Vector2>) -> Self {
+        let reach = polygon.iter().fold(
+            [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY],
+            |[x0, y0, x1, y1], p| [x0.min(p.x), y0.min(p.y), x1.max(p.x), y1.max(p.y)],
+        );
+        let reach = [
+            reach[0] - INTERSECTION_EPS,
+            reach[1] - INTERSECTION_EPS,
+            reach[2] + INTERSECTION_EPS,
+            reach[3] + INTERSECTION_EPS,
+        ];
+        Self { polygon, reach }
+    }
+
+    fn contains(&self, point: Vector2) -> bool {
+        let [x0, y0, x1, y1] = self.reach;
+        (x0..=x1).contains(&point.x) && (y0..=y1).contains(&point.y) && point_in_polygon(point, &self.polygon)
+    }
 }
 
 /// Explode a patterned HATCH into visible pattern primitives.
@@ -120,8 +144,7 @@ pub(crate) fn explode_hatch_bounded(hatch: &Hatch, max_parts: usize) -> Option<V
         .paths
         .iter()
         .map(|path| {
-            let polygon = path_polygon(path, &mut bounds);
-            LoopGeometry { polygon }
+            LoopGeometry::new(path_polygon(path, &mut bounds))
         })
         .filter(|l| l.polygon.len() >= 3)
         .collect();
@@ -834,7 +857,7 @@ fn loop_parents(loops: &[LoopGeometry]) -> Vec<Option<usize>> {
 fn inside_fill(point: Vector2, loops: &[LoopGeometry], parents: &[Option<usize>], style: HatchStyleType) -> bool {
     let contains: Vec<bool> = loops
         .iter()
-        .map(|l| point_in_polygon(point, &l.polygon))
+        .map(|l| l.contains(point))
         .collect();
     match style {
         HatchStyleType::Ignore => contains.iter().any(|v| *v),
@@ -855,7 +878,13 @@ fn point_in_polygon(point: Vector2, poly: &[Vector2]) -> bool {
     for i in 0..poly.len() {
         let a = poly[i];
         let b = poly[(i + 1) % poly.len()];
-        if point_segment_distance(point, a, b) <= INTERSECTION_EPS {
+        // The distance only where the point is within reach of the edge's box.
+        if point.x >= a.x.min(b.x) - INTERSECTION_EPS
+            && point.x <= a.x.max(b.x) + INTERSECTION_EPS
+            && point.y >= a.y.min(b.y) - INTERSECTION_EPS
+            && point.y <= a.y.max(b.y) + INTERSECTION_EPS
+            && point_segment_distance(point, a, b) <= INTERSECTION_EPS
+        {
             return true;
         }
         if (a.y > point.y) != (b.y > point.y) {
