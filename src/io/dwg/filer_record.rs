@@ -575,3 +575,150 @@ impl crate::objects::ObjectType {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Kinds of a token at `pos`, in tie-break order; see [`token`].
+    const TOKENS: [u8; 6] = [0, 1, 2, 3, 4, 5];
+
+    /// The search as a table over every stream bit: the tokenization the
+    /// streaming one in `tokenize` must reproduce exactly.
+    fn tokenize_by_table(bits: &Bits) -> Vec<FilerValue> {
+        let (start, n) = (bits.pos, bits.left());
+        let mut cost = vec![f32::INFINITY; n + 1];
+        let mut back = vec![(0u32, 0u8); n + 1];
+        cost[0] = 0.0;
+        for i in 0..n {
+            if !cost[i].is_finite() {
+                continue;
+            }
+            for kind in TOKENS {
+                if let Some((len, _, c)) = token(bits, start + i, kind) {
+                    let j = i + len;
+                    if j <= n && cost[i] + c < cost[j] {
+                        cost[j] = cost[i] + c;
+                        back[j] = (i as u32, kind);
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        let mut j = n;
+        while j > 0 {
+            let (i, kind) = back[j];
+            out.push(token(bits, start + i as usize, kind).expect("tokenized").1);
+            j = i as usize;
+        }
+        out.reverse();
+        out
+    }
+
+
+    /// A deterministic 64-bit generator, so a failure repeats.
+    fn next(state: u64) -> u64 {
+        state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    }
+
+    fn random_bytes(seed: u64, len: usize) -> Vec<u8> {
+        let mut state = seed | 1;
+        (0..len)
+            .map(|_| {
+                state = next(state);
+                (state >> 33) as u8
+            })
+            .collect()
+    }
+
+    fn check(data: &[u8], start: usize, end: usize) {
+        let bits = Bits::new(data, start, end);
+        assert_eq!(tokenize(&bits), tokenize_by_table(&bits), "bits {start}..{end} of {data:?}");
+    }
+
+    #[test]
+    fn matches_the_bit_by_bit_table_search_on_short_streams() {
+        // Every stream of up to sixteen bits, at every bit offset.
+        let mut data = [0u8; 4];
+        for bits in 0..=16u32 {
+            for pattern in 0..1u32 << bits {
+                data.fill(0);
+                for i in 0..bits {
+                    if pattern >> i & 1 == 1 {
+                        data[i as usize / 8] |= 0x80 >> (i % 8);
+                    }
+                }
+                for offset in [0, 1, 3, 7] {
+                    check(&data, offset, offset + bits as usize);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn matches_table_on_structured_and_random_streams() {
+        let reference: Vec<u8> = (0..=255).collect();
+        let structured = [
+            vec![0u8; 5000],
+            vec![0xFF; 5000],
+            vec![0b0101_0101; 5000],
+            // Many small doubles kind 4 (0.6) cannot beat the bits they hold (3).
+            vec![0b0000_0000; 2000],
+            vec![0x55; 66],
+            (0..5000).map(|i| i as u8).collect(),
+            reference.iter().cycle().take(9000).cloned().collect(),
+            vec![0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40].iter().cycle().take(4096).cloned().collect(),
+            vec![0x7F, 0xF0].iter().cycle().take(4096).cloned().collect(),
+        ];
+        for data in &structured {
+            check(data, 0, data.len() * 8);
+        }
+        for seed in 1..=400 {
+            let mut data = random_bytes(seed, (seed % 97) as usize + (seed % 7) as usize * 257);
+            let chosen = (seed % 9 == 0).then(|| random_bytes(seed ^ 0x51, 23));
+            for other in chosen {
+                data.extend_from_slice(&other);
+            }
+            for offset in [0, 1, 5, 7] {
+                check(&data, offset, (data.len() * 8 - offset).saturating_sub(seed as usize % 5).max(offset + 1));
+            }
+        }
+    }
+
+    #[test]
+    fn matches_table_on_streams_longer_than_one_table_entry_run() {
+        // A few hundred kilobytes: the table search allocates two entries per bit for it.
+        let mut pieces = Vec::new();
+        let mut seed = 7u64;
+        for _ in 0..12 {
+            seed = next(seed);
+            pieces.extend_from_slice(&match pieces.len() % 3 {
+                0 => random_bytes(seed, 65536),
+                1 => vec![seed as u8; 70000],
+                _ => vec![0u8; 65000],
+            });
+        }
+        let data = pieces;
+        check(&data, 3, data.len() * 8 - 5);
+    }
+
+    /// The search must not cost a full entry per stream bit. On a large body
+    /// it has to take clearly less than the table search over every bit that
+    /// read a record's fields before, timed on a quarter of the body in the
+    /// same run, so the budget follows the machine and the build.
+    #[test]
+    fn large_body_tokenizes_faster_than_the_table_search() {
+        let data = random_bytes(0x5EED, 4 << 20);
+        let quarter = Bits::new(&data, 0, 8 << 20);
+        let started = std::time::Instant::now();
+        let table_tokens = tokenize_by_table(&quarter);
+        // The table search costs time in proportion to the bits.
+        let table_time = started.elapsed() * 4;
+        let whole = Bits::new(&data, 0, data.len() * 8);
+        let started = std::time::Instant::now();
+        let mine = tokenize(&whole);
+        let mine_time = started.elapsed();
+        assert!(!table_tokens.is_empty() && !mine.is_empty());
+        assert!(mine_time * 4 < table_time * 3, "tokenizing took {mine_time:?}, the table search about {table_time:?}");
+    }
+}
