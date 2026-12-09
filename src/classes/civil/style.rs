@@ -614,12 +614,12 @@ pub struct Marker {
     pub absolute: bool,
 }
 
-/// After the component lists: `BS kind`, two bits, `BD size`, then a byte
-/// whose value 2 marks an absolute size.
+/// After the component lists: `BS kind`, `BD rotation`, `BD size`, then a
+/// byte whose value 2 marks an absolute size.
 pub(super) fn marker(data: &[u8], start: usize, end: usize) -> Option<Marker> {
     let mut bits = Bits::new(data, layout(data, start, end)?.end, end);
     let kind = bits.bit_short()?;
-    bits.pos += 2;
+    bits.bit_double()?;
     let size = bits.bit_double()?;
     let mode = bits.raw_short_byte()?;
     Some(Marker {
