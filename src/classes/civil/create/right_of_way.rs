@@ -139,6 +139,21 @@ fn crossings(p: &Piece, a: Vector2, b: Vector2) -> Vec<(f64, f64)> {
     out
 }
 
+/// Whether `p` lies on the path (within a small tolerance).
+fn on_path(path: &[Piece], p: Vector2) -> bool {
+    path.iter().any(|piece| {
+        if piece.2 == 0.0 {
+            let (a, b) = (piece.0, piece.1);
+            let e = b - a;
+            let t = ((p - a).dot(&e) / e.dot(&e)).clamp(0.0, 1.0);
+            (a + e * t).distance(&p) < 1e-6
+        } else {
+            let (c, r, _, _) = arc(piece);
+            (c.distance(&p) - r).abs() < 1e-6 && crossings(piece, c, p + (p - c)).iter().any(|_| true)
+        }
+    })
+}
+
 fn inside(ring: &[Vector2], p: Vector2) -> bool {
     let mut c = false;
     for i in 0..ring.len() {
@@ -222,6 +237,12 @@ pub fn add_right_of_way(doc: &mut CadDocument, parcels: &[Handle], row: &RightOf
         for path in &alignments {
             for side in [1.0, -1.0] {
                 for piece in row_lines(path, &ring, side * row.offset, side, row) {
+                    // Measured: a line that would end on another alignment
+                    // (a parcel at an alignment crossing) is not made.
+                    let ends = [piece[0].0, piece[piece.len() - 1].0];
+                    if ends.iter().any(|p| alignments.iter().any(|other| !std::ptr::eq(other, path) && on_path(other, *p))) {
+                        continue;
+                    }
                     lines.push((site, piece, options.clone()));
                 }
             }
@@ -323,6 +344,18 @@ fn row_lines(path: &[Piece], ring: &[Vector2], d: f64, side: f64, row: &RightOfW
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_ending_on_another_alignment_is_found() {
+        // The vertical alignment of a crossing; the horizontal one's offset
+        // line in a corner parcel starts on it.
+        let other = vec![(Vector2::new(150.0, -50.0), Vector2::new(150.0, 250.0), 0.0)];
+        assert!(on_path(&other, Vector2::new(150.0, 120.0)));
+        assert!(!on_path(&other, Vector2::new(200.0, 120.0)));
+        let curve = vec![(Vector2::new(100.0, 0.0), Vector2::new(0.0, 100.0), (std::f64::consts::FRAC_PI_2 / 4.0).tan())];
+        let mid = Vector2::new(100.0 * std::f64::consts::FRAC_1_SQRT_2, 100.0 * std::f64::consts::FRAC_1_SQRT_2);
+        assert!(on_path(&curve, mid) && !on_path(&curve, -mid));
+    }
 
     #[test]
     fn a_square_parcel_gets_filleted_lines() {
