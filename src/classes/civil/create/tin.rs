@@ -667,7 +667,14 @@ pub(super) fn with_source_geometry(doc: &CadDocument, definitions: &[TinDefiniti
                     let numbers = object(doc, Handle::new(d.sources[0])).map(|g| g.point_group_numbers()).ok_or_else(|| invalid("a point group source is not a point group"))?;
                     d.operation = TinOperation::AddPoints(numbers.iter().filter_map(|n| points.iter().find(|p| p.number == *n)).map(|p| p.position).collect());
                 }
-                TinOperation::Breaklines(_, l) | TinOperation::Contours(l) | TinOperation::Boundary { lines: l, .. } => {
+                TinOperation::Breaklines(_, l) => {
+                    // Civil 3D 2027 adds linked breaklines in ascending total
+                    // elevation change, keeping the listed order for ties (acadrust#979).
+                    let mut lines = d.sources.iter().map(|h| shape(*h, l.mid_ordinate)).collect::<Result<Vec<_>, DxfError>>()?;
+                    lines.sort_by(|a, b| elevation_change(a).total_cmp(&elevation_change(b)));
+                    l.polylines.extend(lines);
+                }
+                TinOperation::Contours(l) | TinOperation::Boundary { lines: l, .. } => {
                     for h in &d.sources {
                         l.polylines.push(shape(*h, l.mid_ordinate)?);
                     }
@@ -677,6 +684,11 @@ pub(super) fn with_source_geometry(doc: &CadDocument, definitions: &[TinDefiniti
             Ok(d)
         })
         .collect()
+}
+
+/// Total elevation change along a line: the sum of |dZ| over its vertices.
+fn elevation_change(line: &[Vector3]) -> f64 {
+    line.windows(2).map(|w| (w[1].z - w[0].z).abs()).sum()
 }
 
 /// A feature line's plan coordinate as Civil 3D 2027 hands it to the
