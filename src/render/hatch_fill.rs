@@ -47,7 +47,19 @@ pub(crate) fn solid_hatch(
     if rings.is_empty() {
         return (Vec::new(), Vec::new());
     }
-    let parents = parents_of(&rings, &text_boxes);
+    let mut parents = parents_of(&rings, &text_boxes);
+    // A text box that crosses the ring it lies in would hand the triangulator
+    // a hole outside its outer ring, and the fill would leak past the
+    // boundary. Such a box keeps no label clear: it is dropped.
+    for index in 0..rings.len() {
+        if !text_boxes[index] {
+            continue;
+        }
+        match parents[index] {
+            Some(parent) if lies_within(&rings[index], &rings[parent]) => {}
+            _ => parents[index] = None,
+        }
+    }
     let mut triangles = Vec::new();
     for (index, _) in rings.iter().enumerate() {
         if parents[index].is_some() || text_boxes[index] {
@@ -265,6 +277,32 @@ fn signed_area(ring: &[V]) -> f64 {
         area += point.x * next.y - next.x * point.y;
     }
     area * 0.5
+}
+
+/// Whether `inner` lies wholly inside `outer`: every vertex inside and no edge
+/// crossing one of `outer`'s.
+fn lies_within(inner: &[V], outer: &[V]) -> bool {
+    let edges = |ring: &[V]| {
+        let n = ring.len();
+        (0..n).map(move |i| (ring[i], ring[(i + 1) % n])).collect::<Vec<_>>()
+    };
+    let outer_edges = edges(outer);
+    inner
+        .iter()
+        .all(|point| contains(outer, Vector2::new(point.x, point.y)))
+        && edges(inner).iter().all(|&(a, b)| {
+            outer_edges
+                .iter()
+                .all(|&(c, d)| !segments_cross(a, b, c, d))
+        })
+}
+
+/// Whether segments `ab` and `cd` cross at a point inside both.
+fn segments_cross(a: V, b: V, c: V, d: V) -> bool {
+    let side = |p: V, q: V, r: V| (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+    let (d1, d2) = (side(a, b, c), side(a, b, d));
+    let (d3, d4) = (side(c, d, a), side(c, d, b));
+    d1 * d2 < 0.0 && d3 * d4 < 0.0
 }
 
 fn contains(ring: &[V], point: Vector2) -> bool {

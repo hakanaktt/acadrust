@@ -5888,3 +5888,52 @@ fn over_dense_outer_hatch_fill_keeps_to_its_contours() {
         assert!(!painted(x, y), "{what} at ({x}, {y}) is painted");
     }
 }
+
+/// #1087: a text box that starts inside a concave ring and crosses into its
+/// concavity cuts no hole that leaks: the fill keeps out of the concavity.
+#[test]
+fn over_dense_hatch_fill_ignores_a_text_box_crossing_its_ring() {
+    use crate::entities::BoundaryPathFlags;
+    let mut doc = doc();
+    let mut pattern = crate::entities::HatchPattern::new("ANSI31");
+    pattern.lines.push(crate::entities::HatchPatternLine {
+        angle: std::f64::consts::FRAC_PI_4,
+        base_point: Vector2::new(0.0, 0.0),
+        offset: Vector2::new(-0.0884, 0.0884),
+        dash_lengths: Vec::new(),
+    });
+    let mut hatch = Hatch::with_pattern(pattern);
+    let ring = |points: &[(f64, f64)], flags: u32| {
+        let mut path = BoundaryPath::new();
+        path.flags = BoundaryPathFlags::from_bits(flags);
+        path.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(
+            points.iter().map(|&(x, y)| Vector2::new(x, y)).collect(),
+            true,
+        )));
+        path
+    };
+    hatch.paths.push(ring(&[(0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (20.0, 20.0), (20.0, 40.0), (0.0, 40.0)], 1));
+    // Starts inside the L, crosses the concavity and leaves through its far side.
+    hatch.paths.push(ring(&[(10.0, 18.0), (38.0, 18.0), (38.0, 24.0), (10.0, 24.0)], 8));
+    doc.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap();
+    let options = CompileOptions { max_hatch_pattern_lines: Some(16), ..Default::default() };
+    let scene = compile(&doc, &options);
+    assert_eq!(scene.fills.len(), 1);
+    let painted = |x: f64, y: f64| {
+        scene.fills[0].triangles.chunks_exact(3).any(|t| {
+            let side = |a: Vector3, b: Vector3| (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+            let (d1, d2, d3) = (side(t[0], t[1]), side(t[1], t[2]), side(t[2], t[0]));
+            !((d1 < 0.0 || d2 < 0.0 || d3 < 0.0) && (d1 > 0.0 || d2 > 0.0 || d3 > 0.0))
+        })
+    };
+    assert!(painted(2.0, 30.0), "the L's band is painted");
+    for (x, y) in [(25.0, 22.0), (30.0, 32.0), (35.0, 30.0)] {
+        assert!(!painted(x, y), "the concavity at ({x}, {y}) is painted");
+    }
+    let area: f64 = scene.fills[0]
+        .triangles
+        .chunks_exact(3)
+        .map(|t| ((t[1].x - t[0].x) * (t[2].y - t[0].y) - (t[2].x - t[0].x) * (t[1].y - t[0].y)).abs() / 2.0)
+        .sum();
+    assert!((area - 1200.0).abs() < 1e-6, "the fill covers {area}, the L 1200");
+}
