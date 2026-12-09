@@ -633,7 +633,7 @@ pub(super) fn write_surface(doc: &mut CadDocument, common: EntityCommon, name: &
 /// distance). Point files and corridor surfaces bring none (the
 /// application adds them when it rebuilds the surface); pasted surfaces
 /// are read by `add_surface`.
-fn with_source_geometry(doc: &CadDocument, definitions: &[TinDefinition]) -> Result<Vec<TinDefinition>, DxfError> {
+pub(super) fn with_source_geometry(doc: &CadDocument, definitions: &[TinDefinition]) -> Result<Vec<TinDefinition>, DxfError> {
     use crate::entities::EntityType;
     let shape = |h: u64, mid_ordinate: f64| -> Result<Vec<Vector3>, DxfError> {
         match doc.get_entity(Handle::new(h)) {
