@@ -123,8 +123,24 @@ empty_drop = "deny"
 mem_forget = "deny"
 rc_mutex = "deny"
 # Roundabout forms of a plain one.
+get_unwrap = "deny"
 redundant_else = "deny"
+return_and_then = "deny"
 try_err = "deny"
 verbose_file_reads = "deny"
 # `Arc::clone(&x)` says a pointer is copied, not the data behind it.
 clone_on_ref_ptr = "deny"
+# Braces around nothing, and a `..` that matches no remaining field.
+empty_enum_variants_with_brackets = "deny"
+empty_structs_with_brackets = "deny"
+rest_pat_in_fully_bound_structs = "deny"
+
+# Compiler lints off by default. Each has no hit in the crate today.
+[lints.rust]
+explicit_outlives_requirements = "deny"
+meta_variable_misuse = "deny"
+non_ascii_idents = "deny"
+noop_method_call = "deny"
+redundant_lifetimes = "deny"
+unused_lifetimes = "deny"
+unused_macro_rules = "deny"

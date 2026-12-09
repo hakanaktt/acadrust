@@ -392,7 +392,7 @@ fn legacy_table_names_eed_xrecord_and_summary_strings_use_selected_page() {
                 [XDataValue::String(value.clone())],
                 "{page} {version:?}"
             );
-            let ObjectType::XRecord(record) = read.objects.get(&record_handle).unwrap() else {
+            let ObjectType::XRecord(record) = &read.objects[&record_handle] else {
                 panic!("XRECORD expected");
             };
             assert_eq!(

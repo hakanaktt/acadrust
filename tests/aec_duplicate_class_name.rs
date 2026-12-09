@@ -53,7 +53,7 @@ fn add_object(doc: &mut CadDocument, class_number: i16, marker: i32) -> Handle {
 }
 
 fn type_code(doc: &CadDocument, handle: Handle) -> i16 {
-    let ObjectType::Arch(object) = doc.objects.get(&handle).unwrap() else {
+    let ObjectType::Arch(object) = &doc.objects[&handle] else {
         panic!("{handle:?} is not an Arch object")
     };
     let raw = object.raw_dwg_data.as_ref().unwrap();

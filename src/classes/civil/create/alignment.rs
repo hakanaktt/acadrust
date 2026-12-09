@@ -1449,7 +1449,8 @@ pub(super) fn add_intersection_curb_return(
 /// The site `alignment` lies on (the owner of its container), `None` for
 /// a siteless one.
 fn on_site(doc: &CadDocument, alignment: Handle) -> Option<Handle> {
-    super::site::site_container_of(doc, alignment).and_then(|c| object(doc, c).map(|o| o.owner))
+    let c = super::site::site_container_of(doc, alignment)?;
+    object(doc, c).map(|o| o.owner)
 }
 
 /// The class key of the superelevation type (2 superelevation).

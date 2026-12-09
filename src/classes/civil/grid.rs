@@ -344,7 +344,16 @@ pub(super) fn find(data: &[u8], start: usize, end: usize) -> Option<GridSurface>
     bits.bit_long()?;
     bits.bit_long()?;
     let starts = (0..count).map(|_| bits.raw_long()).collect::<Option<Vec<_>>>()?;
-    let offsets = if count == 0 { vec![0] } else { (0..=count).map(|_| bits.raw_long().and_then(|o| usize::try_from(o).ok())).collect::<Option<Vec<_>>>()? };
+    let offsets = if count == 0 {
+        vec![0]
+    } else {
+        (0..=count)
+            .map(|_| {
+                let o = bits.raw_long()?;
+                usize::try_from(o).ok()
+            })
+            .collect::<Option<Vec<_>>>()?
+    };
     let total = *offsets.last()?;
     (offsets.windows(2).all(|w| w[0] <= w[1]) && total * 128 <= bits.remaining()).then_some(())?;
     let mut nodes = Vec::with_capacity(total);

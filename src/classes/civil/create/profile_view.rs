@@ -1665,7 +1665,7 @@ mod tests {
         let after = keyed(&doc, vd);
         assert_eq!(after.len(), before.len());
         for (id, row) in &after {
-            let app = e_rows.get(id).unwrap();
+            let app = &e_rows[id];
             if *id == 5 {
                 assert_eq!((row.style, row.profile1, row.profile2), (app.style, app.profile1, app.profile2), "stage_e edited row");
             } else {
@@ -1677,7 +1677,7 @@ mod tests {
         // stage_a → stage_b: the bottom band takes the "Stations" style.
         let (a, b) = (open("stage_a"), open("stage_b"));
         let (va, vb) = (view_of(&a), view_of(&b));
-        let stations = keyed(&b, vb).get(&1).unwrap().style;
+        let stations = keyed(&b, vb)[&1].style;
         let mut doc = a;
         let before = keyed(&doc, va);
         // stage_a's stored row order: the profile data band first (its id
@@ -1686,7 +1686,7 @@ mod tests {
         let after = keyed(&doc, va);
         for (id, row) in &after {
             if *id == 1 {
-                assert_eq!(row, keyed(&b, vb).get(id).unwrap(), "stage_b edited row");
+                assert_eq!(row, &keyed(&b, vb)[id], "stage_b edited row");
             } else {
                 assert_eq!(row, &before[id], "stage_b untouched row {id}");
             }

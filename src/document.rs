@@ -2751,16 +2751,14 @@ impl CadDocument {
                 })
             })
             .or_else(|| {
-                graph
-                    .nodes
-                    .last()
-                    .and_then(|handle| match self.objects.get(handle) {
-                        Some(ObjectType::DynamicBlock(value)) => match &value.data {
-                            DynamicBlockData::SolidHistoryNode(operation) => Some(operation),
-                            _ => None,
-                        },
+                let handle = graph.nodes.last()?;
+                match self.objects.get(handle) {
+                    Some(ObjectType::DynamicBlock(value)) => match &value.data {
+                        DynamicBlockData::SolidHistoryNode(operation) => Some(operation),
                         _ => None,
-                    })
+                    },
+                    _ => None,
+                }
             })
     }
 
@@ -5254,14 +5252,13 @@ impl CadDocument {
             .values()
             .filter_map(|object| match object {
                 ObjectType::Dictionary(dictionary) => {
-                    dictionary.get("ADVMATERIAL").and_then(|record| {
-                        match self.objects.get(&record) {
-                            Some(ObjectType::XRecord(xrecord)) => {
-                                Some((dictionary.handle, xrecord.entries.clone()))
-                            }
-                            _ => None,
+                    let record = dictionary.get("ADVMATERIAL")?;
+                    match self.objects.get(&record) {
+                        Some(ObjectType::XRecord(xrecord)) => {
+                            Some((dictionary.handle, xrecord.entries.clone()))
                         }
-                    })
+                        _ => None,
+                    }
                 }
                 _ => None,
             })

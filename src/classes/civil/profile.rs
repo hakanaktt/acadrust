@@ -746,10 +746,11 @@ pub(super) fn header(data: &[u8], start: usize, end: usize) -> Option<ProfileHea
 /// The entity records as stored; `None` when the grammar refuses the
 /// section.
 pub(super) fn records(data: &[u8], start: usize, end: usize) -> Option<Vec<Record>> {
-    section(data, start, end).and_then(|(_, list)| match Bits::new(data, list, end).bit_long()? {
+    let (_, list) = section(data, start, end)?;
+    match Bits::new(data, list, end).bit_long()? {
         0 => Some(Vec::new()),
         _ => record_list_at(data, list, end).map(|(records, _)| records),
-    })
+    }
 }
 
 fn runs(data: &[u8], start: usize, end: usize) -> Vec<Vec<Record>> {

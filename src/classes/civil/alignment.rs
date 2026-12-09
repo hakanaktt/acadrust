@@ -4579,11 +4579,11 @@ fn between_circles(
     let seeds: Vec<(f64, f64)> = (-12..=12)
         .flat_map(|i| values.iter().map(move |v| (end_angle + 0.1 * f64::from(i), *v)))
         .collect();
-    newton2(residual, &seeds)
+    let (angle, value) = newton2(residual, &seeds)
         .into_iter()
         .filter(|(angle, value)| parts(k1, k2, *value).is_some_and(|p| p.iter().all(|x| x.2 >= -1e-9)) && angle.is_finite())
-        .min_by(|a, b| normalize(a.0 - end_angle).abs().total_cmp(&normalize(b.0 - end_angle).abs()))
-        .and_then(|(angle, value)| lay(angle, value))
+        .min_by(|a, b| normalize(a.0 - end_angle).abs().total_cmp(&normalize(b.0 - end_angle).abs()))?;
+    lay(angle, value)
 }
 
 /// Spiral out of a fixed arc and a reverse spiral into a curve through

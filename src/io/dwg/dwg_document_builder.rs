@@ -196,12 +196,13 @@ fn source_state_diagnostics(document: &CadDocument, diagnostics: &mut Vec<ReadDi
     for linetype in document.line_types.iter() {
         use crate::tables::linetype::LineTypeComplexContent;
         let unstyled = linetype.elements.iter().enumerate().find_map(|(index, element)| {
-            element.complex.as_ref().and_then(|complex| match complex.content {
+            let complex = element.complex.as_ref()?;
+            match complex.content {
                 LineTypeComplexContent::Shape { shape_number } if complex.style_handle.is_null() => {
                     Some((index, shape_number, complex.source_flags))
                 }
                 _ => None,
-            })
+            }
         });
         if let Some((index, shape_number, flags)) = unstyled {
             // Shape 0 under the bare shape flag is what simple linetypes

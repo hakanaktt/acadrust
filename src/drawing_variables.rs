@@ -113,8 +113,7 @@ mod tests {
         let document = CadDocument::new();
         let bytes = DwgWriter::write_to_vec(&document).unwrap();
         let read = DwgReader::from_stream(Cursor::new(bytes)).read().unwrap();
-        let ObjectType::Dictionary(root) =
-            read.objects.get(&read.header.named_objects_dict_handle).unwrap()
+        let ObjectType::Dictionary(root) = &read.objects[&read.header.named_objects_dict_handle]
         else {
             panic!("named objects root is not a dictionary")
         };
@@ -127,20 +126,18 @@ mod tests {
         let mut document = CadDocument::new();
         assert!(document.set_drawing_variable("TEST", "first"));
         let root_handle = document.header.named_objects_dict_handle;
-        let ObjectType::Dictionary(root) = document.objects.get(&root_handle).unwrap() else {
+        let ObjectType::Dictionary(root) = &document.objects[&root_handle] else {
             panic!("named objects root is not a dictionary")
         };
         let variables_handle = root.get(VARIABLES).unwrap();
-        let ObjectType::Dictionary(variables) = document.objects.get(&variables_handle).unwrap()
-        else {
+        let ObjectType::Dictionary(variables) = &document.objects[&variables_handle] else {
             panic!("drawing variables object is not a dictionary")
         };
         let value_handle = variables.get("TEST").unwrap();
 
         assert!(document.set_drawing_variable("test", "second"));
         assert_eq!(document.drawing_variable("TEST"), Some("second"));
-        let ObjectType::Dictionary(variables) = document.objects.get(&variables_handle).unwrap()
-        else {
+        let ObjectType::Dictionary(variables) = &document.objects[&variables_handle] else {
             unreachable!()
         };
         assert_eq!(variables.get("TEST"), Some(value_handle));

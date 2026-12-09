@@ -131,7 +131,7 @@ fn assert_attributes(document: &CadDocument) {
                 .color_book_handle
                 .expect("attribute has a color reference");
             assert!(!handle.is_null());
-            let ObjectType::BookColor(definition) = document.objects.get(&handle).unwrap() else {
+            let ObjectType::BookColor(definition) = &document.objects[&handle] else {
                 panic!("DBCOLOR expected");
             };
             assert_eq!(definition.color, color);
@@ -282,7 +282,7 @@ fn standalone_book_color_definitions_preserve_every_color_method() {
             .collect();
         let restored = dwg(&source);
         for (handle, &color) in handles.iter().zip(&colors) {
-            let ObjectType::BookColor(definition) = restored.objects.get(handle).unwrap() else {
+            let ObjectType::BookColor(definition) = &restored.objects[handle] else {
                 panic!("DBCOLOR expected");
             };
             assert_eq!(definition.color, color, "{version:?}");

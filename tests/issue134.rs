@@ -190,7 +190,7 @@ fn named_auxiliary_failures_are_preserved_in_strict_and_failsafe_reads() {
                         Some(ObjectType::Scale(_))
                     ));
                 }
-                match outcome.document.objects.get(&auxiliary).unwrap() {
+                match &outcome.document.objects[&auxiliary] {
                     ObjectType::Unknown {
                         type_name,
                         handle,

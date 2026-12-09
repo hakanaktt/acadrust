@@ -94,8 +94,7 @@ fn underlay_definitions_keep_reactor_back_references() {
         .unwrap()
         .read()
         .unwrap();
-    let ObjectType::UnderlayDefinition(definition) = loaded.objects.get(&def_handle).unwrap()
-    else {
+    let ObjectType::UnderlayDefinition(definition) = &loaded.objects[&def_handle] else {
         panic!()
     };
     assert_eq!(definition.reactors, vec![handle]);
@@ -103,7 +102,7 @@ fn underlay_definitions_keep_reactor_back_references() {
         definition.owner_handle,
         doc.header.named_objects_dict_handle
     );
-    let ObjectType::UnderlayDefinition(source) = doc.objects.get(&def_handle).unwrap() else {
+    let ObjectType::UnderlayDefinition(source) = &doc.objects[&def_handle] else {
         panic!()
     };
     assert!(source.reactors.is_empty());
@@ -198,16 +197,13 @@ fn r2007_mleader_and_table_styles_remain_reachable() {
         .read()
         .unwrap();
     for name in ["ACAD_MLEADERSTYLE", "ACAD_TABLESTYLE"] {
-        let acadrust::objects::ObjectType::Dictionary(root) = decoded
-            .objects
-            .get(&decoded.header.named_objects_dict_handle)
-            .unwrap()
+        let acadrust::objects::ObjectType::Dictionary(root) =
+            &decoded.objects[&decoded.header.named_objects_dict_handle]
         else {
             panic!()
         };
         let dictionary = root.get(name).unwrap();
-        let acadrust::objects::ObjectType::Dictionary(styles) =
-            decoded.objects.get(&dictionary).unwrap()
+        let acadrust::objects::ObjectType::Dictionary(styles) = &decoded.objects[&dictionary]
         else {
             panic!()
         };

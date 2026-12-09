@@ -908,7 +908,7 @@ mod tests {
                 let ExtendedEntityData::Arch(fa) = &fx.data else { panic!() };
                 let vertices = {
                     let container = Handle::new(fa.feature_line_container().unwrap());
-                    let crate::objects::ObjectType::Arch(o) = doc.objects.get(&container).unwrap() else { panic!() };
+                    let crate::objects::ObjectType::Arch(o) = &doc.objects[&container] else { panic!() };
                     let topology = o.feature_line_topology().unwrap();
                     let edge = fa.feature_line_edge().unwrap();
                     let index = topology.edge_ids.iter().position(|id| *id == edge).unwrap();
