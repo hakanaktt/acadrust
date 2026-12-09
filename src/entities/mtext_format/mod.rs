@@ -45,7 +45,7 @@
 //! | `\p...;` | Paragraph properties (sub-codes comma-separated) |
 //! | `\b<n>;` | Legacy strikethrough (1=on, 0=off) |
 //! | `{...}` | Style group (push/pop context) |
-//! | `%%c` | Diameter symbol (⌀) |
+//! | `%%c` | Diameter symbol (Ø) |
 //! | `%%d` | Degree symbol (°) |
 //! | `%%p` | Plus-minus symbol (±) |
 //! | `%%%%` | Literal percent sign (%) |

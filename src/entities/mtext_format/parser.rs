@@ -1904,7 +1904,7 @@ mod tests {
     #[test]
     fn test_parse_special_diameter() {
         let doc = parse_mtext("{%%c}", false);
-        assert_eq!(doc.paragraphs[0].to_plain_text(), "⌀");
+        assert_eq!(doc.paragraphs[0].to_plain_text(), "Ø");
     }
 
     #[test]
@@ -2378,7 +2378,7 @@ mod tests {
     #[test]
     fn test_parse_only_special_chars() {
         let doc = parse_mtext("{%%d%%p%%c}", false);
-        assert_eq!(doc.paragraphs[0].to_plain_text(), "°±⌀");
+        assert_eq!(doc.paragraphs[0].to_plain_text(), "°±Ø");
     }
 
     #[test]
@@ -2445,7 +2445,7 @@ mod tests {
     #[test]
     fn test_parse_plain_special_chars() {
         let doc = parse_plain_text("%%c%%d%%p");
-        assert_eq!(doc.paragraphs[0].to_plain_text(), "⌀°±");
+        assert_eq!(doc.paragraphs[0].to_plain_text(), "Ø°±");
     }
 
     #[test]
