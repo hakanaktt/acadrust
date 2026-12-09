@@ -1427,6 +1427,241 @@ fn missing_shape_file_is_reported_and_not_replaced() {
         .any(|entry| entry.reason.contains("font")));
 }
 
+/// Height of the labels the `%%` control-code tests draw.
+const CODE_TEXT_HEIGHT: f64 = 10.0;
+
+/// Point lists of every stroke `entity` draws, alone in a document whose
+/// Standard style falls back to the built-in stroke font.
+fn label_strokes(entity: EntityType) -> Vec<Vec<Vector3>> {
+    let mut doc = doc();
+    doc.add_entity(entity).unwrap();
+    let scene = compile(&doc, &CompileOptions::default());
+    scene
+        .strokes
+        .iter()
+        .map(|stroke| stroke.points.clone())
+        .collect()
+}
+
+fn text_strokes(value: &str) -> Vec<Vec<Vector3>> {
+    label_strokes(EntityType::Text(
+        Text::with_value(value, Vector3::ZERO).with_height(CODE_TEXT_HEIGHT),
+    ))
+}
+
+fn same_stroke(a: &[Vector3], b: &[Vector3]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(p, q)| (*p - *q).length() < 1e-9)
+}
+
+fn assert_same_strokes(value: &str, drawn: &[Vec<Vector3>], expected: &[Vec<Vector3>]) {
+    assert!(
+        drawn.len() == expected.len() && drawn.iter().zip(expected).all(|(a, b)| same_stroke(a, b)),
+        "{value:?} drew {} strokes, not the {} expected or not where expected",
+        drawn.len(),
+        expected.len()
+    );
+}
+
+/// Stroke-font advance of `text` at [`CODE_TEXT_HEIGHT`], in drawing units.
+fn stroke_advance(text: &str) -> f64 {
+    let font = super::stroke_font::font();
+    let unit = CODE_TEXT_HEIGHT / font.above();
+    text.chars()
+        .map(|ch| font.glyph_for_char(ch).1 * unit)
+        .sum()
+}
+
+/// An underline sits below the baseline, within half the text height.
+const UNDERLINE_BAND: (f64, f64) = (-0.5, 0.0);
+/// An overline sits above the cap height, within half the text height.
+const OVERLINE_BAND: (f64, f64) = (1.0, 1.5);
+
+/// Asserts the TEXT `value` draws exactly the glyphs of `plain` plus one
+/// horizontal line spanning the advance of `span`, which starts after
+/// `before`, at a height inside `band` (fractions of the text height).
+fn assert_decorated(value: &str, plain: &str, before: &str, span: &str, band: (f64, f64)) {
+    let mut rest = text_strokes(value);
+    for stroke in text_strokes(plain) {
+        let index = rest
+            .iter()
+            .position(|drawn| same_stroke(drawn, &stroke))
+            .unwrap_or_else(|| panic!("{value:?} does not draw the glyphs of {plain:?}"));
+        rest.remove(index);
+    }
+    assert_eq!(
+        rest.len(),
+        1,
+        "{value:?} drew {} strokes besides its glyphs",
+        rest.len()
+    );
+    let start = stroke_advance(before);
+    assert_line(value, &rest[0], start, start + stroke_advance(span), band);
+}
+
+/// Asserts `line` is horizontal, runs from `start` to `end` and sits at a
+/// height inside `band` (fractions of the text height).
+fn assert_line(value: &str, line: &[Vector3], start: f64, end: f64, band: (f64, f64)) {
+    let y = line[0].y;
+    assert!(
+        line.iter().all(|point| (point.y - y).abs() < 1e-9),
+        "{value:?}: the decoration is not horizontal: {line:?}"
+    );
+    assert!(
+        y > band.0 * CODE_TEXT_HEIGHT && y < band.1 * CODE_TEXT_HEIGHT,
+        "{value:?}: the decoration sits at y={y}"
+    );
+    let min_x = line
+        .iter()
+        .map(|point| point.x)
+        .fold(f64::INFINITY, f64::min);
+    let max_x = line
+        .iter()
+        .map(|point| point.x)
+        .fold(f64::NEG_INFINITY, f64::max);
+    assert!(
+        (min_x - start).abs() < 1e-6 && (max_x - end).abs() < 1e-6,
+        "{value:?}: the decoration runs {min_x}..{max_x}, not {start}..{end}"
+    );
+}
+
+#[test]
+fn text_percent_codes_draw_their_symbols() {
+    for (coded, decoded) in [
+        ("%%c25", "⌀25"),
+        ("45%%d", "45°"),
+        ("10%%p0.1", "10±0.1"),
+        ("%%176", "°"),
+    ] {
+        assert_same_strokes(coded, &text_strokes(coded), &text_strokes(decoded));
+    }
+}
+
+#[test]
+fn text_triple_percent_draws_one_percent_sign() {
+    assert_same_strokes("50%%%", &text_strokes("50%%%"), &text_strokes("50%"));
+}
+
+#[test]
+fn text_double_percent_pair_still_draws_one_percent_sign() {
+    assert_same_strokes("50%%%%", &text_strokes("50%%%%"), &text_strokes("50%"));
+}
+
+#[test]
+fn text_without_codes_reaches_the_glyphs_unchanged() {
+    // A lone `%` and a backslash are literal in a TEXT: only `%%` codes apply.
+    let value = r"50% C:\Plans";
+    let expected = super::text_draw::place_label(
+        &super::stroke_font::font(),
+        &super::text_draw::GlyphLabel {
+            text: value,
+            shape_number: None,
+            insertion: Vector3::ZERO,
+            alignment: Vector3::ZERO,
+            use_alignment: false,
+            height: CODE_TEXT_HEIGHT,
+            rotation: 0.0,
+            width_factor: 1.0,
+            oblique: 0.0,
+            horizontal: 0,
+            vertical: 0,
+            normal: Vector3::UNIT_Z,
+            backward: false,
+            upside_down: false,
+        },
+    );
+    assert_same_strokes(value, &text_strokes(value), &expected);
+}
+
+#[test]
+fn text_underline_code_draws_a_line_under_the_span() {
+    assert_decorated("%%uAB%%u", "AB", "", "AB", UNDERLINE_BAND);
+}
+
+#[test]
+fn text_overline_code_draws_a_line_over_the_span() {
+    assert_decorated("%%oAB%%o", "AB", "", "AB", OVERLINE_BAND);
+}
+
+#[test]
+fn text_underline_left_open_runs_to_the_end() {
+    assert_decorated("%%uAB", "AB", "", "AB", UNDERLINE_BAND);
+}
+
+#[test]
+fn text_underline_covers_only_the_toggled_span() {
+    assert_decorated("A%%uB%%uC", "ABC", "A", "B", UNDERLINE_BAND);
+}
+
+fn attrib_strokes(value: &str) -> Vec<Vec<Vector3>> {
+    let mut doc = doc();
+    let mut record = BlockRecord::new("TAGGED");
+    record.set_handle(doc.allocate_handle());
+    doc.block_records.add(record).unwrap();
+    let mut attribute = crate::entities::AttributeEntity::new("TAG".to_string(), value.to_string());
+    attribute.height = CODE_TEXT_HEIGHT;
+    let mut insert = Insert::new("TAGGED", Vector3::ZERO);
+    insert.attributes.push(attribute);
+    doc.add_entity(EntityType::Insert(insert)).unwrap();
+    let scene = compile(&doc, &CompileOptions::default());
+    scene
+        .strokes
+        .iter()
+        .map(|stroke| stroke.points.clone())
+        .collect()
+}
+
+#[test]
+fn attribute_value_decodes_percent_codes() {
+    let expected = attrib_strokes("⌀25");
+    assert!(!expected.is_empty(), "the attribute draws");
+    assert_same_strokes("%%c25", &attrib_strokes("%%c25"), &expected);
+}
+
+#[test]
+fn truetype_text_run_carries_the_decoded_string() {
+    let mut doc = doc();
+    let options = ttf_standard(&mut doc, super::LinetypeMode::Cut);
+    doc.add_entity(EntityType::Text(
+        Text::with_value("%%c25", Vector3::ZERO).with_height(CODE_TEXT_HEIGHT),
+    ))
+    .unwrap();
+    let scene = compile(&doc, &options);
+    assert_eq!(scene.glyphs.len(), 1);
+    assert_eq!(scene.glyphs[0].text, "⌀25");
+}
+
+#[test]
+fn truetype_text_underline_is_a_stroke_under_the_span() {
+    // The glyphs stay a TrueType run; the underline is a scene stroke beside
+    // it, measured with the font's advances as the atlas places the glyphs.
+    let value = "%%uAB%%u";
+    let mut doc = doc();
+    let options = ttf_standard(&mut doc, super::LinetypeMode::Cut);
+    doc.add_entity(EntityType::Text(
+        Text::with_value(value, Vector3::ZERO).with_height(CODE_TEXT_HEIGHT),
+    ))
+    .unwrap();
+    let scene = compile(&doc, &options);
+    assert_eq!(
+        scene.strokes.len(),
+        1,
+        "{value:?} drew {} strokes besides its glyph run",
+        scene.strokes.len()
+    );
+    let font = fontdue::Font::from_bytes(
+        &include_bytes!("../../tests/data/acadrust-test.ttf")[..],
+        fontdue::FontSettings::default(),
+    )
+    .unwrap();
+    let end: f64 = "AB"
+        .chars()
+        .map(|ch| font.metrics(ch, 1.0).advance_width as f64 * CODE_TEXT_HEIGHT)
+        .sum();
+    assert_line(value, &scene.strokes[0].points, 0.0, end, UNDERLINE_BAND);
+    assert_eq!(scene.glyphs.len(), 1);
+    assert_eq!(scene.glyphs[0].text, "AB");
+}
+
 #[test]
 fn aligned_dimension_explodes_into_strokes() {
     let mut doc = doc();
