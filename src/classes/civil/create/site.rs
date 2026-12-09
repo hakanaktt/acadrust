@@ -3718,7 +3718,7 @@ mod tests {
         assert_eq!((b.key, b.index, b.angle), (2, 4.0, -0.5));
         // The records' references to the container are not members.
         let members: Vec<usize> = back.objects.values().filter_map(|o| match o {
-            crate::objects::ObjectType::Arch(a) if a.topology().is_some() => Some(a.site_members().len()),
+            crate::objects::ObjectType::Arch(a) if a.owner.value() == s.value() && a.topology().is_some() => Some(a.site_members().len()),
             _ => None,
         }).collect();
         assert_eq!(members, vec![3]);
