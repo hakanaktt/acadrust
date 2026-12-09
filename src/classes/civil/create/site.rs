@@ -2632,11 +2632,14 @@ pub fn set_parcel_name(doc: &mut CadDocument, parcel: Handle, name: Option<&str>
 /// Renumbers the parcels `order` of `site` from `start` by `increment`, as
 /// the Renumber/Rename tool does along its path: a parcel taking a number
 /// another parcel of the site has gives that one its old number (measured:
-/// 50 renumbered to 51 left 51's parcel 50). Renumbering from the site's
-/// next manual counter moves the counter one step past the last (54 after
-/// 50 to 53); another start, or a start another parcel already has, leaves
-/// it (measured: 10 and 11 from 10 left the counter at 1; 1 given to a
-/// parcel while another had 1 left it at 1).
+/// 50 renumbered to 51 left 51's parcel 50).
+/// The site's counters (measured on four parcels 1 to 4, next automatic 5):
+/// a next manual number of 1 stays 1 and leaves the automatic one (10, 11
+/// from 10; 20, 21 from 20; 1 onto a number in use). Any other next manual
+/// number becomes the one after the last given (50 → 54 for all four from
+/// 50, 50 → 61 for one from 60), and the next automatic number goes back
+/// one when the number below it is no longer used (5 → 4 when parcel 4 was
+/// renumbered, alone or with others; 5 when parcel 1 was).
 /// Parcel unions are not renumbered.
 pub fn renumber_parcels(doc: &mut CadDocument, site: Handle, order: &[Handle], start: i32, increment: i32) -> Result<(), DxfError> {
     let (container, members, parcels, line_style, mut next) = members_of(doc, site)?;
@@ -2677,8 +2680,10 @@ pub fn renumber_parcels(doc: &mut CadDocument, site: Handle, order: &[Handle], s
         n += increment;
     }
     let (manual, auto) = next.counters.unwrap_or((1, info.len() as i32 + 1));
-    let free = !info.iter().any(|p| p.number == start);
-    next.counters = Some((if start == manual && free { n } else { manual }, auto));
+    if manual != 1 {
+        let freed = |k: i32| info.iter().any(|p| p.number == k) && !numbers.iter().any(|x| x.1 == k);
+        next.counters = Some((n, if freed(auto - 1) { auto - 1 } else { auto }));
+    }
     let mut sorted = numbers.clone();
     sorted.sort_unstable();
     next.numbers = sorted.iter().map(|x| x.1).collect();
@@ -4176,7 +4181,7 @@ mod tests {
         }).collect();
         numbers.sort_unstable();
         assert_eq!(numbers, vec![50, 51]);
-        assert_eq!(super::site_settings(&doc, s).unwrap().next_manual, 52);
+        assert_eq!(super::site_settings(&doc, s).unwrap().next_manual, 1);
     }
 
     #[test]
