@@ -16,6 +16,7 @@
 
 use super::support::*;
 use super::tin::add_tin_surface_from_triangles;
+use crate::classes::civil::TinBoundaryType;
 use crate::error::DxfError;
 use crate::types::{Handle, Vector3};
 use crate::CadDocument;
@@ -114,7 +115,7 @@ pub(super) fn metres_per_unit(doc: &CadDocument) -> f64 {
 /// it: its points, counter-clockwise triangles and hidden flags (hidden
 /// where no source is), ready for [`add_tin_surface_from_triangles`].
 pub(super) fn overlay(sources: &[Vec<[Vector3; 3]>], keep: MergeKeep, unit: f64) -> Result<(Vec<Vector3>, Vec<[usize; 3]>, Vec<bool>), DxfError> {
-    let (sources, origin) = on_grid(sources, unit)?;
+    let (sources, origin) = on_grid(sources, &[], unit)?;
     let (points, z, triangles, hidden) = merge(&sources, keep)?;
     if hidden.iter().all(|h| *h) {
         return Err(invalid("the merged surface has no triangles"));
@@ -132,23 +133,63 @@ pub(super) fn overlay(sources: &[Vec<[Vector3; 3]>], keep: MergeKeep, unit: f64)
 /// on each triangle the depth is one plane, and a prism of its corners'
 /// depths is its exact volume. Refused when the surfaces share no area
 /// (only touching along an edge is no overlap).
-pub(super) fn volume_overlay(base: &[[Vector3; 3]], comparison: &[[Vector3; 3]], unit: f64) -> Result<(Vec<Vector3>, Vec<[usize; 3]>, Vec<bool>), DxfError> {
-    let (sources, origin) = on_grid(&[base.to_vec(), comparison.to_vec()], unit)?;
-    let segs = weld(source_segments(&sources), &sources);
-    let cut = Arrangement::new(&segs, 2)?;
+///
+/// `boundaries` limit it, applied in order as Civil 3D applies boundary
+/// definitions: each a type and its closed outlines (points in drawing
+/// units, without the closing point). An outer boundary hides what is
+/// outside all its outlines, a hide boundary what is inside any of them,
+/// and a show boundary shows again what is inside any of them (where both
+/// surfaces are). Each outline is one more set of cut edges, crossed in
+/// the same walk, so a triangle crossing it is split along it and the
+/// limited volume stays exact. Refused when an outline crosses or touches
+/// itself or has no area, or when the boundaries leave nothing.
+pub(super) fn volume_overlay(base: &[[Vector3; 3]], comparison: &[[Vector3; 3]], unit: f64, boundaries: &[(TinBoundaryType, Vec<Vec<Vector3>>)]) -> Result<(Vec<Vector3>, Vec<[usize; 3]>, Vec<bool>), DxfError> {
+    let outlines: Vec<&Vec<Vector3>> = boundaries.iter().flat_map(|(_, o)| o).collect();
+    let extra: Vec<Vector3> = outlines.iter().flat_map(|o| o.iter().copied()).collect();
+    let (sources, origin) = on_grid(&[base.to_vec(), comparison.to_vec()], &extra, unit)?;
+    let mut segs = weld(source_segments(&sources), &sources);
+    // Outline k is source 2 + k, its inside "triangle" 0.
+    for (k, o) in outlines.iter().enumerate() {
+        let ring = outline_on_grid(o, origin, unit)?;
+        for i in 0..ring.len() {
+            let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+            // Counter-clockwise: the inside is on the left of a -> b.
+            let (p, q, left, right) = if a < b { (a, b, 0, NONE) } else { (b, a, NONE, 0) };
+            segs.push(Seg { p, q, source: 2 + k as u32, left, right });
+        }
+    }
+    let n = 2 + outlines.len();
+    let cut = Arrangement::new(&segs, n)?;
     let cdt = &cut.cdt;
     let mut z = vec![f64::NAN; cdt.pts.len()];
     let (mut triangles, mut hidden) = (Vec::new(), Vec::new());
+    let mut overlap = false;
     for (t, tri) in cdt.tri.iter().enumerate() {
         if tri.iter().any(|v| *v < 4) {
             continue;
         }
-        let (b, c) = (cut.state[2 * t], cut.state[2 * t + 1]);
+        let state = &cut.state[n * t..n * (t + 1)];
+        let (b, c) = (state[0], state[1]);
+        let both = b != NONE && c != NONE;
+        overlap |= both;
+        let mut shown = both;
+        let mut k = 2;
+        for (kind, o) in boundaries {
+            let inside = state[k..k + o.len()].iter().any(|s| *s != NONE);
+            k += o.len();
+            shown = match kind {
+                TinBoundaryType::Outer => shown && inside,
+                TinBoundaryType::Hide => shown && !inside,
+                TinBoundaryType::Show => shown || (both && inside),
+                TinBoundaryType::DataClip => shown,
+            };
+        }
         triangles.push(tri.map(|v| v as usize));
-        hidden.push(b == NONE || c == NONE);
-        if b == NONE || c == NONE {
+        hidden.push(!shown);
+        if !both {
             continue;
         }
+        // Triangles a boundary hides keep their depths too.
         let (pb, pc) = (sources[0].planes[b as usize], sources[1].planes[c as usize]);
         for v in tri {
             let v = *v as usize;
@@ -158,22 +199,96 @@ pub(super) fn volume_overlay(base: &[[Vector3; 3]], comparison: &[[Vector3; 3]],
             }
         }
     }
-    if hidden.iter().all(|h| *h) {
+    if !overlap {
         return Err(invalid("the surfaces do not overlap"));
+    }
+    if hidden.iter().all(|h| *h) {
+        return Err(invalid("the boundaries leave nothing of the overlap"));
     }
     // A point only hidden triangles use has no depth.
     let z: Vec<f64> = z.into_iter().map(|e| if e.is_nan() { 0.0 } else { e }).collect();
     Ok((drawing_points(&cdt.pts, &z, origin, unit), triangles, hidden))
 }
 
-/// The sources in metres on the grid, local to their lowest corner (itself
-/// on the grid, so a grid point plus the origin is a float), and that
-/// origin.
-fn on_grid(sources: &[Vec<[Vector3; 3]>], unit: f64) -> Result<(Vec<Source>, (f64, f64)), DxfError> {
+/// A boundary outline (drawing units, without its closing point) on the
+/// grid, local to `origin`, counter-clockwise, repeated points dropped.
+/// Refused when it has no area or crosses or touches itself.
+fn outline_on_grid(points: &[Vector3], origin: (f64, f64), unit: f64) -> Result<Vec<P>, DxfError> {
+    let mut ring: Vec<P> = Vec::with_capacity(points.len());
+    for p in points {
+        let g = (((p.x * unit - origin.0) / GRID).round() as i64, ((p.y * unit - origin.1) / GRID).round() as i64);
+        if ring.last() != Some(&g) {
+            ring.push(g);
+        }
+    }
+    while ring.len() > 1 && ring.first() == ring.last() {
+        ring.pop();
+    }
+    if ring.len() < 3 {
+        return Err(invalid("a boundary outline has no area"));
+    }
+    let m = ring.len();
+    let edge = |i: usize| (ring[i], ring[(i + 1) % m]);
+    // Edges are sorted by their lowest x, so each is tested only against
+    // those starting before it ends.
+    let mut order: Vec<usize> = (0..m).collect();
+    let low_x = |i: &usize| {
+        let (a, b) = edge(*i);
+        a.0.min(b.0)
+    };
+    order.sort_unstable_by_key(low_x);
+    for (n, i) in order.iter().enumerate() {
+        let (a, b) = edge(*i);
+        let right = a.0.max(b.0);
+        for j in &order[n + 1..] {
+            let (c, d) = edge(*j);
+            if c.0.min(d.0) > right {
+                break;
+            }
+            let next = (i + 1) % m == *j || (j + 1) % m == *i;
+            if next {
+                // Neighbours share one end: they only may not fold back
+                // over each other.
+                let (shared, u, v) = if (i + 1) % m == *j { (b, a, d) } else { (a, b, c) };
+                if orient(shared, u, v) == 0 && (u.0 - shared.0) as i128 * (v.0 - shared.0) as i128 + (u.1 - shared.1) as i128 * (v.1 - shared.1) as i128 > 0 {
+                    return Err(invalid("a boundary outline crosses itself"));
+                }
+            } else if segments_meet((a, b), (c, d)) {
+                return Err(invalid("a boundary outline crosses itself"));
+            }
+        }
+    }
+    let area: i128 = (0..m).map(|i| orient((0, 0), ring[i], ring[(i + 1) % m])).sum();
+    if area == 0 {
+        return Err(invalid("a boundary outline has no area"));
+    }
+    if area < 0 {
+        ring.reverse();
+    }
+    Ok(ring)
+}
+
+/// Whether two segments share a point (crossing, touching or overlapping),
+/// exactly.
+fn segments_meet((a, b): (P, P), (c, d): (P, P)) -> bool {
+    let within = |p: P, q: P, r: P| r.0 >= p.0.min(q.0) && r.0 <= p.0.max(q.0) && r.1 >= p.1.min(q.1) && r.1 <= p.1.max(q.1);
+    let (d1, d2, d3, d4) = (orient(c, d, a), orient(c, d, b), orient(a, b, c), orient(a, b, d));
+    if ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0)) {
+        return true;
+    }
+    (d1 == 0 && within(c, d, a)) || (d2 == 0 && within(c, d, b)) || (d3 == 0 && within(a, b, c)) || (d4 == 0 && within(a, b, d))
+}
+
+/// The sources in metres on the grid, local to the lowest corner of them
+/// and the `extra` points (itself on the grid, so a grid point plus the
+/// origin is a float), and that origin.
+fn on_grid(sources: &[Vec<[Vector3; 3]>], extra: &[Vector3], unit: f64) -> Result<(Vec<Source>, (f64, f64)), DxfError> {
     let sources: Vec<Vec<[Vector3; 3]>> = sources.iter().map(|s| s.iter().map(|t| t.map(|p| Vector3::new(p.x * unit, p.y * unit, p.z))).collect()).collect();
-    let (ox, oy) = sources.iter().flatten().flatten().fold((f64::INFINITY, f64::INFINITY), |(x, y), p| (x.min(p.x), y.min(p.y)));
+    let extra: Vec<Vector3> = extra.iter().map(|p| Vector3::new(p.x * unit, p.y * unit, p.z)).collect();
+    let all = || sources.iter().flatten().flatten().chain(&extra);
+    let (ox, oy) = all().fold((f64::INFINITY, f64::INFINITY), |(x, y), p| (x.min(p.x), y.min(p.y)));
     let origin = ((ox / GRID).floor() * GRID, (oy / GRID).floor() * GRID);
-    if !sources.iter().flatten().flatten().all(|p| (p.x - origin.0) / GRID < EXTENT && (p.y - origin.1) / GRID < EXTENT) {
+    if !all().all(|p| (p.x - origin.0) / GRID < EXTENT && (p.y - origin.1) / GRID < EXTENT) {
         return Err(invalid("the surfaces are spread over more than 65 km"));
     }
     Ok((sources.iter().map(|s| Source::new(s, origin)).collect(), origin))

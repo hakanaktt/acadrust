@@ -3,9 +3,9 @@
 //! comparison definition).
 
 use super::support::*;
-use super::tin::{surface_common, triangulation_from, write_definitions, write_surface, SurfaceProperties};
+use super::tin::{surface_common, triangulation_from, with_source_geometry, write_definitions, write_surface, SurfaceProperties};
 use crate::classes::civil::grid::{EMPTY_HEAD, GRID_MARK, NODE_CELL, NODE_HOLE, NODE_VALUE};
-use crate::classes::civil::{ElevationLimits, GridColumn, GridSurface, TinBoundaryType, TinDefinition, TinOperation, TinSurface};
+use crate::classes::civil::{ElevationLimits, GridColumn, GridSurface, TinBoundaryType, TinDefinition, TinLines, TinOperation, TinSurface};
 use crate::entities::{EntityType, ExtendedEntityData};
 use crate::error::DxfError;
 use crate::types::{Handle, Vector2, Vector3};
@@ -222,30 +222,89 @@ fn extent(t: &[[Vector3; 3]]) -> (f64, f64, f64, f64) {
 /// where either surface is missing. Refused when the surfaces share no
 /// area. `factors` are the cut and fill factors.
 pub fn add_tin_volume_surface(doc: &mut CadDocument, props: &SurfaceProperties, base: Handle, comparison: Handle, factors: (f64, f64)) -> Result<Handle, DxfError> {
-    let (b, c) = volume_sources(doc, base, comparison)?;
-    let (vertices, triangles, hidden) = super::merge::volume_overlay(&b, &c, super::merge::metres_per_unit(doc))?;
-    let (tin, hidden) = triangulation_from(&vertices, &triangles, &hidden)?;
-    let op = definition(TinOperation::TinVolume { cut_factor: factors.0, fill_factor: factors.1 }, vec![String::new(); 2], vec![comparison.value(), base.value()]);
-    let (common, style) = surface_common(doc, props)?;
-    write_surface(doc, common, &props.name, &props.description, &[op], false, &tin, &hidden, None, style, false)
+    add_tin_volume_surface_bounded(doc, props, base, comparison, factors, &[])
 }
 
 /// A boundary limiting a TIN volume surface, in the form of
 /// [`add_tin_surface_boundary`](super::tin::add_tin_surface_boundary):
-/// closed lines already in the drawing, of a boundary type, with the
+/// closed lines already in the drawing (2D or 3D polylines or feature
+/// lines, closed or ending where they start), of a boundary type, with the
 /// mid-ordinate distance that tessellates feature-line arcs and the
 /// definition's name.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VolumeBoundary {
+    /// Outer (keep only what is inside), hide (leave out what is inside)
+    /// or show (bring back what is inside); not a data clip.
     pub boundary_type: TinBoundaryType,
+    /// The closed lines it runs along: each one an outline of its own.
     pub lines: Vec<Handle>,
+    /// Tessellates feature-line arcs (the application's default 1.0).
     pub mid_ordinate: f64,
+    /// The boundary definition's name.
     pub name: String,
 }
 
-/// [`add_tin_volume_surface`] limited by `boundaries` (not yet).
-pub fn add_tin_volume_surface_bounded(_doc: &mut CadDocument, _props: &SurfaceProperties, _base: Handle, _comparison: Handle, _factors: (f64, f64), _boundaries: &[VolumeBoundary]) -> Result<Handle, DxfError> {
-    Err(invalid("volume boundaries are not supported yet"))
+/// [`add_tin_volume_surface`] limited by `boundaries`, applied in order as
+/// Civil 3D applies a surface's boundary definitions: an outer boundary
+/// hides what is outside all its lines, a hide boundary what is inside any
+/// of them, a show boundary shows again what is inside any of them (where
+/// both surfaces are). Each line is cut into the overlay exactly, so the
+/// triangles it crosses are split along it and the limited volumes stay
+/// exact (TBC's earthwork report inside a boundary, one lot or stage of a
+/// pair of surfaces).
+///
+/// Stored as Civil 3D stores it: after the volume definition, one
+/// non-destructive boundary definition per entry, named, linking its
+/// lines as sources (no polyline copy of its own), so the record round
+/// trips and the application shows the same limited surface.
+///
+/// Refused when an entry has no lines, no name or a negative or infinite
+/// mid-ordinate distance, is a data clip, or a line is not a polyline or
+/// feature line that closes, has no area, or crosses or touches itself;
+/// when the surfaces share no area; and when the boundaries leave nothing.
+pub fn add_tin_volume_surface_bounded(doc: &mut CadDocument, props: &SurfaceProperties, base: Handle, comparison: Handle, factors: (f64, f64), boundaries: &[VolumeBoundary]) -> Result<Handle, DxfError> {
+    let mut limits = Vec::with_capacity(boundaries.len());
+    for b in boundaries {
+        if b.lines.is_empty() {
+            return Err(invalid("a volume boundary needs a closed polyline or feature line to run along"));
+        }
+        if b.name.is_empty() {
+            return Err(invalid("a volume boundary needs a name"));
+        }
+        if !b.mid_ordinate.is_finite() || b.mid_ordinate < 0.0 {
+            return Err(invalid("a volume boundary needs a finite, non-negative mid-ordinate distance"));
+        }
+        if b.boundary_type == TinBoundaryType::DataClip {
+            return Err(invalid("a data clip limits the data a surface is built from; a volume surface takes outer, hide and show boundaries"));
+        }
+        let lines = TinLines { objects: b.lines.len() as u32, polylines: Vec::new(), mid_ordinate: b.mid_ordinate, maximum_distance: 0.0, weeding_distance: 0.0, weeding_angle: 0.0 };
+        limits.push(definition(TinOperation::Boundary { boundary_type: b.boundary_type, non_destructive: true, lines }, vec![b.name.clone()], b.lines.iter().map(|h| h.value()).collect()));
+    }
+    let mut outlines = Vec::with_capacity(limits.len());
+    for d in with_source_geometry(doc, &limits)? {
+        let TinOperation::Boundary { boundary_type, lines, .. } = d.operation else { unreachable!("a boundary stays a boundary") };
+        let mut rings = Vec::with_capacity(lines.polylines.len());
+        for mut ring in lines.polylines {
+            let closes = ring.len() > 3 && ring.first().map(|p| (p.x, p.y)) == ring.last().map(|p| (p.x, p.y));
+            if !closes {
+                return Err(invalid("a volume boundary's line does not close"));
+            }
+            ring.pop();
+            rings.push(ring);
+        }
+        outlines.push((boundary_type, rings));
+    }
+    let (b, c) = volume_sources(doc, base, comparison)?;
+    let (vertices, triangles, hidden) = super::merge::volume_overlay(&b, &c, super::merge::metres_per_unit(doc), &outlines)?;
+    let (tin, hidden) = triangulation_from(&vertices, &triangles, &hidden)?;
+    let mut definitions = vec![definition(TinOperation::TinVolume { cut_factor: factors.0, fill_factor: factors.1 }, vec![String::new(); 2], vec![comparison.value(), base.value()])];
+    definitions.extend(limits);
+    let (common, style) = surface_common(doc, props)?;
+    // Written as the application records a surface it has just built: a
+    // boundary with its lines linked then keeps flags 9 (with 0x04 set the
+    // stored mesh opens as out of date). The volume definition has no
+    // lines, so it is the same either way.
+    write_surface(doc, common, &props.name, &props.description, &definitions, false, &tin, &hidden, None, style, true)
 }
 
 /// The grid record (see `grid.rs`): the TIN head with the grid class'
@@ -371,7 +430,6 @@ fn write_grid(doc: &mut CadDocument, props: &SurfaceProperties, definitions: &[T
 mod tests {
     use super::super::tree::KEY_SURFACE_STYLES;
     use super::*;
-    use crate::classes::civil::TinLines;
     use crate::entities::ExtendedEntityData;
     use crate::io::dwg::{DwgReader, DwgWriter};
     use crate::types::DxfVersion;
@@ -679,6 +737,26 @@ mod tests {
         }
     }
 
+    /// Applied in order, as Civil 3D applies them: a show boundary inside
+    /// the hole (x 58..62, y 45..55) brings that part back, 40 m² and
+    /// 4 x 10 x 1 = 40 m³ of fill.
+    #[test]
+    fn a_show_boundary_brings_part_of_a_hole_back() {
+        for at in PLACES {
+            let mut doc = drawing();
+            let (base, comparison) = planes(&mut doc, at);
+            let lot = rectangle(&mut doc, at, (10.0, 10.0), (70.0, 90.0));
+            let pit = rectangle(&mut doc, at, (55.0, 40.0), (65.0, 60.0));
+            let ramp = rectangle(&mut doc, at, (58.0, 45.0), (62.0, 55.0));
+            let limits = [boundary(TinBoundaryType::Outer, &[lot], "Lot 1"), boundary(TinBoundaryType::Hide, &[pit], "Pit"), boundary(TinBoundaryType::Show, &[ramp], "Ramp")];
+            let h = add_tin_volume_surface_bounded(&mut doc, &props("V"), base, comparison, (1.0, 1.0), &limits).unwrap();
+            let (area, cut, fill) = measured(&doc, h, at);
+            close("area", area, 4640.0, at);
+            close("cut", cut, 6400.0, at);
+            close("fill", fill, 1440.0, at);
+        }
+    }
+
     /// The boundaries are stored as Civil 3D stores them: after the volume
     /// definition, one boundary definition each, non-destructive (cut
     /// along the line), linking its polylines; they read back from DWG.
@@ -745,15 +823,16 @@ mod tests {
             let bow = outline(&mut doc, at, &[(10.0, 10.0), (50.0, 50.0), (50.0, 10.0), (10.0, 50.0)]);
             let away = rectangle(&mut doc, at, (200.0, 200.0), (250.0, 250.0));
             let lot = rectangle(&mut doc, at, (10.0, 10.0), (50.0, 50.0));
-            for limits in [
-                vec![boundary(TinBoundaryType::Outer, &[open], "Open")],
-                vec![boundary(TinBoundaryType::Outer, &[bow], "Bow")],
-                vec![boundary(TinBoundaryType::DataClip, &[lot], "Clip")],
-                vec![boundary(TinBoundaryType::Outer, &[away], "Away")],
-                vec![boundary(TinBoundaryType::Outer, &[], "None")],
+            for (limit, why) in [
+                (boundary(TinBoundaryType::Outer, &[open], "Open"), "does not close"),
+                (boundary(TinBoundaryType::Outer, &[bow], "Bow"), "crosses itself"),
+                (boundary(TinBoundaryType::DataClip, &[lot], "Clip"), "data clip"),
+                (boundary(TinBoundaryType::Outer, &[away], "Away"), "leave nothing"),
+                (boundary(TinBoundaryType::Outer, &[], "None"), "needs a closed"),
             ] {
-                let name = limits[0].name.clone();
-                assert!(add_tin_volume_surface_bounded(&mut doc, &props("V"), base, comparison, (1.0, 1.0), &limits).is_err(), "{name} at {at:?}");
+                let name = limit.name.clone();
+                let refused = add_tin_volume_surface_bounded(&mut doc, &props("V"), base, comparison, (1.0, 1.0), &[limit]).map(|_| ()).unwrap_err().to_string();
+                assert!(refused.contains(why), "{name} at {at:?}: {refused}");
             }
         }
     }
