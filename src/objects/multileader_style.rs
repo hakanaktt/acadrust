@@ -660,13 +660,9 @@ impl MultiLeaderStyle {
 
     /// Gets the uniform block scale if all factors are equal.
     pub fn uniform_block_scale(&self) -> Option<f64> {
-        if (self.block_content_scale_x - self.block_content_scale_y).abs() < 1e-10
-            && (self.block_content_scale_y - self.block_content_scale_z).abs() < 1e-10
-        {
-            Some(self.block_content_scale_x)
-        } else {
-            None
-        }
+        ((self.block_content_scale_x - self.block_content_scale_y).abs() < 1e-10
+            && (self.block_content_scale_y - self.block_content_scale_z).abs() < 1e-10)
+            .then_some(self.block_content_scale_x)
     }
 
     /// Sets the block content rotation in degrees.

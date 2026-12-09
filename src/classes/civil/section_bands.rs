@@ -195,15 +195,15 @@ mod tests {
 
     /// A key of each value kind: BL, BD and byte keys.
     fn band_number() -> String {
-        bl(0x0101_5013) + "01" + &raw(&[1])
+        [bl(0x0101_5013), "01".into(), raw(&[1])].concat()
     }
 
     fn offset(o: f64) -> String {
-        bl(0x0202_C012) + &bd(o)
+        [bl(0x0202_C012), bd(o)].concat()
     }
 
     fn edge(mark: u32) -> String {
-        bl(mark) + &raw(&[1])
+        [bl(mark), raw(&[1])].concat()
     }
 
     /// An edge or offset label: keys, the 44-bit run 0xA001, the group's
@@ -214,31 +214,39 @@ mod tests {
 
     /// A label with its own run word and key ids.
     fn label_of(keys: &[String], run: u32, ids: &[u32]) -> String {
-        let mut s = bl(keys.len() as u32) + &keys.concat();
-        s += &("0000000001".to_string() + &bl(run));
+        let mut s = [bl(keys.len() as u32), keys.concat()].concat();
+        s += &["0000000001".to_owned(), bl(run)].concat();
         s += &bl(ids.len() as u32);
         for id in ids {
             s += &bl(*id);
         }
-        s + &bl(0) + &bl(0)
+        [s, bl(0), bl(0)].concat()
     }
 
     fn header(guid: &[u8]) -> String {
         let mut s: String = [80u32, 0, 80, 80, 0, 0x1002_5F04].into_iter().map(bl).collect();
         s += "010010";
         s += &guid.iter().map(|b| format!("{b:08b}")).collect::<String>();
-        s + &bl(80) + &bl(80) + &bl(0x04BE_0000) + &bl(0xFFFFFF) + "010"
+        [
+            s,
+            bl(80),
+            bl(80),
+            bl(0x04BE_0000),
+            bl(0xFFFFFF),
+            "010".into(),
+        ]
+        .concat()
     }
 
     fn range() -> String {
-        "111".to_string() + &bd(0.0) + &bd(0.0)
+        ["111".to_owned(), bd(0.0), bd(0.0)].concat()
     }
 
     /// The corpus's form: the start edge, the offsets, the end edge, then
     /// the settings (with `setting_keys` keys), the automatic range, the
     /// band number and the close.
     fn record(guid: &[u8], offsets: &[f64], band: i32, setting_keys: &[u32]) -> (Vec<u8>, usize) {
-        let mut s = header(guid) + &bl(3 + offsets.len() as u32);
+        let mut s = [header(guid), bl(3 + offsets.len() as u32)].concat();
         s += &label(&[edge(0x0302_C108), band_number()]);
         s += &label_of(&[band_number()], 0xA003, &[0x0101_5013]);
         for o in offsets {
@@ -249,8 +257,24 @@ mod tests {
         for k in setting_keys {
             s += &bl(*k);
         }
-        s += &(bl(69) + &bl(1) + &bd(0.0) + &bd(0.0) + &bl(0) + &bd(0.0) + &bd(1.0 / 6.0));
-        s += &(range() + &bl(band as u32) + "0" + "00" + &raw(&0x04BEu16.to_le_bytes()));
+        s += &[
+            bl(69),
+            bl(1),
+            bd(0.0),
+            bd(0.0),
+            bl(0),
+            bd(0.0),
+            bd(1.0 / 6.0),
+        ]
+        .concat();
+        s += &[
+            range(),
+            bl(band as u32),
+            "0".into(),
+            "00".into(),
+            raw(&0x04BEu16.to_le_bytes()),
+        ]
+        .concat();
         (bytes(&s), s.len())
     }
 
@@ -292,10 +316,40 @@ mod tests {
         let g = group(&data, 0, end).unwrap();
         assert_eq!(g.labels[1].run, 0xA003);
         // A label with a nested label is not read.
-        let mut s = header(&[0; 16]) + &bl(1);
-        s += &(bl(1) + &band_number() + "00" + "00000001" + &bl(0xA001) + &bl(1) + &bl(0x0101_5013) + &bl(1) + &band_number() + &bl(0) + &bl(0));
-        s += &(bl(0) + &bl(69) + &bl(1) + &bd(0.0) + &bd(0.0) + &bl(0) + &bd(0.0) + &bd(1.0 / 6.0));
-        s += &(range() + &bl(1) + "0" + "00" + &raw(&0x04BEu16.to_le_bytes()));
+        let mut s = [header(&[0; 16]), bl(1)].concat();
+        s += &[
+            bl(1),
+            band_number(),
+            "00".into(),
+            "00000001".into(),
+            bl(0xA001),
+            bl(1),
+            bl(0x0101_5013),
+            bl(1),
+            band_number(),
+            bl(0),
+            bl(0),
+        ]
+        .concat();
+        s += &[
+            bl(0),
+            bl(69),
+            bl(1),
+            bd(0.0),
+            bd(0.0),
+            bl(0),
+            bd(0.0),
+            bd(1.0 / 6.0),
+        ]
+        .concat();
+        s += &[
+            range(),
+            bl(1),
+            "0".into(),
+            "00".into(),
+            raw(&0x04BEu16.to_le_bytes()),
+        ]
+        .concat();
         assert!(group(&bytes(&s), 0, s.len()).is_none());
         // A record that does not close where its fields end is not read.
         let (data, end) = record(&[0; 16], &[10.0], 1, &[]);

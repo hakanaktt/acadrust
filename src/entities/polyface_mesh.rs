@@ -554,11 +554,7 @@ impl PolyfaceMesh {
         );
 
         let len = normal.length();
-        if len > 1e-10 {
-            Some(normal / len)
-        } else {
-            None
-        }
+        (len > 1e-10).then(|| normal / len)
     }
 
     /// Calculates the area of a face.

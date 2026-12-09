@@ -546,28 +546,18 @@ pub fn read_layer(
     let xref_handle = reader.read_handle();
 
     // R2000+: plotstyle handle
-    let plotstyle_handle = if version.r2000_plus() {
-        Some(reader.read_handle())
-    } else {
-        None
-    };
+    let plotstyle_handle = version.r2000_plus().then(|| reader.read_handle());
 
     // R2007+: material handle
-    let material_handle = if version.r2007_plus() {
-        Some(reader.read_handle())
-    } else {
-        None
-    };
+    let material_handle = version.r2007_plus().then(|| reader.read_handle());
 
     // Linetype handle
     let linetype_handle = reader.read_handle();
 
     // R2013+: unknown handle
-    let unknown_handle = if version.r2013_plus(dxf_version) {
-        Some(reader.read_handle())
-    } else {
-        None
-    };
+    let unknown_handle = version
+        .r2013_plus(dxf_version)
+        .then(|| reader.read_handle());
 
     LayerData {
         name,
@@ -765,11 +755,7 @@ pub fn read_view(reader: &mut DwgMergedReader, version: DwgVersion) -> ViewData 
     let back_clipping = reader.read_bit();
     let front_clip_z = reader.read_bit();
 
-    let render_mode = if version.r2000_plus() {
-        Some(reader.read_byte())
-    } else {
-        None
-    };
+    let render_mode = version.r2000_plus().then(|| reader.read_byte());
 
     let (use_default_lights, default_lighting_type, brightness, contrast, ambient_color) =
         if version.r2007_plus() {
@@ -931,11 +917,7 @@ pub fn read_vport(reader: &mut DwgMergedReader, version: DwgVersion) -> VPortDat
     let front_clip_at_eye = reader.read_bit();
 
     // R2000+: render mode
-    let render_mode = if version.r2000_plus() {
-        Some(reader.read_byte())
-    } else {
-        None
-    };
+    let render_mode = version.r2000_plus().then(|| reader.read_byte());
 
     // R2007+: lighting
     let (use_default_lights, default_lighting_type, brightness, contrast, ambient_color) =
@@ -1400,17 +1382,10 @@ pub fn read_block_header(reader: &mut DwgMergedReader, version: DwgVersion) -> B
     let is_xref = reader.read_bit();
     let is_xref_overlay = reader.read_bit();
 
-    let is_loaded = if version.r2000_plus() {
-        Some(reader.read_bit())
-    } else {
-        None
-    };
+    let is_loaded = version.r2000_plus().then(|| reader.read_bit());
 
-    let owned_object_count = if version.r2004_plus() && !is_xref && !is_xref_overlay {
-        Some(safe_count(reader.read_bit_long(), reader))
-    } else {
-        None
-    };
+    let owned_object_count = (version.r2004_plus() && !is_xref && !is_xref_overlay)
+        .then(|| safe_count(reader.read_bit_long(), reader));
 
     let base_point = reader.read_3bit_double();
     let xref_path = reader.read_variable_text();
@@ -1483,11 +1458,7 @@ pub fn read_block_header(reader: &mut DwgMergedReader, version: DwgVersion) -> B
         }
     }
 
-    let layout_handle = if version.r2000_plus() {
-        Some(reader.read_handle())
-    } else {
-        None
-    };
+    let layout_handle = version.r2000_plus().then(|| reader.read_handle());
 
     BlockHeaderData {
         name,

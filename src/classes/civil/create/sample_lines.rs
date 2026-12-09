@@ -353,6 +353,10 @@ pub(super) struct Group {
 
 /// The group plots of a group record in the layout [`write_group`]
 /// writes (its constant values as in every sample), `None` otherwise.
+#[expect(
+    clippy::float_cmp_const,
+    reason = "a plot matches the default one only bit for bit"
+)]
 fn plots_of(a: &ArchEntityData) -> Option<Vec<(i32, crate::types::Vector3, i32)>> {
     let tail = u64::from_str_radix(PLOT_TAIL, 2).ok()?;
     a.section_view_group_plots()?
@@ -1817,10 +1821,11 @@ fn application_form_group(doc: &mut CadDocument, g: Handle) {
 /// sides, the counts and `tail`, with the record's references and texts.
 #[cfg(test)]
 fn app_form_line(doc: &mut CadDocument, h: Handle, station: f64, left: &[(f64, f64)], right: &[(f64, f64)], tail: &str) {
+    use std::fmt::Write as _;
     let l = read_line(doc, h).unwrap();
     let mut prefix = String::from("00");
     for b in 0x4000_813Du32.to_le_bytes() {
-        prefix.push_str(&format!("{b:08b}"));
+        write!(prefix, "{b:08b}").unwrap();
     }
     prefix.push_str(&"0100110101".repeat(24));
     prefix.push_str("0100110");

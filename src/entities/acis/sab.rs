@@ -1243,11 +1243,9 @@ impl SabReader {
             entity_type = subtype_parts.join("-");
         }
 
-        let subtype_name = if entity_type.contains('-') {
-            Some(entity_type.split('-').next().unwrap().to_string())
-        } else {
-            None
-        };
+        let subtype_name = entity_type
+            .contains('-')
+            .then(|| entity_type.split('-').next().unwrap().to_string());
 
         // Check for ACIS/ASM end marker (no record body)
         if matches!(entity_type.as_str(), "End-of-ACIS-data" | "End-of-ASM-data") {

@@ -75,7 +75,9 @@ fn the_stored_curve_reads_before_the_move_and_not_after() {
     // The move's station sits strictly inside the stored curve's stations.
     assert!(before.iter().any(|p| p.0 < BALANCE_STATION));
     assert!(before.iter().any(|p| p.0 > BALANCE_STATION));
-    assert!(!before.iter().any(|p| p.0 == BALANCE_STATION));
+    assert!(!before
+        .iter()
+        .any(|p| p.0.to_bits() == BALANCE_STATION.to_bits()));
     // After the move the stored curve list is unchanged, but the save's
     // head stamp shifts the framing and the reader decodes 0 points.
     assert_eq!(stored_curve(&v2).len(), 0, "the rebalanced record's decode");
@@ -94,7 +96,7 @@ fn the_display_curve_derivation_reproduces_the_captured_record() {
     let ordinate =
         curve_interpolation((left.0, left.1), (right.0, right.1), BALANCE_STATION).unwrap();
     assert_eq!(display[68], (BALANCE_STATION, ordinate));
-    assert_eq!(display[69].0, BALANCE_STATION);
+    assert_eq!(display[69].0.to_bits(), BALANCE_STATION.to_bits());
     assert_eq!(display[69].1.to_bits(), (ordinate + BALANCE_ADJUSTMENT).to_bits());
     // The points left of the station are the stored curve verbatim; the
     // points right of it are the stored volumes plus the exact f64 add.

@@ -157,7 +157,7 @@ fn a_boolean_keeps_both_solids_histories_through_dwg() {
     assert!(document.solid_history_graph(tool).is_none());
 
     let bytes = DwgWriter::write_to_vec(&document).unwrap();
-    let roundtrip = DwgReader::from_stream(Cursor::new(bytes)).read().unwrap();
+    let mut roundtrip = DwgReader::from_stream(Cursor::new(bytes)).read().unwrap();
     let tree = roundtrip.solid_history_tree(base).unwrap();
     let SolidHistoryOperation::Boolean(boolean) = &tree.operation else {
         panic!("the active step is not the boolean: {:?}", tree.operation);
@@ -203,7 +203,6 @@ fn a_boolean_keeps_both_solids_histories_through_dwg() {
     if let SolidHistoryOperation::Box(value) = &mut replacement {
         value.length = 9.0;
     }
-    let mut roundtrip = roundtrip;
     roundtrip
         .update_solid_history_step(base, replacement)
         .unwrap();

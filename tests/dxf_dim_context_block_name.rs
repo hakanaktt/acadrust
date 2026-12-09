@@ -109,7 +109,7 @@ fn block_of(doc: &CadDocument, leaf: Handle) -> Handle {
 fn with_group2(text: &str, leaf: Handle, value: &str) -> String {
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
     lines[group2_line(text, leaf)] = value.to_owned();
-    lines.join("\r\n") + "\r\n"
+    format!("{}\r\n", lines.join("\r\n"))
 }
 
 #[test]

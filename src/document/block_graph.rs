@@ -174,9 +174,9 @@ impl CadDocument {
                 .insert(parameter.handle, parameter);
         }
         for (data, definition) in &graph.representations {
-            let mut definition = *definition;
-            rewrite(&mut definition);
-            self.block_representations.insert(remap[data], definition);
+            let mut rewritten = *definition;
+            rewrite(&mut rewritten);
+            self.block_representations.insert(remap[data], rewritten);
         }
         for (handle, data) in &graph.xdata {
             let mut copy = ExtendedData::new();

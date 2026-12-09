@@ -187,12 +187,10 @@ fn copy_decompressed_chunks(
 #[inline]
 fn next_byte(buffer: &[u8], source_index: &mut u32) -> Option<u32> {
     let idx = *source_index as usize;
-    if idx < buffer.len() {
+    (idx < buffer.len()).then(|| {
         *source_index += 1;
-        Some(buffer[idx] as u32)
-    } else {
-        None
-    }
+        buffer[idx] as u32
+    })
 }
 
 /// Decode instruction opcodes to determine match length and back-reference offset.

@@ -1011,8 +1011,14 @@ mod tests {
         let left = arch(&back, Handle::new(refs[4])).unwrap();
         assert_eq!(left.alignment_name(), Some("Road A-Left-10.000".into()));
         assert_eq!(left.alignment_offset_parameters().unwrap().offset, -10.0);
-        assert_eq!(left.alignment_design_speeds()[0].speed, OFFSET_SPEED);
-        assert_eq!(arch(&back, Handle::new(refs[12])).unwrap().alignment_name(), Some("Road B-Right-12.000".into()));
+        assert_eq!(
+            left.alignment_design_speeds()[0].speed.to_bits(),
+            OFFSET_SPEED.to_bits()
+        );
+        assert_eq!(
+            arch(&back, Handle::new(refs[12])).unwrap().alignment_name(),
+            Some("Road B-Right-12.000".into())
+        );
         // The intersection action's and the locking action's dependencies,
         // lower order first; the parent road is depended on by both offset
         // actions, the locking action and the intersection action.

@@ -70,7 +70,7 @@ fn edit_group(dxf: &str, code: &str, old: &str, new: Option<&str>) -> String {
         }
         i += 2;
     }
-    out.join("\n") + "\n"
+    format!("{}\n", out.join("\n"))
 }
 
 fn hex(handle: Handle) -> String {

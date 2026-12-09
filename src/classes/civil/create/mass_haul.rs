@@ -615,7 +615,7 @@ mod tests {
 
     #[test]
     fn the_internal_volume_step_is_two_to_the_minus_forty() {
-        assert_eq!(INTERNAL_VOLUME_STEP, 2.0_f64.powi(-40));
+        assert_eq!(INTERNAL_VOLUME_STEP.to_bits(), 2.0_f64.powi(-40).to_bits());
         assert_eq!(INTERNAL_VOLUME_STEP.to_bits(), 0x3D70_0000_0000_0000);
     }
 

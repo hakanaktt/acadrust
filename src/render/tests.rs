@@ -36,12 +36,11 @@ fn add_dashed(doc: &mut CadDocument) {
     doc.line_types.add(linetype).unwrap();
 }
 
-fn add_block_line(doc: &mut CadDocument, name: &str, line: Line) -> Handle {
+fn add_block_line(doc: &mut CadDocument, name: &str, mut line: Line) -> Handle {
     let mut record = BlockRecord::new(name);
     let handle = doc.allocate_handle();
     record.set_handle(handle);
     doc.block_records.add(record).unwrap();
-    let mut line = line;
     line.common.owner_handle = handle;
     doc.add_entity(EntityType::Line(line)).unwrap();
     handle
@@ -1564,12 +1563,11 @@ fn insert_clip_cuts_a_line_to_the_rectangle() {
 
 /// An INSERT of a block holding `entity`, clipped (XCLIP) to the rectangle
 /// from `min` to `max`.
-fn clipped_insert(doc: &mut CadDocument, entity: EntityType, min: Vector2, max: Vector2) {
+fn clipped_insert(doc: &mut CadDocument, mut entity: EntityType, min: Vector2, max: Vector2) {
     let mut record = BlockRecord::new("CLIPPED");
     let block_handle = doc.allocate_handle();
     record.set_handle(block_handle);
     doc.block_records.add(record).unwrap();
-    let mut entity = entity;
     entity.common_mut().owner_handle = block_handle;
     doc.add_entity(entity).unwrap();
 
@@ -4991,12 +4989,11 @@ fn insert_patterned_line(
 }
 
 /// A block named `name` holding `line`. Returns the block and line handles.
-fn add_block_patterned_line(doc: &mut CadDocument, name: &str, line: Line) -> (Handle, Handle) {
+fn add_block_patterned_line(doc: &mut CadDocument, name: &str, mut line: Line) -> (Handle, Handle) {
     let mut record = BlockRecord::new(name);
     let block = doc.allocate_handle();
     record.set_handle(block);
     doc.block_records.add(record).unwrap();
-    let mut line = line;
     line.common.owner_handle = block;
     let handle = doc.add_entity(EntityType::Line(line)).unwrap();
     (block, handle)

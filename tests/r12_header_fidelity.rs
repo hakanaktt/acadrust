@@ -236,7 +236,11 @@ fn menu_writes_the_full_native_capacity_and_clears_stale_continuation() {
 fn menu_limits_use_encoded_bytes_and_reject_nul() {
     let mut variables = HeaderVariables::default();
     variables.code_page = "ANSI_1252".into();
-    for sample in ["M".repeat(61), "M".repeat(54) + "\u{4e2d}", "A\0B".into()] {
+    for sample in [
+        "M".repeat(61),
+        format!("{}\u{4e2d}", "M".repeat(54)),
+        "A\0B".into(),
+    ] {
         variables.menu_name = sample;
         let error = write_header(
             &variables,
@@ -251,7 +255,7 @@ fn menu_limits_use_encoded_bytes_and_reject_nul() {
             .to_string()
             .contains("MENU must fit in 60 encoded bytes"));
     }
-    variables.menu_name = "M".repeat(53) + "\u{4e2d}";
+    variables.menu_name = format!("{}\u{4e2d}", "M".repeat(53));
     let saved = write_header(
         &variables,
         HeaderLayout::default(),

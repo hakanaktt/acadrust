@@ -8,6 +8,7 @@
 use std::sync::OnceLock;
 
 use super::shx::{parse_shx, write_shapes10, ShapeFont};
+use std::fmt::Write as _;
 
 const ABOVE: u8 = 72;
 const BELOW: u8 = 20;
@@ -1605,7 +1606,7 @@ fn encode_shp() -> String {
         let name_end = record.iter().position(|byte| *byte == 0).unwrap();
         let name = std::str::from_utf8(&record[..name_end]).unwrap();
         let codes = &record[name_end + 1..];
-        text.push_str(&format!("*{number},{},{name}\n", codes.len()));
+        writeln!(text, "*{number},{},{name}", codes.len()).unwrap();
         text.push_str(&format_codes(codes));
         text.push('\n');
     }

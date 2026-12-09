@@ -401,6 +401,7 @@ fn elevations_2d(g: &[u8]) -> Option<(f64, f64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fmt::Write as _;
 
     /// A graphic-image section over the extents rectangle `(10, 20)` to
     /// `(30, 60)`, drawn at the two elevations 100 (low ring) and 200
@@ -689,7 +690,7 @@ mod tests {
         let count = entries.len() as u32;
         if entries.len() <= 255 {
             s.push_str("01");
-            s.push_str(&format!("{count:08b}"));
+            write!(s, "{count:08b}").unwrap();
         } else {
             s.push_str("00");
             s.push_str(&rd_bits_bits(count));

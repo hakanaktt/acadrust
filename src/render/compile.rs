@@ -5997,7 +5997,7 @@ fn clip_polygon_world(
     } else {
         filter.boundary_points.clone()
     };
-    let polygon: Vec<crate::types::Vector2> = local
+    let mut polygon: Vec<crate::types::Vector2> = local
         .into_iter()
         .map(|point| {
             let placed = filter
@@ -6017,7 +6017,6 @@ fn clip_polygon_world(
             })
             .sum();
         if area < 0.0 {
-            let mut polygon = polygon;
             polygon.reverse();
             return Some(polygon);
         }

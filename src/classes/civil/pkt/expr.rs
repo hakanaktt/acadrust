@@ -128,14 +128,14 @@ fn num(v: &Value) -> Result<f64, DxfError> {
     match v {
         Value::Number(n) => Ok(*n),
         Value::Target(_, n) => Ok(*n),
-        v => Err(fail(format!("{v:?} is not a number"))),
+        _ => Err(fail(format!("{v:?} is not a number"))),
     }
 }
 
 fn truth(v: &Value) -> Result<bool, DxfError> {
     match v {
         Value::Bool(b) => Ok(*b),
-        v => Err(fail(format!("{v:?} is not a condition"))),
+        _ => Err(fail(format!("{v:?} is not a condition"))),
     }
 }
 
@@ -389,7 +389,7 @@ fn text(v: &Value) -> String {
         Value::Number(n) => n.to_string(),
         Value::Enum(_, n) => n.clone(),
         Value::Bool(b) => if *b { "True" } else { "False" }.into(),
-        v => format!("{v:?}"),
+        _ => format!("{v:?}"),
     }
 }
 
@@ -417,8 +417,8 @@ mod tests {
     use super::*;
     struct S;
     impl Scope for S {
-        fn get(&self, n: &str) -> Option<Value> {
-            match n.to_ascii_lowercase().as_str() {
+        fn get(&self, name: &str) -> Option<Value> {
+            match name.to_ascii_lowercase().as_str() {
                 "width" => Some(Value::Number(4.0)),
                 "side" => Some(Value::Enum(0, "Right".into())),
                 "left" => Some(Value::Enum(1, "Left".into())),

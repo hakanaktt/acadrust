@@ -3947,7 +3947,10 @@ mod subrow_update {
                 let Some(crate::entities::EntityType::Extended(x)) = d.get_entity(handle) else { continue };
                 let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { continue };
                 if let Some(bytes) = a.raw_dwg_data.as_deref() {
-                    std::fs::write(std::path::Path::new(&dir).join(format!("{tag}.bin")), bytes).ok();
+                    _ = std::fs::write(
+                        std::path::Path::new(&dir).join(format!("{tag}.bin")),
+                        bytes,
+                    );
                 }
             }
         }

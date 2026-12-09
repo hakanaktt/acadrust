@@ -2388,7 +2388,7 @@ impl Table {
 
     /// Removes a row.
     pub fn remove_row(&mut self, index: usize) -> Option<TableRow> {
-        if index < self.rows.len() {
+        (index < self.rows.len()).then(|| {
             let ranges = self
                 .canonical_merged_ranges()
                 .into_iter()
@@ -2419,15 +2419,13 @@ impl Table {
                 true
             });
             self.set_merged_ranges(ranges);
-            Some(removed)
-        } else {
-            None
-        }
+            removed
+        })
     }
 
     /// Removes a column.
     pub fn remove_column(&mut self, index: usize) -> Option<TableColumn> {
-        if index < self.columns.len() {
+        (index < self.columns.len()).then(|| {
             let ranges = self
                 .canonical_merged_ranges()
                 .into_iter()
@@ -2451,10 +2449,8 @@ impl Table {
                 }
             }
             self.set_merged_ranges(ranges);
-            Some(col)
-        } else {
-            None
-        }
+            col
+        })
     }
 
     /// Merges cells in the given range.

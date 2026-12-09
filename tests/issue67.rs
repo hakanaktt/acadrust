@@ -6,6 +6,7 @@ use std::io::Cursor;
 
 use acadrust::types::DxfVersion;
 use acadrust::{CadDocument, DxfReader, DxfWriter};
+use std::fmt::Write as _;
 
 #[derive(Debug)]
 struct DxfPair {
@@ -32,7 +33,7 @@ fn parse_ascii_dxf(bytes: Vec<u8>) -> Vec<DxfPair> {
 fn serialize_ascii_dxf(pairs: &[DxfPair]) -> Vec<u8> {
     let mut text = String::new();
     for pair in pairs {
-        text.push_str(&format!("{:>6}\r\n{}\r\n", pair.code, pair.value));
+        write!(text, "{:>6}\r\n{}\r\n", pair.code, pair.value).unwrap();
     }
     text.into_bytes()
 }

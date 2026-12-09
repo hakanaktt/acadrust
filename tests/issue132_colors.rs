@@ -92,11 +92,8 @@ fn nested_document(version: DxfVersion) -> CadDocument {
             attribute.common.color_name = Some(format!("BOOK132$COLOR{index}"));
             // The first definition should be reused. Later stale references
             // must be replaced with definitions matching their name and method.
-            attribute.common.color_book_handle = if index == 0 || explicit_handles {
-                Some(existing)
-            } else {
-                None
-            };
+            attribute.common.color_book_handle =
+                (index == 0 || explicit_handles).then_some(existing);
             insert.attributes.push(attribute);
         }
         document.add_entity(EntityType::Insert(insert)).unwrap();

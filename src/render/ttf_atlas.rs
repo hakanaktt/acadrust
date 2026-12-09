@@ -64,10 +64,10 @@ pub(crate) fn build_atlas(
         let mut advance = 0.0f32;
         for ch in run.text.chars() {
             let key = (font_index, ch, pixel_height.to_bits());
-            let (metrics, bitmap) = rasterized
+            let (cached, bitmap) = rasterized
                 .entry(key)
                 .or_insert_with(|| font.rasterize(ch, pixel_height));
-            let metrics = *metrics;
+            let metrics = *cached;
             if metrics.width == 0 || metrics.height == 0 {
                 advance += metrics.advance_width * width_factor as f32;
                 continue;

@@ -287,11 +287,7 @@ fn extract_embedded_emf(data: &[u8]) -> Option<Vec<u8>> {
         }
         emf.extend_from_slice(&params[38..end]);
     }
-    if emf.len() >= 88 && &emf[40..44] == b" EMF" {
-        Some(emf)
-    } else {
-        None
-    }
+    (emf.len() >= 88 && &emf[40..44] == b" EMF").then_some(emf)
 }
 
 // ── Compound file (CFB) reader ──────────────────────────────────────────────

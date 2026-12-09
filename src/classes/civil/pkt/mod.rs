@@ -43,6 +43,7 @@ pub use build::{EDITOR_NAMESPACES, EDITOR_PRODUCT, EDITOR_VERSION, EDITOR_VERSIO
 pub use layout::{layout, PktLayout, PktLayoutLink, PktLayoutPoint, PktLayoutShape, PktSide, PktValue};
 
 use crate::error::DxfError;
+use std::fmt::Write as _;
 use xml::{Element, Node};
 
 fn err(m: impl Into<String>) -> DxfError {
@@ -721,7 +722,7 @@ fn content_types(pkg: &PktPackage) -> String {
     for x in exts {
         if !seen.contains(&x) {
             seen.push(x);
-            out.push_str(&format!("<Default Extension=\"{x}\" ContentType=\"\" />"));
+            write!(out, "<Default Extension=\"{x}\" ContentType=\"\" />").unwrap();
         }
     }
     out.push_str("</Types>");
@@ -920,7 +921,7 @@ fn content_types_from(archive: &[(String, Vec<u8>)]) -> String {
     exts.dedup();
     let mut out = format!("\u{feff}<?xml version=\"1.0\" encoding=\"utf-8\"?><Types xmlns=\"{TYPES}\">");
     for x in exts {
-        out.push_str(&format!("<Default Extension=\"{x}\" ContentType=\"\" />"));
+        write!(out, "<Default Extension=\"{x}\" ContentType=\"\" />").unwrap();
     }
     out.push_str("</Types>");
     out

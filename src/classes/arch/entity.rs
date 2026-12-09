@@ -205,9 +205,8 @@ impl ArchEntityData {
     pub fn transform_points(
         &mut self,
         graphic_data: &mut Option<Vec<u8>>,
-        map: impl FnMut(Vector3) -> Vector3,
+        mut map: impl FnMut(Vector3) -> Vector3,
     ) -> Result<(), ArchEditError> {
-        let mut map = map;
         let Some(first) = self.profiles.iter().flatten().next().copied() else {
             return Err(ArchEditError::UnsupportedLayout);
         };

@@ -6399,7 +6399,6 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             if *handle == root_handle {
                 continue;
             }
-            let object = object;
             match object {
                 ObjectType::Dictionary(dict) => self.write_dictionary(dict, document)?,
                 ObjectType::Layout(layout) => self.write_layout(layout)?,

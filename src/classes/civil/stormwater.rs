@@ -213,6 +213,7 @@ pub(super) fn entity(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fmt::Write as _;
 
     /// Appends a NUL-terminated UTF-16 string.
     fn push_text(blob: &mut Vec<u8>, text: &str) {
@@ -297,7 +298,7 @@ mod tests {
         let mut word = |value: u32, bits: &mut String| {
             bits.push_str("00");
             for b in value.to_le_bytes() {
-                bits.push_str(&format!("{b:08b}"));
+                write!(bits, "{b:08b}").unwrap();
             }
         };
         for v in [80u32, 0, 80, 80, 0] {

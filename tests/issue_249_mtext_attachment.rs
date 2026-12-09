@@ -11,6 +11,7 @@ use std::io::Cursor;
 
 use acadrust::entities::{AttachmentPoint, EntityType, MText};
 use acadrust::{CadDocument, DwgReader, DwgWriter, DxfReader};
+use std::fmt::Write as _;
 
 /// Build a DXF containing an MTEXT entity with the specified entity group 71
 /// and optional embedded object group 70 and column layout.
@@ -22,17 +23,19 @@ fn make_mtext_dxf(group_71: Option<i16>, embedded_group_70: Option<i16>) -> Vec<
          40\r\n1.0\r\n41\r\n15.74\r\n",
     );
     if let Some(ap) = group_71 {
-        s.push_str(&format!("71\r\n{ap}\r\n"));
+        write!(s, "71\r\n{ap}\r\n").unwrap();
     }
     s.push_str("72\r\n1\r\n1\r\nthis is a Mtext^Jwith multiple lines in it\r\n");
     if let Some(emb_70) = embedded_group_70 {
-        s.push_str(&format!(
+        write!(
+            s,
             "101\r\nEmbedded Object\r\n70\r\n{emb_70}\r\n\
              10\r\n1.0\r\n20\r\n0.0\r\n30\r\n0.0\r\n\
              11\r\n199.33\r\n21\r\n15.32\r\n31\r\n0.0\r\n\
              40\r\n15.741\r\n41\r\n0.0\r\n42\r\n13.495\r\n43\r\n-1.0\r\n\
              71\r\n2\r\n72\r\n1\r\n44\r\n15.741\r\n45\r\n110.22\r\n73\r\n0\r\n74\r\n0\r\n46\r\n0.0\r\n"
-        ));
+        )
+        .unwrap();
     }
     s.push_str("0\r\nENDSEC\r\n0\r\nEOF\r\n");
     s.into_bytes()

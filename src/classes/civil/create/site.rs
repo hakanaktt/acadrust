@@ -1598,8 +1598,13 @@ const PARCEL_AREA_LABELS: [[i32; 3]; 2] = [[2, 0x0F00_C032, DEFAULT_STYLE_ID], [
 /// ```
 // ponytail: the 128 zero bits and the 7-bit run are the same in every
 // sample (WP03 to WP14); name them once a segment varies them.
-fn write_lot_line(doc: &mut CadDocument, common: EntityCommon, edge: i32, container: Handle, graphic: Option<Vec<u8>>) -> Result<Handle, DxfError> {
-    let mut common = common;
+fn write_lot_line(
+    doc: &mut CadDocument,
+    mut common: EntityCommon,
+    edge: i32,
+    container: Handle,
+    graphic: Option<Vec<u8>>,
+) -> Result<Handle, DxfError> {
     common.graphic_data = graphic;
     let refs = vec![soft_pointer(0), hard_pointer(container.value()), hard_pointer(container.value()), soft_pointer(0), hard_pointer(0)];
     let strings = vec!["AeccImpLotLine".to_string(), String::new(), String::new()];
@@ -2982,11 +2987,10 @@ mod tests {
         let mut doc = drawing();
         let site = add_site(&mut doc, "Site 1", "").unwrap();
         set_site_name(&mut doc, site, "Renamed").unwrap();
-        let back = round_trip(&doc, "rename");
+        let mut back = round_trip(&doc, "rename");
         assert_eq!(arch(&back, site).face_name(), Some(("Renamed".into(), String::new())));
         let (_, list) = node_of(&back);
         assert_eq!(list.sites.iter().find(|s| s.1 == site.value()).unwrap().2, "Renamed");
-        let mut back = back;
         set_site_name(&mut back, site, "Again").unwrap();
         assert_eq!(arch(&back, site).face_name(), Some(("Again".into(), String::new())));
     }
@@ -3747,7 +3751,7 @@ mod tests {
         add_feature_line(&mut doc, s, "FL2", &[p(50.0, -20.0, 5.0), p(50.0, 70.0, 6.0)], None).unwrap();
         let path = std::env::temp_dir().join(format!("civil-parcel-faces-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
-        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
         let _ = std::fs::remove_file(&path);
         // One parcel over the four parts, listed once per face in the
         // container; its label sits at the mean elevation of its outline
@@ -3771,8 +3775,14 @@ mod tests {
         assert!((label[2] - 2.75).abs() < 1e-9);
         // A lot line across it splits it along the line only; the line
         // takes the feature lines' elevations where it crosses them.
-        let mut back = back;
-        let (_, made) = add_lot_line(&mut back, s, &[(v(75.0, -10.0), 0.0), (v(75.0, 60.0), 0.0)], false, None).unwrap();
+        let (_, made) = add_lot_line(
+            &mut back,
+            s,
+            &[(v(75.0, -10.0), 0.0), (v(75.0, 60.0), 0.0)],
+            false,
+            None,
+        )
+        .unwrap();
         assert_eq!(made.len(), 1);
         let (_, left) = arch(&back, parcel).parcel_faces().unwrap();
         let (_, right) = arch(&back, made[0]).parcel_faces().unwrap();

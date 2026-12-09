@@ -59,11 +59,10 @@ fn block_record_xdata_round_trips_dxf_and_dwg() {
         .unwrap();
     check(&read, "dxf");
     let dwg = DwgWriter::write_to_vec(&doc).unwrap();
-    let read = DwgReader::from_stream(Cursor::new(dwg)).read().unwrap();
+    let mut read = DwgReader::from_stream(Cursor::new(dwg)).read().unwrap();
     check(&read, "dwg");
 
     // A record replaced after a DWG read is the one written next time.
-    let mut read = read;
     let handle = read.block_records.get("door").unwrap().handle;
     let mut tag = ExtendedDataRecord::new("AcDbBlockRepETag");
     tag.add_value(XDataValue::Integer16(1));

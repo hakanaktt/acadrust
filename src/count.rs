@@ -2,6 +2,7 @@ use crate::document::CadDocument;
 use crate::entities::{EntityType, Insert};
 use crate::types::{Handle, Vector3};
 use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct BlockInstance {
@@ -1513,8 +1514,8 @@ fn json_string(s: &str) -> String {
         match c {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
+            _ if (c as u32) < 0x20 => write!(out, "\\u{:04x}", c as u32).unwrap(),
+            _ => out.push(c),
         }
     }
     out.push('"');

@@ -203,7 +203,7 @@ fn constructor_fields_encoded_as_zero_or_one_remain_editable() {
 
 #[test]
 fn wall_baseline_turns_horizontal_and_diagonal() {
-    let document = wall(
+    let mut document = wall(
         v(25000.0, 15000.0, 0.0),
         v(25000.0, 21000.0, 0.0),
         300.0,
@@ -234,7 +234,6 @@ fn wall_baseline_turns_horizontal_and_diagonal() {
         agrees(&data, &graphics);
     }
     let bytes = {
-        let mut document = document;
         let entity = document.entities_mut().next().unwrap();
         let EntityType::Extended(entity) = entity else {
             panic!("wall");

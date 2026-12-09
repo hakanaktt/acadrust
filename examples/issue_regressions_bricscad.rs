@@ -13,6 +13,7 @@ use acadrust::xdata::{ExtendedData, ExtendedDataRecord, XDataValue};
 use acadrust::{
     CadDocument, Color, DwgReader, DwgWriter, DxfVersion, DxfWriter, SabWriter, Vector3,
 };
+use std::fmt::Write as _;
 
 fn modern_document(version: DxfVersion) -> CadDocument {
     let mut document = CadDocument::with_version(version);
@@ -100,17 +101,17 @@ fn write_inputs(
 ) -> anyhow::Result<()> {
     let dwg_path = output.join(format!("{stem}.dwg"));
     DwgWriter::write_to_file(&dwg_path, document)?;
-    manifest.push_str(&format!("{stem}.dwg\n"));
+    writeln!(manifest, "{stem}.dwg").unwrap();
     for (suffix, writer) in [
         ("ascii", DxfWriter::new(document)),
         ("binary", DxfWriter::new_binary(document)),
     ] {
         writer.write_to_file(output.join(format!("{stem}-{suffix}.dxf")))?;
-        manifest.push_str(&format!("{stem}-{suffix}.dxf\n"));
+        writeln!(manifest, "{stem}-{suffix}.dxf").unwrap();
     }
     let decoded = DwgReader::from_stream(Cursor::new(DwgWriter::write_to_vec(document)?)).read()?;
     DxfWriter::new(&decoded).write_to_file(output.join(format!("{stem}-from-dwg.dxf")))?;
-    manifest.push_str(&format!("{stem}-from-dwg.dxf\n"));
+    writeln!(manifest, "{stem}-from-dwg.dxf").unwrap();
     Ok(())
 }
 

@@ -329,10 +329,22 @@ type Part = (Vec<PathPoint>, Vec<f64>, Vec<(i32, i32)>, bool);
 /// [`remove_lot_line_piece`]); `left` is the face a removed piece had on
 /// its left, which keeps a merged face. Returns the records of the parts.
 #[allow(clippy::too_many_arguments)]
-fn rebuild_lot_line(doc: &mut CadDocument, segment: Handle, site: Handle, container: Handle, members: Vec<Member>, parcels: Vec<u64>, line_style: u64, mut next: NextIds, mi: usize, parts: Vec<Part>, left: Option<i32>, attach: Option<f64>) -> Result<Vec<Handle>, DxfError> {
+fn rebuild_lot_line(
+    doc: &mut CadDocument,
+    segment: Handle,
+    site: Handle,
+    container: Handle,
+    mut members: Vec<Member>,
+    parcels: Vec<u64>,
+    line_style: u64,
+    mut next: NextIds,
+    mi: usize,
+    parts: Vec<Part>,
+    left: Option<i32>,
+    attach: Option<f64>,
+) -> Result<Vec<Handle>, DxfError> {
     let old = arrangement_of(&members, next.outside)?;
     let earlier = site_parcels(doc, &parcels)?;
-    let mut members = members;
     let gone = members.remove(mi);
     let old_edge = member_edge_ids(&next, members.len() + 1).get(mi).copied();
     next.edge_ids.remove(mi);

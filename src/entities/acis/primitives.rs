@@ -1719,11 +1719,7 @@ pub fn build_planar_body(vertices: &[[f64; 3]], faces: &[Vec<usize>]) -> Option<
 
     sat.complete_brep_links();
 
-    if sat.validate().is_empty() {
-        Some(sat)
-    } else {
-        None
-    }
+    sat.validate().is_empty().then_some(sat)
 }
 
 #[cfg(test)]

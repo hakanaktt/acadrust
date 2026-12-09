@@ -237,11 +237,7 @@ impl Leader {
 
     /// Remove a vertex at a specific index
     pub fn remove_vertex(&mut self, index: usize) -> Option<Vector3> {
-        if index < self.vertices.len() {
-            Some(self.vertices.remove(index))
-        } else {
-            None
-        }
+        (index < self.vertices.len()).then(|| self.vertices.remove(index))
     }
 
     /// Get the number of vertices
@@ -288,11 +284,7 @@ impl Leader {
         }
 
         let dir = self.vertices[1] - self.vertices[0];
-        if dir.length_squared() > 0.0 {
-            Some(dir.normalize())
-        } else {
-            None
-        }
+        (dir.length_squared() > 0.0).then(|| dir.normalize())
     }
 
     /// Set the path type

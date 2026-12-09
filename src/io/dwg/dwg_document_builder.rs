@@ -1967,7 +1967,7 @@ impl DwgDocumentBuilder {
                                 LineTypeComplexContent, LineTypeComplexData, LineTypeElement,
                             };
                             let is_complex = linetype_segment_is_complex(s, sh);
-                            let complex = if is_complex {
+                            let complex = is_complex.then(|| {
                                 let content = if s.dwg_flags & 0x02 != 0 {
                                     LineTypeComplexContent::Text {
                                         text: s.text.clone(),
@@ -1977,7 +1977,7 @@ impl DwgDocumentBuilder {
                                         shape_number: s.shape_number,
                                     }
                                 };
-                                Some(LineTypeComplexData {
+                                LineTypeComplexData {
                                     content,
                                     style_handle: Handle::from(sh),
                                     scale: s.scale,
@@ -1986,10 +1986,8 @@ impl DwgDocumentBuilder {
                                     upright: s.dwg_flags & 0x08 != 0,
                                     source_flags: s.dwg_flags as u8,
                                     offset: [s.offset_x, s.offset_y],
-                                })
-                            } else {
-                                None
-                            };
+                                }
+                            });
                             LineTypeElement {
                                 length: s.length,
                                 complex,
@@ -4698,12 +4696,9 @@ impl DwgDocumentBuilder {
                         _ => TextVerticalAlignment::Baseline,
                     };
                     // Only set alignment_point when alignment mode actually uses it
-                    e.alignment_point =
-                        if data.horizontal_alignment != 0 || data.vertical_alignment != 0 {
-                            Some(data.alignment_point)
-                        } else {
-                            None
-                        };
+                    e.alignment_point = (data.horizontal_alignment != 0
+                        || data.vertical_alignment != 0)
+                        .then_some(data.alignment_point);
                     e.rotation = data.rotation;
                     e.oblique_angle = data.oblique_angle;
                     e.width_factor = data.width_factor;
@@ -5296,11 +5291,8 @@ impl DwgDocumentBuilder {
                     e.common = entity_common;
                     e.dwg_version = data.dwg_version;
                     e.context = data.context;
-                    e.style_handle = if data.style_handle != 0 {
-                        Some(Handle::from(data.style_handle))
-                    } else {
-                        None
-                    };
+                    e.style_handle =
+                        (data.style_handle != 0).then(|| Handle::from(data.style_handle));
                     // Retain (not truncate) so flag bits the enum doesn't name
                     // are preserved for a lossless re-write.
                     e.property_override_flags = MultiLeaderPropertyOverrideFlags::from_bits_retain(
@@ -5308,38 +5300,26 @@ impl DwgDocumentBuilder {
                     );
                     e.path_type = MultiLeaderPathType::from(data.path_type);
                     e.line_color = data.line_color;
-                    e.line_type_handle = if data.line_type_handle != 0 {
-                        Some(Handle::from(data.line_type_handle))
-                    } else {
-                        None
-                    };
+                    e.line_type_handle =
+                        (data.line_type_handle != 0).then(|| Handle::from(data.line_type_handle));
                     e.line_weight = LineWeight::from_value(data.line_weight as i16);
                     e.enable_landing = data.enable_landing;
                     e.enable_dogleg = data.enable_dogleg;
                     e.dogleg_length = data.dogleg_length;
-                    e.arrowhead_handle = if data.arrowhead_handle != 0 {
-                        Some(Handle::from(data.arrowhead_handle))
-                    } else {
-                        None
-                    };
+                    e.arrowhead_handle =
+                        (data.arrowhead_handle != 0).then(|| Handle::from(data.arrowhead_handle));
                     e.arrowhead_size = data.arrowhead_size;
                     e.content_type = LeaderContentType::from(data.content_type);
-                    e.text_style_handle = if data.text_style_handle != 0 {
-                        Some(Handle::from(data.text_style_handle))
-                    } else {
-                        None
-                    };
+                    e.text_style_handle =
+                        (data.text_style_handle != 0).then(|| Handle::from(data.text_style_handle));
                     e.text_left_attachment = TextAttachmentType::from(data.text_left_attachment);
                     e.text_right_attachment = TextAttachmentType::from(data.text_right_attachment);
                     e.text_angle_type = TextAngleType::from(data.text_angle_type);
                     e.text_alignment = TextAlignmentType::from(data.text_alignment);
                     e.text_color = data.text_color;
                     e.text_frame = data.text_frame;
-                    e.block_content_handle = if data.block_content_handle != 0 {
-                        Some(Handle::from(data.block_content_handle))
-                    } else {
-                        None
-                    };
+                    e.block_content_handle = (data.block_content_handle != 0)
+                        .then(|| Handle::from(data.block_content_handle));
                     e.block_content_color = data.block_content_color;
                     e.block_scale = data.block_scale;
                     e.block_rotation = data.block_rotation;
@@ -6541,28 +6521,19 @@ impl DwgDocumentBuilder {
                     obj.second_segment_angle = data.second_segment_angle;
                     obj.path_type = crate::objects::MultiLeaderPathType::from(data.path_type);
                     obj.line_color = data.line_color;
-                    obj.line_type_handle = if data.line_type_handle != 0 {
-                        Some(Handle::from(data.line_type_handle))
-                    } else {
-                        None
-                    };
+                    obj.line_type_handle =
+                        (data.line_type_handle != 0).then(|| Handle::from(data.line_type_handle));
                     obj.line_weight = LineWeight::from_value(data.line_weight as i16);
                     obj.enable_landing = data.enable_landing;
                     obj.landing_gap = data.landing_gap;
                     obj.enable_dogleg = data.enable_dogleg;
                     obj.landing_distance = data.landing_distance;
-                    obj.arrowhead_handle = if data.arrowhead_handle != 0 {
-                        Some(Handle::from(data.arrowhead_handle))
-                    } else {
-                        None
-                    };
+                    obj.arrowhead_handle =
+                        (data.arrowhead_handle != 0).then(|| Handle::from(data.arrowhead_handle));
                     obj.arrowhead_size = data.arrowhead_size;
                     obj.default_text = data.default_text;
-                    obj.text_style_handle = if data.text_style_handle != 0 {
-                        Some(Handle::from(data.text_style_handle))
-                    } else {
-                        None
-                    };
+                    obj.text_style_handle =
+                        (data.text_style_handle != 0).then(|| Handle::from(data.text_style_handle));
                     obj.text_left_attachment =
                         crate::objects::TextAttachmentType::from(data.text_left_attachment);
                     obj.text_right_attachment =
@@ -6575,11 +6546,8 @@ impl DwgDocumentBuilder {
                     obj.text_frame = data.text_frame;
                     obj.text_always_left = data.text_always_left;
                     obj.align_space = data.align_space;
-                    obj.block_content_handle = if data.block_content_handle != 0 {
-                        Some(Handle::from(data.block_content_handle))
-                    } else {
-                        None
-                    };
+                    obj.block_content_handle = (data.block_content_handle != 0)
+                        .then(|| Handle::from(data.block_content_handle));
                     obj.block_content_color = data.block_content_color;
                     obj.block_content_scale_x = data.block_content_scale_x;
                     obj.block_content_scale_y = data.block_content_scale_y;
@@ -7675,7 +7643,7 @@ impl DwgDocumentBuilder {
                                 let extents_width = reader.read_bit_double();
                                 let extents_height = reader.read_bit_double();
                                 let column_type = reader.read_bit_long();
-                                let columns = if column_type != 0 {
+                                let columns = (column_type != 0).then(|| {
                                     let num_heights = reader.read_bit_long();
                                     let width = reader.read_bit_double();
                                     let gutter = reader.read_bit_double();
@@ -7688,17 +7656,15 @@ impl DwgDocumentBuilder {
                                     } else {
                                         Vec::new()
                                     };
-                                    Some(crate::objects::MTextColumns {
+                                    crate::objects::MTextColumns {
                                         num_heights,
                                         width,
                                         gutter,
                                         auto_height,
                                         flow_reversed,
                                         heights,
-                                    })
-                                } else {
-                                    None
-                                };
+                                    }
+                                });
                                 let scale = reader.read_handle();
                                 Some((
                                     crate::objects::ObjectContextKind::MText(
@@ -7837,7 +7803,7 @@ impl DwgDocumentBuilder {
                                     reader.read_raw_double(),
                                 );
                                 let enable_context = reader.read_bit();
-                                let context_data = if enable_context {
+                                let context_data = enable_context.then(|| {
                                     // The nested object omits its type, handle and
                                     // EED preface, but retains the non-entity common
                                     // tail before AcDbObjectContextData.
@@ -7882,7 +7848,7 @@ impl DwgDocumentBuilder {
                                     let extents_height =
                                         reader.read_bit_double();
                                     let column_type = reader.read_bit_long();
-                                    let columns = if column_type != 0 {
+                                    let columns = (column_type != 0).then(|| {
                                         let num_heights =
                                             reader.read_bit_long();
                                         let width = reader.read_bit_double();
@@ -7899,18 +7865,16 @@ impl DwgDocumentBuilder {
                                             } else {
                                                 Vec::new()
                                             };
-                                        Some(crate::objects::MTextColumns {
+                                        crate::objects::MTextColumns {
                                             num_heights,
                                             width,
                                             gutter,
                                             auto_height,
                                             flow_reversed,
                                             heights,
-                                        })
-                                    } else {
-                                        None
-                                    };
-                                    Some((
+                                        }
+                                    });
+                                    (
                                         embedded_reactor_count,
                                         embedded_no_xdic,
                                         embedded_has_binary_data,
@@ -7928,10 +7892,8 @@ impl DwgDocumentBuilder {
                                             column_type,
                                             columns,
                                         },
-                                    ))
-                                } else {
-                                    None
-                                };
+                                    )
+                                });
                                 let scale = reader.read_handle();
                                 let context = context_data.map(
                                     |(

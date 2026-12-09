@@ -35,12 +35,11 @@ fn mpolygon(edge: Color, fill: Color) -> Hatch {
     hatch
 }
 
-fn compiled(hatch: Hatch, polydisplay: Option<&str>) -> Scene {
+fn compiled(mut hatch: Hatch, polydisplay: Option<&str>) -> Scene {
     let mut doc = CadDocument::new();
     let mut layer = Layer::new("MP");
     layer.color = Color::Index(3);
     doc.layers.add(layer).unwrap();
-    let mut hatch = hatch;
     hatch.common.layer = "MP".to_string();
     doc.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap();
     if let Some(value) = polydisplay {

@@ -1365,7 +1365,7 @@ fn nurbs_curve_parts(
         return Vec::new();
     }
     let degree = degree.clamp(1, count - 1);
-    let knots =
+    let mut knots =
         if knots.len() == count + degree + 1 && knots.windows(2).all(|pair| pair[1] >= pair[0]) {
             knots.to_vec()
         } else {
@@ -1385,7 +1385,6 @@ fn nurbs_curve_parts(
             [point.x * weight, point.y * weight, point.z * weight, weight]
         })
         .collect();
-    let mut knots = knots;
     let mut interior = Vec::new();
     let domain_start = knots[degree];
     let domain_end = knots[knots.len() - degree - 1];
@@ -1861,11 +1860,7 @@ fn wrap_into_sweep(t: f64, start: f64, sweep: f64) -> Option<f64> {
     }
     let rel = (t - start).rem_euclid(TAU);
     if sweep >= 0.0 {
-        if rel <= sweep + 1e-6 {
-            Some(start + rel.min(sweep))
-        } else {
-            None
-        }
+        (rel <= sweep + 1e-6).then(|| start + rel.min(sweep))
     } else if rel >= TAU + sweep - 1e-6 {
         Some(start - (TAU - rel).min(-sweep))
     } else if rel <= 1e-6 {

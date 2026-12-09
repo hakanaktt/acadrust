@@ -105,7 +105,7 @@ fn dxf_to_dwg_to_dxf() {
 /// Map 3D splits a payload into DXF binary chunks of at most 127 bytes.
 #[test]
 fn long_values_span_dxf_chunks() {
-    let owner = "Hé,".to_owned() + &"l".repeat(351) + "o\"'";
+    let owner = format!("Hé,{}o\"'", "l".repeat(351));
     let (document, _) = drawing(&owner);
     let text = String::from_utf8(DxfWriter::new(&document).write_to_vec().unwrap()).unwrap();
     let lines: Vec<&str> = text.lines().map(str::trim).collect();

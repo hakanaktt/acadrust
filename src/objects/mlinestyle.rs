@@ -243,11 +243,7 @@ impl MLineStyle {
 
     /// Remove an element at a specific index
     pub fn remove_element(&mut self, index: usize) -> Option<MLineStyleElement> {
-        if index < self.elements.len() {
-            Some(self.elements.remove(index))
-        } else {
-            None
-        }
+        (index < self.elements.len()).then(|| self.elements.remove(index))
     }
 
     /// Get the number of elements

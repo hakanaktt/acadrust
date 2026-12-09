@@ -3,6 +3,7 @@
 //! Writes a [`SatDocument`] structure back to ACIS SAT text format.
 
 use super::types::*;
+use std::fmt::Write as _;
 
 /// Writer for ACIS SAT text format.
 pub struct SatWriter;
@@ -23,41 +24,49 @@ impl SatWriter {
         } else {
             doc.header.num_records
         };
-        output.push_str(&format!(
-            "{} {} {} {}\n",
+        writeln!(
+            output,
+            "{} {} {} {}",
             doc.header.version.sat_version_number(),
             num_records_out,
             doc.header.num_bodies,
             u32::from(doc.header.has_history)
-        ));
+        )
+        .unwrap();
 
         // Header line 2: product info
         // Header string lengths have no '@', even in SAT 7.0. Only strings
         // inside entity records use the @-prefixed representation.
-        output.push_str(&format!(
-            "{} {} {} {} {} {}\n",
+        writeln!(
+            output,
+            "{} {} {} {} {} {}",
             doc.header.product_id.len(),
             doc.header.product_id,
             doc.header.product_version.len(),
             doc.header.product_version,
             doc.header.date.len(),
             doc.header.date,
-        ));
+        )
+        .unwrap();
 
         // Header line 3: tolerances
         if let Some(resfit) = doc.header.resfit_tolerance {
-            output.push_str(&format!(
-                "{} {} {}\n",
+            writeln!(
+                output,
+                "{} {} {}",
                 format_float(doc.header.spatial_resolution),
                 format_float(doc.header.normal_tolerance),
                 format_float(resfit),
-            ));
+            )
+            .unwrap();
         } else {
-            output.push_str(&format!(
-                "{} {}\n",
+            writeln!(
+                output,
+                "{} {}",
                 format_float(doc.header.spatial_resolution),
                 format_float(doc.header.normal_tolerance),
-            ));
+            )
+            .unwrap();
         }
 
         // Entity records
@@ -75,9 +84,9 @@ impl SatWriter {
     fn write_record(output: &mut String, record: &SatRecord, version: &SatVersion) {
         // Transform has attribute/id fields but no pattern pointer.
         if record.entity_type == "transform" {
-            output.push_str(&format!("transform {}", record.attribute));
+            write!(output, "transform {}", record.attribute).unwrap();
             if version.major >= 7 {
-                output.push_str(&format!(" {}", record.subtype_id));
+                write!(output, " {}", record.subtype_id).unwrap();
             }
             for token in record
                 .tokens
@@ -95,11 +104,11 @@ impl SatWriter {
         output.push(' ');
 
         // Attribute pointer
-        output.push_str(&format!("{}", record.attribute));
+        write!(output, "{}", record.attribute).unwrap();
 
         // Subtype/ID field (only present in ACIS 7.0+ / SAT version 700+)
         if version.major >= 7 {
-            output.push_str(&format!(" {}", record.subtype_id));
+            write!(output, " {}", record.subtype_id).unwrap();
         }
 
         // Determine which token index to skip for pre-7.0 output.
@@ -144,9 +153,9 @@ impl SatWriter {
         match token {
             SatToken::String(s) => {
                 if version.has_counted_strings() {
-                    output.push_str(&format!("@{} {}", s.len(), s));
+                    write!(output, "@{} {}", s.len(), s).unwrap();
                 } else {
-                    output.push_str(&format!("{} {}", s.len(), s));
+                    write!(output, "{} {}", s.len(), s).unwrap();
                 }
             }
             SatToken::Float(v) => {
@@ -162,7 +171,7 @@ impl SatWriter {
             SatToken::True => output.push('T'),
             SatToken::False => output.push('F'),
             _ => {
-                output.push_str(&format!("{}", token));
+                write!(output, "{}", token).unwrap();
             }
         }
     }

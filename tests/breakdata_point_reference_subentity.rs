@@ -11,6 +11,7 @@ use acadrust::entities::{EntityType, Line};
 use acadrust::objects::{BreakData, BreakPointReference, DataObject, DataObjectData, ObjectType};
 use acadrust::types::{Handle, Vector3};
 use acadrust::{CadDocument, DxfReader, DxfWriter};
+use std::fmt::Write as _;
 
 /// Each reference's sub-entity path as written into the DXF: the object's
 /// index in `Fixture::objects`, then the `73` and `92` values.
@@ -144,10 +145,12 @@ fn dxf_with_paths(fixture: &Fixture) -> Vec<u8> {
         if in_reference && code.trim() == "31" {
             let (object, subentity_type, subentity_index) =
                 paths.next().expect("one path per reference");
-            patched.push_str(&format!(
-                "331\n{}\n 73\n{subentity_type}\n 92\n{subentity_index}\n",
+            writeln!(
+                patched,
+                "331\n{}\n 73\n{subentity_type}\n 92\n{subentity_index}",
                 hex(fixture.objects[*object])
-            ));
+            )
+            .unwrap();
         }
     }
     assert!(paths.next().is_none(), "every reference got its path");

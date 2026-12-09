@@ -19,6 +19,7 @@ use crate::entities::table::{CellValue, CellValueType, Table};
 use crate::entities::{EntityCommon, EntityType};
 use crate::objects::{Dictionary, Field, FieldChildValue, FieldList, ObjectType};
 use crate::types::Handle;
+use std::fmt::Write as _;
 
 /// Environment values the field engine cannot derive from the document alone.
 /// Implemented by the host application; every method has a "don't know" default
@@ -443,7 +444,7 @@ fn mtext_plain(s: &str) -> String {
                 }
                 _ => {}
             },
-            c => out.push(c),
+            _ => out.push(c),
         }
     }
     out
@@ -2027,7 +2028,7 @@ fn unit_text(v: f64, mode: i64, prec: usize, z: Zeros, ds: char, th: Option<char
             }
             None => int.to_string(),
         };
-        int + &frac
+        format!("{int}{frac}")
     };
     // Whole units and a reduced 1/2^prec fraction.
     let fraction = |x: f64| {
@@ -2537,43 +2538,25 @@ pub fn format_dt_in(dt: (i64, u32, u32, u32, u32, u32), fmt: &str, loc: &DateLoc
         }
         let ampm = if h < 12 { &loc.am } else { &loc.pm };
         match c {
-            'd' => out.push_str(&match n {
-                1 => d.to_string(),
-                2 => format!("{:02}", d),
-                3 => loc.days_abbr[wd].clone(),
-                _ => loc.days[wd].clone(),
-            }),
-            'M' => out.push_str(&match n {
-                1 => mo.to_string(),
-                2 => format!("{:02}", mo),
-                3 => loc.months_abbr[month].clone(),
-                _ => loc.months[month].clone(),
-            }),
-            'y' => out.push_str(&match n {
-                1 => (y % 100).unsigned_abs().to_string(),
-                2 => format!("{:02}", (y % 100).unsigned_abs()),
-                _ => format!("{:0width$}", y, width = n),
-            }),
-            'h' => out.push_str(&if n == 1 {
-                h12.to_string()
-            } else {
-                format!("{:02}", h12)
-            }),
-            'H' => out.push_str(&if n == 1 {
-                h.to_string()
-            } else {
-                format!("{:02}", h)
-            }),
-            'm' => out.push_str(&if n == 1 {
-                mi.to_string()
-            } else {
-                format!("{:02}", mi)
-            }),
-            's' => out.push_str(&if n == 1 {
-                s.to_string()
-            } else {
-                format!("{:02}", s)
-            }),
+            // One letter writes the number as is, two pad it to two digits.
+            'd' => match n {
+                1 | 2 => write!(out, "{d:0n$}").unwrap(),
+                3 => out.push_str(&loc.days_abbr[wd]),
+                _ => out.push_str(&loc.days[wd]),
+            },
+            'M' => match n {
+                1 | 2 => write!(out, "{mo:0n$}").unwrap(),
+                3 => out.push_str(&loc.months_abbr[month]),
+                _ => out.push_str(&loc.months[month]),
+            },
+            'y' => match n {
+                1 | 2 => write!(out, "{:0n$}", (y % 100).unsigned_abs()).unwrap(),
+                _ => write!(out, "{y:0n$}").unwrap(),
+            },
+            'h' => write!(out, "{h12:0w$}", w = n.min(2)).unwrap(),
+            'H' => write!(out, "{h:0w$}", w = n.min(2)).unwrap(),
+            'm' => write!(out, "{mi:0w$}", w = n.min(2)).unwrap(),
+            's' => write!(out, "{s:0w$}", w = n.min(2)).unwrap(),
             't' => {
                 if n == 1 {
                     out.extend(ampm.chars().next());
@@ -2666,7 +2649,7 @@ fn edtime(jd: f64, pic: &str) -> String {
             }
         }
         if chars[i] == 'H' {
-            out.push_str(&format!("{}", hh));
+            write!(out, "{}", hh).unwrap();
             i += 1;
             continue;
         }
@@ -2803,7 +2786,7 @@ impl CadDocument {
             use crate::tables::TableEntry;
             let mut app = crate::tables::AppId::new("PE_URL");
             app.set_handle(self.allocate_handle());
-            self.app_ids.add(app).ok();
+            _ = self.app_ids.add(app);
         }
 
         let mut checksum = CellValue::number(field_text_checksum(&display));
@@ -4054,7 +4037,7 @@ fn split_operands(mut field: NewField) -> (NewField, Vec<NewField>) {
             continue;
         };
         code.push_str(&rest[..at]);
-        code.push_str(&format!("%<\\_FldIdx {}>%", operands.len()));
+        write!(code, "%<\\_FldIdx {}>%", operands.len()).unwrap();
         let mut objects = Vec::new();
         let mut operand = NewField::new(renumber_objects(inner, &field.objects, &mut objects), "");
         operand.objects = objects;
@@ -4094,7 +4077,7 @@ fn renumber_objects(code: &str, from: &[Handle], into: &mut Vec<Handle>) -> Stri
                     into.push(*object);
                     into.len() - 1
                 });
-                out.push_str(&format!("{KEY}{k}>%"));
+                write!(out, "{KEY}{k}>%").unwrap();
             }
             None => out.push_str(&rest[at..at + KEY.len() + end + 2]),
         }
@@ -4137,7 +4120,7 @@ fn inline_code_at(doc: &CadDocument, field: &FieldDef, depth: u8) -> Option<(Str
             Some(kid) => {
                 let (code, kid_objects) = inline_code_at(doc, kid, depth + 1)?;
                 let code = renumber_objects(&code, &kid_objects, &mut objects);
-                out.push_str(&format!("%<{code}>%"));
+                write!(out, "%<{code}>%").unwrap();
             }
             None => out.push_str(&rest[at..at + KEY.len() + end + 2]),
         }

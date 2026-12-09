@@ -86,11 +86,7 @@ pub(super) fn sat_point_entity(
         .and_then(SatPoint::from_record)?;
     let (x, y, z) = point.position();
     let point = Vector3::new(x, y, z);
-    if point.x.is_finite() && point.y.is_finite() && point.z.is_finite() {
-        Some(point)
-    } else {
-        None
-    }
+    (point.x.is_finite() && point.y.is_finite() && point.z.is_finite()).then_some(point)
 }
 
 pub(super) fn sat_edge_entity(

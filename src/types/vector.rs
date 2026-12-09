@@ -70,29 +70,29 @@ impl Default for Vector2 {
 
 impl Add for Vector2 {
     type Output = Vector2;
-    fn add(self, other: Vector2) -> Vector2 {
-        Vector2::new(self.x + other.x, self.y + other.y)
+    fn add(self, rhs: Vector2) -> Vector2 {
+        Vector2::new(self.x + rhs.x, self.y + rhs.y)
     }
 }
 
 impl Sub for Vector2 {
     type Output = Vector2;
-    fn sub(self, other: Vector2) -> Vector2 {
-        Vector2::new(self.x - other.x, self.y - other.y)
+    fn sub(self, rhs: Vector2) -> Vector2 {
+        Vector2::new(self.x - rhs.x, self.y - rhs.y)
     }
 }
 
 impl Mul<f64> for Vector2 {
     type Output = Vector2;
-    fn mul(self, scalar: f64) -> Vector2 {
-        Vector2::new(self.x * scalar, self.y * scalar)
+    fn mul(self, rhs: f64) -> Vector2 {
+        Vector2::new(self.x * rhs, self.y * rhs)
     }
 }
 
 impl Div<f64> for Vector2 {
     type Output = Vector2;
-    fn div(self, scalar: f64) -> Vector2 {
-        Vector2::new(self.x / scalar, self.y / scalar)
+    fn div(self, rhs: f64) -> Vector2 {
+        Vector2::new(self.x / rhs, self.y / rhs)
     }
 }
 
@@ -193,29 +193,29 @@ impl Default for Vector3 {
 
 impl Add for Vector3 {
     type Output = Vector3;
-    fn add(self, other: Vector3) -> Vector3 {
-        Vector3::new(self.x + other.x, self.y + other.y, self.z + other.z)
+    fn add(self, rhs: Vector3) -> Vector3 {
+        Vector3::new(self.x + rhs.x, self.y + rhs.y, self.z + rhs.z)
     }
 }
 
 impl Sub for Vector3 {
     type Output = Vector3;
-    fn sub(self, other: Vector3) -> Vector3 {
-        Vector3::new(self.x - other.x, self.y - other.y, self.z - other.z)
+    fn sub(self, rhs: Vector3) -> Vector3 {
+        Vector3::new(self.x - rhs.x, self.y - rhs.y, self.z - rhs.z)
     }
 }
 
 impl Mul<f64> for Vector3 {
     type Output = Vector3;
-    fn mul(self, scalar: f64) -> Vector3 {
-        Vector3::new(self.x * scalar, self.y * scalar, self.z * scalar)
+    fn mul(self, rhs: f64) -> Vector3 {
+        Vector3::new(self.x * rhs, self.y * rhs, self.z * rhs)
     }
 }
 
 impl Div<f64> for Vector3 {
     type Output = Vector3;
-    fn div(self, scalar: f64) -> Vector3 {
-        Vector3::new(self.x / scalar, self.y / scalar, self.z / scalar)
+    fn div(self, rhs: f64) -> Vector3 {
+        Vector3::new(self.x / rhs, self.y / rhs, self.z / rhs)
     }
 }
 

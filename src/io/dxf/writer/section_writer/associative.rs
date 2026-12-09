@@ -129,8 +129,8 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         Ok(())
     }
 
-    fn write_constraint_data(&mut self, value: &AssocConstraintNodeData) -> Result<()> {
-        match value {
+    fn write_constraint_data(&mut self, data: &AssocConstraintNodeData) -> Result<()> {
+        match data {
             AssocConstraintNodeData::None => {}
             AssocConstraintNodeData::Geometrical {
                 owner_id,

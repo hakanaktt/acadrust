@@ -1028,31 +1028,31 @@ impl MTextDocument {
                     }
                 }
                 if let Some(v) = para_props.first_line_indent {
-                    write!(result, ",i{}", v).ok();
+                    write!(result, ",i{}", v).unwrap();
                 }
                 if let Some(v) = para_props.left_margin {
-                    write!(result, ",l{}", v).ok();
+                    write!(result, ",l{}", v).unwrap();
                 }
                 if let Some(v) = para_props.right_margin {
-                    write!(result, ",r{}", v).ok();
+                    write!(result, ",r{}", v).unwrap();
                 }
                 if let Some(v) = para_props.spacing_before {
-                    write!(result, ",b{}", v).ok();
+                    write!(result, ",b{}", v).unwrap();
                 }
                 if let Some(v) = para_props.spacing_after {
-                    write!(result, ",a{}", v).ok();
+                    write!(result, ",a{}", v).unwrap();
                 }
                 if let Some(ref ls) = para_props.line_spacing {
                     match ls {
                         MTextLineSpacing::Default => result.push_str(",s*"),
                         MTextLineSpacing::Exact(v) => {
-                            write!(result, ",se{}", v).ok();
+                            write!(result, ",se{}", v).unwrap();
                         }
                         MTextLineSpacing::Multiple(v) => {
-                            write!(result, ",sm{}", v).ok();
+                            write!(result, ",sm{}", v).unwrap();
                         }
                         MTextLineSpacing::AtLeast(v) => {
-                            write!(result, ",sa{}", v).ok();
+                            write!(result, ",sa{}", v).unwrap();
                         }
                     }
                 }
@@ -1062,7 +1062,7 @@ impl MTextDocument {
                         if idx > 0 {
                             result.push(',');
                         }
-                        write!(result, "{}", ts).ok();
+                        write!(result, "{}", ts).unwrap();
                     }
                 }
                 result.push(';');
@@ -1096,7 +1096,7 @@ impl MTextDocument {
                         "\\S{}{}{};",
                         stack.numerator, sep, stack.denominator
                     )
-                    .ok();
+                    .unwrap();
                 } else {
                     for ch in span.text.chars() {
                         match ch {
@@ -1128,10 +1128,10 @@ impl MTextDocument {
                 result.push_str("\\C");
                 match color {
                     MTextColor::Index(i) => {
-                        write!(result, "{};", i).ok();
+                        write!(result, "{};", i).unwrap();
                     }
                     MTextColor::TrueColor(v) => {
-                        write!(result, "{};", v).ok();
+                        write!(result, "{};", v).unwrap();
                     }
                     MTextColor::ByLayer => {
                         result.push_str("256;");
@@ -1151,10 +1151,10 @@ impl MTextDocument {
             if let Some(ref sc) = props.second_color {
                 match sc {
                     MTextColor::Index(i) => {
-                        write!(result, "{};", i).ok();
+                        write!(result, "{};", i).unwrap();
                     }
                     MTextColor::TrueColor(v) => {
-                        write!(result, "{};", v).ok();
+                        write!(result, "{};", v).unwrap();
                     }
                     MTextColor::ByLayer => {
                         result.push_str("256;");
@@ -1173,7 +1173,7 @@ impl MTextDocument {
         if props.color_rgb != current_props.color_rgb {
             if let Some((r, g, b)) = props.color_rgb {
                 let packed: u32 = (r as u32) | ((g as u32) << 8) | ((b as u32) << 16);
-                write!(result, "\\c{};", packed).ok();
+                write!(result, "\\c{};", packed).unwrap();
             }
         }
 
@@ -1224,21 +1224,21 @@ impl MTextDocument {
                 // Factor → Factor: emit target/current so re-parse multiplies
                 // back to exactly `target`.
                 (Some(MTextScalar::Factor(c)), Some(MTextScalar::Factor(t))) if c.abs() > 1e-12 => {
-                    write!(result, "\\H{}x;", t / c).ok();
+                    write!(result, "\\H{}x;", t / c).unwrap();
                 }
                 // Fresh factor over the implicit 1.0.
                 (None, Some(MTextScalar::Factor(t))) => {
-                    write!(result, "\\H{}x;", t).ok();
+                    write!(result, "\\H{}x;", t).unwrap();
                 }
                 // Absolute always resets — no compounding, emit it directly.
                 (_, Some(MTextScalar::Absolute(t))) => {
-                    write!(result, "\\H{};", t).ok();
+                    write!(result, "\\H{};", t).unwrap();
                 }
                 // Factor reached from an absolute (or a zero current) can't be
                 // expressed by a relative code; emit it as a fresh factor. This
                 // mix does not arise from parsed input.
                 (_, Some(MTextScalar::Factor(t))) => {
-                    write!(result, "\\H{}x;", t).ok();
+                    write!(result, "\\H{}x;", t).unwrap();
                 }
                 (_, None) => {}
             }
@@ -1270,28 +1270,28 @@ impl MTextDocument {
         // Line alignment — only emit when changed
         if props.line_align != current_props.line_align {
             if let Some(v) = props.line_align {
-                write!(result, "\\A{};", v as u8).ok();
+                write!(result, "\\A{};", v as u8).unwrap();
             }
         }
 
         // Tracking — only emit when changed
         if props.tracking != current_props.tracking {
             if let Some(t) = props.tracking {
-                write!(result, "\\T{};", t).ok();
+                write!(result, "\\T{};", t).unwrap();
             }
         }
 
         // Width factor — only emit when changed
         if props.width_factor != current_props.width_factor {
             if let Some(w) = props.width_factor {
-                write!(result, "\\W{};", w).ok();
+                write!(result, "\\W{};", w).unwrap();
             }
         }
 
         // Oblique angle — only emit when changed
         if props.oblique_angle != current_props.oblique_angle {
             if let Some(a) = props.oblique_angle {
-                write!(result, "\\Q{};", a).ok();
+                write!(result, "\\Q{};", a).unwrap();
             }
         }
     }

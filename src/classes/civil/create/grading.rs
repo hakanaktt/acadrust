@@ -527,11 +527,12 @@ mod tests {
     use crate::classes::civil::GradingGroupRecord;
     use crate::io::dwg::{DwgReader, DwgWriter};
     use crate::types::DxfVersion;
+    use std::fmt::Write as _;
 
     fn bl(value: u32) -> String {
         let mut bits = String::from("00");
         for b in value.to_le_bytes() {
-            bits.push_str(&format!("{b:08b}"));
+            write!(bits, "{b:08b}").unwrap();
         }
         bits
     }
@@ -541,7 +542,7 @@ mod tests {
     fn expected_bits() -> String {
         let mut bits = String::from("00");
         for b in 0x04BEu16.to_le_bytes() {
-            bits.push_str(&format!("{b:08b}"));
+            write!(bits, "{b:08b}").unwrap();
         }
         bits.push_str(&bl(259));
         bits.push_str("10");
@@ -626,7 +627,7 @@ mod tests {
     fn expected_group_bits(tag: u32) -> String {
         let mut bits = String::from("00");
         for b in 0x04BEu16.to_le_bytes() {
-            bits.push_str(&format!("{b:08b}"));
+            write!(bits, "{b:08b}").unwrap();
         }
         bits.push_str(&bl((0x8000_0000u32 | tag) as u32));
         bits.push_str("10");
@@ -634,7 +635,7 @@ mod tests {
         bits.push_str(&bl_byte(0x20));
         bits.push_str("00");
         for b in 0x80u32.to_le_bytes() {
-            bits.push_str(&format!("{b:08b}"));
+            write!(bits, "{b:08b}").unwrap();
         }
         bits.push_str(super::GROUP_TAIL);
         bits
@@ -645,7 +646,7 @@ mod tests {
     fn expected_tree_bits(tag: u32) -> String {
         let mut bits = String::from("00");
         for b in 0x04BEu16.to_le_bytes() {
-            bits.push_str(&format!("{b:08b}"));
+            write!(bits, "{b:08b}").unwrap();
         }
         bits.push_str(&bl(259));
         bits.push_str(&bl_byte(1));
@@ -808,7 +809,7 @@ mod tests {
     fn expected_with_members_bits(tag: u32) -> String {
         let mut b = String::from("00");
         for x in 0x04BEu16.to_le_bytes() {
-            b.push_str(&format!("{x:08b}"));
+            write!(b, "{x:08b}").unwrap();
         }
         b.push_str(&bl(0x8000_0000u32 | tag));
         b.push_str("10");
@@ -817,7 +818,7 @@ mod tests {
         b.push_str(&bl_byte(0));
         b.push_str("00");
         for x in [0u8; 4] {
-            b.push_str(&format!("{x:08b}"));
+            write!(b, "{x:08b}").unwrap();
         }
         b.push_str("0000000000000100");
         b.push_str(super::CLASS_TAIL);
@@ -832,18 +833,18 @@ mod tests {
         let bs = |v: i16, b: &mut String| match v {
             0 => b.push_str("10"),
             256 => b.push_str("11"),
-            v if v > 0 && v < 256 => b.push_str(&format!("01{v:08b}")),
-            v => {
+            _ if v > 0 && v < 256 => write!(b, "01{v:08b}").unwrap(),
+            _ => {
                 b.push_str("00");
                 for x in v.to_le_bytes() {
-                    b.push_str(&format!("{x:08b}"));
+                    write!(b, "{x:08b}").unwrap();
                 }
             }
         };
         let bd = |v: f64, b: &mut String| {
             b.push_str("00");
             for x in v.to_le_bytes() {
-                b.push_str(&format!("{x:08b}"));
+                write!(b, "{x:08b}").unwrap();
             }
         };
         for v in [80i16, 256, 0xC76Au16 as i16, 80, 80, 0] {
@@ -851,7 +852,7 @@ mod tests {
         }
         b.push_str("00");
         for x in crate::classes::civil::parcel_segments::SCHEMA.to_le_bytes() {
-            b.push_str(&format!("{x:08b}"));
+            write!(b, "{x:08b}").unwrap();
         }
         for v in [80i16, 0x1540, 0xC1C0u16 as i16] {
             bs(v, &mut b);
@@ -974,7 +975,7 @@ mod tests {
     fn expected_criteria_bits(tag: u32, carrier: &str) -> String {
         let mut b = String::from("00");
         for x in 0x04BEu16.to_le_bytes() {
-            b.push_str(&format!("{x:08b}"));
+            write!(b, "{x:08b}").unwrap();
         }
         b.push_str(&bl(0x8000_0000u32 | tag));
         b.push_str("10101010");
@@ -993,7 +994,7 @@ mod tests {
     fn expected_criteria_wrapper_bits(tag: u32, carrier: &str) -> String {
         let mut b = String::from("00");
         for x in 0x04BEu16.to_le_bytes() {
-            b.push_str(&format!("{x:08b}"));
+            write!(b, "{x:08b}").unwrap();
         }
         b.push_str(&bl_byte(super::WRAPPER_ID));
         b.push_str(&bl_byte(1));

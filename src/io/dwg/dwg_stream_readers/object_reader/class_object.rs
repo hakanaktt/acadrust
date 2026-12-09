@@ -270,11 +270,7 @@ fn read_view_rep(reader: &mut DwgMergedReader) -> ViewRep {
         });
     }
     let action_mode = reader.read_bit_long();
-    let action = if action_mode != 0 {
-        Some(read_view_rep_handle(reader))
-    } else {
-        None
-    };
+    let action = (action_mode != 0).then(|| read_view_rep_handle(reader));
     let has_parent = reader.read_bit();
     let parent = read_view_rep_handle(reader);
     let tail_version = reader.read_bit_long();
@@ -284,7 +280,7 @@ fn read_view_rep(reader: &mut DwgMergedReader) -> ViewRep {
     let path_version = reader.read_bit_long();
     let path_id = reader.read_bit_long_long();
     let has_block_path = reader.read_bit();
-    let block_path = if has_block_path {
+    let block_path = has_block_path.then(|| {
         let class_name = reader.read_variable_text();
         let block_path_version = reader.read_bit_long();
         let mut entries = Vec::new();
@@ -295,14 +291,12 @@ fn read_view_rep(reader: &mut DwgMergedReader) -> ViewRep {
                 object: read_view_rep_handle(reader),
             });
         }
-        Some(ViewRepBlockPath {
+        ViewRepBlockPath {
             class_name,
             version: block_path_version,
             entries,
-        })
-    } else {
-        None
-    };
+        }
+    });
     let style = read_view_rep_handle(reader);
     ViewRep {
         header_values,

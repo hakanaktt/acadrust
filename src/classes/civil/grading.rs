@@ -279,7 +279,7 @@ pub(super) fn group_record(data: &[u8], start: usize, end: usize, strings: &[Str
     let head = bits.bit_long()? as u32;
     match head {
         259 => tree(&mut bits, strings, handles).map(GradingGroupRecord::Tree),
-        head if head & 0x8000_0000 != 0 => {
+        _ if head & 0x8000_0000 != 0 => {
             group(head & 0x7FFF_FFFF, strings, handles).map(GradingGroupRecord::Group)
         }
         _ => None,
@@ -313,6 +313,7 @@ fn group(name_tag: u32, strings: &[String], handles: &[u64]) -> Option<GradingGr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fmt::Write as _;
 
     fn bits_of(s: &str) -> Vec<u8> {
         let s: Vec<u8> = s.bytes().filter(|b| *b == b'0' || *b == b'1').collect();
@@ -326,11 +327,11 @@ mod tests {
         let bs = |v: u16, bits: &mut String| match v {
             0 => bits.push_str("10"),
             256 => bits.push_str("11"),
-            v if v < 256 => bits.push_str(&format!("01{v:08b}")),
-            v => {
+            _ if v < 256 => write!(bits, "01{v:08b}").unwrap(),
+            _ => {
                 bits.push_str("00");
                 for b in v.to_le_bytes() {
-                    bits.push_str(&format!("{b:08b}"));
+                    write!(bits, "{b:08b}").unwrap();
                 }
             }
         };
@@ -339,7 +340,7 @@ mod tests {
         }
         bits.push_str("00");
         for b in super::super::parcel_segments::SCHEMA.to_le_bytes() {
-            bits.push_str(&format!("{b:08b}"));
+            write!(bits, "{b:08b}").unwrap();
         }
         for v in [80u16, 0x1540, 0xC1C0] {
             bs(v, &mut bits);
@@ -411,7 +412,7 @@ mod tests {
     fn bl(value: u32) -> String {
         let mut bits = String::from("00");
         for b in value.to_le_bytes() {
-            bits.push_str(&format!("{b:08b}"));
+            write!(bits, "{b:08b}").unwrap();
         }
         bits
     }

@@ -736,7 +736,13 @@ mod tests {
         match v {
             0 => "10".into(),
             1..=255 => format!("01{v:08b}"),
-            v => format!("00{}", v.to_le_bytes().iter().map(|b| format!("{b:08b}")).collect::<String>()),
+            _ => format!(
+                "00{}",
+                v.to_le_bytes()
+                    .iter()
+                    .map(|b| format!("{b:08b}"))
+                    .collect::<String>()
+            ),
         }
     }
 

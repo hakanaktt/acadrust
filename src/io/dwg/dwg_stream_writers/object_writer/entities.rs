@@ -1328,16 +1328,8 @@ impl<'a> DwgObjectWriter<'a> {
                         self.owner_overrides.insert(*xdic, ah);
                     }
                 }
-                self.prev_handle = if i > 0 {
-                    Some(attrib_handles[i - 1])
-                } else {
-                    None
-                };
-                self.next_handle = if i + 1 < attrib_handles.len() {
-                    Some(attrib_handles[i + 1])
-                } else {
-                    None
-                };
+                self.prev_handle = (i > 0).then(|| attrib_handles[i - 1]);
+                self.next_handle = (i + 1 < attrib_handles.len()).then(|| attrib_handles[i + 1]);
                 self.write_attribute_entity_child(att, ah, e.common.handle);
             }
 
@@ -2687,11 +2679,7 @@ impl<'a> DwgObjectWriter<'a> {
         let saved_next = self.next_handle.take();
 
         for (i, (v, &vh)) in e.vertices.iter().zip(vertex_handles.iter()).enumerate() {
-            self.prev_handle = if i > 0 {
-                Some(vertex_handles[i - 1])
-            } else {
-                None
-            };
+            self.prev_handle = (i > 0).then(|| vertex_handles[i - 1]);
             self.next_handle = (i + 1 < vertex_handles.len()).then(|| vertex_handles[i + 1]);
             self.write_vertex2d(v, vh, &e.common);
         }
@@ -2850,11 +2838,7 @@ impl<'a> DwgObjectWriter<'a> {
         let saved_next = self.next_handle.take();
 
         for (i, (v, &vh)) in e.vertices.iter().zip(vertex_handles.iter()).enumerate() {
-            self.prev_handle = if i > 0 {
-                Some(vertex_handles[i - 1])
-            } else {
-                None
-            };
+            self.prev_handle = (i > 0).then(|| vertex_handles[i - 1]);
             self.next_handle = (i + 1 < vertex_handles.len()).then(|| vertex_handles[i + 1]);
             self.write_vertex3d(v, vh, &e.common);
         }
@@ -3023,16 +3007,9 @@ impl<'a> DwgObjectWriter<'a> {
 
         // Write vertex child entities (OBJ_VERTEX_PFACE = 13)
         for (v, &vh) in e.vertices.iter().zip(vertex_handles.iter()) {
-            self.prev_handle = if sub_idx > 0 {
-                Some(all_sub_handles[sub_idx - 1])
-            } else {
-                None
-            };
-            self.next_handle = if sub_idx + 1 < all_sub_handles.len() {
-                Some(all_sub_handles[sub_idx + 1])
-            } else {
-                None
-            };
+            self.prev_handle = (sub_idx > 0).then(|| all_sub_handles[sub_idx - 1]);
+            self.next_handle =
+                (sub_idx + 1 < all_sub_handles.len()).then(|| all_sub_handles[sub_idx + 1]);
             // Use vertex's own entity common (owner forced to polyface mesh)
             let mut vc = v.common.clone();
             vc.handle = vh;
@@ -3046,16 +3023,9 @@ impl<'a> DwgObjectWriter<'a> {
 
         // Write face child entities (OBJ_VERTEX_PFACE_FACE = 14)
         for (f, &fh) in e.faces.iter().zip(face_handles.iter()) {
-            self.prev_handle = if sub_idx > 0 {
-                Some(all_sub_handles[sub_idx - 1])
-            } else {
-                None
-            };
-            self.next_handle = if sub_idx + 1 < all_sub_handles.len() {
-                Some(all_sub_handles[sub_idx + 1])
-            } else {
-                None
-            };
+            self.prev_handle = (sub_idx > 0).then(|| all_sub_handles[sub_idx - 1]);
+            self.next_handle =
+                (sub_idx + 1 < all_sub_handles.len()).then(|| all_sub_handles[sub_idx + 1]);
             // Use face's own entity common (owner forced to polyface mesh)
             let mut fc = f.common.clone();
             fc.handle = fh;
@@ -3161,11 +3131,7 @@ impl<'a> DwgObjectWriter<'a> {
         let saved_next = self.next_handle.take();
 
         for (i, (v, &vh)) in e.vertices.iter().zip(vertex_handles.iter()).enumerate() {
-            self.prev_handle = if i > 0 {
-                Some(vertex_handles[i - 1])
-            } else {
-                None
-            };
+            self.prev_handle = (i > 0).then(|| vertex_handles[i - 1]);
             self.next_handle = (i + 1 < vertex_handles.len()).then(|| vertex_handles[i + 1]);
             let mut vc = v.common_for_write(&e.common);
             vc.handle = vh;
@@ -3617,8 +3583,7 @@ impl<'a> DwgObjectWriter<'a> {
 
     /// R2010+ inline cell.
     fn write_table_cell_r2010(&mut self, cell: &TableCell) {
-        let cell = cell.binary_layout();
-        let cell: &TableCell = &cell;
+        let cell: &TableCell = &cell.binary_layout();
         self.writer.write_bit_long(cell.state.bits() as i32);
         self.writer.write_variable_text(&cell.tooltip);
         self.writer.write_bit_long(cell.custom_data);
@@ -3752,8 +3717,7 @@ impl<'a> DwgObjectWriter<'a> {
     /// Pre-R2010 flat-format cell, in the legacy layout
     /// ([`TableCell::legacy_layout`]).
     fn write_table_cell_data(&mut self, cell: &TableCell) {
-        let cell = cell.legacy_layout();
-        let cell: &TableCell = &cell;
+        let cell: &TableCell = &cell.legacy_layout();
         // 1 (text) or 2 (block): an empty text cell is a text cell with an
         // empty value, as ODA writes it; ODA reads no value handle for a type
         // of 0 and loses its place in the handle stream.

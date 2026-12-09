@@ -10,6 +10,7 @@ use std::io::Cursor;
 use acadrust::entities::{CellValue, Table, TableCustomData};
 use acadrust::objects::ObjectType;
 use acadrust::{CadDocument, DxfReader, DxfVersion, DxfWriter, Vector3};
+use std::fmt::Write as _;
 
 const TEXTS: [[&str; 2]; 2] = [["Name", "Size"], ["Door", "Window"]];
 const DATA_KEY: &str = "CELL_TAG";
@@ -85,7 +86,7 @@ fn without_end_markers(dxf: &[u8]) -> Vec<u8> {
         if code == 304 && value == "ACVALUE_END" {
             continue;
         }
-        text.push_str(&format!("{code}\n{value}\n"));
+        writeln!(text, "{code}\n{value}").unwrap();
     }
     text.into_bytes()
 }

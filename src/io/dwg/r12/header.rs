@@ -389,9 +389,8 @@ pub fn write_header(
     c.long(&mut (layout.blocks_size | 0x40000000));
     c.long(&mut layout.extras_start.clone());
     c.long(&mut (layout.extras_size | 0x80000000));
-    for (table, offset) in tables.iter().zip(TABLE_OFFSETS) {
+    for (mut table, offset) in tables.iter().copied().zip(TABLE_OFFSETS) {
         c.pos = offset;
-        let mut table = *table;
         // Preserve the source locator's unknown/flags word when callers leave
         // it at the default.  This field is outside the DXF table model but
         // is part of the native AC1009 header.

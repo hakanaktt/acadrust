@@ -16,12 +16,11 @@ const ELEMENT_ARRAY_BUFFER: u32 = 34963;
 
 /// The scene as GLB bytes.
 pub fn to_glb(scene: &Scene) -> Vec<u8> {
-    let (root, bin) = build(scene, None);
+    let (root, mut bin) = build(scene, None);
     let mut json = serde_json::to_vec(&root).unwrap_or_default();
     while json.len() % 4 != 0 {
         json.push(b' ');
     }
-    let mut bin = bin;
     while bin.len() % 4 != 0 {
         bin.push(0);
     }
@@ -129,6 +128,10 @@ fn finite(v: f64) -> f32 {
     }
 }
 
+#[expect(
+    clippy::float_cmp_const,
+    reason = "only an exact identity matrix may be left out"
+)]
 fn build(source: &Scene, bin_uri: Option<&str>) -> (Value, Vec<u8>) {
     let scene = source.converted(1.0, UpAxis::Y);
     let mut bin = Bin {

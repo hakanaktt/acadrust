@@ -20,13 +20,9 @@ fn arrow_block(doc: &mut CadDocument, name: &str) -> Handle {
 
 fn header_value(dxf: &str, name: &str) -> Option<String> {
     let lines: Vec<&str> = dxf.lines().map(str::trim).collect();
-    lines.windows(4).find_map(|window| {
-        if window[0] == "9" && window[1] == name {
-            Some(window[3].to_string())
-        } else {
-            None
-        }
-    })
+    lines
+        .windows(4)
+        .find_map(|window| (window[0] == "9" && window[1] == name).then(|| window[3].to_string()))
 }
 
 fn drawing() -> CadDocument {

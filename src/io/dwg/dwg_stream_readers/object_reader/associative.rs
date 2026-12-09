@@ -642,15 +642,13 @@ fn read_array_parameters(reader: &mut DwgMergedReader) -> AssocArrayParameters {
         for item in &mut transform {
             *item = reader.read_bit_double();
         }
-        let relative_transform = if flags & 2 != 0 {
+        let relative_transform = (flags & 2 != 0).then(|| {
             let mut matrix = [0.0; 16];
             for item in &mut matrix {
                 *item = reader.read_bit_double();
             }
-            Some(matrix)
-        } else {
-            None
-        };
+            matrix
+        });
         let second_handle = (flags & 0x10 != 0).then(|| handle(reader));
         items.push(AssocArrayItem {
             class_version,
