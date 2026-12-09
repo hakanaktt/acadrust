@@ -5,7 +5,7 @@
 use super::support::*;
 use super::tin::{surface_common, triangulation_from, write_definitions, write_surface, SurfaceProperties};
 use crate::classes::civil::grid::{EMPTY_HEAD, GRID_MARK, NODE_CELL, NODE_HOLE, NODE_VALUE};
-use crate::classes::civil::{ElevationLimits, GridColumn, GridSurface, TinDefinition, TinOperation, TinSurface};
+use crate::classes::civil::{ElevationLimits, GridColumn, GridSurface, TinBoundaryType, TinDefinition, TinOperation, TinSurface};
 use crate::entities::{EntityType, ExtendedEntityData};
 use crate::error::DxfError;
 use crate::types::{Handle, Vector2, Vector3};
@@ -230,6 +230,24 @@ pub fn add_tin_volume_surface(doc: &mut CadDocument, props: &SurfaceProperties, 
     write_surface(doc, common, &props.name, &props.description, &[op], false, &tin, &hidden, None, style, false)
 }
 
+/// A boundary limiting a TIN volume surface, in the form of
+/// [`add_tin_surface_boundary`](super::tin::add_tin_surface_boundary):
+/// closed lines already in the drawing, of a boundary type, with the
+/// mid-ordinate distance that tessellates feature-line arcs and the
+/// definition's name.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VolumeBoundary {
+    pub boundary_type: TinBoundaryType,
+    pub lines: Vec<Handle>,
+    pub mid_ordinate: f64,
+    pub name: String,
+}
+
+/// [`add_tin_volume_surface`] limited by `boundaries` (not yet).
+pub fn add_tin_volume_surface_bounded(_doc: &mut CadDocument, _props: &SurfaceProperties, _base: Handle, _comparison: Handle, _factors: (f64, f64), _boundaries: &[VolumeBoundary]) -> Result<Handle, DxfError> {
+    Err(invalid("volume boundaries are not supported yet"))
+}
+
 /// The grid record (see `grid.rs`): the TIN head with the grid class'
 /// keys, the definitions (an empty grid's head without), the grid.
 fn write_grid(doc: &mut CadDocument, props: &SurfaceProperties, definitions: &[TinDefinition], grid: &GridSurface) -> Result<Handle, DxfError> {
@@ -353,6 +371,7 @@ fn write_grid(doc: &mut CadDocument, props: &SurfaceProperties, definitions: &[T
 mod tests {
     use super::super::tree::KEY_SURFACE_STYLES;
     use super::*;
+    use crate::classes::civil::TinLines;
     use crate::entities::ExtendedEntityData;
     use crate::io::dwg::{DwgReader, DwgWriter};
     use crate::types::DxfVersion;
@@ -550,6 +569,193 @@ mod tests {
         assert!(add_tin_volume_surface(&mut doc, &props("V"), a, b, (1.0, 1.0)).is_err());
         assert!(add_grid_volume_surface(&mut doc, &props("G"), a, b, Vector2::new(1.0, 1.0), 0.0, (1.0, 1.0)).is_err());
         assert!(started.elapsed().as_secs_f64() < 1.0);
+    }
+
+    /// Where the boundary tests run: near the origin, and at survey
+    /// coordinates (easting 500,000 m, northing 6,000,000 m).
+    const PLACES: [(f64, f64); 2] = [(0.0, 0.0), (500_000.0, 6_000_000.0)];
+
+    /// A base plane at 100 m over the square (0, 0)-(100, 100) and a
+    /// comparison over (-20, -20)-(80, 120) whose depth over the base is
+    /// (x - 50) / 10, both local to `at`, so the overlap is x 0..80 and
+    /// y 0..100. Over a rectangle the cut is the area left of x = 50 times
+    /// the mean depth there, and the fill the same right of it.
+    fn planes(doc: &mut CadDocument, at: (f64, f64)) -> (Handle, Handle) {
+        let p = |x: f64, y: f64, z: f64| Vector3::new(at.0 + x, at.1 + y, z);
+        let base = [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)].map(|(x, y)| p(x, y, 100.0));
+        let base = from_triangles(doc, "B", &base, &[[0, 1, 2], [0, 2, 3]]);
+        let d = |x: f64| 100.0 + (x - 50.0) / 10.0;
+        let comparison = [(-20.0, -20.0), (80.0, -20.0), (80.0, 120.0), (-20.0, 120.0), (30.0, 37.0)].map(|(x, y)| p(x, y, d(x)));
+        let comparison = from_triangles(doc, "C", &comparison, &[[0, 1, 4], [1, 2, 4], [2, 3, 4], [3, 0, 4]]);
+        (base, comparison)
+    }
+
+    /// A closed polyline through the local points `corners`, in their
+    /// order (either way round).
+    fn outline(doc: &mut CadDocument, at: (f64, f64), corners: &[(f64, f64)]) -> Handle {
+        let mut line = crate::entities::LwPolyline::new();
+        line.is_closed = true;
+        for (x, y) in corners {
+            line.vertices.push(crate::entities::LwVertex::from_coords(at.0 + x, at.1 + y));
+        }
+        doc.add_entity(EntityType::LwPolyline(line)).unwrap()
+    }
+
+    fn rectangle(doc: &mut CadDocument, at: (f64, f64), (x0, y0): (f64, f64), (x1, y1): (f64, f64)) -> Handle {
+        outline(doc, at, &[(x0, y0), (x1, y0), (x1, y1), (x0, y1)])
+    }
+
+    fn boundary(boundary_type: TinBoundaryType, lines: &[Handle], name: &str) -> VolumeBoundary {
+        VolumeBoundary { boundary_type, lines: lines.to_vec(), mid_ordinate: 1.0, name: name.into() }
+    }
+
+    /// The drawn area, cut and fill of a volume surface read back from DWG,
+    /// its depths checked against (x - 50) / 10 (local to `at`).
+    fn measured(doc: &CadDocument, h: Handle, at: (f64, f64)) -> (f64, f64, f64) {
+        let tin = arch(&reread(doc), h).tin_surface().unwrap();
+        let drawn: Vec<_> = tin.visible_triangles().collect();
+        let area: f64 = drawn.iter().map(|[a, b, c]| ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) / 2.0).sum();
+        assert!(drawn.iter().flatten().all(|p| (p.z - (p.x - at.0 - 50.0) / 10.0).abs() < 1e-6), "a depth is not comparison - base at {at:?}");
+        let (cut, fill) = cut_fill(drawn.into_iter());
+        (area, cut, fill)
+    }
+
+    fn close(what: &str, got: f64, want: f64, at: (f64, f64)) {
+        assert!((got - want).abs() < 1e-5, "{what} {got}, expected {want}, at {at:?}");
+    }
+
+    /// A rectangle x 20..70, y 20..60 inside the overlap: 2,000 m², cut
+    /// 30 x 40 x 1.5 = 1,800 m³ left of x = 50 and fill 20 x 40 x 1 =
+    /// 800 m³ right of it. Drawn clockwise: the direction does not matter.
+    #[test]
+    fn a_boundary_inside_the_overlap_limits_the_volume() {
+        for at in PLACES {
+            let mut doc = drawing();
+            let (base, comparison) = planes(&mut doc, at);
+            let lot = outline(&mut doc, at, &[(20.0, 20.0), (20.0, 60.0), (70.0, 60.0), (70.0, 20.0)]);
+            let h = add_tin_volume_surface_bounded(&mut doc, &props("V"), base, comparison, (1.0, 1.0), &[boundary(TinBoundaryType::Outer, &[lot], "Lot 1")]).unwrap();
+            let (area, cut, fill) = measured(&doc, h, at);
+            close("area", area, 2000.0, at);
+            close("cut", cut, 1800.0, at);
+            close("fill", fill, 800.0, at);
+        }
+    }
+
+    /// A rectangle x 40..120, y -10..50 crosses the overlap's edges (the
+    /// comparison ends at x = 80, the base at y = 0): only the common part
+    /// x 40..80, y 0..50 counts, 2,000 m², cut 10 x 50 x 0.5 = 250 m³ and
+    /// fill 30 x 50 x 1.5 = 2,250 m³.
+    #[test]
+    fn a_boundary_across_the_overlap_edge_keeps_the_common_part() {
+        for at in PLACES {
+            let mut doc = drawing();
+            let (base, comparison) = planes(&mut doc, at);
+            let lot = rectangle(&mut doc, at, (40.0, -10.0), (120.0, 50.0));
+            let h = add_tin_volume_surface_bounded(&mut doc, &props("V"), base, comparison, (1.0, 1.0), &[boundary(TinBoundaryType::Outer, &[lot], "Lot 1")]).unwrap();
+            let (area, cut, fill) = measured(&doc, h, at);
+            close("area", area, 2000.0, at);
+            close("cut", cut, 250.0, at);
+            close("fill", fill, 2250.0, at);
+        }
+    }
+
+    /// An outline x 10..70, y 10..90 with a hole x 55..65, y 40..60: the
+    /// outline's 4,800 m² has cut 40 x 80 x 2 = 6,400 m³ and fill
+    /// 20 x 80 x 1 = 1,600 m³; the hole takes 200 m² and 10 x 20 x 1 =
+    /// 200 m³ of fill out.
+    #[test]
+    fn a_hole_in_the_boundary_is_left_out() {
+        for at in PLACES {
+            let mut doc = drawing();
+            let (base, comparison) = planes(&mut doc, at);
+            let lot = rectangle(&mut doc, at, (10.0, 10.0), (70.0, 90.0));
+            let pit = rectangle(&mut doc, at, (55.0, 40.0), (65.0, 60.0));
+            let limits = [boundary(TinBoundaryType::Outer, &[lot], "Lot 1"), boundary(TinBoundaryType::Hide, &[pit], "Pit")];
+            let h = add_tin_volume_surface_bounded(&mut doc, &props("V"), base, comparison, (1.0, 1.0), &limits).unwrap();
+            let (area, cut, fill) = measured(&doc, h, at);
+            close("area", area, 4600.0, at);
+            close("cut", cut, 6400.0, at);
+            close("fill", fill, 1400.0, at);
+        }
+    }
+
+    /// The boundaries are stored as Civil 3D stores them: after the volume
+    /// definition, one boundary definition each, non-destructive (cut
+    /// along the line), linking its polylines; they read back from DWG.
+    #[test]
+    fn volume_boundaries_round_trip() {
+        for at in PLACES {
+            let mut doc = drawing();
+            let (base, comparison) = planes(&mut doc, at);
+            let lot = rectangle(&mut doc, at, (10.0, 10.0), (70.0, 90.0));
+            let pit = rectangle(&mut doc, at, (55.0, 40.0), (65.0, 60.0));
+            let limits = [boundary(TinBoundaryType::Outer, &[lot], "Lot 1"), boundary(TinBoundaryType::Hide, &[pit], "Pit")];
+            let h = add_tin_volume_surface_bounded(&mut doc, &props("V"), base, comparison, (1.2, 0.9), &limits).unwrap();
+            let a = arch(&reread(&doc), h);
+            assert_eq!(a.surface_name().as_deref(), Some("V"));
+            let (defs, _) = a.tin_definitions().unwrap();
+            assert_eq!(defs.len(), 3);
+            assert!(matches!(defs[0].operation, TinOperation::TinVolume { cut_factor: 1.2, fill_factor: 0.9 }));
+            assert_eq!(defs[0].sources, vec![comparison.value(), base.value()]);
+            let held = |boundary_type| TinOperation::Boundary { boundary_type, non_destructive: true, lines: TinLines { objects: 1, polylines: vec![], mid_ordinate: 1.0, maximum_distance: 0.0, weeding_distance: 0.0, weeding_angle: 0.0 } };
+            assert_eq!(defs[1].operation, held(TinBoundaryType::Outer));
+            assert_eq!((defs[1].texts.clone(), defs[1].sources.clone()), (vec!["Lot 1".to_string()], vec![lot.value()]));
+            assert_eq!(defs[2].operation, held(TinBoundaryType::Hide));
+            assert_eq!((defs[2].texts.clone(), defs[2].sources.clone()), (vec!["Pit".to_string()], vec![pit.value()]));
+        }
+    }
+
+    /// Two lots in one outer boundary both count; without a boundary the
+    /// whole overlap does.
+    #[test]
+    fn two_outlines_in_one_boundary_both_count() {
+        for at in PLACES {
+            let mut doc = drawing();
+            let (base, comparison) = planes(&mut doc, at);
+            let west = rectangle(&mut doc, at, (10.0, 10.0), (30.0, 30.0));
+            let east = rectangle(&mut doc, at, (60.0, 10.0), (70.0, 30.0));
+            let h = add_tin_volume_surface_bounded(&mut doc, &props("V"), base, comparison, (1.0, 1.0), &[boundary(TinBoundaryType::Outer, &[west, east], "Lots")]).unwrap();
+            let (area, cut, fill) = measured(&doc, h, at);
+            // West: 20 x 20 x 3 cut; east: 10 x 20 x 1.5 fill.
+            close("area", area, 600.0, at);
+            close("cut", cut, 1200.0, at);
+            close("fill", fill, 300.0, at);
+            let all = add_tin_volume_surface_bounded(&mut doc, &props("A"), base, comparison, (1.0, 1.0), &[]).unwrap();
+            let (area, cut, fill) = measured(&doc, all, at);
+            // The overlap x 0..80, y 0..100: 50 x 100 x 2.5 cut, 30 x 100 x 1.5 fill.
+            close("area", area, 8000.0, at);
+            close("cut", cut, 12500.0, at);
+            close("fill", fill, 4500.0, at);
+        }
+    }
+
+    /// Refused: an open polyline, a polyline crossing itself, a data clip,
+    /// a boundary that leaves nothing of the overlap, a boundary without
+    /// lines.
+    #[test]
+    fn unusable_volume_boundaries_are_refused() {
+        for at in PLACES {
+            let mut doc = drawing();
+            let (base, comparison) = planes(&mut doc, at);
+            let mut open = crate::entities::LwPolyline::new();
+            for (x, y) in [(10.0, 10.0), (50.0, 10.0), (50.0, 50.0)] {
+                open.vertices.push(crate::entities::LwVertex::from_coords(at.0 + x, at.1 + y));
+            }
+            let open = doc.add_entity(EntityType::LwPolyline(open)).unwrap();
+            let bow = outline(&mut doc, at, &[(10.0, 10.0), (50.0, 50.0), (50.0, 10.0), (10.0, 50.0)]);
+            let away = rectangle(&mut doc, at, (200.0, 200.0), (250.0, 250.0));
+            let lot = rectangle(&mut doc, at, (10.0, 10.0), (50.0, 50.0));
+            for limits in [
+                vec![boundary(TinBoundaryType::Outer, &[open], "Open")],
+                vec![boundary(TinBoundaryType::Outer, &[bow], "Bow")],
+                vec![boundary(TinBoundaryType::DataClip, &[lot], "Clip")],
+                vec![boundary(TinBoundaryType::Outer, &[away], "Away")],
+                vec![boundary(TinBoundaryType::Outer, &[], "None")],
+            ] {
+                let name = limits[0].name.clone();
+                assert!(add_tin_volume_surface_bounded(&mut doc, &props("V"), base, comparison, (1.0, 1.0), &limits).is_err(), "{name} at {at:?}");
+            }
+        }
     }
 
     /// A grid of `n` x `n` points `step` apart, turned by `angle` about
