@@ -213,8 +213,10 @@ fn component_lists(data: &[u8], pos: usize, end: usize) -> Option<(Vec<(bool, Co
     Some((components, bits.pos))
 }
 
-/// A hatch block: `BL 80, BL pattern type, BD scale, BD angle`, 13 bits.
-// ponytail: the 13 bits are `0010101000101` in every sample (about 600
+/// A hatch block: `BL 80, BL pattern type, BD scale, BD angle, B, BD
+/// spacing`, 10 bits (measured: a style's spacing set to 3.25 turns the
+/// `01` of 1.0 after the bit into a full BD).
+// ponytail: the 10 bits are `0101000101` in every sample (about 600
 // blocks), so they are skipped by length; name their fields once a drawing
 // varies them.
 fn hatch(bits: &mut Bits) -> Option<()> {
@@ -222,8 +224,10 @@ fn hatch(bits: &mut Bits) -> Option<()> {
     bits.bit_long()?;
     bits.bit_double()?;
     bits.bit_double()?;
-    (bits.remaining() >= 13).then_some(())?;
-    bits.pos += 13;
+    bits.bit()?;
+    bits.bit_double()?;
+    (bits.remaining() >= 10).then_some(())?;
+    bits.pos += 10;
     Some(())
 }
 
@@ -713,8 +717,8 @@ pub(crate) struct ComponentSpan {
     pub color: Color,
     pub lineweight: i16,
     pub linetype_scale: f64,
-    /// The hatch block's pattern type, scale, angle and its bits.
-    pub hatch: Option<(i32, f64, f64, usize, usize)>,
+    /// The hatch block's pattern type, scale, angle, spacing and its bits.
+    pub hatch: Option<(i32, f64, f64, f64, usize, usize)>,
 }
 
 /// The parts of a style record (see [`StyleSpans`]); `None` for a record
@@ -774,8 +778,10 @@ pub(crate) fn spans(data: &[u8], start: usize, end: usize) -> Option<StyleSpans>
                 let kind = bits.bit_long()?;
                 let scale = bits.bit_double()?;
                 let angle = bits.bit_double()?;
-                bits.pos += 13;
-                Some((kind, scale, angle, at, bits.pos))
+                bits.bit()?;
+                let spacing = bits.bit_double()?;
+                bits.pos += 10;
+                Some((kind, scale, angle, spacing, at, bits.pos))
             } else {
                 None
             };

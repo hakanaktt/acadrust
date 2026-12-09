@@ -2576,7 +2576,8 @@ pub fn set_parcel_style_info(doc: &mut CadDocument, style: Handle, name: &str, d
 /// from the default style, made by the user, with no description.
 pub fn add_parcel_style(doc: &mut CadDocument, source: Handle, name: &str, description: &str, created_by: &str, user: &str, now: f64) -> Result<Handle, DxfError> {
     // A marker style copied this way is not listed by the application
-    // (measured), so only parcel styles copy.
+    // (measured, even when the source is a copy the application made), so
+    // only parcel styles copy.
     let (o, mut bits) = style_record(doc, source).filter(|(o, _)| o.dxf_name == "AECC_PARCEL_STYLE").ok_or_else(|| invalid("not a parcel style this crate copies"))?;
     let collection = o.owner;
     if name.trim().is_empty() {
@@ -2624,6 +2625,7 @@ pub fn add_parcel_style(doc: &mut CadDocument, source: Handle, name: &str, descr
 /// three texts with an empty name).
 pub fn set_parcel_name(doc: &mut CadDocument, parcel: Handle, name: Option<&str>) -> Result<(), DxfError> {
     let refused = || invalid("not a parcel this crate writes");
+    let address = parcel_info(doc, parcel).and_then(|i| i.address);
     let a = super::network::arch_entity(doc, parcel).filter(|a| a.dxf_name == "AECC_PARCEL" && a.parcel_site().is_some()).ok_or_else(refused)?;
     let (data, start, end) = a.main_stream().ok_or_else(refused)?;
     let mut strings = a.decode().strings;
@@ -2638,10 +2640,90 @@ pub fn set_parcel_name(doc: &mut CadDocument, parcel: Handle, name: Option<&str>
         }
         None => strings[2].clear(),
     }
+    // The address stays the parcel's last text.
+    strings.extend(address);
     let dxf = a.dxf_name.clone();
     let common = doc.get_entity(parcel).ok_or_else(refused)?.common().clone();
     let bits: Vec<bool> = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
     let refs: Vec<Ref> = a.typed_handles().into_iter().map(super::network::typed).collect();
+    put_entity(doc, &dxf, common, |w| bits.iter().for_each(|b| w.write_bit(*b)), Body { refs, strings }).map(|_| ())
+}
+
+/// A parcel's Address and Tax ID keys (measured: the API's `Address` and
+/// `TaxId`; a parcel without them has neither key).
+const KEY_PARCEL_TAX_ID: u32 = 0x0100_800F;
+const KEY_PARCEL_ADDRESS: u32 = 0x0400_8004;
+/// The order the parcel's keys take (measured: 0x0D00800A, the Tax ID,
+/// 0x02008022, the address, 0x0200800B).
+const PARCEL_KEY_ORDER: [u32; 5] = [0x0D00_800A, KEY_PARCEL_TAX_ID, 0x0200_8022, KEY_PARCEL_ADDRESS, 0x0200_800B];
+
+/// A parcel's Address (its last text, while its address key is there) and
+/// Tax ID.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ParcelInfo {
+    pub address: Option<String>,
+    pub tax_id: Option<i32>,
+}
+
+/// The Address and Tax ID of `parcel`; `None` for a record that is not a
+/// parcel this crate reads.
+pub fn parcel_info(doc: &CadDocument, parcel: Handle) -> Option<ParcelInfo> {
+    use crate::classes::civil::alignment::KeyValue;
+    let a = super::network::arch_entity(doc, parcel).filter(|a| a.dxf_name == "AECC_PARCEL" && a.parcel_site().is_some())?;
+    let (data, start, end) = a.main_stream()?;
+    let (_, keys, _) = site_keys(data, start, end)?;
+    let has = |k: u32| keys.iter().find(|e| e.0 == k).map(|e| &e.1);
+    Some(ParcelInfo {
+        address: has(KEY_PARCEL_ADDRESS).and_then(|_| a.decode().strings.last().cloned()),
+        tax_id: match has(KEY_PARCEL_TAX_ID) {
+            Some(KeyValue::Long(v)) => Some(*v),
+            _ => None,
+        },
+    })
+}
+
+/// Writes `parcel`'s Address and Tax ID (as the API's `Address` and `TaxId`
+/// write them): each key is added where it is missing, the address text
+/// after the parcel's own texts.
+pub fn set_parcel_info(doc: &mut CadDocument, parcel: Handle, address: &str, tax_id: i32) -> Result<(), DxfError> {
+    use crate::classes::civil::alignment::KeyValue;
+    let refused = || invalid("not a parcel this crate writes");
+    let before = parcel_info(doc, parcel).ok_or_else(refused)?;
+    let a = super::network::arch_entity(doc, parcel).ok_or_else(refused)?;
+    let (data, start, end) = a.main_stream().ok_or_else(refused)?;
+    let (at, keys, after) = site_keys(data, start, end).ok_or_else(refused)?;
+    let run = |from: usize, to: usize| (from..to).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect::<Vec<bool>>();
+    let encode = |keys: &[(u32, KeyValue)]| {
+        use crate::io::dwg::dwg_stream_writers::merged_writer::DwgMergedWriter;
+        let mut w = DwgMergedWriter::new(crate::io::dwg::DwgVersion::AC24, crate::types::DxfVersion::AC1032);
+        for (k, v) in keys {
+            super::super::labels::write_key(&mut w, *k, v);
+        }
+        let bytes = w.main().to_bytes_snapshot();
+        (0..w.main().position_in_bits() as usize).map(|i| bytes[i / 8] >> (7 - i % 8) & 1 == 1).collect::<Vec<bool>>()
+    };
+    (encode(&keys) == run(at, after)).then_some(()).ok_or_else(|| invalid("the parcel's keys do not re-encode bit for bit"))?;
+    let mut edited: Vec<(u32, KeyValue)> = keys.into_iter().filter(|k| k.0 != KEY_PARCEL_TAX_ID && k.0 != KEY_PARCEL_ADDRESS).collect();
+    for (key, value) in [(KEY_PARCEL_TAX_ID, KeyValue::Long(tax_id)), (KEY_PARCEL_ADDRESS, KeyValue::None)] {
+        let rank = |k: u32| PARCEL_KEY_ORDER.iter().position(|o| *o == k);
+        let mine = rank(key).unwrap_or(usize::MAX);
+        let at = edited.iter().position(|e| rank(e.0).is_some_and(|r| r > mine)).unwrap_or(edited.len());
+        edited.insert(at, (key, value));
+    }
+    (edited.len() < 256).then_some(()).ok_or_else(refused)?;
+    // The key count is the head's last 8 bits.
+    let mut bits = run(start, at - 8);
+    bits.extend((0..8).rev().map(|i| edited.len() >> i & 1 == 1));
+    bits.extend(encode(&edited));
+    bits.extend(run(after, end));
+    let mut strings = a.decode().strings;
+    if before.address.is_some() {
+        strings.pop();
+    }
+    strings.push(address.to_string());
+    let refs: Vec<Ref> = a.typed_handles().into_iter().map(super::network::typed).collect();
+    let dxf = a.dxf_name.clone();
+    let common = doc.get_entity(parcel).ok_or_else(refused)?.common().clone();
     put_entity(doc, &dxf, common, |w| bits.iter().for_each(|b| w.write_bit(*b)), Body { refs, strings }).map(|_| ())
 }
 

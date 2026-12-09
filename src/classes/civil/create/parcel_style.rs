@@ -36,13 +36,14 @@ pub struct ParcelStyleComponent {
     pub linetype_scale: f64,
 }
 
-/// A hatch component's block: pattern type, the two doubles it keeps
-/// (spacing, angle in radians) and its pattern's name.
+/// A hatch component's block: pattern type, scale, angle in radians, the
+/// spacing of a user-defined pattern's lines, and its pattern's name.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParcelStyleHatch {
     pub kind: i32,
-    pub spacing: f64,
+    pub scale: f64,
     pub angle: f64,
+    pub spacing: f64,
     pub pattern: String,
 }
 
@@ -93,7 +94,7 @@ pub fn parcel_style_settings(doc: &CadDocument, style: Handle) -> Option<ParcelS
         let pattern = [texts + 2 * k, texts + 2 * k + 1].iter().filter_map(|i| d.strings.get(*i)).find(|t| !t.is_empty()).cloned().unwrap_or_default();
         lists[c.list].push((
             ParcelStyleComponent { visible: c.visible, color: c.color, layer: Handle::new(t[0]), linetype: Handle::new(t[1]), lineweight: c.lineweight, linetype_scale: c.linetype_scale },
-            c.hatch.map(|h| ParcelStyleHatch { kind: h.0, spacing: h.1, angle: h.2, pattern }),
+            c.hatch.map(|h| ParcelStyleHatch { kind: h.0, scale: h.1, angle: h.2, spacing: h.3, pattern }),
         ));
     }
     Some(ParcelStyleSettings { observe_fill, fill_distance, name_template, marker_style, lists })
@@ -183,16 +184,22 @@ pub fn set_parcel_style_settings(doc: &mut CadDocument, style: Handle, settings:
         b.bit_short().ok_or_else(bad)?;
         b.bit_double().ok_or_else(bad)?;
         at = b.pos;
-        if let (Some(h), Some((_, _, _, hs, _))) = (hatch, c.hatch) {
-            // The hatch block: BL 80, BL type, BD spacing, BD angle, 13 bits.
+        if let (Some(h), Some((_, _, _, _, hs, _))) = (hatch, c.hatch) {
+            // The hatch block: BL 80, BL type, BD scale, BD angle, B, BD
+            // spacing, 10 bits.
             let mut b = super::super::bits::Bits::new(data, hs, end);
             b.bit_long().ok_or_else(bad)?;
             copy_to(&mut pieces, b.pos, &mut at);
             pieces.push(Piece::Long(h.kind));
-            pieces.push(Piece::Double(h.spacing));
+            pieces.push(Piece::Double(h.scale));
             pieces.push(Piece::Double(h.angle));
             b.bit_long().ok_or_else(bad)?;
             b.bit_double().ok_or_else(bad)?;
+            b.bit_double().ok_or_else(bad)?;
+            at = b.pos;
+            b.bit().ok_or_else(bad)?;
+            copy_to(&mut pieces, b.pos, &mut at);
+            pieces.push(Piece::Double(h.spacing));
             b.bit_double().ok_or_else(bad)?;
             at = b.pos;
         }
