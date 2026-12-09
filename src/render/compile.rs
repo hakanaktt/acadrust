@@ -68,6 +68,7 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         curve_samples: options.curve_samples,
         active_transform: Transform::identity(),
         budget: options.max_vertices.map(VertexBudget::new),
+        max_hatch_pattern_lines: options.max_hatch_pattern_lines,
         model_bounds: Vec::new(),
         measuring: false,
         decorated_sources: Vec::new(),
@@ -276,6 +277,8 @@ struct Compiler<'a> {
     active_transform: Transform,
     /// From [`CompileOptions::max_vertices`](super::CompileOptions::max_vertices).
     budget: Option<VertexBudget>,
+    /// From [`CompileOptions::max_hatch_pattern_lines`](super::CompileOptions::max_hatch_pattern_lines).
+    max_hatch_pattern_lines: Option<usize>,
     /// Model-space extents measured from what each top-level model entity
     /// draws, once per visual style a sheet's viewports use (a style decides
     /// what an entity draws: a face can be one edge in wireframe and a whole
@@ -1197,10 +1200,28 @@ impl Compiler<'_> {
                     }
                     return;
                 }
-                let Some(lines) = crate::entities::modification::explode::explode_hatch_bounded(
-                    hatch,
-                    crate::entities::modification::explode::MAX_HATCH_PATTERN_LINES,
-                ) else {
+                let limit = crate::entities::modification::explode::MAX_HATCH_PATTERN_LINES;
+                let cap = self.max_hatch_pattern_lines.map_or(limit, |cap| cap.min(limit));
+                let Some(lines) =
+                    crate::entities::modification::explode::explode_hatch_bounded(hatch, cap)
+                else {
+                    if cap < limit {
+                        // Over the caller's density cap (#1081): a light fill
+                        // of the area stands in for the pattern.
+                        let (triangles, _) =
+                            super::hatch_fill::solid_hatch(hatch, &|_| [0, 0, 0]);
+                        if triangles.len() >= 3 {
+                            self.emit_fill(&world(transform, triangles), entity, frame, source.clone(), false);
+                            if let Some(fill) = self.scene.fills.last_mut() {
+                                fill.style = self.styles.edit(&fill.style, |style| style.opacity *= 0.35);
+                            }
+                            self.scene.fallbacks.push(FallbackEntry {
+                                kind: kind_of(entity).to_string(),
+                                source,
+                            });
+                            return;
+                        }
+                    }
                     // Too dense to generate (see `MAX_HATCH_PATTERN_LINES`):
                     // draw the boundary and say the pattern is approximated.
                     self.emit_hatch_boundary(hatch, entity, frame, transform, &source);
@@ -2364,6 +2385,7 @@ impl Compiler<'_> {
         };
         if let EntityType::MText(mtext) = entity {
             self.layout_mtext_parts(mtext, &mut parts);
+            self.draw_mtext_background(mtext, &parts, entity, frame, transform, &source);
             if parts.is_empty() && mtext_is_blank(mtext) {
                 // Nothing to draw, in AutoCAD either: no box in its place.
                 self.scene.skipped.push(SkippedEntity {
@@ -2443,20 +2465,7 @@ impl Compiler<'_> {
     }
 
     fn layout_mtext_parts(&mut self, mtext: &crate::entities::MText, parts: &mut [EntityType]) {
-        let normal = if mtext.normal.length_squared() > 1e-20 {
-            mtext.normal.normalize()
-        } else {
-            Vector3::UNIT_Z
-        };
-        let fallback = Vector3::new(mtext.rotation.cos(), mtext.rotation.sin(), 0.0);
-        let raw_x = mtext.dwg_x_direction.unwrap_or(fallback);
-        let projected = raw_x - normal * raw_x.dot(&normal);
-        let x_axis = if projected.length_squared() > 1e-20 {
-            projected.normalize()
-        } else {
-            (Matrix3::arbitrary_axis(normal) * Vector3::UNIT_X).normalize()
-        };
-        let y_axis = normal.cross(&x_axis).normalize();
+        let (x_axis, y_axis) = mtext_text_axes(mtext);
 
         let mut row_y: Option<f64> = None;
         let mut row_start = Vector3::ZERO;
@@ -2477,6 +2486,72 @@ impl Compiler<'_> {
                 text.alignment_point = Some(text.insertion_point);
             }
             advance += self.text_advance(text);
+        }
+    }
+
+    /// The background mask (flags 1 and 2) under an MTEXT's laid-out lines and
+    /// its text frame (flag 16) around them (#1080): the lines' extents, at
+    /// least the defined width, grown by `background_scale` - 1 times the text
+    /// height in all (half on each side).
+    fn draw_mtext_background(
+        &mut self,
+        mtext: &crate::entities::MText,
+        parts: &[EntityType],
+        entity: &EntityType,
+        frame: &Frame,
+        transform: &Transform,
+        source: &EntityRef,
+    ) {
+        let flags = mtext.background_fill_flags;
+        if flags & (1 | 2 | 16) == 0 {
+            return;
+        }
+        let (x_axis, y_axis) = mtext_text_axes(mtext);
+        let (mut min, mut max) = ([f64::MAX; 2], [f64::MIN; 2]);
+        for part in parts {
+            let EntityType::Text(text) = part else {
+                continue;
+            };
+            let relative = text.insertion_point - mtext.insertion_point;
+            let (x, y) = (relative.dot(&x_axis), relative.dot(&y_axis));
+            let advance = self.text_advance(text);
+            min = [min[0].min(x), min[1].min(y)];
+            max = [max[0].max(x + advance), max[1].max(y + text.height.abs())];
+        }
+        if min[0] > max[0] {
+            return;
+        }
+        if mtext.rectangle_width > 0.0 {
+            max[0] = max[0].max(min[0] + mtext.rectangle_width);
+        }
+        let margin = if flags & (1 | 2) != 0 {
+            (mtext.background_scale - 1.0).max(0.0) * mtext.height.abs() / 2.0
+        } else {
+            0.0
+        };
+        let corner = |x: f64, y: f64| {
+            transform.apply(mtext.insertion_point + x_axis * x + y_axis * y)
+        };
+        let ring = [
+            corner(min[0] - margin, min[1] - margin),
+            corner(max[0] + margin, min[1] - margin),
+            corner(max[0] + margin, max[1] + margin),
+            corner(min[0] - margin, max[1] + margin),
+        ];
+        if flags & (1 | 2) != 0 {
+            let triangles = fan_triangles(&ring);
+            if flags & 2 != 0 {
+                // The drawing's background: the GPU supplies it.
+                self.emit_fill(&triangles, entity, frame, source.clone(), true);
+            } else {
+                let mut filled = entity.clone();
+                filled.common_mut().color = mtext.background_color;
+                self.emit_fill(&triangles, &filled, frame, source.clone(), false);
+            }
+        }
+        if flags & 16 != 0 {
+            let outline = [ring[0], ring[1], ring[2], ring[3], ring[0]];
+            self.emit_dedicated(&outline, entity, frame, source.clone());
         }
     }
 
@@ -6946,6 +7021,24 @@ pub const FALLBACK_KINDS: &[&str] = &[];
 
 /// `true` when the MTEXT holds no visible character once its formatting
 /// codes are removed.
+/// The MTEXT's line direction and up direction in its plane.
+fn mtext_text_axes(mtext: &crate::entities::MText) -> (Vector3, Vector3) {
+    let normal = if mtext.normal.length_squared() > 1e-20 {
+        mtext.normal.normalize()
+    } else {
+        Vector3::UNIT_Z
+    };
+    let fallback = Vector3::new(mtext.rotation.cos(), mtext.rotation.sin(), 0.0);
+    let raw_x = mtext.dwg_x_direction.unwrap_or(fallback);
+    let projected = raw_x - normal * raw_x.dot(&normal);
+    let x_axis = if projected.length_squared() > 1e-20 {
+        projected.normalize()
+    } else {
+        (Matrix3::arbitrary_axis(normal) * Vector3::UNIT_X).normalize()
+    };
+    (x_axis, normal.cross(&x_axis).normalize())
+}
+
 fn mtext_is_blank(mtext: &crate::entities::MText) -> bool {
     crate::entities::mtext_format::parse_mtext(&mtext.value, true)
         .to_plain_text()

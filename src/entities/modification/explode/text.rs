@@ -147,7 +147,7 @@ pub(super) fn explode_formatted_mtext(
     mtext: &MText,
     document: &crate::entities::mtext_format::MTextDocument,
 ) -> Vec<EntityType> {
-    use crate::entities::mtext_format::{MTextColor, MTextScalar};
+    use crate::entities::mtext_format::MTextColor;
     let base_height = if mtext.height > 0.0 {
         mtext.height
     } else {
@@ -161,34 +161,22 @@ pub(super) fn explode_formatted_mtext(
         };
     let (x_axis, y_axis) = mtext_axes(mtext);
     let column_width = (mtext.rectangle_width + mtext.column_data.gutter).max(0.0);
+    let lines = wrap_formatted_paragraphs(document, mtext.rectangle_width, base_height);
     let mut result = Vec::new();
-    for (paragraph_index, paragraph) in document.paragraphs.iter().enumerate() {
-        let mut advance = 0.0;
-        let (column_index, row_index) =
-            mtext_column_layout(mtext, document.paragraphs.len(), paragraph_index);
+    for (line_index, line) in lines.iter().enumerate() {
+        let (column_index, row_index) = mtext_column_layout(mtext, lines.len(), line_index);
         let y = -(row_index as f64) * spacing - base_height;
         let column_offset = x_axis * (column_width * column_index as f64);
-        for span in &paragraph.spans {
-            let value = span
-                .stacking
-                .as_ref()
-                .map(|stack| stack.to_plain_text())
-                .unwrap_or_else(|| span.text.clone());
-            if value.is_empty() {
-                continue;
-            }
-            let height = match span.properties.height {
-                Some(MTextScalar::Factor(factor)) => (base_height * factor).max(1e-9),
-                Some(MTextScalar::Absolute(value)) => value.max(1e-9),
-                None => base_height,
-            };
+        for piece in line {
+            let span = piece.span;
+            let height = span_height(span, base_height);
             let width_factor = span.properties.width_factor.unwrap_or(1.0).max(1e-9);
             let rotation =
                 mtext.rotation + span.properties.oblique_angle.unwrap_or(0.0).to_radians();
-            let point = mtext.insertion_point + column_offset + y_axis * y + x_axis * advance;
+            let point = mtext.insertion_point + column_offset + y_axis * y + x_axis * piece.x;
             let mut text = Text {
                 common: inherit_common(&mtext.common),
-                value,
+                value: piece.text.clone(),
                 insertion_point: point,
                 alignment_point: None,
                 height,
@@ -217,8 +205,89 @@ pub(super) fn explode_formatted_mtext(
                 };
             }
             result.push(EntityType::Text(text));
-            advance += span.text.chars().count() as f64 * height * 0.6 * width_factor;
         }
     }
     result
+}
+
+fn span_height(span: &crate::entities::mtext_format::MTextSpan, base_height: f64) -> f64 {
+    use crate::entities::mtext_format::MTextScalar;
+    match span.properties.height {
+        Some(MTextScalar::Factor(factor)) => (base_height * factor).max(1e-9),
+        Some(MTextScalar::Absolute(value)) => value.max(1e-9),
+        None => base_height,
+    }
+}
+
+/// A run of one span's text on one wrapped line, `x` from the line start.
+struct LinePiece<'a> {
+    span: &'a crate::entities::mtext_format::MTextSpan,
+    text: String,
+    x: f64,
+}
+
+/// Lays the paragraphs out in lines, breaking at spaces once a line passes
+/// `width` (no wrapping when it is 0), each span measured with its own
+/// height and width factor at the average character width `explode_mtext`
+/// wraps plain text with (#1082).
+fn wrap_formatted_paragraphs(
+    document: &crate::entities::mtext_format::MTextDocument,
+    width: f64,
+    base_height: f64,
+) -> Vec<Vec<LinePiece<'_>>> {
+    let mut lines = Vec::new();
+    for paragraph in &document.paragraphs {
+        let mut line = Vec::new();
+        let mut advance = 0.0;
+        // A line breaks only at a space, also where one span ends with it.
+        let mut after_space = false;
+        for span in &paragraph.spans {
+            let value = span
+                .stacking
+                .as_ref()
+                .map(|stack| stack.to_plain_text())
+                .unwrap_or_else(|| span.text.clone());
+            if value.is_empty() {
+                continue;
+            }
+            let char_width = span_height(span, base_height)
+                * 0.6
+                * span.properties.width_factor.unwrap_or(1.0).max(1e-9);
+            if width <= 0.0 || span.stacking.is_some() {
+                let x = advance;
+                advance += value.chars().count() as f64 * char_width;
+                after_space = value.ends_with(' ');
+                line.push(LinePiece { span, x, text: value });
+                continue;
+            }
+            let mut run = String::new();
+            let mut run_x = advance;
+            for (index, word) in value.split(' ').enumerate() {
+                let token = if index == 0 { word.to_string() } else { format!(" {word}") };
+                let token_width = token.chars().count() as f64 * char_width;
+                let breakable = index > 0 || after_space;
+                if breakable && advance > 0.0 && !word.is_empty() && advance + token_width > width {
+                    if !run.trim().is_empty() {
+                        line.push(LinePiece { span, x: run_x, text: std::mem::take(&mut run) });
+                    }
+                    lines.push(std::mem::take(&mut line));
+                    run = word.to_string();
+                    run_x = 0.0;
+                    advance = word.chars().count() as f64 * char_width;
+                } else {
+                    if run.is_empty() {
+                        run_x = advance;
+                    }
+                    run.push_str(&token);
+                    advance += token_width;
+                }
+            }
+            after_space = value.ends_with(' ');
+            if !run.is_empty() {
+                line.push(LinePiece { span, x: run_x, text: run });
+            }
+        }
+        lines.push(line);
+    }
+    lines
 }
