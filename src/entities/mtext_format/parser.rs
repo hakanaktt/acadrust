@@ -44,6 +44,139 @@ pub fn parse_plain_text(input: &str) -> MTextDocument {
     parser.document
 }
 
+/// Which line a `%%u` or `%%o` toggle draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextLineKind {
+    /// `%%u`: a line under the text.
+    Underline,
+    /// `%%o`: a line over the text.
+    Overline,
+}
+
+/// A run of a [`SingleLineText`] that `%%u` or `%%o` draws a line along.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextLine {
+    pub kind: TextLineKind,
+    /// Character indices into [`SingleLineText::text`].
+    pub chars: std::ops::Range<usize>,
+}
+
+/// The string a TEXT or ATTRIB value draws, and the lines along it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SingleLineText {
+    pub text: String,
+    pub lines: Vec<TextLine>,
+}
+
+/// Decode the `%%` control codes of a TEXT or ATTRIB value.
+///
+/// Unlike [`parse_plain_text`], `\P` stays literal: a TEXT entity is one line,
+/// and AutoCAD draws its backslashes as typed. A `%%u` or `%%o` left open runs
+/// to the end of the string.
+pub fn decode_single_line(input: &str) -> SingleLineText {
+    let chars: Vec<char> = input.chars().collect();
+    let mut text = String::new();
+    let mut lines = Vec::new();
+    let mut count = 0;
+    let mut underline = None;
+    let mut overline = None;
+    let mut pos = 0;
+    while pos < chars.len() {
+        let found = percent_code(&chars, pos);
+        let Some((code, len)) = found else {
+            text.push(chars[pos]);
+            count += 1;
+            pos += 1;
+            continue;
+        };
+        pos += len;
+        match code {
+            PercentCode::Char(ch) => {
+                text.push(ch);
+                count += 1;
+            }
+            PercentCode::Unknown => {
+                text.push_str("%%");
+                count += 2;
+            }
+            PercentCode::Underline => {
+                toggle_line(&mut underline, TextLineKind::Underline, count, &mut lines);
+            }
+            PercentCode::Overline => {
+                toggle_line(&mut overline, TextLineKind::Overline, count, &mut lines);
+            }
+        }
+    }
+    close_line(&mut underline, TextLineKind::Underline, count, &mut lines);
+    close_line(&mut overline, TextLineKind::Overline, count, &mut lines);
+    SingleLineText { text, lines }
+}
+
+/// Open a line at `at`, or close the open one there.
+fn toggle_line(open: &mut Option<usize>, kind: TextLineKind, at: usize, lines: &mut Vec<TextLine>) {
+    if open.is_some() {
+        close_line(open, kind, at, lines);
+    } else {
+        *open = Some(at);
+    }
+}
+
+/// Close the open line at `at`, dropping it when it spans nothing.
+fn close_line(open: &mut Option<usize>, kind: TextLineKind, at: usize, lines: &mut Vec<TextLine>) {
+    if let Some(start) = open.take().filter(|start| *start < at) {
+        lines.push(TextLine {
+            kind,
+            chars: start..at,
+        });
+    }
+}
+
+/// A `%%` control code of single-line text.
+enum PercentCode {
+    /// `%%d`, `%%p`, `%%c`, `%%%`, `%%%%` or `%%nnn`.
+    Char(char),
+    Underline,
+    Overline,
+    /// Not a code: the `%%` stays as text.
+    Unknown,
+}
+
+/// The `%%` code at `chars[pos..]` and how many characters it spans, or `None`
+/// when no `%%` starts there.
+fn percent_code(chars: &[char], pos: usize) -> Option<(PercentCode, usize)> {
+    if chars.get(pos..pos + 2) != Some(&['%', '%']) {
+        return None;
+    }
+    // `%%%%` is the crate's own spelling of `%`; AutoCAD documents `%%%`.
+    if chars.get(pos + 2..pos + 4) == Some(&['%', '%']) {
+        return Some((PercentCode::Char('%'), 4));
+    }
+    let Some(&code) = chars.get(pos + 2) else {
+        return Some((PercentCode::Unknown, 2));
+    };
+    match code.to_ascii_lowercase() {
+        'u' => return Some((PercentCode::Underline, 3)),
+        'o' => return Some((PercentCode::Overline, 3)),
+        _ => {}
+    }
+    if let Some(special) = SpecialChar::from_char(code) {
+        return Some((PercentCode::Char(special.to_char()), 3));
+    }
+    // `%%nnn`: up to three decimal digits name a character.
+    let digits = chars[pos + 2..]
+        .iter()
+        .take(3)
+        .take_while(|ch| ch.is_ascii_digit())
+        .count();
+    let value = chars[pos + 2..pos + 2 + digits]
+        .iter()
+        .fold(0, |value, ch| value * 10 + ch.to_digit(10).unwrap_or(0));
+    match char::from_u32(value) {
+        Some(ch) if digits > 0 => Some((PercentCode::Char(ch), 2 + digits)),
+        _ => Some((PercentCode::Unknown, 2)),
+    }
+}
+
 /// Internal parser state with context stack support.
 struct MTextParser {
     /// Input characters as a vector for indexed access.
@@ -119,7 +252,7 @@ impl MTextParser {
         }
         // TEXT entities: backslash is literal (no MTEXT `\` codes); only `%%`
         // control codes apply. `%%u`/`%%o` toggle underline/overline (each toggle
-        // starts a new span), `%%d`/`%%p`/`%%c` and `%%%%` resolve to symbols,
+        // starts a new span), `%%d`/`%%p`/`%%c`, `%%%` and `%%%%` resolve to symbols,
         // `%%nnn` is a decimal character code, and `\P`/`\p` break paragraphs.
         // Underscoring/overscoring turn off automatically at the string end.
         let stroke_properties = |u: bool, o: bool| {
@@ -147,61 +280,20 @@ impl MTextParser {
         while self.pos < n {
             let ch = self.chars[self.pos];
 
-            if ch == '%' && self.pos + 1 < n && self.chars[self.pos + 1] == '%' {
-                // `%%%%` → literal `%`.
-                if self.pos + 3 < n
-                    && self.chars[self.pos + 2] == '%'
-                    && self.chars[self.pos + 3] == '%'
-                {
-                    self.pos += 4;
-                    text.push('%');
-                    continue;
-                }
-                if self.pos + 2 < n {
-                    let code = self.chars[self.pos + 2];
-                    match code.to_ascii_lowercase() {
-                        'u' => {
-                            self.pos += 3;
-                            flush(&mut para, &mut text, underline, overline);
-                            underline = !underline;
-                            continue;
-                        }
-                        'o' => {
-                            self.pos += 3;
-                            flush(&mut para, &mut text, underline, overline);
-                            overline = !overline;
-                            continue;
-                        }
-                        lc @ ('d' | 'p' | 'c') => {
-                            if let Some(sp) = SpecialChar::from_char(lc) {
-                                self.pos += 3;
-                                text.push(sp.to_char());
-                                continue;
-                            }
-                        }
-                        _ if code.is_ascii_digit() => {
-                            // `%%nnn` — up to three decimal digits → character.
-                            self.pos += 2;
-                            let mut digits = String::new();
-                            while digits.len() < 3
-                                && self.pos < n
-                                && self.chars[self.pos].is_ascii_digit()
-                            {
-                                digits.push(self.chars[self.pos]);
-                                self.pos += 1;
-                            }
-                            if let Some(c) = digits.parse::<u32>().ok().and_then(char::from_u32) {
-                                text.push(c);
-                            }
-                            continue;
-                        }
-                        _ => {}
+            if let Some((code, len)) = percent_code(&self.chars, self.pos) {
+                self.pos += len;
+                match code {
+                    PercentCode::Char(symbol) => text.push(symbol),
+                    PercentCode::Underline => {
+                        flush(&mut para, &mut text, underline, overline);
+                        underline = !underline;
                     }
+                    PercentCode::Overline => {
+                        flush(&mut para, &mut text, underline, overline);
+                        overline = !overline;
+                    }
+                    PercentCode::Unknown => text.push_str("%%"),
                 }
-                // Unknown `%%` code — pass the pair through literally.
-                self.pos += 2;
-                text.push('%');
-                text.push('%');
                 continue;
             }
 
@@ -1579,6 +1671,21 @@ mod tests {
     fn test_plain_text_decimal_char_code() {
         // `%%176` → decimal 176 → '°'.
         assert_eq!(parse_plain_text("%%176").paragraphs[0].to_plain_text(), "°");
+    }
+
+    #[test]
+    fn test_single_line_counts_kept_text_and_drops_empty_lines() {
+        // An unknown code stays as two characters under the line; `%%o%%o`
+        // spans nothing; `\P` is text.
+        let decoded = decode_single_line(r"%%uA%%xB%%u%%o%%o\P");
+        assert_eq!(decoded.text, r"A%%xB\P");
+        assert_eq!(
+            decoded.lines,
+            vec![TextLine {
+                kind: TextLineKind::Underline,
+                chars: 0..5,
+            }]
+        );
     }
 
     #[test]

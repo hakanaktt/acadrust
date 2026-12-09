@@ -1,5 +1,6 @@
 //! Place SHX strokes for a single-line label.
 
+use crate::entities::mtext_format::{TextLine, TextLineKind};
 use crate::types::{Matrix3, Vector2, Vector3};
 
 use super::shx::ShapeFont;
@@ -19,22 +20,21 @@ pub(crate) struct GlyphLabel<'a> {
     pub normal: Vector3,
     pub backward: bool,
     pub upside_down: bool,
+    /// `%%u` and `%%o` lines, by character index into `text`.
+    pub lines: &'a [TextLine],
 }
 
+/// Height of a `%%u` line, in cap heights above the baseline.
+const UNDERLINE_Y: f64 = -0.2;
+/// Height of a `%%o` line, in cap heights above the baseline.
+const OVERLINE_Y: f64 = 1.2;
+
 pub(crate) fn place_label(font: &ShapeFont, label: &GlyphLabel<'_>) -> Vec<Vec<Vector3>> {
-    let width_factor = if label.width_factor == 0.0 {
-        1.0
-    } else {
-        label.width_factor
-    };
+    let width_factor = width_factor(label);
     let above = font.above();
-    let unit = if label.height > 0.0 {
-        label.height / above
-    } else {
-        1.0
-    };
     let mut cursor = 0.0;
     let mut local = Vec::new();
+    let mut stops = Vec::new();
     if let Some(number) = label.shape_number {
         let (strokes, advance) = font
             .glyph_by_name(label.text)
@@ -44,6 +44,9 @@ pub(crate) fn place_label(font: &ShapeFont, label: &GlyphLabel<'_>) -> Vec<Vec<V
         cursor += advance * width_factor;
     } else {
         for ch in label.text.chars() {
+            if !label.lines.is_empty() {
+                stops.push(cursor);
+            }
             if ch == '\r' {
                 continue;
             }
@@ -51,7 +54,59 @@ pub(crate) fn place_label(font: &ShapeFont, label: &GlyphLabel<'_>) -> Vec<Vec<V
             push_strokes(&mut local, &strokes, cursor, width_factor);
             cursor += advance * width_factor;
         }
+        stops.push(cursor);
+        push_lines(&mut local, label.lines, &stops, above);
     }
+    place_local(label, local, cursor, above)
+}
+
+/// The `%%u` and `%%o` lines of a TrueType label, placed like its glyphs.
+/// `advances` holds each character's advance at a height of 1.
+pub(crate) fn place_lines(label: &GlyphLabel<'_>, advances: &[f64]) -> Vec<Vec<Vector3>> {
+    let width_factor = width_factor(label);
+    let mut stops = Vec::with_capacity(advances.len() + 1);
+    let mut cursor = 0.0;
+    for advance in advances {
+        stops.push(cursor);
+        cursor += advance * width_factor;
+    }
+    stops.push(cursor);
+    let mut local = Vec::new();
+    push_lines(&mut local, label.lines, &stops, 1.0);
+    place_local(label, local, cursor, 1.0)
+}
+
+/// One horizontal stroke per line, from the cursor at its first character to
+/// the cursor after its last. `stops` holds the cursor before each character,
+/// then the end.
+fn push_lines(out: &mut Vec<Vec<Vector2>>, lines: &[TextLine], stops: &[f64], above: f64) {
+    for line in lines {
+        let (Some(&start), Some(&end)) = (stops.get(line.chars.start), stops.get(line.chars.end))
+        else {
+            continue;
+        };
+        let y = above
+            * match line.kind {
+                TextLineKind::Underline => UNDERLINE_Y,
+                TextLineKind::Overline => OVERLINE_Y,
+            };
+        out.push(vec![Vector2::new(start, y), Vector2::new(end, y)]);
+    }
+}
+
+/// Justify `local`, strokes in font units on a run `cursor` long whose cap
+/// height is `above`, and map them through the label's placement.
+fn place_local(
+    label: &GlyphLabel<'_>,
+    local: Vec<Vec<Vector2>>,
+    cursor: f64,
+    above: f64,
+) -> Vec<Vec<Vector3>> {
+    let unit = if label.height > 0.0 {
+        label.height / above
+    } else {
+        1.0
+    };
     let mut shift_x = match label.horizontal {
         1 | 4 => -cursor * 0.5,
         2 => -cursor,
@@ -97,6 +152,14 @@ pub(crate) fn place_label(font: &ShapeFont, label: &GlyphLabel<'_>) -> Vec<Vec<V
                 .collect()
         })
         .collect()
+}
+
+fn width_factor(label: &GlyphLabel<'_>) -> f64 {
+    if label.width_factor == 0.0 {
+        1.0
+    } else {
+        label.width_factor
+    }
 }
 
 fn push_strokes(

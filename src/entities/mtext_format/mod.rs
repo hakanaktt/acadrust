@@ -98,6 +98,7 @@ pub mod types;
 
 pub use parser::parse_mtext;
 pub use parser::parse_plain_text;
+pub use parser::{decode_single_line, SingleLineText, TextLine, TextLineKind};
 pub use types::{
     MTextColor, MTextDocument, MTextFont, MTextLineAlignment, MTextLineSpacing, MTextParagraph,
     MTextParagraphAlignment, MTextScalar, MTextSpan, MTextStroke, ParagraphProperties,

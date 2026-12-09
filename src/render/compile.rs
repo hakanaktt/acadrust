@@ -1266,32 +1266,36 @@ impl Compiler<'_> {
                     }
                 }
             }
-            EntityType::Text(text) => self.draw_label(
-                &super::text_draw::GlyphLabel {
-                    text: &text.value,
-                    shape_number: None,
-                    insertion: text.insertion_point,
-                    alignment: text.alignment_point.unwrap_or(text.insertion_point),
-                    use_alignment: text.horizontal_alignment
-                        != crate::entities::TextHorizontalAlignment::Left
-                        || text.vertical_alignment
-                            != crate::entities::TextVerticalAlignment::Baseline,
-                    height: text.height,
-                    rotation: text.rotation,
-                    width_factor: text.width_factor,
-                    oblique: text.oblique_angle,
-                    horizontal: text.horizontal_alignment as u8,
-                    vertical: text.vertical_alignment as u8,
-                    normal: text.normal,
-                    backward: text.generation_flags & 2 != 0,
-                    upside_down: text.generation_flags & 4 != 0,
-                },
-                &text.style,
-                entity,
-                frame,
-                transform,
-                source,
-            ),
+            EntityType::Text(text) => {
+                let decoded = crate::entities::mtext_format::decode_single_line(&text.value);
+                self.draw_label(
+                    &super::text_draw::GlyphLabel {
+                        text: &decoded.text,
+                        shape_number: None,
+                        insertion: text.insertion_point,
+                        alignment: text.alignment_point.unwrap_or(text.insertion_point),
+                        use_alignment: text.horizontal_alignment
+                            != crate::entities::TextHorizontalAlignment::Left
+                            || text.vertical_alignment
+                                != crate::entities::TextVerticalAlignment::Baseline,
+                        height: text.height,
+                        rotation: text.rotation,
+                        width_factor: text.width_factor,
+                        oblique: text.oblique_angle,
+                        horizontal: text.horizontal_alignment as u8,
+                        vertical: text.vertical_alignment as u8,
+                        normal: text.normal,
+                        backward: text.generation_flags & 2 != 0,
+                        upside_down: text.generation_flags & 4 != 0,
+                        lines: &decoded.lines,
+                    },
+                    &text.style,
+                    entity,
+                    frame,
+                    transform,
+                    source,
+                );
+            }
             EntityType::AttributeDefinition(attribute) => {
                 if frame.in_insert || attribute.flags.invisible {
                     return;
@@ -1317,6 +1321,7 @@ impl Compiler<'_> {
                         normal: attribute.normal,
                         backward: attribute.text_generation_flags & 2 != 0,
                         upside_down: attribute.text_generation_flags & 4 != 0,
+                        lines: &[],
                     },
                     &attribute.text_style,
                     entity,
@@ -1329,14 +1334,17 @@ impl Compiler<'_> {
                 if attribute.flags.invisible {
                     return;
                 }
-                let text = if attribute.is_multiline {
-                    attribute
+                let decoded;
+                let (text, lines) = if attribute.is_multiline {
+                    let text = attribute
                         .embedded_mtext
                         .as_ref()
                         .map(|mtext| mtext.value.as_str())
-                        .unwrap_or(attribute.value.as_str())
+                        .unwrap_or(attribute.value.as_str());
+                    (text, &[][..])
                 } else {
-                    attribute.value.as_str()
+                    decoded = crate::entities::mtext_format::decode_single_line(&attribute.value);
+                    (decoded.text.as_str(), decoded.lines.as_slice())
                 };
                 self.draw_label(
                     &super::text_draw::GlyphLabel {
@@ -1355,6 +1363,7 @@ impl Compiler<'_> {
                         normal: attribute.normal,
                         backward: attribute.text_generation_flags & 2 != 0,
                         upside_down: attribute.text_generation_flags & 4 != 0,
+                        lines,
                     },
                     &attribute.text_style,
                     entity,
@@ -1379,6 +1388,7 @@ impl Compiler<'_> {
                     normal: shape.normal,
                     backward: false,
                     upside_down: false,
+                    lines: &[],
                 },
                 &shape.style_name,
                 entity,
@@ -1841,6 +1851,7 @@ impl Compiler<'_> {
                     normal: Vector3::UNIT_Z,
                     backward: false,
                     upside_down: false,
+                    lines: &[],
                 },
                 "Standard",
                 entity,
@@ -2079,6 +2090,28 @@ impl Compiler<'_> {
             PreparedLabel::TrueType(_) if label.text.is_empty() => {}
             PreparedLabel::TrueType(font) => {
                 self.note_memory_font(&font);
+                if !label.lines.is_empty() {
+                    // The run's glyphs are rasterised later; its lines are
+                    // strokes, measured with the advances the atlas uses.
+                    let advances: Vec<f64> = self
+                        .ttf_font(&font)
+                        .map(|face| {
+                            label
+                                .text
+                                .chars()
+                                .map(|ch| face.metrics(ch, 1.0).advance_width as f64)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    for chain in super::text_draw::place_lines(label, &advances) {
+                        self.emit_plain(
+                            &world(anchor_transform, chain),
+                            &[],
+                            std::sync::Arc::clone(&style),
+                            source.clone(),
+                        );
+                    }
+                }
                 let anchor = world(
                     anchor_transform,
                     vec![if label.use_alignment {
@@ -2149,6 +2182,7 @@ impl Compiler<'_> {
                 normal: label.normal,
                 backward: label.backward,
                 upside_down: label.upside_down,
+                lines: label.lines,
             };
         };
         let entity_width = if label.width_factor == 0.0 {
@@ -2176,6 +2210,7 @@ impl Compiler<'_> {
             normal: label.normal,
             backward: label.backward || style.flags.backward,
             upside_down: label.upside_down || style.flags.upside_down,
+            lines: label.lines,
         }
     }
 
@@ -2793,6 +2828,7 @@ impl Compiler<'_> {
                 normal: Vector3::UNIT_Z,
                 backward: false,
                 upside_down: false,
+                lines: &[],
             },
             mark.style_name.as_ref(),
             entity,
@@ -3844,6 +3880,7 @@ impl Compiler<'_> {
                             normal: text.normal,
                             backward: false,
                             upside_down: false,
+                            lines: &[],
                         },
                         "Standard",
                         entity,
@@ -4304,6 +4341,7 @@ impl Compiler<'_> {
                     normal: data.normal,
                     backward: false,
                     upside_down: false,
+                    lines: &[],
                 },
                 style_name,
                 entity,
@@ -4343,6 +4381,7 @@ impl Compiler<'_> {
                 normal: data.normal,
                 backward: false,
                 upside_down: false,
+                lines: &[],
             },
             style_name,
             entity,
@@ -7070,6 +7109,7 @@ pub fn glyph_run_strokes(run: &super::scene::GlyphRun) -> Vec<Stroke> {
         normal: Vector3::UNIT_Z,
         backward: run.backward,
         upside_down: run.upside_down,
+        lines: &[],
     };
     // One style for the whole run, shared by its strokes.
     let style = std::sync::Arc::new(super::scene::Style {
