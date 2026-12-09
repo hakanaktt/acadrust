@@ -3715,6 +3715,12 @@ mod tests {
         let b = super::lot_line_attachment(&back, second).unwrap();
         assert_eq!((a.key, a.index, a.angle), (1, 1.0, 0.0));
         assert_eq!((b.key, b.index, b.angle), (2, 4.0, -0.5));
+        // The records' references to the container are not members.
+        let members: Vec<usize> = back.objects.values().filter_map(|o| match o {
+            crate::objects::ObjectType::Arch(a) if a.topology().is_some() => Some(a.site_members().len()),
+            _ => None,
+        }).collect();
+        assert_eq!(members, vec![3]);
         // Moving the slide line keeps it attached at its new angle; a
         // fixed line added later leaves both records as they are.
         super::set_lot_line(&mut back, first, &[(vec![w(100.0, 0.0), w(200.0, 300.0)], false)], Some(0.3)).unwrap();

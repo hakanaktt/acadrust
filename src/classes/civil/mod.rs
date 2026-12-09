@@ -2305,7 +2305,8 @@ impl ArchObject {
         let Some(site) = refs.iter().position(|h| *h == self.owner.value()) else {
             return Vec::new();
         };
-        refs[..site].iter().copied().filter(|h| *h != 0).collect()
+        // An attached lot line's record refers to the container itself.
+        refs[..site].iter().copied().filter(|h| *h != 0 && *h != self.handle.value()).collect()
     }
 
     /// Target and projection settings of a Civil 3D grading criteria
