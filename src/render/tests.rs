@@ -5937,3 +5937,74 @@ fn over_dense_hatch_fill_ignores_a_text_box_crossing_its_ring() {
         .sum();
     assert!((area - 1200.0).abs() < 1e-6, "the fill covers {area}, the L 1200");
 }
+
+/// #1087: a text box that lies inside its ring but overlaps another hole of
+/// that ring (an island or another text box) cuts no hole: overlapping holes
+/// make the triangulation spill past the boundary.
+#[test]
+fn over_dense_hatch_fill_ignores_a_text_box_overlapping_another_hole() {
+    use crate::entities::BoundaryPathFlags;
+    let ring = |points: &[(f64, f64)], flags: u32| {
+        let mut path = BoundaryPath::new();
+        path.flags = BoundaryPathFlags::from_bits(flags);
+        path.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(
+            points.iter().map(|&(x, y)| Vector2::new(x, y)).collect(),
+            true,
+        )));
+        path
+    };
+    let l = [(0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (20.0, 20.0), (20.0, 40.0), (0.0, 40.0)];
+    let island = [(2.0, 12.0), (18.0, 12.0), (18.0, 18.0), (2.0, 18.0)];
+    // Each box lies wholly inside the L; the first overlaps the island, the
+    // third the second (kept, being listed first).
+    let boxes = [
+        [(4.0, 15.0), (16.0, 15.0), (16.0, 26.0), (4.0, 26.0)],
+        [(30.0, 2.0), (38.0, 2.0), (38.0, 10.0), (30.0, 10.0)],
+        [(24.0, 4.0), (34.0, 4.0), (34.0, 8.0), (24.0, 8.0)],
+    ];
+    for style in [crate::entities::HatchStyleType::Outer, crate::entities::HatchStyleType::Normal] {
+        let mut doc = doc();
+        let mut pattern = crate::entities::HatchPattern::new("ANSI31");
+        pattern.lines.push(crate::entities::HatchPatternLine {
+            angle: std::f64::consts::FRAC_PI_4,
+            base_point: Vector2::new(0.0, 0.0),
+            offset: Vector2::new(-0.0884, 0.0884),
+            dash_lengths: Vec::new(),
+        });
+        let mut hatch = Hatch::with_pattern(pattern);
+        hatch.style = style;
+        hatch.paths.push(ring(&l, 1));
+        hatch.paths.push(ring(&island, 16));
+        for b in &boxes {
+            hatch.paths.push(ring(b, 8));
+        }
+        doc.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap();
+        let options = CompileOptions { max_hatch_pattern_lines: Some(16), ..Default::default() };
+        let scene = compile(&doc, &options);
+        assert_eq!(scene.fills.len(), 1);
+        let triangles = &scene.fills[0].triangles;
+        let painted = |x: f64, y: f64| {
+            triangles.chunks_exact(3).any(|t| {
+                let side = |a: Vector3, b: Vector3| (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+                let (d1, d2, d3) = (side(t[0], t[1]), side(t[1], t[2]), side(t[2], t[0]));
+                !((d1 < 0.0 || d2 < 0.0 || d3 < 0.0) && (d1 > 0.0 || d2 > 0.0 || d3 > 0.0))
+            })
+        };
+        for (x, y) in [(25.0, 22.0), (30.0, 32.0), (35.0, 30.0), (22.0, 38.0)] {
+            assert!(!painted(x, y), "{style:?}: the concavity at ({x}, {y}) is painted");
+        }
+        assert!(painted(2.0, 30.0), "{style:?}: the L's band is painted");
+        assert!(!painted(10.0, 13.0), "{style:?}: the island is painted");
+        // The box listed first keeps its label clear; the ones that overlap
+        // a hole do not.
+        assert!(!painted(34.0, 9.0), "{style:?}: the kept text box is painted");
+        assert!(painted(26.0, 6.0), "{style:?}: the dropped text box is not painted");
+        assert!(painted(10.0, 22.0), "{style:?}: the box over the island is not painted");
+        let area: f64 = triangles
+            .chunks_exact(3)
+            .map(|t| ((t[1].x - t[0].x) * (t[2].y - t[0].y) - (t[2].x - t[0].x) * (t[1].y - t[0].y)).abs() / 2.0)
+            .sum();
+        // The L (1200) less the island (96) and the kept box (64).
+        assert!((area - 1040.0).abs() < 1e-6, "{style:?}: the fill covers {area}");
+    }
+}
