@@ -152,7 +152,7 @@ fn rewrite_parcel(doc: &mut CadDocument, site: Handle, p: &SiteParcel, arrangeme
 /// new lot line record, when the piece split the line.
 pub fn remove_lot_line_piece(doc: &mut CadDocument, segment: Handle, piece: usize) -> Result<Option<Handle>, DxfError> {
     let (_, site, _) = lot_line_site(doc, segment).ok_or_else(|| invalid("the record is not a lot line of a site"))?;
-    let (container, members, parcels, line_style, mut next) = members_of(doc, site)?;
+    let (container, members, parcels, line_style, next) = members_of(doc, site)?;
     let mi = members.iter().position(|m| m.handle == segment.value()).ok_or_else(|| invalid("the lot line is not a member of its site"))?;
     let MemberKind::LotLine { closed } = members[mi].kind else { return Err(invalid("the record is not a lot line")) };
     let old = arrangement_of(&members, next.outside)?;
@@ -171,7 +171,7 @@ pub fn remove_lot_line_piece(doc: &mut CadDocument, segment: Handle, piece: usiz
     // The parts left: (vertex indices), each run's own points kept and the
     // nodes other members put on it dropped (their arcs' sweeps add up).
     let runs: Vec<Vec<usize>> = if closed { vec![(piece + 1..=piece + n).map(|i| i % n).collect()] } else { vec![(0..=piece).collect(), (piece + 1..n).collect()] };
-    let mut parts: Vec<(Vec<PathPoint>, Vec<f64>, Vec<(i32, i32)>)> = Vec::new();
+    let mut parts: Vec<Part> = Vec::new();
     for run in runs.iter().filter(|r| r.len() >= 2) {
         let (mut path, mut elevations, mut ids): (Vec<PathPoint>, Vec<f64>, Vec<(i32, i32)>) = (Vec::new(), Vec::new(), Vec::new());
         let mut sweep = 0.0;
@@ -192,93 +192,9 @@ pub fn remove_lot_line_piece(doc: &mut CadDocument, segment: Handle, piece: usiz
                 sweep += 4.0 * v.bulge.unwrap_or(0.0).atan();
             }
         }
-        parts.push((path, elevations, ids));
+        parts.push((path, elevations, ids, false));
     }
-    let mut members = members;
-    let gone = members.remove(mi);
-    next.edge_ids.remove(mi);
-    let (layer, layer_handle) = match doc.get_entity(segment) {
-        Some(e) => (e.common().layer.clone(), e.common().layer_handle),
-        None => ("0".into(), None),
-    };
-    let mut records = Vec::new();
-    for (k, (path, elevations, ids)) in parts.into_iter().enumerate() {
-        let handle = if k == 0 { segment } else { doc.allocate_handle() };
-        let points = path.len();
-        members.push(Member { handle: handle.value(), path, elevations, elevation_points: vec![false; points], kind: MemberKind::LotLine { closed: false }, ids, read: None });
-        records.push(handle);
-    }
-    let _ = gone;
-    let new = arrangement_of(&members, next.outside)?;
-    // Each parcel's part goes to the face its label lies in; a face two
-    // parts reach keeps the one on the piece's left, else the highest
-    // numbered parcel's.
-    let mut claim: Vec<Option<(usize, usize)>> = vec![None; new.faces.len()];
-    for (pi, p) in earlier.iter().enumerate() {
-        for (ei, e) in p.parts.iter().enumerate() {
-            let Some(f) = new.face_at(e.label, 0) else { continue };
-            let was = old.face_number(e.faces[0]).unwrap_or(0);
-            let slot = &mut claim[f as usize - 1];
-            let better = match *slot {
-                None => true,
-                Some((qi, qe)) => {
-                    let other = old.face_number(earlier[qi].parts[qe].faces[0]).unwrap_or(0);
-                    (was == left && other != left) || (other != left && was != left && p.number > earlier[qi].number)
-                }
-            };
-            if better {
-                *slot = Some((pi, ei));
-            }
-        }
-    }
-    let mut kept: Vec<SiteParcel> = Vec::new();
-    for (pi, p) in earlier.iter().enumerate() {
-        let mut parts = Vec::new();
-        for (ei, e) in p.parts.iter().enumerate() {
-            let Some(f) = claim.iter().position(|c| *c == Some((pi, ei))) else { continue };
-            let face = &new.faces[f];
-            let was = &old.faces[old.face_number(e.faces[0]).unwrap_or(1) as usize - 1];
-            let scale = 1e-9 * (1.0 + was.area());
-            let label = if (face.area() - was.area()).abs() <= scale { e.label } else { face.label };
-            parts.push(ParcelEntry { label, faces: vec![new.face_id(f as i32 + 1)] });
-        }
-        if parts.is_empty() {
-            doc.remove_entity(Handle::new(p.handle));
-        } else {
-            kept.push(SiteParcel { parts, common: p.common.clone(), ..*p });
-        }
-    }
-    // A face no parcel reaches (none in the measured cases) gets a parcel
-    // with the drawing's defaults, as a lot line closing it would.
-    let style = default_style_of(doc, KEY_PARCEL_STYLES).unwrap_or(kept.first().map_or(0, |p| p.style));
-    let label_style = PARCEL_AREA_LABELS.iter().find_map(|p| super::super::labels::default_label_style(doc, *p)).unwrap_or(0);
-    let mut number = earlier.iter().map(|p| p.number).max().unwrap_or(0);
-    for f in 1..new.faces.len() {
-        if claim[f].is_none() {
-            number += 1;
-            let common = EntityCommon { handle: doc.allocate_handle(), owner_handle: doc.header.model_space_block_handle, layer: layer.clone(), layer_handle, ..EntityCommon::default() };
-            kept.push(SiteParcel { handle: common.handle.value(), number, style, label_style, parts: vec![ParcelEntry { label: new.faces[f].label, faces: vec![new.face_id(f as i32 + 1)] }], common });
-        }
-    }
-    let owners = face_owners(&new, &kept);
-    let ids = member_edge_ids(&next, members.len());
-    let arrangement = write_container(doc, container, site, &members, &owners, line_style, next)?;
-    for p in &kept {
-        rewrite_parcel(doc, site, p, &arrangement)?;
-    }
-    if records.is_empty() {
-        doc.remove_entity(segment);
-        return Ok(None);
-    }
-    let first = members.len() - records.len();
-    for (k, handle) in records.iter().enumerate() {
-        let common = match doc.get_entity(*handle) {
-            Some(e) => e.common().clone(),
-            None => EntityCommon { handle: *handle, owner_handle: doc.header.model_space_block_handle, layer: layer.clone(), layer_handle, ..EntityCommon::default() },
-        };
-        let graphic = common.graphic_data.clone();
-        write_lot_line(doc, common, ids[first + k], container, graphic)?;
-    }
+    let records = rebuild_lot_line(doc, segment, site, container, members, parcels, line_style, next, mi, parts, Some(left), None)?;
     Ok(records.get(1).copied())
 }
 
@@ -402,4 +318,158 @@ pub fn parcel_at(doc: &CadDocument, p: Vector2) -> Option<Handle> {
         }
     }
     best.map(|b| b.1)
+}
+
+/// A part of a lot line to write: its path, elevations, the node and key
+/// ids read for its points, and whether it closes.
+type Part = (Vec<PathPoint>, Vec<f64>, Vec<(i32, i32)>, bool);
+
+/// The lot line `segment` (member `mi`) written again as `parts` (none:
+/// it goes), its site's faces rebuilt and the parcels claimed again (see
+/// [`remove_lot_line_piece`]); `left` is the face a removed piece had on
+/// its left, which keeps a merged face. Returns the records of the parts.
+#[allow(clippy::too_many_arguments)]
+fn rebuild_lot_line(doc: &mut CadDocument, segment: Handle, site: Handle, container: Handle, members: Vec<Member>, parcels: Vec<u64>, line_style: u64, mut next: NextIds, mi: usize, parts: Vec<Part>, left: Option<i32>, attach: Option<f64>) -> Result<Vec<Handle>, DxfError> {
+    let old = arrangement_of(&members, next.outside)?;
+    let earlier = site_parcels(doc, &parcels)?;
+    let mut members = members;
+    let gone = members.remove(mi);
+    let old_edge = member_edge_ids(&next, members.len() + 1).get(mi).copied();
+    next.edge_ids.remove(mi);
+    let (layer, layer_handle) = match doc.get_entity(segment) {
+        Some(e) => (e.common().layer.clone(), e.common().layer_handle),
+        None => ("0".into(), None),
+    };
+    let mut records = Vec::new();
+    for (k, (path, elevations, ids, closed)) in parts.into_iter().enumerate() {
+        let handle = if k == 0 { segment } else { doc.allocate_handle() };
+        let points = path.len();
+        members.push(Member { handle: handle.value(), path, elevations, elevation_points: vec![false; points], kind: MemberKind::LotLine { closed }, ids, read: None });
+        records.push(handle);
+    }
+    let _ = gone;
+    let new = arrangement_of(&members, next.outside)?;
+    // Each parcel's part goes to the face its label lies in; a face two
+    // parts reach keeps the one on the piece's left, else the highest
+    // numbered parcel's.
+    let mut claim: Vec<Option<(usize, usize)>> = vec![None; new.faces.len()];
+    for (pi, p) in earlier.iter().enumerate() {
+        for (ei, e) in p.parts.iter().enumerate() {
+            let Some(f) = new.face_at(e.label, 0) else { continue };
+            let was = old.face_number(e.faces[0]).unwrap_or(0);
+            let slot = &mut claim[f as usize - 1];
+            let better = match *slot {
+                None => true,
+                Some((qi, qe)) => {
+                    let other = old.face_number(earlier[qi].parts[qe].faces[0]).unwrap_or(0);
+                    (Some(was) == left && Some(other) != left) || (Some(other) != left && Some(was) != left && p.number > earlier[qi].number)
+                }
+            };
+            if better {
+                *slot = Some((pi, ei));
+            }
+        }
+    }
+    let mut kept: Vec<SiteParcel> = Vec::new();
+    for (pi, p) in earlier.iter().enumerate() {
+        let mut parts = Vec::new();
+        for (ei, e) in p.parts.iter().enumerate() {
+            let Some(f) = claim.iter().position(|c| *c == Some((pi, ei))) else { continue };
+            let face = &new.faces[f];
+            let was = &old.faces[old.face_number(e.faces[0]).unwrap_or(1) as usize - 1];
+            let scale = 1e-9 * (1.0 + was.area());
+            let label = if (face.area() - was.area()).abs() <= scale { e.label } else { face.label };
+            parts.push(ParcelEntry { label, faces: vec![new.face_id(f as i32 + 1)] });
+        }
+        if parts.is_empty() {
+            doc.remove_entity(Handle::new(p.handle));
+        } else {
+            kept.push(SiteParcel { parts, common: p.common.clone(), ..*p });
+        }
+    }
+    // A face no parcel reaches (none in the measured cases) gets a parcel
+    // with the drawing's defaults, as a lot line closing it would.
+    let style = default_style_of(doc, KEY_PARCEL_STYLES).unwrap_or(kept.first().map_or(0, |p| p.style));
+    let label_style = PARCEL_AREA_LABELS.iter().find_map(|p| super::super::labels::default_label_style(doc, *p)).unwrap_or(0);
+    let mut number = earlier.iter().map(|p| p.number).max().unwrap_or(0);
+    for f in 1..new.faces.len() {
+        if claim[f].is_none() {
+            number += 1;
+            let common = EntityCommon { handle: doc.allocate_handle(), owner_handle: doc.header.model_space_block_handle, layer: layer.clone(), layer_handle, ..EntityCommon::default() };
+            kept.push(SiteParcel { handle: common.handle.value(), number, style, label_style, parts: vec![ParcelEntry { label: new.faces[f].label, faces: vec![new.face_id(f as i32 + 1)] }], common });
+        }
+    }
+    let owners = face_owners(&new, &kept);
+    let ids = member_edge_ids(&next, members.len());
+    // The line's attachment follows its first part with the angle given;
+    // without one, the line is fixed now.
+    let was = next.attachments.iter().position(|a| Some(a.edge) == old_edge);
+    match (was, attach, records.first()) {
+        (Some(k), Some(angle), Some(_)) => {
+            let edge = ids[members.len() - records.len()];
+            let a = &mut next.attachments[k];
+            a.edge = edge;
+            a.angle = angle;
+        }
+        (Some(k), _, _) => {
+            next.attachments.remove(k);
+        }
+        _ => {}
+    }
+    let arrangement = write_container(doc, container, site, &members, &owners, line_style, next)?;
+    for p in &kept {
+        rewrite_parcel(doc, site, p, &arrangement)?;
+    }
+    if records.is_empty() {
+        doc.remove_entity(segment);
+        return Ok(Vec::new());
+    }
+    let first = members.len() - records.len();
+    for (k, handle) in records.iter().enumerate() {
+        let common = match doc.get_entity(*handle) {
+            Some(e) => e.common().clone(),
+            None => EntityCommon { handle: *handle, owner_handle: doc.header.model_space_block_handle, layer: layer.clone(), layer_handle, ..EntityCommon::default() },
+        };
+        let graphic = common.graphic_data.clone();
+        write_lot_line(doc, common, ids[first + k], container, graphic)?;
+    }
+    Ok(records)
+}
+
+/// Writes the lot line `segment` again as `runs` (each its vertices with
+/// the bulge of the segment from each, and whether it closes), as the
+/// layout tools' Insert PI, Delete PI and Break Apart PI and the slide and
+/// swing line edits do: the first run keeps the record, each further run
+/// takes a new one on the line's layer; no runs removes the line. Points
+/// the line had keep their node ids; the site's faces are rebuilt and each
+/// parcel keeps the face its label lies in (see [`remove_lot_line_piece`]).
+/// An attached line stays attached with the angle `attach` gives (Slide
+/// Line - Edit, Swing Line - Edit), and turns fixed without it. Returns
+/// the records of the runs.
+pub fn set_lot_line(doc: &mut CadDocument, segment: Handle, runs: &[(Vec<(Vector2, f64)>, bool)], attach: Option<f64>) -> Result<Vec<Handle>, DxfError> {
+    let (_, site, _) = lot_line_site(doc, segment).ok_or_else(|| invalid("the record is not a lot line of a site"))?;
+    let (container, members, parcels, line_style, next) = members_of(doc, site)?;
+    let mi = members.iter().position(|m| m.handle == segment.value()).ok_or_else(|| invalid("the lot line is not a member of its site"))?;
+    let old = arrangement_of(&members, next.outside)?;
+    let node_ids = container_node_ids(&old, &members);
+    let id_at = |p: Vector2| old.nodes.iter().position(|(q, _)| crate::classes::civil::alignment::same_solved_point(*q, p)).map_or(0, |k| node_ids[k]);
+    let mut parts: Vec<Part> = Vec::new();
+    for (run, closed) in runs {
+        if run.len() < 2 {
+            continue;
+        }
+        let last = run.len() - 1;
+        let path: Vec<PathPoint> = run.iter().enumerate().map(|(k, (p, b))| (*p, (*b != 0.0 && (k < last || *closed)).then_some(*b))).collect();
+        let ids = run.iter().map(|(p, _)| (id_at(*p), 0)).collect();
+        parts.push((path, vec![0.0; run.len()], ids, *closed && run.len() >= 3));
+    }
+    rebuild_lot_line(doc, segment, site, container, members, parcels, line_style, next, mi, parts, None, attach)
+}
+
+/// The attachment of the lot line `segment`, when the layout tools'
+/// Slide Line, Swing Line or Free Form made it (see
+/// [`crate::classes::civil::LotLineAttachment`]); `None` for a fixed line.
+pub fn lot_line_attachment(doc: &CadDocument, segment: Handle) -> Option<crate::classes::civil::LotLineAttachment> {
+    let (container, _, edge) = lot_line_site(doc, segment)?;
+    object(doc, container)?.topology()?.attachments.into_iter().find(|a| a.edge == edge)
 }

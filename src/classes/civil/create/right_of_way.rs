@@ -218,7 +218,7 @@ pub fn add_right_of_way(doc: &mut CadDocument, parcels: &[Handle], row: &RightOf
         };
         let SiteGeometry { alignments, faces } = site_geometry(doc, site)?;
         let Some(ring) = faces.iter().find(|f| f.0 == parcel).map(|f| f.1.clone()) else { continue };
-        let options = LotLineOptions { parcel_layer: layer.map(str::to_string), parcel_style: style, area_label_style: label };
+        let options = LotLineOptions { parcel_layer: layer.map(str::to_string), parcel_style: style, area_label_style: label, attach: None };
         for path in &alignments {
             for side in [1.0, -1.0] {
                 for piece in row_lines(path, &ring, side * row.offset, side, row) {
