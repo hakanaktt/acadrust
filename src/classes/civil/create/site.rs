@@ -2568,17 +2568,15 @@ pub fn set_parcel_style_info(doc: &mut CadDocument, style: Handle, name: &str, d
     rename_node_child(doc, collection, style, name)
 }
 
-/// Adds a parcel style `name` to the collection of the parcel style
-/// `source`: a copy of it (its display, design and summary settings) with
+/// Adds a parcel style (or a marker style) `name` to the collection of the
+/// style `source`: a copy of it (its display, design and summary settings) with
 /// `description`, made by `created_by` and last changed by `user` at `now`
 /// (UTC seconds since 1970). Measured: Copy Current Selection names the
 /// copy "<name> [Copy]" and keeps the source's creator; Create New starts
 /// from the default style, made by the user, with no description.
 pub fn add_parcel_style(doc: &mut CadDocument, source: Handle, name: &str, description: &str, created_by: &str, user: &str, now: f64) -> Result<Handle, DxfError> {
-    // A marker style copied this way is not listed by the application
-    // (measured, even when the source is a copy the application made), so
-    // only parcel styles copy.
-    let (o, mut bits) = style_record(doc, source).filter(|(o, _)| o.dxf_name == "AECC_PARCEL_STYLE").ok_or_else(|| invalid("not a parcel style this crate copies"))?;
+    let (o, mut bits) = style_record(doc, source).ok_or_else(|| invalid("not a parcel style this crate copies"))?;
+    let dxf = o.dxf_name.clone();
     let collection = o.owner;
     if name.trim().is_empty() {
         return Err(invalid("a style needs a name"));
@@ -2607,10 +2605,12 @@ pub fn add_parcel_style(doc: &mut CadDocument, source: Handle, name: &str, descr
     let src_id = b.bit_long().ok_or_else(|| invalid("parcel style record cannot be read"))? as u32;
     let skip = b.pos - start;
     let node = read_node(doc, collection).ok_or_else(|| invalid("parcel style collection cannot be read"))?;
+    // A marker style's key is a text id (high bit set): the copy keeps
+    // the bit, or the application does not list it (measured).
     let range = src_id & 0xFFFF_0000;
-    let id = node.children.iter().map(|c| c.0 as u32).filter(|k| *k & 0xFFFF_0000 == range && *k & 0x8000_0000 == 0).max().unwrap_or(src_id & 0x7FFF_FFFF) + 1;
+    let id = node.children.iter().map(|c| c.0 as u32).filter(|k| *k & 0xFFFF_0000 == range).max().unwrap_or(src_id) + 1;
     let handle = doc.allocate_handle();
-    put_object(doc, "AECC_PARCEL_STYLE", handle, collection, reactors, |w| {
+    put_object(doc, &dxf, handle, collection, reactors, |w| {
         w.write_bit_long(id as i32);
         bits[skip..].iter().for_each(|b| w.write_bit(*b));
     }, Body { refs, strings })?;
