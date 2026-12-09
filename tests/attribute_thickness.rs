@@ -6,7 +6,7 @@ use acadrust::tables::BlockRecord;
 use acadrust::{
     CadDocument, DwgReader, DwgWriter, DxfReader, DxfVersion, DxfWriter, EntityType, Vector3,
 };
-use std::{collections::BTreeMap, io::Cursor};
+use std::{collections::BTreeMap, fmt::Write as _, io::Cursor};
 
 type Record = Vec<(i32, String)>;
 
@@ -91,7 +91,7 @@ fn source(multiline: bool) -> Vec<u8> {
             }
         }
         for (code, value) in record {
-            output.push_str(&format!("{code}\n{value}\n"));
+            writeln!(output, "{code}\n{value}").unwrap();
         }
     }
     output.into_bytes()

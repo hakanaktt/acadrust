@@ -1295,7 +1295,7 @@ mod tests {
         let mut s: String = [80, 0, 80, 80, 0, 7].into_iter().map(bl).collect();
         s += "010010";
         s += &"0".repeat(128);
-        s + &bl(80) + &bl(80) + &bl(0x04BE_0000) + &bl(3) + "000"
+        [s, bl(80), bl(80), bl(0x04BE_0000), bl(3), "000".into()].concat()
     }
 
     /// A label at `station` naming profile entity `entity`, dragged by
@@ -1307,43 +1307,71 @@ mod tests {
     /// A nested label: one key, the 2 bits, RC, BL, its key ids and its
     /// own nested labels; nested labels carry no overrides.
     fn nested(inner: &[String]) -> String {
-        let s = bl(1) + &bl(0x0200_D61D) + &bd(1.0) + "00" + &rc(1) + &bl(0x1001) + &bl(1) + &bl(0x0200_D61D);
-        s + &bl(inner.len() as u32) + &inner.concat()
+        let s = [
+            bl(1),
+            bl(0x0200_D61D),
+            bd(1.0),
+            "00".into(),
+            rc(1),
+            bl(0x1001),
+            bl(1),
+            bl(0x0200_D61D),
+        ]
+        .concat();
+        [s, bl(inner.len() as u32), inner.concat()].concat()
     }
 
     /// [`label`] holding the `inner` nested labels.
     fn nesting(station: f64, entity: u32, drag: Option<(f64, f64)>, inner: &[String]) -> String {
-        let mut s = bl(2) + &bl(STATION) + &bd(station) + &bl(0x0100_FC31) + &bl(entity);
-        s += &("00".to_string() + &rc(0) + &bl(0));
-        s += &(bl(1) + &bl(5));
-        s += &(bl(inner.len() as u32) + &inner.concat());
+        let mut s = [bl(2), bl(STATION), bd(station), bl(0x0100_FC31), bl(entity)].concat();
+        s += &["00".to_owned(), rc(0), bl(0)].concat();
+        s += &[bl(1), bl(5)].concat();
+        s += &[bl(inner.len() as u32), inner.concat()].concat();
         match drag {
             None => s += &bl(0),
             Some((x, y)) => {
-                s += &(bl(1) + &bl(1) + &bl(0) + &bl(0) + "00" + &rc(8));
-                s += &(rc(DRAGGED_OFFSET) + &rc(0xC0) + &rc(0x0C) + "0001001");
-                s += &(bd(x) + &bd(y) + &bd(0.0) + "010");
+                s += &[bl(1), bl(1), bl(0), bl(0), "00".into(), rc(8)].concat();
+                s += &[rc(DRAGGED_OFFSET), rc(0xC0), rc(0x0C), "0001001".into()].concat();
+                s += &[bd(x), bd(y), bd(0.0), "010".into()].concat();
             }
         }
         s
     }
 
     fn settings() -> String {
-        bl(0) + &bl(69) + &bl(1) + &bd(0.0) + &bd(0.0) + &bl(0) + &bd(0.025) + &bd(0.05)
+        [
+            bl(0),
+            bl(69),
+            bl(1),
+            bd(0.0),
+            bd(0.0),
+            bl(0),
+            bd(0.025),
+            bd(0.05),
+        ]
+        .concat()
     }
 
     fn close() -> String {
-        "0".to_string() + "00" + &raw(&0x04BEu16.to_le_bytes())
+        format!("000{}", raw(&0x04BEu16.to_le_bytes()))
     }
 
     fn record(labels: &[String], tail: &str) -> (Vec<u8>, usize) {
-        let s = header() + &bl(labels.len() as u32) + &labels.concat() + &settings() + tail + &close();
+        let s = [
+            header(),
+            bl(labels.len() as u32),
+            labels.concat(),
+            settings(),
+            tail.to_owned(),
+            close(),
+        ]
+        .concat();
         (bytes(&s), s.len())
     }
 
     #[test]
     fn station_group_reads_its_labels_stations() {
-        let tail = "000".to_string() + &bd(0.0) + &bd(60.0) + &bd(20.0);
+        let tail = ["000".to_owned(), bd(0.0), bd(60.0), bd(20.0)].concat();
         let (data, end) = record(&[label(20.0, 0, None), label(40.0, 0, None)], &tail);
         assert_eq!(group_stations(&data, 0, end), Some(vec![20.0, 40.0]));
         assert_eq!(stations(&data, 0, end), Some(vec![20.0, 40.0]));
@@ -1353,19 +1381,35 @@ mod tests {
 
     #[test]
     fn geometry_point_kinds_are_low_bytes() {
-        let tail = "000".to_string() + &bd(0.0) + &bd(60.0) + &bl(2) + &bl(0x0101) + &bl(3);
+        let tail = [
+            "000".to_owned(),
+            bd(0.0),
+            bd(60.0),
+            bl(2),
+            bl(0x0101),
+            bl(3),
+        ]
+        .concat();
         let (data, end) = record(&[label(0.0, 0, None)], &tail);
         assert_eq!(group_point_kinds(&data, 0, end), Some(vec![1, 3]));
     }
 
     #[test]
     fn single_labels_are_anchored_by_their_settings() {
-        let tail = bd(12.5) + &bd(-4.0) + "000";
+        let tail = [bd(12.5), bd(-4.0), "000".into()].concat();
         let (data, end) = record(&[label(5.0, 0, None)], &tail);
         let a = anchor(&data, 0, end, false).unwrap();
         assert_eq!((a.x, a.y), (12.5, -4.0));
         assert_eq!(anchor(&data, 0, end, true), None);
-        let tail = bd(1.0) + &bd(2.0) + "000" + &bl(80) + &bl(80) + &bl(0x04BE_0000);
+        let tail = [
+            bd(1.0),
+            bd(2.0),
+            "000".into(),
+            bl(80),
+            bl(80),
+            bl(0x04BE_0000),
+        ]
+        .concat();
         let (data, end) = record(&[label(5.0, 0, None)], &tail);
         let a = anchor(&data, 0, end, true).unwrap();
         assert_eq!((a.x, a.y), (1.0, 2.0));
@@ -1412,19 +1456,46 @@ mod tests {
 
     #[test]
     fn override_blocks_end_at_their_last_property() {
-        let prop = |id: u8, ty: &str, value: &str, last: bool| rc(id) + &rc(0xC0) + &rc(0x0C) + ty + value + if last { "010" } else { "000" };
-        let text: String = "<[1]>".encode_utf16().flat_map(|u| u.to_le_bytes()).map(rc).collect();
-        let mut s = bl(1) + &bl(STATION) + &bd(10.0) + "00" + &rc(1) + &bl(0x1003) + &bl(0) + &bl(0);
+        let prop = |id: u8, ty: &str, value: &str, last: bool| {
+            format!(
+                "{}{}{}{ty}{value}{}",
+                rc(id),
+                rc(0xC0),
+                rc(0x0C),
+                if last { "010" } else { "000" }
+            )
+        };
+        let text: String = "<[1]>"
+            .encode_utf16()
+            .flat_map(|u| u.to_le_bytes())
+            .map(rc)
+            .collect();
+        let mut s = [
+            bl(1),
+            bl(STATION),
+            bd(10.0),
+            "00".into(),
+            rc(1),
+            bl(0x1003),
+            bl(0),
+            bl(0),
+        ]
+        .concat();
         // One override of two blocks: a reset flag and the drag (RC 16
         // over three properties, as one application drawing holds), then
         // a text override.
-        s += &(bl(1) + &bl(2));
-        s += &(bl(0) + &bl(0) + "00" + &rc(16));
+        s += &[bl(1), bl(2)].concat();
+        s += &[bl(0), bl(0), "00".into(), rc(16)].concat();
         s += &prop(0x5A, "0011001", &bl(1), false);
         s += &prop(0x04, "0000011", &rc(0), false);
-        s += &prop(DRAGGED_OFFSET, "0001001", &(bd(4.0) + &bd(-1.0) + &bd(0.0)), true);
-        s += &(bl(0) + &bl(0) + "00" + &rc(8));
-        s += &prop(0x2C, "0011000", &(bl(10) + &text), true);
+        s += &prop(
+            DRAGGED_OFFSET,
+            "0001001",
+            &[bd(4.0), bd(-1.0), bd(0.0)].concat(),
+            true,
+        );
+        s += &[bl(0), bl(0), "00".into(), rc(8)].concat();
+        s += &prop(0x2C, "0011000", &[bl(10), text].concat(), true);
         let (data, end) = record(&[s], "");
         assert_eq!(stations(&data, 0, end), Some(vec![10.0]));
         let d = dragged_offset(&data, 0, end).unwrap().unwrap();
@@ -1435,9 +1506,27 @@ mod tests {
     fn settings_hold_the_dimension_anchor_weeding_and_stagger() {
         // BL 69, BL 2 (below), BD 0.0625, BD weeding 12.5, BL stagger 2,
         // BD, BD; then a station group's range and increment.
-        let settings = bl(0) + &bl(69) + &bl(2) + &bd(0.0625) + &bd(12.5) + &bl(2) + &bd(0.025) + &bd(0.005);
-        let tail = "000".to_string() + &bd(0.0) + &bd(60.0) + &bd(20.0);
-        let s = header() + &bl(1) + &label(20.0, 0, None) + &settings + &tail + &close();
+        let settings = [
+            bl(0),
+            bl(69),
+            bl(2),
+            bd(0.0625),
+            bd(12.5),
+            bl(2),
+            bd(0.025),
+            bd(0.005),
+        ]
+        .concat();
+        let tail = ["000".to_owned(), bd(0.0), bd(60.0), bd(20.0)].concat();
+        let s = [
+            header(),
+            bl(1),
+            label(20.0, 0, None),
+            settings,
+            tail,
+            close(),
+        ]
+        .concat();
         let data = bytes(&s);
         assert_eq!(dimension_anchor(&data, 0, s.len()), Some(LabelDimensionAnchor { option: 2, value: 0.0625 }));
         assert_eq!(group_stations(&data, 0, s.len()), Some(vec![20.0]));
@@ -1446,33 +1535,87 @@ mod tests {
     #[test]
     fn a_128_bit_key_is_read_past() {
         // Sectional data band labels open with keys of type 0x15.
-        let mut s = bl(3) + &bl(0x1501_7822) + &"0".repeat(128) + &bl(0x0F01_7824) + &bl(STATION) + &bd(329.5);
-        s += &("00".to_string() + &rc(1) + &bl(0x9001) + &bl(0) + &bl(0) + &bl(0));
+        let mut s = [
+            bl(3),
+            bl(0x1501_7822),
+            "0".repeat(128),
+            bl(0x0F01_7824),
+            bl(STATION),
+            bd(329.5),
+        ]
+        .concat();
+        s += &["00".to_owned(), rc(1), bl(0x9001), bl(0), bl(0), bl(0)].concat();
         let (data, end) = record(&[s], "");
         assert_eq!(stations(&data, 0, end), Some(vec![329.5]));
     }
 
     #[test]
     fn general_head_reads_visibility_and_anchor_point() {
-        let s = "0100".to_string() + "10000000" + "1011" + &"0".repeat(20) + "1000";
+        let s = [
+            "0100".to_owned(),
+            "10000000".into(),
+            "1011".into(),
+            "0".repeat(20),
+            "1000".into(),
+        ]
+        .concat();
         let data = bytes(&s);
         let mut bits = Bits::new(&data, 0, s.len());
         assert_eq!(general_head(&mut bits), Some((true, 0b1011)));
         assert_eq!(bits.bits_value(4), Some(0b1000));
-        let s = "0000".to_string() + "00000000" + &"1".repeat(32) + "0010" + &"0".repeat(20);
+        let s = [
+            "0000".to_owned(),
+            "00000000".into(),
+            "1".repeat(32),
+            "0010".into(),
+            "0".repeat(20),
+        ]
+        .concat();
         let data = bytes(&s);
         assert_eq!(general_head(&mut Bits::new(&data, 0, s.len())), Some((false, 0b0010)));
     }
 
     #[test]
     fn offsets_follow_the_readable_bias() {
-        let head = "0100".to_string() + "10000000" + "0000" + &"0".repeat(20) + "1000";
-        let block = "0".to_string() + &bd(0.125) + &bd(0.0) + &bd(-0.0625) + &bd(0.0) + "0" + &bd(0.03125);
-        let normal = head.clone() + &bl(0).repeat(3) + &bl(1) + &bl(0) + &bl(0) + &block;
+        let head = [
+            "0100".to_owned(),
+            "10000000".into(),
+            "0000".into(),
+            "0".repeat(20),
+            "1000".into(),
+        ]
+        .concat();
+        let block = [
+            "0".to_owned(),
+            bd(0.125),
+            bd(0.0),
+            bd(-0.0625),
+            bd(0.0),
+            "0".into(),
+            bd(0.03125),
+        ]
+        .concat();
+        let normal = [
+            head.clone(),
+            bl(0).repeat(3),
+            bl(1),
+            bl(0),
+            bl(0),
+            block.clone(),
+        ]
+        .concat();
         let data = bytes(&normal);
         assert_eq!(general_offsets(&data, 0, normal.len()), Some((0.125, -0.0625, 0.03125, normal.len())));
         // A dragged-state copy writes its readable bias in full.
-        let turned = head + &bl(0).repeat(3) + &bl(1) + &bl(1) + &bd(1.919_862_177_193_762_5) + &block;
+        let turned = [
+            head,
+            bl(0).repeat(3),
+            bl(1),
+            bl(1),
+            bd(1.919_862_177_193_762_5),
+            block,
+        ]
+        .concat();
         let data = bytes(&turned);
         assert_eq!(general_offsets(&data, 0, turned.len()), Some((0.125, -0.0625, 0.03125, turned.len())));
     }
@@ -1480,10 +1623,10 @@ mod tests {
     #[test]
     fn content_is_a_terminated_utf16_string() {
         let units: String = "A\nb\0".encode_utf16().flat_map(|u| u.to_le_bytes()).map(rc).collect();
-        let s = bl(8) + &units;
+        let s = [bl(8), units].concat();
         let data = bytes(&s);
         assert_eq!(content(&data, 0, s.len()), Some(("A\nb".to_string(), s.len())));
-        let s = bl(2) + &rc(b'x') + &rc(0);
+        let s = [bl(2), rc(b'x'), rc(0)].concat();
         assert_eq!(content(&bytes(&s), 0, s.len()), None);
     }
 

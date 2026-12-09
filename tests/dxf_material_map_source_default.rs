@@ -87,13 +87,12 @@ fn a_written_map_source_is_kept() {
 
 #[test]
 fn a_map_file_name_without_a_source_survives_saving_as_dwg() {
-    let doc = read_dxf(&dxf_with_material("  3\nC:\\Textures\\tiles.png\n"));
+    let mut doc = read_dxf(&dxf_with_material("  3\nC:\\Textures\\tiles.png\n"));
     assert_eq!(
         material(&doc, "Tiles").diffuse_map.file_name,
         "C:\\Textures\\tiles.png"
     );
 
-    let mut doc = doc;
     doc.version = DxfVersion::AC1032;
     let bytes = DwgWriter::write_to_vec(&doc).unwrap();
     let back = DwgReader::from_stream(Cursor::new(bytes)).read().unwrap();

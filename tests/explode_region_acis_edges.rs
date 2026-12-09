@@ -9,6 +9,7 @@
 use acadrust::entities::acis::{SabWriter, SatDocument};
 use acadrust::entities::{AcisData, EntityType, Region};
 use acadrust::types::Vector3;
+use std::fmt::Write as _;
 
 /// One edge of the loop: its start point (the end is the next edge's start),
 /// its parameter range on the curve and the curve record without its index.
@@ -61,7 +62,7 @@ fn region_sat(shift: [f64; 2], edges: &[EdgeSpec]) -> String {
         "700 0 1 0\n@8 acadrust @8 ACIS 7.0 @24 Thu Jan 01 00:00:00 2026\n1e-06 9.9999999999999995e-07\n",
     );
     for (i, record) in records.iter().enumerate() {
-        text.push_str(&format!("-{i} {record} #\n"));
+        writeln!(text, "-{i} {record} #").unwrap();
     }
     text.push_str("End-of-ACIS-data\n");
     text

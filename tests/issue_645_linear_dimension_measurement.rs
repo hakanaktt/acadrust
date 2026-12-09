@@ -9,6 +9,7 @@ use acadrust::entities::{Dimension, DimensionLinear};
 use acadrust::io::dxf::DxfReader;
 use acadrust::types::Vector3;
 use acadrust::EntityType;
+use std::fmt::Write as _;
 use std::io::Cursor;
 
 /// A minimal AC1015 DXF holding one rotated DIMENSION as AutoCAD writes it:
@@ -23,15 +24,17 @@ fn rotated_dimension_dxf(angle: Option<f64>, measurement: Option<f64>, normal_z:
          10\n40.0\n20\n80.0\n30\n0.0\n11\n70.0\n21\n80.0\n31\n0.0\n70\n32\n",
     );
     if let Some(m) = measurement {
-        s.push_str(&format!("42\n{m}\n"));
+        writeln!(s, "42\n{m}").unwrap();
     }
-    s.push_str(&format!(
+    write!(
+        s,
         "3\nStandard\n210\n0.0\n220\n0.0\n230\n{normal_z}\n\
          100\nAcDbAlignedDimension\n\
          13\n100.0\n23\n50.0\n33\n0.0\n14\n40.0\n24\n10.0\n34\n0.0\n"
-    ));
+    )
+    .unwrap();
     if let Some(a) = angle {
-        s.push_str(&format!("50\n{a}\n"));
+        writeln!(s, "50\n{a}").unwrap();
     }
     s.push_str("100\nAcDbRotatedDimension\n0\nENDSEC\n0\nEOF\n");
     s

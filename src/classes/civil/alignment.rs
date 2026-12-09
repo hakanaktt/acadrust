@@ -4673,6 +4673,7 @@ pub(super) fn superelevation_view(strings: &[String], refs: &[(u64, u8)]) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fmt::Write as _;
 
     #[test]
     fn reads_and_places_elements_floating_on_the_next_one() {
@@ -4911,7 +4912,7 @@ mod tests {
         let bl = |v: i32| match v {
             0 => "10".to_string(),
             -1 => format!("00{}", "1".repeat(32)),
-            v => format!("01{:08b}", v),
+            _ => format!("01{:08b}", v),
         };
         let node = format!("{}{}{}{}", bl(2), bl(-1), bl(2), bl(-1));
         let bd50 = format!("00{}", 50.0f64.to_le_bytes().iter().map(|b| format!("{b:08b}")).collect::<String>());
@@ -4944,7 +4945,7 @@ mod tests {
         let bl = |v: i32| match v {
             0 => "10".to_string(),
             -1 => format!("00{}", "1".repeat(32)),
-            v => format!("01{:08b}", v),
+            _ => format!("01{:08b}", v),
         };
         let bd = |v: f64| format!("00{}", v.to_le_bytes().iter().map(|b| format!("{b:08b}")).collect::<String>());
         let entry = |kind: i32, fields: &[i32]| {
@@ -5070,14 +5071,27 @@ mod tests {
         let bl = |v: i32| match v {
             0 => "10".to_string(),
             -1 => format!("00{}", "1".repeat(32)),
-            v => format!("01{:08b}", v),
+            _ => format!("01{:08b}", v),
         };
         let bd = |v: f64| format!("00{}", v.to_le_bytes().iter().map(|b| format!("{b:08b}")).collect::<String>());
         let node = format!("{}{}{}{}", bl(3), bl(-1), bl(3), bl(-1));
         let station = |kind: i32, offset: f64, region: f64, slopes: &[f64]| {
             let mut s = format!("{}{}{}{}0{node}{}", bl(3), bl(kind), bd(offset), bd(region), bl(slopes.len() as i32));
             for (side, inside, lane, slope) in [(1, 0, 1, slopes[0]), (2, 0, 1, slopes[1])] {
-                s += &format!("{}{}{}{}{}{}{}0{node}{}{}", bl(side), bl(inside), bl(lane), bl(3), bl(kind), bd(offset), bd(region), bd(0.0), bd(slope));
+                write!(
+                    s,
+                    "{}{}{}{}{}{}{}0{node}{}{}",
+                    bl(side),
+                    bl(inside),
+                    bl(lane),
+                    bl(3),
+                    bl(kind),
+                    bd(offset),
+                    bd(region),
+                    bd(0.0),
+                    bd(slope)
+                )
+                .unwrap();
             }
             s
         };
@@ -5118,7 +5132,7 @@ mod tests {
         let bl = |v: i32| match v {
             0 => "10".to_string(),
             -1 => format!("00{}", "1".repeat(32)),
-            v => format!("01{:08b}", v),
+            _ => format!("01{:08b}", v),
         };
         let bd = |v: f64| format!("00{}", v.to_le_bytes().iter().map(|b| format!("{b:08b}")).collect::<String>());
         let node = format!("{}{}{}{}", bl(3), bl(-1), bl(3), bl(-1));
@@ -5148,7 +5162,7 @@ mod tests {
         // BL 0x06034486 (00 + four bytes, low first), then two RD.
         let mut bits = String::from("00");
         for b in 0x0603_4486u32.to_le_bytes().iter().chain(1.5f64.to_le_bytes().iter()).chain((-2.25f64).to_le_bytes().iter()) {
-            bits += &format!("{b:08b}");
+            write!(bits, "{b:08b}").unwrap();
         }
         let data: Vec<u8> = bits.as_bytes().chunks(8).map(|c| c.iter().fold(0u8, |v, d| v << 1 | u8::from(*d == b'1'))).collect();
         let mut b = Bits::new(&data, 0, bits.len());

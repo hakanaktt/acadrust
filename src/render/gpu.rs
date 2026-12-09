@@ -1213,7 +1213,7 @@ pub async fn render_rgba_with(
     {
         let (sender, receiver) = std::sync::mpsc::channel();
         slice.map_async(wgpu::MapMode::Read, move |result| {
-            sender.send(result).ok();
+            _ = sender.send(result);
         });
         device
             .poll(wgpu::PollType::wait_indefinitely())

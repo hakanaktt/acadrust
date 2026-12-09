@@ -32,6 +32,7 @@ use self::header::{
     EXTRA_ENTITIES_END,
 };
 use self::traversal::{reassemble_sections, SectionRecords};
+use std::fmt::Write as _;
 
 fn section_records(
     data: &[u8],
@@ -185,7 +186,7 @@ fn table_section_to_dxf(
         } else {
             crate::io::dwg::r12::header::TABLE_NAMES[index]
         });
-        out.push_str(&format!("\n5\n{:X}", handles.control(index)));
+        write!(out, "\n5\n{:X}", handles.control(index)).unwrap();
         out.push_str("\n70\n");
         out.push_str(&rows.len().to_string());
         out.push('\n');

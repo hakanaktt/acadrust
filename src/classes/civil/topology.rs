@@ -968,7 +968,7 @@ pub(crate) mod tests {
                     self.code(1);
                     self.raw(&[v as u8]);
                 }
-                v => {
+                _ => {
                     self.code(0);
                     self.raw(&v.to_le_bytes());
                 }

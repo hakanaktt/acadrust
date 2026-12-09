@@ -78,14 +78,12 @@ fn read_triangle<R: Read>(reader: &mut R) -> Result<StlTriangle> {
 
     // Some STL writers encode colour in the attribute field (VisCAM / SolidView).
     // Bit 15 set → bits 0-4 = blue, 5-9 = green, 10-14 = red (5-bit each).
-    let color = if attribute & 0x8000 != 0 {
+    let color = (attribute & 0x8000 != 0).then(|| {
         let b = ((attribute & 0x001F) as f32 / 31.0 * 255.0) as u8;
         let g = (((attribute >> 5) & 0x001F) as f32 / 31.0 * 255.0) as u8;
         let r = (((attribute >> 10) & 0x001F) as f32 / 31.0 * 255.0) as u8;
-        Some((r, g, b))
-    } else {
-        None
-    };
+        (r, g, b)
+    });
 
     Ok(StlTriangle {
         normal,

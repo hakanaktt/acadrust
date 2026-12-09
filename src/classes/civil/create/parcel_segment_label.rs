@@ -188,19 +188,20 @@ mod tests {
     use crate::classes::civil::SegmentLabelKind;
     use crate::io::dwg::{dwg_stream_readers::object_reader::DwgObjectReader, DwgReader, DwgWriter};
     use crate::types::{DxfVersion, Vector2};
+    use std::fmt::Write as _;
 
     /// The class body's opening: the family head's six bit-coded words.
     fn head_bits() -> String {
         let bl = |v: u32, s: &mut String| match v {
             0 => s.push_str("10"),
-            v if v < 256 => {
+            _ if v < 256 => {
                 s.push_str("01");
-                s.push_str(&format!("{v:08b}"));
+                write!(s, "{v:08b}").unwrap();
             }
-            v => {
+            _ => {
                 s.push_str("00");
                 for b in v.to_le_bytes() {
-                    s.push_str(&format!("{b:08b}"));
+                    write!(s, "{b:08b}").unwrap();
                 }
             }
         };
@@ -219,7 +220,7 @@ mod tests {
     /// The body's expected bit string (the write order of [`body`], as bits).
     fn expected_body(ratio: f64, x: f64, y: f64) -> String {
         let mut s = head_bits();
-        s.push_str(&format!("01{STATE:08b}"));
+        write!(s, "01{STATE:08b}").unwrap();
         s.push_str(&"0".repeat(127));
         s.push_str(CONST_ANCHOR_TAIL);
         for (i, value) in [ratio, x, y].into_iter().enumerate() {
@@ -228,7 +229,7 @@ mod tests {
             }
             s.push_str("00");
             for b in value.to_le_bytes() {
-                s.push_str(&format!("{b:08b}"));
+                write!(s, "{b:08b}").unwrap();
             }
         }
         s.push_str(CONST_TAIL);
@@ -403,7 +404,7 @@ mod tests {
         let raw_bd = |value: f64| {
             let mut s = String::from("00");
             for b in value.to_le_bytes() {
-                s.push_str(&format!("{b:08b}"));
+                write!(s, "{b:08b}").unwrap();
             }
             s
         };

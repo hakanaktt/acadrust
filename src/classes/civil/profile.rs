@@ -1150,7 +1150,7 @@ fn solve(owned: &[Record]) -> Option<Vec<Segment>> {
                     CurveDef::ParabolaRadius(r) => Form::Parabola(r * (g2 - g1).abs()),
                     CurveDef::ParabolaThrough(p) => Form::Parabola(parabola_length_through(a1, g1, g2, p)?),
                     CurveDef::Asymmetric(l1, l2) => Form::Asymmetric(l1, l2),
-                    def => {
+                    _ => {
                         let (center, radius) = placed_circle(a1, g1, g2, def)?;
                         Form::Circle { center, radius }
                     }

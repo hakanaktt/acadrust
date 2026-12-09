@@ -12,10 +12,10 @@ pub enum SourceFormat {
 }
 
 impl std::fmt::Display for SourceFormat {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Dwg => formatter.write_str("DWG"),
-            Self::Dxf => formatter.write_str("DXF"),
+            Self::Dwg => f.write_str("DWG"),
+            Self::Dxf => f.write_str("DXF"),
         }
     }
 }
@@ -33,15 +33,15 @@ pub enum ReadStage {
 }
 
 impl std::fmt::Display for ReadStage {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::FileHeader => formatter.write_str("file-header"),
-            Self::Classes => formatter.write_str("classes"),
-            Self::Header => formatter.write_str("header"),
-            Self::Handles => formatter.write_str("handles"),
-            Self::Objects => formatter.write_str("objects"),
-            Self::RecordStream => formatter.write_str("record-stream"),
-            Self::Section => formatter.write_str("section"),
+            Self::FileHeader => f.write_str("file-header"),
+            Self::Classes => f.write_str("classes"),
+            Self::Header => f.write_str("header"),
+            Self::Handles => f.write_str("handles"),
+            Self::Objects => f.write_str("objects"),
+            Self::RecordStream => f.write_str("record-stream"),
+            Self::Section => f.write_str("section"),
         }
     }
 }

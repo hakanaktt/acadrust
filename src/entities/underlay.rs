@@ -345,13 +345,8 @@ impl Underlay {
 
     /// Returns the uniform scale if all scales are equal.
     pub fn uniform_scale(&self) -> Option<f64> {
-        if (self.x_scale - self.y_scale).abs() < 1e-10
-            && (self.y_scale - self.z_scale).abs() < 1e-10
-        {
-            Some(self.x_scale)
-        } else {
-            None
-        }
+        ((self.x_scale - self.y_scale).abs() < 1e-10 && (self.y_scale - self.z_scale).abs() < 1e-10)
+            .then_some(self.x_scale)
     }
 
     /// Sets the rotation in degrees.

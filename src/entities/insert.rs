@@ -254,11 +254,7 @@ impl Insert {
 
     /// Get the uniform scale factor (if uniform)
     pub fn uniform_scale(&self) -> Option<f64> {
-        if self.has_uniform_scale() {
-            Some(self.x_scale)
-        } else {
-            None
-        }
+        self.has_uniform_scale().then_some(self.x_scale)
     }
 
     /// Return the DXF subclass marker name.

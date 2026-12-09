@@ -1136,12 +1136,11 @@ fn write_glb(primitives: &[Primitive], report: &ExportReport) -> Vec<u8> {
 
 /// The GLB container: header, JSON chunk padded with spaces, and a BIN chunk
 /// padded with zeros when there is binary data.
-fn glb_container(root: &Value, bin: Vec<u8>) -> Vec<u8> {
+fn glb_container(root: &Value, mut bin: Vec<u8>) -> Vec<u8> {
     let mut json_bytes = serde_json::to_vec(root).expect("glTF JSON is always serializable");
     while json_bytes.len() % 4 != 0 {
         json_bytes.push(b' ');
     }
-    let mut bin = bin;
     while bin.len() % 4 != 0 {
         bin.push(0);
     }

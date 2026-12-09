@@ -523,6 +523,7 @@ pub(super) fn general_body(data: &[u8], start: usize, end: usize) -> Option<Gene
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fmt::Write as _;
 
     /// The class stream opening shared by the three families: the head,
     /// the schema word, and a one-byte state word.
@@ -530,18 +531,18 @@ mod tests {
         let mut bits = String::new();
         let bl = |v: u32, bits: &mut String| match v {
             0 => bits.push_str("10"),
-            v if v < 256 => bits.push_str(&format!("01{v:08b}")),
-            v => {
+            _ if v < 256 => write!(bits, "01{v:08b}").unwrap(),
+            _ => {
                 bits.push_str("00");
                 for b in v.to_le_bytes() {
-                    bits.push_str(&format!("{b:08b}"));
+                    write!(bits, "{b:08b}").unwrap();
                 }
             }
         };
         for v in [80, 0, 80, 80, 0, super::super::parcel_segments::SCHEMA] {
             bl(v, &mut bits);
         }
-        bits.push_str(&format!("01{state:08b}"));
+        write!(bits, "01{state:08b}").unwrap();
         while bits.len() % 8 != 0 {
             bits.push('0');
         }
@@ -630,7 +631,7 @@ mod tests {
         for v in [80u32, 0, 80, 80, 0, 0x1002_0004] {
             bits.push_str("00");
             for b in v.to_le_bytes() {
-                bits.push_str(&format!("{b:08b}"));
+                write!(bits, "{b:08b}").unwrap();
             }
         }
         while bits.len() % 8 != 0 {
@@ -660,11 +661,11 @@ mod tests {
         let mut bits = String::new();
         let bl = |v: u32, bits: &mut String| match v {
             0 => bits.push_str("10"),
-            v if v < 256 => bits.push_str(&format!("01{v:08b}")),
-            v => {
+            _ if v < 256 => write!(bits, "01{v:08b}").unwrap(),
+            _ => {
                 bits.push_str("00");
                 for b in v.to_le_bytes() {
-                    bits.push_str(&format!("{b:08b}"));
+                    write!(bits, "{b:08b}").unwrap();
                 }
             }
         };
@@ -673,7 +674,7 @@ mod tests {
         }
         bits.push_str("00");
         for b in 0x64u16.to_le_bytes() {
-            bits.push_str(&format!("{b:08b}"));
+            write!(bits, "{b:08b}").unwrap();
         }
         while bits.len() % 8 != 0 {
             bits.push('0');
@@ -704,30 +705,30 @@ mod tests {
         let mut bits = String::new();
         let bl = |v: u32, bits: &mut String| match v {
             0 => bits.push_str("10"),
-            v if v < 256 => bits.push_str(&format!("01{v:08b}")),
-            v => {
+            _ if v < 256 => write!(bits, "01{v:08b}").unwrap(),
+            _ => {
                 bits.push_str("00");
                 for b in v.to_le_bytes() {
-                    bits.push_str(&format!("{b:08b}"));
+                    write!(bits, "{b:08b}").unwrap();
                 }
             }
         };
         for v in [80, 0, 80, 80, 0, super::super::parcel_segments::SCHEMA] {
             bl(v, &mut bits);
         }
-        bits.push_str(&format!("01{:08b}", 0x20u8));
+        write!(bits, "01{:08b}", 0x20u8).unwrap();
         let bd = |v: f64, bits: &mut String| {
             bits.push_str("00");
             for b in v.to_le_bytes() {
-                bits.push_str(&format!("{b:08b}"));
+                write!(bits, "{b:08b}").unwrap();
             }
         };
         bits.push_str(&"0".repeat(269));
         bd(12.45, &mut bits);
         bits.push_str(&"0".repeat(81));
-        bits.push_str(&format!("{:08b}", 0x02u8));
+        write!(bits, "{:08b}", 0x02u8).unwrap();
         bits.push_str(&"0".repeat(64));
-        bits.push_str(&format!("{:08b}", 0x05u8));
+        write!(bits, "{:08b}", 0x05u8).unwrap();
         bits.push_str(&"0".repeat(27));
         bd(1.0 / 12.0, &mut bits);
         bd(1.0 / 6.0, &mut bits);

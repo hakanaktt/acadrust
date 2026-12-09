@@ -118,6 +118,19 @@ unimplemented = "deny"
 lossy_float_literal = "deny"
 # Evaluation order a reader cannot see.
 mixed_read_write_in_expression = "deny"
+# `cond.then_some(x)` says what `if cond { Some(x) } else { None }` spells out.
+if_then_some_else_none = "deny"
+# String building that allocates a temporary, or reads as arithmetic.
+format_push_string = "deny"
+string_add = "deny"
+# A `Result` dropped through `.ok()` hides that it was ignored.
+unused_result_ok = "deny"
+# A comparison with a float constant that rounding can make false.
+float_cmp_const = "deny"
+# A trait method whose parameters do not keep the trait's names.
+renamed_function_params = "deny"
+# `let x = x;` rebinds a name to itself.
+shadow_same = "deny"
 # Leaks and misused types.
 empty_drop = "deny"
 mem_forget = "deny"

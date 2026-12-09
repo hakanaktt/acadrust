@@ -1126,10 +1126,10 @@ mod tests {
     /// The empty-surface shell of the tutorials' Surface-2.dwg ("EG"): the
     /// four bounding corners at the drawing extremes, no triangles.
     fn empty_shell() -> String {
-        let max = "1".repeat(48) + "11101111 01111111"; // RD f64::MAX (0x7FEF_FFFF_FFFF_FFFF)
+        let max = format!("{}11101111 01111111", "1".repeat(48)); // RD f64::MAX (0x7FEF_FFFF_FFFF_FFFF)
         let corner = |i: &str| match i {
             "0" => "10".to_string(),
-            i => format!("01 {:08b}", i.parse::<u8>().unwrap()),
+            _ => format!("01 {:08b}", i.parse::<u8>().unwrap()),
         };
         let vertex = format!("01000000 00000000 00000000 00000000 {} {max} {max} {max}", "1".repeat(32));
         format!(
@@ -1283,7 +1283,10 @@ mod tests {
         // BL 17, BL 9, BL 16, GUID, BL 0, BD 1.5; BL 40, BL 9, BL 16, GUID,
         // BL 0, BL 1; then BL 41, BL 9, BL 16.
         let guid = "0".repeat(128);
-        let raise = format!("0100010001 0100001001 0100010000 {guid} 10 00{}", "0".repeat(48) + "1111100000111111");
+        let raise = format!(
+            "0100010001 0100001001 0100010000 {guid} 10 00{}1111100000111111",
+            "0".repeat(48)
+        );
         let kind_40 = format!("0100101000 0100001001 0100010000 {guid} 10 0100000001");
         let b = bits_of(&format!("{raise} {kind_40} 0100101001 0100001001 0100010000 {guid} 10 {}", "0".repeat(16)));
         let mut bits = Bits::new(&b, 0, b.len() * 8);

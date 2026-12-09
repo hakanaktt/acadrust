@@ -379,10 +379,16 @@ mod tests {
         assert!(eval("\"open", &v).is_err());
         // nesting beyond the depth limit refuses instead of overflowing
         assert!(eval(&format!("{}1{}", "(".repeat(65), ")".repeat(65)), &v).is_err());
-        assert!(eval(&("-".repeat(65) + "1"), &v).is_err());
+        assert!(eval(&format!("{}1", "-".repeat(65)), &v).is_err());
         // a depth the limit allows still evaluates (N parens nest the
         // innermost expression at level N + 1)
-        assert_eq!(eval(&format!("{}1{}", "(".repeat(31), ")".repeat(31)), &v).unwrap(), Value::Number(1.0));
-        assert_eq!(eval(&("-".repeat(61) + "1"), &v).unwrap(), Value::Number(-1.0));
+        assert_eq!(
+            eval(&format!("{}1{}", "(".repeat(31), ")".repeat(31)), &v).unwrap(),
+            Value::Number(1.0)
+        );
+        assert_eq!(
+            eval(&format!("{}1", "-".repeat(61)), &v).unwrap(),
+            Value::Number(-1.0)
+        );
     }
 }

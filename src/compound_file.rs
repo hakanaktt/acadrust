@@ -772,8 +772,8 @@ fn property_code_page(value: &CompoundPropertyValue) -> Option<u16> {
     }
 }
 
-fn apply_property_code_page(value: &mut CompoundPropertyValue, code_page: u16) {
-    match value {
+fn apply_property_code_page(property: &mut CompoundPropertyValue, code_page: u16) {
+    match property {
         CompoundPropertyValue::AnsiString {
             value,
             code_page: current_code_page,
@@ -995,8 +995,8 @@ fn encode_property(value: &CompoundPropertyValue) -> Vec<u8> {
     output
 }
 
-fn encode_scalar(value: &CompoundPropertyValue) -> (u32, Vec<u8>) {
-    match value {
+fn encode_scalar(property: &CompoundPropertyValue) -> (u32, Vec<u8>) {
+    match property {
         CompoundPropertyValue::Empty => (0, Vec::new()),
         CompoundPropertyValue::Null => (1, Vec::new()),
         CompoundPropertyValue::I16(value) => (2, value.to_le_bytes().to_vec()),

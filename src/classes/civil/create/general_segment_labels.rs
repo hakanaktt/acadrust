@@ -626,8 +626,7 @@ mod tests {
 
     #[test]
     fn a_written_label_survives_a_file_round_trip() {
-        let (doc, target, style, alt_style) = stage();
-        let mut doc = doc;
+        let (mut doc, target, style, alt_style) = stage();
         let h = add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Ratio(0.25), ANCHORS, style, alt_style, None, &synthetic_scaffold()).unwrap();
         let before = class_stream(&doc, h);
         let path = std::env::temp_dir().join(format!("civil-general-segment-label-{}.dwg", std::process::id()));
@@ -762,8 +761,7 @@ mod tests {
 
     #[test]
     fn a_figure_form_label_survives_a_file_round_trip() {
-        let (doc, target, style, alt_style) = stage();
-        let mut doc = doc;
+        let (mut doc, target, style, alt_style) = stage();
         let h = add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Ratio(2.25), ANCHORS, style, alt_style, None, &synthetic_figure_scaffold()).unwrap();
         let before = class_stream(&doc, h);
         let path = std::env::temp_dir().join(format!("civil-general-segment-label-figure-{}.dwg", std::process::id()));

@@ -143,7 +143,7 @@ fn imagedef_reactor_group_from_dxf_is_written_back() {
         "}",
     ];
     lines.splice(start + 4..start + 4, group);
-    let source = lines.join("\n") + "\n";
+    let source = format!("{}\n", lines.join("\n"));
     let expected = vec![reactor_hex.clone()];
     assert_eq!(dxf_imagedef_reactors(&source, def), expected);
 

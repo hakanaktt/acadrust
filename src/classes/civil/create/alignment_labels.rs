@@ -1047,11 +1047,16 @@ mod tests {
         let group = align2_minor();
         let hs = add_alignment_label_group(&mut doc, al, style, None, &align2_station()).unwrap();
         let h = add_alignment_label_group(&mut doc, al, style, None, &group).unwrap();
-        let back = roundtrip(&doc, "update_qualify");
+        let mut back = roundtrip(&doc, "update_qualify");
         let (record, start, end) = entity(&back, h).label_group_record_at().unwrap();
         let before = entity(&back, h).raw_dwg_data.clone().unwrap();
-        let mut back = back;
-        let update = update_of(&record, AlignmentLabelGroupKind::MinorStation, group.range, group.increment, &[]);
+        let update = update_of(
+            &record,
+            AlignmentLabelGroupKind::MinorStation,
+            group.range,
+            group.increment,
+            &[],
+        );
         set_alignment_label_group(&mut back, h, &update).unwrap();
         let (after, start2, end2) = entity(&back, h).label_group_record_at().unwrap();
         assert_eq!((start, end), (start2, end2));
@@ -1141,14 +1146,13 @@ mod tests {
         let (_, start, _) = entity(&doc, h).label_group_record_at().unwrap();
         let bit = start + 300;
         let broken = {
-            let raw = match doc.get_entity(h) {
+            let mut raw = match doc.get_entity(h) {
                 Some(crate::entities::EntityType::Extended(x)) => match &x.data {
                     crate::entities::ExtendedEntityData::Arch(a) => a.raw_dwg_data.clone().unwrap(),
                     _ => panic!("not arch"),
                 },
                 _ => panic!("missing"),
             };
-            let mut raw = raw;
             raw[bit / 8] ^= 1 << (7 - bit % 8);
             raw
         };

@@ -122,8 +122,8 @@ pub(super) struct Arrangement {
 struct Half(usize, usize, f64);
 
 impl PartialEq for Half {
-    fn eq(&self, o: &Half) -> bool {
-        self.0 == o.0 && self.1 == o.1 && same_bulge(self.2, o.2)
+    fn eq(&self, other: &Half) -> bool {
+        self.0 == other.0 && self.1 == other.1 && same_bulge(self.2, other.2)
     }
 }
 

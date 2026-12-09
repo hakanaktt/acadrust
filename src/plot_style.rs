@@ -6,6 +6,7 @@
 //! files live and which one a layout picks is the application's business.
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::io::Read;
 
 // ── Standard lineweight table (index → mm) ───────────────────────────────────
@@ -227,21 +228,27 @@ impl PlotStyleTable {
         }
         let mut s = String::new();
         let description = self.description.replace(['\r', '\n'], " ");
-        s.push_str(&format!("description=\"{description}\n"));
-        s.push_str(&format!(
-            "aci_table_available={}\n",
+        writeln!(s, "description=\"{description}").unwrap();
+        writeln!(
+            s,
+            "aci_table_available={}",
             if self.is_stb { "FALSE" } else { "TRUE" }
-        ));
+        )
+        .unwrap();
         // The factor scales every lineweight when applied, so write it in full.
-        s.push_str(&format!("scale_factor={}\n", full_real(self.scale_factor)));
-        s.push_str(&format!(
-            "apply_factor={}\n",
+        writeln!(s, "scale_factor={}", full_real(self.scale_factor)).unwrap();
+        writeln!(
+            s,
+            "apply_factor={}",
             if self.apply_factor { "TRUE" } else { "FALSE" }
-        ));
-        s.push_str(&format!(
-            "custom_lineweight_display_units={}\n",
+        )
+        .unwrap();
+        writeln!(
+            s,
+            "custom_lineweight_display_units={}",
             self.custom_lineweight_display_units
-        ));
+        )
+        .unwrap();
         // A named table lists its styles, Normal first; a colour table its
         // 255 colour styles behind the ACI name table.
         let styles: Vec<(String, &PlotStyleEntry)> = if self.is_stb {
@@ -254,7 +261,7 @@ impl PlotStyleTable {
         } else {
             s.push_str("aci_table{\n");
             for index in 0..255 {
-                s.push_str(&format!(" {index}=\"Color_{}\n", index + 1));
+                writeln!(s, " {index}=\"Color_{}", index + 1).unwrap();
             }
             s.push_str("}\n");
             self.aci_entries
@@ -281,24 +288,27 @@ impl PlotStyleTable {
                 entry.localized_name.replace(['\r', '\n'], " ")
             };
             let description = entry.description.replace(['\r', '\n'], " ");
-            s.push_str(&format!(" {style_index}{{\n"));
-            s.push_str(&format!("  name=\"{style_name}\n"));
-            s.push_str(&format!("  localized_name=\"{localized_name}\n"));
-            s.push_str(&format!("  description=\"{description}\n"));
+            writeln!(s, " {style_index}{{").unwrap();
+            writeln!(s, "  name=\"{style_name}").unwrap();
+            writeln!(s, "  localized_name=\"{localized_name}").unwrap();
+            writeln!(s, "  description=\"{description}").unwrap();
             if let Some(rgb) = entry.color {
                 let packed = packed_rgb(rgb);
-                s.push_str(&format!("  color={packed}\n  mode_color={packed}\n"));
+                writeln!(s, "  color={packed}\n  mode_color={packed}").unwrap();
             } else {
                 s.push_str("  color=-1\n");
             }
-            s.push_str(&format!("  color_policy={}\n", entry.color_policy));
-            s.push_str(&format!(
-                "  physical_pen_number={}\n  virtual_pen_number={}\n",
+            writeln!(s, "  color_policy={}", entry.color_policy).unwrap();
+            writeln!(
+                s,
+                "  physical_pen_number={}\n  virtual_pen_number={}",
                 entry.physical_pen_number, entry.virtual_pen_number
-            ));
-            s.push_str(&format!("  screen={}\n", entry.screening));
-            s.push_str(&format!(
-                "  linepattern_size={}\n  linetype={}\n  adaptive_linetype={}\n",
+            )
+            .unwrap();
+            writeln!(s, "  screen={}", entry.screening).unwrap();
+            writeln!(
+                s,
+                "  linepattern_size={}\n  linetype={}\n  adaptive_linetype={}",
                 entry.linepattern_size,
                 entry.linetype,
                 if entry.adaptive_linetype {
@@ -306,16 +316,19 @@ impl PlotStyleTable {
                 } else {
                     "FALSE"
                 }
-            ));
-            s.push_str(&format!("  lineweight={}\n", entry.lineweight));
-            s.push_str(&format!(
-                "  fill_style={}\n  end_style={}\n  join_style={}\n }}\n",
+            )
+            .unwrap();
+            writeln!(s, "  lineweight={}", entry.lineweight).unwrap();
+            writeln!(
+                s,
+                "  fill_style={}\n  end_style={}\n  join_style={}\n }}",
                 entry.fill_style, entry.end_style, entry.join_style
-            ));
+            )
+            .unwrap();
         }
         s.push_str("}\ncustom_lineweight_table{\n");
         for (index, weight) in self.lineweights.iter().enumerate() {
-            s.push_str(&format!(" {index}={}\n", full_real(*weight)));
+            writeln!(s, " {index}={}", full_real(*weight)).unwrap();
         }
         s.push_str("}\n");
         s
@@ -391,7 +404,7 @@ impl PlotStyleTable {
                     let (key, value) = raw.split_once('=').expect("a replaced line has a key");
                     let quote = if value.starts_with('"') { "\"" } else { "" };
                     let ending = &raw[raw.trim_end_matches(['\r', '\n']).len()..];
-                    out.push_str(&format!("{key}={quote}{new}{ending}"));
+                    write!(out, "{key}={quote}{new}{ending}").unwrap();
                 }
                 None => out.push_str(raw),
             }

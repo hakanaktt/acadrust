@@ -1892,7 +1892,7 @@ mod tests {
         let path =
             std::env::temp_dir().join(format!("civil-part-values-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
-        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
         let _ = std::fs::remove_file(&path);
         assert_eq!(
             arch_entity(&back, s1).unwrap().structure_position(),
@@ -1914,7 +1914,6 @@ mod tests {
         // A zero-change update after the roundtrip writes nothing.
         let s1 = Handle::new(s1.value());
         let before = bits_of(&back, s1);
-        let mut back = back;
         set_structure_values(
             &mut back,
             s1,

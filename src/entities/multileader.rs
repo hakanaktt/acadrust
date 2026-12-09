@@ -1104,11 +1104,8 @@ impl MultiLeader {
 
     /// Gets the content text (if text content).
     pub fn text(&self) -> Option<&str> {
-        if self.content_type == LeaderContentType::MText && self.context.has_text_contents {
-            Some(&self.context.text_string)
-        } else {
-            None
-        }
+        (self.content_type == LeaderContentType::MText && self.context.has_text_contents)
+            .then_some(&self.context.text_string)
     }
 
     /// Sets the text content string.

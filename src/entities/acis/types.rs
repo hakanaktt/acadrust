@@ -192,11 +192,7 @@ impl SatPointer {
 
     /// Returns the index, or `None` if null.
     pub fn index(&self) -> Option<usize> {
-        if self.0 >= 0 {
-            Some(self.0 as usize)
-        } else {
-            None
-        }
+        (self.0 >= 0).then_some(self.0 as usize)
     }
 }
 
@@ -799,11 +795,7 @@ pub struct SatBody<'a> {
 impl<'a> SatBody<'a> {
     /// Wraps a record as a body entity. Returns None if not a body.
     pub fn from_record(record: &'a SatRecord) -> Option<Self> {
-        if record.is_a("body") {
-            Some(Self { record })
-        } else {
-            None
-        }
+        record.is_a("body").then_some(Self { record })
     }
 
     /// Pointer to the next body.
@@ -838,11 +830,7 @@ pub struct SatLump<'a> {
 impl<'a> SatLump<'a> {
     /// Wraps a record as a lump entity. Returns None if not a lump.
     pub fn from_record(record: &'a SatRecord) -> Option<Self> {
-        if record.is_a("lump") {
-            Some(Self { record })
-        } else {
-            None
-        }
+        record.is_a("lump").then_some(Self { record })
     }
 
     /// Pointer to the next lump.
@@ -872,11 +860,7 @@ pub struct SatShell<'a> {
 impl<'a> SatShell<'a> {
     /// Wraps a record as a shell entity. Returns None if not a shell.
     pub fn from_record(record: &'a SatRecord) -> Option<Self> {
-        if record.is_a("shell") {
-            Some(Self { record })
-        } else {
-            None
-        }
+        record.is_a("shell").then_some(Self { record })
     }
 
     /// Pointer to the next shell.
@@ -918,11 +902,7 @@ pub struct SatSubshell<'a> {
 impl<'a> SatSubshell<'a> {
     /// Wraps a record as a subshell entity.
     pub fn from_record(record: &'a SatRecord) -> Option<Self> {
-        if record.is_a("subshell") {
-            Some(Self { record })
-        } else {
-            None
-        }
+        record.is_a("subshell").then_some(Self { record })
     }
 
     /// Pattern-feature pointer introduced in newer ACIS save versions.
@@ -955,11 +935,7 @@ pub struct SatWire<'a> {
 impl<'a> SatWire<'a> {
     /// Wraps a record as a wire entity.
     pub fn from_record(record: &'a SatRecord) -> Option<Self> {
-        if record.is_a("wire") {
-            Some(Self { record })
-        } else {
-            None
-        }
+        record.is_a("wire").then_some(Self { record })
     }
 
     /// Pattern-feature pointer introduced in newer ACIS save versions.
@@ -992,11 +968,8 @@ pub struct SatAttribute<'a> {
 impl<'a> SatAttribute<'a> {
     /// Wraps a derived attribute record.
     pub fn from_record(record: &'a SatRecord) -> Option<Self> {
-        if classify_entity_type(&record.entity_type) == SatEntityCategory::Attribute {
-            Some(Self { record })
-        } else {
-            None
-        }
+        (classify_entity_type(&record.entity_type) == SatEntityCategory::Attribute)
+            .then_some(Self { record })
     }
 
     /// Next attribute in the owner's attribute chain.
@@ -1036,11 +1009,7 @@ pub struct SatFace<'a> {
 impl<'a> SatFace<'a> {
     /// Wraps a record as a face entity.
     pub fn from_record(record: &'a SatRecord) -> Option<Self> {
-        if record.is_a("face") {
-            Some(Self { record })
-        } else {
-            None
-        }
+        record.is_a("face").then_some(Self { record })
     }
 
     /// First attribute attached to this face.
@@ -1113,11 +1082,7 @@ pub struct SatLoop<'a> {
 impl<'a> SatLoop<'a> {
     /// Wraps a record as a loop entity.
     pub fn from_record(record: &'a SatRecord) -> Option<Self> {
-        if record.is_a("loop") {
-            Some(Self { record })
-        } else {
-            None
-        }
+        record.is_a("loop").then_some(Self { record })
     }
 
     /// Pointer to the next loop in the face's loop list. The first token is the
@@ -1150,11 +1115,7 @@ pub struct SatCoedge<'a> {
 impl<'a> SatCoedge<'a> {
     /// Wraps a record as a coedge entity.
     pub fn from_record(record: &'a SatRecord) -> Option<Self> {
-        if record.is_a("coedge") {
-            Some(Self { record })
-        } else {
-            None
-        }
+        record.is_a("coedge").then_some(Self { record })
     }
 
     /// Pointer to the next coedge in the loop.
@@ -1213,11 +1174,7 @@ pub struct SatEdge<'a> {
 impl<'a> SatEdge<'a> {
     /// Wraps a record as an edge entity.
     pub fn from_record(record: &'a SatRecord) -> Option<Self> {
-        if record.is_a("edge") {
-            Some(Self { record })
-        } else {
-            None
-        }
+        record.is_a("edge").then_some(Self { record })
     }
 
     /// True for the ACIS 4.00 layout, which has no parameter range.
@@ -1301,11 +1258,7 @@ pub struct SatVertex<'a> {
 impl<'a> SatVertex<'a> {
     /// Wraps a record as a vertex entity.
     pub fn from_record(record: &'a SatRecord) -> Option<Self> {
-        if record.is_a("vertex") {
-            Some(Self { record })
-        } else {
-            None
-        }
+        record.is_a("vertex").then_some(Self { record })
     }
 
     /// Pointer to the edge.
@@ -1338,11 +1291,7 @@ pub struct SatPoint<'a> {
 impl<'a> SatPoint<'a> {
     /// Wraps a record as a point entity.
     pub fn from_record(record: &'a SatRecord) -> Option<Self> {
-        if record.entity_type == "point" {
-            Some(Self { record })
-        } else {
-            None
-        }
+        (record.entity_type == "point").then_some(Self { record })
     }
 
     /// Returns the coordinates as (x, y, z).
@@ -1365,11 +1314,7 @@ pub struct SatStraightCurve<'a> {
 impl<'a> SatStraightCurve<'a> {
     /// Wraps a record as a straight-curve entity.
     pub fn from_record(record: &'a SatRecord) -> Option<Self> {
-        if record.entity_type == "straight-curve" {
-            Some(Self { record })
-        } else {
-            None
-        }
+        (record.entity_type == "straight-curve").then_some(Self { record })
     }
 
     /// Root point (position on the line).
@@ -1400,11 +1345,7 @@ pub struct SatEllipseCurve<'a> {
 impl<'a> SatEllipseCurve<'a> {
     /// Wraps a record as an ellipse-curve entity.
     pub fn from_record(record: &'a SatRecord) -> Option<Self> {
-        if record.entity_type == "ellipse-curve" {
-            Some(Self { record })
-        } else {
-            None
-        }
+        (record.entity_type == "ellipse-curve").then_some(Self { record })
     }
 
     /// Center point.
@@ -1454,17 +1395,13 @@ pub type SatBs3Curve<'a> = SatIntCurve<'a>;
 impl<'a> SatIntCurve<'a> {
     pub fn from_record(record: &'a SatRecord) -> Option<Self> {
         let entity_type = record.entity_type.as_str();
-        if matches!(
+        (matches!(
             entity_type,
             "intcurve-curve" | "bs3-curve" | "exactcur-curve"
         ) || entity_type.ends_with("-intcurve-curve")
             || entity_type.ends_with("-bs3-curve")
-            || entity_type.ends_with("-exactcur-curve")
-        {
-            Some(Self { record })
-        } else {
-            None
-        }
+            || entity_type.ends_with("-exactcur-curve"))
+        .then_some(Self { record })
     }
 
     /// Sense of the curve against its B-spline (the token after the history
@@ -1699,11 +1636,7 @@ pub struct SatPCurve<'a> {
 
 impl<'a> SatPCurve<'a> {
     pub fn from_record(record: &'a SatRecord) -> Option<Self> {
-        if record.entity_type == "pcurve" {
-            Some(Self { record })
-        } else {
-            None
-        }
+        (record.entity_type == "pcurve").then_some(Self { record })
     }
 
     /// Direction of an explicit pcurve relative to its underlying UV spline.
@@ -2728,11 +2661,7 @@ pub struct SatPlaneSurface<'a> {
 impl<'a> SatPlaneSurface<'a> {
     /// Wraps a record as a plane-surface entity.
     pub fn from_record(record: &'a SatRecord) -> Option<Self> {
-        if record.entity_type == "plane-surface" {
-            Some(Self { record })
-        } else {
-            None
-        }
+        (record.entity_type == "plane-surface").then_some(Self { record })
     }
 
     /// Root point on the plane.
@@ -2779,11 +2708,7 @@ pub struct SatConeSurface<'a> {
 impl<'a> SatConeSurface<'a> {
     /// Wraps a record as a cone-surface entity.
     pub fn from_record(record: &'a SatRecord) -> Option<Self> {
-        if record.entity_type == "cone-surface" {
-            Some(Self { record })
-        } else {
-            None
-        }
+        (record.entity_type == "cone-surface").then_some(Self { record })
     }
 
     /// Center point (apex or center of base circle).
@@ -2848,11 +2773,7 @@ pub struct SatSphereSurface<'a> {
 impl<'a> SatSphereSurface<'a> {
     /// Wraps a record as a sphere-surface entity.
     pub fn from_record(record: &'a SatRecord) -> Option<Self> {
-        if record.entity_type == "sphere-surface" {
-            Some(Self { record })
-        } else {
-            None
-        }
+        (record.entity_type == "sphere-surface").then_some(Self { record })
     }
 
     /// Center point.
@@ -2900,11 +2821,7 @@ pub struct SatTorusSurface<'a> {
 impl<'a> SatTorusSurface<'a> {
     /// Wraps a record as a torus-surface entity.
     pub fn from_record(record: &'a SatRecord) -> Option<Self> {
-        if record.entity_type == "torus-surface" {
-            Some(Self { record })
-        } else {
-            None
-        }
+        (record.entity_type == "torus-surface").then_some(Self { record })
     }
 
     /// Center point.
@@ -2958,11 +2875,7 @@ pub struct SatTransform<'a> {
 impl<'a> SatTransform<'a> {
     /// Wraps a record as a transform entity.
     pub fn from_record(record: &'a SatRecord) -> Option<Self> {
-        if record.entity_type == "transform" {
-            Some(Self { record })
-        } else {
-            None
-        }
+        (record.entity_type == "transform").then_some(Self { record })
     }
 
     /// Rotation matrix row 0 (X axis).

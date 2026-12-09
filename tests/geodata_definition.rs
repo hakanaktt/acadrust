@@ -11,6 +11,7 @@ use std::io::Cursor;
 use acadrust::objects::{GeoData, ObjectType};
 use acadrust::types::{DxfVersion, Vector3};
 use acadrust::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfWriter};
+use std::fmt::Write as _;
 
 const GEO_KEY: &str = "ACAD_GEOGRAPHICDATA";
 /// The longest string AutoCAD reads in one DXF group (R2007 and later).
@@ -23,11 +24,13 @@ fn long_definition() -> String {
          <Dictionary version=\"1.0\" xmlns=\"http://www.osgeo.org/mapguide/coordinatesystem\">\n",
     );
     for i in 0..60 {
-        xml.push_str(&format!(
+        write!(
+            xml,
             "  <ParameterValue>\n\t<OperationParameterId>Paramètre {i}</OperationParameterId>\n    \
              <Value uom=\"degree\">{}</Value>\n  </ParameterValue>\n",
             5.387_638_888_888_89 + f64::from(i)
-        ));
+        )
+        .unwrap();
     }
     xml.push_str("</Dictionary>\n");
     xml
@@ -135,7 +138,7 @@ fn with_chunks(text: &str, chunks: &[String]) -> String {
         out.push(code.to_string());
         out.push(value.to_string());
     }
-    out.join("\r\n") + "\r\n"
+    format!("{}\r\n", out.join("\r\n"))
 }
 
 #[test]

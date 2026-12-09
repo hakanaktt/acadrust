@@ -206,11 +206,7 @@ fn parse_obj(text: &str) -> Result<(Vec<[f64; 3]>, Vec<FaceGroup>, Vec<String>)>
                         } else if idx < 0 {
                             // Negative index = relative to end
                             let abs = (-idx) as usize;
-                            if abs <= vertices.len() {
-                                Some(vertices.len() - abs)
-                            } else {
-                                None
-                            }
+                            (abs <= vertices.len()).then(|| vertices.len() - abs)
                         } else {
                             None
                         }

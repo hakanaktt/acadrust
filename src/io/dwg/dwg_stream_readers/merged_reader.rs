@@ -422,16 +422,8 @@ impl DwgMergedReader {
             Color::from_rgb(bytes[2], bytes[1], bytes[0])
         };
         let flags = self.main.read_byte();
-        let color_name = if (flags & 1) != 0 {
-            Some(self.read_variable_text())
-        } else {
-            None
-        };
-        let book_name = if (flags & 2) != 0 {
-            Some(self.read_variable_text())
-        } else {
-            None
-        };
+        let color_name = ((flags & 1) != 0).then(|| self.read_variable_text());
+        let book_name = ((flags & 2) != 0).then(|| self.read_variable_text());
         (color, color_name, book_name)
     }
     /// Read a CMTC color.  TABLESTYLE stores the full R2004 CMC payload

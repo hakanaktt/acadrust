@@ -2110,12 +2110,8 @@ impl<'a> DwgObjectWriter<'a> {
                     if let Some(&idx) = self.document.entity_index.get(eh) {
                         let entity = &self.document.entities[idx];
                         // Set prev/next for entity linking (pre-R2004)
-                        self.prev_handle = if i > 0 { Some(handles[i - 1]) } else { None };
-                        self.next_handle = if i + 1 < len {
-                            Some(handles[i + 1])
-                        } else {
-                            None
-                        };
+                        self.prev_handle = (i > 0).then(|| handles[i - 1]);
+                        self.next_handle = (i + 1 < len).then(|| handles[i + 1]);
 
                         self.write_listed_entity(entity, br.handle);
                     }

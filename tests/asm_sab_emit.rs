@@ -288,11 +288,7 @@ fn triangle_model() -> AsmModel {
         // The first two edges bounded (a populated range: `true f64
         // true f64` on the wire), the last unbounded (`false false`) —
         // both polarity forms, on made-up values.
-        let parameter_range = if i < 2 {
-            Some((-2.5 + i as f64, lens[i]))
-        } else {
-            None
-        };
+        let parameter_range = (i < 2).then(|| (-2.5 + i as f64, lens[i]));
         model.push(AsmClass::StraightCurve { head: -1, origin, direction, parameter_range });
     }
     for p in [a, b, c] {

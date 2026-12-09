@@ -169,8 +169,13 @@ pub fn add_label_style(doc: &mut CadDocument, source: Handle, name: &str, edit: 
         }
         seen.push(c.id);
     }
-    let removed: Vec<u32> = source_ids.iter().copied().filter(|id| !seen.contains(id)).collect();
-    let source_style = label_style(doc, source).ok_or_else(|| invalid("label style components cannot be read"))?;
+    let mut removed: Vec<u32> = source_ids
+        .iter()
+        .copied()
+        .filter(|id| !seen.contains(id))
+        .collect();
+    let source_style =
+        label_style(doc, source).ok_or_else(|| invalid("label style components cannot be read"))?;
     // The ids of the line, block, tick and arrow components: the source's
     // and those `edit` leaves.
     let others = |s: &LabelStyle| -> [Vec<u32>; 5] {
@@ -188,7 +193,6 @@ pub fn add_label_style(doc: &mut CadDocument, source: Handle, name: &str, edit: 
     if style.lines.iter().any(|l| l.id == 0 && unnamed(&l.name)) || style.ticks.iter().any(|t| t.id == 0 && unnamed(&t.name)) || style.arrows.iter().any(|a| a.id == 0 && unnamed(&a.name)) {
         return Err(invalid("a new line, tick or arrow component needs a name"));
     }
-    let mut removed = removed;
     for (ids, of) in edited.iter().zip(&source_others) {
         removed.extend(of.iter().copied().filter(|id| !ids.contains(id)));
     }

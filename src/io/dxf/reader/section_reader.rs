@@ -5511,7 +5511,7 @@ impl<'a> SectionReader<'a> {
                 let extents_width = fields.f64(section, 42);
                 let extents_height = fields.f64(section, 43);
                 let column_type = fields.i32(section, 71);
-                let columns = if column_type != 0 {
+                let columns = (column_type != 0).then(|| {
                     let num_heights = fields.i32(section, 72);
                     let width = fields.f64(section, 44);
                     let gutter = fields.f64(section, 45);
@@ -5523,17 +5523,15 @@ impl<'a> SectionReader<'a> {
                             heights.push(fields.f64(section, 46));
                         }
                     }
-                    Some(MTextColumns {
+                    MTextColumns {
                         num_heights,
                         width,
                         gutter,
                         auto_height,
                         flow_reversed,
                         heights,
-                    })
-                } else {
-                    None
-                };
+                    }
+                });
                 ObjectContextKind::MText(MTextContext {
                     attachment,
                     x_axis_dir,
@@ -5629,66 +5627,63 @@ impl<'a> SectionReader<'a> {
                     "AcDbAnnotScaleObjectContextData"
                 };
                 let enable_context = fields.bool(enable_section, 290);
-                let context = if enable_context && fields.has("AcDbObjectContextData", 70) {
-                    let context_class_version = fields.i16("AcDbObjectContextData", 70);
-                    let context_is_default = fields.bool("AcDbObjectContextData", 290);
-                    let section = "AcDbAnnotScaleObjectContextData";
-                    let context_scale = fields.handle(section, 340);
-                    let attachment = fields.i32(section, 70);
-                    let x_axis_dir = fields.point3(section, 10);
-                    let context_insertion = fields.point3(section, 11);
-                    let rect_width = fields.f64(section, 40);
-                    let rect_height = fields.f64(section, 41);
-                    let extents_width = fields.f64(section, 42);
-                    let extents_height = fields.f64(section, 43);
-                    let column_type = fields.i32(section, 71);
-                    let columns = if column_type != 0 {
-                        let num_heights = fields.i32(section, 72);
-                        let width = fields.f64(section, 44);
-                        let gutter = fields.f64(section, 45);
-                        let auto_height = fields.bool(section, 73);
-                        let flow_reversed = fields.bool(section, 74);
-                        let mut heights = Vec::new();
-                        if !auto_height && column_type == 2 {
-                            for _ in 0..num_heights.max(0).min(100_000) {
-                                heights.push(fields.f64(section, 46));
+                let context =
+                    (enable_context && fields.has("AcDbObjectContextData", 70)).then(|| {
+                        let context_class_version = fields.i16("AcDbObjectContextData", 70);
+                        let context_is_default = fields.bool("AcDbObjectContextData", 290);
+                        let section = "AcDbAnnotScaleObjectContextData";
+                        let context_scale = fields.handle(section, 340);
+                        let attachment = fields.i32(section, 70);
+                        let x_axis_dir = fields.point3(section, 10);
+                        let context_insertion = fields.point3(section, 11);
+                        let rect_width = fields.f64(section, 40);
+                        let rect_height = fields.f64(section, 41);
+                        let extents_width = fields.f64(section, 42);
+                        let extents_height = fields.f64(section, 43);
+                        let column_type = fields.i32(section, 71);
+                        let columns = (column_type != 0).then(|| {
+                            let num_heights = fields.i32(section, 72);
+                            let width = fields.f64(section, 44);
+                            let gutter = fields.f64(section, 45);
+                            let auto_height = fields.bool(section, 73);
+                            let flow_reversed = fields.bool(section, 74);
+                            let mut heights = Vec::new();
+                            if !auto_height && column_type == 2 {
+                                for _ in 0..num_heights.max(0).min(100_000) {
+                                    heights.push(fields.f64(section, 46));
+                                }
                             }
+                            MTextColumns {
+                                num_heights,
+                                width,
+                                gutter,
+                                auto_height,
+                                flow_reversed,
+                                heights,
+                            }
+                        });
+                        crate::objects::EmbeddedMTextContext {
+                            owner_handle: Handle::NULL,
+                            reactors: Vec::new(),
+                            xdictionary_handle: None,
+                            has_binary_data: false,
+                            class_version: context_class_version,
+                            has_file_to_extension_dictionary: true,
+                            is_default: context_is_default,
+                            scale: context_scale,
+                            mtext: MTextContext {
+                                attachment,
+                                x_axis_dir,
+                                insertion: context_insertion,
+                                rect_width,
+                                rect_height,
+                                extents_width,
+                                extents_height,
+                                column_type,
+                                columns,
+                            },
                         }
-                        Some(MTextColumns {
-                            num_heights,
-                            width,
-                            gutter,
-                            auto_height,
-                            flow_reversed,
-                            heights,
-                        })
-                    } else {
-                        None
-                    };
-                    Some(crate::objects::EmbeddedMTextContext {
-                        owner_handle: Handle::NULL,
-                        reactors: Vec::new(),
-                        xdictionary_handle: None,
-                        has_binary_data: false,
-                        class_version: context_class_version,
-                        has_file_to_extension_dictionary: true,
-                        is_default: context_is_default,
-                        scale: context_scale,
-                        mtext: MTextContext {
-                            attachment,
-                            x_axis_dir,
-                            insertion: context_insertion,
-                            rect_width,
-                            rect_height,
-                            extents_width,
-                            extents_height,
-                            column_type,
-                            columns,
-                        },
-                    })
-                } else {
-                    None
-                };
+                    });
                 ObjectContextKind::MTextAttribute(MTextAttributeContext {
                     horizontal_mode,
                     rotation,
@@ -6723,11 +6718,7 @@ impl<'a> SectionReader<'a> {
                     });
                 }
                 let action_mode = fields.i32(section, 90);
-                let action = if action_mode != 0 {
-                    Some(fields.handle(section, 360))
-                } else {
-                    None
-                };
+                let action = (action_mode != 0).then(|| fields.handle(section, 360));
                 let has_parent = fields.bool(section, 290);
                 let parent = fields.handle(section, 330);
                 let tail_version = fields.i32(section, 90);
@@ -6737,7 +6728,7 @@ impl<'a> SectionReader<'a> {
                 let path_version = fields.i32(section, 90);
                 let path_id = fields.i64(section, 160);
                 let has_block_path = fields.bool(section, 290);
-                let block_path = if has_block_path {
+                let block_path = has_block_path.then(|| {
                     let class_name = fields.string(section, 1);
                     let version = fields.i32(section, 90);
                     let mut entries = Vec::new();
@@ -6748,14 +6739,12 @@ impl<'a> SectionReader<'a> {
                             object: fields.handle(section, 332),
                         });
                     }
-                    Some(ViewRepBlockPath {
+                    ViewRepBlockPath {
                         class_name,
                         version,
                         entries,
-                    })
-                } else {
-                    None
-                };
+                    }
+                });
                 let style = fields.handle(section, 340);
                 ClassObjectData::ViewRep(Box::new(ViewRep {
                     header_values,
@@ -13735,7 +13724,7 @@ impl<'a> SectionReader<'a> {
                 // Defined rectangle height (0 = auto).
                 46 => {
                     if let Some(h) = pair.as_double() {
-                        mtext.rectangle_height = if h != 0.0 { Some(h) } else { None };
+                        mtext.rectangle_height = (h != 0.0).then_some(h);
                     }
                 }
                 // Background fill: flags / scale / colour (ACI or true colour) /
@@ -14845,7 +14834,7 @@ impl<'a> SectionReader<'a> {
                 mtext_visible,
                 text_alignment,
                 enable_frame_text,
-                embedded_mtext: if has_embedded { Some(embedded) } else { None },
+                embedded_mtext: has_embedded.then_some(embedded),
             }),
         }))
     }
@@ -22742,6 +22731,7 @@ fn read_view_rep_model_dxf(fields: &mut ClassDxfFields, section: &str) -> ViewRe
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fmt::Write as _;
 
     /// `true_color_bits` reads the raw text of a colour code, so unlike
     /// [`DxfCodePair::as_i32_bits`] it owns the parse: it must trim, accept
@@ -23546,13 +23536,13 @@ mod tests {
             ("72", "0"),
             ("73", "0"),
         ] {
-            body.push_str(&format!("{code:>3}\n{value}\n"));
+            writeln!(body, "{code:>3}\n{value}").unwrap();
         }
         for value in [
             1.0, 0.0, 0.0, -5.0, 0.0, 1.0, 0.0, -5.0, 0.0, 0.0, 1.0, 0.0, // inverse block
             1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, // clip bound
         ] {
-            body.push_str(&format!(" 40\n{value:?}\n"));
+            writeln!(body, " 40\n{value:?}").unwrap();
         }
         let text = format!(
             "{}\n{}{}\n",

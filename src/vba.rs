@@ -266,8 +266,8 @@ fn encode_directory_record(record: &VbaDirectoryRecord, code_page: u16, output: 
     }
 }
 
-fn encode_directory_value(value: &VbaDirectoryValue, code_page: u16) -> Vec<u8> {
-    match value {
+fn encode_directory_value(entry: &VbaDirectoryValue, code_page: u16) -> Vec<u8> {
+    match entry {
         VbaDirectoryValue::Marker => Vec::new(),
         VbaDirectoryValue::U16(value) => value.to_le_bytes().to_vec(),
         VbaDirectoryValue::U32(value) => value.to_le_bytes().to_vec(),
@@ -309,8 +309,8 @@ fn encode_directory_value(value: &VbaDirectoryValue, code_page: u16) -> Vec<u8> 
     }
 }
 
-fn directory_string(value: &VbaDirectoryValue) -> Option<&str> {
-    match value {
+fn directory_string(entry: &VbaDirectoryValue) -> Option<&str> {
+    match entry {
         VbaDirectoryValue::AnsiString { value, .. }
         | VbaDirectoryValue::UnicodeString { value, .. } => Some(value),
         _ => None,

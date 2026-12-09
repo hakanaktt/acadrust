@@ -203,12 +203,7 @@ fn clip(points: &[Vector3], ring: &[usize], out: &mut Vec<[usize; 3]>) -> Option
         }
     }
     let (p, q) = (prev[i], next[i]);
-    if orient(pos(p), pos(i), pos(q)) > 0.0 {
-        out.push([ring[p], ring[i], ring[q]]);
-        Some(())
-    } else {
-        None
-    }
+    (orient(pos(p), pos(i), pos(q)) > 0.0).then(|| out.push([ring[p], ring[i], ring[q]]))
 }
 
 /// The fill triangles, counter-clockwise, as indices into `points` (the

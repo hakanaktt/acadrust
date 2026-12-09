@@ -73,7 +73,7 @@ fn doc_parts(content: &CompoundStreamContent) -> Vec<String> {
     };
     values
         .iter()
-        .map(|value| match value {
+        .map(|item| match item {
             CompoundPropertyValue::AnsiString { value, .. } => value.clone(),
             other => panic!("not a string: {other:?}"),
         })

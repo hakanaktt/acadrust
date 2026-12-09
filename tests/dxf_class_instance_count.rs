@@ -58,7 +58,7 @@ fn with_class_count(text: &str, name: &str, count: i32) -> String {
     let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
     let at = class_count_line(&text.lines().collect::<Vec<_>>(), name);
     lines[at] = count.to_string();
-    lines.join("\r\n") + "\r\n"
+    format!("{}\r\n", lines.join("\r\n"))
 }
 
 fn with_wipeouts(n: usize) -> (CadDocument, Vec<Handle>) {

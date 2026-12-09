@@ -510,7 +510,7 @@ impl DwgObjectReader {
 
         // Graphic presence flag
         let has_graphic = reader.read_bit();
-        let graphic_data = if has_graphic {
+        let graphic_data = has_graphic.then(|| {
             // Read graphic data bytes for round-trip preservation.
             // R2010+: BLL (Bit Long Long); pre-R2010: RL (Raw Long)
             let graphic_size = if self.version.r2010_plus() {
@@ -519,10 +519,8 @@ impl DwgObjectReader {
                 reader.read_raw_long() as i64
             };
             let size = reader.checked_main_count(graphic_size, 8) as usize;
-            Some(reader.read_bytes(size))
-        } else {
-            None
-        };
+            reader.read_bytes(size)
+        });
 
         // R13-R14: size field (RL = main_size_bits) — reposition handle reader
         if self.version.r13_14_only() {
@@ -552,18 +550,10 @@ impl DwgObjectReader {
         // Pre-R2004: always read handle (0 = none)
         let xdictionary_handle = if self.version.r2004_plus() {
             let no_xdic = reader.read_bit();
-            if !no_xdic {
-                Some(reader.read_handle())
-            } else {
-                None
-            }
+            (!no_xdic).then(|| reader.read_handle())
         } else {
             let h = reader.read_handle();
-            if h != 0 {
-                Some(h)
-            } else {
-                None
-            }
+            (h != 0).then_some(h)
         };
 
         // R2013+: modeler geometry may live in the AcDs data store. The flag is
@@ -606,11 +596,8 @@ impl DwgObjectReader {
         };
 
         // R2004+: Color book color handle (hard pointer) — only if flagged
-        let color_book_handle = if self.version.r2004_plus() && has_color_handle {
-            Some(reader.read_handle())
-        } else {
-            None
-        };
+        let color_book_handle =
+            (self.version.r2004_plus() && has_color_handle).then(|| reader.read_handle());
 
         // Linetype scale
         let linetype_scale = reader.read_bit_double();
@@ -777,18 +764,10 @@ impl DwgObjectReader {
         // Pre-R2004: always read handle (0 = none)
         let xdictionary_handle = if self.version.r2004_plus() {
             let no_xdic = reader.read_bit();
-            if !no_xdic {
-                Some(reader.read_handle())
-            } else {
-                None
-            }
+            (!no_xdic).then(|| reader.read_handle())
         } else {
             let h = reader.read_handle();
-            if h != 0 {
-                Some(h)
-            } else {
-                None
-            }
+            (h != 0).then_some(h)
         };
 
         // R2013+: binary data flag

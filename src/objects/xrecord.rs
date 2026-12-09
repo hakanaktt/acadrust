@@ -91,7 +91,7 @@ impl XRecordValueType {
     /// This classification is shared by the DWG decoder and string transcoder.
     pub fn from_code(code: i32) -> Self {
         match code {
-            code if code < 0 => XRecordValueType::Handle,
+            _ if code < 0 => XRecordValueType::Handle,
             480..=481 => XRecordValueType::Handle,
             330..=369 => XRecordValueType::ObjectId,
             390..=399 | 1005 => XRecordValueType::Handle,

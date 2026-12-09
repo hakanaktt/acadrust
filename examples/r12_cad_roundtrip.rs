@@ -85,6 +85,9 @@ fn main() -> anyhow::Result<()> {
             inputs.extend([filename, saved_name]);
         }
     }
-    fs::write(output.join("inputs.txt"), inputs.join("\n") + "\n")?;
+    fs::write(
+        output.join("inputs.txt"),
+        format!("{}\n", inputs.join("\n")),
+    )?;
     Ok(())
 }

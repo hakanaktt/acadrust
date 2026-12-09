@@ -348,11 +348,7 @@ impl Polyline3D {
 
     /// Remove a vertex at the given index
     pub fn remove_vertex(&mut self, index: usize) -> Option<Vertex3DPolyline> {
-        if index < self.vertices.len() {
-            Some(self.vertices.remove(index))
-        } else {
-            None
-        }
+        (index < self.vertices.len()).then(|| self.vertices.remove(index))
     }
 
     /// Insert a vertex at the given index

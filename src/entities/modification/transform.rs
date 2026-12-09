@@ -6,6 +6,7 @@
 use crate::entities::solid3d::AcisData;
 use crate::entities::*;
 use crate::types::{Matrix3, Transform, Vector2, Vector3};
+use std::fmt::Write as _;
 
 /// Compose `transform` into an ACIS body's placement (the SAT `transform`
 /// record) so the solid's actual geometry moves/rotates/scales, instead of
@@ -413,7 +414,7 @@ pub(crate) fn scale_inline_heights(contents: &mut String, factor: f64) {
                 let value = &rest[2..end];
                 if !value.ends_with(['x', 'X']) {
                     if let Ok(h) = value.trim().parse::<f64>() {
-                        out.push_str(&format!("\\H{};", h * factor));
+                        write!(out, "\\H{};", h * factor).unwrap();
                         rest = &rest[end + 1..];
                         continue;
                     }

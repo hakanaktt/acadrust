@@ -657,7 +657,12 @@ mod tests {
         let mut bits = String::new();
         let byte = |b: u8| format!("{b:08b}");
         for tag in [v, v, 0, v] {
-            bits += &if tag == 0 { "10".to_string() } else { format!("01{}", byte(tag)) };
+            if tag == 0 {
+                bits += "10";
+            } else {
+                bits += "01";
+                bits += &byte(tag);
+            }
         }
         bits += "1"; // visible
         bits += "10"; // BS 0

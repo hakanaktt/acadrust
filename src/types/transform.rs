@@ -159,8 +159,8 @@ impl Mul for Matrix3 {
 impl Mul<Vector3> for Matrix3 {
     type Output = Vector3;
 
-    fn mul(self, v: Vector3) -> Self::Output {
-        self.transform_point(v)
+    fn mul(self, rhs: Vector3) -> Self::Output {
+        self.transform_point(rhs)
     }
 }
 

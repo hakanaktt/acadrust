@@ -591,7 +591,7 @@ impl AcisData {
             result.push(match c {
                 ' ' | '\r' | '\n' | '\t' => c,
                 '@'..='_' => char::from(159 - c as u8),
-                c if c.is_ascii() => char::from(c as u8 ^ 0x5F),
+                _ if c.is_ascii() => char::from(c as u8 ^ 0x5F),
                 _ => c,
             });
             if escape_caret && c == 'A' {
@@ -620,7 +620,7 @@ impl AcisData {
             decoded.push(match c {
                 ' ' | '\r' | '\n' | '\t' => c,
                 '@'..='_' => char::from(159 - c as u8),
-                c if c.is_ascii() => char::from(c as u8 ^ 0x5F),
+                _ if c.is_ascii() => char::from(c as u8 ^ 0x5F),
                 _ => c,
             });
             if escape_caret && c == '^' && chars.peek() == Some(&' ') {

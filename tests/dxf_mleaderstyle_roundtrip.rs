@@ -107,14 +107,13 @@ fn mleaderstyle_colours_round_trip_through_dxf() {
 }
 
 fn style_round_trip(
-    style: acadrust::objects::MultiLeaderStyle,
+    mut style: acadrust::objects::MultiLeaderStyle,
 ) -> (String, acadrust::objects::MultiLeaderStyle) {
     use acadrust::objects::ObjectType;
     use acadrust::types::DxfVersion;
     use acadrust::CadDocument;
 
     let mut doc = CadDocument::with_version(DxfVersion::AC1032);
-    let mut style = style;
     style.handle = doc.allocate_handle();
     style.owner_handle = doc.header.named_objects_dict_handle;
     let handle = style.handle;

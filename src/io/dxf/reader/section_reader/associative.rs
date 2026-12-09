@@ -476,11 +476,8 @@ fn read_constraint_data(
         "ACCONSTRAINEDIMPLICITPOINT" => {
             let geometry_dependency = cursor.handle(330);
             let geometry_node_id = cursor.i32(90);
-            let point = if !geometry_dependency.is_null() && cursor.peek_code() == Some(10) {
-                Some(cursor.point3(10))
-            } else {
-                None
-            };
+            let point = (!geometry_dependency.is_null() && cursor.peek_code() == Some(10))
+                .then(|| cursor.point3(10));
             AssocConstraintNodeData::ImplicitPoint {
                 geometry_dependency,
                 geometry_node_id,
@@ -493,11 +490,8 @@ fn read_constraint_data(
         "ACCONSTRAINEDPOINT" => {
             let geometry_dependency = cursor.handle(330);
             let geometry_node_id = cursor.i32(90);
-            let point = if !geometry_dependency.is_null() && cursor.peek_code() == Some(10) {
-                Some(cursor.point3(10))
-            } else {
-                None
-            };
+            let point = (!geometry_dependency.is_null() && cursor.peek_code() == Some(10))
+                .then(|| cursor.point3(10));
             AssocConstraintNodeData::Point {
                 geometry_dependency,
                 geometry_node_id,
@@ -882,7 +876,7 @@ fn read_compound(record: &AssocDxfRecord) -> AssocCompoundActionParam {
     for _ in 0..count {
         parameters.push(cursor.handle(360));
     }
-    let child_parameter = if cursor.position < cursor.entries.len() {
+    let child_parameter = (cursor.position < cursor.entries.len()).then(|| {
         let child_status = cursor.i16(90);
         let id = cursor.i32(90);
         let parameter = cursor.handle(330);
@@ -891,17 +885,15 @@ fn read_compound(record: &AssocDxfRecord) -> AssocCompoundActionParam {
         } else {
             (Handle::NULL, 0, Handle::NULL)
         };
-        Some(AssocChildParameter {
+        AssocChildParameter {
             status: child_status,
             id,
             parameter,
             secondary_parameter,
             marker,
             tertiary_parameter,
-        })
-    } else {
-        None
-    };
+        }
+    });
     AssocCompoundActionParam {
         action_param: read_action_param(record),
         class_version,
@@ -1038,24 +1030,19 @@ fn read_array_item(cursor: &mut AssocCursor<'_>) -> AssocArrayItem {
                 *value = cursor.f64(40);
             }
         }
-        let relative_transform = if flags & 2 != 0 {
+        let relative_transform = (flags & 2 != 0).then(|| {
             let mut matrix = [0.0; 16];
             for value in &mut matrix {
                 *value = cursor.f64(40);
             }
-            Some(matrix)
-        } else {
-            None
-        };
+            matrix
+        });
         let consecutive_handles = cursor.entries[cursor.position..]
             .iter()
             .take_while(|entry| entry.0 == 330)
             .count();
-        let first_handle = if consecutive_handles > usize::from(flags & 0x10 != 0) {
-            Some(cursor.handle(330))
-        } else {
-            None
-        };
+        let first_handle =
+            (consecutive_handles > usize::from(flags & 0x10 != 0)).then(|| cursor.handle(330));
         let second_handle = (flags & 0x10 != 0).then(|| cursor.handle(330));
         AssocArrayItem {
             class_version,

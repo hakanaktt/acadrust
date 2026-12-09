@@ -2961,7 +2961,7 @@ fn dxf_roundtrip_complex_linetype_shape() {
     lt.elements.push(space);
     lt.pattern_length = 7.0;
 
-    doc.line_types.add(lt).ok();
+    _ = doc.line_types.add(lt);
 
     let rt = dxf_roundtrip(doc);
     let rt_lt = rt.line_types.get("SHAPELT").expect("linetype lost");
@@ -2999,7 +2999,7 @@ fn complex_linetype_upright_rotation_roundtrip() {
         lt.elements.push(LineTypeElement::dash(0.5));
         lt.elements.push(text);
         lt.pattern_length = 0.7;
-        doc.line_types.add(lt).ok();
+        _ = doc.line_types.add(lt);
         doc
     };
     let upright = |doc: &CadDocument| {
@@ -3043,7 +3043,7 @@ fn dxf_roundtrip_complex_linetype_text() {
     lt.elements.push(dash);
     lt.pattern_length = 3.0;
 
-    doc.line_types.add(lt).ok();
+    _ = doc.line_types.add(lt);
 
     let rt = dxf_roundtrip(doc);
     let rt_lt = rt.line_types.get("TEXTLT").expect("linetype lost");
@@ -3078,7 +3078,7 @@ fn dwg_roundtrip_complex_linetype_shape() {
     lt.elements.push(dash);
     lt.pattern_length = 4.0;
 
-    doc.line_types.add(lt).ok();
+    _ = doc.line_types.add(lt);
 
     let rt = dwg_roundtrip(&doc);
     let rt_lt = rt.line_types.get("SHAPELT").expect("linetype lost");

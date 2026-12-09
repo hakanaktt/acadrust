@@ -31,6 +31,7 @@ use super::support::*;
 use crate::error::DxfError;
 use crate::types::Handle;
 use crate::CadDocument;
+use std::fmt::Write as _;
 
 /// The verbatim parts of a source grading record: everything the writer
 /// cannot derive. Extracted from a record the application wrote (the
@@ -110,7 +111,7 @@ fn pool_head_bits(head: &[(u8, u32); 4]) -> String {
     let mut b = String::with_capacity(137);
     b.push_str(POOL_HEAD_PREFIX);
     for (tag, value) in head {
-        b.push_str(&format!("{tag:04b}{value:028b}"));
+        write!(b, "{tag:04b}{value:028b}").unwrap();
     }
     b.push_str(POOL_HEAD_SUFFIX);
     b
@@ -439,11 +440,11 @@ mod tests {
             let bs = |v: i16, b: &mut String| match v {
                 0 => b.push_str("10"),
                 256 => b.push_str("11"),
-                v if v > 0 && v < 256 => b.push_str(&format!("01{v:08b}")),
-                v => {
+                _ if v > 0 && v < 256 => write!(b, "01{v:08b}").unwrap(),
+                _ => {
                     b.push_str("00");
                     for x in v.to_le_bytes() {
-                        b.push_str(&format!("{x:08b}"));
+                        write!(b, "{x:08b}").unwrap();
                     }
                 }
             };
@@ -452,7 +453,7 @@ mod tests {
             }
             b.push_str("00");
             for x in crate::classes::civil::parcel_segments::SCHEMA.to_le_bytes() {
-                b.push_str(&format!("{x:08b}"));
+                write!(b, "{x:08b}").unwrap();
             }
             for v in [80i16, 0x1540, 0xC1C0u16 as i16] {
                 bs(v, &mut b);
@@ -470,18 +471,18 @@ mod tests {
         let bs = |v: i16, b: &mut String| match v {
             0 => b.push_str("10"),
             256 => b.push_str("11"),
-            v if v > 0 && v < 256 => b.push_str(&format!("01{v:08b}")),
-            v => {
+            _ if v > 0 && v < 256 => write!(b, "01{v:08b}").unwrap(),
+            _ => {
                 b.push_str("00");
                 for x in v.to_le_bytes() {
-                    b.push_str(&format!("{x:08b}"));
+                    write!(b, "{x:08b}").unwrap();
                 }
             }
         };
         let bd = |v: f64, b: &mut String| {
             b.push_str("00");
             for x in v.to_le_bytes() {
-                b.push_str(&format!("{x:08b}"));
+                write!(b, "{x:08b}").unwrap();
             }
         };
         for v in [80i16, 256, 0xC76Au16 as i16, 80, 80, 0] {
@@ -489,7 +490,7 @@ mod tests {
         }
         b.push_str("00");
         for x in crate::classes::civil::parcel_segments::SCHEMA.to_le_bytes() {
-            b.push_str(&format!("{x:08b}"));
+            write!(b, "{x:08b}").unwrap();
         }
         for v in [80i16, 0x1540, 0xC1C0u16 as i16] {
             bs(v, &mut b);

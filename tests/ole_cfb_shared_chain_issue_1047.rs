@@ -53,25 +53,25 @@ fn shrink(by: usize) {
 }
 
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        grow(l.size(), l.size());
-        System.alloc(l)
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        grow(layout.size(), layout.size());
+        System.alloc(layout)
     }
-    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
-        grow(l.size(), l.size());
-        System.alloc_zeroed(l)
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        grow(layout.size(), layout.size());
+        System.alloc_zeroed(layout)
     }
-    unsafe fn realloc(&self, p: *mut u8, l: Layout, new: usize) -> *mut u8 {
-        if new > l.size() {
-            grow(new - l.size(), new);
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        if new_size > layout.size() {
+            grow(new_size - layout.size(), new_size);
         } else {
-            shrink(l.size() - new);
+            shrink(layout.size() - new_size);
         }
-        System.realloc(p, l, new)
+        System.realloc(ptr, layout, new_size)
     }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
-        shrink(l.size());
-        System.dealloc(p, l)
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        shrink(layout.size());
+        System.dealloc(ptr, layout)
     }
 }
 

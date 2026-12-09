@@ -61,11 +61,7 @@ impl JsonValue {
         match self {
             JsonValue::Number(n) => {
                 let v = *n;
-                if v >= 0.0 && v == (v as usize as f64) {
-                    Some(v as usize)
-                } else {
-                    None
-                }
+                (v >= 0.0 && v == (v as usize as f64)).then_some(v as usize)
             }
             _ => None,
         }

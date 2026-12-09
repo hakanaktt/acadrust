@@ -3,6 +3,7 @@
 //! only the edited values changed when something was (#635).
 
 use acadrust::plot_style::PlotStyleTable;
+use std::fmt::Write as _;
 use std::io::{Read, Write};
 
 const CTB_NAME: &str = "sample-LW0.ctb";
@@ -21,14 +22,19 @@ fn ctb_text() -> String {
         "aci_table{\n",
     ));
     for i in 0..255 {
-        text += &format!(" {i}=\"Color_{}\n", i + 1);
+        writeln!(text, " {i}=\"Color_{}", i + 1).unwrap();
     }
     text += "}\nplot_style{\n";
     for i in 0..255 {
         let aci = i + 1;
         let black = (1..=9).contains(&aci) || aci == 209 || aci == 251;
-        let (color, policy) = if black { (-1023410176i64, 5) } else { (-1006632961, 1) };
-        text += &format!(
+        let (color, policy) = if black {
+            (-1023410176i64, 5)
+        } else {
+            (-1006632961, 1)
+        };
+        write!(
+            text,
             concat!(
                 " {i}{{\n",
                 "  name=\"Color_{aci}\n",
@@ -54,14 +60,15 @@ fn ctb_text() -> String {
             color = color,
             policy = policy,
             lw = if aci == 7 { 4 } else { 0 },
-        );
+        )
+        .unwrap();
     }
     text += "}\ncustom_lineweight_table{\n";
     for (i, w) in [0.0, 0.05, 0.09, 0.1, 0.13, 0.15, 0.18, 0.2, 0.25, 0.3]
         .iter()
         .enumerate()
     {
-        text += &format!(" {i}={w:?}\n");
+        writeln!(text, " {i}={w:?}").unwrap();
     }
     text += "}\n";
     text

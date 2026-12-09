@@ -11,6 +11,7 @@ use acadrust::objects::{DynamicBlockData, DynamicBlockObject, ObjectType};
 use acadrust::tables::BlockRecord;
 use acadrust::types::DxfVersion;
 use acadrust::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfWriter, Handle};
+use std::fmt::Write as _;
 use std::io::Cursor;
 
 const ENTRY: &str = "AcDbDynamicBlockRoundTripPurgePreventer";
@@ -36,7 +37,7 @@ fn pairs(bytes: &[u8]) -> Vec<(String, String)> {
 fn join(pairs: &[(String, String)]) -> Vec<u8> {
     let mut out = String::new();
     for (code, value) in pairs {
-        out.push_str(&format!("{code:>3}\n{value}\n"));
+        writeln!(out, "{code:>3}\n{value}").unwrap();
     }
     out.into_bytes()
 }

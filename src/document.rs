@@ -1893,30 +1893,30 @@ impl CadDocument {
         layer0.set_handle(self.allocate_handle());
         // Store the layer handle for CLAYER
         self.header.current_layer_handle = layer0.handle;
-        self.layers.add(layer0).ok();
+        _ = self.layers.add(layer0);
 
         // Add standard line types
         let mut continuous = LineType::continuous();
         continuous.set_handle(self.allocate_handle());
         self.header.continuous_linetype_handle = continuous.handle;
-        self.line_types.add(continuous).ok();
+        _ = self.line_types.add(continuous);
 
         let mut by_layer = LineType::by_layer();
         by_layer.set_handle(self.allocate_handle());
         self.header.bylayer_linetype_handle = by_layer.handle;
         self.header.current_linetype_handle = by_layer.handle; // Default linetype is ByLayer
-        self.line_types.add(by_layer).ok();
+        _ = self.line_types.add(by_layer);
 
         let mut by_block = LineType::by_block();
         by_block.set_handle(self.allocate_handle());
         self.header.byblock_linetype_handle = by_block.handle;
-        self.line_types.add(by_block).ok();
+        _ = self.line_types.add(by_block);
 
         // Add standard text style
         let mut standard_style = TextStyle::standard();
         standard_style.set_handle(self.allocate_handle());
         self.header.current_text_style_handle = standard_style.handle;
-        self.text_styles.add(standard_style).ok();
+        _ = self.text_styles.add(standard_style);
 
         // Add model space and paper space blocks
         let mut model_space = BlockRecord::model_space();
@@ -1924,14 +1924,14 @@ impl CadDocument {
         model_space.block_entity_handle = self.allocate_handle();
         model_space.block_end_handle = self.allocate_handle();
         self.header.model_space_block_handle = model_space.handle;
-        self.block_records.add(model_space).ok();
+        _ = self.block_records.add(model_space);
 
         let mut paper_space = BlockRecord::paper_space();
         paper_space.set_handle(self.allocate_handle());
         paper_space.block_entity_handle = self.allocate_handle();
         paper_space.block_end_handle = self.allocate_handle();
         self.header.paper_space_block_handle = paper_space.handle;
-        self.block_records.add(paper_space).ok();
+        _ = self.block_records.add(paper_space);
 
         // Add standard dimension style
         let mut standard_dimstyle = DimStyle::standard();
@@ -1945,34 +1945,34 @@ impl CadDocument {
         self.header.dim_linetype_handle = self.header.byblock_linetype_handle;
         self.header.dim_linetype1_handle = self.header.byblock_linetype_handle;
         self.header.dim_linetype2_handle = self.header.byblock_linetype_handle;
-        self.dim_styles.add(standard_dimstyle).ok();
+        _ = self.dim_styles.add(standard_dimstyle);
 
         // Add standard application ID
         let mut acad = AppId::acad();
         acad.set_handle(self.allocate_handle());
-        self.app_ids.add(acad).ok();
+        _ = self.app_ids.add(acad);
 
         // Application ID under which annotative styles store their flag (XDATA).
         let mut annotative = AppId::new("AcadAnnotative");
         annotative.set_handle(self.allocate_handle());
-        self.app_ids.add(annotative).ok();
+        _ = self.app_ids.add(annotative);
 
         // Layer transparency is stored as AcCmTransparency XDATA/EED.
         let mut layer_transparency = AppId::new("AcCmTransparency");
         layer_transparency.set_handle(self.allocate_handle());
-        self.app_ids.add(layer_transparency).ok();
+        _ = self.app_ids.add(layer_transparency);
 
         // ... and a layer description as AcAecLayerStandard XDATA/EED. On DWG
         // an EED block is keyed by the application's handle, so the entry has
         // to exist before a description can be written at all.
         let mut layer_description = AppId::new(crate::tables::layer::LAYER_DESCRIPTION_APP);
         layer_description.set_handle(self.allocate_handle());
-        self.app_ids.add(layer_description).ok();
+        _ = self.app_ids.add(layer_description);
 
         // Add standard viewport
         let mut active_vport = VPort::active();
         active_vport.set_handle(self.allocate_handle());
-        self.vports.add(active_vport).ok();
+        _ = self.vports.add(active_vport);
 
         // ── Standard dictionary objects (required for DWG format) ────
         // Allocate handles for core dictionaries

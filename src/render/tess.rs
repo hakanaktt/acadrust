@@ -1502,9 +1502,8 @@ fn triangulate_parameters(
     // Those zero-area ears are often three collinear ring points, and earcut
     // also deletes collinear ring points when it stalls. Either way a shared
     // edge sample is lost, so put each back on the triangle edge spanning it.
-    let uv_triangles =
+    let mut uv_triangles =
         restore_dropped_ring_points(uv_triangles, &ring_ranges, &mut parameters, &mut sources);
-    let mut uv_triangles = uv_triangles;
     orient_uv_ccw(&parameters, &mut uv_triangles);
     delaunay_flip_interior(&parameters, &mut uv_triangles, &boundary_edges);
     let tolerance = tolerance.abs().max(1e-6);
@@ -4775,14 +4774,13 @@ mod tests {
 
     #[test]
     fn unreadable_intcurves_follow_their_pcurve_on_a_neighbouring_face() {
-        let document = unreadable_intcurve_on_twisted_patch();
+        let mut document = unreadable_intcurve_on_twisted_patch();
         let edge_record = document
             .records
             .iter()
             .find(|r| r.is_a("edge"))
             .unwrap()
             .clone();
-        let mut document = document;
         // Point the edge at its coedge, as complete B-rep links do.
         let coedge = document.records.iter().find(|r| r.is_a("coedge")).unwrap().index;
         let edge_index = edge_record.index as usize;
