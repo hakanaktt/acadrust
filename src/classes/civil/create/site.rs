@@ -2848,7 +2848,12 @@ pub fn parcel_style_choices(doc: &CadDocument, command: &str) -> ParcelStyleChoi
     let mut out = ParcelStyleChoices::default();
     let tree = root_node(doc, KEY_STYLES).and_then(|n| read_node(doc, n));
     if let Some(head) = tree.as_ref().and_then(|t| t.children.iter().find(|c| c.0 == KEY_PARCEL_STYLES)) {
-        out.parcel_styles = collection_styles(doc, Handle::new(head.1));
+        // The collection also holds tree nodes of its own; only its style
+        // records are styles to pick.
+        out.parcel_styles = collection_styles(doc, Handle::new(head.1))
+            .into_iter()
+            .filter(|s| object(doc, s.1).is_some_and(|o| o.dxf_name == "AECC_PARCEL_STYLE"))
+            .collect();
     }
     let labels = tree.as_ref().and_then(|t| t.children.iter().find(|c| c.0 == super::labels::KEY_LABELS)).and_then(|c| read_node(doc, Handle::new(c.1)));
     if let Some(root) = labels.and_then(|l| l.children.iter().find(|c| c.0 == KEY_PARCEL_STYLES).map(|c| c.1)).and_then(|h| read_node(doc, Handle::new(h))) {
@@ -4252,7 +4257,15 @@ mod tests {
     #[test]
     fn parcel_styles_copy_and_parcels_renumber() {
         let w = |x: f64, y: f64| (Vector2::new(x, y), 0.0);
-        let mut doc = drawing();
+        // The template's parcel styles: `drawing()`'s stand-in nodes are no
+        // style records to copy.
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let root = ensure_civil(&mut doc).unwrap();
+        crate::classes::civil::create::default_styles::ensure_site_styles(&mut doc).unwrap();
+        let sites = doc.allocate_handle();
+        write_site_node(&mut doc, sites, root, &SiteNode { sites: Vec::new(), own: vec![hard_pointer(0); 3] }).unwrap();
+        set_root_entry(&mut doc, KEY_SITES, sites).unwrap();
         let s = add_site(&mut doc, "Site 1", "").unwrap();
         let source = parcel_style_choices(&doc, "AeccCreateParcelFromObjects").parcel_styles[0].1;
         let copy = super::add_parcel_style(&mut doc, source, "Copied", "d", "a", "b", 1_800_000_000.0).unwrap();

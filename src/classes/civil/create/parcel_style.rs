@@ -106,10 +106,10 @@ fn color_word(c: Color) -> u32 {
         Color::ByLayer => 0xC000_0000,
         Color::ByBlock => 0xC100_0000,
         Color::None => 0xC800_0000,
-        c => match c.index() {
+        other => match other.index() {
             Some(i) => 0xC300_0000 | u32::from(i),
             None => {
-                let (r, g, b) = c.rgb().unwrap_or((255, 255, 255));
+                let (r, g, b) = other.rgb().unwrap_or((255, 255, 255));
                 0xC200_0000 | u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
             }
         },
