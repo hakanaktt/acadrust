@@ -18,7 +18,7 @@ use crate::types::{Handle, Vector2, Vector3};
 use crate::CadDocument;
 
 mod parcel_edit;
-pub use parcel_edit::{dissolve_parcel_union, lot_line_pieces, parcel_at, remove_lot_line_piece, union_parcels, LotLinePiece};
+pub use parcel_edit::{dissolve_parcel_union, lot_line_pieces, parcel_at, remove_lot_line_piece, set_lot_line, lot_line_attachment, union_parcels, LotLinePiece};
 
 /// Root key of the node that lists the sites.
 const KEY_SITES: i32 = 2;
@@ -252,6 +252,10 @@ pub(super) struct NextIds {
     /// lot line, or one a removed piece opened or split).
     edge_ids: Vec<i32>,
     next_edge: i32,
+    /// The lot lines the layout tools attached and the next free id of
+    /// their records (see [`crate::classes::civil::LotLineAttachment`]).
+    attachments: Vec<crate::classes::civil::LotLineAttachment>,
+    attachment_next: i32,
 }
 
 /// The edge ids of `count` members: those the container gave its members,
@@ -512,9 +516,15 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
         }
     }
     let id_of = |node: i32| if node > 0 { node_ids[node as usize - 1] } else { node };
-    let elevation_points = members.iter().map(|m| m.elevation_points.iter().filter(|x| **x).count()).sum();
-    let mut refs: Vec<Ref> = vec![hard_pointer(0); elevation_points];
+    let elevation_points = members.iter().map(|m| m.elevation_points.iter().filter(|x| **x).count()).sum::<usize>();
     let edge_ids = member_edge_ids(&next, members.len());
+    // The table's entries each keep a reference, the elevation points'
+    // and the attached lot lines' alike; each attached line's record two
+    // to the container (measured: SL2's one line `(0, 5), (C, 4), (C, 4)`
+    // before the members, FF1's two `(0, 5) x 2, (C, 4) x 4`).
+    let attached_count = next.attachments.iter().filter(|a| edge_ids.contains(&a.edge)).count();
+    let mut refs: Vec<Ref> = vec![hard_pointer(0); elevation_points + attached_count];
+    refs.extend((0..2 * attached_count).map(|_| soft_pointer(handle.value())));
     let edge_slots = id_slot_order(&edge_ids);
     let face_slots = id_slot_order(&arrangement.face_ids);
     refs.extend(edge_slots.iter().flat_map(|e| [soft_pointer(members[*e].handle), soft_pointer(0)]));
@@ -547,24 +557,54 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                     table.push((keys[i], i, m.elevations[i]));
                 }
             }
-            let order = hash_order(table.len());
-            table.sort_by_key(|t| (order(t.0), t.0));
+            // The attached lot lines' entries (form 15) share the table.
+            let attached: Vec<&crate::classes::civil::LotLineAttachment> = next.attachments.iter().filter(|a| edge_ids.contains(&a.edge)).collect();
+            let order = hash_order(table.len() + attached.len());
+            let mut entries: Vec<(i32, Option<(usize, f64)>, Option<&crate::classes::civil::LotLineAttachment>)> = table.iter().map(|&(key, index, z)| (key, Some((index, z)), None)).collect();
+            entries.extend(attached.iter().map(|a| (a.key, None, Some(*a))));
+            entries.sort_by_key(|t| (order(t.0), t.0));
+            let next_key = next_key.max(attached.iter().map(|a| a.key + 1).max().unwrap_or(0));
             w.write_bit_long(next_key);
-            w.write_bit_long(table.len() as i32);
-            for &(key, index, z) in &table {
+            w.write_bit_long(entries.len() as i32);
+            for &(key, point, attachment) in &entries {
                 w.write_bit_long(key);
-                w.write_bit_long(21);
-                w.write_bit_double(index as f64);
-                bits(w, "10000000000101010");
+                match (point, attachment) {
+                    (Some((index, _)), _) => {
+                        w.write_bit_long(21);
+                        w.write_bit_double(index as f64);
+                        bits(w, "10000000000101010");
+                    }
+                    (None, Some(a)) => {
+                        w.write_bit_long(15);
+                        w.write_bit_double(a.index);
+                        for k in (0..17).rev() {
+                            w.write_bit(a.key_bits >> k & 1 != 0);
+                        }
+                    }
+                    (None, None) => unreachable!(),
+                }
                 for v in [key, 0, 0] {
                     w.write_bit_long(v);
                 }
-                w.write_bit_double(z);
-                w.write_bit(false);
-                w.write_bit_long(0);
+                if let Some((_, z)) = point {
+                    w.write_bit_double(z);
+                    w.write_bit(false);
+                    w.write_bit_long(0);
+                }
             }
-            w.write_bit_long(1);
-            w.write_bit_long(0);
+            // The attached lot lines' records (see
+            // [`crate::classes::civil::LotLineAttachment`]).
+            w.write_bit_long(if attached.is_empty() && next.attachment_next == 0 { 1 } else { next.attachment_next.max(attached.iter().map(|a| a.id + 1).max().unwrap_or(1)) });
+            w.write_bit_long(attached.len() as i32);
+            for a in &attached {
+                for v in [a.id, 0, a.id, super::super::topology::ATTACHED_LOT_LINE] {
+                    w.write_bit_long(v);
+                }
+                w.write_bit_double(a.angle);
+                for v in [a.key, 0, a.edge, 1] {
+                    w.write_bit_long(v);
+                }
+            }
             w.write_bit_long(0x8000_0001_u32 as i32);
             // The node records in the application's hash order: eight
             // buckets by id mod 8, each in id order.
@@ -586,6 +626,25 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
             }
             w.write_bit_long(next.next_edge.max(edge_ids.iter().max().map_or(1, |m| m + 1)));
             w.write_bit_long(members.len() as i32);
+            // An attached lot line's key is listed by the member its start
+            // lies on (the frontage: after its elevation points' keys, in
+            // the order the starts come along it), and in the attached
+            // line's second closing list (measured: SL2's frontage `BL 1,
+            // BL 1`, the slide line's lists `(), (1), ()`; FF1's frontage
+            // `(1, 2)` for its two lines).
+            let mut hosted: Vec<Vec<(usize, i32)>> = vec![Vec::new(); members.len()];
+            let mut own_key: Vec<Option<i32>> = vec![None; members.len()];
+            for at in next.attachments.iter() {
+                let Some(j) = edge_ids.iter().position(|id| *id == at.edge) else { continue };
+                own_key[j] = Some(at.key);
+                let Some(start) = a.edges[j].vertices.first().map(|v| v.node) else { continue };
+                if let Some((h, k)) = a.edges.iter().enumerate().filter(|(h, _)| *h != j).find_map(|(h, e)| e.vertices.iter().position(|v| v.node == start).map(|k| (h, k))) {
+                    hosted[h].push((k, at.key));
+                }
+            }
+            for list in &mut hosted {
+                list.sort_unstable();
+            }
             for &e in &edge_slots {
                 let (m, edge, member_keys) = (&members[e], &a.edges[e], &point_keys[e]);
                 let n = edge.vertices.len();
@@ -669,10 +728,20 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                         w.write_bit_long(0);
                     }
                 }
+                let keys: Vec<i32> = keys.into_iter().chain(hosted[e].iter().map(|h| h.1)).collect();
                 w.write_bit_long(keys.len() as i32);
-                for v in keys.iter().copied().chain([0, 0, 0]) {
+                for v in keys.iter().copied() {
                     w.write_bit_long(v);
                 }
+                w.write_bit_long(0);
+                match own_key[e] {
+                    Some(k) => {
+                        w.write_bit_long(1);
+                        w.write_bit_long(k);
+                    }
+                    None => w.write_bit_long(0),
+                }
+                w.write_bit_long(0);
             }
             let p = a.faces.len().saturating_sub(1) as i32;
             w.write_bit_long(a.next_face);
@@ -798,9 +867,12 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
         // A node's half-edges: the segments of the runs it lies on.
         let degree = |id: i32| t.edges.iter().map(|e| e.windows(2).filter(|w| w[0].node != w[1].node && (w[0].node == id || w[1].node == id)).count()).sum::<usize>();
         let outside_entries = t.outside_entries.iter().map(|&(n, k)| (n, k, degree(n))).collect();
-        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), unstyled: false, outside_entries, edge_ids: Vec::new(), next_edge: t.next_edge })
+        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), unstyled: false, outside_entries, edge_ids: Vec::new(), next_edge: t.next_edge, attachments: t.attachments, attachment_next: t.attachment_next })
     };
-    let elevation_points = edges.iter().flatten().filter(|v| v.is_elevation_point()).count();
+    // The table's entries each keep a reference (elevation points and
+    // attached lot lines alike), and an attached line's record two more
+    // (to the container itself).
+    let elevation_points = edges.iter().flatten().filter(|v| v.is_elevation_point()).count() + 3 * next.attachments.len();
     let slots: Vec<u64> = refs.iter().skip(elevation_points).step_by(2).take(edges.len()).map(|r| r.0).collect();
     // The members in id order (the container lists them in hash order);
     // the ids need not run from 1 once members have left (a removed lot
@@ -1709,6 +1781,11 @@ pub struct LotLineOptions {
     pub parcel_style: Option<Handle>,
     /// An area label style (`AECC_LABEL_COLLECTOR_STYLE` of faces).
     pub area_label_style: Option<Handle>,
+    /// Attach the line to its parcel as the layout tools' Slide Line,
+    /// Swing Line and Free Form do: its angle and its key entry's index (0:
+    /// the entry's key, as slide and free form lines have; a swing line's
+    /// is 4) (see [`crate::classes::civil::LotLineAttachment`]).
+    pub attach: Option<(f64, f64)>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1717,7 +1794,7 @@ fn join_site_with(doc: &mut CadDocument, site: Handle, line: EntityCommon, path:
         Some(name) => (name.clone(), Some(doc.layers.get(name).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?)),
         None => (line.layer.clone(), line.layer_handle),
     };
-    let (container, mut members, parcels, line_style, next) = members_of(doc, site)?;
+    let (container, mut members, parcels, line_style, mut next) = members_of(doc, site)?;
     let probe = Member { handle: 0, path: path.clone(), elevations: Vec::new(), elevation_points: Vec::new(), kind, ids: Vec::new(), read: None };
     let outline = probe.outline();
     let met = members.iter().filter(|m| paths_meet(&m.outline(), &outline)).map(|m| m.kind).collect::<Vec<_>>();
@@ -1797,6 +1874,13 @@ fn join_site_with(doc: &mut CadDocument, site: Handle, line: EntityCommon, path:
     }
     let parcels: Vec<u64> = owner[1.min(faces)..].iter().map(|o| o.map_or(0, |o| o.0)).collect();
     let new_id = *member_edge_ids(&next, members.len()).last().unwrap_or(&1);
+    if let Some((angle, index)) = opts.attach {
+        let key = next.key.max(next.attachments.iter().map(|a| a.key + 1).max().unwrap_or(1)).max(1);
+        let id = next.attachment_next.max(next.attachments.iter().map(|a| a.id + 1).max().unwrap_or(1)).max(1);
+        next.attachments.push(crate::classes::civil::LotLineAttachment { id, edge: new_id, angle, key, index: if index > 0.0 { index } else { key as f64 }, key_bits: 0b1_0000_0000_0010_1010 });
+        next.attachment_next = id + 1;
+        next.key = key + 1;
+    }
     let arrangement = write_container(doc, container, site, &members, &parcels, line_style, next)?;
     let segment = record(doc, line, new_id, container)?;
     // The earlier parcels keep their records and numbers; their faces and
@@ -3612,6 +3696,42 @@ mod tests {
         // The site still takes members; the alignment keeps its edge.
         assert!(add_lot_line(&mut back, s, &[w(200.0, 0.0), w(300.0, 0.0), w(300.0, 50.0)], true, None).is_ok());
         assert_eq!(object(&back, Handle::new(container)).unwrap().site_members()[0], a.value());
+    }
+
+    #[test]
+    fn attached_lot_lines_keep_their_records() {
+        let w = |x: f64, y: f64| (Vector2::new(x, y), 0.0);
+        let mut doc = drawing();
+        let s = add_site(&mut doc, "Site 1", "").unwrap();
+        add_lot_line(&mut doc, s, &[w(0.0, 0.0), w(600.0, 0.0), w(600.0, 300.0), w(0.0, 300.0)], true, None).unwrap();
+        let slide = LotLineOptions { attach: Some((0.0, 0.0)), ..LotLineOptions::default() };
+        let (first, _) = add_lot_line_with(&mut doc, s, &[w(150.0, 0.0), w(150.0, 300.0)], false, None, &slide).unwrap();
+        let swing = LotLineOptions { attach: Some((-0.5, 4.0)), ..LotLineOptions::default() };
+        let (second, _) = add_lot_line_with(&mut doc, s, &[w(400.0, 0.0), w(300.0, 300.0)], false, None, &swing).unwrap();
+        let path = std::env::temp_dir().join(format!("civil-attached-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        let _ = std::fs::remove_file(&path);
+        let a = super::lot_line_attachment(&back, first).unwrap();
+        let b = super::lot_line_attachment(&back, second).unwrap();
+        assert_eq!((a.key, a.index, a.angle), (1, 1.0, 0.0));
+        assert_eq!((b.key, b.index, b.angle), (2, 4.0, -0.5));
+        // The records' references to the container are not members.
+        let members: Vec<usize> = back.objects.values().filter_map(|o| match o {
+            crate::objects::ObjectType::Arch(a) if a.topology().is_some() => Some(a.site_members().len()),
+            _ => None,
+        }).collect();
+        assert_eq!(members, vec![3]);
+        // Moving the slide line keeps it attached at its new angle; a
+        // fixed line added later leaves both records as they are.
+        super::set_lot_line(&mut back, first, &[(vec![w(100.0, 0.0), w(200.0, 300.0)], false)], Some(0.3)).unwrap();
+        add_lot_line(&mut back, s, &[w(0.0, 150.0), w(50.0, 150.0)], false, None).unwrap();
+        let a = super::lot_line_attachment(&back, first).unwrap();
+        assert_eq!((a.key, a.angle), (1, 0.3));
+        assert_eq!(super::lot_line_attachment(&back, second).map(|b| b.key), Some(2));
+        // Without an angle it turns fixed.
+        super::set_lot_line(&mut back, second, &[(vec![w(400.0, 0.0), w(400.0, 300.0)], false)], None).unwrap();
+        assert!(super::lot_line_attachment(&back, second).is_none());
     }
 
     #[test]

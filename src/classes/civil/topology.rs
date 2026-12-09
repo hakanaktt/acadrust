@@ -110,6 +110,36 @@ pub struct Topology {
     /// The positions, among the edge list's slots, of the slots a removed
     /// member left (a lone `BL 2`).
     pub vacant_slots: Vec<usize>,
+    /// The lot lines the parcel layout tools attached (slide, swing and
+    /// free form lines), and the next free id of the container's records
+    /// of them.
+    pub attachments: Vec<LotLineAttachment>,
+    pub attachment_next: i32,
+}
+
+/// A lot line the parcel layout tools attached to its parcel: Slide Line,
+/// Swing Line and Free Form lines (Slide Line - Edit and Swing Line - Edit
+/// take only these). The container keeps one record per line,
+/// `BL id, BL 0, BL id, BL 0x305, BD angle, BL key, BL 0, BL edge, BL 1`,
+/// and an entry of its table of keys, `BL key, BL 15, BD index, 17 bits,
+/// BL key, BL 0, BL 0`. Measured on a 600 x 300 parcel (SL1, SL2, SE1,
+/// SW1, SWE1, FF1): the angle is the line's turn from square to its
+/// frontage (0 for a line at 90 degrees, pi/6 for one at 60, -0.588 for a
+/// swing line about (50, 300) meeting the frontage at (250, 0)); the
+/// index is 1, 2, … for slide and free form lines and 4 for a swing line.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct LotLineAttachment {
+    /// The record's id.
+    pub id: i32,
+    /// The line's edge id in the container.
+    pub edge: i32,
+    pub angle: f64,
+    pub key: i32,
+    /// The key entry's index and its 17 unnamed bits (carried so a
+    /// re-encode is bit-exact).
+    pub index: f64,
+    pub key_bits: u32,
 }
 
 impl Topology {
@@ -486,7 +516,16 @@ fn element_inner(data: &[u8], pos: usize, end: usize) -> Option<(usize, Option<(
     let id = bits.bit_long()?;
     let kind = bits.bit_long()?;
     (bits.bit_long()? == id).then_some(())?;
-    bits.bit_long()?;
+    let word = bits.bit_long()?;
+    if kind == 0 && word == ATTACHED_LOT_LINE {
+        // An attached lot line's record (see [`LotLineAttachment`]).
+        let _angle = bits.bit_double()?;
+        for want in [None, Some(0), None, Some(1)] {
+            let v = bits.bit_long()?;
+            want.is_none_or(|w| w == v).then_some(())?;
+        }
+        return Some((bits.pos, None));
+    }
     bits.bit_double()?;
     for _ in 0..7 {
         bits.bit_long()?;
@@ -605,6 +644,8 @@ struct ElevationKeys {
     markers: usize,
     /// The bit position after the table's last counted entry.
     after: usize,
+    /// The form-15 entries (attached lot lines): key, index, 17 bits.
+    attached: Vec<(i32, f64, u32)>,
 }
 
 /// The elevation-point table of a site container or alignment companion
@@ -681,7 +722,10 @@ fn elevation_keys(data: &[u8], start: usize, end: usize) -> Option<ElevationKeys
         if !(index.is_finite() && index >= 0.0 && index < 100_000.0 && index.fract() == 0.0) {
             return None;
         }
-        bits.skip(17)?;
+        let mut raw = 0_u32;
+        for _ in 0..17 {
+            raw = raw << 1 | bits.bit()? as u32;
+        }
         (bits.bit_long()? == key).then_some(())?;
         (bits.bit_long()? == 0).then_some(())?;
         (bits.bit_long()? == 0).then_some(())?;
@@ -691,6 +735,9 @@ fn elevation_keys(data: &[u8], start: usize, end: usize) -> Option<ElevationKeys
             bits.bit_long()?;
         } else if form != 22 && form != 24 && form != 15 {
             return None;
+        }
+        if form == 15 {
+            table.attached.push((key, index, raw));
         }
         table.points.push((key, index as i32, form));
     }
@@ -819,13 +866,52 @@ pub(super) fn topology(data: &[u8], start: usize, end: usize) -> Option<Topology
         let next_edge = Bits::new(data, after, end).bit_long()?;
         let next_face = Bits::new(data, faces, end).bit_long().unwrap_or(0);
         let (face_ids, outside_face_flags, outside_entries) = face_list(data, faces, end).map(|f| (f.0, f.1, f.2)).unwrap_or_default();
-        Some(Topology { edges, edge_flags, edge_ids, face_ids, next_node, next_key, outside_face_flags, outside_entries, next_edge, next_face, vacant_slots })
+        Some(Topology { edges, edge_flags, edge_ids, face_ids, next_node, next_key, outside_face_flags, outside_entries, next_edge, next_face, vacant_slots, attachments: Vec::new(), attachment_next: 0 })
     };
     let t = elevation_keys(data, start, end)?;
     let mut bits = Bits::new(data, elements(data, t.after, end)?, end);
     (bits.bit_long()? as u32 == 0x8000_0001).then_some(())?;
-    read(bits.pos, t.next_key)
+    let mut topology = read(bits.pos, t.next_key)?;
+    let (next, records) = attachments(data, t.after, end)?;
+    topology.attachment_next = next;
+    for (id, angle, key, edge) in records {
+        let &(_, index, key_bits) = t.attached.iter().find(|a| a.0 == key)?;
+        topology.attachments.push(LotLineAttachment { id, edge, angle, key, index, key_bits });
+    }
+    Some(topology)
 }
+
+/// The element list's next free id and its attached lot line records
+/// `(id, angle, key, edge)` (see [`LotLineAttachment`]).
+fn attachments(data: &[u8], pos: usize, end: usize) -> Option<(i32, Vec<(i32, f64, i32, i32)>)> {
+    let mut bits = Bits::new(data, pos, end);
+    let next = bits.bit_long()?;
+    let n = bits.bit_long()?;
+    let mut pos = bits.pos;
+    let mut out = Vec::new();
+    for _ in 0..n {
+        if let Some(record) = attachment(data, pos, end) {
+            out.push(record);
+        }
+        pos = element(data, pos, end)?;
+    }
+    Some((next, out))
+}
+
+/// An attached lot line's record at `pos` (see [`LotLineAttachment`]).
+fn attachment(data: &[u8], pos: usize, end: usize) -> Option<(i32, f64, i32, i32)> {
+    let mut bits = Bits::new(data, pos, end);
+    let id = bits.bit_long()?;
+    (bits.bit_long()? == 0 && bits.bit_long()? == id && bits.bit_long()? == ATTACHED_LOT_LINE).then_some(())?;
+    let angle = bits.bit_double()?;
+    let key = bits.bit_long()?;
+    bits.bit_long()?;
+    let edge = bits.bit_long()?;
+    Some((id, angle, key, edge))
+}
+
+/// The word of an attached lot line's record (see [`LotLineAttachment`]).
+pub(crate) const ATTACHED_LOT_LINE: i32 = 0x305;
 
 /// Test-only so the create modules' tests can build a root main stream
 /// with the same frame.
@@ -1795,3 +1881,4 @@ pub(crate) mod tests {
         assert_eq!(style_root(&data, 0, bits - 10), None);
     }
 }
+
