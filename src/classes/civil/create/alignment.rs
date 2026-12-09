@@ -265,7 +265,7 @@ fn companion_node(doc: &CadDocument) -> Option<Handle> {
 /// A 32-digit hexadecimal name, unique per call.
 fn new_name(seed: u64) -> String {
     use std::hash::{BuildHasher, Hasher};
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let now = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let half = |salt: u64| {
         let mut h = std::collections::hash_map::RandomState::new().build_hasher();
         h.write_u128(now);

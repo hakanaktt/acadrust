@@ -121,7 +121,7 @@ pub(super) fn identifier(doc: &CadDocument, profile: u64) -> Option<[u8; 16]> {
 /// are not of this form.
 pub(super) fn new_identifier(seed: u64) -> [u8; 16] {
     use std::hash::{BuildHasher, Hasher};
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let now = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let half = |salt: u64| {
         let mut h = std::collections::hash_map::RandomState::new().build_hasher();
         h.write_u128(now);

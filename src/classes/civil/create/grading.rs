@@ -412,7 +412,7 @@ const CARRIER_BITS: u32 = 56;
 /// recorded form's one-session constant, personal data kept out of the
 /// written files and the tree (the 2026-12-02 review).
 fn write_time_carrier() -> String {
-    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0) & ((1u128 << CARRIER_BITS) - 1);
+    let ms = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0) & ((1u128 << CARRIER_BITS) - 1);
     format!("{ms:056b}")
 }
 

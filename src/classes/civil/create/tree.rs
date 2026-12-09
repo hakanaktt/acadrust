@@ -132,7 +132,7 @@ pub(super) enum Value {
 
 /// Current time as a FILETIME (100 ns since 1601-01-01).
 pub(super) fn file_time() -> u64 {
-    let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() / 100).unwrap_or(0);
+    let unix = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_nanos() / 100).unwrap_or(0);
     (unix + 116_444_736_000_000_000) as u64
 }
 
