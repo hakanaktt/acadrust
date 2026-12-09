@@ -687,3 +687,100 @@ mod tests {
         assert_eq!(record(&mut Bits::new(&data, 0, data.len() * 8)), None);
     }
 }
+
+/// Where a style record's parts lie (bit positions in its main stream).
+pub(crate) struct StyleSpans {
+    /// Each settings key, its value and the bits the value takes.
+    pub keys: Vec<(u32, KeyValue, usize, usize)>,
+    /// References before the components' triples.
+    pub refs: usize,
+    /// The header's references (before the keys' references).
+    pub header: usize,
+    /// Each component: its list (0-3 views, 4-7 hatch lists), the bits of
+    /// its record (from its index long to its fourth trailing long), its
+    /// values and, in a hatch list, the bits of its hatch block.
+    pub components: Vec<ComponentSpan>,
+    /// The bit after the component lists.
+    pub end: usize,
+}
+
+pub(crate) struct ComponentSpan {
+    pub list: usize,
+    pub start: usize,
+    pub end: usize,
+    pub index: i32,
+    pub visible: bool,
+    pub color: Color,
+    pub lineweight: i16,
+    pub linetype_scale: f64,
+    /// The hatch block's pattern type, scale, angle and its bits.
+    pub hatch: Option<(i32, f64, f64, usize, usize)>,
+}
+
+/// The parts of a style record (see [`StyleSpans`]); `None` for a record
+/// [`class_data`] cannot read.
+pub(crate) fn spans(data: &[u8], start: usize, end: usize) -> Option<StyleSpans> {
+    let mut bits = Bits::new(data, start, end);
+    (bits.bit_short()? == 0x04BE).then_some(())?;
+    bits.bit_long()?;
+    let mut refs = 1;
+    let mut header = 0;
+    for _ in 0..2 {
+        let n = usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining() / 2)?;
+        for _ in 0..n {
+            bits.bit_long()?;
+        }
+        refs += n;
+        header += n;
+    }
+    let mut keys = Vec::new();
+    let mut probe = Bits::new(data, bits.pos, end);
+    if probe.bit_long()? == 0 && probe.bit()? {
+        let count = probe.bits_value(8)?;
+        for _ in 0..count {
+            let at = probe.pos;
+            let (key, value) = read_key(&mut probe)?;
+            // The value starts after the key's own long.
+            let mut k = Bits::new(data, at, end);
+            k.bit_long()?;
+            keys.push((key, value, k.pos, probe.pos));
+        }
+        bits = probe;
+    }
+    refs += keys.iter().filter(|(key, ..)| KeyValue::has_reference(*key)).count();
+    let mut pos = bits.pos;
+    if component_lists(data, pos, end).is_none() {
+        let mut b = Bits::new(data, pos, end);
+        refs += extra_keys(&mut b)?;
+        pos = b.pos;
+    }
+    let mut bits = Bits::new(data, pos, end);
+    (bits.bit_long()? == 32).then_some(())?;
+    bits.pos += 3;
+    let mut components = Vec::new();
+    for list in 0..COMPONENT_LISTS {
+        let n = bits.bit_long()?;
+        for _ in 0..n {
+            let start = bits.pos;
+            let index = bits.bit_long()?;
+            let (visible, color, lineweight, linetype_scale) = record(&mut bits)?;
+            for _ in 0..4 {
+                bits.bit_long()?;
+            }
+            let end = bits.pos;
+            let hatch = if list >= PLAIN_LISTS {
+                let at = bits.pos;
+                (bits.bit_long()? == 80).then_some(())?;
+                let kind = bits.bit_long()?;
+                let scale = bits.bit_double()?;
+                let angle = bits.bit_double()?;
+                bits.pos += 13;
+                Some((kind, scale, angle, at, bits.pos))
+            } else {
+                None
+            };
+            components.push(ComponentSpan { list, start, end, index, visible, color, lineweight, linetype_scale, hatch });
+        }
+    }
+    Some(StyleSpans { keys, refs, header, components, end: bits.pos })
+}
