@@ -295,7 +295,7 @@ fn assert_plot_view_reference_types(standalone: bool) {
                 );
             }
             if !standalone {
-                let ObjectType::Layout(layout) = doc.objects.get(&handle).unwrap() else {
+                let ObjectType::Layout(layout) = &doc.objects[&handle] else {
                     unreachable!()
                 };
                 assert_eq!(

@@ -181,7 +181,7 @@ fn gravity_network_survives_save_reopen_with_connections() {
         .unwrap()
         .get("AECC_NETWORK_PART_DEFS")
         .expect("the part definitions dictionary");
-    let ObjectType::Dictionary(d) = back.objects.get(&defs).unwrap() else {
+    let ObjectType::Dictionary(d) = &back.objects[&defs] else {
         panic!("AECC_NETWORK_PART_DEFS is not a dictionary");
     };
     assert!(d.len() >= 3, "a definition per distinct size: {}", d.len());

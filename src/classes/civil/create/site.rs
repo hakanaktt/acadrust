@@ -1046,7 +1046,10 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
     }
     next.counters = o.parcel_counters();
     next.numbers = parcel_numbers(doc, &parcels);
-    let bits_of = |doc: &CadDocument| object(doc, container).and_then(|o| o.main_stream().map(|(d, s, e)| (s..e).map(|i| d[i / 8] >> (7 - i % 8) & 1).collect::<Vec<u8>>()));
+    let bits_of = |doc: &CadDocument| {
+        let o = object(doc, container)?;
+        o.main_stream().map(|(d, s, e)| (s..e).map(|i| d[i / 8] >> (7 - i % 8) & 1).collect::<Vec<u8>>())
+    };
     let before = bits_of(doc);
     let rewritten = write_container(doc, container, site, &members, &parcels, style, next.clone());
     let faces = rewritten.as_ref().map_or(0, |a| a.faces.len());

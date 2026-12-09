@@ -102,7 +102,7 @@ fn test_document_subdictionary_helpers() {
 
     // verify ownership
     let root_h = doc.header.named_objects_dict_handle;
-    let ObjectType::Dictionary(sub_dict) = doc.objects.get(&custom_h).unwrap() else {
+    let ObjectType::Dictionary(sub_dict) = &doc.objects[&custom_h] else {
         panic!("expected Dictionary");
     };
     assert_eq!(sub_dict.owner, root_h);

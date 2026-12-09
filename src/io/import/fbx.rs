@@ -63,46 +63,49 @@ impl FbxNode {
     }
 
     pub(crate) fn prop_str(&self, index: usize) -> Option<&str> {
-        self.properties.get(index).and_then(|p| match p {
+        let p = self.properties.get(index)?;
+        match p {
             FbxProp::Str(s) => Some(s.as_str()),
             _ => None,
-        })
+        }
     }
 
     pub(crate) fn prop_i64(&self, index: usize) -> Option<i64> {
-        self.properties.get(index).and_then(|p| match p {
+        let p = self.properties.get(index)?;
+        match p {
             FbxProp::I64(v) => Some(*v),
             FbxProp::I32(v) => Some(*v as i64),
             FbxProp::I16(v) => Some(*v as i64),
             _ => None,
-        })
+        }
     }
 
     pub(crate) fn prop_f64(&self, index: usize) -> Option<f64> {
-        self.properties
-            .get(index)
-            .and_then(|property| match property {
-                FbxProp::F64(value) => Some(*value),
-                FbxProp::F32(value) => Some(*value as f64),
-                FbxProp::I64(value) => Some(*value as f64),
-                FbxProp::I32(value) => Some(*value as f64),
-                FbxProp::I16(value) => Some(*value as f64),
-                _ => None,
-            })
+        let property = self.properties.get(index)?;
+        match property {
+            FbxProp::F64(value) => Some(*value),
+            FbxProp::F32(value) => Some(*value as f64),
+            FbxProp::I64(value) => Some(*value as f64),
+            FbxProp::I32(value) => Some(*value as f64),
+            FbxProp::I16(value) => Some(*value as f64),
+            _ => None,
+        }
     }
 
     pub(crate) fn prop_f64_array(&self, index: usize) -> Option<&Vec<f64>> {
-        self.properties.get(index).and_then(|p| match p {
+        let p = self.properties.get(index)?;
+        match p {
             FbxProp::ArrayF64(v) => Some(v),
             _ => None,
-        })
+        }
     }
 
     pub(crate) fn prop_i32_array(&self, index: usize) -> Option<&Vec<i32>> {
-        self.properties.get(index).and_then(|p| match p {
+        let p = self.properties.get(index)?;
+        match p {
             FbxProp::ArrayI32(v) => Some(v),
             _ => None,
-        })
+        }
     }
 }
 

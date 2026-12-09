@@ -2171,7 +2171,8 @@ impl Compiler<'_> {
             });
             self.ttf_fonts.insert(key.clone(), parsed);
         }
-        self.ttf_fonts.get(&key).and_then(|font| font.as_ref())
+        let font = self.ttf_fonts.get(&key)?;
+        font.as_ref()
     }
 
     /// A TrueType, collection or OpenType file from `font_files`, matched
@@ -2214,7 +2215,8 @@ impl Compiler<'_> {
             let loaded = self.load_font(style_name);
             self.fonts.insert(style_name.to_string(), loaded);
         }
-        self.fonts.get(style_name).and_then(|font| font.as_ref())
+        let font = self.fonts.get(style_name)?;
+        font.as_ref()
     }
 
     fn load_font(&mut self, style_name: &str) -> Option<FaceFont> {

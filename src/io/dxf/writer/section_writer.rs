@@ -11968,10 +11968,8 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                     .get(index)
                     .cloned()
                     .or_else(|| {
-                        style
-                            .text_style_handles
-                            .get(index)
-                            .and_then(|handle| self.text_style_names.get(handle).cloned())
+                        let handle = style.text_style_handles.get(index)?;
+                        self.text_style_names.get(handle).cloned()
                     })
                     .unwrap_or_else(|| "Standard".to_string());
                 self.writer.write_string(7, &name)?;

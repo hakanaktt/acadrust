@@ -167,7 +167,7 @@ fn object_drawing() -> (CadDocument, Handle, Handle) {
 }
 
 fn assert_object_body(doc: &CadDocument, handle: Handle, owner: Handle) {
-    let ObjectType::Arch(object) = doc.objects.get(&handle).unwrap() else {
+    let ObjectType::Arch(object) = &doc.objects[&handle] else {
         panic!()
     };
     assert_eq!(object.handle, handle);
@@ -234,7 +234,7 @@ fn aec_object_owner_and_common_edits_survive_dwg_save() {
     object.xdictionary_handle = None;
     let saved = roundtrip(&doc);
     assert_object_body(&saved, handle, xdictionary);
-    let ObjectType::Arch(object) = saved.objects.get(&handle).unwrap() else {
+    let ObjectType::Arch(object) = &saved.objects[&handle] else {
         panic!()
     };
     assert_eq!(object.reactors, vec![xdictionary]);
@@ -245,7 +245,7 @@ fn aec_object_owner_and_common_edits_survive_dwg_save() {
     };
     object.reactors.clear();
     let saved = roundtrip(&doc);
-    let ObjectType::Arch(object) = saved.objects.get(&handle).unwrap() else {
+    let ObjectType::Arch(object) = &saved.objects[&handle] else {
         panic!()
     };
     assert!(object.reactors.is_empty());
@@ -255,7 +255,7 @@ fn aec_object_owner_and_common_edits_survive_dwg_save() {
 fn cloned_aec_object_rewrites_its_handle_and_relative_class_references() {
     let (doc, original, _) = object_drawing();
     let mut doc = roundtrip(&doc);
-    let ObjectType::Arch(mut cloned) = doc.objects.get(&original).unwrap().clone() else {
+    let ObjectType::Arch(mut cloned) = doc.objects[&original].clone() else {
         panic!()
     };
     let handle = doc.allocate_handle();
@@ -357,7 +357,7 @@ fn dxf_export_omits_arch_objects_without_a_dxf_body() {
         .read()
         .unwrap();
     assert!(saved.objects.get(&handle).is_none());
-    let ObjectType::Dictionary(dictionary) = saved.objects.get(&root).unwrap() else {
+    let ObjectType::Dictionary(dictionary) = &saved.objects[&root] else {
         panic!()
     };
     assert!(dictionary.get("AEC test style").is_none());

@@ -3945,12 +3945,11 @@ impl<'a> DwgObjectWriter<'a> {
                     .copied()
                     .filter(|handle| !handle.is_null())
                     .or_else(|| {
-                        value.text_style_names.get(index).and_then(|name| {
-                            self.document
-                                .text_styles
-                                .get(name)
-                                .map(|style| style.handle)
-                        })
+                        let name = value.text_style_names.get(index)?;
+                        self.document
+                            .text_styles
+                            .get(name)
+                            .map(|style| style.handle)
                     })
                     .unwrap_or(Handle::NULL);
                 self.writer

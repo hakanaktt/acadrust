@@ -232,11 +232,7 @@ fn all_symbol_table_record_xdata_survives_ascii_binary_and_dwg() {
             for converted in [input, dwg.clone(), dxf_roundtrip(&dwg, binary)] {
                 for handle in handles {
                     assert_eq!(
-                        converted
-                            .object_xdata
-                            .get(&handle)
-                            .unwrap()
-                            .get_record("MYAPP"),
+                        converted.object_xdata[&handle].get_record("MYAPP"),
                         document.object_xdata[&handle].get_record("MYAPP"),
                         "{version:?} {handle}"
                     );

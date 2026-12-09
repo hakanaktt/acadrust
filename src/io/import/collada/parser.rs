@@ -977,7 +977,7 @@ mod tests {
         assert_eq!(scene.geometries[0].triangles[0].indices, vec![0, 1, 2]);
 
         assert_eq!(scene.materials.len(), 1);
-        let mat = scene.materials.get("material0").unwrap();
+        let mat = &scene.materials["material0"];
         assert_eq!(mat.name, "RedMat");
         assert!((mat.diffuse[0] - 1.0).abs() < 0.01);
         assert!((mat.diffuse[1] - 0.0).abs() < 0.01);

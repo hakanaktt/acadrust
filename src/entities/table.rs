@@ -2255,12 +2255,14 @@ impl Table {
 
     /// Gets a cell at the given position.
     pub fn cell(&self, row: usize, col: usize) -> Option<&TableCell> {
-        self.rows.get(row).and_then(|r| r.cells.get(col))
+        let r = self.rows.get(row)?;
+        r.cells.get(col)
     }
 
     /// Gets a mutable cell at the given position.
     pub fn cell_mut(&mut self, row: usize, col: usize) -> Option<&mut TableCell> {
-        self.rows.get_mut(row).and_then(|r| r.cells.get_mut(col))
+        let r = self.rows.get_mut(row)?;
+        r.cells.get_mut(col)
     }
 
     /// Sets the text content of a cell.

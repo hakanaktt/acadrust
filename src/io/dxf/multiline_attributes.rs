@@ -523,8 +523,8 @@ pub(crate) fn merge(doc: &mut CadDocument) {
         handles
             .iter()
             .filter_map(|h| {
-                doc.get_entity(*h)
-                    .and_then(|e| e.common().xdictionary_handle)
+                let e = doc.get_entity(*h)?;
+                e.common().xdictionary_handle
             })
             .collect()
     };

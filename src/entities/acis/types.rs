@@ -341,7 +341,8 @@ impl SatToken {
             SatToken::Sab { tag: 0x0F, .. } => Some("{"),
             SatToken::Sab { tag: 0x10, .. } => Some("}"),
             SatToken::Sab { tag, data } => {
-                sab_string_bytes(*tag, data).and_then(|bytes| std::str::from_utf8(bytes).ok())
+                let bytes = sab_string_bytes(*tag, data)?;
+                std::str::from_utf8(bytes).ok()
             }
             _ => None,
         }
@@ -422,7 +423,8 @@ impl SatToken {
         match self {
             SatToken::String(s) => Some(s),
             SatToken::Sab { tag, data } => {
-                sab_string_bytes(*tag, data).and_then(|bytes| std::str::from_utf8(bytes).ok())
+                let bytes = sab_string_bytes(*tag, data)?;
+                std::str::from_utf8(bytes).ok()
             }
             _ => None,
         }
@@ -622,7 +624,8 @@ impl SatRecord {
 
     /// Returns the integer value of the token at the given position.
     pub fn token_integer(&self, index: usize) -> Option<i64> {
-        self.tokens.get(index).and_then(|t| t.as_integer())
+        let t = self.tokens.get(index)?;
+        t.as_integer()
     }
 
     /// Returns the float value of the token at the given position.
@@ -654,7 +657,8 @@ impl SatRecord {
 
     /// Returns the pointer at the given token position.
     pub fn token_pointer(&self, index: usize) -> Option<SatPointer> {
-        self.tokens.get(index).and_then(|t| t.as_pointer())
+        let t = self.tokens.get(index)?;
+        t.as_pointer()
     }
 
     /// Pointer by ordinal: the `index`-th pointer token, skipping interleaved
@@ -669,9 +673,8 @@ impl SatRecord {
 
     /// Returns the string value at the given token position.
     pub fn token_string(&self, index: usize) -> Option<&str> {
-        self.tokens
-            .get(index)
-            .and_then(|token| token.as_ident().or_else(|| token.as_string()))
+        let token = self.tokens.get(index)?;
+        token.as_ident().or_else(|| token.as_string())
     }
 
     /// Read an edge/coedge sense from token `index`, accepting both the
@@ -1935,10 +1938,8 @@ fn subtype_reference(tokens: &[SatToken]) -> Option<usize> {
     {
         return None;
     }
-    tokens
-        .get(start + 2)?
-        .as_integer()
-        .and_then(|index| usize::try_from(index).ok())
+    let index = tokens.get(start + 2)?.as_integer()?;
+    usize::try_from(index).ok()
 }
 
 /// Decoded `nubs`/`nurbs` control net shared by spline, meshsurf and bs3

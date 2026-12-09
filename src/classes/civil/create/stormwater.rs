@@ -611,7 +611,8 @@ pub fn stormwater_schema_root(doc: &CadDocument) -> Vec<(String, crate::types::H
 
 /// The named-objects dictionary entry `key`, `None` without one.
 fn named_entry(doc: &CadDocument, key: &str) -> Option<crate::types::Handle> {
-    doc.named_objects_dictionary().and_then(|d| d.get(key))
+    let d = doc.named_objects_dictionary()?;
+    d.get(key)
 }
 
 /// The versioned component names of an `AECC_ENTITY_COMPONENT_VERSIONS`

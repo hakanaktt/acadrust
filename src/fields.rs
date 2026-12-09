@@ -2281,8 +2281,8 @@ fn diesel_macro(doc: &CadDocument, inner: &str, ctx: &dyn FieldContext) -> Optio
     let func = parts[0].trim().to_lowercase();
     let raw: Vec<&str> = parts[1..].iter().map(|s| s.trim()).collect();
     let ev = |i: usize| -> Option<String> {
-        raw.get(i)
-            .and_then(|a| diesel_eval(doc, a.trim_matches('"'), ctx))
+        let a = raw.get(i)?;
+        diesel_eval(doc, a.trim_matches('"'), ctx)
     };
 
     // Control-flow functions evaluate their branches lazily.
