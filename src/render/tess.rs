@@ -2840,6 +2840,35 @@ fn facet_trimmed_torus(
         for (_, v, _) in &mut right {
             *v += shift;
         }
+        // Two trim circles that both wind around the tube bound the same two
+        // half-torus bands, one of which is the mirror of the other. Their
+        // stored loop direction says which side carries the face: for an outer
+        // boundary the material lies on the left of the loop, so the parameter
+        // step between the ring pair must carry the opposite sign. Only a half
+        // turn is ambiguous this way; a narrow band's trim circles leave no
+        // second full band to choose, so leave those untouched.
+        let winding = |ring: &Vec<(f64, f64)>| -> f64 {
+            ring.iter()
+                .zip(ring.iter().skip(1))
+                .map(|(previous, next)| next.0 - previous.0)
+                .sum()
+        };
+        let loop_sign = if winding(&parameters[0]) < 0.0 {
+            -1.0
+        } else {
+            1.0
+        };
+        let step_between_rings = right.first().map_or(0.0, |point| point.1)
+            - left.first().map_or(0.0, |point| point.1);
+        let half_turn = (step_between_rings.abs() - PI).abs() < 0.25;
+        if half_turn && step_between_rings.signum() == loop_sign {
+            // Move the second ring to the neighbouring turn: same band width,
+            // opposite side of the torus.
+            let turn = -step_between_rings.signum() * TAU;
+            for (_, value, _) in &mut right {
+                *value += turn;
+            }
+        }
         let world_radius = (major + minor)
             * place
                 .linear
