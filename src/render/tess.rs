@@ -1848,7 +1848,19 @@ fn facet_cone(
         let ring = close_ring(rings[0].clone());
         push_fan(&ring, apices[0], &frame, flip, tess);
     } else if rings.len() >= 2 {
-        push_ruled(&rings[0], &rings[1], &frame, flip, tess);
+        // A periodic band (two end rings that each wind once around the axis)
+        // with trim holes in its side cannot be ruled between two rings: the
+        // remaining loops are holes, not a second boundary. Such a face is the
+        // side of a tee's run (two end circles plus the branch intersection
+        // loop); ruling ring 0 to ring 1 flared it into a funnel and ignored
+        // the hole. Cut the band open along a seam that misses the holes and
+        // triangulate the strip with its holes in (angle, height) space.
+        let trimmed = rings.len() > 2
+            && apices.is_empty()
+            && facet_trimmed_cone_band(&frame, &rings, sense, tolerance, tess);
+        if !trimmed {
+            push_ruled(&rings[0], &rings[1], &frame, flip, tess);
+        }
     } else if rings.len() == 1 {
         let height_min = rings[0]
             .iter()
@@ -1878,6 +1890,190 @@ fn facet_cone(
         }
     }
     push_cone_isolines(&frame, &rings, tolerance, tess);
+}
+
+/// Facet a cone or cylinder face that is a periodic band with trim holes.
+///
+/// The three-loop cone faces of an extruded/boolean tee are of this shape: two
+/// end circles, each winding once about the axis, and a third loop that is the
+/// intersection with the branch. Ruling the first two rings together leaves the
+/// hole open and flares the band across the missing end (a funnel). Here every
+/// loop is decoded into `(angle, height)` surface parameters, the two winding
+/// loops are opened at a common seam that misses the holes, and the resulting
+/// parameter strip is triangulated with its holes, refined on the true surface.
+///
+/// Returns `false` when the loops are not that shape; the caller then keeps the
+/// previous two-ring ruling.
+fn facet_trimmed_cone_band(
+    frame: &ConeFrame,
+    loops: &[Vec<Vector3>],
+    sense: Sense,
+    tolerance: f64,
+    tess: &mut Tessellation,
+) -> bool {
+    if loops.len() < 3 {
+        return false;
+    }
+    let mut parameters = Vec::with_capacity(loops.len());
+    let mut boundaries = Vec::with_capacity(loops.len());
+    let mut windings = Vec::with_capacity(loops.len());
+    for ring in loops {
+        if ring.len() < 3 {
+            return false;
+        }
+        let mut uv = Vec::with_capacity(ring.len());
+        for &point in ring {
+            let angle = frame.angle(point);
+            let height = frame.height(point);
+            let angle = match uv.last() {
+                Some(&(previous, _)) => unwrap_angle(angle, previous),
+                None => angle,
+            };
+            uv.push((angle, height));
+        }
+        let first = uv[0];
+        let last = *uv.last().unwrap();
+        // Net angle travelled once round the loop: a full circle winds by TAU.
+        let winding = unwrap_angle(first.0, last.0) - first.0;
+        parameters.push(uv);
+        boundaries.push(ring.clone());
+        windings.push(winding);
+    }
+    let winding_bands = (0..parameters.len())
+        .filter(|&index| windings[index].abs() > PI)
+        .collect::<Vec<_>>();
+    if winding_bands.len() != 2 {
+        return false;
+    }
+    let holes = (0..parameters.len())
+        .filter(|index| !winding_bands.contains(index))
+        .collect::<Vec<_>>();
+    if holes.is_empty() {
+        // A plain two-ring band is `push_ruled`'s job.
+        return false;
+    }
+    let mean_height = |index: usize| {
+        parameters[index]
+            .iter()
+            .map(|point| point.1)
+            .sum::<f64>()
+            / parameters[index].len() as f64
+    };
+    // The two winding rings are the open ends; order them by height so the
+    // cut strip runs from the low end to the high end.
+    let (low_band, high_band) = if mean_height(winding_bands[0]) <= mean_height(winding_bands[1]) {
+        (winding_bands[0], winding_bands[1])
+    } else {
+        (winding_bands[1], winding_bands[0])
+    };
+    let low = mean_height(low_band);
+    let high = mean_height(high_band);
+    if !(high - low).is_finite() || high - low <= 1e-9 {
+        return false;
+    }
+    // Every hole must sit strictly between the two ends.
+    for &index in &holes {
+        if parameters[index]
+            .iter()
+            .any(|point| point.1 <= low + 1e-9 || point.1 >= high - 1e-9)
+        {
+            return false;
+        }
+    }
+    // Find a seam angle that misses every hole. The holes are shifted by whole
+    // turns (they do not wind), so every 32nd starting angle is tried.
+    let base = parameters[low_band][0].0;
+    let placed = (0..32).find_map(|step| {
+        let start = base + TAU * step as f64 / 32.0;
+        let mut placed = Vec::with_capacity(holes.len());
+        for &index in &holes {
+            let ring = &parameters[index];
+            let mean = ring.iter().map(|point| point.0).sum::<f64>() / ring.len() as f64;
+            let shift = ((start + PI - mean) / TAU).round() * TAU;
+            let moved = ring
+                .iter()
+                .map(|&(u, v)| (u + shift, v))
+                .collect::<Vec<_>>();
+            if moved
+                .iter()
+                .any(|point| point.0 <= start + 1e-9 || point.0 >= start + TAU - 1e-9)
+            {
+                return None;
+            }
+            placed.push((index, moved));
+        }
+        Some((start, placed))
+    });
+    let Some((start, placed)) = placed else {
+        return false;
+    };
+    let left = periodic_parameter_ring(&parameters[low_band], &boundaries[low_band], start);
+    let right = periodic_parameter_ring(&parameters[high_band], &boundaries[high_band], start);
+    // The two seam cuts at u = start and u = start + TAU are rulings of the
+    // cone, so the open strip closes with straight parameter edges.
+    let outer = left
+        .iter()
+        .copied()
+        .chain(right.iter().rev().copied())
+        .collect::<Vec<_>>();
+    let mut strip = vec![outer.iter().map(|&(u, v, _)| (u, v)).collect::<Vec<_>>()];
+    let mut sources = vec![outer
+        .iter()
+        .map(|&(_, _, point)| point)
+        .collect::<Vec<_>>()];
+    for (index, ring) in &placed {
+        strip.push(ring.clone());
+        sources.push(boundaries[*index].clone());
+    }
+    // Angle is a length once multiplied by the surface radius, so earcut sees
+    // the strip in comparable units.
+    let mid = (low + high) * 0.5;
+    let radius_scale = (frame
+        .major
+        .length()
+        .max(frame.minor.length())
+        * frame.scale_at(mid).abs())
+    .max(1e-6);
+    let scaled = strip
+        .iter()
+        .map(|ring| {
+            ring.iter()
+                .map(|&(u, v)| (u * radius_scale, v))
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    let surface = |a: f64, b: f64| frame.point_at(a / radius_scale, b);
+    let Some((uv, indices, sampled)) =
+        triangulate_parameters(&scaled, surface, tolerance, Some(&sources))
+    else {
+        return false;
+    };
+    if indices.is_empty() {
+        return false;
+    }
+    let flip = sense == Sense::Reversed;
+    for triangle in indices {
+        let corners = triangle.map(|index| {
+            let (u, v) = uv[index];
+            let angle = u / radius_scale;
+            (
+                angle,
+                v,
+                sampled[index].unwrap_or_else(|| frame.point_at(angle, v)),
+            )
+        });
+        let normals = corners.map(|(_, _, point)| frame.normal_at(point, flip));
+        push_triangle(
+            tess,
+            corners[0].2,
+            corners[1].2,
+            corners[2].2,
+            normals[0],
+            normals[1],
+            normals[2],
+        );
+    }
+    true
 }
 
 fn push_fan(
@@ -5959,5 +6155,80 @@ mod audit {
         let target = std::path::PathBuf::from(std::env::var("ACADRUST_TESS_AUDIT_OUT").unwrap());
         std::fs::write(&target, lines.join("\n")).unwrap();
         eprintln!("{} files, report {}", files.len(), target.display());
+    }
+}
+
+#[cfg(test)]
+mod trimmed_cone_band_tests {
+    use super::*;
+    use crate::entities::acis::primitives;
+
+    fn ring(frame: &ConeFrame, height: f64, count: usize) -> Vec<Vector3> {
+        (0..count)
+            .map(|index| {
+                frame.point_at(std::f64::consts::TAU * index as f64 / count as f64, height)
+            })
+            .collect()
+    }
+
+    fn triangle_area_sum(triangles: &[Vector3]) -> f64 {
+        triangles
+            .chunks_exact(3)
+            .map(|triangle| {
+                0.5 * (triangle[1] - triangle[0])
+                    .cross(&(triangle[2] - triangle[0]))
+                    .length()
+            })
+            .sum()
+    }
+
+    /// A periodic cone band with two winding end rings and a closed trim hole in
+    /// between is the tessellated shape of a tee run face. Ruling only the first
+    /// two loops drops the hole and covers the full band instead.
+    #[test]
+    fn trimmed_cone_band_leaves_its_trim_hole_open() {
+        let sat = primitives::build_cylinder([0.0, 0.0, 0.0], 5.0, 20.0);
+        let place = Placement::from_document(&sat);
+        let mut cone = None;
+        for face in sat.faces() {
+            let Some(surface) = sat.resolve(face.surface()) else {
+                continue;
+            };
+            if let Some(found) = SatConeSurface::from_record(surface) {
+                cone = Some(found);
+                break;
+            }
+        }
+        let cone = cone.expect("cylinder has a cone surface");
+        let frame = ConeFrame::from_surface(&cone, &place);
+        let low = ring(&frame, 0.0, 48);
+        let high = ring(&frame, 20.0, 48);
+        // Closed trim hole on the side: an ellipse in (angle, height) space that
+        // stays strictly between the two ends and never wraps around the axis.
+        let hole = (0..48)
+            .map(|index| {
+                let phase = std::f64::consts::TAU * index as f64 / 48.0;
+                frame.point_at(phase.cos(), 10.0 + 4.0 * phase.sin())
+            })
+            .collect::<Vec<_>>();
+        let mut tess = Tessellation::new();
+        facet_cone(
+            &cone,
+            &[low, high, hole],
+            Sense::Forward,
+            &place,
+            0.05,
+            &mut tess,
+        );
+        let full_band = std::f64::consts::TAU * 5.0 * 20.0;
+        let area = triangle_area_sum(&tess.triangles);
+        assert!(
+            area < full_band * 0.97,
+            "the trim hole was ignored: triangulated {area:.1} mm2 of the full band {full_band:.1} mm2"
+        );
+        assert!(
+            area > full_band * 0.70,
+            "the trimmed band lost surface: triangulated {area:.1} mm2 of the full band {full_band:.1} mm2"
+        );
     }
 }
