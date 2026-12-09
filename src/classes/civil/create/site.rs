@@ -2495,13 +2495,25 @@ fn style_times(bits: &[bool]) -> Vec<usize> {
     (0..bits.len().min(1200)).find(|&k| dated(k) && dated(k + 98)).map_or_else(Vec::new, |k| vec![k, k + 98])
 }
 
+/// The style records whose Information, copy and rename this file reads
+/// and writes: parcel styles and the marker styles a parcel style's
+/// section names (both open with their collection key, then the same
+/// Information strings and FILETIMEs).
+const INFO_STYLES: [&str; 2] = ["AECC_PARCEL_STYLE", "AECC_ROADWAYMARKER_STYLE"];
+
+/// The Information string a style's last modifier is in: the fourth in a
+/// marker style, the fifth in a parcel style (measured).
+fn modifier_index(o: &ArchObject) -> usize {
+    if o.dxf_name == "AECC_ROADWAYMARKER_STYLE" { 3 } else { 4 }
+}
+
 fn style_record(doc: &CadDocument, style: Handle) -> Option<(&ArchObject, Vec<bool>)> {
-    let o = object(doc, style).filter(|o| o.dxf_name == "AECC_PARCEL_STYLE")?;
+    let o = object(doc, style).filter(|o| INFO_STYLES.contains(&o.dxf_name.as_str()))?;
     let (data, start, end) = fields_of(o)?;
     Some((o, (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect()))
 }
 
-/// A parcel style's Information (see [`StyleInfo`]).
+/// A parcel style's (or a marker style's) Information (see [`StyleInfo`]).
 pub fn parcel_style_info(doc: &CadDocument, style: Handle) -> Option<StyleInfo> {
     let (o, bits) = style_record(doc, style)?;
     let t = o.decode().strings;
@@ -2514,7 +2526,7 @@ pub fn parcel_style_info(doc: &CadDocument, style: Handle) -> Option<StyleInfo> 
         name: t.first().cloned().unwrap_or_default(),
         description: t.get(1).cloned().unwrap_or_default(),
         created_by: t.get(2).cloned().unwrap_or_default(),
-        modified_by: t.get(4).cloned().unwrap_or_default(),
+        modified_by: t.get(modifier_index(o)).cloned().unwrap_or_default(),
         modified: times.first().map(|k| at(*k)),
         created: times.get(1).map(|k| at(*k)),
     })
@@ -2541,13 +2553,14 @@ pub fn set_parcel_style_info(doc: &mut CadDocument, style: Handle, name: &str, d
         return Err(invalid("a style of that name exists"));
     }
     let mut strings = o.decode().strings;
+    let modifier = modifier_index(o);
     let refs = refs_of(o).ok_or_else(|| invalid("parcel style references cannot be read"))?;
     if strings.len() < 5 {
         return Err(invalid("not a parcel style this crate writes"));
     }
     strings[0] = name.to_string();
     strings[1] = description.to_string();
-    strings[4] = user.to_string();
+    strings[modifier] = user.to_string();
     if let Some(k) = style_times(&bits).first() {
         set_time(&mut bits, *k, now);
     }
@@ -2560,10 +2573,12 @@ pub fn set_parcel_style_info(doc: &mut CadDocument, style: Handle, name: &str, d
 /// `description`, made by `created_by` and last changed by `user` at `now`
 /// (UTC seconds since 1970). Measured: Copy Current Selection names the
 /// copy "<name> [Copy]" and keeps the source's creator; Create New starts
-/// from the default style, made by the user, with no description.
+/// from the default style, made by the user, with no description. A marker
+/// style `source` is copied the same way, into its own collection.
 pub fn add_parcel_style(doc: &mut CadDocument, source: Handle, name: &str, description: &str, created_by: &str, user: &str, now: f64) -> Result<Handle, DxfError> {
     let (o, mut bits) = style_record(doc, source).ok_or_else(|| invalid("not a parcel style this crate copies"))?;
     let collection = o.owner;
+    let dxf_name = o.dxf_name.clone();
     if name.trim().is_empty() {
         return Err(invalid("a style needs a name"));
     }
@@ -2571,6 +2586,7 @@ pub fn add_parcel_style(doc: &mut CadDocument, source: Handle, name: &str, descr
         return Err(invalid("a style of that name exists"));
     }
     let mut strings = o.decode().strings;
+    let modifier = modifier_index(o);
     let refs = refs_of(o).ok_or_else(|| invalid("parcel style references cannot be read"))?;
     let reactors = o.reactors.clone();
     if strings.len() < 5 {
@@ -2579,7 +2595,7 @@ pub fn add_parcel_style(doc: &mut CadDocument, source: Handle, name: &str, descr
     strings[0] = name.to_string();
     strings[1] = description.to_string();
     strings[2] = created_by.to_string();
-    strings[4] = user.to_string();
+    strings[modifier] = user.to_string();
     for k in style_times(&bits) {
         set_time(&mut bits, k, now);
     }
@@ -2593,7 +2609,7 @@ pub fn add_parcel_style(doc: &mut CadDocument, source: Handle, name: &str, descr
     let range = src_id & 0xFFFF_0000;
     let id = node.children.iter().map(|c| c.0 as u32).filter(|k| *k & 0xFFFF_0000 == range && *k & 0x8000_0000 == 0).max().unwrap_or(src_id & 0x7FFF_FFFF) + 1;
     let handle = doc.allocate_handle();
-    put_object(doc, "AECC_PARCEL_STYLE", handle, collection, reactors, |w| {
+    put_object(doc, &dxf_name, handle, collection, reactors, |w| {
         w.write_bit_long(id as i32);
         bits[skip..].iter().for_each(|b| w.write_bit(*b));
     }, Body { refs, strings })?;
