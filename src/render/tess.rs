@@ -5961,3 +5961,78 @@ mod audit {
         eprintln!("{} files, report {}", files.len(), target.display());
     }
 }
+
+#[cfg(test)]
+mod trimmed_cone_band_tests {
+    use super::*;
+    use crate::entities::acis::primitives;
+
+    fn ring(frame: &ConeFrame, height: f64, count: usize) -> Vec<Vector3> {
+        (0..count)
+            .map(|index| {
+                frame.point_at(std::f64::consts::TAU * index as f64 / count as f64, height)
+            })
+            .collect()
+    }
+
+    fn triangle_area_sum(triangles: &[Vector3]) -> f64 {
+        triangles
+            .chunks_exact(3)
+            .map(|triangle| {
+                0.5 * (triangle[1] - triangle[0])
+                    .cross(&(triangle[2] - triangle[0]))
+                    .length()
+            })
+            .sum()
+    }
+
+    /// A periodic cone band with two winding end rings and a closed trim hole in
+    /// between is the tessellated shape of a tee run face. Ruling only the first
+    /// two loops drops the hole and covers the full band instead.
+    #[test]
+    fn trimmed_cone_band_leaves_its_trim_hole_open() {
+        let sat = primitives::build_cylinder([0.0, 0.0, 0.0], 5.0, 20.0);
+        let place = Placement::from_document(&sat);
+        let mut cone = None;
+        for face in sat.faces() {
+            let Some(surface) = sat.resolve(face.surface()) else {
+                continue;
+            };
+            if let Some(found) = SatConeSurface::from_record(surface) {
+                cone = Some(found);
+                break;
+            }
+        }
+        let cone = cone.expect("cylinder has a cone surface");
+        let frame = ConeFrame::from_surface(&cone, &place);
+        let low = ring(&frame, 0.0, 48);
+        let high = ring(&frame, 20.0, 48);
+        // Closed trim hole on the side: an ellipse in (angle, height) space that
+        // stays strictly between the two ends and never wraps around the axis.
+        let hole = (0..48)
+            .map(|index| {
+                let phase = std::f64::consts::TAU * index as f64 / 48.0;
+                frame.point_at(phase.cos(), 10.0 + 4.0 * phase.sin())
+            })
+            .collect::<Vec<_>>();
+        let mut tess = Tessellation::new();
+        facet_cone(
+            &cone,
+            &[low, high, hole],
+            Sense::Forward,
+            &place,
+            0.05,
+            &mut tess,
+        );
+        let full_band = std::f64::consts::TAU * 5.0 * 20.0;
+        let area = triangle_area_sum(&tess.triangles);
+        assert!(
+            area < full_band * 0.97,
+            "the trim hole was ignored: triangulated {area:.1} mm2 of the full band {full_band:.1} mm2"
+        );
+        assert!(
+            area > full_band * 0.70,
+            "the trimmed band lost surface: triangulated {area:.1} mm2 of the full band {full_band:.1} mm2"
+        );
+    }
+}
