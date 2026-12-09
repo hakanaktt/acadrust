@@ -48,16 +48,26 @@ pub(crate) fn solid_hatch(
         return (Vec::new(), Vec::new());
     }
     let mut parents = parents_of(&rings, &text_boxes);
-    // A text box that crosses the ring it lies in would hand the triangulator
-    // a hole outside its outer ring, and the fill would leak past the
-    // boundary. Such a box keeps no label clear: it is dropped.
+    // A text box that crosses the ring it lies in, or overlaps another hole
+    // (an island or a text box kept before it), would hand the triangulator
+    // a hole outside its outer ring or overlapping holes, and the fill would
+    // leak past the boundary. Such a box keeps no label clear: it is dropped.
     for index in 0..rings.len() {
         if !text_boxes[index] {
             continue;
         }
-        match parents[index] {
-            Some(parent) if lies_within(&rings[index], &rings[parent]) => {}
-            _ => parents[index] = None,
+        let keep = parents[index].is_some_and(|parent| {
+            lies_within(&rings[index], &rings[parent])
+                && (0..rings.len()).all(|other| {
+                    other == index
+                        || other == parent
+                        || (text_boxes[other] && parents[other].is_none())
+                        || (text_boxes[other] && other > index)
+                        || !overlaps(&rings[index], &rings[other])
+                })
+        });
+        if !keep {
+            parents[index] = None;
         }
     }
     let mut triangles = Vec::new();
@@ -294,6 +304,22 @@ fn lies_within(inner: &[V], outer: &[V]) -> bool {
             outer_edges
                 .iter()
                 .all(|&(c, d)| !segments_cross(a, b, c, d))
+        })
+}
+
+/// Whether two rings share area: an edge of one crosses an edge of the
+/// other, or one holds a vertex of the other.
+fn overlaps(a: &[V], b: &[V]) -> bool {
+    let inside = |ring: &[V], point: V| contains(ring, Vector2::new(point.x, point.y));
+    let edge = |ring: &[V], i: usize| (ring[i], ring[(i + 1) % ring.len()]);
+    inside(a, b[0])
+        || inside(b, a[0])
+        || (0..a.len()).any(|i| {
+            let (p, q) = edge(a, i);
+            (0..b.len()).any(|j| {
+                let (r, s) = edge(b, j);
+                segments_cross(p, q, r, s)
+            })
         })
 }
 
