@@ -4921,6 +4921,49 @@ mod tests {
     }
 
     #[test]
+    fn trimmed_torus_half_band_is_faceted_on_the_side_its_loops_bound() {
+        // A half-torus band (like a U-bolt bend) between two minor-circle trim
+        // loops at u = 0 and u = pi. Both loops together bound two possible
+        // bands: the +Z half and its mirror. ACIS stores the +Z half as a
+        // forward-walking loop at u = pi and a backward-walking loop at u = 0.
+        // The emitter must pick the +Z band; before the fix it silently picked
+        // the mirror band, placing the whole bend on the wrong side.
+        let mut sat = SatDocument::new_body();
+        let index = sat.add_torus_surface([0.0; 3], [0.0, -1.0, 0.0], 53.0, 6.0, [1.0, 0.0, 0.0]);
+        let place = Placement::from_document(&sat);
+        let torus = SatTorusSurface::from_record(
+            sat.records.iter().find(|record| record.index == index).unwrap(),
+        )
+        .unwrap();
+        let at = |u: f64, v: f64| {
+            let radial = 53.0 + 6.0 * v.cos();
+            Vector3::new(radial * u.cos(), -6.0 * v.sin(), radial * u.sin())
+        };
+        let samples = 64;
+        let forward = (0..samples)
+            .map(|index| at(PI, TAU * index as f64 / samples as f64))
+            .collect::<Vec<_>>();
+        let backward = (0..samples)
+            .rev()
+            .map(|index| at(0.0, TAU * index as f64 / samples as f64))
+            .collect::<Vec<_>>();
+        let mut tess = Tessellation::new();
+        facet_trimmed_torus(&torus, &[forward, backward], Sense::Forward, &place, 0.05, &mut tess);
+        assert!(!tess.triangles.is_empty());
+        let count = tess.triangles.len() as f64;
+        let mean_z = tess
+            .triangles
+            .iter()
+            .map(|point| point.z)
+            .sum::<f64>()
+            / count;
+        assert!(
+            mean_z > 10.0,
+            "half-torus band was tessellated on the mirror side (mean z {mean_z})"
+        );
+    }
+
+    #[test]
     fn trimmed_cylinder_loop_triangulates_on_its_surface() {
         let frame = ConeFrame {
             center: Vector3::ZERO,
