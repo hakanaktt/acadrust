@@ -554,6 +554,29 @@ pub(super) fn read_node(doc: &CadDocument, node: Handle) -> Option<NodeTail> {
 /// Adds child `(key, record)` named `name` (when `key` is a text id) to
 /// a node, keeping everything else the node holds. Children are stored by
 /// hash bucket (key mod 8), a new one last in its bucket.
+/// A node keeps its children as a linear hash table (measured on the
+/// marker style collection: 57 and 58 children in 10 buckets, buckets 0
+/// and 1 split by key mod 16 and listed after bucket 7 as buckets 8 and
+/// 9): with `count` buckets and `n` the largest power of two (at least 8)
+/// not above it, a key's bucket is its key mod 2n when that is below
+/// `count`, else its key mod n.
+fn node_bucket(key: u32, count: u32) -> u32 {
+    let mut n = 8;
+    while n * 2 <= count {
+        n *= 2;
+    }
+    let h = key % (2 * n);
+    if h < count { h } else { key % n }
+}
+
+/// The bucket count the children's order shows: the smallest under which
+/// their buckets never go down (8 when none fits).
+fn node_buckets(children: &[(i32, u64)]) -> u32 {
+    (8..=(2 * children.len() as u32).max(8) + 16)
+        .find(|&b| children.windows(2).all(|w| node_bucket(w[0].0 as u32, b) <= node_bucket(w[1].0 as u32, b)))
+        .unwrap_or(8)
+}
+
 pub(super) fn add_node_child(doc: &mut CadDocument, node: Handle, key: i32, child: Handle, name: &str) -> Result<(), DxfError> {
     let mut n = read_node(doc, node).ok_or_else(|| invalid("node record cannot be read"))?;
     let o = object(doc, node).ok_or_else(|| invalid("node record cannot be read"))?;
@@ -562,7 +585,8 @@ pub(super) fn add_node_child(doc: &mut CadDocument, node: Handle, key: i32, chil
     // Pair each text-keyed child with its name to keep them together.
     let mut names = n.names.clone().into_iter();
     let mut list: Vec<(i32, u64, Option<String>)> = n.children.iter().map(|c| (c.0, c.1, text(c.0).then(|| names.next().unwrap_or_default()))).collect();
-    let bucket = |k: i32| k as u32 % 8;
+    let buckets = node_buckets(&n.children);
+    let bucket = |k: i32| node_bucket(k as u32, buckets);
     let at = list.iter().position(|c| bucket(c.0) > bucket(key)).unwrap_or(list.len());
     list.insert(at, (key, child.value(), text(key).then(|| name.to_string())));
     n.children = list.iter().map(|c| (c.0, c.1)).collect();
@@ -570,6 +594,39 @@ pub(super) fn add_node_child(doc: &mut CadDocument, node: Handle, key: i32, chil
     refs.extend(n.refs);
     let mut strings = n.own;
     strings.extend(list.iter().filter_map(|c| c.2.clone()));
+    strings.extend(n.texts);
+    put_object(
+        doc,
+        &dxf,
+        node,
+        owner,
+        reactors,
+        |w| {
+            w.write_bit_long(n.key);
+            w.write_bit_long(n.children.len() as i32);
+            for c in &n.children {
+                w.write_bit_long(c.0);
+            }
+            bits(w, &n.bits);
+        },
+        Body { refs, strings },
+    )
+}
+
+/// Renames child `child` of a node: the name the node keeps for it when
+/// its key is a text id (a child keyed by a number is named by its own
+/// record); everything else the node holds stays.
+pub(super) fn rename_node_child(doc: &mut CadDocument, node: Handle, child: Handle, name: &str) -> Result<(), DxfError> {
+    let mut n = read_node(doc, node).ok_or_else(|| invalid("node record cannot be read"))?;
+    let o = object(doc, node).ok_or_else(|| invalid("node record cannot be read"))?;
+    let (dxf, owner, reactors) = (o.dxf_name.clone(), o.owner, o.reactors.clone());
+    let text = |k: i32| k as u32 & 0x8000_0000 != 0;
+    let Some(at) = n.children.iter().filter(|c| text(c.0)).position(|c| c.1 == child.value()) else { return Ok(()) };
+    n.names[at] = name.to_string();
+    let mut refs: Vec<Ref> = n.children.iter().map(|c| soft_owner(c.1)).collect();
+    refs.extend(n.refs);
+    let mut strings = n.own;
+    strings.extend(n.names);
     strings.extend(n.texts);
     put_object(
         doc,
