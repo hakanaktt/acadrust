@@ -5149,6 +5149,87 @@ mod tests {
     }
 
     #[test]
+    fn trimmed_torus_with_negative_minor_radius_keeps_normals_outward() {
+        // ACIS may store a torus with a negative minor radius: the same tube,
+        // traversed with the opposite surface normal. The sampled geometry is
+        // unchanged, but every analytic normal must follow the stored sign.
+        let mut document = SatDocument::new_body();
+        let index =
+            document.add_torus_surface([0.0; 3], [0.0, 0.0, 1.0], 4.0, -1.0, [1.0, 0.0, 0.0]);
+        let place = Placement::from_document(&document);
+        let torus = SatTorusSurface::from_record(
+            document.records.iter().find(|record| record.index == index).unwrap(),
+        )
+        .unwrap();
+        let at = |u: f64, v: f64| {
+            let radial = Vector3::new(u.cos(), u.sin(), 0.0);
+            radial * (4.0 + v.cos()) + Vector3::UNIT_Z * v.sin()
+        };
+        let samples = 64;
+        let ring = |v: f64| {
+            (0..samples)
+                .map(|step| at(TAU * step as f64 / samples as f64, v))
+                .collect::<Vec<_>>()
+        };
+        let mut tess = Tessellation::new();
+        facet_trimmed_torus(
+            &torus,
+            &[ring(0.4), ring(-0.4)],
+            Sense::Forward,
+            &place,
+            0.05,
+            &mut tess,
+        );
+        assert!(!tess.triangles.is_empty(), "negative-minor band emitted no triangles");
+        orient_triangles(&mut tess);
+        for (corners, normals) in tess
+            .triangles
+            .chunks_exact(3)
+            .zip(tess.normals.chunks_exact(3))
+        {
+            let centroid = (corners[0] + corners[1] + corners[2]) / 3.0;
+            let u = centroid.y.atan2(centroid.x);
+            let radial = Vector3::new(u.cos(), u.sin(), 0.0);
+            let v = centroid.z.atan2(centroid.x.hypot(centroid.y) - 4.0);
+            // The stored minor radius is -1: outward is the negative of the
+            // positive-radius analytic normal at the same sampled parameter.
+            let outward = (radial * v.cos() + Vector3::UNIT_Z * v.sin()) * -1.0;
+            let geometric = (corners[1] - corners[0]).cross(&(corners[2] - corners[0]));
+            assert!(
+                geometric.dot(&outward) > 0.0,
+                "negative-minor torus triangle still winds inward"
+            );
+            for normal in normals {
+                assert!(
+                    normal.dot(&outward) > 0.0,
+                    "negative-minor torus vertex normal still points inward"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cone_surface_with_negative_cos_half_flips_its_normal() {
+        // BricsCAD encodes bore cylinders as cone-surface with
+        // cos(half_angle) = -1: same geometry, opposite surface normal.
+        let frame = ConeFrame {
+            center: Vector3::ZERO,
+            axis: Vector3::UNIT_Z,
+            major: Vector3::UNIT_X * 2.0,
+            minor: Vector3::UNIT_Y * 2.0,
+            sin_half: 0.0,
+            cos_half: -1.0,
+            radius: 2.0,
+        };
+        let point = frame.point_at(0.0, 0.0);
+        let normal = frame.normal_at(point, false);
+        assert!(
+            normal.dot(&Vector3::UNIT_X) < 0.0,
+            "cos_half = -1 did not flip the cone/cylinder normal: {normal:?}"
+        );
+    }
+
+    #[test]
     fn trimmed_torus_half_band_is_faceted_on_the_side_its_loops_bound() {
         // A half-torus band (like a U-bolt bend) between two minor-circle trim
         // loops at u = 0 and u = pi. Both loops together bound two possible
