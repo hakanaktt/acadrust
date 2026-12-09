@@ -256,6 +256,12 @@ pub(super) struct NextIds {
     /// their records (see [`crate::classes::civil::LotLineAttachment`]).
     attachments: Vec<crate::classes::civil::LotLineAttachment>,
     attachment_next: i32,
+    /// The parcel numbering read, `(next manual, next automatic)` area
+    /// counters (none when written anew: 1 and one past the parcels).
+    counters: Option<(i32, i32)>,
+    /// The numbers of the site's parcels, the list the container keeps
+    /// after the counters (none when unknown: 1 to the number of parcels).
+    numbers: Vec<i32>,
 }
 
 /// The edge ids of `count` members: those the container gave its members,
@@ -780,7 +786,12 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
             distinct.sort_unstable();
             distinct.dedup();
             let p = if distinct.len() < parcels.len() { distinct.len() as i32 } else { p };
-            let tail = [if next.unstyled { 0 } else { next.styles.len() as i32 + 1 }, 1, p + 1].into_iter().chain([1; 10]).chain([p]).chain(slot_order(p as usize).into_iter().map(|i| i as i32 + 1));
+            // The counters and the parcels' numbers (measured: a parcel made
+            // with the automatic counter at 12 is listed as 12).
+            let (manual, auto) = next.counters.unwrap_or((1, p + 1));
+            let numbers: Vec<i32> = if next.numbers.len() == p as usize { next.numbers.clone() } else { (1..=p).collect() };
+            let listed = id_slot_order(&numbers).into_iter().map(|i| numbers[i]);
+            let tail = [if next.unstyled { 0 } else { next.styles.len() as i32 + 1 }, manual, auto].into_iter().chain([1; 10]).chain([p]).chain(listed);
             for v in tail.chain([0; 5]) {
                 w.write_bit_long(v);
             }
@@ -837,6 +848,35 @@ pub fn write_feature_style_root(doc: &mut CadDocument, handle: Handle, owner: Ha
     }, Body { refs, strings })
 }
 
+/// The numbering after parcels were numbered up to `last`: the parcels'
+/// numbers, and the automatic counter past the last one taken.
+fn count_parcels(next: &mut NextIds, owner: &[Option<(u64, i32)>], last: i32) {
+    let mut seen: Vec<(u64, i32)> = owner.iter().skip(1).flatten().copied().collect();
+    seen.sort_unstable();
+    seen.dedup();
+    next.numbers = seen.into_iter().map(|o| o.1).collect();
+    if let Some((manual, auto)) = next.counters {
+        next.counters = Some((manual, auto.max(last + 1)));
+    }
+}
+
+/// The numbers of `parcels` (each once: a union covers several faces).
+fn parcel_numbers(doc: &CadDocument, parcels: &[u64]) -> Vec<i32> {
+    let mut distinct: Vec<u64> = parcels.iter().copied().filter(|h| *h != 0).collect();
+    distinct.sort_unstable();
+    distinct.dedup();
+    distinct
+        .iter()
+        .filter_map(|h| match doc.get_entity(Handle::new(*h)) {
+            Some(EntityType::Extended(x)) => match &x.data {
+                ExtendedEntityData::Arch(a) => a.parcel_face().map(|f| f.0).or_else(|| a.parcel_entries().map(|(n, _)| n)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
 /// A site's container, the members it lists and the parcels of its faces
 /// (face 2 on), when the container is one this crate writes: writing it
 /// from what is read gives back its record.
@@ -867,7 +907,7 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
         // A node's half-edges: the segments of the runs it lies on.
         let degree = |id: i32| t.edges.iter().map(|e| e.windows(2).filter(|w| w[0].node != w[1].node && (w[0].node == id || w[1].node == id)).count()).sum::<usize>();
         let outside_entries = t.outside_entries.iter().map(|&(n, k)| (n, k, degree(n))).collect();
-        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), unstyled: false, outside_entries, edge_ids: Vec::new(), next_edge: t.next_edge, attachments: t.attachments, attachment_next: t.attachment_next })
+        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), unstyled: false, outside_entries, edge_ids: Vec::new(), next_edge: t.next_edge, attachments: t.attachments, attachment_next: t.attachment_next, counters: None, numbers: Vec::new() })
     };
     // The table's entries each keep a reference (elevation points and
     // attached lot lines alike), and an attached line's record two more
@@ -1004,6 +1044,8 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
             _ => return Err(refused()),
         }
     }
+    next.counters = o.parcel_counters();
+    next.numbers = parcel_numbers(doc, &parcels);
     let bits_of = |doc: &CadDocument| object(doc, container).and_then(|o| o.main_stream().map(|(d, s, e)| (s..e).map(|i| d[i / 8] >> (7 - i % 8) & 1).collect::<Vec<u8>>()));
     let before = bits_of(doc);
     let rewritten = write_container(doc, container, site, &members, &parcels, style, next.clone());
@@ -1864,7 +1906,9 @@ fn join_site_with(doc: &mut CadDocument, site: Handle, line: EntityCommon, path:
     let before = earlier.len() + 1;
     let mut free: Vec<usize> = (1..faces).filter(|i| owner[*i].is_none()).collect();
     free.sort_by_key(|i| (*i < before, *i));
-    let mut number = earlier.iter().map(|e| e.1).max().unwrap_or(0);
+    // Measured: a new parcel takes the automatic counter (12 on a site set
+    // to 12), which then moves on.
+    let mut number = earlier.iter().map(|e| e.1).max().unwrap_or(0).max(next.counters.map_or(0, |c| c.1 - 1));
     let mut made = Vec::new();
     for i in free {
         let c = common(doc);
@@ -1872,6 +1916,7 @@ fn join_site_with(doc: &mut CadDocument, site: Handle, line: EntityCommon, path:
         owner[i] = Some((c.handle.value(), number));
         made.push((c, number, i as i32 + 1));
     }
+    count_parcels(&mut next, &owner, number);
     let parcels: Vec<u64> = owner[1.min(faces)..].iter().map(|o| o.map_or(0, |o| o.0)).collect();
     let new_id = *member_edge_ids(&next, members.len()).last().unwrap_or(&1);
     if let Some((angle, index)) = opts.attach {
@@ -1997,7 +2042,7 @@ fn join_groups(
     members: &[Member],
     parcels: &[u64],
     line_style: u64,
-    next: NextIds,
+    mut next: NextIds,
     arrangement: &Arrangement,
     group: &[usize],
     met: &[MemberKind],
@@ -2029,7 +2074,7 @@ fn join_groups(
         let slot = f.and_then(|f| owner.get_mut(group[f as usize - 1])).filter(|s| s.is_none()).ok_or_else(|| invalid("a parcel's label is in no face of its own"))?;
         *slot = Some((h, number));
     }
-    let mut number = earlier.iter().map(|e| e.1).max().unwrap_or(0);
+    let mut number = earlier.iter().map(|e| e.1).max().unwrap_or(0).max(next.counters.map_or(0, |c| c.1 - 1));
     let mut made: Vec<EntityCommon> = Vec::new();
     for i in 1..faces {
         if group[i] == i && owner[i].is_none() {
@@ -2039,6 +2084,7 @@ fn join_groups(
             made.push(c);
         }
     }
+    count_parcels(&mut next, &owner, number);
     let per_face: Vec<u64> = (1..faces).map(|i| owner[group[i]].map_or(0, |o| o.0)).collect();
     let new_id = *member_edge_ids(&next, members.len()).last().unwrap_or(&1);
     let arrangement = write_container(doc, container, site, members, &per_face, line_style, next)?;
@@ -2528,6 +2574,130 @@ fn rewrite_site_record(doc: &mut CadDocument, handle: Handle, edit: impl FnOnce(
     let bits: Vec<bool> = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
     let refs: Vec<Ref> = a.typed_handles().into_iter().map(super::network::typed).collect();
     put_entity(doc, &dxf, common, |w| bits.iter().for_each(|b| w.write_bit(*b)), Body { refs, strings })?;
+    Ok(())
+}
+
+/// The record keys of a site's settings (see [`SiteSettings`]).
+const KEY_SITE_DISPLAY: u32 = 0x0D00_800A;
+const KEY_SITE_TESSELLATION: u32 = 0x0200_8022;
+const KEY_SITE_ELEVATION: u32 = 0x0200_800B;
+
+/// A site's settings (its Site Properties): how its members show in 3D,
+/// the tessellation of its curves, the layers of its construction
+/// geometry and its parcel numbering. Measured on sites the application
+/// made: the record keys 0x0D00800A (BL, 1 to flatten), 0x0200800B (BD
+/// elevation) and 0x02008022 (BD mid-ordinate distance); the record's
+/// first three references are the spiral, arc and line layers; the
+/// counters sit in the container (see
+/// [`crate::classes::civil::ArchObject::parcel_counters`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SiteSettings {
+    /// Flatten to `elevation` (else the members keep their elevations).
+    pub flatten: bool,
+    pub elevation: f64,
+    /// Curve tessellation: the mid-ordinate distance.
+    pub tessellation: f64,
+    pub line_layer: Handle,
+    pub arc_layer: Handle,
+    pub spiral_layer: Handle,
+    pub next_manual: i32,
+    pub next_auto: i32,
+}
+
+/// The site record's keys: where they start (after their count), the
+/// keys, and where they end.
+fn site_keys(data: &[u8], start: usize, end: usize) -> Option<(usize, Vec<(u32, crate::classes::civil::alignment::KeyValue)>, usize)> {
+    let mut b = crate::classes::civil::bits::Bits::new(data, start, end);
+    for _ in 0..6 {
+        b.bit_long()?;
+    }
+    b.bit()?;
+    b.bit_long()?;
+    b.bits_value(3)?;
+    let n = b.bits_value(8)?;
+    let at = b.pos;
+    let keys = (0..n).map(|_| crate::classes::civil::alignment::read_key(&mut b)).collect::<Option<Vec<_>>>()?;
+    Some((at, keys, b.pos))
+}
+
+/// The settings of `site` (see [`SiteSettings`]); `None` for a record
+/// that is not a site or does not read.
+pub fn site_settings(doc: &CadDocument, site: Handle) -> Option<SiteSettings> {
+    use crate::classes::civil::alignment::KeyValue;
+    let a = super::network::arch_entity(doc, site).filter(|a| a.dxf_name == "AECC_PARCEL" && a.parcel_site().is_none())?;
+    let (data, start, end) = a.main_stream()?;
+    let (_, keys, _) = site_keys(data, start, end)?;
+    let key = |k: u32| keys.iter().find(|e| e.0 == k).map(|e| &e.1);
+    let refs = a.typed_handles();
+    let layer = |i: usize| Handle::new(refs.get(i).map_or(0, |r| r.0));
+    let counters = object(doc, Handle::new(refs.get(5)?.0)).and_then(|o| o.parcel_counters()).unwrap_or((1, 1));
+    Some(SiteSettings {
+        flatten: matches!(key(KEY_SITE_DISPLAY), Some(KeyValue::Long(v)) if *v != 0),
+        elevation: match key(KEY_SITE_ELEVATION) { Some(KeyValue::Double(v)) => *v, _ => 0.0 },
+        tessellation: match key(KEY_SITE_TESSELLATION) { Some(KeyValue::Double(v)) => *v, _ => 0.1 },
+        spiral_layer: layer(0),
+        arc_layer: layer(1),
+        line_layer: layer(2),
+        next_manual: counters.0,
+        next_auto: counters.1,
+    })
+}
+
+/// Sets `site`'s settings (see [`SiteSettings`]): the record's keys and
+/// layer references, and (when they change) the counters in its
+/// container. The record qualifies first (it re-encodes bit for bit, its
+/// keys included), so a refusal leaves the drawing as it was.
+pub fn set_site_settings(doc: &mut CadDocument, site: Handle, settings: &SiteSettings) -> Result<(), DxfError> {
+    use crate::classes::civil::alignment::KeyValue;
+    if !settings.elevation.is_finite() || !(settings.tessellation > 0.0) || settings.next_manual < 1 || settings.next_auto < 1 {
+        return Err(invalid("the elevation must be finite, the tessellation positive and the counters from 1"));
+    }
+    let before = site_settings(doc, site).ok_or_else(|| invalid("the record is not a site this crate reads"))?;
+    qualifies_site_record(doc, site)?;
+    let refused = || invalid("the site's record is not one this crate writes");
+    let a = super::network::arch_entity(doc, site).ok_or_else(refused)?;
+    let (data, start, end) = a.main_stream().ok_or_else(refused)?;
+    let (at, keys, after) = site_keys(data, start, end).ok_or_else(refused)?;
+    let run = |from: usize, to: usize| (from..to).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect::<Vec<bool>>();
+    let (head, tail) = (run(start, at), run(after, end));
+    let encode = |keys: &[(u32, KeyValue)]| {
+        use crate::io::dwg::dwg_stream_writers::merged_writer::DwgMergedWriter;
+        let mut w = DwgMergedWriter::new(crate::io::dwg::DwgVersion::AC24, crate::types::DxfVersion::AC1032);
+        for (k, v) in keys {
+            super::super::labels::write_key(&mut w, *k, v);
+        }
+        let bytes = w.main().to_bytes_snapshot();
+        (0..w.main().position_in_bits() as usize).map(|i| bytes[i / 8] >> (7 - i % 8) & 1 == 1).collect::<Vec<bool>>()
+    };
+    // The keys as read must encode as they are.
+    (encode(&keys) == run(at, after)).then_some(()).ok_or_else(|| invalid("the site's keys do not re-encode bit for bit"))?;
+    let edited: Vec<(u32, KeyValue)> = keys
+        .into_iter()
+        .map(|(k, v)| match k {
+            KEY_SITE_DISPLAY => (k, KeyValue::Long(i32::from(settings.flatten))),
+            KEY_SITE_ELEVATION => (k, KeyValue::Double(settings.elevation)),
+            KEY_SITE_TESSELLATION => (k, KeyValue::Double(settings.tessellation)),
+            _ => (k, v),
+        })
+        .collect();
+    let mut bits = head;
+    bits.extend(encode(&edited));
+    bits.extend(tail);
+    let mut refs: Vec<Ref> = a.typed_handles().into_iter().map(super::network::typed).collect();
+    for (i, layer) in [settings.spiral_layer, settings.arc_layer, settings.line_layer].into_iter().enumerate() {
+        if let Some(r) = refs.get_mut(i) {
+            *r = hard_pointer(layer.value());
+        }
+    }
+    let strings = a.decode().strings;
+    let dxf = a.dxf_name.clone();
+    let common = doc.get_entity(site).ok_or_else(refused)?.common().clone();
+    put_entity(doc, &dxf, common, |w| bits.iter().for_each(|b| w.write_bit(*b)), Body { refs, strings })?;
+    if (before.next_manual, before.next_auto) != (settings.next_manual, settings.next_auto) {
+        let (container, members, parcels, style, mut next) = members_of(doc, site)?;
+        next.counters = Some((settings.next_manual, settings.next_auto));
+        write_container(doc, container, site, &members, &parcels, style, next)?;
+    }
     Ok(())
 }
 
@@ -3696,6 +3866,36 @@ mod tests {
         // The site still takes members; the alignment keeps its edge.
         assert!(add_lot_line(&mut back, s, &[w(200.0, 0.0), w(300.0, 0.0), w(300.0, 50.0)], true, None).is_ok());
         assert_eq!(object(&back, Handle::new(container)).unwrap().site_members()[0], a.value());
+    }
+
+    #[test]
+    fn site_settings_are_written_and_number_the_parcels() {
+        let w = |x: f64, y: f64| (Vector2::new(x, y), 0.0);
+        let mut doc = drawing();
+        let s = add_site(&mut doc, "Site 1", "").unwrap();
+        let mut st = super::site_settings(&doc, s).unwrap();
+        assert_eq!((st.flatten, st.elevation, st.tessellation, st.next_manual, st.next_auto), (false, 5.0, 0.1, 1, 1));
+        st.flatten = true;
+        st.elevation = 3.5;
+        st.tessellation = 0.25;
+        st.next_manual = 4;
+        st.next_auto = 21;
+        super::set_site_settings(&mut doc, s, &st).unwrap();
+        let (_, parcels) = add_lot_line(&mut doc, s, &[w(0.0, 0.0), w(100.0, 0.0), w(100.0, 100.0), w(0.0, 100.0)], true, None).unwrap();
+        let path = std::env::temp_dir().join(format!("civil-site-settings-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        let _ = std::fs::remove_file(&path);
+        let read = super::site_settings(&back, s).unwrap();
+        assert_eq!((read.flatten, read.elevation, read.tessellation, read.next_manual, read.next_auto), (true, 3.5, 0.25, 4, 22));
+        let number = match back.get_entity(parcels[0]) {
+            Some(EntityType::Extended(x)) => match &x.data {
+                ExtendedEntityData::Arch(a) => a.parcel_face().map(|f| f.0),
+                _ => None,
+            },
+            _ => None,
+        };
+        assert_eq!(number, Some(21));
     }
 
     #[test]

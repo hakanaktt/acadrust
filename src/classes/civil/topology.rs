@@ -881,6 +881,20 @@ pub(super) fn topology(data: &[u8], start: usize, end: usize) -> Option<Topology
     Some(topology)
 }
 
+/// A site container's parcel numbering: the next manual and the next
+/// automatic area counter, the two words after the count of styles that
+/// opens the list after the faces (measured: a new site set to 5 and 7
+/// writes `.., 7, 5`; a parcel then takes number 5 and the counter
+/// moves to 6). Read from an empty container too.
+pub(super) fn parcel_counters(data: &[u8], start: usize, end: usize) -> Option<(i32, i32)> {
+    let t = elevation_keys(data, start, end)?;
+    let mut bits = Bits::new(data, elements(data, t.after, end)?, end);
+    (bits.bit_long()? as u32 == 0x8000_0001).then_some(())?;
+    let mut b = Bits::new(data, graph_end(data, bits.pos, end)?, end);
+    b.bit_long()?;
+    Some((b.bit_long()?, b.bit_long()?))
+}
+
 /// The element list's next free id and its attached lot line records
 /// `(id, angle, key, edge)` (see [`LotLineAttachment`]).
 fn attachments(data: &[u8], pos: usize, end: usize) -> Option<(i32, Vec<(i32, f64, i32, i32)>)> {
