@@ -2634,8 +2634,9 @@ pub fn set_parcel_name(doc: &mut CadDocument, parcel: Handle, name: Option<&str>
 /// another parcel of the site has gives that one its old number (measured:
 /// 50 renumbered to 51 left 51's parcel 50). Renumbering from the site's
 /// next manual counter moves the counter one step past the last (54 after
-/// 50 to 53); another start leaves it (measured: 10 and 11 from 10 left
-/// the counter at 1).
+/// 50 to 53); another start, or a start another parcel already has, leaves
+/// it (measured: 10 and 11 from 10 left the counter at 1; 1 given to a
+/// parcel while another had 1 left it at 1).
 /// Parcel unions are not renumbered.
 pub fn renumber_parcels(doc: &mut CadDocument, site: Handle, order: &[Handle], start: i32, increment: i32) -> Result<(), DxfError> {
     let (container, members, parcels, line_style, mut next) = members_of(doc, site)?;
@@ -2676,7 +2677,8 @@ pub fn renumber_parcels(doc: &mut CadDocument, site: Handle, order: &[Handle], s
         n += increment;
     }
     let (manual, auto) = next.counters.unwrap_or((1, info.len() as i32 + 1));
-    next.counters = Some((if start == manual { n } else { manual }, auto));
+    let free = !info.iter().any(|p| p.number == start);
+    next.counters = Some((if start == manual && free { n } else { manual }, auto));
     let mut sorted = numbers.clone();
     sorted.sort_unstable();
     next.numbers = sorted.iter().map(|x| x.1).collect();
