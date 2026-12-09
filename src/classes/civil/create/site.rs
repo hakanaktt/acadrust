@@ -2639,8 +2639,8 @@ pub fn set_parcel_name(doc: &mut CadDocument, parcel: Handle, name: Option<&str>
 /// A parcel's Information properties (the Properties palette's
 /// Information rows): its style and area label style (its fourth and
 /// fifth references), its own name (`None` while its style's name
-/// template names it), its description, and whether its area label is
-/// pinned.
+/// template names it), its description, whether its area label is pinned
+/// and whether it shows tooltips.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParcelProperties {
     pub style: Handle,
@@ -2648,7 +2648,12 @@ pub struct ParcelProperties {
     pub name: Option<String>,
     pub description: String,
     pub pinned: bool,
+    pub show_tooltips: bool,
 }
+
+/// The class head word (the sixth long) bit that shows tooltips
+/// (measured: ShowToolTip false writes 0x10025F04 as 0x00025F04).
+const SHOW_TOOLTIPS: i32 = 0x1000_0000;
 
 /// The Information properties of `parcel`; `None` for a record that is
 /// not a parcel this crate reads.
@@ -2670,12 +2675,18 @@ pub fn parcel_properties(doc: &CadDocument, parcel: Handle) -> Option<ParcelProp
     }
     let refs = a.typed_handles();
     let (name, description) = if strings.len() >= 4 { (Some(strings[2].clone()), strings[3].clone()) } else { (None, strings.get(2).cloned().unwrap_or_default()) };
+    let mut h = crate::classes::civil::bits::Bits::new(data, start, end);
+    for _ in 0..5 {
+        h.bit_long()?;
+    }
+    let head = h.bit_long()?;
     Some(ParcelProperties {
         style: Handle::new(refs.get(3).map_or(0, |r| r.0)),
         area_label_style: Handle::new(refs.get(4).map_or(0, |r| r.0)),
         name: name.filter(|n| !n.is_empty()),
         description,
         pinned: word & 0x80 != 0,
+        show_tooltips: head & SHOW_TOOLTIPS != 0,
     })
 }
 
@@ -2720,9 +2731,13 @@ pub fn set_parcel_properties(doc: &mut CadDocument, parcel: Handle, p: &ParcelPr
     // name's text id (measured: 0x80000B0A while named "PNAME", 0 once the
     // template names it again).
     let mut h = crate::classes::civil::bits::Bits::new(data, start, end);
-    for _ in 0..6 {
+    for _ in 0..5 {
         h.bit_long().ok_or_else(refused)?;
     }
+    let head_at = h.pos;
+    let head_word = h.bit_long().ok_or_else(refused)?;
+    let head_end = h.pos;
+    let head_word = if p.show_tooltips { head_word | SHOW_TOOLTIPS } else { head_word & !SHOW_TOOLTIPS };
     h.bit().ok_or_else(refused)?;
     let id_at = h.pos;
     let old_id = h.bit_long().ok_or_else(refused)?;
@@ -2733,11 +2748,14 @@ pub fn set_parcel_properties(doc: &mut CadDocument, parcel: Handle, p: &ParcelPr
         _ => 0,
     };
     let bit = |p: usize| data[p / 8] >> (7 - p % 8) & 1 == 1;
-    let lead: Vec<bool> = (start..id_at).map(bit).collect();
+    let lead: Vec<bool> = (start..head_at).map(bit).collect();
+    let flag: Vec<bool> = (head_end..id_at).map(bit).collect();
     let head: Vec<bool> = (id_end..at).map(bit).collect();
     let tail: Vec<bool> = (rest..end).map(bit).collect();
     put_entity(doc, &dxf, common, |w| {
         lead.iter().for_each(|b| w.write_bit(*b));
+        w.write_bit_long(head_word);
+        flag.iter().for_each(|b| w.write_bit(*b));
         w.write_bit_long(id);
         head.iter().for_each(|b| w.write_bit(*b));
         w.write_bit_long(number);
@@ -4441,6 +4459,9 @@ mod tests {
         super::set_parcel_properties(&mut doc, p, &props).unwrap();
         let back = super::parcel_properties(&doc, p).unwrap();
         assert_eq!((back.name.clone(), back.description.as_str(), back.pinned), (None, "D", true));
+        props.show_tooltips = !props.show_tooltips;
+        super::set_parcel_properties(&mut doc, p, &props).unwrap();
+        assert_eq!(super::parcel_properties(&doc, p).unwrap().show_tooltips, props.show_tooltips);
         assert!(arch(&doc, p).parcel_face().is_some());
         props.name = Some("N".into());
         super::set_parcel_properties(&mut doc, p, &props).unwrap();
