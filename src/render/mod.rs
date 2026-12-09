@@ -169,6 +169,13 @@ pub struct CompileOptions {
     /// The budget is checked before each entity, so one entity may overshoot
     /// it. `None`, the default, compiles everything.
     pub max_vertices: Option<usize>,
+    /// Most pattern lines one patterned hatch is drawn with. A denser hatch
+    /// (a fine pattern over a large boundary, which reads as a dark area
+    /// anyway) is drawn as a light fill of its area instead and listed in
+    /// [`Scene::fallbacks`], so one hatch cannot overshoot
+    /// [`Self::max_vertices`] by hundreds of thousands of segments. `None`,
+    /// the default, explodes up to a million lines.
+    pub max_hatch_pattern_lines: Option<usize>,
     /// Override of the linetypes of the resolved visual style, for the drawing
     /// and every layout viewport: `Some(true)` keeps them even when the style
     /// turns them off (shaded styles do: a converter that shades its solids
@@ -210,6 +217,7 @@ impl Default for CompileOptions {
             chord_tolerance: None,
             include_hidden_layers: false,
             max_vertices: None,
+            max_hatch_pattern_lines: None,
             linetypes: None,
             curve_samples: true,
             linetype_mode: LinetypeMode::Cut,

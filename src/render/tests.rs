@@ -5529,3 +5529,68 @@ fn shape_mark_in_a_truetype_style_emits_no_empty_glyph_run() {
     assert!(scene.glyphs.iter().all(|glyph| !glyph.text.is_empty()));
     assert!(scene.glyphs.is_empty(), "{} glyph runs", scene.glyphs.len());
 }
+
+#[test]
+fn formatted_mtext_wraps_at_its_width() {
+    let mut doc = doc();
+    let words = "word ".repeat(40);
+    let mut mtext = MText::with_value(&format!(r"{{\C8;{words}}}"), Vector3::ZERO).with_height(1.0);
+    mtext.rectangle_width = 20.0;
+    doc.add_entity(EntityType::MText(Box::new(mtext))).unwrap();
+    let scene = compile(&doc, &CompileOptions::default());
+    let (min, max) = scene.bounds_min_max().unwrap();
+    assert!(max.x - min.x < 21.0, "one line {:.2} wide", max.x - min.x);
+    assert!(max.y - min.y > 5.0, "{:.2} tall: not wrapped", max.y - min.y);
+}
+
+#[test]
+fn mtext_background_mask_and_frame_are_drawn() {
+    let compile_with = |flags: i32| {
+        let mut doc = doc();
+        let mut mtext = MText::with_value("HUONE 101", Vector3::ZERO).with_height(2.5);
+        mtext.background_fill_flags = flags;
+        mtext.background_color = Color::from_index(1);
+        doc.add_entity(EntityType::MText(Box::new(mtext))).unwrap();
+        compile(&doc, &CompileOptions::default())
+    };
+    let plain = compile_with(0);
+    assert!(plain.fills.is_empty());
+    let masked = compile_with(1);
+    assert_eq!(masked.fills.len(), 1);
+    assert!(!masked.fills[0].background);
+    assert!(compile_with(3).fills[0].background);
+    let framed = compile_with(19);
+    assert_eq!(framed.fills.len(), 1);
+    assert_eq!(framed.strokes.len(), plain.strokes.len() + 1);
+}
+
+#[test]
+fn hatch_over_the_pattern_line_cap_is_a_light_fill() {
+    let mut doc = doc();
+    let mut pattern = crate::entities::HatchPattern::new("FINE");
+    pattern.lines.push(crate::entities::HatchPatternLine {
+        angle: 0.0,
+        base_point: Vector2::new(0.0, 0.0),
+        offset: Vector2::new(0.0, 0.01),
+        dash_lengths: Vec::new(),
+    });
+    let mut hatch = Hatch::with_pattern(pattern);
+    let mut path = BoundaryPath::new();
+    path.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(
+        vec![
+            Vector2::new(0.0, 0.0),
+            Vector2::new(50.0, 0.0),
+            Vector2::new(50.0, 30.0),
+            Vector2::new(0.0, 30.0),
+        ],
+        true,
+    )));
+    hatch.paths.push(path);
+    doc.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap();
+    let options = CompileOptions { max_hatch_pattern_lines: Some(1_000), ..Default::default() };
+    let scene = compile(&doc, &options);
+    assert!(scene.strokes.is_empty());
+    assert_eq!(scene.fills.len(), 1);
+    assert_eq!(scene.fallbacks.len(), 1);
+    assert!(compile(&doc, &CompileOptions::default()).strokes.len() > 2_000);
+}
