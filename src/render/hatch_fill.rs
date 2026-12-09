@@ -3,10 +3,10 @@
 //! `Normal` keeps odd-parity islands. `Outer` fills only the outermost band.
 //! `Ignore` fills the outer ring and drops every island.
 
-use crate::entities::{Hatch, HatchStyleType};
+use crate::entities::{BoundaryPathFlags, Hatch, HatchStyleType};
 use crate::types::{Color, Vector2, Vector3};
 
-use super::curves::{path_rings, to_world};
+use super::curves::{path_ring, to_world};
 
 #[derive(Clone, Copy)]
 struct V {
@@ -35,17 +35,22 @@ pub(crate) fn solid_hatch(
     hatch: &Hatch,
     color_of: &dyn Fn(Color) -> [u8; 3],
 ) -> (Vec<Vector3>, Vec<[u8; 3]>) {
-    let rings: Vec<Vec<V>> = path_rings(hatch)
-        .into_iter()
-        .map(|ring| ring.into_iter().map(V::from_point).collect())
-        .collect();
+    // A text box path (flag 8) only keeps a label clear inside the area:
+    // it never fills on its own, and it holds no boundary ring.
+    let (rings, text_boxes): (Vec<Vec<V>>, Vec<bool>) = hatch
+        .paths
+        .iter()
+        .map(|path| (path_ring(hatch, path), path.flags.bits() & BoundaryPathFlags::TEXTBOX.bits() != 0))
+        .filter(|(ring, _)| ring.len() >= 3)
+        .map(|(ring, text_box)| (ring.into_iter().map(V::from_point).collect(), text_box))
+        .unzip();
     if rings.is_empty() {
         return (Vec::new(), Vec::new());
     }
-    let parents = parents_of(&rings);
+    let parents = parents_of(&rings, &text_boxes);
     let mut triangles = Vec::new();
     for (index, _) in rings.iter().enumerate() {
-        if parents[index].is_some() {
+        if parents[index].is_some() || text_boxes[index] {
             continue;
         }
         match hatch.style {
@@ -133,14 +138,14 @@ fn triangulate(outer: &[V], holes: &[&[V]]) -> Vec<V> {
         .collect()
 }
 
-fn parents_of(rings: &[Vec<V>]) -> Vec<Option<usize>> {
+fn parents_of(rings: &[Vec<V>], text_boxes: &[bool]) -> Vec<Option<usize>> {
     let mut parents = vec![None; rings.len()];
     for (index, ring) in rings.iter().enumerate() {
         let sample = Vector2::new(ring[0].x, ring[0].y);
         let mut parent = None;
         let mut parent_area = f64::MAX;
         for (other, candidate) in rings.iter().enumerate() {
-            if other == index {
+            if other == index || text_boxes[other] {
                 continue;
             }
             let area = signed_area(candidate).abs();

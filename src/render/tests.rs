@@ -5594,3 +5594,61 @@ fn hatch_over_the_pattern_line_cap_is_a_light_fill() {
     assert_eq!(scene.fallbacks.len(), 1);
     assert!(compile(&doc, &CompileOptions::default()).strokes.len() > 2_000);
 }
+
+/// #1087: the light fill standing in for an over-dense pattern stays inside
+/// the contours. An Outer hatch with a concave ring, a hole in it, a second
+/// island and text box paths outside the area paints none of the concavity,
+/// the hole, the space between the islands or the text boxes.
+#[test]
+fn over_dense_outer_hatch_fill_keeps_to_its_contours() {
+    use crate::entities::BoundaryPathFlags;
+    let mut doc = doc();
+    let mut pattern = crate::entities::HatchPattern::new("ANSI31");
+    pattern.lines.push(crate::entities::HatchPatternLine {
+        angle: std::f64::consts::FRAC_PI_4,
+        base_point: Vector2::new(0.0, 0.0),
+        offset: Vector2::new(-0.0884, 0.0884),
+        dash_lengths: Vec::new(),
+    });
+    let mut hatch = Hatch::with_pattern(pattern);
+    hatch.style = crate::entities::HatchStyleType::Outer;
+    let ring = |points: &[(f64, f64)], flags: u32| {
+        let mut path = BoundaryPath::new();
+        path.flags = BoundaryPathFlags::from_bits(flags);
+        path.add_edge(BoundaryEdge::Polyline(PolylineEdge::new(
+            points.iter().map(|&(x, y)| Vector2::new(x, y)).collect(),
+            true,
+        )));
+        path
+    };
+    // An L: the concavity is the square (20..40, 20..40).
+    hatch.paths.push(ring(&[(0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (20.0, 20.0), (20.0, 40.0), (0.0, 40.0)], 1));
+    hatch.paths.push(ring(&[(4.0, 4.0), (10.0, 4.0), (10.0, 10.0), (4.0, 10.0)], 0));
+    hatch.paths.push(ring(&[(60.0, 0.0), (80.0, 0.0), (80.0, 20.0), (60.0, 20.0)], 1));
+    // Label boxes outside the area, one bridging the islands' gap.
+    hatch.paths.push(ring(&[(42.0, 5.0), (58.0, 5.0), (58.0, 9.0), (42.0, 9.0)], 8));
+    hatch.paths.push(ring(&[(25.0, 25.0), (35.0, 25.0), (35.0, 30.0), (25.0, 30.0)], 8));
+    doc.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap();
+    let options = CompileOptions { max_hatch_pattern_lines: Some(16), ..Default::default() };
+    let scene = compile(&doc, &options);
+    assert_eq!(scene.fallbacks.len(), 1);
+    assert_eq!(scene.fills.len(), 1);
+    let painted = |x: f64, y: f64| {
+        scene.fills[0].triangles.chunks_exact(3).any(|t| {
+            let side = |a: Vector3, b: Vector3| (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+            let (d1, d2, d3) = (side(t[0], t[1]), side(t[1], t[2]), side(t[2], t[0]));
+            !((d1 < 0.0 || d2 < 0.0 || d3 < 0.0) && (d1 > 0.0 || d2 > 0.0 || d3 > 0.0))
+        })
+    };
+    assert!(painted(2.0, 30.0), "the L's band is painted");
+    assert!(painted(70.0, 10.0), "the second island is painted");
+    for (x, y, what) in [
+        (30.0, 32.0, "the concavity"),
+        (7.0, 7.0, "the hole"),
+        (50.0, 7.0, "the text box between the islands"),
+        (50.0, 15.0, "the space between the islands"),
+        (30.0, 27.0, "the text box in the concavity"),
+    ] {
+        assert!(!painted(x, y), "{what} at ({x}, {y}) is painted");
+    }
+}
