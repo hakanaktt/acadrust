@@ -2425,13 +2425,17 @@ impl Compiler<'_> {
             return false;
         }
         let child = Frame::from_insert(frame, &base.common);
+        // Group 12 places the block (in the dimension's OCS); it is zero for a dimension
+        // drawn in place, not for one inside a block definition (#1074).
+        let offset = Matrix3::arbitrary_axis(base.normal) * base.insertion_point;
+        let placed = Transform::from_matrix(Matrix4::translation(offset.x, offset.y, offset.z)).then(transform);
         let mut child_path = path.to_vec();
         child_path.push(base.common.handle);
         let handles = self.ordered_handles(record);
         self.stack.insert(key.clone());
         for handle in &handles {
             if let Some(entity) = self.doc.get_entity(*handle) {
-                self.draw(entity, &child, transform, &child_path);
+                self.draw(entity, &child, &placed, &child_path);
             }
         }
         self.stack.remove(&key);

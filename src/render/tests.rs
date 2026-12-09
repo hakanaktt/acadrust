@@ -1482,6 +1482,33 @@ fn dimension_draws_its_cached_autocad_block() {
 }
 
 #[test]
+fn dimension_block_is_placed_at_its_insertion_point() {
+    let mut doc = doc();
+    let mut record = BlockRecord::new("*D2");
+    let block_handle = doc.allocate_handle();
+    record.set_handle(block_handle);
+    doc.block_records.add(record).unwrap();
+    let mut line = Line::from_coords(0.0, 0.0, 0.0, 10.0, 0.0, 0.0);
+    line.common.owner_handle = block_handle;
+    doc.add_entity(EntityType::Line(line)).unwrap();
+
+    let mut dimension =
+        crate::entities::DimensionLinear::horizontal(Vector3::ZERO, Vector3::new(10.0, 0.0, 0.0));
+    dimension.base.block_name = "*D2".to_string();
+    dimension.base.insertion_point = Vector3::new(40.0, 7.0, 0.0);
+    doc.add_entity(EntityType::Dimension(Box::new(
+        crate::entities::Dimension::Linear(dimension),
+    )))
+    .unwrap();
+
+    let scene = compile(&doc, &CompileOptions::default());
+    let points: Vec<_> = scene.strokes.iter().flat_map(|stroke| &stroke.points).collect();
+    assert!(points.iter().any(|p| (p.x - 40.0).abs() < 1e-9 && (p.y - 7.0).abs() < 1e-9));
+    assert!(points.iter().any(|p| (p.x - 50.0).abs() < 1e-9 && (p.y - 7.0).abs() < 1e-9));
+    assert!(!points.iter().any(|p| p.x.abs() < 1e-9 && p.y.abs() < 1e-9));
+}
+
+#[test]
 fn complex_linetype_places_text_on_the_gap() {
     let dir = std::env::temp_dir().join("acadrust-render-complex");
     std::fs::create_dir_all(&dir).unwrap();
