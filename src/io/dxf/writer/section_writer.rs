@@ -455,6 +455,9 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         })?;
 
         // === Drawing modes ===
+        self.write_header_variable("$LIMCHECK", |w| {
+            w.write_i16(70, if hdr.limit_check { 1 } else { 0 })
+        })?;
         self.write_header_variable("$ORTHOMODE", |w| {
             w.write_i16(70, if hdr.ortho_mode { 1 } else { 0 })
         })?;
@@ -480,6 +483,8 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.write_header_variable("$FILLETRAD", |w| w.write_double(40, hdr.fillet_radius))?;
         self.write_header_variable("$CHAMFERA", |w| w.write_double(40, hdr.chamfer_distance_a))?;
         self.write_header_variable("$CHAMFERB", |w| w.write_double(40, hdr.chamfer_distance_b))?;
+        self.write_header_variable("$CHAMFERC", |w| w.write_double(40, hdr.chamfer_length))?;
+        self.write_header_variable("$CHAMFERD", |w| w.write_double(40, hdr.chamfer_angle))?;
         self.write_header_variable("$SKETCHINC", |w| w.write_double(40, hdr.sketch_increment))?;
         self.write_header_variable("$SKPOLY", |w| w.write_i16(70, hdr.sketch_type.clamp(0, 2)))?;
         // SKTOLERANCE is application state, not a portable DXF header variable.
