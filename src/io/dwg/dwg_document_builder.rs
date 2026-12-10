@@ -4072,6 +4072,11 @@ impl DwgDocumentBuilder {
         // are assembled.
         Self::hydrate_block_markers(document);
         Self::number_paper_space_viewports(document);
+        // Before R2018 a multiline attribute is stored as one attribute per
+        // line plus an ACAD_MLATT record, as in DXF.
+        if document.version < crate::types::DxfVersion::AC1032 {
+            crate::io::dxf::multiline_attributes::merge(document);
+        }
         document.ensure_model_layout();
 
         document.original_objects = document
