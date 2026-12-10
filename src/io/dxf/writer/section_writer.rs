@@ -201,7 +201,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                         continue;
                     }
                 }
-                _ if document.is_orphan_dimension_association(obj) => continue,
+                _ if document.is_unwritten_object(obj) => continue,
                 _ => {}
             }
             set.insert(*h);
@@ -6396,7 +6396,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         let mut remaining: Vec<(&Handle, &ObjectType)> = document.objects.iter().collect();
         remaining.sort_by_key(|(handle, _)| handle.value());
         for (handle, object) in remaining {
-            if *handle == root_handle {
+            if *handle == root_handle || document.is_unwritten_object(object) {
                 continue;
             }
             match object {
@@ -6436,7 +6436,6 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                     self.write_block_visibility_parameter(obj)?
                 }
                 ObjectType::DynamicBlock(obj) => self.write_dynamic_block_object_dxf(obj)?,
-                ObjectType::Associative(_) if document.is_orphan_dimension_association(object) => {}
                 ObjectType::Associative(obj) => self.write_associative_object_dxf(obj)?,
                 ObjectType::ClassObject(obj) => self.write_class_object_dxf(obj)?,
                 ObjectType::DataObject(obj) => self.write_data_object_dxf(obj)?,

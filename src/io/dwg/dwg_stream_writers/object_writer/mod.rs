@@ -378,7 +378,7 @@ impl<'a> DwgObjectWriter<'a> {
             }
         }
         for (h, object) in &document.objects {
-            if !document.is_orphan_dimension_association(object) {
+            if !document.is_unwritten_object(object) {
                 s.insert(h.value());
             }
         }

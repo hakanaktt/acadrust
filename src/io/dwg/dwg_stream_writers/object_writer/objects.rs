@@ -376,7 +376,7 @@ impl<'a> DwgObjectWriter<'a> {
 
     /// Write a single non-graphical object record.
     pub(super) fn write_object(&mut self, obj: &ObjectType) {
-        if self.lacks_object_class(obj) || self.document.is_orphan_dimension_association(obj) {
+        if self.lacks_object_class(obj) || self.document.is_unwritten_object(obj) {
             return;
         }
         let preserved_record = match obj {
@@ -1549,7 +1549,7 @@ impl<'a> DwgObjectWriter<'a> {
                 None => false,
             },
             Some(obj) if self.lacks_object_class(obj) => false,
-            Some(obj) if self.document.is_orphan_dimension_association(obj) => false,
+            Some(obj) if self.document.is_unwritten_object(obj) => false,
             Some(obj) => match obj {
                 ObjectType::VisualStyle(_) => {
                     (self.version.r2007_plus()

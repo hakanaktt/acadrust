@@ -4699,6 +4699,30 @@ impl CadDocument {
         }
     }
 
+    /// Whether the writers leave `object` out: an orphan dimension association
+    /// (see [`Self::is_orphan_dimension_association`]) or a spatial or layer
+    /// index cache, which AutoCAD rebuilds (it discards a DXF one and crashes
+    /// on a DWG one without its acceleration data).
+    pub fn is_unwritten_object(&self, object: &ObjectType) -> bool {
+        match object {
+            ObjectType::ClassObject(object)
+                if matches!(object.data, crate::objects::ClassObjectData::SpatialIndex(_)) =>
+            {
+                true
+            }
+            ObjectType::DataObject(object)
+                if matches!(object.data, crate::objects::DataObjectData::LayerIndex(_)) =>
+            {
+                true
+            }
+            // the same caches kept as opaque records
+            ObjectType::Unknown { type_name, .. } => {
+                type_name == "SPATIAL_INDEX" || type_name == "LAYER_INDEX"
+            }
+            _ => self.is_orphan_dimension_association(object),
+        }
+    }
+
     /// Ensure an extension dictionary exists for `owner`.
     pub fn ensure_extension_dictionary(&mut self, owner: Handle) -> Handle {
         if let Some(handle) = self.extension_dictionary_handle(owner) {
