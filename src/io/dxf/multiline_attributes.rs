@@ -356,6 +356,11 @@ fn parse(entries: &[XRecordEntry]) -> Option<Record> {
         .iter()
         .position(|e| e.code == 1 && e.value.as_string() == Some("Embedded Object"))?;
     let (head, body) = (&entries[..embedded], &entries[embedded + 1..]);
+    // AutoCAD's record always carries the MTEXT after the marker; one without
+    // it holds nothing to merge and is left as it is.
+    if body.is_empty() {
+        return None;
+    }
     let kind = head
         .iter()
         .find(|e| e.code == 70)
