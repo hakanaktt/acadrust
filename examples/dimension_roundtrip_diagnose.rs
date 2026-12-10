@@ -114,22 +114,60 @@ fn main() {
         println!("  handle {:#X}  {}", h, v);
     }
     // Detail dump for the missing ones.
+    let record_by_name: std::collections::HashMap<&str, &acadrust::tables::BlockRecord> =
+        orig.block_records.iter().map(|r| (r.name.as_str(), r)).collect();
+    let record_by_handle: std::collections::HashMap<u64, &acadrust::tables::BlockRecord> =
+        orig.block_records.iter().map(|r| (r.handle.value(), r)).collect();
+    let record_by_block_entity: std::collections::HashMap<u64, &acadrust::tables::BlockRecord> =
+        orig.block_records
+            .iter()
+            .map(|r| (r.block_entity_handle.value(), r))
+            .collect();
     for e in orig.entities() {
         if let EntityType::Dimension(d) = e {
             let handle = d.common().handle.value();
             if lost_handles.iter().any(|(h, _)| *h == handle) {
                 let b = d.base();
-                let dp = d.definition_point();
+                let owner = b.common.owner_handle;
+                let owner_rec = record_by_handle
+                    .get(&owner.value())
+                    .or_else(|| record_by_block_entity.get(&owner.value()));
+                let owner_name = owner_rec.map(|r| r.name.as_str()).unwrap_or("<?>");
+                let in_list = owner_rec
+                    .map(|r| r.entity_handles.iter().any(|h| h.value() == handle))
+                    .unwrap_or(false);
                 println!(
-                    "DETAIL {:#X} layer={:?} style={:?} block={:?} defpt=({:.4},{:.4},{:.4}) normal=({:.4},{:.4},{:.4})",
-                    handle,
-                    b.common.layer,
-                    b.style_name,
-                    b.block_name,
-                    dp.x, dp.y, dp.z,
-                    b.normal.x, b.normal.y, b.normal.z,
+                    "DETAIL {:#X} owner={:#X}({}) listed_in_owner={}  block_name={}",
+                    handle, owner.value(), owner_name, in_list, b.block_name,
                 );
             }
         }
     }
+    println!(
+        "HEADER model_space={:#X} paper_space={:#X}",
+        orig.header.model_space_block_handle.value(),
+        orig.header.paper_space_block_handle.value()
+    );
+    // What entity is handle 0x1488D0 (the dims' owner)?
+    for e in orig.entities() {
+        if e.common().handle.value() == 0x1488D0 {
+            let dbg = format!("{:?}", e);
+            let name = dbg.split('(').next().unwrap_or(&dbg);
+            println!(
+                "ENTITY_0x1488D0 type={} owner={:#X}",
+                name,
+                e.common().owner_handle.value()
+            );
+        }
+    }
+    // How many entities (any type) have owner 0x1488D0, and do they survive?
+    let owned_before = orig
+        .entities()
+        .filter(|e| e.common().owner_handle.value() == 0x1488D0)
+        .count();
+    let owned_after = rt
+        .entities()
+        .filter(|e| e.common().owner_handle.value() == 0x1488D0)
+        .count();
+    println!("entities with owner 0x1488D0: before={} after={}", owned_before, owned_after);
 }
