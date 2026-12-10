@@ -1,6 +1,8 @@
 //! One spatially separated entity atlas in every supported DWG/DXF encoding.
 //! cargo run --example entity_atlas -- [output directory]
 
+#![expect(clippy::print_stdout, reason = "a command-line program")]
+
 use std::collections::BTreeMap;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::io::Cursor;

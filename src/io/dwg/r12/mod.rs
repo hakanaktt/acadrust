@@ -72,9 +72,9 @@ fn section_records(
         });
     }
     let field_start = usize::try_from(field_start)
-        .map_err(|_| DxfError::InvalidFormat("AC1009 section offset overflow".into()))?;
+        .map_err(|_out_of_range| DxfError::InvalidFormat("AC1009 section offset overflow".into()))?;
     let content_size = usize::try_from(content_size)
-        .map_err(|_| DxfError::InvalidFormat("AC1009 section size overflow".into()))?;
+        .map_err(|_out_of_range| DxfError::InvalidFormat("AC1009 section size overflow".into()))?;
     let start = field_start
         .checked_sub(prelude)
         .ok_or_else(|| DxfError::InvalidFormat("AC1009 section starts before file".into()))?;
@@ -880,7 +880,7 @@ fn header_references(
                 ))
             })?;
         i16::try_from(index)
-            .map_err(|_| DxfError::InvalidFormat("AC1009 header table index exceeds 32767".into()))
+            .map_err(|_out_of_range| DxfError::InvalidFormat("AC1009 header table index exceeds 32767".into()))
     };
     let layer = document
         .layers
@@ -996,7 +996,7 @@ pub(crate) fn write_document(document: &CadDocument) -> Result<Vec<u8>> {
         entities_start,
         document.header.code_page.as_str(),
     )?;
-    let encoded_len = u32::try_from(encoded_entities.len()).map_err(|_| {
+    let encoded_len = u32::try_from(encoded_entities.len()).map_err(|_out_of_range| {
         DxfError::InvalidFormat("AC1009 entity section exceeds 32-bit offsets".into())
     })?;
     let entities_end = entities_start.checked_add(encoded_len).ok_or_else(|| {
@@ -1009,7 +1009,7 @@ pub(crate) fn write_document(document: &CadDocument) -> Result<Vec<u8>> {
         blocks_start,
         document.header.code_page.as_str(),
     )?;
-    let encoded_blocks_len = u32::try_from(encoded_blocks.len()).map_err(|_| {
+    let encoded_blocks_len = u32::try_from(encoded_blocks.len()).map_err(|_out_of_range| {
         DxfError::InvalidFormat("AC1009 block section exceeds 32-bit offsets".into())
     })?;
     let extras_start = blocks_start
@@ -1031,7 +1031,7 @@ pub(crate) fn write_document(document: &CadDocument) -> Result<Vec<u8>> {
             let address = addresses.get(&vx.viewport).ok_or_else(|| {
                 DxfError::InvalidFormat("AC1009 VX references a missing viewport entity".into())
             })?;
-            let address = u16::try_from(*address).map_err(|_| {
+            let address = u16::try_from(*address).map_err(|_out_of_range| {
                 DxfError::InvalidFormat("AC1009 VX viewport address exceeds 65535".into())
             })?;
             row.pairs.retain(|(code, _)| *code != 90);
@@ -1060,7 +1060,7 @@ pub(crate) fn write_document(document: &CadDocument) -> Result<Vec<u8>> {
         };
         table_bytes.extend_from_slice(&payload);
         table_address = table_address
-            .checked_add(u32::try_from(payload.len()).map_err(|_| {
+            .checked_add(u32::try_from(payload.len()).map_err(|_out_of_range| {
                 DxfError::InvalidFormat("AC1009 table section exceeds 32-bit offsets".into())
             })?)
             .ok_or_else(|| {
@@ -1072,7 +1072,7 @@ pub(crate) fn write_document(document: &CadDocument) -> Result<Vec<u8>> {
         })?;
     }
     let aux_address = tables_start
-        .checked_add(u32::try_from(table_bytes.len()).map_err(|_| {
+        .checked_add(u32::try_from(table_bytes.len()).map_err(|_out_of_range| {
             DxfError::InvalidFormat("AC1009 table section exceeds 32-bit offsets".into())
         })?)
         .ok_or_else(|| {

@@ -44,6 +44,7 @@ fn roundtrip(doc: &CadDocument) -> CadDocument {
 /// Every entity in `expected` is on the named layer of `doc`, by name and by
 /// the handle it was written with.
 fn assert_on_layers(doc: &CadDocument, expected: &HashMap<Handle, &str>, label: &str) {
+    #[expect(clippy::iter_over_hash_type, reason = "each entry is checked on its own")]
     for (handle, layer) in expected {
         let entity = doc
             .get_entity(*handle)

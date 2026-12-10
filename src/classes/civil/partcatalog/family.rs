@@ -67,8 +67,8 @@ impl Value {
         // and `Float`, `String`, `Bool`, `Int`).
         match data_type.to_ascii_lowercase().as_str() {
             "string" => Ok(Value::Text(text.to_string())),
-            "float" => text.parse::<f64>().map(Value::Number).map_err(|_| fail(format!("float {text:?}"))),
-            "int" => text.parse::<i64>().map(|i| Value::Number(i as f64)).map_err(|_| fail(format!("int {text:?}"))),
+            "float" => text.parse::<f64>().map(Value::Number).map_err(|_not_a_number| fail(format!("float {text:?}"))),
+            "int" => text.parse::<i64>().map(|i| Value::Number(i as f64)).map_err(|_not_a_number| fail(format!("int {text:?}"))),
             "bool" => match text.to_ascii_lowercase().as_str() {
                 "0" | "false" => Ok(Value::Flag(false)),
                 "1" | "true" => Ok(Value::Flag(true)),

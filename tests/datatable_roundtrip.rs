@@ -105,6 +105,7 @@ fn reads_native_autocad_datatable_in_both_formats() {
 #[test]
 fn edited_native_datatable_survives_dwg_and_both_dxf_encodings() {
     let mut document = native_document(true);
+    #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
     for object in document.objects.values_mut() {
         if let ObjectType::ClassObject(ClassObject {
             data: ClassObjectData::DataTable(table),

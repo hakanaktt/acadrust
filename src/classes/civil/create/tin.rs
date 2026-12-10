@@ -1101,7 +1101,7 @@ pub(super) fn rebuild(doc: &CadDocument, definitions: &[TinDefinition], crossing
     let snapshots: Vec<usize> = definitions.iter().enumerate().filter(|(_, d)| matches!(d.operation, TinOperation::Kind40(_))).map(|(i, _)| i).collect();
     let snapshot = match snapshots.as_slice() {
         [] => None,
-        [k] => Some(built(&resolved[..*k]).map_err(|_| invalid("a snapshot needs a surface of three or more points before it"))?),
+        [k] => Some(built(&resolved[..*k]).map_err(|_about_the_whole_surface| invalid("a snapshot needs a surface of three or more points before it"))?),
         _ => return Err(invalid("a surface holds one snapshot")),
     };
     Ok((tin, hidden, snapshot))

@@ -30,6 +30,7 @@ fn relocated_layouts(decoy: bool) -> (CadDocument, Handle) {
         metadata.owner = doc.header.named_objects_dict_handle;
         doc.objects.insert(old, ObjectType::Dictionary(metadata));
     }
+    #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
     for object in doc.objects.values_mut() {
         if let ObjectType::Layout(layout) = object {
             layout.owner = new;

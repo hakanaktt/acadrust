@@ -668,13 +668,13 @@ impl<'a> ExprParser<'a> {
     /// inline, `%<\AcObjProp Object(%<\_ObjId n>%).Area>%` (Field dialog
     /// previews).
     fn parse_nested_field(&mut self) -> ExprResult {
-        let rest = std::str::from_utf8(&self.s[self.i..]).map_err(|_| ExprError::Invalid)?;
+        let rest = std::str::from_utf8(&self.s[self.i..]).map_err(|_not_utf8| ExprError::Invalid)?;
         let len = field_marker_len(rest).ok_or(ExprError::Invalid)?;
         let inner = rest[2..len - 2].trim();
         self.i += len;
         let ctx = self.ctx.ok_or(ExprError::Unresolved)?;
         if let Some(n) = inner.strip_prefix("\\_FldIdx ") {
-            let n: usize = n.trim().parse().map_err(|_| ExprError::Invalid)?;
+            let n: usize = n.trim().parse().map_err(|_not_a_number| ExprError::Invalid)?;
             let kid = *self.kids.get(n).ok_or(ExprError::Unresolved)?;
             return nested_number(self.doc, kid, ctx, self.host);
         }
@@ -707,9 +707,9 @@ impl<'a> ExprParser<'a> {
             }
             self.i += 1;
         }
-        let text = std::str::from_utf8(&self.s[start..self.i]).map_err(|_| ExprError::Invalid)?;
+        let text = std::str::from_utf8(&self.s[start..self.i]).map_err(|_not_utf8| ExprError::Invalid)?;
         if real {
-            text.parse().map(Num::Real).map_err(|_| ExprError::Invalid)
+            text.parse().map(Num::Real).map_err(|_not_a_number| ExprError::Invalid)
         } else {
             int_checked(text.parse().ok())
         }
@@ -720,7 +720,7 @@ impl<'a> ExprParser<'a> {
             self.i += 1;
         }
         let name = std::str::from_utf8(&self.s[start..self.i])
-            .map_err(|_| ExprError::Invalid)?
+            .map_err(|_not_utf8| ExprError::Invalid)?
             .to_lowercase();
         if self.peek() == Some(b'(') {
             self.i += 1;
@@ -746,14 +746,14 @@ impl<'a> ExprParser<'a> {
     }
     fn parse_table_ref(&mut self) -> ExprResult {
         self.skip_ws();
-        let rest = std::str::from_utf8(&self.s[self.i..]).map_err(|_| ExprError::Invalid)?;
+        let rest = std::str::from_utf8(&self.s[self.i..]).map_err(|_not_utf8| ExprError::Invalid)?;
         let end = rest.find(">%").ok_or(ExprError::Invalid)?;
         let marker = &rest[..end];
         let handle = if let Some(n) = marker.strip_prefix("%<\\_ObjIdx ") {
-            let idx: usize = n.trim().parse().map_err(|_| ExprError::Invalid)?;
+            let idx: usize = n.trim().parse().map_err(|_not_a_number| ExprError::Invalid)?;
             *self.objects.get(idx).ok_or(ExprError::Unresolved)?
         } else if let Some(n) = marker.strip_prefix("%<\\_ObjId ") {
-            Handle::new(n.trim().parse().map_err(|_| ExprError::Invalid)?)
+            Handle::new(n.trim().parse().map_err(|_not_a_number| ExprError::Invalid)?)
         } else {
             return Err(ExprError::Invalid);
         };
@@ -3297,6 +3297,7 @@ impl CadDocument {
 
         // Detach the kept dictionaries so removing the old texts does not take
         // the cell fields with them; they are reattached to the new texts below.
+        #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
         for (xdict, _) in carried.values() {
             if let Some(ObjectType::Dictionary(d)) = self.objects.get_mut(xdict) {
                 d.owner = Handle::NULL;
@@ -3524,6 +3525,7 @@ impl CadDocument {
             self.objects.remove(handle);
             self.fields.remove(handle);
         }
+        #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
         for object in self.objects.values_mut() {
             if let ObjectType::FieldList(list) = object {
                 list.fields.retain(|handle| !doomed.contains(handle));
@@ -3594,6 +3596,7 @@ impl CadDocument {
             self.objects.remove(h);
             self.fields.remove(h);
         }
+        #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
         for obj in self.objects.values_mut() {
             if let ObjectType::FieldList(l) = obj {
                 l.fields.retain(|h| !doomed.contains(h));

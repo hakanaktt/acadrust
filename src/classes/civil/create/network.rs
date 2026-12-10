@@ -215,7 +215,7 @@ fn body_block(doc: &mut CadDocument, body: Option<crate::entities::acis::SatDocu
     br.block_entity_handle = start;
     br.block_end_handle = end;
     br.flags.anonymous = true;
-    doc.block_records.add(br).map_err(|_| invalid("cannot add the part body's block"))?;
+    doc.block_records.add(br).map_err(|e| invalid(&format!("cannot add the part body's block: {e}")))?;
     let mut marker = Block::new(&name, Vector3::ZERO);
     marker.common.handle = start;
     marker.common.owner_handle = record;
@@ -631,7 +631,7 @@ fn set_connectors(doc: &mut CadDocument, part: Handle, structure: bool, connecto
     let a = arch_entity(doc, part).ok_or_else(refused)?;
     let (data, start, end) = a.main_stream().ok_or_else(refused)?;
     let (at, after, count) = crate::classes::civil::network_connector_count(data, start, end, structure).ok_or_else(refused)?;
-    let count = usize::try_from(count).map_err(|_| refused())?;
+    let count = usize::try_from(count).map_err(|_out_of_range| refused())?;
     let mut refs: Vec<Ref> = a.typed_handles().into_iter().map(typed).collect();
     (refs.len() >= FIRST_CONNECTOR + count).then_some(()).ok_or_else(refused)?;
     refs.splice(FIRST_CONNECTOR..FIRST_CONNECTOR + count, connectors.iter().map(|h| hard_pointer(*h)));

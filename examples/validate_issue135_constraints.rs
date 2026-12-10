@@ -2,6 +2,8 @@
 //!
 //! cargo run --example validate_issue135_constraints -- INPUT.dwg OUTPUT_DIR
 //! cargo run --example validate_issue135_constraints -- --compare INPUT.dwg RESULT.dwg
+#![expect(clippy::print_stderr, clippy::print_stdout, reason = "a command-line program")]
+
 #[path = "../tests/support/issue135_validation.rs"]
 mod validation;
 

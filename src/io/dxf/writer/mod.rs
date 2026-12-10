@@ -129,7 +129,7 @@ pub(crate) fn architecture_omissions(document: &CadDocument) -> Vec<DxfOmission>
             reason: "no DXF body and no proxy graphics".to_string(),
         });
     }
-    for object in document.objects.values() {
+    for (_, object) in crate::document::in_key_order(&document.objects) {
         let ObjectType::Arch(object) = object else {
             continue;
         };
@@ -269,7 +269,7 @@ impl<'a> DxfWriter<'a> {
         if self.version == Some(crate::types::DxfVersion::AC1009) {
             return self.write_r12(writer);
         }
-        for (handle, object) in &self.document.objects {
+        for (handle, object) in crate::document::in_key_order(&self.document.objects) {
             if let crate::objects::ObjectType::Unknown {
                 type_name,
                 raw_dxf_codes: None,
@@ -330,7 +330,7 @@ impl<'a> DxfWriter<'a> {
                 }
             }
         }
-        for object in self.document.objects.values() {
+        for (_, object) in crate::document::in_key_order(&self.document.objects) {
             if let ObjectType::Arch(object) = object {
                 return Err(crate::error::DxfError::NotImplemented(format!(
                     "Cannot export Arch object {} at handle {} to DXF: {reason}; save as the source DWG version to preserve its payload",
@@ -561,6 +561,7 @@ fn count_extra_handles(document: &CadDocument, version: crate::types::DxfVersion
     }
 
     // Count SortEntitiesTable sort entries (allocate_handle used for each)
+    #[expect(clippy::iter_over_hash_type, reason = "a sum")]
     for obj in document.objects.values() {
         if let ObjectType::SortEntitiesTable(table) = obj {
             count += table.len() as u64;
@@ -595,6 +596,7 @@ fn compute_max_handle(document: &CadDocument) -> u64 {
             }
         }
     }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for (handle, _) in &document.objects {
         let h = handle.value();
         if h >= max {
