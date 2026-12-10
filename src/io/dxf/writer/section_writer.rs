@@ -9102,6 +9102,11 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 self.writer.write_bool(297, d.flip_arrow1)?;
                 self.writer.write_subclass(d.subtype.subclass_marker())?;
                 let mut wp = |code: i32, p: &crate::types::Vector3| -> Result<()> {
+                    // the large part of a jogged dimension's context has a marker of its own
+                    if code == 12 && matches!(d.subtype, DimSubtype::RadialLarge { .. }) {
+                        self.writer
+                            .write_subclass("AcDbRadialDimensionLargeObjectContextData")?;
+                    }
                     self.writer.write_double(code, p.x)?;
                     self.writer.write_double(code + 10, p.y)?;
                     self.writer.write_double(code + 20, p.z)?;
@@ -9119,9 +9124,12 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                     }
                     DimSubtype::Radial { first_arc_pt } => wp(11, first_arc_pt)?,
                     DimSubtype::RadialLarge {
+                        first_arc_pt,
                         ovr_center,
                         jog_point,
                     } => {
+                        // AutoCAD's order: the radial part (11) under its own marker, then the large part (12, 13)
+                        wp(11, first_arc_pt)?;
                         wp(12, ovr_center)?;
                         wp(13, jog_point)?;
                     }

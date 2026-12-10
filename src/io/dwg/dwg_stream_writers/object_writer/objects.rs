@@ -2501,9 +2501,11 @@ impl<'a> DwgObjectWriter<'a> {
                     }
                     DimSubtype::Radial { first_arc_pt } => pt(first_arc_pt),
                     DimSubtype::RadialLarge {
+                        first_arc_pt,
                         ovr_center,
                         jog_point,
                     } => {
+                        pt(first_arc_pt);
                         pt(ovr_center);
                         pt(jog_point);
                     }
