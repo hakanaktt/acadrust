@@ -2834,6 +2834,13 @@ pub fn parcel_info(doc: &CadDocument, parcel: Handle) -> Option<ParcelInfo> {
 /// write them): each key is added where it is missing, the address text
 /// after the parcel's own texts.
 pub fn set_parcel_info(doc: &mut CadDocument, parcel: Handle, address: &str, tax_id: i32) -> Result<(), DxfError> {
+    write_parcel_info(doc, parcel, Some(address), Some(tax_id))
+}
+
+/// Writes the Address and Tax ID keys of `parcel` that are given, and
+/// drops the ones that are not (the API sets each on its own: an address
+/// alone keeps no Tax ID key, a Tax ID alone no address).
+fn write_parcel_info(doc: &mut CadDocument, parcel: Handle, address: Option<&str>, tax_id: Option<i32>) -> Result<(), DxfError> {
     use crate::classes::civil::alignment::KeyValue;
     let refused = || invalid("not a parcel this crate writes");
     let before = parcel_info(doc, parcel).ok_or_else(refused)?;
@@ -2852,7 +2859,8 @@ pub fn set_parcel_info(doc: &mut CadDocument, parcel: Handle, address: &str, tax
     };
     (encode(&keys) == run(at, after)).then_some(()).ok_or_else(|| invalid("the parcel's keys do not re-encode bit for bit"))?;
     let mut edited: Vec<(u32, KeyValue)> = keys.into_iter().filter(|k| k.0 != KEY_PARCEL_TAX_ID && k.0 != KEY_PARCEL_ADDRESS).collect();
-    for (key, value) in [(KEY_PARCEL_TAX_ID, KeyValue::Long(tax_id)), (KEY_PARCEL_ADDRESS, KeyValue::None)] {
+    let given = [tax_id.map(|t| (KEY_PARCEL_TAX_ID, KeyValue::Long(t))), address.map(|_| (KEY_PARCEL_ADDRESS, KeyValue::None))];
+    for (key, value) in given.into_iter().flatten() {
         let rank = |k: u32| PARCEL_KEY_ORDER.iter().position(|o| *o == k);
         let mine = rank(key).unwrap_or(usize::MAX);
         let at = edited.iter().position(|e| rank(e.0).is_some_and(|r| r > mine)).unwrap_or(edited.len());
@@ -2868,7 +2876,9 @@ pub fn set_parcel_info(doc: &mut CadDocument, parcel: Handle, address: &str, tax
     if before.address.is_some() {
         strings.pop();
     }
-    strings.push(address.to_string());
+    if let Some(address) = address {
+        strings.push(address.to_string());
+    }
     let refs: Vec<Ref> = a.typed_handles().into_iter().map(super::network::typed).collect();
     let dxf = a.dxf_name.clone();
     let common = doc.get_entity(parcel).ok_or_else(refused)?.common().clone();
@@ -2940,7 +2950,19 @@ pub fn renumber_parcels(doc: &mut CadDocument, site: Handle, order: &[Handle], s
             continue;
         }
         let f = arrangement.face_number(p.face).ok_or_else(|| invalid("a parcel's face is not in the site"))? as usize;
-        write_parcel(doc, p.common, site, number, arrangement.face_ids[f - 1], &arrangement.faces[f - 1].outline(), p.label, p.style, p.label_style)?;
+        // The record is written anew from its face: its Information
+        // properties and its Address and Tax ID keys go back on it
+        // (measured: the API's Number keeps them, an address alone stays
+        // alone).
+        let properties = parcel_properties(doc, Handle::new(p.h));
+        let keys = parcel_info(doc, Handle::new(p.h)).unwrap_or_default();
+        let h = write_parcel(doc, p.common, site, number, arrangement.face_ids[f - 1], &arrangement.faces[f - 1].outline(), p.label, p.style, p.label_style)?;
+        if let Some(properties) = properties {
+            set_parcel_properties(doc, h, &properties)?;
+        }
+        if keys.address.is_some() || keys.tax_id.is_some() {
+            write_parcel_info(doc, h, keys.address.as_deref(), keys.tax_id)?;
+        }
     }
     Ok(())
 }
