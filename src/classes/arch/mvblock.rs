@@ -488,6 +488,6 @@ pub fn add_mv_block_ref(doc: &mut CadDocument, reference: &MvBlockRef, layer: Op
         common,
         data: ExtendedEntityData::Arch(data),
     })))
-    .map_err(|_| invalid("multi-view block reference was not added"))?;
+    .map_err(|e| invalid(&format!("multi-view block reference was not added: {e}")))?;
     Ok(handle)
 }

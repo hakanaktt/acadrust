@@ -22,6 +22,7 @@ fn masonry_shell_walls_round_trip_after_move() {
     let mut doc = DwgReader::from_file(&path).unwrap().read().unwrap();
     let mut walls = 0usize;
     let mut styled = 0usize;
+    #[expect(clippy::iter_over_hash_type, reason = "each entry is checked on its own")]
     for object in doc.objects.values() {
         if let ObjectType::Arch(object) = object {
             assert!(is_architecture_name(&object.dxf_name));

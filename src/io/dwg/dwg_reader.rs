@@ -1461,7 +1461,7 @@ impl<R: Read + Seek> DwgReader<R> {
             Err(e) => return Err(e),
         };
         if perf {
-            eprintln!(
+            diagnostic!(
                 "[perf] dwg-read header={:.1}ms sections={} pages={}",
                 stage_started.elapsed().as_secs_f64() * 1000.0,
                 info.section_descriptors.len(),
@@ -1649,6 +1649,7 @@ impl<R: Read + Seek> DwgReader<R> {
                                 // section base offset.
                                 if info.objects_base_offset != 0 {
                                     let base = info.objects_base_offset;
+                                    #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
                                     for offset in hm.values_mut() {
                                         *offset -= base;
                                     }
@@ -1766,7 +1767,7 @@ impl<R: Read + Seek> DwgReader<R> {
         }
         self.report_progress(930);
         if perf {
-            eprintln!(
+            diagnostic!(
                 "[perf] dwg-read objects={:.1}ms handles={} entities={} objects={}",
                 objects_started.elapsed().as_secs_f64() * 1000.0,
                 handle_count,
@@ -1960,7 +1961,7 @@ impl<R: Read + Seek> DwgReader<R> {
         document.restore_constraint_vertex_ids();
 
         if perf {
-            eprintln!(
+            diagnostic!(
                 "[perf] dwg-read total={:.1}ms entities={} objects={} classes={}",
                 total_started.elapsed().as_secs_f64() * 1000.0,
                 document.entities().count(),
@@ -3002,7 +3003,7 @@ impl<R: Read + Seek> DwgReader<R> {
                         section_name
                     )));
                 }
-                let requested_size = usize::try_from(size).map_err(|_| {
+                let requested_size = usize::try_from(size).map_err(|_out_of_range| {
                     DxfError::Parse(format!(
                         "Section '{}' size {} does not fit in memory",
                         section_name, size
@@ -3073,7 +3074,7 @@ impl<R: Read + Seek> DwgReader<R> {
                     self.stream.read_exact(&mut buf)?;
                 }
                 if perf {
-                    eprintln!(
+                    diagnostic!(
                         "[perf] dwg-section name={} format=ac15 time={:.1}ms bytes={}",
                         section_name,
                         started.elapsed().as_secs_f64() * 1000.0,
@@ -3092,7 +3093,7 @@ impl<R: Read + Seek> DwgReader<R> {
         if info.is_ac18_format {
             let result = self.get_section_buffer_ac18(section_name, info);
             if perf {
-                eprintln!(
+                diagnostic!(
                     "[perf] dwg-section name={} format=ac18 time={:.1}ms bytes={}",
                     section_name,
                     started.elapsed().as_secs_f64() * 1000.0,
@@ -3342,7 +3343,7 @@ impl<R: Read + Seek> DwgReader<R> {
         result.truncate(total_size);
 
         if perf {
-            eprintln!(
+            diagnostic!(
                 "[perf] dwg-section name={} format=ac21 time={:.1}ms bytes={} pages={}",
                 section_name,
                 started.elapsed().as_secs_f64() * 1000.0,

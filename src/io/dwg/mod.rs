@@ -34,6 +34,19 @@
 //! | AC1027      | R2013   | Paged + LZ77 |
 //! | AC1032      | R2018   | Paged + LZ77 |
 
+/// `eprintln!` for the diagnostics an environment variable asks for: the
+/// timings of `PERF` and the record counts of `ACADRUST_RAW_ALL`.
+macro_rules! diagnostic {
+    ($($arg:tt)*) => {
+        $crate::io::dwg::print_diagnostic(format_args!($($arg)*))
+    };
+}
+
+#[expect(clippy::print_stderr, reason = "only what an environment variable asks for")]
+fn print_diagnostic(line: std::fmt::Arguments<'_>) {
+    eprintln!("{line}");
+}
+
 /// Text from a caught decoder panic, for diagnostics instead of an unwind.
 pub(crate) fn unwind_message(payload: &(dyn std::any::Any + Send)) -> String {
     payload

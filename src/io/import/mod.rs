@@ -205,7 +205,7 @@ pub(crate) fn percent_decode(input: &str) -> Result<String> {
         }
     }
     String::from_utf8(decoded)
-        .map_err(|_| DxfError::ImportError(format!("Import reference '{input}' is not UTF-8")))
+        .map_err(|e| DxfError::ImportError(format!("Import reference '{input}' is not UTF-8: {e}")))
 }
 
 fn from_hex(byte: u8) -> Option<u8> {

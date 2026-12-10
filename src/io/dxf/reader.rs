@@ -788,6 +788,7 @@ fn renumber_proxy_classes(document: &mut CadDocument, file_classes: &[String]) {
             }
         }
     }
+    #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
     for object in document.objects.values_mut() {
         if let crate::objects::ObjectType::ProxyObject(proxy) = object {
             document_number(&mut proxy.class_id);
@@ -850,6 +851,7 @@ fn rehandle_colliding_default_entries(
     for entity in document.entities() {
         count!(entity.common().handle.value());
     }
+    #[expect(clippy::iter_over_hash_type, reason = "counts each handle")]
     for handle in document.objects.keys() {
         count!(handle.value());
     }
@@ -953,6 +955,7 @@ fn rewire_dangling_layout_block_records(document: &mut CadDocument) {
         .collect();
     let mut dangling = Vec::new();
     let mut owned = std::collections::HashSet::new();
+    #[expect(clippy::iter_over_hash_type, reason = "the dangling layouts are sorted below")]
     for (handle, object) in &document.objects {
         if let ObjectType::Layout(layout) = object {
             if records.contains_key(&layout.block_record.value()) {
@@ -1078,6 +1081,7 @@ pub(crate) fn rewire_stale_text_style_references(document: &mut CadDocument) {
 
     // ── MLEADERSTYLE (group 342) ──
     let mut stale_styles: Vec<(Handle, String)> = Vec::new();
+    #[expect(clippy::iter_over_hash_type, reason = "each style is updated on its own")]
     for (handle, object) in document.objects.iter() {
         if let crate::objects::ObjectType::MultiLeaderStyle(style) = object {
             if style.text_style_handle.is_some_and(is_stale) {

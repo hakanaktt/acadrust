@@ -8,7 +8,7 @@
 //! compatibility, but they are not inventory components and must not be
 //! counted as semantic content.
 
-use super::{CadDocument, HeaderVariables, Preview, SummaryInfo};
+use super::{in_key_order, CadDocument, HeaderVariables, Preview, SummaryInfo};
 use crate::classes::DxfClass;
 use crate::entities::{EntityCommon, EntityType};
 use crate::objects::ObjectType;
@@ -266,7 +266,7 @@ impl<'a> SemanticInventoryV1<'a> {
             }
         }
 
-        for (handle, object) in objects {
+        for (handle, object) in in_key_order(objects) {
             visitor(SemanticPartV1::Object(classify_object(object)));
             if let Some(owner) = self.document.object_owner(*handle) {
                 self.visit_relationship(
@@ -293,7 +293,7 @@ impl<'a> SemanticInventoryV1<'a> {
             visitor(SemanticPartV1::Preview(preview));
         }
 
-        for (owner, dictionary) in xdic_by_handle {
+        for (owner, dictionary) in in_key_order(xdic_by_handle) {
             self.visit_relationship(
                 &mut visitor,
                 SemanticRelationshipKindV1::ExtensionDictionary,
@@ -301,7 +301,7 @@ impl<'a> SemanticInventoryV1<'a> {
                 *dictionary,
             );
         }
-        for (owner, reactors) in reactors_by_handle {
+        for (owner, reactors) in in_key_order(reactors_by_handle) {
             for reactor in reactors {
                 self.visit_relationship(
                     &mut visitor,
@@ -313,7 +313,7 @@ impl<'a> SemanticInventoryV1<'a> {
         }
 
         let wide = dwg_source_version.unwrap_or(*version) >= DxfVersion::AC1021;
-        for (owner, records) in eed_by_handle {
+        for (owner, records) in in_key_order(eed_by_handle) {
             for (application_handle, payload) in records {
                 let application = app_ids
                     .iter()
@@ -332,7 +332,7 @@ impl<'a> SemanticInventoryV1<'a> {
             }
         }
         // Records without a verbatim EED block (read from DXF).
-        for (owner, xdata) in object_xdata {
+        for (owner, xdata) in in_key_order(object_xdata) {
             for record in xdata.records() {
                 let application = app_ids.get(&record.application_name);
                 let has_raw = application.is_some_and(|app| {

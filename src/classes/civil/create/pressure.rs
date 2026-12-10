@@ -407,7 +407,7 @@ fn block_with(doc: &mut CadDocument, name: &str, entities: Vec<EntityType>) -> R
     let (record, start, end) = (doc.allocate_handle(), doc.allocate_handle(), doc.allocate_handle());
     let mut br = BlockRecord::new(name);
     (br.handle, br.block_entity_handle, br.block_end_handle) = (record, start, end);
-    doc.block_records.add(br).map_err(|_| invalid("cannot add a part body's block"))?;
+    doc.block_records.add(br).map_err(|e| invalid(&format!("cannot add a part body's block: {e}")))?;
     let mut marker = Block::new(name, Vector3::ZERO);
     (marker.common.handle, marker.common.owner_handle) = (start, record);
     doc.add_entity(EntityType::Block(marker))?;

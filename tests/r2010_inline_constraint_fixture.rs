@@ -44,6 +44,7 @@ fn synthetic_r2010_inline_group_loads_and_roundtrips_after_edit() {
             is_active: true
         }
     ));
+    #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
     for object in document.objects.values_mut() {
         if let ObjectType::Associative(object) = object {
             if let AssociativeData::ConstraintGroup(g) = &mut object.data {

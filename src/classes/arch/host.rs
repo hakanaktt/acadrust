@@ -10,9 +10,10 @@ use crate::objects::{AssociativeData, ObjectType};
 use crate::types::Handle;
 use crate::CadDocument;
 
-/// Arch entities whose anchor depends on `host`.
+/// Arch entities whose anchor depends on `host`, lowest handle first.
 pub fn entities_anchored_to(document: &CadDocument, host: Handle) -> Vec<Handle> {
     let mut anchored = Vec::new();
+    #[expect(clippy::iter_over_hash_type, reason = "the result is sorted")]
     for object in document.objects.values() {
         let ObjectType::Associative(value) = object else {
             continue;
@@ -32,6 +33,7 @@ pub fn entities_anchored_to(document: &CadDocument, host: Handle) -> Vec<Handle>
         }
         anchored.push(entity);
     }
+    #[expect(clippy::iter_over_hash_type, reason = "the result is sorted")]
     for object in document.objects.values() {
         let ObjectType::Arch(value) = object else {
             continue;
@@ -51,6 +53,7 @@ pub fn entities_anchored_to(document: &CadDocument, host: Handle) -> Vec<Handle>
         }
         anchored.push(entity);
     }
+    anchored.sort_unstable();
     anchored
 }
 
