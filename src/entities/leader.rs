@@ -304,14 +304,17 @@ impl Leader {
 
     /// Whether R2000+ AutoCAD draws a hook that is not stored in the vertices.
     ///
-    /// The record has no hook flag after R14. A straight text leader gets a
+    /// The record has no hook flag after R14. A straight text or tolerance
+    /// leader (a tolerance hooks like a text, as AutoCAD writes it) gets a
     /// hook when the last segment's smaller angle to `horizontal_direction`
-    /// is greater than 15°. A spline, a non-text annotation, or fewer than
+    /// is greater than 15°. A spline, a block or no annotation, or fewer than
     /// two vertices has no hook. The hook segment itself is not one of the
     /// stored vertices.
     pub(crate) fn derived_hookline_enabled(&self) -> bool {
-        if self.creation_type != LeaderCreationType::WithText
-            || self.path_type != LeaderPathType::StraightLine
+        if !matches!(
+            self.creation_type,
+            LeaderCreationType::WithText | LeaderCreationType::WithTolerance
+        ) || self.path_type != LeaderPathType::StraightLine
             || self.vertices.len() < 2
         {
             return false;
@@ -610,6 +613,16 @@ mod tests {
         let mut across_axis = text_leader(Vector3::new(100.0, 0.0, 0.0));
         across_axis.horizontal_direction = Vector3::new(0.0, 1.0, 0.0);
         assert!(across_axis.derived_hookline_enabled());
+    }
+
+    #[test]
+    fn r2000_tolerance_leader_hooks_like_a_text_leader() {
+        let mut tolerance = at_degrees(45.0);
+        tolerance.creation_type = LeaderCreationType::WithTolerance;
+        assert!(tolerance.derived_hookline_enabled());
+        let mut flat = at_degrees(10.0);
+        flat.creation_type = LeaderCreationType::WithTolerance;
+        assert!(!flat.derived_hookline_enabled());
     }
 
     #[test]
