@@ -56,7 +56,7 @@ fn leaves(doc: &CadDocument, h: Handle, path: &mut Vec<Handle>, out: &mut Vec<Tr
             }
             path.pop();
         }
-        None => out.push(source_triangles(doc, h).map_err(|_| invalid("a pasted surface is not a surface with triangles"))?),
+        None => out.push(source_triangles(doc, h).map_err(|_about_a_merge| invalid("a pasted surface is not a surface with triangles"))?),
     }
     Ok(())
 }

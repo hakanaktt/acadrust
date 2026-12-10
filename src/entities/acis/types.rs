@@ -3353,8 +3353,8 @@ impl SatDocument {
         for (record, r) in self.records.iter().enumerate() {
             for at in 0..r.tokens.len() {
                 if opens_subtype_definition(&r.tokens, at) {
-                    let record = u32::try_from(record).map_err(|_| ())?;
-                    let at = u32::try_from(at).map_err(|_| ())?;
+                    let record = u32::try_from(record).map_err(|_out_of_range| ())?;
+                    let at = u32::try_from(at).map_err(|_out_of_range| ())?;
                     starts.push((record, at));
                 }
             }

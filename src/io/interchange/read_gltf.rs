@@ -25,7 +25,7 @@ pub(super) fn read(bytes: &[u8], base_dir: Option<&Path>) -> Result<Scene> {
     let (json, mut buffers) = if bytes.len() >= 4 && &bytes[0..4] == b"glTF" {
         parse_glb(bytes)?
     } else {
-        let text = std::str::from_utf8(bytes).map_err(|_| err("glTF JSON is not UTF-8"))?;
+        let text = std::str::from_utf8(bytes).map_err(|e| err(format!("glTF JSON is not UTF-8: {e}")))?;
         let json: Value =
             serde_json::from_str(text).map_err(|e| err(format!("glTF JSON parse error: {e}")))?;
         (json, Vec::new())
@@ -538,7 +538,7 @@ fn parse_glb(bytes: &[u8]) -> Result<(Value, Vec<Vec<u8>>)> {
         match kind {
             0x4E4F_534A => {
                 let text = std::str::from_utf8(&bytes[start..end])
-                    .map_err(|_| err("GLB JSON chunk is not UTF-8"))?;
+                    .map_err(|e| err(format!("GLB JSON chunk is not UTF-8: {e}")))?;
                 json = Some(
                     serde_json::from_str(text.trim_end_matches(['\0', ' ']))
                         .map_err(|e| err(format!("GLB JSON parse error: {e}")))?,

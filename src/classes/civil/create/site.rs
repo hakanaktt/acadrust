@@ -1035,7 +1035,7 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
     // The faces' ids need not run from 1 (a feature line renumbers the
     // faces it meets: PD01's 1, 4, 5): each names the face the
     // arrangement gives it.
-    let arrangement = arrangement_of(&members, next.outside).map_err(|_| refused())?;
+    let arrangement = arrangement_of(&members, next.outside).map_err(|e| invalid(&format!("the site is not one this crate writes: {e}")))?;
     let mut parcels: Vec<u64> = vec![0; face_ids.len().saturating_sub(1)];
     for (id, h) in face_refs {
         match arrangement.face_number(id) {

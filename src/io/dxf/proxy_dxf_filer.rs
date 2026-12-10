@@ -57,7 +57,7 @@ pub(crate) fn decode_proxy_dxf_data(
                 GroupCodeValueType::BinaryData => {
                     let length = read_bit_long(&mut main)?;
                     let length = usize::try_from(length)
-                        .map_err(|_| format!("negative binary group length at {code}"))?;
+                        .map_err(|_out_of_range| format!("negative binary group length at {code}"))?;
                     uppercase_hex(&read_exact(&mut main, length)?)
                 }
                 GroupCodeValueType::Handle => {

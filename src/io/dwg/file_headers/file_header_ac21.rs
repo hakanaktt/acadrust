@@ -554,7 +554,7 @@ impl DwgFileHeaderWriterAC21 {
         let pages = section.pages.len();
         self.sections.push(section);
         if perf {
-            eprintln!(
+            diagnostic!(
                 "[perf] dwg-write-section name={} format=ac21 time={:.1}ms bytes={} pages={} encoding={}",
                 name,
                 started.elapsed().as_secs_f64() * 1000.0,

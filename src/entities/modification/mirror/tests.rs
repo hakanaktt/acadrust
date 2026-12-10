@@ -1657,14 +1657,14 @@ fn canonical_entity_pairs(entity: EntityType) -> Vec<(i32, String)> {
 
 pub(crate) fn assert_native_case(case: NativeMirrorCase) -> Result<(), String> {
     let mut actual = std::panic::catch_unwind(|| native_entity(case.source))
-        .map_err(|_| format!("{}: source DXF fixture could not be parsed", case.name))?;
+        .map_err(|_panic| format!("{}: source DXF fixture could not be parsed", case.name))?;
     // Avoid a degrees/radians round trip changing the last bit of fixture
     // rotations, which affects the native readability choice at exactly 45 degrees.
     if let (EntityType::Text(text), Some((_, angle))) = (&mut actual, case.name.rsplit_once("_R")) {
         text.rotation = angle.parse().unwrap();
     }
     let expected = std::panic::catch_unwind(|| native_entity(case.expected))
-        .map_err(|_| format!("{}: expected DXF fixture could not be parsed", case.name))?;
+        .map_err(|_panic| format!("{}: expected DXF fixture could not be parsed", case.name))?;
     let options = MirrorOptions {
         mirror_text: case.name.contains("_M1_") || case.name.ends_with("_M1"),
         mirror_hatch: case.name == "HATCH_M1",

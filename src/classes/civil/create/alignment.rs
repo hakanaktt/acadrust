@@ -4108,7 +4108,6 @@ mod subrow_update {
         let Some(crate::entities::EntityType::Extended(x)) = back.get_entity(al) else { panic!("gone") };
         let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { panic!("not arch") };
         let equations = a.alignment_station_equations();
-        eprintln!("DEBUG equations={equations:?} anchors={:?}", a.alignment_anchors().map(|v| v.len()));
         assert_eq!(equations.len(), 2);
         assert_eq!((equations[0].raw, equations[0].back, equations[0].ahead), (200.0, 200.0, 300.0));
         assert_eq!((equations[1].raw, equations[1].back, equations[1].ahead), (400.0, 500.0, 500.0));

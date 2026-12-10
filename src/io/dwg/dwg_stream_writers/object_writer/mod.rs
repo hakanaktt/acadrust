@@ -2669,7 +2669,7 @@ impl<'a> DwgObjectWriter<'a> {
             }
             registered += 1;
         }
-        eprintln!(
+        diagnostic!(
             "[acadrust raw-all] registered={registered} excluded={excluded} version-skipped={skipped} exclude={exclude:?}"
         );
     }
