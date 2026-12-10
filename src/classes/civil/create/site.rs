@@ -2694,7 +2694,8 @@ pub fn parcel_properties(doc: &CadDocument, parcel: Handle) -> Option<ParcelProp
 /// `AeccImpFace, "", name, description`, a templated name
 /// `AeccImpFace, "", description` (the address after them); pinning the
 /// area label writes the label location into the 3BD before it and adds
-/// 0x80 to the word after it.
+/// 0x80 to the word after it; an own name adds 0x20 to that word (80
+/// templated, 112 named).
 pub fn set_parcel_properties(doc: &mut CadDocument, parcel: Handle, p: &ParcelProperties) -> Result<(), DxfError> {
     let refused = || invalid("not a parcel this crate writes");
     parcel_properties(doc, parcel).ok_or_else(refused)?;
@@ -2715,6 +2716,8 @@ pub fn set_parcel_properties(doc: &mut CadDocument, parcel: Handle, p: &ParcelPr
     // application's own unpin was not captured.
     let pinned = if p.pinned { label } else { [0.0; 3] };
     let word = if p.pinned { word | 0x80 } else { word & !0x80 };
+    let named = p.name.as_deref().is_some_and(|n| !n.is_empty());
+    let word = if named { word | 0x20 } else { word & !0x20 };
     let mut strings = vec!["AeccImpFace".to_string(), String::new()];
     strings.extend(p.name.clone().filter(|n| !n.is_empty()));
     strings.push(p.description.clone());
