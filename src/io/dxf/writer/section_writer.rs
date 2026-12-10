@@ -6423,7 +6423,9 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 ObjectType::TableTemplate(table) => self.write_table_content_object_dxf(table, true)?,
                 ObjectType::Scale(scale) => self.write_scale(scale)?,
                 ObjectType::ObjectContextData(ctx) => self.write_object_context_data(ctx)?,
-                ObjectType::SortEntitiesTable(table) => self.write_sort_entities_table(table)?,
+                ObjectType::SortEntitiesTable(table) => {
+                    self.write_sort_entities_table(table, document)?
+                }
                 ObjectType::DictionaryVariable(var) => self.write_dictionary_variable(var)?,
                 ObjectType::VisualStyle(obj) => self.write_visualstyle(obj)?,
                 ObjectType::Material(obj) => self.write_material(obj)?,
@@ -9264,7 +9266,11 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     }
 
     /// Write SortEntitiesTable object
-    fn write_sort_entities_table(&mut self, table: &SortEntitiesTable) -> Result<()> {
+    fn write_sort_entities_table(
+        &mut self,
+        table: &SortEntitiesTable,
+        document: &CadDocument,
+    ) -> Result<()> {
         self.writer.write_string(0, "SORTENTSTABLE")?;
         // The groups the table was read with stand for it only until it is edited.
         if table.raw_dxf_version == Some(self.dxf_version) && table.raw_dxf_is_current() {
@@ -9286,14 +9292,30 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         // Sort entries by original sort_handle to preserve relative draw order,
         // then assign sequential new handles so ascending order is maintained.
         // Entries for entities that are not written would point at nothing.
-        let entries: Vec<_> = table
+        let mut entries: Vec<(Handle, u64)> = table
             .entries()
             .filter(|entry| {
                 !entry.entity_handle.is_null() && self.handle_is_writable(entry.entity_handle)
             })
+            .map(|entry| (entry.entity_handle, entry.sort_handle.value()))
             .collect();
+        // An entity the table does not list is drawn by its own handle. Renumbering
+        // only the listed ones above every object would draw them over the others,
+        // so the unlisted entities of the block take part with their handle as key.
+        if let Some(record) = document
+            .block_records
+            .iter()
+            .find(|r| r.handle == table.block_owner_handle)
+        {
+            let listed: HashSet<Handle> = entries.iter().map(|e| e.0).collect();
+            for &handle in &record.entity_handles {
+                if !listed.contains(&handle) && self.handle_is_writable(handle) {
+                    entries.push((handle, handle.value()));
+                }
+            }
+        }
         let mut sorted_indices: Vec<usize> = (0..entries.len()).collect();
-        sorted_indices.sort_by_key(|&i| entries[i].sort_handle.value());
+        sorted_indices.sort_by_key(|&i| entries[i].1);
 
         let mut new_handles = vec![Handle::NULL; entries.len()];
         for &idx in &sorted_indices {
@@ -9302,7 +9324,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
 
         // Write entries in original order with new unique handles
         for (i, entry) in entries.iter().enumerate() {
-            self.writer.write_handle(331, entry.entity_handle)?;
+            self.writer.write_handle(331, entry.0)?;
             self.writer.write_handle(5, new_handles[i])?;
         }
 
