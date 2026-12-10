@@ -5823,6 +5823,19 @@ mod tests {
         }
     }
 
+    /// The inserted midpoints are numbered the same way on every run.
+    #[test]
+    fn trimmed_parameter_triangulation_is_the_same_every_time() {
+        let ring = vec![(0.0, 0.0), (1.5, 0.0), (3.0, 0.0), (3.0, 4.0), (1.5, 4.0), (0.0, 4.0)];
+        let point_at = |a: f64, h: f64| Vector3::new(5.0 * a.cos(), 5.0 * a.sin(), h);
+        let triangulate = || triangulate_parameters(&[ring.clone()], point_at, 0.01, None).unwrap();
+        let first = triangulate();
+        assert!(first.0.len() > ring.len() + 4, "no midpoints inserted");
+        for run in 1..8 {
+            assert!(triangulate() == first, "run {run} differs from the first");
+        }
+    }
+
     /// Every boundary point of a trimmed face must be a triangle vertex, and
     /// the triangles must tile the loop exactly in parameter space.
     #[test]
