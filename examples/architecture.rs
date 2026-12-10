@@ -6,6 +6,8 @@
 //! cargo run --example architecture -- samples "AEC SAMPLE DRAWINGS" target/architecture-samples
 //! ```
 
+#![expect(clippy::print_stdout, reason = "a command-line program")]
+
 use std::error::Error;
 use std::io;
 use std::path::{Path, PathBuf};

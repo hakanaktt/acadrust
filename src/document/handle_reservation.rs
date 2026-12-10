@@ -100,7 +100,7 @@ fn plan_range(
         .checked_add(1)
         .ok_or(HandleReservationError::Exhausted)?;
     let start = 1.max(next).max(seed).max(protected_end);
-    let width = u64::try_from(count).map_err(|_| HandleReservationError::Exhausted)?;
+    let width = u64::try_from(count).map_err(|_out_of_range| HandleReservationError::Exhausted)?;
     let end = start
         .checked_add(width)
         .ok_or(HandleReservationError::Exhausted)?;

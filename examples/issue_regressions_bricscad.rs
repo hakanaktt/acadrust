@@ -1,5 +1,7 @@
 //! Inputs for native BricsCAD validation of issues #127 through #132.
 
+#![expect(clippy::print_stdout, reason = "a command-line program")]
+
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -121,7 +123,9 @@ fn main() -> anyhow::Result<()> {
             .nth(2)
             .expect("--inspect requires a DWG path");
         let document = DwgReader::from_file(&path)?.read()?;
-        for object in document.objects.values() {
+        let mut objects: Vec<_> = document.objects.iter().collect();
+        objects.sort_by_key(|(handle, _)| **handle);
+        for (_, object) in objects {
             if let ObjectType::TableStyle(style) = object {
                 println!(
                     "TABLESTYLE {}: flags={:?} raw-long={} title={} header={}",

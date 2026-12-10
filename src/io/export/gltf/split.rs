@@ -146,6 +146,7 @@ fn check(tris: &[[P; 3]]) -> MeshCheck {
     }
     let mut out = MeshCheck { triangles: tris.len(), volume, min, max, ..MeshCheck::default() };
     let mut seen: HashMap<(Key, Key), ()> = HashMap::new();
+    #[expect(clippy::iter_over_hash_type, reason = "counts edges")]
     for (&(a, b), &forward) in &directed {
         let edge = if a < b { (a, b) } else { (b, a) };
         if seen.insert(edge, ()).is_some() {
@@ -185,7 +186,8 @@ pub fn open_edges(triangles: &[Vector3]) -> Vec<(Vector3, Vector3)> {
         .filter(|(&(a, b), _)| uses[&if a < b { (a, b) } else { (b, a) }] == 1)
         .map(|(_, (a, b))| (v(a), v(b)))
         .collect();
-    out.sort_by(|x, y| [x.0.x, x.0.y, x.0.z, x.1.x].partial_cmp(&[y.0.x, y.0.y, y.0.z, y.1.x]).unwrap());
+    let coords = |(a, b): &(Vector3, Vector3)| [a.x, a.y, a.z, b.x, b.y, b.z];
+    out.sort_by(|x, y| coords(x).partial_cmp(&coords(y)).unwrap());
     out
 }
 
@@ -515,6 +517,7 @@ pub fn split_into_members(
             if even { entry.0.push(i) } else { entry.1.push(i) }
         }
         let mut dropped = std::collections::HashSet::new();
+        #[expect(clippy::iter_over_hash_type, reason = "fills a set and a sum")]
         for (_, (even, odd)) in twins {
             let pairs = even.len().min(odd.len());
             result.cancelled_pairs += pairs;
@@ -654,7 +657,7 @@ fn cap(tris: &mut Vec<Tri>, plane: &AxisPlane, bit: u64) -> usize {
         let edges = &directed[&sig];
         // The cap walks the open edges backwards.
         let mut out_of: HashMap<Key, Vec<Key>> = HashMap::new();
-        for (&(a, b), &n) in edges {
+        for (&(a, b), &n) in crate::document::in_key_order(edges) {
             let back = edges.get(&(b, a)).copied().unwrap_or(0);
             for _ in 0..(n - back).max(0) {
                 out_of.entry(b).or_default().push(a);

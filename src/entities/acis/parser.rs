@@ -89,7 +89,7 @@ impl SatParser {
 
         let version_num: u32 = parts[0]
             .parse()
-            .map_err(|_| SatParseError::InvalidHeader(format!("invalid version: {}", parts[0])))?;
+            .map_err(|_not_a_number| SatParseError::InvalidHeader(format!("invalid version: {}", parts[0])))?;
 
         let num_records = parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(0);
         let num_bodies = parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(0);

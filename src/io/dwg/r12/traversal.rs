@@ -116,7 +116,7 @@ impl Walker {
         let index = target
             .records
             .binary_search_by_key(&offset, |record| record.offset)
-            .map_err(|_| {
+            .map_err(|_insert_at| {
                 invalid(format!(
                     "AC1009 JUMP target {raw:#x} is not a record boundary"
                 ))

@@ -1206,7 +1206,7 @@ impl<'a> Fields<'a> {
         match self.take()? {
             SatToken::Sab { tag: tags::STRING, data } if !data.is_empty() => {
                 String::from_utf8(data[1..].to_vec())
-                    .map_err(|_| self.err(AsmSabErrorKind::BadString))
+                    .map_err(|_not_utf8| self.err(AsmSabErrorKind::BadString))
             }
             t => Err(self.unexpected("string", t)),
         }
@@ -1217,7 +1217,7 @@ impl<'a> Fields<'a> {
         match self.take()? {
             SatToken::Sab { tag: tags::ENTITY_TYPE | tags::SUBTYPE, data } if !data.is_empty() => {
                 String::from_utf8(data[1..].to_vec())
-                    .map_err(|_| self.err(AsmSabErrorKind::BadString))
+                    .map_err(|_not_utf8| self.err(AsmSabErrorKind::BadString))
             }
             t => Err(self.unexpected(expected, t)),
         }

@@ -157,6 +157,7 @@ fn dwg_option_carries_the_data_map_bit_only_with_a_map() {
 
     // Without a map, the bit is not written and nothing follows.
     let mut empty = from_dxf.clone();
+    #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
     for object in empty.objects.values_mut() {
         if let ObjectType::ClassObject(ClassObject {
             data: ClassObjectData::DataLink(link),

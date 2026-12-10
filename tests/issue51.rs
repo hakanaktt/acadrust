@@ -128,6 +128,7 @@ fn hard_owner_dictionary_survives_roundtrip() {
     let doc3 = read_dxf(&write_dxf(&doc2));
 
     // The wide hard-owner flag must keep every entry marked hard-owned.
+    #[expect(clippy::iter_over_hash_type, reason = "each entry is checked on its own")]
     for (handle, object) in doc1.objects.iter() {
         if let ObjectType::Dictionary(dict) = object {
             if !dict.hard_owner {
@@ -555,6 +556,7 @@ fn handle_less_records_receive_handles_on_read() {
             entry.name
         );
     }
+    #[expect(clippy::iter_over_hash_type, reason = "each entry is checked on its own")]
     for (handle, _) in doc.objects.iter() {
         assert!(
             !handle.is_null(),

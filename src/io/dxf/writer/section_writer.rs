@@ -189,6 +189,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         // write_unknown_object skips those, so any reference to them would
         // dangle and must be filtered out, or strict CAD readers reject the
         // file on audit.
+        #[expect(clippy::iter_over_hash_type, reason = "fills a set")]
         for (h, obj) in document.objects.iter() {
             match obj {
                 ObjectType::Unknown { raw_dxf_codes, .. } => {
@@ -242,6 +243,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             }
         }
         // Entity index (covers all entities including orphans)
+        #[expect(clippy::iter_over_hash_type, reason = "fills a set")]
         for h in document.entity_index.keys() {
             if document
                 .get_entity(*h)
@@ -7971,6 +7973,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     fn find_root_dict_handle(objects: &std::collections::HashMap<Handle, ObjectType>) -> Handle {
         let mut best = Handle::NULL;
         let mut best_count = 0usize;
+        #[expect(clippy::iter_over_hash_type, reason = "a tie goes to the highest handle")]
         for (handle, obj) in objects {
             if let ObjectType::Dictionary(dict) = obj {
                 if dict.owner.is_null() {

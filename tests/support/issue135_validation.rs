@@ -34,6 +34,7 @@ pub fn read_strict(path: &Path) -> ValidationResult<CadDocument> {
 
 pub fn constraint_groups(document: &CadDocument) -> ValidationResult<ConstraintGroups> {
     let mut groups = BTreeMap::new();
+    #[expect(clippy::iter_over_hash_type, reason = "fills a sorted map; any bad group fails the validation")]
     for (handle, object) in &document.objects {
         match object {
             ObjectType::Associative(value) => {
@@ -342,6 +343,7 @@ pub fn disable_record_passthrough(document: &mut CadDocument) {
     }
     // Associative objects also have an equality-based source-record cache.
     // This storage-only marker invalidates it without changing graph data.
+    #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
     for object in document.objects.values_mut() {
         if let ObjectType::Associative(object) = object {
             object.source_version = None;
