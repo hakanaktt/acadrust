@@ -4,6 +4,7 @@
 //! boundaries hide triangles, edits change vertices and edges.
 
 use super::tin::{triangulate_in, triangulate_with_corners, Triangulation, CORNER_MARGIN};
+use crate::classes::civil::tin_cut::{along, segment_pieces, Frac};
 use crate::classes::civil::{TinBoundaryType, TinBreaklineType, TinCrossingElevation, TinDefinition, TinLines, TinOperation};
 use crate::types::{Vector2, Vector3};
 use std::collections::{HashMap, HashSet};
@@ -92,7 +93,7 @@ struct Mesh {
     crossing: TinCrossingElevation,
 }
 
-// ponytail: point location and the crossing searches of `force` and
+// ponytail: point location, the crossing search of `force` and the cut of
 // `drape` still scan every triangle or edge (no allocation, but linear per
 // step); a walk from a known triangle when that dominates.
 impl Mesh {
@@ -397,50 +398,50 @@ impl Mesh {
         }
     }
 
-    /// Elevation of the drawn surface at `p` (plan), from the triangle holding it.
-    fn elevation(&self, p: Vector2) -> Option<f64> {
-        let q = Vector3::new(p.x, p.y, 0.0);
-        let [a, b, c] = self.triangles[self.locate(q)?];
-        let (a, b, c) = (self.vertices[a], self.vertices[b], self.vertices[c]);
-        let area = orient(a, b, c);
-        let (wa, wb) = (orient(b, c, q) / area, orient(c, a, q) / area);
-        Some(wa * a.z + wb * b.z + (1.0 - wa - wb) * c.z)
-    }
-
     /// Lays `line` (closed when `closed`) on the drawn surface without
-    /// moving its edges: from each vertex to the next, the line's points
-    /// and its crossings with the edges as they are when it gets there
-    /// split the triangles, each at the elevation of the surface there.
+    /// moving its edges: each segment is cut against the triangles as they
+    /// are when it gets there (the exact cut of `tin_cut`), and its ends
+    /// and crossings split the triangles, each at the elevation of the
+    /// surface there. A segment stops where it leaves the triangles.
     fn drape(&mut self, line: &[Vector3], closed: bool) {
         let n = if closed { line.len() } else { line.len().saturating_sub(1) };
         let mut last: Option<usize> = None;
         for k in 0..n {
             let (a, b) = (line[k], line[(k + 1) % line.len()]);
-            let mut at = a;
-            for _ in 0..10_000 {
-                let Some(z) = self.elevation(Vector2::new(at.x, at.y)) else { break };
-                let i = self.insert(Vector3::new(at.x, at.y, z), true);
+            let (a, b) = (Vector2::new(a.x, a.y), Vector2::new(b.x, b.y));
+            let Ok(pieces) = segment_pieces(&self.vertices, &self.triangles, 0..self.triangles.len(), a, b) else { continue };
+            // The stretch from the segment's start that the triangles cover,
+            // with the surface elevation at each of its points.
+            let mut stops: Vec<(Frac, f64)> = Vec::new();
+            for p in pieces {
+                match stops.last() {
+                    None if p.from != Frac::ZERO => break,
+                    None => stops.push((p.from, p.from_z)),
+                    Some(&(end, _)) if p.from > end => break,
+                    Some(&(end, _)) if p.to <= end => continue,
+                    Some(_) => {}
+                }
+                stops.push((p.to, p.to_z));
+            }
+            // A closed line's last segment ends on its first point, laid already.
+            if closed && k + 1 == n && stops.last().is_some_and(|s| s.0 == Frac::ONE) {
+                stops.pop();
+            }
+            let points: Vec<Vector3> = stops
+                .iter()
+                .map(|&(t, z)| {
+                    let (x, y) = along(a, b, t);
+                    Vector3::new(x, y, z)
+                })
+                .collect();
+            for p in points {
+                let i = self.insert(p, true);
                 if let (Some(p), Some(i)) = (last, i) {
                     if p != i {
                         self.fixed.insert(key(p, i));
                     }
                 }
                 last = i.or(last);
-                let next = self.edges.keys().filter(|(u, v)| u < v).filter_map(|&(u, v)| {
-                    let (c, d) = (self.vertices[u], self.vertices[v]);
-                    crosses(at, b, c, d).then(|| {
-                        let t = orient(c, d, at) / (orient(c, d, at) - orient(c, d, b));
-                        (t, Vector3::new(at.x + (b.x - at.x) * t, at.y + (b.y - at.y) * t, 0.0))
-                    })
-                })
-                // A positive t may still round back to the current plan position.
-                .filter(|(_, p)| p.x != at.x || p.y != at.y)
-                .min_by(|x, y| x.0.total_cmp(&y.0));
-                match next {
-                    Some((_, p)) => at = p,
-                    None if !same_plan(at, b) && (k + 1 < n || !closed) => at = b,
-                    None => break,
-                }
             }
         }
     }
