@@ -631,7 +631,7 @@ fn set_connectors(doc: &mut CadDocument, part: Handle, structure: bool, connecto
     let a = arch_entity(doc, part).ok_or_else(refused)?;
     let (data, start, end) = a.main_stream().ok_or_else(refused)?;
     let (at, after, count) = crate::classes::civil::network_connector_count(data, start, end, structure).ok_or_else(refused)?;
-    let count = usize::try_from(count).map_err(|_| refused())?;
+    let count = usize::try_from(count).map_err(|_out_of_range| refused())?;
     let mut refs: Vec<Ref> = a.typed_handles().into_iter().map(typed).collect();
     (refs.len() >= FIRST_CONNECTOR + count).then_some(()).ok_or_else(refused)?;
     refs.splice(FIRST_CONNECTOR..FIRST_CONNECTOR + count, connectors.iter().map(|h| hard_pointer(*h)));

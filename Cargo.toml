@@ -136,6 +136,13 @@ allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
 # `r.unwrap()` shows the error a failing `assert!(r.is_ok())` hides.
 assertions_on_result_states = "deny"
+# An error replaced by another one takes its cause with it, or names what it
+# leaves out: `|_out_of_range|`, not `|_|`.
+map_err_ignore = "deny"
+# The terminal belongs to the program that uses the crate. Tests may print
+# (`clippy.toml`).
+print_stderr = "deny"
+print_stdout = "deny"
 # A hash map's order changes on every run: it must not reach a file, a
 # returned list or an error.
 iter_over_hash_type = "deny"

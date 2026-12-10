@@ -136,12 +136,12 @@ impl<W: Write> DxfBinaryWriter<W> {
             // Binary DXF stores Byte groups in the same two-byte slot as
             // Int16 groups (the reader follows this convention as well).
             GroupCodeValueType::Byte | GroupCodeValueType::Int16 => {
-                let v = i16::try_from(value).map_err(|_| too_big())?;
+                let v = i16::try_from(value).map_err(|_out_of_range| too_big())?;
                 self.write_code(code)?;
                 self.writer.write_i16::<LittleEndian>(v)?;
             }
             GroupCodeValueType::Int32 => {
-                let v = i32::try_from(value).map_err(|_| too_big())?;
+                let v = i32::try_from(value).map_err(|_out_of_range| too_big())?;
                 self.write_code(code)?;
                 self.writer.write_i32::<LittleEndian>(v)?;
             }

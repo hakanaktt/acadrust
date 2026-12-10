@@ -87,7 +87,7 @@ fn lookup(table: &[String], name: &str, default: i16) -> Result<i16> {
                 "R12 entity references missing table entry {name:?}"
             ))
         })?;
-    i16::try_from(index).map_err(|_| invalid("R12 table index exceeds 32767"))
+    i16::try_from(index).map_err(|_out_of_range| invalid("R12 table index exceeds 32767"))
 }
 fn table_name(table: &[String], index: i16) -> Result<&str> {
     usize::try_from(index)
@@ -188,7 +188,7 @@ impl Writer {
     fn string(&mut self, value: &str) -> Result<()> {
         let bytes = encode_legacy_string(value, self.encoding);
         let len =
-            u16::try_from(bytes.len()).map_err(|_| invalid("R12 string exceeds 65535 bytes"))?;
+            u16::try_from(bytes.len()).map_err(|_out_of_range| invalid("R12 string exceeds 65535 bytes"))?;
         self.bytes.extend(len.to_le_bytes());
         self.bytes.extend(bytes);
         Ok(())
@@ -196,7 +196,7 @@ impl Writer {
     fn ref_index(&mut self, index: i16, size: u8) -> Result<()> {
         if size == 1 {
             self.byte(
-                u8::try_from(index).map_err(|_| invalid("R12 one-byte table index exceeds 255"))?,
+                u8::try_from(index).map_err(|_out_of_range| invalid("R12 one-byte table index exceeds 255"))?,
             );
         } else {
             self.short(index);
@@ -506,7 +506,7 @@ fn encode_record(
         }
         if !eed.is_empty() {
             writer.short(
-                u16::try_from(eed.len()).map_err(|_| invalid("R12 EED exceeds 65535 bytes"))?
+                u16::try_from(eed.len()).map_err(|_out_of_range| invalid("R12 EED exceeds 65535 bytes"))?
                     as i16,
             );
             writer.bytes.extend(eed);
@@ -535,7 +535,7 @@ fn encode_record(
         encode_geometry(&mut writer, record, tables, options, sequence_owner)?;
     }
     let size = u16::try_from(writer.bytes.len() + 2)
-        .map_err(|_| invalid("R12 entity exceeds 65535 bytes"))?;
+        .map_err(|_out_of_range| invalid("R12 entity exceeds 65535 bytes"))?;
     writer.bytes[2..4].copy_from_slice(&size.to_le_bytes());
     let checksum = crc16(0xC0C1, &writer.bytes);
     writer.bytes.extend(checksum.to_le_bytes());
@@ -639,7 +639,7 @@ fn encode_geometry(
             w.double(r.number(40, 1.));
             w.byte(
                 u8::try_from(r.integer(70, r.integer(2, 0)))
-                    .map_err(|_| invalid("R12 shape number exceeds byte range"))?,
+                    .map_err(|_out_of_range| invalid("R12 shape number exceeds byte range"))?,
             );
             if bit(1) {
                 w.angle(r, 50);
@@ -834,7 +834,7 @@ pub(crate) fn decode_positioned_entities_for(
     revision: Revision,
 ) -> Result<Vec<PositionedRecord>> {
     let section_size =
-        u32::try_from(bytes.len()).map_err(|_| invalid("R12 entity section size overflow"))?;
+        u32::try_from(bytes.len()).map_err(|_out_of_range| invalid("R12 entity section size overflow"))?;
     base_address
         .checked_add(section_size)
         .ok_or_else(|| invalid("R12 entity section address overflow"))?;
@@ -873,7 +873,7 @@ pub(crate) fn decode_positioned_entities_for(
             return Err(invalid("Truncated R10 JUMP record"));
         }
         let address = base_address
-            .checked_add(u32::try_from(offset).map_err(|_| invalid("R12 entity offset overflow"))?)
+            .checked_add(u32::try_from(offset).map_err(|_out_of_range| invalid("R12 entity offset overflow"))?)
             .ok_or_else(|| invalid("R12 entity address overflow"))?;
         let mut positioned = PositionedRecord {
             offset: offset as u32,
@@ -1305,12 +1305,12 @@ fn encode_eed(record: &EntityRecord, tables: &EntityTables, code_page: &str) -> 
         if matches!(item, 20..=33) {
             continue;
         }
-        w.byte(u8::try_from(item).map_err(|_| invalid("Unsupported R12 XDATA code"))?);
+        w.byte(u8::try_from(item).map_err(|_out_of_range| invalid("Unsupported R12 XDATA code"))?);
         match item {
             0 => {
                 let bytes = encode_legacy_string(value, w.encoding);
                 let len = u8::try_from(bytes.len())
-                    .map_err(|_| invalid("R12 XDATA string exceeds 255 bytes"))?;
+                    .map_err(|_out_of_range| invalid("R12 XDATA string exceeds 255 bytes"))?;
                 w.byte(len);
                 w.bytes.extend(bytes);
             }
@@ -1320,7 +1320,7 @@ fn encode_eed(record: &EntityRecord, tables: &EntityTables, code_page: &str) -> 
                 let bytes = parse_hex(value)?;
                 w.byte(
                     u8::try_from(bytes.len())
-                        .map_err(|_| invalid("R12 XDATA binary chunk exceeds 255 bytes"))?,
+                        .map_err(|_out_of_range| invalid("R12 XDATA binary chunk exceeds 255 bytes"))?,
                 );
                 w.bytes.extend(bytes);
             }
@@ -1360,7 +1360,7 @@ fn encode_eed(record: &EntityRecord, tables: &EntityTables, code_page: &str) -> 
                 value
                     .trim()
                     .parse()
-                    .map_err(|_| invalid(format!("Invalid R12 XDATA short {value:?}")))?,
+                    .map_err(|_not_a_number| invalid(format!("Invalid R12 XDATA short {value:?}")))?,
             ),
             71 => w.long(
                 value
@@ -1423,8 +1423,8 @@ fn parse_hex(value: &str) -> Result<Vec<u8>> {
         .chunks_exact(2)
         .map(|pair| {
             let s =
-                std::str::from_utf8(pair).map_err(|_| invalid("Invalid R12 binary hex string"))?;
-            u8::from_str_radix(s, 16).map_err(|_| invalid("Invalid R12 binary hex string"))
+                std::str::from_utf8(pair).map_err(|_not_utf8| invalid("Invalid R12 binary hex string"))?;
+            u8::from_str_radix(s, 16).map_err(|_not_a_number| invalid("Invalid R12 binary hex string"))
         })
         .collect()
 }

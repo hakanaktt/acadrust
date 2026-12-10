@@ -1214,7 +1214,7 @@ impl DwgDocumentBuilder {
         }
         self.report_progress(75);
         if perf {
-            eprintln!(
+            diagnostic!(
                 "[perf] dwg-build catalog={:.1}ms records={}",
                 catalog_started.elapsed().as_secs_f64() * 1000.0,
                 record_catalog.len(),
@@ -2308,7 +2308,7 @@ impl DwgDocumentBuilder {
         // that corrupt the file when written back as DXF.
         document.objects.clear();
         if perf {
-            eprintln!(
+            diagnostic!(
                 "[perf] dwg-build pass1={:.1}ms tables={} blocks={} owner-links={}",
                 pass1_started.elapsed().as_secs_f64() * 1000.0,
                 parsed_entries.len(),
@@ -2729,7 +2729,7 @@ impl DwgDocumentBuilder {
             self.report_progress(value.min(870) as u16);
         }
         if perf {
-            eprintln!(
+            diagnostic!(
                 "[perf] dwg-build pass2={:.1}ms decode={:.1}ms commit={:.1}ms records={} threads={}",
                 pass2_started.elapsed().as_secs_f64() * 1000.0,
                 decode_seconds * 1000.0,
@@ -3071,7 +3071,7 @@ impl DwgDocumentBuilder {
         // Use the block's entity list (R2004+) or first/last linked chain
         // (R13-R2000) to identify each paper space and restore its order.
         if perf {
-            eprintln!(
+            diagnostic!(
                 "[perf] dwg-build post={:.1}ms",
                 post_started.elapsed().as_secs_f64() * 1000.0,
             );
@@ -3110,7 +3110,7 @@ impl DwgDocumentBuilder {
             source_record_order.as_ref(),
         );
         if perf {
-            eprintln!(
+            diagnostic!(
                 "[perf] dwg-build ownership={:.1}ms entities={} blocks={}",
                 ownership_started.elapsed().as_secs_f64() * 1000.0,
                 document.entities.len(),
@@ -3447,7 +3447,7 @@ impl DwgDocumentBuilder {
             }
         }
         if perf {
-            eprintln!(
+            diagnostic!(
                 "[perf] dwg-build annotative={:.1}ms",
                 annotative_started.elapsed().as_secs_f64() * 1000.0,
             );
@@ -3584,7 +3584,7 @@ impl DwgDocumentBuilder {
             }
         }
         if perf {
-            eprintln!(
+            diagnostic!(
                 "[perf] dwg-build eed={:.1}ms",
                 eed_started.elapsed().as_secs_f64() * 1000.0,
             );
@@ -4081,11 +4081,11 @@ impl DwgDocumentBuilder {
             .map(|(handle, object)| (*handle, object.clone()))
             .collect();
         if perf {
-            eprintln!(
+            diagnostic!(
                 "[perf] dwg-build repair={:.1}ms",
                 repair_started.elapsed().as_secs_f64() * 1000.0,
             );
-            eprintln!(
+            diagnostic!(
                 "[perf] dwg-build tail={:.1}ms total={:.1}ms",
                 tail_started.elapsed().as_secs_f64() * 1000.0,
                 build_started.elapsed().as_secs_f64() * 1000.0,

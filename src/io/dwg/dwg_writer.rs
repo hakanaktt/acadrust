@@ -138,7 +138,7 @@ impl DwgWriter {
             write_ac15(&mut output, document, version)
         };
         if perf {
-            eprintln!(
+            diagnostic!(
                 "[perf] dwg-write total={:.1}ms version={:?} entities={} objects={}",
                 started.elapsed().as_secs_f64() * 1000.0,
                 version,
@@ -2054,7 +2054,7 @@ fn write_ac15<W: Write + Seek>(
         class_counts_complete,
     ) = obj_writer.write_with_class_metadata();
     if std::env::var_os("PERF").is_some() {
-        eprintln!(
+        diagnostic!(
             "[perf] dwg-write objects={:.1}ms bytes={} handles={} format=ac15",
             objects_started.elapsed().as_secs_f64() * 1000.0,
             obj_data.len(),
@@ -2161,7 +2161,7 @@ fn write_ac18<W: Write + Seek>(
         class_counts_complete,
     ) = obj_writer.write_with_class_metadata();
     if std::env::var_os("PERF").is_some() {
-        eprintln!(
+        diagnostic!(
             "[perf] dwg-write objects={:.1}ms bytes={} handles={} format=ac18",
             objects_started.elapsed().as_secs_f64() * 1000.0,
             obj_data.len(),
@@ -2361,7 +2361,7 @@ fn write_ac21_impl<W: Write + Seek>(
         class_counts_complete,
     ) = obj_writer.write_with_class_metadata();
     if std::env::var_os("PERF").is_some() {
-        eprintln!(
+        diagnostic!(
             "[perf] dwg-write objects={:.1}ms bytes={} handles={} format=ac21",
             objects_started.elapsed().as_secs_f64() * 1000.0,
             obj_data.len(),
@@ -2523,7 +2523,7 @@ fn build_obj_free_space(
 /// two-byte MEASUREMENT value.
 fn build_template(description: &[u8], measurement: i16) -> Result<Vec<u8>> {
     let description_len = i16::try_from(description.len())
-        .map_err(|_| DxfError::InvalidFormat("Template description is too long".into()))?;
+        .map_err(|_out_of_range| DxfError::InvalidFormat("Template description is too long".into()))?;
     if !matches!(measurement, 0 | 1) {
         return Err(DxfError::InvalidFormat(format!(
             "Invalid MEASUREMENT value: {measurement}"

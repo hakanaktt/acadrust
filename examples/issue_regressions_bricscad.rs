@@ -1,5 +1,7 @@
 //! Inputs for native BricsCAD validation of issues #127 through #132.
 
+#![expect(clippy::print_stdout, reason = "a command-line program")]
+
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};

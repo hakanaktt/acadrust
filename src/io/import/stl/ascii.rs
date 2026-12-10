@@ -151,7 +151,7 @@ fn parse_vertex(line: &str) -> Result<[f64; 3]> {
 
 fn parse_f64(s: &str, context: &str) -> Result<f64> {
     s.parse::<f64>()
-        .map_err(|_| DxfError::ImportError(format!("Invalid float '{}' in line: '{}'", s, context)))
+        .map_err(|_not_a_number| DxfError::ImportError(format!("Invalid float '{}' in line: '{}'", s, context)))
 }
 
 #[cfg(test)]

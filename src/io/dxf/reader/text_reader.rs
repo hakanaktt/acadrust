@@ -131,7 +131,7 @@ impl<R: Read + Seek> DxfTextReader<R> {
                 self.line_number
             ))
         })?;
-        let code = code_str.trim().parse::<i32>().map_err(|_| {
+        let code = code_str.trim().parse::<i32>().map_err(|_not_a_number| {
             DxfError::Parse(format!(
                 "Invalid DXF code at line {}: '{}'",
                 self.line_number, code_str

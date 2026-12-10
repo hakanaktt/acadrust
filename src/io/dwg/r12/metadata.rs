@@ -88,7 +88,7 @@ pub(super) fn restore(
             }
         }
         if let EntityType::Shape(shape) = entity {
-            let number = record.string(70).parse::<u8>().map_err(|_| {
+            let number = record.string(70).parse::<u8>().map_err(|_not_a_number| {
                 invalid(format!(
                     "Invalid AC1009 SHAPE number {:?}",
                     record.string(70)
@@ -131,7 +131,7 @@ fn shape_number(shape: &Shape) -> Result<u8> {
         && shape.style_handle.is_none()
         && !shape.shape_name.is_empty()
     {
-        shape.shape_name.trim().parse::<i32>().map_err(|_| {
+        shape.shape_name.trim().parse::<i32>().map_err(|_not_a_number| {
             invalid(format!(
                 "AC1009 SHAPE {:?} requires a numeric shape_number",
                 shape.shape_name
@@ -140,7 +140,7 @@ fn shape_number(shape: &Shape) -> Result<u8> {
     } else {
         shape.shape_number
     };
-    u8::try_from(number).map_err(|_| {
+    u8::try_from(number).map_err(|_out_of_range| {
         invalid(format!(
             "AC1009 SHAPE number {number} must be between 0 and 255"
         ))
@@ -181,7 +181,7 @@ fn prepare_shape(
         })
         .ok_or_else(|| invalid("AC1009 SHAPE style is unavailable in the native STYLE table"))?;
     record.native_shape_style =
-        Some(u8::try_from(index).map_err(|_| invalid("AC1009 SHAPE style index exceeds 255"))?);
+        Some(u8::try_from(index).map_err(|_out_of_range| invalid("AC1009 SHAPE style index exceeds 255"))?);
     record.pairs.retain(|(code, _)| !matches!(code, 70 | 7));
     record.pairs.push((70, number.to_string()));
     record.pairs.push((7, style.name.clone()));

@@ -1149,7 +1149,7 @@ pub async fn render_rgba_with(
     let adapter = instance
         .request_adapter(&wgpu::RequestAdapterOptions::default())
         .await
-        .map_err(|_| RenderError::NoAdapter)?;
+        .map_err(|_no_adapter| RenderError::NoAdapter)?;
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor::default())
         .await
@@ -1220,7 +1220,7 @@ pub async fn render_rgba_with(
             .map_err(|error| RenderError::Device(error.to_string()))?;
         receiver
             .recv()
-            .map_err(|_| RenderError::Device("readback closed".to_string()))?
+            .map_err(|_closed| RenderError::Device("readback closed".to_string()))?
             .map_err(|error| RenderError::Device(error.to_string()))?;
     }
     #[cfg(target_arch = "wasm32")]

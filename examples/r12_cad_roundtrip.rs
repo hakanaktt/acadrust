@@ -1,4 +1,6 @@
 //! Inspect and resave the native AC1009 corpus created by the CAD scripts.
+#![expect(clippy::print_stdout, reason = "a command-line program")]
+
 use acadrust::io::dwg::r12::header::read_header;
 use acadrust::{DwgReader, DwgWriter, EntityType};
 use std::{collections::BTreeMap, fs, io::Cursor, path::PathBuf};
