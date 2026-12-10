@@ -171,6 +171,13 @@ impl Mesh {
         (0..self.vertices.len()).find(|i| self.used(*i) && same_plan(self.vertices[*i], p))
     }
 
+    /// A vertex less than [`SNAP`] from `p` in plan: Civil 3D 2027 drops a
+    /// breakline station that near a station it already kept, measuring
+    /// from the kept one (acadrust#1095).
+    fn vertex_near(&self, p: Vector3) -> Option<usize> {
+        (0..self.vertices.len()).find(|i| self.used(*i) && (self.vertices[*i].x - p.x).hypot(self.vertices[*i].y - p.y) < SNAP)
+    }
+
     /// Inserts `p`; a vertex already at its plan position takes its
     /// elevation. Delaunay insertion grows the cavity across free edges;
     /// `split` only splits the triangle (or the two at an edge) holding it.
@@ -472,13 +479,15 @@ impl Mesh {
                         supplement(&retained, lines.maximum_distance, spatial)
                     };
                     for (point, supplied) in stations {
-                        if supplied {
-                            // A supplementing point on a vertex leaves it as it is.
-                            ids.extend(self.vertex_at(point).or_else(|| self.insert(point, false)));
+                        if supplied || self.vertex_at(point).is_none() {
+                            // A supplementing point on a vertex leaves it as it
+                            // is; a station near a kept vertex is dropped for it.
+                            ids.extend(self.vertex_near(point).or_else(|| self.insert(point, false)));
                         } else {
                             ids.extend(self.insert(point, false));
                         }
                     }
+                    ids.dedup();
                 }
             }
             for w in ids.windows(2) {
@@ -1141,6 +1150,31 @@ mod tests {
             let edge = |a: usize, b: usize| tin.triangles.iter().zip(&hidden).any(|(t, h)| !h && t.contains(&a) && t.contains(&b));
             let (s, m, e) = (at(-4.0, 0.2), at(0.0, 0.0), at(4.0, 0.2));
             assert_eq!((edge(at(-0.2, off), at(0.3, off)), edge(s, m) && edge(m, e)), (!split, split), "{off} {reversed}");
+        }
+    }
+
+    /// acadrust#1095: Civil 3D 2027 drops a breakline station less than
+    /// 0.0001 (plan) from a station it kept, measuring from the kept one,
+    /// across the lines of one definition too, at any offset.
+    #[test]
+    fn a_station_next_to_a_kept_one_is_dropped() {
+        let def = |operation| TinDefinition { operation, id: [0; 16], texts: Vec::new(), sources: Vec::new() };
+        for (ox, oy) in [(0.0, 0.0), (500000.0, 1500000.0)] {
+            let v = |x: f64, y: f64, z: f64| Vector3::new(ox + x, oy + y, z);
+            let support = vec![v(-200.0, -100.0, 0.0), v(200.0, -100.0, 0.0), v(200.0, 100.0, 2.0), v(-200.0, 100.0, 2.0)];
+            // (lines, stations kept, stations dropped)
+            let cases: [(Vec<Vec<Vector3>>, Vec<(f64, f64)>, Vec<(f64, f64)>); 3] = [
+                (vec![vec![v(-150.0, -50.0, 0.0), v(0.0, 0.0, 1.0), v(6e-5, 0.0, 1.0), v(1.2e-4, 0.0, 1.0), v(150.0, 50.0, 0.0)]], vec![(0.0, 0.0), (1.2e-4, 0.0)], vec![(6e-5, 0.0)]),
+                (vec![vec![v(-150.0, -50.0, 0.0), v(0.0, 0.0, 1.0), v(1.05e-4, 0.0, 1.0), v(150.0, 50.0, 0.0)]], vec![(0.0, 0.0), (1.05e-4, 0.0)], vec![]),
+                (vec![vec![v(-150.0, -60.0, 0.0), v(0.0, 10.0, 1.0), v(150.0, -60.0, 0.0)], vec![v(-150.0, 80.0, 0.0), v(5e-5, 10.0, 1.0), v(150.0, 80.0, 0.0)]], vec![(0.0, 10.0)], vec![(5e-5, 10.0)]),
+            ];
+            for (polylines, kept, dropped) in cases {
+                let lines = TinLines { objects: 0, polylines, mid_ordinate: 0.1, maximum_distance: 0.0, weeding_distance: 0.0, weeding_angle: 0.0 };
+                let (tin, _) = build(&[def(TinOperation::AddPoints(support.clone())), def(TinOperation::Breaklines(TinBreaklineType::Standard, lines))]).unwrap();
+                let has = |(x, y): (f64, f64)| tin.vertices.iter().any(|p| p.x == ox + x && p.y == oy + y);
+                assert!(kept.iter().all(|p| has(*p)), "kept {kept:?} at {ox}");
+                assert!(!dropped.iter().any(|p| has(*p)), "dropped {dropped:?} at {ox}");
+            }
         }
     }
 
