@@ -141,7 +141,7 @@ fn stream_bytes(body: &str) -> Result<Vec<u8>, &'static str> {
         let mut inflated = Vec::new();
         flate2::read::ZlibDecoder::new(data.as_slice())
             .read_to_end(&mut inflated)
-            .map_err(|_| "pdf content stream was not inflated")?;
+            .map_err(|_inflate_error| "pdf content stream was not inflated")?;
         return Ok(inflated);
     }
     Ok(data)

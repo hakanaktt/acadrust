@@ -74,7 +74,7 @@ fn tokens(s: &str) -> Result<Vec<Tok>, DxfError> {
                 }
             }
             let t: String = c[st..i].iter().collect();
-            out.push(Tok::Num(t.parse().map_err(|_| fail(format!("number {t}")))?));
+            out.push(Tok::Num(t.parse().map_err(|_not_a_number| fail(format!("number {t}")))?));
         } else if ch == '"' {
             let st = i + 1;
             i = st;

@@ -536,6 +536,7 @@ fn arc_text_numeric_strings_roundtrip_in_every_dwg_version() {
         let info = input.read_file_header().unwrap();
         let mut handles =
             read_handles(&input.get_section_buffer("AcDb:Handles", &info).unwrap()).unwrap();
+        #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
         for offset in handles.values_mut() {
             *offset -= info.objects_base_offset;
         }

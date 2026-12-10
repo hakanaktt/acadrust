@@ -72,22 +72,25 @@ impl<W: Write> DxfBinaryWriter<W> {
 
         let invalid = || DxfError::Parse(format!("Invalid text value for binary DXF group {code}"));
         let text = value.trim();
+        let not_a_number = |e: &dyn std::fmt::Display| {
+            DxfError::Parse(format!("Invalid text value {text:?} for binary DXF group {code}: {e}"))
+        };
         match GroupCodeValueType::from_raw_code(code) {
             GroupCodeValueType::String | GroupCodeValueType::Handle => return Ok(false),
             GroupCodeValueType::Bool => {
-                self.write_bool(code, text.parse::<i64>().map_err(|_| invalid())? != 0)?
+                self.write_bool(code, text.parse::<i64>().map_err(|e| not_a_number(&e))? != 0)?
             }
             GroupCodeValueType::Byte | GroupCodeValueType::Int16 => {
-                self.write_i16(code, text.parse().map_err(|_| invalid())?)?
+                self.write_i16(code, text.parse().map_err(|e| not_a_number(&e))?)?
             }
             GroupCodeValueType::Int32 => {
-                self.write_i32(code, text.parse().map_err(|_| invalid())?)?
+                self.write_i32(code, text.parse().map_err(|e| not_a_number(&e))?)?
             }
             GroupCodeValueType::Int64 => {
-                self.write_i64(code, text.parse().map_err(|_| invalid())?)?
+                self.write_i64(code, text.parse().map_err(|e| not_a_number(&e))?)?
             }
             GroupCodeValueType::Double | GroupCodeValueType::Point3D => {
-                self.write_double(code, text.parse().map_err(|_| invalid())?)?
+                self.write_double(code, text.parse().map_err(|e| not_a_number(&e))?)?
             }
             GroupCodeValueType::BinaryData => {
                 if text.len() % 2 != 0 {
@@ -133,12 +136,12 @@ impl<W: Write> DxfBinaryWriter<W> {
             // Binary DXF stores Byte groups in the same two-byte slot as
             // Int16 groups (the reader follows this convention as well).
             GroupCodeValueType::Byte | GroupCodeValueType::Int16 => {
-                let v = i16::try_from(value).map_err(|_| too_big())?;
+                let v = i16::try_from(value).map_err(|_out_of_range| too_big())?;
                 self.write_code(code)?;
                 self.writer.write_i16::<LittleEndian>(v)?;
             }
             GroupCodeValueType::Int32 => {
-                let v = i32::try_from(value).map_err(|_| too_big())?;
+                let v = i32::try_from(value).map_err(|_out_of_range| too_big())?;
                 self.write_code(code)?;
                 self.writer.write_i32::<LittleEndian>(v)?;
             }
@@ -281,6 +284,14 @@ impl<W: Write> DxfStreamWriter for DxfBinaryWriter<W> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_text_that_is_not_a_number_is_named() {
+        let mut writer = DxfBinaryWriter::new(Vec::new()).unwrap();
+        let error = writer.write_typed_text(70, "99999").unwrap_err().to_string();
+        assert!(error.contains("\"99999\""), "{error}");
+        assert!(error.contains("too large"), "{error}");
+    }
 
     #[test]
     fn test_binary_sentinel() {

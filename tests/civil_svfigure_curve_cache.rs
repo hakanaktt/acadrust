@@ -228,6 +228,7 @@ fn corpus_class739_census() {
         }
         let figure_handles: Vec<u64> = figures.iter().map(|(h, _)| *h).collect();
         let (mut class739, mut got_decoded_linked) = (0usize, 0usize);
+        #[expect(clippy::iter_over_hash_type, reason = "each entry is checked on its own")]
         for o in doc.objects.values() {
             let acadrust::objects::ObjectType::Arch(a) = o else { continue };
             if !a.dxf_name.eq_ignore_ascii_case("AECC_FEATURE_STYLE") {

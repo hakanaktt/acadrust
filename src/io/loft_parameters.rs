@@ -107,6 +107,7 @@ pub(super) fn writable_dictionary(
             _ => {}
         }
     }
+    #[expect(clippy::iter_over_hash_type, reason = "each clone goes under its own key")]
     for (source, target) in &remapped {
         if let Some(extension) = document.extension_dictionary_handle(*source) {
             if let Some(extension) = remapped.get(&extension) {

@@ -1,5 +1,7 @@
 //! Generate a synthetic DWG with a hand-encoded R2010 version-2 inline group.
 //! No external drawings or CAD installation are required.
+#![expect(clippy::print_stdout, reason = "a command-line program")]
+
 use acadrust::io::dwg::{
     dwg_reference_type::DwgReferenceType, dwg_stream_writers::merged_writer::DwgMergedWriter,
     DwgVersion,

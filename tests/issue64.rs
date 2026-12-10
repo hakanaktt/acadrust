@@ -98,6 +98,7 @@ fn issue64_root_dict_handle_resolved_on_read() {
     doc.objects
         .insert(Handle::new(0x0C), ObjectType::Dictionary(decoy));
 
+    #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
     for object in doc.objects.values_mut() {
         if let ObjectType::Dictionary(dict) = object {
             if dict.owner == Handle::new(0x0C) {
