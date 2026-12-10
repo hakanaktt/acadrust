@@ -238,6 +238,14 @@ mod tests {
     use std::io::Cursor;
 
     #[test]
+    fn a_group_code_that_is_not_utf8_names_the_byte() {
+        let cursor = Cursor::new(b"1\xFF\nX\n".as_slice());
+        let mut reader = DxfTextReader::new(BufReader::new(cursor)).unwrap();
+        let error = reader.read_pair().unwrap_err().to_string();
+        assert!(error.contains("from index 1"), "{error}");
+    }
+
+    #[test]
     fn test_read_simple_pair() {
         let data = "0\nSECTION\n";
         let cursor = Cursor::new(data.as_bytes());

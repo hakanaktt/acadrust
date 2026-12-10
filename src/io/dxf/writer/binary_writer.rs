@@ -283,6 +283,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_text_that_is_not_a_number_is_named() {
+        let mut writer = DxfBinaryWriter::new(Vec::new()).unwrap();
+        let error = writer.write_typed_text(70, "99999").unwrap_err().to_string();
+        assert!(error.contains("\"99999\""), "{error}");
+        assert!(error.contains("too large"), "{error}");
+    }
+
+    #[test]
     fn test_binary_sentinel() {
         let mut buf = Vec::new();
         {

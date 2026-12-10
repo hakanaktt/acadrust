@@ -154,6 +154,15 @@ mod tests {
     }
 
     #[test]
+    fn a_part_name_that_is_not_utf8_names_the_byte() {
+        let mut z = super::write(&[("ab".to_string(), Vec::new())]).unwrap();
+        let central = z.windows(4).rposition(|w| w == [0x50, 0x4B, 0x01, 0x02]).unwrap();
+        z[central + 47] = 0xFF;
+        let error = super::read(&z).unwrap_err().to_string();
+        assert!(error.contains("from index 1"), "{error}");
+    }
+
+    #[test]
     fn archives_round_trip() {
         let parts = vec![("a.txt".to_string(), b"hello hello hello".to_vec()), ("[b].xml".to_string(), Vec::new())];
         assert_eq!(super::read(&super::write(&parts).unwrap()).unwrap(), parts);
