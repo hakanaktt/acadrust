@@ -348,7 +348,7 @@ fn validate_xdata_sizes(document: &CadDocument) -> Result<()> {
         }
     }
     // Table records, dictionaries and other non-entity objects (#849).
-    for (handle, xdata) in &document.object_xdata {
+    for (handle, xdata) in crate::document::in_key_order(&document.object_xdata) {
         check(*handle, xdata)?;
     }
     Ok(())
@@ -444,7 +444,7 @@ fn validate_unknown_records(document: &CadDocument) -> Result<()> {
             }
         }
     }
-    for object in document.objects.values() {
+    for (_, object) in objects_in_handle_order(document) {
         if let crate::objects::ObjectType::Arch(object) = object {
             if object.raw_dwg_data.is_none()
                 || object
@@ -871,6 +871,7 @@ pub(crate) fn prepare_database_references(document: &mut std::borrow::Cow<'_, Ca
                 }
             }
         }
+        #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
         for object in output.objects.values_mut() {
             if let ObjectType::Layout(layout) = object {
                 layout.owner = layout_dictionary;
@@ -1094,6 +1095,7 @@ fn prepare_roundtrip_records(document: &mut std::borrow::Cow<'_, CadDocument>) {
     }
     let key_of = |value: &XRecordValue| value.as_string().map(str::to_string);
     let mut drops: Vec<(Handle, Handle, String, bool)> = Vec::new();
+    #[expect(clippy::iter_over_hash_type, reason = "the records to drop are sorted below")]
     for (handle, object) in &document.objects {
         let roundtrip_owner = match object {
             // Only a record the style's values were restored from stands in
@@ -1144,6 +1146,7 @@ fn prepare_roundtrip_records(document: &mut std::borrow::Cow<'_, CadDocument>) {
     if drops.is_empty() {
         return;
     }
+    drops.sort_unstable();
     let document = document.to_mut();
     for (owner, dictionary, name, is_visual_style) in drops {
         let mut now_empty = false;
@@ -1997,6 +2000,7 @@ fn find_root_dict_handle(
     let mut best_handle = Handle::NULL;
     let mut best_entry_count = 0usize;
 
+    #[expect(clippy::iter_over_hash_type, reason = "a tie goes to the highest handle")]
     for (handle, obj) in objects {
         if let ObjectType::Dictionary(dict) = obj {
             if dict.owner.is_null() {

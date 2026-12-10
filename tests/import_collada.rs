@@ -253,3 +253,27 @@ fn test_collada_no_visual_scene() {
         "Should import geometry even without visual_scene"
     );
 }
+
+// ─── Positions without a <vertices> element ──────────────────────────────
+
+#[test]
+fn test_collada_takes_the_first_position_source_without_vertices() {
+    let sources: String = (0..8)
+        .map(|x| {
+            format!(
+                r##"<source id="positions{x}"><float_array id="a{x}" count="9">{x} 0 0 {x} 1 0 {x} 0 1</float_array></source>"##
+            )
+        })
+        .collect();
+    let start = TRIANGLE_DAE.find("<source").unwrap();
+    let end = TRIANGLE_DAE.find("<triangles").unwrap();
+    let dae = format!("{}{sources}{}", &TRIANGLE_DAE[..start], &TRIANGLE_DAE[end..]);
+
+    for run in 0..8 {
+        let doc = ColladaImporter::from_bytes(dae.clone().into_bytes()).import().unwrap();
+        let Some(EntityType::Mesh(mesh)) = doc.entities().next() else {
+            panic!("Expected Mesh entity");
+        };
+        assert_eq!(mesh.vertices[0].x, 0.0, "run {run} took another source");
+    }
+}

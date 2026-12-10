@@ -36,6 +36,7 @@ fn raw_eed_from_read_visiting_decodes_to_the_records_read_attaches() {
         assert_eq!(raw.len(), 1, "{version:?}: one entity carries EED");
 
         let read = DwgReader::from_stream(Cursor::new(dwg)).read().unwrap();
+        #[expect(clippy::iter_over_hash_type, reason = "each entry is checked on its own")]
         for (handle, raw_eed) in &raw {
             let expected: Vec<ExtendedDataRecord> = read
                 .get_entity(*handle)

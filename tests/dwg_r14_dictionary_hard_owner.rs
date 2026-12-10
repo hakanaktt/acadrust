@@ -19,6 +19,7 @@ fn dwg_roundtrip(doc: &CadDocument, version: DxfVersion) -> CadDocument {
 fn document_with_hard_owner_dictionaries() -> (CadDocument, Vec<Handle>) {
     let mut doc = CadDocument::new();
     let mut handles = Vec::new();
+    #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
     for (handle, object) in doc.objects.iter_mut() {
         if let ObjectType::Dictionary(dict) = object {
             dict.hard_owner = true;
@@ -80,6 +81,7 @@ fn r2000_dwg_round_trip_keeps_the_dictionary_hard_owner_flag() {
 #[test]
 fn r14_dwg_round_trip_keeps_a_cleared_flag_cleared() {
     let mut doc = CadDocument::new();
+    #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
     for o in doc.objects.values_mut() {
         if let ObjectType::Dictionary(d) = o {
             d.hard_owner = false;

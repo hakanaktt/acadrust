@@ -224,6 +224,7 @@ pub fn rebuild_surfaces_pasting(doc: &mut CadDocument, changed: Handle) -> Resul
     let mut reached: HashSet<Handle> = HashSet::new();
     let mut todo = vec![changed];
     while let Some(h) = todo.pop() {
+        #[expect(clippy::iter_over_hash_type, reason = "fills a set")]
         for (s, list) in &pastes {
             if list.contains(&h) && reached.insert(*s) {
                 todo.push(*s);

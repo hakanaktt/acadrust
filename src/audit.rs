@@ -4,7 +4,7 @@
 //! indexes and identities when the intended result is unambiguous; duplicate
 //! handles and uncertain references remain visible in the report.
 
-use crate::document::CadDocument;
+use crate::document::{in_key_order, CadDocument};
 use crate::entities::EntityType;
 use crate::objects::ObjectType;
 use crate::tables::TableEntry;
@@ -398,7 +398,8 @@ impl CadDocument {
                 }
             }
         }
-        for (key, object) in &self.objects {
+        let objects = in_key_order(&self.objects);
+        for &(key, object) in &objects {
             report.scanned_records += 1;
             report.scanned_objects += 1;
             let location = AuditLocation::Object { handle: *key };
@@ -447,7 +448,7 @@ impl CadDocument {
             .chain(controls)
             .filter(|handle| !handle.is_null())
             .collect();
-        for key in self.objects.keys().copied() {
+        for &(&key, _) in &objects {
             if let Some(owner) = self.object_owner(key) {
                 if !known_reference(&known, owner) {
                     report.issue(
@@ -464,7 +465,7 @@ impl CadDocument {
                 }
             }
         }
-        for (owner, target) in &self.xdic_by_handle {
+        for (owner, target) in in_key_order(&self.xdic_by_handle) {
             if !known_reference(&known, *target) {
                 report.issue(
                     AuditIssueCode::DanglingReference,
@@ -479,7 +480,7 @@ impl CadDocument {
                 );
             }
         }
-        for (owner, targets) in &self.reactors_by_handle {
+        for (owner, targets) in in_key_order(&self.reactors_by_handle) {
             for target in targets {
                 if !known_reference(&known, *target) {
                     report.issue(
@@ -525,7 +526,7 @@ impl CadDocument {
             }
         }
         // Derived entity index must point back to the exact entity slot.
-        for (index_handle, index) in &self.entity_index {
+        for (index_handle, index) in in_key_order(&self.entity_index) {
             let valid = self
                 .entities
                 .get(*index)
@@ -672,7 +673,7 @@ impl CadDocument {
             }
         }
 
-        for (key, object) in &self.objects {
+        for &(key, object) in &objects {
             if let ObjectType::Dictionary(dictionary) = object {
                 for (_, target) in &dictionary.entries {
                     if !known_reference(&known, *target) {
@@ -710,7 +711,7 @@ impl CadDocument {
 
         // An object owned by a dictionary or a field must be listed by that
         // owner; CAD auditors report such orphans (e.g. AcDbField).
-        for key in self.objects.keys() {
+        for &(key, _) in &objects {
             let Some(owner) = self.object_owner(*key) else { continue };
             let listed = match self.objects.get(&owner) {
                 Some(ObjectType::Dictionary(d)) => d.entries.iter().any(|(_, t)| t == key),
@@ -781,7 +782,7 @@ impl CadDocument {
                 owners.insert(common.handle, common.owner_handle);
             }
         }
-        for (handle, object) in &self.objects {
+        for &(handle, object) in &objects {
             let owner = match object {
                 ObjectType::Dictionary(value) => value.owner,
                 ObjectType::DictionaryWithDefault(value) => value.owner,
@@ -793,7 +794,7 @@ impl CadDocument {
                 owners.insert(*handle, owner);
             }
         }
-        for start in owners.keys().copied() {
+        for (&start, _) in in_key_order(&owners) {
             let mut seen = HashSet::new();
             let mut current = start;
             while let Some(next) = owners.get(&current).copied() {

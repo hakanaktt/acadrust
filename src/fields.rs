@@ -3297,6 +3297,7 @@ impl CadDocument {
 
         // Detach the kept dictionaries so removing the old texts does not take
         // the cell fields with them; they are reattached to the new texts below.
+        #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
         for (xdict, _) in carried.values() {
             if let Some(ObjectType::Dictionary(d)) = self.objects.get_mut(xdict) {
                 d.owner = Handle::NULL;
@@ -3524,6 +3525,7 @@ impl CadDocument {
             self.objects.remove(handle);
             self.fields.remove(handle);
         }
+        #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
         for object in self.objects.values_mut() {
             if let ObjectType::FieldList(list) = object {
                 list.fields.retain(|handle| !doomed.contains(handle));
@@ -3594,6 +3596,7 @@ impl CadDocument {
             self.objects.remove(h);
             self.fields.remove(h);
         }
+        #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
         for obj in self.objects.values_mut() {
             if let ObjectType::FieldList(l) = obj {
                 l.fields.retain(|h| !doomed.contains(h));

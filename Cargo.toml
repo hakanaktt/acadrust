@@ -136,6 +136,9 @@ allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
 # `r.unwrap()` shows the error a failing `assert!(r.is_ok())` hides.
 assertions_on_result_states = "deny"
+# A hash map's order changes on every run: it must not reach a file, a
+# returned list or an error.
+iter_over_hash_type = "deny"
 # Leaks and misused types.
 empty_drop = "deny"
 mem_forget = "deny"
