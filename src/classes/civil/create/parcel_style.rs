@@ -262,6 +262,8 @@ fn write_style(doc: &mut CadDocument, style: Handle, settings: &ParcelStyleSetti
     let raw: Vec<bool> = (0..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
     let ft = file_time_at(now);
     let modified = s.keys.iter().find(|k| k.0 == 0x1600_101F).map(|k| (k.2, k.3));
+    // The marker's "Leader stops at marker" byte, where the style has it.
+    let leader = marker.and_then(|m| s.keys.iter().find(|k| k.0 == LEADER_STOPS && matches!(k.1, KeyValue::Byte(_)) && k.3 == k.2 + 8).map(|k| (k.2, u8::from(m.leader_stops))));
     rewrite_object(doc, style, |w| {
         for p in &pieces {
             match *p {
@@ -269,7 +271,10 @@ fn write_style(doc: &mut CadDocument, style: Handle, settings: &ParcelStyleSetti
                     for q in a..b {
                         match modified {
                             Some((ms, _)) if (ms..ms + 64).contains(&q) => w.write_bit(ft >> ((7 - (q - ms) % 8) + 8 * ((q - ms) / 8)) & 1 == 1),
-                            _ => w.write_bit(raw[q]),
+                            _ => match leader {
+                                Some((ls, v)) if (ls..ls + 8).contains(&q) => w.write_bit(v >> (7 - (q - ls)) & 1 == 1),
+                                _ => w.write_bit(raw[q]),
+                            },
                         }
                     }
                 }
@@ -290,7 +295,9 @@ fn write_style(doc: &mut CadDocument, style: Handle, settings: &ParcelStyleSetti
 /// drawing scale, 1 relative to the screen, 2 absolute units, 3 fixed
 /// scale; `marker_type` 0 a point, 1 the custom marker, 2 a block
 /// (`symbol`, a block record), 3 a vertical line; `orientation` 0 the
-/// object, 1 world coordinates, 2 the view.
+/// object, 1 world coordinates, 2 the view. `leader_stops` is the
+/// Summary page's "Leader stops at marker" (the style's key 0x0300520F, a
+/// byte: measured 0 for No, 1 for Yes; a style without the key reads No).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MarkerShape {
     pub kind: u32,
@@ -301,7 +308,11 @@ pub struct MarkerShape {
     pub fixed_scale: [f64; 3],
     pub orientation: u8,
     pub symbol: Handle,
+    pub leader_stops: bool,
 }
+
+/// The marker style key "Leader stops at marker".
+const LEADER_STOPS: u32 = 0x0300_520F;
 
 /// A marker style's settings: its marker and its Marker component in
 /// plan, model, profile and section.
@@ -333,7 +344,8 @@ pub fn marker_style_settings(doc: &CadDocument, style: Handle) -> Option<MarkerS
     b.bit_double()?;
     let orientation = b.raw_short_byte()?;
     let symbol = Handle::new(d.handles.last().copied().unwrap_or(0));
-    Some(MarkerStyleSettings { marker: MarkerShape { kind, rotation, size, size_type, marker_type, fixed_scale, orientation, symbol }, lists })
+    let leader_stops = matches!(s.keys.iter().find(|k| k.0 == LEADER_STOPS).map(|k| &k.1), Some(KeyValue::Byte(b)) if *b != 0);
+    Some(MarkerStyleSettings { marker: MarkerShape { kind, rotation, size, size_type, marker_type, fixed_scale, orientation, symbol, leader_stops }, lists })
 }
 
 /// Writes `settings` to the marker style `style` (as many components, in
@@ -366,7 +378,7 @@ pub fn add_new_marker_style(doc: &mut CadDocument, source: Handle, name: &str, u
     let mut st = marker_style_settings(doc, style).ok_or_else(|| invalid("not a marker style this crate writes"))?;
     let zero = doc.layers.get("0").map_or(Handle::new(0), |l| l.handle);
     let by_layer = doc.line_types.get("ByLayer").map_or(Handle::new(0), |l| l.handle);
-    st.marker = MarkerShape { kind: 33, rotation: 0.0, size: 0.00254, size_type: 0, marker_type: 1, fixed_scale: [1.0; 3], orientation: 1, symbol: Handle::new(0) };
+    st.marker = MarkerShape { kind: 33, rotation: 0.0, size: 0.00254, size_type: 0, marker_type: 1, fixed_scale: [1.0; 3], orientation: 1, symbol: Handle::new(0), leader_stops: false };
     for c in st.lists.iter_mut().flatten() {
         *c = ParcelStyleComponent { visible: true, color: Color::from_index(6), layer: zero, linetype: by_layer, lineweight: -1, linetype_scale: 1.0 };
     }
@@ -442,7 +454,7 @@ mod marker_tests {
         let mut st = marker_style_settings(&doc, new).unwrap();
         assert_eq!((st.marker.kind, st.marker.size, st.marker.size_type, st.marker.marker_type, st.marker.orientation), (33, 0.00254, 0, 1, 1));
         assert!(st.lists.iter().flatten().all(|c| c.visible && c.color == Color::from_index(6)));
-        st.marker = MarkerShape { kind: 67, rotation: 0.5, size: 2.0, size_type: 3, marker_type: 2, fixed_scale: [2.0, 3.0, 4.0], orientation: 2, symbol: Handle::new(0) };
+        st.marker = MarkerShape { kind: 67, rotation: 0.5, size: 2.0, size_type: 3, marker_type: 2, fixed_scale: [2.0, 3.0, 4.0], orientation: 2, symbol: Handle::new(0), leader_stops: false };
         st.lists[0][0].visible = false;
         set_marker_style_settings(&mut doc, new, &st, "u", 1.8e9).unwrap();
         assert_eq!(marker_style_settings(&doc, new).unwrap(), st);
