@@ -259,6 +259,17 @@ fn write_style(doc: &mut CadDocument, style: Handle, settings: &ParcelStyleSetti
     if let Some(i) = text_index(&s.keys, 0x0400_1010) {
         *strings.get_mut(i).ok_or_else(bad)? = user.to_string();
     }
+    // Two texts per component end the texts; a hatch component names its
+    // pattern in the one that is not empty, the first when both are
+    // (measured: the plan fill in the first, the model fill in the second).
+    let texts = strings.len().checked_sub(2 * flat.len()).ok_or_else(bad)?;
+    for (k, (_, hatch)) in flat.iter().enumerate() {
+        if let Some(h) = hatch.as_ref().filter(|h| !h.pattern.is_empty()) {
+            let at = texts + 2 * k;
+            let slot = if strings[at].is_empty() && !strings[at + 1].is_empty() { at + 1 } else { at };
+            strings[slot] = h.pattern.clone();
+        }
+    }
     let raw: Vec<bool> = (0..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
     let ft = file_time_at(now);
     let modified = s.keys.iter().find(|k| k.0 == 0x1600_101F).map(|k| (k.2, k.3));
