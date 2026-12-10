@@ -154,39 +154,49 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
     tables::visit(d, &mut u)?;
     u.refs(&d.vx_control_entries);
     u.refs(&d.section_view_reps);
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for h in &d.dwg_data_store_handles {
         u.protect(*h);
     }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for (k, v) in &d.xdic_by_handle {
         u.protect(*k);
         u.protect(*v);
     }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for (k, v) in &d.context_scales {
         u.protect(*k);
         u.protect(*v);
     }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for (k, v) in &d.block_representations {
         u.protect(*k);
         u.protect(*v);
     }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for (k, v) in &d.reactors_by_handle {
         u.protect(*k);
         u.refs(v);
     }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for (k, v) in &d.block_entity_handles {
         u.protect(*k);
         u.refs(v);
     }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for (k, v) in &d.view_rep_refs {
         u.protect(*k);
         u.refs(v);
     }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for k in d.r12_table_usage.keys() {
         u.protect(*k);
     }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for k in d.r12_block_tags.keys() {
         u.protect(*k);
     }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for (k, v) in &d.raw_record_owners {
         u.protect(Handle::new(*k));
         u.protect(Handle::new(*v));

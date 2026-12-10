@@ -77,6 +77,7 @@ fn every_drawing_has_one_feature_style_root_and_it_reencodes_bit_exact() {
     let mut child_census: std::collections::BTreeMap<usize, usize> = Default::default();
     for (name, doc) in &corpus {
         let mut per_drawing = 0usize;
+        #[expect(clippy::iter_over_hash_type, reason = "each entry is checked on its own")]
         for o in doc.objects.values() {
             let ObjectType::Arch(a) = o else { continue };
             if a.dxf_name != "AECC_FEATURE_STYLE" {

@@ -561,6 +561,7 @@ fn count_extra_handles(document: &CadDocument, version: crate::types::DxfVersion
     }
 
     // Count SortEntitiesTable sort entries (allocate_handle used for each)
+    #[expect(clippy::iter_over_hash_type, reason = "a sum")]
     for obj in document.objects.values() {
         if let ObjectType::SortEntitiesTable(table) = obj {
             count += table.len() as u64;
@@ -595,6 +596,7 @@ fn compute_max_handle(document: &CadDocument) -> u64 {
             }
         }
     }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for (handle, _) in &document.objects {
         let h = handle.value();
         if h >= max {

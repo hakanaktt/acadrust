@@ -2459,9 +2459,11 @@ impl CadDocument {
         for entity in &self.entities {
             include_handle!(entity.common().handle);
         }
+        #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
         for handle in self.objects.keys() {
             include_handle!(*handle);
         }
+        #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
         for object in self.objects.values() {
             include_handle!(object.intrinsic_handle());
         }
@@ -4592,6 +4594,7 @@ impl CadDocument {
     /// one walk.
     pub(crate) fn owned_dictionaries(&self) -> HashMap<Handle, Handle> {
         let mut owned = HashMap::new();
+        #[expect(clippy::iter_over_hash_type, reason = "keeps the lowest handle of each owner")]
         for (handle, object) in &self.objects {
             if let ObjectType::Dictionary(dictionary) = object {
                 if !handle.is_null() {
@@ -5142,6 +5145,7 @@ impl CadDocument {
             .iter()
             .map(|style| (style.handle, style.name.clone()))
             .collect();
+        #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
         for (handle, object) in self.objects.iter_mut() {
             let ObjectType::TableStyle(style) = object else {
                 continue;
@@ -5275,6 +5279,7 @@ impl CadDocument {
             })
             .collect();
         let mut material_maps = HashMap::new();
+        #[expect(clippy::iter_over_hash_type, reason = "each record goes under its own key")]
         for object in self.objects.values() {
             let ObjectType::Dictionary(dictionary) = object else {
                 continue;
@@ -5299,6 +5304,7 @@ impl CadDocument {
                 }
             }
         }
+        #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
         for object in self.objects.values_mut() {
             let ObjectType::Material(material) = object else {
                 continue;
@@ -5678,6 +5684,7 @@ impl CadDocument {
         // Directed edge endpoints referenced by geometric dependencies, keyed
         // by the host entity handle.
         let mut edges: HashMap<u64, Vec<(i32, i32)>> = HashMap::new();
+        #[expect(clippy::iter_over_hash_type, reason = "the edges are sorted below")]
         for object in self.objects.values() {
             let ObjectType::Associative(object) = object else {
                 continue;
@@ -5922,6 +5929,7 @@ impl CadDocument {
         }
 
         // Check objects
+        #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
         for (handle, _) in &self.objects {
             let h = handle.value();
             if h >= max_handle {
@@ -6135,6 +6143,7 @@ impl CadDocument {
         // just below) makes the check trivially true and remaps every object,
         // orphaning entity->object links like Underlay/RasterImage definitions.
         let non_object_used = used_handles.clone();
+        #[expect(clippy::iter_over_hash_type, reason = "fills a set")]
         for (h, _) in &self.objects {
             let v = h.value();
             if v > 0 {
@@ -6363,6 +6372,7 @@ impl CadDocument {
             };
 
             // Update dictionary entry values that reference remapped handles
+            #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
             for (_, obj) in self.objects.iter_mut() {
                 match obj {
                     ObjectType::Dictionary(d) => {
@@ -6852,24 +6862,30 @@ impl CadDocument {
                     self.reactors_by_handle.insert(*new_handle, values);
                 }
             }
+            #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
             for value in self.block_visibility_params.values_mut() {
                 value.visit_handles_mut(&mut remap_object_handle);
             }
+            #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
             for value in self.fields.values_mut() {
                 remap_object_handle(&mut value.owner);
                 for handle in &mut value.objects {
                     remap_object_handle(handle);
                 }
             }
+            #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
             for value in self.context_scales.values_mut() {
                 remap_object_handle(value);
             }
+            #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
             for value in self.block_representations.values_mut() {
                 remap_object_handle(value);
             }
+            #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
             for value in self.xdic_by_handle.values_mut() {
                 remap_object_handle(value);
             }
+            #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
             for values in self.reactors_by_handle.values_mut() {
                 for handle in values {
                     remap_object_handle(handle);

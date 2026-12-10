@@ -487,6 +487,7 @@ fn vertex_chain_ranks(
         return None;
     }
     let mut incoming = HashSet::new();
+    #[expect(clippy::iter_over_hash_type, reason = "fills a set")]
     for handle in &members {
         if let Some(next) = next_handles.get(&Handle::from(*handle)) {
             if members.contains(&next.value()) {
@@ -2507,6 +2508,7 @@ impl DwgDocumentBuilder {
                             .warnings
                             .retain(|(warning_handle, _)| *warning_handle != handle);
                         chunk.pending.polylines.retain(|(h, _)| *h != handle);
+                        #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
                         for vertices in chunk.pending.vertices.values_mut() {
                             vertices.retain(|vertex| match vertex {
                                 PendingVertex::V2D(data) => data.handle.value() != handle,
@@ -2515,6 +2517,7 @@ impl DwgDocumentBuilder {
                             });
                         }
                         chunk.pending.seqends.retain(|_, h| h.value() != handle);
+                        #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
                         for attributes in chunk.pending_attributes.values_mut() {
                             attributes
                                 .retain(|attribute| attribute.common.handle.value() != handle);
@@ -2583,6 +2586,7 @@ impl DwgDocumentBuilder {
             let commit_started = web_time::Instant::now();
             for mut chunk in chunks {
                 if capture_raw {
+                    #[expect(clippy::iter_over_hash_type, reason = "each vertex has one owner")]
                     for (&owner, vertices) in &chunk.pending.vertices {
                         for vertex in vertices {
                             document
@@ -2590,9 +2594,11 @@ impl DwgDocumentBuilder {
                                 .insert(vertex.handle().value(), owner);
                         }
                     }
+                    #[expect(clippy::iter_over_hash_type, reason = "each SEQEND has one owner")]
                     for (&owner, handle) in &chunk.pending.seqends {
                         document.raw_record_owners.insert(handle.value(), owner);
                     }
+                    #[expect(clippy::iter_over_hash_type, reason = "each attribute has one owner")]
                     for (&owner, attributes) in &chunk.pending_attributes {
                         for attribute in attributes {
                             document
@@ -2664,6 +2670,7 @@ impl DwgDocumentBuilder {
                 } else {
                     document.add_loaded_entity_batch(&mut chunk.output.entities);
                 }
+                #[expect(clippy::iter_over_hash_type, reason = "each owner has its own list")]
                 for (owner, mut vertices) in chunk.pending.vertices.drain() {
                     pending
                         .vertices
@@ -2676,6 +2683,7 @@ impl DwgDocumentBuilder {
                     .vertex_order
                     .extend(chunk.pending.vertex_order.drain());
                 pending.polylines.append(&mut chunk.pending.polylines);
+                #[expect(clippy::iter_over_hash_type, reason = "each owner has its own list")]
                 for (owner, mut attributes) in chunk.pending_attributes.drain() {
                     pending_attributes
                         .entry(owner)
@@ -2963,6 +2971,7 @@ impl DwgDocumentBuilder {
                     .then(|| (*handle, name.clone()))
                 })
                 .collect();
+            #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
             for (handle, name) in group_names {
                 if let Some(crate::objects::ObjectType::Group(group)) =
                     document.objects.get_mut(&handle)
@@ -3135,6 +3144,7 @@ impl DwgDocumentBuilder {
         if !root_is_dictionary {
             let header_root = document.header.named_objects_dict_handle;
             let mut invalid_root_votes: HashMap<Handle, usize> = HashMap::new();
+            #[expect(clippy::iter_over_hash_type, reason = "counts votes")]
             for (handle, reactors) in &document.reactors_by_handle {
                 if !matches!(
                     document.objects.get(handle),
@@ -3543,6 +3553,7 @@ impl DwgDocumentBuilder {
                 // Objects keep their EED in `eed_by_handle`; decode it the
                 // same way so the DXF writer can write it after the object.
                 let mut object_xdata = std::collections::HashMap::new();
+                #[expect(clippy::iter_over_hash_type, reason = "each record goes under its own key")]
                 for (handle, blocks) in &document.eed_by_handle {
                     match document.objects.get(handle) {
                         // FIELD decodes its XDATA onto `Field::xdata` itself.
@@ -4000,6 +4011,7 @@ impl DwgDocumentBuilder {
                     } else {
                         document.header.paper_space_block_handle = fresh;
                     }
+                    #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
                     for obj in document.objects.values_mut() {
                         if let crate::objects::ObjectType::Layout(l) = obj {
                             if l.block_record == h {

@@ -1113,6 +1113,7 @@ pub(crate) fn prepare_table_style_templates(
 ) {
     use crate::objects::ObjectType;
     let mut changes = Vec::new();
+    #[expect(clippy::iter_over_hash_type, reason = "the changes are sorted below")]
     for (handle, object) in &document.objects {
         let ObjectType::TableStyle(style) = object else {
             continue;

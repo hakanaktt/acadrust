@@ -168,6 +168,7 @@ pub fn parse_collada<R: BufRead>(reader: R) -> Result<ColladaScene> {
     }
 
     // Resolve material → effect → diffuse colour
+    #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
     for (mat_id, mat) in &mut scene.materials {
         if let Some(effect_url) = material_to_effect.get(mat_id) {
             let effect_id = effect_url.strip_prefix('#').unwrap_or(effect_url);

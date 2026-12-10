@@ -66,6 +66,7 @@ fn mleaderstyle_text_style_handle_resolves_after_read() {
         .collect();
 
     let mut checked = 0;
+    #[expect(clippy::iter_over_hash_type, reason = "each entry is checked on its own")]
     for object in document.objects.values() {
         if let ObjectType::MultiLeaderStyle(style) = object {
             let Some(handle) = style.text_style_handle else {
@@ -95,6 +96,7 @@ fn mleaderstyle_text_style_handle_resolves_after_read() {
         .iter()
         .map(|style| style.handle.value())
         .collect();
+    #[expect(clippy::iter_over_hash_type, reason = "each entry is checked on its own")]
     for object in reloaded.objects.values() {
         if let ObjectType::MultiLeaderStyle(style) = object {
             if let Some(handle) = style.text_style_handle.filter(|h| !h.is_null()) {

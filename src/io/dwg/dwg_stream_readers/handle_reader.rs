@@ -254,6 +254,7 @@ mod tests {
         let internal = read_handle_map(&TWO_HANDLES).unwrap();
         assert_eq!(public.len(), 2);
         assert_eq!(internal.len(), public.len());
+        #[expect(clippy::iter_over_hash_type, reason = "each entry is checked on its own")]
         for (handle, offset) in &public {
             assert_eq!(internal.get(handle), Some(offset));
         }

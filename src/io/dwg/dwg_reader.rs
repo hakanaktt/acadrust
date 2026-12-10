@@ -1649,6 +1649,7 @@ impl<R: Read + Seek> DwgReader<R> {
                                 // section base offset.
                                 if info.objects_base_offset != 0 {
                                     let base = info.objects_base_offset;
+                                    #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
                                     for offset in hm.values_mut() {
                                         *offset -= base;
                                     }

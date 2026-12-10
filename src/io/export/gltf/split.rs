@@ -146,6 +146,7 @@ fn check(tris: &[[P; 3]]) -> MeshCheck {
     }
     let mut out = MeshCheck { triangles: tris.len(), volume, min, max, ..MeshCheck::default() };
     let mut seen: HashMap<(Key, Key), ()> = HashMap::new();
+    #[expect(clippy::iter_over_hash_type, reason = "counts edges")]
     for (&(a, b), &forward) in &directed {
         let edge = if a < b { (a, b) } else { (b, a) };
         if seen.insert(edge, ()).is_some() {
@@ -516,6 +517,7 @@ pub fn split_into_members(
             if even { entry.0.push(i) } else { entry.1.push(i) }
         }
         let mut dropped = std::collections::HashSet::new();
+        #[expect(clippy::iter_over_hash_type, reason = "fills a set and a sum")]
         for (_, (even, odd)) in twins {
             let pairs = even.len().min(odd.len());
             result.cancelled_pairs += pairs;
