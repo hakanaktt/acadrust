@@ -1512,7 +1512,8 @@ fn triangulate_parameters(
     // Split only interior edges, sharing every inserted midpoint between the
     // incident triangles so the refined mesh remains conforming.
     for _ in 0..16 {
-        let mut split_edges = std::collections::HashSet::new();
+        // In insertion order: it numbers the midpoints.
+        let mut split_edges = indexmap::IndexSet::new();
         for &[a, b, c] in &uv_triangles {
             let corners = [a, b, c];
             let world = corners.map(|index| {

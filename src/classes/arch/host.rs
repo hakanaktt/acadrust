@@ -10,7 +10,7 @@ use crate::objects::{AssociativeData, ObjectType};
 use crate::types::Handle;
 use crate::CadDocument;
 
-/// Arch entities whose anchor depends on `host`.
+/// Arch entities whose anchor depends on `host`, lowest handle first.
 pub fn entities_anchored_to(document: &CadDocument, host: Handle) -> Vec<Handle> {
     let mut anchored = Vec::new();
     for object in document.objects.values() {
@@ -51,6 +51,7 @@ pub fn entities_anchored_to(document: &CadDocument, host: Handle) -> Vec<Handle>
         }
         anchored.push(entity);
     }
+    anchored.sort_unstable();
     anchored
 }
 

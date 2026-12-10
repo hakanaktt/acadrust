@@ -209,8 +209,8 @@ fn parse_geometry<R: BufRead>(
         triangles: Vec::new(),
     };
 
-    // Source arrays keyed by id (e.g. "mesh-positions-array")
-    let mut sources: HashMap<String, Vec<f64>> = HashMap::new();
+    // Source arrays keyed by id (e.g. "mesh-positions-array"), in file order
+    let mut sources: indexmap::IndexMap<String, Vec<f64>> = indexmap::IndexMap::new();
     // <vertices> element maps its id to a source id
     let mut vertices_source: Option<(String, String)> = None;
 
@@ -270,7 +270,7 @@ fn parse_geometry<R: BufRead>(
             geom.vertices = floats.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
         }
     } else {
-        // Fallback: look for a source with "position" in the name
+        // Fallback: the first source with "position" in the name
         for (sid, floats) in &sources {
             if sid.to_lowercase().contains("position") {
                 geom.vertices = floats.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();

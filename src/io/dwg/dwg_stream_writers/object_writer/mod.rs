@@ -202,7 +202,7 @@ impl<'a> DwgObjectWriter<'a> {
                 max_h = h;
             }
         }
-        for (handle, object) in &document.objects {
+        for (handle, object) in crate::document::in_key_order(&document.objects) {
             if let ObjectType::ClassObject(ClassObject {
                 data: ClassObjectData::DataTable(table),
                 ..

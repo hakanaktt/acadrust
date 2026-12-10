@@ -2940,16 +2940,21 @@ impl DwgDocumentBuilder {
         // carries a separate unnamed flag. Restore the public name without
         // using it to synthesize or overwrite that flag.
         {
-            let group_names: HashMap<Handle, String> = document
+            let mut dictionaries: Vec<_> = document
                 .objects
-                .values()
-                .filter_map(|object| match object {
+                .iter()
+                .filter_map(|(handle, object)| match object {
                     crate::objects::ObjectType::Dictionary(dictionary) => {
-                        Some(dictionary.entries.iter())
+                        Some((*handle, dictionary))
                     }
                     _ => None,
                 })
-                .flatten()
+                .collect();
+            // Lowest handle last: it names a group that several list.
+            dictionaries.sort_unstable_by_key(|(handle, _)| std::cmp::Reverse(*handle));
+            let group_names: HashMap<Handle, String> = dictionaries
+                .into_iter()
+                .flat_map(|(_, dictionary)| &dictionary.entries)
                 .filter_map(|(name, handle)| {
                     matches!(
                         document.objects.get(handle),
@@ -3151,7 +3156,7 @@ impl DwgDocumentBuilder {
             }
             let previous_root = invalid_root_votes
                 .into_iter()
-                .max_by_key(|(_, count)| *count)
+                .max_by_key(|(handle, count)| (*count, std::cmp::Reverse(*handle)))
                 .map(|(handle, _)| handle)
                 .filter(|handle| !handle.is_null())
                 .unwrap_or(header_root);

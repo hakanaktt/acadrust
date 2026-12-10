@@ -185,7 +185,8 @@ pub fn open_edges(triangles: &[Vector3]) -> Vec<(Vector3, Vector3)> {
         .filter(|(&(a, b), _)| uses[&if a < b { (a, b) } else { (b, a) }] == 1)
         .map(|(_, (a, b))| (v(a), v(b)))
         .collect();
-    out.sort_by(|x, y| [x.0.x, x.0.y, x.0.z, x.1.x].partial_cmp(&[y.0.x, y.0.y, y.0.z, y.1.x]).unwrap());
+    let coords = |(a, b): &(Vector3, Vector3)| [a.x, a.y, a.z, b.x, b.y, b.z];
+    out.sort_by(|x, y| coords(x).partial_cmp(&coords(y)).unwrap());
     out
 }
 
@@ -654,7 +655,7 @@ fn cap(tris: &mut Vec<Tri>, plane: &AxisPlane, bit: u64) -> usize {
         let edges = &directed[&sig];
         // The cap walks the open edges backwards.
         let mut out_of: HashMap<Key, Vec<Key>> = HashMap::new();
-        for (&(a, b), &n) in edges {
+        for (&(a, b), &n) in crate::document::in_key_order(edges) {
             let back = edges.get(&(b, a)).copied().unwrap_or(0);
             for _ in 0..(n - back).max(0) {
                 out_of.entry(b).or_default().push(a);

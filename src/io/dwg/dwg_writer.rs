@@ -348,7 +348,7 @@ fn validate_xdata_sizes(document: &CadDocument) -> Result<()> {
         }
     }
     // Table records, dictionaries and other non-entity objects (#849).
-    for (handle, xdata) in &document.object_xdata {
+    for (handle, xdata) in crate::document::in_key_order(&document.object_xdata) {
         check(*handle, xdata)?;
     }
     Ok(())
@@ -444,7 +444,7 @@ fn validate_unknown_records(document: &CadDocument) -> Result<()> {
             }
         }
     }
-    for object in document.objects.values() {
+    for (_, object) in objects_in_handle_order(document) {
         if let crate::objects::ObjectType::Arch(object) = object {
             if object.raw_dwg_data.is_none()
                 || object
@@ -1144,6 +1144,7 @@ fn prepare_roundtrip_records(document: &mut std::borrow::Cow<'_, CadDocument>) {
     if drops.is_empty() {
         return;
     }
+    drops.sort_unstable();
     let document = document.to_mut();
     for (owner, dictionary, name, is_visual_style) in drops {
         let mut now_empty = false;

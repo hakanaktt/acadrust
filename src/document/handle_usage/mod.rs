@@ -194,7 +194,7 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
     for (h, _, _) in &d.raw_acds_fingerprint {
         u.protect(Handle::new(*h));
     }
-    for (h, v) in &d.object_xdata {
+    for (h, v) in crate::document::in_key_order(&d.object_xdata) {
         u.prefix = format!("object_xdata[{h}].");
         u.protect(*h);
         entities::xdata(v, &mut u)?;
@@ -224,7 +224,7 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
         }
         entities::visit(e, &mut u)?;
     }
-    for (h, o) in &d.objects {
+    for (h, o) in crate::document::in_key_order(&d.objects) {
         u.location = AuditLocation::Object { handle: *h };
         u.prefix = format!("objects[{h}].");
         objects::visit(*h, o, &mut u)?;
