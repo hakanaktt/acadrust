@@ -404,7 +404,7 @@ pub(super) fn put_entity(
         *slot = entity;
         return Ok(handle);
     }
-    doc.add_entity(entity).map_err(|_| invalid("civil entity was not added"))
+    doc.add_entity(entity).map_err(|e| invalid(&format!("civil entity was not added: {e}")))
 }
 
 /// The civil object at `handle`.

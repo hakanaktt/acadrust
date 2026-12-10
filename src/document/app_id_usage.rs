@@ -56,10 +56,12 @@ impl CadDocument {
                 _ => {}
             }
         }
+        #[expect(clippy::iter_over_hash_type, reason = "fills a set")]
         for xdata in self.object_xdata.values() {
             note(xdata);
         }
         let mut raw_names = Vec::new();
+        #[expect(clippy::iter_over_hash_type, reason = "fills a set")]
         for object in self.objects.values() {
             match object {
                 ObjectType::Field(field) => note(&field.xdata),
@@ -90,6 +92,7 @@ impl CadDocument {
                 .filter(|(code, _)| *code == 1001)
                 .map(|(_, name)| name.to_uppercase()),
         );
+        #[expect(clippy::iter_over_hash_type, reason = "fills a set")]
         for blocks in self.eed_by_handle.values() {
             handles.extend(blocks.iter().map(|(app, _)| *app));
         }

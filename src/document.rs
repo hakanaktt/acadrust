@@ -37,6 +37,15 @@ use std::hash::BuildHasher;
 pub(crate) type SeededMap<K, V> = HashMap<K, V, SeededState>;
 use std::sync::{Arc, Mutex};
 
+/// The entries of `map`, lowest key first. A map iterates in an order of its
+/// own, different on every run: walk it this way when the order reaches a
+/// file, a returned list or an error.
+pub(crate) fn in_key_order<K: Ord, V, S>(map: &HashMap<K, V, S>) -> Vec<(&K, &V)> {
+    let mut entries: Vec<_> = map.iter().collect();
+    entries.sort_unstable_by_key(|(key, _)| *key);
+    entries
+}
+
 #[cfg(test)]
 #[path = "document/evaluated_block_tests.rs"]
 mod evaluated_block_tests;
@@ -2450,9 +2459,11 @@ impl CadDocument {
         for entity in &self.entities {
             include_handle!(entity.common().handle);
         }
+        #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
         for handle in self.objects.keys() {
             include_handle!(*handle);
         }
+        #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
         for object in self.objects.values() {
             include_handle!(object.intrinsic_handle());
         }
@@ -4551,7 +4562,7 @@ impl CadDocument {
         self.extension_dictionary_handle_or(owner, || {
             self.objects
                 .iter()
-                .find_map(|(handle, object)| match object {
+                .filter_map(|(handle, object)| match object {
                     ObjectType::Dictionary(dictionary)
                         if dictionary.owner == owner && !handle.is_null() =>
                     {
@@ -4559,6 +4570,7 @@ impl CadDocument {
                     }
                     _ => None,
                 })
+                .min()
         })
     }
 
@@ -4576,16 +4588,18 @@ impl CadDocument {
         self.extension_dictionary_handle_or(owner, || owned.get(&owner).copied())
     }
 
-    /// Each owner of a dictionary and that dictionary, the first one in the
-    /// order of `objects` for an owner of several: what the walk in
+    /// Each owner of a dictionary and that dictionary, the one with the
+    /// lowest handle for an owner of several: what the walk in
     /// [`Self::extension_dictionary_handle`] finds for each owner, gathered in
     /// one walk.
     pub(crate) fn owned_dictionaries(&self) -> HashMap<Handle, Handle> {
         let mut owned = HashMap::new();
+        #[expect(clippy::iter_over_hash_type, reason = "keeps the lowest handle of each owner")]
         for (handle, object) in &self.objects {
             if let ObjectType::Dictionary(dictionary) = object {
                 if !handle.is_null() {
-                    owned.entry(dictionary.owner).or_insert(*handle);
+                    let first = owned.entry(dictionary.owner).or_insert(*handle);
+                    *first = (*first).min(*handle);
                 }
             }
         }
@@ -5155,6 +5169,7 @@ impl CadDocument {
             .iter()
             .map(|style| (style.handle, style.name.clone()))
             .collect();
+        #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
         for (handle, object) in self.objects.iter_mut() {
             let ObjectType::TableStyle(style) = object else {
                 continue;
@@ -5288,6 +5303,7 @@ impl CadDocument {
             })
             .collect();
         let mut material_maps = HashMap::new();
+        #[expect(clippy::iter_over_hash_type, reason = "each record goes under its own key")]
         for object in self.objects.values() {
             let ObjectType::Dictionary(dictionary) = object else {
                 continue;
@@ -5312,6 +5328,7 @@ impl CadDocument {
                 }
             }
         }
+        #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
         for object in self.objects.values_mut() {
             let ObjectType::Material(material) = object else {
                 continue;
@@ -5691,6 +5708,7 @@ impl CadDocument {
         // Directed edge endpoints referenced by geometric dependencies, keyed
         // by the host entity handle.
         let mut edges: HashMap<u64, Vec<(i32, i32)>> = HashMap::new();
+        #[expect(clippy::iter_over_hash_type, reason = "the edges are sorted below")]
         for object in self.objects.values() {
             let ObjectType::Associative(object) = object else {
                 continue;
@@ -5719,14 +5737,16 @@ impl CadDocument {
             if polyline.vertices.iter().any(|vertex| vertex.vertex_id != 0) {
                 continue;
             }
-            let Some(edge_list) = edges.get(&polyline.common.handle.value()) else {
+            let Some(edge_list) = edges.get_mut(&polyline.common.handle.value()) else {
                 continue;
             };
+            edge_list.sort_unstable();
             let vertex_count = polyline.vertices.len();
             let mut successor: HashMap<i32, i32> = HashMap::new();
             let mut indegree: HashMap<i32, usize> = HashMap::new();
-            for &(from, to) in edge_list {
-                successor.insert(from, to);
+            for &mut (from, to) in edge_list {
+                // Where the edges fork, follow the lowest id.
+                successor.entry(from).or_insert(to);
                 *indegree.entry(to).or_insert(0) += 1;
             }
             let mut start = successor
@@ -5933,6 +5953,7 @@ impl CadDocument {
         }
 
         // Check objects
+        #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
         for (handle, _) in &self.objects {
             let h = handle.value();
             if h >= max_handle {
@@ -6146,6 +6167,7 @@ impl CadDocument {
         // just below) makes the check trivially true and remaps every object,
         // orphaning entity->object links like Underlay/RasterImage definitions.
         let non_object_used = used_handles.clone();
+        #[expect(clippy::iter_over_hash_type, reason = "fills a set")]
         for (h, _) in &self.objects {
             let v = h.value();
             if v > 0 {
@@ -6374,6 +6396,7 @@ impl CadDocument {
             };
 
             // Update dictionary entry values that reference remapped handles
+            #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
             for (_, obj) in self.objects.iter_mut() {
                 match obj {
                     ObjectType::Dictionary(d) => {
@@ -6863,24 +6886,30 @@ impl CadDocument {
                     self.reactors_by_handle.insert(*new_handle, values);
                 }
             }
+            #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
             for value in self.block_visibility_params.values_mut() {
                 value.visit_handles_mut(&mut remap_object_handle);
             }
+            #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
             for value in self.fields.values_mut() {
                 remap_object_handle(&mut value.owner);
                 for handle in &mut value.objects {
                     remap_object_handle(handle);
                 }
             }
+            #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
             for value in self.context_scales.values_mut() {
                 remap_object_handle(value);
             }
+            #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
             for value in self.block_representations.values_mut() {
                 remap_object_handle(value);
             }
+            #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
             for value in self.xdic_by_handle.values_mut() {
                 remap_object_handle(value);
             }
+            #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
             for values in self.reactors_by_handle.values_mut() {
                 for handle in values {
                     remap_object_handle(handle);

@@ -42,8 +42,8 @@ fn decode_container(bytes: &[u8]) -> Result<RgbaImage, &'static str> {
     };
     let reader = image::ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
-        .map_err(|_| reason)?;
-    let image = reader.decode().map_err(|_| reason)?;
+        .map_err(|_image_error| reason)?;
+    let image = reader.decode().map_err(|_image_error| reason)?;
     let rgba = image.into_rgba8();
     Ok(RgbaImage {
         width: rgba.width(),

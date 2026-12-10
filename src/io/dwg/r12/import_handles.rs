@@ -216,6 +216,7 @@ impl ImportHandles {
             };
             layout.handle = target;
             document.objects.insert(target, ObjectType::Layout(layout));
+            #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
             for object in document.objects.values_mut() {
                 if let ObjectType::Dictionary(dict) = object {
                     for (_, value) in &mut dict.entries {

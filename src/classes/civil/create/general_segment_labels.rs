@@ -328,7 +328,7 @@ fn target_segments(doc: &CadDocument, target: Handle) -> Option<Vec<f64>> {
 /// the DIST form's do).
 fn target_figure_points(doc: &CadDocument, target: Handle) -> Option<Vec<(Vector2, f64)>> {
     if arch_of(doc, target).as_deref() == Some("AECC_SVFIGURE") {
-        for o in doc.objects.values() {
+        for (_, o) in crate::document::in_key_order(&doc.objects) {
             let crate::objects::ObjectType::Arch(a) = o else { continue };
             let Some(cache) = a.svfigure_curve_cache() else { continue };
             if cache.figure == target.value() {

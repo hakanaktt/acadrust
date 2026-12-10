@@ -199,6 +199,7 @@ fn hand_built_body() -> SatDocument {
     }
     // Partner-link the two coedges of every edge (exactly two: the
     // tetrahedron is closed).
+    #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
     for co in edge_of.values() {
         let mine: Vec<i32> = ring_coedges
             .iter()

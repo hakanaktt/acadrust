@@ -5,6 +5,7 @@ use crate::{objects::ObjectType, CadDocument};
 /// settings. Printer selection depends on the importing application profile
 /// and deliberately remains outside the native decoder.
 pub(super) fn apply_defaults(document: &mut CadDocument) {
+    #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
     for object in document.objects.values_mut() {
         let ObjectType::Layout(layout) = object else {
             continue;
@@ -35,6 +36,7 @@ mod tests {
 
     fn assert_imported_layout_settings(document: &CadDocument) {
         let mut names = Vec::new();
+        #[expect(clippy::iter_over_hash_type, reason = "the names are sorted below")]
         for object in document.objects.values() {
             let ObjectType::Layout(layout) = object else {
                 continue;

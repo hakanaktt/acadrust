@@ -168,6 +168,7 @@ pub fn parse_collada<R: BufRead>(reader: R) -> Result<ColladaScene> {
     }
 
     // Resolve material → effect → diffuse colour
+    #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
     for (mat_id, mat) in &mut scene.materials {
         if let Some(effect_url) = material_to_effect.get(mat_id) {
             let effect_id = effect_url.strip_prefix('#').unwrap_or(effect_url);
@@ -209,8 +210,8 @@ fn parse_geometry<R: BufRead>(
         triangles: Vec::new(),
     };
 
-    // Source arrays keyed by id (e.g. "mesh-positions-array")
-    let mut sources: HashMap<String, Vec<f64>> = HashMap::new();
+    // Source arrays keyed by id (e.g. "mesh-positions-array"), in file order
+    let mut sources: indexmap::IndexMap<String, Vec<f64>> = indexmap::IndexMap::new();
     // <vertices> element maps its id to a source id
     let mut vertices_source: Option<(String, String)> = None;
 
@@ -270,7 +271,7 @@ fn parse_geometry<R: BufRead>(
             geom.vertices = floats.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();
         }
     } else {
-        // Fallback: look for a source with "position" in the name
+        // Fallback: the first source with "position" in the name
         for (sid, floats) in &sources {
             if sid.to_lowercase().contains("position") {
                 geom.vertices = floats.chunks_exact(3).map(|c| [c[0], c[1], c[2]]).collect();

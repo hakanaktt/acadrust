@@ -39,6 +39,8 @@
 //!         <part>#<handle>          one node per solid
 //!     drawer | door                parts that move (isFixed false / followDoor)
 //!       ...
+#![expect(clippy::print_stdout, reason = "a command-line program")]
+
 use acadrust::io::export::gltf::{
     assemble_glb, export_document_by_entity, gltf_translation, AssemblyNode, GlbOptions,
 };
