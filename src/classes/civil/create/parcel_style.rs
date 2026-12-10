@@ -262,10 +262,12 @@ fn write_style(doc: &mut CadDocument, style: Handle, settings: &ParcelStyleSetti
     // Two texts per component end the texts; a hatch component names its
     // pattern in the one that is not empty, the first when both are
     // (measured: the plan fill in the first, the model fill in the second).
-    let texts = strings.len().checked_sub(2 * flat.len()).ok_or_else(bad)?;
+    // Checked only when a pattern is written, so a style with no hatch
+    // pattern saves as before.
+    let texts = strings.len().checked_sub(2 * flat.len());
     for (k, (_, hatch)) in flat.iter().enumerate() {
         if let Some(h) = hatch.as_ref().filter(|h| !h.pattern.is_empty()) {
-            let at = texts + 2 * k;
+            let at = texts.ok_or_else(bad)? + 2 * k;
             let slot = if strings[at].is_empty() && !strings[at + 1].is_empty() { at + 1 } else { at };
             strings[slot] = h.pattern.clone();
         }
