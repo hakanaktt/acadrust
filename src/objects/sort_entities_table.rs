@@ -128,6 +128,64 @@ impl SortEntitiesTable {
         }
     }
 
+    /// The table that the groups of one SORTENTSTABLE object describe.
+    pub(crate) fn from_dxf_codes(codes: &[(i32, String)]) -> Self {
+        let mut set = SortEntitiesTable::new();
+        let mut entity_handle: Option<Handle> = None;
+        let mut in_group = false;
+        let mut in_table = false;
+        for (code, value) in codes {
+            match *code {
+                102 => in_group = value.trim().starts_with('{'),
+                100 => in_table = value.trim() == Self::SUBCLASS_MARKER,
+                // The owner dictionary precedes the subclass marker; the 330
+                // inside AcDbSortentsTable is the block record.
+                330 if !in_group && !in_table => {
+                    if let Ok(h) = u64::from_str_radix(value.trim(), 16) {
+                        set.owner_handle = Handle::new(h);
+                    }
+                }
+                5 => {
+                    if let Ok(h) = u64::from_str_radix(value, 16) {
+                        if set.handle.is_null() {
+                            set.handle = Handle::new(h);
+                        } else if let Some(eh) = entity_handle.take() {
+                            set.add_entry(eh, Handle::new(h));
+                        }
+                    }
+                }
+                330 if in_table => {
+                    if let Ok(h) = u64::from_str_radix(value, 16) {
+                        set.block_owner_handle = Handle::new(h);
+                    }
+                }
+                331 => {
+                    if let Ok(h) = u64::from_str_radix(value, 16) {
+                        entity_handle = Some(Handle::new(h));
+                    }
+                }
+                _ => {}
+            }
+        }
+        set
+    }
+
+    /// Whether `raw_dxf_codes` still describe this table: the same handles
+    /// and the same key for every entry.
+    pub(crate) fn raw_dxf_is_current(&self) -> bool {
+        self.raw_dxf_codes.as_ref().is_some_and(|codes| {
+            let read = Self::from_dxf_codes(codes);
+            read.handle == self.handle
+                && read.owner_handle == self.owner_handle
+                && read.block_owner_handle == self.block_owner_handle
+                && read.entries.len() == self.entries.len()
+                && read
+                    .entries
+                    .iter()
+                    .all(|e| self.get_sort_handle(e.entity_handle) == Some(e.sort_handle))
+        })
+    }
+
     /// Returns the number of entries in the table.
     pub fn len(&self) -> usize {
         self.entries.len()

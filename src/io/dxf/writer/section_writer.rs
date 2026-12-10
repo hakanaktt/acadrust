@@ -9261,7 +9261,8 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     /// Write SortEntitiesTable object
     fn write_sort_entities_table(&mut self, table: &SortEntitiesTable) -> Result<()> {
         self.writer.write_string(0, "SORTENTSTABLE")?;
-        if table.raw_dxf_version == Some(self.dxf_version) {
+        // The groups the table was read with stand for it only until it is edited.
+        if table.raw_dxf_version == Some(self.dxf_version) && table.raw_dxf_is_current() {
             if let Some(raw_dxf_codes) = &table.raw_dxf_codes {
                 for (code, value) in raw_dxf_codes {
                     self.writer.write_string(*code, value)?;

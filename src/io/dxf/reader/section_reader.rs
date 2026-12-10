@@ -22446,11 +22446,7 @@ impl<'a> SectionReader<'a> {
         &mut self,
         version: crate::types::DxfVersion,
     ) -> Result<Option<SortEntitiesTable>> {
-        let mut set = SortEntitiesTable::new();
-        let mut entity_handle: Option<Handle> = None;
         let mut raw_dxf_codes = Vec::new();
-        let mut in_group = false;
-        let mut in_table = false;
 
         while let Some(pair) = self.reader.read_pair()? {
             if pair.code == 0 {
@@ -22458,39 +22454,9 @@ impl<'a> SectionReader<'a> {
                 break;
             }
             raw_dxf_codes.push((pair.code, pair.value_string.clone()));
-            match pair.code {
-                102 => in_group = pair.value_string.trim().starts_with('{'),
-                100 => in_table = pair.value_string.trim() == "AcDbSortentsTable",
-                // The owner dictionary precedes the subclass marker; the 330
-                // inside AcDbSortentsTable is the block record.
-                330 if !in_group && !in_table => {
-                    if let Ok(h) = u64::from_str_radix(pair.value_string.trim(), 16) {
-                        set.owner_handle = Handle::new(h);
-                    }
-                }
-                5 => {
-                    if let Ok(h) = u64::from_str_radix(&pair.value_string, 16) {
-                        if set.handle.is_null() {
-                            set.handle = Handle::new(h);
-                        } else if let Some(eh) = entity_handle.take() {
-                            set.add_entry(eh, Handle::new(h));
-                        }
-                    }
-                }
-                330 if in_table => {
-                    if let Ok(h) = u64::from_str_radix(&pair.value_string, 16) {
-                        set.block_owner_handle = Handle::new(h);
-                    }
-                }
-                331 => {
-                    if let Ok(h) = u64::from_str_radix(&pair.value_string, 16) {
-                        entity_handle = Some(Handle::new(h));
-                    }
-                }
-                _ => {}
-            }
         }
 
+        let mut set = SortEntitiesTable::from_dxf_codes(&raw_dxf_codes);
         set.raw_dxf_codes = Some(raw_dxf_codes);
         set.raw_dxf_version = Some(version);
         Ok(Some(set))
