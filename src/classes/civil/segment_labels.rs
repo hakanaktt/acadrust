@@ -697,7 +697,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::too_many_lines)]
     fn reads_the_figure_target_form() {
         // the 2026-12-02 figure-target map: the same head and state
         // word, then a 961-bit post-state body — the anchor point in the

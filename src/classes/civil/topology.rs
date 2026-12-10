@@ -289,7 +289,7 @@ fn node_list(data: &[u8], pos: usize, end: usize) -> Option<(Vec<(i32, Vector2, 
 /// keeps its second word below its first). No record
 /// satisfies two rules, so the branch is total and no second parse is
 /// ever tried; the slots themselves decode by the shared grammar.
-#[allow(clippy::type_complexity)]
+#[expect(clippy::type_complexity, reason = "a tuple of results that its callers destructure at once")]
 fn edges(data: &[u8], pos: usize, end: usize, nodes: &[(i32, Vector2, f64)]) -> Option<(Vec<Vec<TopologyVertex>>, Vec<i32>, Vec<i32>, usize, Vec<usize>)> {
     let mut bits = Bits::new(data, pos, end);
     let first = bits.bit_long()?;
@@ -406,7 +406,7 @@ fn edge_body(bits: &mut Bits, nodes: &[(i32, Vector2, f64)]) -> Option<(Vec<Topo
 /// BL id, BL flags, BL loops, per loop {BL entry node, BL entry index}}`;
 /// the ids in list order, the outside face's (id 1) flags and entries, and
 /// the position after the list.
-#[allow(clippy::type_complexity)]
+#[expect(clippy::type_complexity, reason = "a tuple of results that its callers destructure at once")]
 fn face_list(data: &[u8], pos: usize, end: usize) -> Option<(Vec<i32>, i32, Vec<(i32, i32)>, usize)> {
     let mut bits = Bits::new(data, pos, end);
     bits.bit_long()?;
@@ -510,7 +510,6 @@ fn element(data: &[u8], pos: usize, end: usize) -> Option<usize> {
 /// the element and, when the element is a face with a modeler stream, the
 /// body's start bit and its byte length (the stream the SAB reader
 /// consumed, through its end marker).
-#[allow(clippy::type_complexity)]
 fn element_inner(data: &[u8], pos: usize, end: usize) -> Option<(usize, Option<(usize, usize)>)> {
     let mut bits = Bits::new(data, pos, end);
     let id = bits.bit_long()?;

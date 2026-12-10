@@ -382,7 +382,7 @@ fn continuous_irregular_wall_is_one_chain_and_can_move() {
         .iter()
         .map(|point| *point + delta)
         .collect();
-    assert!(set_continuous_wall(&mut doc, &chains[0], &moved, 240.0, 3000.0).is_ok());
+    set_continuous_wall(&mut doc, &chains[0], &moved, 240.0, 3000.0).unwrap();
     let rewritten = continuous_walls(&doc);
     assert_eq!(rewritten.len(), 1);
     assert!((rewritten[0].points[0] - moved[0]).length() < 1.0);
@@ -681,7 +681,7 @@ fn constructors_use_autocad_architecture_layers_unless_one_is_requested() {
     let known = acadrust::classes::arch::door(800.0, 2000.0, Some("a-glaz")).unwrap();
     let glazing = known.layers.get("A-Glaz").unwrap();
     assert_eq!(glazing.color, acadrust::types::Color::from_index(151));
-    assert!(acadrust::classes::arch::window(1000.0, 1000.0, Some("   ")).is_err());
+    acadrust::classes::arch::window(1000.0, 1000.0, Some("   ")).unwrap_err();
 }
 
 #[test]
@@ -930,38 +930,30 @@ fn constructed_aec_styles_match_native_filefiler_body_ends() {
 #[test]
 fn constructor_parameters_are_validated_before_encoding() {
     for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-        assert!(acadrust::classes::arch::door(bad, 2100.0, None).is_err());
-        assert!(acadrust::classes::arch::door(900.0, bad, None).is_err());
-        assert!(acadrust::classes::arch::window(bad, 1500.0, None).is_err());
-        assert!(acadrust::classes::arch::window(1200.0, bad, None).is_err());
-        assert!(
-            acadrust::classes::arch::wall(Vector3::ZERO, Vector3::UNIT_X, bad, 3000.0, None)
-                .is_err()
-        );
-        assert!(
-            acadrust::classes::arch::wall(Vector3::ZERO, Vector3::UNIT_X, 240.0, bad, None)
-                .is_err()
-        );
+        acadrust::classes::arch::door(bad, 2100.0, None).unwrap_err();
+        acadrust::classes::arch::door(900.0, bad, None).unwrap_err();
+        acadrust::classes::arch::window(bad, 1500.0, None).unwrap_err();
+        acadrust::classes::arch::window(1200.0, bad, None).unwrap_err();
+        acadrust::classes::arch::wall(Vector3::ZERO, Vector3::UNIT_X, bad, 3000.0, None).unwrap_err();
+        acadrust::classes::arch::wall(Vector3::ZERO, Vector3::UNIT_X, 240.0, bad, None).unwrap_err();
     }
-    assert!(
-        acadrust::classes::arch::wall(Vector3::ZERO, Vector3::ZERO, 240.0, 3000.0, None).is_err()
-    );
-    assert!(acadrust::classes::arch::wall(
+    acadrust::classes::arch::wall(Vector3::ZERO, Vector3::ZERO, 240.0, 3000.0, None).unwrap_err();
+    acadrust::classes::arch::wall(
         Vector3::ZERO,
         Vector3::new(1.0, 0.0, 1.0),
         240.0,
         3000.0,
         None,
     )
-    .is_err());
-    assert!(acadrust::classes::arch::wall(
+    .unwrap_err();
+    acadrust::classes::arch::wall(
         Vector3::new(f64::NAN, 0.0, 0.0),
         Vector3::UNIT_X,
         240.0,
         3000.0,
         None,
     )
-    .is_err());
+    .unwrap_err();
 }
 
 fn read_first(
@@ -988,7 +980,7 @@ fn deciphered_sizes_match_the_samples_and_can_be_rewritten() {
         assert!((size.width - 1010.0).abs() < 1.0, "{}", size.width);
         assert!((size.height - 2000.0).abs() < 1.0, "{}", size.height);
         let mut graphics = None;
-        assert!(acadrust::classes::arch::set_door(&mut data, &mut graphics, 900.0, 2100.0).is_ok());
+        acadrust::classes::arch::set_door(&mut data, &mut graphics, 900.0, 2100.0).unwrap();
         let updated = acadrust::classes::arch::door_size(&data).unwrap();
         assert!((updated.width - 900.0).abs() < 1.0);
         assert!((updated.height - 2100.0).abs() < 1.0);

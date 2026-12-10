@@ -1,6 +1,6 @@
 //! Export the exact valid stream fixtures used by the Rust regressions.
 
-#[allow(dead_code)]
+#[expect(dead_code, reason = "this example uses only the fixtures, not the tests around them")]
 #[path = "../tests/r12_entity_stream.rs"]
 mod stream_fixtures;
 

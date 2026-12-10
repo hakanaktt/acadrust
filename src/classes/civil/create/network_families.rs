@@ -1,6 +1,5 @@
 //! Gravity part families the writer places besides the null structure
 //! and the 12 inch corrugated metal pipe, from the samples.
-#![allow(clippy::all)]
 
 use super::network::{Family, FamilyBody};
 

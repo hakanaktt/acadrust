@@ -372,14 +372,14 @@ mod tests {
     #[test]
     fn unknown_forms_fail() {
         let v = vars(&[("PID", 18.0)]);
-        assert!(eval("FormatNumber($PID)", &v).is_err());
-        assert!(eval("Round($PID, 0)", &v).is_err());
-        assert!(eval("$WTh + ", &v).is_err());
-        assert!(eval("FormatNumber($PID,0) 1", &v).is_err());
-        assert!(eval("\"open", &v).is_err());
+        eval("FormatNumber($PID)", &v).unwrap_err();
+        eval("Round($PID, 0)", &v).unwrap_err();
+        eval("$WTh + ", &v).unwrap_err();
+        eval("FormatNumber($PID,0) 1", &v).unwrap_err();
+        eval("\"open", &v).unwrap_err();
         // nesting beyond the depth limit refuses instead of overflowing
-        assert!(eval(&format!("{}1{}", "(".repeat(65), ")".repeat(65)), &v).is_err());
-        assert!(eval(&format!("{}1", "-".repeat(65)), &v).is_err());
+        eval(&format!("{}1{}", "(".repeat(65), ")".repeat(65)), &v).unwrap_err();
+        eval(&format!("{}1", "-".repeat(65)), &v).unwrap_err();
         // a depth the limit allows still evaluates (N parens nest the
         // innermost expression at level N + 1)
         assert_eq!(

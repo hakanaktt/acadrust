@@ -568,7 +568,7 @@ mod tests {
         assert!(f.row_by_unique("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1").is_none());
         // A keyed row carries no pick of its own: the choices column
         // refuses, and its choices sit on the column.
-        assert!(r.value("ACMan").is_err());
+        r.value("ACMan").unwrap_err();
         assert_eq!(r.choices("ACMan").unwrap(), &[Value::Number(0.013), Value::Number(0.009)]);
         assert_eq!(r.choices("PID"), None);
     }
@@ -659,37 +659,37 @@ mod tests {
         let r2 = f.row_by_unique("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2").unwrap();
         assert_eq!(r2.value("PID").unwrap(), Value::Number(18.0));
         // an id no `RowUnique` carries
-        assert!(PartFamily::parse(
+        PartFamily::parse(
             r#"<LandPart desc="Part Table" version="1.0">
   <ColumnUnique datatype="string" name="UUID" visible="0"><RowUnique id="r1">aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1</RowUnique></ColumnUnique>
   <Column dataType="float" unit="inch" name="PID" id="C1" visible="1"><Row id="r9">18.0000</Row></Column>
 </LandPart>"#,
         )
-        .is_err());
+        .unwrap_err();
         // an id a column uses twice
-        assert!(PartFamily::parse(
+        PartFamily::parse(
             r#"<LandPart desc="Part Table" version="1.0">
   <ColumnUnique datatype="string" name="UUID" visible="0"><RowUnique id="r1">aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1</RowUnique><RowUnique id="r2">aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2</RowUnique></ColumnUnique>
   <Column dataType="float" unit="inch" name="PID" id="C1" visible="1"><Row id="r1">15.0000</Row><Row id="r1">18.0000</Row></Column>
 </LandPart>"#,
         )
-        .is_err());
+        .unwrap_err();
         // a row a column leaves out
-        assert!(PartFamily::parse(
+        PartFamily::parse(
             r#"<LandPart desc="Part Table" version="1.0">
   <ColumnUnique datatype="string" name="UUID" visible="0"><RowUnique id="r1">aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1</RowUnique><RowUnique id="r2">aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2</RowUnique></ColumnUnique>
   <Column dataType="float" unit="inch" name="PID" id="C1" visible="1"><Row id="r1">15.0000</Row></Column>
 </LandPart>"#,
         )
-        .is_err());
+        .unwrap_err();
         // a `RowUnique` id used twice
-        assert!(PartFamily::parse(
+        PartFamily::parse(
             r#"<LandPart desc="Part Table" version="1.0">
   <ColumnUnique datatype="string" name="UUID" visible="0"><RowUnique id="r1">aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1</RowUnique><RowUnique id="r1">aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2</RowUnique></ColumnUnique>
   <Column dataType="float" unit="inch" name="PID" id="C1" visible="1"><Row id="r1">15.0000</Row></Column>
 </LandPart>"#,
         )
-        .is_err());
+        .unwrap_err();
     }
 
     /// Calculated columns that name each other resolve through the chain
@@ -706,16 +706,16 @@ mod tests {
         )
         .unwrap();
         let r = f.row_by_unique("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1").unwrap();
-        assert!(r.value("CA").is_err());
-        assert!(r.value("CB").is_err());
+        r.value("CA").unwrap_err();
+        r.value("CB").unwrap_err();
     }
 
     #[test]
     fn unknown_table_forms_fail() {
-        assert!(PartFamily::parse("<NotAPartTable/>").is_err());
-        assert!(PartFamily::parse(r#"<LandPart><Wobble/></LandPart>"#).is_err());
-        assert!(PartFamily::parse(r#"<LandPart><ColumnConst name="X" dataType="float">abc</ColumnConst></LandPart>"#).is_err());
-        assert!(PartFamily::parse(r#"<LandPart><Column name="PID" dataType="float" context="C"><Row id="r0">1.0</Row></Column></LandPart>"#).is_err());
+        PartFamily::parse("<NotAPartTable/>").unwrap_err();
+        PartFamily::parse(r#"<LandPart><Wobble/></LandPart>"#).unwrap_err();
+        PartFamily::parse(r#"<LandPart><ColumnConst name="X" dataType="float">abc</ColumnConst></LandPart>"#).unwrap_err();
+        PartFamily::parse(r#"<LandPart><Column name="PID" dataType="float" context="C"><Row id="r0">1.0</Row></Column></LandPart>"#).unwrap_err();
     }
 }
 

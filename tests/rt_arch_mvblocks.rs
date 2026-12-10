@@ -164,30 +164,30 @@ fn a_reference_outside_the_recorded_grammar_is_refused() {
 
     let mut unknown_definition = real.clone();
     unknown_definition.definition = acadrust::types::Handle::new(0xDEAD);
-    assert!(add_mv_block_ref(&mut doc, &unknown_definition, None).is_err());
+    add_mv_block_ref(&mut doc, &unknown_definition, None).unwrap_err();
 
     let mut unknown_block = real.clone();
     unknown_block.view_blocks[0] = acadrust::types::Handle::new(0xDEAD);
-    assert!(add_mv_block_ref(&mut doc, &unknown_block, None).is_err());
+    add_mv_block_ref(&mut doc, &unknown_block, None).unwrap_err();
 
     let mut wrong_texts = real.clone();
     wrong_texts.texts[1] = "{00000000-0000-0000-0000-000000000000}".into();
-    assert!(add_mv_block_ref(&mut doc, &wrong_texts, None).is_err());
+    add_mv_block_ref(&mut doc, &wrong_texts, None).unwrap_err();
 
     let mut short_body = real.clone();
     short_body.body = acadrust::classes::arch::ClassBody { bytes: vec![0; 4], bits: 32 };
-    assert!(add_mv_block_ref(&mut doc, &short_body, None).is_err());
+    add_mv_block_ref(&mut doc, &short_body, None).unwrap_err();
 
     let mut unknown_block_def = defs[0].clone();
     unknown_block_def.views[0].block = acadrust::types::Handle::new(0xDEAD);
-    assert!(add_mv_block_def(&mut doc, &unknown_block_def).is_err());
+    add_mv_block_def(&mut doc, &unknown_block_def).unwrap_err();
 
     let mut no_views = defs[0].clone();
     no_views.views.clear();
-    assert!(add_mv_block_def(&mut doc, &no_views).is_err());
+    add_mv_block_def(&mut doc, &no_views).unwrap_err();
 
     // The stored records still rebuild after the refusals.
-    assert!(add_mv_block_def(&mut doc, &defs[0]).is_ok());
-    assert!(add_mv_block_ref(&mut doc, real, None).is_ok());
+    add_mv_block_def(&mut doc, &defs[0]).unwrap();
+    add_mv_block_ref(&mut doc, real, None).unwrap();
     let _ = &defs;
 }

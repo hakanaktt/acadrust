@@ -345,7 +345,6 @@ fn align32(size: usize) -> usize {
 }
 
 /// Align a page size to `PAGE_ALIGN_SIZE` (0x20) boundary (u64 variant).
-#[allow(dead_code)]
 fn get_aligned_page_size(page_size: u64) -> u64 {
     (page_size + PAGE_ALIGN_SIZE as u64 - 1) & !(PAGE_ALIGN_SIZE as u64 - 1)
 }
@@ -353,7 +352,6 @@ fn get_aligned_page_size(page_size: u64) -> u64 {
 /// Calculate the system page size from uncompressed data size (spec §5.3.1).
 ///
 /// The encoded data must fit at least twice in the page, with RS overhead.
-#[allow(dead_code)]
 fn get_system_page_size(data_size: u64) -> u64 {
     // Align to CRC block size
     let aligned = (data_size + CRC_BLOCK_SIZE as u64 - 1) & !(CRC_BLOCK_SIZE as u64 - 1);
@@ -1332,7 +1330,7 @@ struct SystemPageResult {
     /// Page ID assigned to this system page.
     page_id: i64,
     /// Absolute file offset where the page was written.
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "recorded for each written page, not read back yet")]
     offset: u64,
     /// Compressed size of the data.
     compressed_size: u64,

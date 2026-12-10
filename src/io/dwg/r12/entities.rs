@@ -2270,7 +2270,7 @@ mod tests {
     #[test]
     fn malformed_entity_frames_are_rejected() {
         let tables = tables();
-        assert!(decode_entities(&[1, 0, 5, 0, 0], &tables, 0, "ANSI_1252").is_err());
+        decode_entities(&[1, 0, 5, 0, 0], &tables, 0, "ANSI_1252").unwrap_err();
 
         let mut line = record("LINE");
         point(&mut line, 10, 0., 0., 0.);
@@ -2278,7 +2278,7 @@ mod tests {
         let mut encoded = encode_entities(&[line], &tables, 0, "ANSI_1252").unwrap();
         encoded[2] = 0xff;
         encoded[3] = 0xff;
-        assert!(decode_entities(&encoded, &tables, 0, "ANSI_1252").is_err());
+        decode_entities(&encoded, &tables, 0, "ANSI_1252").unwrap_err();
     }
 
     #[test]

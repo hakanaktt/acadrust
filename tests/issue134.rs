@@ -236,9 +236,7 @@ fn broken_common_metadata_and_wrong_handles_still_fail_strict_reads() {
             let (source, healthy, auxiliary, ..) =
                 auxiliary_fixture(DxfVersion::AC1032, name, 540, bad_common, wrong_identity);
             let bytes = DwgWriter::write_to_vec(&source).unwrap();
-            assert!(DwgReader::from_stream(Cursor::new(bytes.clone()))
-                .read()
-                .is_err());
+            DwgReader::from_stream(Cursor::new(bytes.clone())).read().unwrap_err();
             let recovered =
                 DwgReader::from_stream_with_options(Cursor::new(bytes), DwgReadOptions::failsafe())
                     .read_with_stats()

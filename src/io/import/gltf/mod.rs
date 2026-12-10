@@ -837,7 +837,7 @@ mod tests {
     fn test_glb_magic() {
         let importer = GltfImporter::from_bytes(b"not glb".to_vec());
         // Should parse as gltf text — will fail JSON parse
-        assert!(importer.import().is_err());
+        importer.import().unwrap_err();
     }
 
     #[test]

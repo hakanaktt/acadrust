@@ -225,7 +225,7 @@
 //! R13 or later. Compatibility results describe tested fixtures and CAD-engine
 //! audits rather than a guarantee for every possible drawing.
 
-#![allow(missing_docs)]
+#![expect(missing_docs, reason = "many public items have no doc comment yet")]
 #![warn(rustdoc::missing_crate_level_docs)]
 
 pub mod classes;

@@ -45,8 +45,8 @@ fn rename_layer_rejections_leave_document_unchanged() {
     line.common.layer = "First".to_string();
     let entity_handle = document.add_entity(EntityType::Line(line)).unwrap();
 
-    assert!(document.rename_layer("First", "Second").is_err());
-    assert!(document.rename_layer("0", "Zero").is_err());
+    document.rename_layer("First", "Second").unwrap_err();
+    document.rename_layer("0", "Zero").unwrap_err();
 
     assert!(document.layers.contains("First"));
     assert!(document.layers.contains("Second"));

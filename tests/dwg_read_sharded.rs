@@ -162,7 +162,7 @@ fn an_error_from_the_callback_stops_the_read() {
         calls += 1;
         Err(DxfError::Parse("stop".into()))
     });
-    assert!(result.is_err());
+    result.unwrap_err();
     assert_eq!(calls, 1);
 }
 
@@ -240,6 +240,6 @@ fn an_error_from_the_callback_stops_a_parallel_read() {
                 Ok(())
             }
         });
-    assert!(result.is_err());
+    result.unwrap_err();
     assert_eq!(calls, 2);
 }

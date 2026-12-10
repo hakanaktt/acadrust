@@ -563,7 +563,7 @@ mod tests {
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1032;
         let made = add_grading_group_tree(&mut doc).unwrap();
-        assert!(add_grading_group_tree(&mut doc).is_err());
+        add_grading_group_tree(&mut doc).unwrap_err();
         let record = tree(&doc).unwrap();
         assert_eq!(record.handle, made);
         assert_eq!(record.cpp_class_name, "AeccDbGradingGroup");
@@ -673,7 +673,7 @@ mod tests {
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1032;
         let first = add_grading_group_named(&mut doc, "PARITY-GGW-01").unwrap();
-        assert!(add_grading_group_named(&mut doc, "").is_err());
+        add_grading_group_named(&mut doc, "").unwrap_err();
         let second = add_grading_group_named(&mut doc, "PARITY-GGW-02").unwrap();
         let tree = crate::classes::civil::create::support::root_node(&doc, 259).unwrap();
         // The tree lists both groups under their name tags.
@@ -901,8 +901,8 @@ mod tests {
         let g1 = fresh_grading(&mut doc, site.value(), 9, [1, 1, 1], [4233.012378452553, 3646.866181775694, 650.6339697023699]);
         let g2 = fresh_grading(&mut doc, site.value(), 7, [1, 2, 3], [-20724.794727978413, 29050.012791655812, 83.33333333333333]);
         let made = add_grading_group_with_members(&mut doc, "PARITY-GGM-01", &[g1, g2]).unwrap();
-        assert!(add_grading_group_with_members(&mut doc, "PARITY-GGM-02", &[]).is_err());
-        assert!(add_grading_group_with_members(&mut doc, "PARITY-GGM-02", &[g1, g1]).is_err());
+        add_grading_group_with_members(&mut doc, "PARITY-GGM-02", &[]).unwrap_err();
+        add_grading_group_with_members(&mut doc, "PARITY-GGM-02", &[g1, g1]).unwrap_err();
         // The record decodes with its name, tag, parcel and members; all
         // three references are soft pointers, no terminator — the
         // capture's stream.
@@ -1046,7 +1046,7 @@ mod tests {
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1032;
         let made = add_grading_criteria_set(&mut doc, "Standard Set").unwrap();
-        assert!(add_grading_criteria_set(&mut doc, "Other").is_err());
+        add_grading_criteria_set(&mut doc, "Other").unwrap_err();
         let records = criteria_records(&doc);
         assert_eq!(records.len(), 2);
         let root = crate::classes::civil::create::support::root(&doc).unwrap();

@@ -882,7 +882,7 @@ const _: fn(&ViewportStatusFlags) = |v| {
 };
 
 #[cfg(test)]
-#[allow(clippy::field_reassign_with_default)] // Independently mutate one carrier per case.
+#[expect(clippy::field_reassign_with_default, reason = "each case mutates one field of a default value on its own")]
 mod slot_tests {
     use super::*;
     #[test]
@@ -994,7 +994,6 @@ mod slot_tests {
 }
 
 #[cfg(test)]
-#[allow(clippy::field_reassign_with_default)] // Independently mutate one carrier per case.
 mod refusal_tests {
     use super::*;
     #[test]
@@ -1052,7 +1051,7 @@ mod refusal_tests {
 }
 
 #[cfg(test)]
-#[allow(clippy::field_reassign_with_default)] // Independently mutate one carrier per case.
+#[expect(clippy::field_reassign_with_default, reason = "each case mutates one field of a default value on its own")]
 mod positive_tests {
     use super::*;
     #[test]
@@ -1156,7 +1155,7 @@ mod positive_tests {
 }
 
 #[cfg(test)]
-#[allow(clippy::field_reassign_with_default)]
+#[expect(clippy::field_reassign_with_default, reason = "each case mutates one field of a default value on its own")]
 mod remaining_slot_tests {
     use super::*;
     #[test]

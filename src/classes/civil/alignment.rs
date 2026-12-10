@@ -377,7 +377,7 @@ fn gauss(f: impl Fn(f64) -> f64, a: f64, b: f64) -> f64 {
 
 /// A spiral given as a tangent offset `y(x)` from the tangent at its
 /// zero-curvature end: its `X`, `y` and the slope `y'`.
-#[allow(clippy::type_complexity)]
+#[expect(clippy::type_complexity, reason = "a tuple of results that its callers destructure at once")]
 fn offset_curve(shape: SpiralShape, length: f64, r: f64) -> (f64, Box<dyn Fn(f64) -> f64>, Box<dyn Fn(f64) -> f64>) {
     // The value halving `[lo, hi]` finds where `f` rises through zero.
     let halve = |f: &dyn Fn(f64) -> f64, mut lo: f64, mut hi: f64| {
@@ -4245,7 +4245,7 @@ fn end_of(state: State, parts: &[(f64, f64, f64)]) -> State {
 }
 
 /// Points of an offset alignment's spiral and its end state.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one argument per parameter of the geometry it computes")]
 fn parallel_spiral(
     point: Vector2,
     d: Vector2,

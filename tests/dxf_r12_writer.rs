@@ -260,5 +260,5 @@ fn binary_r12_is_rejected() {
     let result = DxfWriter::new_binary(&doc)
         .with_version(DxfVersion::AC1009)
         .write_to_vec();
-    assert!(result.is_err());
+    result.unwrap_err();
 }

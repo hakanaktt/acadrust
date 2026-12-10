@@ -142,11 +142,9 @@ fn second_table_and_record_share_the_entity() {
 #[test]
 fn duplicate_table_and_mismatched_values_are_refused() {
     let (mut document, line) = drawing("hello");
-    assert!(document.add_object_data_table(&table()).is_err());
+    document.add_object_data_table(&table()).unwrap_err();
     let table = document.object_data_tables()[0].0;
-    assert!(document
-        .attach_object_data(line, table, &[ObjectDataValue::Integer(1)])
-        .is_err());
+    document.attach_object_data(line, table, &[ObjectDataValue::Integer(1)]).unwrap_err();
 }
 
 /// A descriptor this crate can't read as a table still round-trips.

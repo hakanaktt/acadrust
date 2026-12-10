@@ -322,6 +322,6 @@ mod tests {
         assert_eq!(key_lower.len(), 7);
 
         // Wrong password must fail
-        assert!(sec.derive_key("wrong_password").is_err());
+        sec.derive_key("wrong_password").unwrap_err();
     }
 }

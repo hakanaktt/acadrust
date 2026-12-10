@@ -1037,10 +1037,10 @@ mod tests {
         let (size, mut bytes) =
             encode_table("APPID", &[appid], &table, &HashMap::new(), "ANSI_1252").unwrap();
         bytes[1] ^= 1;
-        assert!(decode_table("APPID", &bytes, size, 1, &table, "ANSI_1252").is_err());
+        decode_table("APPID", &bytes, size, 1, &table, "ANSI_1252").unwrap_err();
         let long_name = "A".repeat(33);
         let long = record("APPID", &[(2, &long_name)]);
-        assert!(encode_table("APPID", &[long], &table, &HashMap::new(), "ANSI_1252").is_err());
+        encode_table("APPID", &[long], &table, &HashMap::new(), "ANSI_1252").unwrap_err();
         let named = record("APPID", &[(2, "\u{130}SLEM")]);
         let (size, bytes) = encode_table(
             "APPID",
@@ -1074,6 +1074,6 @@ mod tests {
         file.extend(&payload);
         file.extend(TABLE_END[7]);
         file[locators[7].address as usize - 16] ^= 1;
-        assert!(decode_tables(&file, &locators, "ANSI_1252").is_err());
+        decode_tables(&file, &locators, "ANSI_1252").unwrap_err();
     }
 }

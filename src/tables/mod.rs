@@ -354,7 +354,7 @@ mod tests {
             name: "Test".to_string(),
         };
 
-        assert!(table.add(entry).is_ok());
+        table.add(entry).unwrap();
         assert!(table.contains("Test"));
         assert!(table.contains("test")); // Case-insensitive
         assert_eq!(table.len(), 1);
@@ -372,7 +372,7 @@ mod tests {
             name: "test".to_string(), // Same name, different case
         };
 
-        assert!(table.add(entry1).is_ok());
+        table.add(entry1).unwrap();
         assert!(table.add(entry2).is_err()); // Should fail
     }
 

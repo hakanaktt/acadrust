@@ -144,13 +144,13 @@ mod tests {
         for at in [22, central + 24] {
             z[at..at + 4].copy_from_slice(&10u32.to_le_bytes());
         }
-        assert!(super::read(&z).is_err());
+        super::read(&z).unwrap_err();
         // A header claiming more than a part may hold is refused before
         // anything is reserved.
         let mut z = super::write(&[("b".to_string(), b"x".to_vec())]).unwrap();
         let central = z.windows(4).rposition(|w| w == [0x50, 0x4B, 0x01, 0x02]).unwrap();
         z[central + 24..central + 28].copy_from_slice(&u32::MAX.to_le_bytes());
-        assert!(super::read(&z).is_err());
+        super::read(&z).unwrap_err();
     }
 
     #[test]

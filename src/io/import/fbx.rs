@@ -1221,6 +1221,6 @@ Connections: {
         data.push(1); // name_len
         data.push(b'A'); // name
         let res = parse_binary_fbx(&data);
-        assert!(res.is_err());
+        res.unwrap_err();
     }
 }

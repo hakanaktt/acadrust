@@ -267,7 +267,7 @@ pub fn add_point_choice_property(doc: &mut CadDocument, classification: &str, na
     add_property(doc, classification, name, description, PropertyValue::Choice(default), use_default, None, &choices)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "the shared body of several public functions, which pass their arguments through")]
 fn add_property(
     doc: &mut CadDocument,
     classification: &str,

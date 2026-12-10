@@ -147,7 +147,7 @@ fn assert_generated_layout(block_owned: bool) {
                 0,
                 "flags={flags}, annotative={annotative}"
             );
-            assert!(reader.check_error().is_ok());
+            reader.check_error().unwrap();
         }
     }
 }
@@ -264,7 +264,7 @@ fn r2018_frame_reader_accepts_inline_payload_variants() {
             }
             assert_eq!(reader.main_remaining_bits(), 0);
             assert_eq!(reader.handle_remaining_bits(), 0);
-            assert!(reader.check_error().is_ok());
+            reader.check_error().unwrap();
         }
     }
 }

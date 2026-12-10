@@ -361,9 +361,9 @@ mod tests {
 
     #[test]
     fn unknown_manifest_forms_fail() {
-        assert!(Catalog::parse("<NotACatalog/>", Path::new("x")).is_err());
-        assert!(Catalog::parse(r#"<pXML id="i" name="n"><Wobble/></pXML>"#, Path::new("x")).is_err());
-        assert!(Catalog::parse(r#"<pXML name="n"></pXML>"#, Path::new("x")).is_err());
-        assert!(Catalog::parse(r#"<pXML id="i" name="n"><Chapter><Part name="p"/></Chapter></pXML>"#, Path::new("x")).is_err());
+        Catalog::parse("<NotACatalog/>", Path::new("x")).unwrap_err();
+        Catalog::parse(r#"<pXML id="i" name="n"><Wobble/></pXML>"#, Path::new("x")).unwrap_err();
+        Catalog::parse(r#"<pXML name="n"></pXML>"#, Path::new("x")).unwrap_err();
+        Catalog::parse(r#"<pXML id="i" name="n"><Chapter><Part name="p"/></Chapter></pXML>"#, Path::new("x")).unwrap_err();
     }
 }

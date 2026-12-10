@@ -303,7 +303,7 @@ fn reorder_tables() -> [[u8; 32]; 32] {
 /// For 32-byte chunks: reverses the 4 groups of 8 bytes.
 /// For sub-32 chunks: uses the pre-computed inverse permutation table.
 #[cfg(test)]
-#[allow(dead_code)]
+#[expect(dead_code, reason = "the inverse of the reader's 32-byte reordering, which no test calls yet")]
 fn reorder_literal_block(src: &[u8], dst: &mut [u8], tables: &[[u8; 32]; 32]) {
     let mut offset = 0;
     let len = src.len();
@@ -557,7 +557,7 @@ fn verify_decode_match(bytes: &[u8]) -> (u32, u32, u32) {
             offset = bytes[si as usize] as u32;
             si += 1;
             op = bytes[si as usize] as u32;
-            #[allow(unused_assignments)]
+            #[expect(unused_assignments, reason = "keeps the cursor in step with the bytes read, as in the other arms")]
             {
                 si += 1;
             }
@@ -569,7 +569,7 @@ fn verify_decode_match(bytes: &[u8]) -> (u32, u32, u32) {
             offset = bytes[si as usize] as u32;
             si += 1;
             op = bytes[si as usize] as u32;
-            #[allow(unused_assignments)]
+            #[expect(unused_assignments, reason = "keeps the cursor in step with the bytes read, as in the other arms")]
             {
                 si += 1;
             }
@@ -583,7 +583,7 @@ fn verify_decode_match(bytes: &[u8]) -> (u32, u32, u32) {
             length = op & 7;
             if (op & 8) == 0 {
                 op = bytes[si as usize] as u32;
-                #[allow(unused_assignments)]
+                #[expect(unused_assignments, reason = "keeps the cursor in step with the bytes read, as in the other arms")]
                 {
                     si += 1;
                 }
@@ -593,7 +593,7 @@ fn verify_decode_match(bytes: &[u8]) -> (u32, u32, u32) {
                 length = ((bytes[si as usize] as u32) << 3) + length;
                 si += 1;
                 op = bytes[si as usize] as u32;
-                #[allow(unused_assignments)]
+                #[expect(unused_assignments, reason = "keeps the cursor in step with the bytes read, as in the other arms")]
                 {
                     si += 1;
                 }
@@ -604,7 +604,7 @@ fn verify_decode_match(bytes: &[u8]) -> (u32, u32, u32) {
             length = op >> 4;
             offset = op & 0x0F;
             op = bytes[si as usize] as u32;
-            #[allow(unused_assignments)]
+            #[expect(unused_assignments, reason = "keeps the cursor in step with the bytes read, as in the other arms")]
             {
                 si += 1;
             }

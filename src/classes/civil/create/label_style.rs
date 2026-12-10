@@ -486,7 +486,7 @@ mod tests {
         assert_eq!(back.components.len(), 3);
         assert_eq!((back.components[0].height, back.components[0].contents.as_str()), (Some(0.25), "N <[16797697(2803|2817)]>"));
         assert_eq!((back.components[1].x_offset, back.components[1].text_color), (0.1, Some(Color::ByBlock)));
-        assert!(add_point_label_style(&mut doc, "ls1", |_| {}).is_err());
+        add_point_label_style(&mut doc, "ls1", |_| {}).unwrap_err();
     }
 
     /// A copy without the last text component and with two new ones lists
@@ -511,7 +511,7 @@ mod tests {
         assert_eq!((back.components[2].name.as_deref(), back.components[2].contents.as_str(), back.components[2].anchor_point), (Some("A1"), "Extra", -4));
         let fields = object(&doc, h).unwrap().label_fields(true).unwrap().0;
         assert_eq!(fields.entry_count(), 4);
-        assert!(add_point_label_style(&mut doc, "LS3", |s| s.components.push(s.new_text_component("").unwrap())).is_err());
+        add_point_label_style(&mut doc, "LS3", |s| s.components.push(s.new_text_component("").unwrap())).unwrap_err();
     }
 
     /// Line and block components are added after the others (lines under
@@ -533,7 +533,7 @@ mod tests {
         let back = label_style(&doc, h).unwrap();
         assert_eq!((back.lines.len(), back.lines[0].id, back.lines[0].name.as_deref(), back.lines[0].angle), (1, 0x8005_0001, Some("L1"), 0.5));
         assert_eq!(back.blocks.iter().map(|b| (b.id, b.height)).collect::<Vec<_>>(), vec![(0xA71, 0.05), (0xA72, 0.05)]);
-        assert!(add_point_label_style(&mut doc, "LB2", |s| s.lines.push(s.new_line_component(" ").unwrap())).is_err());
+        add_point_label_style(&mut doc, "LB2", |s| s.lines.push(s.new_line_component(" ").unwrap())).unwrap_err();
         let h2 = add_label_style(&mut doc, h, "LB3", |s| {
             s.lines.clear();
             s.blocks.remove(0);
@@ -565,7 +565,7 @@ mod tests {
         assert_eq!((t.id, t.name.as_deref(), t.rotation, t.height, t.align_with_object, t.block), (0x8005_0001, Some("T1"), 0.3, 0.03, false, 0x15));
         let a = &back.arrows[0];
         assert_eq!((a.id, a.name.as_deref(), a.length, a.fixed_length, a.rotation, a.x_offset, a.arrowhead_size), (0x8005_0002, Some("A1"), 0.06, true, 0.2, 0.01, 1.0 / 120.0));
-        assert!(add_point_label_style(&mut doc, "TA2", |s| s.arrows.push(s.new_arrow_component("").unwrap())).is_err());
+        add_point_label_style(&mut doc, "TA2", |s| s.arrows.push(s.new_arrow_component("").unwrap())).unwrap_err();
         let h2 = add_label_style(&mut doc, h, "TA3", |s| s.ticks.clear()).unwrap();
         let back = label_style(&doc, h2).unwrap();
         assert_eq!((back.ticks.len(), back.arrows.len()), (0, 1));
@@ -589,11 +589,10 @@ mod tests {
         assert_eq!((back.iterators[0].text.id, back.iterators[0].text.contents.as_str(), back.iterators[0].text.height), (source.iterators[0].text.id, "Road", Some(0.02)));
         let h2 = add_label_style(&mut doc, h, "IT2", |s| s.iterators.clear()).unwrap();
         assert!(label_style(&doc, h2).unwrap().iterators.is_empty());
-        assert!(add_label_style(&mut doc, h, "IT3", |s| {
+        add_label_style(&mut doc, h, "IT3", |s| {
             let mut i = s.iterators[0].clone();
             i.text.id = 0;
             s.iterators.push(i);
-        })
-        .is_err());
+        }).unwrap_err();
     }
 }

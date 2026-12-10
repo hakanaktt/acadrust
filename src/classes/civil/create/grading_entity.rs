@@ -285,7 +285,7 @@ mod tests {
         assert!(skeleton(&bits, 3, &[1, 2, 3], None, [1, 1, 12]).validate().is_err());
         assert!(skeleton(&bits, 1, &[], None, [1, 1, 12]).validate().is_err());
         assert!(skeleton(&bits, 2, &[1, 2], None, [1, 1, 12]).validate().is_err());
-        assert!(skeleton(&bits, 1, &[1], None, [2, 1, 1]).validate().is_ok());
+        skeleton(&bits, 1, &[1], None, [2, 1, 1]).validate().unwrap();
         assert!(skeleton(&bits, 1, &[1], None, [2, 1, 2]).validate().is_err());
         assert!(skeleton(&bits, 1, &[1], None, [2, 1, 3]).validate().is_err());
         assert!(skeleton(&bits, 1, &[1], None, [3, 1, 1]).validate().is_err());
@@ -300,7 +300,7 @@ mod tests {
             1, &[139], None, [1, 1, 12],
         );
         let made = add_grading_minimal(&mut doc, crate::types::Handle::new(0x78), crate::types::Handle::NULL, &skel, [0.0; 3], None);
-        assert!(made.is_err());
+        made.unwrap_err();
     }
 
     /// The pool head is the recorded census constant: the framing-ok
@@ -311,7 +311,7 @@ mod tests {
     #[test]
     fn pool_head_is_the_recorded_constant() {
         let skel = GradingSkeleton::pool();
-        assert!(skel.validate().is_ok());
+        skel.validate().unwrap();
         assert_eq!(skel.head_bits.len(), 137);
         assert_eq!(&skel.head_bits[..4], POOL_HEAD_PREFIX);
         assert_eq!(&skel.head_bits[132..], POOL_HEAD_SUFFIX);
@@ -389,7 +389,7 @@ mod tests {
         let mut doc = CadDocument::new();
         doc.version = crate::types::DxfVersion::AC1032;
         let made = add_grading_minimal(&mut doc, crate::types::Handle::new(0x78), crate::types::Handle::NULL, &GradingSkeleton::pool(), [0.0; 3], None);
-        assert!(made.is_err());
+        made.unwrap_err();
     }
 
     /// A written grading round-trips, decodes, and its class stream is

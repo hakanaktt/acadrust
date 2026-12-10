@@ -272,7 +272,7 @@ mod tests {
         assert_eq!(l.codes, ["Crown", "ETW", "ETW_Datum", "Crown_Datum", "Top", "Pave", "Datum", "Pave"]);
         let left = layout(&p, PktSide::Left, &[]).unwrap();
         assert_eq!((left.points[1].offset, left.points[1].elevation), (-3.5, -0.07));
-        assert!(layout(&p, PktSide::Right, &[("Nope".into(), PktValue::Double(1.0))]).is_err());
-        assert!(layout(&p, PktSide::Right, &[("Width".into(), PktValue::Text("x".into()))]).is_err());
+        layout(&p, PktSide::Right, &[("Nope".into(), PktValue::Double(1.0))]).unwrap_err();
+        layout(&p, PktSide::Right, &[("Width".into(), PktValue::Text("x".into()))]).unwrap_err();
     }
 }

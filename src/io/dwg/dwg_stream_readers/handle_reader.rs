@@ -275,7 +275,7 @@ mod tests {
         let mut pairs = vec![0xFF; 10];
         pairs.push(0x01); // last handle byte
         pairs.push(0x00); // offset 0
-        assert!(read_handle_map(&section(&pairs)).is_err());
+        read_handle_map(&section(&pairs)).unwrap_err();
     }
 
     #[test]
@@ -283,7 +283,7 @@ mod tests {
         let mut pairs = vec![0x01]; // handle 1
         pairs.extend_from_slice(&[0xFF; 10]);
         pairs.push(0x00); // last offset byte
-        assert!(read_handle_map(&section(&pairs)).is_err());
+        read_handle_map(&section(&pairs)).unwrap_err();
     }
 
     /// The tenth byte sits at a shift of 63, so only its lowest bit fits in
@@ -293,7 +293,7 @@ mod tests {
         let mut pairs = vec![0xFF; 9];
         pairs.push(0x02);
         pairs.push(0x00);
-        assert!(read_handle_map(&section(&pairs)).is_err());
+        read_handle_map(&section(&pairs)).unwrap_err();
     }
 
     #[test]
@@ -301,7 +301,7 @@ mod tests {
         let mut pairs = vec![0x01];
         pairs.extend_from_slice(&[0xFF; 9]);
         pairs.push(0x02); // final offset byte, value 2, positive
-        assert!(read_handle_map(&section(&pairs)).is_err());
+        read_handle_map(&section(&pairs)).unwrap_err();
     }
 
     /// Continuation bytes with no bits in them still may not run past bit 63.
@@ -310,7 +310,7 @@ mod tests {
         let mut pairs = vec![0x80; 10];
         pairs.push(0x00);
         pairs.push(0x00);
-        assert!(read_handle_map(&section(&pairs)).is_err());
+        read_handle_map(&section(&pairs)).unwrap_err();
     }
 
     /// Guard: the widest handle that does fit still reads.
@@ -362,6 +362,6 @@ mod tests {
     fn a_positive_offset_of_two_to_the_63_is_an_error() {
         let mut bytes = vec![0x80; 9];
         bytes.push(0x01);
-        assert!(read_smc(&bytes).is_err());
+        read_smc(&bytes).unwrap_err();
     }
 }

@@ -494,14 +494,14 @@ mod tests {
     #[test]
     fn rejects_bad_inputs() {
         let (mut doc, g, s) = setup();
-        assert!(add_mass_haul_line(&mut doc, g, s, "", 500.0, &curve(), GUID, None).is_err());
-        assert!(add_mass_haul_line(&mut doc, g, s, "M", 500.0, &[(0.0, 0.0)], GUID, None).is_err());
-        assert!(add_mass_haul_line(&mut doc, g, s, "M", 500.0, &[(0.0, 0.0), (0.0, 1.0)], GUID, None).is_err());
-        assert!(add_mass_haul_line(&mut doc, g, s, "M", -1.0, &curve(), GUID, None).is_err());
-        assert!(add_mass_haul_line(&mut doc, g, s, "M", 500.0, &[(0.0, 0.0), (f64::NAN, 1.0)], GUID, None).is_err());
-        assert!(add_mass_haul_line(&mut doc, Handle::new(0xdead), s, "M", 500.0, &curve(), GUID, None).is_err());
-        assert!(add_mass_haul_line(&mut doc, g, g, "M", 500.0, &curve(), GUID, None).is_err());
-        assert!(add_mass_haul_line(&mut doc, g, s, "M", 500.0, &curve(), GUID, Some("nope")).is_err());
+        add_mass_haul_line(&mut doc, g, s, "", 500.0, &curve(), GUID, None).unwrap_err();
+        add_mass_haul_line(&mut doc, g, s, "M", 500.0, &[(0.0, 0.0)], GUID, None).unwrap_err();
+        add_mass_haul_line(&mut doc, g, s, "M", 500.0, &[(0.0, 0.0), (0.0, 1.0)], GUID, None).unwrap_err();
+        add_mass_haul_line(&mut doc, g, s, "M", -1.0, &curve(), GUID, None).unwrap_err();
+        add_mass_haul_line(&mut doc, g, s, "M", 500.0, &[(0.0, 0.0), (f64::NAN, 1.0)], GUID, None).unwrap_err();
+        add_mass_haul_line(&mut doc, Handle::new(0xdead), s, "M", 500.0, &curve(), GUID, None).unwrap_err();
+        add_mass_haul_line(&mut doc, g, g, "M", 500.0, &curve(), GUID, None).unwrap_err();
+        add_mass_haul_line(&mut doc, g, s, "M", 500.0, &curve(), GUID, Some("nope")).unwrap_err();
     }
 
     // --- The free-haul display's derivable pieces ---

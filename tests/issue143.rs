@@ -67,7 +67,7 @@ fn record_names(doc: &CadDocument, objects: &DwgObjectReader) -> HashMap<Handle,
                 &mut reader,
                 DwgVersion::from_dxf_version(doc.version).unwrap(),
             );
-            assert!(reader.check_error().is_ok());
+            reader.check_error().unwrap();
             (block.handle, data.name)
         })
         .collect()
@@ -86,7 +86,7 @@ fn marker_names(doc: &CadDocument, objects: &DwgObjectReader) -> HashMap<Handle,
                 .unwrap();
             objects.read_common_entity_data(&mut reader, code);
             let name = reader.read_variable_text();
-            assert!(reader.check_error().is_ok());
+            reader.check_error().unwrap();
             (block.handle, name)
         })
         .collect()

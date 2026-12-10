@@ -30,22 +30,22 @@ fn checked_unknown_roundtrip_preserves_future_records() {
 fn checked_framing_requires_exact_complete_stream() {
     let valid = stream(21, &[]);
     for end in 0..valid.len() {
-        assert!(CheckedProxyGraphics::decode_checked(&valid[..end]).is_err());
+        CheckedProxyGraphics::decode_checked(&valid[..end]).unwrap_err();
     }
     let mut trailing = valid.clone();
     trailing.push(0);
-    assert!(CheckedProxyGraphics::decode_checked(&trailing).is_err());
+    CheckedProxyGraphics::decode_checked(&trailing).unwrap_err();
     // Existing permissive API keeps accepting a framed prefix.
     assert!(ProxyGraphics::decode(&trailing).is_some());
     let mut impossible_count = valid;
     impossible_count[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
-    assert!(CheckedProxyGraphics::decode_checked(&impossible_count).is_err());
+    CheckedProxyGraphics::decode_checked(&impossible_count).unwrap_err();
 }
 
 #[test]
 fn checked_known_record_cannot_fall_back_to_unknown() {
     let bytes = stream(36, &[0; 8]);
-    assert!(CheckedProxyGraphics::decode_checked(&bytes).is_err());
+    CheckedProxyGraphics::decode_checked(&bytes).unwrap_err();
     assert!(matches!(
         ProxyGraphics::decode(&bytes).unwrap().records[0],
         ProxyGraphicRecord::Unknown { .. }
@@ -93,17 +93,17 @@ fn checked_alignment_padding_is_not_semantic_string_data() {
 fn known_polyline_count_cannot_escape_its_payload() {
     let mut payload = 2u32.to_le_bytes().to_vec();
     payload.extend_from_slice(&[0; 24]);
-    assert!(CheckedProxyGraphics::decode_checked(&stream(6, &payload)).is_err());
+    CheckedProxyGraphics::decode_checked(&stream(6, &payload)).unwrap_err();
 }
 
 #[test]
 fn trait_values_require_valid_closed_enums_and_finite_scalars() {
     for value in [1u32, 2] {
-        assert!(CheckedProxyGraphics::decode_checked(&stream(20, &value.to_le_bytes())).is_ok());
+        CheckedProxyGraphics::decode_checked(&stream(20, &value.to_le_bytes())).unwrap();
     }
-    assert!(CheckedProxyGraphics::decode_checked(&stream(20, &0u32.to_le_bytes())).is_err());
-    assert!(CheckedProxyGraphics::decode_checked(&stream(24, &f64::NAN.to_le_bytes())).is_err());
-    assert!(CheckedProxyGraphics::decode_checked(&stream(25, &(-3.5f64).to_le_bytes())).is_ok());
+    CheckedProxyGraphics::decode_checked(&stream(20, &0u32.to_le_bytes())).unwrap_err();
+    CheckedProxyGraphics::decode_checked(&stream(24, &f64::NAN.to_le_bytes())).unwrap_err();
+    CheckedProxyGraphics::decode_checked(&stream(25, &(-3.5f64).to_le_bytes())).unwrap();
 }
 
 #[test]
@@ -162,7 +162,7 @@ fn parametric_geometry_and_transform_records_are_typed() {
         let mut truncated = payload;
         if !truncated.is_empty() {
             truncated.pop();
-            assert!(CheckedProxyGraphics::decode_checked(&stream(kind, &truncated)).is_err());
+            CheckedProxyGraphics::decode_checked(&stream(kind, &truncated)).unwrap_err();
         }
     }
 }
@@ -244,7 +244,7 @@ fn legacy_text_records_preserve_source_codepage_bytes() {
         );
         let mut truncated = payload;
         truncated.pop();
-        assert!(CheckedProxyGraphics::decode_checked(&stream(kind, &truncated)).is_err());
+        CheckedProxyGraphics::decode_checked(&stream(kind, &truncated)).unwrap_err();
     }
 }
 

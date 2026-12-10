@@ -1569,7 +1569,7 @@ mod tests {
             for shift in 0..8 {
                 let mut reader = reader_at_shift(&bytes, shift);
                 assert_eq!(reader.read_handle(), expected, "{counter} at {shift}");
-                assert!(reader.check_error().is_ok());
+                reader.check_error().unwrap();
             }
         }
     }
@@ -1597,7 +1597,7 @@ mod tests {
         for _ in 0..8 {
             assert!(reader.read_bit());
         }
-        assert!(reader.check_error().is_ok());
+        reader.check_error().unwrap();
         assert!(!reader.read_bit());
         let error = reader.check_error().unwrap_err().to_string();
         assert!(error.contains("Truncated"), "{error}");

@@ -233,8 +233,8 @@ mod tests {
         doc.version = DxfVersion::AC1032;
         let style = doc.allocate_handle();
         let orphan = doc.allocate_handle();
-        assert!(add_segment_table(&mut doc, None, Handle::new(0), None).is_err());
-        assert!(add_segment_table(&mut doc, Some(style), Handle::new(0), None).is_err());
-        assert!(add_segment_table(&mut doc, None, orphan, Some("no-such-layer")).is_err());
+        add_segment_table(&mut doc, None, Handle::new(0), None).unwrap_err();
+        add_segment_table(&mut doc, Some(style), Handle::new(0), None).unwrap_err();
+        add_segment_table(&mut doc, None, orphan, Some("no-such-layer")).unwrap_err();
     }
 }

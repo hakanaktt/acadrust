@@ -975,7 +975,7 @@ mod tests {
         assert_eq!(decoded.tables, tables);
         let mut corrupt = encoded;
         corrupt[0x100] ^= 1;
-        assert!(read_header(&corrupt).is_err());
+        read_header(&corrupt).unwrap_err();
     }
 
     #[test]

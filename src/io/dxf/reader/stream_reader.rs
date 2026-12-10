@@ -26,7 +26,7 @@ pub struct DxfCodePair {
     pub code: i32,
 
     /// The DXF code enum
-    #[allow(dead_code)]
+    #[cfg_attr(not(feature = "serde"), expect(dead_code, reason = "only the serde derive reads it"))]
     pub dxf_code: DxfCode,
 
     /// String representation of the value
@@ -94,13 +94,12 @@ impl DxfCodePair {
     }
 
     /// Get value as string
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "part of the code pair accessors, not called yet")]
     pub fn as_string(&self) -> &str {
         &self.value_string
     }
 
     /// Get value as integer
-    #[allow(dead_code)]
     pub fn as_int(&self) -> Option<i64> {
         match self.typed_value {
             CodePairValue::Int(v) => Some(v),
@@ -120,7 +119,6 @@ impl DxfCodePair {
     }
 
     /// Get value as i32
-    #[allow(dead_code)]
     pub fn as_i32(&self) -> Option<i32> {
         match self.typed_value {
             CodePairValue::Int(v) => i32::try_from(v).ok(),
@@ -170,7 +168,6 @@ impl DxfCodePair {
     }
 
     /// Get value as handle (hex string to u64)
-    #[allow(dead_code)]
     pub fn as_handle(&self) -> Option<u64> {
         u64::from_str_radix(self.value_string.trim(), 16).ok()
     }
@@ -182,14 +179,13 @@ pub trait DxfStreamReader {
     fn read_pair(&mut self) -> Result<Option<DxfCodePair>>;
 
     /// Peek at the next code without consuming it
-    #[allow(dead_code)]
     fn peek_code(&mut self) -> Result<Option<i32>>;
 
     /// Push a pair back to be read again on next read_pair call
     fn push_back(&mut self, pair: DxfCodePair);
 
     /// Reset the reader to the beginning
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "part of the reader interface, not called yet")]
     fn reset(&mut self) -> Result<()>;
 
     /// Set the character encoding for non-UTF8 strings.
@@ -357,7 +353,7 @@ impl PointReader {
     }
 
     /// Check if we have a complete point
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "part of the point reader interface, not called yet")]
     pub fn is_complete(&self) -> bool {
         self.x.is_some() && self.y.is_some()
     }
@@ -372,7 +368,6 @@ impl PointReader {
     }
 
     /// Reset the reader
-    #[allow(dead_code)]
     pub fn reset(&mut self) {
         self.x = None;
         self.y = None;

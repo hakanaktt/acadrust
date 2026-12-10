@@ -1553,7 +1553,7 @@ fn assembly_rejects_a_part_that_is_not_a_glb() {
         glb: Some(b"not a glb".to_vec()),
         ..AssemblyNode::default()
     };
-    assert!(assemble_glb(&root).is_err());
+    assemble_glb(&root).unwrap_err();
 }
 
 // ------------------------------------------------- material names from XDATA

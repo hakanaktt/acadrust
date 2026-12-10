@@ -313,10 +313,10 @@ mod tests {
         let style = crate::classes::civil::add_point_label_style(&mut doc, "CURVE LABEL", |_| {}).unwrap();
         let group = CurveLabelGroup::new(CurveKind::Sag);
         // An alignment is not a profile.
-        assert!(add_valignment_curve_label_group(&mut doc, al, style, view, None, &group).is_err());
-        assert!(add_valignment_curve_label_group(&mut doc, prof, style, view, Some("NO-SUCH"), &group).is_err());
+        add_valignment_curve_label_group(&mut doc, al, style, view, None, &group).unwrap_err();
+        add_valignment_curve_label_group(&mut doc, prof, style, view, Some("NO-SUCH"), &group).unwrap_err();
         let mut long = CurveLabelGroup::new(CurveKind::Crest);
         long.class_run.bits = long.class_run.bytes.len() * 8 + 1;
-        assert!(add_valignment_curve_label_group(&mut doc, prof, style, view, None, &long).is_err());
+        add_valignment_curve_label_group(&mut doc, prof, style, view, None, &long).unwrap_err();
     }
 }

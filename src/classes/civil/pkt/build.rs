@@ -97,7 +97,7 @@ pub struct PointTargets<'a> {
 
 /// A point `name` at `delta_x` from `from` along `slope` (expressions);
 /// `link` as for `point_delta`.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "public API: grouping the arguments into a struct would break callers")]
 pub fn point_slope(id: i32, name: &str, from: &str, link: Option<(&str, &[&str])>, slope: &str, delta_x: &str, targets: PointTargets, codes: &[&str]) -> PktActivity {
     let d = "x:Double";
     let target = |t: &str, k: &str, v: Option<&str>| PktArgument { direction: PktDirection::In, type_name: t.into(), key: Some(k.into()), value: v.map(Into::into), preserve_space: false };

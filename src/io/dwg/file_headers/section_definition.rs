@@ -72,7 +72,6 @@ pub mod end_sentinels {
 ///
 /// These are the hashcodes used in the section map to identify sections.
 /// The same values are returned by [`ac21_section_info::hash_code()`].
-#[allow(dead_code)]
 #[repr(u32)]
 pub enum DwgSectionHash {
     Unknown = 0x00000000,

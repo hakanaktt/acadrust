@@ -257,7 +257,7 @@ fn bit_string(data: &[u8]) -> String {
 /// the [module](self) documentation). `layer` (layer "0" when `None`)
 /// must exist; the three references must be objects of the classes the
 /// capture's records keep.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "public API: grouping the arguments into a struct would break callers")]
 pub fn add_survey_figure(
     doc: &mut CadDocument,
     site_face: Handle,
@@ -315,7 +315,7 @@ pub fn add_survey_figure(
 /// straight-2D figure to donate the survey-database context, as for the
 /// straight writer. `layer` (layer "0" when `None`) must exist; the
 /// figure style must be a survey figure style record.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "public API: grouping the arguments into a struct would break callers")]
 pub fn add_survey_figure_curved(
     doc: &mut CadDocument,
     site_face: Handle,
@@ -478,7 +478,7 @@ fn bbox_graphic(min_x: f64, min_y: f64, max_x: f64, max_y: f64, lo: f64, hi: f64
 /// cache order, the closure repeat last) at the pre-allocated `handle`,
 /// with `display` in the record's two display-style slots (the capture's
 /// records point them at the figure's class-739 satellite).
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one argument per field of the record it writes")]
 fn write_figure_record(
     doc: &mut CadDocument,
     handle: Handle,
@@ -1075,7 +1075,7 @@ mod tests {
     /// stream; the capture checks hand the record's live bits to the
     /// same helper). `extra` appends bits to the class stream, breaking
     /// the 2D frame for the gate test.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "one argument per field of the record it writes")]
     fn write_donor_bits(
         doc: &mut CadDocument,
         face: Handle,
@@ -1219,21 +1219,21 @@ mod tests {
         assert!(err.to_string().contains("no straight-2D survey figure"), "{err}");
         // and the intact record passes the same gate
         write_donor_ext(&mut doc, face, display, style, "");
-        assert!(add_survey_figure(&mut doc, face, display, style, "F2", "Site", &[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)], None).is_ok());
+        add_survey_figure(&mut doc, face, display, style, "F2", "Site", &[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)], None).unwrap();
     }
 
     #[test]
     fn rejects_bad_inputs() {
         let (mut doc, face, display, style) = setup();
         let v = &[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)];
-        assert!(add_survey_figure(&mut doc, face, display, style, "", "S", v, None).is_err());
-        assert!(add_survey_figure(&mut doc, face, display, style, "F", "", v, None).is_err());
-        assert!(add_survey_figure(&mut doc, face, display, style, "F", "S", &[(0.0, 0.0), (10.0, 0.0)], None).is_err());
-        assert!(add_survey_figure(&mut doc, face, display, style, "F", "S", &[(0.0, 0.0), (f64::NAN, 0.0), (1.0, 1.0)], None).is_err());
-        assert!(add_survey_figure(&mut doc, face, Handle::new(0xdead), style, "F", "S", v, None).is_err());
-        assert!(add_survey_figure(&mut doc, face, face, style, "F", "S", v, None).is_err());
-        assert!(add_survey_figure(&mut doc, face, display, face, "F", "S", v, None).is_err());
-        assert!(add_survey_figure(&mut doc, face, display, style, "F", "S", v, Some("nope")).is_err());
+        add_survey_figure(&mut doc, face, display, style, "", "S", v, None).unwrap_err();
+        add_survey_figure(&mut doc, face, display, style, "F", "", v, None).unwrap_err();
+        add_survey_figure(&mut doc, face, display, style, "F", "S", &[(0.0, 0.0), (10.0, 0.0)], None).unwrap_err();
+        add_survey_figure(&mut doc, face, display, style, "F", "S", &[(0.0, 0.0), (f64::NAN, 0.0), (1.0, 1.0)], None).unwrap_err();
+        add_survey_figure(&mut doc, face, Handle::new(0xdead), style, "F", "S", v, None).unwrap_err();
+        add_survey_figure(&mut doc, face, face, style, "F", "S", v, None).unwrap_err();
+        add_survey_figure(&mut doc, face, display, face, "F", "S", v, None).unwrap_err();
+        add_survey_figure(&mut doc, face, display, style, "F", "S", v, Some("nope")).unwrap_err();
     }
 
     #[test]
@@ -1978,15 +1978,15 @@ mod tests {
     fn the_curved_writer_refuses_bad_inputs() {
         let (mut doc, face, _display, style) = setup();
         let pis = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)];
-        assert!(add_survey_figure_curved(&mut doc, face, style, "", "S", &pis, 1.0, None).is_err());
-        assert!(add_survey_figure_curved(&mut doc, face, style, "F", "", &pis, 1.0, None).is_err());
-        assert!(add_survey_figure_curved(&mut doc, face, style, "F", "S", &pis[..2], 1.0, None).is_err());
-        assert!(add_survey_figure_curved(&mut doc, face, style, "F", "S", &pis, 0.0, None).is_err());
-        assert!(add_survey_figure_curved(&mut doc, face, style, "F", "S", &[(0.0, 0.0), (f64::NAN, 0.0), (1.0, 1.0)], 1.0, None).is_err());
-        assert!(add_survey_figure_curved(&mut doc, face, style, "F", "S", &pis, f64::INFINITY, None).is_err());
-        assert!(add_survey_figure_curved(&mut doc, face, Handle::new(0xdead), "F", "S", &pis, 1.0, None).is_err());
-        assert!(add_survey_figure_curved(&mut doc, face, face, "F", "S", &pis, 1.0, None).is_err());
-        assert!(add_survey_figure_curved(&mut doc, face, style, "F", "S", &pis, 1.0, Some("nope")).is_err());
+        add_survey_figure_curved(&mut doc, face, style, "", "S", &pis, 1.0, None).unwrap_err();
+        add_survey_figure_curved(&mut doc, face, style, "F", "", &pis, 1.0, None).unwrap_err();
+        add_survey_figure_curved(&mut doc, face, style, "F", "S", &pis[..2], 1.0, None).unwrap_err();
+        add_survey_figure_curved(&mut doc, face, style, "F", "S", &pis, 0.0, None).unwrap_err();
+        add_survey_figure_curved(&mut doc, face, style, "F", "S", &[(0.0, 0.0), (f64::NAN, 0.0), (1.0, 1.0)], 1.0, None).unwrap_err();
+        add_survey_figure_curved(&mut doc, face, style, "F", "S", &pis, f64::INFINITY, None).unwrap_err();
+        add_survey_figure_curved(&mut doc, face, Handle::new(0xdead), "F", "S", &pis, 1.0, None).unwrap_err();
+        add_survey_figure_curved(&mut doc, face, face, "F", "S", &pis, 1.0, None).unwrap_err();
+        add_survey_figure_curved(&mut doc, face, style, "F", "S", &pis, 1.0, Some("nope")).unwrap_err();
         // a drawing without a context donor is refused, as for the
         // straight writer
         let mut bare = CadDocument::new();

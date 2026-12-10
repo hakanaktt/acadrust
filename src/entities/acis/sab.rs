@@ -924,7 +924,6 @@ impl SabWriter {
         buf.extend_from_slice(&z.to_le_bytes());
     }
 
-    #[allow(dead_code)]
     fn write_direction(buf: &mut Vec<u8>, x: f64, y: f64, z: f64) {
         buf.push(tags::DIRECTION);
         buf.extend_from_slice(&x.to_le_bytes());
@@ -978,7 +977,7 @@ impl CoordLayout {
 
     /// Position + direction + position (e.g., future entity types where
     /// the 3rd triplet's magnitude carries meaning).
-    #[allow(dead_code)]
+    #[expect(dead_code, reason = "kept for entity types whose third triplet carries a magnitude")]
     const POS_DIR_POS: Self = Self {
         steps: &[
             Some(tags::POSITION),

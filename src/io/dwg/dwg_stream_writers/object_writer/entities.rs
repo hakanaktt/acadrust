@@ -4766,7 +4766,7 @@ impl<'a> DwgObjectWriter<'a> {
 
     // â”€â”€ Attribute Definition â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "one argument per field of the record it writes")]
     fn write_embedded_attribute_mtext(
         &mut self,
         embedded: Option<&MText>,
@@ -5047,7 +5047,7 @@ impl<'a> DwgObjectWriter<'a> {
 
     /// Write the TEXT entity data structure shared by Text, AttDef, and AttEntity.
     /// This matches the C# `writeTextEntity` method.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "one argument per field of the record it writes")]
     fn write_text_entity_data(
         &mut self,
         insertion_point: Vector3,

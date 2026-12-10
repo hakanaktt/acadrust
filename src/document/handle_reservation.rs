@@ -143,12 +143,12 @@ mod tests {
 
     #[test]
     fn handle_reservation_checked_tail_boundaries() {
-        assert!(plan_range(1, 1, u64::MAX, 1).is_err());
-        assert!(plan_range(1, 1, u64::MAX - 1, 1).is_err());
+        plan_range(1, 1, u64::MAX, 1).unwrap_err();
+        plan_range(1, 1, u64::MAX - 1, 1).unwrap_err();
         let r = plan_range(u64::MAX - 1, 1, 0, 1).unwrap();
         assert_eq!(r.get(0).unwrap().value(), u64::MAX - 1);
         assert_eq!(r.end, u64::MAX);
-        assert!(plan_range(r.end, r.end, 0, 1).is_err());
+        plan_range(r.end, r.end, 0, 1).unwrap_err();
         assert_eq!(plan_range(0, 0, 0, 1).unwrap().get(0).unwrap().value(), 1);
     }
 
@@ -168,7 +168,7 @@ mod tests {
         assert_eq!(it.len(), 2);
         assert_eq!(it.count(), 2);
         #[cfg(target_pointer_width = "64")]
-        assert!(plan_range(1, 1, 0, usize::MAX).is_err());
+        plan_range(1, 1, 0, usize::MAX).unwrap_err();
         #[cfg(target_pointer_width = "32")]
         assert_eq!(plan_range(1, 1, 0, usize::MAX).unwrap().len(), usize::MAX);
     }

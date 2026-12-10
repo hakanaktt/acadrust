@@ -126,9 +126,7 @@ fn lookup_descriptors_are_per_column_and_preserve_choices_and_custom_labels() {
     );
     for entity in doc.entities() {
         if let EntityType::Insert(i) = entity {
-            assert!(doc
-                .dynamic_block_properties(definition, Some(i.common.handle))
-                .is_ok());
+            doc.dynamic_block_properties(definition, Some(i.common.handle)).unwrap();
         }
     }
 }

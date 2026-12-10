@@ -599,7 +599,7 @@ impl ArchEntityData {
     /// [`Self::alignment_station_equations`] and
     /// [`Self::alignment_design_speeds`] with the identifiers of their
     /// anchors.
-    #[allow(clippy::type_complexity)]
+    #[expect(clippy::type_complexity, reason = "a tuple of results that its callers destructure at once")]
     pub(crate) fn alignment_timing_with_ids(&self) -> Option<(Vec<(StationEquation, [u8; 16])>, Vec<(DesignSpeed, [u8; 16])>)> {
         let (first, last) = self.alignment_station_range()?;
         let (data, start, end) = self.main_stream()?;

@@ -36,7 +36,7 @@ fn strict_reader_stops_on_a_malformed_record() {
     let result = DxfReader::from_reader(Cursor::new(malformed_entities_dxf()))
         .unwrap()
         .read();
-    assert!(result.is_err());
+    result.unwrap_err();
 }
 
 #[test]

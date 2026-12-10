@@ -321,7 +321,7 @@ mod tests {
             writer.write_bit_short(40);
             writer.write_2bits(0);
         });
-        assert!(decode_proxy_dxf_data(&main, &ProxyPayload::default(), &[]).is_err());
+        decode_proxy_dxf_data(&main, &ProxyPayload::default(), &[]).unwrap_err();
     }
 
     #[test]
@@ -331,14 +331,14 @@ mod tests {
             writer.write_bit_short(0);
             writer.write_byte(0);
         });
-        assert!(decode_proxy_dxf_data(&trailing, &ProxyPayload::default(), &[]).is_err());
+        decode_proxy_dxf_data(&trailing, &ProxyPayload::default(), &[]).unwrap_err();
 
         let padding = main_payload(|writer| {
             header(writer);
             writer.write_bit_short(0);
             writer.write_bit(true);
         });
-        assert!(decode_proxy_dxf_data(&padding, &ProxyPayload::default(), &[]).is_err());
+        decode_proxy_dxf_data(&padding, &ProxyPayload::default(), &[]).unwrap_err();
 
         let unused = main_payload(|writer| {
             header(writer);
@@ -348,6 +348,6 @@ mod tests {
             handle: Handle::from(0x9FCBA),
             kind: ProxyReferenceKind::SoftPointer,
         }];
-        assert!(decode_proxy_dxf_data(&unused, &ProxyPayload::default(), &references).is_err());
+        decode_proxy_dxf_data(&unused, &ProxyPayload::default(), &references).unwrap_err();
     }
 }

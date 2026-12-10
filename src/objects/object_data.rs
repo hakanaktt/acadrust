@@ -642,14 +642,14 @@ mod tests {
     #[test]
     fn record_rejects_wrong_values() {
         let table = test_table();
-        assert!(ObjectDataRecord::new(Handle::NULL, &table.fields, &[]).is_err());
+        ObjectDataRecord::new(Handle::NULL, &table.fields, &[]).unwrap_err();
         let values = vec![
             ObjectDataValue::Integer(230),
             ObjectDataValue::Integer(1),
             ObjectDataValue::Character(String::new()),
             ObjectDataValue::Integer(1),
         ];
-        assert!(ObjectDataRecord::new(Handle::NULL, &table.fields, &values).is_err());
+        ObjectDataRecord::new(Handle::NULL, &table.fields, &values).unwrap_err();
     }
 }
 

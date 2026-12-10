@@ -670,7 +670,7 @@ fn facet_face(
 ///
 /// ACIS runs a face's outer loop anticlockwise about the face's outward
 /// normal, so the boundary's Newell normal orients the result.
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+#[expect(clippy::too_many_arguments, clippy::type_complexity, reason = "one argument per input of the face it tessellates, with the revolution profile as decoded")]
 fn facet_procedural(
     document: &SatDocument,
     face: &SatFace<'_>,
@@ -855,7 +855,7 @@ fn affine_fit(pairs: &[((f64, f64), Vector3)]) -> impl Fn(f64, f64) -> Vector3 +
 /// p-curve parameters, if one of its parameter conventions reproduces the
 /// face boundary: profile parameter and angle in either order, the angle
 /// turning either way about the axis.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one argument per parameter of the geometry it computes")]
 fn revolution_mapping(
     profile: &(usize, Vec<f64>, Vec<[f64; 4]>),
     root: [f64; 3],

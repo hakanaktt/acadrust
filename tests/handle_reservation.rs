@@ -1,4 +1,4 @@
-#![allow(clippy::field_reassign_with_default)] // Deliberate independent public-field mutations.
+#![expect(clippy::field_reassign_with_default, reason = "each test mutates public fields of a default value on its own")]
 use acadrust::CadDocument;
 
 #[test]

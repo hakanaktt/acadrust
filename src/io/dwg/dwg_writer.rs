@@ -2921,7 +2921,7 @@ fn build_acds_search_segment(handles: &[u32]) -> Vec<u8> {
 }
 
 /// Build `segidx` segment id=1 with offsets for all other segments.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "the offset and size of each section it indexes")]
 fn build_acds_segidx(
     off_segidx: u32,
     sz_segidx: u32,
@@ -3439,7 +3439,7 @@ mod tests {
 
     #[test]
     fn test_validate_version_r2007_ok() {
-        assert!(validate_version(DxfVersion::AC1021).is_ok());
+        validate_version(DxfVersion::AC1021).unwrap();
     }
 
     #[test]
@@ -3450,17 +3450,17 @@ mod tests {
 
     #[test]
     fn test_validate_version_r2000_ok() {
-        assert!(validate_version(DxfVersion::AC1015).is_ok());
+        validate_version(DxfVersion::AC1015).unwrap();
     }
 
     #[test]
     fn test_validate_version_r2004_ok() {
-        assert!(validate_version(DxfVersion::AC1018).is_ok());
+        validate_version(DxfVersion::AC1018).unwrap();
     }
 
     #[test]
     fn test_validate_version_r2010_ok() {
-        assert!(validate_version(DxfVersion::AC1024).is_ok());
+        validate_version(DxfVersion::AC1024).unwrap();
     }
 
     #[test]
@@ -3588,7 +3588,7 @@ mod tests {
         assert_eq!(&t[..2], &6i16.to_le_bytes());
         assert_eq!(&t[2..8], b"metric");
         assert_eq!(&t[8..], &1i16.to_le_bytes());
-        assert!(build_template(&[], 2).is_err());
+        build_template(&[], 2).unwrap_err();
     }
 
     #[test]
@@ -3718,7 +3718,7 @@ mod tests {
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1027;
         let result = DwgWriter::write_to_vec(&doc);
-        assert!(result.is_ok());
+        result.unwrap();
     }
 
     #[test]
@@ -3726,7 +3726,7 @@ mod tests {
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1032;
         let result = DwgWriter::write_to_vec(&doc);
-        assert!(result.is_ok());
+        result.unwrap();
     }
 
     #[test]

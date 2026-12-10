@@ -1,7 +1,7 @@
 //! Sizes of the default catalog the writer places, from the samples:
 //! per size its key prefix, texts, definition bits, ports, reference
 //! point, extents and plan symbol.
-#![allow(clippy::all)]
+#![expect(clippy::all, reason = "a data table taken from sample drawings")]
 
 use super::pressure::{Kind, PartKind, Port, Size, Symbol};
 use super::pressure_content::*;

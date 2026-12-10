@@ -618,7 +618,7 @@ pub fn add_corridor_with(doc: &mut CadDocument, def: &CorridorDefinition, layer:
 /// baseline (`baseline`) and one region (`region`) over the alignment's
 /// stations that applies `assembly` every 25 units (see
 /// [`add_corridor_with`]).
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "public API: grouping the arguments into a struct would break callers")]
 pub fn add_corridor(doc: &mut CadDocument, name: &str, baseline: &str, region: &str, alignment: Handle, profile: Handle, assembly: Handle, layer: Option<&str>) -> Result<Handle, DxfError> {
     let al = arch(doc, alignment).filter(|a| a.dxf_name == "AECC_ALIGNMENT").ok_or_else(|| invalid("alignment not found"))?;
     let start = al.alignment_start_station().ok_or_else(|| invalid("the alignment has no start station"))?;
@@ -832,7 +832,7 @@ mod tests {
         let p = crate::classes::civil::add_profile(&mut doc, al, "P1", &[v(0.0, 10.0), v(100.0, 15.0)], &[], None).unwrap();
         let [sub, code_set] = [(); 2].map(|_| doc.allocate_handle());
         let asm = assembly(&mut doc, sub.value(), code_set.value());
-        assert!(add_corridor(&mut doc, "COR1", "BL1", "RG1", al, al, asm, None).is_err());
+        add_corridor(&mut doc, "COR1", "BL1", "RG1", al, al, asm, None).unwrap_err();
         let c = add_corridor(&mut doc, "COR1", "BL1", "RG1", al, p, asm, None).unwrap();
         // A drawing without corridor styles gets the default one.
         let style = default_style_of(&doc, KEY_CORRIDOR_STYLES).unwrap();
@@ -900,7 +900,7 @@ mod tests {
         let site = crate::classes::civil::add_site(&mut doc, "S", "").unwrap();
         let line = crate::classes::civil::add_feature_line(&mut doc, site, "FL1", &[crate::types::Vector3::new(0.0, 0.0, 10.0), crate::types::Vector3::new(100.0, 0.0, 15.0)], None).unwrap();
         let mut along = CorridorBaseline { name: "BL1".into(), feature_line: al.value(), alignment: al.value(), profile: p.value(), regions: vec![region], stations: vec![], built: false };
-        assert!(add_corridor_with(&mut doc, &CorridorDefinition { baselines: vec![along.clone()], ..def.clone() }, None).is_err());
+        add_corridor_with(&mut doc, &CorridorDefinition { baselines: vec![along.clone()], ..def.clone() }, None).unwrap_err();
         along.feature_line = line.value();
         def.baselines.push(along);
         let surface = |name: &str, build| CorridorSurfaceDefinition { name: name.into(), build, link_codes: vec![("Top".into(), true), ("Datum".into(), false)], feature_line_codes: vec![], overhang_correction: 1, surface: 0, style: 0, render_material: 0 };
@@ -959,7 +959,7 @@ mod tests {
         doc.version = DxfVersion::AC1032;
         let def = CorridorDefinition { name: "C1".into(), description: String::new(), rebuild_automatic: false, geometry_lock: false, maximum_triangle_side: 0.0, surfaces: vec![], boundaries: vec![], baselines: vec![] };
         let h = add_corridor_with(&mut doc, &def, None).unwrap();
-        assert!(add_corridor_with(&mut doc, &CorridorDefinition { geometry_lock: true, ..def.clone() }, None).is_err());
+        add_corridor_with(&mut doc, &CorridorDefinition { geometry_lock: true, ..def.clone() }, None).unwrap_err();
         let path = std::env::temp_dir().join(format!("civil-corridor-bare-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
