@@ -204,6 +204,7 @@ fn tree_members(doc: &CadDocument, tree: Handle) -> Option<TreeMembers> {
 /// tree's member tags and every named group's head tag.
 fn used_name_tags(doc: &CadDocument) -> Vec<u32> {
     let mut used = Vec::new();
+    #[expect(clippy::iter_over_hash_type, reason = "the list is only searched")]
     for o in doc.objects.values() {
         let crate::objects::ObjectType::Arch(a) = o else { continue };
         if a.dxf_name != "AECC_GRADING_GROUP" {

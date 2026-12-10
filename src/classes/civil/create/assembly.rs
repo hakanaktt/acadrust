@@ -466,7 +466,7 @@ fn items(pkg: &PktPackage, side: PktSide, values: &[(String, PktValue)]) -> Resu
                 };
                 let v = match given {
                     Some(PktValue::Double(x)) => *x,
-                    None => number_default(p.default.as_deref().unwrap_or("")).parse().map_err(|_| invalid("a package number without its default"))?,
+                    None => number_default(p.default.as_deref().unwrap_or("")).parse().map_err(|_not_a_number| invalid("a package number without its default"))?,
                     _ => return Err(invalid("a number parameter takes a double")),
                 };
                 out.push(item(ITEM_DOUBLE, field, 0, v, Vec::new()));
@@ -1157,7 +1157,7 @@ pub fn add_pkt_subassembly_on(doc: &mut CadDocument, parent: Handle, point: usiz
     let ExtendedEntityData::Arch(a) = &x.data else { return Err(invalid("not a subassembly")) };
     let assembly = a.subassembly_assembly().filter(|_| a.dxf_name == "AECC_SUBASSEMBLY").ok_or_else(|| invalid("not a subassembly of an assembly"))?;
     a.subassembly_shape().and_then(|s| s.points.get(point).copied()).ok_or_else(|| invalid("the parent has no such point"))?;
-    let point = u32::try_from(point).map_err(|_| invalid("the parent has no such point"))?;
+    let point = u32::try_from(point).map_err(|_out_of_range| invalid("the parent has no such point"))?;
     place_subassembly(doc, Handle::new(assembly), Some((parent, point)), name, source, pkt, side, values, layer)
 }
 

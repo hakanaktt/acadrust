@@ -1,3 +1,5 @@
+#![expect(clippy::print_stderr, clippy::print_stdout, reason = "a command-line program")]
+
 use acadrust::classes::arch::{window_size, NumberRole};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::DwgReader;

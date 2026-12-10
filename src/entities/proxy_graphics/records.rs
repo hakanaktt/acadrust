@@ -185,7 +185,7 @@ impl Input<'_> {
             .get(self.offset..end)
             .ok_or(Error::PayloadLength)?;
         self.offset = end;
-        value.try_into().map_err(|_| Error::PayloadLength)
+        value.try_into().map_err(|_wrong_length| Error::PayloadLength)
     }
     fn word(&mut self) -> Result<u32, Error> {
         Ok(u32::from_le_bytes(self.bytes()?))
@@ -222,7 +222,7 @@ impl Input<'_> {
             // allocator residue. They are not characters or source semantics.
             self.bytes::<1>()?;
         }
-        String::from_utf16(&units).map_err(|_| Error::InvalidString)
+        String::from_utf16(&units).map_err(|_not_utf16| Error::InvalidString)
     }
     fn rest(&mut self) -> Vec<u8> {
         let rest = self.bytes.get(self.offset..).unwrap_or_default().to_vec();

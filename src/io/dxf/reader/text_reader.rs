@@ -125,13 +125,13 @@ impl<R: Read + Seek> DxfTextReader<R> {
         }
 
         // Parse code directly from byte buffer
-        let code_str = std::str::from_utf8(&self.line_buf).map_err(|_| {
+        let code_str = std::str::from_utf8(&self.line_buf).map_err(|e| {
             DxfError::Parse(format!(
-                "Invalid UTF-8 in code at line {}",
+                "Invalid UTF-8 in code at line {}: {e}",
                 self.line_number
             ))
         })?;
-        let code = code_str.trim().parse::<i32>().map_err(|_| {
+        let code = code_str.trim().parse::<i32>().map_err(|_not_a_number| {
             DxfError::Parse(format!(
                 "Invalid DXF code at line {}: '{}'",
                 self.line_number, code_str
@@ -236,6 +236,14 @@ impl<R: Read + Seek> DxfStreamReader for DxfTextReader<R> {
 mod tests {
     use super::*;
     use std::io::Cursor;
+
+    #[test]
+    fn a_group_code_that_is_not_utf8_names_the_byte() {
+        let cursor = Cursor::new(b"1\xFF\nX\n".as_slice());
+        let mut reader = DxfTextReader::new(BufReader::new(cursor)).unwrap();
+        let error = reader.read_pair().unwrap_err().to_string();
+        assert!(error.contains("from index 1"), "{error}");
+    }
 
     #[test]
     fn test_read_simple_pair() {

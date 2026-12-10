@@ -14,6 +14,8 @@
 //!   <stem>_rt.dxf   – DXF roundtripped copy
 //!   <stem>_rt2.dwg  – DWG double-roundtripped copy (stability check)
 
+#![expect(clippy::print_stderr, clippy::print_stdout, reason = "a command-line program")]
+
 use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};

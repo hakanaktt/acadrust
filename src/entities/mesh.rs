@@ -321,11 +321,10 @@ impl Mesh {
     }
 
     /// Computes edges from faces.
-    /// This creates an edge for each unique edge in the face list.
+    /// This creates an edge for each unique edge in the face list, in the
+    /// order of the faces.
     pub fn compute_edges(&mut self) {
-        use std::collections::HashSet;
-
-        let mut edge_set: HashSet<(usize, usize)> = HashSet::new();
+        let mut edge_set: indexmap::IndexSet<(usize, usize)> = indexmap::IndexSet::new();
 
         for face in &self.faces {
             for &(v1, v2) in &face.edges() {

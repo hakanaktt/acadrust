@@ -577,6 +577,7 @@ fn sample_aec_records_share_one_envelope() {
                 );
             }
         }
+        #[expect(clippy::iter_over_hash_type, reason = "each entry is checked on its own")]
         for object in doc.objects.values() {
             let acadrust::objects::ObjectType::Arch(object) = object else {
                 continue;

@@ -152,7 +152,7 @@ impl CheckedProxyGraphics {
                 reason: R::TooManyRecords,
             });
         }
-        let count = u32::try_from(self.records.len()).map_err(|_| ProxyGraphicError {
+        let count = u32::try_from(self.records.len()).map_err(|_out_of_range| ProxyGraphicError {
             record_index: None,
             byte_offset: 4,
             record_type: None,

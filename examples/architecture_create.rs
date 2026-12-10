@@ -2,6 +2,8 @@
 //!
 //! Run `cargo run --example architecture_create -- target/architecture-created`.
 
+#![expect(clippy::print_stdout, reason = "a command-line program")]
+
 use acadrust::classes::arch::{door, wall, window};
 use acadrust::types::Vector3;
 use acadrust::DwgWriter;

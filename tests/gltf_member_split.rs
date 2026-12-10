@@ -196,3 +196,18 @@ fn needle_triangles_go_and_their_crack_closes() {
     assert_closed("healed", &healed, 2.0);
     assert!(healed.chunks_exact(3).all(|t| (t[1] - t[0]).cross(&(t[2] - t[0])).length() > 1e-9), "no flat triangle left");
 }
+
+#[test]
+fn loops_that_touch_at_a_corner_are_capped_in_the_same_order_every_time() {
+    // Two columns that share only the edge x = y = 0: the cut has two loops
+    // that start at one corner.
+    let mut cells = block(0..1, 0..1, 0..2);
+    cells.extend(block(-1..0, -1..0, 0..2));
+    let (tris, normals) = voxels(&cells);
+    let planes = [AxisPlane { axis: 2, at: 1.0 }];
+    let split = || split_into_members(&tris, &normals, &planes, 2, 1e-6, &mut by_centre(2, 1.0)).members;
+    let first = split();
+    for run in 1..16 {
+        assert_eq!(split(), first, "run {run} differs from the first");
+    }
+}

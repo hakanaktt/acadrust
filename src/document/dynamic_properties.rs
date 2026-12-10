@@ -362,7 +362,7 @@ impl CadDocument {
                         .ok_or_else(|| format!("Missing lookup column for {}", p.lookup_name))?;
                     let mut allowed = Vec::new();
                     let width = usize::try_from(action.column_count)
-                        .map_err(|_| "Invalid lookup column count")?;
+                        .map_err(|_out_of_range| "Invalid lookup column count")?;
                     if width == 0 || column >= width {
                         return Err("Invalid lookup table dimensions".into());
                     }
