@@ -798,7 +798,7 @@ fn read_cells(doc: &mut CadDocument, handle: Handle) -> Result<SubassemblyCells,
     let mut cursor = points.iter().map(|c| c.codes).sum::<usize>()
         + links.iter().map(|c| c.codes).sum::<usize>()
         + areas.iter().map(|c| c.codes).sum::<usize>();
-    let codes_at = super::super::subassembly::codes_start(&strings).ok_or_else(refused)?;
+    let codes_at = super::super::subassembly::codes_at(data, start, end, &strings).ok_or_else(refused)?;
     cursor += codes_at;
     for _ in 0..2 {
         (b.bit_long().ok_or_else(refused)? == 0)
