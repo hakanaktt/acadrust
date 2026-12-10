@@ -613,6 +613,16 @@ mod tests {
     }
 
     #[test]
+    fn r2000_tolerance_leader_hooks_like_a_text_leader() {
+        let mut tolerance = at_degrees(45.0);
+        tolerance.creation_type = LeaderCreationType::WithTolerance;
+        assert!(tolerance.derived_hookline_enabled());
+        let mut flat = at_degrees(10.0);
+        flat.creation_type = LeaderCreationType::WithTolerance;
+        assert!(!flat.derived_hookline_enabled());
+    }
+
+    #[test]
     fn r2000_hook_requires_a_straight_text_leader() {
         let mut spline = at_degrees(45.0);
         spline.path_type = LeaderPathType::Spline;
