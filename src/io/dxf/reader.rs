@@ -1032,7 +1032,7 @@ fn add_referenced_missing_layers(document: &mut CadDocument) {
         }
     }
     for name in missing {
-        let _ = document.layers.add(crate::tables::Layer::new(name));
+        document.layers.add_missing(crate::tables::Layer::new(name));
     }
 }
 

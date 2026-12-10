@@ -3565,7 +3565,13 @@ impl CadDocument {
     ///
     /// The entity is stored in both the flat entity map (used by the DXF
     /// writer) and the *Model_Space block record (used by the DWG writer).
-    pub fn add_entity(&mut self, mut entity: EntityType) -> Result<Handle> {
+    /// It never fails.
+    pub fn add_entity(&mut self, entity: EntityType) -> Result<Handle> {
+        Ok(self.push_entity(entity))
+    }
+
+    /// [`add_entity`](Self::add_entity), without the `Result` it never fails with.
+    pub(crate) fn push_entity(&mut self, mut entity: EntityType) -> Handle {
         entity.common_mut().raw_record = None; // (re)placed in the document: owner/handle may differ from the source bytes
                                                // Allocate a handle if the entity doesn't have one
         let handle = if entity.common().handle.is_null() {
@@ -3636,7 +3642,7 @@ impl CadDocument {
         let idx = self.entities.len();
         self.entities.push(Arc::new(entity));
         self.entity_index.insert(handle, idx);
-        Ok(handle)
+        handle
     }
 
     /// Reserve room for at least `additional` more entities, so a run of

@@ -1512,7 +1512,7 @@ fn add_mleader_version_xdata(document: &mut CadDocument) {
     if !document.app_ids.contains(MLEADER_VERSION_APP) {
         let mut app = crate::tables::AppId::new(MLEADER_VERSION_APP);
         app.handle = document.allocate_handle();
-        let _ = document.app_ids.add(app);
+        document.app_ids.add_missing(app);
     }
     for handle in styles {
         let mut record = ExtendedDataRecord::new(MLEADER_VERSION_APP);
@@ -4027,7 +4027,7 @@ mod tests {
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1015;
         let solid = Solid3D::from_sat(make_sat_sample());
-        let _ = doc.add_entity(EntityType::Solid3D(solid));
+        doc.push_entity(EntityType::Solid3D(solid));
 
         let bytes = DwgWriter::write_to_vec(&doc).expect("write R2000 should succeed");
         assert!(bytes.len() > 200);
@@ -4067,7 +4067,7 @@ mod tests {
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1018;
         let solid = Solid3D::from_sat(make_sat_sample());
-        let _ = doc.add_entity(EntityType::Solid3D(solid));
+        doc.push_entity(EntityType::Solid3D(solid));
 
         let bytes = DwgWriter::write_to_vec(&doc).expect("write R2004 should succeed");
         assert!(bytes.len() > 200);
@@ -4100,7 +4100,7 @@ mod tests {
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1021;
         let solid = Solid3D::from_sat(make_sat_sample());
-        let _ = doc.add_entity(EntityType::Solid3D(solid));
+        doc.push_entity(EntityType::Solid3D(solid));
 
         let bytes = DwgWriter::write_to_vec(&doc).expect("write R2007 should succeed");
         assert!(bytes.len() > 200);
@@ -4134,7 +4134,7 @@ mod tests {
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1015;
         let region = Region::from_sat(make_sat_sample());
-        let _ = doc.add_entity(EntityType::Region(region));
+        doc.push_entity(EntityType::Region(region));
 
         let bytes = DwgWriter::write_to_vec(&doc).expect("write R2000 should succeed");
 
@@ -4165,7 +4165,7 @@ mod tests {
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1018;
         let body = Body::from_sat(make_sat_sample());
-        let _ = doc.add_entity(EntityType::Body(body));
+        doc.push_entity(EntityType::Body(body));
 
         let bytes = DwgWriter::write_to_vec(&doc).expect("write R2004 should succeed");
 
@@ -4196,9 +4196,9 @@ mod tests {
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1024;
 
-        let _ = doc.add_entity(EntityType::Solid3D(Solid3D::from_sat(make_sat_sample())));
-        let _ = doc.add_entity(EntityType::Region(Region::from_sat(make_sat_sample())));
-        let _ = doc.add_entity(EntityType::Body(Body::from_sat(make_sat_sample())));
+        doc.push_entity(EntityType::Solid3D(Solid3D::from_sat(make_sat_sample())));
+        doc.push_entity(EntityType::Region(Region::from_sat(make_sat_sample())));
+        doc.push_entity(EntityType::Body(Body::from_sat(make_sat_sample())));
 
         let bytes = DwgWriter::write_to_vec(&doc).expect("write R2010 should succeed");
 
