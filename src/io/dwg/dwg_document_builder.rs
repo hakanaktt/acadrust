@@ -8083,7 +8083,7 @@ impl DwgDocumentBuilder {
                             | "ACDB_ANGDIMOBJECTCONTEXTDATA_CLASS"
                             | "ACDB_DMDIMOBJECTCONTEXTDATA_CLASS"
                             | "ACDB_RADIMOBJECTCONTEXTDATA_CLASS"
-                            | "ACDB_RADIMLGOBJECTCONTEXTDATA_CLASS"
+                            | "ACDB_RADIMLRGOBJECTCONTEXTDATA_CLASS" | "ACDB_RADIMLGOBJECTCONTEXTDATA_CLASS"
                             | "ACDB_ORDDIMOBJECTCONTEXTDATA_CLASS" => {
                                 let class_version = reader.read_bit_short();
                                 let has_file_to_extension_dictionary =
@@ -8132,8 +8132,9 @@ impl DwgDocumentBuilder {
                                     "ACDB_RADIMOBJECTCONTEXTDATA_CLASS" => {
                                         crate::objects::DimSubtype::Radial { first_arc_pt: p3() }
                                     }
-                                    "ACDB_RADIMLGOBJECTCONTEXTDATA_CLASS" => {
+                                    "ACDB_RADIMLRGOBJECTCONTEXTDATA_CLASS" | "ACDB_RADIMLGOBJECTCONTEXTDATA_CLASS" => {
                                         crate::objects::DimSubtype::RadialLarge {
+                                            first_arc_pt: p3(),
                                             ovr_center: p3(),
                                             jog_point: p3(),
                                         }

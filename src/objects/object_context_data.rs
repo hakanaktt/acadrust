@@ -301,8 +301,9 @@ pub enum DimSubtype {
     },
     /// `ACDB_RADIMOBJECTCONTEXTDATA_CLASS`: `3BD first_arc_pt(11)`.
     Radial { first_arc_pt: Vector3 },
-    /// `ACDB_RADIMLGOBJECTCONTEXTDATA_CLASS`: `3BD ovr_center(12)`, `3BD jog_point(13)`.
+    /// `ACDB_RADIMLRGOBJECTCONTEXTDATA_CLASS`: `3BD first_arc_pt(11)`, `3BD ovr_center(12)`, `3BD jog_point(13)`.
     RadialLarge {
+        first_arc_pt: Vector3,
         ovr_center: Vector3,
         jog_point: Vector3,
     },
@@ -321,7 +322,7 @@ impl DimSubtype {
             DimSubtype::Angular { .. } => "ACDB_ANGDIMOBJECTCONTEXTDATA_CLASS",
             DimSubtype::Diametric { .. } => "ACDB_DMDIMOBJECTCONTEXTDATA_CLASS",
             DimSubtype::Radial { .. } => "ACDB_RADIMOBJECTCONTEXTDATA_CLASS",
-            DimSubtype::RadialLarge { .. } => "ACDB_RADIMLGOBJECTCONTEXTDATA_CLASS",
+            DimSubtype::RadialLarge { .. } => "ACDB_RADIMLRGOBJECTCONTEXTDATA_CLASS",
             DimSubtype::Ordinate { .. } => "ACDB_ORDDIMOBJECTCONTEXTDATA_CLASS",
         }
     }
@@ -333,7 +334,7 @@ impl DimSubtype {
             DimSubtype::Angular { .. } => "AcDbAngularDimensionObjectContextData",
             DimSubtype::Diametric { .. } => "AcDbDiametricDimensionObjectContextData",
             DimSubtype::Radial { .. } => "AcDbRadialDimensionObjectContextData",
-            DimSubtype::RadialLarge { .. } => "AcDbRadialDimensionLargeObjectContextData",
+            DimSubtype::RadialLarge { .. } => "AcDbRadialDimensionObjectContextData", // the large part has a marker of its own after it
             DimSubtype::Ordinate { .. } => "AcDbOrdinateDimensionObjectContextData",
         }
     }

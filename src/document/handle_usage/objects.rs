@@ -114,6 +114,7 @@ fn context(v: &ObjectContextData, u: &mut HandleUsage) -> Result<()> {
                     def_pt: _,
                 }
                 | DimSubtype::RadialLarge {
+                    first_arc_pt: _,
                     ovr_center: _,
                     jog_point: _,
                 }

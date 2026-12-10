@@ -570,7 +570,7 @@ fn is_object_context_name(name: &str) -> bool {
             | "ACDB_ANGDIMOBJECTCONTEXTDATA_CLASS"
             | "ACDB_DMDIMOBJECTCONTEXTDATA_CLASS"
             | "ACDB_RADIMOBJECTCONTEXTDATA_CLASS"
-            | "ACDB_RADIMLGOBJECTCONTEXTDATA_CLASS"
+            | "ACDB_RADIMLRGOBJECTCONTEXTDATA_CLASS" | "ACDB_RADIMLGOBJECTCONTEXTDATA_CLASS"
             | "ACDB_ORDDIMOBJECTCONTEXTDATA_CLASS"
             | "ACDB_MLEADEROBJECTCONTEXTDATA_CLASS"
             | "ACDB_MTEXTATTRIBUTEOBJECTCONTEXTDATA_CLASS"
@@ -5548,7 +5548,7 @@ impl<'a> SectionReader<'a> {
             | "ACDB_ANGDIMOBJECTCONTEXTDATA_CLASS"
             | "ACDB_DMDIMOBJECTCONTEXTDATA_CLASS"
             | "ACDB_RADIMOBJECTCONTEXTDATA_CLASS"
-            | "ACDB_RADIMLGOBJECTCONTEXTDATA_CLASS"
+            | "ACDB_RADIMLRGOBJECTCONTEXTDATA_CLASS" | "ACDB_RADIMLGOBJECTCONTEXTDATA_CLASS"
             | "ACDB_ORDDIMOBJECTCONTEXTDATA_CLASS" => {
                 let section = "AcDbDimensionObjectContextData";
                 // AutoCAD writes the block name (*Dn); older acadrust output a
@@ -5582,7 +5582,8 @@ impl<'a> SectionReader<'a> {
                     "ACDB_RADIMOBJECTCONTEXTDATA_CLASS" => DimSubtype::Radial {
                         first_arc_pt: fields.point3("AcDbRadialDimensionObjectContextData", 11),
                     },
-                    "ACDB_RADIMLGOBJECTCONTEXTDATA_CLASS" => DimSubtype::RadialLarge {
+                    "ACDB_RADIMLRGOBJECTCONTEXTDATA_CLASS" | "ACDB_RADIMLGOBJECTCONTEXTDATA_CLASS" => DimSubtype::RadialLarge {
+                        first_arc_pt: fields.point3("AcDbRadialDimensionObjectContextData", 11),
                         ovr_center: fields.point3("AcDbRadialDimensionLargeObjectContextData", 12),
                         jog_point: fields.point3("AcDbRadialDimensionLargeObjectContextData", 13),
                     },

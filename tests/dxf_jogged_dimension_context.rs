@@ -38,6 +38,7 @@ fn jogged_context_dxf() -> Vec<(String, String)> {
         flip_arrow2: false,
         flip_arrow1: false,
         subtype: DimSubtype::RadialLarge {
+            first_arc_pt: Vector3::new(11.0, 0.0, 0.0),
             ovr_center: Vector3::new(12.0, 0.0, 0.0),
             jog_point: Vector3::new(13.0, 0.0, 0.0),
         },

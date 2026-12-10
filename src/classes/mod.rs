@@ -706,7 +706,7 @@ pub(crate) fn default_classes() -> Vec<DxfClass> {
         ("ACDB_ANGDIMOBJECTCONTEXTDATA_CLASS", "AcDbAngularDimensionObjectContextData", 0, "ObjectDBX Classes", false),
         ("ACDB_DMDIMOBJECTCONTEXTDATA_CLASS", "AcDbDiametricDimensionObjectContextData", 0, "ObjectDBX Classes", false),
         ("ACDB_RADIMOBJECTCONTEXTDATA_CLASS", "AcDbRadialDimensionObjectContextData", 0, "ObjectDBX Classes", false),
-        ("ACDB_RADIMLGOBJECTCONTEXTDATA_CLASS", "AcDbRadialDimensionLargeObjectContextData", 0, "ObjectDBX Classes", false),
+        ("ACDB_RADIMLRGOBJECTCONTEXTDATA_CLASS", "AcDbRadialDimensionLargeObjectContextData", 0, "ObjectDBX Classes", false),
         ("ACDB_ORDDIMOBJECTCONTEXTDATA_CLASS", "AcDbOrdinateDimensionObjectContextData", 0, "ObjectDBX Classes", false),
         ("ACDB_MLEADEROBJECTCONTEXTDATA_CLASS", "AcDbMLeaderObjectContextData", 0, "ObjectDBX Classes", false),
         ("ACDB_MTEXTATTRIBUTEOBJECTCONTEXTDATA_CLASS", "AcDbMTextAttributeObjectContextData", 0, "ObjectDBX Classes", false),
