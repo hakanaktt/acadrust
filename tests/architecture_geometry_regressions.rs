@@ -84,9 +84,7 @@ fn zero_coordinate_wall_translation_preserves_native_record_and_dwg_handles() {
         if data.kind != ArchKind::Wall {
             continue;
         }
-        assert!(data
-            .translate(&mut e.common.graphic_data, v(10.0, 20.0, 0.0))
-            .is_ok());
+        data.translate(&mut e.common.graphic_data, v(10.0, 20.0, 0.0)).unwrap();
         let geometry = data.straight_wall_geometry().unwrap();
         assert!((geometry.start - v(10.0, 20.0, 0.0)).length() < 1e-6);
         agrees(data, &e.common.graphic_data);
@@ -115,7 +113,7 @@ fn translating_by_an_existing_coordinate_does_not_cascade() {
     .unwrap();
     let (mut data, mut graphics) = first(&document, ArchKind::Wall);
     let before = data.profiles.clone();
-    assert!(data.translate(&mut graphics, v(240.0, 0.0, 0.0)).is_ok());
+    data.translate(&mut graphics, v(240.0, 0.0, 0.0)).unwrap();
     for (before, after) in before.iter().flatten().zip(data.profiles.iter().flatten()) {
         assert!((*after - *before - v(240.0, 0.0, 0.0)).length() < 1e-6);
     }
@@ -164,7 +162,7 @@ fn opening_sizes_survive_repeated_edits_and_refresh_all_caches() {
                 .any(|f| f.role == NumberRole::Width && f.value == width));
         }
         graphics = None;
-        assert!(setter(&mut data, &mut graphics, 900.0, 2000.0).is_ok());
+        setter(&mut data, &mut graphics, 900.0, 2000.0).unwrap();
         agrees(&data, &graphics);
     }
 }
@@ -173,7 +171,7 @@ fn opening_sizes_survive_repeated_edits_and_refresh_all_caches() {
 fn constructor_fields_encoded_as_zero_or_one_remain_editable() {
     let document = wall(v(0.0, 0.0, 0.0), v(1.0, 0.0, 0.0), 1.0, 1.0, None).unwrap();
     let (mut data, mut graphics) = first(&document, ArchKind::Wall);
-    assert!(set_wall(
+    set_wall(
         &mut data,
         &mut graphics,
         v(0.0, 0.0, 0.0),
@@ -181,7 +179,7 @@ fn constructor_fields_encoded_as_zero_or_one_remain_editable() {
         2.0,
         3.0
     )
-    .is_ok());
+    .unwrap();
     let wall = data.straight_wall_geometry().unwrap();
     assert_eq!(
         ((wall.end - wall.start).length(), wall.width, wall.height),
@@ -190,13 +188,13 @@ fn constructor_fields_encoded_as_zero_or_one_remain_editable() {
 
     let (mut data, mut graphics) = first(&door(1.0, 1.0, None).unwrap(), ArchKind::Door);
     assert_eq!(door_size(&data).unwrap().width, 1.0);
-    assert!(set_door(&mut data, &mut graphics, 2.0, 3.0).is_ok());
+    set_door(&mut data, &mut graphics, 2.0, 3.0).unwrap();
     let size = door_size(&data).unwrap();
     assert_eq!((size.width, size.height), (2.0, 3.0));
 
     let (mut data, mut graphics) = first(&window(1.0, 1.0, None).unwrap(), ArchKind::Window);
     assert_eq!(window_size(&data).unwrap().width, 1.0);
-    assert!(set_window(&mut data, &mut graphics, 2.0, 3.0).is_ok());
+    set_window(&mut data, &mut graphics, 2.0, 3.0).unwrap();
     let size = window_size(&data).unwrap();
     assert_eq!((size.width, size.height), (2.0, 3.0));
 }
@@ -220,7 +218,7 @@ fn wall_baseline_turns_horizontal_and_diagonal() {
     );
     let diagonal = (v(-120.0, 50.0, 0.0), v(2880.0, 4050.0, 0.0), 175.0, 2800.0);
     for (start, end, width, height) in [horizontal, diagonal] {
-        assert!(set_wall(&mut data, &mut graphics, start, end, width, height).is_ok());
+        set_wall(&mut data, &mut graphics, start, end, width, height).unwrap();
         let geometry = data.straight_wall_geometry().unwrap();
         assert!((geometry.start - start).length() < 1e-6);
         assert!((geometry.end - end).length() < 1e-6);
@@ -292,7 +290,7 @@ fn stair_edits_reject_incomplete_native_dimension_updates() {
 #[ignore = "requires local AEC SAMPLE DRAWINGS member fixtures"]
 fn member_lengths_follow_native_axis_and_sections_fail_unchanged() {
     let (mut data, mut graphics) = first(&sample("COLUMN.dwg"), ArchKind::StructuralMember);
-    assert!(set_member(&mut data, &mut graphics, 4000.0, 300.0, 300.0).is_ok());
+    set_member(&mut data, &mut graphics, 4000.0, 300.0, 300.0).unwrap();
     assert!((spans(&data) - v(300.0, 300.0, 4000.0)).length() < 1e-6);
     let original = (data.clone(), graphics.clone());
     assert!(set_member(&mut data, &mut graphics, 3500.0, 600.0, 900.0).is_err());
@@ -305,7 +303,7 @@ fn member_lengths_follow_native_axis_and_sections_fail_unchanged() {
         .flatten()
         .map(|p| p.y)
         .fold(f64::NEG_INFINITY, f64::max);
-    assert!(set_member(&mut data, &mut graphics, 5000.0, 300.0, 300.0).is_ok());
+    set_member(&mut data, &mut graphics, 5000.0, 300.0, 300.0).unwrap();
     assert!((spans(&data) - v(300.0, 5000.0, 300.0)).length() < 1e-6);
     assert_eq!(
         data.profiles
@@ -330,7 +328,7 @@ fn window_height_is_distinct_from_its_sill_elevation() {
         .flatten()
         .map(|point| point.z)
         .collect();
-    assert!(set_window(&mut data, &mut graphics, 1200.0, 1800.0).is_ok());
+    set_window(&mut data, &mut graphics, 1200.0, 1800.0).unwrap();
     assert_eq!(window_size(&data).unwrap().height, 1800.0);
     assert_eq!(
         data.profiles
@@ -402,7 +400,7 @@ fn continuous_wall_edits_preflight_all_handles_and_dimensions() {
         let ExtendedEntityData::Arch(data) = &mut extended.data else {
             panic!()
         };
-        assert!(set_wall(
+        set_wall(
             data,
             &mut extended.common.graphic_data,
             start,
@@ -410,7 +408,7 @@ fn continuous_wall_edits_preflight_all_handles_and_dimensions() {
             240.0,
             3000.0
         )
-        .is_ok());
+        .unwrap();
         doc.add_entity(entity).unwrap();
     }
     let chain = continuous_walls(&doc).remove(0);
@@ -429,7 +427,7 @@ fn continuous_wall_edits_preflight_all_handles_and_dimensions() {
     assert!(set_continuous_wall(&mut doc, &invalid, &points, 240.0, 3000.0).is_err());
     assert_eq!(doc.entities().cloned().collect::<Vec<_>>(), original);
     assert!(set_continuous_wall(&mut doc, &chain, &points, f64::NAN, 3000.0).is_err());
-    assert!(set_continuous_wall(&mut doc, &chain, &points, 240.0, 3000.0).is_ok());
+    set_continuous_wall(&mut doc, &chain, &points, 240.0, 3000.0).unwrap();
     assert!(continuous_wall_outline(&[v(0.0, 0.0, 0.0), v(1.0, 2.0, f64::NAN)], 240.0).is_none());
     assert!(continuous_wall_outline(&[v(0.0, 0.0, 0.0), v(1.0, 2.0, 3.0)], 240.0).is_none());
 }
@@ -445,7 +443,7 @@ fn continuous_walls_do_not_join_segments_across_a_subunit_gap() {
     let ExtendedEntityData::Arch(data) = &mut extended.data else {
         panic!()
     };
-    assert!(set_wall(
+    set_wall(
         data,
         &mut extended.common.graphic_data,
         v(1000.5, 0.0, 0.0),
@@ -453,7 +451,7 @@ fn continuous_walls_do_not_join_segments_across_a_subunit_gap() {
         240.0,
         3000.0
     )
-    .is_ok());
+    .unwrap();
     doc.add_entity(entity).unwrap();
     assert_eq!(continuous_walls(&doc).len(), 2);
 }

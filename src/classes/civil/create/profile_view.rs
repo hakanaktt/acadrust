@@ -255,7 +255,7 @@ struct Shown {
 ///
 /// Written with the samples' origins, ranges and profiles the record
 /// equals theirs bit for bit.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one argument per field of the record it writes")]
 fn write_view(doc: &mut CadDocument, common: EntityCommon, name: &str, frame: &ProfileViewFrame, user: (bool, bool), style: u64, alignment: Handle, profiles: &[Shown], bands: &[Resolved], parts: &[u64]) -> Result<Handle, DxfError> {
     let word = (VIEW_RANGE_WORD | if user.0 { USER_STATIONS } else { 0 } | if user.1 { USER_ELEVATIONS } else { 0 }) as i32;
     let mut refs: Vec<Ref> = bands.iter().map(|_| hard_pointer(0)).collect();
@@ -462,9 +462,7 @@ fn write_group(doc: &mut CadDocument, common: EntityCommon, kind: Group, ids: &[
 /// stored order: the graph's title, axes, ticks, grid and annotation
 /// settings (the 16 keys of type 0x10 refer to the text style "Standard";
 /// the type 0x18 texts are label format codes).
-// 1.5707963 is the angle as the application stores it, not a rounded
-// FRAC_PI_2: the exact constant would write different bytes.
-#[allow(clippy::approx_constant)]
+#[expect(clippy::approx_constant, reason = "1.5707963 is the angle as the application stores it; FRAC_PI_2 would write different bytes")]
 fn view_style_keys() -> Vec<(u32, StyleValue)> {
     vec![
         (0x1001_6114, StyleValue::Reference(Shared::Standard)),
@@ -648,7 +646,7 @@ const VIEW_STYLE_COMPONENTS: [(i32, bool, u16); 36] = [(0, true, 4), (1, true, 3
 /// [`VIEW_STYLE_COMPONENTS`], no class data. With these the collection
 /// (style tree key 53, listing the default style) and the default style
 /// (id 30) equal WV01's records apart from the dates and the users.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one argument per field of the record it writes")]
 fn view_style(doc: &mut CadDocument, handle: Handle, owner: Handle, id: i32, children: &[(i32, Handle)], own: u64, layer: u64, by_block: u64) -> Result<(), DxfError> {
     view_style_named(doc, handle, owner, id, "", &ProfileViewStyleSettings::default(), children, own, layer, by_block)
 }
@@ -730,7 +728,7 @@ fn view_settings_values(s: &ProfileViewStyleSettings) -> Vec<(u32, StyleValue)> 
 }
 
 /// [`view_style`] named `name` (with a text id) with `settings`.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one argument per field of the record it writes")]
 fn view_style_named(doc: &mut CadDocument, handle: Handle, owner: Handle, id: i32, name: &str, settings: &ProfileViewStyleSettings, children: &[(i32, Handle)], own: u64, layer: u64, by_block: u64) -> Result<(), DxfError> {
     let plan = VIEW_STYLE_COMPONENTS
         .iter()
@@ -941,7 +939,7 @@ pub fn add_profile_view_with_range(doc: &mut CadDocument, alignment: Handle, nam
 /// [`add_profile_view_with_range`] with the profile view style `style`
 /// (the drawing's default when `None`); the view takes its vertical
 /// exaggeration.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "public API: grouping the arguments into a struct would break callers")]
 pub fn add_profile_view_with_style(doc: &mut CadDocument, alignment: Handle, name: &str, origin: Vector2, style: Option<Handle>, stations: Option<(f64, f64)>, elevations: Option<(f64, f64)>, layer: Option<&str>) -> Result<Handle, DxfError> {
     add_view(doc, alignment, name, origin, style, stations, elevations, &[], layer)
 }
@@ -955,7 +953,7 @@ pub fn add_profile_view_with_bands(doc: &mut CadDocument, alignment: Handle, nam
     add_view(doc, alignment, name, origin, style, None, None, bands, layer)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "the shared body of several public functions, which pass their arguments through")]
 fn add_view(doc: &mut CadDocument, alignment: Handle, name: &str, origin: Vector2, style: Option<Handle>, stations: Option<(f64, f64)>, elevations: Option<(f64, f64)>, bands: &[ProfileViewBand], layer: Option<&str>) -> Result<Handle, DxfError> {
     // A geometry band item holds the band's number in four bits.
     if bands.len() > 15 {
@@ -1214,9 +1212,9 @@ mod tests {
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1032;
         let al = crate::classes::civil::add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(100.0, 0.0)], None).unwrap();
-        assert!(add_profile_view(&mut doc, al, "PV", v(0.0, -100.0), None).is_err());
+        add_profile_view(&mut doc, al, "PV", v(0.0, -100.0), None).unwrap_err();
         crate::classes::civil::add_profile(&mut doc, al, "P1", &[v(0.0, 10.0), v(50.0, 20.0), v(100.0, 15.0)], &[0.0], None).unwrap();
-        assert!(add_profile_view(&mut doc, al, "", v(0.0, -100.0), None).is_err());
+        add_profile_view(&mut doc, al, "", v(0.0, -100.0), None).unwrap_err();
         let first = add_profile_view(&mut doc, al, "PV - (1)", v(0.0, -100.0), None).unwrap();
         let second = add_profile_view(&mut doc, al, "PV - (2)", v(50.0, -300.0), None).unwrap();
         let back = round_trip(&doc, "new");
@@ -1301,7 +1299,7 @@ mod tests {
         assert_eq!(groups, 1);
         let mut bad = ProfileViewBand::new(BandKind::ProfileData);
         bad.weeding = -1.0;
-        assert!(add_profile_view_with_bands(&mut doc, al, "PV2", v(0.0, -300.0), None, &[bad], None).is_err());
+        add_profile_view_with_bands(&mut doc, al, "PV2", v(0.0, -300.0), None, &[bad], None).unwrap_err();
     }
 
     #[test]
@@ -1311,11 +1309,11 @@ mod tests {
         doc.version = DxfVersion::AC1032;
         let al = crate::classes::civil::add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(100.0, 0.0)], None).unwrap();
         crate::classes::civil::add_profile(&mut doc, al, "P1", &[v(0.0, 10.0), v(50.0, 20.0), v(100.0, 15.0)], &[0.0], None).unwrap();
-        assert!(add_profile_view_style(&mut doc, "VS5", 0.0).is_err());
+        add_profile_view_style(&mut doc, "VS5", 0.0).unwrap_err();
         let s5 = add_profile_view_style(&mut doc, "VS5", 5.0).unwrap();
         let s20 = add_profile_view_style(&mut doc, "VS20", 20.0).unwrap();
-        assert!(add_profile_view_style(&mut doc, "vs5", 3.0).is_err());
-        assert!(add_profile_view_with_style(&mut doc, al, "PV", v(0.0, 0.0), Some(al), None, None, None).is_err());
+        add_profile_view_style(&mut doc, "vs5", 3.0).unwrap_err();
+        add_profile_view_with_style(&mut doc, al, "PV", v(0.0, 0.0), Some(al), None, None, None).unwrap_err();
         let view = add_profile_view_with_style(&mut doc, al, "PV5", v(0.0, -100.0), Some(s5), None, None, None).unwrap();
         let back = round_trip(&doc, "styles");
         assert_eq!((exaggeration_of(&back, s5.value()), exaggeration_of(&back, s20.value())), (Some(5.0), Some(20.0)));
@@ -1352,10 +1350,10 @@ mod tests {
         s.right.title.location = 2;
         s.top.geometry.as_mut().unwrap().justification = 0;
         s.top.title.text_style = doc.text_styles.get("Standard").unwrap().handle.value() + 1_000_000;
-        assert!(add_profile_view_style_with(&mut doc, "S", &s).is_err());
+        add_profile_view_style_with(&mut doc, "S", &s).unwrap_err();
         s.top.title.text_style = 0;
         s.left.minor.interval = 0.0;
-        assert!(add_profile_view_style_with(&mut doc, "S", &s).is_err());
+        add_profile_view_style_with(&mut doc, "S", &s).unwrap_err();
         s.left.minor.interval = 2.5;
         let h = add_profile_view_style_with(&mut doc, "S", &s).unwrap();
         let back = round_trip(&doc, "settings");
@@ -1435,8 +1433,8 @@ mod tests {
         doc.version = DxfVersion::AC1032;
         let al = crate::classes::civil::add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(300.0, 0.0)], None).unwrap();
         crate::classes::civil::add_profile(&mut doc, al, "P1", &[v(0.0, 10.0), v(150.0, 45.0), v(300.0, 12.0)], &[0.0], None).unwrap();
-        assert!(add_profile_view_with_range(&mut doc, al, "X", v(0.0, 0.0), Some((50.0, 50.0)), None, None).is_err());
-        assert!(add_profile_view_with_range(&mut doc, al, "X", v(0.0, 0.0), None, Some((5.0, f64::NAN)), None).is_err());
+        add_profile_view_with_range(&mut doc, al, "X", v(0.0, 0.0), Some((50.0, 50.0)), None, None).unwrap_err();
+        add_profile_view_with_range(&mut doc, al, "X", v(0.0, 0.0), None, Some((5.0, f64::NAN)), None).unwrap_err();
         let a = add_profile_view_with_range(&mut doc, al, "A", v(0.0, -200.0), Some((0.0, 60.0)), None, None).unwrap();
         let b = add_profile_view_with_range(&mut doc, al, "B", v(400.0, -200.0), Some((-20.0, 320.0)), Some((-5.5, 30.25)), None).unwrap();
         let back = round_trip(&doc, "range");

@@ -741,7 +741,6 @@ impl HandleMaps {
             .unwrap_or_else(|| "Standard".to_string())
     }
 
-    #[allow(dead_code)]
     fn dimstyle_name(&self, handle: u64) -> String {
         self.dim_styles
             .get(&handle)

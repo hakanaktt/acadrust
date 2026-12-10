@@ -223,7 +223,7 @@ pub fn add_channel(doc: &mut CadDocument, origin: Vector3, outline: &[Vector3], 
     )
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "the shared body of several public functions, which pass their arguments through")]
 fn add_stormwater(
     doc: &mut CadDocument,
     dxf: &str,
@@ -731,13 +731,13 @@ mod tests {
     #[test]
     fn refuses_short_and_nonfinite_outlines() {
         let mut doc = drawing();
-        assert!(add_pond(&mut doc, Vector3::new(0.0, 0.0, 0.0), &outline(0.0)[..2], None, None).is_err());
+        add_pond(&mut doc, Vector3::new(0.0, 0.0, 0.0), &outline(0.0)[..2], None, None).unwrap_err();
         let mut nan = outline(0.0);
         nan[1].y = f64::NAN;
-        assert!(add_pond(&mut doc, Vector3::new(0.0, 0.0, 0.0), &nan, None, None).is_err());
-        assert!(add_pond(&mut doc, Vector3::new(0.0, 0.0, 0.0), &outline(0.0), None, Some("no-such-layer")).is_err());
+        add_pond(&mut doc, Vector3::new(0.0, 0.0, 0.0), &nan, None, None).unwrap_err();
+        add_pond(&mut doc, Vector3::new(0.0, 0.0, 0.0), &outline(0.0), None, Some("no-such-layer")).unwrap_err();
         // the class registers even on refusals
-        assert!(register(&mut doc, "AECC_POND").is_ok());
+        register(&mut doc, "AECC_POND").unwrap();
     }
 
     #[test]

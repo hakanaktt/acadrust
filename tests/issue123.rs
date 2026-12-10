@@ -46,7 +46,7 @@ fn impossible_byte_requests_and_truncated_primitives_report_errors() {
     writer.write_bit(true);
     let mut reader = merged_main(writer, DxfVersion::AC1024);
     assert!(reader.read_bit());
-    assert!(reader.check_error().is_ok());
+    reader.check_error().unwrap();
     reader.read_bit();
     assert!(
         reader.check_error().is_err(),
@@ -102,7 +102,7 @@ fn stream_errors_exhaust_remaining_bits_and_modular_overflows_are_rejected() {
     }
     let objects = DwgObjectReader::new(vec![0xff; 24], version, HashMap::new()).unwrap();
     assert!(objects.read_record_at(0).is_err());
-    assert!(objects.type_code_at(0).is_err());
+    objects.type_code_at(0).unwrap_err();
 }
 
 #[test]
@@ -308,7 +308,7 @@ fn dwg_with_impossible_vertex_count() -> (Vec<u8>, Handle, Handle) {
     let count_start = reader.position_in_bits();
     assert_eq!(reader.read_bit_long(), 300);
     let count_bits = reader.position_in_bits() - count_start;
-    assert!(reader.check_error().is_ok());
+    reader.check_error().unwrap();
 
     let mut frame = DwgBitReader::new(bytes[record_offset..].to_vec(), DwgVersion::AC15, version);
     let record_size = frame.read_modular_short() as usize;
@@ -337,9 +337,7 @@ fn dwg_with_impossible_vertex_count() -> (Vec<u8>, Handle, Handle) {
 #[test]
 fn public_reader_rejects_impossible_counts_and_failsafe_skips_the_bad_entity() {
     let (bytes, healthy, malformed) = dwg_with_impossible_vertex_count();
-    assert!(DwgReader::from_stream(Cursor::new(bytes.clone()))
-        .read()
-        .is_err());
+    DwgReader::from_stream(Cursor::new(bytes.clone())).read().unwrap_err();
     let outcome =
         DwgReader::from_stream_with_options(Cursor::new(bytes), DwgReadOptions::failsafe())
             .read_with_stats()

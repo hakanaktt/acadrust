@@ -553,7 +553,7 @@ fn crossing(a: (Vector2, Vector2), b: (Vector2, Vector2)) -> Option<(Vector2, f6
 /// caller). Only the intersection is written: offset alignments, curb
 /// returns and corridor regions are not (the record's references to them
 /// are null). [`add_intersection_with`] writes the offset alignments too.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "public API: grouping the arguments into a struct would break callers")]
 pub fn add_intersection(doc: &mut CadDocument, name: &str, main: Handle, main_profile: Handle, other: Handle, other_profile: Handle, assembly_sets: [&str; 2], layer: Option<&str>) -> Result<Handle, DxfError> {
     add_intersection_with(doc, name, main, main_profile, other, other_profile, assembly_sets, None, layer)
 }
@@ -576,7 +576,7 @@ pub fn add_intersection(doc: &mut CadDocument, name: &str, main: Handle, main_pr
 /// (`AECC_INTERSECTION_LOCATION_LABEL`) with the drawing's default
 /// intersection label style. The roads must be siteless alignments of
 /// lines and arcs this crate writes.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "public API: grouping the arguments into a struct would break callers")]
 pub fn add_intersection_with(doc: &mut CadDocument, name: &str, main: Handle, main_profile: Handle, other: Handle, other_profile: Handle, assembly_sets: [&str; 2], offsets: Option<IntersectionOffsets>, layer: Option<&str>) -> Result<Handle, DxfError> {
     build_intersection(doc, name, main, main_profile, other, other_profile, assembly_sets, offsets, None, layer)
 }
@@ -593,7 +593,7 @@ pub fn add_intersection_with(doc: &mut CadDocument, name: &str, main: Handle, ma
 /// option); both offsets of a road run over every curb return line on the
 /// road and the crossing station, cut to the road's ends (tee junctions,
 /// WC50 to WC52).
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "public API: grouping the arguments into a struct would break callers")]
 pub fn add_intersection_with_curb_returns(doc: &mut CadDocument, name: &str, main: Handle, main_profile: Handle, other: Handle, other_profile: Handle, assembly_sets: [&str; 2], offsets: IntersectionOffsets, radius: f64, layer: Option<&str>) -> Result<Handle, DxfError> {
     if !(radius.is_finite() && radius > 0.0) {
         return Err(invalid("a curb return radius must be positive"));
@@ -627,7 +627,7 @@ pub fn add_intersection_with_curb_returns(doc: &mut CadDocument, name: &str, mai
 ///   profile written); the intersection names each region's profile.
 ///
 /// Both roads need profiles of tangents; only a crossing is written.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "public API: grouping the arguments into a struct would break callers")]
 pub fn add_intersection_with_curb_return_profiles(doc: &mut CadDocument, name: &str, main: Handle, main_profile: Handle, other: Handle, other_profile: Handle, assembly_sets: [&str; 2], offsets: IntersectionOffsets, radius: f64, profiles: CurbReturnProfiles, layer: Option<&str>) -> Result<Handle, DxfError> {
     if !(radius.is_finite() && radius > 0.0) {
         return Err(invalid("a curb return radius must be positive"));
@@ -648,7 +648,7 @@ pub fn add_intersection_with_curb_return_profiles(doc: &mut CadDocument, name: &
 /// the lines' span stretched by a thousandth at each end.
 pub const CURB_RETURN_MARGIN: f64 = 0.001;
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "the shared body of several public functions, which pass their arguments through")]
 fn build_intersection(doc: &mut CadDocument, name: &str, main: Handle, main_profile: Handle, other: Handle, other_profile: Handle, assembly_sets: [&str; 2], offsets: Option<IntersectionOffsets>, curbs: Option<(f64, Option<CurbReturnProfiles>)>, layer: Option<&str>) -> Result<Handle, DxfError> {
     let curb_radius = curbs.map(|c| c.0);
     let curb_profiles = curbs.and_then(|c| c.1);
@@ -931,11 +931,11 @@ mod tests {
         let pb = add_profile(&mut doc, b, "PB", &[v(0.0, 11.0), v(141.0, 11.0)], &[], None).unwrap();
         let pc = add_profile(&mut doc, c, "PC", &[v(0.0, 11.0), v(220.0, 11.0)], &[], None).unwrap();
         let pd = add_profile(&mut doc, d, "PD", &[v(0.0, 11.0), v(300.0, 11.0)], &[], None).unwrap();
-        assert!(add_intersection(&mut doc, "", a, pa, b, pb, ["", ""], None).is_err());
-        assert!(add_intersection(&mut doc, "X", a, pb, b, pa, ["", ""], None).is_err());
+        add_intersection(&mut doc, "", a, pa, b, pb, ["", ""], None).unwrap_err();
+        add_intersection(&mut doc, "X", a, pb, b, pa, ["", ""], None).unwrap_err();
         // AL2 and AL4 do not meet; AL1 and AL3 cross on the curve.
-        assert!(add_intersection(&mut doc, "X", b, pb, d, pd, ["", ""], None).is_err());
-        assert!(add_intersection(&mut doc, "X", a, pa, c, pc, ["", ""], None).is_err());
+        add_intersection(&mut doc, "X", b, pb, d, pd, ["", ""], None).unwrap_err();
+        add_intersection(&mut doc, "X", a, pa, c, pc, ["", ""], None).unwrap_err();
         let i = add_intersection(&mut doc, "INT1", a, pa, b, pb, ["sets.xml", "<dir>/sets.xml"], None).unwrap();
         let path = std::env::temp_dir().join(format!("civil-intersections-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
@@ -973,7 +973,7 @@ mod tests {
         let b = add_alignment(&mut doc, "Road B", &[v(100.0, 0.0), v(100.0, -100.0)], None).unwrap();
         let pa = add_profile(&mut doc, a, "PA", &[v(0.0, 10.0), v(200.0, 12.0)], &[], None).unwrap();
         // With offset alignments it takes both profiles or neither.
-        assert!(add_intersection_with(&mut doc, "T", a, pa, b, Handle::NULL, ["", ""], Some(IntersectionOffsets::default()), None).is_err());
+        add_intersection_with(&mut doc, "T", a, pa, b, Handle::NULL, ["", ""], Some(IntersectionOffsets::default()), None).unwrap_err();
         // Given as the second road, the through road is still made main.
         let i = add_intersection(&mut doc, "T", b, Handle::NULL, a, Handle::NULL, ["", ""], None).unwrap();
         let path = std::env::temp_dir().join(format!("civil-tee-junctions-{}.dwg", std::process::id()));
@@ -1046,7 +1046,7 @@ mod tests {
         let t = add_alignment(&mut doc, "Road T", &[v(150.0, 0.0), v(150.0, 100.0)], None).unwrap();
         // A tee junction gets its curb returns too (in a copy, so the
         // drawing below holds the crossing alone).
-        assert!(add_intersection_with_curb_returns(&mut doc.clone(), "T", a, Handle::NULL, t, Handle::NULL, ["", ""], IntersectionOffsets::default(), 25.0, None).is_ok());
+        add_intersection_with_curb_returns(&mut doc.clone(), "T", a, Handle::NULL, t, Handle::NULL, ["", ""], IntersectionOffsets::default(), 25.0, None).unwrap();
         let i = add_intersection_with_curb_returns(&mut doc, "I", a, Handle::NULL, b, Handle::NULL, ["", ""], IntersectionOffsets::default(), 25.0, None).unwrap();
         let path = std::env::temp_dir().join(format!("civil-intersection-curb-returns-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
@@ -1078,7 +1078,7 @@ mod tests {
         let b = add_alignment(&mut doc, "Road B", &[v(100.0, -100.0), v(100.0, 100.0)], None).unwrap();
         let pa = add_profile(&mut doc, a, "PA", &[v(0.0, 10.0), v(200.0, 12.0)], &[], None).unwrap();
         let pb = add_profile(&mut doc, b, "PB", &[v(0.0, 11.0), v(200.0, 11.0)], &[], None).unwrap();
-        assert!(add_intersection_with_curb_return_profiles(&mut doc, "I", a, Handle::NULL, b, pb, ["", ""], IntersectionOffsets::default(), 25.0, CurbReturnProfiles::default(), None).is_err());
+        add_intersection_with_curb_return_profiles(&mut doc, "I", a, Handle::NULL, b, pb, ["", ""], IntersectionOffsets::default(), 25.0, CurbReturnProfiles::default(), None).unwrap_err();
         let i = add_intersection_with_curb_return_profiles(&mut doc, "I", a, pa, b, pb, ["", ""], IntersectionOffsets::default(), 25.0, CurbReturnProfiles::default(), None).unwrap();
         let path = std::env::temp_dir().join(format!("civil-intersection-curb-return-profiles-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
@@ -1120,7 +1120,7 @@ mod tests {
         let pb = add_profile(&mut doc, b, "PB", &[v(0.0, 11.0), v(200.0, 11.0)], &[], None).unwrap();
         // A siteless road does not meet roads on a site.
         let c = add_alignment(&mut doc, "Road C", &[v(150.0, -100.0), v(150.0, 100.0)], None).unwrap();
-        assert!(add_intersection_with_curb_returns(&mut doc, "X", a, Handle::NULL, c, Handle::NULL, ["", ""], IntersectionOffsets::default(), 25.0, None).is_err());
+        add_intersection_with_curb_returns(&mut doc, "X", a, Handle::NULL, c, Handle::NULL, ["", ""], IntersectionOffsets::default(), 25.0, None).unwrap_err();
         add_intersection_with_curb_return_profiles(&mut doc, "I", a, pa, b, pb, ["", ""], IntersectionOffsets::default(), 25.0, CurbReturnProfiles::default(), None).unwrap();
         let path = std::env::temp_dir().join(format!("civil-intersection-on-site-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();

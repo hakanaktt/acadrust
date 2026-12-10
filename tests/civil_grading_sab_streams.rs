@@ -537,18 +537,18 @@ fn the_made_up_points_come_back_verbatim() {
 fn truncated_corrupted_and_wrong_magic_refuse() {
     let data = fixture_sab();
     // Truncated: the last record's bytes missing.
-    assert!(SabReader::read(&data[..data.len() - 1]).is_err());
-    assert!(SabReader::read(&data[..data.len() / 2]).is_err());
+    SabReader::read(&data[..data.len() - 1]).unwrap_err();
+    SabReader::read(&data[..data.len() / 2]).unwrap_err();
     // Corrupted: an undefined tag byte inside the record chain.
     let mut bad = data.clone();
     let at = data.len() - 8;
     bad[at] = 0xFF;
-    assert!(SabReader::read(&bad).is_err());
+    SabReader::read(&bad).unwrap_err();
     // Wrong magic: a non-SAB payload.
     let mut wrong = data.clone();
     wrong[0] = b'X';
-    assert!(SabReader::read(&wrong).is_err());
-    assert!(SabReader::read(&[]).is_err());
+    SabReader::read(&wrong).unwrap_err();
+    SabReader::read(&[]).unwrap_err();
 }
 
 #[test]

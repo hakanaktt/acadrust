@@ -112,10 +112,10 @@ mod template_tests {
             parse_template(&[1, 0, 0, 0, 1, 0], DxfVersion::AC1032).unwrap(),
             1
         );
-        assert!(parse_template(&[], DxfVersion::AC1032).is_err());
-        assert!(parse_template(&[0xFF, 0xFF, 0, 0], DxfVersion::AC1032).is_err());
-        assert!(parse_template(&[3, 0, b'a', b'b', b'c'], DxfVersion::AC1018).is_err());
-        assert!(parse_template(&[0, 0, 2, 0], DxfVersion::AC1032).is_err());
+        parse_template(&[], DxfVersion::AC1032).unwrap_err();
+        parse_template(&[0xFF, 0xFF, 0, 0], DxfVersion::AC1032).unwrap_err();
+        parse_template(&[3, 0, b'a', b'b', b'c'], DxfVersion::AC1018).unwrap_err();
+        parse_template(&[0, 0, 2, 0], DxfVersion::AC1032).unwrap_err();
     }
 }
 
@@ -4556,9 +4556,7 @@ mod section_recovery_tests {
     fn ac15_strict_mode_still_rejects_truncated_section() {
         let stream = Cursor::new(vec![0, 1, 2, 3, 4]);
         let mut reader = DwgReader::from_stream(stream);
-        assert!(reader
-            .get_section_buffer("AcDb:Header", &ac15_info(2, 10))
-            .is_err());
+        reader.get_section_buffer("AcDb:Header", &ac15_info(2, 10)).unwrap_err();
     }
 
     #[test]
@@ -4578,9 +4576,7 @@ mod section_recovery_tests {
     #[test]
     fn ac18_strict_mode_still_rejects_missing_page() {
         let mut reader = DwgReader::from_stream(Cursor::new(Vec::new()));
-        assert!(reader
-            .get_section_buffer("AcDb:Header", &ac18_info(7))
-            .is_err());
+        reader.get_section_buffer("AcDb:Header", &ac18_info(7)).unwrap_err();
     }
 }
 

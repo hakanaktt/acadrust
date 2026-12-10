@@ -107,7 +107,7 @@ fn body(w: &mut DwgMergedWriter, ratio: f64, x: f64, y: f64) {
 /// and state word 0x64, as in 129 of the caps' 546 attached records. The
 /// moved/flipped forms (non-zero anchor runs, state 0x65, Survey-5B's
 /// placed labels) are not written.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "public API: grouping the arguments into a struct would break callers")]
 pub fn add_parcel_segment_label(
     doc: &mut CadDocument,
     labeled: Handle,
@@ -364,19 +364,19 @@ mod tests {
     fn refusals() {
         let (mut doc, lot, style, alt) = setup();
         // a fraction outside [0, 1)
-        assert!(add_parcel_segment_label(&mut doc, lot, style, alt, 0, 1.0, (0.0, 0.0), None).is_err());
-        assert!(add_parcel_segment_label(&mut doc, lot, style, alt, 0, -0.25, (0.0, 0.0), None).is_err());
+        add_parcel_segment_label(&mut doc, lot, style, alt, 0, 1.0, (0.0, 0.0), None).unwrap_err();
+        add_parcel_segment_label(&mut doc, lot, style, alt, 0, -0.25, (0.0, 0.0), None).unwrap_err();
         // a non-lot-line labeled entity (the style is not one)
-        assert!(add_parcel_segment_label(&mut doc, style, style, alt, 0, 0.5, (0.0, 0.0), None).is_err());
+        add_parcel_segment_label(&mut doc, style, style, alt, 0, 0.5, (0.0, 0.0), None).unwrap_err();
         // a labeled entity that does not exist
-        assert!(add_parcel_segment_label(&mut doc, Handle::new(0xDEAD), style, alt, 0, 0.5, (0.0, 0.0), None).is_err());
+        add_parcel_segment_label(&mut doc, Handle::new(0xDEAD), style, alt, 0, 0.5, (0.0, 0.0), None).unwrap_err();
         // styles that are not collector styles (the lot line is an entity)
-        assert!(add_parcel_segment_label(&mut doc, lot, lot, alt, 0, 0.5, (0.0, 0.0), None).is_err());
-        assert!(add_parcel_segment_label(&mut doc, lot, style, lot, 0, 0.5, (0.0, 0.0), None).is_err());
+        add_parcel_segment_label(&mut doc, lot, lot, alt, 0, 0.5, (0.0, 0.0), None).unwrap_err();
+        add_parcel_segment_label(&mut doc, lot, style, lot, 0, 0.5, (0.0, 0.0), None).unwrap_err();
         // a non-finite position
-        assert!(add_parcel_segment_label(&mut doc, lot, style, alt, 0, 0.5, (f64::NAN, 0.0), None).is_err());
+        add_parcel_segment_label(&mut doc, lot, style, alt, 0, 0.5, (f64::NAN, 0.0), None).unwrap_err();
         // a layer that does not exist
-        assert!(add_parcel_segment_label(&mut doc, lot, style, alt, 0, 0.5, (0.0, 0.0), Some("nope")).is_err());
+        add_parcel_segment_label(&mut doc, lot, style, alt, 0, 0.5, (0.0, 0.0), Some("nope")).unwrap_err();
     }
 
     #[test]

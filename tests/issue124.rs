@@ -20,7 +20,7 @@ fn invalid_header_lengths_return_errors_for_all_section_layouts() {
     ] {
         let document = CadDocument::with_version(version);
         let bytes = write_header(version, &document.header, maintenance);
-        assert!(read_header(&bytes, version, maintenance).is_ok());
+        read_header(&bytes, version, maintenance).unwrap();
         for size in [0, 1, -1, i32::MIN, i32::MAX, bytes.len() as i32] {
             let mut corrupt = bytes.clone();
             corrupt[16..20].copy_from_slice(&size.to_le_bytes());
@@ -41,9 +41,7 @@ fn public_reader_propagates_header_errors_and_failsafe_reports_them() {
         .position(|b| b == start_sentinels::HEADER)
         .unwrap();
     bytes[header + 16..header + 20].copy_from_slice(&i32::MAX.to_le_bytes());
-    assert!(DwgReader::from_stream(Cursor::new(bytes.clone()))
-        .read()
-        .is_err());
+    DwgReader::from_stream(Cursor::new(bytes.clone())).read().unwrap_err();
     let mut reader =
         DwgReader::from_stream_with_options(Cursor::new(bytes), DwgReadOptions::failsafe());
     let outcome = reader.read_with_stats().unwrap();

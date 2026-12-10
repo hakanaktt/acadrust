@@ -449,11 +449,11 @@ fn rt_align_curb_return_quadrant_profiles_round_trip() {
     // The refusals: a profile not spanning its curb return, a curve that
     // does not fit, and lanes that are not profiles.
     let short = CurbReturnProfile { pvis: w2.pvis[..3].to_vec(), curves: vec![VerticalCurve::None, VerticalCurve::Parabola(5.1707119872490495)], incoming: wide_l, outgoing: thru_l, name: "short".into() };
-    assert!(add_curb_return_with_profile(&mut doc, "X", a, -10.0, b, -3.0, true, CurbReturnCurve::Arc(15.0), (10.0, 10.0), &short, None).is_err());
+    add_curb_return_with_profile(&mut doc, "X", a, -10.0, b, -3.0, true, CurbReturnCurve::Arc(15.0), (10.0, 10.0), &short, None).unwrap_err();
     let steep = CurbReturnProfile { pvis: vec![v(0.0, 0.0), v(10.0, 20.0), v(total15, 0.0)], curves: vec![VerticalCurve::None, VerticalCurve::Parabola(100.0)], incoming: wide_l, outgoing: thru_l, name: "steep".into() };
-    assert!(add_curb_return_with_profile(&mut doc, "Y", a, -10.0, b, -3.0, true, CurbReturnCurve::Arc(15.0), (10.0, 10.0), &steep, None).is_err());
+    add_curb_return_with_profile(&mut doc, "Y", a, -10.0, b, -3.0, true, CurbReturnCurve::Arc(15.0), (10.0, 10.0), &steep, None).unwrap_err();
     let nolane = CurbReturnProfile { incoming: Handle::NULL, outgoing: thru_l, ..w2.clone() };
-    assert!(add_curb_return_with_profile(&mut doc, "Z", a, -10.0, b, -3.0, true, CurbReturnCurve::Arc(15.0), (10.0, 10.0), &nolane, None).is_err());
+    add_curb_return_with_profile(&mut doc, "Z", a, -10.0, b, -3.0, true, CurbReturnCurve::Arc(15.0), (10.0, 10.0), &nolane, None).unwrap_err();
 }
 
 /// A quadrant profile by name in the reopened drawing.
@@ -910,10 +910,10 @@ fn rt_align_spanning_arcs_round_trip() {
     // line after it to be fitted to, and it needs written lines on either
     // side (not another spanning arc's place).
     let mut doc = drawing();
-    assert!(add_alignment_with_curves(&mut doc, "AL3", &[v(0.0, 0.0), v(100.0, 0.0), v(200.0, 50.0)], &[VertexCurve::FreeArc(50.0)], None).is_err());
-    assert!(add_alignment_with_curves(&mut doc, "AL4", &[v(0.0, 0.0), v(100.0, 0.0), v(200.0, 50.0), v(300.0, 50.0), v(400.0, 0.0)], &[VertexCurve::FreeArc(50.0), VertexCurve::FreeArc(50.0), VertexCurve::None], None).is_err());
+    add_alignment_with_curves(&mut doc, "AL3", &[v(0.0, 0.0), v(100.0, 0.0), v(200.0, 50.0)], &[VertexCurve::FreeArc(50.0)], None).unwrap_err();
+    add_alignment_with_curves(&mut doc, "AL4", &[v(0.0, 0.0), v(100.0, 0.0), v(200.0, 50.0), v(300.0, 50.0), v(400.0, 0.0)], &[VertexCurve::FreeArc(50.0), VertexCurve::FreeArc(50.0), VertexCurve::None], None).unwrap_err();
     // A fixed arc may close the alignment (its ends are its vertices).
-    assert!(add_alignment_with_curves(&mut doc, "AL5", &[v(0.0, 0.0), v(100.0, 0.0), v(200.0, 0.0), v(300.0, 0.0)], &[VertexCurve::None, VertexCurve::FixedArc { mid }], None).is_ok());
+    add_alignment_with_curves(&mut doc, "AL5", &[v(0.0, 0.0), v(100.0, 0.0), v(200.0, 0.0), v(300.0, 0.0)], &[VertexCurve::None, VertexCurve::FixedArc { mid }], None).unwrap();
 }
 
 /// The corpus gate for gap #9: rebuilding the three alignments of the

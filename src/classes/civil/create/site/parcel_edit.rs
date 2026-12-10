@@ -328,7 +328,7 @@ type Part = (Vec<PathPoint>, Vec<f64>, Vec<(i32, i32)>, bool);
 /// it goes), its site's faces rebuilt and the parcels claimed again (see
 /// [`remove_lot_line_piece`]); `left` is the face a removed piece had on
 /// its left, which keeps a merged face. Returns the records of the parts.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "each argument is a separate part of the site state it reads or updates")]
 fn rebuild_lot_line(
     doc: &mut CadDocument,
     segment: Handle,

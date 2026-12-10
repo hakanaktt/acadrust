@@ -540,7 +540,7 @@ mod tests {
         let square = |z: f64| [(0.0, 0.0), (40.0, 0.0), (40.0, 40.0), (0.0, 40.0), (20.0, 20.0)].map(|(x, y)| Vector3::new(x, y, z + x / 10.0));
         let base = super::super::tin::add_tin_surface(&mut doc, "B", &square(0.0), None).unwrap();
         let comparison = super::super::tin::add_tin_surface(&mut doc, "C", &square(5.0), None).unwrap();
-        assert!(add_grid_volume_surface(&mut doc, &props("V"), base, base, Vector2::new(10.0, 10.0), 0.0, (1.0, 1.0)).is_err());
+        add_grid_volume_surface(&mut doc, &props("V"), base, base, Vector2::new(10.0, 10.0), 0.0, (1.0, 1.0)).unwrap_err();
         let grid = add_grid_volume_surface(&mut doc, &props("GV"), base, comparison, Vector2::new(10.0, 10.0), 0.0, (1.2, 0.9)).unwrap();
         let tin = add_tin_volume_surface(&mut doc, &props("TV"), base, comparison, (1.0, 1.0)).unwrap();
         let back = reread(&doc);
@@ -624,8 +624,8 @@ mod tests {
         let a = from_triangles(&mut doc, "A", &sq(0.0), &[[0, 1, 2], [0, 2, 3]]);
         let b = from_triangles(&mut doc, "B", &sq(10.0), &[[0, 1, 2], [0, 2, 3]]);
         let started = std::time::Instant::now();
-        assert!(add_tin_volume_surface(&mut doc, &props("V"), a, b, (1.0, 1.0)).is_err());
-        assert!(add_grid_volume_surface(&mut doc, &props("G"), a, b, Vector2::new(1.0, 1.0), 0.0, (1.0, 1.0)).is_err());
+        add_tin_volume_surface(&mut doc, &props("V"), a, b, (1.0, 1.0)).unwrap_err();
+        add_grid_volume_surface(&mut doc, &props("G"), a, b, Vector2::new(1.0, 1.0), 0.0, (1.0, 1.0)).unwrap_err();
         assert!(started.elapsed().as_secs_f64() < 1.0);
     }
 

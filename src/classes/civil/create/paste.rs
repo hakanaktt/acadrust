@@ -581,9 +581,9 @@ mod tests {
         let mut doc = drawing();
         let (og, strip, _) = stack(&mut doc);
         let nothing = doc.allocate_handle();
-        assert!(add_tin_surface_composite(&mut doc, "C", &[], None).is_err());
-        assert!(add_tin_surface_composite(&mut doc, "C", &[og, og], None).is_err());
-        assert!(add_tin_surface_composite(&mut doc, "C", &[og, nothing], None).is_err());
+        add_tin_surface_composite(&mut doc, "C", &[], None).unwrap_err();
+        add_tin_surface_composite(&mut doc, "C", &[og, og], None).unwrap_err();
+        add_tin_surface_composite(&mut doc, "C", &[og, nothing], None).unwrap_err();
         let inner = add_tin_surface_composite(&mut doc, "INNER", &[og, strip], None).unwrap();
         let outer = add_tin_surface_composite(&mut doc, "OUTER", &[inner], None).unwrap();
         let before = drawn(&doc, inner);
@@ -617,7 +617,7 @@ mod tests {
         assert!(rebuild_tin_surface(&mut doc, sq).is_err());
         let (og, _, _) = stack(&mut doc);
         let h = add_tin_surface_composite(&mut doc, "C", &[og, sq], None).unwrap();
-        assert!(rebuild_tin_surface(&mut doc, h).is_ok());
+        rebuild_tin_surface(&mut doc, h).unwrap();
         assert!((elevation(&drawn(&doc, h), 5.0, 5.0).unwrap() - 5.0).abs() < 1e-9);
     }
 

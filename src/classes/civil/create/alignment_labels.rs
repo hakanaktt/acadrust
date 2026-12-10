@@ -927,21 +927,21 @@ mod tests {
         // with kinds) does not match the kind's tail.
         let mut group = align2_geompoint();
         group.increment = Some(10.0);
-        assert!(add_alignment_label_group(&mut doc, al, style, None, &group).is_err());
+        add_alignment_label_group(&mut doc, al, style, None, &group).unwrap_err();
         let mut group = align2_station();
         group.point_kinds = vec![1, 2];
-        assert!(add_alignment_label_group(&mut doc, al, style, None, &group).is_err());
+        add_alignment_label_group(&mut doc, al, style, None, &group).unwrap_err();
         // A range wider than 3 bits and an unknown layer refuse too.
         let mut group = align2_station();
         group.range = (8, 0.0, 0.0);
-        assert!(add_alignment_label_group(&mut doc, al, style, None, &group).is_err());
+        add_alignment_label_group(&mut doc, al, style, None, &group).unwrap_err();
         let mut group = align2_station();
         group.range = (7, 0.0, 0.0);
-        assert!(add_alignment_label_group(&mut doc, al, style, Some("NO-SUCH"), &group).is_err());
+        add_alignment_label_group(&mut doc, al, style, Some("NO-SUCH"), &group).unwrap_err();
         // An empty group refuses.
         let mut group = align2_station();
         group.labels.clear();
-        assert!(add_alignment_label_group(&mut doc, al, style, None, &group).is_err());
+        add_alignment_label_group(&mut doc, al, style, None, &group).unwrap_err();
     }
 
     // ---- the update writer ----

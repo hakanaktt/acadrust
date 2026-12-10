@@ -1141,7 +1141,7 @@ pub fn set_subassembly_cells(
 /// `pkt` (the record keeps their MD5). The subassembly takes the drawing's
 /// default subassembly style (written when the drawing has none) and the
 /// assembly's code set style. The assembly must be one this crate writes.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "public API: grouping the arguments into a struct would break callers")]
 pub fn add_pkt_subassembly(doc: &mut CadDocument, assembly: Handle, name: &str, source: &PktSource, pkt: &PktPackage, side: PktSide, values: &[(String, PktValue)], layer: Option<&str>) -> Result<Handle, DxfError> {
     place_subassembly(doc, assembly, None, name, source, pkt, side, values, layer)
 }
@@ -1151,7 +1151,7 @@ pub fn add_pkt_subassembly(doc: &mut CadDocument, assembly: Handle, name: &str, 
 /// assembly; it joins the parent's group, after its last member, and the
 /// host places its layout (on `side`) at that point. Otherwise as
 /// [`add_pkt_subassembly`].
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "public API: grouping the arguments into a struct would break callers")]
 pub fn add_pkt_subassembly_on(doc: &mut CadDocument, parent: Handle, point: usize, name: &str, source: &PktSource, pkt: &PktPackage, side: PktSide, values: &[(String, PktValue)], layer: Option<&str>) -> Result<Handle, DxfError> {
     let Some(EntityType::Extended(x)) = doc.get_entity(parent) else { return Err(invalid("parent subassembly not found")) };
     let ExtendedEntityData::Arch(a) = &x.data else { return Err(invalid("not a subassembly")) };
@@ -1161,7 +1161,7 @@ pub fn add_pkt_subassembly_on(doc: &mut CadDocument, parent: Handle, point: usiz
     place_subassembly(doc, Handle::new(assembly), Some((parent, point)), name, source, pkt, side, values, layer)
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "the shared body of several public functions, which pass their arguments through")]
 fn place_subassembly(doc: &mut CadDocument, assembly: Handle, attach: Option<(Handle, u32)>, name: &str, source: &PktSource, pkt: &PktPackage, side: PktSide, values: &[(String, PktValue)], layer: Option<&str>) -> Result<Handle, DxfError> {
     if name.is_empty() {
         return Err(invalid("a subassembly needs a name"));
@@ -1274,7 +1274,7 @@ mod tests {
         let mut doc = drawing();
         let a = add_assembly(&mut doc, "ASM1", Vector3::new(20.0, -60.0, 0.0), None).unwrap();
         let wide = [("Width".to_string(), PktValue::Double(4.0)), ("Depth".to_string(), PktValue::Double(0.25)), ("Slope".to_string(), PktValue::Double(-0.03))];
-        assert!(add_pkt_subassembly(&mut doc, a, "X", &source, &pkg, PktSide::Right, &[("Width".into(), PktValue::Integer(1))], None).is_err());
+        add_pkt_subassembly(&mut doc, a, "X", &source, &pkg, PktSide::Right, &[("Width".into(), PktValue::Integer(1))], None).unwrap_err();
         let r = add_pkt_subassembly(&mut doc, a, "LaneR", &source, &pkg, PktSide::Right, &wide, None).unwrap();
         let l = add_pkt_subassembly(&mut doc, a, "LaneL", &source, &pkg, PktSide::Left, &[], None).unwrap();
         assert!(root_node(&doc, KEY_NAME_TEMPLATES).is_some());

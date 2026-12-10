@@ -524,7 +524,7 @@ fn write_operation(w: &mut DwgMergedWriter, operation: &TinOperation, guid: [u8;
 /// `rebuilt` writes the
 /// definitions' operation flags the way the application records them
 /// after the rebuild it runs on an edit (see [`write_operation`]).
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one argument per field of the record it writes")]
 pub(super) fn write_surface(doc: &mut CadDocument, common: EntityCommon, name: &str, description: &str, definitions: &[TinDefinition], auto_rebuild: bool, tin: &Triangulation, hidden: &[bool], snapshot: Option<(&Triangulation, &[bool])>, style: u64, rebuilt: bool) -> Result<Handle, DxfError> {
     let byte = |w: &mut DwgMergedWriter, v: u8| bits(w, &format!("{v:08b}"));
     let seed = common.handle.value() ^ tin.vertices.len() as u64;
@@ -1541,8 +1541,8 @@ pub(super) mod tests {
     fn surfaces_round_trip() {
         let mut doc = drawing();
         let pts = [Vector3::new(0.0, 0.0, 0.0), Vector3::new(10.0, 0.0, 1.0), Vector3::new(0.0, 10.0, 2.0)];
-        assert!(add_tin_surface(&mut doc, "S", &pts[..2], None).is_err());
-        assert!(add_tin_surface(&mut doc, "S", &[pts[0], pts[1], Vector3::new(0.0, 0.0, 5.0)], None).is_err());
+        add_tin_surface(&mut doc, "S", &pts[..2], None).unwrap_err();
+        add_tin_surface(&mut doc, "S", &[pts[0], pts[1], Vector3::new(0.0, 0.0, 5.0)], None).unwrap_err();
         let h = add_tin_surface(&mut doc, "S", &pts, None).unwrap();
         let path = std::env::temp_dir().join(format!("civil-tin-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
@@ -1634,7 +1634,7 @@ pub(super) mod tests {
         // A caller's id is kept; an all-zero one gets a new id.
         defs[0].id = [7; 16];
         // Texts must match the kinds.
-        assert!(add_tin_surface_with(&mut doc, "S", &defs[1..2].iter().map(|d| TinDefinition { texts: Vec::new(), ..d.clone() }).collect::<Vec<_>>(), false, None).is_err());
+        add_tin_surface_with(&mut doc, "S", &defs[1..2].iter().map(|d| TinDefinition { texts: Vec::new(), ..d.clone() }).collect::<Vec<_>>(), false, None).unwrap_err();
         let h = add_tin_surface_with(&mut doc, "S", &defs, true, None).unwrap();
         let path = std::env::temp_dir().join(format!("civil-tin-defs-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
@@ -1666,7 +1666,7 @@ pub(super) mod tests {
         let def = |operation| TinDefinition { operation, id: [0; 16], texts: Vec::new(), sources: Vec::new() };
         let grid: Vec<Vector3> = (0..3).flat_map(|i| (0..3).map(move |j| Vector3::new(i as f64 * 10.0, j as f64 * 10.0, 5.0))).collect();
         let defs = [def(TinOperation::AddPoints(grid)), def(TinOperation::Kind40(0)), def(TinOperation::Raise(2.0))];
-        assert!(add_tin_surface_with(&mut doc, "T", &[defs[0].clone(), defs[1].clone(), defs[1].clone()], false, None).is_err());
+        add_tin_surface_with(&mut doc, "T", &[defs[0].clone(), defs[1].clone(), defs[1].clone()], false, None).unwrap_err();
         let h = add_tin_surface_with(&mut doc, "S", &defs, false, None).unwrap();
         let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(h) else { panic!() };
         let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { panic!() };

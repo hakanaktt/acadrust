@@ -231,6 +231,6 @@ mod tests {
         // Wrong sentinel
         bad_data[..16].fill(0xFF);
         let result = read_classes(&bad_data, DxfVersion::AC1015, 0);
-        assert!(result.is_err());
+        result.unwrap_err();
     }
 }

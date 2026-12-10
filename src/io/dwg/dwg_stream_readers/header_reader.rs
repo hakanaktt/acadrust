@@ -928,7 +928,7 @@ mod tests {
         // trailer. The reader must preserve the valid header prefix.
         let truncated_size = section_size - 2;
         truncated[16..20].copy_from_slice(&truncated_size.to_le_bytes());
-        assert!(read_header(&truncated, DxfVersion::AC1014, 0).is_ok());
+        read_header(&truncated, DxfVersion::AC1014, 0).unwrap();
     }
 
     #[test]
@@ -1013,7 +1013,7 @@ mod tests {
         let mut bad_data = vec![0u8; 50];
         bad_data[..16].fill(0xFF);
         let result = read_header(&bad_data, DxfVersion::AC1015, 0);
-        assert!(result.is_err());
+        result.unwrap_err();
     }
 
     #[test]
@@ -1021,11 +1021,11 @@ mod tests {
         let mut negative = vec![0u8; 64];
         negative[..16].copy_from_slice(&start_sentinels::HEADER);
         negative[16..20].copy_from_slice(&(-1i32).to_le_bytes());
-        assert!(read_header(&negative, DxfVersion::AC1015, 0).is_err());
+        read_header(&negative, DxfVersion::AC1015, 0).unwrap_err();
 
         let mut oversized = vec![0u8; 64];
         oversized[..16].copy_from_slice(&start_sentinels::HEADER);
         oversized[16..20].copy_from_slice(&(10_000i32).to_le_bytes());
-        assert!(read_header(&oversized, DxfVersion::AC1015, 0).is_err());
+        read_header(&oversized, DxfVersion::AC1015, 0).unwrap_err();
     }
 }

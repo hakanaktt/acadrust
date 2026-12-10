@@ -1359,7 +1359,7 @@ pub fn point_group_query(doc: &CadDocument, group: Handle) -> Option<PointQuery>
     read_query(doc, Handle::new(*d.handles.get(2)?))
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one argument per field of the record it writes")]
 fn write_point_group(doc: &mut CadDocument, s: &Support, handle: Handle, id: i32, serial: i32, name: &str, description: &str, query: &PointQuery, criteria: Statement) -> Result<(), DxfError> {
     let (numbers, extents) = members(&super::points::cogo_points(doc), query, &group_members(doc));
     let query = set_query(doc, &format!("Point Group Query - {name}"), id.wrapping_add(1), criteria)?;
@@ -1786,8 +1786,8 @@ mod tests {
         let h = add_point_group_query(&mut doc, "H", None, &PointQuery::WithGroups(None, vec!["G".into()])).unwrap();
         assert_eq!(point_group_query(&doc, h), Some(PointQuery::WithGroups(None, vec!["G".into()])));
         // Only taken in, and only groups whose query is read.
-        assert!(add_point_group_query(&mut doc, "X", None, &PointQuery::Excluding(None, Box::new(PointQuery::WithGroups(None, vec!["G".into()])))).is_err());
-        assert!(add_point_group_query(&mut doc, "Y", None, &PointQuery::WithGroups(None, vec!["missing".into()])).is_err());
+        add_point_group_query(&mut doc, "X", None, &PointQuery::Excluding(None, Box::new(PointQuery::WithGroups(None, vec!["G".into()])))).unwrap_err();
+        add_point_group_query(&mut doc, "Y", None, &PointQuery::WithGroups(None, vec!["missing".into()])).unwrap_err();
     }
 
     #[test]
@@ -1836,7 +1836,7 @@ mod tests {
         // An OR under an AND gets parentheses; AND NOT is refused.
         let e = QueryExpression::And(Box::new(n(Comparison::Equal, 1)), Box::new(QueryExpression::Or(Box::new(n(Comparison::Equal, 2)), Box::new(n(Comparison::Equal, 3)))));
         assert_eq!(custom_terms(&e).unwrap().iter().map(|t| (t.open, t.close)).collect::<Vec<_>>(), vec![(false, false), (true, false), (false, true)]);
-        assert!(custom_terms(&QueryExpression::And(Box::new(n(Comparison::Equal, 1)), Box::new(QueryExpression::Not(Box::new(n(Comparison::Equal, 2)))))).is_err());
+        custom_terms(&QueryExpression::And(Box::new(n(Comparison::Equal, 1)), Box::new(QueryExpression::Not(Box::new(n(Comparison::Equal, 2)))))).unwrap_err();
         // Nested parentheses: each parenthesis beyond the one a comparison
         // can carry is an empty-text comparison of the wrapped attribute
         // (PQ02 D4, PQ04). `((n >= 2))`:

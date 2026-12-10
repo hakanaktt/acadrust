@@ -5967,7 +5967,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.dxf_version >= DxfVersion::AC1032 && (is_multiline || embedded.is_some())
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "one argument per field of the record it writes")]
     fn write_attribute_mtext(
         &mut self,
         mtext_flag: i16,
@@ -6739,7 +6739,6 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     /// size of the R2007+ string stream in bits, present only when the proxied
     /// object itself was saved in an R2007+ format (DHL code 27 and up).
     /// 94 always terminates the object-id list, even when it is empty.
-    #[allow(clippy::too_many_arguments)]
     /// `90` proxy id, `91` class id, the drawing version (`71`/`97` from
     /// R2018, `95` before) and `70` original data format.
     fn write_proxy_header_dxf(

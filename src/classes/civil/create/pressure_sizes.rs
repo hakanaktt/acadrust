@@ -1,5 +1,4 @@
 //! Pipe sizes of the default catalog the writer places, from the samples.
-#![allow(clippy::all)]
 
 use super::pressure::PipeSize;
 

@@ -100,10 +100,10 @@ fn padded_jump_checks_crc_before_padding_and_preserves_unsigned_target() {
     assert_eq!(decoded[0].size, 29);
     let mut corrupted = raw.clone();
     corrupted[8] ^= 1;
-    assert!(decode_positioned_entities(&corrupted, &tables(), 0, "ANSI_1252").is_err());
+    decode_positioned_entities(&corrupted, &tables(), 0, "ANSI_1252").unwrap_err();
     let mut altered_padding = raw;
     altered_padding[10] ^= 1;
-    assert!(decode_positioned_entities(&altered_padding, &tables(), 0, "ANSI_1252").is_ok());
+    decode_positioned_entities(&altered_padding, &tables(), 0, "ANSI_1252").unwrap();
 }
 
 #[test]
@@ -240,10 +240,10 @@ fn malformed_jump_boundaries_and_flags_are_rejected() {
 
 #[test]
 fn jump_cycles_and_duplicate_ownership_are_rejected() {
-    assert!(assemble(jump(0, 0), Vec::new(), Vec::new()).is_err());
+    assemble(jump(0, 0), Vec::new(), Vec::new()).unwrap_err();
     let main = jump(0x8000_0000, 0);
     let extras = jump(0, 0);
-    assert!(assemble(main, Vec::new(), extras).is_err());
+    assemble(main, Vec::new(), extras).unwrap_err();
 
     let mut main = common(19, 128, &[]);
     main.extend(jump(0x8000_0000, 0));
@@ -253,19 +253,19 @@ fn jump_cycles_and_duplicate_ownership_are_rejected() {
     let mut extras = vertex(3.);
     extras.extend(seqend(ENTITY_BASE));
     extras.extend(jump(second, 0));
-    assert!(assemble(main, Vec::new(), extras).is_err());
+    assemble(main, Vec::new(), extras).unwrap_err();
 }
 
 #[test]
 fn orphan_children_missing_seqend_and_wrong_owner_are_rejected() {
     for child in [vertex(3.), attrib(), seqend(ENTITY_BASE)] {
-        assert!(assemble(point(1.), Vec::new(), child).is_err());
+        assemble(point(1.), Vec::new(), child).unwrap_err();
     }
-    assert!(assemble(common(19, 128, &[]), Vec::new(), Vec::new()).is_err());
+    assemble(common(19, 128, &[]), Vec::new(), Vec::new()).unwrap_err();
     let mut main = common(19, 128, &[]);
     main.extend(vertex(3.));
     main.extend(seqend(ENTITY_BASE + 1));
-    assert!(assemble(main, Vec::new(), Vec::new()).is_err());
+    assemble(main, Vec::new(), Vec::new()).unwrap_err();
 }
 
 #[test]

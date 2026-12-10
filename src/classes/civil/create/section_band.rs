@@ -318,10 +318,10 @@ mod tests {
         // An empty group and a range wider than 3 bits refuse.
         let mut empty = group(&[]);
         empty.labels.clear();
-        assert!(add_section_data_band_label_group(&mut doc, view, None, &empty).is_err());
+        add_section_data_band_label_group(&mut doc, view, None, &empty).unwrap_err();
         let mut wide = group(&[10.0]);
         wide.range = (8, 0.0, 0.0);
-        assert!(add_section_data_band_label_group(&mut doc, view, None, &wide).is_err());
+        add_section_data_band_label_group(&mut doc, view, None, &wide).unwrap_err();
         // A handle that is not a section view refuses; so does an
         // unknown layer.
         let other = add_alignment(
@@ -331,8 +331,8 @@ mod tests {
             None,
         )
         .unwrap();
-        assert!(add_section_data_band_label_group(&mut doc, other, None, &wide).is_err());
-        assert!(add_section_data_band_label_group(&mut doc, view, Some("NO-SUCH"), &wide).is_err());
+        add_section_data_band_label_group(&mut doc, other, None, &wide).unwrap_err();
+        add_section_data_band_label_group(&mut doc, view, Some("NO-SUCH"), &wide).unwrap_err();
     }
 
     /// The drawing's 19 groups, rebuilt from their decoded fields, carry

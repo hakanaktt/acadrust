@@ -215,13 +215,13 @@ mod tests {
         }
         let mut bad = bytes.clone();
         bad[..4].copy_from_slice(&u32::MAX.to_le_bytes());
-        assert!(read(&bad, DxfVersion::AC1032, encoding()).is_err());
+        read(&bad, DxfVersion::AC1032, encoding()).unwrap_err();
         let mut bad = bytes.clone();
         bad[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
-        assert!(read(&bad, DxfVersion::AC1032, encoding()).is_err());
+        read(&bad, DxfVersion::AC1032, encoding()).unwrap_err();
         let mut bad = bytes.clone();
         let index = bad.len() - 18;
         bad[index..index + 4].copy_from_slice(&1u32.to_le_bytes());
-        assert!(read(&bad, DxfVersion::AC1032, encoding()).is_err());
+        read(&bad, DxfVersion::AC1032, encoding()).unwrap_err();
     }
 }

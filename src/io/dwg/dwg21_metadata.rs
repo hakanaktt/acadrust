@@ -340,7 +340,7 @@ mod tests {
     fn test_metadata_too_small() {
         let data = vec![0u8; 100];
         let result = Dwg21CompressedMetadata::from_bytes(&data);
-        assert!(result.is_err());
+        result.unwrap_err();
     }
 
     #[test]

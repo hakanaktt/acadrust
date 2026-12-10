@@ -115,14 +115,14 @@ fn the_chain_writer_refuses_chains_the_reader_would_refuse() {
     let ok = sample_chain(5);
     // One point is no chain (an empty chain is the chainless profile
     // `add_surface_profile` writes — see the test below).
-    assert!(add_surface_profile_with_chain(&mut doc, al, s, "EG", 0.0, None, &[ok[0]], None).is_err());
+    add_surface_profile_with_chain(&mut doc, al, s, "EG", 0.0, None, &[ok[0]], None).unwrap_err();
     // Equal or falling stations.
-    assert!(add_surface_profile_with_chain(&mut doc, al, s, "EG", 0.0, None, &[v(0.0, 1.0), v(0.0, 2.0)], None).is_err());
-    assert!(add_surface_profile_with_chain(&mut doc, al, s, "EG", 0.0, None, &[v(10.0, 1.0), v(5.0, 2.0)], None).is_err());
+    add_surface_profile_with_chain(&mut doc, al, s, "EG", 0.0, None, &[v(0.0, 1.0), v(0.0, 2.0)], None).unwrap_err();
+    add_surface_profile_with_chain(&mut doc, al, s, "EG", 0.0, None, &[v(10.0, 1.0), v(5.0, 2.0)], None).unwrap_err();
     // Non-finite and out-of-bounds values.
-    assert!(add_surface_profile_with_chain(&mut doc, al, s, "EG", 0.0, None, &[v(0.0, f64::NAN), v(10.0, 2.0)], None).is_err());
-    assert!(add_surface_profile_with_chain(&mut doc, al, s, "EG", 0.0, None, &[v(0.0, 1.0), v(f64::INFINITY, 2.0)], None).is_err());
-    assert!(add_surface_profile_with_chain(&mut doc, al, s, "EG", 0.0, None, &[v(0.0, 1e10), v(10.0, 2.0)], None).is_err());
+    add_surface_profile_with_chain(&mut doc, al, s, "EG", 0.0, None, &[v(0.0, f64::NAN), v(10.0, 2.0)], None).unwrap_err();
+    add_surface_profile_with_chain(&mut doc, al, s, "EG", 0.0, None, &[v(0.0, 1.0), v(f64::INFINITY, 2.0)], None).unwrap_err();
+    add_surface_profile_with_chain(&mut doc, al, s, "EG", 0.0, None, &[v(0.0, 1e10), v(10.0, 2.0)], None).unwrap_err();
     // Nothing was written: the alignment lists no profile.
     let back = roundtrip(&doc, "refusals");
     assert!(arch(&back, al).typed_handles().iter().all(|r| r.0 != s.value()));

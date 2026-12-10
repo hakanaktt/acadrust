@@ -483,7 +483,7 @@ impl SatDocument {
     }
 
     /// Add an exact 3-D NURBS curve carried by an `exactcur` record.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "public API: grouping the arguments into a struct would break callers")]
     pub fn add_spline_curve(
         &mut self,
         rational: bool,
@@ -578,7 +578,7 @@ impl SatDocument {
     /// `num_ctrl_u = Σ(u multiplicities) − (deg_u + 1)` and likewise for `v`, or
     /// the surface is geometrically inconsistent. `u_closed` / `v_closed` select
     /// the `open`/`closed` closure identifier (periodic is not emitted here).
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "public API: grouping the arguments into a struct would break callers")]
     pub fn add_spline_surface(
         &mut self,
         rev_v: bool,
@@ -675,7 +675,7 @@ impl SatDocument {
     /// Add an ACIS 7 explicit pcurve on an existing analytic or spline surface.
     /// Knot parameters must already match the owning edge. The final pair
     /// are UV offsets, not an active parameter interval.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "public API: grouping the arguments into a struct would break callers")]
     pub fn add_pcurve(
         &mut self,
         rational: bool,

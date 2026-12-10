@@ -76,7 +76,7 @@ fn unsampled_sections_survive_and_hold_no_points() {
     let sections = add_sections(&mut doc, g, surface).unwrap();
     assert_eq!(sections.len(), 2, "one section per line");
     // A group that samples sources takes no further lines (§3j).
-    assert!(add_sample_line(&mut doc, g, "SL3", 50.0, 5.0, 5.0, None).is_err());
+    add_sample_line(&mut doc, g, "SL3", 50.0, 5.0, 5.0, None).unwrap_err();
     let names: Vec<String> = sections
         .iter()
         .map(|h| entity(&doc, *h).decode().strings[2].clone())

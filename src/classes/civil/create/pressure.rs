@@ -676,10 +676,10 @@ mod tests {
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1032;
         let styles = with_part_list(&mut doc);
-        assert!(add_pressure_network(&mut doc, "", None).is_err());
+        add_pressure_network(&mut doc, "", None).unwrap_err();
         let n = add_pressure_network(&mut doc, "PR1", None).unwrap();
         let p = add_pressure_pipe(&mut doc, n, v(0.0, 0.0, 10.0), v(100.0, 0.0, 9.0)).unwrap();
-        assert!(add_pressure_pipe(&mut doc, n, v(1.0, 1.0, 1.0), v(1.0, 1.0, 1.0)).is_err());
+        add_pressure_pipe(&mut doc, n, v(1.0, 1.0, 1.0), v(1.0, 1.0, 1.0)).unwrap_err();
         let f = add_pressure_fitting(&mut doc, n, v(200.0, 50.0, 8.0), 0.5).unwrap();
         let a = add_pressure_appurtenance(&mut doc, n, v(250.0, 0.0, 8.0), 0.0).unwrap();
         let path = std::env::temp_dir().join(format!("civil-pressure-{}.dwg", std::process::id()));

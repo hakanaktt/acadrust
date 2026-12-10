@@ -423,14 +423,14 @@ mod overflow_tests {
     fn a_value_too_big_for_a_16_bit_group_is_an_error() {
         assert!(writer().write_i32(73, 70_000).is_err());
         assert!(writer().write_i64(73, i64::from(i16::MIN) - 1).is_err());
-        assert!(writer().write_i16(73, i16::MAX).is_ok());
+        writer().write_i16(73, i16::MAX).unwrap();
     }
 
     /// Groups 90-99 are 32-bit.
     #[test]
     fn a_value_too_big_for_a_32_bit_group_is_an_error() {
         assert!(writer().write_i64(90, i64::from(i32::MAX) + 1).is_err());
-        assert!(writer().write_i64(90, i64::from(i32::MIN)).is_ok());
+        writer().write_i64(90, i64::from(i32::MIN)).unwrap();
     }
 
     /// Groups 290-299 are one byte holding a flag.
@@ -438,8 +438,8 @@ mod overflow_tests {
     fn a_value_that_is_not_a_flag_is_an_error_in_a_one_byte_group() {
         assert!(writer().write_i32(290, 2).is_err());
         assert!(writer().write_i32(290, 257).is_err());
-        assert!(writer().write_i32(290, 1).is_ok());
-        assert!(writer().write_bool(290, true).is_ok());
+        writer().write_i32(290, 1).unwrap();
+        writer().write_bool(290, true).unwrap();
     }
 
     /// A value that fits keeps the width the code fixes.

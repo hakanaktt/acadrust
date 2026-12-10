@@ -432,9 +432,9 @@ mod tests {
     #[test]
     fn refuses_expressions_nested_too_deep() {
         let deep = format!("[{}1{}]", "(".repeat(10_000), ")".repeat(10_000));
-        assert!(eval(&deep, &S).is_err());
-        assert!(eval(&format!("[{}1]", "-".repeat(10_000)), &S).is_err());
-        assert!(eval(&format!("[{}True]", "Not ".repeat(10_000)), &S).is_err());
+        eval(&deep, &S).unwrap_err();
+        eval(&format!("[{}1]", "-".repeat(10_000)), &S).unwrap_err();
+        eval(&format!("[{}True]", "Not ".repeat(10_000)), &S).unwrap_err();
         assert_eq!(number(&format!("[{}2{}]", "(".repeat(50), ")".repeat(50)), &S).unwrap(), 2.0);
     }
 
@@ -449,9 +449,9 @@ mod tests {
         assert_eq!(eval("[Side.Value]", &S).unwrap(), Value::Text("Right".into()));
         assert_eq!(eval("[Side = Left Or Not (Width < 3)]", &S).unwrap(), Value::Bool(true));
         assert_eq!(eval("[Side.Value = \"Right\" AndAlso SA.IsLayout]", &S).unwrap(), Value::Bool(true));
-        assert!(eval("[Side.ToString()]", &S).is_err());
-        assert!(eval("[Foo + 1]", &S).is_err());
-        assert!(eval("[Width.Bar]", &S).is_err());
-        assert!(eval("[Width +]", &S).is_err());
+        eval("[Side.ToString()]", &S).unwrap_err();
+        eval("[Foo + 1]", &S).unwrap_err();
+        eval("[Width.Bar]", &S).unwrap_err();
+        eval("[Width +]", &S).unwrap_err();
     }
 }

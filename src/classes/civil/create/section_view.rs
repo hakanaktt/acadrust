@@ -132,7 +132,7 @@ fn range(left: f64, right: f64) -> (f64, f64) {
 /// The origin is the point of offset 0 at the view's lowest elevation.
 /// Written with the samples' origins, lines and sections the record
 /// equals theirs bit for bit.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one argument per field of the record it writes")]
 fn write_view(doc: &mut CadDocument, common: EntityCommon, name: &str, origin: Vector2, (lo, hi): (f64, f64), style: u64, line: u64, sections: &[u64], group: i32) -> Result<Handle, DxfError> {
     let mut refs = vec![soft_pointer(0), Ref(DwgReferenceType::HardOwnership, 0), hard_pointer(style), hard_pointer(line)];
     for s in sections {
@@ -351,8 +351,8 @@ mod tests {
         let p = |x: f64, y: f64| crate::types::Vector3::new(x, y, 10.0);
         let surface = crate::classes::civil::add_tin_surface(&mut doc, "S1", &[p(-10.0, -40.0), p(110.0, -40.0), p(110.0, 40.0)], None).unwrap();
         crate::classes::civil::add_sections(&mut doc, g, surface).unwrap();
-        assert!(add_section_view(&mut doc, a, "", v(200.0, 0.0), None).is_err());
-        assert!(add_section_view(&mut doc, g, "SV1", v(200.0, 0.0), None).is_err());
+        add_section_view(&mut doc, a, "", v(200.0, 0.0), None).unwrap_err();
+        add_section_view(&mut doc, g, "SV1", v(200.0, 0.0), None).unwrap_err();
         let first = add_section_view(&mut doc, a, "SV1", v(200.0, 0.0), None).unwrap();
         let second = add_section_view(&mut doc, a, "SV1b", v(200.0, 100.0), None).unwrap();
         let third = add_section_view(&mut doc, b, "SV2", v(300.0, 0.0), None).unwrap();

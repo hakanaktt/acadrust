@@ -156,7 +156,7 @@ pub enum GeneralSegmentPosition {
 /// what selects the body form (see the [module](self) notes).
 ///
 /// Returns the record's handle.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "public API: grouping the arguments into a struct would break callers")]
 pub fn add_general_segment_label(
     doc: &mut CadDocument,
     target: Handle,
@@ -656,19 +656,19 @@ mod tests {
         // AECC_FEATURE_LINE nor an AECC_SVFIGURE — the two labeled
         // kinds the two attached forms map), scaffold runs of the
         // wrong widths
-        assert!(add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Station(500.0), ANCHORS, style, alt_style, None, &synthetic_scaffold()).is_err());
-        assert!(add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Ratio(4.0), ANCHORS, style, alt_style, None, &synthetic_scaffold()).is_err());
-        assert!(add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Ratio(0.999), ANCHORS, style, alt_style, Some("NO-SUCH"), &synthetic_scaffold()).is_err());
-        assert!(add_general_segment_label(&mut doc, style, GeneralSegmentPosition::Ratio(0.5), ANCHORS, style, alt_style, None, &synthetic_scaffold()).is_err());
+        add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Station(500.0), ANCHORS, style, alt_style, None, &synthetic_scaffold()).unwrap_err();
+        add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Ratio(4.0), ANCHORS, style, alt_style, None, &synthetic_scaffold()).unwrap_err();
+        add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Ratio(0.999), ANCHORS, style, alt_style, Some("NO-SUCH"), &synthetic_scaffold()).unwrap_err();
+        add_general_segment_label(&mut doc, style, GeneralSegmentPosition::Ratio(0.5), ANCHORS, style, alt_style, None, &synthetic_scaffold()).unwrap_err();
         let mut short = synthetic_scaffold();
         short.tail.bits -= 1;
-        assert!(add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Ratio(0.5), ANCHORS, style, alt_style, None, &short).is_err());
+        add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Ratio(0.5), ANCHORS, style, alt_style, None, &short).unwrap_err();
         let mut long = synthetic_scaffold();
         long.head.bytes.push(0);
-        assert!(add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Ratio(0.5), ANCHORS, style, alt_style, None, &long).is_err());
+        add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Ratio(0.5), ANCHORS, style, alt_style, None, &long).unwrap_err();
         // a valid label, for the layer happy path
         let _ = doc.layers.add(crate::tables::Layer::new("C-LABEL"));
-        assert!(add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Ratio(0.5), ANCHORS, style, alt_style, Some("C-LABEL"), &synthetic_scaffold()).is_ok());
+        add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Ratio(0.5), ANCHORS, style, alt_style, Some("C-LABEL"), &synthetic_scaffold()).unwrap();
     }
 
     /// A hand-built figure-form scaffold: the mapped widths (174-bit
@@ -724,13 +724,13 @@ mod tests {
         // the figure form's index out of the cached traverse's range
         // (the FL1 target has four segments: 0..=3), a non-finite
         // station, a station past the end
-        assert!(add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Ratio(4.0), ANCHORS, style, alt_style, None, &fig).is_err());
-        assert!(add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Station(f64::NAN), ANCHORS, style, alt_style, None, &fig).is_err());
-        assert!(add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Station(500.0), ANCHORS, style, alt_style, None, &fig).is_err());
+        add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Ratio(4.0), ANCHORS, style, alt_style, None, &fig).unwrap_err();
+        add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Station(f64::NAN), ANCHORS, style, alt_style, None, &fig).unwrap_err();
+        add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Station(500.0), ANCHORS, style, alt_style, None, &fig).unwrap_err();
         // a non-target still refuses (a style record is no figure)
-        assert!(add_general_segment_label(&mut doc, style, GeneralSegmentPosition::Ratio(0.5), ANCHORS, style, alt_style, None, &fig).is_err());
+        add_general_segment_label(&mut doc, style, GeneralSegmentPosition::Ratio(0.5), ANCHORS, style, alt_style, None, &fig).unwrap_err();
         // a DIST-form scaffold carries no figure-form body
-        assert!(add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Ratio(0.5), ANCHORS, style, alt_style, None, &synthetic_scaffold()).is_ok());
+        add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Ratio(0.5), ANCHORS, style, alt_style, None, &synthetic_scaffold()).unwrap();
     }
 
     /// The arc branch of the anchor-point interpolation is standard

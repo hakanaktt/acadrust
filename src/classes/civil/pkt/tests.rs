@@ -121,10 +121,10 @@ fn foreign_parts_are_refused() {
     let p = lane();
     let mut parts = parts(&p).unwrap();
     parts.push(("extra.bin".into(), vec![1]));
-    assert!(read_pkt(&zip::write(&parts).unwrap()).is_err());
+    read_pkt(&zip::write(&parts).unwrap()).unwrap_err();
     let mut q = lane();
     q.part = "short".into();
-    assert!(write_pkt(&q).is_err());
+    write_pkt(&q).unwrap_err();
 }
 
 /// An installed catalog omits what it keeps compiled or derived — the tool

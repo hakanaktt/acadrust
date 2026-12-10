@@ -561,7 +561,7 @@ mod tests {
         // The frame is the drawing-wide WIPEOUTFRAME setting; hiding it must
         // not turn the wipeout itself off (DXF 70 bit 1, "Show image").
         let mut wipeout = Wipeout::rectangular(Vector3::ZERO, 10.0, 5.0);
-        #[allow(deprecated)]
+        #[expect(deprecated, reason = "checks that the deprecated setter still works")]
         wipeout.set_frame_visible(false);
         assert!(wipeout.flags.contains(WipeoutDisplayFlags::SHOW_IMAGE));
     }

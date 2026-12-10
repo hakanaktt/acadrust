@@ -10,7 +10,7 @@ use acadrust::{CadDocument, DwgReader, DxfReader, Handle, Vector3};
 pub type ValidationResult<T> = Result<T, Box<dyn Error>>;
 pub type ConstraintGroups = BTreeMap<Handle, Assoc2dConstraintGroup>;
 
-#[allow(dead_code)] // Used by the optional command-line validator.
+#[cfg_attr(test, expect(dead_code, reason = "used by the command-line validator example, not by the test"))]
 pub fn read_strict(path: &Path) -> ValidationResult<CadDocument> {
     let document = if path
         .extension()
@@ -74,7 +74,7 @@ pub fn class_counts(groups: &ConstraintGroups) -> BTreeMap<String, usize> {
     counts
 }
 
-#[allow(dead_code)] // Shared with the command-line validator, not the integration test.
+#[cfg_attr(test, expect(dead_code, reason = "used by the command-line validator example, not by the test"))]
 pub fn print_summary(path: &Path, document: &CadDocument) -> ValidationResult<()> {
     let groups = constraint_groups(document)?;
     println!(

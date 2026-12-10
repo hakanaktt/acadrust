@@ -365,7 +365,7 @@ fn arc_points_wcs(
 const HATCH_RING_STEP_DEGREES: f64 = 1.0;
 const HATCH_RING_MAX_STEPS: usize = 720;
 
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one argument per parameter of the geometry it computes")]
 fn arc_points_stepped(
     center: Vector3,
     axes: (Vector3, Vector3),

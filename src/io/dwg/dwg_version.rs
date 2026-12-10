@@ -226,7 +226,7 @@ mod tests {
             DwgVersion::from_dxf_version(DxfVersion::AC1032).unwrap(),
             DwgVersion::AC24
         );
-        assert!(DwgVersion::from_dxf_version(DxfVersion::Unknown).is_err());
+        DwgVersion::from_dxf_version(DxfVersion::Unknown).unwrap_err();
     }
 
     #[test]

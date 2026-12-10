@@ -73,7 +73,6 @@ impl Default for PlotStyleEntry {
 
 /// A loaded CTB or STB plot style table.
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub struct PlotStyleTable {
     /// File name (without path), e.g. "monochrome.ctb".
     pub name: String,

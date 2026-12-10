@@ -118,7 +118,7 @@ fn the_fixture_gate_row_resolves_to_the_table_digits() {
     assert_eq!(r.value("BdyD1").unwrap(), Value::Number(18.0));
     // The choices column carries no per-row pick: the replayed value is
     // matched against the column's choices.
-    assert!(r.value("ACMan").is_err());
+    r.value("ACMan").unwrap_err();
     assert!(r.choices("ACMan").unwrap().iter().any(|v| v.number() == Some(0.013)));
     // The identity constants and the size name.
     assert_eq!(r.value("PrtNm").unwrap(), Value::Text("TestRoundConcretePipe".into()));

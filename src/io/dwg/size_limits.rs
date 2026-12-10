@@ -252,7 +252,7 @@ mod tests {
                 Cursor::new(Vec::new()),
                 options.with_max_decompressed_bytes(1 << 20),
             );
-            assert!(reader.get_section_buffer("AcDb:Header", &info).is_err());
+            reader.get_section_buffer("AcDb:Header", &info).unwrap_err();
         }
     }
 

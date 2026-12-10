@@ -608,7 +608,7 @@ pub(super) struct OffsetRecord {
 /// the samples' bit for bit apart from the geometry stamp; written for
 /// AO14's and AO21's offset alignments it equals theirs apart from the
 /// stamp and the identifiers.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one argument per field of the record it writes")]
 pub(super) fn write_alignment(doc: &mut CadDocument, common: EntityCommon, name: &str, elements: &[AlignmentElement], style: u64, feature: u64, edge: i32, keys: Option<&str>, profiles: &[u64], anchors: &[AlignmentAnchor], views: &[u64], groups: &[u64], offset: Option<&OffsetRecord>) -> Result<Handle, DxfError> {
     write_alignment_of(doc, common, name, elements, style, feature, edge, keys, profiles, anchors, views, groups, offset, AlignmentKind::Centerline, &Timing::default())
 }
@@ -638,7 +638,7 @@ pub(super) type Equation = (f64, [u8; 16], f64, f64, bool);
 /// radius; the point half a unit from where the roads meet into the
 /// corner between the arms it joins; and the stations on each road where
 /// the two lines meet (CR01 to CR05, CR07 to CR10).
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "public API: grouping the arguments into a struct would break callers")]
 pub fn add_curb_return(doc: &mut CadDocument, name: &str, incoming: Handle, offset_in: f64, outgoing: Handle, offset_out: f64, forward: bool, radius: f64, overlaps: (f64, f64), layer: Option<&str>) -> Result<Handle, DxfError> {
     add_curb_return_with(doc, name, incoming, offset_in, outgoing, offset_out, forward, CurbReturnCurve::Arc(radius), overlaps, layer)
 }
@@ -771,7 +771,7 @@ fn lead_arcs(doc: &CadDocument, alignment: Handle) -> Vec<LeadArc> {
 /// one element; the spiral-curve-spiral is a spiral in, a fixed arc and a
 /// spiral out between the lines (ids 4 to 6, the lines keeping 1 and 3)
 /// and keeps its parameters in a text of the record's second key.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "public API: grouping the arguments into a struct would break callers")]
 pub fn add_curb_return_with(doc: &mut CadDocument, name: &str, incoming: Handle, offset_in: f64, outgoing: Handle, offset_out: f64, forward: bool, curve: CurbReturnCurve, overlaps: (f64, f64), layer: Option<&str>) -> Result<Handle, DxfError> {
     let solved = solve_curb_return(doc, name, incoming, offset_in, outgoing, offset_out, forward, curve, overlaps)?;
     write_curb_return(doc, name, solved, None, layer)
@@ -802,7 +802,7 @@ pub struct CurbReturnProfile {
 /// return's start by its identifier. The profile must span the curb
 /// return: it starts at station 0 and ends at the curb return's length;
 /// its curves must fit on its tangents.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "public API: grouping the arguments into a struct would break callers")]
 pub fn add_curb_return_with_profile(doc: &mut CadDocument, name: &str, incoming: Handle, offset_in: f64, outgoing: Handle, offset_out: f64, forward: bool, curve: CurbReturnCurve, overlaps: (f64, f64), profile: &CurbReturnProfile, layer: Option<&str>) -> Result<Handle, DxfError> {
     if profile.name.is_empty() {
         return Err(invalid("a curb return profile needs a name"));
@@ -829,7 +829,7 @@ pub fn add_curb_return_with_profile(doc: &mut CadDocument, name: &str, incoming:
 /// Solves a curb return between two roads (see [`add_curb_return`]): the
 /// offset lines' meeting, the curve group's shape, the connection
 /// block's values, the elements and the companion path.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "the shared body of several public functions, which pass their arguments through")]
 fn solve_curb_return(doc: &CadDocument, name: &str, incoming: Handle, offset_in: f64, outgoing: Handle, offset_out: f64, forward: bool, curve: CurbReturnCurve, overlaps: (f64, f64)) -> Result<SolvedCurbReturn, DxfError> {
     let positive = |v: f64| v.is_finite() && v > 0.0;
     let curve_ok = match curve {
@@ -1347,7 +1347,7 @@ fn write_intersection_connected(w: &mut DwgMergedWriter, c: &Connected, x: &Inte
 /// each road. Offsets and overlaps in the block are 0 (the lines are the
 /// offset alignments themselves); its region lists name the roads'
 /// stations.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one argument per field of the record it writes")]
 pub(super) fn add_intersection_curb_return(
     doc: &mut CadDocument,
     handle: Handle,
@@ -1694,7 +1694,7 @@ fn superelevation_refs(curves: &[SuperelevationCurveData], alignment: u64) -> Ve
 
 /// [`write_alignment`] of type `kind` (offset alignments take `offset`)
 /// with `timing`.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one argument per field of the record it writes")]
 pub(super) fn write_alignment_of(doc: &mut CadDocument, common: EntityCommon, name: &str, elements: &[AlignmentElement], style: u64, feature: u64, edge: i32, keys: Option<&str>, profiles: &[u64], anchors: &[AlignmentAnchor], views: &[u64], groups: &[u64], offset: Option<&OffsetRecord>, kind: AlignmentKind, timing: &Timing) -> Result<Handle, DxfError> {
     if !(1..256).contains(&edge) {
         return Err(invalid("the alignment's edge id is out of range"));
@@ -2129,7 +2129,7 @@ fn piece_length((kind, k, points): &Piece) -> f64 {
 /// lines and arcs one piece, spiral-curve-spirals three (spirals of their
 /// stored lengths), with each element's first and last point. `None`
 /// for other elements.
-#[allow(clippy::type_complexity)]
+#[expect(clippy::type_complexity, reason = "a tuple of results that its callers destructure at once")]
 pub(super) fn element_pieces(elements: &[AlignmentElement]) -> Option<Vec<(bool, Vec<(u8, f64, f64)>, [Vector2; 2])>> {
     let mut out = Vec::new();
     for (e, _, pieces) in spans(elements)? {
@@ -2226,7 +2226,7 @@ fn spans(elements: &[AlignmentElement]) -> Option<Vec<(&AlignmentElement, f64, V
 /// `elements` (start station `start`): station, curve element, kind code,
 /// ending and cross slopes, in station order; and the alignment's end
 /// station.
-#[allow(clippy::type_complexity)]
+#[expect(clippy::type_complexity, reason = "a tuple of results that its callers destructure at once")]
 pub(super) fn superelevation_stations(elements: &[AlignmentElement], start: f64, curves: &[SuperelevationCurveData]) -> Option<(Vec<(f64, i16, i32, bool, [f64; 8])>, f64)> {
     let spans = spans(elements)?;
     let mut out = Vec::new();
@@ -2527,7 +2527,7 @@ pub fn add_offset_alignment_with_widenings(doc: &mut CadDocument, parent: Handle
 /// with its own design speed `speed`, kept by an associative action (an intersection's
 /// offset alignments; the caller adds the action).
 /// It takes `style` (else the drawing's default alignment style).
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one argument per field of the record it writes")]
 pub(super) fn add_kept_offset_alignment(doc: &mut CadDocument, parent: Handle, name: &str, offset: f64, range: Option<(f64, f64)>, speed: f64, style: Option<u64>, layer: Option<&str>) -> Result<Handle, DxfError> {
     write_offset_alignment(doc, parent, name, offset, range, &[], layer, (speed, true), style)
 }
@@ -2542,7 +2542,7 @@ fn push_slot(stretches: &mut Vec<Stretch>, s: &mut [usize; 4], at: usize, stretc
 /// [`add_offset_alignment_with_widenings`]; `kept` is the own design speed
 /// and whether an action keeps it, `style` the alignment style (else the
 /// drawing's default).
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one argument per field of the record it writes")]
 fn write_offset_alignment(doc: &mut CadDocument, parent: Handle, name: &str, offset: f64, range: Option<(f64, f64)>, widenings: &[Widening], layer: Option<&str>, kept: (f64, bool), style: Option<u64>) -> Result<Handle, DxfError> {
     if name.is_empty() {
         return Err(invalid("an offset alignment needs a name"));
@@ -3251,7 +3251,7 @@ pub(super) fn rewrite_with(doc: &mut CadDocument, alignment: Handle, w: Written,
 }
 
 /// [`rewrite_with`], adding the anchors `extra`.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "one argument per field of the record it writes")]
 fn rewrite_adding(doc: &mut CadDocument, alignment: Handle, w: Written, before: &[ProfileRef], profiles: &[ProfileRef], views: Option<&[u64]>, groups: &[u64], extra: &[AlignmentAnchor], extra_timing: &Timing) -> Result<(), DxfError> {
     let mut timing = w.timing.clone();
     timing.equations.extend_from_slice(&extra_timing.equations);
@@ -3345,7 +3345,7 @@ mod tests {
     fn alignments_round_trip() {
         let mut doc = drawing();
         let v = [Vector2::new(0.0, 0.0), Vector2::new(100.0, 0.0), Vector2::new(200.0, 50.0)];
-        assert!(add_alignment(&mut doc, "AL1", &v[..1], None).is_err());
+        add_alignment(&mut doc, "AL1", &v[..1], None).unwrap_err();
         let first = add_alignment(&mut doc, "AL1", &v, None).unwrap();
         let second = add_alignment(&mut doc, "AL2", &v[1..], None).unwrap();
         let path = std::env::temp_dir().join(format!("civil-alignment-{}.dwg", std::process::id()));
@@ -3397,10 +3397,10 @@ mod tests {
         let v = [Vector2::new(0.0, 0.0), Vector2::new(100.0, 0.0), Vector2::new(200.0, -50.0), Vector2::new(300.0, -50.0), Vector2::new(350.0, 50.0)];
         let (arc, none) = (VertexCurve::Arc, VertexCurve::None);
         let scs = VertexCurve::SpiralCurveSpiral { spiral_in: 20.0, radius: 50.0, spiral_out: 20.0 };
-        assert!(add_alignment_with_curves(&mut doc, "X", &v, &[arc(50.0)], None).is_err());
-        assert!(add_alignment_with_curves(&mut doc, "X", &v, &[arc(5000.0), none, none], None).is_err());
-        assert!(add_alignment_with_curves(&mut doc, "X", &v, &[arc(-5.0), none, none], None).is_err());
-        assert!(add_alignment_with_curves(&mut doc, "X", &[v[0], v[1], Vector2::new(200.0, 0.0)], &[arc(10.0)], None).is_err());
+        add_alignment_with_curves(&mut doc, "X", &v, &[arc(50.0)], None).unwrap_err();
+        add_alignment_with_curves(&mut doc, "X", &v, &[arc(5000.0), none, none], None).unwrap_err();
+        add_alignment_with_curves(&mut doc, "X", &v, &[arc(-5.0), none, none], None).unwrap_err();
+        add_alignment_with_curves(&mut doc, "X", &[v[0], v[1], Vector2::new(200.0, 0.0)], &[arc(10.0)], None).unwrap_err();
         let h = add_alignment_with_curves(&mut doc, "AL1", &v, &[arc(50.0), none, arc(40.0)], None).unwrap();
         let s = add_alignment_with_curves(&mut doc, "AL2", &v[..3], &[scs], None).unwrap();
         let path = std::env::temp_dir().join(format!("civil-alignment-curves-{}.dwg", std::process::id()));
@@ -3451,9 +3451,9 @@ mod tests {
         let mut doc = drawing();
         let v = [Vector2::new(0.0, 0.0), Vector2::new(100.0, 0.0), Vector2::new(200.0, 50.0)];
         let parent = add_alignment_with_curves(&mut doc, "AL1", &v, &[VertexCurve::Arc(169.4427190999918)], None).unwrap();
-        assert!(add_offset_alignment(&mut doc, parent, "X", 0.0, None, None).is_err());
-        assert!(add_offset_alignment(&mut doc, parent, "X", 10.0, Some((50.0, 400.0)), None).is_err());
-        assert!(add_offset_alignment(&mut doc, parent, "X", -200.0, None, None).is_err());
+        add_offset_alignment(&mut doc, parent, "X", 0.0, None, None).unwrap_err();
+        add_offset_alignment(&mut doc, parent, "X", 10.0, Some((50.0, 400.0)), None).unwrap_err();
+        add_offset_alignment(&mut doc, parent, "X", -200.0, None, None).unwrap_err();
         let off = add_offset_alignment(&mut doc, parent, "OFF1", 10.0, Some((30.0, 150.0)), None).unwrap();
         let path = std::env::temp_dir().join(format!("civil-alignment-offset-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
@@ -3499,8 +3499,8 @@ mod tests {
         let w = |start: f64, end: f64, entry: f64, exit: f64| Widening { start, end, offset: 15.0, entry, exit };
         // A transition may cross the parent's arc, and one of length 0 is a
         // jump; widenings keep the offset's side.
-        assert!(add_offset_alignment_with_widenings(&mut doc, parent, "X0", 10.0, None, &[w(50.0, 90.0, 20.0, 0.0)], None).is_ok());
-        assert!(add_offset_alignment_with_widenings(&mut doc, parent, "X", -10.0, None, &[w(20.0, 50.0, 0.0, 0.0)], None).is_err());
+        add_offset_alignment_with_widenings(&mut doc, parent, "X0", 10.0, None, &[w(50.0, 90.0, 20.0, 0.0)], None).unwrap();
+        add_offset_alignment_with_widenings(&mut doc, parent, "X", -10.0, None, &[w(20.0, 50.0, 0.0, 0.0)], None).unwrap_err();
         let off = add_offset_alignment_with_widenings(&mut doc, parent, "OFF1", 10.0, None, &[w(20.0, 50.0, 10.0, 10.0)], None).unwrap();
         let path = std::env::temp_dir().join(format!("civil-alignment-widening-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
@@ -3535,7 +3535,7 @@ mod tests {
         use crate::classes::civil::AlignmentType;
         let mut doc = drawing();
         let v = [Vector2::new(0.0, 0.0), Vector2::new(100.0, 0.0)];
-        assert!(add_alignment_of_kind(&mut doc, "X", &v, &[], AlignmentKind::Rail { gauge: 0.0 }, None).is_err());
+        add_alignment_of_kind(&mut doc, "X", &v, &[], AlignmentKind::Rail { gauge: 0.0 }, None).unwrap_err();
         let u = add_alignment_of_kind(&mut doc, "U", &v, &[], AlignmentKind::Utility, None).unwrap();
         let r = add_alignment_of_kind(&mut doc, "R", &v, &[], AlignmentKind::Rail { gauge: 1.435 }, None).unwrap();
         let path = std::env::temp_dir().join(format!("civil-alignment-types-{}.dwg", std::process::id()));
@@ -3643,7 +3643,7 @@ mod tests {
         let a = add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(200.0, 0.0)], None).unwrap();
         let b = add_alignment(&mut doc, "AL2", &[v(100.0, -100.0), v(100.0, 100.0)], None).unwrap();
         let c = add_alignment(&mut doc, "AL3", &[v(0.0, 50.0), v(200.0, 50.0)], None).unwrap();
-        assert!(add_curb_return(&mut doc, "X", a, -10.0, c, -10.0, true, 10.0, (5.0, 5.0), None).is_err());
+        add_curb_return(&mut doc, "X", a, -10.0, c, -10.0, true, 10.0, (5.0, 5.0), None).unwrap_err();
         // A left turn from AL1 into AL2, then a right turn into AL2 run
         // against its stationing.
         let left = add_curb_return(&mut doc, "CR1", a, -10.0, b, -10.0, true, 10.0, (5.0, 5.0), None).unwrap();
@@ -3717,7 +3717,7 @@ mod tests {
         assert!(end.distance(&v(76.85945875683416, 10.0)) < 1e-9);
         // A sine half-wave spiral past the length where its X stops growing
         // (about 3.83 R) is refused.
-        assert!(add_curb_return_with(&mut doc, "SW", a, -10.0, b, -10.0, true, CurbReturnCurve::SpiralCurveSpiral { spiral_in: 40.0, radius: 10.0, spiral_out: 6.0, shape: SpiralShape::SineHalfWave }, (5.0, 5.0), None).is_err());
+        add_curb_return_with(&mut doc, "SW", a, -10.0, b, -10.0, true, CurbReturnCurve::SpiralCurveSpiral { spiral_in: 40.0, radius: 10.0, spiral_out: 6.0, shape: SpiralShape::SineHalfWave }, (5.0, 5.0), None).unwrap_err();
         for (h, (shape, x)) in others.into_iter().zip(shapes) {
             let r = read(h);
             assert!(r.decode().strings[3].contains(&format!("\"SpiralType\": {}", shape.code())));
@@ -4080,13 +4080,13 @@ mod subrow_update {
         let al = add_alignment(&mut doc, "AL1", &v, None).unwrap();
         // A speed row needs a finite station on the alignment and a
         // finite speed.
-        assert!(add_alignment_design_speed_row(&mut doc, al, 300.0, 60.0).is_ok());
+        add_alignment_design_speed_row(&mut doc, al, 300.0, 60.0).unwrap();
         assert!(add_alignment_design_speed_row(&mut doc, al, 700.0, 60.0).is_err());
         assert!(add_alignment_design_speed_row(&mut doc, al, 200.0, -1.0).is_err());
         assert!(add_alignment_design_speed_row(&mut doc, al, f64::NAN, 60.0).is_err());
         // An equation inside the stations joins; at an end or twice at a
         // raw station it is refused.
-        assert!(add_alignment_station_equation(&mut doc, al, 400.0, 500.0, true).is_ok());
+        add_alignment_station_equation(&mut doc, al, 400.0, 500.0, true).unwrap();
         assert!(add_alignment_station_equation(&mut doc, al, 0.0, 100.0, true).is_err());
         assert!(add_alignment_station_equation(&mut doc, al, 600.0, 700.0, true).is_err());
         assert!(add_alignment_station_equation(&mut doc, al, 400.0, 450.0, true).is_err());

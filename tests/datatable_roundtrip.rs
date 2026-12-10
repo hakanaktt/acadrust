@@ -214,8 +214,8 @@ fn writers_reject_unsupported_cells_and_inconsistent_row_counts() {
         document
             .objects
             .insert(object.handle, ObjectType::ClassObject(object));
-        assert!(DwgWriter::write_to_vec(&document).is_err());
-        assert!(DxfWriter::new(&document).write_to_vec().is_err());
+        DwgWriter::write_to_vec(&document).unwrap_err();
+        DxfWriter::new(&document).write_to_vec().unwrap_err();
     }
 }
 

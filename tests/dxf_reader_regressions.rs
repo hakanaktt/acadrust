@@ -187,7 +187,7 @@ fn hatch_negative_vertices_count_does_not_panic() {
     let doc = DxfReader::from_reader(Cursor::new(dxf.as_bytes().to_vec()))
         .unwrap()
         .read();
-    assert!(doc.is_ok());
+    doc.unwrap();
 }
 
 #[test]
@@ -197,7 +197,7 @@ fn hatch_spline_edge_mismatched_codes_does_not_spin() {
     let doc = DxfReader::from_reader(Cursor::new(dxf.as_bytes().to_vec()))
         .unwrap()
         .read();
-    assert!(doc.is_ok());
+    doc.unwrap();
     assert!(start.elapsed().as_millis() < 500);
 }
 

@@ -140,5 +140,5 @@ fn truncated_r2010_persistent_subent_keeps_the_typed_dependency() {
     assert_eq!(value.dependency.status, 0);
     assert!(value.persistent_subent.class_name.is_empty());
     assert!(value.persistent_subent.dependent_on_compound_object);
-    assert!(reader.check_error().is_ok());
+    reader.check_error().unwrap();
 }

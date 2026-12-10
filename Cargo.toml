@@ -131,6 +131,11 @@ float_cmp_const = "deny"
 renamed_function_params = "deny"
 # `let x = x;` rebinds a name to itself.
 shadow_same = "deny"
+# A silenced lint states why, and `#[expect]` warns once it no longer fires.
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+# `r.unwrap()` shows the error a failing `assert!(r.is_ok())` hides.
+assertions_on_result_states = "deny"
 # Leaks and misused types.
 empty_drop = "deny"
 mem_forget = "deny"

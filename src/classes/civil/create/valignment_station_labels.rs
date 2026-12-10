@@ -453,11 +453,11 @@ mod tests {
         let al = crate::classes::civil::add_alignment(&mut doc, "AL-R", &[Vector2::new(0.0, 0.0), Vector2::new(600.0, 0.0)], None).unwrap();
         let group = StationLabelGroup::new(StationLabelGroupKind::Station);
         // An alignment is not a profile.
-        assert!(add_valignment_station_label_group(&mut doc, al, style, view, None, &group).is_err());
-        assert!(add_valignment_station_label_group(&mut doc, prof, style, view, Some("NO-SUCH"), &group).is_err());
+        add_valignment_station_label_group(&mut doc, al, style, view, None, &group).unwrap_err();
+        add_valignment_station_label_group(&mut doc, prof, style, view, Some("NO-SUCH"), &group).unwrap_err();
         let mut long = StationLabelGroup::new(StationLabelGroupKind::HAGeomPoint);
         long.class_run.bits = long.class_run.bytes.len() * 8 + 1;
-        assert!(add_valignment_station_label_group(&mut doc, prof, style, view, None, &long).is_err());
+        add_valignment_station_label_group(&mut doc, prof, style, view, None, &long).unwrap_err();
         // An overridden label: no corpus record of these classes carries
         // one, so the writer refuses (the reference form beyond the
         // recorded one cannot ship).
@@ -468,6 +468,6 @@ mod tests {
         };
         label.node.head = (0, 0, 0);
         overridden.labels.push(label);
-        assert!(add_valignment_station_label_group(&mut doc, prof, style, view, None, &overridden).is_err());
+        add_valignment_station_label_group(&mut doc, prof, style, view, None, &overridden).unwrap_err();
     }
 }

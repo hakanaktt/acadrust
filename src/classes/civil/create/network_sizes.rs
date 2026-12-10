@@ -1,7 +1,6 @@
 //! Gravity pipe sizes of the default catalog besides the one each family
 //! of the default parts list holds, from the samples: each size's part
 //! definition is its family's with the bits that differ replaced.
-#![allow(clippy::all)]
 
 use super::network::{PipeSize, PipeSizeTemplate};
 

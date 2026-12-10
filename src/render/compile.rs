@@ -4921,7 +4921,7 @@ fn emit_chain(
 /// `patterns` as for [`emit_chain`].
 ///
 /// Without `curve_samples`, a stroke with curves keeps only their ends.
-#[allow(clippy::too_many_arguments)]
+#[expect(clippy::too_many_arguments, reason = "the curves, their samples and their drawing settings come from different sources")]
 fn emit_curve_chain(
     strokes: &mut Vec<Stroke>,
     curves: &[Curve],

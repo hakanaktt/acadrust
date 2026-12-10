@@ -1145,7 +1145,7 @@ mod tests {
         put_object(&mut doc, "AECC_TREE_NODE", styles, root, Vec::new(), |_| {}, Body { refs: Vec::new(), strings: Vec::new() }).unwrap();
         set_root_entry(&mut doc, 31, styles).unwrap();
         let before = doc.objects.len();
-        assert!(add_cogo_point(&mut doc, None, Vector3::new(1.0, 2.0, 3.0), None, None, None).is_err());
+        add_cogo_point(&mut doc, None, Vector3::new(1.0, 2.0, 3.0), None, None, None).unwrap_err();
         assert_eq!(doc.objects.len(), before);
     }
 
@@ -1155,8 +1155,8 @@ mod tests {
         add_cogo_point(&mut doc, Some(1), Vector3::new(100.0, 200.0, 10.0), Some("TEST"), None, None).unwrap();
         add_cogo_point(&mut doc, None, Vector3::new(150.0, 250.0, 12.0), None, None, None).unwrap();
         add_cogo_point(&mut doc, Some(5), Vector3::new(200.0, 210.0, 14.0), Some("TEST"), None, None).unwrap();
-        assert!(add_cogo_point(&mut doc, Some(5), Vector3::ZERO, None, None, None).is_err());
-        assert!(add_cogo_point(&mut doc, None, Vector3::new(f64::NAN, 0.0, 0.0), None, None, None).is_err());
+        add_cogo_point(&mut doc, Some(5), Vector3::ZERO, None, None, None).unwrap_err();
+        add_cogo_point(&mut doc, None, Vector3::new(f64::NAN, 0.0, 0.0), None, None, None).unwrap_err();
         let back = round_trip(&doc);
         let points = cogo_points(&back);
         let summary: Vec<_> = points.iter().map(|p| (p.number, p.position, p.description.clone())).collect();
@@ -1192,7 +1192,7 @@ mod tests {
             add_cogo_point(&mut doc, Some(n), Vector3::new(10.0 * n as f64, 5.0, n as f64), None, None, None).unwrap();
         }
         let g = crate::classes::civil::add_point_group(&mut doc, "G", Some("even"), &[2, 4, 6, 8]).unwrap();
-        assert!(crate::classes::civil::add_point_group(&mut doc, "g", None, &[1]).is_err());
+        crate::classes::civil::add_point_group(&mut doc, "g", None, &[1]).unwrap_err();
         let back = round_trip(&doc);
         assert_eq!(object(&back, g).unwrap().point_group_numbers(), vec![2, 4, 6]);
         let group_node = root_node(&back, KEY_POINT_GROUPS).unwrap();
@@ -1231,8 +1231,8 @@ mod tests {
             ("GI", PointQuery::Elevation(Comparison::Equal, 20.0), vec![3]),
         ];
         let groups: Vec<_> = cases.iter().map(|(n, q, _)| add_point_group_query(&mut doc, n, None, q).unwrap()).collect();
-        assert!(add_point_group_query(&mut doc, "X", None, &text(&["A,B"])).is_err());
-        assert!(add_point_group_query(&mut doc, "X", None, &text(&["A#"])).is_err());
+        add_point_group_query(&mut doc, "X", None, &text(&["A,B"])).unwrap_err();
+        add_point_group_query(&mut doc, "X", None, &text(&["A#"])).unwrap_err();
         let back = round_trip(&doc);
         for (g, (_, _, want)) in groups.iter().zip(&cases) {
             assert_eq!(&object(&back, *g).unwrap().point_group_numbers(), want);
@@ -1280,8 +1280,8 @@ mod tests {
         ];
         let groups: Vec<_> = cases.iter().map(|(n, q, _)| add_point_group_query(&mut doc, n, None, q).unwrap()).collect();
         let nested = PointQuery::Excluding(None, b(PointQuery::Excluding(None, b(PointQuery::Numbers(vec![1])))));
-        assert!(add_point_group_query(&mut doc, "X", None, &nested).is_err());
-        assert!(add_point_group_query(&mut doc, "X", None, &PointQuery::ElevationRange(5.0, 1.0)).is_err());
+        add_point_group_query(&mut doc, "X", None, &nested).unwrap_err();
+        add_point_group_query(&mut doc, "X", None, &PointQuery::ElevationRange(5.0, 1.0)).unwrap_err();
         let back = round_trip(&doc);
         let names: Vec<_> = cogo_points(&back).iter().map(|p| p.name.clone()).collect();
         assert_eq!(names, [None, None, None, None, Some("N1".into()), Some("n2".into())]);

@@ -6239,7 +6239,6 @@ pub fn read_surface(
 /// 3BD points…, B transform_present [+ axes/translation/scale/flags].
 /// The wireframe block of an ACIS entity: the point, the isolines, the wires
 /// and the silhouettes. `wide_color` reads each wire colour as a BL.
-#[allow(clippy::type_complexity)]
 fn read_wireframe(
     reader: &mut DwgMergedReader,
     version: DwgVersion,
@@ -7093,7 +7092,7 @@ mod tests {
                         "{dxf:?} shift {shift} size {size}"
                     );
                     assert_eq!(reader.main_remaining_bits(), 0);
-                    assert!(reader.check_error().is_ok());
+                    reader.check_error().unwrap();
                 }
             }
         }

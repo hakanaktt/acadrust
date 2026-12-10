@@ -311,9 +311,9 @@ mod tests {
             assert!(parse(bad).is_err(), "{bad}");
         }
         let deep = format!("{}{}", "<a>".repeat(MAX_DEPTH + 1), "</a>".repeat(MAX_DEPTH + 1));
-        assert!(parse(&deep).is_err());
+        parse(&deep).unwrap_err();
         let fine = format!("{}{}", "<a>".repeat(100), "</a>".repeat(100));
-        assert!(parse(&fine).is_ok());
+        parse(&fine).unwrap();
     }
 
     #[test]
