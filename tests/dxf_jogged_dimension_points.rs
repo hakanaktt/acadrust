@@ -81,7 +81,7 @@ fn reader_takes_13_as_override_centre_and_14_as_jog_point() {
             .unwrap();
         lines[i + 1] = value.to_string();
     }
-    let bytes = (lines.join("\r\n") + "\r\n").into_bytes();
+    let bytes = format!("{}\r\n", lines.join("\r\n")).into_bytes();
     let back = DxfReader::from_reader(Cursor::new(bytes))
         .unwrap()
         .read()
