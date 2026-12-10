@@ -29,7 +29,7 @@ mod stormwater;
 pub(crate) mod style;
 mod subassembly;
 mod tin;
-mod tin_cut;
+pub(crate) mod tin_cut;
 mod survey;
 mod parcel_segments;
 mod segment_labels;

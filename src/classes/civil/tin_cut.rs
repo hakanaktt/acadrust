@@ -6,10 +6,23 @@
 //! between two points lies on one triangle (one grade). A run ends where
 //! the line leaves the drawn triangles (the surface's edge, or a hole of
 //! hidden triangles) and the next starts where it comes back.
+//!
+//! Exact in the way of `create/merge.rs`: coordinates go on a grid of
+//! 2^-24 drawing units, measured from each line segment's start, and every
+//! decision (which triangles a segment passes through, where it enters and
+//! leaves each one, which of two crossings comes first) is made there with
+//! integer arithmetic. A line through a vertex, along an edge or past a
+//! sliver triangle so gets one answer, with no gap and no doubled point;
+//! only the chainages and elevations handed back are rounded to `f64`.
+//! Where a run crosses an edge its elevation is taken along that edge, so
+//! the two triangles beside it agree and a near-vertical wall does not
+//! overshoot.
+//! The TIN builder's drape (`create/tin_build.rs`) uses the same cut.
 
 use super::tin::TinSurface;
 use crate::error::DxfError;
 use crate::types::{Vector2, Vector3};
+use std::cmp::Ordering;
 
 /// A point of a section: the plan chainage along the line from its first
 /// point, and the point on the surface (`position.z` is the elevation).
@@ -21,19 +34,348 @@ pub struct SectionPoint {
 
 /// The section of the triangles `triangles` (indices into `vertices`)
 /// along the plan polyline `line`; only the triangles whose `drawn` flag
-/// is set count as surface.
+/// is set count as surface. Refused: a triangle index past `vertices`, a
+/// `drawn` list of another length, or a point that is not a number or
+/// lies more than 268 million units from the segment it is cut with.
 pub fn cut_triangles(vertices: &[Vector3], triangles: &[[usize; 3]], drawn: &[bool], line: &[Vector2]) -> Result<Vec<Vec<SectionPoint>>, DxfError> {
-    let _ = (vertices, triangles, drawn, line);
-    Ok(Vec::new())
+    if drawn.len() != triangles.len() {
+        return Err(refused("the drawn flags do not match the triangles"));
+    }
+    if triangles.iter().flatten().any(|&i| i >= vertices.len()) {
+        return Err(refused("a triangle uses a vertex that is not there"));
+    }
+    let kept: Vec<usize> = (0..triangles.len()).filter(|&t| drawn[t]).collect();
+    let index = Buckets::new(vertices, triangles, &kept);
+    let mut runs: Vec<Vec<SectionPoint>> = Vec::new();
+    let mut run: Vec<SectionPoint> = Vec::new();
+    // Where the run so far ends: the segment and the parameter on it.
+    let mut end: Option<(usize, Frac)> = None;
+    let mut previous: Option<usize> = None;
+    let mut chainage = 0.0;
+    for k in 0..line.len().saturating_sub(1) {
+        let (a, b) = (line[k], line[k + 1]);
+        let length = (b.x - a.x).hypot(b.y - a.y);
+        if same_on_grid(a, b)? {
+            // No length to cut: the run goes on through the repeated point.
+            chainage += length;
+            continue;
+        }
+        let at = |t: Frac, z: f64| {
+            let (x, y) = along(a, b, t);
+            SectionPoint { chainage: chainage + t.value() * length, position: Vector3::new(x, y, z) }
+        };
+        for piece in segment_pieces(vertices, triangles, index.near(a, b), a, b)? {
+            let goes_on = match end {
+                Some((s, e)) if s == k => piece.from <= e,
+                Some((s, e)) => Some(s) == previous && e == Frac::ONE && piece.from == Frac::ZERO,
+                None => false,
+            };
+            if goes_on {
+                if matches!(end, Some((s, e)) if s == k && piece.to <= e) {
+                    continue;
+                }
+            } else {
+                if !run.is_empty() {
+                    runs.push(std::mem::take(&mut run));
+                }
+                run.push(at(piece.from, piece.from_z));
+            }
+            run.push(at(piece.to, piece.to_z));
+            end = Some((k, piece.to));
+        }
+        previous = Some(k);
+        chainage += length;
+    }
+    if !run.is_empty() {
+        runs.push(run);
+    }
+    Ok(runs)
 }
 
 impl TinSurface {
     /// The section of the drawn surface along the plan polyline `line`
     /// (see [`cut_triangles`]).
     pub fn cut(&self, line: &[Vector2]) -> Result<Vec<Vec<SectionPoint>>, DxfError> {
-        let _ = line;
-        Ok(Vec::new())
+        let vertices: Vec<Vector3> = self.vertices.iter().map(|v| v.position).collect();
+        let triangles: Vec<[usize; 3]> = self.triangles.iter().filter(|t| t.is_visible()).map(|t| t.vertices.map(|v| v as usize)).collect();
+        cut_triangles(&vertices, &triangles, &vec![true; triangles.len()], line)
     }
+}
+
+fn refused(message: &str) -> DxfError {
+    DxfError::Parse(message.into())
+}
+
+/// Grid steps per drawing unit, as in `create/merge.rs`.
+const STEPS: f64 = 16_777_216.0;
+/// Grid coordinates stay below 2^52 (268 million units from the segment's
+/// start): orientations then stay below 2^107, and the comparison of two
+/// crossing parameters within the 256 bits of [`Frac::cmp`].
+const LIMIT: f64 = 4_503_599_627_370_496.0;
+
+type P = (i64, i64);
+
+/// `p` on the grid measured from `origin`.
+fn on_grid(origin: Vector2, x: f64, y: f64) -> Result<P, DxfError> {
+    let (gx, gy) = (((x - origin.x) * STEPS).round(), ((y - origin.y) * STEPS).round());
+    if gx.abs() < LIMIT && gy.abs() < LIMIT {
+        Ok((gx as i64, gy as i64))
+    } else {
+        Err(refused("a point is too far from the line, or not a number, for an exact cut"))
+    }
+}
+
+fn same_on_grid(a: Vector2, b: Vector2) -> Result<bool, DxfError> {
+    Ok(on_grid(a, b.x, b.y)? == (0, 0))
+}
+
+fn orient(a: P, b: P, c: P) -> i128 {
+    (b.0 - a.0) as i128 * (c.1 - a.1) as i128 - (b.1 - a.1) as i128 * (c.0 - a.0) as i128
+}
+
+/// An exact parameter along a segment, `num / den` with `den > 0`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Frac {
+    num: i128,
+    den: i128,
+}
+
+impl Frac {
+    pub(crate) const ZERO: Frac = Frac { num: 0, den: 1 };
+    pub(crate) const ONE: Frac = Frac { num: 1, den: 1 };
+
+    pub(crate) fn value(self) -> f64 {
+        self.num as f64 / self.den as f64
+    }
+}
+
+/// `|a| * b` for `b >= 0`, as 256 bits (high, low), with the sign of `a`.
+fn product(a: i128, b: i128) -> (Ordering, u128, u128) {
+    const LOW: u128 = u64::MAX as u128;
+    let (x, y) = (a.unsigned_abs(), b as u128);
+    let (x1, x0, y1, y0) = (x >> 64, x & LOW, y >> 64, y & LOW);
+    let (p00, p01, p10, p11) = (x0 * y0, x0 * y1, x1 * y0, x1 * y1);
+    let middle = (p00 >> 64) + (p01 & LOW) + (p10 & LOW);
+    let low = (p00 & LOW) | (middle << 64);
+    let high = p11 + (p01 >> 64) + (p10 >> 64) + (middle >> 64);
+    (a.cmp(&0), high, low)
+}
+
+impl Ord for Frac {
+    fn cmp(&self, other: &Self) -> Ordering {
+        let (s, h, l) = product(self.num, other.den);
+        let (t, i, m) = product(other.num, self.den);
+        s.cmp(&t).then_with(|| match s {
+            Ordering::Greater => (h, l).cmp(&(i, m)),
+            Ordering::Less => (i, m).cmp(&(h, l)),
+            Ordering::Equal => Ordering::Equal,
+        })
+    }
+}
+
+impl PartialOrd for Frac {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl PartialEq for Frac {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for Frac {}
+
+/// Where a piece starts or ends: the parameter along the segment, and the
+/// triangle edge it crosses there (corner numbers 0..3), if any.
+type End = (Frac, Option<(usize, usize)>);
+
+/// The part of the segment `a b` (on the grid) inside the triangle, when
+/// it has a length.
+fn clip(a: P, b: P, g: [P; 3]) -> Option<(End, End)> {
+    let order = match orient(g[0], g[1], g[2]).cmp(&0) {
+        Ordering::Greater => [0, 1, 2],
+        Ordering::Less => [0, 2, 1],
+        Ordering::Equal => return None,
+    };
+    let (mut from, mut to): (End, End) = ((Frac::ZERO, None), (Frac::ONE, None));
+    for k in 0..3 {
+        let (i, j) = (order[k], order[(k + 1) % 3]);
+        let (fa, fb) = (orient(g[i], g[j], a), orient(g[i], g[j], b));
+        if fa < 0 && fb < 0 {
+            return None;
+        }
+        if fa < 0 {
+            let t = Frac { num: -fa, den: fb - fa };
+            if t > from.0 {
+                from = (t, Some((i, j)));
+            }
+        } else if fb < 0 {
+            let t = Frac { num: fa, den: fa - fb };
+            if t < to.0 {
+                to = (t, Some((i, j)));
+            }
+        }
+    }
+    (from.0 < to.0).then_some((from, to))
+}
+
+/// The part of a segment inside one triangle, with the surface elevation
+/// at its two ends.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Piece {
+    pub(crate) from: Frac,
+    pub(crate) to: Frac,
+    pub(crate) from_z: f64,
+    pub(crate) to_z: f64,
+}
+
+/// The pieces of the segment `a b` inside the triangles `candidates`, in
+/// order along it (by start, then end). Neighbouring pieces meet exactly:
+/// one's `to` equals the next one's `from`.
+pub(crate) fn segment_pieces(vertices: &[Vector3], triangles: &[[usize; 3]], candidates: impl IntoIterator<Item = usize>, a: Vector2, b: Vector2) -> Result<Vec<Piece>, DxfError> {
+    let (ga, gb) = ((0, 0), on_grid(a, b.x, b.y)?);
+    // A float box test first, wide enough for the grid's rounding.
+    let slack = 1e-3 + 1e-9 * (a.x.abs() + a.y.abs() + b.x.abs() + b.y.abs());
+    let (x0, x1, y0, y1) = (a.x.min(b.x) - slack, a.x.max(b.x) + slack, a.y.min(b.y) - slack, a.y.max(b.y) + slack);
+    let mut pieces = Vec::new();
+    for t in candidates {
+        let tri = triangles[t].map(|i| vertices[i]);
+        if tri.iter().all(|p| p.x < x0) || tri.iter().all(|p| p.x > x1) || tri.iter().all(|p| p.y < y0) || tri.iter().all(|p| p.y > y1) {
+            continue;
+        }
+        let g = [on_grid(a, tri[0].x, tri[0].y)?, on_grid(a, tri[1].x, tri[1].y)?, on_grid(a, tri[2].x, tri[2].y)?];
+        if let Some((from, to)) = clip(ga, gb, g) {
+            // On an edge the elevation is taken along the edge, at the exact
+            // fraction where the segment crosses it: the two triangles that
+            // share it agree, and a steep wall gives no overshoot.
+            let z = |(t, edge): End| match edge {
+                Some((i, j)) => {
+                    let (oi, oj) = (orient(ga, gb, g[i]), orient(ga, gb, g[j]));
+                    let s = if oi > oj { Frac { num: oi, den: oi - oj } } else { Frac { num: -oi, den: oj - oi } };
+                    tri[i].z + s.value() * (tri[j].z - tri[i].z)
+                }
+                None => {
+                    let (x, y) = along(a, b, t);
+                    plane_z(tri, x, y)
+                }
+            };
+            pieces.push(Piece { from: from.0, to: to.0, from_z: z(from), to_z: z(to) });
+        }
+    }
+    pieces.sort_by(|p, q| p.from.cmp(&q.from).then(p.to.cmp(&q.to)));
+    Ok(pieces)
+}
+
+/// The plan point at `t` along `a b` (exactly `b` at its end).
+pub(crate) fn along(a: Vector2, b: Vector2, t: Frac) -> (f64, f64) {
+    if t == Frac::ONE {
+        return (b.x, b.y);
+    }
+    let t = t.value();
+    (a.x + t * (b.x - a.x), a.y + t * (b.y - a.y))
+}
+
+/// The elevation of the triangle's plane at `(x, y)`.
+fn plane_z([p, q, r]: [Vector3; 3], x: f64, y: f64) -> f64 {
+    let (ux, uy, vx, vy, wx, wy) = (q.x - p.x, q.y - p.y, r.x - p.x, r.y - p.y, x - p.x, y - p.y);
+    let det = ux * vy - uy * vx;
+    if det == 0.0 {
+        return p.z;
+    }
+    p.z + ((wx * vy - wy * vx) * (q.z - p.z) + (ux * wy - uy * wx) * (r.z - p.z)) / det
+}
+
+/// The drawn triangles by plan cell, so a segment is cut against the
+/// triangles near it only.
+struct Buckets {
+    min: (f64, f64),
+    cell: f64,
+    side: (usize, usize),
+    cells: Vec<Vec<usize>>,
+}
+
+impl Buckets {
+    fn new(vertices: &[Vector3], triangles: &[[usize; 3]], kept: &[usize]) -> Self {
+        let boxes: Vec<[f64; 4]> = kept.iter().map(|&t| tri_box(triangles[t].map(|i| vertices[i]))).filter(|b| b.iter().all(|v| v.is_finite())).collect();
+        let lo = boxes.iter().fold((f64::INFINITY, f64::INFINITY), |m, b| (m.0.min(b[0]), m.1.min(b[1])));
+        let hi = boxes.iter().fold((f64::NEG_INFINITY, f64::NEG_INFINITY), |m, b| (m.0.max(b[2]), m.1.max(b[3])));
+        let (w, h) = ((hi.0 - lo.0).max(0.0), (hi.1 - lo.1).max(0.0));
+        if boxes.len() != kept.len() || boxes.is_empty() || !(w + h).is_finite() {
+            // Nothing to index (or a point that is not a number): one cell.
+            return Buckets { min: (0.0, 0.0), cell: f64::INFINITY, side: (1, 1), cells: vec![kept.to_vec()] };
+        }
+        let cell = ((w * h / kept.len() as f64).sqrt() * 2.0).max((w + h) / 4096.0).max(1e-6);
+        let side = (((w / cell) as usize + 1).min(4096), ((h / cell) as usize + 1).min(4096));
+        let mut cells = vec![Vec::new(); side.0 * side.1];
+        let mut index = Buckets { min: lo, cell, side, cells: Vec::new() };
+        for (&t, b) in kept.iter().zip(&boxes) {
+            let (c0, r0) = index.cell_of(b[0], b[1]);
+            let (c1, r1) = index.cell_of(b[2], b[3]);
+            for r in r0..=r1 {
+                for c in c0..=c1 {
+                    cells[r * side.0 + c].push(t);
+                }
+            }
+        }
+        index.cells = cells;
+        index
+    }
+
+    fn cell_of(&self, x: f64, y: f64) -> (usize, usize) {
+        let f = |v: f64, lo: f64, n: usize| (((v - lo) / self.cell).floor().max(0.0) as usize).min(n - 1);
+        (f(x, self.min.0, self.side.0), f(y, self.min.1, self.side.1))
+    }
+
+    /// The triangles in the cells the segment `a b` passes near, each once.
+    fn near(&self, a: Vector2, b: Vector2) -> Vec<usize> {
+        if self.cells.len() == 1 {
+            return self.cells[0].clone();
+        }
+        let slack = self.cell * 1e-6 + 1e-3;
+        let (c0, r0) = self.cell_of(a.x.min(b.x) - slack, a.y.min(b.y) - slack);
+        let (c1, r1) = self.cell_of(a.x.max(b.x) + slack, a.y.max(b.y) + slack);
+        let mut found = Vec::new();
+        for r in r0..=r1 {
+            for c in c0..=c1 {
+                let x = self.min.0 + c as f64 * self.cell;
+                let y = self.min.1 + r as f64 * self.cell;
+                if meets_box(a, b, [x - slack, y - slack, x + self.cell + slack, y + self.cell + slack]) {
+                    found.extend_from_slice(&self.cells[r * self.side.0 + c]);
+                }
+            }
+        }
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+}
+
+fn tri_box(tri: [Vector3; 3]) -> [f64; 4] {
+    let (xs, ys) = (tri.map(|p| p.x), tri.map(|p| p.y));
+    [xs[0].min(xs[1]).min(xs[2]), ys[0].min(ys[1]).min(ys[2]), xs[0].max(xs[1]).max(xs[2]), ys[0].max(ys[1]).max(ys[2])]
+}
+
+/// The segment `a b` meets the box `[x0, y0, x1, y1]` (Liang–Barsky).
+fn meets_box(a: Vector2, b: Vector2, [x0, y0, x1, y1]: [f64; 4]) -> bool {
+    let (dx, dy) = (b.x - a.x, b.y - a.y);
+    let (mut lo, mut hi) = (0.0_f64, 1.0_f64);
+    for (p, q) in [(-dx, a.x - x0), (dx, x1 - a.x), (-dy, a.y - y0), (dy, y1 - a.y)] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return false;
+            }
+        } else {
+            let r = q / p;
+            if p < 0.0 {
+                lo = lo.max(r);
+            } else {
+                hi = hi.min(r);
+            }
+        }
+    }
+    lo <= hi
 }
 
 #[cfg(test)]
