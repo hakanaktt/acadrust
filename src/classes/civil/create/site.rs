@@ -2491,16 +2491,22 @@ pub struct StyleInfo {
 
 const FILETIME_UNIX: f64 = 11_644_473_600.0;
 
-/// The two FILETIMEs (modified, created) of a style record's fields: two
-/// 64-bit values 98 bits apart, both within 2000 to 2040 (measured on the
-/// application's parcel styles: modified, then a bit and a BL later
-/// created).
-// ponytail: found by value, a decoded field position when the style
-// record's head is read.
-fn style_times(bits: &[bool]) -> Vec<usize> {
-    let word = |k: usize| (0..64).fold(0u64, |v, i| v | (u64::from(bits[k + i]) << ((7 - i % 8) + 8 * (i / 8))));
-    let dated = |k: usize| k + 64 <= bits.len() && (125_910_000_000_000_000..138_530_000_000_000_000).contains(&word(k));
-    (0..bits.len().min(1200)).find(|&k| dated(k) && dated(k + 98)).map_or_else(Vec::new, |k| vec![k, k + 98])
+/// The bits (counted from the first field, as [`style_record`] gives
+/// them) of a style's two FILETIMEs: last modified, then created. They
+/// are the style's keyed values 0x1600101F and 0x1600101E, found in its
+/// key list; both or neither.
+fn style_times(o: &ArchObject) -> Vec<usize> {
+    let (Some((data, start, end)), Some((_, first, _))) = (o.main_stream(), fields_of(o)) else {
+        return Vec::new();
+    };
+    let Some(s) = crate::classes::civil::style::spans(data, start, end) else {
+        return Vec::new();
+    };
+    [0x1600_101F, 0x1600_101E]
+        .iter()
+        .map(|id| s.keys.iter().find(|k| k.0 == *id && k.3 == k.2 + 64).and_then(|k| k.2.checked_sub(first)))
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default()
 }
 
 /// The style records whose Information this file reads and writes: parcel
@@ -2529,7 +2535,7 @@ pub fn parcel_style_info(doc: &CadDocument, style: Handle) -> Option<StyleInfo> 
         let v = (0..64).fold(0u64, |v, i| v | (u64::from(bits[k + i]) << ((7 - i % 8) + 8 * (i / 8))));
         v as f64 / 1e7 - FILETIME_UNIX
     };
-    let times = style_times(&bits);
+    let times = style_times(o);
     Some(StyleInfo {
         name: t.first().cloned().unwrap_or_default(),
         description: t.get(1).cloned().unwrap_or_default(),
@@ -2569,7 +2575,7 @@ pub fn set_parcel_style_info(doc: &mut CadDocument, style: Handle, name: &str, d
     strings[0] = name.to_string();
     strings[1] = description.to_string();
     strings[modifier] = user.to_string();
-    if let Some(k) = style_times(&bits).first() {
+    if let Some(k) = style_times(o).first() {
         set_time(&mut bits, *k, now);
     }
     rewrite_object(doc, style, |w| bits.iter().for_each(|b| w.write_bit(*b)), Body { refs, strings })?;
@@ -2603,7 +2609,7 @@ pub fn add_parcel_style(doc: &mut CadDocument, source: Handle, name: &str, descr
     strings[1] = description.to_string();
     strings[2] = created_by.to_string();
     strings[modifier] = user.to_string();
-    for k in style_times(&bits) {
+    for k in style_times(o) {
         set_time(&mut bits, k, now);
     }
     // The record opens with its key in the collection (BL): the copy takes
