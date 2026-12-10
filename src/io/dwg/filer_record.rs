@@ -164,12 +164,16 @@ impl<'a> Bits<'a> {
     }
 }
 
-/// Token kinds of the main-stream tokenization, in tie-break order.
+/// Token kinds of the main-stream tokenization, in tie-break order. The
+/// token of each kind as [`token`] reads it is what the tests check
+/// `Search::tokens_at` against.
+#[cfg(test)]
 const TOKENS: [u8; 6] = [0, 1, 2, 3, 4, 5];
 
-/// Bits, value and cost of token `kind` at `pos`, if it is a canonical
-/// encoding there. 0: BL 0 / 1: BL 1..255 / 2: BD 1.0 / 3: BL other /
+/// Bits, value, cost and kind of a token read bit by bit, the reference the
+/// tests hold the search to. 0: BL 0 / 1: BL 1..255 / 2: BD 1.0 / 3: BL other /
 /// 4: BD other / 5: bit.
+#[cfg(test)]
 fn token(bits: &Bits, pos: usize, kind: u8) -> Option<(usize, FilerValue, f32)> {
     let mut c = Bits::new(bits.data, pos, bits.end);
     match kind {
@@ -218,32 +222,200 @@ fn token(bits: &Bits, pos: usize, kind: u8) -> Option<(usize, FilerValue, f32)> 
     }
 }
 
-/// Cheapest canonical tokenization of `bits.pos..bits.end`.
-fn tokenize(bits: &Bits) -> Vec<FilerValue> {
-    let (start, n) = (bits.pos, bits.left());
-    let mut cost = vec![f32::INFINITY; n + 1];
-    let mut back = vec![(0u32, 0u8); n + 1];
-    cost[0] = 0.0;
-    for i in 0..n {
-        if !cost[i].is_finite() {
-            continue;
+/// Bits each token kind covers.
+const LEN: [usize; 6] = [2, 10, 2, 34, 66, 1];
+
+/// How a stream position was reached, as the four bits kept for it. A
+/// token's length names its kind, save that kinds 0 and 2 share two bits, so
+/// each kind has a code; [`KIND`] and [`SIZE`] read one back.
+const CODE: [u8; 6] = [1, 3, 2, 4, 5, 0];
+const KIND: [u8; 6] = [5, 0, 2, 1, 3, 4];
+const SIZE: [usize; 6] = [1, 2, 2, 10, 34, 66];
+
+/// Stream positions whose path cost the search keeps. A position is reached
+/// only by a token starting in the 66 bits before it, and once the search
+/// stands on it its cost is read and its slot freed, so a ring of 128
+/// positions never holds two at once.
+const RING: usize = 128;
+
+/// The search for the cheapest tokenization, advancing one stream bit at a
+/// time.
+struct Search<'a> {
+    data: &'a [u8],
+    /// The stream's first bit, as a bit offset into `data`.
+    origin: usize,
+    /// Stream bits.
+    len: usize,
+    /// The cheapest path to each stream position, at `position % RING`.
+    cost: [f32; RING],
+    /// For each stream position past the first, the [`CODE`] of the token
+    /// that ends there: four bits, low for an even position.
+    back: Vec<u8>,
+}
+
+impl<'a> Search<'a> {
+    fn new(data: &'a [u8], origin: usize, len: usize) -> Self {
+        let mut cost = [f32::INFINITY; RING];
+        cost[0] = 0.0;
+        Self { data, origin, len, cost, back: vec![0; len / 2 + 1] }
+    }
+
+    /// Stream bits `pos..pos + 64`, zero past the end of `data`.
+    #[inline]
+    fn word(&self, pos: usize) -> u64 {
+        let bit = self.origin + pos;
+        let (byte, off) = (bit / 8, bit % 8);
+        // The window starts `off` bits into a byte, so it ends in the ninth
+        // byte after: nine bytes, then take the 64 the window covers.
+        let ninth = |byte: usize| u128::from(self.data.get(byte).copied().unwrap_or(0));
+        let wide = if byte + 9 <= self.data.len() {
+            let low = u64::from_be_bytes(self.data[byte..byte + 8].try_into().expect("eight bytes"));
+            u128::from(low) << 8 | ninth(byte + 8)
+        } else {
+            let mut wide = 0u128;
+            for at in byte..byte + 9 {
+                wide = wide << 8 | ninth(at);
+            }
+            wide
+        };
+        (wide >> (8 - off)) as u64
+    }
+
+    /// The tokens at stream bit `pos`, as `(kind, cost)` in the tie-break
+    /// order of the tokenization (kind 0, the cheapest long, to kind 5, the
+    /// bit): three at the most, the bit always last, and `None` after them.
+    #[inline]
+    fn tokens_at(&self, pos: usize) -> [Option<(u8, f32)>; 3] {
+        // The bit needs one stream bit; each other token its whole length.
+        let left = self.len - pos;
+        let mut tokens = [None, None, Some((5, 3.0))];
+        if left < LEN[0] {
+            return tokens;
         }
-        for kind in TOKENS {
-            if let Some((len, _, c)) = token(bits, start + i, kind) {
-                let j = i + len;
-                if j <= n && cost[i] + c < cost[j] {
-                    cost[j] = cost[i] + c;
-                    back[j] = (i as u32, kind);
+        let word = self.word(pos);
+        let mut next = 0;
+        match word >> 62 {
+            // `10`: bit-coded long 0.
+            2 => tokens[0] = Some((0, 0.3)),
+            // `01`: a one-byte long (not when its byte is zero), then
+            // bit-coded double 1.0.
+            1 => {
+                if left >= LEN[1] && (word >> 54) as u8 != 0 {
+                    tokens[0] = Some((1, 0.3));
+                    next = 1;
                 }
+                tokens[next] = Some((2, 1.0));
+            }
+            // `00`: a bit-coded long other than 0..255, then a bit-coded
+            // double other than 0 and 1; both store their bytes least
+            // significant first.
+            0 => {
+                if left >= LEN[3] {
+                    let value = ((word >> 30) as u32).swap_bytes() as i32;
+                    if !(0..256).contains(&value) {
+                        let cost = if value.unsigned_abs() < 50_000_000 { 0.4 } else { 30.0 };
+                        tokens[next] = Some((3, cost));
+                        next += 1;
+                    }
+                }
+                if left >= LEN[4] {
+                    let bits = word << 2 | self.word(pos + 64) >> 62;
+                    let value = f64::from_bits(bits.swap_bytes());
+                    // -0.0 compares equal to 0.0; -1.0 is a double of its own.
+                    if value != 0.0 && value != 1.0 {
+                        let magnitude = value.abs();
+                        let cost = if !value.is_finite() {
+                            50.0
+                        } else if magnitude == f64::MAX || (1e-7..1e8).contains(&magnitude) {
+                            0.6
+                        } else {
+                            40.0
+                        };
+                        tokens[next] = Some((4, cost));
+                    }
+                }
+            }
+            // `11`: the bit alone.
+            _ => {}
+        }
+        tokens
+    }
+
+    /// The value of token `kind` at stream bit `pos`, where [`Self::tokens_at`]
+    /// lists it.
+    #[inline]
+    fn value_at(&self, pos: usize, kind: u8) -> FilerValue {
+        let word = self.word(pos);
+        match kind {
+            0 => FilerValue::Long(0),
+            1 => FilerValue::Long((word >> 54) as u8 as i32),
+            2 => FilerValue::Double(1.0),
+            3 => FilerValue::Long(((word >> 30) as u32).swap_bytes() as i32),
+            4 => FilerValue::Double(f64::from_bits((word << 2 | self.word(pos + 64) >> 62).swap_bytes())),
+            _ => FilerValue::Bit(word >> 63 == 1),
+        }
+    }
+
+    /// The four bits kept for stream position `at`. Position 0 keeps none.
+    #[inline]
+    fn code(&self, at: usize) -> u8 {
+        let pair = self.back[at >> 1];
+        if at & 1 == 0 { pair & 0x0F } else { pair >> 4 }
+    }
+
+    /// Record that token `code` reaches `at` along a path costing `next`:
+    /// the cheapest such path so far, or none. The updates read as few
+    /// branches as may be, as which path is cheaper does not predict.
+    #[inline]
+    fn reach(&mut self, at: usize, code: u8, next: f32) {
+        let slot = at & (RING - 1);
+        let now = self.cost[slot];
+        let kept = self.back[at >> 1];
+        // The low four bits for an even position, the high for an odd one.
+        let shift = (at & 1) as u32 * 4;
+        let improved = next < now;
+        self.cost[slot] = if improved { next } else { now };
+        self.back[at >> 1] = if improved { kept & !(0x0F << shift) | (code << shift) } else { kept };
+    }
+
+    /// Take every token in turn where it is canonical, keeping the cheapest
+    /// path to each position reached, and for each the token that ends it.
+    fn advance(&mut self) {
+        for pos in 0..self.len {
+            let slot = pos & (RING - 1);
+            let base = self.cost[slot];
+            if !base.is_finite() {
+                continue;
+            }
+            // The cost is read once: free the slot, so no later position finds
+            // this cost when the ring wraps and keeps it over its own path.
+            self.cost[slot] = f32::INFINITY;
+            for (kind, cost) in self.tokens_at(pos).into_iter().flatten() {
+                self.reach(pos + LEN[kind as usize], CODE[kind as usize], base + cost);
             }
         }
     }
+}
+
+/// Cheapest canonical tokenization of `bits.pos..bits.end`.
+///
+/// The tokenization is the cheapest path over the stream bits, each token a
+/// step of its own cost. The search walks the stream once; a
+/// position is reached only from the 66 bits before it, so its cost lives in a
+/// ring of the last [`RING`] positions and not in a table over the whole
+/// stream, and the token that ends it in four bits. A multi-megabyte stream
+/// then costs half a byte per bit, where two full entries per bit made
+/// reading a large record's fields take half a minute in the application.
+fn tokenize(bits: &Bits) -> Vec<FilerValue> {
+    let mut search = Search::new(bits.data, bits.pos, bits.left());
+    search.advance();
     let mut out = Vec::new();
-    let mut j = n;
-    while j > 0 {
-        let (i, kind) = back[j];
-        out.push(token(bits, start + i as usize, kind).expect("tokenized").1);
-        j = i as usize;
+    let mut at = search.len;
+    while at > 0 {
+        let code = search.code(at);
+        let size = SIZE[code as usize];
+        out.push(search.value_at(at - size, KIND[code as usize]));
+        at -= size;
     }
     out.reverse();
     out
@@ -573,5 +745,149 @@ impl crate::objects::ObjectType {
             }
             _ => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The search as a table over every stream bit: the tokenization the
+    /// streaming one in `tokenize` must reproduce exactly.
+    fn tokenize_by_table(bits: &Bits) -> Vec<FilerValue> {
+        let (start, n) = (bits.pos, bits.left());
+        let mut cost = vec![f32::INFINITY; n + 1];
+        let mut back = vec![(0u32, 0u8); n + 1];
+        cost[0] = 0.0;
+        for i in 0..n {
+            if !cost[i].is_finite() {
+                continue;
+            }
+            for kind in TOKENS {
+                if let Some((len, _, c)) = token(bits, start + i, kind) {
+                    let j = i + len;
+                    if j <= n && cost[i] + c < cost[j] {
+                        cost[j] = cost[i] + c;
+                        back[j] = (i as u32, kind);
+                    }
+                }
+            }
+        }
+        let mut out = Vec::new();
+        let mut j = n;
+        while j > 0 {
+            let (i, kind) = back[j];
+            out.push(token(bits, start + i as usize, kind).expect("tokenized").1);
+            j = i as usize;
+        }
+        out.reverse();
+        out
+    }
+
+
+    /// A deterministic 64-bit generator, so a failure repeats.
+    fn next(state: u64) -> u64 {
+        state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+    }
+
+    fn random_bytes(seed: u64, len: usize) -> Vec<u8> {
+        let mut state = seed | 1;
+        (0..len)
+            .map(|_| {
+                state = next(state);
+                (state >> 33) as u8
+            })
+            .collect()
+    }
+
+    fn check(data: &[u8], start: usize, end: usize) {
+        let bits = Bits::new(data, start, end);
+        assert_eq!(tokenize(&bits), tokenize_by_table(&bits), "bits {start}..{end} of {data:?}");
+    }
+
+    #[test]
+    fn matches_the_bit_by_bit_table_search_on_short_streams() {
+        // Every stream of up to sixteen bits, at every bit offset.
+        let mut data = [0u8; 4];
+        for bits in 0..=16u32 {
+            for pattern in 0..1u32 << bits {
+                data.fill(0);
+                for i in 0..bits {
+                    if pattern >> i & 1 == 1 {
+                        data[i as usize / 8] |= 0x80 >> (i % 8);
+                    }
+                }
+                for offset in [0, 1, 3, 7] {
+                    check(&data, offset, offset + bits as usize);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn matches_table_on_structured_and_random_streams() {
+        let reference: Vec<u8> = (0..=255).collect();
+        let structured = [
+            vec![0u8; 5000],
+            vec![0xFF; 5000],
+            vec![0b0101_0101; 5000],
+            // Many small doubles kind 4 (0.6) cannot beat the bits they hold (3).
+            vec![0b0000_0000; 2000],
+            vec![0x55; 66],
+            (0..5000).map(|i| i as u8).collect(),
+            reference.iter().cycle().take(9000).cloned().collect(),
+            vec![0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x40].iter().cycle().take(4096).cloned().collect(),
+            vec![0x7F, 0xF0].iter().cycle().take(4096).cloned().collect(),
+        ];
+        for data in &structured {
+            check(data, 0, data.len() * 8);
+        }
+        for seed in 1..=400 {
+            let mut data = random_bytes(seed, (seed % 97) as usize + (seed % 7) as usize * 257);
+            let chosen = (seed % 9 == 0).then(|| random_bytes(seed ^ 0x51, 23));
+            for other in chosen {
+                data.extend_from_slice(&other);
+            }
+            for offset in [0, 1, 5, 7] {
+                check(&data, offset, (data.len() * 8 - offset).saturating_sub(seed as usize % 5).max(offset + 1));
+            }
+        }
+    }
+
+    #[test]
+    fn matches_table_on_streams_longer_than_one_table_entry_run() {
+        // A few hundred kilobytes: the table search allocates two entries per bit for it.
+        let mut pieces = Vec::new();
+        let mut seed = 7u64;
+        for _ in 0..12 {
+            seed = next(seed);
+            pieces.extend_from_slice(&match pieces.len() % 3 {
+                0 => random_bytes(seed, 65536),
+                1 => vec![seed as u8; 70000],
+                _ => vec![0u8; 65000],
+            });
+        }
+        let data = pieces;
+        check(&data, 3, data.len() * 8 - 5);
+    }
+
+    /// The search must not cost a full entry per stream bit. On a large body
+    /// it has to take clearly less than the table search over every bit that
+    /// read a record's fields before, timed on a quarter of the body in the
+    /// same run, so the budget follows the machine and the build.
+    #[test]
+    fn large_body_tokenizes_faster_than_the_table_search() {
+        let data = random_bytes(0x5EED, 4 << 20);
+        let quarter = Bits::new(&data, 0, 8 << 20);
+        let started = std::time::Instant::now();
+        let table_tokens = tokenize_by_table(&quarter);
+        // The table search costs time in proportion to the bits.
+        let table_time = started.elapsed() * 4;
+        let whole = Bits::new(&data, 0, data.len() * 8);
+        let started = std::time::Instant::now();
+        let mine = tokenize(&whole);
+        let mine_time = started.elapsed();
+        assert!(!table_tokens.is_empty() && !mine.is_empty());
+        assert!(mine_time * 4 < table_time * 3, "tokenizing took {mine_time:?}, the table search about {table_time:?}");
     }
 }
