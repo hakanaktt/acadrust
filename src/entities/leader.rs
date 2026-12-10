@@ -304,14 +304,17 @@ impl Leader {
 
     /// Whether R2000+ AutoCAD draws a hook that is not stored in the vertices.
     ///
-    /// The record has no hook flag after R14. A straight text leader gets a
+    /// The record has no hook flag after R14. A straight text or tolerance
+    /// leader (a tolerance hooks like a text, as AutoCAD writes it) gets a
     /// hook when the last segment's smaller angle to `horizontal_direction`
-    /// is greater than 15°. A spline, a non-text annotation, or fewer than
+    /// is greater than 15°. A spline, a block or no annotation, or fewer than
     /// two vertices has no hook. The hook segment itself is not one of the
     /// stored vertices.
     pub(crate) fn derived_hookline_enabled(&self) -> bool {
-        if self.creation_type != LeaderCreationType::WithText
-            || self.path_type != LeaderPathType::StraightLine
+        if !matches!(
+            self.creation_type,
+            LeaderCreationType::WithText | LeaderCreationType::WithTolerance
+        ) || self.path_type != LeaderPathType::StraightLine
             || self.vertices.len() < 2
         {
             return false;
