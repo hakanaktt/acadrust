@@ -215,7 +215,7 @@ fn body_block(doc: &mut CadDocument, body: Option<crate::entities::acis::SatDocu
     br.block_entity_handle = start;
     br.block_end_handle = end;
     br.flags.anonymous = true;
-    doc.block_records.add(br).map_err(|_| invalid("cannot add the part body's block"))?;
+    doc.block_records.add(br).map_err(|e| invalid(&format!("cannot add the part body's block: {e}")))?;
     let mut marker = Block::new(&name, Vector3::ZERO);
     marker.common.handle = start;
     marker.common.owner_handle = record;

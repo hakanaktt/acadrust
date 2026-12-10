@@ -484,7 +484,7 @@ fn encode_fields(
                 .map(|(_, value)| {
                     value
                         .parse::<f64>()
-                        .map_err(|_| invalid("Invalid AC1009 linetype dash"))
+                        .map_err(|e| invalid(format!("Invalid AC1009 linetype dash {value:?}: {e}")))
                 })
                 .collect::<Result<_>>()?;
             if dashes.len() > 12 {

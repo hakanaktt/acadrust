@@ -72,22 +72,25 @@ impl<W: Write> DxfBinaryWriter<W> {
 
         let invalid = || DxfError::Parse(format!("Invalid text value for binary DXF group {code}"));
         let text = value.trim();
+        let not_a_number = |e: &dyn std::fmt::Display| {
+            DxfError::Parse(format!("Invalid text value {text:?} for binary DXF group {code}: {e}"))
+        };
         match GroupCodeValueType::from_raw_code(code) {
             GroupCodeValueType::String | GroupCodeValueType::Handle => return Ok(false),
             GroupCodeValueType::Bool => {
-                self.write_bool(code, text.parse::<i64>().map_err(|_| invalid())? != 0)?
+                self.write_bool(code, text.parse::<i64>().map_err(|e| not_a_number(&e))? != 0)?
             }
             GroupCodeValueType::Byte | GroupCodeValueType::Int16 => {
-                self.write_i16(code, text.parse().map_err(|_| invalid())?)?
+                self.write_i16(code, text.parse().map_err(|e| not_a_number(&e))?)?
             }
             GroupCodeValueType::Int32 => {
-                self.write_i32(code, text.parse().map_err(|_| invalid())?)?
+                self.write_i32(code, text.parse().map_err(|e| not_a_number(&e))?)?
             }
             GroupCodeValueType::Int64 => {
-                self.write_i64(code, text.parse().map_err(|_| invalid())?)?
+                self.write_i64(code, text.parse().map_err(|e| not_a_number(&e))?)?
             }
             GroupCodeValueType::Double | GroupCodeValueType::Point3D => {
-                self.write_double(code, text.parse().map_err(|_| invalid())?)?
+                self.write_double(code, text.parse().map_err(|e| not_a_number(&e))?)?
             }
             GroupCodeValueType::BinaryData => {
                 if text.len() % 2 != 0 {

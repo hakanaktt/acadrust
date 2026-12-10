@@ -1326,7 +1326,7 @@ fn encode_eed(record: &EntityRecord, tables: &EntityTables, code_page: &str) -> 
             }
             5 => {
                 let value = u64::from_str_radix(value.trim(), 16)
-                    .map_err(|_| invalid("Invalid R12 XDATA handle"))?;
+                    .map_err(|e| invalid(format!("Invalid R12 XDATA handle {value:?}: {e}")))?;
                 w.bytes.extend(value.to_be_bytes());
             }
             10..=13 => {
@@ -1334,7 +1334,7 @@ fn encode_eed(record: &EntityRecord, tables: &EntityTables, code_page: &str) -> 
                     value
                         .trim()
                         .parse()
-                        .map_err(|_| invalid("Invalid R12 XDATA point"))?,
+                        .map_err(|e| invalid(format!("Invalid R12 XDATA point {value:?}: {e}")))?,
                 );
                 for axis in [10, 20] {
                     let coordinate = record.pairs[i + 1..]
@@ -1346,7 +1346,7 @@ fn encode_eed(record: &EntityRecord, tables: &EntityTables, code_page: &str) -> 
                         coordinate
                             .trim()
                             .parse()
-                            .map_err(|_| invalid("Invalid R12 XDATA point"))?,
+                            .map_err(|e| invalid(format!("Invalid R12 XDATA point {coordinate:?}: {e}")))?,
                     );
                 }
             }
@@ -1354,7 +1354,7 @@ fn encode_eed(record: &EntityRecord, tables: &EntityTables, code_page: &str) -> 
                 value
                     .trim()
                     .parse()
-                    .map_err(|_| invalid("Invalid R12 XDATA real"))?,
+                    .map_err(|e| invalid(format!("Invalid R12 XDATA real {value:?}: {e}")))?,
             ),
             70 => w.short(
                 value
@@ -1366,7 +1366,7 @@ fn encode_eed(record: &EntityRecord, tables: &EntityTables, code_page: &str) -> 
                 value
                     .trim()
                     .parse::<i32>()
-                    .map_err(|_| invalid("Invalid R12 XDATA long"))? as u32,
+                    .map_err(|e| invalid(format!("Invalid R12 XDATA long {value:?}: {e}")))? as u32,
             ),
             _ => return Err(invalid(format!("Unsupported R12 XDATA code {code}"))),
         }

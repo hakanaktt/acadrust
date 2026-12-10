@@ -174,7 +174,7 @@ fn codes_element(name: &str, codes: &[String]) -> Element {
 
 fn common(e: &Element) -> Result<PktCommon, DxfError> {
     Ok(PktCommon {
-        activity_id: req(e, "ActivityId")?.parse().map_err(|_| err("ActivityId"))?,
+        activity_id: req(e, "ActivityId")?.parse().map_err(|e| err(format!("ActivityId: {e}")))?,
         display_name: req(e, "DisplayName")?.to_string(),
         show_errors: bool_attr(e, "ShowErrors")?,
         hint_size: e.get(HINT).map(str::to_string),

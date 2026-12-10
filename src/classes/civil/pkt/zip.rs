@@ -45,7 +45,7 @@ pub fn read(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, DxfError> {
         let name_len = u16_at(bytes, at + 28)? as usize;
         let extra = u16_at(bytes, at + 30)? as usize + u16_at(bytes, at + 32)? as usize;
         let local = u32_at(bytes, at + 42)? as usize;
-        let name = String::from_utf8(bytes.get(at + 46..at + 46 + name_len).ok_or_else(|| bad("truncated"))?.to_vec()).map_err(|_| bad("name is not UTF-8"))?;
+        let name = String::from_utf8(bytes.get(at + 46..at + 46 + name_len).ok_or_else(|| bad("truncated"))?.to_vec()).map_err(|e| bad(&format!("name is not UTF-8: {e}")))?;
         at += 46 + name_len + extra;
         if u32_at(bytes, local)? != 0x0403_4B50 {
             return Err(bad("bad local header"));

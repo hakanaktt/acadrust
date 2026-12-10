@@ -125,9 +125,9 @@ impl<R: Read + Seek> DxfTextReader<R> {
         }
 
         // Parse code directly from byte buffer
-        let code_str = std::str::from_utf8(&self.line_buf).map_err(|_| {
+        let code_str = std::str::from_utf8(&self.line_buf).map_err(|e| {
             DxfError::Parse(format!(
-                "Invalid UTF-8 in code at line {}",
+                "Invalid UTF-8 in code at line {}: {e}",
                 self.line_number
             ))
         })?;
