@@ -359,7 +359,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-section-views-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let frame = |h: Handle| arch(&back, h).unwrap().section_view_frame().unwrap();
         assert_eq!(frame(first), SectionViewFrame { origin: v(200.0, 0.0), offset_min: -30.0, offset_max: 60.0, elevation_min: -20.0, elevation_max: 20.0, vertical_scale: 1.0 });
         assert_eq!(frame(second).origin, v(200.0, 100.0));
@@ -390,7 +390,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-section-view-groups-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         // WG01: two views a row, 92 apart, rows 42.5 apart.
         let origins: Vec<Vector2> = first.iter().map(|h| arch(&back, *h).unwrap().section_view_frame().unwrap().origin).collect();
         assert_eq!(origins, vec![v(250.5, 0.5), v(342.5, 0.5), v(250.5, 43.0)]);
@@ -425,7 +425,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-section-views-several-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let refs: Vec<u64> = arch(&back, view).unwrap().typed_handles().iter().map(|r| r.0).collect();
         // The view lists the line's sections in the line's order.
         let at = |h: Handle| refs.iter().position(|r| *r == h.value()).expect("section listed");

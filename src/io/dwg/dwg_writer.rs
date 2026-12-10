@@ -2467,7 +2467,7 @@ fn write_ac21_impl<W: Write + Seek>(
 /// Matches the reference `writeObjFreeSpace`.
 fn build_obj_free_space(
     version: DxfVersion,
-    document: &CadDocument,
+    _document: &CadDocument, // future: use TDUPDATE
     handle_count: usize,
 ) -> Vec<u8> {
     // R2004+: 64-bit fields, 8 + 8 + 8 + 1 + 4 × 16 = 89 bytes.
@@ -2493,9 +2493,6 @@ fn build_obj_free_space(
 
     // Julian datetime (8 bytes)
     // For simplicity, write zeros (ODA-compatible)
-    if version >= DxfVersion::AC1015 {
-        let _ = &document.header; // future: use TDUPDATE
-    }
     data.extend_from_slice(&0i32.to_le_bytes()); // jdate
     data.extend_from_slice(&0i32.to_le_bytes()); // milli
 

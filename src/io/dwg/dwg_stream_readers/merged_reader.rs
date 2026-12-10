@@ -443,10 +443,10 @@ impl DwgMergedReader {
         };
         let flags = self.main.read_byte();
         if (flags & 1) != 0 {
-            let _ = self.read_variable_text();
+            self.read_variable_text();
         }
         if (flags & 2) != 0 {
-            let _ = self.read_variable_text();
+            self.read_variable_text();
         }
         color
     }

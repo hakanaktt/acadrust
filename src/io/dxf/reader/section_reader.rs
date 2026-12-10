@@ -17806,9 +17806,8 @@ impl<'a> SectionReader<'a> {
                     }
                 }
                 12 => {
-                    if let Some(v) = pair.as_double() {
+                    if pair.as_double().is_some() {
                         view_center.add_coordinate(&pair);
-                        let _ = v;
                     }
                 }
                 22 => {
@@ -19460,7 +19459,6 @@ impl<'a> SectionReader<'a> {
         use crate::entities::mesh::*;
         let mut mesh = Mesh::new();
         let mut reading_state = MeshReadState::Properties;
-        let mut vertex_count = 0usize;
         let mut _face_count = 0usize;
         let mut _edge_count = 0usize;
         let mut _crease_count = 0usize;
@@ -19506,8 +19504,7 @@ impl<'a> SectionReader<'a> {
                     _ => {}
                 },
                 92 => {
-                    if let Some(v) = pair.as_i32() {
-                        vertex_count = v as usize;
+                    if pair.as_i32().is_some() {
                         reading_state = MeshReadState::Vertices;
                     }
                 }
@@ -19595,8 +19592,6 @@ impl<'a> SectionReader<'a> {
                 }
             }
         }
-
-        let _ = vertex_count;
 
         Ok(Some(mesh))
     }

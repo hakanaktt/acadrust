@@ -449,7 +449,8 @@ fn read_fbx_property(data: &[u8], cursor: &mut Cursor<&[u8]>) -> Result<FbxProp>
 
     match type_code {
         b'C' => {
-            let _ = cursor.read_u8();
+            // A boolean, not kept.
+            cursor.set_position(cursor.position() + 1);
             Ok(FbxProp::Ignored)
         }
         b'Y' => {
@@ -575,7 +576,7 @@ fn read_array_f64(data: &[u8], cursor: &mut Cursor<&[u8]>) -> Result<FbxProp> {
 
 fn read_array_f32(data: &[u8], cursor: &mut Cursor<&[u8]>) -> Result<FbxProp> {
     let (count, encoding, compressed_len) = read_array_header(cursor)?;
-    let _ = decompress_array_data(data, cursor, encoding, compressed_len, 4, count)?;
+    decompress_array_data(data, cursor, encoding, compressed_len, 4, count)?;
     Ok(FbxProp::Ignored)
 }
 
@@ -593,13 +594,13 @@ fn read_array_i32(data: &[u8], cursor: &mut Cursor<&[u8]>) -> Result<FbxProp> {
 
 fn read_array_i64(data: &[u8], cursor: &mut Cursor<&[u8]>) -> Result<FbxProp> {
     let (count, encoding, compressed_len) = read_array_header(cursor)?;
-    let _ = decompress_array_data(data, cursor, encoding, compressed_len, 8, count)?;
+    decompress_array_data(data, cursor, encoding, compressed_len, 8, count)?;
     Ok(FbxProp::Ignored)
 }
 
 fn read_array_bool(data: &[u8], cursor: &mut Cursor<&[u8]>) -> Result<FbxProp> {
     let (count, encoding, compressed_len) = read_array_header(cursor)?;
-    let _ = decompress_array_data(data, cursor, encoding, compressed_len, 1, count)?;
+    decompress_array_data(data, cursor, encoding, compressed_len, 1, count)?;
     Ok(FbxProp::Ignored)
 }
 

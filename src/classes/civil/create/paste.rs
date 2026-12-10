@@ -461,7 +461,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-paste-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         assert_eq!(drawn(&back, h), drawn(&doc, h));
         let Some(EntityType::Extended(x)) = back.get_entity(h) else { panic!() };
         let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
@@ -633,7 +633,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-composite-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         assert_eq!(drawn(&back, h), drawn(&doc, h));
         rebuild_tin_surface(&mut back, h).unwrap();
         assert_eq!(drawn(&back, h), drawn(&doc, h));

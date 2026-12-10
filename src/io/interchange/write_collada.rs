@@ -38,6 +38,7 @@ fn list(values: impl Iterator<Item = f64>) -> String {
     out
 }
 
+#[expect(clippy::let_underscore_must_use, reason = "writing to a `String` cannot fail")]
 pub(super) fn to_collada(source: &Scene) -> String {
     let scene = source.converted(0.001, UpAxis::Z);
     let mut out = String::new();
@@ -176,6 +177,7 @@ pub(super) fn to_collada(source: &Scene) -> String {
         clippy::float_cmp_const,
         reason = "only an exact identity matrix may be left out"
     )]
+    #[expect(clippy::let_underscore_must_use, reason = "writing to a `String` cannot fail")]
     fn node(out: &mut String, scene: &Scene, children: &[Vec<usize>], i: usize, depth: usize) {
         if depth > 256 {
             return;

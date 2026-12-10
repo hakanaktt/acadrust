@@ -920,7 +920,7 @@ impl DwgDocumentBuilder {
         }
         let (_, mut reader) = self.obj_reader.read_record_at(offset).ok()?;
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _ = self
+            self
                 .obj_reader
                 .read_common_entity_data(&mut reader, OBJ_BLOCK);
             reader.read_variable_text()
@@ -1740,8 +1740,8 @@ impl DwgDocumentBuilder {
         // Clear initialisation-defaults for block records first: the
         // defaults (created by CadDocument::new()) use handles 0x15 / 0x18
         // which may collide with objects from the DWG file.
-        let _ = document.block_records.remove("*Model_Space");
-        let _ = document.block_records.remove("*Paper_Space");
+        document.block_records.remove("*Model_Space");
+        document.block_records.remove("*Paper_Space");
 
         let layer_transparency_app_handle = parsed_entries.iter().find_map(|entry| match entry {
             ParsedEntry::AppId(handle, data)
@@ -1793,7 +1793,7 @@ impl DwgDocumentBuilder {
             .iter()
             .any(|entry| matches!(entry, ParsedEntry::Layer(..)))
         {
-            let _ = document.layers.remove("0");
+            document.layers.remove("0");
         }
         for entry in &parsed_entries {
             match entry {
@@ -4964,7 +4964,7 @@ impl DwgDocumentBuilder {
                         if self.obj_reader.version()
                             == crate::io::dwg::dwg_version::DwgVersion::AC15
                         {
-                            let _ = reader.read_handle();
+                            reader.read_handle();
                         }
                         let ucs = reader.read_handle();
                         if ucs != 0 {

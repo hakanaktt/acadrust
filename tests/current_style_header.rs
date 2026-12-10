@@ -20,7 +20,7 @@ fn dxf_roundtrips_current_style_header_vars() {
         .expect("open")
         .read()
         .expect("read");
-    let _ = std::fs::remove_file(&path);
+    std::fs::remove_file(&path).unwrap();
 
     assert_eq!(loaded.header.current_text_style_name, "MyText");
     assert_eq!(loaded.header.current_dimstyle_name, "MyDim");

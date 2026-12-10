@@ -685,7 +685,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-pressure-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let net = read_network(&back, n).unwrap();
         assert_eq!((net.name.as_str(), net.parts.clone()), ("PR1", [vec![p.value()], vec![f.value()], vec![a.value()]]));
         let pipe = arch_entity(&back, p).unwrap().pressure_pipe().unwrap();
@@ -724,7 +724,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-pressure-connect-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let p = arch_entity(&back, pipe).unwrap().pressure_pipe().unwrap();
         assert_eq!((p.start_connection, p.end_connection), (Some((tee.value(), 2)), None));
         let ports = arch_entity(&back, tee).unwrap().pressure_ports().unwrap();

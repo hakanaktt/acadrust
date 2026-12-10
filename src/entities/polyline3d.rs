@@ -557,7 +557,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("polyline3d-closed-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let Some(EntityType::Polyline3D(p)) = back.get_entity(h) else {
             panic!("the 3D polyline did not round trip");
         };

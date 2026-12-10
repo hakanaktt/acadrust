@@ -632,7 +632,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-general-segment-label-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let EntityType::Extended(x) = back.get_entity(h).unwrap() else { panic!("missing after round trip") };
         let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
         assert_eq!(a.dxf_name, "AECC_GENERAL_SEGMENT_LABEL");
@@ -667,7 +667,7 @@ mod tests {
         long.head.bytes.push(0);
         add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Ratio(0.5), ANCHORS, style, alt_style, None, &long).unwrap_err();
         // a valid label, for the layer happy path
-        let _ = doc.layers.add(crate::tables::Layer::new("C-LABEL"));
+        doc.layers.add(crate::tables::Layer::new("C-LABEL")).unwrap();
         add_general_segment_label(&mut doc, target, GeneralSegmentPosition::Ratio(0.5), ANCHORS, style, alt_style, Some("C-LABEL"), &synthetic_scaffold()).unwrap();
     }
 
@@ -767,7 +767,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-general-segment-label-figure-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let EntityType::Extended(x) = back.get_entity(h).unwrap() else { panic!("missing after round trip") };
         let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
         assert_eq!(a.dxf_name, "AECC_GENERAL_SEGMENT_LABEL");

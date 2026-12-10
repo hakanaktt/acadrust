@@ -212,7 +212,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-segment-table-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         assert_eq!(class_stream(&back, area), format!("{}{TABLE_BODY}", recorded_head()));
         assert_eq!(class_stream(&back, pair_table), format!("{}{SIBLING_TABLE_BODY}", recorded_head()));
         let read = |handle: Handle| {

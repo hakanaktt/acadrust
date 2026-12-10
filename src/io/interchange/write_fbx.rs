@@ -14,7 +14,7 @@ use std::fmt::Write;
 
 use crate::io::import::mesh::trs_euler_xyz;
 
-use super::{fmt_f64, MeshData, Scene, UpAxis, IDENTITY};
+use super::{fmt_f64, MeshData, Scene, UpAxis};
 
 fn fbx_string(text: &str) -> String {
     text.chars()
@@ -33,6 +33,7 @@ fn floats(values: impl Iterator<Item = f64>) -> String {
     out
 }
 
+#[expect(clippy::let_underscore_must_use, reason = "writing to a `String` cannot fail")]
 fn ints(values: impl Iterator<Item = i64>) -> String {
     let mut out = String::new();
     for (i, v) in values.enumerate() {
@@ -84,6 +85,7 @@ pub(super) fn decompose(m: &[f64; 16]) -> Option<([f64; 3], [f64; 3], [f64; 3])>
         .then_some((translation, rotation, scale))
 }
 
+#[expect(clippy::let_underscore_must_use, reason = "writing to a `String` cannot fail")]
 pub(super) fn to_ascii_fbx(source: &Scene) -> String {
     let scene = source.converted(0.001, UpAxis::Z);
     let decomposed: Vec<Option<([f64; 3], [f64; 3], [f64; 3])>> =
@@ -308,13 +310,13 @@ pub(super) fn to_ascii_fbx(source: &Scene) -> String {
         }
     }
     out.push_str("}\n");
-    let _ = IDENTITY;
     out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::io::interchange::IDENTITY;
 
     #[test]
     fn decomposes_rotation_scale_translation() {

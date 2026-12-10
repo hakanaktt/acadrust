@@ -30,7 +30,7 @@ fn dwg_entity_reactors_to_missing_handles_are_dropped() {
     let path = std::env::temp_dir().join(format!("acadrust-reactors-{}.dwg", std::process::id()));
     DwgWriter::write_to_file(&path, &document).unwrap();
     let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-    let _ = std::fs::remove_file(&path);
+    std::fs::remove_file(&path).unwrap();
 
     let reactors = &back.get_entity(circle_handle).expect("circle survives").common().reactors;
     assert_eq!(reactors, &vec![line1_handle, line2_handle]);

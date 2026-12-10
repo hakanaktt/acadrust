@@ -11,6 +11,7 @@ use std::fmt::Write;
 use super::{fmt_f64, Scene, UpAxis};
 
 /// OBJ text and MTL text; the OBJ refers to the MTL as `mtl_name`.
+#[expect(clippy::let_underscore_must_use, reason = "writing to a `String` cannot fail")]
 pub(super) fn to_obj(source: &Scene, mtl_name: &str) -> (String, String) {
     let scene = source.converted(0.001, UpAxis::Z);
     let names = unique_names(scene.materials.iter().map(|m| m.name.as_str()));
@@ -83,7 +84,7 @@ pub(super) fn to_obj(source: &Scene, mtl_name: &str) -> (String, String) {
                 obj.push('f');
                 for &i in t {
                     let i = i as u64;
-                    let _ = match (has_uv, has_normal) {
+                    let _: std::fmt::Result = match (has_uv, has_normal) {
                         (true, true) => {
                             write!(obj, " {}/{}/{}", v_base + i, vt_base + i, vn_base + i)
                         }

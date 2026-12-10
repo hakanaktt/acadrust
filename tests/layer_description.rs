@@ -48,7 +48,7 @@ fn a_layer_description_survives_a_dxf_roundtrip() {
         .expect("open dxf")
         .read()
         .expect("read dxf");
-    let _ = std::fs::remove_file(&path);
+    std::fs::remove_file(&path).unwrap();
     assert_carried(&loaded, "dxf");
 }
 
@@ -60,6 +60,6 @@ fn a_layer_description_survives_a_dwg_roundtrip() {
         .expect("open dwg")
         .read()
         .expect("read dwg");
-    let _ = std::fs::remove_file(&path);
+    std::fs::remove_file(&path).unwrap();
     assert_carried(&loaded, "dwg");
 }

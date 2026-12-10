@@ -263,7 +263,7 @@ pub(crate) fn read_entity_tag(reader: &mut DwgMergedReader) -> (Option<i16>, Opt
         return (Some(schema), None);
     }
     let flag = reader.read_byte();
-    let _ = reader.read_bit();
+    reader.read_bit();
     let local_box = if flag == 0 {
         let mut points = [Vector3::ZERO; 4];
         for point in &mut points {
@@ -272,7 +272,7 @@ pub(crate) fn read_entity_tag(reader: &mut DwgMergedReader) -> (Option<i16>, Opt
             };
             *point = read;
         }
-        let _ = reader.read_bit();
+        reader.read_bit();
         Some(AecLocalBox {
             corner: points[0],
             edges: [points[1], points[2], points[3]],

@@ -230,7 +230,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("rt_valign_curve_{tag}_{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         back
     }
 
@@ -281,7 +281,7 @@ mod tests {
     #[test]
     fn a_crest_group_on_a_named_layer_round_trips() {
         let mut doc = drawing();
-        let _ = doc.layers.add(crate::tables::Layer::new("C-PROF-TEXT"));
+        doc.layers.add(crate::tables::Layer::new("C-PROF-TEXT")).unwrap();
         let al = crate::classes::civil::add_alignment(&mut doc, "AL-D", &[Vector2::new(0.0, 0.0), Vector2::new(600.0, 0.0)], None).unwrap();
         let prof = add_profile(&mut doc, al, "PF-D", &[Vector2::new(0.0, 600.0), Vector2::new(200.0, 640.0), Vector2::new(600.0, 636.0)], &[0.0], None).unwrap();
         let view = add_profile_view(&mut doc, al, "PV-D", Vector2::new(0.0, 0.0), None).unwrap();

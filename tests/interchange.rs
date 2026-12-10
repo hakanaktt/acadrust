@@ -305,7 +305,7 @@ fn malformed_input_is_an_error_not_a_panic() {
     ] {
         let path = dir.join(name);
         std::fs::write(&path, bytes).unwrap();
-        let _ = read_file(&path, &ReadOptions::default());
+        read_file(&path, &ReadOptions::default()).unwrap_err();
     }
     assert!(Format::from_path(Path::new("a.xyz")).is_none());
 }

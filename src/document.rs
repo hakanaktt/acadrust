@@ -7169,8 +7169,6 @@ impl CadDocument {
         // the entity is already correctly assigned by the reader.
         // We just skip further assignment here.
 
-        let _ = paper_handle; // suppress unused warning; future: paper space logic
-
         // Cache each RasterImage's file path from its IMAGEDEF object. The OCS
         // renderer reads `RasterImage.file_path`, but DXF stores the path only
         // on the AcDbRasterImageDef object (code 1), so copy it across by the

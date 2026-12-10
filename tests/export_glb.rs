@@ -1344,7 +1344,7 @@ fn close_gaps_stays_fast_on_many_unsewn_faces() {
                 ..SceneGlbOptions::default()
             },
         );
-        let _ = done.send(repaired.report.gap_repair.unwrap());
+        done.send(repaired.report.gap_repair.unwrap()).unwrap();
     });
     let report = wait
         .recv_timeout(std::time::Duration::from_secs(30))

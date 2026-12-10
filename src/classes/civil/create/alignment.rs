@@ -2812,14 +2812,13 @@ fn write_offset_alignment(doc: &mut CadDocument, parent: Handle, name: &str, off
     let (mut first_start, mut first_end) = starts_of(&pieces[0].2);
     let mut remaining = pieces[0].4;
     if clipped {
-        if let Some((e, from, ps)) = spans.iter().find(|(e, ..)| Some(i32::from(e.id)) == pieces[0].1) {
+        if let Some((e, _, ps)) = spans.iter().find(|(e, ..)| Some(i32::from(e.id)) == pieces[0].1) {
             let piece = &ps[0];
             let length = piece_length(piece);
             let at = |s: f64| {
                 let (p, u) = piece_point(piece, s);
                 p + right(u) * offset
             };
-            let _ = from;
             (first_start, first_end) = (at(0.0), at(length));
             remaining = match e.kind {
                 AlignmentElementKind::FreeArc { .. } => (1.0 / piece.1.abs() + if piece.1 > 0.0 { offset } else { -offset }) * (length * piece.1).abs(),
@@ -3351,7 +3350,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-alignment-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let read = |h: Handle| match back.get_entity(h) {
             Some(crate::entities::EntityType::Extended(x)) => match &x.data {
                 crate::entities::ExtendedEntityData::Arch(a) => (a.alignment_name(), a.alignment_start_station(), a.alignment_polylines()),
@@ -3374,7 +3373,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-alignment-new-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         for key in [31, 5, 45, KEY_SITELESS] {
             assert!(root_node(&back, key).is_some(), "root key {key}");
         }
@@ -3406,7 +3405,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-alignment-curves-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let a = match back.get_entity(h) {
             Some(crate::entities::EntityType::Extended(x)) => match &x.data {
                 crate::entities::ExtendedEntityData::Arch(a) => a.clone(),
@@ -3458,7 +3457,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-alignment-offset-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let arch = |h: Handle| match back.get_entity(h) {
             Some(crate::entities::EntityType::Extended(x)) => match &x.data {
                 crate::entities::ExtendedEntityData::Arch(a) => a.clone(),
@@ -3505,7 +3504,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-alignment-widening-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let o = match back.get_entity(off) {
             Some(crate::entities::EntityType::Extended(x)) => match &x.data {
                 crate::entities::ExtendedEntityData::Arch(a) => a.clone(),
@@ -3541,7 +3540,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-alignment-types-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let read = |h: Handle| match back.get_entity(h) {
             Some(crate::entities::EntityType::Extended(x)) => match &x.data {
                 crate::entities::ExtendedEntityData::Arch(a) => (a.alignment_type(), a.alignment_track_gauge()),
@@ -3569,7 +3568,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-alignment-timing-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let Some(crate::entities::EntityType::Extended(x)) = back.get_entity(a) else { panic!() };
         let crate::entities::ExtendedEntityData::Arch(r) = &x.data else { panic!() };
         assert_eq!(r.alignment_design_speeds(), [DesignSpeed { station: 0.0, speed: 50.0 }, DesignSpeed { station: 60.0, speed: 30.0 }]);
@@ -3603,7 +3602,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-superelevation-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let Some(crate::entities::EntityType::Extended(x)) = back.get_entity(a) else { panic!() };
         let crate::entities::ExtendedEntityData::Arch(r) = &x.data else { panic!() };
         let curves = r.alignment_superelevation().unwrap();
@@ -3624,7 +3623,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-manual-stations-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let Some(crate::entities::EntityType::Extended(x)) = back.get_entity(a) else { panic!() };
         let crate::entities::ExtendedEntityData::Arch(r) = &x.data else { panic!() };
         let kinds: Vec<i32> = r.alignment_superelevation().unwrap()[0].stations.iter().map(|s| s.kind).collect();
@@ -3651,7 +3650,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-curb-returns-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let read = |h: Handle| match back.get_entity(h) {
             Some(crate::entities::EntityType::Extended(x)) => match &x.data {
                 crate::entities::ExtendedEntityData::Arch(r) => r.clone(),
@@ -3697,7 +3696,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-curb-groups-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let read = |h: Handle| match back.get_entity(h) {
             Some(crate::entities::EntityType::Extended(x)) => match &x.data {
                 crate::entities::ExtendedEntityData::Arch(r) => r.clone(),
@@ -3750,7 +3749,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-curb-leads-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let read = |h: Handle| match back.get_entity(h) {
             Some(crate::entities::EntityType::Extended(x)) => match &x.data {
                 crate::entities::ExtendedEntityData::Arch(r) => r.clone(),
@@ -3826,7 +3825,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-alignment-byte-ids-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let a = match back.get_entity(handle) {
             Some(crate::entities::EntityType::Extended(x)) => match &x.data {
                 crate::entities::ExtendedEntityData::Arch(a) => a.clone(),
@@ -4069,7 +4068,7 @@ mod subrow_update {
             assert_eq!(child(&doc), child(&app), "offset: the child record differs from the application's");
             assert_eq!(child(&back), child(&app), "offset: the roundtrip lost the child");
         }
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
     }
 
     /// The update-writer refusals, in-tree.
@@ -4104,7 +4103,7 @@ mod subrow_update {
         let path = std::env::temp_dir().join(format!("alignsub-eq-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = read(path.to_str().unwrap());
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let Some(crate::entities::EntityType::Extended(x)) = back.get_entity(al) else { panic!("gone") };
         let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { panic!("not arch") };
         let equations = a.alignment_station_equations();
