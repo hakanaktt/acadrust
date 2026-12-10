@@ -130,8 +130,17 @@ enum Piece {
 /// names: as many, in the same lists, as the style has), the last
 /// modifier `user` at `now` (UTC seconds since 1970).
 pub fn set_parcel_style_settings(doc: &mut CadDocument, style: Handle, settings: &ParcelStyleSettings, user: &str, now: f64) -> Result<(), DxfError> {
+    if object(doc, style).map(|o| o.dxf_name.as_str()) != Some("AECC_PARCEL_STYLE") {
+        return Err(invalid("not a parcel style this crate writes"));
+    }
+    write_style(doc, style, settings, None, user, now)
+}
+
+/// Writes a style's components and keys (and, for a marker style, its
+/// marker after the component lists).
+fn write_style(doc: &mut CadDocument, style: Handle, settings: &ParcelStyleSettings, marker: Option<&MarkerShape>, user: &str, now: f64) -> Result<(), DxfError> {
     let bad = || invalid("not a parcel style this crate writes");
-    let o = object(doc, style).filter(|o| o.dxf_name == "AECC_PARCEL_STYLE").ok_or_else(bad)?;
+    let o = object(doc, style).ok_or_else(bad)?;
     let (data, start, end) = o.main_stream().ok_or_else(bad)?;
     let (_, fstart, _) = fields_of(o).ok_or_else(bad)?;
     let s = spans(data, start, end).ok_or_else(bad)?;
@@ -204,6 +213,36 @@ pub fn set_parcel_style_settings(doc: &mut CadDocument, style: Handle, settings:
             at = b.pos;
         }
     }
+    if let Some(m) = marker {
+        // After the lists: BS kind, BD rotation, BD size, RC size type,
+        // RC marker type, 3BD fixed scale, RC, BD, RC orientation.
+        let mut b = super::super::bits::Bits::new(data, s.end, end);
+        copy_to(&mut pieces, s.end, &mut at);
+        pieces.push(Piece::Short(m.kind as i16));
+        pieces.push(Piece::Double(m.rotation));
+        pieces.push(Piece::Double(m.size));
+        pieces.push(Piece::Byte(m.size_type));
+        pieces.push(Piece::Byte(m.marker_type));
+        m.fixed_scale.iter().for_each(|v| pieces.push(Piece::Double(*v)));
+        b.bit_short().ok_or_else(bad)?;
+        b.bit_double().ok_or_else(bad)?;
+        b.bit_double().ok_or_else(bad)?;
+        b.raw_short_byte().ok_or_else(bad)?;
+        b.raw_short_byte().ok_or_else(bad)?;
+        for _ in 0..3 {
+            b.bit_double().ok_or_else(bad)?;
+        }
+        at = b.pos;
+        b.raw_short_byte().ok_or_else(bad)?;
+        b.bit_double().ok_or_else(bad)?;
+        copy_to(&mut pieces, b.pos, &mut at);
+        pieces.push(Piece::Byte(m.orientation));
+        b.raw_short_byte().ok_or_else(bad)?;
+        at = b.pos;
+        if let Some(last) = refs.last_mut() {
+            last.1 = m.symbol.value();
+        }
+    }
     copy_to(&mut pieces, end, &mut at);
     for (k, (n, _)) in flat.iter().enumerate() {
         let i = s.refs + 3 * k;
@@ -242,6 +281,97 @@ pub fn set_parcel_style_settings(doc: &mut CadDocument, style: Handle, settings:
             }
         }
     }, Body { refs, strings })
+}
+
+/// How a marker style draws its marker (its Marker page; measured with
+/// the API's MarkerStyle on records the application wrote):
+/// `kind` the custom marker (0 dot, 1 blank, 2 plus, 3 x, 4 vertical line)
+/// plus 32 for a circle and 64 for a square around it; `size_type` 0
+/// drawing scale, 1 relative to the screen, 2 absolute units, 3 fixed
+/// scale; `marker_type` 0 a point, 1 the custom marker, 2 a block
+/// (`symbol`, a block record), 3 a vertical line; `orientation` 0 the
+/// object, 1 world coordinates, 2 the view.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MarkerShape {
+    pub kind: u32,
+    pub rotation: f64,
+    pub size: f64,
+    pub size_type: u8,
+    pub marker_type: u8,
+    pub fixed_scale: [f64; 3],
+    pub orientation: u8,
+    pub symbol: Handle,
+}
+
+/// A marker style's settings: its marker and its Marker component in
+/// plan, model, profile and section.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MarkerStyleSettings {
+    pub marker: MarkerShape,
+    pub lists: Vec<Vec<ParcelStyleComponent>>,
+}
+
+/// The settings of the marker style `style` (`AECC_ROADWAYMARKER_STYLE`).
+pub fn marker_style_settings(doc: &CadDocument, style: Handle) -> Option<MarkerStyleSettings> {
+    let o = object(doc, style).filter(|o| o.dxf_name == "AECC_ROADWAYMARKER_STYLE")?;
+    let (data, start, end) = o.main_stream()?;
+    let s = spans(data, start, end)?;
+    let d = o.decode();
+    let mut lists = vec![Vec::new(); 4];
+    for (k, c) in s.components.iter().enumerate() {
+        let t = d.handles.get(s.refs + 3 * k..s.refs + 3 * k + 3)?;
+        lists.get_mut(c.list)?.push(ParcelStyleComponent { visible: c.visible, color: c.color, layer: Handle::new(t[0]), linetype: Handle::new(t[1]), lineweight: c.lineweight, linetype_scale: c.linetype_scale });
+    }
+    let mut b = super::super::bits::Bits::new(data, s.end, end);
+    let kind = u32::try_from(b.bit_short()?).ok()?;
+    let rotation = b.bit_double()?;
+    let size = b.bit_double()?;
+    let size_type = b.raw_short_byte()?;
+    let marker_type = b.raw_short_byte()?;
+    let fixed_scale = [b.bit_double()?, b.bit_double()?, b.bit_double()?];
+    b.raw_short_byte()?;
+    b.bit_double()?;
+    let orientation = b.raw_short_byte()?;
+    let symbol = Handle::new(d.handles.last().copied().unwrap_or(0));
+    Some(MarkerStyleSettings { marker: MarkerShape { kind, rotation, size, size_type, marker_type, fixed_scale, orientation, symbol }, lists })
+}
+
+/// Writes `settings` to the marker style `style` (as many components, in
+/// the same lists, as it has), the last modifier `user` at `now`.
+pub fn set_marker_style_settings(doc: &mut CadDocument, style: Handle, settings: &MarkerStyleSettings, user: &str, now: f64) -> Result<(), DxfError> {
+    if object(doc, style).map(|o| o.dxf_name.as_str()) != Some("AECC_ROADWAYMARKER_STYLE") {
+        return Err(invalid("not a marker style this crate writes"));
+    }
+    if !(settings.marker.size.is_finite() && settings.marker.size > 0.0 && settings.marker.rotation.is_finite() && settings.marker.fixed_scale.iter().all(|v| v.is_finite())) {
+        return Err(invalid("marker values must be numbers (size above 0)"));
+    }
+    let st = ParcelStyleSettings {
+        observe_fill: false,
+        fill_distance: 0.0,
+        name_template: String::new(),
+        marker_style: Handle::new(0),
+        lists: settings.lists.iter().map(|l| l.iter().map(|c| (*c, None)).collect()).collect(),
+    };
+    write_style(doc, style, &st, Some(&settings.marker), user, now)
+}
+
+/// A marker style made new (Create New) in the collection of `source`:
+/// the settings a new style starts from (measured with the API's
+/// MarkerStyles.Add) — a blank custom marker in a circle at 0.00254 by
+/// drawing scale, no rotation, fixed scale 1, oriented to world
+/// coordinates, shown in magenta on layer 0 by layer in every view —
+/// made and last changed by `user` at `now`.
+pub fn add_new_marker_style(doc: &mut CadDocument, source: Handle, name: &str, user: &str, now: f64) -> Result<Handle, DxfError> {
+    let style = super::site::add_parcel_style(doc, source, name, "", user, user, now)?;
+    let mut st = marker_style_settings(doc, style).ok_or_else(|| invalid("not a marker style this crate writes"))?;
+    let zero = doc.layers.get("0").map_or(Handle::new(0), |l| l.handle);
+    let by_layer = doc.line_types.get("ByLayer").map_or(Handle::new(0), |l| l.handle);
+    st.marker = MarkerShape { kind: 33, rotation: 0.0, size: 0.00254, size_type: 0, marker_type: 1, fixed_scale: [1.0; 3], orientation: 1, symbol: Handle::new(0) };
+    for c in st.lists.iter_mut().flatten() {
+        *c = ParcelStyleComponent { visible: true, color: Color::from_index(6), layer: zero, linetype: by_layer, lineweight: -1, linetype_scale: 1.0 };
+    }
+    set_marker_style_settings(doc, style, &st, user, now)?;
+    Ok(style)
 }
 
 /// `secs` (UTC seconds since 1970) as a FILETIME.
@@ -288,4 +418,33 @@ pub fn add_new_parcel_style(doc: &mut CadDocument, source: Handle, name: &str, u
     refs.get_mut(own).ok_or_else(|| invalid("parcel style references cannot be read"))?.1 = source.value();
     rewrite_object(doc, style, |w| raw.iter().for_each(|b| w.write_bit(*b)), Body { refs, strings })?;
     Ok(style)
+}
+
+#[cfg(test)]
+mod marker_tests {
+    use super::*;
+    use crate::types::DxfVersion;
+
+    #[test]
+    fn marker_style_settings_write_and_read_back() {
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        super::super::default_styles::ensure_site_styles(&mut doc).unwrap();
+        let source = doc
+            .objects
+            .iter()
+            .find_map(|(h, o)| match o {
+                crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_ROADWAYMARKER_STYLE" && marker_style_settings(&doc, *h).is_some() => Some(*h),
+                _ => None,
+            })
+            .unwrap();
+        let new = add_new_marker_style(&mut doc, source, "M", "u", 1.8e9).unwrap();
+        let mut st = marker_style_settings(&doc, new).unwrap();
+        assert_eq!((st.marker.kind, st.marker.size, st.marker.size_type, st.marker.marker_type, st.marker.orientation), (33, 0.00254, 0, 1, 1));
+        assert!(st.lists.iter().flatten().all(|c| c.visible && c.color == Color::from_index(6)));
+        st.marker = MarkerShape { kind: 67, rotation: 0.5, size: 2.0, size_type: 3, marker_type: 2, fixed_scale: [2.0, 3.0, 4.0], orientation: 2, symbol: Handle::new(0) };
+        st.lists[0][0].visible = false;
+        set_marker_style_settings(&mut doc, new, &st, "u", 1.8e9).unwrap();
+        assert_eq!(marker_style_settings(&doc, new).unwrap(), st);
+    }
 }

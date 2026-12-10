@@ -2627,34 +2627,174 @@ pub fn add_parcel_style(doc: &mut CadDocument, source: Handle, name: &str, descr
 }
 
 /// Names the parcel `parcel` (Renumber/Rename Parcels, Rename): the name
-/// the record keeps in its third text, with an empty description after it
-/// (measured: "LOT-005" written as `AeccImpFace, "", "LOT-005", ""`).
-/// `None` gives the parcel back its style's name template (the record's
-/// three texts with an empty name).
+/// the record keeps in its third text (measured: "LOT-005" written as
+/// `AeccImpFace, "", "LOT-005", ""`). `None` gives the parcel back its
+/// style's name template. The description stays.
 pub fn set_parcel_name(doc: &mut CadDocument, parcel: Handle, name: Option<&str>) -> Result<(), DxfError> {
-    let refused = || invalid("not a parcel this crate writes");
-    let address = parcel_info(doc, parcel).and_then(|i| i.address);
-    let a = super::network::arch_entity(doc, parcel).filter(|a| a.dxf_name == "AECC_PARCEL" && a.parcel_site().is_some()).ok_or_else(refused)?;
-    let (data, start, end) = a.main_stream().ok_or_else(refused)?;
+    let mut p = parcel_properties(doc, parcel).ok_or_else(|| invalid("not a parcel this crate writes"))?;
+    p.name = name.map(str::to_string);
+    set_parcel_properties(doc, parcel, &p)
+}
+
+/// A parcel's Information properties (the Properties palette's
+/// Information rows): its style and area label style (its fourth and
+/// fifth references), its own name (`None` while its style's name
+/// template names it), its description, whether its area label is pinned
+/// and whether it shows tooltips.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParcelProperties {
+    pub style: Handle,
+    pub area_label_style: Handle,
+    pub name: Option<String>,
+    pub description: String,
+    pub pinned: bool,
+    pub show_tooltips: bool,
+}
+
+/// The class head word (the sixth long) bit that shows tooltips
+/// (measured: ShowToolTip false writes 0x10025F04 as 0x00025F04).
+const SHOW_TOOLTIPS: i32 = 0x1000_0000;
+
+/// The Information properties of `parcel`; `None` for a record that is
+/// not a parcel this crate reads.
+pub fn parcel_properties(doc: &CadDocument, parcel: Handle) -> Option<ParcelProperties> {
+    let a = super::network::arch_entity(doc, parcel).filter(|a| a.dxf_name == "AECC_PARCEL" && a.parcel_site().is_some())?;
+    let (data, start, end) = a.main_stream()?;
+    let at = crate::classes::civil::parcel_fields_offset(data, start, end)?;
+    let mut b = crate::classes::civil::bits::Bits::new(data, start, end);
+    b.pos = at;
+    b.bit_long()?;
+    for _ in 0..6 {
+        b.bit_double()?;
+    }
+    let word = b.bit_long()?;
     let mut strings = a.decode().strings;
-    if strings.first().map(String::as_str) != Some("AeccImpFace") || strings.len() < 3 {
+    (strings.first().map(String::as_str) == Some("AeccImpFace") && strings.len() >= 3).then_some(())?;
+    if a.parcel_has_address() {
+        strings.pop();
+    }
+    let refs = a.typed_handles();
+    let (name, description) = if strings.len() >= 4 { (Some(strings[2].clone()), strings[3].clone()) } else { (None, strings.get(2).cloned().unwrap_or_default()) };
+    let mut h = crate::classes::civil::bits::Bits::new(data, start, end);
+    for _ in 0..5 {
+        h.bit_long()?;
+    }
+    let head = h.bit_long()?;
+    Some(ParcelProperties {
+        style: Handle::new(refs.get(3).map_or(0, |r| r.0)),
+        area_label_style: Handle::new(refs.get(4).map_or(0, |r| r.0)),
+        name: name.filter(|n| !n.is_empty()),
+        description,
+        pinned: word & 0x80 != 0,
+        show_tooltips: head & SHOW_TOOLTIPS != 0,
+    })
+}
+
+/// Writes `parcel`'s Information properties. Measured: an own name keeps
+/// `AeccImpFace, "", name, description`, a templated name
+/// `AeccImpFace, "", description` (the address after them); pinning the
+/// area label writes the label location into the 3BD before it and adds
+/// 0x80 to the word after it; an own name adds 0x20 to that word (80
+/// templated, 112 named).
+pub fn set_parcel_properties(doc: &mut CadDocument, parcel: Handle, p: &ParcelProperties) -> Result<(), DxfError> {
+    let refused = || invalid("not a parcel this crate writes");
+    parcel_properties(doc, parcel).ok_or_else(refused)?;
+    let address = parcel_info(doc, parcel).and_then(|i| i.address);
+    let a = super::network::arch_entity(doc, parcel).ok_or_else(refused)?;
+    let (data, start, end) = a.main_stream().ok_or_else(refused)?;
+    let at = crate::classes::civil::parcel_fields_offset(data, start, end).ok_or_else(refused)?;
+    let mut b = crate::classes::civil::bits::Bits::new(data, start, end);
+    b.pos = at;
+    let number = b.bit_long().ok_or_else(refused)?;
+    for _ in 0..3 {
+        b.bit_double().ok_or_else(refused)?;
+    }
+    let label = [b.bit_double().ok_or_else(refused)?, b.bit_double().ok_or_else(refused)?, b.bit_double().ok_or_else(refused)?];
+    let word = b.bit_long().ok_or_else(refused)?;
+    let rest = b.pos;
+    // ponytail: unpinning writes 0, 0, 0 (the never-pinned form); the
+    // application's own unpin was not captured.
+    let pinned = if p.pinned { label } else { [0.0; 3] };
+    let word = if p.pinned { word | 0x80 } else { word & !0x80 };
+    let named = p.name.as_deref().is_some_and(|n| !n.is_empty());
+    let word = if named { word | 0x20 } else { word & !0x20 };
+    let mut strings = vec!["AeccImpFace".to_string(), String::new()];
+    strings.extend(p.name.clone().filter(|n| !n.is_empty()));
+    strings.push(p.description.clone());
+    strings.extend(address);
+    let mut refs: Vec<Ref> = a.typed_handles().into_iter().map(super::network::typed).collect();
+    if refs.len() < 5 {
         return Err(refused());
     }
-    strings.truncate(3);
-    match name {
-        Some(n) => {
-            strings[2] = n.to_string();
-            strings.push(String::new());
-        }
-        None => strings[2].clear(),
-    }
-    // The address stays the parcel's last text.
-    strings.extend(address);
+    refs[3].1 = p.style.value();
+    refs[4].1 = p.area_label_style.value();
     let dxf = a.dxf_name.clone();
     let common = doc.get_entity(parcel).ok_or_else(refused)?.common().clone();
-    let bits: Vec<bool> = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
-    let refs: Vec<Ref> = a.typed_handles().into_iter().map(super::network::typed).collect();
-    put_entity(doc, &dxf, common, |w| bits.iter().for_each(|b| w.write_bit(*b)), Body { refs, strings }).map(|_| ())
+    // The class head's word after its six longs and a bit is the own
+    // name's text id (measured: 0x80000B0A while named "PNAME", 0 once the
+    // template names it again).
+    let mut h = crate::classes::civil::bits::Bits::new(data, start, end);
+    for _ in 0..5 {
+        h.bit_long().ok_or_else(refused)?;
+    }
+    let head_at = h.pos;
+    let head_word = h.bit_long().ok_or_else(refused)?;
+    let head_end = h.pos;
+    let head_word = if p.show_tooltips { head_word | SHOW_TOOLTIPS } else { head_word & !SHOW_TOOLTIPS };
+    h.bit().ok_or_else(refused)?;
+    let id_at = h.pos;
+    let old_id = h.bit_long().ok_or_else(refused)?;
+    let id_end = h.pos;
+    let id = match &p.name {
+        Some(n) if !n.is_empty() && old_id != 0 => old_id,
+        Some(n) if !n.is_empty() => next_parcel_name_id(doc),
+        _ => 0,
+    };
+    let bit = |p: usize| data[p / 8] >> (7 - p % 8) & 1 == 1;
+    let lead: Vec<bool> = (start..head_at).map(bit).collect();
+    let flag: Vec<bool> = (head_end..id_at).map(bit).collect();
+    let head: Vec<bool> = (id_end..at).map(bit).collect();
+    let tail: Vec<bool> = (rest..end).map(bit).collect();
+    put_entity(doc, &dxf, common, |w| {
+        lead.iter().for_each(|b| w.write_bit(*b));
+        w.write_bit_long(head_word);
+        flag.iter().for_each(|b| w.write_bit(*b));
+        w.write_bit_long(id);
+        head.iter().for_each(|b| w.write_bit(*b));
+        w.write_bit_long(number);
+        pinned.iter().chain(label.iter()).for_each(|v| w.write_bit_double(*v));
+        w.write_bit_long(word);
+        tail.iter().for_each(|b| w.write_bit(*b));
+    }, Body { refs, strings })
+    .map(|_| ())
+}
+
+/// A text id for a parcel's own name: past every other parcel's (the
+/// application numbers them from its session's text table; any unused id
+/// reads).
+fn next_parcel_name_id(doc: &CadDocument) -> i32 {
+    let used = doc
+        .entities()
+        .filter_map(|e| match e {
+            EntityType::Extended(x) => match &x.data {
+                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PARCEL" => {
+                    let (data, start, end) = a.main_stream()?;
+                    let mut b = crate::classes::civil::bits::Bits::new(data, start, end);
+                    for _ in 0..6 {
+                        b.bit_long()?;
+                    }
+                    b.bit()?;
+                    b.bit_long()
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .filter(|id| *id as u32 & 0x8000_0000 != 0)
+        .map(|id| id as u32 & 0x7FFF_FFFF)
+        .max()
+        .unwrap_or(0x100);
+    (0x8000_0000u32 | (used + 1)) as i32
 }
 
 /// A parcel's Address and Tax ID keys (measured: the API's `Address` and
@@ -4309,6 +4449,29 @@ mod tests {
     }
 
     #[test]
+    fn parcel_properties_write_and_read_back() {
+        let w = |x: f64, y: f64| (Vector2::new(x, y), 0.0);
+        let mut doc = drawing();
+        let s = add_site(&mut doc, "Site 1", "").unwrap();
+        let (_, parcels) = add_lot_line(&mut doc, s, &[w(0.0, 0.0), w(100.0, 0.0), w(100.0, 100.0), w(0.0, 100.0)], true, None).unwrap();
+        let p = parcels[0];
+        let mut props = super::parcel_properties(&doc, p).unwrap();
+        assert!(props.name.is_none() && !props.pinned);
+        props.description = "D".into();
+        props.pinned = true;
+        super::set_parcel_properties(&mut doc, p, &props).unwrap();
+        let back = super::parcel_properties(&doc, p).unwrap();
+        assert_eq!((back.name.clone(), back.description.as_str(), back.pinned), (None, "D", true));
+        props.show_tooltips = !props.show_tooltips;
+        super::set_parcel_properties(&mut doc, p, &props).unwrap();
+        assert_eq!(super::parcel_properties(&doc, p).unwrap().show_tooltips, props.show_tooltips);
+        assert!(arch(&doc, p).parcel_face().is_some());
+        props.name = Some("N".into());
+        super::set_parcel_properties(&mut doc, p, &props).unwrap();
+        assert_eq!(arch(&doc, p).face_name(), Some(("N".into(), "D".into())));
+    }
+
+    #[test]
     fn an_empty_lot_line_takes_an_edge_and_no_parcel() {
         let w = |x: f64, y: f64| (Vector2::new(x, y), 0.0);
         let mut doc = drawing();
@@ -4474,3 +4637,4 @@ mod tests {
         }
     }
 }
+

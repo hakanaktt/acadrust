@@ -39,7 +39,7 @@ pub use alignment::{
     display_station, AlignmentAnchor, AlignmentCriteria, AlignmentElement, AlignmentType, OffsetParameters, OffsetRegion, WideningTransition, AlignmentElementKind, AlignmentPiece, BestFitPoint, DesignSpeed, GeometryPoint, SpiralShape,
     StationEquation, CriticalStationData, SuperelevationCurveData, SuperelevationView, KeyValue};
 pub use cogo::{CogoPoint, LabelTextOverride, PointGroupClassification, PointGroupOverrides, PointOverrides, PropertyValue, UserProperty};
-pub use create::{dissolve_parcel_union, lot_line_pieces, parcel_at, remove_lot_line_piece, set_lot_line, lot_line_attachment, union_parcels, LotLinePiece, add_segment_table, add_dem_grid_surface, dem_grid, add_empty_grid_surface, set_subassembly_cells, SubassemblyUpdate, add_grid_volume_surface, add_tin_volume_surface, add_empty_tin_surface, add_tin_surface_with, add_assembly, add_pkt_subassembly, add_pkt_subassembly_on, PktSource, add_alignment, add_alignment_with_curves, add_offset_alignment, add_offset_alignment_with_widenings, Widening, add_alignment_of_kind, add_design_speeds, add_station_equations, add_superelevation, CriticalStation, CriticalStationKind, SuperelevationCurve, AlignmentKind, VertexCurve, add_corridor, add_corridor_with, set_corridor_region_stations, add_cogo_point, create_cogo_point, point_creation_layer, point_creation_settings, set_point_creation_settings, PointCreationSettings, transformation_applied, NO_ELEVATION, add_intersection, add_point_group, add_point_group_query, add_profile, add_profile_entities, add_profile_with_curves, add_static_profile, set_profile_pvis, add_surface_profile, add_surface_profile_with_chain, ProfileEntity, VerticalCurve, add_profile_view, add_profile_view_with_bands, add_profile_view_with_range, BandKind, BandStagger, ProfileViewBand, set_profile_view_band, set_profile_view_name, ProfileViewBandUpdate, add_sample_line, add_sample_line_through, add_sample_line_group, add_sections, set_sample_line_stations, SampleLineUpdate, add_survey_figure, add_survey_figure_curved, add_mass_haul_line, add_section_view, add_site, add_alignment_on_site, set_site_name, set_site_description, site_settings, set_site_settings, SiteSettings, add_feature_line, add_parcel, add_parcel_meeting, add_parcel_drawn_rings, add_parcel_segment_record, DrawnRing, add_parcel_without_segment, parcel_name, PARCEL_STYLE_NAME, PARCEL_NUMBER, add_feature_line_vertices, FeatureLineVertex, add_tin_surface, cogo_points, ensure_civil, feature_line_vertices, remove_cogo_point, set_cogo_point, set_cogo_point_name, set_point_group, set_point_group_draw_order, set_point_group_overrides, set_point_group_query, set_point_group_styles, point_group_query, Comparison, PointAttribute, PointQuery, QueryConstant, QueryExpression, add_lot_line, add_lot_line_with, add_empty_lot_line, add_parcel_style, set_parcel_style_info, parcel_style_info, StyleInfo, add_new_parcel_style, parcel_style_settings, set_parcel_style_settings, ParcelStyleComponent, ParcelStyleHatch, ParcelStyleSettings, NEW_PARCEL_NAME_TEMPLATE, renumber_parcels, set_parcel_name, LotLineOptions, add_right_of_way, RightOfWay, RowCleanup, parcel_style_choices, ParcelStyleChoices, add_pipe, add_pipe_network, add_pipe_of_family, add_structure, add_structure_of_family, connect_pipe, set_network_part_name, network_part_families, set_structure_values, StructureValuesUpdate, set_pipe_values, PipeValuesUpdate, add_pressure_appurtenance, add_pressure_arc_pipe, add_pressure_cross, add_pressure_fitting, add_pressure_network, add_pressure_part, add_pressure_pipe, add_pressure_pipe_of_size, add_pressure_tee, connect_pressure_parts, pressure_part_descriptions, add_profile_view_style, add_profile_view_with_style, add_offset_profile, add_section_view_group, add_profile_view_style_with, set_feature_line_vertices, set_cogo_point_label_style, add_label_style, add_point_label_style, label_style, LabelStyle, add_intersection_with, add_intersection_with_curb_returns, IntersectionOffsets, CURB_RETURN_MARGIN, add_curb_return, add_curb_return_with, add_curb_return_with_profile, CurbReturnProfile, CurbReturnCurve,add_point_choice_property, add_point_property, add_point_property_classification, point_properties, set_cogo_point_property, add_pipe_of_size, network_pipe_sizes, add_structure_of_size, network_structure_size_fields, StructureSizeChoice, add_intersection_with_curb_return_profiles, CurbReturnProfiles, add_section_data_band_label_group, add_alignment_label_group, AlignmentGroupLabel, AlignmentLabelGroup, AlignmentLabelGroupKind, LabelKeyValue, LabelOverrideProperty, LabelOverrideValue, set_alignment_label_group, AlignmentLabelGroupUpdate, AlignmentUpdateLabel, auto_feature_line_vertices, add_tin_surface_with_hidden, add_tin_surface_hidden, add_tin_surface_boundary, add_tin_surface_breakline, add_tin_surface_point_file, add_tin_surface_copy, add_tin_volume_surface_bounded, VolumeBoundary, add_tin_surface_composite, rebuild_surfaces_pasting, rebuild_tin_surface, set_tin_surface_definitions, add_tin_surface_merged, MergeKeep, add_tin_surface_from_triangles, add_tin_surface_with_properties, add_tin_surface_with_crossing, name_counter, set_name_counter, SURFACE_NAMES, object_layer, command_surface_style, default_surface_style, SurfaceProperties, add_alignment_with_best_fit_regression, BestFitRegression, add_parcel_segment_label, write_feature_style_root, parcel_info, set_parcel_info, ParcelInfo,
+pub use create::{dissolve_parcel_union, lot_line_pieces, parcel_at, remove_lot_line_piece, set_lot_line, lot_line_attachment, union_parcels, LotLinePiece, add_segment_table, add_dem_grid_surface, dem_grid, add_empty_grid_surface, set_subassembly_cells, SubassemblyUpdate, add_grid_volume_surface, add_tin_volume_surface, add_empty_tin_surface, add_tin_surface_with, add_assembly, add_pkt_subassembly, add_pkt_subassembly_on, PktSource, add_alignment, add_alignment_with_curves, add_offset_alignment, add_offset_alignment_with_widenings, Widening, add_alignment_of_kind, add_design_speeds, add_station_equations, add_superelevation, CriticalStation, CriticalStationKind, SuperelevationCurve, AlignmentKind, VertexCurve, add_corridor, add_corridor_with, set_corridor_region_stations, add_cogo_point, create_cogo_point, point_creation_layer, point_creation_settings, set_point_creation_settings, PointCreationSettings, transformation_applied, NO_ELEVATION, add_intersection, add_point_group, add_point_group_query, add_profile, add_profile_entities, add_profile_with_curves, add_static_profile, set_profile_pvis, add_surface_profile, add_surface_profile_with_chain, ProfileEntity, VerticalCurve, add_profile_view, add_profile_view_with_bands, add_profile_view_with_range, BandKind, BandStagger, ProfileViewBand, set_profile_view_band, set_profile_view_name, ProfileViewBandUpdate, add_sample_line, add_sample_line_through, add_sample_line_group, add_sections, set_sample_line_stations, SampleLineUpdate, add_survey_figure, add_survey_figure_curved, add_mass_haul_line, add_section_view, add_site, add_alignment_on_site, set_site_name, set_site_description, site_settings, set_site_settings, SiteSettings, add_feature_line, add_parcel, add_parcel_meeting, add_parcel_drawn_rings, add_parcel_segment_record, DrawnRing, add_parcel_without_segment, parcel_name, PARCEL_STYLE_NAME, PARCEL_NUMBER, add_feature_line_vertices, FeatureLineVertex, add_tin_surface, cogo_points, ensure_civil, feature_line_vertices, remove_cogo_point, set_cogo_point, set_cogo_point_name, set_point_group, set_point_group_draw_order, set_point_group_overrides, set_point_group_query, set_point_group_styles, point_group_query, Comparison, PointAttribute, PointQuery, QueryConstant, QueryExpression, add_lot_line, add_lot_line_with, add_empty_lot_line, add_parcel_style, set_parcel_style_info, parcel_style_info, StyleInfo, add_new_parcel_style, parcel_style_settings, set_parcel_style_settings, marker_style_settings, set_marker_style_settings, add_new_marker_style, MarkerShape, MarkerStyleSettings, ParcelStyleComponent, ParcelStyleHatch, ParcelStyleSettings, NEW_PARCEL_NAME_TEMPLATE, renumber_parcels, set_parcel_name, LotLineOptions, add_right_of_way, RightOfWay, RowCleanup, parcel_style_choices, ParcelStyleChoices, add_pipe, add_pipe_network, add_pipe_of_family, add_structure, add_structure_of_family, connect_pipe, set_network_part_name, network_part_families, set_structure_values, StructureValuesUpdate, set_pipe_values, PipeValuesUpdate, add_pressure_appurtenance, add_pressure_arc_pipe, add_pressure_cross, add_pressure_fitting, add_pressure_network, add_pressure_part, add_pressure_pipe, add_pressure_pipe_of_size, add_pressure_tee, connect_pressure_parts, pressure_part_descriptions, add_profile_view_style, add_profile_view_with_style, add_offset_profile, add_section_view_group, add_profile_view_style_with, set_feature_line_vertices, set_cogo_point_label_style, add_label_style, add_point_label_style, label_style, LabelStyle, add_intersection_with, add_intersection_with_curb_returns, IntersectionOffsets, CURB_RETURN_MARGIN, add_curb_return, add_curb_return_with, add_curb_return_with_profile, CurbReturnProfile, CurbReturnCurve,add_point_choice_property, add_point_property, add_point_property_classification, point_properties, set_cogo_point_property, add_pipe_of_size, network_pipe_sizes, add_structure_of_size, network_structure_size_fields, StructureSizeChoice, add_intersection_with_curb_return_profiles, CurbReturnProfiles, add_section_data_band_label_group, add_alignment_label_group, AlignmentGroupLabel, AlignmentLabelGroup, AlignmentLabelGroupKind, LabelKeyValue, LabelOverrideProperty, LabelOverrideValue, set_alignment_label_group, AlignmentLabelGroupUpdate, AlignmentUpdateLabel, auto_feature_line_vertices, add_tin_surface_with_hidden, add_tin_surface_hidden, add_tin_surface_boundary, add_tin_surface_breakline, add_tin_surface_point_file, add_tin_surface_copy, add_tin_volume_surface_bounded, VolumeBoundary, add_tin_surface_composite, rebuild_surfaces_pasting, rebuild_tin_surface, set_tin_surface_definitions, add_tin_surface_merged, MergeKeep, add_tin_surface_from_triangles, add_tin_surface_with_properties, add_tin_surface_with_crossing, name_counter, set_name_counter, SURFACE_NAMES, object_layer, command_surface_style, default_surface_style, SurfaceProperties, add_alignment_with_best_fit_regression, BestFitRegression, add_parcel_segment_label, write_feature_style_root, parcel_info, set_parcel_info, ParcelInfo, parcel_properties, set_parcel_properties, ParcelProperties,
     stormwater_component_versions, stormwater_model_context, stormwater_schema_root,
     StormWaterComponentContext, StormWaterComponentVersions, StormWaterModelContext,
     add_basic_analysis_parameters, add_depth_area_volume_table, add_volume_geometry_component, attach_mesh_data_schema, attach_pond_native_records, attach_stage_storage_design_table, add_connection_component, add_drainage_connector,
@@ -1419,14 +1419,48 @@ impl ArchEntityData {
             .then(|| (strings.get(4).cloned().unwrap_or_default(), strings.get(3).cloned().unwrap_or_default()))
     }
 
-    /// Name and description of a site or parcel (`AECC_PARCEL`).
+    /// Name and description of a site or parcel (`AECC_PARCEL`). A parcel
+    /// keeps `AeccImpFace, "", name, description` when it has its own name
+    /// and `AeccImpFace, "", description` when its style's template names
+    /// it (measured), its address after them when it has one.
     pub fn face_name(&self) -> Option<(String, String)> {
         if self.dxf_name != "AECC_PARCEL" {
             return None;
         }
-        let strings = self.decode().strings;
-        (strings.first().map(String::as_str) == Some("AeccImpFace"))
-            .then(|| (strings.get(2).cloned().unwrap_or_default(), strings.get(3).cloned().unwrap_or_default()))
+        let mut strings = self.decode().strings;
+        if strings.first().map(String::as_str) != Some("AeccImpFace") {
+            return None;
+        }
+        if self.parcel_site().is_some() {
+            if self.parcel_has_address() {
+                strings.pop();
+            }
+            if strings.len() < 4 {
+                return Some((String::new(), strings.get(2).cloned().unwrap_or_default()));
+            }
+        }
+        Some((strings.get(2).cloned().unwrap_or_default(), strings.get(3).cloned().unwrap_or_default()))
+    }
+
+    /// Whether a parcel's keys hold its address (its last text then).
+    pub fn parcel_has_address(&self) -> bool {
+        let Some((data, start, end)) = self.main_stream() else { return false };
+        let mut b = bits::Bits::new(data, start, end);
+        let mut keys = || -> Option<bool> {
+            for _ in 0..6 {
+                b.bit_long()?;
+            }
+            b.bit()?;
+            b.bit_long()?;
+            b.bits_value(3)?;
+            let n = b.bits_value(8)?;
+            let mut found = false;
+            for _ in 0..n {
+                found |= alignment::read_key(&mut b)?.0 == 0x0400_8004;
+            }
+            Some(found)
+        };
+        keys().unwrap_or(false)
     }
 
     /// A parcel's number and the face of its site's topology it covers
@@ -1452,12 +1486,10 @@ impl ArchEntityData {
         self.parcel_site()?;
         let mut b = self.parcel_fields()?;
         let number = b.bit_long()?;
-        b.bit_long()?;
-        b.bit_long()?;
-        for _ in 0..4 {
+        for _ in 0..6 {
             b.bit_double()?;
         }
-        (matches!(b.bit_long()?, 80 | 112) && b.bit_long()? == 1).then_some(())?;
+        (parcel_word(b.bit_long()?) && b.bit_long()? == 1).then_some(())?;
         for _ in 0..3 {
             b.bit_double()?;
         }
@@ -1483,12 +1515,10 @@ impl ArchEntityData {
         self.parcel_site()?;
         let mut b = self.parcel_fields()?;
         let number = b.bit_long()?;
-        b.bit_long()?;
-        b.bit_long()?;
-        for _ in 0..4 {
+        for _ in 0..6 {
             b.bit_double()?;
         }
-        matches!(b.bit_long()?, 80 | 112).then_some(())?;
+        parcel_word(b.bit_long()?).then_some(())?;
         let k = b.bit_long()?;
         (1..=1024).contains(&k).then_some(())?;
         let mut entries = Vec::new();
@@ -1539,10 +1569,10 @@ impl ArchEntityData {
     pub fn parcel_label(&self) -> Option<Vector2> {
         self.parcel_site()?;
         let mut b = self.parcel_fields()?;
+        b.bit_long()?;
         for _ in 0..3 {
-            b.bit_long()?;
+            b.bit_double()?;
         }
-        b.bit_double()?;
         Some(Vector2::new(b.bit_double()?, b.bit_double()?))
     }
 
@@ -2666,7 +2696,7 @@ impl ArchObject {
 /// Where a parcel's own fields start in its class body (see
 /// [`ArchEntityData::parcel_fields`]): the schema word after the class
 /// header gates the prefix.
-fn parcel_fields_offset(data: &[u8], start: usize, end: usize) -> Option<usize> {
+pub(crate) fn parcel_fields_offset(data: &[u8], start: usize, end: usize) -> Option<usize> {
     let mut b = bits::Bits::new(data, start, end);
     match alignment::class_header(&mut b)? {
         alignment::KEYED => {
@@ -2703,18 +2733,25 @@ fn parcel_fields_offset(data: &[u8], start: usize, end: usize) -> Option<usize> 
     }
 }
 
+/// The word after a parcel's label location: 80 or 112, with 0x80 added
+/// while its area label is pinned (measured: Label Is Pinned True writes
+/// 112 as 240 and the label location into the pinned 3BD before it).
+fn parcel_word(word: i32) -> bool {
+    matches!(word & !0x80, 80 | 112)
+}
+
 /// Whether a full parcel body parses at `at` (see
 /// [`ArchEntityData::parcel_fields`] for the grammar): the label location
 /// twice over, a face list, and the closing word to the record's exact end.
 fn parcel_body_ok(data: &[u8], at: usize, end: usize) -> Option<()> {
     let mut b = bits::Bits::new(data, at, end);
     b.bit_long()?;
-    b.bit_long()?;
-    b.bit_long()?;
-    (b.bit_double()? == 0.0).then_some(())?;
+    for _ in 0..3 {
+        b.bit_double()?.is_finite().then_some(())?;
+    }
     let (x, y, z) = (b.bit_double()?, b.bit_double()?, b.bit_double()?);
     (x.is_finite() && y.is_finite()).then_some(())?;
-    (matches!(b.bit_long()?, 80 | 112) && b.bit_long()? == 1).then_some(())?;
+    (parcel_word(b.bit_long()?) && b.bit_long()? == 1).then_some(())?;
     (b.bit_double()? == x && b.bit_double()? == y && b.bit_double()? == z).then_some(())?;
     (b.bit_long()? == 2).then_some(())?;
     let n = b.bit_long()?;
