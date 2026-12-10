@@ -15605,6 +15605,7 @@ impl<'a> SectionReader<'a> {
         let mut text_rotation = 0.0f64;
         let mut horizontal_direction = 0.0f64;
         let mut ext_line_rotation = 0.0f64;
+        let mut insertion_rotation = 0.0f64;
         let mut ordinate_is_x = true;
         // Missing group 42 preserves the computed measurement.
         let mut actual_measurement = None;
@@ -15689,6 +15690,12 @@ impl<'a> SectionReader<'a> {
                     // Extension-line (oblique) angle, degrees -> radians.
                     if let Some(v) = pair.as_double() {
                         ext_line_rotation = v.to_radians();
+                    }
+                }
+                54 => {
+                    // Insertion rotation of aligned/linear dimensions, degrees -> radians.
+                    if let Some(v) = pair.as_double() {
+                        insertion_rotation = v.to_radians();
                     }
                 }
                 53 => {
@@ -15889,6 +15896,7 @@ impl<'a> SectionReader<'a> {
             }
             dc.text_rotation = text_rotation;
             dc.horizontal_direction = horizontal_direction;
+            dc.insertion_rotation = insertion_rotation;
             if let Some(point) = insertion_point.get_point() {
                 dc.insertion_point = point;
             }

@@ -579,12 +579,17 @@ pub(crate) fn transform_dimension(e: &mut Dimension, transform: &Transform) {
             transform,
         )
     };
-    let insertion_rotation = transform_dimension_angle(
-        old_normal,
-        new_normal,
-        e.base().insertion_rotation,
-        transform,
-    );
+    // AutoCAD's MIRROR leaves the block rotation (group 54) as it was.
+    let insertion_rotation = if is_reflecting(transform) {
+        e.base().insertion_rotation
+    } else {
+        transform_dimension_angle(
+            old_normal,
+            new_normal,
+            e.base().insertion_rotation,
+            transform,
+        )
+    };
     let linear_angles = match e {
         // An oblique angle of 0 means extension lines square to the
         // dimension line, which they stay whatever turns the dimension.

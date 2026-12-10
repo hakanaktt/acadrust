@@ -4971,6 +4971,11 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             self.writer
                 .write_double(51, super::degrees(base.horizontal_direction))?;
         }
+        // Insertion rotation of the dimension block (aligned/linear), where AutoCAD writes it.
+        if base.insertion_rotation.abs() > 1e-12 {
+            self.writer
+                .write_double(54, super::degrees(base.insertion_rotation))?;
+        }
         self.writer.write_i16(71, base.attachment_point as i16)?;
         self.writer.write_i16(72, base.line_spacing_style)?;
         self.writer.write_string(3, &base.style_name)?;
