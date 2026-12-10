@@ -4036,6 +4036,65 @@ impl DwgDocumentBuilder {
                 let _ = document.block_records.add(br);
                 added_record = true;
             }
+            // Synthesize a record for any OTHER dangling owner: entities whose
+            // non-null owner_handle has no block record (a BLOCK_HEADER that
+            // never materialised in the stream). This is the same failure mode
+            // as the model/paper-space case above: the writer walks
+            // `BlockRecord::entity_handles`, so these entities would otherwise
+            // be silently dropped on the next save.
+            let existing_handles: foldhash::HashSet<u64> = document
+                .block_records
+                .iter()
+                .map(|br| br.handle.value())
+                .collect();
+            let dangling_owners: Vec<Handle> = document
+                .entities
+                .iter()
+                .filter(|e| {
+                    !matches!(
+                        e.as_ref(),
+                        EntityType::AttributeEntity(_)
+                            | EntityType::Block(_)
+                            | EntityType::BlockEnd(_)
+                    )
+                })
+                .map(|e| e.common().owner_handle)
+                .filter(|h| !h.is_null() && !existing_handles.contains(&h.value()))
+                .collect::<foldhash::HashSet<_>>()
+                .into_iter()
+                .collect();
+            for owner in dangling_owners {
+                let collides = document.objects.contains_key(&owner)
+                    || document.get_entity(owner).is_some();
+                if collides {
+                    // The dangling handle names some other object; re-point the
+                    // affected entities at model space rather than duplicating a
+                    // handle that would poison the object stream on save.
+                    for entity in &mut document.entities {
+                        if entity.common().owner_handle == owner
+                            && !matches!(
+                                entity.as_ref(),
+                                EntityType::AttributeEntity(_)
+                                    | EntityType::Block(_)
+                                    | EntityType::BlockEnd(_)
+                            )
+                        {
+                            std::sync::Arc::make_mut(entity).common_mut().owner_handle =
+                                document.header.model_space_block_handle;
+                        }
+                    }
+                    added_record = true;
+                    continue;
+                }
+                let mut br =
+                    crate::tables::BlockRecord::new(format!("*U{:X}", owner.value()));
+                br.handle = owner;
+                br.flags.anonymous = true;
+                br.block_entity_handle = document.allocate_handle();
+                br.block_end_handle = document.allocate_handle();
+                let _ = document.block_records.add(br);
+                added_record = true;
+            }
             if added_record {
                 Self::rebuild_block_membership(document, None, None);
             }
