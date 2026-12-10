@@ -1817,7 +1817,7 @@ fn read_length_string(data: &[u8], pos: usize) -> Result<(String, usize), SabErr
         return Err(SabError::UnexpectedEof);
     }
     let s = std::str::from_utf8(&data[start..start + len])
-        .map_err(|_| SabError::InvalidString)?
+        .map_err(|_not_utf8| SabError::InvalidString)?
         .to_string();
     Ok((s, start + len))
 }
@@ -1852,7 +1852,7 @@ fn read_tagged_string(data: &[u8], pos: &mut usize) -> Result<String, SabError> 
         return Err(SabError::UnexpectedEof);
     }
     let value = std::str::from_utf8(&data[prefix_end..end])
-        .map_err(|_| SabError::InvalidString)?
+        .map_err(|_not_utf8| SabError::InvalidString)?
         .to_string();
     *pos = end;
     Ok(value)

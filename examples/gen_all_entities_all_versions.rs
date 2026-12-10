@@ -1,3 +1,5 @@
+#![expect(clippy::print_stdout, reason = "a command-line program")]
+
 use acadrust::entities::acis::{SatDocument, SatPointer, SatToken, Sense, Sidedness};
 use acadrust::entities::dimension::DimensionLinear;
 use acadrust::entities::hatch::{

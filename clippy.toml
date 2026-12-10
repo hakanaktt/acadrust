@@ -1,0 +1,2 @@
+# What a test prints is shown when it fails.
+allow-print-in-tests = true

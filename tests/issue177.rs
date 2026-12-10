@@ -18,6 +18,7 @@ fn autocad_annotative_contexts_read_strictly() {
         .unwrap_or_else(|error| panic!("strict read failed: {error}"));
 
     let mut counts = std::collections::BTreeMap::<&str, usize>::new();
+    #[expect(clippy::iter_over_hash_type, reason = "each entry is checked on its own")]
     for object in doc.objects.values() {
         let ObjectType::ObjectContextData(context) = object else {
             continue;

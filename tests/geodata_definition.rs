@@ -289,6 +289,7 @@ fn a_version_1_trailing_payload_survives_dwg() {
     ] {
         let mut doc = document_with("");
         doc.version = version;
+        #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
         for o in doc.objects.values_mut() {
             if let ObjectType::GeoData(g) = o {
                 g.version = 1;

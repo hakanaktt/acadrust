@@ -154,39 +154,49 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
     tables::visit(d, &mut u)?;
     u.refs(&d.vx_control_entries);
     u.refs(&d.section_view_reps);
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for h in &d.dwg_data_store_handles {
         u.protect(*h);
     }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for (k, v) in &d.xdic_by_handle {
         u.protect(*k);
         u.protect(*v);
     }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for (k, v) in &d.context_scales {
         u.protect(*k);
         u.protect(*v);
     }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for (k, v) in &d.block_representations {
         u.protect(*k);
         u.protect(*v);
     }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for (k, v) in &d.reactors_by_handle {
         u.protect(*k);
         u.refs(v);
     }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for (k, v) in &d.block_entity_handles {
         u.protect(*k);
         u.refs(v);
     }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for (k, v) in &d.view_rep_refs {
         u.protect(*k);
         u.refs(v);
     }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for k in d.r12_table_usage.keys() {
         u.protect(*k);
     }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for k in d.r12_block_tags.keys() {
         u.protect(*k);
     }
+    #[expect(clippy::iter_over_hash_type, reason = "takes a maximum")]
     for (k, v) in &d.raw_record_owners {
         u.protect(Handle::new(*k));
         u.protect(Handle::new(*v));
@@ -194,7 +204,7 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
     for (h, _, _) in &d.raw_acds_fingerprint {
         u.protect(Handle::new(*h));
     }
-    for (h, v) in &d.object_xdata {
+    for (h, v) in crate::document::in_key_order(&d.object_xdata) {
         u.prefix = format!("object_xdata[{h}].");
         u.protect(*h);
         entities::xdata(v, &mut u)?;
@@ -224,7 +234,7 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
         }
         entities::visit(e, &mut u)?;
     }
-    for (h, o) in &d.objects {
+    for (h, o) in crate::document::in_key_order(&d.objects) {
         u.location = AuditLocation::Object { handle: *h };
         u.prefix = format!("objects[{h}].");
         objects::visit(*h, o, &mut u)?;

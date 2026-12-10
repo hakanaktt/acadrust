@@ -204,7 +204,7 @@ impl DwgFileHeaderWriterAC18 {
         let pages = descriptor.page_count;
         self.descriptors.insert(name.to_string(), descriptor);
         if perf {
-            eprintln!(
+            diagnostic!(
                 "[perf] dwg-write-section name={} format=ac18 time={:.1}ms bytes={} pages={} compressed={}",
                 name,
                 started.elapsed().as_secs_f64() * 1000.0,

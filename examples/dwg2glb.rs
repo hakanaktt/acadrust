@@ -34,6 +34,8 @@
 //! `Subs/BUTTERFLY/.dwg` becomes `Subs/BUTTERFLY.glb`. The process exits with
 //! 1 only when no drawing converted.
 
+#![expect(clippy::print_stderr, clippy::print_stdout, reason = "a command-line program")]
+
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 

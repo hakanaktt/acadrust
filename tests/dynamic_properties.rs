@@ -347,6 +347,7 @@ fn lookup_and_axis_descriptors_survive_dwg_and_dxf_roundtrips() {
             .unwrap()
             .read()
             .unwrap();
+        #[expect(clippy::iter_over_hash_type, reason = "each entry is checked on its own")]
         for (handle, object) in &doc.objects {
             let ObjectType::DynamicBlock(object) = object else {
                 continue;

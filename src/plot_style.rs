@@ -599,7 +599,7 @@ fn inflate_lenient(payload: &[u8], warnings: &mut Vec<String>) -> crate::error::
         Ok(decoded) => Ok(decoded),
         Err(zlib_error) if payload.len() > 2 => {
             let raw = inflate_capped(DeflateDecoder::new(&payload[2..]), "CTB zlib decompress")
-                .map_err(|_| zlib_error)?;
+                .map_err(|_raw_error| zlib_error)?;
             warnings.push("the zlib stream is damaged; its deflate data was read directly".into());
             Ok(raw)
         }

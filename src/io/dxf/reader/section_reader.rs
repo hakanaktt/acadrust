@@ -7318,6 +7318,7 @@ impl<'a> SectionReader<'a> {
                 (block.handle, viewports)
             })
             .collect();
+        #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
         for object in document.objects.values_mut() {
             if let ObjectType::Layout(layout) = object {
                 if let Some(viewports) = viewport_handles_by_block.get(&layout.block_record) {
@@ -7342,6 +7343,7 @@ impl<'a> SectionReader<'a> {
         if !current_is_root {
             let mut best = Handle::NULL;
             let mut best_count = 0usize;
+            #[expect(clippy::iter_over_hash_type, reason = "a tie goes to the highest handle")]
             for (handle, object) in &document.objects {
                 if let crate::objects::ObjectType::Dictionary(dict) = object {
                     if dict.owner.is_null() {
@@ -10294,6 +10296,7 @@ impl<'a> SectionReader<'a> {
         let new_paper_handle = document.header.paper_space_block_handle;
 
         if old_model_handle != new_model_handle || old_paper_handle != new_paper_handle {
+            #[expect(clippy::iter_over_hash_type, reason = "each value is changed on its own")]
             for (_, obj) in document.objects.iter_mut() {
                 if let ObjectType::Layout(layout) = obj {
                     if layout.block_record == old_model_handle {

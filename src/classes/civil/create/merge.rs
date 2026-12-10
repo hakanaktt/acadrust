@@ -842,6 +842,7 @@ fn snap_round(segs: &[(P, P)]) -> Vec<Vec<P>> {
         }
     }
     let mut hot: HashSet<P> = segs.iter().flat_map(|(p, q)| [*p, *q]).collect();
+    #[expect(clippy::iter_over_hash_type, reason = "fills a set")]
     for (c, list) in &bins {
         for (ii, i) in list.iter().enumerate() {
             let (ai, bi) = bbox(segs[*i as usize], 0);
@@ -858,6 +859,7 @@ fn snap_round(segs: &[(P, P)]) -> Vec<Vec<P>> {
         }
     }
     let mut hot_bins: HashMap<(i64, i64), Vec<P>> = HashMap::default();
+    #[expect(clippy::iter_over_hash_type, reason = "the points of a segment are sorted below")]
     for h in hot {
         hot_bins.entry(cell(h)).or_default().push(h);
     }

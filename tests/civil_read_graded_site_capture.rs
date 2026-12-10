@@ -33,6 +33,7 @@ fn the_captured_group_and_tree_decode_by_the_with_members_form() {
     let Some(doc) = capture() else { return };
     let mut trees = Vec::new();
     let mut groups = Vec::new();
+    #[expect(clippy::iter_over_hash_type, reason = "the capture holds one of each")]
     for (handle, o) in &doc.objects {
         let ObjectType::Arch(a) = o else { continue };
         if a.dxf_name != "AECC_GRADING_GROUP" {
