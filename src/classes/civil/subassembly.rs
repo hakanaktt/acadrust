@@ -202,6 +202,28 @@ pub(super) fn codes_start(strings: &[String]) -> Option<usize> {
     strings.iter().enumerate().skip(3).find(|(_, s)| s.starts_with("Subassembly.")).map(|(i, _)| i + 6)
 }
 
+/// Where the codes start in the texts of the subassembly record at
+/// `start..end`: [`codes_start`], or — for a custom .NET script, whose
+/// script text names its own class (`SampleLanes.LaneA`) — counted back from
+/// the end, as the record lays its texts out: the codes, then each
+/// parameter's texts (see [`super::parameters::read_with`]), then one
+/// closing text. The counts come from the body itself.
+pub(super) fn codes_at(data: &[u8], start: usize, end: usize, strings: &[String]) -> Option<usize> {
+    if let Some(at) = codes_start(strings) {
+        return Some(at);
+    }
+    let (_, points, links, areas, after) = body_at(data, shape_at(data, start, end)?, end)?;
+    let codes: usize = points.iter().chain(&links).chain(&areas).sum();
+    let mut texts = 0usize;
+    super::parameters::read_with(&mut Bits::new(data, after, end), &mut || {
+        texts += 1;
+        Some(String::new())
+    })?;
+    // The header texts run at least through the script (the fourth text, as
+    // [`codes_start`] looks for it) and the six after it.
+    strings.len().checked_sub(codes + texts + 1).filter(|&at| at >= 9)
+}
+
 /// Shape, code counts and the parameter-set position of a body: the
 /// standard form, or — when that refuses — the mixed link/area list of the
 /// dynamic scripts ([`mixed_at`]).
@@ -270,7 +292,7 @@ fn mixed_at(data: &[u8], start: usize, end: usize) -> Option<Body> {
 pub(super) fn find(data: &[u8], start: usize, end: usize, strings: &[String]) -> Option<SubassemblyShape> {
     // A header in none of the forms of [`shape_at`] gives no shape.
     let (mut shape, points, links, areas, _) = body_at(data, shape_at(data, start, end)?, end)?;
-    let first = codes_start(strings);
+    let first = codes_at(data, start, end, strings);
     let mut codes = first.map(|i| strings[i.min(strings.len())..].iter());
     let mut take = |counts: &[usize]| -> Vec<Vec<String>> {
         counts
@@ -290,7 +312,7 @@ pub(super) fn find(data: &[u8], start: usize, end: usize, strings: &[String]) ->
 /// Input parameters a subassembly stores after its shape, texts taken after
 /// the shape's codes.
 pub(super) fn parameters(data: &[u8], start: usize, end: usize, strings: &[String]) -> Option<Vec<super::parameters::Parameter>> {
-    let first = codes_start(strings)?;
+    let first = codes_at(data, start, end, strings)?;
     let (_, points, links, areas, after) = body_at(data, shape_at(data, start, end)?, end)?;
     let codes: usize = points.iter().chain(&links).chain(&areas).sum();
     let mut texts = strings.get(first + codes..)?.iter();
@@ -548,6 +570,15 @@ mod tests {
             let params = parameters(&bytes, 0, bytes.len() * 8, &strings).unwrap();
             assert_eq!(params[0].value, ParameterValue::Integer(1));
             assert!(find(&bytes, 0, 201, &strings).is_none());
+
+            // A custom .NET script names its own class: the codes are
+            // counted back from the end (#1079).
+            let custom: Vec<String> = strings
+                .iter()
+                .map(|t| if t == "Subassembly.Test" { "SampleLanes.LaneA".to_string() } else { t.clone() })
+                .collect();
+            assert_eq!(find(&bytes, 0, bytes.len() * 8, &custom), Some(shape));
+            assert_eq!(parameters(&bytes, 0, bytes.len() * 8, &custom), Some(params));
 
             let other = bits_of(&s("010011", &prefix));
             assert!(find(&other, 0, other.len() * 8, &strings).is_none());
