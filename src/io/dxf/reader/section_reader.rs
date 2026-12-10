@@ -15571,8 +15571,8 @@ impl<'a> SectionReader<'a> {
             let mut dim = DimensionLargeRadial::default();
             dim.base = base;
             dim.definition_point = dim.base.definition_point;
-            dim.jog_point = first.get_point().unwrap_or(Vector3::ZERO);
-            dim.override_center = second.get_point().unwrap_or(Vector3::ZERO);
+            dim.override_center = first.get_point().unwrap_or(Vector3::ZERO);
+            dim.jog_point = second.get_point().unwrap_or(Vector3::ZERO);
             dim.chord_point = third.get_point().unwrap_or(Vector3::ZERO);
             dim.jog_angle = first_value;
             Ok(Some(Dimension::LargeRadial(dim)))

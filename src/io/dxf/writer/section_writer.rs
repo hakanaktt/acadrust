@@ -5110,8 +5110,8 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.writer.write_entity_type("LARGE_RADIAL_DIMENSION")?;
         self.write_dimension_base(&dim.base, dim.definition_point, 4, owner)?;
         self.writer.write_subclass("AcDbRadialDimensionLarge")?;
-        self.writer.write_point3d(13, dim.jog_point)?;
-        self.writer.write_point3d(14, dim.override_center)?;
+        self.writer.write_point3d(13, dim.override_center)?;
+        self.writer.write_point3d(14, dim.jog_point)?;
         self.writer.write_point3d(15, dim.chord_point)?;
         self.writer.write_double(40, dim.jog_angle)?;
         Ok(())
