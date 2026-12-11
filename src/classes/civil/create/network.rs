@@ -1259,6 +1259,99 @@ pub fn set_pipe_values(
     Ok(())
 }
 
+/// A pipe's slope with its sign convention named. The captured edit
+/// (`SetSlopeHoldStart(0.02)`) is `Rise(0.02)` — the pipe's end rose from
+/// its start — while the application's `Slope` property reads the fall of
+/// the same record, `-0.02`: the setter's argument and the property's
+/// read differ in sign, and this type names the one a caller means.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PipeSlope {
+    /// The end rises from the start: end Z − start Z = rise × plan length.
+    Rise(f64),
+    /// The end falls from the start: end Z − start Z = −(fall × plan length).
+    Fall(f64),
+}
+
+/// Edits the slope of an existing `pipe` this crate reads (the layout
+/// `add_pipe` writes and the application's save form alike): `slope` sets
+/// the pipe's rise or fall over its plan length, the application's
+/// `SetSlopeHoldStart` edit — the start end is held and the end's Z is
+/// recomputed.
+///
+/// The map (Civil 3D 2027, one typed edit on a scratch copy of a tutorial
+/// pipe network): `SetSlopeHoldStart(0.02)` left the record's start end
+/// bit for bit and rewrote the end's Z to
+/// `start Z + 0.02 × plan length` exactly (the plan length is the
+/// hypotenuse of the ends' X and Y differences; the end's X and Y
+/// stand), and no other word of the record changed but the record's head
+/// key block — the per-save stamp the application rewrites and reorders
+/// on its own save, which stays as the record's own bits here. No
+/// structure record changed (every other pipe and all ten structures of
+/// the capture are byte-identical), so a connected pipe's slope edit is
+/// written to the pipe alone.
+///
+/// The pipe qualifies first: on a copy of the drawing it is rewritten as
+/// it is and must re-encode bit for bit, so the drawing itself is
+/// touched only after the record has qualified. A zero-change edit (the
+/// slope the record already has) writes nothing.
+///
+/// Refused, by name: a `pipe` that is not a pipe this crate reads, whose
+/// record is not laid out as a pipe, or does not re-encode bit for bit; a
+/// slope that is not a finite number; and a pipe whose ends have no plan
+/// length (a vertical pipe: the slope acts over the plan length, and
+/// there is none).
+///
+/// Not claimed: the application's per-save key block beside the edit
+/// (carried as the record's own bits) and any cached slope and length
+/// words the application may refresh when it reopens the drawing (no
+/// word of the capture's record changed but the end's Z and the keys).
+pub fn set_pipe_slope(doc: &mut CadDocument, pipe: Handle, slope: PipeSlope) -> Result<(), DxfError> {
+    let rise = match slope {
+        PipeSlope::Rise(r) => r,
+        PipeSlope::Fall(f) => -f,
+    };
+    if !rise.is_finite() {
+        return Err(invalid("the pipe's slope is not a finite number"));
+    }
+    let refused = || invalid("not a pipe network pipe this crate reads");
+    let a = arch_entity(doc, pipe)
+        .filter(|a| a.dxf_name == "AECC_PIPE")
+        .ok_or_else(refused)?;
+    let (data, start, end) = a.main_stream().ok_or_else(refused)?;
+    let slots = crate::classes::civil::pipe_slots(data, start, end)
+        .ok_or_else(|| invalid("the pipe's record is not laid out as a pipe"))?;
+    let start_at: [f64; 3] = (0..3)
+        .map(|k| crate::classes::civil::bd_at_span(data, slots.start[k]))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(refused)?
+        .try_into()
+        .unwrap();
+    let end_at: [f64; 3] = (0..3)
+        .map(|k| crate::classes::civil::bd_at_span(data, slots.end[k]))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(refused)?
+        .try_into()
+        .unwrap();
+    let plan = ((end_at[0] - start_at[0]).powi(2) + (end_at[1] - start_at[1]).powi(2)).sqrt();
+    if plan == 0.0 {
+        return Err(invalid("the pipe is vertical: its slope acts over the plan length, and there is none"));
+    }
+    let new_end_z = start_at[2] + rise * plan;
+    if new_end_z == end_at[2] {
+        return Ok(());
+    }
+    let mut bits: Vec<bool> = (start..end)
+        .map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1)
+        .collect();
+    apply_patches(
+        &mut bits,
+        vec![Patch::Bd((slots.end[2].0 - start, slots.end[2].1 - start), new_end_z)],
+    );
+    qualifies_values(doc, pipe)?;
+    write_part_bits(doc, pipe, &bits)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1924,6 +2017,81 @@ mod tests {
         )
         .unwrap();
         assert_eq!(bits_of(&back, s1), before);
+    }
+
+    /// The pipe slope update writer: a rise recomputes the end's Z over
+    /// the plan length exactly and holds the start, a connected pipe's
+    /// structures stand, a fall negates, the same edit again and after a
+    /// file roundtrip writes nothing, and every refusal fires before any
+    /// record is written.
+    #[test]
+    fn pipe_slope_edits_in_place() {
+        let v = Vector3::new;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let n = add_pipe_network(&mut doc, "NW-SLOPE", None).unwrap();
+        let s1 = add_structure(&mut doc, n, v(0.0, 0.0, 3.0), 0.0).unwrap();
+        let s2 = add_structure(&mut doc, n, v(100.0, 0.0, 2.0), 0.0).unwrap();
+        let p = add_pipe(&mut doc, n, v(0.0, 0.0, -2.0), v(100.0, 0.0, -3.0)).unwrap();
+        connect_pipe(&mut doc, p, Some(s1), Some(s2)).unwrap();
+        let bits_of = |doc: &CadDocument, h: Handle| {
+            let a = arch_entity(doc, h).unwrap();
+            let (data, start, end) = a.main_stream().unwrap();
+            (start..end)
+                .map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1)
+                .collect::<Vec<bool>>()
+        };
+
+        // A rise of 0.02 holds the start and recomputes the end's Z to
+        // start Z + 0.02 x plan length exactly; the end's X and Y and the
+        // connected structures stand.
+        let (start0, end0) = arch_entity(&doc, p).unwrap().pipe_ends().unwrap();
+        let (s1_bits, s2_bits, p_bits) = (bits_of(&doc, s1), bits_of(&doc, s2), bits_of(&doc, p));
+        set_pipe_slope(&mut doc, p, PipeSlope::Rise(0.02)).unwrap();
+        let (start1, end1) = arch_entity(&doc, p).unwrap().pipe_ends().unwrap();
+        assert_eq!(start1, start0);
+        assert_eq!((end1.x, end1.y), (end0.x, end0.y));
+        let plan = ((end0.x - start0.x).powi(2) + (end0.y - start0.y).powi(2)).sqrt();
+        assert_eq!(end1.z.to_bits(), (start0.z + 0.02 * plan).to_bits());
+        assert_eq!(bits_of(&doc, s1), s1_bits);
+        assert_eq!(bits_of(&doc, s2), s2_bits);
+
+        // The same edit again writes nothing, and the pipe's own slope
+        // (a fall of 0.01: it drops one foot over the plan) returns the
+        // record to its first bits.
+        let edited = bits_of(&doc, p);
+        set_pipe_slope(&mut doc, p, PipeSlope::Rise(0.02)).unwrap();
+        assert_eq!(bits_of(&doc, p), edited);
+        set_pipe_slope(&mut doc, p, PipeSlope::Fall(0.01)).unwrap();
+        assert_eq!(bits_of(&doc, p), p_bits);
+
+        // A fall lowers the end by the same rule.
+        set_pipe_slope(&mut doc, p, PipeSlope::Fall(0.02)).unwrap();
+        let (_, end2) = arch_entity(&doc, p).unwrap().pipe_ends().unwrap();
+        assert_eq!(end2.z.to_bits(), (start0.z - 0.02 * plan).to_bits());
+        set_pipe_slope(&mut doc, p, PipeSlope::Fall(0.01)).unwrap();
+
+        // The written record re-opens as itself: the edit applies to the
+        // re-opened record and, applied again, writes nothing.
+        let path = std::env::temp_dir().join(format!("civil-pipe-slope-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        let _ = std::fs::remove_file(&path);
+        let p = Handle::new(p.value());
+        set_pipe_slope(&mut back, p, PipeSlope::Rise(0.02)).unwrap();
+        let edited = bits_of(&back, p);
+        set_pipe_slope(&mut back, p, PipeSlope::Rise(0.02)).unwrap();
+        assert_eq!(bits_of(&back, p), edited);
+
+        // Refusals: a non-finite slope, a vertical pipe (no plan length
+        // for the slope to act over), a handle that is no pipe, and a
+        // record that is not laid out as a pipe.
+        assert!(set_pipe_slope(&mut doc, p, PipeSlope::Rise(f64::NAN)).is_err());
+        let pv = add_pipe(&mut doc, n, v(5.0, 5.0, 0.0), v(5.0, 5.0, -9.0)).unwrap();
+        assert!(set_pipe_slope(&mut doc, pv, PipeSlope::Rise(0.02)).is_err());
+        assert!(set_pipe_slope(&mut doc, s1, PipeSlope::Rise(0.02)).is_err());
+        rebody(&mut doc, pv, vec![false; 512], texts(PIPE_STRINGS));
+        assert!(set_pipe_slope(&mut doc, pv, PipeSlope::Rise(0.02)).is_err());
     }
 
     /// The captured application records (the PARTSVAL_CAP_DIR ladder: the
