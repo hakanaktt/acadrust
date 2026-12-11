@@ -91,13 +91,18 @@ fn a_key_changed_after_reading_is_written() {
 fn an_entry_removed_after_reading_is_not_written() {
     for version in [DxfVersion::AC1024, DxfVersion::AC1032] {
         let (mut doc, first, second) = drawing(version);
-        add_table(&mut doc, &[(first, second), (second, first)]);
+        // `first` brought to the front; `second` draws by its own handle.
+        add_table(&mut doc, &[(first, Handle::new(0xFFFF))]);
         let mut read = dxf_roundtrip(&doc);
+        assert!(drawn_under(&read, second, first));
 
+        // Without its entry `first` draws by its own handle again, under
+        // `second`. The writer lists every entity of the block, so the check
+        // is the order, not the absence of the entry.
         table_mut(&mut read).remove_entry(first);
         let reread = dxf_roundtrip(&read);
         assert!(
-            !table(&reread).contains(first),
+            drawn_under(&reread, first, second),
             "{version:?}: the removed entry is back"
         );
     }
