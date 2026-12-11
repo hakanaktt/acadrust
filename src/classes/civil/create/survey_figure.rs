@@ -935,11 +935,12 @@ fn write_curve_cache_satellite(
 ///
 /// Not re-laid by this writer: the figure record's planar traverse cache
 /// is the application's own display cache and stays as the record keeps
-/// it, and the count-*increasing* PI edit is refused altogether — the
-/// application's `InsertPIPoint` runs its modal Traverse Editor, so no
-/// typed capture of an inserted record exists for a writer to reproduce.
-/// The count-*decreasing* edit ships beside this writer
-/// ([`delete_survey_figure_point`]: the application's non-modal
+/// it, and the count-*increasing* PI edit now ships beside this writer
+/// ([`insert_survey_figure_point`]: the application's modal Traverse
+/// Editor insert — the satellite spliced, the figure record untouched
+/// but the tail of its per-figure block, whose re-encoding that writer
+/// names as a residue). The count-*decreasing* edit ships beside this
+/// writer ([`delete_survey_figure_point`]: the application's non-modal
 /// `DeletePIPoint`, whose capture that writer reproduces).
 /// Any x/y vertex move is not written (no typed member; the UI grip edit
 /// is user-only).
@@ -1319,6 +1320,577 @@ pub fn delete_survey_figure_point(
     }
     Ok(())
 }
+
+/// The class-body encoding of a BL: the writer's own table (`10` for 0,
+/// the byte form to 255, the long form beyond) — the forms the spliced
+/// patches are re-encoded in.
+fn bl_bits(value: i32) -> String {
+    if value == 0 {
+        "10".to_string()
+    } else if (1..=255).contains(&value) {
+        format!("01{value:08b}")
+    } else {
+        let mut s = String::from("00");
+        use std::fmt::Write as _;
+        for b in value.to_le_bytes() {
+            let _ = write!(s, "{b:08b}");
+        }
+        s
+    }
+}
+
+/// The class-body encoding of a BD ([`DwgMergedWriter::write_bit_double`]'s
+/// table: `10` for 0.0, `01` for 1.0, the raw double beyond).
+fn bd_bits(value: f64) -> String {
+    if value == 0.0 {
+        "10".to_string()
+    } else if value == 1.0 {
+        "01".to_string()
+    } else {
+        let mut s = String::from("00");
+        use std::fmt::Write as _;
+        for b in value.to_le_bytes() {
+            let _ = write!(s, "{b:08b}");
+        }
+        s
+    }
+}
+
+/// A bounded cursor over a class body's `"0"/"1"` bit string (MSB
+/// first): the mechanical reader the point insert walks the carried
+/// satellite body with. Every read is width-exact — the splice needs
+/// each field's bit site, not only its value.
+struct BodyBits<'a> {
+    bits: &'a str,
+    pos: usize,
+}
+
+impl<'a> BodyBits<'a> {
+    fn new(bits: &'a str) -> Self {
+        Self { bits, pos: 0 }
+    }
+    fn take(&mut self, n: usize) -> Option<&'a str> {
+        let s = self.bits.get(self.pos..self.pos.checked_add(n)?)?;
+        self.pos += n;
+        Some(s)
+    }
+    fn skip(&mut self, n: usize) -> Option<()> {
+        self.take(n).map(|_| ())
+    }
+    /// BS in the two-bit-prefixed short form the version word keeps.
+    fn short(&mut self) -> Option<i16> {
+        match self.take(2)? {
+            "00" => {
+                let s = self.take(16)?;
+                let mut b = [0u8; 2];
+                for (item, i) in b.iter_mut().zip(0..2) {
+                    *item = u8::from_str_radix(s.get(i * 8..i * 8 + 8)?, 2).ok()?;
+                }
+                Some(i16::from_le_bytes(b))
+            }
+            _ => None,
+        }
+    }
+    /// BL at the cursor.
+    fn bl(&mut self) -> Option<i32> {
+        match self.take(2)? {
+            "00" => {
+                let s = self.take(32)?;
+                let mut b = [0u8; 4];
+                for (item, i) in b.iter_mut().zip(0..4) {
+                    *item = u8::from_str_radix(s.get(i * 8..i * 8 + 8)?, 2).ok()?;
+                }
+                Some(i32::from_le_bytes(b))
+            }
+            "01" => Some(i32::from(u8::from_str_radix(self.take(8)?, 2).ok()?)),
+            "10" => Some(0),
+            _ => None,
+        }
+    }
+    /// A BL with its bit site: `(offset, width, value)`.
+    fn bl_site(&mut self) -> Option<(usize, usize, i32)> {
+        let at = self.pos;
+        let v = self.bl()?;
+        Some((at, self.pos - at, v))
+    }
+    /// A BD's width (the value is not needed — the splice carries the
+    /// stored entries and writes the new one itself).
+    fn skip_bd(&mut self) -> Option<()> {
+        match self.take(2)? {
+            "00" => self.skip(64),
+            _ => Some(()),
+        }
+    }
+}
+
+/// One stored-vertex entry's patch sites, with the values the record
+/// itself carries: the flags and second-face words the insert re-encodes
+/// and the node id that confirms the splice against the id chain.
+struct VertSite {
+    flags_at: usize,
+    flags_w: usize,
+    flags: i32,
+    node: i32,
+    f2_at: usize,
+    f2_w: usize,
+    f2: i32,
+}
+
+/// The carried satellite class body over the stored vertex count `n`,
+/// spliced for a new stored vertex `index` at (`x`, `y`): the recorded
+/// insert form as a typed bit walk — the head's count words re-encoded
+/// same-width, the node-list chain re-pointed at the new node (the
+/// predecessor's trailing id), the new node entry (the typed point, the
+/// closed tag, the predecessor's old trailing) after it, the edge word's
+/// edit mark set, the stored-vertex entry spliced in with the surviving
+/// entries' flags and second-face words marked, and the face list's next
+/// free id and re-created face's ids — every other bit carried verbatim.
+/// Each patch refuses unless its re-encoding keeps the carried width.
+fn splice_insert_satellite_body(
+    body: &str,
+    n: usize,
+    index: usize,
+    x: f64,
+    y: f64,
+) -> Result<String, DxfError> {
+    let wrong_form = |detail: &str| {
+        invalid(&format!(
+            "the figure's curve-cache satellite does not read as the recorded single-edge form the point insert splices: {detail}"
+        ))
+    };
+    let width = |field: &str, old: usize, new: &str| {
+        if new.len() != old {
+            Err(invalid(&format!(
+                "the point insert's {field} re-encoding changes the field's width ({old} carried bits, {} needed): the record is not spliced",
+                new.len()
+            )))
+        } else {
+            Ok(())
+        }
+    };
+    let mut c = BodyBits::new(body);
+    if c.short() != Some(0x04BE) {
+        return Err(wrong_form("the version word"));
+    }
+    // the container head: the four key words, the constant bits, the
+    // empty elevation-point table and element list, the gate
+    let keys = [c.bl(), c.bl(), c.bl(), c.bl()];
+    if keys != [Some(0), Some(0), Some(0), Some(32)] {
+        return Err(wrong_form("the container head"));
+    }
+    c.skip(7).ok_or_else(|| wrong_form("the container head"))?;
+    let head5 = [c.bl(), c.bl(), c.bl(), c.bl(), c.bl()];
+    if head5[..4] != [Some(1), Some(0), Some(1), Some(0)]
+        || head5[4].map(|v| v as u32) != Some(0x8000_0001)
+    {
+        return Err(wrong_form("the elevation-point table or container gate"));
+    }
+    // the node list's head: next free id, count, chain start id
+    let (nplus_at, nplus_w, nplus) = c.bl_site().ok_or_else(|| wrong_form("the node list"))?;
+    let (n_at, n_w, n_body) = c.bl_site().ok_or_else(|| wrong_form("the node list"))?;
+    let start_id = c.bl().ok_or_else(|| wrong_form("the node list"))?;
+    if n_body != n as i32 || nplus != n as i32 + 1 {
+        return Err(wrong_form("the node list's head disagrees with the decoded cache"));
+    }
+    let new_id = nplus; // the new node's id: the head's next free id
+    // the node entries: BD x, BD y, BD z, the closed tag, the trailing id
+    let mut spans = Vec::with_capacity(n);
+    let mut trails = Vec::with_capacity(n);
+    for _ in 0..n {
+        let e0 = c.pos;
+        for _ in 0..3 {
+            c.skip_bd().ok_or_else(|| wrong_form("the node entries"))?;
+        }
+        if c.take(3) != Some("010") {
+            return Err(wrong_form("the node entries' tag"));
+        }
+        trails.push(c.bl_site().ok_or_else(|| wrong_form("the node entries"))?);
+        spans.push((e0, c.pos));
+    }
+    let node_end = c.pos;
+    // the chain: entry 0 carries the start id, each entry's trailing the
+    // next entry's — the walk must visit every id 1..=n once and close
+    let mut chain_end_ok = false;
+    let mut seen = vec![false; n];
+    let mut pred: Option<((usize, usize), usize, usize, i32)> = None; // span, trail at, trail w, value
+    let mut id = start_id;
+    for (i, &(trail_at, trail_w, trail_v)) in trails.iter().enumerate() {
+        let ok_id = id >= 1 && (id as usize) <= n && !seen[id as usize - 1];
+        if !ok_id {
+            return Err(wrong_form("the node list's id chain"));
+        }
+        seen[id as usize - 1] = true;
+        if id == index as i32 {
+            pred = Some((spans[i], trail_at, trail_w, trail_v));
+        }
+        let last = i + 1 == n;
+        chain_end_ok = last == (trail_v == 0);
+        id = trail_v;
+    }
+    if !chain_end_ok || seen.iter().any(|s| !s) {
+        return Err(wrong_form("the node list's id chain"));
+    }
+    let Some((pred_span, pred_at, pred_w, pred_next)) = pred else {
+        return Err(wrong_form("the node list's id chain misses the splice point"));
+    };
+    // the edge: next free id, one occupied slot, its tag and id, the word
+    if c.bl() != Some(2) || c.bl() != Some(1) {
+        return Err(wrong_form("the edge block"));
+    }
+    let _slot_tag = c.bl().ok_or_else(|| wrong_form("the edge block"))?;
+    let _edge_id = c.bl().ok_or_else(|| wrong_form("the edge block"))?;
+    let (word_at, word_w, word) = c.bl_site().ok_or_else(|| wrong_form("the edge block"))?;
+    // the stored vertices: count, second head word, kind/flags/node/f1/f2
+    let (vcount_at, vcount_w, vcount) = c.bl_site().ok_or_else(|| wrong_form("the stored vertices"))?;
+    if vcount != n as i32 {
+        return Err(wrong_form("the stored vertices' count disagrees with the decoded cache"));
+    }
+    let _verts_head = c.bl().ok_or_else(|| wrong_form("the stored vertices"))?;
+    let mut vspans = Vec::with_capacity(n);
+    let mut vsites: Vec<VertSite> = Vec::with_capacity(n);
+    for _ in 0..n {
+        let e0 = c.pos;
+        if c.bl() != Some(0) {
+            return Err(wrong_form("a curved stored vertex"));
+        }
+        let (flags_at, flags_w, flags) =
+            c.bl_site().ok_or_else(|| wrong_form("the stored vertices"))?;
+        let node = c.bl().ok_or_else(|| wrong_form("the stored vertices"))?;
+        let _f1 = c.bl().ok_or_else(|| wrong_form("the stored vertices"))?;
+        let (f2_at, f2_w, f2) = c.bl_site().ok_or_else(|| wrong_form("the stored vertices"))?;
+        vspans.push((e0, c.pos));
+        vsites.push(VertSite { flags_at, flags_w, flags, node, f2_at, f2_w, f2 });
+    }
+    let verts_end = c.pos;
+    // the marks: the recorded pre-edit flags (the read mark and the
+    // point's own 2, the follow mark 0x10 on the mid entries / the
+    // record's own 0x400-and-follow form on the last), the second-face
+    // word 2
+    for (i, v) in vsites.iter().enumerate() {
+        let expect = if i + 1 == n { 0x802 } else { 0x812 };
+        if v.flags != expect {
+            let flags = v.flags;
+            return Err(wrong_form(&format!(
+                "the stored vertices' flags word {flags:#x} (the recorded pre-edit form is {expect:#x}; a satellite of another edit state is not spliced)"
+            )));
+        }
+        if v.f2 != 2 {
+            return Err(wrong_form("the stored vertices' second-face word"));
+        }
+    }
+    // the ids the splice re-points are the record's own, never derived:
+    // the stored vertices must name distinct nodes, the entry at
+    // `index - 1` must name the chain predecessor the walk found and the
+    // entry at `index` that predecessor's own trailing successor — a
+    // satellite whose ids do not confirm the chain (a post-delete
+    // satellite's holed ids among them) is refused by name
+    let mut named = vec![false; n];
+    for v in &vsites {
+        let ok = v.node >= 1 && (v.node as usize) <= n && !named[v.node as usize - 1];
+        if !ok {
+            return Err(wrong_form("the stored vertices' node ids"));
+        }
+        named[v.node as usize - 1] = true;
+    }
+    if vsites[index - 1].node != index as i32
+        || (index < n && vsites[index].node != pred_next)
+    {
+        return Err(wrong_form(
+            "the stored vertices' node ids disagree with the id chain at the splice point",
+        ));
+    }
+    // the edge's elevation-point keys and the three closing lists
+    for _ in 0..4 {
+        c.bl().ok_or_else(|| wrong_form("the elevation-point keys"))?;
+    }
+    // the faces: next free id, count, two six-word faces
+    let (ffree_at, ffree_w, ffree) = c.bl_site().ok_or_else(|| wrong_form("the faces"))?;
+    if c.bl() != Some(2) {
+        return Err(wrong_form("the faces' count"));
+    }
+    let mut face0_flags = None;
+    let mut face1_ids: Option<(usize, usize, usize, usize)> = None;
+    for face in 0..2 {
+        for word_i in 0..6 {
+            let (at, w, v) = c.bl_site().ok_or_else(|| wrong_form("the faces"))?;
+            if face == 0 && word_i == 2 {
+                face0_flags = Some((at, w, v));
+            }
+            if face == 1 && word_i == 0 {
+                if v != 2 {
+                    return Err(wrong_form("the re-created face's first id word"));
+                }
+                face1_ids = Some((at, w, 0, 0));
+            }
+            if face == 1 && word_i == 1 {
+                if v != 2 {
+                    return Err(wrong_form("the re-created face's second id word"));
+                }
+                face1_ids = face1_ids.map(|(at0, w0, _, _)| (at0, w0, at, w));
+            }
+        }
+    }
+    let Some((f0_at, f0_w, f0_v)) = face0_flags else {
+        return Err(wrong_form("the faces"));
+    };
+    if f0_v != 0xE {
+        return Err(wrong_form("the first face's flags word"));
+    }
+    let Some((id0_at, id0_w, id1_at, id1_w)) = face1_ids else {
+        return Err(wrong_form("the faces"));
+    };
+    // qualification complete — assemble the spliced body
+    let mut out = String::with_capacity(body.len() + 168);
+    // the head through the node list's re-encoded count words
+    out.push_str(&body[..nplus_at]);
+    let enc = bl_bits(nplus + 1);
+    width("node-list next-free id", nplus_w, &enc)?;
+    out.push_str(&enc);
+    out.push_str(&body[nplus_at + nplus_w..n_at]);
+    let enc = bl_bits(n as i32 + 1);
+    width("node-list count", n_w, &enc)?;
+    out.push_str(&enc);
+    // the carried head tail (the chain start id), the entries before the
+    // predecessor, the predecessor with its trailing re-pointed at the
+    // new node, the new node entry (the typed point, the closed tag, the
+    // predecessor's old trailing verbatim), the surviving entries
+    out.push_str(&body[n_at + n_w..pred_span.0]);
+    out.push_str(&body[pred_span.0..pred_at]);
+    let enc = bl_bits(new_id);
+    width("node-list predecessor's trailing id", pred_w, &enc)?;
+    out.push_str(&enc);
+    out.push_str(&bd_bits(x));
+    out.push_str(&bd_bits(y));
+    out.push_str(&bd_bits(0.0));
+    out.push_str("010");
+    // the new node takes the predecessor's old trailing (the id that
+    // followed it), carried verbatim
+    out.push_str(&body[pred_at..pred_at + pred_w]);
+    out.push_str(&body[pred_span.1..node_end]);
+    // the edge block with the edit mark set in the record's own word
+    out.push_str(&body[node_end..word_at]);
+    let enc = bl_bits(word | EDGE_WORD_ELEVATED);
+    width("edge word", word_w, &enc)?;
+    out.push_str(&enc);
+    // the stored vertices' re-encoded count, the entries with their marks
+    // (mid 0x832, the record's last 0x822), the new entry at `index`
+    out.push_str(&body[word_at + word_w..vcount_at]);
+    let enc = bl_bits(n as i32 + 1);
+    width("stored-vertex count", vcount_w, &enc)?;
+    out.push_str(&enc);
+    out.push_str(&body[vcount_at + vcount_w..vspans[0].0]);
+    for (i, &(e0, e1)) in vspans.iter().enumerate() {
+        if i == index {
+            out.push_str(&bl_bits(0));
+            out.push_str(&bl_bits(0x832));
+            out.push_str(&bl_bits(new_id));
+            out.push_str(&bl_bits(1));
+            out.push_str(&bl_bits(3));
+        }
+        let v = &vsites[i];
+        out.push_str(&body[e0..v.flags_at]);
+        let enc = bl_bits(if i + 1 == n { 0x822 } else { 0x832 });
+        width("stored-vertex flags", v.flags_w, &enc)?;
+        out.push_str(&enc);
+        out.push_str(&body[v.flags_at + v.flags_w..v.f2_at]);
+        let enc = bl_bits(3);
+        width("stored-vertex second-face word", v.f2_w, &enc)?;
+        out.push_str(&enc);
+        out.push_str(&body[v.f2_at + v.f2_w..e1]);
+    }
+    // the carried closing lists, the faces' next free id, the first
+    // face's flags word (0xE → 0x6), the re-created face's two id words
+    // (2 → the next free id), the tail
+    out.push_str(&body[verts_end..ffree_at]);
+    let enc = bl_bits(ffree + 1);
+    width("face list's next free id", ffree_w, &enc)?;
+    out.push_str(&enc);
+    out.push_str(&body[ffree_at + ffree_w..f0_at]);
+    let enc = bl_bits(0x6);
+    width("the first face's flags word", f0_w, &enc)?;
+    out.push_str(&enc);
+    out.push_str(&body[f0_at + f0_w..id0_at]);
+    // the re-created face takes the face list's carried next free id
+    // (the id before the count's bump)
+    let enc = bl_bits(ffree);
+    width("the re-created face's first id", id0_w, &enc)?;
+    out.push_str(&enc);
+    out.push_str(&body[id0_at + id0_w..id1_at]);
+    let enc = bl_bits(ffree);
+    width("the re-created face's second id", id1_w, &enc)?;
+    out.push_str(&enc);
+    out.push_str(&body[id1_at + id1_w..]);
+    Ok(out)
+}
+
+/// Inserts a new planar vertex (`x`, `y`) into an existing straight 2D
+/// survey figure `figure` at stored position `index` — between the
+/// stored vertices `index - 1` and `index`, the application's
+/// `InsertPIPoint` Traverse-Editor edit (the closing repeat of a closed
+/// figure's first vertex is not a vertex, and `index` 0 — before the
+/// first vertex — is refused with the head bookkeeping: the capture pins
+/// no insert there).
+///
+/// The edit lives in the figure's curve-cache satellite (the class-739
+/// record the figure's two display-style slots point at, resolved the
+/// way [`set_survey_figure_elevation`] resolves it). The satellite is
+/// spliced as its own carried bits: the recorded insert re-points the
+/// node list's chain at the new node, splices the node entry (the typed
+/// point in the writer's own BD form) and the stored-vertex entry (flags
+/// `0x832`, the second-face word 3) in at `index`, marks the surviving
+/// entries (mid flags `0x812` → `0x832`, the record's last `0x802` →
+/// `0x822`), sets the edge word's edit mark `0x800` and re-creates the
+/// bounded face under the next id — every other bit, the references (the
+/// site-face slot before the kept one cleared, the recorded edit's churn
+/// apart) and the texts carried.
+///
+/// The ids are the record's own, never derived: the new node's id is the
+/// node-list head's next-free id as the record carries it, the splice
+/// point is located in the id chain the record itself keeps (its start
+/// id and trailing ids), and the chain must confirm against the stored
+/// vertices — the entry at `index - 1` names the chain's predecessor id,
+/// the entry at `index` its old successor, every entry a distinct node.
+/// A satellite whose ids the chain does not confirm — a post-delete
+/// satellite's holed ids among them (the #1163 lesson's rule) — is
+/// refused by name; so is one whose flags or second-face words are the
+/// edited form's (a second insert on an edited satellite is not
+/// recorded). The all-or-nothing rule covers the whole edit: the body is
+/// walked, every patch width-checked and the whole new body built before
+/// the one record is written, and that record (`rewrite_object`) is
+/// re-encoded in full before the drawing is touched — a failure anywhere
+/// leaves every bit as it was.
+///
+/// Not re-laid by this writer: the application's Traverse-Editor insert
+/// also re-encodes the tail of the figure record's per-figure block (the
+/// application-owned context the module documentation names — the one
+/// figure-record delta the capture pair shows, 37 moving bits confined
+/// to class-stream bits [373,436)). That stamp is not a function of the
+/// typed input: the delete and elevation edit routes leave the record
+/// untouched, a single before/after pair does not determine the
+/// re-encoding, and no second insert capture exists to compare stamps
+/// against — so the writer leaves the figure record (whose traverse
+/// cache the insert also leaves stale, and whose bbox graphic an
+/// inside-the-box insert does not move) as the record keeps it and
+/// states the residue here rather than inventing it. Named refusals: a
+/// figure record of another form (not the straight 2D form this crate
+/// writes); no curve-cache satellite, or a satellite the display-style
+/// slots do not point at; a curved figure (the arc write route is the
+/// recorded save-drop wall); a satellite of another edit state (flags or
+/// second-face words the recorded pre-edit form does not keep); `index`
+/// 0 or past the last vertex; a figure of fewer than two vertices;
+/// non-finite coordinates; a field whose re-encoding would change its
+/// carried bit width.
+pub fn insert_survey_figure_point(
+    doc: &mut CadDocument,
+    figure: Handle,
+    index: usize,
+    x: f64,
+    y: f64,
+) -> Result<(), DxfError> {
+    if !x.is_finite() || !y.is_finite() {
+        return Err(invalid("a survey figure vertex position must be finite"));
+    }
+    let Some(EntityType::Extended(xe)) = doc.get_entity(figure) else {
+        return Err(invalid("survey figure not found"));
+    };
+    let ExtendedEntityData::Arch(a) = &xe.data else {
+        return Err(invalid("survey figure not found"));
+    };
+    if a.dxf_name != "AECC_SVFIGURE" {
+        return Err(invalid("survey figure not found"));
+    }
+    let Some((data, start, end)) = record_stream(a) else {
+        return Err(invalid("the survey figure's record cannot be read"));
+    };
+    if !is_straight_2d(data, start, end) {
+        return Err(invalid(
+            "the figure's record is not the straight 2D form this crate writes: only a straight 2D survey figure is rewritten",
+        ));
+    }
+    let refs: Vec<(u64, u8)> = a.typed_handles();
+    // the recorded association: the figure's two display-style slots name
+    // its class-739 satellite, whose first reference names the figure
+    let display = match (refs.get(1), refs.get(2)) {
+        (Some(p), Some(q)) if p == q && p.1 == 5 => Handle::new(p.0),
+        _ => {
+            return Err(invalid(
+                "the figure's display-style slots do not point at a class-739 satellite (the recorded association): the pair is not rewritten",
+            ))
+        }
+    };
+    let Some(satellite) = object(doc, display).filter(|s| s.dxf_name == "AECC_FEATURE_STYLE")
+    else {
+        return Err(invalid(
+            "the figure keeps no curve-cache satellite record: a survey figure's vertices live in its class-739 satellite, and this record is not one",
+        ));
+    };
+    let satellite = satellite.clone();
+    let Some(cache) = satellite.svfigure_curve_cache() else {
+        return Err(invalid(
+            "the figure keeps no curve-cache satellite record: a survey figure's vertices live in its class-739 satellite, and this record keeps no single-edge curve cache",
+        ));
+    };
+    if cache.figure != figure.value() {
+        return Err(invalid(
+            "the figure's display-style slots do not point at its curve-cache satellite (the recorded association): the pair is not rewritten",
+        ));
+    }
+    if cache.bulges.iter().any(|b| *b != 0.0) {
+        return Err(invalid(
+            "a curved survey figure is not rewritten: the arc's application-side write route is a recorded wall (the application's own save drops written curves)",
+        ));
+    }
+    // the stored nodes: the reader appends the closing copy of a closed
+    // edge's first vertex — it is not a vertex of the figure
+    let closed = cache.vertices.len() >= 2 && cache.vertices.last() == cache.vertices.first();
+    let n = cache.vertices.len() - usize::from(closed);
+    if n < 2 {
+        return Err(invalid(&format!(
+            "inserting into a figure of {n} vertices: no survey-figure record this crate reads holds fewer than two"
+        )));
+    }
+    if index == 0 {
+        return Err(invalid(
+            "inserting before the first vertex (index 0) is not written: the node-list head the splice would have to re-chain is part of the bookkeeping the capture does not pin",
+        ));
+    }
+    if index >= n {
+        return Err(invalid(&format!(
+            "vertex index {index} is out of range: the figure has {n} vertices and the new point must go between the first and the last (the closing repeat of the first vertex is not one; appending at the terminator is not written)"
+        )));
+    }
+    // qualification complete — splice the carried satellite body, the
+    // figure record untouched (the named stamp residue)
+    let (sat_data, sat_start, sat_end) = satellite
+        .main_stream()
+        .ok_or_else(|| invalid("the curve-cache satellite's record cannot be read"))?;
+    let body: String = (sat_start..sat_end)
+        .map(|i| if sat_data[i / 8] >> (7 - i % 8) & 1 == 1 { '1' } else { '0' })
+        .collect();
+    let new_body = splice_insert_satellite_body(&body, n, index, x, y)?;
+    let mut sat_refs: Vec<Ref> = satellite
+        .typed_handles()
+        .into_iter()
+        .map(|(v, k)| Ref(reference_kind(k), v))
+        .collect();
+    if sat_refs.len() < 5 {
+        return Err(invalid(
+            "the curve-cache satellite's handle stream is shorter than the recorded form: the record is not spliced",
+        ));
+    }
+    sat_refs[4] = Ref(DwgReferenceType::SoftPointer, 0);
+    let sat_strings = satellite.decode().strings.clone();
+    // the carried body opens with the record's version word (the 18 bits
+    // [`BodyBits::short`] reads); [`rewrite_object`] writes that word
+    // itself, so the splice's fields start behind it
+    let fields = &new_body[18..];
+    rewrite_object(doc, display, |w| bits(w, fields), Body {
+        refs: sat_refs,
+        strings: sat_strings,
+    })?;
+    Ok(())
+}
+
 
 /// The record reference kind a typed handle's code names (2 soft owner,
 /// 3 hard owner, 4 soft pointer, 5 hard pointer).
@@ -3100,5 +3672,264 @@ mod tests {
         assert_eq!(satellite_bits(&back, sat), sat_bits, "the satellite class body survives");
         assert_eq!(class_bits(&back, fig), class_bits_before, "the stale traverse survives");
         assert_eq!(graphic_bytes(&back, fig), graphic_before, "the bbox graphic survives");
+    }
+    #[test]
+    fn inserts_a_built_figures_vertex() {
+        let (mut doc, face, _display, style) = setup();
+        let (fig, sat) = write_straight_pair(&mut doc, face, style, "INS", &SYNTH_STRAIGHT_PIS);
+        let (class_before, graphic_before) = (class_bits(&doc, fig), graphic_bytes(&doc, fig));
+        insert_survey_figure_point(&mut doc, fig, 1, 1250.0, 830.0).unwrap();
+        // the figure record untouched: the stale traverse and the bbox
+        // graphic are the application's own recorded form (an
+        // inside-the-box insert moves neither)
+        assert_eq!(class_bits(&doc, fig), class_before);
+        assert_eq!(graphic_bytes(&doc, fig), graphic_before);
+        let EntityType::Extended(x) = doc.get_entity(fig).unwrap() else { panic!("figure") };
+        let ExtendedEntityData::Arch(a) = &x.data else { panic!("arch") };
+        assert_eq!(a.survey_figure_geometry().unwrap().vertices.len(), SYNTH_STRAIGHT_PIS.len() + 1);
+        // the satellite: the new node at index 1, the others in order,
+        // the closure repeat regenerated, every bulge zero
+        let cache = match doc.objects.get(&sat) {
+            Some(crate::objects::ObjectType::Arch(a)) => a.svfigure_curve_cache().unwrap(),
+            _ => panic!("satellite"),
+        };
+        assert_eq!(cache.figure, fig.value());
+        let mut expect: Vec<Vector3> = SYNTH_STRAIGHT_PIS
+            .iter()
+            .map(|p| Vector3::new(p.0, p.1, 0.0))
+            .collect();
+        expect.insert(1, Vector3::new(1250.0, 830.0, 0.0));
+        expect.push(expect[0]);
+        assert_eq!(cache.vertices, expect);
+        assert_eq!(cache.bulges, vec![0.0; expect.len()]);
+        // the topology reads the spliced chain: one edge, its edit mark set
+        let t = doc.objects.get(&sat).and_then(|o| match o {
+            crate::objects::ObjectType::Arch(a) => a.topology(),
+            _ => None,
+        });
+        assert_eq!(t.as_ref().map(|t| t.edge_flags.len()), Some(1));
+        assert_eq!(t.as_ref().map(|t| t.edge_flags[0] & 0x800 != 0), Some(true));
+    }
+
+    /// The inserted state survives a save/reopen unchanged: the spliced
+    /// record forms are stable through the file gate (the update's
+    /// idempotence leg).
+    #[test]
+    fn the_insert_update_survives_a_save_reopen() {
+        let (mut doc, face, _display, style) = setup();
+        let (fig, sat) = write_straight_pair(&mut doc, face, style, "INS", &SYNTH_STRAIGHT_PIS);
+        insert_survey_figure_point(&mut doc, fig, 1, 1250.0, 830.0).unwrap();
+        let (sat_bits, class_before, graphic_before) = (
+            satellite_bits(&doc, sat),
+            class_bits(&doc, fig),
+            graphic_bytes(&doc, fig),
+        );
+        let path = std::env::temp_dir().join(format!("civil-svfig-ins-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(satellite_bits(&back, sat), sat_bits, "the spliced satellite survives");
+        assert_eq!(class_bits(&back, fig), class_before, "the untouched figure survives");
+        assert_eq!(graphic_bytes(&back, fig), graphic_before, "the graphic survives");
+        let cache = match back.objects.get(&sat) {
+            Some(crate::objects::ObjectType::Arch(a)) => a.svfigure_curve_cache().unwrap(),
+            _ => panic!("satellite"),
+        };
+        assert_eq!(cache.vertices.len(), SYNTH_STRAIGHT_PIS.len() + 2);
+        assert_eq!(cache.vertices[1].x, 1250.0);
+    }
+
+    #[test]
+    fn the_insert_update_refuses_by_name() {
+        let (mut doc, face, _display, style) = setup();
+        // unknown handle, and the coordinate gates first
+        let (fig, sat) = write_straight_pair(&mut doc, face, style, "INS", &SYNTH_STRAIGHT_PIS);
+        assert!(matches!(
+            insert_survey_figure_point(&mut doc, Handle::new(0xdead), 1, 1.0, 1.0),
+            Err(_)
+        ));
+        let err = insert_survey_figure_point(&mut doc, fig, 1, f64::NAN, 1.0).unwrap_err();
+        assert!(err.to_string().contains("must be finite"), "{err}");
+        let err = insert_survey_figure_point(&mut doc, fig, 1, 1.0, f64::INFINITY).unwrap_err();
+        assert!(err.to_string().contains("must be finite"), "{err}");
+        // index 0 (the head bookkeeping), the last index (the terminator)
+        // and past the range
+        let err = insert_survey_figure_point(&mut doc, fig, 0, 1250.0, 830.0).unwrap_err();
+        assert!(err.to_string().contains("before the first vertex"), "{err}");
+        let err = insert_survey_figure_point(&mut doc, fig, 4, 1250.0, 830.0).unwrap_err();
+        assert!(err.to_string().contains("out of range"), "{err}");
+        assert!(matches!(
+            insert_survey_figure_point(&mut doc, fig, 40, 1250.0, 830.0),
+            Err(_)
+        ));
+        // a curved figure (the recorded wall)
+        let (cfig, _csat) = add_survey_figure_curved(
+            &mut doc,
+            face,
+            style,
+            "CURVED",
+            "Survey Site",
+            &SYNTH_CURVED_PIS,
+            SYNTH_CURVED_BULGE,
+            None,
+        )
+        .unwrap();
+        let err = insert_survey_figure_point(&mut doc, cfig, 1, 1250.0, 830.0).unwrap_err();
+        assert!(err.to_string().contains("curved survey figure is not rewritten"), "{err}");
+        // a figure whose display-style slots point at a satellite tied
+        // to another figure: the association does not walk
+        let other = doc.allocate_handle();
+        let tied = doc.allocate_handle();
+        write_curve_cache_satellite(
+            &mut doc,
+            other,
+            tied,
+            face,
+            &SYNTH_CURVED_PIS[..2],
+            &[0.0, 0.0],
+            &[],
+        )
+        .unwrap();
+        let mut traverse = SYNTH_STRAIGHT_PIS.to_vec();
+        traverse.push(SYNTH_STRAIGHT_PIS[0]);
+        let context = SYNTH_STRAIGHT_STREAM[CONTEXT_AT..CONTEXT_AT + CONTEXT_BITS].to_string();
+        let stray_handle = doc.allocate_handle();
+        let stray = write_figure_record(
+            &mut doc,
+            stray_handle,
+            &context,
+            "STRAY",
+            "Survey Site",
+            &traverse,
+            other,
+            style,
+            face,
+            None,
+        )
+        .unwrap();
+        let raw_before = entity_raw(&doc, stray);
+        let err = insert_survey_figure_point(&mut doc, stray, 1, 1250.0, 830.0).unwrap_err();
+        assert!(err.to_string().contains("do not point"), "{err}");
+        assert_eq!(entity_raw(&doc, stray), raw_before, "the refused update wrote nothing");
+        // a satellite of another edit state: after one insert the marks
+        // are the edited form's and a second insert refuses by name —
+        // the app form of an edit on an edited satellite is not recorded
+        insert_survey_figure_point(&mut doc, fig, 1, 1250.0, 830.0).unwrap();
+        let sat_bits = satellite_bits(&doc, sat);
+        let err = insert_survey_figure_point(&mut doc, fig, 2, 1250.0, 830.0).unwrap_err();
+        assert!(err.to_string().contains("another edit state"), "{err}");
+        assert_eq!(satellite_bits(&doc, sat), sat_bits, "the refused insert wrote nothing");
+        // a post-delete satellite: the deleted record's holed ids do not
+        // confirm the contiguous chain the insert splices (the #1163
+        // lesson's derived-id rule, one edit later)
+        let (dfig, _dsat) = write_straight_pair(&mut doc, face, style, "DEL", &SYNTH_STRAIGHT_PIS);
+        delete_survey_figure_point(&mut doc, dfig, 1).unwrap();
+        let err = insert_survey_figure_point(&mut doc, dfig, 1, 1250.0, 830.0).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("does not read as the recorded single-edge form"),
+            "{err}"
+        );
+    }
+
+    /// The userclicks capture's CONFIRM-LONG-NAME figure and its
+    /// curve-cache satellite, found by name and the recorded association
+    /// (no recorded handle pinned here).
+    fn capture_figure(doc: &CadDocument) -> (Handle, Handle) {
+        for e in doc.entities() {
+            let EntityType::Extended(x) = e else { continue };
+            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            if a.dxf_name != "AECC_SVFIGURE" {
+                continue;
+            }
+            let Some(f) = a.survey_figure() else { continue };
+            if f.name.starts_with("CONFIRM-LONG-NAME") {
+                let refs = a.typed_handles();
+                return (x.common.handle, Handle::new(refs[1].0));
+            }
+        }
+        panic!("the capture figure");
+    }
+
+    #[test]
+    fn the_captured_insert_edit_reproduces() {
+        // one edit, equal to the application's own: the satellite's class
+        // body bit for bit (the splice is the recorded insert form), the
+        // figure record untouched — against the application's one delta,
+        // the per-figure block's tail the writer names as its residue,
+        // confined to its window — and the bbox graphic (an
+        // inside-the-box insert moves none)
+        let Some(dir) = std::env::var_os("USERCLICKS_CAPTURES_DIR").map(std::path::PathBuf::from)
+        else {
+            return;
+        };
+        let base_doc = DwgReader::from_file(dir.join("2_svfig_insert.dwg")).unwrap().read().unwrap();
+        let app_doc = DwgReader::from_file(dir.join("2_svfig_insert_done.dwg")).unwrap().read().unwrap();
+        // the typed input: the new vertex read from the application's
+        // edited satellite at run time (no captured byte ships)
+        let (app_fig, app_sat) = capture_figure(&app_doc);
+        let (x, y) = {
+            let a = match app_doc.objects.get(&app_sat) {
+                Some(crate::objects::ObjectType::Arch(a)) => a,
+                _ => panic!("satellite"),
+            };
+            let v = a.svfigure_curve_cache().unwrap().vertices[1];
+            (v.x, v.y)
+        };
+        assert_eq!(
+            app_doc.objects.get(&app_sat).and_then(|o| match o {
+                crate::objects::ObjectType::Arch(a) => a.svfigure_curve_cache(),
+                _ => None,
+            })
+            .unwrap()
+            .figure,
+            app_fig.value()
+        );
+        let mut doc = base_doc.clone();
+        let (fig, sat) = capture_figure(&doc);
+        insert_survey_figure_point(&mut doc, fig, 1, x, y).unwrap();
+        // the satellite: bit for bit
+        let mine = satellite_bits(&doc, sat);
+        let theirs = satellite_bits(&app_doc, sat);
+        if std::env::var("DUMP_BITS").is_ok() && mine != theirs {
+            let _ = std::fs::create_dir_all("/tmp/opencode/insdecode");
+            let _ = std::fs::write("/tmp/opencode/insdecode/ins_mine_sat.txt", &mine);
+            let _ = std::fs::write("/tmp/opencode/insdecode/ins_theirs_sat.txt", &theirs);
+        }
+        assert_eq!(mine.len(), theirs.len(), "the class body's width");
+        assert_eq!(mine, theirs, "the satellite class body");
+        // the handle stream: the cleared site-face slot, the kept slot
+        // and the display-component layers as the record keeps them
+        let refs = |d: &CadDocument, h: Handle| match d.objects.get(&h) {
+            Some(crate::objects::ObjectType::Arch(a)) => a.typed_handles(),
+            _ => panic!("satellite"),
+        };
+        let (mr, ar) = (refs(&doc, sat), refs(&app_doc, sat));
+        assert_eq!(mr.len(), ar.len());
+        assert_eq!(mr[4], (0, 4), "the cleared slot");
+        assert_eq!(&mr[..4], &ar[..4], "the anchor and the display slots");
+        assert_eq!(&mr[5..], &ar[5..], "the kept slot and the layers");
+        // the figure record: untouched by the writer; the application's
+        // only delta (the named residue) confined to its window
+        let mine_fig = class_bits(&doc, fig);
+        assert_eq!(mine_fig, class_bits(&base_doc, fig), "the figure record untouched");
+        let theirs_fig = class_bits(&app_doc, fig);
+        assert_eq!(mine_fig.len(), theirs_fig.len());
+        let diffs: Vec<usize> = mine_fig
+            .bytes()
+            .zip(theirs_fig.bytes())
+            .enumerate()
+            .filter(|(_, (a, b))| a != b)
+            .map(|(i, _)| i)
+            .collect();
+        assert!(!diffs.is_empty(), "the application re-encodes the stamp");
+        assert!(
+            diffs.iter().all(|i| (371..443).contains(i)),
+            "the stamp's differing bits {:?} leave the named window",
+            diffs.first(),
+        );
+        // the graphic: the capture's insert is inside the bbox
+        assert_eq!(graphic_bytes(&doc, fig), graphic_bytes(&base_doc, fig));
+        assert_eq!(graphic_bytes(&app_doc, fig), graphic_bytes(&base_doc, fig));
     }
 }
