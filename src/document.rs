@@ -1742,12 +1742,51 @@ impl CadDocument {
         let record_name = record.name.clone();
         let record_handle = record.handle;
         let mut layer = template.clone();
+        // A linetype of the xref's own file: its row here is `<xref>|<name>`
+        // (see `add_xref_linetype`); a plain name would read back Continuous.
+        let dependent = format!("{record_name}|{}", layer.line_type);
+        if !layer.line_type.contains('|') && self.line_types.get(&dependent).is_some() {
+            layer.line_type = dependent;
+        }
         layer.name = format!("{record_name}|{layer_name}");
         layer.handle = self.allocate_handle();
         layer.flags.xref_dependent = true;
         layer.xref_block_record_handle = record_handle;
         let handle = layer.handle;
         self.layers.add(layer)?;
+        Ok(handle)
+    }
+
+    /// Add the row a linetype of an attached xref's file has in this drawing's
+    /// linetype table, named `<xref block name>|<linetype name>` and tied to the
+    /// xref's block record. Returns its handle; a row that exists already is kept.
+    ///
+    /// Add it before [`Self::add_xref_layer`]: a layer whose template names the
+    /// linetype then lands on this row. Shapes and text of a complex linetype
+    /// must name a text style of this drawing.
+    pub fn add_xref_linetype(
+        &mut self,
+        xref_name: &str,
+        line_type: &LineType,
+    ) -> crate::error::Result<Handle> {
+        let Some(record) = self.block_records.get(xref_name) else {
+            return Err(format!("Block '{xref_name}' does not exist").into());
+        };
+        if !record.flags.is_xref {
+            return Err(format!("Block '{xref_name}' is not an xref").into());
+        }
+        let name = format!("{}|{}", record.name, line_type.name);
+        let record_handle = record.handle;
+        if let Some(existing) = self.line_types.get(&name) {
+            return Ok(existing.handle);
+        }
+        let mut row = line_type.clone();
+        row.name = name;
+        row.handle = self.allocate_handle();
+        row.xref_dependent = true;
+        row.xref_block_record_handle = record_handle;
+        let handle = row.handle;
+        self.line_types.add(row)?;
         Ok(handle)
     }
 
