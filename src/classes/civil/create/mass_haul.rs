@@ -371,6 +371,329 @@ pub fn add_mass_haul_line(
     )
 }
 
+/// The balance points (station, adjustment) an existing mass haul line's
+/// record holds: the entries of its balance list, in record order. Empty
+/// for the create-path form (no balance edit yet).
+pub fn mass_haul_balance_points(doc: &CadDocument, handle: Handle) -> Vec<(f64, f64)> {
+    super::network::arch_entity(doc, handle)
+        .filter(|a| a.dxf_name == "AECC_MASSHAULLINE")
+        .and_then(|a| a.main_stream())
+        .and_then(|(data, start, end)| qualify_line(data, start, end).ok())
+        .map(|q| q.entries)
+        .unwrap_or_default()
+}
+
+/// A mass haul line record that qualified as the stamp-less form this
+/// crate writes: the carried words and the typed data an update writer
+/// needs.
+struct QualifiedLine {
+    /// The record's unnamed per-save word (bits 68..102): carried, never
+    /// derived.
+    word1: i32,
+    guid2: [u8; 16],
+    free_haul: f64,
+    /// The record's balance entries (station, adjustment), record order.
+    entries: Vec<(f64, f64)>,
+    /// The stored curve (the record's first list), as parsed.
+    curve: Vec<(f64, f64)>,
+}
+
+/// Reads and qualifies a stamp-less mass haul line record: the whole
+/// class body must decode to the documented create-path grammar (§3q)
+/// with the record's own carried words, and — when a balance point is
+/// present — the stored display section must be exactly
+/// [`balance_display_curve`] over the record's own curve and entry.
+///
+/// Refused, by name: the application's balancing stamp (the head flag
+/// `01` with `BL 2` and the 135-bit span the crate cannot derive or
+/// bound), two or more balance entries (that form is only captured
+/// stamped), a nonzero GUID 1 or mid-run, a stored display that is not
+/// the record's own balance display, volume extrema that are not the
+/// display curve's, and every field that does not decode.
+fn qualify_line(data: &[u8], start: usize, end: usize) -> Result<QualifiedLine, DxfError> {
+    const BAD: &str = "the mass haul line's record does not read as the stamp-less form this crate writes";
+    fn r<T>(v: Option<T>) -> Result<T, DxfError> {
+        v.ok_or_else(|| invalid(BAD))
+    }
+    let refuse = |what: &str| invalid(&format!("the mass haul line's record is not the stamp-less form this crate writes: {what}"));
+    let mut b = crate::classes::civil::bits::Bits::new(data, start, end);
+    for want in [80, 0, 80, 80, 0] {
+        if r(b.bit_long())? != want {
+            return Err(refuse("the record head words do not read"));
+        }
+    }
+    if r(b.bit_long())? != 0x1002_5F04 {
+        return Err(refuse("the class word does not read"));
+    }
+    let word1 = r(b.bit_long())?;
+    match r(b.bits_value(2))? {
+        0 => {
+            if r(b.bit_long())? != 0 {
+                return Err(refuse("the head flag's word does not read"));
+            }
+        }
+        1 => {
+            if r(b.bit_long())? != 2 {
+                return Err(refuse("the head flag does not read"));
+            }
+            return Err(invalid(
+                "the mass haul line's record carries the application's balancing stamp (the head flag 01 with 135 opaque bits); \
+                 what the application keeps of a carried stamp on a later save is not captured, so the writer refuses rather than guess",
+            ));
+        }
+        _ => return Err(refuse("the head flag is not the create path's 00 form")),
+    }
+    for _ in 0..128 {
+        if r(b.bit())? {
+            return Err(refuse("GUID 1 is not the all-zero form"));
+        }
+    }
+    if r(b.bits_value(2))? != 3 {
+        return Err(refuse("the flag after GUID 1 does not read"));
+    }
+    let mut guid2 = [0u8; 16];
+    for byte in &mut guid2 {
+        *byte = r(b.bits_value(8))?;
+    }
+    for _ in 0..127 {
+        if r(b.bit())? {
+            return Err(refuse("the 127-bit run after GUID 2 is not zero"));
+        }
+    }
+    let free_haul = r(b.bit_double())?;
+    if !free_haul.is_finite() || free_haul < 0.0 {
+        return Err(refuse("the free haul does not read"));
+    }
+    if r(b.bit_long())? != 1 {
+        return Err(refuse("the balance list's flag word does not read"));
+    }
+    let count = r(b.bit_long())?;
+    if count > 1 {
+        return Err(invalid(
+            "the mass haul line's record holds two or more balance entries; that form is only captured stamped, so the writer refuses",
+        ));
+    }
+    let mut entries = Vec::new();
+    for i in 0..count {
+        if i > 0 && r(b.bit_long())? != count {
+            return Err(refuse("a balance entry's echo word does not read"));
+        }
+        let st = r(b.bit_double())?;
+        let adj = r(b.bit_double())?;
+        if !st.is_finite() || !adj.is_finite() {
+            return Err(refuse("a balance entry does not read"));
+        }
+        entries.push((st, adj));
+    }
+    if count > 0 && r(b.bit_long())? != 1 {
+        return Err(refuse("the balance list's closing word does not read"));
+    }
+    let n = r(usize::try_from(r(b.bit_long())?).ok())?;
+    if n < 2 || n * 6 > b.remaining() {
+        return Err(refuse("the curve count does not fit the record"));
+    }
+    let mut curve = Vec::with_capacity(n);
+    for _ in 0..n {
+        let st = r(b.bit_double())?;
+        let v = r(b.bit_double())?;
+        if r(b.bit_double())? != 0.0 {
+            return Err(refuse("a curve point's closing double does not read"));
+        }
+        if !st.is_finite() || !v.is_finite() {
+            return Err(refuse("a curve point does not read"));
+        }
+        curve.push((st, v));
+    }
+    if !curve.windows(2).all(|w| w[0].0 < w[1].0) {
+        return Err(refuse("the stored curve's stations are not increasing"));
+    }
+    if r(b.bit_long())? != n as i32 - 1 || r(b.bit_double())? != 0.0 {
+        return Err(refuse("vertex table 1 does not read"));
+    }
+    for i in 1..=n as i32 - 2 {
+        if r(b.bit_long())? != i || r(b.bit_long())? != i {
+            return Err(refuse("vertex table 1's rows do not read"));
+        }
+    }
+    if r(b.bit_long())? != n as i32 - 1 {
+        return Err(refuse("vertex table 1's closing row does not read"));
+    }
+    let display_n = r(usize::try_from(r(b.bit_long())?).ok())?;
+    if display_n < n || display_n > n + 2 || display_n > b.remaining() {
+        return Err(refuse("the display curve's count does not fit the record"));
+    }
+    let mut display = Vec::with_capacity(display_n);
+    for _ in 0..display_n {
+        let st = r(b.bit_double())?;
+        let v = r(b.bit_double())?;
+        if r(b.bit_double())? != 0.0 {
+            return Err(refuse("a display point's closing double does not read"));
+        }
+        if !st.is_finite() || !v.is_finite() {
+            return Err(refuse("a display point does not read"));
+        }
+        display.push((st, v));
+    }
+    let expected = match entries.as_slice() {
+        [] => curve.clone(),
+        [(st, adj)] => balance_display_curve(&curve, *st, *adj).ok_or_else(|| refuse("the record's display does not read"))?,
+        _ => return Err(refuse("the balance entry count does not read")),
+    };
+    if display.len() != expected.len()
+        || display.iter().zip(&expected).any(|(a, e)| a.0.to_bits() != e.0.to_bits() || a.1.to_bits() != e.1.to_bits())
+    {
+        return Err(refuse("the stored display curve is not the record's own balance display"));
+    }
+    if r(b.bit_long())? != display_n as i32 - 1 || r(b.bit_double())? != 0.0 {
+        return Err(refuse("vertex table 2 does not read"));
+    }
+    for i in 1..=display_n as i32 - 2 {
+        if r(b.bit_long())? != i || r(b.bit_long())? != i {
+            return Err(refuse("vertex table 2's rows do not read"));
+        }
+    }
+    if r(b.bit_long())? != display_n as i32 - 1 || r(b.bit_long())? != 0 {
+        return Err(refuse("vertex table 2's closing rows do not read"));
+    }
+    for _ in 0..13 {
+        if r(b.bit_double())? != 0.0 {
+            return Err(refuse("the 13 zero doubles do not read"));
+        }
+    }
+    let min = r(b.bit_double())?;
+    let max = r(b.bit_double())?;
+    let (lo, hi) = display.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p.1), b.max(p.1)));
+    if min.to_bits() != lo.to_bits() || max.to_bits() != hi.to_bits() {
+        return Err(refuse("the record's volume extrema are not the display curve's"));
+    }
+    for expect in TAIL.bytes() {
+        if r(b.bit())? != (expect == b'1') {
+            return Err(refuse("the closing run does not read"));
+        }
+    }
+    if b.pos != end {
+        return Err(refuse("the record holds bits past its closing run"));
+    }
+    Ok(QualifiedLine { word1, guid2, free_haul, entries, curve })
+}
+
+/// Sets the balance point of an existing mass haul line the way the
+/// application's Mass Haul Balancing editor stores the move — in the
+/// stamp-less form a balancing save writes (the 2026-12-11 repeat
+/// capture: one balance entry `{station, adjustment}` in the record's
+/// balance list and the rebalanced display curve, under the create
+/// path's head flag `[00][BL 0]`, with the stored curve, free haul,
+/// GUIDs and texts untouched). `points` holds exactly one
+/// `(station, adjustment)` pair; the station must lie on the stored
+/// curve.
+///
+/// The record qualifies first (every field must decode to the documented
+/// create-path grammar with the record's own carried words — the
+/// all-or-nothing rule: any mismatch leaves the drawing as it was). The
+/// writer then re-puts the record with its own per-save word (bits
+/// 68..102) carried unchanged — the word is the application's per-save
+/// stamp and is not derivable, following the site-name writer's carried
+/// per-save stamps — so an edited record equals the application's edited
+/// record bit for bit except that word, which the capture rewrote.
+///
+/// Refused, by name: a record that carries the application's balancing
+/// stamp (no capture shows what a later save keeps of a carried stamp, so
+/// the writer does not guess), a record with two or more balance entries
+/// (that form is only captured stamped), an argument that is not exactly
+/// one finite pair, a balance station outside the stored curve, a record
+/// whose texts are not the create path's four slots, and every
+/// qualification mismatch above.
+pub fn set_mass_haul_balance_points(doc: &mut CadDocument, handle: Handle, points: &[(f64, f64)]) -> Result<(), DxfError> {
+    (points.len() == 1)
+        .then_some(())
+        .ok_or_else(|| invalid("set_mass_haul_balance_points writes exactly one balance point (station, adjustment); the zero- and multi-point forms are not captured as stamp-less edits"))?;
+    let (station, adjustment) = points[0];
+    (station.is_finite() && adjustment.is_finite())
+        .then_some(())
+        .ok_or_else(|| invalid("the balance point's station and adjustment must be finite"))?;
+    let a = super::network::arch_entity(doc, handle)
+        .filter(|a| a.dxf_name == "AECC_MASSHAULLINE")
+        .ok_or_else(|| invalid("the handle is not a mass haul line this crate reads"))?;
+    let strings = a.decode().strings;
+    (strings.len() == 4 && strings[0] == IMPS)
+        .then_some(())
+        .ok_or_else(|| invalid("the mass haul line's texts are not the create path's four slots"))?;
+    let (data, start, end) = a.main_stream().ok_or_else(|| invalid("the mass haul line's record does not read"))?;
+    let q = qualify_line(data, start, end)?;
+    let display = balance_display_curve(&q.curve, station, adjustment)
+        .ok_or_else(|| invalid("the balance station is outside the stored curve"))?;
+    let n = q.curve.len();
+    let display_n = display.len();
+    let (lo, hi) = display.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), p| (a.min(p.1), b.max(p.1)));
+    let dxf = a.dxf_name.clone();
+    let common = doc.get_entity(handle).ok_or_else(|| invalid("the mass haul line's handle does not read"))?.common().clone();
+    let refs: Vec<Ref> = a.typed_handles().into_iter().map(super::network::typed).collect();
+    put_entity(
+        doc,
+        &dxf,
+        common,
+        |w| {
+            head(w, q.word1);
+            bits(w, "00");
+            w.write_bit_long(0);
+            bits(w, &"0".repeat(128));
+            bits(w, "11");
+            for byte in q.guid2 {
+                w.write_byte(byte);
+            }
+            bits(w, &"0".repeat(127));
+            w.write_bit_double(q.free_haul);
+            // The balance list: flag, count, the entry, and — when further
+            // entries would follow — each later entry behind a `BL count`
+            // echo, then `BL 1` before the curve count (the count-echo
+            // form; the capture holds one entry).
+            w.write_bit_long(1);
+            w.write_bit_long(1);
+            w.write_bit_double(station);
+            w.write_bit_double(adjustment);
+            w.write_bit_long(1);
+            w.write_bit_long(n as i32);
+            for (st, v) in &q.curve {
+                w.write_bit_double(*st);
+                w.write_bit_double(*v);
+                w.write_bit_double(0.0);
+            }
+            // Vertex table 1: the stored curve's rows, the closing row
+            // pointing at the display curve's count.
+            w.write_bit_long(n as i32 - 1);
+            w.write_bit_double(0.0);
+            for i in 1..=n - 2 {
+                w.write_bit_long(i as i32);
+                w.write_bit_long(i as i32);
+            }
+            w.write_bit_long(n as i32 - 1);
+            w.write_bit_long(display_n as i32);
+            for (st, v) in &display {
+                w.write_bit_double(*st);
+                w.write_bit_double(*v);
+                w.write_bit_double(0.0);
+            }
+            // Vertex table 2: the display curve's rows, the last row 0.
+            w.write_bit_long(display_n as i32 - 1);
+            w.write_bit_double(0.0);
+            for i in 1..=display_n - 2 {
+                w.write_bit_long(i as i32);
+                w.write_bit_long(i as i32);
+            }
+            w.write_bit_long(display_n as i32 - 1);
+            w.write_bit_long(0);
+            for _ in 0..13 {
+                w.write_bit_double(0.0);
+            }
+            w.write_bit_double(lo);
+            w.write_bit_double(hi);
+            bits(w, TAIL);
+        },
+        Body { refs, strings },
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -783,5 +1106,132 @@ mod tests {
         assert_eq!(zero_crossing((25.0, 2.0), (50.0, 2.0 + INTERNAL_VOLUME_STEP)), None, "horizontal after the rule");
         assert_eq!(min_line_crossing((50.0, 1.0), (25.0, 2.0), 1.5), None, "non-increasing");
         assert_eq!(min_line_crossing((25.0, 2.0), (50.0, 2.0), 1.5), None, "horizontal");
+    }
+
+    // --- The stamp-less balance-point update writer ---
+
+    use crate::entities::{EntityType, ExtendedEntityData};
+
+    fn find_line(doc: &CadDocument) -> Handle {
+        for e in doc.entities() {
+            if let EntityType::Extended(x) = e {
+                if let ExtendedEntityData::Arch(a) = &x.data {
+                    if a.dxf_name == "AECC_MASSHAULLINE" {
+                        return x.common.handle;
+                    }
+                }
+            }
+        }
+        panic!("no mass haul line in the drawing");
+    }
+
+    fn line_bits(doc: &CadDocument, h: Handle) -> Vec<bool> {
+        let a = super::super::network::arch_entity(doc, h).unwrap();
+        let (data, start, end) = a.main_stream().unwrap();
+        (start..end).map(|i| data[i / 8] >> (7 - i % 8) & 1 == 1).collect()
+    }
+
+    #[test]
+    fn sets_one_balance_point_reads_it_back_and_is_idempotent() {
+        let (mut doc, g, s) = setup();
+        let cv = curve();
+        let h = add_mass_haul_line(&mut doc, g, s, "Total Volume (1)", 500.0, &cv, GUID, None).unwrap();
+        assert!(mass_haul_balance_points(&doc, h).is_empty());
+        set_mass_haul_balance_points(&mut doc, h, &[(600.0, 12000.0)]).unwrap();
+        assert_eq!(mass_haul_balance_points(&doc, h), vec![(600.0, 12000.0)]);
+        // Idempotence: the identical update rewrites the same record.
+        let bits = line_bits(&doc, h);
+        set_mass_haul_balance_points(&mut doc, h, &[(600.0, 12000.0)]).unwrap();
+        assert_eq!(line_bits(&doc, h), bits, "a zero-change update must re-encode the record exactly");
+        // The stored curve keeps reading back through the create-path
+        // reader is NOT claimed (the reader's framing stops at the
+        // balance list); the record itself survives a file roundtrip.
+        let path = std::env::temp_dir().join(format!("civil-mass-haul-balance-{}.dwg", std::process::id()));
+        crate::io::dwg::DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = crate::io::dwg::DwgReader::from_file(&path).unwrap().read().unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(mass_haul_balance_points(&back, find_line(&back)), vec![(600.0, 12000.0)]);
+    }
+
+    #[test]
+    fn the_balance_refusals_are_named() {
+        let (mut doc, g, s) = setup();
+        let cv = curve();
+        let h = add_mass_haul_line(&mut doc, g, s, "Total Volume (1)", 500.0, &cv, GUID, None).unwrap();
+        let err = set_mass_haul_balance_points(&mut doc, h, &[(600.0, 12000.0), (700.0, 1.0)]).unwrap_err();
+        assert!(err.to_string().contains("exactly one balance point"), "{err}");
+        let err = set_mass_haul_balance_points(&mut doc, h, &[]).unwrap_err();
+        assert!(err.to_string().contains("exactly one balance point"), "{err}");
+        let err = set_mass_haul_balance_points(&mut doc, h, &[(f64::NAN, 1.0)]).unwrap_err();
+        assert!(err.to_string().contains("finite"), "{err}");
+        // A station off the stored curve cannot build the display pair.
+        let err = set_mass_haul_balance_points(&mut doc, h, &[(99999.0, 1.0)]).unwrap_err();
+        assert!(err.to_string().contains("outside the stored curve"), "{err}");
+        // Nothing was written by any refusal.
+        assert!(mass_haul_balance_points(&doc, h).is_empty());
+    }
+
+    #[test]
+    fn refuses_a_record_that_carries_the_balancing_stamp() {
+        let (mut doc, g, s) = setup();
+        let cv = curve();
+        let h = add_mass_haul_line(&mut doc, g, s, "Total Volume (1)", 500.0, &cv, GUID, None).unwrap();
+        // Splice the application's stamped head flag ([01][BL 2] plus 135
+        // bits) behind the per-save word and re-put the record.
+        let bits = line_bits(&doc, h);
+        let mut stamped: Vec<bool> = bits[..102].to_vec();
+        stamped.extend([false, true]);
+        stamped.extend([false, true]);
+        stamped.extend((0..8).map(|i| i == 6));
+        stamped.extend([false; 135]);
+        stamped.extend(bits[104..].to_vec());
+        let common = doc.get_entity(h).unwrap().common().clone();
+        put_entity(
+            &mut doc,
+            "AECC_MASSHAULLINE",
+            common,
+            |w| stamped.iter().for_each(|b| w.write_bit(*b)),
+            Body {
+                refs: vec![soft_pointer(0), soft_pointer(g.value()), soft_pointer(s.value())],
+                strings: vec!["AeccImpMassHaulLine".into(), String::new(), "Total Volume (1)".into(), String::new()],
+            },
+        )
+        .unwrap();
+        let err = set_mass_haul_balance_points(&mut doc, h, &[(600.0, 12000.0)]).unwrap_err();
+        assert!(err.to_string().contains("balancing stamp"), "{err}");
+        assert_eq!(line_bits(&doc, h), stamped, "a refusal must leave the record as it was");
+    }
+
+    #[test]
+    fn the_stamp_less_repeat_capture_equals_the_written_record_but_the_per_save_word() {
+        let Some(dir) = std::env::var_os("MASSHAUL_REPEAT_CAP_DIR") else { return };
+        let dir = std::path::PathBuf::from(dir);
+        let mut before =
+            crate::io::dwg::DwgReader::from_file(dir.join("mhl_view1.dwg")).unwrap().read().unwrap();
+        let after = crate::io::dwg::DwgReader::from_file(dir.join("5_balance_repeat_done.dwg"))
+            .unwrap()
+            .read()
+            .unwrap();
+        // The capture's typed edit: one balance point at the station the
+        // application recorded (the exact double) and its adjustment.
+        let hb = find_line(&before);
+        let ha = find_line(&after);
+        assert!(mass_haul_balance_points(&before, hb).is_empty());
+        assert_eq!(mass_haul_balance_points(&after, ha), vec![(861.33, 27000.0)]);
+        set_mass_haul_balance_points(&mut before, hb, &[(861.33, 27000.0)]).unwrap();
+        let written = line_bits(&before, hb);
+        let captured = line_bits(&after, ha);
+        assert_eq!(written.len(), captured.len(), "the record length must match the capture exactly");
+        let mut word = 0;
+        for i in 0..written.len() {
+            if (68..102).contains(&i) {
+                word += usize::from(written[i] != captured[i]);
+            } else {
+                assert_eq!(written[i], captured[i], "bit {i} differs outside the per-save word");
+            }
+        }
+        // The capture rewrote the application's per-save word; the writer
+        // carries the record's own word, so the word alone differs.
+        assert!(word > 0, "the capture's per-save word must differ from the carried word");
     }
 }
