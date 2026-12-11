@@ -4459,6 +4459,44 @@ the pipe alone. Refused, by name: a pipe whose record does not read as a
 pipe or does not re-encode, a non-finite slope, and a vertical pipe (the
 slope acts over the plan length, and there is none).
 
+### The pipe's part size update
+
+`set_pipe_part_size(doc, pipe, "12 inch Concrete Pipe")` sets an
+existing pipe's part to a catalog size ([`network_pipe_sizes`]) of the
+pipe's own family, the application's same-family `SwapPartFamilyAndSize`
+edit. The map (Civil 3D 2027, one typed swap on a scratch copy of a
+tutorial pipe network, an 18 inch Concrete Pipe swapped to the 12 inch
+size of the same family): the record's part-definition reference (its
+fifth reference, hard pointer) names the size's part definition — the
+application wrote the size's definition beside the swap, the writer
+ensures it by the same construction `add_pipe_of_size` uses (§3m, keyed
+by family id and catalog row) and reuses one already present; the
+description text the two record forms keep as their third carrier text
+becomes the family's name (the capture's swap wrote "Concrete Pipe"
+there); and both end Zs are lowered by `(old − new) inner diameter / 24`
+feet — half the inner-diameter change — so the pipe's inverts stand and
+its slope and plan length do not move (the capture moved both ends by
+exactly 0.25 feet for 18 → 12 inch). No other bit of the pipe record
+changed in the capture; the network record's cached per-part data the
+application rewrites on its own save (10 bits moved there) stays as this
+crate's records hold it. All-or-nothing: the size's definition is
+ensured on a copy of the drawing first and its inner diameter read
+there, the expected record form (new definition reference, description,
+end Zs) is written to the copy and must read back exactly as intended,
+and only then are the size's definition and the edited record written on
+the drawing; a size that is already the pipe's writes nothing. Refused,
+by name: a pipe whose record does not read as a pipe or does not
+re-encode; a size of no such name; a pipe whose part definition is not a
+definition this crate reads, names another family (its
+`Catalog_PartName` differs from the size's family's), or keeps no
+readable `PipeInnerDiameter` (the invert-keeping move cannot be
+derived). Not claimed: the network record's cached per-part data, and a
+structure's part family or size swap — the capture's Eccentric →
+Concentric Cylindrical swap rebuilds the structure's whole part record
+in the application's own form (the record grows by 500 bits and two
+texts join its stream), a form this crate's structure records do not
+take.
+
 ## 3n. Pressure pipe networks
 
 `add_pressure_network`, `add_pressure_pipe_of_size` (straight or curved),
