@@ -1717,6 +1717,40 @@ impl CadDocument {
         doc
     }
 
+    /// Add the row an attached xref's layer has in the host drawing's layer table,
+    /// named `<xref block name>|<layer name>` and tied to the xref's block record.
+    ///
+    /// `xref_name` is the name of the xref's block record **in this drawing**, which
+    /// need not be its file's name. The row starts as a copy of `template` (colour,
+    /// linetype, lineweight, plot flag, on / frozen / locked, transparency), so it can
+    /// be given a layer state before it is written; AutoCAD and BricsCAD keep such
+    /// rows' states for an xref when `VISRETAIN` is on (`header.retain_xref_visibility`).
+    /// Returns the new layer's handle, or an error if the xref is unknown, is not an
+    /// xref, or the row exists already.
+    pub fn add_xref_layer(
+        &mut self,
+        xref_name: &str,
+        layer_name: &str,
+        template: &Layer,
+    ) -> crate::error::Result<Handle> {
+        let Some(record) = self.block_records.get(xref_name) else {
+            return Err(format!("Block '{xref_name}' does not exist").into());
+        };
+        if !record.flags.is_xref {
+            return Err(format!("Block '{xref_name}' is not an xref").into());
+        }
+        let record_name = record.name.clone();
+        let record_handle = record.handle;
+        let mut layer = template.clone();
+        layer.name = format!("{record_name}|{layer_name}");
+        layer.handle = self.allocate_handle();
+        layer.flags.xref_dependent = true;
+        layer.xref_block_record_handle = record_handle;
+        let handle = layer.handle;
+        self.layers.add(layer)?;
+        Ok(handle)
+    }
+
     /// Rename a layer and every name-based reference to it.
     pub fn rename_layer(&mut self, old_name: &str, new_name: &str) -> crate::error::Result<Handle> {
         if old_name == new_name || !valid_symbol_table_name(new_name) {
