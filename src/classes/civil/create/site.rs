@@ -262,6 +262,10 @@ pub(super) struct NextIds {
     /// The numbers of the site's parcels, the list the container keeps
     /// after the counters (none when unknown: 1 to the number of parcels).
     numbers: Vec<i32>,
+    /// A siteless feature line's own container: its text id under the
+    /// node of the siteless companions and its 32-digit name (see
+    /// [`add_feature_line_with`]).
+    companion: Option<(u32, String)>,
 }
 
 /// The edge ids of `count` members: those the container gave its members,
@@ -539,12 +543,20 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
     // without points again: WT04R), and a face's grading after it.
     refs.extend(face_slots.iter().flat_map(|f| {
         let grading = next.gradings.iter().find(|g| Some(&g.0) == arrangement.face_ids.get(*f)).map_or(0, |g| g.1);
-        [soft_pointer(if *f == 0 { site.value() } else { parcels.get(*f - 1).copied().unwrap_or(0) }), soft_pointer(grading)]
+        let site = if next.companion.is_some() { 0 } else { site.value() };
+        [soft_pointer(if *f == 0 { site } else { parcels.get(*f - 1).copied().unwrap_or(0) }), soft_pointer(grading)]
     }));
-    refs.extend(next.styles.iter().copied());
-    if !next.unstyled {
-        refs.push(hard_pointer(style));
+    if next.companion.is_none() {
+        refs.extend(next.styles.iter().copied());
+        if !next.unstyled {
+            refs.push(hard_pointer(style));
+        }
     }
+    let tag = next.companion.as_ref().map_or(0, |c| c.0 as i32);
+    let strings = match &next.companion {
+        Some((_, label)) => vec![label.clone(), String::new()],
+        None => vec![String::new()],
+    };
     let a = &arrangement;
     put_object(
         doc,
@@ -553,7 +565,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
         site,
         Vec::new(),
         |w| {
-            for v in [0, 0, 0, 32] {
+            for v in [tag, 0, 0, 32] {
                 w.write_bit_long(v);
             }
             bits(w, "0111010");
@@ -757,6 +769,9 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                 // The outside face's flags lose 8 once a member has an
                 // elevation point or its elevations were edited.
                 let flags = if i == 0 && (next.edited || members.iter().any(|m| m.elevation_points.contains(&true))) { f.flags & !8 } else { f.flags };
+                // A siteless feature line's outside face is flagged as a
+                // siteless companion's (FW02, FW03: 7).
+                let flags = if i == 0 && next.companion.is_some() { 7 } else { flags };
                 for v in [a.face_ids[i], a.face_ids[i], flags, f.entries.len() as i32] {
                     w.write_bit_long(v);
                 }
@@ -791,12 +806,26 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
             let (manual, auto) = next.counters.unwrap_or((1, p + 1));
             let numbers: Vec<i32> = if next.numbers.len() == p as usize { next.numbers.clone() } else { (1..=p).collect() };
             let listed = id_slot_order(&numbers).into_iter().map(|i| numbers[i]);
+            if next.companion.is_some() {
+                // A siteless feature line's container ends as the siteless
+                // alignments' companions do (FW02, FW03: `BL 0, 6 x {BL 1,
+                // BL 100}, 6 x BL 0`).
+                w.write_bit_long(0);
+                for _ in 0..6 {
+                    w.write_bit_long(1);
+                    w.write_bit_long(100);
+                }
+                for _ in 0..6 {
+                    w.write_bit_long(0);
+                }
+                return;
+            }
             let tail = [if next.unstyled { 0 } else { next.styles.len() as i32 + 1 }, manual, auto].into_iter().chain([1; 10]).chain([p]).chain(listed);
             for v in tail.chain([0; 5]) {
                 w.write_bit_long(v);
             }
         },
-        Body { refs, strings: vec![String::new()] },
+        Body { refs, strings },
     )?;
     Ok(arrangement)
 }
@@ -907,7 +936,7 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
         // A node's half-edges: the segments of the runs it lies on.
         let degree = |id: i32| t.edges.iter().map(|e| e.windows(2).filter(|w| w[0].node != w[1].node && (w[0].node == id || w[1].node == id)).count()).sum::<usize>();
         let outside_entries = t.outside_entries.iter().map(|&(n, k)| (n, k, degree(n))).collect();
-        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), unstyled: false, outside_entries, edge_ids: Vec::new(), next_edge: t.next_edge, attachments: t.attachments, attachment_next: t.attachment_next, counters: None, numbers: Vec::new() })
+        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { companion: None, node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), unstyled: false, outside_entries, edge_ids: Vec::new(), next_edge: t.next_edge, attachments: t.attachments, attachment_next: t.attachment_next, counters: None, numbers: Vec::new() })
     };
     // The table's entries each keep a reference (elevation points and
     // attached lot lines alike), and an attached line's record two more
@@ -1386,6 +1415,93 @@ pub fn add_feature_line(doc: &mut CadDocument, site: Handle, name: &str, points:
 /// the bulges on its two sides are those of the two parts. It takes the
 /// feature line style the site's container uses.
 pub fn add_feature_line_vertices(doc: &mut CadDocument, site: Handle, name: &str, vertices: &[FeatureLineVertex], layer: Option<&str>) -> Result<Handle, DxfError> {
+    if name.is_empty() {
+        return Err(invalid("a feature line needs a name"));
+    }
+    add_feature_line_on(doc, site, name, vertices, layer, FeatureLineStyle::Container)
+}
+
+/// The feature line style a written feature line refers to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FeatureLineStyle {
+    /// The default feature line style its site's container lists.
+    Container,
+    /// None (the application's Create Feature Lines with its Style box
+    /// cleared: the record's style reference is null).
+    None,
+    /// This feature line style (`AECC_FEATURELINE_STYLE`).
+    Style(Handle),
+}
+
+/// Adds a feature line through `vertices` on `site`, or without a site
+/// (`None`, the application's `<None>`), named `name` (empty: no name, as
+/// the application leaves a feature line created with its Name box
+/// cleared) and referring to `style`.
+///
+/// A siteless feature line gets a container of its own under the node of
+/// the siteless companions, as the application gives each (FW02, FW03,
+/// `r1`'s three lines from objects): a site container's form with the
+/// companion's text id first, no site and no style list, and the
+/// companions' tail; the node lists it by its 32-digit name. A
+/// [`FeatureLineStyle::Container`] style is the drawing's first feature
+/// line style there.
+pub fn add_feature_line_with(doc: &mut CadDocument, site: Option<Handle>, name: &str, vertices: &[FeatureLineVertex], layer: Option<&str>, style: FeatureLineStyle) -> Result<Handle, DxfError> {
+    if let Some(site) = site {
+        return add_feature_line_on(doc, site, name, vertices, layer, style);
+    }
+    check_feature_line(vertices)?;
+    let n = vertices.len();
+    let layer = layer.unwrap_or("0");
+    let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
+    if super::alignment::companion_node(doc).is_none() {
+        ensure_alignment_tree(doc)?;
+    }
+    let node = super::alignment::companion_node(doc).ok_or_else(|| invalid("drawing has no node for siteless feature lines"))?;
+    let used = read_node(doc, node).ok_or_else(|| invalid("feature style node cannot be read"))?;
+    let first = super::alignment::FIRST_COMPANION_TAG;
+    let tag = (first..).find(|t| used.children.iter().all(|c| c.0 as u32 != *t)).unwrap_or(first);
+    let style = match style {
+        FeatureLineStyle::Container => first_feature_line_style(doc).unwrap_or(0),
+        FeatureLineStyle::None => 0,
+        FeatureLineStyle::Style(h) => h.value(),
+    };
+    // The application writes the container first, then the line (FW02:
+    // 72BE, 72BF).
+    let container = doc.allocate_handle();
+    let common = EntityCommon {
+        handle: doc.allocate_handle(),
+        owner_handle: doc.header.model_space_block_handle,
+        layer: layer.into(),
+        layer_handle: Some(layer_handle),
+        ..EntityCommon::default()
+    };
+    let label = super::alignment::new_name(container.value());
+    let path: Vec<PathPoint> = vertices.iter().enumerate().map(|(i, v)| (Vector2::new(v.point.x, v.point.y), Some(v.bulge).filter(|b| *b != 0.0 && i + 1 < n))).collect();
+    let members = vec![Member {
+        handle: common.handle.value(),
+        path,
+        elevations: vertices.iter().map(|v| v.point.z).collect(),
+        elevation_points: vertices.iter().map(|v| v.elevation_point).collect(),
+        kind: MemberKind::FeatureLine,
+        ids: Vec::new(),
+        read: None,
+    }];
+    let next = NextIds { companion: Some((tag, label.clone())), ..NextIds::default() };
+    write_container(doc, container, node, &members, &[], 0, next)?;
+    add_node_child(doc, node, tag as i32, container, &label)?;
+    write_feature_line(doc, common, name, 1, container, style)
+}
+
+/// The drawing's first feature line style (`AECC_FEATURELINE_STYLE`).
+fn first_feature_line_style(doc: &CadDocument) -> Option<u64> {
+    doc.objects.values().find_map(|o| match o {
+        crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_FEATURELINE_STYLE" => Some(a.handle.value()),
+        _ => None,
+    })
+}
+
+/// The point rules every written feature line keeps.
+fn check_feature_line(vertices: &[FeatureLineVertex]) -> Result<(), DxfError> {
     let n = vertices.len();
     if n < 2 || vertices.iter().any(|v| !v.point.x.is_finite() || !v.point.y.is_finite() || !v.point.z.is_finite() || !v.bulge.is_finite()) || vertices.windows(2).any(|w| w[0].point.x == w[1].point.x && w[0].point.y == w[1].point.y) {
         return Err(invalid("a feature line needs two or more finite points, apart in plan"));
@@ -1393,13 +1509,26 @@ pub fn add_feature_line_vertices(doc: &mut CadDocument, site: Handle, name: &str
     if vertices[0].elevation_point || vertices[n - 1].elevation_point {
         return Err(invalid("the ends of a feature line are PIs"));
     }
-    if name.is_empty() {
-        return Err(invalid("a feature line needs a name"));
+    Ok(())
+}
+
+fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices: &[FeatureLineVertex], layer: Option<&str>, style: FeatureLineStyle) -> Result<Handle, DxfError> {
+    let n = vertices.len();
+    if n < 2 || vertices.iter().any(|v| !v.point.x.is_finite() || !v.point.y.is_finite() || !v.point.z.is_finite() || !v.bulge.is_finite()) || vertices.windows(2).any(|w| w[0].point.x == w[1].point.x && w[0].point.y == w[1].point.y) {
+        return Err(invalid("a feature line needs two or more finite points, apart in plan"));
+    }
+    if vertices[0].elevation_point || vertices[n - 1].elevation_point {
+        return Err(invalid("the ends of a feature line are PIs"));
     }
     let path: Vec<PathPoint> = vertices.iter().enumerate().map(|(i, v)| (Vector2::new(v.point.x, v.point.y), Some(v.bulge).filter(|b| *b != 0.0 && i + 1 < n))).collect();
     let layer = layer.unwrap_or("0");
     let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
     let (container, mut members, parcels, line_style, mut next) = members_of(doc, site)?;
+    let chosen = match style {
+        FeatureLineStyle::Container => line_style,
+        FeatureLineStyle::None => 0,
+        FeatureLineStyle::Style(h) => h.value(),
+    };
     let arrange = |members: &[Member]| {
         let inputs = member_inputs(members);
         if inputs.is_empty() { Ok(None) } else { build(&inputs).map(Some).map_err(invalid) }
@@ -1431,11 +1560,11 @@ pub fn add_feature_line_vertices(doc: &mut CadDocument, site: Handle, name: &str
     let after = arrange(&members)?;
     let (Some(old), Some(new)) = (&before, &after) else {
         write_container(doc, container, site, &members, &parcels, line_style, next)?;
-        return write_feature_line(doc, common, name, new_id, container, line_style);
+        return write_feature_line(doc, common, name, new_id, container, chosen);
     };
     if old.faces.len() == new.faces.len() {
         write_container(doc, container, site, &members, &parcels, line_style, next)?;
-        let line = write_feature_line(doc, common, name, new_id, container, line_style)?;
+        let line = write_feature_line(doc, common, name, new_id, container, chosen)?;
         // A parcel whose face the line entered takes the face's new id and
         // label (PD03: face 3, (25, 25)).
         for (i, h) in parcels.iter().enumerate().filter(|(i, h)| **h != 0 && old.face_ids.get(i + 1) != new.face_ids.get(i + 1)) {
@@ -1487,7 +1616,7 @@ pub fn add_feature_line_vertices(doc: &mut CadDocument, site: Handle, name: &str
         next.gradings.push((new.face_ids[i + 1], grading.value()));
     }
     write_container(doc, container, site, &members, &owners, line_style, next)?;
-    let line = write_feature_line(doc, common, name, new_id, container, line_style)?;
+    let line = write_feature_line(doc, common, name, new_id, container, chosen)?;
     for (h, number, label, style, label_style, common) in earlier {
         let faces: Vec<i32> = owners.iter().enumerate().filter(|(_, o)| **o == h).map(|(i, _)| i as i32 + 2).collect();
         // The label's elevation: the mean of the nodes on the parcel's
