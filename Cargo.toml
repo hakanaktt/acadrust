@@ -162,6 +162,10 @@ clone_on_ref_ptr = "deny"
 empty_enum_variants_with_brackets = "deny"
 empty_structs_with_brackets = "deny"
 rest_pat_in_fully_bound_structs = "deny"
+# `let _ = x` hides what is thrown away: a `Result` names its error, an
+# unused value goes away.
+let_underscore_must_use = "deny"
+let_underscore_untyped = "deny"
 
 # Compiler lints off by default. Each has no hit in the crate today.
 [lints.rust]

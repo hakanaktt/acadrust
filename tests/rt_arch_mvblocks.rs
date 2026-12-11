@@ -32,7 +32,7 @@ fn roundtrip(doc: &CadDocument) -> CadDocument {
         .expect("reopen the scratch DWG")
         .read()
         .expect("parse the scratch DWG");
-    let _ = std::fs::remove_file(&path);
+    std::fs::remove_file(&path).unwrap();
     back
 }
 
@@ -189,5 +189,4 @@ fn a_reference_outside_the_recorded_grammar_is_refused() {
     // The stored records still rebuild after the refusals.
     add_mv_block_def(&mut doc, &defs[0]).unwrap();
     add_mv_block_ref(&mut doc, real, None).unwrap();
-    let _ = &defs;
 }

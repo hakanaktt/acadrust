@@ -940,7 +940,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-intersections-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let x = arch(&back, i).unwrap();
         let layout = x.intersection_layout().unwrap();
         // (175, 75): 100 along the first line, the arc, then the second line.
@@ -979,7 +979,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-tee-junctions-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let x = arch(&back, i).unwrap();
         let layout = x.intersection_layout().unwrap();
         assert!(layout.tee);
@@ -1004,7 +1004,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-intersection-offsets-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let refs: Vec<u64> = arch(&back, i).unwrap().typed_handles().iter().map(|r| r.0).collect();
         // The main road's left offset alignment, its right one, then the
         // other road's.
@@ -1051,7 +1051,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-intersection-curb-returns-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let refs: Vec<u64> = arch(&back, i).unwrap().typed_handles().iter().map(|r| r.0).collect();
         // Per region: curb return, its profile (none), in road, out road.
         let ne = arch(&back, Handle::new(refs[14])).unwrap();
@@ -1083,7 +1083,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-intersection-curb-return-profiles-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let refs: Vec<u64> = arch(&back, i).unwrap().typed_handles().iter().map(|r| r.0).collect();
         // The other road's profile meets the main road and its offset
         // profiles across the crossing.
@@ -1125,7 +1125,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-intersection-on-site-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         // The roads, their profiles, four offsets, four curb returns and
         // eight profiles, listed in hash order (id 8 first).
         let container = arch(&back, s).unwrap().typed_handles()[5].0;

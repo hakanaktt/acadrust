@@ -150,6 +150,7 @@ impl<W: Write> DxfTextWriter<W> {
         // which trimming trailing zeros cannot clean up because the tail digits
         // are rounding noise, not zeros.  write! into a Cursor<&mut [u8]> does
         // not allocate.
+        #[expect(clippy::let_underscore_must_use, reason = "the longest value of this range takes 35 of the 64 bytes")]
         let _ = write!(cursor, "{}", value);
         let mut len = cursor.position() as usize;
         // `{}` prints whole numbers without a fractional part ("15" not "15.0");

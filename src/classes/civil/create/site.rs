@@ -3416,7 +3416,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-site-{tag}-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         back
     }
 
@@ -3748,7 +3748,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-site-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         assert_eq!(arch(&back, s1).face_name(), Some(("Site 1".into(), "first".into())));
         assert_eq!(arch(&back, s2).face_name(), Some(("Second".into(), String::new())));
         let container = arch(&back, s1).typed_handles()[5].0;
@@ -3805,7 +3805,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-site-unnamed-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         assert_eq!(arch(&back, s).face_name().unwrap(), (String::new(), "Administrator".to_string()));
     }
 
@@ -3818,7 +3818,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-site-new-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let node = read_site_node(&back, root_node(&back, KEY_SITES).unwrap()).unwrap();
         assert_eq!(node.sites.len(), 1);
         // A new drawing gets the default parcel and feature line styles.
@@ -3842,7 +3842,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-feature-line-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let container = arch(&back, s).typed_handles()[5].0;
         let c = object(&back, Handle::new(container)).unwrap();
         assert_eq!(c.site_members(), vec![f1.value(), a.value(), f2.value()]);
@@ -3866,7 +3866,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-feature-line-along-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let c = object(&back, Handle::new(arch(&back, s).typed_handles()[5].0)).unwrap();
         assert_eq!(c.site_members(), vec![f2.value(), f3.value()]);
         // The shared stretch (20,50)-(80,50) starts with 0x2000 in the
@@ -3923,7 +3923,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-fl-lens-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let container = object(&back, Handle::new(arch(&back, s).typed_handles()[5].0)).unwrap();
         let t = container.topology().unwrap();
         assert_eq!((t.next_node, t.edge_ids.clone(), t.face_ids.clone(), t.outside_entries.clone()), (7, vec![1, 2], vec![1, 2], vec![(1, 0)]));
@@ -3957,7 +3957,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-fl-arcs-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let (_, members, _, _, _) = members_of(&mut back, s).unwrap();
         for (h, want) in [(fa, &a[..]), (fb, &b[..])] {
             let m = members.iter().find(|m| m.handle == h.value()).unwrap();
@@ -4061,7 +4061,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-parcel-segment-e1-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         assert_eq!(count_arch(&back, "AECC_PARCEL_SEGMENT"), count_arch(&doc, "AECC_PARCEL_SEGMENT"));
         assert_eq!(count_arch(&back, "AECC_PARCEL"), count_arch(&doc, "AECC_PARCEL"));
         let (back_record_handle, back_record) = back.entities().find_map(|e| match e {
@@ -4163,7 +4163,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-parcel-drawn-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         assert_eq!(count_arch(&back, "AECC_PARCEL"), count_arch(&doc, "AECC_PARCEL"));
         assert_eq!(count_arch(&back, "AECC_PARCEL_SEGMENT"), 2);
         let ob = object(&back, container).unwrap();
@@ -4211,7 +4211,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-fl-edit-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let (container, members, _, _, _) = members_of(&mut back, s).unwrap();
         let t = object(&back, container).unwrap().topology().unwrap();
         assert_eq!(t.edges[0].iter().map(|v| (v.point.x, v.z, v.node, v.key)).collect::<Vec<_>>(), vec![(0.0, 10.0, 1, 0), (60.0, 12.0, 4, 2), (100.0, 9.0, 2, 0)]);
@@ -4244,7 +4244,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-parcels-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let container = arch(&back, s).typed_handles()[5].0;
         let topology = object(&back, Handle::new(container)).unwrap().topology().unwrap();
         let area = |run: &Vec<Vector2>| run.windows(2).map(|w| w[0].cross(&w[1])).sum::<f64>() / 2.0;
@@ -4276,7 +4276,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-parcel-faces-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         // One parcel over the four parts, listed once per face in the
         // container; its label sits at the mean elevation of its outline
         // (corners at 0, crossings 5.143 to 5.857: 22 / 8).
@@ -4334,7 +4334,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-parcel-meeting-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let records: Vec<(i32, i32, Vec<Vec<crate::types::Vector3>>)> = back
             .entities()
             .filter_map(|e| match e {
@@ -4377,7 +4377,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-lot-lines-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let container = arch(&back, s).typed_handles()[5].0;
         let topology = object(&back, Handle::new(container)).unwrap().topology().unwrap();
         // The rectangle got the four nodes the other lines meet it at.
@@ -4422,7 +4422,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-site-settings-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let read = super::site_settings(&back, s).unwrap();
         assert_eq!((read.flatten, read.elevation, read.tessellation, read.next_manual, read.next_auto), (true, 3.5, 0.25, 4, 22));
         let number = match back.get_entity(parcels[0]) {
@@ -4526,7 +4526,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-attached-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let a = super::lot_line_attachment(&back, first).unwrap();
         let b = super::lot_line_attachment(&back, second).unwrap();
         assert_eq!((a.key, a.index, a.angle), (1, 1.0, 0.0));

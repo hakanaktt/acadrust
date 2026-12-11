@@ -1598,7 +1598,7 @@ impl EntityType {
         }
         // Unknown records have no geometry for their XDATA to follow.
         if !matches!(self, EntityType::Unknown(_)) {
-            let _ = self.common_mut().extended_data.apply_transform(transform);
+            self.common_mut().extended_data.apply_transform(transform);
         }
         // Applying a semantic transform invalidates verbatim DWG provenance;
         // unknown entities have no editable geometry and keep their payload.

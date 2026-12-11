@@ -145,6 +145,21 @@ impl<T: TableEntry> Table<T> {
         self.entries.insert(name, entry);
     }
 
+    /// Add an entry the caller knows is absent; an entry of the same name
+    /// stays as it is.
+    pub(crate) fn add_missing(&mut self, entry: T) {
+        let name = normalize_name(entry.name());
+        self.entries.entry(name).or_insert(entry);
+    }
+
+    /// Add an entry after all the others, in place of any entry of the same
+    /// name.
+    pub(crate) fn add_last(&mut self, entry: T) {
+        let name = normalize_name(entry.name());
+        self.entries.shift_remove(&name);
+        self.entries.insert(name, entry);
+    }
+
     /// Add an entry while preserving existing entries with the same display
     /// name. This is needed for VPORT tables, where tiled model-space
     /// viewports can all be named "*Active".

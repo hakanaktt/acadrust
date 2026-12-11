@@ -267,8 +267,7 @@ pub fn add_valignment_station_label_group(
     if group.class_run.bits > group.class_run.bytes.len() * 8 {
         return Err(invalid("the class run's bit count exceeds its bytes"));
     }
-    if let Some(label) = group.labels.iter().find(|l| !l.overrides.is_empty() || !l.node.nested.is_empty()) {
-        let _ = label;
+    if group.labels.iter().any(|l| !l.overrides.is_empty() || !l.node.nested.is_empty()) {
         return Err(invalid("the station label group's labels carry overrides or nested labels — out of the recorded form"));
     }
     // A minor-station group points at its sibling station group — the
@@ -349,7 +348,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("rt_valign_station_{tag}_{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         back
     }
 
@@ -407,7 +406,7 @@ mod tests {
     #[test]
     fn a_minor_group_points_at_its_sibling_station_group() {
         let (mut doc, prof, style, view) = stage();
-        let _ = doc.layers.add(crate::tables::Layer::new("C-PROF-TICK"));
+        doc.layers.add(crate::tables::Layer::new("C-PROF-TICK")).unwrap();
         let station = StationLabelGroup::new(StationLabelGroupKind::Station);
         let sh = add_valignment_station_label_group(&mut doc, prof, style, view, None, &station).unwrap();
         let minor = StationLabelGroup::new(StationLabelGroupKind::MinorStation);

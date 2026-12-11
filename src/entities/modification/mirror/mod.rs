@@ -95,7 +95,7 @@ impl EntityType {
             // Carries its XDATA along itself.
             _ => return self.apply_transform(transform),
         }
-        let _ = self.common_mut().extended_data.apply_transform(transform);
+        self.common_mut().extended_data.apply_transform(transform);
         if super::transform::transform_invalidates_raw_record(self) {
             self.common_mut().raw_record = None;
         }

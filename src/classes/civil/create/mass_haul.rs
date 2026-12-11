@@ -738,7 +738,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-mass-haul-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let a = arch(&back, h).unwrap();
         assert_eq!(a.dxf_name, "AECC_MASSHAULLINE");
         assert_eq!(a.cpp_class_name, "AeccDbMassHaulLine");
@@ -1149,7 +1149,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-mass-haul-balance-{}.dwg", std::process::id()));
         crate::io::dwg::DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = crate::io::dwg::DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         assert_eq!(mass_haul_balance_points(&back, find_line(&back)), vec![(600.0, 12000.0)]);
     }
 

@@ -37,10 +37,10 @@ fn the_row_is_named_after_the_xref_in_this_drawing_not_its_file() {
 fn unknown_blocks_non_xrefs_and_repeats_are_refused() {
     let mut doc = doc_with_xref("X", "./x.dwg");
     let template = Layer::new("t");
-    let _ = doc.add_xref_layer("NOPE", "A", &template).unwrap_err();
-    let _ = doc.add_xref_layer("*Model_Space", "A", &template).unwrap_err();
+    doc.add_xref_layer("NOPE", "A", &template).unwrap_err();
+    doc.add_xref_layer("*Model_Space", "A", &template).unwrap_err();
     doc.add_xref_layer("X", "A", &template).unwrap();
-    let _ = doc.add_xref_layer("X", "A", &template).unwrap_err();
+    doc.add_xref_layer("X", "A", &template).unwrap_err();
 }
 
 #[test]

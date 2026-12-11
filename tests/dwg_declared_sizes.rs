@@ -359,7 +359,8 @@ fn ac21_header_min_compr_len_does_not_overflow() {
     for (i, byte) in decoded.into_iter().enumerate() {
         bad_bytes[rs_index(i)] = byte;
     }
-    let _ = DwgReader::from_stream(Cursor::new(bad_bytes)).read();
+    #[expect(clippy::let_underscore_must_use, reason = "only an overflow fails this test")]
+    let _: Result<_, _> = DwgReader::from_stream(Cursor::new(bad_bytes)).read();
 }
 
 #[test]

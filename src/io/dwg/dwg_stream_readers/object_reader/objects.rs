@@ -969,7 +969,7 @@ pub fn read_field(reader: &mut DwgMergedReader) -> FieldReadData {
     // the handle stream: the child fields first (recovered instead from object
     // owners, so skipped here), then the referenced objects.
     for _ in 0..num_childs {
-        let _ = reader.read_handle();
+        reader.read_handle();
     }
     let mut objects = Vec::with_capacity(num_objects.max(0) as usize);
     for _ in 0..num_objects {

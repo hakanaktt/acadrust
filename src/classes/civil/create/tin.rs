@@ -1547,7 +1547,7 @@ pub(super) mod tests {
         let path = std::env::temp_dir().join(format!("civil-tin-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let Some(crate::entities::EntityType::Extended(x)) = back.get_entity(h) else { panic!() };
         let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { panic!() };
         let tin = a.tin_surface().unwrap();
@@ -1575,7 +1575,7 @@ pub(super) mod tests {
         let path = std::env::temp_dir().join(format!("civil-tin-props-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let a = read(&back, h);
         assert_eq!(a.surface_name().as_deref(), Some("EG"));
         assert_eq!(a.decode().strings[3], "Existing ground");
@@ -1606,7 +1606,7 @@ pub(super) mod tests {
         let path = std::env::temp_dir().join(format!("civil-tin-new-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let style = default_style(&back).unwrap();
         let o = object(&back, Handle::new(style)).unwrap();
         assert_eq!(o.dxf_name, "AECC_SURFACE_STYLE");
@@ -1639,7 +1639,7 @@ pub(super) mod tests {
         let path = std::env::temp_dir().join(format!("civil-tin-defs-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let Some(crate::entities::EntityType::Extended(x)) = back.get_entity(h) else { panic!() };
         let crate::entities::ExtendedEntityData::Arch(r) = &x.data else { panic!() };
         let (read, auto) = r.tin_definitions().unwrap();
@@ -1724,7 +1724,7 @@ pub(super) mod tests {
         let path = std::env::temp_dir().join(format!("civil-tin-empty-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         for (handle, snapshot) in [(h, false), (hs, true)] {
             let Some(crate::entities::EntityType::Extended(x)) = back.get_entity(handle) else { panic!() };
             let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { panic!() };
@@ -1748,7 +1748,7 @@ pub(super) mod tests {
         let path = std::env::temp_dir().join(format!("civil-tin-{tag}-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let Some(crate::entities::EntityType::Extended(x)) = back.get_entity(h) else { panic!() };
         let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { panic!() };
         (a.tin_surface().unwrap(), a.tin_snapshot())

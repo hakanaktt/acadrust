@@ -1281,7 +1281,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-assembly-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let (_, name, asm) = read_assembly(&mut back, a).unwrap();
         let subs: Vec<u64> = asm.groups.iter().flatten().map(|n| n.subassembly).collect();
         assert_eq!((name.as_str(), asm.location, subs), ("ASM1", Vector3::new(20.0, -60.0, 0.0), vec![r.value(), l.value()]));
@@ -1331,7 +1331,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-chain-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         // Two groups: each starts at the baseline, the others hang from
         // earlier members in the order added.
         let (_, _, asm) = read_assembly(&mut back, a).unwrap();
@@ -1462,7 +1462,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-cells-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let after = cells_of(&back, r);
         assert_eq!(after.0, bits);
         assert_eq!(after.1, strings);

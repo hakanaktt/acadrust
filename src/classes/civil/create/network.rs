@@ -1638,7 +1638,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-networks-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let net = read_network(&back, n).unwrap();
         assert_eq!(net.name, "NW1");
         assert_eq!(net.structures, vec![s1.value(), s2.value()]);
@@ -1698,7 +1698,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-families-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         assert_eq!(arch_entity(&back, s).unwrap().structure_position(), Some(v(50.0, 0.0, 0.0)));
         assert_eq!(arch_entity(&back, t).unwrap().structure_position(), Some(v(100.0, 0.0, 0.0)));
         let pipe = arch_entity(&back, p).unwrap();
@@ -1728,7 +1728,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-pipe-sizes-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         // Both pipes share the size's definition, keyed by family and row.
         let defs = match back.named_objects_dictionary().and_then(|d| d.get(PART_DEFS)).and_then(|h| back.objects.get(&h)) {
             Some(ObjectType::Dictionary(d)) => d.clone(),
@@ -1899,7 +1899,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-part-slots-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let a = arch_entity(&back, s).unwrap();
         assert_eq!((a.decode().strings[6].as_str(), a.decode().strings[12].as_str(), a.decode().strings[13].as_str()), ("AeccNetworkPartDataField", "Reinforced Concrete", "Storm 2"));
         let a = arch_entity(&back, p2).unwrap();
@@ -2190,7 +2190,7 @@ mod tests {
             std::env::temp_dir().join(format!("civil-part-values-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         assert_eq!(
             arch_entity(&back, s1).unwrap().structure_position(),
             Some(v(15.0, 22.0, 3.0))
@@ -2280,7 +2280,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-pipe-slope-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let p = Handle::new(p.value());
         set_pipe_slope(&mut back, p, PipeSlope::Rise(0.02)).unwrap();
         let edited = bits_of(&back, p);
@@ -2359,7 +2359,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-pipe-size-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let p = Handle::new(p.value());
         set_pipe_part_size(&mut back, p, "12 inch Concrete Pipe").unwrap();
         let edited = snapshot(&back, p);

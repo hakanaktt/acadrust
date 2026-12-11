@@ -6050,8 +6050,8 @@ mod tests {
             &["shp", "shx", ""],
         );
         assert_eq!(found, Some(expected));
-        let _ = std::fs::remove_file(root.join("mini.shx"));
-        let _ = std::fs::remove_dir(root);
+        std::fs::remove_file(root.join("mini.shx")).unwrap();
+        std::fs::remove_dir(root).unwrap();
     }
 }
 

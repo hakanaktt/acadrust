@@ -1027,7 +1027,7 @@ mod tests {
             document.audit().issues
         );
         let before = document.clone();
-        let _ = document.audit();
+        document.audit();
         assert_eq!(document, before);
     }
 

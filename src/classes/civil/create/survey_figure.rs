@@ -2193,7 +2193,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-svfig-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let (f2, g2) = fig(&back);
         assert_eq!((f2.name.as_str(), f2.site.as_str()), ("NEWFIG", "Survey Site"));
         assert_eq!(g2, g);
@@ -2897,7 +2897,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-svfig-curved-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         assert_eq!(satellite_bits(&back, sat), before, "the satellite class body survives");
         let sat_obj = match back.objects.get(&sat) {
             Some(crate::objects::ObjectType::Arch(a)) => a.clone(),
@@ -3070,7 +3070,7 @@ mod tests {
             std::env::temp_dir().join(format!("civil-svfig-elev-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         assert_eq!(
             class_bits(&back, fig),
             class_before,
@@ -3294,7 +3294,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-svfig-del-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         assert_eq!(satellite_bits(&back, sat), sat_bits, "the satellite class body survives");
         assert_eq!(class_bits(&back, fig), class_bits_before, "the stale traverse survives");
         let graphic_after = back
@@ -3468,9 +3468,9 @@ mod tests {
         let mine = satellite_bits(&doc, sat);
         let theirs = satellite_bits(&app, sat);
         if std::env::var("DUMP_BITS").is_ok() && mine != theirs {
-            let _ = std::fs::create_dir_all("/tmp/opencode/svfigvtx/decode");
-            let _ = std::fs::write("/tmp/opencode/svfigvtx/decode/oneedit_mine_sat.txt", &mine);
-            let _ = std::fs::write("/tmp/opencode/svfigvtx/decode/oneedit_app_sat.txt", &theirs);
+            std::fs::create_dir_all("/tmp/opencode/svfigvtx/decode").unwrap();
+            std::fs::write("/tmp/opencode/svfigvtx/decode/oneedit_mine_sat.txt", &mine).unwrap();
+            std::fs::write("/tmp/opencode/svfigvtx/decode/oneedit_app_sat.txt", &theirs).unwrap();
         }
         assert_eq!(mine, theirs, "the satellite class body");
         // the figure's class stream: exact (the application keeps it too)
@@ -3485,9 +3485,9 @@ mod tests {
         let mine = graphic_bytes(&doc, fig);
         let theirs = graphic_bytes(&app, fig);
         if std::env::var("DUMP_BITS").is_ok() && mine != theirs {
-            let _ = std::fs::create_dir_all("/tmp/opencode/svfigvtx/decode");
-            let _ = std::fs::write("/tmp/opencode/svfigvtx/decode/oneedit_mine_gfx.bin", &mine);
-            let _ = std::fs::write("/tmp/opencode/svfigvtx/decode/oneedit_app_gfx.bin", &theirs);
+            std::fs::create_dir_all("/tmp/opencode/svfigvtx/decode").unwrap();
+            std::fs::write("/tmp/opencode/svfigvtx/decode/oneedit_mine_gfx.bin", &mine).unwrap();
+            std::fs::write("/tmp/opencode/svfigvtx/decode/oneedit_app_gfx.bin", &theirs).unwrap();
         }
         assert_eq!(mine, theirs, "the bbox graphic");
         let polylines = graphic_polylines(&mine);
@@ -3587,9 +3587,9 @@ mod tests {
         let mine = satellite_bits(&doc, sat);
         let theirs = satellite_bits(&app, sat);
         if std::env::var("DUMP_BITS").is_ok() && mine != theirs {
-            let _ = std::fs::create_dir_all("/tmp/opencode/svfigvtx/decode");
-            let _ = std::fs::write("/tmp/opencode/svfigvtx/decode/del_mine_sat.txt", &mine);
-            let _ = std::fs::write("/tmp/opencode/svfigvtx/decode/del_app_sat.txt", &theirs);
+            std::fs::create_dir_all("/tmp/opencode/svfigvtx/decode").unwrap();
+            std::fs::write("/tmp/opencode/svfigvtx/decode/del_mine_sat.txt", &mine).unwrap();
+            std::fs::write("/tmp/opencode/svfigvtx/decode/del_app_sat.txt", &theirs).unwrap();
         }
         assert_eq!(mine, theirs, "the satellite class body");
         assert_eq!(
@@ -3600,9 +3600,9 @@ mod tests {
         let mine = graphic_bytes(&doc, fig);
         let theirs = graphic_bytes(&app, fig);
         if std::env::var("DUMP_BITS").is_ok() && mine != theirs {
-            let _ = std::fs::create_dir_all("/tmp/opencode/svfigvtx/decode");
-            let _ = std::fs::write("/tmp/opencode/svfigvtx/decode/del_mine_gfx.bin", &mine);
-            let _ = std::fs::write("/tmp/opencode/svfigvtx/decode/del_app_gfx.bin", &theirs);
+            std::fs::create_dir_all("/tmp/opencode/svfigvtx/decode").unwrap();
+            std::fs::write("/tmp/opencode/svfigvtx/decode/del_mine_gfx.bin", &mine).unwrap();
+            std::fs::write("/tmp/opencode/svfigvtx/decode/del_app_gfx.bin", &theirs).unwrap();
         }
         assert_eq!(mine, theirs, "the bbox graphic");
         // the value read: the remaining PIs equal the application's own,
@@ -3668,7 +3668,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-svfig-del-cap-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         assert_eq!(satellite_bits(&back, sat), sat_bits, "the satellite class body survives");
         assert_eq!(class_bits(&back, fig), class_bits_before, "the stale traverse survives");
         assert_eq!(graphic_bytes(&back, fig), graphic_before, "the bbox graphic survives");

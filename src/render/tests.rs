@@ -1318,7 +1318,7 @@ fn text_style_defaults_are_applied_to_strokes() {
     let slanted_bounds = bounds(slanted_handle);
     assert!((slanted_bounds.1 - 54.0).abs() < 1e-6);
 
-    let _ = std::fs::remove_dir_all(dir);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -1355,7 +1355,7 @@ fn formatted_mtext_uses_font_advances_between_color_runs() {
     assert!((starts[1] - 8.0).abs() < 1e-6, "starts={starts:?}");
     assert!((starts[2] - 16.0).abs() < 1e-6, "starts={starts:?}");
 
-    let _ = std::fs::remove_dir_all(dir);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -1382,7 +1382,7 @@ fn standalone_attdef_draws_the_tag_instead_of_default_value() {
     assert!(scene.fallbacks.is_empty());
     assert!(scene.skipped.is_empty(), "{:?}", scene.skipped);
     assert_eq!(scene.strokes.len(), 4);
-    let _ = std::fs::remove_dir_all(dir);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -3717,7 +3717,7 @@ fn a_bmp_image_keeps_its_pixel_and_its_frame() {
         .iter()
         .any(|entry| entry.reason.contains("was not found")));
     assert!(!missing_scene.strokes.is_empty());
-    let _ = std::fs::remove_dir_all(dir);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -3761,7 +3761,7 @@ trailer << /Root 1 0 R >>\n",
         .expect("pdf line");
     assert!((line.points[0].x - 15.0).abs() < 1e-4 && (line.points[0].y - 16.0).abs() < 1e-4);
     assert!((line.points[1].x - 45.0).abs() < 1e-4 && (line.points[1].y - 16.0).abs() < 1e-4);
-    let _ = std::fs::remove_dir_all(dir);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -3824,7 +3824,7 @@ fn dwf_line_is_placed_at_the_underlay_insertion() {
         .expect("dwf line");
     assert!((line.points[0].x - 11.0).abs() < 1e-6 && (line.points[0].y - 22.0).abs() < 1e-6);
     assert!((line.points[1].x - 14.0).abs() < 1e-6 && (line.points[1].y - 22.0).abs() < 1e-6);
-    let _ = std::fs::remove_dir_all(dir);
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

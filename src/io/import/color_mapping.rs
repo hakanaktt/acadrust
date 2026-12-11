@@ -59,8 +59,7 @@ pub fn create_material_layer(
     if doc.layers.get(&layer_name).is_none() {
         let mut layer = Layer::with_color(&layer_name, color);
         layer.set_handle(doc.allocate_handle());
-        // Ignore error if layer already exists (race with case-insensitive check)
-        let _ = doc.layers.add(layer);
+        doc.layers.add_missing(layer);
     }
 
     layer_name

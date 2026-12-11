@@ -358,11 +358,12 @@ fn finished_report(out_dir: &Path, name: &str, options: &GlbOptions) -> Option<V
 }
 
 /// Runs one drawing in a child process, with a time limit.
+#[expect(clippy::let_underscore_must_use, reason = "a worker already gone, or a report file not written, still leaves the report returned")]
 fn convert_in_child(args: &Args, input: &Path, out_dir: &Path, name: &str) -> Value {
     let report_path = out_dir.join(format!("{name}.report.json"));
     let glb_path = out_dir.join(format!("{name}.glb"));
-    let _ = std::fs::remove_file(&report_path);
-    let _ = std::fs::remove_file(&glb_path);
+    std::fs::remove_file(&report_path).unwrap();
+    std::fs::remove_file(&glb_path).unwrap();
     if let Err(error) = std::fs::create_dir_all(out_dir) {
         return report_json(
             input,
@@ -414,28 +415,28 @@ fn convert_in_child(args: &Args, input: &Path, out_dir: &Path, name: &str) -> Va
         match child.try_wait() {
             Ok(Some(status)) => break Some(status),
             Ok(None) if started.elapsed() >= args.timeout => {
-                let _ = child.kill();
-                let _ = child.wait();
+                let _: std::io::Result<()> = child.kill();
+                let _: std::io::Result<std::process::ExitStatus> = child.wait();
                 break None;
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
             Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
+                let _: std::io::Result<()> = child.kill();
+                let _: std::io::Result<std::process::ExitStatus> = child.wait();
                 let report = report_json(
                     input,
                     None,
                     "failed",
                     &format!("worker wait failed: {error}"),
                 );
-                let _ = write_report(out_dir, name, &report);
+                let _: std::io::Result<()> = write_report(out_dir, name, &report);
                 return report;
             }
         }
     };
     let report = match exit {
         None => {
-            let _ = std::fs::remove_file(&glb_path);
+            std::fs::remove_file(&glb_path).unwrap();
             report_json(
                 input,
                 None,
@@ -456,7 +457,7 @@ fn convert_in_child(args: &Args, input: &Path, out_dir: &Path, name: &str) -> Va
             ),
         },
     };
-    let _ = write_report(out_dir, name, &report);
+    let _: std::io::Result<()> = write_report(out_dir, name, &report);
     report
 }
 

@@ -1022,7 +1022,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("sw_ctx_{tag}_{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         back
     }
 
@@ -1176,7 +1176,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("sw_ctx_v1_{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let ctx = stormwater_model_context(&back, pond).expect("dictionary missing");
         assert_eq!(ctx.extension_dictionary, xdict);
         assert!(ctx.components.is_empty());

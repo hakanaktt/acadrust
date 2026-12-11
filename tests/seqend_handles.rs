@@ -181,7 +181,7 @@ fn the_document_written_keeps_the_seqend_handle_it_was_given() -> Res {
     if let Some(EntityType::Insert(i)) = doc.get_entity_mut(third) {
         i.attributes[0].common.handle = taken;
     }
-    let _ = dwg(&doc)?;
+    dwg(&doc)?;
     assert_eq!(seqend_of(&doc, pasted), Some(taken));
     Ok(())
 }

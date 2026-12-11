@@ -840,7 +840,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-corridor-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let a = arch(&back, c).unwrap();
         let refs: Vec<u64> = a.typed_handles().iter().map(|r| r.0).collect();
         assert_eq!(refs, vec![0, style, code_set.value(), 0, al.value(), p.value(), asm.value(), sub.value(), 0]);
@@ -881,7 +881,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-corridor-def-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         assert_eq!(arch(&back, c).unwrap().corridor_definition(), Some(def));
     }
 
@@ -912,7 +912,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-corridor-surfaces-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         // Codes come back in name order, polygons closed.
         def.surfaces.iter_mut().for_each(|s| s.link_codes.reverse());
         def.boundaries[1].corners.push(corner(10.0, 0.0));
@@ -942,7 +942,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-corridor-lock-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         assert_eq!(arch(&back, c).unwrap().corridor_definition(), Some(def));
         // The alignment holds an anchor at each region end besides its
         // profile's.
@@ -963,7 +963,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-corridor-bare-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let read = arch(&back, h).unwrap().corridor_definition().unwrap();
         assert_eq!((read.name.as_str(), read.baselines.len()), ("C1", 0));
         assert_ne!(arch(&back, h).unwrap().typed_handles()[2].0, 0);
@@ -1079,7 +1079,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-corridor-set-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         assert_eq!(arch(&back, c).unwrap().corridor_definition(), Some(def));
     }
 

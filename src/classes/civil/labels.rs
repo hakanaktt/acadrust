@@ -2048,7 +2048,7 @@ const STATION_CAPTURES: &[StationCapture] = &[
             let path = std::env::temp_dir().join(format!("rt_station_pin_{:?}_{}.dwg", kind, std::process::id()));
             DwgWriter::write_to_file(&path, &doc).unwrap();
             let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-            let _ = std::fs::remove_file(&path);
+            std::fs::remove_file(&path).unwrap();
             let written = back
                 .entities()
                 .find_map(|e| match e {
