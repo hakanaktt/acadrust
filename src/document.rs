@@ -5589,6 +5589,52 @@ impl CadDocument {
             .map(|record| record.handle)
     }
 
+    /// Create the first (or a further) evaluated anonymous block `*U<n>` of a
+    /// dynamic block, as AutoCAD does when a reference naming the dynamic
+    /// block itself is evaluated: an anonymous block record carrying the
+    /// `AcDbBlockRepBTag` extended data that points back at `definition`.
+    /// Returns the new record's handle.
+    ///
+    /// The record starts empty; its geometry is up to the caller.
+    pub fn create_evaluated_block(&mut self, definition: Handle) -> Result<Handle> {
+        if !self.is_dynamic_block(definition) {
+            return Err("Expected a dynamic block definition".into());
+        }
+        let next = self
+            .block_records
+            .iter()
+            .filter_map(|b| b.name.strip_prefix("*U")?.parse::<u64>().ok())
+            .max()
+            .map_or(1, |n| n + 1);
+        let tag = match self.app_ids.get("AcDbBlockRepBTag") {
+            Some(app) => app.handle,
+            None => {
+                let mut app = AppId::new("AcDbBlockRepBTag");
+                app.set_handle(self.allocate_handle());
+                let handle = app.handle;
+                self.app_ids.add(app)?;
+                handle
+            }
+        };
+        let mut record = BlockRecord::new(format!("*U{next}"));
+        record.handle = self.allocate_handle();
+        record.block_entity_handle = self.allocate_handle();
+        record.block_end_handle = self.allocate_handle();
+        record.flags.anonymous = true;
+        let handle = record.handle;
+        self.block_records.add(record)?;
+        let wide = self.dwg_source_version.unwrap_or(self.version) >= DxfVersion::AC1021;
+        let payload = crate::io::dwg::eed_codec::encode_values_with_encoding(
+            wide,
+            &[XDataValue::Integer16(1), XDataValue::Handle(definition)],
+            encoding_rs::WINDOWS_1252.into(),
+            30,
+            |_| 0,
+        );
+        self.eed_by_handle.insert(handle, vec![(tag.value(), payload)]);
+        Ok(handle)
+    }
+
     pub fn copy_evaluated_block_metadata(&mut self, source: Handle, target: Handle) -> Result<()> {
         for handle in [source, target] {
             if !self
