@@ -52,6 +52,21 @@ fn split_proxy_text_data(binary: &[u8], text_data_bits: u32) -> (&[u8], &[u8]) {
     binary.split_at(binary.len() - text_len)
 }
 
+/// The (data, string stream) of a binary proxy: the string stream's own
+/// `311` chunks when the record has them (AutoCAD from R2010), otherwise
+/// the tail of the data, where earlier acadrust versions wrote it.
+fn proxy_streams<'b>(
+    data: &'b [u8],
+    text: &'b [u8],
+    text_data_bits: u32,
+) -> (&'b [u8], &'b [u8]) {
+    if text.is_empty() {
+        split_proxy_text_data(data, text_data_bits)
+    } else {
+        (data, text)
+    }
+}
+
 /// Whether the group after a proxy's `70` (original data format DXF) opens
 /// the binary layout rather than the record's own DXF groups: the next
 /// record (`0`), a graphics or data size (`92`/`160`, `93`/`161`,
@@ -12272,6 +12287,9 @@ impl<'a> SectionReader<'a> {
         let mut group = String::new();
         let mut owner_seen = false;
         let mut binary = Vec::new();
+        // From R2010 AutoCAD writes the string stream in its own `311` chunks
+        // after `162`, ahead of the data (`161` + `310`).
+        let mut text_binary = Vec::new();
         let mut object_data_bits = 0u32;
         let mut text_data_bits = 0u32;
         // After `70 1` (original data format DXF) AutoCAD writes the object's
@@ -12337,13 +12355,14 @@ impl<'a> SectionReader<'a> {
                     text_data_bits = pair.as_int().unwrap_or(0).max(0) as u32;
                 }
                 310 => append_hex_bytes(&mut binary, &pair.value_string),
+                311 => append_hex_bytes(&mut text_binary, &pair.value_string),
                 _ => {}
             }
             if group == "}" {
                 group.clear();
             }
         }
-        let (data, text) = split_proxy_text_data(&binary, text_data_bits);
+        let (data, text) = proxy_streams(&binary, &text_binary, text_data_bits);
         object.payload = crate::objects::ProxyPayload::from_bits(data, object_data_bits);
         object.text_payload = crate::objects::ProxyPayload::from_bits(text, text_data_bits);
         if object.dwg_version == 0 && object.maintenance_version == 0 {
@@ -15280,6 +15299,9 @@ impl<'a> SectionReader<'a> {
         let mut text_data_bits = 0u32;
         let mut proxy_data = Vec::new();
         let mut object_data = Vec::new();
+        // R2010+ string stream: `311` chunks after `162`, ahead of the data.
+        let mut text_data = Vec::new();
+        let mut reading_text_data = false;
         let mut object_ids = Vec::new();
         let mut reading_object_data = false;
         let mut subclass = String::new();
@@ -15320,17 +15342,21 @@ impl<'a> SectionReader<'a> {
                 92 | 160 => {
                     proxy_data_size = pair.as_int().unwrap_or(0).max(0) as usize;
                     reading_object_data = false;
+                    reading_text_data = false;
                 }
                 // R2007+ string-stream size in bits: 96 in R2007, 162 from R2010.
                 96 | 162 => {
                     text_data_bits = pair.as_int().unwrap_or(0).max(0) as u32;
                     reading_object_data = true;
+                    reading_text_data = true;
                 }
                 // Data size in bits: 93 up to R2007, 161 (64-bit) from R2010.
                 93 | 161 => {
                     object_data_bits = pair.as_int().unwrap_or(0).max(0) as u32;
                     reading_object_data = true;
+                    reading_text_data = false;
                 }
+                311 if reading_text_data => append_hex_bytes(&mut text_data, &pair.value_string),
                 310..=319 => {
                     if reading_object_data
                         || (proxy_data_size > 0 && proxy_data.len() >= proxy_data_size)
@@ -15370,7 +15396,7 @@ impl<'a> SectionReader<'a> {
         } else {
             version = (maintenance_version << 16) | (dwg_version & 0xffff);
         }
-        let (data, text) = split_proxy_text_data(&object_data, text_data_bits);
+        let (data, text) = proxy_streams(&object_data, &text_data, text_data_bits);
         let payload = crate::objects::ProxyPayload::from_bits(data, object_data_bits);
         let text_payload = crate::objects::ProxyPayload::from_bits(text, text_data_bits);
         if let Some(envelope) =

@@ -249,3 +249,43 @@ fn autocad_proxy_layout_survives_a_dxf_round_trip() {
         "object"
     );
 }
+
+#[test]
+fn string_stream_appended_to_the_data_is_still_read() {
+    // DXF written by acadrust before #1148: no `311`, the string stream
+    // follows the data in the `310` chunks.
+    let source = String::from_utf8(dxf()).unwrap().replace(
+        &format!("311\n{TEXT}\n161\n{DATA_BITS}\n310\n{DATA}\n"),
+        &format!("161\n{DATA_BITS}\n310\n{DATA}{TEXT}\n"),
+    );
+    assert!(!source.contains("311\n"), "fixture");
+    let document = read(source.into_bytes());
+    let entity = document
+        .entities()
+        .find_map(|entity| match entity {
+            EntityType::Extended(extended) => match &extended.data {
+                ExtendedEntityData::Proxy(proxy) => Some(proxy.clone()),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("proxy entity read");
+    assert_eq!(
+        streams(&entity.payload, &entity.text_payload),
+        expected(),
+        "entity"
+    );
+    let object = document
+        .objects
+        .values()
+        .find_map(|object| match object {
+            ObjectType::ProxyObject(proxy) => Some(proxy.clone()),
+            _ => None,
+        })
+        .expect("proxy object read");
+    assert_eq!(
+        streams(&object.payload, &object.text_payload),
+        expected(),
+        "object"
+    );
+}
