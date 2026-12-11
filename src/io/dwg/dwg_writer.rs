@@ -1071,6 +1071,16 @@ fn prepare_plot_style_name_dictionary(document: &mut std::borrow::Cow<'_, CadDoc
         .insert(handle, ObjectType::DictionaryWithDefault(promoted));
 }
 
+/// XDATA names an application; AutoCAD writes its APPID record itself. A
+/// document built in memory may name one with no record, and the writer
+/// would drop that XDATA, so the record goes into the copy written.
+pub(crate) fn prepare_xdata_apps(document: &mut std::borrow::Cow<'_, CadDocument>) {
+    let missing = document.unregistered_xdata_apps();
+    if !missing.is_empty() {
+        document.to_mut().register_apps(missing);
+    }
+}
+
 /// Re-key symbol-table entries that were renamed in place.
 ///
 /// Tables key entries by the name captured at insertion, so a caller that
@@ -1083,16 +1093,6 @@ fn prepare_plot_style_name_dictionary(document: &mut std::borrow::Cow<'_, CadDoc
 /// Shared with the DXF writer: the stale key desyncs the same name lookups
 /// there, leaving entities pointing at a layer name the LAYER table no longer
 /// defines.
-/// XDATA names an application; AutoCAD writes its APPID record itself. A
-/// document built in memory may name one with no record, and the writer
-/// would drop that XDATA, so the record goes into the copy written.
-pub(crate) fn prepare_xdata_apps(document: &mut std::borrow::Cow<'_, CadDocument>) {
-    let missing = document.unregistered_xdata_apps();
-    if !missing.is_empty() {
-        document.to_mut().register_apps(missing);
-    }
-}
-
 pub(crate) fn prepare_table_keys(document: &mut std::borrow::Cow<'_, CadDocument>) {
     if !document.has_stale_table_keys() {
         return;
