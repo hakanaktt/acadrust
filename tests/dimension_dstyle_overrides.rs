@@ -84,7 +84,11 @@ fn dstyle_dimscale_override_scales_text_and_arrows() {
 fn dstyle_dimlfac_and_dimdec_overrides_change_the_figure() {
     let mut doc = doc_with_style();
     let plain = doc.explode_entity(&dimension(&[]));
-    assert!(text_of(&plain).1.ends_with("10.00"), "{}", text_of(&plain).1);
+    assert!(
+        text_of(&plain).1.ends_with("10.00"),
+        "{}",
+        text_of(&plain).1
+    );
     let over = doc.explode_entity(&dimension(&[
         (144, XDataValue::Real(1000.0)),
         (271, XDataValue::Integer16(0)),
