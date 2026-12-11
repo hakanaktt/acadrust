@@ -4127,6 +4127,122 @@ impl CadDocument {
         Ok(layout_handle)
     }
 
+    /// Delete a paper space layout (a tab), with its viewports and everything drawn on it.
+    ///
+    /// Removes the entities the layout's block record holds, the layout's entry in the
+    /// `ACAD_LAYOUT` dictionary, the `Layout` object and its `*Paper_Space` block record. The
+    /// remaining paper space tabs are renumbered from 1 in their existing order, and the
+    /// header's paper space block is pointed at a tab that is still there. The name is matched
+    /// without regard to case.
+    ///
+    /// Refused: the Model layout, a name that is not a layout, and the drawing's last paper
+    /// space layout (a drawing keeps one).
+    ///
+    /// Returns the number of entities removed, viewports included.
+    pub fn remove_layout(&mut self, name: &str) -> Result<usize> {
+        let (layout_handle, record_handle) = self
+            .objects
+            .iter()
+            .find_map(|(h, o)| match o {
+                ObjectType::Layout(l) if l.name.eq_ignore_ascii_case(name) => {
+                    Some((*h, l.block_record))
+                }
+                _ => None,
+            })
+            .ok_or_else(|| crate::error::DxfError::Custom(format!("No layout named '{name}'")))?;
+        let model_record = self
+            .block_records
+            .iter()
+            .find(|r| r.is_model_space())
+            .map(|r| r.handle);
+        if Some(record_handle) == model_record || name.eq_ignore_ascii_case("Model") {
+            return Err(crate::error::DxfError::Custom(
+                "The Model layout cannot be removed".to_string(),
+            ));
+        }
+        let paper_layouts = self
+            .objects
+            .values()
+            .filter(|o| matches!(o, ObjectType::Layout(l) if Some(l.block_record) != model_record && !l.name.eq_ignore_ascii_case("Model")))
+            .count();
+        if paper_layouts <= 1 {
+            return Err(crate::error::DxfError::Custom(format!(
+                "'{name}' is the last paper space layout, and a drawing keeps one"
+            )));
+        }
+
+        let mut doomed: Vec<Handle> = self
+            .block_records
+            .iter()
+            .find(|r| r.handle == record_handle)
+            .map(|r| r.entity_handles.clone())
+            .unwrap_or_default();
+        doomed.extend(
+            self.entities
+                .iter()
+                .filter(|e| e.common().owner_handle == record_handle)
+                .map(|e| e.common().handle),
+        );
+        doomed.sort();
+        doomed.dedup();
+        let mut removed = 0;
+        for handle in doomed {
+            if self.remove_entity(handle).is_some() {
+                removed += 1;
+            }
+        }
+
+        if let Some(ObjectType::Dictionary(dict)) =
+            self.objects.get_mut(&self.header.acad_layout_dict_handle)
+        {
+            let keys: Vec<String> = dict
+                .entries
+                .iter()
+                .filter(|(k, h)| *h == layout_handle || k.eq_ignore_ascii_case(name))
+                .map(|(k, _)| k.clone())
+                .collect();
+            for key in keys {
+                dict.remove(&key);
+            }
+        }
+        self.objects.remove(&layout_handle);
+        self.reactors_by_handle.remove(&layout_handle);
+        let record_name = self
+            .block_records
+            .iter()
+            .find(|r| r.handle == record_handle)
+            .map(|r| r.name.clone());
+        if let Some(record_name) = record_name {
+            self.block_records.remove(&record_name);
+        }
+
+        let mut rest: Vec<(i16, Handle, Handle)> = self
+            .objects
+            .iter()
+            .filter_map(|(h, o)| match o {
+                ObjectType::Layout(l)
+                    if Some(l.block_record) != model_record
+                        && !l.name.eq_ignore_ascii_case("Model") =>
+                {
+                    Some((l.tab_order, *h, l.block_record))
+                }
+                _ => None,
+            })
+            .collect();
+        rest.sort();
+        if self.header.paper_space_block_handle == record_handle {
+            if let Some((_, _, record)) = rest.first() {
+                self.header.paper_space_block_handle = *record;
+            }
+        }
+        for (n, (_, handle, _)) in rest.iter().enumerate() {
+            if let Some(ObjectType::Layout(layout)) = self.objects.get_mut(handle) {
+                layout.tab_order = (n + 1) as i16;
+            }
+        }
+        Ok(removed)
+    }
+
     pub fn ensure_model_layout(&mut self) {
         self.ensure_layout_dictionary_registration();
         // Layouts name their record; a record left without the back link
