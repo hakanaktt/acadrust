@@ -254,16 +254,16 @@ pub(super) fn default_style(doc: &CadDocument) -> Option<u64> {
 
 /// First text id given to a written companion (kept apart from the other
 /// writers' ids).
-const FIRST_COMPANION_TAG: u32 = 0x8003_0001;
+pub(super) const FIRST_COMPANION_TAG: u32 = 0x8003_0001;
 
 /// The default feature style of the siteless alignments.
-fn companion_node(doc: &CadDocument) -> Option<Handle> {
+pub(super) fn companion_node(doc: &CadDocument) -> Option<Handle> {
     let node = read_node(doc, root_node(doc, KEY_SITELESS)?)?;
     node.children.iter().find(|c| c.0 == KEY_DEFAULT_FEATURE).map(|c| Handle::new(c.1))
 }
 
 /// A 32-digit hexadecimal name, unique per call.
-fn new_name(seed: u64) -> String {
+pub(super) fn new_name(seed: u64) -> String {
     use std::hash::{BuildHasher, Hasher};
     let now = web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let half = |salt: u64| {
