@@ -78,8 +78,8 @@ pub use bands::{BandKind, BandStagger, ProfileViewBand};
 pub use sample_lines::{add_sample_line, add_sample_line_through, add_sample_line_group, add_sections, set_sample_line_stations, SampleLineUpdate};
 pub use parcel_segment_label::add_parcel_segment_label;
 pub use mass_haul::{
-    add_mass_haul_line, balance_display_curve, curve_interpolation, free_haul_shifted,
-    min_line_crossing, zero_crossing, INTERNAL_VOLUME_STEP,
+    add_mass_haul_line, balance_display_curve, curve_interpolation, free_haul_shifted, mass_haul_balance_points,
+    min_line_crossing, set_mass_haul_balance_points, zero_crossing, INTERNAL_VOLUME_STEP,
 };
 pub use survey_figure::{
     add_survey_figure, add_survey_figure_curved, delete_survey_figure_point,
