@@ -16,7 +16,7 @@ use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
 use crate::io::dwg::dwg_reference_type::DwgReferenceType;
 use crate::io::dwg::dwg_stream_writers::DwgMergedWriter;
-use crate::types::{Color, Handle, Vector2};
+use crate::types::{Color, DxfVersion, Handle, Vector2};
 use crate::CadDocument;
 
 /// Style tree key of the profile view style collection.
@@ -1279,6 +1279,95 @@ pub fn set_profile_view_name(doc: &mut CadDocument, view: Handle, name: &str) ->
     Ok(())
 }
 
+/// Sets an existing profile view style's vertical exaggeration, the
+/// application's style edit (the style content editor's
+/// `GraphStyle.VerticalExaggeration`), captured against Civil 3D 2027:
+/// the style record's exaggeration setting is the edit, and every view
+/// on the style whose stored vertical scale is the style's old
+/// exaggeration — a scale the view has not set by hand — is re-saved
+/// with the new one, the way the application's own save carried the
+/// edit into its view. The record's other settings keys stand (the
+/// application's save additionally re-orders its settings keys, its
+/// save form, which this writer does not claim; the views' other
+/// contents, per-save churn included, stand).
+///
+/// The style must read as a profile view style this crate writes (its
+/// settings keys, the exaggeration among them a stored number), and
+/// every view on the style must be one this crate writes. All the
+/// records qualify before anything is written.
+pub fn set_profile_view_style_vertical_exaggeration(doc: &mut CadDocument, style: Handle, exaggeration: f64) -> Result<(), DxfError> {
+    let refused = || invalid("not a profile view style this crate writes");
+    // A view's stored vertical scale reads only when positive, so a zero
+    // or negative value would leave every following view unreadable.
+    if !exaggeration.is_finite() || exaggeration <= 0.0 {
+        return Err(invalid("a vertical exaggeration is a finite positive number"));
+    }
+    let o = object(doc, style).ok_or_else(refused)?.clone();
+    if o.dxf_name != "AECC_PROFILE_VIEW_STYLE" {
+        return Err(refused());
+    }
+    let (data, start, end) = o.main_stream().ok_or_else(refused)?;
+    let keys = crate::classes::civil::style::spans(data, start, end).ok_or_else(refused)?.keys;
+    let Some((_, old, vs, ve)) = keys.into_iter().find(|k| k.0 == KEY_EXAGGERATION && matches!(k.1, KeyValue::Double(_))) else {
+        return Err(invalid("the style's settings do not read as this crate writes them"));
+    };
+    let KeyValue::Double(old) = old else { unreachable!() };
+    // The views on the style: their bands tables and frames read, and
+    // each holds its scale where the frame stores it.
+    let mut on_style = Vec::new();
+    for h in doc.entities().filter_map(|e| match e {
+        EntityType::Extended(x) => match &x.data {
+            ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PROFILE_VIEW" => Some(x.common.handle),
+            _ => None,
+        },
+        _ => None,
+    }).collect::<Vec<_>>() {
+        let refused = || invalid("a view on the style is not a profile view this crate writes");
+        let a = super::network::arch_entity(doc, h).filter(|a| a.dxf_name == "AECC_PROFILE_VIEW").ok_or_else(refused)?;
+        let (data, start, end) = a.main_stream().ok_or_else(refused)?;
+        let refs = a.typed_handles();
+        let rows = super::super::profile::view_band_rows(data, start, end, &refs).ok_or_else(refused)?;
+        // The style: the view's third reference after its label groups.
+        if refs.get(rows.len() + 2).map(|r| r.0) != Some(style.value()) {
+            continue;
+        }
+        let (scale, at, to) = super::super::profile::view_vertical_scale_span(data, start, end).ok_or_else(refused)?;
+        if scale == old {
+            let bits: Vec<bool> = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
+            let dxf = a.dxf_name.clone();
+            let strings = a.decode().strings;
+            let common = doc.get_entity(h).ok_or_else(refused)?.common().clone();
+            on_style.push((h, bits, at - start, to - start, dxf, strings, common, refs));
+        }
+    }
+    // The style record: its raw bits with the exaggeration re-encoded in
+    // place (the record's own words, CRC-free bit surgery; a zero-change
+    // update is the identity).
+    let raw = o.raw_dwg_data.as_deref().ok_or_else(refused)?;
+    let mut bits: Vec<bool> = (0..raw.len() * 8).map(|p| raw[p / 8] >> (7 - p % 8) & 1 == 1).collect();
+    let version = o.raw_dwg_version.unwrap_or(DxfVersion::AC1032);
+    let mut w = crate::io::dwg::dwg_stream_writers::bit_writer::DwgBitWriter::new(crate::io::dwg::dwg_version::DwgVersion::from_dxf_version(version).unwrap_or(crate::io::dwg::dwg_version::DwgVersion::AC15), version);
+    w.write_bit_double(exaggeration);
+    let n = w.position_in_bits() as usize;
+    let fresh: Vec<bool> = w.into_bytes().iter().flat_map(|b| (0..8).rev().map(move |i| b >> i & 1 == 1)).take(n).collect();
+    bits.splice(vs..ve, fresh);
+    let mut patched = vec![0u8; (bits.len() + 7) / 8];
+    for (i, b) in bits.iter().enumerate() {
+        patched[i / 8] |= u8::from(*b) << (7 - i % 8);
+    }
+    let mut styled = o;
+    styled.raw_dwg_data = Some(patched);
+    doc.objects.insert(style, crate::objects::ObjectType::Arch(styled));
+    for (h, bits, at, to, dxf, strings, common, refs) in on_style {
+        put_entity(doc, &dxf, common, |w| {
+            bits[..at].iter().for_each(|b| w.write_bit(*b));
+            w.write_bit_double(exaggeration);
+            bits[to..].iter().for_each(|b| w.write_bit(*b));
+        }, Body { refs: refs.into_iter().map(super::network::typed).collect(), strings })?;
+    }
+    Ok(())
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -1792,6 +1881,112 @@ mod tests {
                 assert_eq!(row, &before[id], "stage_b untouched row {id}");
             }
         }
+    }
+
+    /// The style content edit: a zero-change update re-encodes the
+    /// style's and its views' records bit for bit, and the edit carries
+    /// the value into the style's settings and every view on the style
+    /// whose scale followed it; the views not on the style stand.
+    #[test]
+    fn the_style_exaggeration_edit_carries_its_value() {
+        let v = Vector2::new;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let al = crate::classes::civil::add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(100.0, 0.0)], None).unwrap();
+        crate::classes::civil::add_profile(&mut doc, al, "P1", &[v(0.0, 10.0), v(50.0, 20.0), v(100.0, 15.0)], &[0.0], None).unwrap();
+        let style = add_profile_view_style(&mut doc, "VS10", 10.0).unwrap();
+        let other = add_profile_view_style(&mut doc, "VS20", 20.0).unwrap();
+        let first = add_profile_view_with_style(&mut doc, al, "PV1", v(0.0, -100.0), Some(style), None, None, None).unwrap();
+        let second = add_profile_view_with_style(&mut doc, al, "PV2", v(50.0, -300.0), Some(style), None, None, None).unwrap();
+        let aside = add_profile_view_with_style(&mut doc, al, "PV3", v(100.0, -500.0), Some(other), None, None, None).unwrap();
+        // Zero change: the records return.
+        let before = (record_obj(&doc, style), record(&doc, first), record(&doc, second));
+        set_profile_view_style_vertical_exaggeration(&mut doc, style, 10.0).unwrap();
+        assert_eq!(record_obj(&doc, style), before.0, "the style's bits returned");
+        assert_eq!(record(&doc, first), before.1, "the view's bits returned");
+        assert_eq!(record(&doc, second), before.2, "the second view's bits returned");
+        let back = round_trip(&doc, "exag-zero");
+        assert_eq!(record_obj(&back, style), before.0, "the roundtrip keeps the style");
+        assert_eq!(record(&back, first), before.1, "the roundtrip keeps the view");
+        // The edit: the settings read the new value, the rest stands;
+        // both views on the style follow, the view on the other does not.
+        let settings = object(&doc, style).unwrap().profile_view_style_settings().unwrap();
+        set_profile_view_style_vertical_exaggeration(&mut doc, style, 5.0).unwrap();
+        let after = object(&doc, style).unwrap().profile_view_style_settings().unwrap();
+        assert_eq!(after.vertical_exaggeration, 5.0, "the style's settings");
+        assert_eq!(ProfileViewStyleSettings { vertical_exaggeration: 5.0, ..settings.clone() }, after, "the style's other settings stand");
+        assert_eq!(entity(&doc, first).profile_view_frame().unwrap().vertical_scale, 5.0, "the view follows");
+        assert_eq!(entity(&doc, second).profile_view_frame().unwrap().vertical_scale, 5.0, "the second view follows");
+        assert_eq!(entity(&doc, aside).profile_view_frame().unwrap().vertical_scale, 20.0, "the view on the other style stands");
+        let back = round_trip(&doc, "exag");
+        assert_eq!(object(&back, style).unwrap().profile_view_style_settings().unwrap().vertical_exaggeration, 5.0, "the roundtrip keeps the value");
+        assert_eq!(entity(&back, first).profile_view_frame().unwrap().vertical_scale, 5.0, "the roundtrip keeps the view's scale");
+        // Refusals.
+        assert!(set_profile_view_style_vertical_exaggeration(&mut doc, style, f64::NAN).is_err(), "finite");
+        assert!(set_profile_view_style_vertical_exaggeration(&mut doc, style, 0.0).is_err(), "positive");
+        assert!(set_profile_view_style_vertical_exaggeration(&mut doc, al, 5.0).is_err(), "not a profile view style");
+        assert!(set_profile_view_style_vertical_exaggeration(&mut doc, first, 5.0).is_err(), "not a style");
+    }
+
+    /// The captured application save (env `PVSTYLE_DIR`; no capture byte
+    /// ships in the tree): the style's exaggeration set 10 → 5 through
+    /// the application's typed API on the tutorial drawing, before and
+    /// after. A zero-change update re-encodes the captured style and view
+    /// records bit for bit, straight and through a file roundtrip, and
+    /// the edit carries the application's values.
+    #[test]
+    fn capnight_the_style_exaggeration_edit_qualifies_and_carries() {
+        let Some(dir) = std::env::var_os("PVSTYLE_DIR") else { return };
+        let dir = std::path::PathBuf::from(dir);
+        let open = |name: &str| DwgReader::from_file(&dir.join(name)).unwrap().read().unwrap();
+        let before = open("pvstyle.bak");
+        // The captured drawing's 'Major Grids' style and its one view.
+        let (style, view) = captured_style_and_view(&before);
+        let old = object(&before, style).unwrap().profile_view_style_settings().unwrap().vertical_exaggeration;
+        // Zero change on the captured records (byte identity in memory;
+        // the file writer re-encodes style objects, so the roundtrip is
+        // checked on the value).
+        let style_bits = record_obj(&before, style);
+        let view_bits = record(&before, view);
+        let mut doc = before;
+        set_profile_view_style_vertical_exaggeration(&mut doc, style, old).unwrap();
+        assert_eq!(record_obj(&doc, style), style_bits, "the style's bits returned");
+        assert_eq!(record(&doc, view), view_bits, "the view's bits returned");
+        let back = round_trip(&doc, "capnight-zero");
+        assert_eq!(object(&back, style).unwrap().profile_view_style_settings().unwrap().vertical_exaggeration, old, "the roundtrip keeps the value");
+        assert_eq!(record(&back, view), view_bits, "the roundtrip keeps the view");
+        // The application's edit: 10 → 5.
+        let mut doc = open("pvstyle.bak");
+        set_profile_view_style_vertical_exaggeration(&mut doc, style, 5.0).unwrap();
+        let settings = object(&doc, style).unwrap().profile_view_style_settings().unwrap();
+        assert_eq!(settings.vertical_exaggeration, 5.0, "the edited style");
+        let after = open("pvstyle.dwg");
+        let app = object(&after, style).unwrap().profile_view_style_settings().unwrap();
+        assert_eq!(ProfileViewStyleSettings { vertical_exaggeration: 5.0, ..settings.clone() }, ProfileViewStyleSettings { vertical_exaggeration: 5.0, ..app }, "the application's other settings stand (its save re-orders the record's keys; not claimed)");
+        assert_eq!(entity(&doc, view).profile_view_frame().unwrap().vertical_scale, 5.0, "the view followed the style");
+    }
+
+    /// A captured drawing's edited profile view style ('Major Grids')
+    /// and the view on it.
+    fn captured_style_and_view(doc: &CadDocument) -> (Handle, Handle) {
+        let style = doc.objects.iter().find_map(|(h, o)| match o {
+            crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_PROFILE_VIEW_STYLE" && a.decode().strings.first().map(String::as_str) == Some("Major Grids") => Some(*h),
+            _ => None,
+        }).unwrap();
+        let view = doc.entities().find_map(|e| match e {
+            EntityType::Extended(x) => match &x.data {
+                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PROFILE_VIEW" => Some(x.common.handle),
+                _ => None,
+            },
+            _ => None,
+        }).unwrap();
+        (style, view)
+    }
+
+    /// A style record's raw bytes (the writer patches the record's own
+    /// bytes, so the zero-change check is byte identity).
+    fn record_obj(doc: &CadDocument, h: Handle) -> Vec<u8> {
+        object(doc, h).unwrap().raw_dwg_data.clone().unwrap()
     }
 
     /// The view of a captured stage drawing (the drawing's one profile
