@@ -4082,6 +4082,7 @@ impl DwgDocumentBuilder {
                     || document.ucss.handle() == owner
                     || document.vports.handle() == owner
                     || document.app_ids.handle() == owner
+                    || document.block_records.handle() == owner
                     || document.layers.iter().any(|t| t.handle == owner)
                     || document.line_types.iter().any(|t| t.handle == owner)
                     || document.text_styles.iter().any(|t| t.handle == owner)
