@@ -1644,6 +1644,73 @@ pub(super) fn view_band_rows(data: &[u8], start: usize, end: usize, refs: &[(u64
     }).collect()
 }
 
+/// One band row's span in the record, its raw members, and the offsets
+/// the rows update needs ([`view_band_rows`](super::profile::view_band_rows)
+/// reads the same grammar).
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct BandRowSpan {
+    /// The row's bits, from its gap to its minor interval inclusive.
+    pub start: usize,
+    pub end: usize,
+    /// The run of private bytes and the two private id lists.
+    pub run_at: usize,
+    pub lists_at: usize,
+    pub lists_end: usize,
+    /// The row's members as the record stores them: the gap, the flags
+    /// word, the weeding distance, the stagger and its height, the band
+    /// id, and the stored major and minor label intervals.
+    pub gap: f64,
+    pub flags: i32,
+    pub weeding: f64,
+    pub stagger: i32,
+    pub height: f64,
+    pub id: i32,
+    pub major: f64,
+    pub minor: f64,
+}
+
+/// The spans of a view record's band rows, in the record's stored order;
+/// `None` outside the grammar [`view_band_rows`](super::profile::view_band_rows)
+/// reads.
+pub(super) fn view_band_row_spans(data: &[u8], start: usize, end: usize) -> Option<Vec<BandRowSpan>> {
+    let mut b = Bits::new(data, start, end);
+    graph_head(&mut b)?;
+    let origin = |b: &mut Bits| -> Option<Vector2> {
+        let p = Vector2::new(b.bit_double()?, b.bit_double()?);
+        (p.x.is_finite() && p.y.is_finite() && b.bit_double()? == 0.0).then_some(p)
+    };
+    origin(&mut b)?;
+    for _ in 0..10 {
+        b.bit_double()?;
+    }
+    let items = usize::from(b.bits_value(8)?);
+    b.pos += 5 * items;
+    let count = usize::try_from(b.bit_long()?).ok()?;
+    let mut spans = Vec::new();
+    for _ in 0..count {
+        let row = b.pos;
+        let gap = b.bit_double()?;
+        let flags = b.bit_long()?;
+        let weeding = b.bit_double()?;
+        let stagger = b.bit_long()?;
+        let height = b.bit_double()?;
+        let run_at = b.pos;
+        b.pos += 258;
+        let lists_at = b.pos;
+        for _ in 0..2 {
+            for _ in 0..b.bit_long()? {
+                b.bit_long()?;
+            }
+        }
+        let lists_end = b.pos;
+        let id = b.bit_long()?;
+        let major = b.bit_double()?;
+        let minor = b.bit_double()?;
+        spans.push(BandRowSpan { start: row, end: b.pos, run_at, lists_at, lists_end, gap, flags, weeding, stagger, height, id, major, minor });
+    }
+    Some(spans)
+}
+
 
 /// Profile Locking settings of a profile, from the
 /// `AECC_NOTIFICATIONINFOS` object it owns.
