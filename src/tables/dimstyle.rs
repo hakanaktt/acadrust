@@ -345,6 +345,69 @@ impl DimStyle {
         }
     }
 
+    /// This style with a dimension's own overrides applied.
+    ///
+    /// AutoCAD and BricsCAD store what differs on one dimension from its style
+    /// in the dimension's extended data: application `ACAD`, a string
+    /// `DSTYLE`, then a `{ ... }` group of (DIMSTYLE group code, value) pairs.
+    /// Returns `None` when the dimension carries no such group. Codes this
+    /// does not model, and handle values, are skipped.
+    pub fn with_overrides(&self, xdata: &crate::xdata::ExtendedData) -> Option<DimStyle> {
+        use crate::xdata::XDataValue;
+        let record = xdata.get_record("ACAD")?;
+        let start = record
+            .values
+            .iter()
+            .position(|v| matches!(v, XDataValue::String(s) if s.eq_ignore_ascii_case("DSTYLE")))?;
+        let mut values = record.values[start + 1..].iter();
+        if !matches!(values.next(), Some(XDataValue::ControlString(s)) if s == "{") {
+            return None;
+        }
+        let mut style = self.clone();
+        while let Some(code) = values.next() {
+            let code = match code {
+                XDataValue::ControlString(s) if s == "}" => break,
+                XDataValue::Integer16(c) => *c,
+                _ => continue,
+            };
+            let Some(value) = values.next() else { break };
+            let real = match value {
+                XDataValue::Real(v) | XDataValue::Distance(v) | XDataValue::ScaleFactor(v) => {
+                    Some(*v)
+                }
+                _ => None,
+            };
+            let int = match value {
+                XDataValue::Integer16(v) => Some(*v),
+                XDataValue::Integer32(v) => i16::try_from(*v).ok(),
+                _ => None,
+            };
+            match (code, real, int) {
+                (40, Some(v), _) => style.dimscale = v,
+                (41, Some(v), _) => style.dimasz = v,
+                (42, Some(v), _) => style.dimexo = v,
+                (43, Some(v), _) => style.dimdli = v,
+                (44, Some(v), _) => style.dimexe = v,
+                (45, Some(v), _) => style.dimrnd = v,
+                (46, Some(v), _) => style.dimdle = v,
+                (140, Some(v), _) => style.dimtxt = v,
+                (141, Some(v), _) => style.dimcen = v,
+                (142, Some(v), _) => style.dimtsz = v,
+                (144, Some(v), _) => style.dimlfac = v,
+                (147, Some(v), _) => style.dimgap = v,
+                (69, _, Some(v)) => style.dimtfill = v,
+                (70, _, Some(v)) => style.dimtfillclr = v,
+                (77, _, Some(v)) => style.dimtad = v,
+                (78, _, Some(v)) => style.dimzin = v,
+                (271, _, Some(v)) => style.dimdec = v,
+                (277, _, Some(v)) => style.dimlunit = v,
+                (278, _, Some(v)) => style.dimdsep = v,
+                _ => {}
+            }
+        }
+        Some(style)
+    }
+
     /// Create the standard dimension style
     pub fn standard() -> Self {
         Self::new("Standard")

@@ -240,6 +240,13 @@ pub(crate) fn explode_dimension_with_style(
     // and a text entity with the measurement value.
     let base = dim.base();
     let common = &base.common;
+    // What this one dimension overrides (its `DSTYLE` extended data) wins
+    // over the style it names.
+    let overridden = style
+        .cloned()
+        .unwrap_or_else(DimStyle::standard)
+        .with_overrides(&common.extended_data);
+    let style = overridden.as_ref().or(style);
 
     let text_value = dimension_text_value(dim, style);
     let style_scale = style
