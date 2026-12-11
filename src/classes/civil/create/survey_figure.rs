@@ -1331,10 +1331,7 @@ fn bl_bits(value: i32) -> String {
         format!("01{value:08b}")
     } else {
         let mut s = String::from("00");
-        use std::fmt::Write as _;
-        for b in value.to_le_bytes() {
-            let _ = write!(s, "{b:08b}");
-        }
+        s.extend(value.to_le_bytes().iter().map(|b| format!("{b:08b}")));
         s
     }
 }
@@ -1348,10 +1345,7 @@ fn bd_bits(value: f64) -> String {
         "01".to_string()
     } else {
         let mut s = String::from("00");
-        use std::fmt::Write as _;
-        for b in value.to_le_bytes() {
-            let _ = write!(s, "{b:08b}");
-        }
+        s.extend(value.to_le_bytes().iter().map(|b| format!("{b:08b}")));
         s
     }
 }
@@ -3727,7 +3721,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-svfig-ins-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         assert_eq!(satellite_bits(&back, sat), sat_bits, "the spliced satellite survives");
         assert_eq!(class_bits(&back, fig), class_before, "the untouched figure survives");
         assert_eq!(graphic_bytes(&back, fig), graphic_before, "the graphic survives");
@@ -3892,9 +3886,9 @@ mod tests {
         let mine = satellite_bits(&doc, sat);
         let theirs = satellite_bits(&app_doc, sat);
         if std::env::var("DUMP_BITS").is_ok() && mine != theirs {
-            let _ = std::fs::create_dir_all("/tmp/opencode/insdecode");
-            let _ = std::fs::write("/tmp/opencode/insdecode/ins_mine_sat.txt", &mine);
-            let _ = std::fs::write("/tmp/opencode/insdecode/ins_theirs_sat.txt", &theirs);
+            std::fs::create_dir_all("/tmp/opencode/insdecode").unwrap();
+            std::fs::write("/tmp/opencode/insdecode/ins_mine_sat.txt", &mine).unwrap();
+            std::fs::write("/tmp/opencode/insdecode/ins_theirs_sat.txt", &theirs).unwrap();
         }
         assert_eq!(mine.len(), theirs.len(), "the class body's width");
         assert_eq!(mine, theirs, "the satellite class body");

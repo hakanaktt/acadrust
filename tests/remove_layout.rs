@@ -75,8 +75,8 @@ fn the_tab_its_viewports_and_its_drawing_go_and_the_others_are_renumbered() {
 #[test]
 fn model_an_unknown_name_and_the_last_paper_space_tab_are_refused() {
     let mut doc = doc_with_tabs();
-    let _ = doc.remove_layout("Model").unwrap_err();
-    let _ = doc.remove_layout("NOPE").unwrap_err();
+    doc.remove_layout("Model").unwrap_err();
+    doc.remove_layout("NOPE").unwrap_err();
     let paper = |doc: &CadDocument| {
         tab_names(doc)
             .into_iter()
@@ -102,7 +102,7 @@ fn removing_the_first_tab_and_writing_a_dwg_reads_back_the_rest() {
         std::env::temp_dir().join(format!("acadrust-remove-layout-{}.dwg", std::process::id()));
     DwgWriter::write_to_file(&path, &doc).unwrap();
     let read = DwgReader::from_file(&path).unwrap().read().unwrap();
-    let _ = std::fs::remove_file(&path);
+    std::fs::remove_file(&path).unwrap();
     let names: Vec<String> = tab_names(&read).into_iter().map(|(_, n)| n).collect();
     assert_eq!(
         names,
