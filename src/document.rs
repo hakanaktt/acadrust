@@ -4233,6 +4233,18 @@ impl CadDocument {
         if self.header.paper_space_block_handle == record_handle {
             if let Some((_, _, record)) = rest.first() {
                 self.header.paper_space_block_handle = *record;
+                // The active paper space is the record named `*Paper_Space`;
+                // the removed one held that name, so the new active one takes it.
+                let name = self
+                    .block_records
+                    .iter()
+                    .find(|r| r.handle == *record)
+                    .map(|r| r.name.clone());
+                if let Some(name) = name {
+                    if self.block_records.get("*Paper_Space").is_none() {
+                        self.block_records.rename(&name, "*Paper_Space")?;
+                    }
+                }
             }
         }
         for (n, (_, handle, _)) in rest.iter().enumerate() {

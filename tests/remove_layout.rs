@@ -121,3 +121,20 @@ fn removing_the_first_tab_and_writing_a_dwg_reads_back_the_rest() {
         .count();
     assert_eq!(on_b, 1, "the line on B survived");
 }
+
+#[test]
+fn removing_the_active_tab_names_the_next_record_paper_space() {
+    let mut doc = doc_with_tabs();
+    let active = doc.header.paper_space_block_handle;
+    let name = doc
+        .objects
+        .values()
+        .find_map(|o| match o {
+            ObjectType::Layout(l) if l.block_record == active => Some(l.name.clone()),
+            _ => None,
+        })
+        .unwrap();
+    doc.remove_layout(&name).unwrap();
+    let record = doc.block_records.get("*Paper_Space").expect("an active paper space record");
+    assert_eq!(record.handle, doc.header.paper_space_block_handle);
+}
