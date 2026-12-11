@@ -6832,10 +6832,17 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             self.write_proxy_graphics_dxf(graphics)?;
         }
         const DHL_1021: i32 = 27;
+        let mut text_written = false;
         if self.dxf_version >= DxfVersion::AC1021 && dwg_version >= DHL_1021 {
             let text_bits = text_payload.bit_count as i64;
             if v2010 {
                 self.writer.write_i64(162, text_bits)?;
+                // AutoCAD writes the string stream in its own 311 chunks,
+                // ahead of the data.
+                for chunk in text_payload.data().chunks(127) {
+                    self.writer.write_binary(311, chunk)?;
+                }
+                text_written = true;
             } else {
                 self.writer.write_i32(96, text_bits as i32)?;
             }
@@ -6846,9 +6853,12 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             self.writer.write_i32(93, payload.bit_count as i32)?;
         }
         let mut data = payload.data();
-        // No sample in the wild carries a non-empty string stream; keep it
-        // lossless by appending it after the main data (split again on read).
-        data.extend_from_slice(&text_payload.data());
+        if !text_written {
+            // No R2007 sample with a non-empty string stream is known; keep
+            // it lossless by appending it after the main data (split again
+            // on read).
+            data.extend_from_slice(&text_payload.data());
+        }
         for chunk in data.chunks(127) {
             self.writer.write_binary(310, chunk)?;
         }
