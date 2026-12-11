@@ -595,6 +595,7 @@ impl<'a> DwgObjectWriter<'a> {
 
         // ── Block entities ──────────────────────────────────────
         self.write_block_entities();
+        self.write_retained_orphans();
 
         // ── Drain object queue ──────────────────────────────────
         self.write_objects();
@@ -2143,6 +2144,47 @@ impl<'a> DwgObjectWriter<'a> {
         // The verbatim record still holds the old owner.
         common.raw_record = None;
         self.write_entity(&entity);
+    }
+
+    /// Write back the entities the reader kept with a dangling owner (#133):
+    /// records whose owner handle names no block record, entity or object,
+    /// such as the picture of an erased anonymous dimension block. No block
+    /// lists them, so `write_block_entities` never reaches them; they are
+    /// written here unchanged, still naming their original owner, so a
+    /// round-trip keeps them without making them members of a drawable block.
+    fn write_retained_orphans(&mut self) {
+        let records: foldhash::HashSet<Handle> = self
+            .document
+            .block_records
+            .iter()
+            .map(|record| record.handle)
+            .collect();
+        let written: foldhash::HashSet<u64> =
+            self.handle_map.iter().map(|(handle, _)| *handle).collect();
+        let orphans: Vec<usize> = self
+            .document
+            .entities
+            .iter()
+            .enumerate()
+            .filter(|(_, entity)| {
+                let common = entity.common();
+                let owner = common.owner_handle;
+                !matches!(
+                    entity.as_ref(),
+                    EntityType::AttributeEntity(_) | EntityType::Block(_) | EntityType::BlockEnd(_)
+                ) && !owner.is_null()
+                    && !records.contains(&owner)
+                    && !self.document.entity_index.contains_key(&owner)
+                    && !self.document.objects.contains_key(&owner)
+                    && !written.contains(&common.handle.value())
+            })
+            .map(|(index, _)| index)
+            .collect();
+        self.prev_handle = None;
+        self.next_handle = None;
+        for index in orphans {
+            self.write_entity(&self.document.entities[index]);
+        }
     }
 
     fn parallel_entity_safe(entity: &EntityType) -> bool {

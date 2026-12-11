@@ -4036,73 +4036,6 @@ impl DwgDocumentBuilder {
                 let _ = document.block_records.add(br);
                 added_record = true;
             }
-            // Synthesize a record for any OTHER dangling owner: entities whose
-            // non-null owner_handle has no block record (a BLOCK_HEADER that
-            // never materialised in the stream). These are unreachable records a
-            // CAD host still keeps (e.g. an erased dimension's display block);
-            // without a record the writer walks only `BlockRecord::entity_handles`
-            // and would drop them on the next save. Handles that collide with an
-            // existing object, a table, or the allocator's next handle are left
-            // orphaned (upstream's rule) rather than re-pointed, so a synthesis
-            // can never poison the object stream or be re-handed later.
-            let alloc_floor = document.next_handle().max(document.header.handle_seed);
-            let existing_handles: foldhash::HashSet<u64> = document
-                .block_records
-                .iter()
-                .map(|br| br.handle.value())
-                .collect();
-            let mut dangling_owners: Vec<Handle> = document
-                .entities
-                .iter()
-                .filter(|e| {
-                    !matches!(
-                        e.as_ref(),
-                        EntityType::AttributeEntity(_)
-                            | EntityType::Block(_)
-                            | EntityType::BlockEnd(_)
-                    )
-                })
-                .map(|e| e.common().owner_handle)
-                .filter(|h| !h.is_null() && !existing_handles.contains(&h.value()))
-                .collect::<foldhash::HashSet<_>>()
-                .into_iter()
-                .collect();
-            // Deterministic: iterate in handle order so allocate_handle() below
-            // consumes the same handles on every run (byte-stable output).
-            dangling_owners.sort_by_key(|h| h.value());
-            for owner in dangling_owners {
-                let collides = owner.value() >= alloc_floor
-                    || document.get_entity(owner).is_some()
-                    || document.objects.contains_key(&owner)
-                    || document.layers.handle() == owner
-                    || document.line_types.handle() == owner
-                    || document.text_styles.handle() == owner
-                    || document.dim_styles.handle() == owner
-                    || document.views.handle() == owner
-                    || document.ucss.handle() == owner
-                    || document.vports.handle() == owner
-                    || document.app_ids.handle() == owner
-                    || document.block_records.handle() == owner
-                    || document.layers.iter().any(|t| t.handle == owner)
-                    || document.line_types.iter().any(|t| t.handle == owner)
-                    || document.text_styles.iter().any(|t| t.handle == owner)
-                    || document.dim_styles.iter().any(|t| t.handle == owner)
-                    || document.views.iter().any(|t| t.handle == owner)
-                    || document.ucss.iter().any(|t| t.handle == owner)
-                    || document.vports.iter().any(|t| t.handle == owner)
-                    || document.app_ids.iter().any(|t| t.handle == owner);
-                if collides {
-                    continue;
-                }
-                let mut br =
-                    crate::tables::BlockRecord::new(format!("*U{:X}", owner.value()));
-                br.handle = owner;
-                br.flags.anonymous = true;
-                br.block_entity_handle = document.allocate_handle();
-                br.block_end_handle = document.allocate_handle();
-                let _ = document.block_records.add(br);
-                added_record = true;
-            }
             if added_record {
                 Self::rebuild_block_membership(document, None, None);
             }
@@ -4259,12 +4192,8 @@ impl DwgDocumentBuilder {
                         model_space
                     };
                 }
-                // A non-null missing owner is usually an erased anonymous
-                // dimension block whose BLOCK_HEADER never materialised. The
-                // post-pass above synthesizes a record for those so they survive
-                // a round-trip; a handle that still reaches here (one that also
-                // collides with an object/table or sits at/above the allocator
-                // floor) is kept orphaned rather than drawn in model space.
+                // A non-null missing owner can be an erased anonymous dimension
+                // block. Keep its geometry orphaned rather than drawing it in model space.
                 if common.owner_handle != owner {
                     std::sync::Arc::make_mut(entity).common_mut().owner_handle = owner;
                 }
