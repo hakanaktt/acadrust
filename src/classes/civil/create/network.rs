@@ -863,9 +863,23 @@ fn value_snapshot(doc: &CadDocument, handle: Handle) -> Option<ValueSnapshot> {
 fn write_part_bits(doc: &mut CadDocument, handle: Handle, bits: &[bool]) -> Result<(), DxfError> {
     let refused = || invalid("the part's record is not one this crate reads");
     let a = arch_entity(doc, handle).ok_or_else(refused)?;
-    let dxf = a.dxf_name.clone();
     let strings = a.decode().strings;
     let refs: Vec<Ref> = a.typed_handles().into_iter().map(typed).collect();
+    write_part_body(doc, handle, bits, refs, strings)
+}
+
+/// Writes `bits`, `refs` and `strings` over `handle`'s record, keeping
+/// its handle, layer and graphic data.
+fn write_part_body(
+    doc: &mut CadDocument,
+    handle: Handle,
+    bits: &[bool],
+    refs: Vec<Ref>,
+    strings: Vec<String>,
+) -> Result<(), DxfError> {
+    let refused = || invalid("the part's record is not one this crate reads");
+    let a = arch_entity(doc, handle).ok_or_else(refused)?;
+    let dxf = a.dxf_name.clone();
     let common = doc.get_entity(handle).ok_or_else(refused)?.common().clone();
     put_entity(
         doc,
@@ -1349,6 +1363,196 @@ pub fn set_pipe_slope(doc: &mut CadDocument, pipe: Handle, slope: PipeSlope) -> 
     );
     qualifies_values(doc, pipe)?;
     write_part_bits(doc, pipe, &bits)?;
+    Ok(())
+}
+
+/// A part definition's catalog text: the value of the field group whose
+/// code is `code` (the groups the read side's module docs describe:
+/// `AeccNetworkPartDataField`, empty text, code, description, context,
+/// unit, value).
+fn definition_text<'a, S: AsRef<str>>(strings: &'a [S], code: &str) -> Option<&'a str> {
+    (0..strings.len().saturating_sub(6))
+        .find(|&i| {
+            strings[i].as_ref() == "AeccNetworkPartDataField"
+                && strings.get(i + 2).is_some_and(|s| s.as_ref() == code)
+        })
+        .and_then(|i| strings.get(i + 6)).map(|s| s.as_ref())
+}
+
+/// A part definition's `PipeInnerDiameter` field, in inches (the read
+/// side's number-field walk of the definition's record).
+fn definition_inner_diameter(doc: &CadDocument, definition: Handle) -> Option<f64> {
+    let o = object(doc, definition)?;
+    let (data, start, end) = o.main_stream()?;
+    let strings = o.decode().strings;
+    crate::classes::civil::network::number_field_slots(data, start, end, &strings)
+        .into_iter()
+        .find(|f| f.1 == "PipeInnerDiameter")
+        .map(|f| f.4)
+}
+
+/// Sets the part size of an existing `pipe` this crate reads to the
+/// catalog size `size` (one of [`network_pipe_sizes`]) of the pipe's own
+/// family: the application's same-family `SwapPartFamilyAndSize` edit.
+///
+/// The map (Civil 3D 2027, one typed swap on a scratch copy of a tutorial
+/// pipe network, an 18 inch Concrete Pipe swapped to the 12 inch size of
+/// the same family): the record's part-definition reference (its fifth
+/// reference, hard pointer) names the size's part definition — the
+/// application wrote the size's definition beside the swap, this writer
+/// ensures it by the same construction [`add_pipe_of_size`] uses, keyed
+/// by family id and catalog row, and reuses one already present; the
+/// description text the two record forms keep as their third carrier text
+/// becomes the family's name (the capture's swap wrote "Concrete Pipe"
+/// there); and both end Zs are lowered by
+/// `(old − new) inner diameter / 24` feet — half the inner-diameter
+/// change — so the pipe's inverts stand and its slope and plan length do
+/// not move (the capture moved both ends by exactly 0.25 feet for
+/// 18 → 12 inch). No other bit of the pipe record changed in the capture.
+///
+/// All-or-nothing: nothing is written before the pipe's expected form
+/// qualifies — the as-is record is rewritten as it is on a copy of the
+/// drawing and must re-encode bit for bit, and the expected form (new
+/// definition reference, description, end Zs) is written to a copy, the
+/// size's definition ensured there, and must read back exactly as
+/// intended — and only then are the size's definition and the edited
+/// record written. A size that is already the pipe's writes nothing.
+///
+/// Refused, by name: a `pipe` that is not a pipe this crate reads, whose
+/// record is not laid out as a pipe, or does not re-encode bit for bit; a
+/// size of no such name in the catalog; a pipe whose part definition is
+/// not a definition this crate reads, names another family (its
+/// `Catalog_PartName` differs from the size's family's), or keeps no
+/// readable `PipeInnerDiameter` (the invert-keeping move cannot be
+/// derived); and a record whose carrier texts do not read.
+///
+/// Not claimed: the network record's cached per-part data (the
+/// application rewrites it on its own save; the capture's swap moved 10
+/// bits of it, the records this crate writes hold none), and a
+/// structure's part family or size swap — the capture's Eccentric →
+/// Concentric Cylindrical swap rebuilds the structure's whole part record
+/// in the application's own form (the record grows by 500 bits and two
+/// texts join its stream), a form this crate's structure records do not
+/// take.
+pub fn set_pipe_part_size(doc: &mut CadDocument, pipe: Handle, size: &str) -> Result<(), DxfError> {
+    let sized = PIPE_SIZES.iter().find(|s| s.name == size).ok_or_else(|| invalid("no pipe size of that name"))?;
+    let family = PIPES.iter().find(|f| f.name == sized.family).ok_or_else(|| invalid("no pipe family of that name"))?;
+    let (suffix, (bits_len, hex), template_strings) = match sized.template {
+        Some(i) => (
+            SIZE_TEMPLATES[i].key_suffix,
+            SIZE_TEMPLATES[i].definition,
+            SIZE_TEMPLATES[i].definition_strings,
+        ),
+        None => (&family.key[64..], family.definition, family.definition_strings),
+    };
+    let mut target_strings: Vec<&str> = template_strings.to_vec();
+    for (context, value) in [("Catalog_BasicTableRowID", sized.row), ("Catalog_PartSizeName", sized.name)] {
+        let i = target_strings.iter().position(|s| *s == context).ok_or_else(|| invalid("the family's definition lacks a size field"))?;
+        target_strings[i + 2] = value;
+    }
+    let target_part_name = definition_text(&target_strings, "PrtNm")
+        .ok_or_else(|| invalid("the family's definition lacks a part name"))?;
+    let key = format!("{}{}{suffix}", family.family.replace('-', ""), sized.row.replace('-', ""));
+    let refused = || invalid("not a pipe network pipe this crate reads");
+    let a = arch_entity(doc, pipe)
+        .filter(|a| a.dxf_name == "AECC_PIPE")
+        .ok_or_else(refused)?;
+    let (data, start, end) = a.main_stream().ok_or_else(refused)?;
+    let slots = crate::classes::civil::pipe_slots(data, start, end)
+        .ok_or_else(|| invalid("the pipe's record is not laid out as a pipe"))?;
+    let refs = a.typed_handles();
+    let definition = crate::classes::civil::network::part_definition(&refs)
+        .ok_or_else(|| invalid("the pipe's part definition is not one this crate reads"))?;
+    if object(doc, Handle::new(definition))
+        .filter(|o| o.dxf_name == "AECC_NETWORK_PART_DEF")
+        .is_none()
+    {
+        return Err(invalid("the pipe's part definition is not one this crate reads"));
+    }
+    let cur_strings = object(doc, Handle::new(definition))
+        .and_then(|o| Some((o.decode().strings.clone(), o.main_stream()?)))
+        .ok_or_else(|| invalid("the pipe's part definition is not one this crate reads"))?;
+    if definition_text(&cur_strings.0, "PrtNm") != Some(target_part_name) {
+        return Err(invalid(
+            "the size belongs to another pipe family than the pipe's part definition names",
+        ));
+    }
+    let old_dia = crate::classes::civil::network::number_field_slots(cur_strings.1 .0, cur_strings.1 .1, cur_strings.1 .2, &cur_strings.0)
+        .into_iter()
+        .find(|f| f.1 == "PipeInnerDiameter")
+        .map(|f| f.4)
+        .ok_or_else(|| invalid("the pipe's part definition keeps no readable inner diameter"))?;
+    let old_start_z = crate::classes::civil::bd_at_span(data, slots.start[2]).ok_or_else(refused)?;
+    let old_end_z = crate::classes::civil::bd_at_span(data, slots.end[2]).ok_or_else(refused)?;
+    // The size's definition is ensured on a copy of the drawing first and
+    // its inner diameter read there (the read side's number-field walk of
+    // the definition's record), so the invert-keeping move is derived
+    // before anything is written.
+    qualifies_values(doc, pipe)?;
+    let mut copy = doc.clone();
+    let copy_def =
+        ensure_definition_with(&mut copy, &key, (bits_len, hex), &target_strings, |_| Ok(Vec::new()))?;
+    let target_dia = definition_inner_diameter(&copy, copy_def)
+        .ok_or_else(|| invalid("the size's part definition keeps no readable inner diameter"))?;
+    let drop = (old_dia - target_dia) / 24.0;
+    let mut bits: Vec<bool> = (start..end)
+        .map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1)
+        .collect();
+    let mut patches: Vec<Patch> = Vec::new();
+    if old_start_z - drop != old_start_z {
+        patches.push(Patch::Bd(
+            (slots.start[2].0 - start, slots.start[2].1 - start),
+            old_start_z - drop,
+        ));
+    }
+    if old_end_z - drop != old_end_z {
+        patches.push(Patch::Bd((slots.end[2].0 - start, slots.end[2].1 - start), old_end_z - drop));
+    }
+    apply_patches(&mut bits, patches);
+    let mut texts = a.decode().strings;
+    if texts.len() < 3 {
+        return Err(invalid("the pipe's carrier texts do not read"));
+    }
+    texts[2] = sized.family.to_string();
+    // The expected record as it will read back: the same walk, with the
+    // ensured definition's reference in the part definition's place.
+    let expected = |def: Handle| ValueSnapshot {
+        refs: {
+            let mut r = refs.clone();
+            r[4].0 = def.value();
+            r
+        },
+        bits: bits.clone(),
+        texts: texts.clone(),
+    };
+    // Nothing is written before the expected form qualifies: the expected
+    // form written to the copy (the size's definition ensured there) must
+    // read back exactly as intended.
+    let wanted = expected(copy_def);
+    write_part_body(
+        &mut copy,
+        pipe,
+        &bits,
+        wanted.refs.iter().map(|r| typed(*r)).collect(),
+        texts.clone(),
+    )?;
+    let after = value_snapshot(&copy, pipe)
+        .ok_or_else(|| invalid("the record is not one this crate reads"))?;
+    if after != wanted {
+        return Err(invalid("the pipe's record does not re-encode bit for bit"));
+    }
+    // Commit: the same construction on the drawing gives the definition
+    // the same handle and the same inner diameter, and an unchanged
+    // record writes nothing.
+    let def = ensure_definition_with(doc, &key, (bits_len, hex), &target_strings, |_| Ok(Vec::new()))?;
+    if definition_inner_diameter(doc, def) != Some(target_dia) {
+        return Err(invalid("the size's part definition keeps no readable inner diameter"));
+    }
+    let wanted = expected(def);
+    if value_snapshot(doc, pipe).is_some_and(|s| s == wanted) {
+        return Ok(());
+    }
+    write_part_body(doc, pipe, &bits, wanted.refs.iter().map(|r| typed(*r)).collect(), texts)?;
     Ok(())
 }
 
@@ -2092,6 +2296,86 @@ mod tests {
         assert!(set_pipe_slope(&mut doc, s1, PipeSlope::Rise(0.02)).is_err());
         rebody(&mut doc, pv, vec![false; 512], texts(PIPE_STRINGS));
         assert!(set_pipe_slope(&mut doc, pv, PipeSlope::Rise(0.02)).is_err());
+    }
+
+    /// The part size update writer: a same-family size swap re-points the
+    /// definition, names the family in the description text and keeps the
+    /// inverts (both end Zs by half the inner-diameter change, exactly),
+    /// the same size again writes nothing, a swap back returns the
+    /// record's first form, and every refusal fires before any record is
+    /// written.
+    #[test]
+    fn pipe_part_size_swaps_in_place() {
+        let v = Vector3::new;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let n = add_pipe_network(&mut doc, "NW-SIZE", None).unwrap();
+        let p = add_pipe_of_size(&mut doc, n, "18 inch Concrete Pipe", v(0.0, 0.0, -2.0), v(100.0, 0.0, -3.0)).unwrap();
+        let snapshot = |doc: &CadDocument, h: Handle| {
+            let a = arch_entity(doc, h).unwrap();
+            let (data, start, end) = a.main_stream().unwrap();
+            (
+                (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect::<Vec<bool>>(),
+                a.typed_handles(),
+                a.decode().strings,
+            )
+        };
+        let (bits0, refs0, texts0) = snapshot(&doc, p);
+        let (start0, end0) = arch_entity(&doc, p).unwrap().pipe_ends().unwrap();
+        let dia_of = |doc: &CadDocument, def: u64| definition_inner_diameter(doc, Handle::new(def)).unwrap();
+
+        // The same-family swap: the definition's is the size's (inner
+        // diameter 12, the size name in its catalog field), the
+        // description names the family, and both end Zs are lowered by
+        // exactly 0.25 feet — half the 18 to 12 inch change — so the
+        // inverts stand.
+        set_pipe_part_size(&mut doc, p, "12 inch Concrete Pipe").unwrap();
+        let (bits1, refs1, texts1) = snapshot(&doc, p);
+        assert_ne!(refs1[4], refs0[4]);
+        assert_eq!(dia_of(&doc, refs0[4].0), 18.0);
+        assert_eq!(dia_of(&doc, refs1[4].0), 12.0);
+        let def_strings = object(&doc, Handle::new(refs1[4].0)).unwrap().decode().strings;
+        assert_eq!(definition_text(&def_strings, "PrtSN"), Some("12 inch Concrete Pipe"));
+        assert_eq!(texts1[2], "Concrete Pipe");
+        assert_eq!((bits0.len(), refs1.len(), texts0.len()), (bits1.len(), refs1.len(), texts1.len()));
+        let (start1, end1) = arch_entity(&doc, p).unwrap().pipe_ends().unwrap();
+        assert_eq!((start1.x.to_bits(), start1.y.to_bits()), (start0.x.to_bits(), start0.y.to_bits()));
+        assert_eq!(start1.z.to_bits(), (start0.z - 0.25).to_bits());
+        assert_eq!((end1.x.to_bits(), end1.y.to_bits()), (end0.x.to_bits(), end0.y.to_bits()));
+        assert_eq!(end1.z.to_bits(), (end0.z - 0.25).to_bits());
+
+        // The same size again writes nothing.
+        let edited = snapshot(&doc, p);
+        set_pipe_part_size(&mut doc, p, "12 inch Concrete Pipe").unwrap();
+        assert_eq!(snapshot(&doc, p), edited);
+
+        // A swap back returns the record's first form bit for bit.
+        set_pipe_part_size(&mut doc, p, "18 inch Concrete Pipe").unwrap();
+        let back_snap = snapshot(&doc, p);
+        assert_eq!(back_snap, (bits0, refs0, texts0));
+
+        // The written record re-opens as itself: after a file roundtrip
+        // the same swap applies and, applied again, writes nothing.
+        let path = std::env::temp_dir().join(format!("civil-pipe-size-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        let _ = std::fs::remove_file(&path);
+        let p = Handle::new(p.value());
+        set_pipe_part_size(&mut back, p, "12 inch Concrete Pipe").unwrap();
+        let edited = snapshot(&back, p);
+        set_pipe_part_size(&mut back, p, "12 inch Concrete Pipe").unwrap();
+        assert_eq!(snapshot(&back, p), edited);
+
+        // Refusals: a size of no such name, a size of another family
+        // (the catalog part name differs), a handle that is no pipe, and
+        // a record that is not laid out as a pipe.
+        assert!(set_pipe_part_size(&mut doc, p, "13 inch Concrete Pipe").is_err());
+        assert!(set_pipe_part_size(&mut doc, p, "12 inch Corrugated Metal Pipe").is_err());
+        assert!(set_pipe_part_size(&mut doc, p, "x").is_err());
+        let s = add_structure(&mut doc, n, v(0.0, 0.0, 0.0), 0.0).unwrap();
+        assert!(set_pipe_part_size(&mut doc, s, "12 inch Concrete Pipe").is_err());
+        rebody(&mut doc, p, vec![false; 512], texts(PIPE_STRINGS));
+        assert!(set_pipe_part_size(&mut doc, p, "12 inch Concrete Pipe").is_err());
     }
 
     /// The captured application records (the PARTSVAL_CAP_DIR ladder: the
