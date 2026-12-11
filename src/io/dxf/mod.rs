@@ -22,7 +22,7 @@
 pub mod code_page;
 mod dxf_code;
 mod group_code_value;
-mod multiline_attributes;
+pub(crate) mod multiline_attributes;
 mod proxy_dxf_filer;
 mod reader;
 mod spline_flags;

@@ -356,6 +356,11 @@ fn parse(entries: &[XRecordEntry]) -> Option<Record> {
         .iter()
         .position(|e| e.code == 1 && e.value.as_string() == Some("Embedded Object"))?;
     let (head, body) = (&entries[..embedded], &entries[embedded + 1..]);
+    // AutoCAD's record always carries the MTEXT after the marker; one without
+    // it holds nothing to merge and is left as it is.
+    if body.is_empty() {
+        return None;
+    }
     let kind = head
         .iter()
         .find(|e| e.code == 70)
@@ -634,5 +639,58 @@ pub(crate) fn merge(doc: &mut CadDocument) {
         if let Some(ObjectType::XRecord(record)) = shared.and_then(|h| doc.objects.get_mut(&h)) {
             strip_height(&mut record.entries);
         }
+    }
+}
+
+#[cfg(test)]
+mod dwg_tests {
+    use super::*;
+    use crate::entities::MText;
+    use crate::io::dwg::{DwgReader, DwgWriter};
+    use crate::tables::BlockRecord;
+    use crate::types::DxfVersion;
+    use std::io::Cursor;
+
+    /// R2013 DWG has no embedded MTEXT on attributes either: AutoCAD stores
+    /// the lines of a multiline attribute as single-line attributes plus the
+    /// ACAD_MLATT record. Reading such a DWG gives back one multiline attribute.
+    #[test]
+    fn dwg_r2013_lines_are_merged_into_one_multiline_attribute() {
+        let mut doc = CadDocument::with_version(DxfVersion::AC1027);
+        let mut record = BlockRecord::new("LABML");
+        record.handle = doc.allocate_handle();
+        record.block_entity_handle = doc.allocate_handle();
+        record.block_end_handle = doc.allocate_handle();
+        doc.block_records.add(record).unwrap();
+        let mut att = AttributeEntity::simple("NOTE", "Alpha one\\PBeta two\\PGamma three");
+        att.insertion_point = Vector3::new(12.0, 13.0, 0.0);
+        att.height = 2.5;
+        att.is_multiline = true;
+        att.mtext_flag = MTextFlag::MultiLine;
+        att.line_count = 3;
+        let mut mtext = MText::with_value("Alpha one\\PBeta two\\PGamma three", att.insertion_point);
+        mtext.height = 2.5;
+        att.embedded_mtext = Some(Box::new(mtext));
+        let mut insert = crate::entities::Insert::new("LABML", Vector3::new(10.0, 10.0, 0.0));
+        insert.attributes.push(att);
+        let handle = doc.add_entity(EntityType::Insert(insert)).unwrap();
+        // the way AutoCAD stores it before R2018
+        split(&mut doc);
+        match doc.get_entity(handle) {
+            Some(EntityType::Insert(i)) => assert_eq!(i.attributes.len(), 3),
+            other => panic!("insert lost: {other:?}"),
+        }
+        let dwg = DwgWriter::write_to_vec(&doc).unwrap();
+        let back = DwgReader::from_stream(Cursor::new(dwg)).read().unwrap();
+        let insert = back
+            .entities()
+            .find_map(|e| match e {
+                EntityType::Insert(i) => Some(i),
+                _ => None,
+            })
+            .expect("insert");
+        assert_eq!(insert.attributes.len(), 1, "one multiline attribute");
+        let embedded = insert.attributes[0].embedded_mtext.as_ref().expect("embedded mtext");
+        assert_eq!(embedded.value, "Alpha one\\PBeta two\\PGamma three");
     }
 }
