@@ -5602,7 +5602,7 @@ impl CadDocument {
         let wide = self.dwg_source_version.unwrap_or(self.version) >= DxfVersion::AC1021;
         let payload = crate::io::dwg::eed_codec::encode_values_with_encoding(
             wide,
-            &[XDataValue::Handle(definition)],
+            &[XDataValue::Integer16(1), XDataValue::Handle(definition)],
             encoding_rs::WINDOWS_1252.into(),
             30,
             |_| 0,

@@ -1,5 +1,6 @@
 use super::*;
 use crate::objects::{Dictionary, ObjectType};
+use crate::xdata::XDataValue;
 
 #[test]
 fn copying_evaluated_metadata_keeps_the_source_independent() {
@@ -84,6 +85,13 @@ fn an_evaluated_block_can_be_created_for_a_dynamic_block() {
         assert!(record.name.starts_with("*U"), "{}", record.name);
         assert!(record.flags.anonymous);
         assert_eq!(doc.dynamic_block_definition(handle), Some(definition));
+        // AutoCAD writes `1070 1` then `1005 <definition handle>`
+        let (_, payload) = &doc.eed_by_handle[&handle][0];
+        let values = crate::io::dwg::eed_codec::decode_values(payload, false, |_| None).unwrap();
+        assert_eq!(
+            values,
+            [XDataValue::Integer16(1), XDataValue::Handle(definition)]
+        );
     }
     let names: Vec<_> = doc
         .block_records
@@ -102,5 +110,5 @@ fn an_evaluated_block_needs_a_dynamic_block() {
     record.handle = doc.allocate_handle();
     let plain = record.handle;
     doc.block_records.add(record).unwrap();
-    assert!(doc.create_evaluated_block(plain).is_err());
+    doc.create_evaluated_block(plain).unwrap_err();
 }
