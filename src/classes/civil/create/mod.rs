@@ -81,7 +81,10 @@ pub use mass_haul::{
     add_mass_haul_line, balance_display_curve, curve_interpolation, free_haul_shifted,
     min_line_crossing, zero_crossing, INTERNAL_VOLUME_STEP,
 };
-pub use survey_figure::{add_survey_figure, add_survey_figure_curved, set_survey_figure_elevation};
+pub use survey_figure::{
+    add_survey_figure, add_survey_figure_curved, delete_survey_figure_point,
+    set_survey_figure_elevation,
+};
 pub use section_view::{add_section_view, add_section_view_group};
 pub use segment_tables::add_segment_table;
 pub use right_of_way::{add_right_of_way, RightOfWay, RowCleanup};
