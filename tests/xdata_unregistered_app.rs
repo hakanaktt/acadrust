@@ -28,8 +28,12 @@ fn document(register: bool) -> CadDocument {
 }
 
 fn xdata_of(doc: &CadDocument) -> Option<Vec<XDataValue>> {
-    doc.entities()
-        .find_map(|e| e.common().extended_data.get_record(APP).map(|r| r.values.clone()))
+    doc.entities().find_map(|e| {
+        e.common()
+            .extended_data
+            .get_record(APP)
+            .map(|r| r.values.clone())
+    })
 }
 
 fn dwg_round_trip(doc: &CadDocument) -> CadDocument {
@@ -39,7 +43,10 @@ fn dwg_round_trip(doc: &CadDocument) -> CadDocument {
 
 fn dxf_round_trip(doc: &CadDocument) -> CadDocument {
     let bytes = DxfWriter::new(doc).write_to_vec().unwrap();
-    DxfReader::from_reader(Cursor::new(bytes)).unwrap().read().unwrap()
+    DxfReader::from_reader(Cursor::new(bytes))
+        .unwrap()
+        .read()
+        .unwrap()
 }
 
 fn kept() -> Option<Vec<XDataValue>> {
@@ -70,7 +77,10 @@ fn unregistered_app_xdata_survives_dxf() {
 #[test]
 fn writing_does_not_change_the_document() {
     let doc = document(false);
-    let _ = dwg_round_trip(&doc);
-    let _ = dxf_round_trip(&doc);
-    assert!(!doc.app_ids.contains(APP), "the caller's document is left as it was");
+    drop(dwg_round_trip(&doc));
+    drop(dxf_round_trip(&doc));
+    assert!(
+        !doc.app_ids.contains(APP),
+        "the caller's document is left as it was"
+    );
 }
