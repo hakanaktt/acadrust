@@ -49,8 +49,17 @@ fn sanitize_symbol_name(name: &str) -> String {
 /// light equivalent), so those keep the legacy POLYLINE/VERTEX/SEQEND
 /// form. Plain 2D polylines only carry the CLOSED (1) and PLINEGEN (128)
 /// flags, which LWPOLYLINE maps 1:1.
+///
+/// A polyline read from a file as POLYLINE keeps that form, as AutoCAD's DXFOUT
+/// writes it; only a newly created one is down-saved. shortcut: "read from a
+/// file" is told by every vertex having the handle the reader gave it, which a
+/// polyline built in code lacks; a file without vertex handles (R12) is
+/// down-saved. Upgrade to an explicit flag on `Polyline2D` if that matters.
 pub(crate) fn polyline2d_downsaves_to_lwpolyline(polyline: &Polyline2D) -> bool {
-    (polyline.flags.bits() & !0x81) == 0
+    let read_from_file =
+        !polyline.vertices.is_empty() && polyline.vertices.iter().all(|v| !v.handle.is_null());
+    !read_from_file
+        && (polyline.flags.bits() & !0x81) == 0
         && polyline.smooth_surface == SmoothSurfaceType::None
         && polyline.vertices.iter().all(|v| v.flags.bits() == 0)
 }
