@@ -83,7 +83,7 @@ pub use mass_haul::{
 };
 pub use survey_figure::{
     add_survey_figure, add_survey_figure_curved, delete_survey_figure_point,
-    insert_survey_figure_point, set_survey_figure_elevation,
+    insert_survey_figure_point, move_survey_figure_vertex, set_survey_figure_elevation,
 };
 pub use section_view::{add_section_view, add_section_view_group};
 pub use segment_tables::add_segment_table;
