@@ -1470,7 +1470,7 @@ pub(super) fn graph_head(bits: &mut Bits) -> Option<i32> {
     }
 }
 
-fn view_frame_fields(data: &[u8], start: usize, end: usize) -> Option<ProfileViewFrame> {
+fn view_frame_fields(data: &[u8], start: usize, end: usize) -> Option<(ProfileViewFrame, usize, usize)> {
     let mut bits = Bits::new(data, start, end);
     graph_head(&mut bits)?;
     let point = |bits: &mut Bits| -> Option<Vector2> {
@@ -1524,20 +1524,28 @@ fn view_frame_fields(data: &[u8], start: usize, end: usize) -> Option<ProfileVie
     for _ in 0..4 {
         bits.bit_double()?;
     }
+    let at = bits.pos;
     let vertical_scale = bits.bit_double().filter(|v| v.is_finite() && *v > 0.0)?;
-    Some(ProfileViewFrame {
+    Some((ProfileViewFrame {
         origin,
         station_min: a.x,
         station_max: c.x,
         elevation_min: a.y,
         elevation_max: c.y,
         vertical_scale,
-    })
+    }, at, bits.pos))
 }
 
 /// Frame from the body: [`view_frame_fields`].
 pub(super) fn view_frame_stored(data: &[u8], start: usize, end: usize) -> Option<ProfileViewFrame> {
-    view_frame_fields(data, start, end)
+    view_frame_fields(data, start, end).map(|(f, _, _)| f)
+}
+
+/// The stored vertical scale of a view record with its bits: the last of
+/// the five doubles after the frame's second origin (see
+/// [`view_frame_fields`]).
+pub(super) fn view_vertical_scale_span(data: &[u8], start: usize, end: usize) -> Option<(f64, usize, usize)> {
+    view_frame_fields(data, start, end).map(|(f, at, end)| (f.vertical_scale, at, end))
 }
 
 /// One band row of a profile view's bands table, read field by field (see
