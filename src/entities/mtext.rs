@@ -251,6 +251,11 @@ pub struct MText {
     pub background_color: Color,
     /// Background fill transparency (BL 441).
     pub background_transparency: i32,
+    /// Set when this MTEXT was read from an R2018 DWG whose frame-only record (background
+    /// flags 0x10) carries the fill properties (scale, color, transparency). Such a record
+    /// is written back in the same layout; a new frame-only MTEXT keeps the AutoCAD layout,
+    /// which has no fill properties for a frame alone. Not a DXF property.
+    pub frame_fill_properties: bool,
     /// Whether this MTEXT is annotative (R2018+). When `false`, the DWG stores
     /// a block of redundant fields followed by column data.
     pub is_annotative: bool,
@@ -288,6 +293,7 @@ impl MText {
             background_scale: 1.5,
             background_color: Color::ByLayer,
             background_transparency: 0,
+            frame_fill_properties: false,
             // Non-annotative by default. Real annotativeness is carried by the
             // annotation context / text style (and, from R2018 DWG on, an inline
             // entity bit the reader sets explicitly) — not by every fresh MTEXT.

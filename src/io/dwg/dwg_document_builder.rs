@@ -784,6 +784,7 @@ fn mtext_from_data(data: entities::MTextData, common: EntityCommon, maps: &Handl
     e.line_spacing_factor = data.linespacing_factor;
     e.line_spacing_style = crate::entities::LineSpacingStyle::from(data.linespacing_style);
     e.background_fill_flags = data.background_flags;
+    e.frame_fill_properties = data.frame_fill_properties;
     e.background_scale = data.background_scale;
     e.background_color = data.background_color;
     e.background_transparency = data.background_transparency;
