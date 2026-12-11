@@ -181,9 +181,15 @@ fn orphan_dimension_picture_is_not_exported_as_live_dwg_or_dxf_geometry() {
             let bytes = DwgWriter::write_to_vec(&document).unwrap();
             document = DwgReader::from_stream(Cursor::new(bytes)).read().unwrap();
             assert_membership(&document, &fixture);
+            // Kept as read (#1142): written back under their original,
+            // dangling owner, so they survive the round-trip without
+            // joining a drawable block.
             for handle in &fixture.orphans {
-                assert!(
-                    document.get_entity(*handle).is_none(),
+                assert_eq!(
+                    document
+                        .get_entity(*handle)
+                        .map(|entity| entity.common().owner_handle),
+                    Some(fixture.orphan_owner),
                     "{version:?} {handle}"
                 );
             }
@@ -237,6 +243,37 @@ fn visitors_receive_orphans_without_rehoming_kept_or_dropped_records() {
                 document.get_entity(*handle).unwrap().common().owner_handle,
                 fixture.orphan_owner
             );
+        }
+    }
+}
+
+/// An entity whose owner block record was removed from the document is
+/// written back under that owner and read back with it (#1142).
+#[test]
+fn entity_with_missing_owner_record_survives_dwg_round_trip() {
+    for version in VERSIONS {
+        let mut document = CadDocument::with_version(version);
+        let erased = add_block(&mut document, "*D0");
+        let mut line = Line::from_coords(0.0, 0.0, 0.0, 5.0, 0.0, 0.0);
+        line.common.owner_handle = erased.handle;
+        let orphan = document.add_entity(EntityType::Line(line)).unwrap();
+        document.block_records.remove(&erased.name).unwrap();
+
+        for _ in 0..2 {
+            let bytes = DwgWriter::write_to_vec(&document).unwrap();
+            document = DwgReader::from_stream(Cursor::new(bytes)).read().unwrap();
+            assert_eq!(
+                document
+                    .get_entity(orphan)
+                    .map(|entity| entity.common().owner_handle),
+                Some(erased.handle),
+                "{version:?}"
+            );
+            assert!(document
+                .block_records
+                .iter()
+                .all(|block| block.handle != erased.handle
+                    && !block.entity_handles.contains(&orphan)));
         }
     }
 }
