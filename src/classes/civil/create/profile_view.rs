@@ -1369,6 +1369,352 @@ pub fn set_profile_view_style_vertical_exaggeration(doc: &mut CadDocument, style
 }
 
 
+/// The record fields of a profile view that follow its view style: the
+/// bit spans (within the class body) of the vertical scale, the two
+/// frame points (lo and hi, each stored twice), the head's half width,
+/// height and title y offset, the graph tail's range pieces, and the
+/// tail's title y offset slot.
+struct StyleSpans {
+    scale: (usize, usize),
+    scale_value: f64,
+    lo: (f64, f64),
+    hi: (f64, f64),
+    frame: [(usize, usize); 6],
+    half_width: (usize, usize),
+    height: (usize, usize),
+    title_offset: (usize, usize),
+    tail: Vec<((usize, usize), Value, f64)>,
+    tail_title_offset: (usize, usize),
+    /// The record's other spans: everything the reassignment leaves
+    /// alone, between the fields it rewrites.
+    kept: Vec<(usize, usize)>,
+}
+
+/// The one `Fixed` slot of [`GRAPH`] that follows the style (the title's
+/// y offset, 1/6 in the default style); the other `Fixed` slots hold
+/// values the reassignment leaves alone.
+fn title_offset_slot() -> usize {
+    GRAPH.iter().position(|p| matches!(p, Piece::Value(Value::Fixed(_)))).expect("the graph tail holds the title's fixed offset")
+}
+
+/// Walks a view record the way [`write_view`] lays it out and returns
+/// the spans of its style-following fields. The record must hold the
+/// automatic range word and the frame in the application's save form
+/// (lo, lo, hi twice, z zero); `None` outside the grammar.
+fn view_style_spans(data: &[u8], start: usize, end: usize) -> Option<StyleSpans> {
+    let mut b = super::super::bits::Bits::new(data, start, end);
+    b.bit_long()?; // BL 80
+    b.skip(2)?;
+    b.bit_long()?;
+    b.bit_long()?;
+    b.bit_long()?; // BL 5
+    let keys = b.bit_long()?;
+    for _ in 0..keys {
+        let k = b.bit_long()? as u32;
+        match k >> 24 {
+            3 => b.skip(8)?,
+            0x0C => {
+                let n = b.bit_long()?;
+                for _ in 0..n {
+                    b.bit_double()?;
+                }
+            }
+            _ => {
+                let n = b.bit_long()?;
+                for _ in 0..n {
+                    b.bit_long()?;
+                }
+            }
+        }
+    }
+    b.skip(10)?; // the byte-form BL 0
+    b.skip(121)?; // zero bits
+    for _ in 0..3 {
+        b.bit_double()?; // origin
+    }
+    for _ in 0..10 {
+        b.bit_double()?; // the identity and its scale
+    }
+    let items = b.bits_value(8)?;
+    b.skip(5 * items as usize)?;
+    let bands = b.bit_long()?;
+    for _ in 0..bands {
+        b.bit_double()?; // gap
+        b.bit_long()?; // flags
+        b.bit_double()?; // weeding
+        b.bit_long()?; // stagger
+        b.bit_double()?; // stagger line height
+        b.skip(258)?;
+        for _ in 0..2 {
+            let n = b.bit_long()?;
+            for _ in 0..n {
+                b.bit_long()?;
+            }
+        }
+        b.bit_long()?; // the band id
+        b.bit_double()?; // major interval
+        b.bit_double()?; // minor interval
+    }
+    b.bit()?;
+    for _ in 0..3 {
+        b.bit_double()?; // origin again
+    }
+    b.bit_long()?; // BL 2
+    let word = b.bit_long()?;
+    (word == VIEW_RANGE_WORD as i32).then_some(())?;
+    let mut frame = [(0, 0); 6];
+    let mut points = Vec::new();
+    for span in frame.iter_mut() {
+        let at = b.pos;
+        let x = b.bit_double()?;
+        let y = b.bit_double()?;
+        let z = b.bit_double()?;
+        *span = (at, b.pos);
+        points.push((x, y, z));
+    }
+    // The application's save form: lo, lo, hi twice, z zero.
+    let (lo, hi) = ((points[0].0, points[0].1), (points[2].0, points[2].1));
+    let paired = [points[1], points[3], points[4]].iter().all(|p| (p.0, p.1) == lo)
+        && (points[5].0, points[5].1) == hi
+        && points.iter().all(|p| p.2 == 0.0);
+    paired.then_some(())?;
+    b.bit_long()?; // BL 528
+    let title = b.bit_long()?;
+    (0..=4096).contains(&title).then_some(())?;
+    b.skip(8 * title as usize)?;
+    b.bit_long()?; // BL 0
+    let mut head = Vec::new();
+    for _ in 0..7 {
+        let at = b.pos;
+        let v = b.bit_double()?;
+        head.push((at, b.pos, v));
+    }
+    for _ in 0..6 {
+        b.bit_long()?;
+    }
+    for _ in 0..3 {
+        b.bit_double()?; // origin once more
+    }
+    for _ in 0..4 {
+        b.bit_double()?;
+    }
+    let scale_at = b.pos;
+    let scale_value = b.bit_double()?;
+    let scale = (scale_at, b.pos);
+    let slot = title_offset_slot();
+    let mut tail = Vec::new();
+    let mut tail_title_offset = None;
+    for (i, piece) in GRAPH.iter().enumerate() {
+        match piece {
+            Piece::Bits(run) => b.skip(run.len())?,
+            Piece::Title | Piece::Text(_) => {
+                let n = b.bit_long()?;
+                (0..=4096).contains(&n).then_some(())?;
+                b.skip(8 * n as usize)?;
+            }
+            Piece::Parts => {
+                b.bit_long()?;
+            }
+            Piece::Value(v) => {
+                let at = b.pos;
+                let value = b.bit_double()?;
+                if i == slot {
+                    tail_title_offset = Some((at, b.pos));
+                }
+                tail.push(((at, b.pos), *v, value));
+            }
+        }
+    }
+    (b.pos == end).then_some(())?;
+    // The record's other spans: the gaps between the fields the
+    // reassignment rewrites.
+    let mut rewritten: Vec<(usize, usize)> = vec![scale, (head[0].0, head[0].1), (head[1].0, head[1].1), (head[4].0, head[4].1), tail_title_offset.unwrap()];
+    rewritten.extend(frame);
+    rewritten.extend(tail.iter().filter(|(_, k, _)| !matches!(k, Value::Fixed(_))).map(|(sp, _, _)| *sp));
+    rewritten.sort_by_key(|(a, _)| *a);
+    let mut kept = Vec::new();
+    let mut at = start;
+    for (a, z) in rewritten {
+        if a > at {
+            kept.push((at, a));
+        }
+        at = at.max(z);
+    }
+    if end > at {
+        kept.push((at, end));
+    }
+    Some(StyleSpans {
+        scale,
+        scale_value,
+        lo,
+        hi,
+        frame,
+        half_width: (head[0].0, head[0].1),
+        height: (head[1].0, head[1].1),
+        title_offset: (head[4].0, head[4].1),
+        tail,
+        tail_title_offset: tail_title_offset?,
+        kept,
+    })
+}
+
+/// Assigns an existing profile view another profile view style, the
+/// application's style edit picked from the style picker, captured
+/// against Civil 3D 2027 (the view "Major Grids" → "Full Grid"): the
+/// view's style reference is the edit, and the record's graph follows
+/// the style's grid — the automatic range re-pads the data extent with
+/// the style's paddings measured in its axes' major intervals (the
+/// policy [`default_range`] applies for the default style, its margins
+/// 2 × 100 and 2 × 10), the title's y offset follows the style's title
+/// offset, and the vertical scale follows the new style's exaggeration
+/// where it followed the old one (the rule of
+/// [`set_profile_view_style_vertical_exaggeration`]). The record's
+/// other contents stand: its graph-key order (the application's save
+/// alternates it save by save, both orders captured beside one edit),
+/// its band rows and the title text every style involved shares, its
+/// graph's bit runs and axis pieces (the two captured styles' axis
+/// titles and tick sizes agree; a style that differs there is refused,
+/// the pieces' per-style form is not captured), and its bands' label
+/// groups (a re-styled band re-lays its group in the application; the
+/// drawing re-lays the labels when it reopens).
+///
+/// The view must be one this crate writes, on an automatic station and
+/// elevation range, whose title offset follows its current style, and
+/// the new style must be a profile view style this crate reads whose
+/// title text, text height and border gap and axis titles equal the
+/// current style's. The written fields read back through
+/// [`ArchEntityData::profile_view_frame`](crate::classes::arch::ArchEntityData::profile_view_frame)
+/// (a positive vertical scale, lo below hi, finite points) and the
+/// span walk this writer shares with its qualification; the writer
+/// refuses what they cannot read. All the record qualifies before
+/// anything is written; a reassignment of the style the view already
+/// carries re-encodes the record unchanged.
+pub fn set_profile_view_style(doc: &mut CadDocument, view: Handle, style: Handle) -> Result<(), DxfError> {
+    let refused = || invalid("not a profile view this crate writes");
+    if style.value() == 0 {
+        return Err(invalid("a profile view style is a style of the drawing"));
+    }
+    let picked = object(doc, style).filter(|o| o.dxf_name == "AECC_PROFILE_VIEW_STYLE").ok_or_else(refused)?.clone();
+    let new = picked.profile_view_style_settings().ok_or_else(|| invalid("the style's settings do not read as this crate writes them"))?;
+    if !(new.vertical_exaggeration.is_finite() && new.vertical_exaggeration > 0.0) {
+        return Err(invalid("the style's vertical exaggeration is a positive number"));
+    }
+    if new.right_to_left {
+        return Err(invalid("a style that runs its stations right to left is not mapped"));
+    }
+    let a = super::network::arch_entity(doc, view).filter(|a| a.dxf_name == "AECC_PROFILE_VIEW").ok_or_else(refused)?;
+    let (data, start, end) = a.main_stream().ok_or_else(refused)?;
+    let mut typed = a.typed_handles();
+    let rows = super::super::profile::view_band_rows(data, start, end, &typed).ok_or_else(refused)?;
+    let held = typed.get(rows.len() + 2).map(|r| r.0).ok_or_else(refused)?;
+    let current = object(doc, Handle::new(held)).filter(|o| o.dxf_name == "AECC_PROFILE_VIEW_STYLE").ok_or_else(refused)?.clone();
+    let cur = current.profile_view_style_settings().ok_or_else(|| invalid("the view's style settings do not read as this crate writes them"))?;
+    if cur.title.text != new.title.text {
+        return Err(invalid("a style whose title text differs is not mapped (the title text pieces stand)"));
+    }
+    if cur.title.text_height != new.title.text_height || cur.title.border_gap != new.title.border_gap {
+        return Err(invalid("a style whose title text height or border gap differs is not mapped (the value the record holds beside the title offset follows neither in the captures)"));
+    }
+    if [&cur.left.title, &cur.right.title, &cur.top.title, &cur.bottom.title] != [&new.left.title, &new.right.title, &new.top.title, &new.bottom.title] {
+        return Err(invalid("a style whose axis titles differ is not mapped (their text, offset, height and rotation pieces stand)"));
+    }
+    let interval = |v: f64| v.is_finite() && v > 0.0;
+    let (bmaj, lmaj) = (cur.bottom.major.interval, cur.left.major.interval);
+    if !interval(bmaj) || !interval(lmaj) || !interval(new.bottom.major.interval) || !interval(new.left.major.interval) {
+        return Err(invalid("the styles' axis intervals are positive numbers"));
+    }
+    let padding = |p: &[f64; 4]| p.iter().all(|v| v.is_finite() && *v >= 0.0);
+    if !padding(&cur.grid.padding) || !padding(&new.grid.padding) {
+        return Err(invalid("the styles' grid paddings are non-negative numbers"));
+    }
+    let spans = view_style_spans(data, start, end).ok_or_else(refused)?;
+    if !(spans.lo.0.is_finite() && spans.lo.1.is_finite() && spans.hi.0.is_finite() && spans.hi.1.is_finite()) {
+        return Err(invalid("the view's range is finite numbers"));
+    }
+    if !(spans.scale_value.is_finite() && spans.scale_value > 0.0) {
+        return Err(invalid("the view's vertical scale is a positive number"));
+    }
+    // The record's title offset follows its current style (the
+    // application's save form; a view laid out by hand is refused).
+    let offset = cur.title.offset[1];
+    let at = |span: (usize, usize)| {
+        let mut b = super::super::bits::Bits::new(data, start, end);
+        b.skip(span.0 - start)?;
+        b.bit_double()
+    };
+    let (Some(head_offset), Some(tail_offset)) = (at(spans.title_offset), at(spans.tail_title_offset)) else {
+        return Err(refused());
+    };
+    if head_offset != offset || tail_offset != offset {
+        return Err(invalid("the view's title offset does not follow its style"));
+    }
+    // The data extent the current frame pads, rounded out to the axes'
+    // major intervals the way [`default_range`] rounds; the new frame
+    // pads it with the new style's paddings.
+    let down = |v: f64, step: f64| (v / step).floor() * step;
+    let up = |v: f64, step: f64| (v / step).ceil() * step;
+    let station0 = down(spans.lo.0 + cur.grid.padding[0] * bmaj, bmaj);
+    let station1 = up(spans.hi.0 - cur.grid.padding[1] * bmaj, bmaj);
+    let elevation0 = down(spans.lo.1 + cur.grid.padding[2] * lmaj, lmaj);
+    let elevation1 = up(spans.hi.1 - cur.grid.padding[3] * lmaj, lmaj);
+    let frame = ProfileViewFrame {
+        origin: Vector2::ZERO,
+        station_min: station0 - new.grid.padding[0] * new.bottom.major.interval,
+        station_max: station1 + new.grid.padding[1] * new.bottom.major.interval,
+        elevation_min: elevation0 - new.grid.padding[2] * new.left.major.interval,
+        elevation_max: elevation1 + new.grid.padding[3] * new.left.major.interval,
+        vertical_scale: spans.scale_value,
+    };
+    // The scale follows the style where it followed the old one.
+    let scale = if spans.scale_value == cur.vertical_exaggeration { new.vertical_exaggeration } else { spans.scale_value };
+    if !(frame.station_min < frame.station_max && frame.elevation_min < frame.elevation_max && scale.is_finite() && scale > 0.0) {
+        return Err(invalid("the reassigned range does not read back (the frame reader holds a positive scale and lo below hi)"));
+    }
+    let offset_y = new.title.offset[1];
+    let lo = Vector2::new(frame.station_min, frame.elevation_min);
+    let hi = Vector2::new(frame.station_max, frame.elevation_max);
+    let dxf = a.dxf_name.clone();
+    let strings = a.decode().strings;
+    let common = doc.get_entity(view).ok_or_else(refused)?.common().clone();
+    typed[rows.len() + 2].0 = style.value();
+    let refs: Vec<Ref> = typed.into_iter().map(super::network::typed).collect();
+    let bits: Vec<bool> = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
+    let rel = |(a, z): (usize, usize)| (a - start, z - start);
+    // The record re-encoded: the untouched spans verbatim, the style
+    // fields from the new style's values. The edits are disjoint; one
+    // pass writes them in order.
+    let mut edits: Vec<((usize, usize), Box<dyn Fn(&mut DwgMergedWriter)>)> = vec![
+        (rel(spans.half_width), Box::new(move |w: &mut DwgMergedWriter| w.write_bit_double((hi.x - lo.x) / 2.0))),
+        (rel(spans.height), Box::new(move |w: &mut DwgMergedWriter| w.write_bit_double(hi.y - lo.y))),
+        (rel(spans.title_offset), Box::new(move |w: &mut DwgMergedWriter| w.write_bit_double(offset_y))),
+        (rel(spans.scale), Box::new(move |w: &mut DwgMergedWriter| w.write_bit_double(scale))),
+        (rel(spans.tail_title_offset), Box::new(move |w: &mut DwgMergedWriter| w.write_bit_double(offset_y))),
+    ];
+    for (i, span) in spans.frame.into_iter().enumerate() {
+        let p = if i % 3 == 2 { hi } else { lo };
+        edits.push((rel(span), Box::new(move |w: &mut DwgMergedWriter| point(w, p))));
+    }
+    for (span, kind, _) in &spans.tail {
+        if matches!(kind, Value::Fixed(_)) {
+            continue; // the fixed slots the reassignment leaves alone
+        }
+        let value = kind.of(&frame);
+        edits.push((rel(*span), Box::new(move |w: &mut DwgMergedWriter| w.write_bit_double(value))));
+    }
+    edits.sort_by_key(|((a, _), _)| *a);
+    put_entity(doc, &dxf, common, |w| {
+        let mut at = 0usize;
+        for ((a, z), write) in &edits {
+            bits[at..*a].iter().for_each(|b| w.write_bit(*b));
+            write(w);
+            at = *z;
+        }
+        bits[at..].iter().for_each(|b| w.write_bit(*b));
+    }, Body { refs, strings })?;
+    Ok(())
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2133,6 +2479,149 @@ mod tests {
         assert_eq!(record(&doc, view), before, "the record's bits returned");
         let back = round_trip(&doc, "move");
         assert_eq!(record(&back, view), before, "the roundtrip keeps the moved record");
+    }
+
+    /// A drawing whose alignment and profiles sit on the grid: the view
+    /// holds the default style, whose automatic range reads -200–600 and
+    /// 70–130 (the data extent 0–400 and 90–110, padded 2 × 100 and
+    /// 2 × 10).
+    fn grid_doc() -> (CadDocument, Handle, Handle, Handle) {
+        let v = Vector2::new;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let al = crate::classes::civil::add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(400.0, 0.0)], None).unwrap();
+        crate::classes::civil::add_profile(&mut doc, al, "P1", &[v(0.0, 100.0), v(100.0, 104.0), v(250.0, 98.0), v(400.0, 108.0)], &[40.0, 0.0], None).unwrap();
+        crate::classes::civil::add_profile(&mut doc, al, "P2", &[v(0.0, 96.0), v(200.0, 105.0), v(400.0, 102.0)], &[0.0], None).unwrap();
+        let view = add_profile_view(&mut doc, al, "PV - (1)", v(0.0, -150.0), None).unwrap();
+        let default = Handle::new(default_style_of(&doc, KEY_PROFILE_VIEW_STYLES).unwrap());
+        (doc, al, default, view)
+    }
+
+    /// The spans a style reassignment leaves alone, relative to the
+    /// body start, with the body's bits.
+    fn kept_spans(doc: &CadDocument, h: Handle) -> (Vec<(usize, usize)>, Vec<bool>) {
+        let a = entity(doc, h);
+        let (data, start, end) = a.main_stream().unwrap();
+        let s = view_style_spans(data, start, end).unwrap();
+        let rel = |(a, z): (usize, usize)| (a - start, z - start);
+        let kept: Vec<(usize, usize)> = s.kept.iter().map(|sp| rel(*sp)).collect();
+        let bits: Vec<bool> = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
+        (kept, bits)
+    }
+
+    /// The application's style edit through code-built forms: the
+    /// reassignment of the style a view already carries re-encodes the
+    /// record bit for bit, through the file roundtrip too.
+    #[test]
+    fn a_reassignment_of_the_style_a_view_carries_is_a_zero_change() {
+        let (mut doc, _al, default, view) = grid_doc();
+        let before = record(&doc, view);
+        set_profile_view_style(&mut doc, view, default).unwrap();
+        assert_eq!(record(&doc, view), before, "the record returned");
+        let back = round_trip(&doc, "style-zero");
+        assert_eq!(record(&back, view), before, "the roundtrip keeps the record");
+    }
+
+    /// The style edit: the range re-pads the data extent with the new
+    /// style's paddings measured in its axes' major intervals, the
+    /// title's y offset follows in both its slots, the scale follows
+    /// the exaggeration it followed, the style reference is the edit's
+    /// one changed reference, and every other changed bit lies in the
+    /// style-following spans; the edit is idempotent and turning back
+    /// to the first style returns the record's original bits, through
+    /// the file roundtrip too.
+    #[test]
+    fn the_style_edit_re_grids_the_view() {
+        let (mut doc, _al, default, view) = grid_doc();
+        let before = record(&doc, view);
+        let (old_kept, old_bits) = kept_spans(&doc, view);
+        let mut full = ProfileViewStyleSettings::default();
+        full.grid.padding = [0.0, 0.0, 1.0, 1.0];
+        full.title.offset = [0.0, 0.015];
+        full.left.minor.interval = 0.5;
+        full.bottom.minor.interval = 5.0;
+        full.vertical_exaggeration = 5.0;
+        let full_grid = add_profile_view_style_with(&mut doc, "Full Grid", &full).unwrap();
+        set_profile_view_style(&mut doc, view, full_grid).unwrap();
+        // The style reference and the re-gridded range.
+        let a = entity(&doc, view);
+        let nb = a.profile_view_bands().unwrap().len();
+        let new = record(&doc, view);
+        let changed_refs: Vec<usize> = before.1.iter().zip(&new.1).enumerate().filter(|(_, (x, y))| x != y).map(|(i, _)| i).collect();
+        assert_eq!(changed_refs, vec![nb + 2], "the style reference is the edit's one changed reference");
+        assert_eq!(new.1[nb + 2].0, full_grid.value(), "the view carries the picked style");
+        assert_eq!(new.2, before.2, "the strings stand");
+        assert_eq!(a.profile_view_frame().unwrap(), ProfileViewFrame { origin: Vector2::new(0.0, -150.0), station_min: 0.0, station_max: 400.0, elevation_min: 80.0, elevation_max: 120.0, vertical_scale: 5.0 }, "the range re-padded");
+        // The title's y offset follows in both its slots.
+        let a = entity(&doc, view);
+        let (data, start, end) = a.main_stream().unwrap();
+        let s = view_style_spans(data, start, end).unwrap();
+        let read = |span: (usize, usize)| {
+            let mut b = crate::classes::civil::bits::Bits::new(data, start, end);
+            b.skip(span.0 - start).unwrap();
+            b.bit_double().unwrap()
+        };
+        assert_eq!(read(s.title_offset), 0.015, "the head's title offset");
+        assert_eq!(read(s.tail_title_offset), 0.015, "the tail's title offset");
+        // The spans the edit leaves alone hold the same bits, in both
+        // records (their positions shift where the frame's zero doubles
+        // encode shorter).
+        let (new_kept, new_bits) = kept_spans(&doc, view);
+        assert_eq!(old_kept.len(), new_kept.len(), "the kept spans' count stands");
+        for (o, n) in old_kept.iter().zip(&new_kept) {
+            assert_eq!(o.1 - o.0, n.1 - n.0, "the kept span {o:?}'s length stands");
+            assert_eq!(old_bits[o.0..o.1], new_bits[n.0..n.1], "the kept span {o:?}'s bits stand");
+        }
+        // The edit repeats as a zero change, and turning back returns
+        // the record's original bits; the roundtrip keeps both.
+        let edited = new.clone();
+        set_profile_view_style(&mut doc, view, full_grid).unwrap();
+        assert_eq!(record(&doc, view), edited, "the repeated edit returned the record");
+        let back = round_trip(&doc, "style-edit");
+        assert_eq!(record(&back, view), edited, "the roundtrip keeps the edited record");
+        set_profile_view_style(&mut doc, view, default).unwrap();
+        assert_eq!(record(&doc, view), before, "the first style returned the record");
+        let back = round_trip(&doc, "style-back");
+        assert_eq!(record(&back, view), before, "the roundtrip keeps the returned record");
+    }
+
+    /// The edit refuses what the captures do not map, by name, and
+    /// writes nothing.
+    #[test]
+    fn the_style_edit_refuses_what_the_captures_do_not_map() {
+        let (mut doc, al, _default, view) = grid_doc();
+        let v = Vector2::new;
+        let before = record(&doc, view);
+        let names = ["one", "two", "three", "four", "five", "six"];
+        let tweak = |doc: &mut CadDocument, f: &dyn Fn(&mut ProfileViewStyleSettings), name: &str| {
+            let mut s = ProfileViewStyleSettings::default();
+            s.grid.padding = [0.0, 0.0, 1.0, 1.0];
+            s.title.offset = [0.0, 0.015];
+            f(&mut s);
+            add_profile_view_style_with(doc, name, &s).unwrap()
+        };
+        let ok = tweak(&mut doc, &|_| (), names[0]);
+        // Not a view, not a handle, not a style.
+        assert!(matches!(set_profile_view_style(&mut doc, al, ok), Err(_)));
+        assert!(matches!(set_profile_view_style(&mut doc, Handle::new(0x999_999), ok), Err(_)));
+        assert!(matches!(set_profile_view_style(&mut doc, view, Handle::new(0)), Err(_)));
+        assert!(matches!(set_profile_view_style(&mut doc, view, al), Err(_)));
+        // A style whose title text, text height, border gap or axis
+        // titles differ; one that runs right to left.
+        let text = tweak(&mut doc, &|s: &mut ProfileViewStyleSettings| s.title.text = "Other".into(), names[1]);
+        assert!(matches!(set_profile_view_style(&mut doc, view, text), Err(_)));
+        let height = tweak(&mut doc, &|s: &mut ProfileViewStyleSettings| s.title.text_height = 0.006, names[2]);
+        assert!(matches!(set_profile_view_style(&mut doc, view, height), Err(_)));
+        let gap = tweak(&mut doc, &|s: &mut ProfileViewStyleSettings| s.title.border_gap = 0.006, names[3]);
+        assert!(matches!(set_profile_view_style(&mut doc, view, gap), Err(_)));
+        let axis = tweak(&mut doc, &|s: &mut ProfileViewStyleSettings| s.left.title.offset = [-0.03, 0.0], names[4]);
+        assert!(matches!(set_profile_view_style(&mut doc, view, axis), Err(_)));
+        let right = tweak(&mut doc, &|s: &mut ProfileViewStyleSettings| s.right_to_left = true, names[5]);
+        assert!(matches!(set_profile_view_style(&mut doc, view, right), Err(_)));
+        // A view whose stations are set by hand does not re-grid.
+        let ranged = add_profile_view_with_style(&mut doc, al, "PV - (2)", v(0.0, -300.0), Some(ok), Some((0.0, 400.0)), None, None).unwrap();
+        assert!(matches!(set_profile_view_style(&mut doc, ranged, ok), Err(_)));
+        assert_eq!(record(&doc, view), before, "the refusals wrote nothing");
     }
 
 }
