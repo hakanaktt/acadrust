@@ -449,6 +449,7 @@ pub(super) fn visit(e: &EntityType, u: &mut HandleUsage) -> Result<()> {
                 background_scale: _,
                 background_color: _,
                 background_transparency: _,
+                frame_fill_properties: _,
                 is_annotative: _,
                 column_data: _,
                 extents_width: _,
