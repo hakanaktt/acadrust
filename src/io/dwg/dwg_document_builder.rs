@@ -4258,8 +4258,12 @@ impl DwgDocumentBuilder {
                         model_space
                     };
                 }
-                // A non-null missing owner can be an erased anonymous dimension
-                // block. Keep its geometry orphaned rather than drawing it in model space.
+                // A non-null missing owner is usually an erased anonymous
+                // dimension block whose BLOCK_HEADER never materialised. The
+                // post-pass above synthesizes a record for those so they survive
+                // a round-trip; a handle that still reaches here (one that also
+                // collides with an object/table or sits at/above the allocator
+                // floor) is kept orphaned rather than drawn in model space.
                 if common.owner_handle != owner {
                     std::sync::Arc::make_mut(entity).common_mut().owner_handle = owner;
                 }
