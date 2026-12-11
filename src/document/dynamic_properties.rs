@@ -79,6 +79,20 @@ impl CadDocument {
                 }
             }
         }
+        // The tag set through `set_object_xdata_record` (a representation
+        // made or retagged after reading) lives in the object's XDATA.
+        if let Some(record) = self
+            .object_xdata(block)
+            .and_then(|x| x.get_record("AcDbBlockRepBTag"))
+        {
+            for value in &record.values {
+                if let XDataValue::Handle(handle) = value {
+                    if self.is_dynamic_block(*handle) {
+                        return Some(*handle);
+                    }
+                }
+            }
+        }
         if self.dwg_source_version.is_some() {
             return None;
         }

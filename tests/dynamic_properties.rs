@@ -414,3 +414,23 @@ fn lookup_and_axis_descriptors_survive_dwg_and_dxf_roundtrips() {
         }
     }
 }
+
+#[test]
+fn anonymous_block_tag_set_in_memory_still_names_the_definition() {
+    // A client that makes a new representation of a dynamic block tags it
+    // through `set_object_xdata_record`, as AutoCAD tags its own; the tag
+    // then lives in the object's XDATA, not in verbatim DWG EED.
+    let mut doc = read_fixture("BLOCKLINEARPARAMETER");
+    let insert = acadrust::Handle::new(0x284);
+    let Some(EntityType::Insert(i)) = doc.get_entity(insert) else {
+        panic!("Expected the dynamic block reference");
+    };
+    let block = doc.block_records.get(&i.block_name).unwrap().handle;
+    let definition = doc.dynamic_block_definition(block).unwrap();
+    assert_ne!(definition, block);
+    let mut tag = acadrust::xdata::ExtendedDataRecord::new("AcDbBlockRepBTag");
+    tag.add_value(acadrust::xdata::XDataValue::Integer16(1));
+    tag.add_value(acadrust::xdata::XDataValue::Handle(definition));
+    doc.set_object_xdata_record(block, tag);
+    assert_eq!(doc.dynamic_block_definition(block), Some(definition));
+}
