@@ -4439,6 +4439,26 @@ definition edit, not a value edit).
 |---|---|
 | PN-3B scratch copy (12 structures, 11 pipes) with one typed edit per stage — rim (snapped, then with the automatic adjustment off, then the pure rim edit), pipe start Z, sump (by elevation), insertion move, pipe end Z, rotation — each saved by the application (8 stages, md5s in the round log) | every structure and pipe record of every stage decodes and re-encodes bit for bit; the readers report the application's typed read-backs (rim 652.5610544286053, rotation 0.7, the moved pipe start); the writer's rim update equals the application's edited record outside the named drift |
 
+### The pipe's slope update
+
+`set_pipe_slope(doc, pipe, PipeSlope::Rise(0.02))` edits the slope of an
+existing pipe the way the application's `SetSlopeHoldStart` does: the
+start end stands and the end's Z is recomputed to
+`start Z + rise × plan length`, the plan length the hypotenuse of the
+ends' X and Y differences — the captured edit's end Z is that value bit
+for bit, and no word of the record changed but the end's Z and the head
+key block (the per-save stamp the application rewrites and reorders on
+its own save, kept as the record's own bits). The setter's argument and
+the application's `Slope` property differ in sign — the property reads
+the fall, `-0.02`, of the record `SetSlopeHoldStart(0.02)` wrote — so
+`PipeSlope::Rise`/`Fall` names the convention a caller means. A
+zero-change edit writes nothing; the record qualifies bit for bit on a
+copy of the drawing before the drawing is written. No structure record
+changed in the capture, so a connected pipe's slope edit is written to
+the pipe alone. Refused, by name: a pipe whose record does not read as a
+pipe or does not re-encode, a non-finite slope, and a vertical pipe (the
+slope acts over the plan length, and there is none).
+
 ## 3n. Pressure pipe networks
 
 `add_pressure_network`, `add_pressure_pipe_of_size` (straight or curved),
