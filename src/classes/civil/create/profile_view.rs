@@ -1089,9 +1089,11 @@ pub struct ProfileViewBandUpdate {
 /// [`ArchEntityData::profile_view_bands`](crate::classes::arch::ArchEntityData::profile_view_bands);
 /// the application's display order, bottom bands first, differs). The
 /// record's other contents stand: its name, style and graph, its rows'
-/// private fields and band ids, and the row order the record keeps (the
-/// application's save form re-orders rows beside such an edit; the bands'
-/// identity, styles and profiles are the same). The row's label group is
+/// private fields and band ids, and the row order the record keeps
+/// (moving rows to another place in the record is
+/// [`set_profile_view_band_rows`]'s edit; the application's save form
+/// re-orders rows beside such an edit too, and the bands' identity,
+/// styles and profiles are the same). The row's label group is
 /// not re-laid by this writer: a band restyled in the application re-lays
 /// its group, and the drawing re-lays the labels when it reopens.
 ///
@@ -1149,6 +1151,107 @@ pub fn set_profile_view_band(doc: &mut CadDocument, view: Handle, row: usize, up
     let bits: Vec<bool> = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
     put_entity(doc, &dxf, common, |w| bits.iter().for_each(|b| w.write_bit(*b)), Body { refs: refs.into_iter().map(super::network::typed).collect(), strings })?;
     Ok(())
+}
+
+/// A typed update of the members one band row of an existing profile
+/// view carries itself (see [`set_profile_view_band_rows`]); a `None`
+/// member leaves it as the record holds it.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ProfileViewBandRowValues {
+    /// Gap between the view (or the band before) and the band.
+    pub gap: Option<f64>,
+    /// The stored label intervals (the view grid's where the
+    /// application saved a grid-matched view).
+    pub major_interval: Option<f64>,
+    pub minor_interval: Option<f64>,
+}
+
+/// A typed update of an existing profile view's band rows: their order
+/// in the record and the members each row carries itself (the gap, the
+/// stored label intervals). The rows are named by their number in the
+/// record's stored order (see
+/// [`ArchEntityData::profile_view_bands`](crate::classes::arch::ArchEntityData::profile_view_bands);
+/// the application's display order, bottom bands first, differs); the
+/// order is the new sequence as their current numbers. A row moved
+/// carries everything that belongs to it: its private fields and band
+/// id, and its label group and band references — the application's
+/// re-ordered saves keep the rows' identity this way (the bands dialog's
+/// moves). A row's style and profile references are
+/// [`set_profile_view_band`]'s edit; a row's label flags and the bands'
+/// label groups are not re-laid by this writer (the drawing re-lays the
+/// labels when it reopens).
+///
+/// Only a view whose record and references are the layout this crate
+/// writes is updated. The order must be a permutation of the rows'
+/// numbers, and a value must be given for every row (an empty update
+/// with the record's own values rewrites the record bit for bit).
+pub fn set_profile_view_band_rows(doc: &mut CadDocument, view: Handle, update: &ProfileViewBandRowsUpdate) -> Result<(), DxfError> {
+    let refused = || invalid("not a profile view this crate writes");
+    for v in update.rows.iter().flat_map(|r| [r.gap, r.major_interval, r.minor_interval].into_iter().flatten()) {
+        if !v.is_finite() {
+            return Err(invalid("a band row's gap and intervals are finite numbers"));
+        }
+    }
+    let a = super::network::arch_entity(doc, view).filter(|a| a.dxf_name == "AECC_PROFILE_VIEW").ok_or_else(refused)?;
+    let (data, start, end) = a.main_stream().ok_or_else(refused)?;
+    let bits: Vec<bool> = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
+    let refs = a.typed_handles();
+    let rows = super::super::profile::view_band_rows(data, start, end, &refs).ok_or_else(refused)?;
+    let spans = super::super::profile::view_band_row_spans(data, start, end).ok_or_else(refused)?;
+    if update.rows.len() != rows.len() {
+        return Err(invalid("the update carries values for every band row"));
+    }
+    let order: Vec<usize> = update.order.clone().unwrap_or_else(|| (0..rows.len()).collect());
+    let mut sorted = order.clone();
+    sorted.sort_unstable();
+    if sorted != (0..rows.len()).collect::<Vec<usize>>() {
+        return Err(invalid("the rows' order is a permutation of the rows' numbers"));
+    }
+    // The record: the head, the rows in the new order (each row's
+    // members, its private run and id lists, its id word and intervals),
+    // the tail.
+    let at = |p: usize| bits[p - start];
+    let dxf = a.dxf_name.clone();
+    let strings = a.decode().strings;
+    let common = doc.get_entity(view).ok_or_else(refused)?.common().clone();
+    let nb = rows.len();
+    let base = refs.len() - 6 - 5 * nb;
+    let mut next = refs.clone();
+    for (i, j) in order.iter().enumerate() {
+        next[i] = refs[*j];
+        for k in 0..5 {
+            next[base + 5 * i + k] = refs[base + 5 * j + k];
+        }
+    }
+    let refs = next;
+    put_entity(doc, &dxf, common, |w| {
+        (start..spans.first().map_or(end, |s| s.start)).for_each(|p| w.write_bit(at(p)));
+        for j in &order {
+            let s = &spans[*j];
+            let v = &update.rows[*j];
+            w.write_bit_double(v.gap.unwrap_or(s.gap));
+            w.write_bit_long(s.flags);
+            w.write_bit_double(s.weeding);
+            w.write_bit_long(s.stagger);
+            w.write_bit_double(s.height);
+            (s.run_at..s.lists_end).for_each(|p| w.write_bit(at(p)));
+            w.write_bit_long(s.id);
+            w.write_bit_double(v.major_interval.unwrap_or(s.major));
+            w.write_bit_double(v.minor_interval.unwrap_or(s.minor));
+        }
+        (spans.last().map_or(end, |s| s.end)..end).for_each(|p| w.write_bit(at(p)));
+    }, Body { refs: refs.into_iter().map(super::network::typed).collect(), strings })?;
+    Ok(())
+}
+
+/// The rows' update [`set_profile_view_band_rows`] applies.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ProfileViewBandRowsUpdate {
+    /// The rows' new order as their current numbers (a permutation);
+    /// `None` keeps the record's order.
+    pub order: Option<Vec<usize>>,
+    /// One per row, in the record's stored order.
+    pub rows: Vec<ProfileViewBandRowValues>,
 }
 
 /// Renames an existing profile view: the typed edit of the name the
@@ -1689,6 +1792,152 @@ mod tests {
                 assert_eq!(row, &before[id], "stage_b untouched row {id}");
             }
         }
+    }
+
+    /// The view of a captured stage drawing (the drawing's one profile
+    /// view).
+    fn view_of(doc: &CadDocument) -> Handle {
+        doc.entities().find_map(|e| match e {
+            EntityType::Extended(x) => match &x.data {
+                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PROFILE_VIEW" => Some(x.common.handle),
+                _ => None,
+            },
+            _ => None,
+        }).unwrap()
+    }
+
+    /// The captured application stages (env `PVBANDS_DIR`; no capture
+    /// byte ships in the tree): a zero-change rows update re-encodes
+    /// every stage's record bit for bit, straight and through a file
+    /// roundtrip.
+    #[test]
+    fn pvbands_a_zero_change_rows_update_rewrites_bit_for_bit() {
+        let Some(dir) = std::env::var_os("PVBANDS_DIR") else { return };
+        for stage in ["stage0", "stage_a", "stage_b", "stage_c", "stage_d", "stage_e"] {
+            let mut doc = DwgReader::from_file(&std::path::Path::new(&dir).join(format!("{stage}.dwg"))).unwrap().read().unwrap();
+            let view = view_of(&doc);
+            let rows = entity(&doc, view).profile_view_bands().unwrap();
+            let before = record(&doc, view);
+            let update = ProfileViewBandRowsUpdate { order: None, rows: vec![ProfileViewBandRowValues::default(); rows.len()] };
+            set_profile_view_band_rows(&mut doc, view, &update).unwrap();
+            assert_eq!(record(&doc, view), before, "{stage}");
+            let back = round_trip(&doc, &format!("rows-{stage}"));
+            assert_eq!(record(&back, view), before, "{stage} roundtrip");
+            assert_eq!(entity(&back, view).profile_view_bands().unwrap(), rows, "{stage}");
+        }
+    }
+
+    /// The captured re-ordered saves (see the lane runlog): moving a band
+    /// to another row of the record with the rows update and the typed
+    /// style or profile edit of the moved band gives the application's
+    /// re-ordered record — the rows and the view's references, and the
+    /// record's strings.
+    #[test]
+    fn pvbands_the_rows_update_equals_the_application_s_reordered_rows() {
+        let Some(dir) = std::env::var_os("PVBANDS_DIR") else { return };
+        let dir = std::path::PathBuf::from(dir);
+        let open = |name: &str| DwgReader::from_file(&dir.join(format!("{name}.dwg"))).unwrap().read().unwrap();
+        // stage_a → stage_b: the bottom band (row 0) moves to the
+        // record's last row and takes the "Stations" style.
+        let (a, b) = (open("stage_a"), open("stage_b"));
+        let (va, vb) = (view_of(&a), view_of(&b));
+        let target = entity(&b, vb).profile_view_bands().unwrap()[3].style;
+        let mut doc = a;
+        set_profile_view_band(&mut doc, va, 0, &ProfileViewBandUpdate { style: Some(Handle::new(target)), ..Default::default() }).unwrap();
+        set_profile_view_band_rows(&mut doc, va, &ProfileViewBandRowsUpdate { order: Some(vec![1, 2, 3, 0]), rows: vec![ProfileViewBandRowValues::default(); 4] }).unwrap();
+        assert_eq!(entity(&doc, va).profile_view_bands().unwrap(), entity(&b, vb).profile_view_bands().unwrap(), "stage_b rows");
+        assert_eq!(record(&doc, va).1, record(&b, vb).1, "stage_b references");
+        assert_eq!(record(&doc, va).2, record(&b, vb).2, "stage_b strings");
+        // stage_d → stage_e: the bottom band (row 3) moves back to the
+        // record's first row; the vertical geometry band reads FG; the
+        // application's grid-matched save re-stores every row's minor
+        // interval per the view grid (10 → 5) and clears the label-at
+        // flags of the geometry rows it does not use — members this
+        // writer does not claim beside the order.
+        let (d, e) = (open("stage_d"), open("stage_e"));
+        let (vd, ve) = (view_of(&d), view_of(&e));
+        let e_rows = entity(&e, ve).profile_view_bands().unwrap();
+        let fg = e_rows[1].profile1;
+        let mut doc = d;
+        set_profile_view_band(&mut doc, vd, 0, &ProfileViewBandUpdate { profile1: Some(Handle::new(fg)), profile2: Some(Handle::new(fg)), ..Default::default() }).unwrap();
+        set_profile_view_band_rows(&mut doc, vd, &ProfileViewBandRowsUpdate { order: Some(vec![3, 0, 1, 2]), rows: vec![ProfileViewBandRowValues { gap: None, major_interval: None, minor_interval: Some(5.0) }; 4] }).unwrap();
+        let ours = entity(&doc, vd).profile_view_bands().unwrap();
+        for (i, (ours, app)) in ours.iter().zip(&e_rows).enumerate() {
+            if i == 0 {
+                assert_eq!(ours, app, "stage_e moved band");
+            } else {
+                let (lat_s, lat_e) = (ours.label_at_start, ours.label_at_end);
+                assert_eq!(*ours, crate::classes::civil::profile::ProfileViewBandRow { label_at_start: lat_s, label_at_end: lat_e, ..app.clone() }, "stage_e row {i}");
+            }
+            assert_eq!(ours.minor_interval, 5.0, "stage_e row {i} minor");
+        }
+        assert_eq!(record(&doc, vd).1, record(&e, ve).1, "stage_e references");
+        assert_eq!(record(&doc, vd).2, record(&e, ve).2, "stage_e strings");
+    }
+
+    /// The rows update refuses out-of-form inputs before it writes.
+    #[test]
+    fn band_rows_updates_refuse_out_of_form_inputs() {
+        use super::super::bands::{BandKind, ProfileViewBand};
+        let v = Vector2::new;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let al = crate::classes::civil::add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(100.0, 0.0)], None).unwrap();
+        crate::classes::civil::add_profile(&mut doc, al, "P1", &[v(0.0, 10.0), v(50.0, 20.0), v(100.0, 15.0)], &[0.0], None).unwrap();
+        let bands: Vec<ProfileViewBand> = [BandKind::ProfileData, BandKind::VerticalGeometry, BandKind::HorizontalGeometry].into_iter().map(ProfileViewBand::new).collect();
+        let view = add_profile_view_with_bands(&mut doc, al, "PV", v(0.0, -100.0), None, &bands, None).unwrap();
+        let rows = |n: usize| ProfileViewBandRowsUpdate { order: None, rows: vec![ProfileViewBandRowValues::default(); n] };
+        assert!(set_profile_view_band_rows(&mut doc, view, &rows(2)).is_err(), "a value for every row");
+        assert!(set_profile_view_band_rows(&mut doc, al, &rows(3)).is_err(), "not a profile view");
+        let mut short = rows(3);
+        short.order = Some(vec![0, 1]);
+        assert!(set_profile_view_band_rows(&mut doc, view, &short).is_err(), "a permutation");
+        let mut twice = rows(3);
+        twice.order = Some(vec![0, 0, 1]);
+        assert!(set_profile_view_band_rows(&mut doc, view, &twice).is_err(), "a permutation of all rows");
+        let mut bad = rows(3);
+        bad.rows[0].gap = Some(f64::NAN);
+        assert!(set_profile_view_band_rows(&mut doc, view, &bad).is_err(), "finite values");
+    }
+
+    /// Moving rows and back with the rows update returns the record's
+    /// bits; the moved rows carry their private fields, band ids, styles
+    /// and profiles; a row's gap and intervals move to the new values.
+    #[test]
+    fn band_rows_move_and_their_members_change_in_place() {
+        use super::super::bands::{BandKind, ProfileViewBand};
+        let v = Vector2::new;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let al = crate::classes::civil::add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(100.0, 0.0)], None).unwrap();
+        crate::classes::civil::add_profile(&mut doc, al, "P1", &[v(0.0, 10.0), v(50.0, 20.0), v(100.0, 15.0)], &[0.0], None).unwrap();
+        let bands: Vec<ProfileViewBand> = [BandKind::ProfileData, BandKind::VerticalGeometry, BandKind::HorizontalGeometry].into_iter().map(ProfileViewBand::new).collect();
+        let view = add_profile_view_with_bands(&mut doc, al, "PV", v(0.0, -100.0), None, &bands, None).unwrap();
+        let before = record(&doc, view);
+        let rows = entity(&doc, view).profile_view_bands().unwrap();
+        let ids: Vec<i32> = rows.iter().map(|r| r.id).collect();
+        // The bottom band to the record's last row.
+        set_profile_view_band_rows(&mut doc, view, &ProfileViewBandRowsUpdate { order: Some(vec![1, 2, 0]), rows: vec![ProfileViewBandRowValues::default(); 3] }).unwrap();
+        let moved = entity(&doc, view).profile_view_bands().unwrap();
+        let ids_moved: Vec<i32> = moved.iter().map(|r| r.id).collect();
+        assert_eq!(ids_moved, vec![ids[1], ids[2], ids[0]], "the rows carry their band ids");
+        assert_eq!(moved[2], crate::classes::civil::profile::ProfileViewBandRow { id: ids[0], ..rows[0].clone() }, "the moved row carries its members");
+        // The label group references follow the rows (checked in the
+        // captured reorder test: this crate's geometry bands hide their
+        // labels, their label group references are 0).
+        let refs: Vec<(u64, u8)> = entity(&doc, view).typed_handles();
+        assert_eq!((refs[0].0, refs[1].0, refs[2].0), (0, 0, 0), "this crate's geometry bands hide their labels");
+        // The gap and the intervals of a row.
+        set_profile_view_band_rows(&mut doc, view, &ProfileViewBandRowsUpdate { order: None, rows: vec![ProfileViewBandRowValues::default(), ProfileViewBandRowValues { gap: Some(0.0125), major_interval: Some(20.0), minor_interval: Some(10.0) }, ProfileViewBandRowValues::default()] }).unwrap();
+        let changed = entity(&doc, view).profile_view_bands().unwrap();
+        assert_eq!((changed[1].gap, changed[1].major_interval, changed[1].minor_interval), (0.0125, 20.0, 10.0), "the new values");
+        assert_eq!((changed[1].weeding, changed[1].stagger, changed[1].id, changed[1].style), (moved[1].weeding, moved[1].stagger, moved[1].id, moved[1].style), "the row's other members stand");
+        // Back: the rows and the record's bits return.
+        set_profile_view_band_rows(&mut doc, view, &ProfileViewBandRowsUpdate { order: Some(vec![2, 0, 1]), rows: vec![ProfileViewBandRowValues::default(), ProfileViewBandRowValues { gap: Some(rows[1].gap), major_interval: Some(rows[1].major_interval), minor_interval: Some(rows[1].minor_interval) }, ProfileViewBandRowValues::default()] }).unwrap();
+        assert_eq!(entity(&doc, view).profile_view_bands().unwrap(), rows, "the rows returned");
+        assert_eq!(record(&doc, view), before, "the record's bits returned");
+        let back = round_trip(&doc, "move");
+        assert_eq!(record(&back, view), before, "the roundtrip keeps the moved record");
     }
 
 }
