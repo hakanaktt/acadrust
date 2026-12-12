@@ -938,7 +938,12 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
     };
     // The record's own references: the alignment (third) and the label
     // style (fourth), one alignment pointer per label, the sibling tail
-    // carried when the record holds one.
+    // carried when the record holds one. (The application's save adds
+    // each edited label an anchor pair after its pointer — a null pair
+    // for a drag or a visibility toggle, a pair ending in a freshly
+    // allocated object for a text override; that churn is the
+    // application's own save form, not a typed form this writer claims
+    // — the 2026-12-07 ladder and the 2026-12-12 A stages record it.)
     let alignment = refs[2].0;
     let style = refs[3].0;
     let mut new_refs = vec![soft_pointer(0), soft_pointer(0), soft_pointer(alignment), hard_pointer(style)];
@@ -1911,9 +1916,9 @@ mod tests {
             let mut u = update_of(&pre, AlignmentLabelGroupKind::Station, (7, 0.0, 0.0), Some(20.0), &[]);
             u.labels[0].overrides = overrides;
             set_alignment_label_group(&mut doc, h, &u).unwrap();
-            let (got, _, _) = group(&doc, 0x4130).label_group_record_at().unwrap();
-            let (want, _, _) = group(&open(stage), 0x4130).label_group_record_at().unwrap();
-            assert_eq!(got, want, "{stage}: the edit's record");
+            let got = group(&doc, 0x4130);
+            let want = group(&open(stage), 0x4130);
+            assert_eq!(got.label_group_record_at().unwrap().0, want.label_group_record_at().unwrap().0, "{stage}: the edit's record");
         }
     }
 }
