@@ -57,6 +57,7 @@ mod paste;
 mod tree;
 mod user_properties;
 mod valignment_labels;
+mod valignment_entity_labels;
 mod valignment_station_labels;
 
 pub use assembly::{add_assembly, add_pkt_subassembly, add_pkt_subassembly_on, name_counter, set_name_counter, set_subassembly_cells, PktSource, SubassemblyUpdate, SURFACE_NAMES};
@@ -66,6 +67,7 @@ pub use alignment::{add_curb_return, add_curb_return_with, add_curb_return_with_
 pub use alignment_labels::{add_alignment_label_group, set_alignment_label_group, add_alignment_element_label, AlignmentGroupLabel, AlignmentLabelGroup, AlignmentLabelGroupKind, AlignmentLabelGroupUpdate, AlignmentElementLabelGroup, AlignmentElementLabelKind, AlignmentElementLabelCarried, AlignmentUpdateLabel, LabelKeyValue, LabelOverrideProperty, LabelOverrideValue};
 pub use valignment_labels::{add_valignment_curve_label_group, CurveKind, CurveLabelGroup, ClassRun, default_class_run};
 pub use general_segment_labels::{add_general_segment_label, GeneralSegmentPosition};
+pub use valignment_entity_labels::{add_valignment_entity_label_group, EntityLabelGroup, EntityLabelKind};
 pub use valignment_station_labels::{add_valignment_station_label_group, StationLabelGroup, StationLabelGroupKind};
 pub use corridor::{add_corridor, add_corridor_with, set_corridor_region_stations};
 pub use intersection::{add_intersection, add_intersection_with, add_intersection_with_curb_returns, IntersectionOffsets, CURB_RETURN_MARGIN, add_intersection_with_curb_return_profiles, CurbReturnProfiles};
