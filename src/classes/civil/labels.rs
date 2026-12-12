@@ -48,6 +48,16 @@ const STATION: u32 = 0x0200_D020;
 /// the profile's ends) and a vertical curve (sag and crest curve labels).
 const PROFILE_ENTITY_KEYS: [u32; 4] = [0x0100_FC31, 0x0100_FC32, 0x0100_FC33, 0x0100_FC34];
 
+/// The key an alignment tangent or curve label names its alignment
+/// element by: the element's id (the application's 1-based element
+/// numbering, the geometry point groups' point-index key).
+const ELEMENT_INDEX: u32 = 0x0100_D61E;
+
+/// The key carrying an alignment tangent or curve label's anchor
+/// position as a fraction of its element's length (the geometry point
+/// groups' begin/end flag key; 0.0 an element's begin, 1.0 its end).
+const ELEMENT_RATIO: u32 = 0x0200_D61D;
+
 /// The label override property set (bytes C0 0C) and, in it, the dragged
 /// offset property: a type 9 value whose X and Y are the offset from the
 /// labelled point to the dragged label.
@@ -336,6 +346,46 @@ pub(super) fn geometry_point_refs(data: &[u8], start: usize, end: usize) -> Opti
                     }
                 }
                 Some(GeometryPointRef { index: index?, property: property?, flag })
+            })
+            .collect(),
+    )
+}
+
+/// One alignment element an alignment tangent or curve label names.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct AlignmentElementLabel {
+    /// The id of the parent alignment's element the label is on (key
+    /// `0x0100D61E`; the application's 1-based element ids — a tangent
+    /// label names a line element, a curve label an arc element).
+    pub index: i32,
+    /// The label's anchor position as a fraction of that element's
+    /// length (key `0x0200D61D`; 0.0 the element's begin, 1.0 its end,
+    /// 0.5 its middle).
+    pub ratio: f64,
+}
+
+/// The alignment elements an alignment tangent or curve label's labels
+/// name, in record order (the element-index `0x0100D61E` and anchor
+/// ratio `0x0200D61D` keys; live-verified across the corpus — every
+/// tangent label names a line element and every curve label an arc
+/// element of the alignment the record references). Labels that carry
+/// neither key are skipped.
+pub(super) fn element_labels(data: &[u8], start: usize, end: usize) -> Option<Vec<AlignmentElementLabel>> {
+    Some(
+        labels(data, start, end)?
+            .iter()
+            .filter_map(|label| {
+                let mut index = None;
+                let mut ratio = 0.0;
+                for (k, v, _) in &label.keys {
+                    match (*k, v) {
+                        (ELEMENT_INDEX, KeyValue::Long(i)) => index = Some(*i),
+                        (ELEMENT_RATIO, KeyValue::Double(d)) => ratio = *d,
+                        _ => {}
+                    }
+                }
+                Some(AlignmentElementLabel { index: index?, ratio })
             })
             .collect(),
     )
@@ -1432,6 +1482,42 @@ mod tests {
         for (at, id) in refs {
             assert_eq!(Bits::new(&data, at, end).bit_long(), Some(id));
         }
+    }
+
+    /// A tangent or curve label on element `index` at fraction `ratio`
+    /// (the corpus's label form: the ratio key, the -1 key, the
+    /// element-index key, the ids listing the three keys, head flag
+    /// 0x1001, no nested labels, no overrides).
+    fn element_label(index: u32, ratio: f64) -> String {
+        let mut s = [
+            bl(3),
+            bl(ELEMENT_RATIO),
+            bd(ratio),
+            bl(0x0100_D621),
+            bl(0xFFFF_FFFF),
+            bl(ELEMENT_INDEX),
+            bl(index),
+        ]
+        .concat();
+        s += &["00".to_owned(), rc(1), bl(0x1001)].concat();
+        s += &[bl(3), bl(ELEMENT_INDEX), bl(0x0100_D621), bl(ELEMENT_RATIO)].concat();
+        s += &[bl(0), bl(0)].concat();
+        s
+    }
+
+    #[test]
+    fn element_labels_read_their_index_and_ratio() {
+        let (data, end) = record(&[element_label(3, 0.5), element_label(7, 0.25)], "");
+        assert_eq!(
+            element_labels(&data, 0, end),
+            Some(vec![
+                AlignmentElementLabel { index: 3, ratio: 0.5 },
+                AlignmentElementLabel { index: 7, ratio: 0.25 },
+            ])
+        );
+        // A label that carries neither key reads as nothing, not an error.
+        let (data, end) = record(&[label(20.0, 0, None)], "");
+        assert_eq!(element_labels(&data, 0, end), Some(Vec::new()));
     }
 
     #[test]

@@ -50,7 +50,7 @@ pub use create::{dissolve_parcel_union, lot_line_pieces, parcel_at, remove_lot_l
 pub use corridor::{CorridorBaseline, CorridorBoundary, CorridorDefinition, CorridorRegion, CorridorSurfaceDefinition, CurveStations, RegionFrequency, RegionTarget, TargetCurveStations, TargetKind};
 pub use grading::{CriteriaValue, GradingCriteria, GradingEntity, GradingGroup, GradingGroupRecord, GradingGroupTree};
 pub use intersection::IntersectionLayout;
-pub use labels::{parse_format, property, LabelDimensionAnchor, LabelPart, LabelText, LabelGroupRecord, LabelGroupSettings, LabelGroupLabel, LabelNode, LabelProperty, LabelOverride, LabelOverrideBlock, LabelValue, GeometryPointRef};
+pub use labels::{parse_format, property, LabelDimensionAnchor, LabelPart, LabelText, LabelGroupRecord, LabelGroupSettings, LabelGroupLabel, LabelNode, LabelProperty, LabelOverride, LabelOverrideBlock, LabelValue, GeometryPointRef, AlignmentElementLabel};
 pub use section_bands::{BandKeyValue, SectionDataBandGroup, SectionDataBandLabel};
 pub use label_style::{LabelArrowComponent, LabelBlockComponent, LabelBorder, LabelDraggedState, LabelIteratorComponent, LabelLeader, LabelLineComponent, LabelStyleSettings, LabelTextComponent, LabelTickComponent};
 pub use network::{PartField, PressurePipe, PressurePort};
@@ -158,6 +158,16 @@ pub const ENTITY_CLASSES: &[(&str, &str, CivilKind)] = &[
     ("AECC_ALIGNMENT_DESIGNSPEED_LABEL_GROUP", "AeccDbAlignmentDesignSpeedLabeling", CivilKind::Label),
     ("AECC_ALIGNMENT_SUPERELEVATION_LABEL_GROUP", "AeccDbAlignmentSuperelevationLabeling", CivilKind::Label),
     ("AECC_ALIGNMENT_VAGEOMPOINT_LABELING", "AeccDbAlignmentVAGeomPointLabeling", CivilKind::Label),
+    (
+        "AECC_ALIGNMENT_TANGENT_LABEL",
+        "AeccDbAlignmentTangentLabel",
+        CivilKind::Label,
+    ),
+    (
+        "AECC_ALIGNMENT_CURVE_LABEL",
+        "AeccDbAlignmentCurveLabel",
+        CivilKind::Label,
+    ),
     (
         "AECC_PROFILEDATABAND_LABELGROUP",
         "AeccDbProfileDataBandLabeling",
@@ -925,6 +935,19 @@ impl ArchEntityData {
         }
         self.main_stream()
             .and_then(|(data, start, end)| labels::entity_refs(data, start, end))
+            .unwrap_or_default()
+    }
+
+    /// The alignment elements an alignment tangent or curve label
+    /// (`AECC_ALIGNMENT_TANGENT_LABEL`, `AECC_ALIGNMENT_CURVE_LABEL`)
+    /// names, in record order (see [`AlignmentElementLabel`]); empty on
+    /// every other class.
+    pub fn label_element_labels(&self) -> Vec<AlignmentElementLabel> {
+        if self.dxf_name != "AECC_ALIGNMENT_TANGENT_LABEL" && self.dxf_name != "AECC_ALIGNMENT_CURVE_LABEL" {
+            return Vec::new();
+        }
+        self.main_stream()
+            .and_then(|(data, start, end)| labels::element_labels(data, start, end))
             .unwrap_or_default()
     }
 
