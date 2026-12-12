@@ -20,6 +20,7 @@ mod labels;
 mod label_style;
 pub mod partcatalog;
 mod section_bands;
+mod section_grade_breaks;
 mod network;
 mod parameters;
 mod profile;
@@ -52,6 +53,7 @@ pub use grading::{CriteriaValue, GradingCriteria, GradingEntity, GradingGroup, G
 pub use intersection::IntersectionLayout;
 pub use labels::{parse_format, property, LabelDimensionAnchor, LabelPart, LabelText, LabelGroupRecord, LabelGroupSettings, LabelGroupLabel, LabelNode, LabelProperty, LabelOverride, LabelOverrideBlock, LabelValue, GeometryPointRef};
 pub use section_bands::{BandKeyValue, SectionDataBandGroup, SectionDataBandLabel};
+pub use section_grade_breaks::SectionGradeBreakGroup;
 pub use label_style::{LabelArrowComponent, LabelBlockComponent, LabelBorder, LabelDraggedState, LabelIteratorComponent, LabelLeader, LabelLineComponent, LabelStyleSettings, LabelTextComponent, LabelTickComponent};
 pub use network::{PartField, PressurePipe, PressurePort};
 pub use parameters::{Parameter, ParameterValue};
@@ -206,6 +208,11 @@ pub const ENTITY_CLASSES: &[(&str, &str, CivilKind)] = &[
     (
         "AECC_SECTIONDATABAND_LABELGROUP",
         "AeccDbSectionDataBandLabeling",
+        CivilKind::Label,
+    ),
+    (
+        "AECC_SECTION_GRADEBREAK_LABEL_GROUP",
+        "AeccDbSectionGradeBreakLabeling",
         CivilKind::Label,
     ),
     (
@@ -838,6 +845,21 @@ impl ArchEntityData {
     /// group this crate does not read.
     pub fn section_data_band_offsets(&self) -> Vec<f64> {
         self.section_data_band_group().map(|g| g.offsets()).unwrap_or_default()
+    }
+
+    /// A section view grade label group
+    /// (`AECC_SECTION_GRADEBREAK_LABEL_GROUP`), by its fields; `None`
+    /// when the record stores a form the crate does not read (a record
+    /// that stores labels — the application generates them from the
+    /// section — settings whose key block is not the one reference key,
+    /// or a class tag or header of another form). The corpus's 265
+    /// records (53 in each of its 5 section-view drawings) all read.
+    pub fn section_grade_break_group(&self) -> Option<SectionGradeBreakGroup> {
+        if self.dxf_name != "AECC_SECTION_GRADEBREAK_LABEL_GROUP" {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        section_grade_breaks::group(data, start, end)
     }
 
     /// Offset from the labelled point to where a dragged label sits, `None`
