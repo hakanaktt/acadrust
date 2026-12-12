@@ -580,23 +580,17 @@ pub fn add_new_label_style(doc: &mut CadDocument, kind: NewLabelKind, name: &str
         return Err(invalid("a label style of that name exists"));
     }
     // The application numbers the styles of all kinds in one sequence:
-    // the block from the templates' first id up (captured: the adds line,
-    // curve, area, point, alignment major in that order took
-    // 0x80001406..0a in three independent drawings — one shared counter,
-    // not one per collection). The next id is the largest taken key at or
-    // above the first id over the five kinds' collections, plus one; the
-    // first id itself when the block is free.
-    let mut id = t.first_id;
-    for kind in [PARCELLINE, PARCELCURVE, PARCELAREA, POINT, ALIGNMENTMAJORSTATION] {
-        for key in collection_keys(doc, kind.chain) {
-            if key >= t.first_id {
-                id = id.max(key);
-            }
-        }
-    }
-    if id != t.first_id {
-        id += 1;
-    }
+    // one shared counter over the five kinds' collections from the
+    // block's first id up (captured: the adds line, curve, area, point,
+    // alignment major in that order took 0x80001406..0a in three
+    // independent drawings, and stage D's materialized default styles
+    // continued the sequence). The next id is that largest taken key
+    // plus one, or the block's first id when the block is free — a test
+    // on the allocation alone pins the counter-example cases.
+    let taken = [PARCELLINE, PARCELCURVE, PARCELAREA, POINT, ALIGNMENTMAJORSTATION]
+        .into_iter()
+        .flat_map(|kind| collection_keys(doc, kind.chain));
+    let id = next_shared_id(taken, PARCELLINE.first_id);
     if node.children.iter().any(|c| c.0 as u32 == id) {
         return Err(invalid("a label style of that id already exists in the collection"));
     }
@@ -713,6 +707,14 @@ pub fn add_new_label_style(doc: &mut CadDocument, kind: NewLabelKind, name: &str
 fn bytes(hex: &str) -> Vec<u8> {
     let hex = if hex.len() % 2 == 1 { format!("{hex}0") } else { hex.to_string() };
     (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap_or(0)).collect()
+}
+
+/// The next style id of the shared block: the largest taken key at or
+/// above the block's first id plus one, or the first id itself when no
+/// key of the block is taken (`0x80001406` free, a style below it in a
+/// collection ignored — the id 30 default styles).
+fn next_shared_id(taken: impl Iterator<Item = u32>, first: u32) -> u32 {
+    taken.filter(|&key| key >= first).max().map_or(first, |key| key + 1)
 }
 
 /// The style keys of the collection `chain` names under the label node
@@ -846,14 +848,117 @@ mod tests {
         duplicates
     }
 
-    /// A second style of one kind takes the next key of the shared
-    /// block, also after a style of another kind took one in between
-    /// (the reviewer's case: the per-collection maximum moved without
-    /// the shared counter moving, and the other way). Written keys are
-    /// distinct, the tree holds no duplicate key, and the re-opened
-    /// drawing reads all three styles back under distinct keys.
+    /// The allocation alone: the shared counter over taken keys — the
+    /// five kinds added in turn take the block's ids in order (line 06,
+    /// curve 07, area 08, point 09, alignment major 0a, the captured
+    /// order), a style below the block (a collection's id-30 default)
+    /// does not move it, a free block starts at the first id, and a gap
+    /// in the block is filled by the next id after the largest taken.
+    #[test]
+    fn the_shared_block_allocation() {
+        let first = PARCELLINE.first_id;
+        let none: [u32; 0] = [];
+        assert_eq!(next_shared_id(none.into_iter(), first), 0x8000_1406);
+        assert_eq!(next_shared_id([30u32, 0x1e].into_iter(), first), 0x8000_1406, "defaults below the block");
+        assert_eq!(next_shared_id([0x8000_1406u32].into_iter(), first), 0x8000_1407, "the counter-example: the first id taken");
+        assert_eq!(next_shared_id([0x8000_1406u32, 30].into_iter(), first), 0x8000_1407);
+        // the five kinds in turn: 06..0a
+        let mut taken = Vec::new();
+        for expected in [0x8000_1406u32, 0x8000_1407, 0x8000_1408, 0x8000_1409, 0x8000_140a] {
+            let id = next_shared_id(taken.iter().copied(), first);
+            assert_eq!(id, expected);
+            taken.push(id);
+        }
+        // a hole in the block: the next id sits after the largest taken
+        assert_eq!(next_shared_id([0x8000_1406u32, 0x8000_1408].into_iter(), first), 0x8000_1409);
+    }
+
+    /// An empty collection node `key` under a root `root_key` of the
+    /// label node (test scaffold for the kinds a code-built drawing's
+    /// tree does not carry).
+    fn empty_collection(doc: &mut CadDocument, labels: Handle, root_key: u32, key: u32) -> Handle {
+        let existing = read_node(doc, labels).unwrap().children.iter().find(|c| c.0 == root_key as i32).map(|c| Handle::new(c.1));
+        let collection = doc.allocate_handle();
+        // an empty collection node: its key, no children
+        put_object(doc, "AECC_TREE_NODE", collection, labels, Vec::new(), |w| {
+            w.write_bit_long(key as i32);
+            w.write_bit_long(0);
+            w.write_bit_long(0);
+            bits(w, "010");
+        }, Body { refs: Vec::new(), strings: vec![String::new()] }).unwrap();
+        let root = existing.unwrap_or_else(|| {
+            let root = doc.allocate_handle();
+            // the kind's root node with the collection as its one child
+            put_object(doc, "AECC_TREE_NODE", root, labels, Vec::new(), |w| {
+                w.write_bit_long(root_key as i32);
+                w.write_bit_long(1);
+                w.write_bit_long(key as i32);
+                w.write_bit_long(0);
+                bits(w, "010");
+            }, Body { refs: vec![soft_owner(collection.value())], strings: vec![String::new()] }).unwrap();
+            add_node_child(doc, labels, root_key as i32, root, "").unwrap();
+            root
+        });
+        if existing.is_some() {
+            add_node_child(doc, root, key as i32, collection, "").unwrap();
+        }
+        collection
+    }
+
+    /// Two styles of one kind with a style of another kind in between
+    /// take distinct keys of the shared block, and the five kinds added
+    /// in turn take the block's ids in the captured order — in a drawing
+    /// built in code, no capture needed (CI runs this).
     #[test]
     fn a_second_style_takes_the_next_key_of_the_shared_block() {
+        let mut doc = CadDocument::new();
+        doc.version = crate::types::DxfVersion::AC1032;
+        crate::classes::civil::ensure_civil(&mut doc).unwrap();
+        crate::classes::civil::add_cogo_point(&mut doc, Some(1), Vector3::new(1.0, 2.0, 3.0), None, None, None).unwrap();
+        // the kinds a code-built tree lacks: their empty collections
+        let styles = root_node(&doc, crate::classes::civil::create::tree::KEY_STYLES).unwrap();
+        let labels = read_node(&doc, styles).unwrap().children.iter().find(|c| c.0 == KEY_LABELS).map(|c| Handle::new(c.1)).unwrap();
+        empty_collection(&mut doc, labels, 0x2, 0xf00b433);
+        empty_collection(&mut doc, labels, 0x2, 0xf00b434);
+        empty_collection(&mut doc, labels, 0x2, 0xf00b432);
+        empty_collection(&mut doc, labels, 0x25, 0xf00b401);
+        // the five kinds in turn: the captured order 06..0a
+        let mut keys = Vec::new();
+        for (kind, name) in CAPTURE_KINDS {
+            let h = add_new_label_style(&mut doc, kind, &format!("{name} A"), |_| {}).unwrap();
+            let k = style_key(&doc, h);
+            keys.push(k);
+        }
+        assert_eq!(keys, [0x8000_1406u32, 0x8000_1407, 0x8000_1408, 0x8000_1409, 0x8000_140a], "the five kinds in turn");
+        // two of one kind with another kind in between: distinct keys
+        let line = add_new_label_style(&mut doc, NewLabelKind::ParcelLine, "ZZEM Line B", |_| {}).unwrap();
+        let curve = add_new_label_style(&mut doc, NewLabelKind::ParcelCurve, "ZZEM Curve B", |_| {}).unwrap();
+        let line2 = add_new_label_style(&mut doc, NewLabelKind::ParcelLine, "ZZEM Line C", |_| {}).unwrap();
+        let (k1, kc, k2) = (style_key(&doc, line), style_key(&doc, curve), style_key(&doc, line2));
+        assert_eq!((k1, kc, k2), (0x8000_140b, 0x8000_140c, 0x8000_140d));
+        assert!(k1 != k2);
+        assert!(duplicate_tree_keys(&doc).is_empty());
+        // through a save and reopen: the keys stand, no duplicates
+        let path = std::env::temp_dir().join(format!("shared_block_{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        std::fs::remove_file(&path).expect("roundtrip file removed");
+        assert!(duplicate_tree_keys(&back).is_empty());
+        assert_eq!((style_key(&back, line), style_key(&back, curve), style_key(&back, line2)), (k1, kc, k2));
+        for (h, part) in [(line, "Line B"), (curve, "Curve B"), (line2, "Line C")] {
+            let owner = object(&back, h).unwrap().owner;
+            let strings = object(&back, owner).unwrap().decode().strings;
+            assert!(strings.iter().any(|s| s.contains(part)), "{part}: the collection does not list the style (has {strings:?})");
+            assert!(label_style(&back, h).is_some(), "{part}: the style does not read");
+        }
+    }
+
+    /// A second style of one kind takes the next key of the shared
+    /// block, also after a style of another kind took one in between —
+    /// in the captured drawing (the application's own records around
+    /// the adds).
+    #[test]
+    fn a_second_style_takes_the_next_key_in_the_captured_drawing() {
         let Some(dir) = std::env::var_os("ACADRUST_LABELEMPTY_CAPTURES_DIR") else { return };
         let dir = std::path::PathBuf::from(dir);
         let mut doc = DwgReader::from_file(dir.join("B_before.dwg")).unwrap().read().unwrap();
