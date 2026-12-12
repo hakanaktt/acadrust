@@ -5118,13 +5118,21 @@ fn sort_table<'a>(
     by_owner.get(&record.handle).copied()
 }
 
-/// The first sort entities table of each owner.
+/// The sort entities table of each owner: the one with the lowest handle,
+/// should a block have two, so every run draws it in the same order.
 fn sort_tables_by_owner(doc: &CadDocument) -> HashMap<Handle, &crate::objects::SortEntitiesTable> {
+    let mut found: Vec<_> = doc
+        .objects
+        .iter()
+        .filter_map(|(handle, object)| match object {
+            crate::objects::ObjectType::SortEntitiesTable(table) => Some((*handle, table)),
+            _ => None,
+        })
+        .collect();
+    found.sort_unstable_by_key(|(handle, _)| *handle);
     let mut tables = HashMap::new();
-    for object in doc.objects.values() {
-        if let crate::objects::ObjectType::SortEntitiesTable(table) = object {
-            tables.entry(table.block_owner_handle).or_insert(table);
-        }
+    for (_, table) in found {
+        tables.entry(table.block_owner_handle).or_insert(table);
     }
     tables
 }
