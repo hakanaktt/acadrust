@@ -79,3 +79,30 @@ fn right_aligned_text_anchored_outside_the_window_is_drawn() {
 fn a_second_viewport_draws_the_right_aligned_text_too() {
     assert_eq!(runs_shown(from_the_right(), true), 1);
 }
+
+/// Left aligned text that starts beyond the window's right edge runs away
+/// from it.
+#[test]
+fn left_aligned_text_right_of_the_window_is_not_drawn() {
+    let start = Vector3::new(10.0, 0.0, 0.0);
+    let text = Text::with_value("AB".repeat(6), start).with_height(2.0);
+    assert_eq!(runs_shown(text, false), 0);
+}
+
+#[test]
+fn right_aligned_text_left_of_the_window_is_not_drawn() {
+    let end = Vector3::new(-6.0, 0.0, 0.0);
+    let mut text = Text::with_value("AB".repeat(6), end).with_height(2.0);
+    text.alignment_point = Some(end);
+    text.horizontal_alignment = TextHorizontalAlignment::Right;
+    assert_eq!(runs_shown(text, false), 0);
+}
+
+#[test]
+fn centred_text_well_clear_of_the_window_is_not_drawn() {
+    let middle = Vector3::new(25.0, 0.0, 0.0);
+    let mut text = Text::with_value("AB".repeat(6), middle).with_height(2.0);
+    text.alignment_point = Some(middle);
+    text.horizontal_alignment = TextHorizontalAlignment::Center;
+    assert_eq!(runs_shown(text, false), 0);
+}
