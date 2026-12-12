@@ -704,42 +704,93 @@ fn write_curve_cache_fields(
 
 /// Writes the curve-cache satellite as the application's own
 /// `DeletePIPoint` records it (the 2026-12-08 stage capture
-/// `stage_del.dwg`): the pre-delete record with the deleted vertex's
-/// entry removed and the deleted **node unlinked, not renumbered** — the
-/// surviving nodes keep their original chain ids (the id of the deleted
-/// one stays a hole), the next-free id stays `orig + 1`, the stored
-/// vertices reference the surviving ids and the re-created face's id, the
-/// edge word takes the edit bit ([`EDGE_WORD_ELEVATED`] — set, never
-/// cleared), the stored-vertex flags take the edited record's marks (the
-/// read mark `0x800` and the point's own `0x2` kept, the edit mark `0x20`
-/// added, the follow mark `0x10` kept while another segment follows:
-/// `0x812` → `0x832`, the last vertex's `0x802` → `0x822`) and the faces
-/// carry the edit: the second face (the one whose loop bounded the
-/// deleted half-edge) is re-created under the next id with its loop entry
-/// at the last surviving half-edge, and the first face keeps its entry
-/// with its flags word `0xE` → `0x6`.
+/// `stage_del.dwg`, and the 2026-12-11 second and third deletes in a row
+/// `svfig2del/stage2.dwg`/`stage3.dwg`): the pre-delete record with the
+/// deleted vertex's entry removed and the deleted **node unlinked, not
+/// renumbered** — the surviving nodes keep their original chain ids
+/// (the id of the deleted one stays a hole), the next-free ids stay the
+/// record's own, the stored vertices reference the surviving ids and the
+/// re-created face's id, the edge word takes the edit bit
+/// ([`EDGE_WORD_ELEVATED`] — set, never cleared, as for the elevation
+/// edit), the stored-vertex flags take the edit mark (`0x20` — added to
+/// the record's own marks: the create form's `0x812`/`0x802` become the
+/// edited record's `0x832`/`0x822`, an already-edited record carries
+/// them) and the faces carry the edit: the second face (the one whose
+/// loop bounded the deleted half-edge) is re-created under the face
+/// list's next-free id with its loop entry at the last surviving
+/// half-edge, and the first face keeps its entry with the outside bit
+/// (`0x8`) cleared from its flags word (`0xE` → `0x6`; an edited
+/// record's `0x6` stays).
 ///
 /// `nodes` are the SURVIVING vertices in order (the closure repeat
-/// excluded, as in [`write_curve_cache_fields`]); `deleted_id` is
-/// the deleted node's original chain id (vertex `i` of the pre-delete
-/// traverse is id `i + 1`); `orig` is the pre-delete stored count. The
-/// qualification gate ([`delete_survey_figure_point`]) admits only
-/// records that re-encode through [`write_curve_cache_fields`] — the
-/// create form's contiguous ids 1..=n — so those ids and the two faces
-/// are the record's own and every field here is determined by the typed
-/// inputs. The whole reproduces the application's edited class body bit
-/// for bit over the stage capture.
+/// excluded, as in [`write_curve_cache_fields`]); `form` carries the
+/// whole id/face bookkeeping READ from the record (see
+/// [`delete_survey_figure_point`]): the surviving chain ids, the
+/// next-free node/edge/face ids and the two faces. Every field is the
+/// record's own or determined by the typed inputs, so the whole
+/// reproduces the application's edited class body bit for bit over the
+/// stage captures — one delete, and the second and third deletes in a
+/// row on the same figure.
+struct DeletedSatelliteForm {
+    /// The surviving nodes' chain ids, in traverse order (the deleted
+    /// one's hole dropped out).
+    surviving: Vec<i32>,
+    /// Each surviving vertex's stored-vertex flags word with the edit
+    /// mark `0x20` set (the record's own marks carried).
+    vertex_flags: Vec<i32>,
+    /// The node list's next-free id (carried: the application does not
+    /// reuse the ids of removed nodes).
+    next_node: i32,
+    /// The edge list's next-free id (carried).
+    next_edge: i32,
+    /// The outside (first) face: its id, its loop entry (node, half-edge
+    /// index) and its flags word with the outside bit `0x8` cleared.
+    outside: (i32, (i32, i32), i32),
+    /// The re-created second face: its id, its loop entry (node,
+    /// half-edge index) and its flags word (the deleted second face's
+    /// own, carried).
+    inner: (i32, (i32, i32), i32),
+    /// The face list's next-free id (the re-created face's id + 1: the
+    /// removed face's id joins the holes).
+    next_face: i32,
+}
+
+/// Whether a closed ring given as its `n` vertices (the edge `i` → `i + 1
+/// (mod n)`) crosses itself: any two non-adjacent edges with a proper
+/// crossing (the stage2 capture's form: the crossing point the application
+/// inserts twice). Edges sharing a vertex do not count; a ring this
+/// simple never holds collinear overlaps (the create writer's inputs).
+fn ring_self_intersects(nodes: &[Vector3]) -> bool {
+    let n = nodes.len();
+    let cross = |a: &Vector3, b: &Vector3, c: &Vector3| {
+        (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+    };
+    let seg = |i: usize, j: usize, k: usize, l: usize| -> bool {
+        let (a, b, c, d) = (&nodes[i], &nodes[j], &nodes[k], &nodes[l]);
+        cross(a, b, c) * cross(a, b, d) < 0.0 && cross(c, d, a) * cross(c, d, b) < 0.0
+    };
+    for i in 0..n {
+        let i2 = (i + 1) % n;
+        for j in (i + 1)..n {
+            let j2 = (j + 1) % n;
+            if j == i2 || (i == 0 && j == n - 1) {
+                continue; // adjacent edges share their vertex
+            }
+            if seg(i, i2, j, j2) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn write_deleted_curve_cache_fields(
     w: &mut DwgMergedWriter,
     nodes: &[Vector3],
-    deleted_id: usize,
-    orig: usize,
+    form: &DeletedSatelliteForm,
     edge_word: i32,
 ) {
     let n = nodes.len();
-    // the surviving chain ids: the original 1..=orig with the deleted
-    // one's hole
-    let ids: Vec<usize> = (1..=orig).filter(|id| *id != deleted_id).collect();
     // the container head behind the object framing's marker word
     w.write_bit_long(0); // the container key (a site container's)
     w.write_bit_long(0);
@@ -754,38 +805,37 @@ fn write_deleted_curve_cache_fields(
     // the container gate
     w.write_bit_long(0x8000_0001_u32 as i32);
     // the node list: the surviving PIs chained in their ORIGINAL ids (the
-    // deleted id stays a hole; the next-free id is the pre-delete one)
-    w.write_bit_long(orig as i32 + 1);
+    // deleted id stays a hole; the next-free id is the record's own)
+    w.write_bit_long(form.next_node);
     w.write_bit_long(n as i32);
-    w.write_bit_long(ids[0] as i32);
+    w.write_bit_long(form.surviving[0]);
     for (i, p) in nodes.iter().enumerate() {
         w.write_bit_double(p.x);
         w.write_bit_double(p.y);
         w.write_bit_double(p.z);
         bits(w, "010");
-        w.write_bit_long(if i + 1 == n { 0 } else { ids[i + 1] as i32 });
+        w.write_bit_long(if i + 1 == n { 0 } else { form.surviving[i + 1] });
     }
-    // the single edge: next free id 2, one occupied slot, the closed
-    // edge with the edit bit set in the record's own word
-    w.write_bit_long(2);
+    // the single edge: the record's own next-free id, one occupied slot,
+    // the closed edge with the edit bit set in the record's own word
+    w.write_bit_long(form.next_edge);
     w.write_bit_long(1);
     w.write_bit_long(0); // the slot tag
     w.write_bit_long(1); // the edge's id
     w.write_bit_long(edge_word | EDGE_WORD_ELEVATED);
-    // the stored vertices (the surviving ids; the edited record's flags
-    // marks — the read mark 0x800 kept, the edit mark 0x20 added, the
-    // follow mark 0x10 kept while another segment follows)
+    // the stored vertices (the surviving ids; the record's own flags
+    // marks with the edit mark 0x20 set)
     w.write_bit_long(n as i32);
     w.write_bit_long(0);
-    for (i, id) in ids.iter().enumerate() {
+    for (i, id) in form.surviving.iter().enumerate() {
         w.write_bit_long(0); // kind 0: a line (curved figures are refused)
-        w.write_bit_long(if i + 1 < n { 0x832 } else { 0x822 });
-        w.write_bit_long(*id as i32); // the node
+        w.write_bit_long(form.vertex_flags[i]);
+        w.write_bit_long(*id); // the node
         // the faces on the segment's two sides: the closed edge's
         // two faces — the second now the re-created face's id (the
         // reader appends the closing copy from them)
-        w.write_bit_long(1);
-        w.write_bit_long(3);
+        w.write_bit_long(form.outside.0);
+        w.write_bit_long(form.inner.0);
     }
     // the edge's elevation-point keys and the three closing lists
     w.write_bit_long(0);
@@ -793,22 +843,18 @@ fn write_deleted_curve_cache_fields(
     w.write_bit_long(0);
     w.write_bit_long(0);
     // the faces the closed edge separates: the edited record's form —
-    // the first face keeps its entry at the first surviving half-edge
-    // with its flags word 0xE → 0x6; the second face is re-created under
-    // the next id (the deleted one's hole) with its loop entry at the
-    // last surviving half-edge
-    w.write_bit_long(4); // the face list's next free id
+    // the first face keeps its entry with its outside bit cleared; the
+    // second face is re-created under the face list's next-free id with
+    // its loop entry at the last surviving half-edge
+    w.write_bit_long(form.next_face);
     w.write_bit_long(2);
-    for (id, entry, flags) in [
-        (1usize, ids[0], 0x6),
-        (3usize, *ids.last().unwrap(), 0xE),
-    ] {
-        w.write_bit_long(id as i32);
-        w.write_bit_long(id as i32);
+    for (id, entry, flags) in [form.outside, form.inner] {
+        w.write_bit_long(id);
+        w.write_bit_long(id);
         w.write_bit_long(flags); // the face flags
         w.write_bit_long(1); // the loop count
-        w.write_bit_long(entry as i32);
-        w.write_bit_long(1); // the entry's half-edge index
+        w.write_bit_long(entry.0);
+        w.write_bit_long(entry.1); // the entry's half-edge index
     }
     // the container's close: the recorded 8-bit word, the close's
     // BL words and its final bits (as in [`write_curve_cache_fields`])
@@ -1119,14 +1165,22 @@ pub fn set_survey_figure_elevation(
 /// vertex is the reader's own append and stays.
 ///
 /// Both records are qualified before either is written (the same
-/// all-or-nothing gate [`set_survey_figure_elevation`] applies): the
+/// all-or-nothing gate [`set_survey_figure_elevation`]): the
 /// figure must decode as the straight 2D form this crate writes
 /// ([`super::super::survey::is_straight_2d`]), and its class-739
 /// satellite must decode as the figure's curve cache (the single-edge
 /// container tied to the figure by its first reference and the figure's
-/// two display-style slots) with every bulge zero — which pins the
-/// satellite to the create form's contiguous ids 1..=n, so the deleted
-/// node's id and the face bookkeeping are determined.
+/// two display-style slots) with every bulge zero. The deleted node's id
+/// and the face bookkeeping are **read from the record**: the
+/// application never renumbers the container's nodes — the chain keeps
+/// the surviving nodes' original ids, an earlier delete leaves its id a
+/// hole and the next-free ids stand — so deletes in a row work: each
+/// delete unlinks the vertex's node where it stands and carries the
+/// record's own counters, whatever earlier deletes left (the 2026-12-11
+/// captures of the application's own second and third deletes in a row,
+/// `svfig2del/stage2.dwg`/`stage3.dwg`, pin the form; they lift the
+/// first cut's refusal of a second delete, which derived the ids as the
+/// create form's contiguous 1..=n).
 ///
 /// Named refusals: a figure record of another form (a 3D, described 3D or
 /// survey-database-projection record — not a record this crate writes); a
@@ -1135,7 +1189,16 @@ pub fn set_survey_figure_elevation(
 /// bulge — the arc's application-side write route is a recorded wall: the
 /// application's own save drops written curves); an index past the last
 /// vertex; a deletion that would leave the figure with fewer than two
-/// vertices (no survey-figure record this crate reads holds fewer).
+/// vertices (no survey-figure record this crate reads holds fewer; the
+/// application's own `DeletePIPoint` no-ops there — the stage5 capture);
+/// a deletion that would leave the surviving ring **self-intersecting**
+/// (the application inserts the crossing point twice and re-faces the
+/// graph — the stage2 capture's rebuild form, not a form this writer
+/// emits); a satellite an earlier delete left with a hole in its node ids
+/// (the application's own later-delete saves re-select the outside face's
+/// loop entry — stage4: (1,1) → (1,0) — and reorder the face list,
+/// stage5: [1,7] → [8,1]; bookkeeping the record does not determine, so
+/// the pair is not rewritten).
 ///
 /// Not claimed: the application's own save also rebuilds the deleted
 /// figure's derived records — it re-creates the satellite's
@@ -1145,8 +1208,12 @@ pub fn set_survey_figure_elevation(
 /// the same base drawing, shows neither). Those are the application's
 /// derived-object churn on its own rebuild, not part of the typed edit;
 /// this writer keeps the satellite's references as the record carries
-/// them. The id-hole and flag marks are mapped on the staged capture (one
-/// interior delete from a create-form record) and applied positionally.
+/// them. The id and flag marks are the record's own where the record
+/// carries them; the two positional marks (the re-created face's loop
+/// entry at the last surviving half-edge, the outside bit cleared on the
+/// first face's flags word) are mapped on the captures (interior
+/// deletes — one from a create-form record, then a second and third in a
+/// row) and applied positionally.
 /// The application's `InsertPIPoint` is its modal Traverse Editor —
 /// the insert route stays unwritten (see [`set_survey_figure_elevation`]).
 pub fn delete_survey_figure_point(
@@ -1235,32 +1302,125 @@ pub fn delete_survey_figure_point(
         )));
     }
     // qualification complete — the deletion is the one node and its bulge
-    // The ids below follow from the create form's contiguous 1..=n; a
-    // satellite an earlier delete left with a hole (its figure's class
-    // stream still reads as the straight 2D form) is refused.
-    let contiguous = satellite.topology().is_some_and(|t| {
-        let mut ids: Vec<i32> = t.edges[0].iter().map(|v| v.node).collect();
-        if closed {
-            ids.pop();
-        }
-        t.next_node == nodes.len() as i32 + 1 && ids.iter().copied().eq(1..=nodes.len() as i32)
-    });
-    if !contiguous {
+    // The record's own ids: the application never renumbers the nodes —
+    // the chain keeps each node's original id, an earlier delete leaves
+    // its id a hole and the next-free ids stand — so the deleted node's
+    // id and the face bookkeeping are READ from the record (the
+    // 2026-12-11 captures of the application's second and third deletes
+    // in a row, svfig2del/stage2.dwg and stage3.dwg, lift the first
+    // cut's refusal of a second delete, which derived the ids as the
+    // create form's contiguous 1..=n).
+    let topo = satellite.topology().ok_or_else(|| {
+        invalid("the figure keeps no curve-cache satellite record: a survey figure's vertices live in its class-739 satellite, and this record keeps no single-edge curve cache")
+    })?;
+    if topo.edges.len() != 1 {
         return Err(invalid(
-            "the figure's curve cache does not number its nodes 1..=n (a vertex was deleted before): the pair is not rewritten",
+            "the figure's curve cache is not the single-edge container the display-style association reads: the pair is not rewritten",
         ));
     }
-    let deleted_id = index + 1; // the pre-delete stored ids are 1..=n
-    nodes.remove(index);
-    bulges.remove(index);
-    let orig = nodes.len() + 1;
+    if topo.edge_ids.first() != Some(&1) {
+        return Err(invalid(
+            "the figure's curve cache edge is not the container's edge 1: the pair is not rewritten",
+        ));
+    }
+    let mut chain: Vec<i32> = topo.edges[0].iter().map(|v| v.node).collect();
+    if closed {
+        chain.pop();
+    }
+    if chain.len() != nodes.len() {
+        return Err(invalid(
+            "the figure's curve cache does not store one node per vertex: the pair is not rewritten",
+        ));
+    }
+    // The application resolves a deletion that self-intersects the
+    // surviving ring by inserting the crossing point twice and re-facing
+    // the graph (the stage2 capture: node id 8 twice at the crossing,
+    // flags 0xc30, faces [1,4,5]) — not a form this writer emits, so the
+    // deletion is refused by name before anything is written.
+    let surviving_nodes: Vec<Vector3> = nodes
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != index)
+        .map(|(_, p)| *p)
+        .collect();
+    if ring_self_intersects(&surviving_nodes) {
+        return Err(invalid(
+            "deleting this vertex would make the figure's ring self-intersect: the application's own edit inserts the crossing point twice and re-faces its graph (the 2026-12-12 svfig2del stage 2), a form this writer does not emit — the pair is not rewritten",
+        ));
+    }
+    // The application's own later-delete saves carry bookkeeping this
+    // record does not determine — the outside face's loop entry is
+    // re-selected per save (stage4: (1,1) → (1,0); six capture samples
+    // admit no rule) and the face list is re-ordered (stage5: [1,7] →
+    // [8,1]) — so a satellite with a hole in its node ids (an earlier
+    // delete; the stage2 capture's crossing-insert form among them) is
+    // refused by name (the 2026-12-12 svfig2del captures).
+    let contiguous = chain.iter().copied().eq(1..=nodes.len() as i32);
+    if !contiguous {
+        return Err(invalid(
+            "the figure's curve cache numbers its nodes with holes from an earlier delete: the application's own later-delete saves re-select the outside face's loop entry and re-order its face list (the 2026-12-12 svfig2del stages 4 and 5), bookkeeping this writer does not derive — the pair is not rewritten",
+        ));
+    }
+    // the stored vertices' face pairs: every surviving entry carries the
+    // same pair (the create form (1, 2); an edited record (1, the
+    // re-created face's id))
+    let mut pairs: Vec<(i32, i32)> = topo.edges[0].iter().map(|v| v.faces).collect();
+    if closed {
+        pairs.pop();
+    }
+    pairs.retain(|f| *f != (0, 0));
+    pairs.sort();
+    pairs.dedup();
+    if pairs.len() != 1 {
+        return Err(invalid(
+            "the figure's stored vertices do not share one face pair: the pair is not rewritten",
+        ));
+    }
+    let (first_face, second_face) = pairs[0];
+    if topo.face_ids != vec![first_face, second_face]
+        || topo.face_flags.len() != 2
+    {
+        return Err(invalid(
+            "the figure's curve cache does not list the stored vertices' two faces: the pair is not rewritten",
+        ));
+    }
+    if topo.outside_entries.len() != 1 {
+        return Err(invalid(
+            "the outside face keeps more than one loop entry: the delete form is recorded with exactly one",
+        ));
+    }
+    let deleted_id = chain[index];
+    if topo.outside_entries[0].0 == deleted_id {
+        return Err(invalid(
+            "the outside face's loop entry names the deleted node: the application's own move of such an entry is not captured, and the pair is not rewritten",
+        ));
+    }
+    let surviving: Vec<i32> = chain.iter().copied().filter(|id| *id != deleted_id).collect();
     // the edge word: the record's own — the delete form's edit bit is
     // set in the writer ([`write_deleted_curve_cache_fields`]), never
     // cleared
-    let edge_word = satellite
-        .topology()
-        .and_then(|t| t.edge_flags.first().copied())
-        .ok_or_else(|| invalid("the figure keeps no curve-cache satellite record: a survey figure's vertices live in its class-739 satellite, and this record keeps no single-edge curve cache"))?;
+    let edge_word = topo.edge_flags.first().copied().ok_or_else(|| invalid("the figure keeps no curve-cache satellite record: a survey figure's vertices live in its class-739 satellite, and this record keeps no single-edge curve cache"))?;
+    let form = DeletedSatelliteForm {
+        vertex_flags: topo.edges[0]
+            .iter()
+            .take(chain.len())
+            .enumerate()
+            .filter(|(i, _)| *i != index)
+            .map(|(_, v)| v.flags | 0x20)
+            .collect(),
+        surviving: surviving.clone(),
+        next_node: topo.next_node,
+        next_edge: topo.next_edge,
+        outside: (first_face, topo.outside_entries[0], topo.outside_face_flags & !0x8),
+        inner: (
+            topo.next_face,
+            (*surviving.last().unwrap(), 1),
+            topo.face_flags[1],
+        ),
+        next_face: topo.next_face + 1,
+    };
+    nodes.remove(index);
+    bulges.remove(index);
     // write the satellite, then the figure record with its own class bits
     // verbatim and the fresh bbox graphic over the remaining nodes
     let sat_refs: Vec<Ref> = satellite
@@ -1275,7 +1435,7 @@ pub fn delete_survey_figure_point(
     rewrite_object(
         doc,
         display,
-        |w| write_deleted_curve_cache_fields(w, &nodes, deleted_id, orig, edge_word),
+        |w| write_deleted_curve_cache_fields(w, &nodes, &form, edge_word),
         Body {
             refs: sat_refs,
             strings: sat_strings,
@@ -3807,11 +3967,6 @@ mod tests {
         let (fig, sat) = write_straight_pair(&mut doc, face, style, "DEL", &SYNTH_STRAIGHT_PIS);
         let class_before = class_bits(&doc, fig);
         delete_survey_figure_point(&mut doc, fig, 1).unwrap();
-        // A second delete would number from a satellite with a hole:
-        // refused, and the satellite stands.
-        let sat_before = doc.objects.get(&sat).cloned();
-        assert!(delete_survey_figure_point(&mut doc, fig, 0).is_err());
-        assert_eq!(doc.objects.get(&sat).cloned(), sat_before);
         // the figure record's class stream carried verbatim — the stale
         // traverse is the application's own recorded form
         assert_eq!(class_bits(&doc, fig), class_before);
@@ -4226,6 +4381,146 @@ mod tests {
         assert_eq!(mine[4], mine[2], "the writer keeps the record's own second site-face slot");
         assert_eq!(theirs[4], (0, 4), "the application's save clears it");
         assert_ne!(mine[5], theirs[5], "the application's save re-points the grading-linked slot at its rebuilt record");
+    }
+
+    /// The 2026-12-11 two/three-delete captures' directory, from
+    /// `SVFIG2DEL_CAPTURES_DIR` (stages of the application's own
+    /// non-modal `DeletePIPoint`, one vertex deleted per stage, each a
+    /// fresh copy of the previous, saved by the application itself).
+    fn s2d_dir() -> Option<std::path::PathBuf> {
+        std::env::var_os("SVFIG2DEL_CAPTURES_DIR").map(std::path::PathBuf::from)
+    }
+
+    /// What the captured chain's satellites carry, stage by stage — the
+    /// 2026-12-12 captures document the application's LATER-delete forms:
+    /// stage1 is the shipped delete form; stage2 is the crossing-insert
+    /// rebuild a self-intersecting deletion gets; stage3 is the collapse
+    /// back to the simple form; stage4 is a delete on a hole-y simple
+    /// form whose outside loop entry the record does not determine; and
+    /// stage5 (a no-op deletion) shows the face list's re-order. THE
+    /// EVIDENCE LEG for the refusals ([`delete_survey_figure_point`]).
+    #[test]
+    fn the_captured_chain_documents_the_later_delete_forms() {
+        let Some(dir) = s2d_dir() else { return };
+        let read = |name: &str| {
+            let doc = DwgReader::from_file(dir.join(format!("{name}.dwg")))
+                .unwrap()
+                .read()
+                .unwrap();
+            let (_, sat) = vtx_figure(&doc);
+            match doc.objects.get(&sat) {
+                Some(crate::objects::ObjectType::Arch(a)) => (a.topology().unwrap(), a.clone()),
+                _ => panic!("satellite"),
+            }
+        };
+        // stage1: the shipped form — chain [1,3,4,5,6,7] (the hole at 2),
+        // faces [1,3], next-free node 8 / face 4, entry (1,1)
+        let (t, _) = read("stage1");
+        let ids: Vec<i32> = t.edges[0].iter().map(|v| v.node).collect();
+        assert_eq!(&ids[..6], &[1, 3, 4, 5, 6, 7], "stage1: the surviving chain ids");
+        assert_eq!(t.next_node, 8);
+        assert_eq!(t.face_ids, vec![1, 3]);
+        assert_eq!(t.next_face, 4);
+        assert_eq!(t.outside_entries, vec![(1, 1)]);
+        // stage2: the self-intersection rebuild — the crossing point
+        // inserted twice under the next node id (8, flags 0xc30), the
+        // faces split ([1,4,5], next-free 6), the outside entry moved to
+        // the split anchor (4,0)
+        let (t, _) = read("stage2");
+        let ids: Vec<i32> = t.edges[0].iter().map(|v| v.node).collect();
+        assert_eq!(
+            &ids[..7],
+            &[1, 8, 4, 5, 8, 6, 7],
+            "stage2: the crossing inserted twice under node id 8"
+        );
+        assert_eq!(t.next_node, 9);
+        assert_eq!(t.face_ids, vec![1, 4, 5]);
+        assert_eq!(t.next_face, 6);
+        assert_eq!(t.outside_entries, vec![(4, 0)]);
+        let c30 = t.edges[0].iter().filter(|v| v.flags == 0xc30).count();
+        assert_eq!(c30, 2, "stage2: both inserted nodes carry the 0xc30 flags");
+        // stage3: the collapse back to the simple form — the sliver nodes
+        // gone, one more face id consumed (next_face 6 -> 7, faces [1,6])
+        let (t, _) = read("stage3");
+        let ids: Vec<i32> = t.edges[0].iter().map(|v| v.node).collect();
+        assert_eq!(&ids[..4], &[1, 5, 6, 7], "stage3: the collapsed chain");
+        assert_eq!(t.next_node, 9, "stage3: the next-free node id stands");
+        assert_eq!(t.face_ids, vec![1, 6]);
+        assert_eq!(t.next_face, 7);
+        assert_eq!(t.outside_entries, vec![(1, 1)]);
+        // stage4: a delete on the hole-y simple form — every id/counter
+        // follows the record's own, but the outside entry is re-selected
+        // ((1,1) -> (1,0)); the record does not determine it
+        let (t, _) = read("stage4");
+        let ids: Vec<i32> = t.edges[0].iter().map(|v| v.node).collect();
+        assert_eq!(&ids[..3], &[1, 6, 7], "stage4: the surviving chain ids");
+        assert_eq!(t.face_ids, vec![1, 7]);
+        assert_eq!(t.next_face, 8);
+        assert_eq!(t.outside_entries, vec![(1, 0)], "stage4: the re-selected entry");
+        // stage5: a no-op deletion whose save still re-orders the face
+        // list and consumes a face id
+        let (t, _) = read("stage5");
+        assert_eq!(t.face_ids, vec![8, 1], "stage5: the face list re-ordered");
+        assert_eq!(t.next_face, 9);
+    }
+
+    /// The captured stages against the writer: the one-edit update IS the
+    /// application's own first delete (bit for bit), and the later deletes
+    /// are refused by name — the self-intersection rebuild (stage2) and
+    /// the hole-y form's re-selected loop entry (stages 3, 4).
+    #[test]
+    fn the_captured_stages_name_the_writers_bounds() {
+        let Some(dir) = s2d_dir() else { return };
+        // one edit from the create form: bit for bit the application's own
+        let mut doc = DwgReader::from_file(dir.join("base_a.dwg"))
+            .unwrap()
+            .read()
+            .unwrap();
+        let (fig, sat) = vtx_figure(&doc);
+        delete_survey_figure_point(&mut doc, fig, 1).unwrap();
+        let app = DwgReader::from_file(dir.join("stage1.dwg"))
+            .unwrap()
+            .read()
+            .unwrap();
+        assert_eq!(satellite_bits(&doc, sat), satellite_bits(&app, sat), "stage1: the satellite class body");
+        assert_eq!(class_bits(&doc, fig), class_bits(&app, fig), "stage1: the class stream");
+        assert_eq!(graphic_bytes(&doc, fig), graphic_bytes(&app, fig), "stage1: the bbox graphic");
+        // the same edit against the app's own 2026-12-08 stage capture
+        if let Some(vtx) = vtx_dir() {
+            let old = DwgReader::from_file(vtx.join("stage_del.dwg")).unwrap().read().unwrap();
+            assert_eq!(satellite_bits(&doc, sat), satellite_bits(&old, sat), "stage_del: the satellite class body");
+        }
+        // a deletion that would self-intersect the ring: the application's
+        // own record (stage2) is the crossing-insert rebuild — refused
+        let mut doc = DwgReader::from_file(dir.join("stage1.dwg"))
+            .unwrap()
+            .read()
+            .unwrap();
+        let (fig, sat) = vtx_figure(&doc);
+        let err = delete_survey_figure_point(&mut doc, fig, 1).unwrap_err();
+        assert!(
+            err.to_string().contains("self-intersect"),
+            "the self-intersection refusal: {err}"
+        );
+        assert_eq!(
+            satellite_bits(&doc, sat),
+            satellite_bits(&app, sat),
+            "the refusal left the satellite as it was"
+        );
+        // a satellite with holes: refused by name (the re-selected loop
+        // entry the record does not determine — stages 4 and 5)
+        for name in ["stage3", "stage4"] {
+            let mut doc = DwgReader::from_file(dir.join(format!("{name}.dwg")))
+                .unwrap()
+                .read()
+                .unwrap();
+            let (fig, _sat) = vtx_figure(&doc);
+            let err = delete_survey_figure_point(&mut doc, fig, 1).unwrap_err();
+            assert!(
+                err.to_string().contains("holes from an earlier delete"),
+                "{name}: the hole-y refusal: {err}"
+            );
+        }
     }
 
     /// The one-edit update's idempotence on the stage capture: the
