@@ -108,6 +108,8 @@ const CLASSES: &[Class] = &[
     Class { dxf: "AECC_ALIGNMENT_STATION_LABEL_GROUP", cpp: "AeccDbAlignmentStationLabeling", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_ALIGNMENT_MINOR_STATION_LABEL_GROUP", cpp: "AeccDbAlignmentMinorStationLabeling", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_ALIGNMENT_GEOMPOINT_LABEL_GROUP", cpp: "AeccDbAlignmentGeomPointLabeling", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
+    Class { dxf: "AECC_ALIGNMENT_TANGENT_LABEL", cpp: "AeccDbAlignmentTangentLabel", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
+    Class { dxf: "AECC_ALIGNMENT_CURVE_LABEL", cpp: "AeccDbAlignmentCurveLabel", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_ASSEMBLY", cpp: "AeccDbAssembly", module: "AeccRoadway130", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_SUBASSEMBLY", cpp: "AeccDbSubassembly", module: "AeccRoadway130", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_SUBASSEMBLY_STYLE", cpp: "AeccDbSubAssemblyStyle", module: "AeccRoadway130", proxy_flags: 0x81, entity: false },
