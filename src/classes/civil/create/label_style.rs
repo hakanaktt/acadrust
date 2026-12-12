@@ -296,9 +296,163 @@ pub fn add_label_style(doc: &mut CadDocument, source: Handle, name: &str, edit: 
     Ok(handle)
 }
 
+/// Writes the edited settings and component values of `edit` over the
+/// label style `style` in place — the application's typed Properties
+/// edits (captured on Civil 3D 2027, 2026-12-12: the parcel line label
+/// style's visible flag, one mask bit, with the style record's stamps,
+/// name, texts and component references all carried). The style keeps
+/// its component set: every component of the source, in its order,
+/// values only — a component added, removed or reordered is the copy
+/// writer's [`add_label_style`]. A component whose values changed is
+/// rewritten with its own head, owner and texts; the style record is
+/// rewritten with the settings. Nothing is written when `edit` changes
+/// nothing, and a failure restores everything already written.
+pub fn set_label_style(doc: &mut CadDocument, style: Handle, edit: impl FnOnce(&mut LabelStyle)) -> Result<(), DxfError> {
+    let bad = || invalid("not a label style this crate reads");
+    let src = object(doc, style).ok_or_else(bad)?;
+    if src.label_fields(true).is_none() {
+        return Err(bad());
+    }
+    let source = label_style(doc, style).ok_or_else(|| invalid("label style components cannot be read"))?;
+    let mut edited = source.clone();
+    edit(&mut edited);
+    let ids = |s: &LabelStyle| [
+        s.components.iter().map(|c| c.id).collect::<Vec<_>>(),
+        s.lines.iter().map(|l| l.id).collect::<Vec<_>>(),
+        s.blocks.iter().map(|b| b.id).collect::<Vec<_>>(),
+        s.ticks.iter().map(|t| t.id).collect::<Vec<_>>(),
+        s.arrows.iter().map(|a| a.id).collect::<Vec<_>>(),
+        s.iterators.iter().map(|i| i.text.id).collect::<Vec<_>>(),
+    ];
+    if ids(&edited) != ids(&source) {
+        return Err(invalid("a label style's components are added, removed or reordered: copy the style (add_label_style) to change its component set"));
+    }
+    for (e, s) in edited.components.iter().zip(&source.components) {
+        if e.name != s.name {
+            return Err(invalid("a kept label style component keeps its name (the record's text); copy the style to rename it"));
+        }
+        if e.anchor_point < -4 || e.anchor_point > 251 {
+            return Err(invalid("a text component's anchor point must lie in -4..=251 (the record's stored byte)"));
+        }
+    }
+    for (e, s) in edited.lines.iter().zip(&source.lines) {
+        if e.name != s.name {
+            return Err(invalid("a kept label line component keeps its name (the record's text); copy the style to rename it"));
+        }
+    }
+    for (e, s) in edited.ticks.iter().zip(&source.ticks) {
+        if e.name != s.name {
+            return Err(invalid("a kept label tick component keeps its name (the record's text); copy the style to rename it"));
+        }
+    }
+    for (e, s) in edited.arrows.iter().zip(&source.arrows) {
+        if e.name != s.name {
+            return Err(invalid("a kept label arrow component keeps its name (the record's text); copy the style to rename it"));
+        }
+    }
+    if [edited.settings.text_style, edited.settings.layer, edited.settings.leader.arrowhead_block, edited.settings.leader.linetype, edited.settings.dragged.linetype].contains(&Some(0)) {
+        return Err(invalid("a handle of 0 reads back as the label style defaults' value: leave it None"));
+    }
+    if edited == source {
+        return Ok(());
+    }
+    let owner = src.owner.value();
+    let comps = src.label_style_components();
+    let mut writes: Vec<(Handle, Edit)> = Vec::new();
+    for h in comps {
+        let comp = Handle::new(h);
+        let o = object(doc, comp).ok_or_else(bad)?;
+        let Some(id) = head_id(doc, comp) else { return Err(bad()) };
+        let found = match o.dxf_name.as_str() {
+            "AECC_LABEL_TEXT_STYLE" => edited.components.iter().find(|c| c.id == id).map(|c| Edit::Text(c.clone())),
+            "AECC_LABEL_RADIAL_LINE_STYLE" => edited.lines.iter().find(|l| l.id == id).map(|l| Edit::Line(l.clone())),
+            "AECC_LABEL_BLOCK_STYLE" => edited.blocks.iter().find(|b| b.id == id).map(|b| Edit::Block(b.clone())),
+            "AECC_LABEL_TICK_STYLE" => edited.ticks.iter().find(|t| t.id == id).map(|t| Edit::Tick(t.clone())),
+            "AECC_LABEL_VECTOR_ARROW_STYLE" => edited.arrows.iter().find(|a| a.id == id).map(|a| Edit::Arrow(a.clone())),
+            d if d.starts_with("AECC_LABEL_TEXT_ITERATOR") => edited.iterators.iter().find(|i| i.text.id == id).map(|i| Edit::Iterator(i.clone())),
+            _ => None,
+        };
+        let unchanged = match (&found, o.dxf_name.as_str()) {
+            (Some(Edit::Text(c)), _) => source.components.iter().any(|s| s == c),
+            (Some(Edit::Line(l)), _) => source.lines.iter().any(|s| s == l),
+            (Some(Edit::Block(b)), _) => source.blocks.iter().any(|s| s == b),
+            (Some(Edit::Tick(t)), _) => source.ticks.iter().any(|s| s == t),
+            (Some(Edit::Arrow(a)), _) => source.arrows.iter().any(|s| s == a),
+            (Some(Edit::Iterator(i)), _) => source.iterators.iter().any(|s| s == i),
+            _ => true,
+        };
+        if let (false, Some(e)) = (unchanged, found) {
+            writes.push((comp, e));
+        }
+    }
+    let collector = edited.settings != source.settings;
+    if writes.is_empty() && !collector {
+        return Ok(());
+    }
+    let mut done: Vec<(Handle, Vec<bool>, Body)> = Vec::new();
+    for (h, e) in &writes {
+        let (bits, body) = snapshot_record(doc, *h)?;
+        rewrite_component(doc, *h, e, owner)?;
+        done.push((*h, bits, body));
+    }
+    if collector {
+        let (bits, body) = snapshot_record(doc, style)?;
+        if let Err(e) = write_collector_settings(doc, style, &edited.settings) {
+            restore_records(doc, &done)?;
+            return Err(e);
+        }
+        done.push((style, bits, body));
+    }
+    Ok(())
+}
+
+/// A record's carried form: its field bits, references and texts.
+fn snapshot_record(doc: &CadDocument, h: Handle) -> Result<(Vec<bool>, Body), DxfError> {
+    let o = object(doc, h).ok_or_else(|| invalid("label style record lost"))?;
+    let (data, start, end) = o.main_stream().ok_or_else(|| invalid("label style record cannot be read"))?;
+    let bits: Vec<bool> = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
+    let refs = refs_of(o).ok_or_else(|| invalid("label style references cannot be read"))?;
+    Ok((bits, Body { refs, strings: o.decode().strings }))
+}
+
+/// Writes back the records `done` carries (their bits, references and
+/// texts as they were read).
+fn restore_records(doc: &mut CadDocument, done: &[(Handle, Vec<bool>, Body)]) -> Result<(), DxfError> {
+    for (h, bits, body) in done {
+        let bits = bits.clone();
+        let refs = body.refs.clone();
+        let strings = body.strings.clone();
+        rewrite_object(doc, *h, |w| bits.iter().for_each(|b| w.write_bit(*b)), Body { refs, strings })?;
+    }
+    Ok(())
+}
+
+/// Rewrites the collector `style`'s class data with `settings`; its head,
+/// entries, component references, texts and stamps carried.
+fn write_collector_settings(doc: &mut CadDocument, style: Handle, settings: &LabelStyleSettings) -> Result<(), DxfError> {
+    let bad = || invalid("not a label style this crate reads");
+    let src = object(doc, style).ok_or_else(bad)?;
+    let (mut fields, own, _) = src.label_fields(true).ok_or_else(bad)?;
+    let (data, start, end) = src.main_stream().ok_or_else(bad)?;
+    let class = crate::classes::civil::style::class_layout(data, start, end).ok_or_else(bad)?.0;
+    let (src_id, rest) = head(doc, style, class).ok_or_else(|| invalid("a label style with child styles cannot be edited in place"))?;
+    let typed = src.typed_handles();
+    let mut values: Vec<u64> = typed[own..own + crate::classes::civil::label_style::BASE_REFS].iter().map(|r| r.0).collect();
+    fields.set_settings(settings, &mut values);
+    let mut refs: Vec<Ref> = typed[..own].iter().map(|r| Ref(kind(r.1), r.0)).collect();
+    refs.extend(typed[own..own + crate::classes::civil::label_style::BASE_REFS].iter().zip(&values).map(|(r, v)| Ref(kind(r.1), *v)));
+    refs.extend(typed[own + crate::classes::civil::label_style::BASE_REFS..].iter().map(|r| Ref(kind(r.1), r.0)));
+    let strings = src.decode().strings;
+    rewrite_object(doc, style, |w| {
+        w.write_bit_long(src_id as i32);
+        w.write_bit_long(0);
+        bits(w, &rest);
+        fields.write(w);
+    }, Body { refs, strings })
+}
+
 /// The values a component is written with.
-enum Edit {
-    Text(LabelTextComponent),
+enum Edit {    Text(LabelTextComponent),
     Line(LabelLineComponent),
     Block(LabelBlockComponent),
     Tick(LabelTickComponent),
@@ -320,6 +474,22 @@ fn copy_component(doc: &mut CadDocument, source: Handle, handle: Handle, style: 
     if let (Some(id), Some(Edit::Line(_) | Edit::Block(_) | Edit::Tick(_) | Edit::Arrow(_))) = (new_id, edit) {
         return new_component(doc, source, handle, style, edit, id);
     }
+    let (dxf, fields, body) = component_write(doc, source, edit, new_id, style.value())?;
+    put_object(doc, &dxf, handle, style, Vec::new(), fields, body)
+}
+
+/// Rewrites the component `handle` in place with the values of `edit`,
+/// its owner, texts and head carried.
+fn rewrite_component(doc: &mut CadDocument, handle: Handle, edit: &Edit, owner: u64) -> Result<(), DxfError> {
+    let (_, fields, body) = component_write(doc, handle, Some(edit), None, owner)?;
+    rewrite_object(doc, handle, fields, body)
+}
+
+/// The record body of a copy or a rewrite of the component `source`
+/// with the values of `edit` (under `new_id` when given): its head bits,
+/// its class data with the edited values, its references with `owner` in
+/// the owner slot, and its texts.
+fn component_write(doc: &CadDocument, source: Handle, edit: Option<&Edit>, new_id: Option<u32>, owner: u64) -> Result<(String, impl FnOnce(&mut crate::io::dwg::dwg_stream_writers::DwgMergedWriter), Body), DxfError> {
     let c = match edit {
         Some(Edit::Text(c)) => Some(c),
         Some(Edit::Iterator(i)) => Some(&i.text),
@@ -372,7 +542,7 @@ fn copy_component(doc: &mut CadDocument, source: Handle, handle: Handle, style: 
         },
     };
     if let Some(slot) = values.get_mut(crate::classes::civil::label_style::REF_OWNER) {
-        *slot = style.value();
+        *slot = owner;
     }
     let mut refs: Vec<Ref> = typed[..own].iter().map(|r| Ref(kind(r.1), r.0)).collect();
     refs.extend(typed[own..].iter().zip(&values).map(|(r, v)| Ref(kind(r.1), *v)));
@@ -388,7 +558,7 @@ fn copy_component(doc: &mut CadDocument, source: Handle, handle: Handle, style: 
         }
         None => strings,
     };
-    put_object(doc, &dxf, handle, style, Vec::new(), |w| {
+    Ok((dxf, move |w: &mut crate::io::dwg::dwg_stream_writers::DwgMergedWriter| {
         w.write_bit_long(id as i32);
         w.write_bit_long(0);
         bits(w, &rest);
@@ -396,7 +566,7 @@ fn copy_component(doc: &mut CadDocument, source: Handle, handle: Handle, style: 
             Some(f) => f.write(w),
             None => bits(w, &class_bits),
         }
-    }, Body { refs, strings: texts })
+    }, Body { refs, strings: texts }))
 }
 
 /// Writes a new line, block, tick or arrow component (`edit`) as
@@ -1217,5 +1387,120 @@ mod tests {
             i.text.id = 0;
             s.iterators.push(i);
         }).unwrap_err();
+    }
+
+    /// The edit in place reads back: the settings and the component
+    /// values, with the style's name, component set and texts standing;
+    /// a zero-change edit writes nothing; a changed component set, a
+    /// renamed component, an anchor point off the record's byte and a
+    /// null handle are refused.
+    #[test]
+    fn label_style_edits_in_place() {
+        let mut doc = CadDocument::new();
+        let p = crate::classes::civil::add_cogo_point(&mut doc, None, Vector3::new(1.0, 2.0, 3.0), None, None, None).unwrap();
+        let h = add_point_label_style(&mut doc, "LS1", |_| {}).unwrap();
+        set_label_style(&mut doc, h, |s| {
+            s.settings.orientation = Some(2);
+            s.settings.leader.color = Some(Color::from_index(2));
+            s.components[0].height = Some(0.3);
+            s.components[0].contents = "X <[16797697(2803|2817)]>".into();
+            s.components[1].text_color = Some(Color::ByBlock);
+            s.components[1].anchor_point = 6;
+        })
+        .unwrap();
+        let back = label_style(&doc, h).unwrap();
+        assert_eq!((back.settings.orientation, back.settings.leader.color), (Some(2), Some(Color::from_index(2))));
+        assert_eq!((back.components[0].height, back.components[0].contents.as_str()), (Some(0.3), "X <[16797697(2803|2817)]>"));
+        assert_eq!((back.components[1].text_color, back.components[1].anchor_point), (Some(Color::ByBlock), 6));
+        assert_eq!(back.components.len(), 3);
+        // A zero-change edit writes nothing.
+        set_label_style(&mut doc, h, |_| {}).unwrap();
+        assert_eq!(label_style(&doc, h).unwrap(), back);
+        // Refusals: the component set, a rename, the record's byte, a
+        // null handle.
+        set_label_style(&mut doc, h, |s| s.components.push(s.new_text_component("N1").unwrap())).unwrap_err();
+        set_label_style(&mut doc, h, |s| {
+            s.components.pop();
+        })
+        .unwrap_err();
+        set_label_style(&mut doc, h, |s| s.components[0].name = Some("Other".into())).unwrap_err();
+        set_label_style(&mut doc, h, |s| s.components[0].anchor_point = 300).unwrap_err();
+        set_label_style(&mut doc, h, |s| s.settings.layer = Some(0)).unwrap_err();
+        set_label_style(&mut doc, p, |_| {}).unwrap_err();
+    }
+
+    /// The captured application edit (Civil 3D 2027, 2026-12-12: the
+    /// parcel line label style "Overall Distance and Bearing"'s visible
+    /// flag, `Properties.Label.Visibility.Value = false`, on a scratch
+    /// copy of the tutorial corpus's Labels-Parcels.dwg, saved by the
+    /// application; see the lane's CAPTURE.md). The writer's in-place
+    /// edit of the same style equals the application's edited record: the
+    /// same single changed bit run with the same value, every other bit,
+    /// reference and text carried, and the written file re-opens with the
+    /// edited value. No capture byte ships in the tree: the tests return
+    /// without `LABELSTYLE_CAP_DIR`.
+    #[test]
+    fn label_style_the_captured_edit_is_bit_for_bit() {
+        use crate::classes::civil::create::support::{fields_of, object, refs_of};
+        use crate::io::dwg::DwgReader;
+        let Some(dir) = std::env::var_os("LABELSTYLE_CAP_DIR").map(std::path::PathBuf::from) else { return };
+        let open = |name: &str| DwgReader::from_file(dir.join(format!("{name}.dwg"))).unwrap().read().unwrap();
+        let find = |doc: &CadDocument| {
+            doc.objects
+                .iter()
+                .find_map(|(h, o)| match o {
+                    crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_LABEL_COLLECTOR_STYLE" && a.decode().strings.first().map(String::as_str) == Some("Overall Distance and Bearing") => Some(*h),
+                    _ => None,
+                })
+                .expect("the capture holds the parcel line label style")
+        };
+        let record = |doc: &CadDocument, h: Handle| {
+            let o = object(doc, h).unwrap();
+            let (data, ..) = o.main_stream().unwrap();
+            let (_, fs, fe) = fields_of(o).unwrap();
+            let bits: Vec<bool> = (fs..fe).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
+            let refs: Vec<(u8, u64)> = refs_of(o).unwrap().iter().map(|r| (r.0 as u8, r.1)).collect();
+            (bits, refs, o.decode().strings)
+        };
+        let base = open("BASE");
+        let hb = find(&base);
+        let before = record(&base, hb);
+        let mut doc = open("BASE");
+        let h = find(&doc);
+        set_label_style(&mut doc, h, |s| s.settings.visible = Some(false)).unwrap();
+        let app = open("LBL");
+        let ha = find(&app);
+        let ours = record(&doc, h);
+        let theirs = record(&app, ha);
+        assert_eq!(ours.1, theirs.1, "references");
+        assert_eq!(ours.2, theirs.2, "texts");
+        // The writer changes exactly the application's bits, with the
+        // same values.
+        let runs = |a: &[bool], b: &[bool]| {
+            let mut r: Vec<(usize, usize)> = Vec::new();
+            for (i, (x, y)) in a.iter().zip(b.iter()).enumerate() {
+                if x != y {
+                    match r.last_mut() {
+                        Some((_, e)) if *e == i => *e = i + 1,
+                        _ => r.push((i, i + 1)),
+                    }
+                }
+            }
+            r
+        };
+        let ours_only = runs(&before.0, &ours.0);
+        let app_only = runs(&before.0, &theirs.0);
+        assert_eq!(ours_only, app_only, "the writer changes exactly the application's bits");
+        for (a, b) in ours_only.iter().zip(app_only.iter()) {
+            for (i, j) in (a.0..a.1).zip(b.0..b.1) {
+                assert_eq!(ours.0[i], theirs.0[j], "run {a:?} bit {i}");
+            }
+        }
+        // The written file re-opens with the edited value.
+        let path = std::env::temp_dir().join(format!("labelstyle-roundtrip-{}.dwg", std::process::id()));
+        crate::io::dwg::DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(label_style(&back, h).unwrap().settings.visible, Some(false));
     }
 }
