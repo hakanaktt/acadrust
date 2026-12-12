@@ -4129,7 +4129,9 @@ impl Compiler<'_> {
             });
             return;
         }
-        self.draw_image_frame(image.corners(), entity, frame, transform, source.clone());
+        if self.image_frame_shows() {
+            self.draw_image_frame(image.corners(), entity, frame, transform, source.clone());
+        }
         let path = self.image_file_path(image);
         let Some(bytes) = self.read_resource(&path) else {
             self.scene.skipped.push(SkippedEntity {
@@ -4551,6 +4553,16 @@ impl Compiler<'_> {
                 false,
             );
         }
+    }
+
+    /// A layout leaves a raster image's frame out when IMAGEFRAME hides it (0)
+    /// or keeps it to the screen (2).
+    fn image_frame_shows(&self) -> bool {
+        !self.sheet
+            || !self.doc.objects.values().any(|object| {
+                matches!(object, crate::objects::ObjectType::RasterVariables(settings)
+                    if matches!(settings.display_image_frame, 0 | 2))
+            })
     }
 
     fn draw_image_frame(
