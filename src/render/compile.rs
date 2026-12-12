@@ -61,6 +61,7 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         pattern_scale: 1.0,
         block_scale: 1.0,
         viewport_frozen: HashSet::new(),
+        sort_tables: sort_tables_by_owner(doc),
         solid_style: options.solid_style,
         chord_tolerance: options.chord_tolerance,
         include_hidden_layers: options.include_hidden_layers,
@@ -244,6 +245,9 @@ fn blank_scene(
 
 struct Compiler<'a> {
     doc: &'a CadDocument,
+    /// Draw order tables by the block that owns them, for blocks without an
+    /// extension dictionary: asked for every insert.
+    sort_tables: HashMap<Handle, &'a crate::objects::SortEntitiesTable>,
     scene: Scene,
     /// Current visual style. Mirrors `scene.visual_style` so emitters can read
     /// it without cloning the resolved style for every primitive.
@@ -2719,7 +2723,7 @@ impl Compiler<'_> {
         if self.doc.header.sort_entities & (4 | 16) == 0 {
             return handles;
         }
-        let Some(table) = sort_table(self.doc, record) else {
+        let Some(table) = sort_table(self.doc, record, &self.sort_tables) else {
             return handles;
         };
         let mut ordered: Vec<(u64, usize, crate::types::Handle)> = handles
@@ -5104,6 +5108,7 @@ fn emit_curve_chain(
 fn sort_table<'a>(
     doc: &'a CadDocument,
     record: &crate::tables::BlockRecord,
+    by_owner: &HashMap<Handle, &'a crate::objects::SortEntitiesTable>,
 ) -> Option<&'a crate::objects::SortEntitiesTable> {
     if let Some(entity) = doc.get_entity(record.block_entity_handle) {
         if let Some(dictionary) = entity.common().xdictionary_handle {
@@ -5122,14 +5127,26 @@ fn sort_table<'a>(
             }
         }
     }
-    doc.objects.values().find_map(|object| match object {
-        crate::objects::ObjectType::SortEntitiesTable(table)
-            if table.block_owner_handle == record.handle =>
-        {
-            Some(table)
-        }
-        _ => None,
-    })
+    by_owner.get(&record.handle).copied()
+}
+
+/// The sort entities table of each owner: the one with the lowest handle,
+/// should a block have two, so every run draws it in the same order.
+fn sort_tables_by_owner(doc: &CadDocument) -> HashMap<Handle, &crate::objects::SortEntitiesTable> {
+    let mut found: Vec<_> = doc
+        .objects
+        .iter()
+        .filter_map(|(handle, object)| match object {
+            crate::objects::ObjectType::SortEntitiesTable(table) => Some((*handle, table)),
+            _ => None,
+        })
+        .collect();
+    found.sort_unstable_by_key(|(handle, _)| *handle);
+    let mut tables = HashMap::new();
+    for (_, table) in found {
+        tables.entry(table.block_owner_handle).or_insert(table);
+    }
+    tables
 }
 
 /// Apply an entity/insert transform to an analytic surface descriptor.
