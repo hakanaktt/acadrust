@@ -8689,6 +8689,44 @@ mod tests {
         );
     }
 
+    /// Every read runs these checks, so their time grows with the drawing,
+    /// not with layers times entities.
+    #[test]
+    fn layer_reference_checks_stay_quick_with_many_layers() {
+        use crate::entities::{EntityType, Line};
+        use crate::tables::Layer;
+        let time = |layers: u64| {
+            let mut document = CadDocument::new();
+            let mut last = (Handle::NULL, String::new());
+            for number in 0..layers {
+                let mut layer = Layer::new(format!("L{number}"));
+                layer.handle = Handle::new(0x10_0000 + number);
+                last = (layer.handle, layer.name.clone());
+                document.layers.add(layer).unwrap();
+            }
+            for _ in 0..20_000 {
+                let mut line = Line::from_coords(0.0, 0.0, 0.0, 1.0, 0.0, 0.0);
+                line.common.layer = last.1.clone();
+                let handle = document.add_entity(EntityType::Line(line)).unwrap();
+                document
+                    .get_entity_mut(handle)
+                    .unwrap()
+                    .common_mut()
+                    .layer_handle = Some(last.0);
+            }
+            let started = std::time::Instant::now();
+            let mut diagnostics = Vec::new();
+            source_state_diagnostics(&document, &mut diagnostics);
+            assert!(diagnostics.is_empty(), "{diagnostics:?}");
+            started.elapsed()
+        };
+        let (few, many) = (time(1), time(5_000));
+        assert!(
+            many < few * 8 + std::time::Duration::from_millis(100),
+            "1 layer: {few:?}, 5000 layers: {many:?}"
+        );
+    }
+
     /// An unnamed ordinary STYLE that complex linetypes draw shapes from is
     /// the shape-file style behind them, stored without its shape-file flag;
     /// the read names that role instead of reporting a bare unnamed style
