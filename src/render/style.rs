@@ -293,6 +293,12 @@ pub(crate) fn layer_is_hidden(doc: &CadDocument, layer_name: &str) -> bool {
         .is_some_and(|layer| layer.flags.off || layer.flags.frozen)
 }
 
+/// The layer's plot flag is off, or it is `Defpoints`, which never plots.
+pub(crate) fn layer_is_not_plotted(doc: &CadDocument, layer_name: &str) -> bool {
+    layer_name.eq_ignore_ascii_case("Defpoints")
+        || doc.layers.get(layer_name).is_some_and(|layer| !layer.is_plottable)
+}
+
 fn effective_layer(layer: &str, frame: &Frame) -> String {
     effective_layer_ref(layer, frame).to_string()
 }

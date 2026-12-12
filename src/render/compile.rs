@@ -15,7 +15,7 @@ use super::dash::{fit_runs, fit_stretch, polyline_length, runs_on_segments, Run,
 use super::scene::{
     Curve, DrawPath, EntityRef, FallbackEntry, Scene, SkippedEntity, Stroke, StrokePattern,
 };
-use super::style::{layer_is_hidden, pattern_elements, resolve_style, Frame, StyleCache};
+use super::style::{layer_is_hidden, layer_is_not_plotted, pattern_elements, resolve_style, Frame, StyleCache};
 use super::visual_style;
 use super::CompileOptions;
 
@@ -64,6 +64,7 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         solid_style: options.solid_style,
         chord_tolerance: options.chord_tolerance,
         include_hidden_layers: options.include_hidden_layers,
+        skip_non_plot_layers: options.skip_non_plot_layers,
         linetypes: options.linetypes,
         curve_samples: options.curve_samples,
         active_transform: Transform::identity(),
@@ -272,6 +273,8 @@ struct Compiler<'a> {
     chord_tolerance: Option<f64>,
     /// From [`CompileOptions::include_hidden_layers`](super::CompileOptions::include_hidden_layers).
     include_hidden_layers: bool,
+    /// From [`CompileOptions::skip_non_plot_layers`](super::CompileOptions::skip_non_plot_layers).
+    skip_non_plot_layers: bool,
     /// Transform of the entity currently being emitted. This lets helpers
     /// that receive already-world-space points still inherit insert scale.
     active_transform: Transform,
@@ -946,6 +949,14 @@ impl Compiler<'_> {
             self.scene.skipped.push(SkippedEntity {
                 kind: kind_of(entity).to_string(),
                 reason: format!("layer {layer} is off or frozen"),
+                source,
+            });
+            return;
+        }
+        if self.skip_non_plot_layers && layer_is_not_plotted(self.doc, &layer) {
+            self.scene.skipped.push(SkippedEntity {
+                kind: kind_of(entity).to_string(),
+                reason: format!("layer {layer} is not plotted"),
                 source,
             });
             return;
