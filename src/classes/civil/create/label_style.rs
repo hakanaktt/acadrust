@@ -356,7 +356,10 @@ pub fn set_label_style(doc: &mut CadDocument, style: Handle, edit: impl FnOnce(&
     if edited == source {
         return Ok(());
     }
-    let owner = src.owner.value();
+    // A rewritten component keeps its owner: the child record's owner
+    // slot is the collector's own handle (the application's stages carry
+    // it; the collector's owner would be the label collection).
+    let owner = style.value();
     let comps = src.label_style_components();
     let mut writes: Vec<(Handle, Edit)> = Vec::new();
     for h in comps {
@@ -1961,5 +1964,137 @@ mod tests {
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
         std::fs::remove_file(&path).unwrap();
         assert_eq!(label_style(&back, h).unwrap().settings.visible, Some(false));
+    }
+
+    /// The captured application component-value edits (Civil 3D 2027,
+    /// 2026-12-12: five one-setting edits of the parcel line label style
+    /// "Bearing over Distance"'s first text component — its contents, its
+    /// height, its x offset, its color and its visibility — each on a
+    /// fresh scratch copy of the tutorial corpus's Labels-Parcels.dwg
+    /// (CV_BASE the untouched re-save), saved by the application; see the
+    /// lane's CAPTURE.md). For the height, offset, color and visibility
+    /// edits the writer's rewritten component record equals the
+    /// application's edited record where the edit lives: the same changed
+    /// bit runs with the same values, every other bit, reference and text
+    /// carried, and the written file re-opens with the edited value. The
+    /// contents edit is not claimed bit for bit: the application
+    /// re-allocates the component's property id when it saves (its stage
+    /// carries a fresh id), so the writer's composition is proven by its
+    /// own read-back and file round trip, and the application's acceptance
+    /// of a crate-written composition is recorded in the lane. No capture
+    /// byte ships in the tree: the tests return without
+    /// `LABELSTYLE_CAP_DIR`.
+    #[test]
+    fn label_style_the_captured_component_edits_are_bit_for_bit() {
+        use crate::classes::civil::LabelStyle;
+        let Some(dir) = std::env::var_os("LABELSTYLE_CAP_DIR").map(std::path::PathBuf::from) else { return };
+        let open = |name: &str| DwgReader::from_file(dir.join(format!("{name}.dwg"))).unwrap().read().unwrap();
+        // The parcel LINE label style "Bearing over Distance": the parcel
+        // label root's line collection names it (the drawing also holds a
+        // general and an alignment label style of the same name — the
+        // collection's entry, not a record-name search, tells them apart).
+        let find = |doc: &CadDocument| {
+            crate::classes::civil::parcel_style_choices(doc, "AeccCreateParcelFromObjects")
+                .line_label_styles
+                .iter()
+                .find(|(n, _)| n == "Bearing over Distance")
+                .map(|(_, h)| *h)
+                .expect("the capture holds the parcel line label style")
+        };
+        // The edited component's own record: the child whose head id is
+        // the component's id.
+        let child = |doc: &CadDocument, style: Handle, id: u32| {
+            let src = object(doc, style).unwrap();
+            src.label_style_components()
+                .into_iter()
+                .map(Handle::new)
+                .find(|&c| head_id(doc, c) == Some(id))
+                .expect("the style lists the component's record")
+        };
+        let record = |doc: &CadDocument, h: Handle| {
+            let o = object(doc, h).unwrap();
+            let (data, start, end) = o.main_stream().unwrap();
+            let (_, fs, fe) = fields_of(o).unwrap();
+            let bits: Vec<bool> = (fs..fe).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
+            let refs: Vec<(u8, u64)> = refs_of(o).unwrap().iter().map(|r| (r.0 as u8, r.1)).collect();
+            (bits, refs, o.decode().strings)
+        };
+        let runs = |a: &[bool], b: &[bool]| {
+            let mut r: Vec<(usize, usize)> = Vec::new();
+            for (i, (x, y)) in a.iter().zip(b.iter()).enumerate() {
+                if x != y {
+                    match r.last_mut() {
+                        Some((_, e)) if *e == i => *e = i + 1,
+                        _ => r.push((i, i + 1)),
+                    }
+                }
+            }
+            r
+        };
+        let height = 0.005;
+        let offset = 0.001;
+        let color = crate::types::Color::from_index(30);
+        let stages: [(&str, bool); 5] = [
+            ("CV_CONTENTS", false),
+            ("CV_HEIGHT", true),
+            ("CV_XOFFSET", true),
+            ("CV_COLOR", true),
+            ("CV_VIS", true),
+        ];
+        let base = open("CV_BASE");
+        let hb = find(&base);
+        let target_id = label_style(&base, hb).unwrap().components[0].id;
+        let cb = child(&base, hb, target_id);
+        let before = record(&base, cb);
+        for (stage, bit_for_bit) in stages {
+            let mut doc = open("CV_BASE");
+            let h = find(&doc);
+            set_label_style(&mut doc, h, |s: &mut LabelStyle| match stage {
+                "CV_CONTENTS" => s.components[0].contents = "ZZ <[Parcel Line Number]>".into(),
+                "CV_HEIGHT" => s.components[0].height = Some(height),
+                "CV_XOFFSET" => s.components[0].x_offset = offset,
+                "CV_COLOR" => s.components[0].text_color = Some(color),
+                _ => s.components[0].visible = false,
+            })
+            .unwrap();
+            let ours = record(&doc, cb);
+            // The edit reads back and nothing beside it changed.
+            let read = label_style(&doc, h).unwrap().components[0].clone();
+            match stage {
+                "CV_CONTENTS" => assert_eq!(read.contents, "ZZ <[Parcel Line Number]>"),
+                "CV_HEIGHT" => assert_eq!(read.height, Some(height)),
+                "CV_XOFFSET" => assert_eq!(read.x_offset, offset),
+                "CV_COLOR" => assert_eq!(read.text_color, Some(color)),
+                _ => assert!(!read.visible),
+            }
+            if !bit_for_bit {
+                continue;
+            }
+            let stage_doc = open(stage);
+            let ca = child(&stage_doc, find(&stage_doc), target_id);
+            let app = record(&stage_doc, ca);
+            assert_eq!(ours.1, app.1, "{stage}: references");
+            assert_eq!(ours.2, app.2, "{stage}: texts");
+            let app_runs = runs(&before.0, &app.0);
+            let our_runs = runs(&before.0, &ours.0);
+            assert_eq!(our_runs, app_runs, "{stage}: the writer changes exactly the application's bits");
+            for (a, b) in our_runs.iter().zip(app_runs.iter()) {
+                for (i, j) in (a.0..a.1).zip(b.0..b.1) {
+                    assert_eq!(ours.0[i], app.0[j], "{stage}: run {a:?} bit {i}");
+                }
+            }
+            // The written file re-opens with the edited value.
+            let path = std::env::temp_dir().join(format!("labelstyle-cv-{stage}-{}.dwg", std::process::id()));
+            crate::io::dwg::DwgWriter::write_to_file(&path, &doc).unwrap();
+            let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+            std::fs::remove_file(&path).unwrap();
+            let reread = label_style(&back, h).unwrap().components[0].clone();
+            match stage {
+                "CV_HEIGHT" => assert_eq!(reread.height, Some(height)),
+                "CV_XOFFSET" => assert_eq!(reread.x_offset, offset),
+                "CV_COLOR" => assert_eq!(reread.text_color, Some(color)),
+                _ => assert!(!reread.visible),
+            }
+        }
     }
 }
