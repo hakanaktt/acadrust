@@ -37,6 +37,13 @@ pub struct SectionGradeBreakGroup {
     pub doubles: [f64; 4],
     /// The label stagger (0 none, 1 both sides, 2 right, 3 left).
     pub stagger: u32,
+    /// The 16 bytes the record carries after its class tag. The
+    /// application does not keep them: across the corpus they are zeros
+    /// and heap addresses — residual bytes the reader skips but carries,
+    /// so a group rebuilt from a recorded drawing writes them back
+    /// verbatim (the section data band's `guid` precedent).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub guid: [u8; 16],
     /// The class's own run: the bits between the settings' end and the
     /// closing bit, byte-aligned from the section's start. The corpus's
     /// 265 records carry the same 61 bits; the reader carries whatever
@@ -77,6 +84,7 @@ fn of_record(record: &labels::LabelGroupRecord) -> Option<SectionGradeBreakGroup
         words: record.settings.words,
         doubles: record.settings.doubles,
         stagger: record.settings.stagger,
+        guid: record.guid,
         run: record.residual.clone(),
         run_bits: record.residual_bits,
     })
@@ -115,6 +123,7 @@ mod tests {
             words: (69, 1),
             doubles: [0.0, 5.0, 1.0 / 12.0, 1.0 / 6.0],
             stagger: 0,
+            guid: [0; 16],
             run: vec![0xF4, 0xA8, 0x2A, 0x00, 0x00, 0x05, 0xF0, 0x20],
             run_bits: 61,
         }
