@@ -1418,6 +1418,7 @@ impl Compiler<'_> {
             | EntityType::MultiLeader(_)
             | EntityType::Tolerance(_)
             | EntityType::MLine(_) => self.draw_exploded(entity, frame, transform, path, source),
+            EntityType::Table(table) if self.draw_table_block(table, frame, transform, path) => {}
             EntityType::Table(table) => match self.table_with_style_flow(table) {
                 Some(up) => self.draw_exploded(
                     &EntityType::Table(Box::new(up)),
@@ -2466,6 +2467,66 @@ impl Compiler<'_> {
         for part in &parts {
             self.draw_inner(part, frame, transform, path);
         }
+    }
+
+    /// A table's anonymous `*T` block holds the picture as AutoCAD shows it:
+    /// merged cells, borders, per-cell text height and alignment. Draw it, as
+    /// for a DIMENSION. `false` when there is none (or it is empty), so the
+    /// caller lays the table out from its cells.
+    fn draw_table_block(
+        &mut self,
+        table: &crate::entities::Table,
+        frame: &Frame,
+        transform: &Transform,
+        path: &[crate::types::Handle],
+    ) -> bool {
+        let record = table
+            .block_record_handle
+            .and_then(|handle| self.doc.block_records.iter().find(|r| r.handle == handle))
+            .or_else(|| self.doc.block_records.get(&table.block_name));
+        let Some(record) = record else {
+            return false;
+        };
+        if record.entity_handles.is_empty() || is_unresolved_xref(record) {
+            return false;
+        }
+        let key = record.name.to_ascii_lowercase();
+        if self.stack.contains(&key) {
+            return false;
+        }
+        // The block is drawn about its origin, in the table's own axes.
+        let unit = |v: Vector3, fallback: Vector3| {
+            if v.length_squared() > 1e-20 {
+                v.normalize()
+            } else {
+                fallback
+            }
+        };
+        let z = unit(table.normal, Vector3::new(0.0, 0.0, 1.0));
+        let x = unit(table.horizontal_direction, Vector3::new(1.0, 0.0, 0.0));
+        let y = z.cross(&x);
+        let at = table.insertion_point;
+        let placed = Transform::from_matrix(Matrix4 {
+            m: [
+                [x.x, y.x, z.x, at.x],
+                [x.y, y.y, z.y, at.y],
+                [x.z, y.z, z.z, at.z],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+        })
+        .then(transform);
+        let child = Frame::from_insert(frame, &table.common);
+        let mut child_path = path.to_vec();
+        child_path.push(table.common.handle);
+        let handles = self.ordered_handles(record);
+        self.stack.insert(key.clone());
+        for handle in &handles {
+            if let Some(entity) = self.doc.get_entity(*handle) {
+                self.draw(entity, &child, &placed, &child_path);
+            }
+        }
+        self.stack.remove(&key);
+        true
     }
 
     /// Draw AutoCAD's cached dimension picture when the DIMENSION references a
