@@ -66,6 +66,11 @@ fn source_state_diagnostics(document: &CadDocument, diagnostics: &mut Vec<ReadDi
             }
         }
     }
+    // By handle, the first entry winning, so each entity costs one lookup.
+    let mut blocks_by_handle = HashMap::new();
+    for record in document.block_records.iter() {
+        blocks_by_handle.entry(record.handle).or_insert(record);
+    }
     for entity in &document.entities {
         let common = entity.common();
         let handle = common.handle;
@@ -74,10 +79,7 @@ fn source_state_diagnostics(document: &CadDocument, diagnostics: &mut Vec<ReadDi
             EntityType::BlockEnd(_) => ("ENDBLK", true),
             _ => continue,
         };
-        let record = document
-            .block_records
-            .iter()
-            .find(|record| record.handle == common.owner_handle);
+        let record = blocks_by_handle.get(&common.owner_handle);
         match record {
             None => report(
                 "orphan-block-marker",
@@ -110,11 +112,15 @@ fn source_state_diagnostics(document: &CadDocument, diagnostics: &mut Vec<ReadDi
             }
         }
     }
+    let mut layers_by_handle = HashMap::new();
+    for layer in document.layers.iter() {
+        layers_by_handle.entry(layer.handle).or_insert(layer);
+    }
     for entity in document.entities() {
         let common = entity.common();
         let kind = entity.as_entity().entity_type();
         if let Some(layer_handle) = common.layer_handle.filter(|handle| !handle.is_null()) {
-            match document.layers.iter().find(|layer| layer.handle == layer_handle) {
+            match layers_by_handle.get(&layer_handle) {
                 None => report(
                     "unresolved-layer-handle",
                     common.handle,
