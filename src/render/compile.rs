@@ -953,7 +953,12 @@ impl Compiler<'_> {
             });
             return;
         }
-        if self.skip_non_plot_layers && layer_is_not_plotted(self.doc, &layer) {
+        // A viewport on a layer that does not plot still plots what it shows;
+        // `draw_viewport` leaves out its frame.
+        if self.skip_non_plot_layers
+            && !matches!(entity, EntityType::Viewport(_))
+            && layer_is_not_plotted(self.doc, &layer)
+        {
             self.scene.skipped.push(SkippedEntity {
                 kind: kind_of(entity).to_string(),
                 reason: format!("layer {layer} is not plotted"),
@@ -1580,7 +1585,9 @@ impl Compiler<'_> {
         let custom = self.boundary_polygon(viewport.clip_boundary_handle);
         let rect = super::sheet::viewport_rectangle(viewport);
         let clip = super::sheet::map_polygon(transform, custom.as_deref().unwrap_or(&rect));
-        let border = (custom.is_none() && !viewport.common.invisible).then_some(rect);
+        let unplotted = self.skip_non_plot_layers
+            && layer_is_not_plotted(self.doc, &effective_layer_of(&viewport.common, frame));
+        let border = (custom.is_none() && !viewport.common.invisible && !unplotted).then_some(rect);
         let center_z = viewport.center.z;
         let to_paper = super::sheet::model_to_paper(viewport).then(transform);
         let saved_scale = self.pattern_scale;
