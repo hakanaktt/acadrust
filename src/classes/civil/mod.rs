@@ -30,6 +30,7 @@ pub(crate) mod style;
 mod subassembly;
 mod tin;
 pub(crate) mod tin_cut;
+mod tin_tie;
 mod survey;
 mod parcel_segments;
 mod segment_labels;
@@ -67,7 +68,9 @@ pub use survey::{SurveyFigure, SurveyFigureGeometry, SvFigureCurveCache};
 pub use view_frames::{MatchLine, MatchLineGeometry, SectionSheetFrame, SheetGeometry, ViewFrame, ViewFrameGeometry};
 pub use topology::{FeatureStyleRoot, LotLineAttachment, Topology, TopologyVertex};
 pub use grid::{grid_file_member, ElevationLimits, GridColumn, GridSurface, FILE_NODES};
-pub use tin_cut::{cut_triangles, SectionPoint};
+pub use create::{intersect_triangles, surface_intersection, SurfaceCrossing, SurfaceIntersection};
+pub use tin_cut::{cut_triangles, SectionPoint, TriangleCut};
+pub use tin_tie::{batter_daylight, Batter, BatterOutcome, BatterSide, Daylight};
 pub use tin::{TinBoundaryType, TinBreaklineType, TinCrossingElevation, TinDefinition, TinLines, TinOperation, TinSurface, TinTriangle, TinVertex};
 
 use super::arch::{ArchEntityData, ArchObject};

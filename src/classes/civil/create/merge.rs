@@ -210,6 +210,231 @@ pub(super) fn volume_overlay(base: &[[Vector3; 3]], comparison: &[[Vector3; 3]],
     Ok((drawing_points(&cdt.pts, &z, origin, unit), triangles, hidden))
 }
 
+/// How close in height, in metres, the two surfaces of a crossing must be
+/// at a point to meet there: one micrometre (the rounding of elevations of
+/// a few hundred metres is far below it).
+const MEET: f64 = 1e-6;
+
+/// A string of [`crossing_lines`]: its points (drawing units), whether it
+/// is closed, and whether it is the edge of an area where the surfaces
+/// coincide.
+pub(super) type CrossingString = (Vec<Vector3>, bool, bool);
+
+/// Where surfaces `a` and `b` (each one's drawn triangles, in drawing units
+/// of `unit` metres) cross: the strings, and the plan area where they
+/// coincide (square drawing units). They are cut along all their edges as
+/// a volume surface cuts them, so on each piece the height of `b` above `a`
+/// is one plane, and the crossing is a straight line across it. Each piece
+/// point gets that height once (the surfaces are continuous, so all pieces
+/// around a point agree), and where the height changes sign along a piece
+/// edge the crossing point is taken from that edge's two points, so the
+/// pieces on both sides of it end their lines at one point and the strings
+/// join without gaps. Points within [`MEET`] in height are on both
+/// surfaces: a piece with all three is an area where they coincide, and an
+/// edge with both ends on them is on a string where the pieces on its two
+/// sides are on different sides (or outside the overlap); edges between a
+/// coincident piece and any other are the coincident area's edge.
+pub(super) fn crossing_lines(a: &[[Vector3; 3]], b: &[[Vector3; 3]], unit: f64) -> Result<(Vec<CrossingString>, f64), DxfError> {
+    let (sources, origin) = on_grid(&[a.to_vec(), b.to_vec()], &[], unit)?;
+    let cut = Arrangement::new(&weld(source_segments(&sources), &sources), 2)?;
+    let cdt = &cut.cdt;
+    let covered = |t: usize| cdt.tri[t].iter().all(|v| *v >= 4) && cut.state[2 * t] != NONE && cut.state[2 * t + 1] != NONE;
+    // Each point's height of b above a, and its elevation.
+    let (mut depth, mut z) = (vec![f64::NAN; cdt.pts.len()], vec![f64::NAN; cdt.pts.len()]);
+    for (t, tri) in cdt.tri.iter().enumerate() {
+        if !covered(t) {
+            continue;
+        }
+        let (pa, pb) = (sources[0].planes[cut.state[2 * t] as usize], sources[1].planes[cut.state[2 * t + 1] as usize]);
+        for v in tri {
+            let v = *v as usize;
+            if depth[v].is_nan() {
+                let p = metres(cdt.pts[v]);
+                z[v] = pa.at(p);
+                depth[v] = pb.at(p) - z[v];
+            }
+        }
+    }
+    let meet = MEET / unit;
+    let sign = |v: u32| {
+        let d = depth[v as usize];
+        if d.abs() <= meet {
+            0i8
+        } else if d > 0.0 {
+            1
+        } else {
+            -1
+        }
+    };
+    // Each overlap piece's side: b above a (1), below (-1), coincident (0),
+    // or crossing over inside it (2).
+    let side: Vec<Option<i8>> = (0..cdt.tri.len())
+        .map(|t| {
+            covered(t).then(|| {
+                let s = cdt.tri[t].map(sign);
+                if s.contains(&1) && s.contains(&-1) { 2 } else { s.iter().sum::<i8>().signum() }
+            })
+        })
+        .collect();
+    // A string point: a piece point (both halves the same) or the crossing
+    // on the edge between two piece points.
+    let key = |u: u32, w: u32| ((u.min(w) as u64) << 32) | u.max(w) as u64;
+    let pair = |p: u64, q: u64| (p.min(q), p.max(q));
+    let mut lines: HashSet<(u64, u64)> = HashSet::default();
+    let mut edges: HashSet<(u64, u64)> = HashSet::default();
+    let mut area = 0.0;
+    for (t, tri) in cdt.tri.iter().enumerate() {
+        let Some(here) = side[t] else { continue };
+        let s = tri.map(sign);
+        if here == 0 {
+            area += orient(cdt.pts[tri[0] as usize], cdt.pts[tri[1] as usize], cdt.pts[tri[2] as usize]) as f64 * GRID * GRID / 2.0;
+        }
+        if here == 2 {
+            // One point above, one below: the line runs between the two
+            // places where the height is zero.
+            let mut ends = Vec::with_capacity(2);
+            for k in 0..3 {
+                let (u, w) = (tri[k], tri[(k + 1) % 3]);
+                if s[k] == 0 {
+                    ends.push(key(u, u));
+                }
+                if s[k] * s[(k + 1) % 3] == -1 {
+                    ends.push(key(u, w));
+                }
+            }
+            lines.insert(pair(ends[0], ends[1]));
+        }
+        for k in 0..3 {
+            if s[k] != 0 || s[(k + 1) % 3] != 0 {
+                continue;
+            }
+            let n = cdt.nbr[t][k];
+            let there = if n == NONE { None } else { side[n as usize] };
+            // An edge between two pieces of the overlap is taken once.
+            if there.is_some() && (n as usize) < t {
+                continue;
+            }
+            let (u, w) = (tri[k], tri[(k + 1) % 3]);
+            match (here, there) {
+                (h, Some(o)) if h == o => {}
+                (0, _) | (_, Some(0)) => {
+                    edges.insert(pair(key(u, u), key(w, w)));
+                }
+                _ => {
+                    lines.insert(pair(key(u, u), key(w, w)));
+                }
+            }
+        }
+    }
+    // A string point in local drawing units.
+    let place = |k: u64| {
+        let (u, w) = ((k >> 32) as usize, (k & 0xffff_ffff) as usize);
+        let (pu, pw) = (metres(cdt.pts[u]), metres(cdt.pts[w]));
+        let f = if u == w { 0.0 } else { depth[u] / (depth[u] - depth[w]) };
+        [(pu.0 + (pw.0 - pu.0) * f) / unit, (pu.1 + (pw.1 - pu.1) * f) / unit, z[u] + (z[w] - z[u]) * f]
+    };
+    let mut out = Vec::new();
+    for (set, coincident) in [(&lines, false), (&edges, true)] {
+        for (string, closed) in chain(set) {
+            let local = straighten(string.into_iter().map(place).collect(), closed, STRAIGHT / unit);
+            let points = local.into_iter().map(|[x, y, z]| Vector3::new(x + origin.0 / unit, y + origin.1 / unit, z)).collect();
+            out.push((points, closed, coincident));
+        }
+    }
+    Ok((out, area / (unit * unit)))
+}
+
+/// Segments joined into strings, each with whether it is closed. A string
+/// runs on through every point where exactly two segments meet and ends at
+/// any other (an open end, or where three or more meet).
+fn chain(segments: &HashSet<(u64, u64)>) -> Vec<(Vec<u64>, bool)> {
+    let mut segs: Vec<(u64, u64)> = segments.iter().copied().collect();
+    segs.sort_unstable();
+    let mut at: HashMap<u64, Vec<usize>> = HashMap::default();
+    for (i, (p, q)) in segs.iter().enumerate() {
+        at.entry(*p).or_default().push(i);
+        at.entry(*q).or_default().push(i);
+    }
+    let mut used = vec![false; segs.len()];
+    let follow = |start: u64, first: usize, used: &mut Vec<bool>| {
+        let (mut line, mut here, mut e) = (vec![start], start, first);
+        loop {
+            used[e] = true;
+            here = if segs[e].0 == here { segs[e].1 } else { segs[e].0 };
+            line.push(here);
+            let around = &at[&here];
+            match around.iter().find(|i| !used[**i]) {
+                Some(i) if around.len() == 2 => e = *i,
+                _ => break,
+            }
+        }
+        line
+    };
+    let mut out = Vec::new();
+    let mut ends: Vec<u64> = at.iter().filter(|(_, s)| s.len() != 2).map(|(p, _)| *p).collect();
+    ends.sort_unstable();
+    for p in ends {
+        for e in at[&p].clone() {
+            if !used[e] {
+                out.push(follow(p, e, &mut used));
+            }
+        }
+    }
+    // What is left are rings.
+    for e in 0..segs.len() {
+        if !used[e] {
+            out.push(follow(segs[e].0, e, &mut used));
+        }
+    }
+    out.into_iter()
+        .map(|mut line| {
+            let closed = line.len() > 3 && line.first() == line.last();
+            if closed {
+                line.pop();
+            }
+            (line, closed)
+        })
+        .collect()
+}
+
+/// How far, in metres, a string point may be off the straight line past
+/// it and still be left out: 0.1 micrometre.
+const STRAIGHT: f64 = 1e-7;
+
+/// A string without the points that lie on the straight line between the
+/// points kept either side of them (within `tolerance`, in 3D). A closed
+/// string keeps its first point.
+fn straighten(points: Vec<[f64; 3]>, closed: bool, tolerance: f64) -> Vec<[f64; 3]> {
+    let mut all = points;
+    if closed {
+        all.push(all[0]);
+    }
+    let off = |a: [f64; 3], b: [f64; 3], p: [f64; 3]| {
+        let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let len2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+        let f = if len2 == 0.0 { 0.0 } else { (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1] + (p[2] - a[2]) * d[2]) / len2).clamp(0.0, 1.0) };
+        let q = [a[0] + d[0] * f - p[0], a[1] + d[1] * f - p[1], a[2] + d[2] * f - p[2]];
+        (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]).sqrt()
+    };
+    let mut kept = vec![all[0]];
+    let mut from = 0;
+    for i in 1..all.len().saturating_sub(1) {
+        // Point i can go if every point since the last kept one is on the
+        // line from that one to point i + 1.
+        if !(from + 1..=i).all(|j| off(all[from], all[i + 1], all[j]) <= tolerance) {
+            kept.push(all[i]);
+            from = i;
+        }
+    }
+    if all.len() > 1 {
+        kept.push(all[all.len() - 1]);
+    }
+    if closed {
+        kept.pop();
+    }
+    kept
+}
+
 /// A boundary outline (drawing units, without its closing point) on the
 /// grid, local to `origin`, counter-clockwise, repeated points dropped.
 /// Refused when it has no area or crosses or touches itself.
