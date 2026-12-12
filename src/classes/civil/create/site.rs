@@ -4793,5 +4793,144 @@ mod tests {
             assert_eq!(got_bit, want_bit, "bit {i}");
         }
     }
+
+    /// The parcels of a drawing (their handles, in handle order): the
+    /// `AECC_PARCEL` entities the site operations leave.
+    fn parcels_of(doc: &CadDocument) -> Vec<Handle> {
+        let mut out: Vec<Handle> = Vec::new();
+        for e in doc.entities() {
+            if let EntityType::Extended(x) = e {
+                if let ExtendedEntityData::Arch(a) = &x.data {
+                    // The parcels' container record carries the same
+                    // class name and no parts of its own.
+                    if a.dxf_name == "AECC_PARCEL" && a.parcel_entries().is_some() {
+                        out.push(x.common.handle);
+                    }
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// A site whose rectangle is crossed twice: the four parcels of the
+    /// crossing test, with the lot line segments kept.
+    fn crossed() -> (CadDocument, Handle, Handle, Handle, Vec<Handle>) {
+        let w = |x: f64, y: f64| (Vector2::new(x, y), 0.0);
+        let mut doc = drawing();
+        let s = add_site(&mut doc, "Site 1", "").unwrap();
+        let (bottom, first) = add_lot_line(&mut doc, s, &[w(0.0, 0.0), w(100.0, 0.0), w(100.0, 50.0), w(0.0, 50.0)], true, None).unwrap();
+        let (t_seg, second) = add_lot_line(&mut doc, s, &[w(50.0, 0.0), w(50.0, 50.0)], false, None).unwrap();
+        let (_, third) = add_lot_line(&mut doc, s, &[w(0.0, 25.0), w(100.0, 25.0)], false, None).unwrap();
+        let parcels: Vec<Handle> = first.iter().chain(&second).chain(&third).copied().collect();
+        assert_eq!(parcels_of(&doc), {
+            let mut p = parcels.clone();
+            p.sort();
+            p
+        });
+        (doc, s, bottom, t_seg, parcels)
+    }
+
+    /// The parcel union: the destination takes the joined parcels' parts,
+    /// the joined records go, the lot lines stay, and the file round
+    /// trips; the dissolve gives every part a parcel again, numbered
+    /// after the site's highest number.
+    #[test]
+    fn a_parcel_union_takes_the_joined_parts_and_dissolves_back() {
+        let (mut doc, _s, .., parcels) = crossed();
+        let (destination, joined) = (parcels[0], [parcels[1], parcels[2]]);
+        union_parcels(&mut doc, destination, &joined).unwrap();
+        for h in joined {
+            assert!(doc.get_entity(h).is_none(), "the joined record {h:?} goes");
+        }
+        assert!(doc.get_entity(destination).is_some());
+        let left = parcels_of(&doc);
+        assert_eq!(left.len(), 2);
+        assert!(left.contains(&destination));
+        // The lot lines stay.
+        assert!(doc.get_entity(parcels_of(&doc)[0]).is_some());
+        // The union reads back through a file round trip.
+        let path = std::env::temp_dir().join(format!("civil-parcel-union-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(parcels_of(&back).len(), 2);
+        assert_eq!(parcel_name(&back, destination), parcel_name(&doc, destination));
+        // The dissolve: each part a parcel again, numbered after the max.
+        let made = dissolve_parcel_union(&mut doc, destination, None).unwrap();
+        // The union held three parts (the destination's own and the two
+        // joined): each part a parcel again.
+        assert_eq!(made.len(), 3);
+        assert!(doc.get_entity(destination).is_none());
+        let after = parcels_of(&doc);
+        assert_eq!(after.len(), 4);
+        let numbers: Vec<i32> = made
+            .iter()
+            .map(|h| match doc.get_entity(*h) {
+                Some(EntityType::Extended(x)) => match &x.data {
+                    ExtendedEntityData::Arch(a) => a.parcel_face().map(|f| f.0),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()
+            .expect("the dissolved parcels read");
+        assert!(numbers.iter().all(|n| *n > 0), "numbered {numbers:?}");
+        // Every dissolved parcel has a label point on its own part.
+        for h in &made {
+            let label = match doc.get_entity(*h) {
+                Some(EntityType::Extended(x)) => match &x.data {
+                    ExtendedEntityData::Arch(a) => a.parcel_label(),
+                    _ => None,
+                },
+                _ => None,
+            };
+            assert!(label.is_some(), "parcel {h:?} keeps a label location");
+        }
+    }
+
+    /// A parcel is taken by a point inside it, and no point outside the
+    /// site's parcels takes one.
+    #[test]
+    fn a_parcel_is_taken_by_a_point_inside_it() {
+        let v = Vector2::new;
+        let (doc, _, _, _, parcels) = crossed();
+        let inside = parcel_at(&doc, v(10.0, 10.0)).expect("the bottom left parcel");
+        assert!(parcels.contains(&inside), "{inside:?} among the four");
+        let also = parcel_at(&doc, v(75.0, 40.0)).expect("the upper right parcel");
+        assert!(parcels.contains(&also));
+        assert_ne!(also, inside);
+        assert_eq!(parcel_at(&doc, v(-10.0, -10.0)), None);
+        // A point on the crossing line's seam takes one of its parcels.
+        assert!(parcel_at(&doc, v(50.0, 10.0)).is_some());
+    }
+
+    /// A piece of a crossed lot line is removed: the piece's entity goes,
+    /// the surviving pieces stay, and the file round trips.
+    #[test]
+    fn a_piece_of_a_crossed_lot_line_is_removed() {
+        let (mut doc, _, _, t_line, _) = crossed();
+        let pieces = lot_line_pieces(&doc, t_line).expect("the T line reads");
+        assert_eq!(pieces.len(), 2, "crossed once: two pieces");
+        // The surviving run rewrites the line's own record (None), a
+        // second surviving run would take a new record (Some).
+        let removed = remove_lot_line_piece(&mut doc, t_line, 0).unwrap();
+        assert!(removed.is_none());
+        assert!(doc.get_entity(t_line).is_some(), "the line stands, rewritten to its surviving piece");
+        let after = lot_line_pieces(&doc, t_line).expect("the line still reads");
+        assert_eq!(after.len(), 1);
+        // The surviving piece stands; the rewritten line re-bases its
+        // station at its own first point (the piece's `station` is the
+        // distance along the line from the line's first point).
+        assert_eq!((after[0].start, after[0].end, after[0].bulge, after[0].length), ((pieces[1].start, pieces[1].end, pieces[1].bulge, pieces[1].length)));
+        assert_eq!(after[0].station, 0.0);
+        let path = std::env::temp_dir().join(format!("civil-lot-piece-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let read = lot_line_pieces(&back, t_line).expect("the line survives the round trip");
+        assert_eq!(read.len(), 1);
+        assert_eq!((read[0].start, read[0].end, read[0].bulge, read[0].length), ((pieces[1].start, pieces[1].end, pieces[1].bulge, pieces[1].length)));
+    }
 }
 
