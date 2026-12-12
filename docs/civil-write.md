@@ -275,6 +275,16 @@ key (users, the class name `AeccDbCogoPoint` and the like), then a text
 component's anchor component name when that component sits under a text
 id.
 
+`set_label_style` edits an existing style in place (settings and component
+values through the copy writer's edit closure; the component set, name,
+texts and stamps carried — a changed set is the copy writer's route).
+Measured on the application's own typed edit (Civil 3D 2027: the parcel
+line label style's visibility, `Properties.Label.Visibility.Value = false`):
+the collector record changed by the one mask bit of the setting alone —
+mask A 0x1 set, the stored value bit already clear — and nothing else of
+the style, its components, its references or its texts moved; the style's
+stamp words stood (the typed API edit updates no stamp).
+
 Enumerations: orientation 0 object, 1 view, 2 world; insert 0 none, 1
 top, 2 bottom; attachment and anchor point 0 top left to 8 bottom right;
 leader attachment 2 middle, 3 middle of the bottom line; border type 0
