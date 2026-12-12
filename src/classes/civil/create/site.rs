@@ -3125,7 +3125,7 @@ pub struct ParcelStyleChoices {
 /// keyed by a text id takes the collection's name for it, one keyed by a
 /// number (the collection's default) its record's own first text. A style
 /// listed twice (the default is also named) is listed once.
-fn collection_styles(doc: &CadDocument, collection: Handle) -> Vec<(String, Handle)> {
+pub(super) fn collection_styles(doc: &CadDocument, collection: Handle) -> Vec<(String, Handle)> {
     let Some(node) = read_node(doc, collection) else { return Vec::new() };
     let text = |k: i32| k as u32 & 0x8000_0000 != 0;
     let mut names = node.names.iter();

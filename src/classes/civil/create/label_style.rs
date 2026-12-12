@@ -119,6 +119,34 @@ fn is_text(doc: &CadDocument, component: u64) -> bool {
     object(doc, Handle::new(component)).is_some_and(|o| o.dxf_name == "AECC_LABEL_TEXT_STYLE")
 }
 
+/// The label styles a label style collection node (`collection`, the
+/// handle one of the label node's collection children carries) holds, by
+/// name in the collection's own stored order — the record's order, never
+/// a search's. A style listed twice (the collection's default is also
+/// named) is listed once; an entry with no readable record carries the
+/// empty name.
+pub fn label_styles_in_collection(doc: &CadDocument, collection: Handle) -> Vec<(String, Handle)> {
+    super::site::collection_styles(doc, collection)
+}
+
+/// The label style `name` in a label style collection, the collection's
+/// first entry of that name in its stored order (case-insensitive, the
+/// collection node's own comparison). A drawing holds label styles of one
+/// name per label root — the tutorial drawing carries three named
+/// "Bearing over Distance" (the parcel root's line, the general and the
+/// alignment root's) with different components and property ids — so a
+/// record-name search over the document's records picks one of them by
+/// process, a hash map's order reaching the output (the #1110 rule);
+/// addressing the style through its collection's order is the
+/// deterministic route. `None` when the collection holds no style of the
+/// name.
+pub fn label_style_named(doc: &CadDocument, collection: Handle, name: &str) -> Option<Handle> {
+    label_styles_in_collection(doc, collection)
+        .into_iter()
+        .find(|(n, _)| n.eq_ignore_ascii_case(name))
+        .map(|(_, h)| h)
+}
+
 fn kind(k: u8) -> DwgReferenceType {
     match k {
         2 => DwgReferenceType::SoftOwnership,
@@ -2096,5 +2124,103 @@ mod tests {
                 _ => assert!(!reread.visible),
             }
         }
+    }
+
+    /// The collection's styles read in the collection's own order and a
+    /// name resolves to its first entry — never a search over the
+    /// document's records, whose map order would pick among same-named
+    /// styles by process.
+    #[test]
+    fn a_collection_names_its_styles_in_stored_order() {
+        use crate::classes::civil::create::support::object;
+        let mut doc = CadDocument::new();
+        crate::classes::civil::ensure_civil(&mut doc).unwrap();
+        let s1 = add_new_label_style(&mut doc, NewLabelKind::Point, "S1", |_| {}).unwrap();
+        let s2 = add_new_label_style(&mut doc, NewLabelKind::Point, "S2", |_| {}).unwrap();
+        let collection = object(&doc, s1).unwrap().owner;
+        let listed = label_styles_in_collection(&doc, collection);
+        let at = |h: Handle| listed.iter().position(|e| e.1 == h).expect("the style is listed");
+        assert!(at(s1) < at(s2), "the collection lists the styles in its stored order");
+        assert_eq!(listed.iter().filter(|e| e.1 == s1).count(), 1, "a style is listed once");
+        assert_eq!(label_style_named(&doc, collection, "S1"), Some(s1));
+        assert_eq!(label_style_named(&doc, collection, "s2"), Some(s2));
+        assert_eq!(label_style_named(&doc, collection, "ZZ"), None);
+    }
+
+    /// Every collector's component order is its record's, not the
+    /// process's: repeated parses agree, the parcel line collection's
+    /// "Bearing over Distance" keeps its order across the application-saved
+    /// stages (and the application's own saved copy of the crate-written
+    /// drawing), and the drawing's three same-named collectors (the parcel
+    /// root's line, the general and the alignment root's) keep distinct
+    /// orders — a name search over the records would conflate them by
+    /// process, so the collection's stored order is the route. Runs under
+    /// `LABELSTYLE_CAP_DIR` (no capture byte ships in the tree).
+    #[test]
+    fn label_style_orders_are_the_records_not_the_process() {
+        use crate::classes::civil::create::support::{object, read_node, root_node};
+        let Some(dir) = std::env::var_os("LABELSTYLE_CAP_DIR").map(std::path::PathBuf::from) else { return };
+        let open = |name: &str| DwgReader::from_file(dir.join(format!("{name}.dwg"))).unwrap().read().unwrap();
+        let sig = |doc: &CadDocument, h: Handle| -> Vec<(u32, Option<String>, String)> {
+            label_style(doc, h).unwrap().components.iter().map(|c| (c.id, c.name.clone(), c.contents.clone())).collect()
+        };
+        let collectors = |doc: &CadDocument| -> Vec<(u64, Handle)> {
+            let mut v: Vec<(u64, Handle)> = doc
+                .objects
+                .iter()
+                .filter_map(|(h, o)| match o {
+                    crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_LABEL_COLLECTOR_STYLE" => Some((h.value(), *h)),
+                    _ => None,
+                })
+                .collect();
+            v.sort_by_key(|e| e.0);
+            v
+        };
+        // The parcel label root's line collection: the styles tree's label
+        // node, its parcel root's second collection (area, line, curve).
+        let line_collection = |doc: &CadDocument| -> Option<Handle> {
+            let styles = root_node(doc, crate::classes::civil::create::tree::KEY_STYLES)?;
+            let labels = read_node(doc, styles)?.children.iter().find(|c| c.0 == crate::classes::civil::create::labels::KEY_LABELS).map(|c| Handle::new(c.1))?;
+            let parcel = read_node(doc, labels)?.children.iter().find(|c| c.0 == crate::classes::civil::create::default_styles::KEY_PARCEL_STYLES).map(|c| Handle::new(c.1))?;
+            read_node(doc, parcel)?.children.iter().filter(|c| c.1 != 0).nth(1).map(|c| Handle::new(c.1))
+        };
+        let named = |doc: &CadDocument| {
+            let collection = line_collection(doc).expect("the parcel label root's line collection");
+            label_style_named(doc, collection, "Bearing over Distance").expect("the collection names the style")
+        };
+        // (a) Repeated parses agree, for every collector that reads.
+        let doc = open("CV_BASE");
+        let again = open("CV_BASE");
+        for (hv, h) in collectors(&doc) {
+            if let (Some(a), Some(b)) = (label_style(&doc, h), label_style(&again, h)) {
+                let eq = a.components.iter().map(|c| (c.id, c.name.clone(), c.contents.clone())).eq(b.components.iter().map(|c| (c.id, c.name.clone(), c.contents.clone())));
+                assert!(eq, "collector {hv:#x}: the component order changed between parses");
+            }
+        }
+        // (b) The line collection's style: one handle, its component order
+        // stands across the application's saved stages and its own copy
+        // (the ids and names in position; the contents stage's re-worded
+        // text is its own edit).
+        let base_order = {
+            let d = open("CV_BASE");
+            sig(&d, named(&d)).iter().map(|e| (e.0, e.1.clone())).collect::<Vec<_>>()
+        };
+        assert_eq!(base_order.len(), 3);
+        for stage in ["CV_CONTENTS", "CV_HEIGHT", "CV_XOFFSET", "CV_COLOR", "CV_VIS", "crate_labelstyle_app"] {
+            let d = open(stage);
+            let order = sig(&d, named(&d)).iter().map(|e| (e.0, e.1.clone())).collect::<Vec<_>>();
+            assert_eq!(order, base_order, "{stage}: the line style's component order");
+        }
+        // (c) The three same-named collectors keep distinct orders.
+        let mut same_name: Vec<Vec<(u32, Option<String>, String)>> = Vec::new();
+        for (_, h) in collectors(&doc) {
+            let o = object(&doc, h).unwrap();
+            if o.decode().strings.first().map(String::as_str) == Some("Bearing over Distance") {
+                same_name.push(sig(&doc, h));
+            }
+        }
+        assert_eq!(same_name.len(), 3, "the drawing holds three same-named collectors");
+        assert_ne!(same_name[0], same_name[1], "the same-named collectors' orders are distinct records");
+        assert_ne!(same_name[1], same_name[2], "the same-named collectors' orders are distinct records");
     }
 }
