@@ -22,6 +22,7 @@ pub mod partcatalog;
 mod section_bands;
 mod section_grade_breaks;
 mod network;
+mod net_labels;
 mod parameters;
 mod profile;
 mod sample_lines;
@@ -54,6 +55,7 @@ pub use intersection::IntersectionLayout;
 pub use labels::{parse_format, property, LabelDimensionAnchor, LabelPart, LabelText, LabelGroupRecord, LabelGroupSettings, LabelGroupLabel, LabelNode, LabelProperty, LabelOverride, LabelOverrideBlock, LabelValue, GeometryPointRef, AlignmentElementLabel};
 pub use section_bands::{BandKeyValue, SectionDataBandGroup, SectionDataBandLabel};
 pub use section_grade_breaks::SectionGradeBreakGroup;
+pub use net_labels::{NetworkLabelKind, NetworkPartLabel};
 pub use label_style::{LabelArrowComponent, LabelBlockComponent, LabelBorder, LabelDraggedState, LabelIteratorComponent, LabelLeader, LabelLineComponent, LabelStyleSettings, LabelTextComponent, LabelTickComponent};
 pub use network::{PartField, PressurePipe, PressurePort};
 pub use parameters::{Parameter, ParameterValue};
@@ -238,6 +240,26 @@ pub const ENTITY_CLASSES: &[(&str, &str, CivilKind)] = &[
     (
         "AECC_GENERAL_SEGMENT_LABEL",
         "AeccDbGeneralLabel",
+        CivilKind::Label,
+    ),
+    (
+        "AECC_PIPE_LABEL",
+        "AeccDbPipeLabel",
+        CivilKind::Label,
+    ),
+    (
+        "AECC_STRUCTURE_LABEL",
+        "AeccDbStructureLabel",
+        CivilKind::Label,
+    ),
+    (
+        "AECC_PIPE_PROFILE_LABEL",
+        "AeccDbPipeProfileLabel",
+        CivilKind::Label,
+    ),
+    (
+        "AECC_SPANNING_PIPE_LABEL",
+        "AeccDbSpanningPipeLabel",
         CivilKind::Label,
     ),
     (
@@ -870,6 +892,21 @@ impl ArchEntityData {
         }
         let (data, start, end) = self.main_stream()?;
         section_grade_breaks::group(data, start, end)
+    }
+
+    /// A pipe network label — a pipe plan label (`AECC_PIPE_LABEL`), a
+    /// structure plan label (`AECC_STRUCTURE_LABEL`), a pipe profile
+    /// label (`AECC_PIPE_PROFILE_LABEL`) or a spanning pipe label
+    /// (`AECC_SPANNING_PIPE_LABEL`) — by its fields; see
+    /// [`NetworkPartLabel`]. `None` when the record stores a form the
+    /// crate does not read (not exactly one label over the class's own
+    /// keys, a settings key block that is not the one reference key, or
+    /// a class tag or header of another form). The corpus's 52 records
+    /// (Pipe Networks-3B and -3C) all read.
+    pub fn network_part_label(&self) -> Option<NetworkPartLabel> {
+        let kind = net_labels::NetworkLabelKind::of_dxf_name(&self.dxf_name)?;
+        let (data, start, end) = self.main_stream()?;
+        net_labels::group(kind, data, start, end)
     }
 
     /// Offset from the labelled point to where a dragged label sits, `None`
