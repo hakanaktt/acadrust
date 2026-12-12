@@ -6316,18 +6316,23 @@ fn clip_recent_geometry(
     }
     for fill in &mut scene.fills[fill_from..] {
         let mut triangles = Vec::new();
-        for corner in fill.triangles.chunks_exact(3) {
+        let mut colours = Vec::new();
+        let shaded = fill.vertex_rgb.len() == fill.triangles.len();
+        for (number, corner) in fill.triangles.chunks_exact(3).enumerate() {
             let clipped = super::clip::clip_polygon(corner, polygon);
             for index in 1..clipped.len().saturating_sub(1) {
-                triangles.extend([clipped[0], clipped[index], clipped[index + 1]]);
+                let part = [clipped[0], clipped[index], clipped[index + 1]];
+                triangles.extend(part);
+                if shaded {
+                    let rgb = &fill.vertex_rgb[number * 3..number * 3 + 3];
+                    colours.extend(part.map(|point| colour_at(point, corner, rgb)));
+                }
             }
         }
         fill.triangles = triangles;
         // A clipped face is no longer the whole analytic surface descriptor.
         fill.analytic = None;
-        if !fill.vertex_rgb.is_empty() {
-            fill.vertex_rgb.clear();
-        }
+        fill.vertex_rgb = colours;
         let mut normals = Vec::with_capacity(fill.triangles.len());
         for triangle in fill.triangles.chunks_exact(3) {
             let normal = (triangle[1] - triangle[0]).cross(&(triangle[2] - triangle[0]));
@@ -7209,4 +7214,23 @@ pub fn glyph_run_strokes(run: &super::scene::GlyphRun) -> Vec<Stroke> {
         );
     }
     strokes
+}
+
+/// The colour a shaded triangle has at a point of it.
+fn colour_at(point: Vector3, corner: &[Vector3], rgb: &[[u8; 3]]) -> [u8; 3] {
+    let (a, b) = (corner[1] - corner[0], corner[2] - corner[0]);
+    let p = point - corner[0];
+    let (aa, ab, bb) = (a.dot(&a), a.dot(&b), b.dot(&b));
+    let (pa, pb) = (p.dot(&a), p.dot(&b));
+    let det = aa * bb - ab * ab;
+    if det.abs() <= aa * bb * 1e-12 {
+        return rgb[0];
+    }
+    let v = (bb * pa - ab * pb) / det;
+    let w = (aa * pb - ab * pa) / det;
+    let weight = [1.0 - v - w, v, w];
+    std::array::from_fn(|channel| {
+        let value: f64 = (0..3).map(|i| weight[i] * f64::from(rgb[i][channel])).sum();
+        value.round().clamp(0.0, 255.0) as u8
+    })
 }
