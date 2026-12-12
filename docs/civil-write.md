@@ -166,7 +166,13 @@ application's created record of the capture drawing E2 (a fresh acadiso
 drawing saved, closed and reopened before the adds); the radial line
 components (18 kinds carry them) and the two text iterators are written
 as the template's records are and refused any edit, like the direction
-arrows. The id block scan walks all 60 kinds' collections.
+arrows. The id block scan walks all 60 kinds' collections. The point
+kind's records carry the application's unitless forms too (`InsUnits`
+0): the created-style constants scale with the drawing's units there and
+nowhere else — the same kind's records captured in a Feet drawing equal
+the metric forms bit for bit, so the writer selects the recorded
+unitless forms by the drawing's own units and writes the metric ones
+for every unit-carrying drawing.
 
 The 38 records follow the style layout of §2a (id, children, keys,
 component lists, class data). They are the application's records with

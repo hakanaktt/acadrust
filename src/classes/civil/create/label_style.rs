@@ -783,6 +783,12 @@ pub(super) struct NewComponent {
     pub(super) texts: &'static [CompText],
     pub(super) head: &'static [(usize, &'static str)],
     pub(super) class: (usize, &'static str),
+    /// The record's class data in the drawing's unitless form
+    /// (`InsUnits` 0 — the application scales the default component
+    /// geometry with the drawing's units; captured for the point kind
+    /// only, whose record alone carries scaled constants; the other
+    /// kinds' captured records are identical in both forms).
+    pub(super) unitless: Option<&'static str>,
 }
 
 /// The application's new-style record of a label kind: the label root
@@ -803,6 +809,9 @@ pub(super) struct NewTemplate {
     pub(super) texts: &'static [StyleText],
     pub(super) head: &'static [(usize, &'static str)],
     pub(super) class: (usize, &'static str),
+    /// The style's class data in the drawing's unitless form (see
+    /// `NewComponent::unitless`).
+    pub(super) unitless: Option<&'static str>,
     pub(super) components: &'static [NewComponent],
 }
 
@@ -836,22 +845,22 @@ pub(super) enum StyleText {
     Text(&'static str),
 }
 
-const PARCELLINE_C0: NewComponent = NewComponent { id: 0x1000b02b, name: "", kind: CompKind::Text, texts: &[CompText::Empty, CompText::Empty, CompText::Empty], head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (1077, "a63fffffc00e0800d0749692002c80022a40a947d3f355e3a49a41fc3e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f93c4c003c005b0031003600380030003100370039003800280032003500390033007c0032003800300033007c00320038003100370029005d003e000000a41d0550") };
-const PARCELLINE_C1: NewComponent = NewComponent { id: 0xcd7, name: "", kind: CompKind::Arrow, texts: &[CompText::Empty, CompText::Empty, CompText::Empty], head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (708, "a63fffffc00e0800d0749692002c80022a406947d3f355e3a49bc1fc3e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a91f9010f37d3e365dba08fe3e9f9aaf1d24da0fea") };
-const PARCELLINE_C2: NewComponent = NewComponent { id: 0x8000040d, name: "Bearing", kind: CompKind::Text, texts: &[CompText::Name, CompText::Empty, CompText::Empty, CompText::Empty], head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (1861, "a63fffffc00e0800d0749692002c80022a406947d3f355e3a49a41fc3e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f99e3c005b0033003300350037003900300030003900280032003100340035007c0032003400370030007c0032003300390031007c0032003400330033007c0032003500340039007c0032003400350030007c0032003600300039007c0032003600350037007c0032003700300036007c0032003700380035007c0032003700300038007c0032003800300033007c00320038003100370029005d003e000000a41d0550") };
-const PARCELLINE_C3: NewComponent = NewComponent { id: 0xc43, name: "", kind: CompKind::Text, texts: &[CompText::Empty, CompText::Empty, CompText::Empty], head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (1461, "a63fffffc00e0800d0749692002c80022a406947d3f355e3a49a45fc3e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f96c3c005b0033003300350039003500330039003300280032003000390038007c0032003300380038007c0032003400330033007c0032003500390033007c0032003600300039007c0032003600350037007c0032003800300033007c00320038003100370029005d003e000000a4050550") };
-const PARCELLINE: NewTemplate = NewTemplate { chain: &[2, 251704371], first_id: 0x80001406, class_text: "AeccDbLotLine", texts: &[StyleText::Name, StyleText::Empty, StyleText::Empty, StyleText::Empty, StyleText::ClassText], head: &[(79, "a0a04080002020200008"), (34, "068400010"), (29, "480d5550")], class: (893, "a60ced0003ce0800d0749692002c80022a4069543e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40aaa54400000060001fffffffe822094003fffffc02a202825000ffffff00a8812094003fffffc02a206825000ffffff00a8822090"), components: &[PARCELLINE_C0, PARCELLINE_C1, PARCELLINE_C2, PARCELLINE_C3] };
-const PARCELCURVE_C0: NewComponent = NewComponent { id: 0x1000b02b, name: "", kind: CompKind::Text, texts: &[CompText::Empty, CompText::Empty, CompText::Empty], head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (1077, "a63fffffc00e0800d0749692002c80022a40a947d3f355e3a49a41fc3e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f93c43003c005b0031003600380030003500380038003900280032003500390033007c0032003800300033007c00320038003100370029005d003e000000a41d0550") };
-const PARCELCURVE_C1: NewComponent = NewComponent { id: 0x800007e0, name: "Distance and Radius", kind: CompKind::Text, texts: &[CompText::Name, CompText::Empty, CompText::Empty, CompText::Empty], head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (2405, "a63fffffc00e0800d0749692002c80022a406947d3f355e3a49a45fc3e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f9e24c003d003c005b0033003300350039003500330039003300280032003000390038007c0032003300380038007c0032003400330033007c0032003500390033007c0032003600300039007c0032003600350037007c0032003800300033007c00320038003100370029005d003e002c00200052003d003c005b0033003300350038003300310030003700280032003000390038007c0032003300380038007c0032003400330033007c0032003500390033007c0032003600300039007c0032003600350037007c0032003800300033007c00320038003100370029005d003e000000a40505d0") };
-const PARCELCURVE: NewTemplate = NewTemplate { chain: &[2, 251704372], first_id: 0x80001407, class_text: "AeccDbLotLine", texts: &[StyleText::Name, StyleText::Empty, StyleText::Empty, StyleText::Empty, StyleText::ClassText], head: &[(79, "a0a04080002020200008"), (34, "068400010"), (29, "480d5550")], class: (745, "a60d2d0003ce0800d0749692002c80022a4069543e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40aaa54400000060001fffffffe812094003fffffc02a202825000ffffff00a8812050"), components: &[PARCELCURVE_C0, PARCELCURVE_C1] };
-const PARCELAREA_C0: NewComponent = NewComponent { id: 0xc45, name: "", kind: CompKind::Text, texts: &[CompText::Empty, CompText::Empty, CompText::Empty], head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (1861, "a63fffffc00e0800d0749692002c80022a4069543e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f9a63c005b003100360037003700370036003200350039002800320034003400390029005d003e000d005c005000410072006500610020003a0020003c005b0033003300350038003700320030003300280032003100390034007c0032003300380037007c0032003400330033007c0032003500390033007c0032003600300039007c0032003600350037007c0032003800300033007c00320038003100370029005d003e000000a4110550") };
-const PARCELAREA: NewTemplate = NewTemplate { chain: &[2, 251704370], first_id: 0x80001408, class_text: "AeccDbFace", texts: &[StyleText::Name, StyleText::Empty, StyleText::Empty, StyleText::Empty, StyleText::ClassText], head: &[(79, "a0a04080002020200008"), (34, "068400010"), (29, "480d5550")], class: (671, "a60cad0003ce0800d0749692002c80022a4069543e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40aa854400000060001fffffffe80a094003fffffc02a20280c"), components: &[PARCELAREA_C0] };
-const POINT_C0: NewComponent = NewComponent { id: 0x1005001, name: "", kind: CompKind::Text, texts: &[CompText::Empty, CompText::Empty, CompText::Empty], head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (949, "a63fffffc00e0800d074969002500002012c40022a4069543e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f9303c005b0031003600370039003700360039003700280032003800300033007c00320038003100370029005d003e000000a4190450") };
-const POINT_C1: NewComponent = NewComponent { id: 0x2005002, name: "", kind: CompKind::Text, texts: &[CompText::Empty, CompText::Empty, CompText::Empty], head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (1461, "a63fffffc00e0800d0749692026c40022a40687d3f355e3a49a41fd43e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f96c3c005b0033003300350037003400390031003400280032003000390038007c0032003300380038007c0032003400330033007c0032003500390033007c0032003600300039007c0032003600350037007c0032003800300033007c00320038003100370029005d003e000000a40d0450") };
-const POINT_C2: NewComponent = NewComponent { id: 0x8000034f, name: "Point Description", kind: CompKind::Text, texts: &[CompText::Name, CompText::Empty, CompText::Empty, CompText::Empty], head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (861, "a63fffffc00e0800d07496900250000202ac40022a4069543e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f9263c005b00360037003100320039003300340038002800320034003400390029005d003e000000a90450") };
-const POINT: NewTemplate = NewTemplate { chain: &[275, 268481548], first_id: 0x80001409, class_text: "AeccDbCogoPoint", texts: &[StyleText::Name, StyleText::Empty, StyleText::Empty, StyleText::Empty, StyleText::ClassText], head: &[(79, "a0a04080002020200008"), (34, "068400010"), (29, "480d5550")], class: (819, "a6032d00040e0800d0749692002c80022a4069543e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40aa854400000060001fffffffe81a094003fffffc02a202825000ffffff00a8812094003fffffc02a20681c"), components: &[POINT_C0, POINT_C1, POINT_C2] };
-const ALIGNMENTMAJORSTATION_C0: NewComponent = NewComponent { id: 0xc4c, name: "", kind: CompKind::Text, texts: &[CompText::Empty, CompText::Empty, CompText::Empty], head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (1941, "a63fffffc00e0800d0749692082c40022a406947d3f355e3a49a41fc3e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f9a83c005b0033003300360030003700370031003200280032003000390038007c0032003400370034007c0032003300380037007c0032003400330033007c0032003500390033007c0032003600300039007c0032003600350037007c0032003600370034007c0032003600380039007c0032003700300036007c0032003700320031007c0032003700300037007c0032003800300033007c00320038003100370029005d003e000000a41d0550") };
-const ALIGNMENTMAJORSTATION: NewTemplate = NewTemplate { chain: &[37, 251704321], first_id: 0x8000140a, class_text: "AeccDbAlignment", texts: &[StyleText::Name, StyleText::Empty, StyleText::Empty, StyleText::Empty, StyleText::ClassText], head: &[(79, "a0a04080002020200008"), (34, "068400010"), (29, "480d5550")], class: (671, "a6006d0003ce0800d0749692002c80022a4069543e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40aa854400000060001fffffffe80a094003fffffc02a20280c"), components: &[ALIGNMENTMAJORSTATION_C0] };
+const PARCELLINE_C0: NewComponent = NewComponent { id: 0x1000b02b, name: "", kind: CompKind::Text, texts: &[CompText::Empty, CompText::Empty, CompText::Empty], head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (1077, "a63fffffc00e0800d0749692002c80022a40a947d3f355e3a49a41fc3e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f93c4c003c005b0031003600380030003100370039003800280032003500390033007c0032003800300033007c00320038003100370029005d003e000000a41d0550"), unitless: None };
+const PARCELLINE_C1: NewComponent = NewComponent { id: 0xcd7, name: "", kind: CompKind::Arrow, texts: &[CompText::Empty, CompText::Empty, CompText::Empty], head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (708, "a63fffffc00e0800d0749692002c80022a406947d3f355e3a49bc1fc3e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a91f9010f37d3e365dba08fe3e9f9aaf1d24da0fea"), unitless: None };
+const PARCELLINE_C2: NewComponent = NewComponent { id: 0x8000040d, name: "Bearing", kind: CompKind::Text, texts: &[CompText::Name, CompText::Empty, CompText::Empty, CompText::Empty], head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (1861, "a63fffffc00e0800d0749692002c80022a406947d3f355e3a49a41fc3e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f99e3c005b0033003300350037003900300030003900280032003100340035007c0032003400370030007c0032003300390031007c0032003400330033007c0032003500340039007c0032003400350030007c0032003600300039007c0032003600350037007c0032003700300036007c0032003700380035007c0032003700300038007c0032003800300033007c00320038003100370029005d003e000000a41d0550"), unitless: None };
+const PARCELLINE_C3: NewComponent = NewComponent { id: 0xc43, name: "", kind: CompKind::Text, texts: &[CompText::Empty, CompText::Empty, CompText::Empty], head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (1461, "a63fffffc00e0800d0749692002c80022a406947d3f355e3a49a45fc3e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f96c3c005b0033003300350039003500330039003300280032003000390038007c0032003300380038007c0032003400330033007c0032003500390033007c0032003600300039007c0032003600350037007c0032003800300033007c00320038003100370029005d003e000000a4050550"), unitless: None };
+const PARCELLINE: NewTemplate = NewTemplate { chain: &[2, 251704371], first_id: 0x80001406, class_text: "AeccDbLotLine", texts: &[StyleText::Name, StyleText::Empty, StyleText::Empty, StyleText::Empty, StyleText::ClassText], head: &[(79, "a0a04080002020200008"), (34, "068400010"), (29, "480d5550")], class: (893, "a60ced0003ce0800d0749692002c80022a4069543e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40aaa54400000060001fffffffe822094003fffffc02a202825000ffffff00a8812094003fffffc02a206825000ffffff00a8822090"), unitless: None, components: &[PARCELLINE_C0, PARCELLINE_C1, PARCELLINE_C2, PARCELLINE_C3] };
+const PARCELCURVE_C0: NewComponent = NewComponent { id: 0x1000b02b, name: "", kind: CompKind::Text, texts: &[CompText::Empty, CompText::Empty, CompText::Empty], head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (1077, "a63fffffc00e0800d0749692002c80022a40a947d3f355e3a49a41fc3e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f93c43003c005b0031003600380030003500380038003900280032003500390033007c0032003800300033007c00320038003100370029005d003e000000a41d0550"), unitless: None };
+const PARCELCURVE_C1: NewComponent = NewComponent { id: 0x800007e0, name: "Distance and Radius", kind: CompKind::Text, texts: &[CompText::Name, CompText::Empty, CompText::Empty, CompText::Empty], head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (2405, "a63fffffc00e0800d0749692002c80022a406947d3f355e3a49a45fc3e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f9e24c003d003c005b0033003300350039003500330039003300280032003000390038007c0032003300380038007c0032003400330033007c0032003500390033007c0032003600300039007c0032003600350037007c0032003800300033007c00320038003100370029005d003e002c00200052003d003c005b0033003300350038003300310030003700280032003000390038007c0032003300380038007c0032003400330033007c0032003500390033007c0032003600300039007c0032003600350037007c0032003800300033007c00320038003100370029005d003e000000a40505d0"), unitless: None };
+const PARCELCURVE: NewTemplate = NewTemplate { chain: &[2, 251704372], first_id: 0x80001407, class_text: "AeccDbLotLine", texts: &[StyleText::Name, StyleText::Empty, StyleText::Empty, StyleText::Empty, StyleText::ClassText], head: &[(79, "a0a04080002020200008"), (34, "068400010"), (29, "480d5550")], class: (745, "a60d2d0003ce0800d0749692002c80022a4069543e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40aaa54400000060001fffffffe812094003fffffc02a202825000ffffff00a8812050"), unitless: None, components: &[PARCELCURVE_C0, PARCELCURVE_C1] };
+const PARCELAREA_C0: NewComponent = NewComponent { id: 0xc45, name: "", kind: CompKind::Text, texts: &[CompText::Empty, CompText::Empty, CompText::Empty], head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (1861, "a63fffffc00e0800d0749692002c80022a4069543e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f9a63c005b003100360037003700370036003200350039002800320034003400390029005d003e000d005c005000410072006500610020003a0020003c005b0033003300350038003700320030003300280032003100390034007c0032003300380037007c0032003400330033007c0032003500390033007c0032003600300039007c0032003600350037007c0032003800300033007c00320038003100370029005d003e000000a4110550"), unitless: None };
+const PARCELAREA: NewTemplate = NewTemplate { chain: &[2, 251704370], first_id: 0x80001408, class_text: "AeccDbFace", texts: &[StyleText::Name, StyleText::Empty, StyleText::Empty, StyleText::Empty, StyleText::ClassText], head: &[(79, "a0a04080002020200008"), (34, "068400010"), (29, "480d5550")], class: (671, "a60cad0003ce0800d0749692002c80022a4069543e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40aa854400000060001fffffffe80a094003fffffc02a20280c"), unitless: None, components: &[PARCELAREA_C0] };
+const POINT_C0: NewComponent = NewComponent { id: 0x1005001, name: "", kind: CompKind::Text, texts: &[CompText::Empty, CompText::Empty, CompText::Empty], head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (949, "a63fffffc00e0800d074969002500002012c40022a4069543e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f9303c005b0031003600370039003700360039003700280032003800300033007c00320038003100370029005d003e000000a4190450"), unitless: Some("a63fffffc00e0800d074969002500002012c40022a406954044444444444584fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f9303c005b0031003600370039003700360039003700280032003800300033007c00320038003100370029005d003e000000a4190450") };
+const POINT_C1: NewComponent = NewComponent { id: 0x2005002, name: "", kind: CompKind::Text, texts: &[CompText::Empty, CompText::Empty, CompText::Empty], head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (1461, "a63fffffc00e0800d0749692026c40022a40687d3f355e3a49a41fd43e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f96c3c005b0033003300350037003400390031003400280032003000390038007c0032003300380038007c0032003400330033007c0032003500390033007c0032003600300039007c0032003600350037007c0032003800300033007c00320038003100370029005d003e000000a40d0450"), unitless: Some("a63fffffc00e0800d0749692026c40022a4068088888888888b09fd4044444444444584fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f96c3c005b0033003300350037003400390031003400280032003000390037007c0032003300380038007c0032003400330033007c0032003500390033007c0032003600300039007c0032003600350037007c0032003800300033007c00320038003100370029005d003e000000a40d0450") };
+const POINT_C2: NewComponent = NewComponent { id: 0x8000034f, name: "Point Description", kind: CompKind::Text, texts: &[CompText::Name, CompText::Empty, CompText::Empty, CompText::Empty], head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (861, "a63fffffc00e0800d07496900250000202ac40022a4069543e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f9263c005b00360037003100320039003300340038002800320034003400390029005d003e000000a90450"), unitless: Some("a63fffffc00e0800d07496900250000202ac40022a406954044444444444584fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f9263c005b00360037003100320039003300340038002800320034003400390029005d003e000000a90450") };
+const POINT: NewTemplate = NewTemplate { chain: &[275, 268481548], first_id: 0x80001409, class_text: "AeccDbCogoPoint", texts: &[StyleText::Name, StyleText::Empty, StyleText::Empty, StyleText::Empty, StyleText::ClassText], head: &[(79, "a0a04080002020200008"), (34, "068400010"), (29, "480d5550")], class: (819, "a6032d00040e0800d0749692002c80022a4069543e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40aa854400000060001fffffffe81a094003fffffc02a202825000ffffff00a8812094003fffffc02a20681c"), unitless: Some("a6032d00040e0800d0749692002c80022a406954044444444444584fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40aa854400000060001fffffffe81a094003fffffc02a202825000ffffff00a8812094003fffffc02a20681c"), components: &[POINT_C0, POINT_C1, POINT_C2] };
+const ALIGNMENTMAJORSTATION_C0: NewComponent = NewComponent { id: 0xc4c, name: "", kind: CompKind::Text, texts: &[CompText::Empty, CompText::Empty, CompText::Empty], head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (1941, "a63fffffc00e0800d0749692082c40022a406947d3f355e3a49a41fc3e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f9a83c005b0033003300360030003700370031003200280032003000390038007c0032003400370034007c0032003300380037007c0032003400330033007c0032003500390033007c0032003600300039007c0032003600350037007c0032003600370034007c0032003600380039007c0032003700300036007c0032003700320031007c0032003700300037007c0032003800300033007c00320038003100370029005d003e000000a41d0550"), unitless: None };
+const ALIGNMENTMAJORSTATION: NewTemplate = NewTemplate { chain: &[37, 251704321], first_id: 0x8000140a, class_text: "AeccDbAlignment", texts: &[StyleText::Name, StyleText::Empty, StyleText::Empty, StyleText::Empty, StyleText::ClassText], head: &[(79, "a0a04080002020200008"), (34, "068400010"), (29, "480d5550")], class: (671, "a6006d0003ce0800d0749692002c80022a4069543e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40aa854400000060001fffffffe80a094003fffffc02a20280c"), unitless: None, components: &[ALIGNMENTMAJORSTATION_C0] };
 
 /// This module's five kinds' templates (the other 55 are
 /// [`super::label_style_more_kinds::MORE_TEMPLATES`]: every kind's
@@ -1001,7 +1010,13 @@ pub fn add_new_label_style(doc: &mut CadDocument, kind: NewLabelKind, name: &str
         v[crate::classes::civil::label_style::BASE_REFS - 3] = by_block;
         v
     };
-    let style_fields = crate::classes::civil::label_style::LabelFields::read(&bytes(t.class.1), 0, t.class.0, true).ok_or_else(|| invalid("the kind's new-style record cannot be read"))?;
+    // The unitless form of the kind's records (the application scales
+    // the default component geometry with the drawing's units; only
+    // the point kind's records carry the scaled constants — captured
+    // both ways, Meters, Feet and unitless).
+    let unitless = doc.header.insertion_units == 0;
+    let style_class = t.unitless.filter(|_| unitless).unwrap_or(t.class.1);
+    let style_fields = crate::classes::civil::label_style::LabelFields::read(&bytes(style_class), 0, t.class.0, true).ok_or_else(|| invalid("the kind's new-style record cannot be read"))?;
     let settings = style_fields.settings(&base(0));
     let mut defaults = Vec::new();
     let mut arrows = Vec::new();
@@ -1009,23 +1024,24 @@ pub fn add_new_label_style(doc: &mut CadDocument, kind: NewLabelKind, name: &str
     let mut iterators = Vec::new();
     for c in t.components {
         let named = text_id(c.id).then(|| c.name.to_string());
+        let cclass = c.unitless.filter(|_| unitless).unwrap_or(c.class.1);
         match c.kind {
             CompKind::Arrow => {
-                let fields = crate::classes::civil::label_style::LabelFields::read_mark(&bytes(c.class.1), 0, c.class.0, false).ok_or_else(|| invalid("the kind's new-style component record cannot be read"))?;
+                let fields = crate::classes::civil::label_style::LabelFields::read_mark(&bytes(cclass), 0, c.class.0, false).ok_or_else(|| invalid("the kind's new-style component record cannot be read"))?;
                 arrows.push(fields.arrow_component(c.id, named).ok_or_else(|| invalid("the kind's new-style component record cannot be read"))?);
             }
             CompKind::Line => {
-                let fields = crate::classes::civil::label_style::LabelFields::read_component(&bytes(c.class.1), 0, c.class.0, true).ok_or_else(|| invalid("the kind's new-style component record cannot be read"))?;
+                let fields = crate::classes::civil::label_style::LabelFields::read_component(&bytes(cclass), 0, c.class.0, true).ok_or_else(|| invalid("the kind's new-style component record cannot be read"))?;
                 lines.push(fields.line_component(c.id, named, &base(0)).ok_or_else(|| invalid("the kind's new-style component record cannot be read"))?);
             }
             CompKind::Iterator | CompKind::CurveIterator => {
-                let fields = crate::classes::civil::label_style::LabelFields::read_iterator(&bytes(c.class.1), 0, c.class.0, c.kind == CompKind::CurveIterator).ok_or_else(|| invalid("the kind's new-style component record cannot be read"))?;
+                let fields = crate::classes::civil::label_style::LabelFields::read_iterator(&bytes(cclass), 0, c.class.0, c.kind == CompKind::CurveIterator).ok_or_else(|| invalid("the kind's new-style component record cannot be read"))?;
                 let (iterates, spiral) = fields.iterator().ok_or_else(|| invalid("the kind's new-style component record cannot be read"))?;
                 let text = fields.text_component(c.id, named, &base(0), None).ok_or_else(|| invalid("the kind's new-style component record cannot be read"))?;
                 iterators.push(LabelIteratorComponent { text, iterates, spiral_contents: spiral.map(|s| s.to_string()) });
             }
             CompKind::Text => {
-                let fields = crate::classes::civil::label_style::LabelFields::read(&bytes(c.class.1), 0, c.class.0, false).ok_or_else(|| invalid("the kind's new-style component record cannot be read"))?;
+                let fields = crate::classes::civil::label_style::LabelFields::read(&bytes(cclass), 0, c.class.0, false).ok_or_else(|| invalid("the kind's new-style component record cannot be read"))?;
                 defaults.push(fields.text_component(c.id, named, &base(0), None).ok_or_else(|| invalid("the kind's new-style component record cannot be read"))?);
             }
         }
@@ -1095,23 +1111,24 @@ pub fn add_new_label_style(doc: &mut CadDocument, kind: NewLabelKind, name: &str
     }, Body { refs, strings: style_strings })?;
     for (c, h) in t.components.iter().zip(&new_comps) {
         let mut values = base(handle.value());
+        let cclass = c.unitless.filter(|_| unitless).unwrap_or(c.class.1);
         let (fields, named) = match c.kind {
             CompKind::Arrow => {
                 // the direction arrow is refused any edit, so its record is
                 // the kind's template bits as they are.
-                let fields = crate::classes::civil::label_style::LabelFields::read_mark(&bytes(c.class.1), 0, c.class.0, false).ok_or_else(|| invalid("the kind's new-style component record cannot be read"))?;
+                let fields = crate::classes::civil::label_style::LabelFields::read_mark(&bytes(cclass), 0, c.class.0, false).ok_or_else(|| invalid("the kind's new-style component record cannot be read"))?;
                 (fields, None)
             }
             CompKind::Line => {
-                let fields = crate::classes::civil::label_style::LabelFields::read_component(&bytes(c.class.1), 0, c.class.0, true).ok_or_else(|| invalid("the kind's new-style component record cannot be read"))?;
+                let fields = crate::classes::civil::label_style::LabelFields::read_component(&bytes(cclass), 0, c.class.0, true).ok_or_else(|| invalid("the kind's new-style component record cannot be read"))?;
                 (fields, text_id(c.id).then(|| c.name.to_string()))
             }
             CompKind::Iterator | CompKind::CurveIterator => {
-                let fields = crate::classes::civil::label_style::LabelFields::read_iterator(&bytes(c.class.1), 0, c.class.0, c.kind == CompKind::CurveIterator).ok_or_else(|| invalid("the kind's new-style component record cannot be read"))?;
+                let fields = crate::classes::civil::label_style::LabelFields::read_iterator(&bytes(cclass), 0, c.class.0, c.kind == CompKind::CurveIterator).ok_or_else(|| invalid("the kind's new-style component record cannot be read"))?;
                 (fields, text_id(c.id).then(|| c.name.to_string()))
             }
             CompKind::Text => {
-                let mut fields = crate::classes::civil::label_style::LabelFields::read(&bytes(c.class.1), 0, c.class.0, false).ok_or_else(|| invalid("the kind's new-style component record cannot be read"))?;
+                let mut fields = crate::classes::civil::label_style::LabelFields::read(&bytes(cclass), 0, c.class.0, false).ok_or_else(|| invalid("the kind's new-style component record cannot be read"))?;
                 let edited = &style.components[defaults.iter().position(|d| d.id == c.id).ok_or_else(|| invalid("the kind's new-style component record cannot be read"))?];
                 fields.set_text_component(edited, &mut values);
                 (fields, text_id(c.id).then(|| edited.name.clone().unwrap_or_default()))
@@ -1498,7 +1515,7 @@ mod tests {
     fn the_capture_new_style_records_reproduce_bit_for_bit() {
         let Some(dir) = std::env::var_os("ACADRUST_LABELEMPTY_CAPTURES_DIR") else { return };
         let dir = std::path::PathBuf::from(dir);
-        for (stage, edits) in [("B", false), ("A", true), ("D", true)] {
+        for (stage, edits) in [("B", false), ("A", true), ("D", false)] {
             let mut doc = DwgReader::from_file(dir.join(format!("{stage}_before.dwg"))).unwrap().read().unwrap();
             let after = DwgReader::from_file(dir.join(format!("{stage}_after.dwg"))).unwrap().read().unwrap();
             for (kind, name) in CAPTURE_KINDS {
@@ -1509,11 +1526,11 @@ mod tests {
                 // sample-line and profile label roots — the kinds whose
                 // collections the application created around its adds
                 // (stage D) are the collection-creation capture the
-                // writer names and refuses. The unitless drawing's own
-                // point style carries unit-scaled offset constants the
-                // metric template does not reproduce (the lane's
-                // GAP.md): its record is asserted bit for bit except
-                // that window of the style's class data.
+                // writer names and refuses. D is unitless (`InsUnits`
+                // 0): its point style's records are the kind's unitless
+                // forms, which the writer now selects by the drawing's
+                // own units, so its record is asserted bit for bit like
+                // the others.
                 if stage == "D" && !matches!(kind, NewLabelKind::Point) {
                     assert!(matches!(add_new_label_style(&mut doc, kind, name, |_| {}), Err(_)), "{stage} {name}: refused");
                     continue;
@@ -1527,15 +1544,7 @@ mod tests {
                 let (wid, wruns, wclass, wstrings) = new_style_parts(&doc, h, true);
                 let (cid, cruns, cclass, cstrings) = new_style_parts(&after, captured, true);
                 assert_eq!(wruns, cruns, "{stage} {name}: key block");
-                if stage == "D" {
-                    // the style's offset/gap constants (the BASE fields
-                    // from x_offset to gap) are the template's metric
-                    // values, the capture's are the unitless ones.
-                    let diffs: Vec<usize> = wclass.chars().zip(cclass.chars()).enumerate().filter(|(_, (a, b))| a != b).map(|(i, _)| i).collect();
-                    assert!(!diffs.is_empty() && diffs.iter().all(|i| (146..218).contains(i)), "{stage} {name}: class data differs outside the unit-scaled window at {diffs:?}");
-                } else {
-                    assert_eq!(wclass, cclass, "{stage} {name}: class data");
-                }
+                assert_eq!(wclass, cclass, "{stage} {name}: class data");
                 assert_eq!(wstrings, cstrings, "{stage} {name}: texts");
                 assert_eq!(wid, cid, "{stage} {name}: style id");
                 // the components: same ids in order, records equal
@@ -1632,6 +1641,52 @@ mod tests {
             // read back with the written values: through a save and
             // reopen, the reader's own path over the file
             let path = dir.join(format!("e2_roundtrip_{}.dwg", name.replace(' ', "_")));
+            DwgWriter::write_to_file(&path, &doc).unwrap();
+            let back_doc = DwgReader::from_file(&path).unwrap().read().unwrap();
+            std::fs::remove_file(&path).expect("roundtrip file removed");
+            let back = label_style(&back_doc, *h).unwrap_or_else(|| panic!("{name}: the written style does not read back"));
+            assert_eq!(back, typed, "{name}: reads back");
+        }
+    }
+
+    /// A drawing whose units are Feet writes the same records as a
+    /// metric one: the point and general-note kinds' captured Feet
+    /// records (ACADRUST_LABELKINDS_CAPTURES_DIR, F_before/F_after —
+    /// the application's `InsUnits` set to Feet in the same
+    /// transaction as the adds) equal the templates' class data bit
+    /// for bit; the style keys compare as the session's constant
+    /// offset (GAP 2).
+    #[test]
+    fn the_feet_captures_equal_the_metric_templates() {
+        let Some(dir) = std::env::var_os("ACADRUST_LABELKINDS_CAPTURES_DIR") else { return };
+        let dir = std::path::PathBuf::from(dir);
+        let mut doc = DwgReader::from_file(dir.join("F_before.dwg")).unwrap().read().unwrap();
+        let after = DwgReader::from_file(dir.join("F_after.dwg")).unwrap().read().unwrap();
+        doc.header.insertion_units = 2; // Feet: the edit the capture made before its adds
+        let mut written = Vec::new();
+        for (kind, name) in [(NewLabelKind::Point, "ZZ3 Point From Nothing"), (NewLabelKind::GeneralNote, "ZZ3 GenNote From Nothing")] {
+            let h = add_new_label_style(&mut doc, kind, name, |_| {}).unwrap();
+            written.push((h, name));
+        }
+        let (first_written, first_captured) = (style_key(&doc, written[0].0), style_key(&after, find_by_name(&after, written[0].1).unwrap()));
+        let delta = (first_captured as u64) - (first_written as u64);
+        for (h, name) in &written {
+            let captured = find_by_name(&after, name).unwrap();
+            let typed = label_style(&after, captured).unwrap();
+            let (_, wruns, wclass, wstrings) = new_style_parts(&doc, *h, true);
+            let (_, cruns, cclass, cstrings) = new_style_parts(&after, captured, true);
+            assert_eq!(wruns, cruns, "{name}: key block");
+            assert_eq!(wclass, cclass, "{name}: class data");
+            let (w2, c2) = session_masked(&wstrings, &cstrings);
+            assert_eq!(w2, c2, "{name}: texts");
+            assert_eq!(style_key(&doc, *h) as u64 + delta, style_key(&after, captured) as u64, "{name}: style key offset");
+            let written_comps: Vec<u64> = object(&doc, *h).unwrap().label_style_components();
+            let captured_comps: Vec<u64> = object(&after, captured).unwrap().label_style_components();
+            assert_eq!(written_comps.len(), captured_comps.len(), "{name}: component count");
+            for (w, c) in written_comps.iter().zip(&captured_comps) {
+                assert_eq!(new_style_parts(&doc, Handle::new(*w), false), new_style_parts(&after, Handle::new(*c), false), "{name}: component");
+            }
+            let path = dir.join(format!("f_roundtrip_{}.dwg", name.replace(' ', "_")));
             DwgWriter::write_to_file(&path, &doc).unwrap();
             let back_doc = DwgReader::from_file(&path).unwrap().read().unwrap();
             std::fs::remove_file(&path).expect("roundtrip file removed");
