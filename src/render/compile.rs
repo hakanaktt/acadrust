@@ -6304,10 +6304,29 @@ fn clip_recent_geometry(
             scene.glyphs.len(),
             scene.pictures.len(),
         );
-        scene.strokes.extend(strokes.iter().cloned());
-        scene.fills.extend(fills.iter().cloned());
+        // Only what reaches this piece is copied for it.
+        let window = extent_2d(piece.iter().map(|p| (p.x, p.y)));
+        scene.strokes.extend(
+            strokes
+                .iter()
+                .filter(|stroke| overlaps(stroke_extent(stroke), window))
+                .cloned(),
+        );
+        scene.fills.extend(
+            fills
+                .iter()
+                .filter(|fill| overlaps(extent_2d(fill.triangles.iter().map(|p| (p.x, p.y))), window))
+                .cloned(),
+        );
         scene.glyphs.extend(glyphs.iter().cloned());
-        scene.pictures.extend(pictures.iter().cloned());
+        scene.pictures.extend(
+            pictures
+                .iter()
+                .filter(|picture| {
+                    overlaps(extent_2d(picture.triangles.iter().map(|p| (p.x, p.y))), window)
+                })
+                .cloned(),
+        );
         clip_recent_convex(scene, patterns, at.0, at.1, at.2, at.3, piece, curve_samples);
         // Text is kept whole, so one on a seam must not be drawn twice.
         for glyph in scene.glyphs.split_off(at.2) {
@@ -6317,6 +6336,30 @@ fn clip_recent_geometry(
         }
     }
     scene.glyphs.extend(kept);
+}
+
+/// `[min x, min y, max x, max y]` of the points; inside out when there are
+/// none, so that it overlaps nothing.
+fn extent_2d(points: impl Iterator<Item = (f64, f64)>) -> [f64; 4] {
+    let empty = [f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY];
+    points.fold(empty, |b, (x, y)| {
+        [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)]
+    })
+}
+
+/// A stroke's chords and curves together: a curve reaches past its chords.
+fn stroke_extent(stroke: &Stroke) -> [f64; 4] {
+    let curves = stroke.curves.iter().flat_map(|curve| {
+        let (low, high) = curve_extent(curve);
+        [(low.x, low.y), (high.x, high.y)]
+    });
+    extent_2d(stroke.points.iter().map(|p| (p.x, p.y)).chain(curves))
+}
+
+/// Whether two extents meet, with the clipper's tolerance to spare.
+fn overlaps(a: [f64; 4], b: [f64; 4]) -> bool {
+    const SPARE: f64 = 1e-6;
+    a[2] >= b[0] - SPARE && a[0] <= b[2] + SPARE && a[3] >= b[1] - SPARE && a[1] <= b[3] + SPARE
 }
 
 /// Counter-clockwise convex pieces covering a simple polygon (ear clipping).
@@ -6450,7 +6493,8 @@ fn clip_recent_convex(
         }
         push_clipped_run(scene, &stroke, run);
     }
-    for fill in &mut scene.fills[fill_from..] {
+    let fresh_fills = scene.fills.split_off(fill_from.min(scene.fills.len()));
+    for mut fill in fresh_fills {
         let mut triangles = Vec::new();
         let mut colours = Vec::new();
         let shaded = fill.vertex_rgb.len() == fill.triangles.len();
@@ -6480,6 +6524,9 @@ fn clip_recent_convex(
             normals.extend([normal; 3]);
         }
         fill.normals = normals;
+        if !fill.triangles.is_empty() {
+            scene.fills.push(fill);
+        }
     }
     let pictures = scene
         .pictures
