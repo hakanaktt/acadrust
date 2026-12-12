@@ -68,6 +68,7 @@ pub use view_frames::{MatchLine, MatchLineGeometry, SectionSheetFrame, SheetGeom
 pub use topology::{FeatureStyleRoot, LotLineAttachment, Topology, TopologyVertex};
 pub use grid::{grid_file_member, ElevationLimits, GridColumn, GridSurface, FILE_NODES};
 pub use tin_cut::{cut_triangles, SectionPoint};
+pub use create::{intersect_triangles, surface_intersection, SurfaceCrossing, SurfaceIntersection};
 pub use tin::{TinBoundaryType, TinBreaklineType, TinCrossingElevation, TinDefinition, TinLines, TinOperation, TinSurface, TinTriangle, TinVertex};
 
 use super::arch::{ArchEntityData, ArchObject};

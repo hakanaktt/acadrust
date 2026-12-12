@@ -51,6 +51,7 @@ mod grid;
 mod tin_build;
 mod tin_fill;
 mod merge;
+mod tin_intersect;
 mod paste;
 mod tree;
 mod user_properties;
@@ -108,6 +109,7 @@ pub use label_style::{add_label_style, add_point_label_style, label_style, Label
 pub use support::ensure_civil;
 pub use user_properties::{add_point_choice_property, add_point_property, add_point_property_classification, point_properties, set_cogo_point_property};
 pub use merge::{add_tin_surface_merged, MergeKeep};
+pub use tin_intersect::{intersect_triangles, surface_intersection, SurfaceCrossing, SurfaceIntersection};
 pub use paste::{add_tin_surface_composite, rebuild_surfaces_pasting, rebuild_tin_surface, set_tin_surface_definitions};
 pub use grid::{add_dem_grid_surface, dem_grid, add_empty_grid_surface, add_grid_volume_surface, add_tin_volume_surface, add_tin_volume_surface_bounded, VolumeBoundary};
 pub use tin::{add_empty_tin_surface, add_tin_surface, add_tin_surface_boundary, add_tin_surface_breakline, add_tin_surface_copy, add_tin_surface_from_triangles, add_tin_surface_hidden, add_tin_surface_point_file, add_tin_surface_with, add_tin_surface_with_hidden, add_tin_surface_with_properties, add_tin_surface_with_crossing, command_surface_style, default_surface_style, object_layer, SurfaceProperties};
