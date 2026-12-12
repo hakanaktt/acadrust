@@ -6246,8 +6246,114 @@ fn spatial_filter<'a>(
     }
 }
 
-/// Without `curve_samples`, a clipped piece of a curve keeps only its ends.
+/// Clips what was drawn since the given marks to `polygon`. A concave boundary
+/// (an L shaped viewport) is cut into convex pieces and the geometry clipped to
+/// each.
 fn clip_recent_geometry(
+    scene: &mut Scene,
+    patterns: &[Vec<f64>],
+    stroke_from: usize,
+    fill_from: usize,
+    glyph_from: usize,
+    picture_from: usize,
+    polygon: &[crate::types::Vector2],
+    curve_samples: bool,
+) {
+    let pieces = convex_pieces(polygon);
+    if pieces.len() == 1 {
+        return clip_recent_convex(
+            scene, patterns, stroke_from, fill_from, glyph_from, picture_from, polygon,
+            curve_samples,
+        );
+    }
+    let strokes = scene.strokes.split_off(stroke_from.min(scene.strokes.len()));
+    let fills = scene.fills.split_off(fill_from.min(scene.fills.len()));
+    let glyphs = scene.glyphs.split_off(glyph_from.min(scene.glyphs.len()));
+    let pictures = scene.pictures.split_off(picture_from.min(scene.pictures.len()));
+    let mut kept: Vec<super::scene::GlyphRun> = Vec::new();
+    for piece in &pieces {
+        let at = (
+            scene.strokes.len(),
+            scene.fills.len(),
+            scene.glyphs.len(),
+            scene.pictures.len(),
+        );
+        scene.strokes.extend(strokes.iter().cloned());
+        scene.fills.extend(fills.iter().cloned());
+        scene.glyphs.extend(glyphs.iter().cloned());
+        scene.pictures.extend(pictures.iter().cloned());
+        clip_recent_convex(scene, patterns, at.0, at.1, at.2, at.3, piece, curve_samples);
+        // Text is kept whole, so one on a seam must not be drawn twice.
+        for glyph in scene.glyphs.split_off(at.2) {
+            if !kept.contains(&glyph) {
+                kept.push(glyph);
+            }
+        }
+    }
+    scene.glyphs.extend(kept);
+}
+
+/// Counter-clockwise convex pieces covering a simple polygon (ear clipping).
+/// A convex polygon comes back as it is.
+fn convex_pieces(polygon: &[crate::types::Vector2]) -> Vec<Vec<crate::types::Vector2>> {
+    let cross = |a: crate::types::Vector2, b: crate::types::Vector2, c: crate::types::Vector2| {
+        (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+    };
+    let mut ring: Vec<_> = polygon.to_vec();
+    ring.dedup_by(|a, b| (a.x - b.x).abs() < 1e-9 && (a.y - b.y).abs() < 1e-9);
+    if ring.len() > 1 && (ring[0].x - ring[ring.len() - 1].x).abs() < 1e-9 && (ring[0].y - ring[ring.len() - 1].y).abs() < 1e-9 {
+        ring.pop();
+    }
+    if ring.len() < 4 {
+        return vec![polygon.to_vec()];
+    }
+    let area: f64 = (0..ring.len())
+        .map(|i| {
+            let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+            a.x * b.y - b.x * a.y
+        })
+        .sum();
+    if area < 0.0 {
+        ring.reverse();
+    }
+    let n = ring.len();
+    if (0..n).all(|i| cross(ring[i], ring[(i + 1) % n], ring[(i + 2) % n]) >= -1e-9) {
+        return vec![polygon.to_vec()];
+    }
+    let mut pieces = Vec::new();
+    while ring.len() > 3 {
+        let n = ring.len();
+        let ear = (0..n).find(|&i| {
+            let (a, b, c) = (ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]);
+            cross(a, b, c) > 1e-9
+                && !(0..n).any(|j| {
+                    let p = ring[j];
+                    j != (i + n - 1) % n
+                        && j != i
+                        && j != (i + 1) % n
+                        && cross(a, b, p) >= 0.0
+                        && cross(b, c, p) >= 0.0
+                        && cross(c, a, p) >= 0.0
+                })
+        });
+        // Collinear runs leave no ear: drop a flat vertex and carry on.
+        let i = ear.unwrap_or_else(|| {
+            (0..n)
+                .find(|&i| cross(ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]).abs() <= 1e-9)
+                .unwrap_or(0)
+        });
+        if ear.is_some() {
+            pieces.push(vec![ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]]);
+        }
+        ring.remove(i);
+    }
+    pieces.push(ring);
+    pieces
+}
+
+/// [`clip_recent_geometry`] for a convex `polygon`.
+/// Without `curve_samples`, a clipped piece of a curve keeps only its ends.
+fn clip_recent_convex(
     scene: &mut Scene,
     patterns: &[Vec<f64>],
     stroke_from: usize,
