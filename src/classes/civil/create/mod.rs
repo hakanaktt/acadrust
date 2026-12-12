@@ -107,7 +107,7 @@ pub use stormwater_context::{
     attach_stage_storage_design_table, set_connection_connector,
 };
 pub use points::{add_cogo_point, cogo_points, create_cogo_point, point_creation_layer, point_creation_settings, set_point_creation_settings, PointCreationSettings, transformation_applied, NO_ELEVATION, remove_cogo_point, set_cogo_point, set_cogo_point_name, set_cogo_point_label_style};
-pub use label_style::{add_label_style, add_point_label_style, label_style, LabelStyle};
+pub use label_style::{add_label_style, add_new_label_style, add_point_label_style, label_style, LabelStyle, NewLabelKind};
 pub use support::ensure_civil;
 pub use user_properties::{add_point_choice_property, add_point_property, add_point_property_classification, point_properties, set_cogo_point_property};
 pub use merge::{add_tin_surface_merged, MergeKeep};

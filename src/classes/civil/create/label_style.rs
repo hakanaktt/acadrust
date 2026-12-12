@@ -1,7 +1,9 @@
 //! Label styles written as copies of a drawing's label style with chosen
 //! settings (see `label_style.rs` for the fields).
 
-use super::labels::{default_label_style, ensure_label_styles, POINT_LABELS};
+use super::labels::{default_label_style, ensure_label_styles, KEY_LABELS, POINT_LABELS};
+use super::templates::run;
+use super::tree::file_time;
 use super::support::*;
 use crate::classes::civil::{LabelArrowComponent, LabelBlockComponent, LabelIteratorComponent, LabelLineComponent, LabelStyleSettings, LabelTextComponent, LabelTickComponent};
 use crate::error::DxfError;
@@ -457,10 +459,631 @@ pub fn add_point_label_style(doc: &mut CadDocument, name: &str, edit: impl FnOnc
     add_label_style(doc, Handle::new(source), name, edit)
 }
 
+
+/// The label kinds [`add_new_label_style`] creates without a source
+/// style.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NewLabelKind {
+    /// A parcel segment line label style.
+    ParcelLine,
+    /// A parcel segment curve label style.
+    ParcelCurve,
+    /// A parcel area label style.
+    ParcelArea,
+    /// A COGO point label style.
+    Point,
+    /// An alignment major station label style.
+    AlignmentMajorStation,
+}
+
+/// The two date keys of a new style's and its components' key blocks;
+/// their FILETIME values are written as the time of writing.
+const DATE_CREATED: i32 = 0x1600_101F;
+const DATE_MODIFIED: i32 = 0x1600_101E;
+
+/// One default text component of the application's new-style record of a
+/// label kind: its id and name, its key-block bits around the two date
+/// keys, and its class data (the application's record of the kind the
+/// typed label style collections `Add` writes, captured 2026-12-12; the
+/// metric form — the application scales the default component geometry
+/// with the drawing's units, other unit systems set the values).
+struct NewComponent {
+    id: u32,
+    /// The component's name, empty when its id carries no name text.
+    name: &'static str,
+    /// A direction arrow component (a mark, not a text component).
+    arrow: bool,
+    head: &'static [(usize, &'static str)],
+    class: (usize, &'static str),
+}
+
+/// The application's new-style record of a label kind: the label root
+/// and collection keys under the label node (style tree key 3), the id
+/// the application gives the first style of the kind (it continues
+/// sequentially, shared by all kinds), the labelled class' name (the
+/// style's third key text), the style's key-block runs around the two
+/// date keys, its class data, and its default text components.
+struct NewTemplate {
+    chain: [i32; 2],
+    first_id: u32,
+    class_text: &'static str,
+    head: &'static [(usize, &'static str)],
+    class: (usize, &'static str),
+    components: &'static [NewComponent],
+}
+
+const PARCELLINE_C0: NewComponent = NewComponent { id: 0x1000b02b, name: "", arrow: false, head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (1077, "a63fffffc00e0800d0749692002c80022a40a947d3f355e3a49a41fc3e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f93c4c003c005b0031003600380030003100370039003800280032003500390033007c0032003800300033007c00320038003100370029005d003e000000a41d0550") };
+const PARCELLINE_C1: NewComponent = NewComponent { id: 0xcd7, name: "", arrow: true, head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (708, "a63fffffc00e0800d0749692002c80022a406947d3f355e3a49bc1fc3e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a91f9010f37d3e365dba08fe3e9f9aaf1d24da0fea") };
+const PARCELLINE_C2: NewComponent = NewComponent { id: 0x8000040d, name: "Bearing", arrow: false, head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (1861, "a63fffffc00e0800d0749692002c80022a406947d3f355e3a49a41fc3e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f99e3c005b0033003300350037003900300030003900280032003100340035007c0032003400370030007c0032003300390031007c0032003400330033007c0032003500340039007c0032003400350030007c0032003600300039007c0032003600350037007c0032003700300036007c0032003700380035007c0032003700300038007c0032003800300033007c00320038003100370029005d003e000000a41d0550") };
+const PARCELLINE_C3: NewComponent = NewComponent { id: 0xc43, name: "", arrow: false, head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (1461, "a63fffffc00e0800d0749692002c80022a406947d3f355e3a49a45fc3e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f96c3c005b0033003300350039003500330039003300280032003000390038007c0032003300380038007c0032003400330033007c0032003500390033007c0032003600300039007c0032003600350037007c0032003800300033007c00320038003100370029005d003e000000a4050550") };
+const PARCELLINE: NewTemplate = NewTemplate { chain: [2, 251704371], first_id: 0x80001406, class_text: "AeccDbLotLine", head: &[(79, "a0a04080002020200008"), (34, "068400010"), (29, "480d5550")], class: (893, "a60ced0003ce0800d0749692002c80022a4069543e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40aaa54400000060001fffffffe822094003fffffc02a202825000ffffff00a8812094003fffffc02a206825000ffffff00a8822090"), components: &[PARCELLINE_C0, PARCELLINE_C1, PARCELLINE_C2, PARCELLINE_C3] };
+const PARCELCURVE_C0: NewComponent = NewComponent { id: 0x1000b02b, name: "", arrow: false, head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (1077, "a63fffffc00e0800d0749692002c80022a40a947d3f355e3a49a41fc3e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f93c43003c005b0031003600380030003500380038003900280032003500390033007c0032003800300033007c00320038003100370029005d003e000000a41d0550") };
+const PARCELCURVE_C1: NewComponent = NewComponent { id: 0x800007e0, name: "Distance and Radius", arrow: false, head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (2405, "a63fffffc00e0800d0749692002c80022a406947d3f355e3a49a45fc3e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f9e24c003d003c005b0033003300350039003500330039003300280032003000390038007c0032003300380038007c0032003400330033007c0032003500390033007c0032003600300039007c0032003600350037007c0032003800300033007c00320038003100370029005d003e002c00200052003d003c005b0033003300350038003300310030003700280032003000390038007c0032003300380038007c0032003400330033007c0032003500390033007c0032003600300039007c0032003600350037007c0032003800300033007c00320038003100370029005d003e000000a40505d0") };
+const PARCELCURVE: NewTemplate = NewTemplate { chain: [2, 251704372], first_id: 0x80001407, class_text: "AeccDbLotLine", head: &[(79, "a0a04080002020200008"), (34, "068400010"), (29, "480d5550")], class: (745, "a60d2d0003ce0800d0749692002c80022a4069543e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40aaa54400000060001fffffffe812094003fffffc02a202825000ffffff00a8812050"), components: &[PARCELCURVE_C0, PARCELCURVE_C1] };
+const PARCELAREA_C0: NewComponent = NewComponent { id: 0xc45, name: "", arrow: false, head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (1861, "a63fffffc00e0800d0749692002c80022a4069543e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f9a63c005b003100360037003700370036003200350039002800320034003400390029005d003e000d005c005000410072006500610020003a0020003c005b0033003300350038003700320030003300280032003100390034007c0032003300380037007c0032003400330033007c0032003500390033007c0032003600300039007c0032003600350037007c0032003800300033007c00320038003100370029005d003e000000a4110550") };
+const PARCELAREA: NewTemplate = NewTemplate { chain: [2, 251704370], first_id: 0x80001408, class_text: "AeccDbFace", head: &[(79, "a0a04080002020200008"), (34, "068400010"), (29, "480d5550")], class: (671, "a60cad0003ce0800d0749692002c80022a4069543e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40aa854400000060001fffffffe80a094003fffffc02a20280c"), components: &[PARCELAREA_C0] };
+const POINT_C0: NewComponent = NewComponent { id: 0x1005001, name: "", arrow: false, head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (949, "a63fffffc00e0800d074969002500002012c40022a4069543e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f9303c005b0031003600370039003700360039003700280032003800300033007c00320038003100370029005d003e000000a4190450") };
+const POINT_C1: NewComponent = NewComponent { id: 0x2005002, name: "", arrow: false, head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (1461, "a63fffffc00e0800d0749692026c40022a40687d3f355e3a49a41fd43e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f96c3c005b0033003300350037003400390031003400280032003000390038007c0032003300380038007c0032003400330033007c0032003500390033007c0032003600300039007c0032003600350037007c0032003800300033007c00320038003100370029005d003e000000a40d0450") };
+const POINT_C2: NewComponent = NewComponent { id: 0x8000034f, name: "Point Description", arrow: false, head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (861, "a63fffffc00e0800d07496900250000202ac40022a4069543e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f9263c005b00360037003100320039003300340038002800320034003400390029005d003e000000a90450") };
+const POINT: NewTemplate = NewTemplate { chain: [275, 268481548], first_id: 0x80001409, class_text: "AeccDbCogoPoint", head: &[(79, "a0a04080002020200008"), (34, "068400010"), (29, "480d5550")], class: (819, "a6032d00040e0800d0749692002c80022a4069543e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40aa854400000060001fffffffe81a094003fffffc02a202825000ffffff00a8812094003fffffc02a20681c"), components: &[POINT_C0, POINT_C1, POINT_C2] };
+const ALIGNMENTMAJORSTATION_C0: NewComponent = NewComponent { id: 0xc4c, name: "", arrow: false, head: &[(79, "a0804080002020200008"), (0, ""), (29, "480d5550")], class: (1941, "a63fffffc00e0800d0749692082c40022a406947d3f355e3a49a41fc3e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a93f9a83c005b0033003300360030003700370031003200280032003000390038007c0032003400370034007c0032003300380037007c0032003400330033007c0032003500390033007c0032003600300039007c0032003600350037007c0032003600370034007c0032003600380039007c0032003700300036007c0032003700320031007c0032003700300037007c0032003800300033007c00320038003100370029005d003e000000a41d0550") };
+const ALIGNMENTMAJORSTATION: NewTemplate = NewTemplate { chain: [37, 251704321], first_id: 0x8000140a, class_text: "AeccDbAlignment", head: &[(79, "a0a04080002020200008"), (34, "068400010"), (29, "480d5550")], class: (671, "a6006d0003ce0800d0749692002c80022a4069543e9f9aaf1d24d20fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40aa854400000060001fffffffe80a094003fffffc02a20280c"), components: &[ALIGNMENTMAJORSTATION_C0] };
+
+
+/// Writes a label style `name` of `kind` without a source style: the
+/// application's new-style record of the kind (the record its typed
+/// collections `LineLabelStyles.Add(name)` and siblings write, captured
+/// from Civil 3D 2027 stage A/B/D of the labelempty round — see the
+/// lane's CAPTURE.md) with the settings and text components `edit`
+/// gives. The drawing must hold the kind's label root and collection
+/// under the label node (every drawing the application saves does; a
+/// drawing without them needs the collection-creation capture first).
+///
+/// The defaults are the application's metric forms: the application
+/// scales the default component geometry with the drawing's units and
+/// writes label property codes that follow its state (the captured
+/// `Bearing` contents differ between the tutorial corpus and a fresh
+/// drawing), so other forms set the values through `edit`.
+///
+/// The style's id is the next key of the shared block the application
+/// numbers all kinds' created styles in (captured: the adds line, curve,
+/// area, point, alignment major in that order took 0x80001406..0a in
+/// three independent drawings — one counter over the five collections,
+/// not one per collection): the largest key at or above 0x80001406 in
+/// any of the five kinds' collections, plus one, or 0x80001406 itself.
+///
+/// `edit` keeps the kind's default component set: adding, removing or
+/// reordering a component of a new style, adding a line, block, tick or
+/// arrow component and re-anchoring are refused (no record of the
+/// application doing them to a new style is on record; the capture that
+/// decides each is named in the module's style). Everything is qualified
+/// before the first write; a write that fails anyway propagates its
+/// error. [`label_style`] reads the style back with the written values.
+pub fn add_new_label_style(doc: &mut CadDocument, kind: NewLabelKind, name: &str, edit: impl FnOnce(&mut LabelStyle)) -> Result<Handle, DxfError> {
+    if name.trim().is_empty() {
+        return Err(invalid("a label style needs a name"));
+    }
+    let t = match kind {
+        NewLabelKind::ParcelLine => &PARCELLINE,
+        NewLabelKind::ParcelCurve => &PARCELCURVE,
+        NewLabelKind::ParcelArea => &PARCELAREA,
+        NewLabelKind::Point => &POINT,
+        NewLabelKind::AlignmentMajorStation => &ALIGNMENTMAJORSTATION,
+    };
+    ensure_label_styles(doc)?;
+    let styles = root_node(doc, super::tree::KEY_STYLES).ok_or_else(|| invalid("drawing has no style tree"))?;
+    let labels = read_node(doc, styles).and_then(|n| n.children.iter().find(|c| c.0 == KEY_LABELS).map(|c| Handle::new(c.1))).ok_or_else(|| invalid("drawing has no label node"))?;
+    let root = read_node(doc, labels).and_then(|n| n.children.iter().find(|c| c.0 == t.chain[0]).map(|c| Handle::new(c.1))).ok_or_else(|| invalid("drawing has no label root of the kind"))?;
+    let collection = read_node(doc, root).and_then(|n| n.children.iter().find(|c| c.0 == t.chain[1]).map(|c| Handle::new(c.1))).ok_or_else(|| invalid("drawing has no label style collection of the kind"))?;
+    let node = read_node(doc, collection).ok_or_else(|| invalid("label style collection cannot be read"))?;
+    if node.names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+        return Err(invalid("a label style of that name exists"));
+    }
+    // The application numbers the styles of all kinds in one sequence:
+    // one shared counter over the five kinds' collections from the
+    // block's first id up (captured: the adds line, curve, area, point,
+    // alignment major in that order took 0x80001406..0a in three
+    // independent drawings, and stage D's materialized default styles
+    // continued the sequence). The next id is that largest taken key
+    // plus one, or the block's first id when the block is free — a test
+    // on the allocation alone pins the counter-example cases.
+    let taken = [PARCELLINE, PARCELCURVE, PARCELAREA, POINT, ALIGNMENTMAJORSTATION]
+        .into_iter()
+        .flat_map(|kind| collection_keys(doc, kind.chain));
+    let id = next_shared_id(taken, PARCELLINE.first_id);
+    if node.children.iter().any(|c| c.0 as u32 == id) {
+        return Err(invalid("a label style of that id already exists in the collection"));
+    }
+    let by_block = doc.line_types.get("ByBlock").map(|l| l.handle.value()).ok_or_else(|| invalid("drawing lacks the ByBlock linetype"))?;
+    let base = |style: u64| -> Vec<u64> {
+        let mut v = vec![0; crate::classes::civil::label_style::BASE_REFS];
+        v[2] = style;
+        v[crate::classes::civil::label_style::BASE_REFS - 3] = by_block;
+        v
+    };
+    let style_fields = crate::classes::civil::label_style::LabelFields::read(&bytes(t.class.1), 0, t.class.0, true).ok_or_else(|| invalid("the kind's new-style record cannot be read"))?;
+    let settings = style_fields.settings(&base(0));
+    let mut defaults = Vec::new();
+    let mut arrows = Vec::new();
+    for c in t.components {
+        if c.arrow {
+            let fields = crate::classes::civil::label_style::LabelFields::read_mark(&bytes(c.class.1), 0, c.class.0, false).ok_or_else(|| invalid("the kind's new-style component record cannot be read"))?;
+            let named = text_id(c.id).then(|| c.name.to_string());
+            arrows.push(fields.arrow_component(c.id, named).ok_or_else(|| invalid("the kind's new-style component record cannot be read"))?);
+        } else {
+            let fields = crate::classes::civil::label_style::LabelFields::read(&bytes(c.class.1), 0, c.class.0, false).ok_or_else(|| invalid("the kind's new-style component record cannot be read"))?;
+            let named = text_id(c.id).then(|| c.name.to_string());
+            defaults.push(fields.text_component(c.id, named, &base(0), None).ok_or_else(|| invalid("the kind's new-style component record cannot be read"))?);
+        }
+    }
+    let mut style = LabelStyle {
+        settings,
+        components: defaults.clone(),
+        lines: Vec::new(),
+        blocks: Vec::new(),
+        ticks: Vec::new(),
+        arrows: arrows.clone(),
+        iterators: Vec::new(),
+    };
+    edit(&mut style);
+    if style.components.len() != defaults.len() || style.components.iter().zip(&defaults).any(|(c, d)| c.id != d.id) {
+        return Err(invalid("a new-style component set is the kind's default: adding, removing or reordering one needs a capture of the application doing it"));
+    }
+    if style.arrows != arrows {
+        return Err(invalid("a new-style direction arrow is the kind's default: editing one needs a capture of the application doing it"));
+    }
+    for (i, d) in defaults.iter().enumerate() {
+        let edited = &style.components[i];
+        if edited.name.as_deref().is_some_and(|n| n.trim().is_empty()) {
+            return Err(invalid("a new-style component needs a name"));
+        }
+        if edited.anchor_component != d.anchor_component {
+            return Err(invalid("a new-style component keeps its anchor: re-anchoring one needs a capture of the application doing it"));
+        }
+    }
+    if !style.lines.is_empty() || !style.blocks.is_empty() || !style.ticks.is_empty() || !style.iterators.is_empty() {
+        return Err(invalid("a new-style record carries no line, block, tick or iterator components: adding one needs a capture of the application doing it"));
+    }
+    // Qualified: write the style, then its components, then list it in
+    // the collection.
+    let handle = doc.allocate_handle();
+    let new_comps: Vec<Handle> = t.components.iter().map(|_| doc.allocate_handle()).collect();
+    let mut written_texts = 0;
+    let now = file_time().to_le_bytes();
+    let mut refs: Vec<Ref> = vec![Ref(DwgReferenceType::SoftPointer, 0)];
+    refs.extend([0, 0, 0, 0, 0, by_block, 0, 0].into_iter().map(|v| Ref(DwgReferenceType::HardPointer, v)));
+    // Three lists of the components: hard pointers, hard ownerships,
+    // soft pointers.
+    for k in [DwgReferenceType::HardPointer, DwgReferenceType::HardOwnership, DwgReferenceType::SoftPointer] {
+        refs.extend(new_comps.iter().map(|h| Ref(k, h.value())));
+    }
+    refs.push(Ref(DwgReferenceType::HardPointer, 0));
+    let mut fields = style_fields.clone();
+    let mut values = base(0);
+    fields.set_settings(&style.settings, &mut values);
+    put_object(doc, "AECC_LABEL_COLLECTOR_STYLE", handle, collection, Vec::new(), |w| {
+        w.write_bit_long(id as i32);
+        w.write_bit_long(0);
+        w.write_bit_long(0);
+        write_head(w, t.head, &now);
+        fields.write(w);
+    }, Body { refs, strings: vec![name.to_string(), String::new(), String::new(), String::new(), t.class_text.to_string()] })?;
+    for (c, h) in t.components.iter().zip(&new_comps) {
+        let mut values = base(handle.value());
+        let (fields, named) = if c.arrow {
+            // the direction arrow is refused any edit, so its record is
+            // the kind's template bits as they are.
+            let fields = crate::classes::civil::label_style::LabelFields::read_mark(&bytes(c.class.1), 0, c.class.0, false).ok_or_else(|| invalid("the kind's new-style component record cannot be read"))?;
+            (fields, None)
+        } else {
+            let mut fields = crate::classes::civil::label_style::LabelFields::read(&bytes(c.class.1), 0, c.class.0, false).ok_or_else(|| invalid("the kind's new-style component record cannot be read"))?;
+            let edited = &style.components[written_texts];
+            written_texts += 1;
+            fields.set_text_component(edited, &mut values);
+            (fields, text_id(c.id).then(|| edited.name.clone().unwrap_or_default()))
+        };
+        let cid = c.id;
+        let head = c.head;
+        let strings = match named {
+            Some(n) => vec![n, String::new(), String::new(), String::new()],
+            None => vec![String::new(), String::new(), String::new()],
+        };
+        let mut refs: Vec<Ref> = vec![Ref(DwgReferenceType::SoftPointer, 0)];
+        refs.extend(values[1..].iter().map(|v| Ref(DwgReferenceType::HardPointer, *v)));
+        let dxf = if c.arrow { "AECC_LABEL_VECTOR_ARROW_STYLE" } else { "AECC_LABEL_TEXT_STYLE" };
+        put_object(doc, dxf, *h, handle, Vec::new(), |w| {
+            w.write_bit_long(cid as i32);
+            w.write_bit_long(0);
+            w.write_bit_long(0);
+            write_head(w, head, &now);
+            fields.write(w);
+        }, Body { refs, strings })?;
+    }
+    add_node_child(doc, collection, id as i32, handle, name)?;
+    Ok(handle)
+}
+
+/// The bytes of a recorded constant's hex digits (the last padded).
+fn bytes(hex: &str) -> Vec<u8> {
+    let hex = if hex.len() % 2 == 1 { format!("{hex}0") } else { hex.to_string() };
+    (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap_or(0)).collect()
+}
+
+/// The next style id of the shared block: the largest taken key at or
+/// above the block's first id plus one, or the first id itself when no
+/// key of the block is taken (`0x80001406` free, a style below it in a
+/// collection ignored — the id 30 default styles).
+fn next_shared_id(taken: impl Iterator<Item = u32>, first: u32) -> u32 {
+    taken.filter(|&key| key >= first).max().map_or(first, |key| key + 1)
+}
+
+/// The style keys of the collection `chain` names under the label node
+/// (its child `chain.0`, that child's child `chain.1`), empty when the
+/// drawing does not carry it.
+fn collection_keys(doc: &CadDocument, chain: [i32; 2]) -> Vec<u32> {
+    let Some(styles) = root_node(doc, super::tree::KEY_STYLES) else { return Vec::new() };
+    let Some(labels) = read_node(doc, styles).and_then(|n| n.children.iter().find(|c| c.0 == KEY_LABELS).map(|c| Handle::new(c.1))) else { return Vec::new() };
+    let Some(root) = read_node(doc, labels).and_then(|n| n.children.iter().find(|c| c.0 == chain[0]).map(|c| Handle::new(c.1))) else { return Vec::new() };
+    let Some(collection) = read_node(doc, root).and_then(|n| n.children.iter().find(|c| c.0 == chain[1]).map(|c| Handle::new(c.1))) else { return Vec::new() };
+    read_node(doc, collection).map(|n| n.children.iter().map(|c| c.0 as u32).collect()).unwrap_or_default()
+}
+
+/// The key-block runs of a new-style record around its two date keys.
+fn write_head(w: &mut crate::io::dwg::dwg_stream_writers::DwgMergedWriter, runs: &[(usize, &'static str)], now: &[u8; 8]) {
+    run(w, runs[0].0, runs[0].1);
+    w.write_bit_long(DATE_CREATED);
+    w.write_bytes(now);
+    run(w, runs[1].0, runs[1].1);
+    w.write_bit_long(DATE_MODIFIED);
+    w.write_bytes(now);
+    run(w, runs[2].0, runs[2].1);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::types::{Color, Vector3};
+    use crate::{DwgReader, DwgWriter};
+
+
+    /// A drawing without the kind's label root and collection is
+    /// refused by name, and so is an empty name.
+    #[test]
+    fn a_new_label_style_needs_the_kinds_collection() {
+        let mut doc = CadDocument::new();
+        crate::classes::civil::ensure_civil(&mut doc).unwrap();
+        assert!(matches!(add_new_label_style(&mut doc, NewLabelKind::ParcelLine, "L", |_| {}), Err(_)));
+        crate::classes::civil::add_cogo_point(&mut doc, Some(1), Vector3::new(1.0, 2.0, 3.0), None, None, None).unwrap();
+        assert!(matches!(add_new_label_style(&mut doc, NewLabelKind::ParcelLine, " ", |_| {}), Err(_)));
+    }
+
+    // ---- the capture proof (ACADRUST_LABELEMPTY_CAPTURES_DIR, the
+    // labelempty lane's drawing set: A_before/A_after, B_before/B_after,
+    // D_before/D_after; no captured byte ships in the tree).
+
+
+    /// The key-block runs of a record around its two date keys (dates
+    /// cut out): read from the record's head the way the writer writes
+    /// it (two list counts, `BL 0`, `B 1`, `RC n`, n keys; the two
+    /// `0x1600...` keys carry the FILETIMEs).
+    fn head_runs(data: &[u8], start: usize, class: usize) -> Vec<(usize, String)> {
+        let mut b = crate::classes::civil::bits::Bits::new(data, start, class);
+        let _version = b.bit_short().unwrap();
+        let _id = b.bit_long().unwrap();
+        let _list0 = b.bit_long().unwrap();
+        let _list1 = b.bit_long().unwrap();
+        let after = b.pos;
+        let _zero = b.bit_long().unwrap();
+        let _flag = b.bit().unwrap();
+        let count = b.bits_value(8).unwrap();
+        let mut cuts = vec![after];
+        for _ in 0..count {
+            let before = b.pos;
+            let (k, _) = crate::classes::civil::alignment::read_key(&mut b).unwrap();
+            if k >> 24 == 0x16 {
+                cuts.push(before);
+                cuts.push(b.pos);
+            }
+        }
+        cuts.push(class);
+        (0..cuts.len()).step_by(2).map(|i| {
+            let (a, b2) = (cuts[i], cuts[i + 1]);
+            (b2 - a, (a..b2).map(|p| if data[p / 8] >> (7 - p % 8) & 1 == 1 { '1' } else { '0' }).collect())
+        }).collect()
+    }
+
+    /// The key-block runs with the dates cut out, the class data, and
+    /// the strings with the two user names blanked: everything a
+    /// from-nothing write must reproduce.
+    fn new_style_parts(doc: &CadDocument, h: Handle, style: bool) -> (usize, Vec<String>, String, Vec<String>) {
+        let o = object(doc, h).unwrap_or_else(|| panic!("no record at {h:?}"));
+        let (data, start, end) = o.main_stream().unwrap();
+        let (class, _, _) = crate::classes::civil::style::class_layout(data, start, end).unwrap();
+        let runs = head_runs(data, start, class);
+        let strings = o.decode().strings;
+        let mut masked = strings.clone();
+        // the two user-name texts: the style carries them between its
+        // own texts and the labelled class' name, a component after its
+        // own texts.
+        let users = if style { 2..masked.len().saturating_sub(1) } else { masked.len().saturating_sub(2)..masked.len() };
+        for slot in masked[users].iter_mut() {
+            *slot = String::new();
+        }
+        let class_hex: String = (class..end).map(|i| if data[i / 8] >> (7 - i % 8) & 1 == 1 { '1' } else { '0' }).collect();
+        (runs.iter().map(|r| r.0).sum::<usize>(), runs.iter().map(|r| r.1.clone()).collect(), class_hex, masked)
+    }
+
+
+    /// A written style's key (the id the record's head carries).
+    fn style_key(doc: &CadDocument, h: Handle) -> u32 {
+        let o = object(doc, h).unwrap();
+        let (data, start, _) = o.main_stream().unwrap();
+        let mut b = crate::classes::civil::bits::Bits::new(data, start, data.len() * 8);
+        let _version = b.bit_short().unwrap();
+        b.bit_long().unwrap() as u32
+    }
+
+    /// Every child key of every label tree node with its count: the
+    /// duplicate-key check.
+    fn duplicate_tree_keys(doc: &CadDocument) -> Vec<u32> {
+        let styles = root_node(doc, crate::classes::civil::create::tree::KEY_STYLES).unwrap();
+        let mut seen = Vec::new();
+        let mut duplicates = Vec::new();
+        let mut stack = vec![styles];
+        while let Some(h) = stack.pop() {
+            if let Some(node) = read_node(doc, h) {
+                for (k, ch) in &node.children {
+                    stack.push(Handle::new(*ch));
+                    if *k > 0 {
+                        continue;
+                    }
+                    let key = *k as u32;
+                    if seen.contains(&key) {
+                        duplicates.push(key);
+                    }
+                    seen.push(key);
+                }
+            }
+        }
+        duplicates
+    }
+
+    /// The allocation alone: the shared counter over taken keys — the
+    /// five kinds added in turn take the block's ids in order (line 06,
+    /// curve 07, area 08, point 09, alignment major 0a, the captured
+    /// order), a style below the block (a collection's id-30 default)
+    /// does not move it, a free block starts at the first id, and a gap
+    /// in the block is filled by the next id after the largest taken.
+    #[test]
+    fn the_shared_block_allocation() {
+        let first = PARCELLINE.first_id;
+        let none: [u32; 0] = [];
+        assert_eq!(next_shared_id(none.into_iter(), first), 0x8000_1406);
+        assert_eq!(next_shared_id([30u32, 0x1e].into_iter(), first), 0x8000_1406, "defaults below the block");
+        assert_eq!(next_shared_id([0x8000_1406u32].into_iter(), first), 0x8000_1407, "the counter-example: the first id taken");
+        assert_eq!(next_shared_id([0x8000_1406u32, 30].into_iter(), first), 0x8000_1407);
+        // the five kinds in turn: 06..0a
+        let mut taken = Vec::new();
+        for expected in [0x8000_1406u32, 0x8000_1407, 0x8000_1408, 0x8000_1409, 0x8000_140a] {
+            let id = next_shared_id(taken.iter().copied(), first);
+            assert_eq!(id, expected);
+            taken.push(id);
+        }
+        // a hole in the block: the next id sits after the largest taken
+        assert_eq!(next_shared_id([0x8000_1406u32, 0x8000_1408].into_iter(), first), 0x8000_1409);
+    }
+
+    /// An empty collection node `key` under a root `root_key` of the
+    /// label node (test scaffold for the kinds a code-built drawing's
+    /// tree does not carry).
+    fn empty_collection(doc: &mut CadDocument, labels: Handle, root_key: u32, key: u32) -> Handle {
+        let existing = read_node(doc, labels).unwrap().children.iter().find(|c| c.0 == root_key as i32).map(|c| Handle::new(c.1));
+        let collection = doc.allocate_handle();
+        // an empty collection node: its key, no children
+        put_object(doc, "AECC_TREE_NODE", collection, labels, Vec::new(), |w| {
+            w.write_bit_long(key as i32);
+            w.write_bit_long(0);
+            w.write_bit_long(0);
+            bits(w, "010");
+        }, Body { refs: Vec::new(), strings: vec![String::new()] }).unwrap();
+        let root = existing.unwrap_or_else(|| {
+            let root = doc.allocate_handle();
+            // the kind's root node with the collection as its one child
+            put_object(doc, "AECC_TREE_NODE", root, labels, Vec::new(), |w| {
+                w.write_bit_long(root_key as i32);
+                w.write_bit_long(1);
+                w.write_bit_long(key as i32);
+                w.write_bit_long(0);
+                bits(w, "010");
+            }, Body { refs: vec![soft_owner(collection.value())], strings: vec![String::new()] }).unwrap();
+            add_node_child(doc, labels, root_key as i32, root, "").unwrap();
+            root
+        });
+        if existing.is_some() {
+            add_node_child(doc, root, key as i32, collection, "").unwrap();
+        }
+        collection
+    }
+
+    /// Two styles of one kind with a style of another kind in between
+    /// take distinct keys of the shared block, and the five kinds added
+    /// in turn take the block's ids in the captured order — in a drawing
+    /// built in code, no capture needed (CI runs this).
+    #[test]
+    fn a_second_style_takes_the_next_key_of_the_shared_block() {
+        let mut doc = CadDocument::new();
+        doc.version = crate::types::DxfVersion::AC1032;
+        crate::classes::civil::ensure_civil(&mut doc).unwrap();
+        crate::classes::civil::add_cogo_point(&mut doc, Some(1), Vector3::new(1.0, 2.0, 3.0), None, None, None).unwrap();
+        // the kinds a code-built tree lacks: their empty collections
+        let styles = root_node(&doc, crate::classes::civil::create::tree::KEY_STYLES).unwrap();
+        let labels = read_node(&doc, styles).unwrap().children.iter().find(|c| c.0 == KEY_LABELS).map(|c| Handle::new(c.1)).unwrap();
+        empty_collection(&mut doc, labels, 0x2, 0xf00b433);
+        empty_collection(&mut doc, labels, 0x2, 0xf00b434);
+        empty_collection(&mut doc, labels, 0x2, 0xf00b432);
+        empty_collection(&mut doc, labels, 0x25, 0xf00b401);
+        // the five kinds in turn: the captured order 06..0a
+        let mut keys = Vec::new();
+        for (kind, name) in CAPTURE_KINDS {
+            let h = add_new_label_style(&mut doc, kind, &format!("{name} A"), |_| {}).unwrap();
+            let k = style_key(&doc, h);
+            keys.push(k);
+        }
+        assert_eq!(keys, [0x8000_1406u32, 0x8000_1407, 0x8000_1408, 0x8000_1409, 0x8000_140a], "the five kinds in turn");
+        // two of one kind with another kind in between: distinct keys
+        let line = add_new_label_style(&mut doc, NewLabelKind::ParcelLine, "ZZEM Line B", |_| {}).unwrap();
+        let curve = add_new_label_style(&mut doc, NewLabelKind::ParcelCurve, "ZZEM Curve B", |_| {}).unwrap();
+        let line2 = add_new_label_style(&mut doc, NewLabelKind::ParcelLine, "ZZEM Line C", |_| {}).unwrap();
+        let (k1, kc, k2) = (style_key(&doc, line), style_key(&doc, curve), style_key(&doc, line2));
+        assert_eq!((k1, kc, k2), (0x8000_140b, 0x8000_140c, 0x8000_140d));
+        assert!(k1 != k2);
+        assert!(duplicate_tree_keys(&doc).is_empty());
+        // through a save and reopen: the keys stand, no duplicates
+        let path = std::env::temp_dir().join(format!("shared_block_{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        std::fs::remove_file(&path).expect("roundtrip file removed");
+        assert!(duplicate_tree_keys(&back).is_empty());
+        assert_eq!((style_key(&back, line), style_key(&back, curve), style_key(&back, line2)), (k1, kc, k2));
+        for (h, part) in [(line, "Line B"), (curve, "Curve B"), (line2, "Line C")] {
+            let owner = object(&back, h).unwrap().owner;
+            let strings = object(&back, owner).unwrap().decode().strings;
+            assert!(strings.iter().any(|s| s.contains(part)), "{part}: the collection does not list the style (has {strings:?})");
+            assert!(label_style(&back, h).is_some(), "{part}: the style does not read");
+        }
+    }
+
+    /// A second style of one kind takes the next key of the shared
+    /// block, also after a style of another kind took one in between —
+    /// in the captured drawing (the application's own records around
+    /// the adds).
+    #[test]
+    fn a_second_style_takes_the_next_key_in_the_captured_drawing() {
+        let Some(dir) = std::env::var_os("ACADRUST_LABELEMPTY_CAPTURES_DIR") else { return };
+        let dir = std::path::PathBuf::from(dir);
+        let mut doc = DwgReader::from_file(dir.join("B_before.dwg")).unwrap().read().unwrap();
+        let line = add_new_label_style(&mut doc, NewLabelKind::ParcelLine, "ZZEM Line One", |_| {}).unwrap();
+        let curve = add_new_label_style(&mut doc, NewLabelKind::ParcelCurve, "ZZEM Curve One", |_| {}).unwrap();
+        let line2 = add_new_label_style(&mut doc, NewLabelKind::ParcelLine, "ZZEM Line Two", |_| {}).unwrap();
+        let (k1, kc, k2) = (style_key(&doc, line), style_key(&doc, curve), style_key(&doc, line2));
+        assert_eq!((k1, kc, k2), (0x8000_1406, 0x8000_1407, 0x8000_1408), "the shared block's order");
+        assert!(k1 != k2, "two styles of one kind share no key");
+        assert!(duplicate_tree_keys(&doc).is_empty(), "the tree holds a duplicate key");
+        let path = dir.join("shared_block_roundtrip.dwg");
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        std::fs::remove_file(&path).expect("roundtrip file removed");
+        assert!(duplicate_tree_keys(&back).is_empty(), "the re-opened tree holds a duplicate key");
+        assert_eq!((style_key(&back, line), style_key(&back, curve), style_key(&back, line2)), (k1, kc, k2));
+        // the re-opened collections list the styles under their keys'
+        // names, and each style's records read
+        for (h, part) in [(line, "Line One"), (curve, "Curve One"), (line2, "Line Two")] {
+            let owner = object(&back, h).unwrap().owner;
+            let parent = object(&back, owner).unwrap();
+            let strings = parent.decode().strings;
+            assert!(strings.iter().any(|s| s.contains(part)), "{part}: the collection does not list the style (has {strings:?})");
+            assert!(label_style(&back, h).is_some(), "{part}: the style does not read");
+        }
+    }
+
+    /// The captured kinds: the new style's name and the component names
+    /// under it (the 15 created records of the three stages).
+    const CAPTURE_KINDS: [(NewLabelKind, &str); 5] = [
+        (NewLabelKind::ParcelLine, "ZZEM Line From Nothing"),
+        (NewLabelKind::ParcelCurve, "ZZEM Curve From Nothing"),
+        (NewLabelKind::ParcelArea, "ZZEM Area From Nothing"),
+        (NewLabelKind::Point, "ZZEM Point From Nothing"),
+        (NewLabelKind::AlignmentMajorStation, "ZZEM AlignMajor From Nothing"),
+    ];
+
+    /// The captured created styles' records reproduce bit for bit from
+    /// the kind's template and the typed values the reader reports of the
+    /// captured records (the settings and components `edit` gives). B is
+    /// the template's own stage: no edits. A and D differ in the typed
+    /// values the application derives from its state (label property
+    /// codes of the contents, unit-scaled geometry), passed as edits.
+    #[test]
+    fn the_capture_new_style_records_reproduce_bit_for_bit() {
+        let Some(dir) = std::env::var_os("ACADRUST_LABELEMPTY_CAPTURES_DIR") else { return };
+        let dir = std::path::PathBuf::from(dir);
+        for (stage, edits) in [("B", false), ("A", true), ("D", true)] {
+            let mut doc = DwgReader::from_file(dir.join(format!("{stage}_before.dwg"))).unwrap().read().unwrap();
+            let after = DwgReader::from_file(dir.join(format!("{stage}_after.dwg"))).unwrap().read().unwrap();
+            for (kind, name) in CAPTURE_KINDS {
+                // the captured style's handle and typed values
+                let captured = find_by_name(&after, name).unwrap();
+                let typed = label_style(&after, captured).unwrap();
+                // D is the minimal drawing: it holds only the point,
+                // sample-line and profile label roots — the kinds whose
+                // collections the application created around its adds
+                // (stage D) are the collection-creation capture the
+                // writer names and refuses. The unitless drawing's own
+                // point style carries unit-scaled offset constants the
+                // metric template does not reproduce (the lane's
+                // GAP.md): its record is asserted bit for bit except
+                // that window of the style's class data.
+                if stage == "D" && !matches!(kind, NewLabelKind::Point) {
+                    assert!(matches!(add_new_label_style(&mut doc, kind, name, |_| {}), Err(_)), "{stage} {name}: refused");
+                    continue;
+                }
+                let h = add_new_label_style(&mut doc, kind, name, |s| {
+                    if edits {
+                        *s = typed.clone();
+                    }
+                })
+                .unwrap();
+                let (wid, wruns, wclass, wstrings) = new_style_parts(&doc, h, true);
+                let (cid, cruns, cclass, cstrings) = new_style_parts(&after, captured, true);
+                assert_eq!(wruns, cruns, "{stage} {name}: key block");
+                if stage == "D" {
+                    // the style's offset/gap constants (the BASE fields
+                    // from x_offset to gap) are the template's metric
+                    // values, the capture's are the unitless ones.
+                    let diffs: Vec<usize> = wclass.chars().zip(cclass.chars()).enumerate().filter(|(_, (a, b))| a != b).map(|(i, _)| i).collect();
+                    assert!(!diffs.is_empty() && diffs.iter().all(|i| (146..218).contains(i)), "{stage} {name}: class data differs outside the unit-scaled window at {diffs:?}");
+                } else {
+                    assert_eq!(wclass, cclass, "{stage} {name}: class data");
+                }
+                assert_eq!(wstrings, cstrings, "{stage} {name}: texts");
+                assert_eq!(wid, cid, "{stage} {name}: style id");
+                // the components: same ids in order, records equal
+                let written: Vec<u64> = object(&doc, h).unwrap().label_style_components();
+                let captured_comps: Vec<u64> = object(&after, captured).unwrap().label_style_components();
+                assert_eq!(written.len(), captured_comps.len(), "{stage} {name}: component count");
+                for (w, c) in written.iter().zip(&captured_comps) {
+                    assert_eq!(new_style_parts(&doc, Handle::new(*w), false), new_style_parts(&after, Handle::new(*c), false), "{stage} {name}: component");
+                }
+                // read back with the written values: through a save and
+                // reopen, the reader's own path over the file
+                let file = format!("{stage}_roundtrip_{}.dwg", name.replace(' ', "_"));
+                let path = dir.join(file);
+                DwgWriter::write_to_file(&path, &doc).unwrap();
+                let back_doc = DwgReader::from_file(&path).unwrap().read().unwrap();
+                std::fs::remove_file(&path).expect("roundtrip file removed");
+                let back = label_style(&back_doc, h).unwrap_or_else(|| panic!("{stage} {name}: the written style does not read back"));
+                assert_eq!(back, typed, "{stage} {name}: reads back");
+            }
+        }
+    }
+
+    /// The label style whose name contains `name` (the tree walk of the
+    /// probe).
+    fn find_by_name(doc: &CadDocument, name: &str) -> Option<Handle> {
+        let styles = root_node(doc, crate::classes::civil::create::tree::KEY_STYLES)?;
+        let mut stack = vec![styles];
+        while let Some(h) = stack.pop() {
+            if let Some(node) = read_node(doc, h) {
+                let mut names = node.names.iter();
+                for (k, ch) in &node.children {
+                    stack.push(Handle::new(*ch));
+                    if *k < 0 && names.next().is_some_and(|n| n.contains(name)) {
+                        return Some(Handle::new(*ch));
+                    }
+                }
+            }
+        }
+        None
+    }
 
     /// A copy of the default point label style reads back with the
     /// settings and component values it was written with.
