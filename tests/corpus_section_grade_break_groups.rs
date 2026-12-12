@@ -41,9 +41,23 @@ fn corpus_form() -> SectionGradeBreakGroup {
         words: (69, 1),
         doubles: [0.0, 5.0, 1.0 / 12.0, 1.0 / 6.0],
         stagger: 0,
+        guid: [0; 16],
         run,
         run_bits,
     }
+}
+
+/// The record's mapped fields against the recorded form's (the 16
+/// residual bytes after the class tag are the record's own — heap
+/// addresses, different per record — and are compared by the rebuild
+/// test, which writes them back verbatim).
+fn same_form(g: &SectionGradeBreakGroup, f: &SectionGradeBreakGroup) -> bool {
+    g.style_key == f.style_key
+        && g.words == f.words
+        && g.doubles == f.doubles
+        && g.stagger == f.stagger
+        && g.run == f.run
+        && g.run_bits == f.run_bits
 }
 
 fn groups(doc: &acadrust::CadDocument) -> Vec<SectionGradeBreakGroup> {
@@ -82,7 +96,7 @@ fn every_corpus_grade_break_group_reads_by_its_fields() {
         let groups = groups(&doc);
         assert_eq!(groups.len(), census, "{file}: every group reads by its fields");
         for g in &groups {
-            assert_eq!(g, &corpus_form(), "{file}: the recorded form");
+            assert!(same_form(g, &corpus_form()), "{file}: the recorded form");
             // The anchor the drawing's labels use: option 1 (above the
             // labelled point) at value 0.
             assert_eq!(g.dimension_anchor(), LabelDimensionAnchor { option: 1, value: 0.0 });
