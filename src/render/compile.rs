@@ -2494,23 +2494,15 @@ impl Compiler<'_> {
         if self.stack.contains(&key) {
             return false;
         }
-        // The block is drawn about its origin, in the table's own axes.
-        let unit = |v: Vector3, fallback: Vector3| {
-            if v.length_squared() > 1e-20 {
-                v.normalize()
-            } else {
-                fallback
-            }
-        };
-        let z = unit(table.normal, Vector3::new(0.0, 0.0, 1.0));
-        let x = unit(table.horizontal_direction, Vector3::new(1.0, 0.0, 0.0));
-        let y = z.cross(&x);
+        // The block is saved already turned to the table's direction (a
+        // table turned 90° stores block lines along +Y and MTEXT with
+        // direction (0,1)), so it is only moved to the insertion point.
         let at = table.insertion_point;
         let placed = Transform::from_matrix(Matrix4 {
             m: [
-                [x.x, y.x, z.x, at.x],
-                [x.y, y.y, z.y, at.y],
-                [x.z, y.z, z.z, at.z],
+                [1.0, 0.0, 0.0, at.x],
+                [0.0, 1.0, 0.0, at.y],
+                [0.0, 0.0, 1.0, at.z],
                 [0.0, 0.0, 0.0, 1.0],
             ],
         })
