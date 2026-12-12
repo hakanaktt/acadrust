@@ -197,13 +197,5 @@ fn parent_elements(
 /// Whether an element kind is one of the line kinds (everything else
 /// curves or spirals).
 fn element_is_line(kind: &acadrust::classes::civil::AlignmentElementKind) -> bool {
-    use acadrust::classes::civil::AlignmentElementKind as K;
-    matches!(
-        kind,
-        K::FixedLine { .. }
-            | K::FloatingLine { .. }
-            | K::FloatingLineOnNext { .. }
-            | K::FreeLine
-            | K::FloatingLineFrom { .. }
-    )
+    kind.is_line()
 }
