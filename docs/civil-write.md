@@ -151,6 +151,23 @@ styles. The points settings name the default point label style, so the
 points written into the drawing take it, and sample line groups and
 profile views find their label styles.
 
+`add_new_label_style` writes a style of one of 60 kinds from nothing —
+the five of the labelempty round (parcel line, parcel curve, parcel
+area, point, alignment major station) and the 55 further kinds of the
+`label_style_more_kinds` module (the general line/curve/link/marker/
+note/shape collections, the other 13 alignment kinds, catchment,
+intersection, match line, the three pipe kinds, the other six profile
+kinds, profile view, projection, sample line, the five section kinds,
+section view, structure, the four surface kinds, the three survey kinds
+and view frame): every collection the typed label-style tree of Civil 3D
+2027 offers (`LabelStylesRoot` and its 15 roots, each leaf a
+`LabelStyleCollection` with `Add`). A kind's template carries the
+application's created record of the capture drawing E2 (a fresh acadiso
+drawing saved, closed and reopened before the adds); the radial line
+components (18 kinds carry them) and the two text iterators are written
+as the template's records are and refused any edit, like the direction
+arrows. The id block scan walks all 60 kinds' collections.
+
 The 38 records follow the style layout of §2a (id, children, keys,
 component lists, class data). They are the application's records with
 the users empty and the dates the time of writing; the children and
