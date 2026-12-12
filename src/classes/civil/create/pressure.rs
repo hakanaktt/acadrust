@@ -604,13 +604,83 @@ pub fn connect_pressure_parts(doc: &mut CadDocument, a: Handle, port_a: usize, b
     if at[0].1.distance(&at[1].1) > 1e-6 {
         return Err(invalid("the ports are not at the same place"));
     }
-    set_port(doc, a, port_a, b, port_b)?;
-    set_port(doc, b, port_b, a, port_a)
+    set_port(doc, a, port_a, Some((b, port_b)))?;
+    set_port(doc, b, port_b, Some((a, port_a)))
+}
+
+/// Removes the pressure part `part` (a pipe, fitting or appurtenance):
+/// each part one of its ports meets gets that port open again (`-1` and
+/// no part), the network no longer lists it, and its entity goes.
+pub fn remove_pressure_part(doc: &mut CadDocument, part: Handle) -> Result<(), DxfError> {
+    let e = arch_entity(doc, part).ok_or_else(|| invalid("not a pressure part"))?;
+    let ports = e.pressure_ports().ok_or_else(|| invalid("not a pressure part"))?;
+    let refs = e.typed_handles();
+    let mut net = read_network(doc, Handle::new(refs[0].0)).ok_or_else(|| invalid("the part's network is missing"))?;
+    for (k, p) in ports.iter().enumerate() {
+        let other = refs.get(CONNECTED + k).map_or(0, |r| r.0);
+        if p.connected_port >= 0 && other != 0 && arch_entity(doc, Handle::new(other)).is_some() {
+            set_port(doc, Handle::new(other), p.connected_port as usize, None)?;
+        }
+    }
+    for list in &mut net.parts {
+        list.retain(|h| *h != part.value());
+    }
+    write_network(doc, net.common, &net.name, net.list, &net.parts)?;
+    doc.remove_entity(part);
+    Ok(())
+}
+
+/// Splits the pressure pipe `pipe` in two at its point nearest `at` in
+/// plan, at the elevation its grade gives there, so that a fitting can be
+/// placed and connected there. The two pipes are of the pipe's size and
+/// keep its ends' connections; the first runs from its start, the second
+/// to its end. The pipe itself is removed (see [`remove_pressure_part`]),
+/// so the new pipes take new names in the network.
+pub fn split_pressure_pipe(doc: &mut CadDocument, pipe: Handle, at: Vector3) -> Result<(Handle, Handle), DxfError> {
+    let e = arch_entity(doc, pipe).filter(|e| e.dxf_name == Kind::Pipe.dxf()).ok_or_else(|| invalid("not a pressure pipe"))?;
+    let p = e.pressure_pipe().ok_or_else(|| invalid("not a pressure pipe"))?;
+    let (network, description) = (Handle::new(e.typed_handles()[0].0), e.decode().strings.get(2).cloned().unwrap_or_default());
+    let (s, t) = (p.start, p.end);
+    // The share of the plan length from the start, the plan point and the
+    // two halves' bulges.
+    let (share, x, y, bulges) = if p.bulge == 0.0 {
+        let (dx, dy) = (t.x - s.x, t.y - s.y);
+        let share = ((at.x - s.x) * dx + (at.y - s.y) * dy) / (dx * dx + dy * dy).max(1e-300);
+        (share, s.x + dx * share, s.y + dy * share, (0.0, 0.0))
+    } else {
+        let sweep = 4.0 * p.bulge.atan();
+        let chord = ((t.x - s.x).powi(2) + (t.y - s.y).powi(2)).sqrt();
+        let radius = chord / (2.0 * (sweep / 2.0).sin().abs());
+        // The centre is left of the start tangent for a counterclockwise arc.
+        let tangent = turned(Vector3::new((t.x - s.x) / chord, (t.y - s.y) / chord, 0.0), -sweep / 2.0);
+        let side = sweep.signum();
+        let (cx, cy) = (s.x - side * tangent.y * radius, s.y + side * tangent.x * radius);
+        let from = (s.y - cy).atan2(s.x - cx);
+        let turn = (at.y - cy).atan2(at.x - cx) - from;
+        let angle = if sweep > 0.0 { turn.rem_euclid(std::f64::consts::TAU) } else { -(-turn).rem_euclid(std::f64::consts::TAU) };
+        let (x, y) = (cx + radius * (from + angle).cos(), cy + radius * (from + angle).sin());
+        (angle / sweep, x, y, ((angle / 4.0).tan(), ((sweep - angle) / 4.0).tan()))
+    };
+    if !(share > 1e-9 && share < 1.0 - 1e-9) {
+        return Err(invalid("the split point is not between the pipe's ends"));
+    }
+    let middle = Vector3::new(x, y, s.z + (t.z - s.z) * share);
+    remove_pressure_part(doc, pipe)?;
+    let first = add_pressure_pipe_of_size(doc, network, &description, s, middle, bulges.0)?;
+    let second = add_pressure_pipe_of_size(doc, network, &description, middle, t, bulges.1)?;
+    // The ends were connected where they are, so they connect again as they were.
+    for (part, port, connection) in [(first, 0, p.start_connection), (second, 1, p.end_connection)] {
+        if let Some((other, other_port)) = connection.filter(|c| c.1 >= 0 && arch_entity(doc, Handle::new(c.0)).is_some()) {
+            set_port(doc, part, port, Some((Handle::new(other), other_port as usize)))?;
+            set_port(doc, Handle::new(other), other_port as usize, Some((part, port)))?;
+        }
+    }
+    Ok((first, second))
 }
 
 /// Rewrites `part` with its port `port` connected to port `other_port` of
-/// `other`.
-fn set_port(doc: &mut CadDocument, part: Handle, port: usize, other: Handle, other_port: usize) -> Result<(), DxfError> {
+/// `other`, or open (`-1`, no part) for `None`.
+fn set_port(doc: &mut CadDocument, part: Handle, port: usize, other: Option<(Handle, usize)>) -> Result<(), DxfError> {
     let refused = || invalid("the part's record is not laid out as a pressure part");
     let a = arch_entity(doc, part).ok_or_else(refused)?;
     let (from, to) = a.pressure_ports().and_then(|p| p.get(port).map(|p| p.connected_at)).ok_or_else(refused)?;
@@ -618,7 +688,7 @@ fn set_port(doc: &mut CadDocument, part: Handle, port: usize, other: Handle, oth
     let bit = |p: usize| data[p / 8] >> (7 - p % 8) & 1 == 1;
     let (head, tail): (Vec<bool>, Vec<bool>) = ((start..from).map(bit).collect(), (to..end).map(bit).collect());
     let mut refs: Vec<Ref> = a.typed_handles().into_iter().map(typed).collect();
-    *refs.get_mut(CONNECTED + port).ok_or_else(refused)? = soft_pointer(other.value());
+    *refs.get_mut(CONNECTED + port).ok_or_else(refused)? = soft_pointer(other.map_or(0, |(h, _)| h.value()));
     let (dxf, strings) = (a.dxf_name.clone(), a.decode().strings);
     let common = doc.get_entity(part).ok_or_else(refused)?.common().clone();
     put_entity(
@@ -627,7 +697,7 @@ fn set_port(doc: &mut CadDocument, part: Handle, port: usize, other: Handle, oth
         common,
         |w| {
             head.iter().for_each(|b| w.write_bit(*b));
-            w.write_bit_long(other_port as i32);
+            w.write_bit_long(other.map_or(-1, |(_, k)| k as i32));
             tail.iter().for_each(|b| w.write_bit(*b));
         },
         Body { refs, strings },
@@ -735,6 +805,47 @@ mod tests {
         // The start tangent of the sample's curve, (50, 20) its middle.
         let d = a.pressure_ports().unwrap()[0].direction;
         assert!((d.x + 0.7241379310344828).abs() < 1e-12 && (d.y + 0.6896551724137931).abs() < 1e-12);
+    }
+
+    #[test]
+    fn pressure_parts_are_removed_and_pipes_split() {
+        let v = Vector3::new;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let n = add_pressure_network(&mut doc, "PRS", None).unwrap();
+        let tee = add_pressure_tee(&mut doc, n, v(200.0, 0.0, 8.0), 0.0).unwrap();
+        let at = |doc: &CadDocument, h: Handle, k: usize| arch_entity(doc, h).unwrap().pressure_ports().unwrap()[k].position;
+        let branch = at(&doc, tee, 2);
+        let pipe = add_pressure_pipe(&mut doc, n, branch, v(300.0, 0.0, 7.0)).unwrap();
+        connect_pressure_parts(&mut doc, tee, 2, pipe, 0).unwrap();
+        // Split: the first half keeps the tee, the split point takes the grade.
+        let (a, b) = split_pressure_pipe(&mut doc, pipe, v(250.0, 3.0, 99.0)).unwrap();
+        assert!(doc.get_entity(pipe).is_none());
+        let pa = arch_entity(&doc, a).unwrap().pressure_pipe().unwrap();
+        let pb = arch_entity(&doc, b).unwrap().pressure_pipe().unwrap();
+        let share = (250.0 - branch.x) / (300.0 - branch.x);
+        assert!(pa.end.distance(&v(250.0, 0.0, branch.z + (7.0 - branch.z) * share)) < 1e-9);
+        assert_eq!((pa.start, pa.start_connection, pb.end), (branch, Some((tee.value(), 2)), v(300.0, 0.0, 7.0)));
+        assert_eq!(arch_entity(&doc, tee).unwrap().typed_handles()[CONNECTED + 2].0, a.value());
+        assert!(split_pressure_pipe(&mut doc, b, v(400.0, 0.0, 0.0)).is_err(), "past the end");
+        // A curved pipe splits on its arc into two arcs of the same turn.
+        let arc = add_pressure_arc_pipe(&mut doc, n, v(0.0, 0.0, 10.0), v(100.0, 0.0, 10.0), -0.4).unwrap();
+        let (c, d) = split_pressure_pipe(&mut doc, arc, v(50.0, 30.0, 0.0)).unwrap();
+        let (pc, pd) = (arch_entity(&doc, c).unwrap().pressure_pipe().unwrap(), arch_entity(&doc, d).unwrap().pressure_pipe().unwrap());
+        assert!((4.0 * (pc.bulge.atan() + pd.bulge.atan()) - 4.0 * (-0.4f64).atan()).abs() < 1e-12);
+        // The arc's middle: the sagitta above the chord's middle (clockwise).
+        assert!(pc.end.distance(&v(50.0, 20.0, 10.0)) < 1e-9 && (pc.bulge - pd.bulge).abs() < 1e-12);
+        // Remove the tee: the pipe's start is open again and the network lists the rest.
+        remove_pressure_part(&mut doc, tee).unwrap();
+        let path = std::env::temp_dir().join(format!("civil-pressure-remove-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let pa = arch_entity(&back, a).unwrap().pressure_pipe().unwrap();
+        assert_eq!(pa.start_connection, None);
+        assert_eq!(arch_entity(&back, a).unwrap().typed_handles()[CONNECTED].0, 0);
+        assert_eq!(read_network(&back, n).unwrap().parts, [vec![a.value(), b.value(), c.value(), d.value()], vec![], vec![]]);
+        assert!(remove_pressure_part(&mut doc, n).is_err(), "not a part");
     }
 
     #[test]
