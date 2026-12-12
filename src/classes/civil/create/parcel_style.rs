@@ -473,3 +473,123 @@ mod marker_tests {
         assert_eq!(marker_style_settings(&doc, new).unwrap(), st);
     }
 }
+
+#[cfg(test)]
+mod marker_capture_tests {
+    //! The captured application stage (Civil 3D 2027, 2026-12-12: the
+    //! marker style "Basic"'s `MarkerSize` 0.1 → 0.03 on a scratch copy
+    //! of the tutorial corpus's Labels-Parcels.dwg, saved by the
+    //! application; see the lane's CAPTURE.md). No capture byte ships in
+    //! the tree: the test returns without `MARKERSTYLE_CAP_DIR`.
+
+    use super::*;
+    use crate::io::dwg::{DwgReader, DwgWriter};
+    use crate::objects::ObjectType;
+    use crate::types::DxfVersion;
+    use std::path::Path;
+
+    fn open(dir: &Path, name: &str) -> CadDocument {
+        DwgReader::from_file(dir.join(format!("{name}.dwg"))).unwrap().read().unwrap()
+    }
+
+    fn basic(doc: &CadDocument) -> Handle {
+        doc.objects
+            .iter()
+            .find_map(|(h, o)| match o {
+                ObjectType::Arch(a) if a.dxf_name == "AECC_ROADWAYMARKER_STYLE" && a.decode().strings.first().map(String::as_str) == Some("Basic") => Some(*h),
+                _ => None,
+            })
+            .expect("the capture holds the marker style Basic")
+    }
+
+    fn record(doc: &CadDocument, style: Handle) -> (Vec<bool>, Vec<(u8, u64)>, Vec<String>) {
+        let o = object(doc, style).unwrap();
+        let (data, ..) = o.main_stream().unwrap();
+        let (_, fs, fe) = fields_of(o).unwrap();
+        let bits: Vec<bool> = (fs..fe).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
+        let refs: Vec<(u8, u64)> = refs_of(o).unwrap().iter().map(|r| (r.0 as u8, r.1)).collect();
+        (bits, refs, o.decode().strings)
+    }
+
+    fn runs(a: &[bool], b: &[bool]) -> Vec<(usize, usize)> {
+        let mut runs = Vec::new();
+        for (i, (x, y)) in a.iter().zip(b.iter()).enumerate() {
+            if x != y {
+                match runs.last_mut() {
+                    Some((_, e)) if *e == i => *e = i + 1,
+                    _ => runs.push((i, i + 1)),
+                }
+            }
+        }
+        runs
+    }
+
+    /// The stage's value reads back, and the writer's one-edit update of
+    /// the application's baseline equals the application's edited record:
+    /// the same changed bit runs with the same values, every other bit,
+    /// reference and text carried (the stamp words and the last-modifier
+    /// text are the writer's own slots, as in the parcel style's proof),
+    /// and the written file re-opens with the written value.
+    #[test]
+    fn markerstyle_the_writer_edit_matches_the_application_edit() {
+        let Some(dir) = std::env::var_os("MARKERSTYLE_CAP_DIR").map(std::path::PathBuf::from) else { return };
+        let base = open(&dir, "BASE");
+        let hb = basic(&base);
+        let before = marker_style_settings(&base, hb).unwrap();
+        assert_eq!(before.marker.size, 0.1);
+        let stage = open(&dir, "MARK");
+        let hs = basic(&stage);
+        assert_eq!(marker_style_settings(&stage, hs).unwrap().marker.size, 0.03);
+        let base_rec = record(&base, hb);
+        let app = record(&stage, hs);
+        let mut doc = open(&dir, "BASE");
+        doc.version = DxfVersion::AC1032;
+        let h = basic(&doc);
+        let mut settings = marker_style_settings(&doc, h).unwrap();
+        settings.marker.size = 0.03;
+        set_marker_style_settings(&mut doc, h, &settings, "u", 1.8e9).unwrap();
+        let ours = record(&doc, h);
+        assert_eq!(ours.1, app.1, "references");
+        // The last modifier (key 04001010) is the writer's own value; the
+        // application's typed edit carries its stored modifier.
+        let (data, start, end) = object(&base, hb).unwrap().main_stream().unwrap();
+        let keys = spans(data, start, end).unwrap().keys;
+        let modifier = text_index(&keys, 0x0400_1010).expect("the record carries the modifier text");
+        assert_eq!(ours.2[modifier], "u", "the writer's own modifier");
+        assert_eq!(app.2[modifier], base_rec.2[modifier], "the application carries its modifier");
+        for (i, (a, b)) in ours.2.iter().zip(app.2.iter()).enumerate() {
+            if i != modifier {
+                assert_eq!(a, b, "text {i}");
+            }
+        }
+        let app_runs = runs(&base_rec.0, &app.0);
+        let our_runs = runs(&base_rec.0, &ours.0);
+        let o = object(&base, hb).unwrap();
+        let (data, start, end) = o.main_stream().unwrap();
+        let (_, fs, _) = fields_of(o).unwrap();
+        let windows: Vec<(usize, usize)> = spans(data, start, end)
+            .unwrap()
+            .keys
+            .iter()
+            .filter(|k| k.0 >> 24 == 0x16)
+            .map(|k| (k.2.saturating_sub(fs), k.3.saturating_sub(fs)))
+            .collect();
+        let timed = |r: &(usize, usize)| windows.iter().any(|(a, b)| r.0 >= *a && r.1 <= *b);
+        for r in &app_runs {
+            assert!(our_runs.contains(r), "the application's run {r:?} is not among ours {our_runs:?}");
+            assert!(!timed(r), "the application's run {r:?} sits in a stamp word");
+            for i in r.0..r.1 {
+                assert_eq!(ours.0[i], app.0[i], "run {r:?} bit {i}");
+            }
+        }
+        for r in &our_runs {
+            assert!(app_runs.contains(r) || timed(r), "our run {r:?} is neither the application's edit nor a stamp");
+        }
+        // The written file re-opens with the written value.
+        let path = std::env::temp_dir().join(format!("markerstyle-roundtrip-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(marker_style_settings(&back, h).unwrap().marker.size, 0.03);
+    }
+}
