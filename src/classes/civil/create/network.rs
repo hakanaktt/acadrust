@@ -2147,7 +2147,7 @@ mod tests {
         );
         let a = arch_entity(&doc, s1).unwrap();
         let (data, start, end) = a.main_stream().unwrap();
-        let slots = crate::classes::civil::structure_slots(&data, start, end).unwrap();
+        let slots = crate::classes::civil::structure_slots(data, start, end).unwrap();
         for (i, arc) in outline_slots(&data, start, &slots, end)
             .unwrap()
             .iter()
@@ -2615,7 +2615,7 @@ mod tests {
         let rim = |doc: &CadDocument, want: f64| {
             let a = part(doc, 0xEEC);
             let (data, start, end) = a.main_stream().unwrap();
-            let slots = crate::classes::civil::structure_slots(&data, start, end).unwrap();
+            let slots = crate::classes::civil::structure_slots(data, start, end).unwrap();
             let at = crate::classes::civil::bd_at_span(data, slots.insertion[2]).unwrap();
             assert!((at - want).abs() < 1e-9, "rim {at} != {want}");
         };
@@ -2644,7 +2644,7 @@ mod tests {
         let s6 = open("pn3b_stage6_rim2.dwg");
         let a6 = part(&s6, 0xEEC);
         let (data, start, end) = a6.main_stream().unwrap();
-        let slots = crate::classes::civil::structure_slots(&data, start, end).unwrap();
+        let slots = crate::classes::civil::structure_slots(data, start, end).unwrap();
         let x = crate::classes::civil::bd_at_span(data, slots.insertion[0]).unwrap();
         let y = crate::classes::civil::bd_at_span(data, slots.insertion[1]).unwrap();
         let mut doc = s6;
@@ -2783,6 +2783,10 @@ mod tests {
         assert_eq!(value(&fields1, "SBSH"), 37.0);
         assert_eq!(value(&fields1, "SBSW"), 6.0);
         assert_eq!(value(&fields1, "SHBTh"), 6.0);
+        assert_eq!(value(&fields0, "SHBW"), 44.0);
+        assert_eq!(value(&fields0, "SBSL"), 44.0);
+        assert_eq!(value(&fields0, "LenA2"), 44.0);
+        assert_eq!(value(&fields0, "SBSH"), 37.0);
 
         // The same size again writes nothing.
         let edited = snapshot(&doc, s);
@@ -2877,7 +2881,7 @@ mod tests {
             let doc = open(name);
             let a = part(&doc, 0x1007);
             let (data, start, end) = a.main_stream().unwrap();
-            crate::classes::civil::structure_slots(&data, start, end).unwrap();
+            crate::classes::civil::structure_slots(data, start, end).unwrap();
             let mut copy = doc.clone();
             let record: Vec<bool> = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
             super::write_part_bits(&mut copy, Handle::new(0x1007), &record).unwrap();
@@ -2894,8 +2898,6 @@ mod tests {
         let a = part(&doc, 0x1007);
         let (data, start, end) = a.main_stream().unwrap();
         let base_bits: Vec<bool> = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
-        let base_refs = a.typed_handles();
-        let base_texts = a.decode().strings;
         set_structure_part_size(&mut doc, Handle::new(0x1007), "Concrete Rectangular Headwall", &[("SHBW", 56.0), ("SBSH", 37.0)]).unwrap();
         let got = part(&doc, 0x1007);
         let want = part(&open("st1.dwg"), 0x1007);
@@ -2967,6 +2969,5 @@ mod tests {
         assert_eq!(mine.1, theirs.1, "the part name");
         assert_eq!(mine.2, theirs.2, "the size name");
         assert_eq!(mine.3, theirs.3, "the part description");
-        let _ = (base_refs, base_texts);
     }
 }
