@@ -5693,22 +5693,26 @@ fn surface_extent(surface: &super::scene::CurvedSurface) -> (Vector3, Vector3) {
     (center - reach, center + reach)
 }
 
-/// Box of a glyph run, with the same generous width estimate as the clip
-/// test of glyph runs.
+/// A box generously holding a run of text, whichever way it is aligned from
+/// its anchor. Too big only costs a clip that cuts nothing; too small loses
+/// text that shows.
+fn glyph_box(glyph: &super::scene::GlyphRun) -> [Vector3; 4] {
+    let width = glyph.height
+        * glyph.width_factor.abs().max(0.1)
+        * glyph.text.chars().count().max(1) as f64
+        * 1.2;
+    [(-width, -1.5), (width, -1.5), (width, 1.5), (-width, 1.5)]
+        .map(|(x, y)| glyph.anchor + glyph.axis_x * x + glyph.axis_y * (y * glyph.height))
+}
+
+/// The extents of [`glyph_box`].
 fn glyph_extent(glyph: &super::scene::GlyphRun) -> Option<(Vector3, Vector3)> {
-    let width =
-        glyph.height * glyph.width_factor.abs() * glyph.text.chars().count().max(1) as f64 * 0.6;
-    let corners = [
-        glyph.anchor,
-        glyph.anchor + glyph.axis_x * width,
-        glyph.anchor + glyph.axis_x * width + glyph.axis_y * glyph.height,
-        glyph.anchor + glyph.axis_y * glyph.height,
-    ];
+    let corners = glyph_box(glyph);
     let mut min = corners[0];
     let mut max = corners[0];
     for c in corners {
-        min = Vector3::new(min.x.min(c.x), min.y.min(c.y), min.z.min(c.z));
-        max = Vector3::new(max.x.max(c.x), max.y.max(c.y), max.z.max(c.z));
+        min = component_min(min, c);
+        max = component_max(max, c);
     }
     Some((min, max))
 }
@@ -6370,20 +6374,7 @@ fn clip_recent_geometry(
     }
     let glyphs = scene.glyphs.split_off(glyph_from.min(scene.glyphs.len()));
     scene.glyphs.extend(glyphs.into_iter().filter(|glyph| {
-        let width = glyph.height
-            * glyph.width_factor.abs()
-            * glyph.text.chars().count().max(1) as f64
-            * 0.6;
-        let corners = [
-            glyph.anchor,
-            glyph.anchor + glyph.axis_x * width,
-            glyph.anchor + glyph.axis_x * width + glyph.axis_y * glyph.height,
-            glyph.anchor + glyph.axis_y * glyph.height,
-        ];
-        corners.iter().any(|point| {
-            super::clip::clip_segment(*point, *point + Vector3::new(1e-3, 0.0, 0.0), polygon)
-                .is_some()
-        })
+        !super::clip::clip_polygon(&glyph_box(glyph), polygon).is_empty()
     }));
 }
 
