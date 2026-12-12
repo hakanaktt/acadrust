@@ -69,7 +69,7 @@ pub use valignment_labels::{add_valignment_curve_label_group, CurveKind, CurveLa
 pub use general_segment_labels::{add_general_segment_label, GeneralSegmentPosition};
 pub use valignment_entity_labels::{add_valignment_entity_label_group, EntityLabelGroup, EntityLabelKind};
 pub use valignment_station_labels::{add_valignment_station_label_group, StationLabelGroup, StationLabelGroupKind};
-pub use corridor::{add_corridor, add_corridor_with, set_corridor_region_stations};
+pub use corridor::{add_corridor, add_corridor_with, set_corridor_region_targets, set_corridor_region_stations};
 pub use intersection::{add_intersection, add_intersection_with, add_intersection_with_curb_returns, IntersectionOffsets, CURB_RETURN_MARGIN, add_intersection_with_curb_return_profiles, CurbReturnProfiles};
 pub use network::{add_pipe, add_pipe_network, add_pipe_of_family, add_structure, add_structure_of_family, connect_pipe, set_network_part_name, network_part_families, add_pipe_of_size, network_pipe_sizes, set_structure_values, StructureValuesUpdate, set_pipe_values, PipeValuesUpdate, set_pipe_slope, PipeSlope, set_pipe_part_size};
 pub use network_structure_sizes::{add_structure_of_size, network_structure_size_fields, StructureSizeChoice};
