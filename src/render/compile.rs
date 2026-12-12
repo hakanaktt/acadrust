@@ -5693,15 +5693,29 @@ fn surface_extent(surface: &super::scene::CurvedSurface) -> (Vector3, Vector3) {
     (center - reach, center + reach)
 }
 
-/// A box generously holding a run of text, whichever way it is aligned from
-/// its anchor. Too big only costs a clip that cuts nothing; too small loses
-/// text that shows.
+/// A box generously holding a run of text, on the side of its anchor that the
+/// justification sends it. A little too long only costs a clip that cuts
+/// nothing; too short loses text that shows.
 fn glyph_box(glyph: &super::scene::GlyphRun) -> [Vector3; 4] {
     let width = glyph.height
         * glyph.width_factor.abs().max(0.1)
         * glyph.text.chars().count().max(1) as f64
         * 1.2;
-    [(-width, -1.5), (width, -1.5), (width, 1.5), (-width, 1.5)]
+    let (mut from, mut to) = match glyph.horizontal {
+        // Centre and middle.
+        1 | 4 => (-width / 2.0, width / 2.0),
+        // Right.
+        2 => (-width, 0.0),
+        // Left, and aligned and fit, which start at their anchor.
+        _ => (0.0, width),
+    };
+    if glyph.backward {
+        (from, to) = (-to, -from);
+    }
+    // Room for overhanging and slanted letters.
+    let spare = glyph.height * (0.2 + glyph.oblique.tan().abs().min(2.0));
+    let (from, to) = (from - spare, to + spare);
+    [(from, -1.5), (to, -1.5), (to, 1.5), (from, 1.5)]
         .map(|(x, y)| glyph.anchor + glyph.axis_x * x + glyph.axis_y * (y * glyph.height))
 }
 
