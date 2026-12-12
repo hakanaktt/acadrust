@@ -372,7 +372,19 @@ added): AUDIT 0; the API lists the five copies with the written values.
 
 Writing: `add_label_style` copies a label style of the drawing and its
 components with the settings and text component values given;
-`add_point_label_style` does so from the default point label style. A
+`add_point_label_style` does so from the default point label style;
+`add_new_label_style(doc, kind, name, edit)` writes a style of a kind
+without a source: the record the application's typed label style
+collections `Add(name)` writes for the kind (parcel line, parcel curve,
+parcel area, point, alignment major station; the application's records
+captured 2026-12-12, stages A/B/D of the labelempty round — style and
+component records equal across the three stages, ids 0x80001406..0a
+shared by all kinds). The kind's collection must exist under the label
+node (every application-saved drawing carries it; the first-style
+collection creation itself, stage D, is a separate named capture). The
+defaults are the application's metric forms; the captured records'
+label property codes and unit-scaled offsets follow the application's
+state and are set through `edit`. A
 copy is a new text id in the source's collection with its name; its
 records equal the source's apart from the head and the changed fields
 (an application copy of "Standard" is the same, L03). The copy leaves out
