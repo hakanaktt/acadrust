@@ -2,8 +2,8 @@
 //! when `skip_non_plot_layers` asks for the drawing as it plots.
 #![cfg(feature = "render")]
 
-use acadrust::entities::{EntityType, Insert, Line};
-use acadrust::render::{compile, CompileOptions};
+use acadrust::entities::{EntityType, Insert, Line, Viewport};
+use acadrust::render::{compile, CompileOptions, DisplaySpace};
 use acadrust::tables::{BlockRecord, Layer};
 use acadrust::types::Vector3;
 use acadrust::{CadDocument, TableEntry};
@@ -52,4 +52,66 @@ fn skip_non_plot_layers_leaves_them_out() {
     assert_eq!(layers, ["Plain"]);
     assert_eq!(scene.skipped.len(), 3);
     assert!(scene.skipped.iter().all(|s| s.reason.ends_with("is not plotted")));
+}
+
+/// Layout1 with one viewport on `viewport_layer`, looking at a model line on
+/// each of "Plain" and "NoPlot".
+fn sheet(viewport_layer: &str) -> CadDocument {
+    let mut doc = CadDocument::new();
+    let mut no_plot = Layer::new("NoPlot");
+    no_plot.is_plottable = false;
+    doc.layers.add(no_plot).unwrap();
+    doc.layers.add(Layer::new("Defpoints")).unwrap();
+    doc.layers.add(Layer::new("Plain")).unwrap();
+    for layer in ["Plain", "NoPlot"] {
+        doc.add_entity(line_on(layer)).unwrap();
+    }
+    let mut viewport = Viewport::new();
+    viewport.id = 2;
+    viewport.common.layer = viewport_layer.to_string();
+    viewport.center = Vector3::new(100.0, 100.0, 0.0);
+    viewport.width = 50.0;
+    viewport.height = 50.0;
+    viewport.view_target = Vector3::ZERO;
+    viewport.view_direction = Vector3::UNIT_Z;
+    viewport.view_center = Vector3::ZERO;
+    viewport.view_height = 25.0;
+    viewport.twist_angle = 0.0;
+    doc.add_entity_to_layout(EntityType::Viewport(Box::new(viewport)), "Layout1")
+        .unwrap();
+    doc
+}
+
+/// Layers of the strokes of Layout1 as it plots, with the viewport's own
+/// frame reported under the viewport's layer.
+fn plotted(doc: &CadDocument) -> Vec<String> {
+    let options = CompileOptions {
+        space: DisplaySpace::Layout("Layout1".to_string()),
+        skip_non_plot_layers: true,
+        ..CompileOptions::default()
+    };
+    let mut layers: Vec<String> = compile(doc, &options)
+        .strokes
+        .iter()
+        .map(|s| s.style.layer.clone())
+        .collect();
+    layers.sort();
+    layers
+}
+
+#[test]
+fn a_viewport_on_a_plotted_layer_shows_its_view_and_frame() {
+    assert_eq!(plotted(&sheet("Plain")), ["Plain", "Plain"]);
+}
+
+// A viewport on a layer set not to plot still plots what it shows: only its
+// frame is left out. This is how drawings hide viewport frames.
+#[test]
+fn a_viewport_on_a_non_plot_layer_still_plots_its_view() {
+    assert_eq!(plotted(&sheet("NoPlot")), ["Plain"]);
+}
+
+#[test]
+fn a_viewport_on_defpoints_still_plots_its_view() {
+    assert_eq!(plotted(&sheet("Defpoints")), ["Plain"]);
 }
