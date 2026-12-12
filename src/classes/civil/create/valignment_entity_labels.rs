@@ -280,6 +280,57 @@ fn object(doc: &CadDocument, handle: Handle) -> bool {
     doc.objects.contains_key(&handle)
 }
 
+/// Edits an EXISTING profile line or PVI label group's default dimension
+/// anchor value in place, the application's typed Properties edit
+/// (`ProfileLabelGroup.DefaultDimensionAnchorValue`, Civil 3D 2027,
+/// captured 2026-12-12 on a scratch copy of the tutorial corpus's
+/// Assembly-2a.dwg and saved by the application itself: the line group's
+/// anchor value 0.125 → 0.25 — the capture's whole class-body delta is
+/// ONE bit, the value's own; every other bit, reference and text is
+/// carried, and the app-saved stage's record re-encodes exactly from its
+/// decoded fields, so a record qualified by the round pin and re-encoded
+/// with the new value IS the application's edited form where the value's
+/// bit width is stable, and everywhere else the reader reads back what
+/// the writer writes).
+///
+/// Accepts a handle to either class (`AECC_VALIGNMENT_LINE_LABEL_GROUP`
+/// or `AECC_VALIGNMENT_PVI_LABEL_GROUP`; the capture's pair is a line
+/// group — the PVI record shares the form, and the writer qualifies
+/// either record bit for bit before anything is written). The record is
+/// qualified first: it must decode by the shared grammar AND re-encode
+/// bit for bit, then it is re-put with the new anchor value in its
+/// settings; a failure propagates and nothing is written.
+///
+/// Refuses a handle that is not one of the two classes, a record that
+/// does not decode or does not re-encode, and a non-finite value. Not
+/// claimed: the anchor OPTION (`DefaultDimensionAnchorOption`, no
+/// application-saved edit of it exists) and the other settings — the
+/// capture's edit moves the value alone.
+pub fn set_valignment_entity_label_group_anchor(doc: &mut CadDocument, group: Handle, value: f64) -> Result<(), DxfError> {
+    if !value.is_finite() {
+        return Err(invalid("a dimension anchor value is a finite number"));
+    }
+    let refused = || invalid("not a profile line or PVI label group this crate writes");
+    let a = super::network::arch_entity(doc, group)
+        .filter(|a| a.dxf_name == EntityLabelKind::Line.dxf() || a.dxf_name == EntityLabelKind::Pvi.dxf())
+        .ok_or_else(refused)?;
+    let (data, start, end) = a.main_stream().ok_or_else(refused)?;
+    let mut record = crate::classes::civil::labels::record_full(data, start, end).ok_or_else(refused)?;
+    let bits: Vec<bool> = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
+    let out = record.encoded();
+    if out.len() * 8 < end - start || (0..end - start).any(|i| out[i / 8] >> (7 - i % 8) & 1 != bits[i] as u8) {
+        return Err(invalid("the label group's record does not re-encode as this crate writes it"));
+    }
+    record.settings.doubles[0] = value;
+    let dxf = a.dxf_name.clone();
+    let common = doc.get_entity(group).ok_or_else(refused)?.common().clone();
+    let refs: Vec<Ref> = a.typed_handles().into_iter().map(super::network::typed).collect();
+    let strings = a.decode().strings;
+    put_entity(doc, &dxf, common, |w| crate::classes::civil::labels::write_record(w, &record), Body { refs, strings })?;
+    Ok(())
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -654,5 +705,103 @@ mod tests {
             overrides: vec![crate::classes::civil::labels::LabelOverride { blocks: Vec::new() }],
         });
         add_valignment_entity_label_group(&mut doc, prof, style, view, None, &overridden).unwrap_err();
+    }
+
+    /// The application's own anchor-value edit, captured against Civil 3D
+    /// 2027 (2026-12-12, a scratch copy of Assembly-2a.dwg under
+    /// C:\\Temp\\plabels, saved by the application itself): the writer's
+    /// one-setting update of the baseline stage equals the application's
+    /// edited stage's class body bit for bit, and the reader reads the
+    /// edited value back. Runs under `PLABELS_CAP_DIR` (no capture byte
+    /// ships in the tree).
+    #[test]
+    fn the_anchor_update_equals_the_application_edited_record() {
+        let Some(dir) = std::env::var_os("PLABELS_CAP_DIR") else {
+            println!("PLABELS_CAP_DIR not set — nothing to compare");
+            return;
+        };
+        let stage = |name: &str| -> (crate::types::Handle, crate::classes::arch::ArchEntityData) {
+            let doc = DwgReader::from_file(std::path::Path::new(&dir).join(name)).unwrap().read().unwrap();
+            let found = doc.entities().find_map(|e| match e {
+                crate::entities::EntityType::Extended(x) => match &x.data {
+                    crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_VALIGNMENT_LINE_LABEL_GROUP" => {
+                        Some((x.common.handle, a.clone()))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            });
+            found.expect("the stage carries the line label group")
+        };
+        let (base_handle, base) = stage("PL_BASE.dwg");
+        let (edit_handle, edit) = stage("PL_ANCHOR.dwg");
+        assert_eq!(base_handle, edit_handle, "the stages carry the group at the same handle");
+        let base_record = base.label_group_record().expect("the baseline decodes");
+        let edit_record = edit.label_group_record().expect("the edited stage decodes");
+        assert_eq!(base_record.settings.doubles[0], 0.125);
+        assert_eq!(edit_record.settings.doubles[0], 0.25);
+        // The application's edit changed the anchor value alone (the rest
+        // of the decoded record, and the class body, carried — the bit
+        // delta is one bit, the value's own sign-of-exponent bit).
+        let mut expected = base_record.clone();
+        expected.settings.doubles[0] = 0.25;
+        assert_eq!(expected, edit_record, "the app's edit moved the anchor value alone");
+        // The writer's one-setting update of the baseline equals the
+        // application's edited record bit for bit.
+        let mut doc = DwgReader::from_file(std::path::Path::new(&dir).join("PL_BASE.dwg")).unwrap().read().unwrap();
+        set_valignment_entity_label_group_anchor(&mut doc, base_handle, 0.25).expect("the update writes");
+        let path = std::env::temp_dir().join(format!("pl_anchor_update_{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let written = back
+            .entities()
+            .find_map(|e| match e {
+                crate::entities::EntityType::Extended(x) => match &x.data {
+                    crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_VALIGNMENT_LINE_LABEL_GROUP" => Some(a.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("the updated group is missing");
+        // Bit for bit against the application's edited class body.
+        let (rec, bstart, bend) = written.label_group_record_at().expect("the written group decodes");
+        assert_eq!(rec, edit_record, "the written record differs from the application's edited record");
+        let raw = written.raw_dwg_data.as_deref().expect("raw record");
+        let eraw = edit.raw_dwg_data.as_deref().expect("raw record");
+        let (_, estart, eend) = edit.label_group_record_at().expect("the edited stage decodes");
+        let nbits = bend - bstart;
+        assert_eq!(nbits, eend - estart, "the written body's length");
+        for i in 0..nbits {
+            let got = (raw[(bstart + i) / 8] >> (7 - ((bstart + i) % 8))) & 1;
+            let want = (eraw[(estart + i) / 8] >> (7 - ((estart + i) % 8))) & 1;
+            assert_eq!(got, want, "bit {i}");
+        }
+    }
+
+    /// The update writer on the crate's own created form: the anchor
+    /// value reads back as written and survives a file round trip; the
+    /// refusals name what is out of form.
+    #[test]
+    fn the_anchor_update_reads_back_and_refuses_out_of_form() {
+        let (mut doc, prof, style, view) = stage();
+        let line = EntityLabelGroup::new(EntityLabelKind::Line);
+        let h = add_valignment_entity_label_group(&mut doc, prof, style, view, None, &line).unwrap();
+        assert_eq!(entity(&doc, h).label_group_record().unwrap().settings.doubles[0], 0.125);
+        set_valignment_entity_label_group_anchor(&mut doc, h, 0.25).unwrap();
+        let record = entity(&doc, h).label_group_record().unwrap();
+        assert_eq!(record.settings.doubles[0], 0.25);
+        // The rest of the record carried.
+        assert_eq!(record.settings.doubles[1..], [0.0, 1.0 / 12.0, 1.0 / 6.0]);
+        assert_eq!(record.settings.words, (69, 1));
+        let back = roundtrip(&doc, "anchor");
+        let record = entity(&back, h).label_group_record().unwrap();
+        assert_eq!(record.settings.doubles[0], 0.25);
+        // Refusals: a non-finite value, a handle that is not one of the
+        // two classes.
+        let al = crate::classes::civil::add_alignment(&mut doc, "AL-A", &[Vector2::new(0.0, 0.0), Vector2::new(600.0, 0.0)], None).unwrap();
+        set_valignment_entity_label_group_anchor(&mut doc, h, f64::NAN).unwrap_err();
+        set_valignment_entity_label_group_anchor(&mut doc, al, 0.25).unwrap_err();
+        set_valignment_entity_label_group_anchor(&mut doc, style, 0.25).unwrap_err();
     }
 }
