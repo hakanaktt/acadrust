@@ -11,14 +11,14 @@ use acadrust::types::Vector3;
 use acadrust::CadDocument;
 
 /// The end points of every stroke of a table at (100, 100) whose block holds
-/// one diagonal line from its origin to (20, -10).
-fn stroke_ends(direction: Vector3) -> Vec<((f64, f64), (f64, f64))> {
+/// one line from its origin to `end`.
+fn stroke_ends(direction: Vector3, end: (f64, f64)) -> Vec<((f64, f64), (f64, f64))> {
     let mut doc = CadDocument::new();
     let mut record = BlockRecord::new("*T1");
     record.handle = doc.allocate_handle();
     let block = record.handle;
     doc.block_records.add(record).unwrap();
-    let mut line = Line::from_coords(0.0, 0.0, 0.0, 20.0, -10.0, 0.0);
+    let mut line = Line::from_coords(0.0, 0.0, 0.0, end.0, end.1, 0.0);
     line.common.owner_handle = block;
     doc.add_entity(EntityType::Line(line)).unwrap();
 
@@ -40,10 +40,12 @@ fn stroke_ends(direction: Vector3) -> Vec<((f64, f64), (f64, f64))> {
 
 #[test]
 fn a_table_draws_the_picture_in_its_block() {
-    assert_eq!(stroke_ends(Vector3::new(1.0, 0.0, 0.0)), vec![((100.0, 100.0), (120.0, 90.0))]);
+    assert_eq!(stroke_ends(Vector3::new(1.0, 0.0, 0.0), (20.0, -10.0)), vec![((100.0, 100.0), (120.0, 90.0))]);
 }
 
+/// A turned table's block is saved already turned (BricsCAD V27: a table
+/// turned 90° stores its lines along +Y), so it is not turned again.
 #[test]
-fn a_turned_table_turns_its_picture() {
-    assert_eq!(stroke_ends(Vector3::new(0.0, 1.0, 0.0)), vec![((100.0, 100.0), (110.0, 120.0))]);
+fn a_turned_table_draws_its_turned_picture_once() {
+    assert_eq!(stroke_ends(Vector3::new(0.0, 1.0, 0.0), (10.0, 20.0)), vec![((100.0, 100.0), (110.0, 120.0))]);
 }
