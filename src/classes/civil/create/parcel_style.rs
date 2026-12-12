@@ -128,7 +128,12 @@ enum Piece {
 
 /// Writes `settings` to the parcel style `style` (the components it
 /// names: as many, in the same lists, as the style has), the last
-/// modifier `user` at `now` (UTC seconds since 1970).
+/// modifier `user` at `now` (UTC seconds since 1970). Proven against
+/// application-saved single edits (Civil 3D 2027: the fill distance,
+/// observe fill, name template, a plan component's color and a hatch
+/// scale, each the application's own typed edit saved by the
+/// application) — the edit's bits are the application's, the record's
+/// other contents stand.
 pub fn set_parcel_style_settings(doc: &mut CadDocument, style: Handle, settings: &ParcelStyleSettings, user: &str, now: f64) -> Result<(), DxfError> {
     if object(doc, style).map(|o| o.dxf_name.as_str()) != Some("AECC_PARCEL_STYLE") {
         return Err(invalid("not a parcel style this crate writes"));
@@ -471,5 +476,188 @@ mod marker_tests {
         st.lists[0][0].visible = false;
         set_marker_style_settings(&mut doc, new, &st, "u", 1.8e9).unwrap();
         assert_eq!(marker_style_settings(&doc, new).unwrap(), st);
+    }
+}
+
+#[cfg(test)]
+mod capture_tests {
+    //! The captured application stages (Civil 3D 2027, 2026-12-12: single
+    //! typed edits of the parcel style "Phase 1" on scratch copies of the
+    //! tutorial corpus's Labels-Parcels.dwg, each saved by the
+    //! application; see the lane's CAPTURE.md). The drawings stay on the
+    //! capture host: no capture byte ships in the tree, the tests return
+    //! without `PARCELSTYLE_CAP_DIR`.
+
+    use super::*;
+    use crate::classes::civil::parcel_style_info;
+    use crate::io::dwg::{DwgReader, DwgWriter};
+    use crate::objects::ObjectType;
+    use crate::types::DxfVersion;
+    use std::path::Path;
+
+    const USER: &str = "u";
+
+    fn open(dir: &Path, name: &str) -> CadDocument {
+        DwgReader::from_file(dir.join(format!("{name}.dwg"))).unwrap().read().unwrap()
+    }
+
+    fn phase_one(doc: &CadDocument) -> Handle {
+        doc.objects
+            .iter()
+            .find_map(|(h, o)| match o {
+                ObjectType::Arch(a) if a.dxf_name == "AECC_PARCEL_STYLE" && a.decode().strings.first().map(String::as_str) == Some("Phase 1") => Some(*h),
+                _ => None,
+            })
+            .expect("the capture holds the parcel style Phase 1")
+    }
+
+    /// The style record: its field bits, its references (kind, handle)
+    /// and its texts.
+    fn record(doc: &CadDocument, style: Handle) -> (Vec<bool>, Vec<(u8, u64)>, Vec<String>) {
+        let o = object(doc, style).unwrap();
+        let (data, start, end) = o.main_stream().unwrap();
+        let (_, fs, fe) = fields_of(o).unwrap();
+        let bits: Vec<bool> = (fs..fe).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
+        let refs: Vec<(u8, u64)> = refs_of(o).unwrap().iter().map(|r| (r.0 as u8, r.1)).collect();
+        (bits, refs, o.decode().strings)
+    }
+
+    /// The runs of bits two records differ in.
+    fn runs(a: &[bool], b: &[bool]) -> Vec<(usize, usize)> {
+        let mut runs = Vec::new();
+        for (i, (x, y)) in a.iter().zip(b.iter()).enumerate() {
+            if x != y {
+                match runs.last_mut() {
+                    Some((_, e)) if *e == i => *e = i + 1,
+                    _ => runs.push((i, i + 1)),
+                }
+            }
+        }
+        runs
+    }
+
+    /// The modified/created stamp words of a style record (their field
+    /// spans, in field coordinates).
+    fn stamps(doc: &CadDocument, style: Handle) -> Vec<(usize, usize)> {
+        let o = object(doc, style).unwrap();
+        let (data, start, end) = o.main_stream().unwrap();
+        let (_, fs, _) = fields_of(o).unwrap();
+        spans(data, start, end)
+            .unwrap()
+            .keys
+            .iter()
+            .filter(|k| k.0 >> 24 == 0x16)
+            .map(|k| (k.2.saturating_sub(fs), k.3.saturating_sub(fs)))
+            .collect()
+    }
+
+    fn dir() -> std::path::PathBuf {
+        std::env::var_os("PARCELSTYLE_CAP_DIR").map(std::path::PathBuf::from).expect("PARCELSTYLE_CAP_DIR names the capture directory")
+    }
+
+    /// Every stage decodes, and the reader reads the value the
+    /// application's typed edit set (and nothing else of the settings).
+    #[test]
+    fn parcelstyle_the_captured_stages_read_back() {
+        let dir = dir();
+        for stage in ["FILL", "OBSERVE", "TEMPLATE", "DISP", "HATCH"] {
+            let doc = open(&dir, stage);
+            let h = phase_one(&doc);
+            let after = parcel_style_settings(&doc, h).unwrap();
+            match stage {
+                "FILL" => assert_eq!(after.fill_distance, 7.5),
+                "OBSERVE" => assert!(after.observe_fill),
+                "TEMPLATE" => assert_eq!(after.name_template, "ZZ <[16809985]> "),
+                "DISP" => assert_eq!(after.lists[0][0].0.color, Color::from_index(30)),
+                _ => assert_eq!(after.lists.iter().flatten().find(|(_, h)| h.is_some()).unwrap().1.as_ref().unwrap().scale, 2.0),
+            }
+            // The information (name, description, stamps) stands.
+            assert_eq!(parcel_style_info(&doc, h).unwrap().name, "Phase 1");
+        }
+    }
+
+    /// The writer's one-edit update of the application's baseline equals
+    /// the application's edited record where the edit lives: the same
+    /// changed bit runs with the same values, every other bit, reference
+    /// and text carried. The style's stamp words and its last-modifier
+    /// text are the writer's own values (the application's typed edit
+    /// leaves its stamps and carries its stored modifier).
+    #[test]
+    fn parcelstyle_the_writer_edit_matches_the_application_edit() {
+        let dir = dir();
+        let base = open(&dir, "BASE");
+        let hb = phase_one(&base);
+        let base_bits = record(&base, hb).0;
+        let base_strings = record(&base, hb).2;
+        let windows = stamps(&base, hb);
+        // The last-modifier text (key 04001010) among the record's texts.
+        let (data, start, end) = object(&base, hb).unwrap().main_stream().unwrap();
+        let keys = spans(data, start, end).unwrap().keys;
+        let modifier = text_index(&keys, 0x0400_1010).expect("the record carries the modifier text");
+        for stage in ["FILL", "OBSERVE", "TEMPLATE", "DISP", "HATCH"] {
+            let mut doc = open(&dir, "BASE");
+            doc.version = DxfVersion::AC1032;
+            let h = phase_one(&doc);
+            let mut settings = parcel_style_settings(&doc, h).unwrap();
+            match stage {
+                "FILL" => settings.fill_distance = 7.5,
+                "OBSERVE" => settings.observe_fill = true,
+                "TEMPLATE" => settings.name_template = "ZZ <[16809985]> ".into(),
+                "DISP" => settings.lists[0][0].0.color = Color::from_index(30),
+                _ => {
+                    let (_, hatch) = settings.lists.iter_mut().flatten().find(|(_, h)| h.is_some()).unwrap();
+                    hatch.as_mut().unwrap().scale = 2.0;
+                }
+            }
+            set_parcel_style_settings(&mut doc, h, &settings, USER, 1.8e9).unwrap();
+            let stage_doc = open(&dir, stage);
+            let hs = phase_one(&stage_doc);
+            let ours = record(&doc, h);
+            let app = record(&stage_doc, hs);
+            assert_eq!(ours.1, app.1, "{stage}: references");
+            // Texts: the last modifier is the writer's own value.
+            assert_eq!(ours.2[modifier], USER, "{stage}: the writer's own modifier");
+            assert_eq!(app.2[modifier], base_strings[modifier], "{stage}: the application carries its modifier");
+            for (i, (a, b)) in ours.2.iter().zip(app.2.iter()).enumerate() {
+                if i != modifier {
+                    assert_eq!(a, b, "{stage}: text {i}");
+                }
+            }
+            // Bits: the application's changed runs, with the same values,
+            // and nothing beside them but the stamp word the writer
+            // re-times.
+            let app_runs = runs(&base_bits, &app.0);
+            let our_runs = runs(&base_bits, &ours.0);
+            let timed = |r: &(usize, usize)| windows.iter().any(|(a, b)| r.0 >= *a && r.1 <= *b);
+            for r in &app_runs {
+                assert!(our_runs.contains(r), "{stage}: the application's run {r:?} is not among ours {our_runs:?}");
+                assert!(!timed(r), "{stage}: the application's run {r:?} sits in a stamp word");
+                for i in r.0..r.1 {
+                    assert_eq!(ours.0[i], app.0[i], "{stage}: run {r:?} bit {i}");
+                }
+            }
+            for r in &our_runs {
+                assert!(app_runs.contains(r) || timed(r), "{stage}: our run {r:?} is neither the application's edit nor a stamp");
+            }
+        }
+    }
+
+    /// The written file re-opens with the written values.
+    #[test]
+    fn parcelstyle_the_written_edit_survives_a_file_roundtrip() {
+        let dir = dir();
+        let mut doc = open(&dir, "BASE");
+        doc.version = DxfVersion::AC1032;
+        let h = phase_one(&doc);
+        let mut settings = parcel_style_settings(&doc, h).unwrap();
+        settings.fill_distance = 7.5;
+        set_parcel_style_settings(&mut doc, h, &settings, USER, 1.8e9).unwrap();
+        let path = std::env::temp_dir().join(format!("parcelstyle-roundtrip-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let after = parcel_style_settings(&back, h).unwrap();
+        assert_eq!(after.fill_distance, 7.5);
+        assert_eq!(after.name_template, settings.name_template);
     }
 }
