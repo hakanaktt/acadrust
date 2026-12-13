@@ -392,6 +392,12 @@ pub struct GeneralSegmentFigureAttached {
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct GeneralSegmentNote {
+    /// The scaffold run before the ratio word ([0..269) of the
+    /// post-state body), carried verbatim.
+    pub head: ClassRun,
+    /// The ratio word's run between it and the revision byte
+    /// ([335..416)), carried verbatim.
+    pub mid: ClassRun,
     /// The 0-based segment index plus the fraction of that segment's
     /// arc length the label sits at (the RATIO word) — the same
     /// cached-traverse enumeration the figure-target form proves.
@@ -573,6 +579,8 @@ pub(super) fn general_body(data: &[u8], start: usize, end: usize) -> Option<Gene
         }
         let run = |p: usize, bits: usize| ClassRun { bytes: bit_bytes(data, post + p, bits), bits };
         return Some(GeneralSegmentBody::Note(GeneralSegmentNote {
+            head: run(0, RATIO),
+            mid: run(RATIO + 66, REVISION - RATIO - 66),
             ratio,
             revision: bit_bytes(data, post + REVISION, 8)[0],
             anchors: [bit_f64(data, post + ANCHOR_1 + inserted + 2), bit_f64(data, post + ANCHOR_2 + inserted + 2)],
@@ -623,26 +631,7 @@ pub(super) fn general_body(data: &[u8], start: usize, end: usize) -> Option<Gene
             },
         }));
     }
-    // the note form: the figure-target layout behind an inserted run —
-    // the post-state body 961 + w bits, w one of the corpus's five note
-    // widths (the enumerated classification; a body of another size is
-    // not classified). The run sits between the revision byte and the
-    // anchor doubles; the mapped fields after it resume shifted by w.
-    let inserted = total.checked_sub(FIGURE_ATTACHED_BITS)?;
-    (matches!(inserted, 82 | 84 | 124 | 168 | 210)).then_some(())?;
-    for p in [ANCHOR_1, ANCHOR_2, POINT_X, POINT_Y] {
-        ratio_form_ok(p + inserted).then_some(())?;
-    }
-    let run = |p: usize, bits: usize| ClassRun { bytes: bit_bytes(data, post + p, bits), bits };
-    Some(GeneralSegmentBody::Note(GeneralSegmentNote {
-        ratio,
-        revision: bit_bytes(data, post + REVISION, 8)[0],
-        anchors: [bit_f64(data, post + ANCHOR_1 + inserted + 2), bit_f64(data, post + ANCHOR_2 + inserted + 2)],
-        anchor_point: [bit_f64(data, post + POINT_X + inserted + 2), bit_f64(data, post + POINT_Y + inserted + 2)],
-        body: run(REVISION + 8, ANCHOR_1 + inserted - REVISION - 8),
-        tail: run(POINT_Y + inserted + 66, FIGURE_ATTACHED_BITS - POINT_Y - 66),
-        inserted_bits: inserted,
-    }))
+    None
 }
 
 #[cfg(test)]
@@ -945,6 +934,8 @@ mod tests {
         assert_eq!(note.anchors, [1.0 / 12.0, 1.0 / 6.0]);
         assert_eq!(note.anchor_point, [5407.565317607897, 5190.981543216985]);
         assert_eq!(note.inserted_bits, 84);
+        assert_eq!(note.head.bits, 269);
+        assert_eq!(note.mid.bits, 81);
         assert_eq!(note.body.bits, 99 + 84);
         assert_eq!(note.tail.bits, 174);
         // a body a width outside the note form's five corpus widths is
