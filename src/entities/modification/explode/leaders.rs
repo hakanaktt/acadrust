@@ -63,7 +63,7 @@ pub(super) fn names_arrow_block(handle: Option<Handle>) -> bool {
 
 /// The arrowhead block a leader line uses: its own when it overrides the
 /// entity's, the entity's otherwise.
-pub(super) fn line_arrowhead_handle(ml: &MultiLeader, line: &LeaderLine) -> Option<Handle> {
+pub(crate) fn line_arrowhead_handle(ml: &MultiLeader, line: &LeaderLine) -> Option<Handle> {
     if line
         .override_flags
         .contains(LeaderLinePropertyOverrideFlags::ARROWHEAD)
@@ -75,7 +75,7 @@ pub(super) fn line_arrowhead_handle(ml: &MultiLeader, line: &LeaderLine) -> Opti
 }
 
 /// The arrowhead size a leader line uses, already scaled by the annotation.
-pub(super) fn line_arrowhead_size(ml: &MultiLeader, line: &LeaderLine) -> f64 {
+pub(crate) fn line_arrowhead_size(ml: &MultiLeader, line: &LeaderLine) -> f64 {
     if line
         .override_flags
         .contains(LeaderLinePropertyOverrideFlags::ARROWHEAD_SIZE)
@@ -89,7 +89,7 @@ pub(super) fn line_arrowhead_size(ml: &MultiLeader, line: &LeaderLine) -> f64 {
 /// A leader line's full path: its own vertices, arrow tip first, then the
 /// root's connection point, where the landing starts. ACAD stores that last
 /// point on the root only, so a straight leader is a single-vertex line.
-pub(super) fn leader_line_path(root: &LeaderRoot, line: &LeaderLine) -> Vec<Vector3> {
+pub(crate) fn leader_line_path(root: &LeaderRoot, line: &LeaderLine) -> Vec<Vector3> {
     let mut path = line.points.clone();
 
     if path
@@ -218,7 +218,7 @@ pub(super) fn leader_line_breaks(
 /// What a leader's lines and arrowheads are drawn with: the leader line
 /// colour and weight (a line's own where it overrides them), not the
 /// entity's. ByBlock leaves the entity's.
-fn leader_common(ml: &MultiLeader, line: Option<&LeaderLine>) -> EntityCommon {
+pub(crate) fn leader_common(ml: &MultiLeader, line: Option<&LeaderLine>) -> EntityCommon {
     let mut common = ml.common.clone();
     let color = line
         .filter(|line| line.override_flags.contains(LeaderLinePropertyOverrideFlags::LINE_COLOR))
