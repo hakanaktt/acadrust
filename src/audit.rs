@@ -154,6 +154,8 @@ pub enum RepairAction {
     RepairBlockOwners { count: usize },
     ClearAttributeDefinitionFlags { count: usize },
     SynchronizeHandleAllocator,
+    /// Block references whose block has no block record were erased.
+    RemoveDanglingInserts { count: usize },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -379,7 +381,17 @@ impl CadDocument {
             report.scanned_records += 1;
             report.scanned_entities += 1;
             add_handle(&mut handles, &mut report, handle, location.clone());
-            audit_entity(entity, location, &mut report);
+            audit_entity(entity, location.clone(), &mut report);
+            if self.is_dangling_insert(entity) {
+                report.issue(
+                    AuditIssueCode::DanglingReference,
+                    AuditSeverity::Error,
+                    location,
+                    Some(handle),
+                    "block reference names a block with no block record",
+                    true,
+                );
+            }
             // Attributes and the SEQEND live inside their insert, but other
             // records (extension dictionaries, reactors) still name them.
             if let EntityType::Insert(insert) = entity.as_ref() {
@@ -815,6 +827,13 @@ impl CadDocument {
         report
     }
 
+    /// An insert whose block has no record draws nothing. A reader that meets
+    /// a block handle it cannot resolve leaves a made-up `*U<handle>` name.
+    fn is_dangling_insert(&self, entity: &EntityType) -> bool {
+        matches!(entity, EntityType::Insert(insert)
+            if self.block_records.get(&insert.block_name).is_none())
+    }
+
     fn block_has_attdef(&self, block: &crate::tables::BlockRecord) -> bool {
         block.entity_handles.iter().any(|h| {
             matches!(self.get_entity(*h), Some(EntityType::AttributeDefinition(_)))
@@ -997,6 +1016,26 @@ impl CadDocument {
             actions.push(RepairAction::ReindexEntities {
                 count: self.entity_index.len(),
             });
+        }
+        let dangling: Vec<Handle> = self
+            .entities()
+            .filter(|entity| self.is_dangling_insert(entity))
+            .map(|entity| entity.common().handle)
+            .collect();
+        let mut erased = HashSet::new();
+        for handle in dangling {
+            // A duplicated handle can name another record: only erase the insert.
+            if self.get_entity(handle).is_some_and(|entity| self.is_dangling_insert(entity)) {
+                self.remove_entity(handle);
+                erased.insert(handle);
+            }
+        }
+        if !erased.is_empty() {
+            // `remove_entity` leaves the handle in its block's membership list.
+            for block in self.block_records.iter_mut() {
+                block.entity_handles.retain(|handle| !erased.contains(handle));
+            }
+            actions.push(RepairAction::RemoveDanglingInserts { count: erased.len() });
         }
         if before.count(AuditIssueCode::InvalidHandleSeed) > 0 || !actions.is_empty() {
             self.synchronize_handle_allocator();
