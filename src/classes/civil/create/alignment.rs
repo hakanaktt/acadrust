@@ -2332,9 +2332,6 @@ pub(super) fn anchor_at(elements: &[AlignmentElement], start: f64, kind: i32, id
     })
 }
 
-/// Adds an alignment through `vertices` (fixed lines, no curves) on
-/// `layer` (layer "0" when `None`). A drawing without an alignment style
-/// collection or a node for siteless alignments gets them (`tree.rs`).
 /// Replaces the elements of `alignment` (an alignment this crate writes
 /// again) with the fixed lines through `vertices` and the curve
 /// `curves[j]` at inner vertex `j + 1`, as [`add_alignment_with_curves`]
@@ -2569,6 +2566,9 @@ pub fn remove_alignment(doc: &mut CadDocument, alignment: Handle) -> Result<(), 
     drop_record(doc, alignment, &companions)
 }
 
+/// Adds an alignment through `vertices` (fixed lines, no curves) on
+/// `layer` (layer "0" when `None`). A drawing without an alignment style
+/// collection or a node for siteless alignments gets them (`tree.rs`).
 pub fn add_alignment(doc: &mut CadDocument, name: &str, vertices: &[Vector2], layer: Option<&str>) -> Result<Handle, DxfError> {
     add_alignment_with_curves(doc, name, vertices, &vec![VertexCurve::None; vertices.len().saturating_sub(2)], layer)
 }
