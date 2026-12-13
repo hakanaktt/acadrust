@@ -335,6 +335,32 @@ struct PatternTable {
     index: HashMap<Vec<u64>, u32>,
 }
 
+/// A TEXT justified to its middle or bottom also saves where its baseline
+/// starts (the insertion point), as worked out from the font's own middle and
+/// descenders. Stand it there instead of measuring again, when what is saved
+/// can be a baseline: near the alignment point and not on it.
+fn use_saved_baseline(label: &mut super::text_draw::GlyphLabel<'_>) {
+    const MIDDLE: u8 = 4;
+    if !label.use_alignment
+        || (label.vertical == 0 && label.horizontal != MIDDLE)
+        || label.backward
+        || label.upside_down
+    {
+        return;
+    }
+    let up = Matrix3::rotation_z(label.rotation) * Vector3::UNIT_Y;
+    let saved = label.insertion - label.alignment;
+    let rise = saved.dot(&up);
+    if saved.length() < 1e-9 || rise.abs() > 1.5 * label.height.abs() {
+        return;
+    }
+    label.alignment = label.alignment + up * rise;
+    label.vertical = 0;
+    if label.horizontal == MIDDLE {
+        label.horizontal = 1;
+    }
+}
+
 impl PatternTable {
     fn intern(&mut self, elements: &[f64]) -> u32 {
         let key: Vec<u64> = elements.iter().map(|element| element.to_bits()).collect();
@@ -2038,7 +2064,8 @@ impl Compiler<'_> {
         glyph_transform: &Transform,
         source: EntityRef,
     ) {
-        let effective_label = self.effective_label(label, style_name);
+        let mut effective_label = self.effective_label(label, style_name);
+        use_saved_baseline(&mut effective_label);
         let label = &effective_label;
         if self.doc.header.quick_text_mode {
             let points = world(anchor_transform, super::text_draw::quick_box(label));
