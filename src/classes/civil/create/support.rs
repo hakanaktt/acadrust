@@ -195,6 +195,11 @@ const CLASSES: &[Class] = &[
     // `class_maintenance`).
     Class { dxf: "AECC_POND_STYLE", cpp: "AeccDbPondStyle", module: "AeccStormWaterControl130|Product Desc: Autodesk Civil 3D |Company: Autodesk,Inc. |WEB Address: www.autodesk.com", proxy_flags: 0x400, entity: false },
     Class { dxf: "AECC_DISP_REP_POND", cpp: "AeccDbDispRepPond", module: "AeccStormWaterControl130|Product Desc: Autodesk Civil 3D |Company: Autodesk,Inc. |WEB Address: www.autodesk.com", proxy_flags: 0x0, entity: false },
+    // The catchment family, recorded from the application's own class
+    // table (the user-added catchment round; all three entity classes).
+    Class { dxf: "AECC_CATCHMENT", cpp: "AeccDbCatchmentArea", module: "AeccHydrology130|Product Desc: Autodesk Civil 3D |Company: Autodesk,Inc. |WEB Address: www.autodesk.com", proxy_flags: 0x37d, entity: true },
+    Class { dxf: "AECC_CATCHMENTAREA_LABEL", cpp: "AeccDbCatchmentAreaLabel", module: "AeccHydrology130|Product Desc: Autodesk Civil 3D |Company: Autodesk,Inc. |WEB Address: www.autodesk.com", proxy_flags: 0x37d, entity: true },
+    Class { dxf: "AECC_FLOWPATH_LABEL", cpp: "AeccDbFlowSegmentLabel", module: "AeccHydrology130|Product Desc: Autodesk Civil 3D |Company: Autodesk,Inc. |WEB Address: www.autodesk.com", proxy_flags: 0x37d, entity: true },
 ];
 
 /// The class entry's DWG schema version: the stormwater control classes

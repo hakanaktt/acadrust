@@ -50,6 +50,7 @@ mod site;
 mod right_of_way;
 mod stormwater;
 mod stormwater_context;
+mod catchment_label;
 mod survey_figure;
 mod support;
 mod templates;
@@ -83,6 +84,7 @@ pub use general_segment_labels::{add_general_segment_label, add_general_segment_
 pub use corridor_feature_lines::{add_corridor_feature_line, add_corridor_feature_lines_in_site, CorridorFeatureLineCarry, CorridorFeatureLineEntry, CorridorFeatureLineSite};
 pub use valignment_entity_labels::{add_valignment_entity_label_group, set_valignment_entity_label_group_anchor, EntityLabelGroup, EntityLabelKind};
 pub use plan_prod_label_groups::{add_view_frame_label_group, add_match_line_label_group};
+pub use catchment_label::{add_catchment_area_label, NewCatchmentAreaLabel};
 pub use segment_label_edit::{set_segment_label, remove_segment_label, SegmentLabelUpdate};
 pub use segment_label_style::set_segment_label_line_style;
 pub use valignment_station_labels::{add_valignment_station_label_group, StationLabelGroup, StationLabelGroupKind};
