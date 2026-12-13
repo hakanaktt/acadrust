@@ -28,6 +28,7 @@ mod network_sizes;
 mod network_structure_sizes;
 mod parcel_segment_label;
 mod segment_label_edit;
+mod segment_label_style;
 mod parcel_style;
 mod points;
 mod pressure;
@@ -70,6 +71,7 @@ pub use valignment_labels::{add_valignment_curve_label_group, CurveKind, CurveLa
 pub use general_segment_labels::{add_general_segment_label, GeneralSegmentPosition};
 pub use valignment_entity_labels::{add_valignment_entity_label_group, set_valignment_entity_label_group_anchor, EntityLabelGroup, EntityLabelKind};
 pub use segment_label_edit::{set_segment_label, remove_segment_label, SegmentLabelUpdate};
+pub use segment_label_style::set_segment_label_line_style;
 pub use valignment_station_labels::{add_valignment_station_label_group, StationLabelGroup, StationLabelGroupKind};
 pub use corridor::{add_corridor, add_corridor_with, set_corridor_region_targets, set_corridor_region_stations};
 pub use intersection::{add_intersection, add_intersection_with, add_intersection_with_curb_returns, IntersectionOffsets, CURB_RETURN_MARGIN, add_intersection_with_curb_return_profiles, CurbReturnProfiles};
