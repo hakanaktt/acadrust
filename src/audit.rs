@@ -154,6 +154,8 @@ pub enum RepairAction {
     RepairBlockOwners { count: usize },
     ClearAttributeDefinitionFlags { count: usize },
     SynchronizeHandleAllocator,
+    /// Block references whose block has no block record were erased.
+    RemoveDanglingInserts { count: usize },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -379,7 +381,17 @@ impl CadDocument {
             report.scanned_records += 1;
             report.scanned_entities += 1;
             add_handle(&mut handles, &mut report, handle, location.clone());
-            audit_entity(entity, location, &mut report);
+            audit_entity(entity, location.clone(), &mut report);
+            if self.is_dangling_insert(entity) {
+                report.issue(
+                    AuditIssueCode::DanglingReference,
+                    AuditSeverity::Error,
+                    location,
+                    Some(handle),
+                    "block reference names a block with no block record",
+                    true,
+                );
+            }
             // Attributes and the SEQEND live inside their insert, but other
             // records (extension dictionaries, reactors) still name them.
             if let EntityType::Insert(insert) = entity.as_ref() {
@@ -815,6 +827,13 @@ impl CadDocument {
         report
     }
 
+    /// An insert whose block has no record draws nothing. A reader that meets
+    /// a block handle it cannot resolve leaves a made-up `*U<handle>` name.
+    fn is_dangling_insert(&self, entity: &EntityType) -> bool {
+        matches!(entity, EntityType::Insert(insert)
+            if self.block_records.get(&insert.block_name).is_none())
+    }
+
     fn block_has_attdef(&self, block: &crate::tables::BlockRecord) -> bool {
         block.entity_handles.iter().any(|h| {
             matches!(self.get_entity(*h), Some(EntityType::AttributeDefinition(_)))
@@ -998,6 +1017,26 @@ impl CadDocument {
                 count: self.entity_index.len(),
             });
         }
+        let dangling: Vec<Handle> = self
+            .entities()
+            .filter(|entity| self.is_dangling_insert(entity))
+            .map(|entity| entity.common().handle)
+            .collect();
+        let mut erased = HashSet::new();
+        for handle in dangling {
+            // A duplicated handle can name another record: only erase the insert.
+            if self.get_entity(handle).is_some_and(|entity| self.is_dangling_insert(entity)) {
+                self.remove_entity(handle);
+                erased.insert(handle);
+            }
+        }
+        if !erased.is_empty() {
+            // `remove_entity` leaves the handle in its block's membership list.
+            for block in self.block_records.iter_mut() {
+                block.entity_handles.retain(|handle| !erased.contains(handle));
+            }
+            actions.push(RepairAction::RemoveDanglingInserts { count: erased.len() });
+        }
         if before.count(AuditIssueCode::InvalidHandleSeed) > 0 || !actions.is_empty() {
             self.synchronize_handle_allocator();
             actions.push(RepairAction::SynchronizeHandleAllocator);
@@ -1134,5 +1173,54 @@ mod tests {
         assert!(
             matches!(document.objects.get(&handle), Some(ObjectType::Dictionary(value)) if value.get("Missing") == Some(Handle::new(0xFFFF)))
         );
+    }
+
+    fn block_record(document: &mut CadDocument, name: &str) -> Handle {
+        let handle = document.allocate_handle();
+        let mut record = crate::tables::BlockRecord::new(name);
+        record.handle = handle;
+        document.block_records.add(record).expect("block record");
+        handle
+    }
+
+    fn insert(block: &str, owner: Handle) -> EntityType {
+        let mut insert = crate::entities::Insert::new(block, crate::types::Vector3::new(0.0, 0.0, 0.0));
+        insert.common.owner_handle = owner;
+        EntityType::Insert(insert)
+    }
+
+    #[test]
+    fn insert_of_a_missing_block_is_reported() {
+        let mut document = CadDocument::new();
+        let handle = document.add_entity(insert("NOT_THERE", Handle::NULL)).expect("insert");
+        let report = document.audit();
+        assert!(report.issues.iter().any(|issue| {
+            issue.code == AuditIssueCode::DanglingReference
+                && issue.severity == AuditSeverity::Error
+                && issue.handle == Some(handle)
+        }));
+    }
+
+    #[test]
+    fn insert_of_a_defined_block_audits_clean() {
+        let mut document = CadDocument::new();
+        block_record(&mut document, "PIT");
+        document.add_entity(insert("pit", Handle::NULL)).expect("insert");
+        assert!(document.audit().is_clean(), "{:?}", document.audit().issues);
+    }
+
+    #[test]
+    fn repair_removes_inserts_of_missing_blocks_and_nothing_else() {
+        let mut document = CadDocument::new();
+        let line = document.add_entity(EntityType::Line(Line::new())).expect("line");
+        let in_model = document.add_entity(insert("NOT_THERE", Handle::NULL)).expect("insert");
+        let block = block_record(&mut document, "OUTER");
+        let nested = document.add_entity(insert("*U0", block)).expect("nested insert");
+        let report = document.repair();
+        assert!(report.after.is_clean(), "{:?}", report.after.issues);
+        assert!(document.get_entity(in_model).is_none());
+        assert!(document.get_entity(nested).is_none());
+        assert!(document.get_entity(line).is_some());
+        assert!(document.repair().actions.is_empty());
     }
 }
