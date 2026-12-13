@@ -2445,6 +2445,44 @@ impl Compiler<'_> {
         }
     }
 
+    /// A multileader as it is shown rather than as EXPLODE leaves it: filled arrowheads and the landing,
+    /// with an insert for each arrowhead that is a block.
+    fn multileader_parts(
+        &self,
+        entity: &EntityType,
+        leader: &crate::entities::MultiLeader,
+    ) -> Vec<EntityType> {
+        use crate::entities::modification::explode as ex;
+        let mut parts = entity.flatten();
+        if leader.path_type == crate::entities::MultiLeaderPathType::Invisible {
+            return parts;
+        }
+        for root in &leader.context.leader_roots {
+            for line in &root.lines {
+                let Some(handle) = ex::line_arrowhead_handle(leader, line) else {
+                    continue;
+                };
+                let Some(block) = self.doc.block_records.iter().find(|r| r.handle == handle) else {
+                    continue;
+                };
+                let path = ex::leader_line_path(root, line);
+                let (Some(tip), Some(next)) = (path.first(), path.get(1)) else {
+                    continue;
+                };
+                let size = ex::line_arrowhead_size(leader, line);
+                let mut arrow = crate::entities::Insert::new(block.name.clone(), *tip);
+                arrow.common = ex::leader_common(leader, Some(line));
+                arrow.common.handle = crate::types::Handle::NULL;
+                arrow.set_x_scale(size);
+                arrow.set_y_scale(size);
+                arrow.set_z_scale(size);
+                arrow.rotation = (tip.y - next.y).atan2(tip.x - next.x);
+                parts.push(EntityType::Insert(arrow));
+            }
+        }
+        parts
+    }
+
     fn draw_exploded(
         &mut self,
         entity: &EntityType,
@@ -2465,6 +2503,7 @@ impl Compiler<'_> {
                     dimension, style,
                 )
             }
+            EntityType::MultiLeader(leader) => self.multileader_parts(entity, leader),
             _ => entity.explode(),
         };
         if let EntityType::MText(mtext) = entity {
