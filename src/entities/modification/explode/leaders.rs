@@ -147,7 +147,7 @@ pub(super) fn landing_line(ml: &MultiLeader, root: &LeaderRoot) -> Option<Entity
         end,
         0.0,
         Vector3::UNIT_Z,
-        &ml.common,
+        &leader_common(ml, None),
     ))
 }
 
@@ -215,6 +215,28 @@ pub(super) fn leader_line_breaks(
     breaks
 }
 
+/// What a leader's lines and arrowheads are drawn with: the leader line
+/// colour and weight (a line's own where it overrides them), not the
+/// entity's. ByBlock leaves the entity's.
+fn leader_common(ml: &MultiLeader, line: Option<&LeaderLine>) -> EntityCommon {
+    let mut common = ml.common.clone();
+    let color = line
+        .filter(|line| line.override_flags.contains(LeaderLinePropertyOverrideFlags::LINE_COLOR))
+        .map_or(ml.line_color, |line| line.line_color);
+    if color != Color::ByBlock {
+        common.color = color;
+        common.color_name = None;
+        common.color_book_handle = None;
+    }
+    let weight = line
+        .filter(|line| line.override_flags.contains(LeaderLinePropertyOverrideFlags::LINE_WEIGHT))
+        .map_or(ml.line_weight, |line| line.line_weight);
+    if weight != LineWeight::ByBlock {
+        common.line_weight = weight;
+    }
+    common
+}
+
 /// Explode one leader line: its arrowhead (default arrowhead only: a custom
 /// block is left to the caller, which knows the document) and its segments.
 pub(super) fn explode_leader_line(
@@ -223,11 +245,12 @@ pub(super) fn explode_leader_line(
     line: &LeaderLine,
     result: &mut Vec<EntityType>,
 ) {
+    let common = leader_common(ml, Some(line));
     let mut path = leader_line_path(root, line);
     let arrowhead = if names_arrow_block(line_arrowhead_handle(ml, line)) {
         None
     } else {
-        closed_filled_arrowhead(&path, line_arrowhead_size(ml, line), &ml.common)
+        closed_filled_arrowhead(&path, line_arrowhead_size(ml, line), &common)
     };
 
     if let Some((solid, base)) = arrowhead {
@@ -237,12 +260,12 @@ pub(super) fn explode_leader_line(
 
     if line.path_type == MultiLeaderPathType::Spline && path.len() >= 3 {
         let mut spline = Spline::from_control_points((path.len().min(4) - 1) as i32, path);
-        spline.common = inherit_common(&ml.common);
+        spline.common = inherit_common(&common);
         result.push(EntityType::Spline(spline));
     } else {
         for (segment_index, pair) in path.windows(2).enumerate() {
             let breaks = leader_line_breaks(line, segment_index);
-            emit_broken_leader_segment(pair[0], pair[1], &breaks, &ml.common, result);
+            emit_broken_leader_segment(pair[0], pair[1], &breaks, &common, result);
         }
     }
 }
@@ -265,8 +288,15 @@ pub(super) fn explode_multileader(ml: &MultiLeader) -> Vec<EntityType> {
 
     // Add text content if available.
     if ml.context.has_text_contents && !ml.context.text_string.is_empty() {
+        // The text has its own colour; ByBlock leaves the entity's.
+        let mut common = inherit_common(&ml.common);
+        if ml.context.text_color != Color::ByBlock {
+            common.color = ml.context.text_color;
+            common.color_name = None;
+            common.color_book_handle = None;
+        }
         let text = MText {
-            common: inherit_common(&ml.common),
+            common,
             value: ml.context.text_string.clone(),
             insertion_point: ml.context.text_location,
             height: ml.context.text_height,
