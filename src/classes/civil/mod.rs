@@ -24,6 +24,7 @@ mod section_grade_breaks;
 mod network;
 mod net_labels;
 mod offset_labels;
+mod depth_labels;
 mod parameters;
 mod profile;
 mod sample_lines;
@@ -57,6 +58,7 @@ pub use labels::{parse_format, property, LabelDimensionAnchor, LabelPart, LabelT
 pub use section_bands::{BandKeyValue, SectionDataBandGroup, SectionDataBandLabel};
 pub use section_grade_breaks::SectionGradeBreakGroup;
 pub use offset_labels::OffsetElevationLabel;
+pub use depth_labels::SectionViewDepthLabel;
 pub use net_labels::{NetworkLabelKind, NetworkPartLabel};
 pub use label_style::{LabelArrowComponent, LabelBlockComponent, LabelBorder, LabelDraggedState, LabelIteratorComponent, LabelLeader, LabelLineComponent, LabelStyleSettings, LabelTextComponent, LabelTickComponent};
 pub use network::{PartField, PressurePipe, PressurePort};
@@ -230,6 +232,7 @@ pub const ENTITY_CLASSES: &[(&str, &str, CivilKind)] = &[
         CivilKind::Label,
     ),
     ("AECC_OFFSET_ELEVATION_LABEL", "AeccDbOffsetElevLabel", CivilKind::Label),
+    ("AECC_SECTION_VIEW_DEPTH_LABEL", "AeccDbSectionViewDepthLabel", CivilKind::Label),
     (
         "AECC_STATION_ELEVATION_LABEL",
         "AeccDbStaElevLabel",
@@ -912,6 +915,22 @@ impl ArchEntityData {
         }
         let (data, start, end) = self.main_stream()?;
         offset_labels::label(data, start, end)
+    }
+
+    /// A section view depth label (`AECC_SECTION_VIEW_DEPTH_LABEL`),
+    /// by its fields; `None` when the record stores a form the crate
+    /// does not read (not exactly one label over the class's own keys,
+    /// a settings key block that is not the one reference key, or a
+    /// class tag or header of another form). The corpus's 3 records
+    /// (Sections-Data-Band, all on one section view) all read. The
+    /// section view the label sits on and its collector style are the
+    /// record's references, not stored fields.
+    pub fn section_view_depth_label(&self) -> Option<SectionViewDepthLabel> {
+        if self.dxf_name != "AECC_SECTION_VIEW_DEPTH_LABEL" {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        depth_labels::label(data, start, end)
     }
 
     /// A pipe network label — a pipe plan label (`AECC_PIPE_LABEL`), a
