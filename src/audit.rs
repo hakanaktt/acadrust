@@ -1135,4 +1135,42 @@ mod tests {
             matches!(document.objects.get(&handle), Some(ObjectType::Dictionary(value)) if value.get("Missing") == Some(Handle::new(0xFFFF)))
         );
     }
+
+    fn app_id(document: &mut CadDocument, name: &str) -> Handle {
+        let handle = document.allocate_handle();
+        let mut app = crate::tables::AppId::new(name);
+        app.handle = handle;
+        document.app_ids.add(app).expect("app id");
+        handle
+    }
+
+    #[test]
+    fn unnamed_app_id_is_reported_and_removed_when_unused() {
+        let mut document = CadDocument::new();
+        let handle = app_id(&mut document, "");
+        assert!(document.audit().issues.iter().any(|issue| matches!(
+            &issue.location,
+            AuditLocation::TableEntry { table, handle: h, .. } if table == "APPID" && *h == handle
+        )));
+        let report = document.repair();
+        assert!(report.after.is_clean(), "{:?}", report.after.issues);
+        assert!(document.app_ids.iter().all(|app| !app.name.is_empty()));
+    }
+
+    #[test]
+    fn unnamed_app_id_still_in_use_is_kept() {
+        let mut document = CadDocument::new();
+        let handle = app_id(&mut document, "");
+        let line = document.add_entity(EntityType::Line(Line::new())).expect("line");
+        document
+            .get_entity_mut(line)
+            .expect("line")
+            .common_mut()
+            .extended_data
+            .raw_dwg_eed
+            .push((handle.value(), vec![0]));
+        let report = document.repair();
+        assert!(document.app_ids.iter().any(|app| app.name.is_empty()));
+        assert!(!report.unresolved.is_empty());
+    }
 }
