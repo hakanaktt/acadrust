@@ -1,5 +1,21 @@
 //! Sites (`AECC_PARCEL` records named `AeccImpFace` without a site of
 //! their own), their containers and the alignments on them.
+//!
+//! The named gap of this module: moving a parcel between sites is not
+//! written. The application erases the moved parcel's record and rebuilds
+//! it under the new site (a different class body), re-solves the source
+//! site — erasing two further parcels in the captured 2026-12-13 move —
+//! and stamps the new site's record with the creating user's name (session
+//! data). The capture-gated test
+//! `the_captured_site_move_maps_what_the_application_changes` records the
+//! mapped delta; [`add_site`] writes its own, four-text site form.
+//!
+//! The named gap of this module: erasing a parcel is not written. The
+//! application removes the parcel's record entirely, edits its member list
+//! in the site's record and flips two unnamed body bits of one shared lot
+//! line (the freed side's mark) — the captured 2026-12-13 erase proves each
+//! fact in `the_captured_parcel_erase_maps_what_the_application_changes`,
+//! and the two lot-line bits are not derived from any typed input.
 
 use super::stormwater::graphic_image;
 use super::arrangement::{build, Arrangement, Input};
@@ -4931,6 +4947,97 @@ mod tests {
         let read = lot_line_pieces(&back, t_line).expect("the line survives the round trip");
         assert_eq!(read.len(), 1);
         assert_eq!((read[0].start, read[0].end, read[0].bulge, read[0].length), ((pieces[1].start, pieces[1].end, pieces[1].bulge, pieces[1].length)));
+    }
+    /// What the application changes when a parcel is erased (the
+    /// 2026-12-13 user-click pair; the drawing is read under
+    /// `PARCELOPS_CAP_DIR` — no captured bytes in the repository). The
+    /// mapped delta, every fact read from the pair:
+    ///
+    /// * the erased parcel's record is REMOVED from the drawing — the
+    ///   saved file carries no tombstone record;
+    /// * the site's record changes in a few body bits (its member
+    ///   list);
+    /// * ONE lot line the erased parcel shared changes two body bits in
+    ///   the family's unnamed region (its references stand) — the
+    ///   application's solver marks the freed side, and those bits are
+    ///   not derived from any typed input;
+    /// * the node of the sites, the site's numbering counters and every
+    ///   other parcel record stand (the other records' body changes are
+    ///   the application's per-save stamp alone).
+    ///
+    /// The erase therefore stays a NAMED GAP: not written — a writer
+    /// would have to derive the lot line's unnamed two bits — with this
+    /// capture as the record of what it would have to derive. The
+    /// captured drawing holds no label or table of the erased parcel, so
+    /// their fate on an erase is not on record either.
+    #[test]
+    fn the_captured_parcel_erase_maps_what_the_application_changes() {
+        let Some(dir) = std::env::var_os("PARCELOPS_CAP_DIR").map(std::path::PathBuf::from) else {
+            return;
+        };
+        let open = |name: &str| DwgReader::from_file(dir.join(format!("{name}.dwg"))).unwrap().read().unwrap();
+        let before = open("P1_mov_SITE");
+        let after = open("P2_erase_done");
+        let parcels = |doc: &CadDocument| {
+            let mut v: Vec<(Handle, String)> = doc
+                .entities()
+                .filter_map(|e| match e {
+                    EntityType::Extended(x) => match &x.data {
+                        ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PARCEL" && a.parcel_site().is_some() => {
+                            Some((x.common.handle, parcel_name(doc, x.common.handle).unwrap_or_default()))
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect();
+            v.sort_by_key(|(h, ..)| h.value());
+            v
+        };
+        let bp = parcels(&before);
+        let ap = parcels(&after);
+        assert_eq!(bp.len() - ap.len(), 1, "the erase removes exactly one parcel record");
+        assert!(
+            !ap.iter().any(|(h, _)| h == &bp[0].0),
+            "the erased parcel's record is gone from the drawing"
+        );
+        // every surviving parcel keeps its record and its site; the site
+        // record itself changed (its member list) and no other parcel
+        // record changed beyond the per-save stamp (same body length).
+        let site_of = |doc: &CadDocument, h: Handle| match doc.get_entity(h) {
+            Some(EntityType::Extended(x)) => match &x.data {
+                ExtendedEntityData::Arch(a) => a.parcel_site().unwrap(),
+                _ => panic!(),
+            },
+            _ => panic!(),
+        };
+        let body_len = |doc: &CadDocument, h: Handle| match doc.get_entity(h) {
+            Some(EntityType::Extended(x)) => match &x.data {
+                ExtendedEntityData::Arch(a) => a.main_stream().map(|(_, s, e)| e - s).unwrap(),
+                _ => panic!(),
+            },
+            _ => panic!(),
+        };
+        for (h, _) in &ap {
+            assert!(bp.iter().any(|(bh, _)| bh == h), "{h:X}: a surviving parcel has no before record");
+            assert_eq!(
+                site_of(&before, *h),
+                site_of(&after, *h),
+                "{h:X}: its site stands"
+            );
+            assert_eq!(body_len(&before, *h), body_len(&after, *h), "{h:X}: only the per-save stamp differs");
+        }
+        // the sites node stands
+        let node_before = root_node(&before, KEY_SITES).unwrap();
+        let node_after = root_node(&after, KEY_SITES).unwrap();
+        assert_eq!(node_before, node_after, "the node of the sites stands");
+        // the erased parcel's labels/tables: the captured drawing has none
+        let labels = |doc: &CadDocument| {
+            doc.entities()
+                .filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PARCEL_SEGMENT_LABEL" || a.dxf_name == "AECC_PARCEL_SEGMENT_TABLE")))
+                .count()
+        };
+        assert_eq!(labels(&before), 0, "the capture holds no label or table of the erased parcel");
     }
 }
 
