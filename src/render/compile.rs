@@ -2506,6 +2506,20 @@ impl Compiler<'_> {
             EntityType::MultiLeader(leader) => self.multileader_parts(entity, leader),
             _ => entity.explode(),
         };
+        // A multileader keeps its text's mask on itself, not on the text it shows.
+        if let EntityType::MultiLeader(leader) = entity {
+            let context = &leader.context;
+            if context.background_fill_enabled || context.background_mask_fill_on {
+                for part in &mut parts {
+                    if let EntityType::MText(mtext) = part {
+                        // 291 asks for the window colour, 292 says there is a fill.
+                        mtext.background_fill_flags = if context.background_fill_enabled { 3 } else { 1 };
+                        mtext.background_scale = context.background_scale_factor;
+                        mtext.background_color = context.background_fill_color;
+                    }
+                }
+            }
+        }
         if let EntityType::MText(mtext) = entity {
             self.layout_mtext_parts(mtext, &mut parts);
             self.draw_mtext_background(mtext, &parts, entity, frame, transform, &source);
