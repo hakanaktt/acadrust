@@ -131,6 +131,8 @@ const CLASSES: &[Class] = &[
     Class { dxf: "AECC_SAMPLE_LINE", cpp: "AeccDbSampleLine", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_SECTION", cpp: "AeccDbSection", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_GRAPH_SECTION_VIEW", cpp: "AeccDbGraphCrossSection", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
+    Class { dxf: "AECC_OFFSET_ELEVATION_LABEL", cpp: "AeccDbOffsetElevLabel", module: "AeccLand130|Product Desc: Autodesk Civil 3D |Company: Autodesk,Inc. |WEB Address: www.autodesk.com", proxy_flags: 0x37d, entity: true },
+    Class { dxf: "AECC_SECTION_VIEW_DEPTH_LABEL", cpp: "AeccDbSectionViewDepthLabel", module: "AeccLand130|Product Desc: Autodesk Civil 3D |Company: Autodesk,Inc. |WEB Address: www.autodesk.com", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_INTERSECTION", cpp: "AeccDbIntersection", module: "AeccRoadway130", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_SECTION_STYLE", cpp: "AeccDbSectionStyle", module: "AeccLand130", proxy_flags: 0x81, entity: false },
     Class { dxf: "AECC_SAMPLE_LINE_GROUP_STYLE", cpp: "AeccDbSampleLineGroupStyle", module: "AeccLand130", proxy_flags: 0x81, entity: false },

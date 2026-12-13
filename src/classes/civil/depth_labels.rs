@@ -34,13 +34,13 @@ use super::alignment::KeyValue;
 use super::labels::{self, LabelOverride};
 
 /// The key storing the first point's offset along the section.
-const OFFSET_1: u32 = 0x0201_D00E;
+pub(super) const OFFSET_1: u32 = 0x0201_D00E;
 /// The key storing the first point's elevation.
-const ELEVATION_1: u32 = 0x0201_D00F;
+pub(super) const ELEVATION_1: u32 = 0x0201_D00F;
 /// The key storing the second point's offset along the section.
-const OFFSET_2: u32 = 0x0201_D010;
+pub(super) const OFFSET_2: u32 = 0x0201_D010;
 /// The key storing the second point's elevation.
-const ELEVATION_2: u32 = 0x0201_D011;
+pub(super) const ELEVATION_2: u32 = 0x0201_D011;
 
 /// What a section view depth label record maps, by its fields.
 #[derive(Debug, Clone, PartialEq)]
