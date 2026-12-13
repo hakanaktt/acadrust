@@ -36,10 +36,10 @@ use super::labels::{self, LabelOverride};
 
 /// The key storing the label's offset along the section (negative
 /// left, positive right of the centerline in the corpus's records).
-const OFFSET: u32 = 0x0201_D009;
+pub(super) const OFFSET: u32 = 0x0201_D009;
 
 /// The key storing the elevation at the label's offset.
-const ELEVATION: u32 = 0x0201_D00A;
+pub(super) const ELEVATION: u32 = 0x0201_D00A;
 
 /// What an offset elevation label record maps, by its fields.
 #[derive(Debug, Clone, PartialEq)]

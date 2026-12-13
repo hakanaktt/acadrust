@@ -42,6 +42,7 @@ mod section_band;
 mod section_grade_break;
 mod net_labels;
 mod section_view;
+mod section_view_labels;
 mod segment_tables;
 mod site;
 mod right_of_way;
@@ -102,6 +103,7 @@ pub use survey_figure::{
     insert_survey_figure_point, move_survey_figure_vertex, set_survey_figure_elevation,
 };
 pub use section_view::{add_section_view, add_section_view_group};
+pub use section_view_labels::{add_offset_elevation_label, add_section_view_depth_label};
 pub use segment_tables::add_segment_table;
 pub use right_of_way::{add_right_of_way, RightOfWay, RowCleanup};
 pub use parcel_style::{add_new_parcel_style, parcel_style_settings, set_parcel_style_settings, marker_style_settings, set_marker_style_settings, add_new_marker_style, MarkerShape, MarkerStyleSettings, ParcelStyleComponent, ParcelStyleHatch, ParcelStyleSettings, NEW_PARCEL_NAME_TEMPLATE};
