@@ -140,3 +140,39 @@ fn rename_layer_drops_raw_xdata_when_handle_is_repaired() {
         .raw_dwg_eed
         .is_empty());
 }
+
+#[test]
+fn rename_layer_reaches_the_attributes_of_a_block_reference() {
+    let mut document = CadDocument::new();
+    document.layers.add(Layer::new("A")).unwrap();
+    let mut insert =
+        acadrust::entities::Insert::new("*Model_Space", acadrust::Vector3::new(0.0, 0.0, 0.0));
+    let mut attribute = acadrust::entities::AttributeEntity::default();
+    attribute.common.layer = "A".into();
+    insert.attributes.push(attribute);
+    let handle = document.add_entity(EntityType::Insert(insert)).unwrap();
+    document.rename_layer("A", "B").unwrap();
+    let Some(EntityType::Insert(insert)) = document.get_entity(handle) else {
+        panic!("insert")
+    };
+    assert_eq!(insert.attributes[0].common.layer, "B");
+}
+
+#[test]
+fn rename_layer_reaches_the_extended_data_of_an_attribute() {
+    let mut document = CadDocument::new();
+    document.layers.add(Layer::new("A")).unwrap();
+    let mut insert = acadrust::entities::Insert::new("*Model_Space", acadrust::Vector3::ZERO);
+    let mut attribute = acadrust::entities::AttributeEntity::default();
+    let mut record = ExtendedDataRecord::new("ACAD");
+    record.add_value(XDataValue::LayerName("A".into()));
+    attribute.common.extended_data.add_record(record);
+    insert.attributes.push(attribute);
+    let handle = document.add_entity(EntityType::Insert(insert)).unwrap();
+    document.rename_layer("A", "B").unwrap();
+    let Some(EntityType::Insert(insert)) = document.get_entity(handle) else {
+        panic!("insert")
+    };
+    let record = &insert.attributes[0].common.extended_data.records()[0];
+    assert!(matches!(&record.values[0], XDataValue::LayerName(name) if name == "B"));
+}
