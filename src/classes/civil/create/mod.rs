@@ -12,6 +12,7 @@ mod band_styles;
 mod bands;
 mod assoc;
 mod corridor;
+mod corridor_feature_lines;
 mod default_styles;
 mod grading;
 mod grading_entity;
@@ -76,6 +77,7 @@ pub use alignment::{add_curb_return, add_curb_return_with, add_curb_return_with_
 pub use alignment_labels::{add_alignment_label_group, set_alignment_label_group, remove_alignment_label_group, add_alignment_element_label, AlignmentGroupLabel, AlignmentLabelGroup, AlignmentLabelGroupKind, AlignmentLabelGroupUpdate, AlignmentElementLabelGroup, AlignmentElementLabelKind, AlignmentElementLabelCarried, AlignmentUpdateLabel, LabelKeyValue, LabelOverrideProperty, LabelOverrideValue};
 pub use valignment_labels::{add_valignment_curve_label_group, CurveKind, CurveLabelGroup, ClassRun, default_class_run};
 pub use general_segment_labels::{add_general_segment_label, add_general_segment_note, GeneralSegmentPosition};
+pub use corridor_feature_lines::{add_corridor_feature_line, CorridorFeatureLineCarry};
 pub use valignment_entity_labels::{add_valignment_entity_label_group, set_valignment_entity_label_group_anchor, EntityLabelGroup, EntityLabelKind};
 pub use plan_prod_label_groups::{add_view_frame_label_group, add_match_line_label_group};
 pub use segment_label_edit::{set_segment_label, remove_segment_label, SegmentLabelUpdate};
