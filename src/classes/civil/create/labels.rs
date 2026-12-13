@@ -2,8 +2,9 @@
 
 use super::support::*;
 use super::templates::{write_templates, Piece::{Children, Run, Time}, Target, Template};
-use super::tree::{ensure_point_tree, DEFAULT_STYLE_ID, KEY_STYLES};
+use super::tree::{ensure_point_tree, file_time, DEFAULT_STYLE_ID, KEY_STYLES};
 use crate::error::DxfError;
+use crate::io::dwg::dwg_reference_type::DwgReferenceType;
 use crate::io::dwg::dwg_reference_type::DwgReferenceType::{HardOwnership, HardPointer, SoftPointer};
 use crate::types::Handle;
 use crate::CadDocument;
@@ -39,6 +40,57 @@ pub(super) fn ensure_label_styles(doc: &mut CadDocument) -> Result<(), DxfError>
 /// and the default style of point labels and sample line labels.
 pub(super) const POINT_LABELS: [i32; 3] = [0x113, 0x1000_B40C, 30];
 pub(super) const SAMPLE_LINE_LABELS: [i32; 3] = [0x112, 0x1002_A00F, 30];
+
+/// The key-block runs and class data of a label node record (a label
+/// root or collection, `AECC_LABEL_COLLECTOR_STYLE`): every such record
+/// of a drawing the application saved carries these bits — captured for
+/// all 169 nodes of the labelempty/labelcrud drawings E2 and D — apart
+/// from the key, the children and the 60-bit unit window of the class
+/// (unit-carrying drawings `1f4fcd578e92690`, unitless ones
+/// `0222222222222c2`, the form the crate's own templates carry).
+pub(super) const NODE_RUN_A: (usize, &str) = (115, "a828102000080808000203e20002c");
+pub(super) const NODE_RUN_B: (usize, &str) = (76, "046c8000c041e100016");
+pub(super) const NODE_CLASS_UNITLESS: &str = "480d555531fffffe0070400683a4b4900164001152034aa0222222222222c27e1400000060001ffffffff000000180007fffffffd000000180007fffffffa05542a200000030000ffffffffa8";
+pub(super) const NODE_CLASS: &str = "480d555531fffffe0070400683a4b4900164001152034aa1f4fcd578e926907e1400000060001ffffffff000000180007fffffffd000000180007fffffffa05542a200000030000ffffffffa8";
+
+/// Writes a label node record (a label root or a label style collection)
+/// with `key` under `parent`, as the application writes it around a
+/// first style of a kind (the capture above): the key, no children yet,
+/// the node's key-block runs and dates, and the class data for the
+/// drawing's units. `by_block` is the drawing's ByBlock linetype (the
+/// record's ninth reference). `sp` is the record's default-style soft
+/// pointer: a root's is null; a collection's names its default style
+/// while that is the collection's first child and is null once a style
+/// sorts before it (captured in B, D and F). The caller attaches the
+/// record to `parent` with [`add_node_child`].
+pub(super) fn write_label_node(doc: &mut CadDocument, key: i32, parent: Handle, unitless: bool, by_block: u64) -> Result<Handle, DxfError> {
+    let handle = doc.allocate_handle();
+    write_label_node_record(doc, handle, key, parent, 0, unitless, by_block)?;
+    Ok(handle)
+}
+
+/// [`write_label_node`] at an allocated `handle`, with the
+/// default-style soft pointer `sp`.
+pub(super) fn write_label_node_record(doc: &mut CadDocument, handle: Handle, key: i32, parent: Handle, sp: u64, unitless: bool, by_block: u64) -> Result<(), DxfError> {
+    let class = if unitless { NODE_CLASS_UNITLESS } else { NODE_CLASS };
+    let now = file_time().to_le_bytes();
+    let mut refs: Vec<Ref> = vec![Ref(DwgReferenceType::SoftPointer, sp)];
+    refs.extend([0, 0, 0, 0, 0].into_iter().map(|v| Ref(DwgReferenceType::HardPointer, v)));
+    refs.push(Ref(DwgReferenceType::HardPointer, by_block));
+    refs.extend([0, 0, 0].into_iter().map(|v| Ref(DwgReferenceType::HardPointer, v)));
+    let (run_a_len, run_a) = NODE_RUN_A;
+    let (run_b_len, run_b) = NODE_RUN_B;
+    put_object(doc, "AECC_LABEL_COLLECTOR_STYLE", handle, parent, Vec::new(), |w| {
+        w.write_bit_long(key);
+        w.write_bit_long(0);
+        super::templates::run(w, run_a_len, run_a);
+        w.write_bytes(&now);
+        super::templates::run(w, run_b_len, run_b);
+        w.write_bytes(&now);
+        super::templates::run(w, 610, class);
+    }, Body { refs, strings: vec![String::new(), String::new(), String::new()] })?;
+    Ok(())
+}
 
 /// The default label style at `path` under the label node.
 pub(super) fn default_label_style(doc: &CadDocument, path: [i32; 3]) -> Option<u64> {
