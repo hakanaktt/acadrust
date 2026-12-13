@@ -511,6 +511,15 @@ fn same_plane(old_normal: Vector3, new_normal: Vector3) -> bool {
     (old_normal - new_normal).length_squared() < 1e-18
 }
 
+/// Group 12 offsets a dimension's drawn block. A zero offset stays zero when the transform turns or
+/// scales: moved as a point it would take the pivot's own movement, which the block does not make.
+fn moves_block_offset(transform: &Transform, offset: Vector3) -> bool {
+    let turns = [Vector3::UNIT_X, Vector3::UNIT_Y]
+        .into_iter()
+        .any(|axis| (transform.apply_rotation(axis) - axis).length_squared() > 1e-18);
+    !turns || offset.length_squared() > 1e-18
+}
+
 pub(crate) fn transform_dimension(e: &mut Dimension, transform: &Transform) {
     e.base_mut().common.raw_record = None;
     if let Dimension::Ordinate(d) = e {
@@ -530,7 +539,9 @@ pub(crate) fn transform_dimension(e: &mut Dimension, transform: &Transform) {
 
         let new_normal = transform_normal(transform, old_normal);
         let (old_ocs, new_wcs_to_ocs) = ocs_pair(old_normal, new_normal);
-        d.base.insertion_point = new_wcs_to_ocs * transform.apply(old_ocs * d.base.insertion_point);
+        if moves_block_offset(transform, d.base.insertion_point) {
+            d.base.insertion_point = new_wcs_to_ocs * transform.apply(old_ocs * d.base.insertion_point);
+        }
         d.base.normal = new_normal;
 
         // The horizontal direction is fixed in the plane: a rotate or mirror
@@ -610,11 +621,14 @@ pub(crate) fn transform_dimension(e: &mut Dimension, transform: &Transform) {
         let base = e.base_mut();
         base.text_middle_point = transform.apply(base.text_middle_point);
         let (old_ocs, new_wcs_to_ocs) = ocs_pair(old_normal, new_normal);
-        base.insertion_point = new_wcs_to_ocs * transform.apply(old_ocs * base.insertion_point);
+        // A block drawn in place stays put: its rotation (group 54) would turn it about the origin.
+        if moves_block_offset(transform, base.insertion_point) {
+            base.insertion_point = new_wcs_to_ocs * transform.apply(old_ocs * base.insertion_point);
+            base.insertion_rotation = insertion_rotation;
+        }
         base.normal = new_normal;
         base.text_rotation = text_rotation;
         base.horizontal_direction = horizontal_direction;
-        base.insertion_rotation = insertion_rotation;
     }
 
     match e {
