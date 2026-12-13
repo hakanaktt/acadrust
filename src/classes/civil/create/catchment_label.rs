@@ -348,16 +348,16 @@ mod tests {
         let Some(doc) = done_drawing() else { return };
         // the application-added record, its decoded label and its
         // recorded class-body bits
-        let (app_handle, app, app_bits, start, end) = doc
+        let (app, app_bits, start, end) = doc
             .entities()
             .find_map(|e| match e {
                 EntityType::Extended(x) => match &x.data {
                     ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_CATCHMENTAREA_LABEL" => {
-                        let (record, start, end) = a.label_group_record_at()?;
+                        let (_, start, end) = a.label_group_record_at()?;
                         let raw = a.raw_dwg_data.as_deref()?;
                         let bits: Vec<bool> =
                             (start..end).map(|p| raw[p / 8] >> (7 - p % 8) & 1 == 1).collect();
-                        Some((x.common.handle, a.clone(), bits, start, end))
+                        Some((a.clone(), bits, start, end))
                     }
                     _ => None,
                 },
@@ -391,8 +391,7 @@ mod tests {
         let handle = add_catchment_area_label(&mut staged, catchment, style, None, &NewCatchmentAreaLabel::new()).unwrap();
         let back = roundtrip(&staged, "bitexact");
         let written = arch(&back, handle);
-        let (w_record, w_start, w_end) = written.label_group_record_at().expect("reads as a label record");
-        let _ = w_record;
+        let (_, w_start, w_end) = written.label_group_record_at().expect("reads as a label record");
         let w_raw = written.raw_dwg_data.as_deref().expect("raw body");
         let w_bits: Vec<bool> = (w_start..w_end).map(|p| w_raw[p / 8] >> (7 - p % 8) & 1 == 1).collect();
         assert_eq!(w_bits.len(), app_bits.len(), "the same body length");
@@ -401,6 +400,5 @@ mod tests {
         assert_eq!(written.decode().strings, app.decode().strings, "the same texts");
         let read_back = written.catchment_area_label().expect("the written label reads");
         assert_eq!(read_back, decoded, "the written label decodes to the source's typed values");
-        let _ = app_handle;
     }
 }
