@@ -332,9 +332,11 @@ pub fn add_label_style(doc: &mut CadDocument, source: Handle, name: &str, edit: 
 /// its component set: every component of the source, in its order,
 /// values only — a component added, removed or reordered is the copy
 /// writer's [`add_label_style`]. A component whose values changed is
-/// rewritten with its own head, owner and texts; the style record is
-/// rewritten with the settings. Nothing is written when `edit` changes
-/// nothing, and a failure restores everything already written.
+/// rewritten with its own head, owner and texts; a component RENAME is
+/// refused on the measured id block (the session counter, not derivable
+/// from the file). The style record is rewritten with the settings.
+/// Nothing is written when `edit` changes nothing, and a failure
+/// restores everything already written.
 pub fn set_label_style(doc: &mut CadDocument, style: Handle, edit: impl FnOnce(&mut LabelStyle)) -> Result<(), DxfError> {
     let bad = || invalid("not a label style this crate reads");
     let src = object(doc, style).ok_or_else(bad)?;
@@ -355,9 +357,19 @@ pub fn set_label_style(doc: &mut CadDocument, style: Handle, edit: impl FnOnce(&
     if ids(&edited) != ids(&source) {
         return Err(invalid("a label style's components are added, removed or reordered: copy the style (add_label_style) to change its component set"));
     }
+    // A component rename is refused on the measured id: the
+    // application's typed Name edit converts a property-id text component
+    // to a named form whose head takes a FRESH text id from the
+    // application's id block — session state ahead of the file (captured
+    // CV_NAME, Civil 3D 2027: the capture took 0x80001c56 while the
+    // file-derivable next id is 0x80001bc6; no key between them exists in
+    // the drawing's trees), the same session counter the new-style
+    // writer's keys named. What lifts the refusal: a capture of a rename
+    // in a session freshly opened on the drawing, or the id block's
+    // live state.
     for (e, s) in edited.components.iter().zip(&source.components) {
         if e.name != s.name {
-            return Err(invalid("a kept label style component keeps its name (the record's text); copy the style to rename it"));
+            return Err(invalid("a kept label style component keeps its name (the record's text); a rename needs the id block's session counter, not derivable from the file; copy the style to rename it"));
         }
         if e.anchor_point < -4 || e.anchor_point > 251 {
             return Err(invalid("a text component's anchor point must lie in -4..=251 (the record's stored byte)"));
@@ -390,8 +402,8 @@ pub fn set_label_style(doc: &mut CadDocument, style: Handle, edit: impl FnOnce(&
     let owner = style.value();
     let comps = src.label_style_components();
     let mut writes: Vec<(Handle, Edit)> = Vec::new();
-    for h in comps {
-        let comp = Handle::new(h);
+    for h in comps.iter() {
+        let comp = Handle::new(*h);
         let o = object(doc, comp).ok_or_else(bad)?;
         let Some(id) = head_id(doc, comp) else { return Err(bad()) };
         let found = match o.dxf_name.as_str() {
@@ -423,7 +435,10 @@ pub fn set_label_style(doc: &mut CadDocument, style: Handle, edit: impl FnOnce(&
     let mut done: Vec<(Handle, Vec<bool>, Body)> = Vec::new();
     for (h, e) in &writes {
         let (bits, body) = snapshot_record(doc, *h)?;
-        rewrite_component(doc, *h, e, owner)?;
+        if let Err(e) = rewrite_component(doc, *h, e, owner) {
+            restore_records(doc, &done)?;
+            return Err(e);
+        }
         done.push((*h, bits, body));
     }
     if collector {
@@ -1882,8 +1897,8 @@ mod tests {
     /// The edit in place reads back: the settings and the component
     /// values, with the style's name, component set and texts standing;
     /// a zero-change edit writes nothing; a changed component set, a
-    /// renamed component, an anchor point off the record's byte and a
-    /// null handle are refused.
+    /// rename, an anchor point off the record's byte and a null handle
+    /// are refused.
     #[test]
     fn label_style_edits_in_place() {
         let mut doc = CadDocument::new();
@@ -1906,8 +1921,9 @@ mod tests {
         // A zero-change edit writes nothing.
         set_label_style(&mut doc, h, |_| {}).unwrap();
         assert_eq!(label_style(&doc, h).unwrap(), back);
-        // Refusals: the component set, a rename, the record's byte, a
-        // null handle.
+        // Refusals: the component set, a rename (its fresh text id is the
+        // id block's session counter, not derivable from the file), the
+        // record's byte, a null handle.
         set_label_style(&mut doc, h, |s| s.components.push(s.new_text_component("N1").unwrap())).unwrap_err();
         set_label_style(&mut doc, h, |s| {
             s.components.pop();
