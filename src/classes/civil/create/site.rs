@@ -1360,6 +1360,27 @@ pub fn auto_feature_line_vertices(doc: &CadDocument, feature_line: Handle) -> Op
     }).collect())
 }
 
+/// The vertices of a corridor feature line
+/// (`AECC_AUTO_CORRIDOR_FEATURE_LINE`): the points of the edge it names
+/// in its site container — the PIs with their elevations and bulges,
+/// as [`FeatureLineVertex`]s. `None` when the container, the topology
+/// or the edge cannot be read.
+pub fn auto_corridor_feature_line_vertices(doc: &CadDocument, feature_line: Handle) -> Option<Vec<FeatureLineVertex>> {
+    let Some(EntityType::Extended(x)) = doc.get_entity(feature_line) else { return None };
+    let ExtendedEntityData::Arch(a) = &x.data else { return None };
+    let container = crate::types::Handle::new(a.auto_corridor_feature_line_container()?);
+    let edge = a.auto_corridor_feature_line_edge()?;
+    let o = match doc.objects.get(&container) {
+        Some(crate::objects::ObjectType::Arch(o)) => o,
+        _ => return None,
+    };
+    Some(o.corridor_edge_vertices(edge)?.iter().map(|v| FeatureLineVertex {
+        point: crate::types::Vector3::new(v.point.x, v.point.y, v.z),
+        bulge: v.bulge,
+        elevation_point: v.is_elevation_point(),
+    }).collect())
+}
+
 /// Label property of a parcel style's name (the style name token in its
 /// name template, `<[167804933(...)]>`).
 pub const PARCEL_STYLE_NAME: u32 = 167_804_933;

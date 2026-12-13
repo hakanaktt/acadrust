@@ -77,6 +77,7 @@ pub use segment_label_edit::{set_segment_label, remove_segment_label, SegmentLab
 pub use segment_label_style::set_segment_label_line_style;
 pub use valignment_station_labels::{add_valignment_station_label_group, StationLabelGroup, StationLabelGroupKind};
 pub use valignment_label_group_edit::{set_valignment_label_group, remove_valignment_label_group, ValignmentLabelGroupKind, ValignmentLabelGroupUpdate};
+pub use label_group_edit::{set_band_section_label_group, remove_band_section_label_group, BandSectionLabelGroupKind, BandSectionLabelGroupUpdate, LabelGroupSettingsEdit};
 pub use corridor::{add_corridor, add_corridor_with, set_corridor_region_targets, set_corridor_region_stations};
 
 pub use intersection::{add_intersection, add_intersection_with, add_intersection_with_curb_returns, IntersectionOffsets, CURB_RETURN_MARGIN, add_intersection_with_curb_return_profiles, CurbReturnProfiles};
@@ -104,7 +105,7 @@ pub use section_view::{add_section_view, add_section_view_group};
 pub use segment_tables::add_segment_table;
 pub use right_of_way::{add_right_of_way, RightOfWay, RowCleanup};
 pub use parcel_style::{add_new_parcel_style, parcel_style_settings, set_parcel_style_settings, marker_style_settings, set_marker_style_settings, add_new_marker_style, MarkerShape, MarkerStyleSettings, ParcelStyleComponent, ParcelStyleHatch, ParcelStyleSettings, NEW_PARCEL_NAME_TEMPLATE};
-pub use site::{dissolve_parcel_union, lot_line_pieces, parcel_at, remove_lot_line_piece, set_lot_line, lot_line_attachment, union_parcels, LotLinePiece, add_alignment_on_site, add_feature_line, add_lot_line, add_lot_line_with, add_empty_lot_line, add_parcel_style, set_parcel_style_info, parcel_style_info, StyleInfo, renumber_parcels, set_parcel_name, LotLineOptions, parcel_style_choices, ParcelStyleChoices, add_parcel, add_parcel_meeting, add_parcel_without_segment, add_parcel_segment_record, add_parcel_drawn_rings, add_feature_line_vertices, add_feature_line_with, FeatureLineStyle, feature_line_vertices, parcel_name, FeatureLineVertex, DrawnRing, add_site, set_feature_line_vertices, set_site_name, set_site_description, site_settings, set_site_settings, SiteSettings, PARCEL_STYLE_NAME, PARCEL_NUMBER, auto_feature_line_vertices, write_feature_style_root, parcel_info, set_parcel_info, ParcelInfo, parcel_properties, set_parcel_properties, ParcelProperties};
+pub use site::{dissolve_parcel_union, lot_line_pieces, parcel_at, remove_lot_line_piece, set_lot_line, lot_line_attachment, union_parcels, LotLinePiece, add_alignment_on_site, add_feature_line, add_lot_line, add_lot_line_with, add_empty_lot_line, add_parcel_style, set_parcel_style_info, parcel_style_info, StyleInfo, renumber_parcels, set_parcel_name, LotLineOptions, parcel_style_choices, ParcelStyleChoices, add_parcel, add_parcel_meeting, add_parcel_without_segment, add_parcel_segment_record, add_parcel_drawn_rings, add_feature_line_vertices, add_feature_line_with, FeatureLineStyle, feature_line_vertices, parcel_name, FeatureLineVertex, DrawnRing, add_site, set_feature_line_vertices, set_site_name, set_site_description, site_settings, set_site_settings, SiteSettings, PARCEL_STYLE_NAME, PARCEL_NUMBER, auto_feature_line_vertices, auto_corridor_feature_line_vertices, write_feature_style_root, parcel_info, set_parcel_info, ParcelInfo, parcel_properties, set_parcel_properties, ParcelProperties};
 pub use stormwater::{
     add_channel, add_pond, add_underground_storage, set_pond_style, stormwater_component_versions,
     stormwater_model_context, stormwater_schema_root, StormWaterComponentContext,
@@ -128,4 +129,5 @@ pub use paste::{add_tin_surface_composite, rebuild_surfaces_pasting, rebuild_tin
 pub use grid::{add_dem_grid_surface, dem_grid, add_empty_grid_surface, add_grid_volume_surface, add_tin_volume_surface, add_tin_volume_surface_bounded, VolumeBoundary};
 pub use tin::{add_empty_tin_surface, add_tin_surface, add_tin_surface_boundary, add_tin_surface_breakline, add_tin_surface_copy, add_tin_surface_from_triangles, add_tin_surface_hidden, add_tin_surface_point_file, add_tin_surface_with, add_tin_surface_with_hidden, add_tin_surface_with_properties, add_tin_surface_with_crossing, command_surface_style, default_surface_style, object_layer, SurfaceProperties};
 
+mod label_group_edit;
 mod label_style_more_kinds;

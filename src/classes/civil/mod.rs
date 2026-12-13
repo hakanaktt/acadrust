@@ -26,6 +26,7 @@ mod net_labels;
 mod offset_labels;
 mod depth_labels;
 mod plan_prod_labels;
+mod catchment_labels;
 mod parameters;
 mod profile;
 mod sample_lines;
@@ -46,7 +47,7 @@ pub use alignment::{
     display_station, AlignmentAnchor, AlignmentCriteria, AlignmentElement, AlignmentType, OffsetParameters, OffsetRegion, WideningTransition, AlignmentElementKind, AlignmentPiece, BestFitPoint, DesignSpeed, GeometryPoint, SpiralShape,
     StationEquation, CriticalStationData, SuperelevationCurveData, SuperelevationView, KeyValue};
 pub use cogo::{CogoPoint, LabelTextOverride, PointGroupClassification, PointGroupOverrides, PointOverrides, PropertyValue, UserProperty};
-pub use create::{dissolve_parcel_union, lot_line_pieces, parcel_at, remove_lot_line_piece, set_lot_line, lot_line_attachment, union_parcels, LotLinePiece, add_segment_table, add_dem_grid_surface, dem_grid, add_empty_grid_surface, set_subassembly_cells, SubassemblyUpdate, add_grid_volume_surface, add_tin_volume_surface, add_empty_tin_surface, add_tin_surface_with, add_assembly, add_pkt_subassembly, add_pkt_subassembly_on, PktSource, add_alignment, add_alignment_with_curves, add_offset_alignment, add_offset_alignment_with_widenings, Widening, add_alignment_of_kind, add_design_speeds, add_station_equations, add_superelevation, CriticalStation, CriticalStationKind, SuperelevationCurve, AlignmentKind, VertexCurve, add_corridor, add_corridor_with, set_corridor_region_stations, add_cogo_point, create_cogo_point, point_creation_layer, point_creation_settings, set_point_creation_settings, PointCreationSettings, transformation_applied, NO_ELEVATION, add_intersection, add_point_group, add_point_group_query, add_profile, add_profile_entities, add_profile_with_curves, add_static_profile, set_profile_pvis, add_surface_profile, add_surface_profile_with_chain, ProfileEntity, VerticalCurve, add_profile_view, add_profile_view_with_bands, add_profile_view_with_range, BandKind, BandStagger, ProfileViewBand, set_profile_view_band, set_profile_view_name, ProfileViewBandUpdate, add_sample_line, add_sample_line_through, add_sample_line_group, add_sections, set_sample_line_stations, SampleLineUpdate, add_survey_figure, add_survey_figure_curved, add_mass_haul_line, mass_haul_balance_points, set_mass_haul_balance_points, add_section_view, add_site, add_alignment_on_site, set_site_name, set_site_description, site_settings, set_site_settings, SiteSettings, add_feature_line, add_parcel, add_parcel_meeting, add_parcel_drawn_rings, add_parcel_segment_record, DrawnRing, add_parcel_without_segment, parcel_name, PARCEL_STYLE_NAME, PARCEL_NUMBER, add_feature_line_vertices, add_feature_line_with, FeatureLineStyle, FeatureLineVertex, add_tin_surface, cogo_points, ensure_civil, feature_line_vertices, remove_cogo_point, set_cogo_point, set_cogo_point_name, set_point_group, set_point_group_draw_order, set_point_group_overrides, set_point_group_query, set_point_group_styles, point_group_query, Comparison, PointAttribute, PointQuery, QueryConstant, QueryExpression, add_lot_line, add_lot_line_with, add_empty_lot_line, add_parcel_style, set_parcel_style_info, parcel_style_info, StyleInfo, add_new_parcel_style, parcel_style_settings, set_parcel_style_settings, marker_style_settings, set_marker_style_settings, add_new_marker_style, MarkerShape, MarkerStyleSettings, ParcelStyleComponent, ParcelStyleHatch, ParcelStyleSettings, NEW_PARCEL_NAME_TEMPLATE, renumber_parcels, set_parcel_name, LotLineOptions, add_right_of_way, RightOfWay, RowCleanup, parcel_style_choices, ParcelStyleChoices, add_pipe, add_pipe_network, add_pipe_of_family, add_structure, add_structure_of_family, connect_pipe, set_network_part_name, network_part_families, set_structure_values, StructureValuesUpdate, set_pipe_values, PipeValuesUpdate, set_pipe_slope, PipeSlope, set_pipe_part_size, set_structure_part_size, add_pressure_appurtenance, add_pressure_arc_pipe, add_pressure_cross, add_pressure_fitting, add_pressure_network, add_pressure_part, add_pressure_pipe, add_pressure_pipe_of_size, add_pressure_tee, connect_pressure_parts, pressure_part_descriptions, add_profile_view_style, add_profile_view_with_style, add_offset_profile, add_section_view_group, add_profile_view_style_with, set_feature_line_vertices, set_cogo_point_label_style, add_label_style, add_point_label_style, add_new_label_style, NewLabelKind, label_style, set_label_style, remove_label_style, LabelStyle, add_intersection_with, add_intersection_with_curb_returns, IntersectionOffsets, CURB_RETURN_MARGIN, add_curb_return, add_curb_return_with, add_curb_return_with_profile, CurbReturnProfile, CurbReturnCurve,add_point_choice_property, add_point_property, add_point_property_classification, point_properties, set_cogo_point_property, add_pipe_of_size, network_pipe_sizes, add_structure_of_size, network_structure_size_fields, StructureSizeChoice, add_intersection_with_curb_return_profiles, CurbReturnProfiles, add_section_data_band_label_group, add_section_grade_break_label_group, add_pipe_label, add_structure_label, add_spanning_pipe_label, add_pipe_profile_label, add_alignment_label_group, AlignmentGroupLabel, AlignmentLabelGroup, AlignmentLabelGroupKind, LabelKeyValue, LabelOverrideProperty, LabelOverrideValue, set_alignment_label_group, remove_alignment_label_group, AlignmentLabelGroupUpdate, AlignmentUpdateLabel, auto_feature_line_vertices, add_tin_surface_with_hidden, add_tin_surface_hidden, add_tin_surface_boundary, add_tin_surface_breakline, add_tin_surface_point_file, add_tin_surface_copy, add_tin_volume_surface_bounded, VolumeBoundary, add_tin_surface_composite, rebuild_surfaces_pasting, rebuild_tin_surface, set_tin_surface_definitions, add_tin_surface_merged, MergeKeep, add_tin_surface_from_triangles, add_tin_surface_with_properties, add_tin_surface_with_crossing, name_counter, set_name_counter, SURFACE_NAMES, object_layer, command_surface_style, default_surface_style, SurfaceProperties, add_alignment_with_best_fit_regression, BestFitRegression, add_parcel_area_label, add_parcel_segment_label, write_feature_style_root, parcel_info, set_parcel_info, ParcelInfo, parcel_properties, set_parcel_properties, ParcelProperties, set_valignment_label_group, remove_valignment_label_group, ValignmentLabelGroupKind, ValignmentLabelGroupUpdate,
+pub use create::{dissolve_parcel_union, lot_line_pieces, parcel_at, remove_lot_line_piece, set_lot_line, lot_line_attachment, union_parcels, LotLinePiece, add_segment_table, add_dem_grid_surface, dem_grid, add_empty_grid_surface, set_subassembly_cells, SubassemblyUpdate, add_grid_volume_surface, add_tin_volume_surface, add_empty_tin_surface, add_tin_surface_with, add_assembly, add_pkt_subassembly, add_pkt_subassembly_on, PktSource, add_alignment, add_alignment_with_curves, add_offset_alignment, add_offset_alignment_with_widenings, Widening, add_alignment_of_kind, add_design_speeds, add_station_equations, add_superelevation, CriticalStation, CriticalStationKind, SuperelevationCurve, AlignmentKind, VertexCurve, add_corridor, add_corridor_with, set_corridor_region_stations, add_cogo_point, create_cogo_point, point_creation_layer, point_creation_settings, set_point_creation_settings, PointCreationSettings, transformation_applied, NO_ELEVATION, add_intersection, add_point_group, add_point_group_query, add_profile, add_profile_entities, add_profile_with_curves, add_static_profile, set_profile_pvis, add_surface_profile, add_surface_profile_with_chain, ProfileEntity, VerticalCurve, add_profile_view, add_profile_view_with_bands, add_profile_view_with_range, BandKind, BandStagger, ProfileViewBand, set_profile_view_band, set_profile_view_name, ProfileViewBandUpdate, add_sample_line, add_sample_line_through, add_sample_line_group, add_sections, set_sample_line_stations, SampleLineUpdate, add_survey_figure, add_survey_figure_curved, add_mass_haul_line, mass_haul_balance_points, set_mass_haul_balance_points, add_section_view, add_site, add_alignment_on_site, set_site_name, set_site_description, site_settings, set_site_settings, SiteSettings, add_feature_line, add_parcel, add_parcel_meeting, add_parcel_drawn_rings, add_parcel_segment_record, DrawnRing, add_parcel_without_segment, parcel_name, PARCEL_STYLE_NAME, PARCEL_NUMBER, add_feature_line_vertices, add_feature_line_with, FeatureLineStyle, FeatureLineVertex, add_tin_surface, cogo_points, ensure_civil, feature_line_vertices, remove_cogo_point, set_cogo_point, set_cogo_point_name, set_point_group, set_point_group_draw_order, set_point_group_overrides, set_point_group_query, set_point_group_styles, point_group_query, Comparison, PointAttribute, PointQuery, QueryConstant, QueryExpression, add_lot_line, add_lot_line_with, add_empty_lot_line, add_parcel_style, set_parcel_style_info, parcel_style_info, StyleInfo, add_new_parcel_style, parcel_style_settings, set_parcel_style_settings, marker_style_settings, set_marker_style_settings, add_new_marker_style, MarkerShape, MarkerStyleSettings, ParcelStyleComponent, ParcelStyleHatch, ParcelStyleSettings, NEW_PARCEL_NAME_TEMPLATE, renumber_parcels, set_parcel_name, LotLineOptions, add_right_of_way, RightOfWay, RowCleanup, parcel_style_choices, ParcelStyleChoices, add_pipe, add_pipe_network, add_pipe_of_family, add_structure, add_structure_of_family, connect_pipe, set_network_part_name, network_part_families, set_structure_values, StructureValuesUpdate, set_pipe_values, PipeValuesUpdate, set_pipe_slope, PipeSlope, set_pipe_part_size, set_structure_part_size, add_pressure_appurtenance, add_pressure_arc_pipe, add_pressure_cross, add_pressure_fitting, add_pressure_network, add_pressure_part, add_pressure_pipe, add_pressure_pipe_of_size, add_pressure_tee, connect_pressure_parts, pressure_part_descriptions, add_profile_view_style, add_profile_view_with_style, add_offset_profile, add_section_view_group, add_profile_view_style_with, set_feature_line_vertices, set_cogo_point_label_style, add_label_style, add_point_label_style, add_new_label_style, NewLabelKind, label_style, set_label_style, remove_label_style, LabelStyle, add_intersection_with, add_intersection_with_curb_returns, IntersectionOffsets, CURB_RETURN_MARGIN, add_curb_return, add_curb_return_with, add_curb_return_with_profile, CurbReturnProfile, CurbReturnCurve,add_point_choice_property, add_point_property, add_point_property_classification, point_properties, set_cogo_point_property, add_pipe_of_size, network_pipe_sizes, add_structure_of_size, network_structure_size_fields, StructureSizeChoice, add_intersection_with_curb_return_profiles, CurbReturnProfiles, add_section_data_band_label_group, add_section_grade_break_label_group, add_pipe_label, add_structure_label, add_spanning_pipe_label, add_pipe_profile_label, add_alignment_label_group, AlignmentGroupLabel, AlignmentLabelGroup, AlignmentLabelGroupKind, LabelKeyValue, LabelOverrideProperty, LabelOverrideValue, set_alignment_label_group, remove_alignment_label_group, AlignmentLabelGroupUpdate, AlignmentUpdateLabel, auto_feature_line_vertices, auto_corridor_feature_line_vertices, add_tin_surface_with_hidden, add_tin_surface_hidden, add_tin_surface_boundary, add_tin_surface_breakline, add_tin_surface_point_file, add_tin_surface_copy, add_tin_volume_surface_bounded, VolumeBoundary, add_tin_surface_composite, rebuild_surfaces_pasting, rebuild_tin_surface, set_tin_surface_definitions, add_tin_surface_merged, MergeKeep, add_tin_surface_from_triangles, add_tin_surface_with_properties, add_tin_surface_with_crossing, name_counter, set_name_counter, SURFACE_NAMES, object_layer, command_surface_style, default_surface_style, SurfaceProperties, add_alignment_with_best_fit_regression, BestFitRegression, add_parcel_area_label, add_parcel_segment_label, write_feature_style_root, parcel_info, set_parcel_info, ParcelInfo, parcel_properties, set_parcel_properties, ParcelProperties, set_valignment_label_group, remove_valignment_label_group, ValignmentLabelGroupKind, ValignmentLabelGroupUpdate, set_band_section_label_group, remove_band_section_label_group, BandSectionLabelGroupKind, BandSectionLabelGroupUpdate, LabelGroupSettingsEdit,
     stormwater_component_versions, stormwater_model_context, stormwater_schema_root,
     StormWaterComponentContext, StormWaterComponentVersions, StormWaterModelContext,
     add_basic_analysis_parameters, add_depth_area_volume_table, add_volume_geometry_component, attach_mesh_data_schema, attach_pond_native_records, attach_stage_storage_design_table, add_connection_component, add_drainage_connector,
@@ -61,6 +62,7 @@ pub use section_grade_breaks::SectionGradeBreakGroup;
 pub use offset_labels::OffsetElevationLabel;
 pub use plan_prod_labels::{MatchLineLabelGroup, PipeNetworkBandGroup, ViewFrameLabelGroup};
 pub use depth_labels::SectionViewDepthLabel;
+pub use catchment_labels::CatchmentAreaLabel;
 pub use net_labels::{NetworkLabelKind, NetworkPartLabel};
 pub use label_style::{LabelArrowComponent, LabelBlockComponent, LabelBorder, LabelDraggedState, LabelIteratorComponent, LabelLeader, LabelLineComponent, LabelStyleSettings, LabelTextComponent, LabelTickComponent};
 pub use network::{PartField, PressurePipe, PressurePort};
@@ -194,6 +196,11 @@ pub const ENTITY_CLASSES: &[(&str, &str, CivilKind)] = &[
         CivilKind::Label,
     ),
     (
+        "AECC_SECTIONALDTABAND_LABELGROUP",
+        "AeccDbSectionalDataBandLabeling",
+        CivilKind::Label,
+    ),
+    (
         "AECC_PIPENETWORKBAND_LABELGROUP",
         "AeccDbPipeNetworkBandLabeling",
         CivilKind::Label,
@@ -289,6 +296,21 @@ pub const ENTITY_CLASSES: &[(&str, &str, CivilKind)] = &[
         "AECC_PARCEL_SEGMENT_TABLE",
         "AeccDbParcelSegmentTable",
         CivilKind::Label,
+    ),
+    (
+        "AECC_CATCHMENTAREA_LABEL",
+        "AeccDbCatchmentAreaLabel",
+        CivilKind::Label,
+    ),
+    (
+        "AECC_FLOWPATH_LABEL",
+        "AeccDbFlowSegmentLabel",
+        CivilKind::Label,
+    ),
+    (
+        "AECC_CATCHMENT",
+        "AeccDbCatchmentArea",
+        CivilKind::Other,
     ),
 ];
 
@@ -902,6 +924,23 @@ impl ArchEntityData {
         self.section_data_band_group().map(|g| g.offsets()).unwrap_or_default()
     }
 
+    /// A profile view's vertical geometry band label group
+    /// (`AECC_VERTICALGEOMETRYBAND_LABELGROUP`), by its fields; the
+    /// class shares the section data band's record family (the band
+    /// group grammar the application writes for the profile view's
+    /// bands), so the same typed fields read it — labels with their
+    /// keys, the settings words and doubles, the stagger, the band
+    /// range and the band number (the capture's record reads with band
+    /// 2). `None` when the record stores a form the crate does not
+    /// read, as [`Self::section_data_band_group`].
+    pub fn vertical_geometry_band_group(&self) -> Option<SectionDataBandGroup> {
+        if self.dxf_name != "AECC_VERTICALGEOMETRYBAND_LABELGROUP" {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        section_bands::group(data, start, end)
+    }
+
     /// A section view grade label group
     /// (`AECC_SECTION_GRADEBREAK_LABEL_GROUP`), by its fields; `None`
     /// when the record stores a form the crate does not read (a record
@@ -948,6 +987,26 @@ impl ArchEntityData {
         }
         let (data, start, end) = self.main_stream()?;
         depth_labels::label(data, start, end)
+    }
+
+    /// A catchment area label (`AECC_CATCHMENTAREA_LABEL`), by its
+    /// fields; `None` when the record stores a form the crate does not
+    /// read (not exactly one label over the class's keyless node, a
+    /// settings key block that is not the one reference key, or a class
+    /// tag or header of another form). The capture's one record (the
+    /// application-added label of the Grading-3 catchment round) reads:
+    /// the label stores no keys — its text is the label style's — and
+    /// carries the settings (the label-set key `0x0F00B590`, the words
+    /// `69, 1`, the four doubles and the stagger) and the class's own
+    /// 135-bit run verbatim. The labelled catchment (soft and hard in
+    /// the handle stream) and the collector style (hard) are the
+    /// record's references, not stored fields.
+    pub fn catchment_area_label(&self) -> Option<CatchmentAreaLabel> {
+        if self.dxf_name != "AECC_CATCHMENTAREA_LABEL" {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        catchment_labels::label(data, start, end)
     }
 
     /// A pipe network label — a pipe plan label (`AECC_PIPE_LABEL`), a
@@ -1560,6 +1619,74 @@ impl ArchEntityData {
         let strings = self.decode().strings;
         (strings.first().map(String::as_str) == Some("AeccImpAutoFeatureLine"))
             .then(|| (strings.get(4).cloned().unwrap_or_default(), strings.get(3).cloned().unwrap_or_default()))
+    }
+
+    /// Site container (`AECC_FEATURE_STYLE`) of a corridor feature line
+    /// (`AECC_AUTO_CORRIDOR_FEATURE_LINE`) — the class the application's
+    /// corridor feature line extraction creates, and the labeled target
+    /// of the corridor feature line labels (the 2026-12-13 capture: two
+    /// records, each the sole member of its own new container). The
+    /// record's body handles open like the other feature line classes'
+    /// (two nulls, then the container twice); a null there is `None`,
+    /// never a scan.
+    pub fn auto_corridor_feature_line_container(&self) -> Option<u64> {
+        if self.dxf_name != "AECC_AUTO_CORRIDOR_FEATURE_LINE" {
+            return None;
+        }
+        self.decode().handles.iter().copied().find(|h| *h != 0)
+    }
+
+    /// The corridor feature line's edge in its site container's
+    /// [`Topology`] (see [`Self::auto_corridor_feature_line_container`]
+    /// and [`Self::auto_feature_line_edge`]): the keyed feature-line
+    /// head form, then `BL 0, BL edge` (marker 0 in the capture's two
+    /// records; edge 1 in each). `None` on any other form word or
+    /// marker — the class's other forms are not mapped.
+    pub fn auto_corridor_feature_line_edge(&self) -> Option<i32> {
+        if self.dxf_name != "AECC_AUTO_CORRIDOR_FEATURE_LINE" {
+            return None;
+        }
+        let (marker, edge) = self.site_feature_line_edge()?;
+        (marker == 0).then_some(edge)
+    }
+
+    /// Name and link code of a corridor feature line
+    /// (`AECC_AUTO_CORRIDOR_FEATURE_LINE`). The class tag string
+    /// (`AeccImpAutoCorridorFeatureLine`) opens the text stream; the
+    /// name follows at string 4's position (the capture's "Left", the
+    /// baseline side the extraction named) and the corridor point code
+    /// the label shows at string 6 (the capture's "Daylight" and
+    /// "Daylight_Cut"). A record without the class tag head reads as
+    /// `None`, never a scan past the slots.
+    pub fn auto_corridor_feature_line_name_code(&self) -> Option<(String, String)> {
+        if self.dxf_name != "AECC_AUTO_CORRIDOR_FEATURE_LINE" {
+            return None;
+        }
+        let strings = self.decode().strings;
+        (strings.first().map(String::as_str) == Some("AeccImpAutoCorridorFeatureLine"))
+            .then(|| (strings.get(3).cloned().unwrap_or_default(), strings.get(5).cloned().unwrap_or_default()))
+    }
+
+    /// The corridor a corridor feature line (`AECC_AUTO_CORRIDOR_FEATURE_LINE`)
+    /// was extracted from — the record's body handles store it in slot 7
+    /// (after the container pair, a null and the feature line style); a
+    /// null slot reads as `None`.
+    pub fn auto_corridor_feature_line_corridor(&self) -> Option<u64> {
+        if self.dxf_name != "AECC_AUTO_CORRIDOR_FEATURE_LINE" {
+            return None;
+        }
+        self.decode().handles.get(6).copied().filter(|h| *h != 0)
+    }
+
+    /// The feature line style (`AECC_FEATURELINE_STYLE`) a corridor
+    /// feature line (`AECC_AUTO_CORRIDOR_FEATURE_LINE`) was extracted
+    /// with — the record's body handles store it in slot 6; a null slot
+    /// reads as `None`.
+    pub fn auto_corridor_feature_line_style(&self) -> Option<u64> {
+        if self.dxf_name != "AECC_AUTO_CORRIDOR_FEATURE_LINE" {
+            return None;
+        }
+        self.decode().handles.get(5).copied().filter(|h| *h != 0)
     }
 
     /// Name and description of a site or parcel (`AECC_PARCEL`). A parcel
