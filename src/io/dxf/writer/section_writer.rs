@@ -552,6 +552,14 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             }
         };
         self.write_header_variable("$CELWEIGHT", |w| w.write_i16(370, celweight))?;
+        self.write_header_variable("$CEPSNTYPE", |w| {
+            w.write_i16(380, hdr.current_plotstyle_type)
+        })?;
+        if hdr.current_plotstyle_type == 3 {
+            self.write_header_variable("$CEPSNID", |w| {
+                w.write_handle(390, hdr.current_plotstyle_handle)
+            })?;
+        }
         self.write_header_variable("$CELTSCALE", |w| {
             w.write_double(40, hdr.current_entity_linetype_scale)
         })?;

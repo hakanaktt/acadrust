@@ -145,6 +145,7 @@ pub(super) fn visit(d: &CadDocument, u: &mut HandleUsage) -> Result<()> {
         current_entity_color: _,
         current_line_weight: _,
         current_plotstyle_type: _,
+        current_plotstyle_handle: _,
         end_caps: _,
         join_style: _,
         lineweight_display: _,
@@ -322,6 +323,7 @@ pub(super) fn visit(d: &CadDocument, u: &mut HandleUsage) -> Result<()> {
     u.protect(h.current_dimstyle_handle);
     u.protect(h.current_multiline_style_handle);
     u.protect(h.current_material_handle);
+    u.protect(h.current_plotstyle_handle);
     u.protect(h.dim_text_style_handle);
     u.protect(h.dim_linetype_handle);
     u.protect(h.dim_linetype1_handle);
