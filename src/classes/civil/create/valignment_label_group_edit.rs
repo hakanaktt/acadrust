@@ -26,14 +26,18 @@
 //! interval out of it, so no interval edit is written (a writer refuses
 //! any value its own reader cannot read back) — the capture's interval
 //! stage (an increment 100 → 25 with the rows re-laid) is the named
-//! unlock for that writer. The reference list is carried too: the
-//! application's save adds each edited label an anchor pair after its
-//! own pair — a text edit's pair ends in a freshly allocated object —
-//! churn the writer does not claim (the set writer's own record proof is
-//! at the record, the #1029 precedent).
+//! unlock for that writer. The reference list carries the labels' slots
+//! and takes the application's anchor pairs: the writer derives each
+//! edited label's pair — a text override's pair hard-points the group's
+//! collector style's first text style, a drag's pair is the null form
+//! (the labelcd1 lane's 2026-12-13 acceptance leg reproduced the #1249
+//! defect on a group saved without the pair: the application opened and
+//! saved it with the whole group erased) — so a file the writer writes
+//! reopens like the application's own.
 
-use super::support::{hard_pointer, invalid, put_entity, soft_pointer, Body};
-use crate::classes::civil::{LabelGroupLabel, LabelOverrideBlock, LabelOverrideValue, LabelValue};
+use super::label_group_edit::{first_text_style, is_collector};
+use super::support::{hard_pointer, invalid, put_entity, soft_pointer, Body, Ref};
+use crate::classes::civil::{LabelDimensionAnchor, LabelGroupLabel, LabelOverrideBlock, LabelOverrideValue, LabelValue};
 use crate::classes::civil::LabelOverrideProperty;
 use crate::entities::{EntityType, ExtendedEntityData};
 use crate::error::DxfError;
@@ -106,6 +110,14 @@ pub struct ValignmentLabelGroupUpdate {
     /// The labels' overrides, in the record's stored order: override →
     /// blocks → properties.
     pub overrides: Vec<Vec<Vec<LabelOverrideProperty>>>,
+    /// The default dimension anchor the group's settings hold: `None`
+    /// carries the record's own words and value; `Some` replaces them
+    /// (the application's `DefaultDimensionAnchorOption` /
+    /// `DefaultDimensionAnchorValue` edits — the labelcd1 lane's stages
+    /// V_V3 and V_V4 record the value edit on a sag curve group and a
+    /// horizontal geometry point group: the settings' anchor value
+    /// 0.125 → 2.5 and nothing else).
+    pub anchor: Option<LabelDimensionAnchor>,
 }
 
 /// The record's bits re-encode from `record` exactly (the writers'
@@ -161,7 +173,12 @@ fn blocks_in(overrides: &[Vec<LabelOverrideProperty>]) -> Vec<LabelOverrideBlock
 /// record holds one). The update must carry exactly one override list
 /// per stored label — the application's per-label edits keep the group's
 /// label count, which is the interval's own re-lay, and the class run's
-/// interval is not one this crate reads.
+/// interval is not one this crate reads. The update may also carry the
+/// group's default dimension anchor (the application's
+/// `DefaultDimensionAnchorOption` / `DefaultDimensionAnchorValue`
+/// edits, which on these classes the application persists into the
+/// record's settings — the labelcd1 lane's stages V_V3 and V_V4 record
+/// a value edit that changes the anchor value and nothing else).
 ///
 /// Refused, by name: a `group` that is not a civil record; a record of
 /// another class; a record that is not one this crate reads or does not
@@ -195,21 +212,65 @@ pub fn set_valignment_label_group(doc: &mut CadDocument, group: Handle, update: 
     // The reference list: soft 0, soft 0, the profile (soft), the style
     // (hard), the view (soft) and the profile (hard) per label, then at
     // least the closing view (soft) and a minor's sibling (hard) when
-    // the record holds one. The list carries verbatim: the application's
-    // save adds each edited label an anchor pair after its own pair (a
-    // text edit's pair ends in a freshly allocated object) — churn this
-    // writer does not claim, the 2026-12-12 stages record it.
+    // the record holds one. The list carries the labels' slots and takes
+    // the application's anchor pairs (see below).
     let n = record.labels.len();
     if refs.len() < 5 + 2 * n || refs[0].1 != 4 || refs[1].1 != 4 || refs[2].1 != 4 || refs[3].1 != 5 {
         return Err(invalid("the record's reference list is not a vertical-alignment label group's"));
     }
-    let new_refs: Vec<_> = refs
+    // The labels: the record's own nodes carried, the typed overrides
+    // written; the settings' anchor carries or takes the typed edit.
+    let mut new_record = record;
+    if let Some(anchor) = update.anchor {
+        new_record.settings.words.1 = anchor.option;
+        new_record.settings.doubles[0] = anchor.value;
+    }
+    let has_minor = refs.len() > 5 + 2 * new_record.labels.len() + 1;
+    let mut new_refs: Vec<_> = refs
         .iter()
         .map(|r| if r.1 == 5 { hard_pointer(r.0) } else { soft_pointer(r.0) })
         .collect();
-    // The labels: the record's own nodes carried, the typed overrides
-    // written.
-    let mut new_record = record;
+    // The application's anchor pairs: each edited label's slots are
+    // followed by the captured pair — a text override's pair hard-points
+    // the collector style's first text style (the label's collector is
+    // the group's own reference that names one; the labelcrud2 stage
+    // B_B4's record hard-points `6DF`, the first text style of the
+    // group's collector `6DD`), a drag's or toggle's pair is the null
+    // form (stage B_B3) — inserted in the labels' order, and a group
+    // whose list already carries a pair after an edited label is not a
+    // base form (refused like the band groups').
+    let base = 4 + 2 * new_record.labels.len() + if has_minor { 2 } else { 1 };
+    if update.overrides.iter().any(|o| !o.is_empty()) {
+        if refs.len() != base {
+            return Err(invalid(
+                "the record's reference list is not the base form (a saved anchor pair already sits after a label's slots)",
+            ));
+        }
+        let collector = refs
+            .iter()
+            .find(|r| r.0 != 0 && is_collector(doc, r.0))
+            .map(|r| r.0)
+            .ok_or_else(|| invalid("the group's references name no collector style; the application's text-style anchor is not derivable (capture: an application save of a text-overridden label group with a null style slot)"))?;
+        let text_style = first_text_style(doc, collector).ok_or_else(|| {
+            invalid("the group's collector style names no text style this crate reads; the application's text-style anchor is not derivable")
+        })?;
+        let mut pairs: Vec<(usize, (Ref, Ref))> = Vec::new();
+        for (i, list) in update.overrides.iter().enumerate() {
+            if list.is_empty() {
+                continue;
+            }
+            let at = 4 + 2 * i + 2;
+            if list.iter().flatten().any(|p| p.id == 0x2C) {
+                pairs.push((at, (soft_pointer(0), hard_pointer(text_style))));
+            } else {
+                pairs.push((at, (soft_pointer(0), soft_pointer(0))));
+            }
+        }
+        for (at, (a, b)) in pairs.into_iter().rev() {
+            new_refs.insert(at, b);
+            new_refs.insert(at, a);
+        }
+    }
     new_record.labels = new_record
         .labels
         .drain(..)
@@ -376,7 +437,7 @@ mod tests {
             LabelOverrideProperty { id: 0x2C, set: 0x0CC0, value: LabelOverrideValue::Text("ZZCR\0".to_owned()) },
             LabelOverrideProperty { id: 0x2A, set: 0x0CC0, value: LabelOverrideValue::Byte(1) },
         ];
-        let u = ValignmentLabelGroupUpdate { overrides: vec![vec![drag], vec![text], vec![]] };
+        let u = ValignmentLabelGroupUpdate { overrides: vec![vec![drag], vec![text], vec![]], anchor: None };
         set_valignment_label_group(&mut doc, h, &u).unwrap();
         let back = roundtrip(&doc, "edits");
         let e = entity(&back, h);
@@ -387,13 +448,17 @@ mod tests {
         assert_eq!(record.labels[0].overrides[0].blocks[0].properties.len(), 1);
         assert_eq!(record.labels[1].overrides[0].blocks[0].properties.len(), 2);
         assert_eq!(record.labels[2].overrides.len(), 0);
-        // The reference list carries: the pairs keep their records'
-        // anchors and the closing view follows (the application's own
-        // save churn — the anchor pair it adds per edited label — is not
-        // a form this writer claims).
+        // The reference list: the pairs carry, the application's anchor
+        // pairs sit after the edited labels' slots (the drag's null
+        // pair, the text override's text-style pair), and the closing
+        // view follows.
         let refs = e.typed_handles();
-        assert_eq!(refs.len(), 4 + 6 + 1);
-        assert_eq!(refs[8], (view_of(&doc), 4), "the closing view");
+        assert_eq!(refs.len(), 4 + 6 + 2 + 2 + 1);
+        assert_eq!(refs[6], (0, 4), "the drag's null pair");
+        assert_eq!(refs[7], (0, 4), "the drag's null pair");
+        assert_eq!(refs[10], (0, 4), "the text override's null lead");
+        assert_eq!(refs[11].1, 5, "the text override's text-style slot");
+        assert_eq!(refs[14], (view_of(&doc), 4), "the closing view");
     }
 
     fn view_of(doc: &CadDocument) -> u64 {
@@ -427,12 +492,12 @@ mod tests {
             .unwrap();
         let none: Vec<Vec<LabelOverrideProperty>> = Vec::new();
         // Not a civil record, and a record of another class.
-        assert!(matches!(set_valignment_label_group(&mut doc, Handle::new(0xDEAD), &ValignmentLabelGroupUpdate { overrides: vec![] }), Err(_)));
-        assert!(matches!(set_valignment_label_group(&mut doc, al, &ValignmentLabelGroupUpdate { overrides: Vec::new() }), Err(_)));
+        assert!(matches!(set_valignment_label_group(&mut doc, Handle::new(0xDEAD), &ValignmentLabelGroupUpdate { overrides: vec![], anchor: None }), Err(_)));
+        assert!(matches!(set_valignment_label_group(&mut doc, al, &ValignmentLabelGroupUpdate { overrides: Vec::new(), anchor: None }), Err(_)));
         assert!(matches!(remove_valignment_label_group(&mut doc, Handle::new(0xDEAD)), Err(_)));
         assert!(matches!(remove_valignment_label_group(&mut doc, style), Err(_)));
         // A count the record does not hold (the interval edit's re-lay).
-        let mut u = ValignmentLabelGroupUpdate { overrides: vec![vec![]; 2] };
+        let mut u = ValignmentLabelGroupUpdate { overrides: vec![vec![]; 2], anchor: None };
         assert!(matches!(set_valignment_label_group(&mut doc, h, &u), Err(_)));
         u.overrides = vec![vec![]; 4];
         assert!(matches!(set_valignment_label_group(&mut doc, h, &u), Err(_)));
@@ -546,7 +611,7 @@ mod tests {
             let h = handle_of(&doc, 0x1043);
             let mut lists = vec![Vec::new(); n];
             lists[0] = overrides.into_iter().next().unwrap();
-            set_valignment_label_group(&mut doc, h, &ValignmentLabelGroupUpdate { overrides: lists }).unwrap();
+            set_valignment_label_group(&mut doc, h, &ValignmentLabelGroupUpdate { overrides: lists, anchor: None }).unwrap();
             let got = group(&doc, 0x1043);
             let want = group(&open(stage), 0x1043);
             assert_eq!(got.label_group_record_at().unwrap().0, want.label_group_record_at().unwrap().0, "{stage}: the edit's record");
@@ -555,6 +620,22 @@ mod tests {
         let mut doc = open("B_B0.dwg");
         let h = handle_of(&doc, 0x1043);
         let count = group(&doc, 0x1043).label_group_record_at().unwrap().0.labels.len();
-        assert!(matches!(set_valignment_label_group(&mut doc, h, &ValignmentLabelGroupUpdate { overrides: vec![Vec::new(); count + 1] }), Err(_)));
+        assert!(matches!(set_valignment_label_group(&mut doc, h, &ValignmentLabelGroupUpdate { overrides: vec![Vec::new(); count + 1], anchor: None }), Err(_)));
+        // (5) the default dimension anchor edits (the labelcd1 lane's
+        // stages): the settings' anchor value 0.125 → 2.5 and the
+        // option word carried — the record equals the application's
+        // field for field. Skipped without the labelcd1 captures.
+        if let Some(lc1) = std::env::var_os("LABELCD1_CAP_DIR").map(std::path::PathBuf::from) {
+            let open_lc1 = |name: &str| DwgReader::from_file(lc1.join(name)).unwrap().read().unwrap();
+            for (base, stage, handle) in [("V_V2.dwg", "V_V3.dwg", 0x1DEEu64), ("V_V2.dwg", "V_V4.dwg", 0x1DF0)] {
+            let mut doc = open_lc1(base);
+            let h = handle_of(&doc, handle);
+            let n = group(&doc, handle).label_group_record_at().unwrap().0.labels.len();
+            set_valignment_label_group(&mut doc, h, &ValignmentLabelGroupUpdate { overrides: vec![Vec::new(); n], anchor: Some(LabelDimensionAnchor { option: 1, value: 2.5 }) }).unwrap();
+            let got = group(&doc, handle).label_group_record_at().unwrap().0;
+            let want = group(&open_lc1(stage), handle).label_group_record_at().unwrap().0;
+                assert_eq!(got, want, "{stage}: the anchor edit's record");
+            }
+        }
     }
 }
