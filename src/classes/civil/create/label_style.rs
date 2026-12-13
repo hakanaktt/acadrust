@@ -452,6 +452,124 @@ pub fn set_label_style(doc: &mut CadDocument, style: Handle, edit: impl FnOnce(&
     Ok(())
 }
 
+/// Removes the label style `style` out of its collection — the
+/// application's typed `LabelStyleCollection.Remove` (captured on Civil 3D
+/// 2027, 2026-12-13: the parcel line, parcel curve and point label styles
+/// no label uses, each on a fresh scratch copy of the tutorial corpus's
+/// Labels-Parcels.dwg, saved by the application; see the lane's
+/// CAPTURE.md). The collection's record is rewritten without the style's
+/// entry — its key, its soft ownership and its name string go, every other
+/// entry, reference and text carried — and the style's record and the
+/// component records it owns go.
+///
+/// Refused while an entity refers to the style or to a record it owns: the
+/// application refuses the same way, its `Remove` throwing
+/// `InvalidOperationException: Style is in use and cannot be deleted.`
+/// (captured 2026-12-13 on a point label style a COGO point uses — the
+/// drawing stays unmodified). A record of any other class than the root
+/// settings node that refers to them is refused too (no capture of what
+/// the application does with such a reference). The root settings node's
+/// references are not use: the application removes the style while they
+/// stand and the save leaves them nulled (captured in every stage: its
+/// soft pointer to the removed style's text component record reads 0 in
+/// the stage). Also refused for the collection's default-style pointer's
+/// target: no capture of the application re-pointing it.
+pub fn remove_label_style(doc: &mut CadDocument, style: Handle) -> Result<(), DxfError> {
+    let bad = || invalid("not a label style this crate reads");
+    if object(doc, style).and_then(|o| o.label_fields(true)).is_none() {
+        return Err(bad());
+    }
+    let owner = object(doc, style).map(|o| o.owner).ok_or_else(bad)?;
+    let node = read_node(doc, owner).ok_or_else(|| invalid("the style's collection record cannot be read"))?;
+    if !node.children.iter().any(|c| c.1 == style.value()) {
+        return Err(invalid("the style is not listed in its collection record"));
+    }
+    // The default-style pointer is one of the references after the
+    // children's owners (captured: the application keeps it untouched
+    // when it removes another style).
+    if node.refs.iter().skip(node.children.len()).any(|r| r.1 == style.value()) {
+        return Err(invalid("the style is the collection's default-style pointer's target: removing it needs a capture of the application re-pointing the pointer"));
+    }
+    let mut owned: Vec<Handle> = doc.objects.iter().filter_map(|(h, o)| matches!(o, crate::objects::ObjectType::Arch(a) if a.owner == style).then_some(*h)).collect();
+    owned.sort();
+    let gone = |v: u64| v == style.value() || owned.iter().any(|o| o.value() == v);
+    let in_use = |h: &Handle| *h == style || *h == owner || owned.contains(h);
+    // Entity users first (a refusal writes nothing), then the records:
+    // the root settings node's references are nulled, any other record's
+    // reference is a refusal (no capture of the application's way with
+    // it). In handle order, so nothing depends on the map's order (the
+    // #1110 rule).
+    for e in doc.entities() {
+        if let crate::entities::EntityType::Extended(x) = e {
+            if let crate::entities::ExtendedEntityData::Arch(a) = &x.data {
+                if in_use(&x.common.handle) {
+                    continue;
+                }
+                if a.typed_handles().iter().any(|r| gone(r.0)) {
+                    return Err(invalid(&format!("the label style is in use ({} at {:x} refers to it); remove its users first", a.dxf_name, x.common.handle.value())));
+                }
+            }
+        }
+    }
+    let mut handles: Vec<Handle> = doc.objects.keys().copied().collect();
+    handles.sort();
+    let mut nulled: Vec<Handle> = Vec::new();
+    for h in &handles {
+        if in_use(h) {
+            continue;
+        }
+        let Some(crate::objects::ObjectType::Arch(a)) = doc.objects.get(h) else { continue };
+        if !a.typed_handles().iter().any(|r| gone(r.0)) {
+            continue;
+        }
+        if a.dxf_name != "AECC_ROOT_SETTINGS_NODE" {
+            return Err(invalid(&format!("the label style is referred to by record {} at {:x}; removing the style needs a capture of what the application does with that reference", a.dxf_name, h.value())));
+        }
+        nulled.push(*h);
+    }
+    // The settings nodes first (their rewrites are restorable), then the
+    // collection, then the records that go. Nothing past the collection's
+    // rewrite can fail, so an error leaves everything as it was read.
+    let mut done: Vec<(Handle, Vec<bool>, Body)> = Vec::new();
+    for h in &nulled {
+        let snapshot = match snapshot_record(doc, *h) {
+            Ok(s) => s,
+            Err(e) => {
+                restore_records(doc, &done)?;
+                return Err(e);
+            }
+        };
+        let mut write = || -> Result<(), DxfError> {
+            let o = object(doc, *h).ok_or_else(|| invalid("settings record lost"))?.clone();
+            let (data, start, end) = fields_of(&o).ok_or_else(|| invalid("settings record body cannot be read"))?;
+            let run: String = (start..end).map(|p| if data[p / 8] >> (7 - p % 8) & 1 == 1 { '1' } else { '0' }).collect();
+            let kind = |k: u8| match k {
+                2 => DwgReferenceType::SoftOwnership,
+                3 => DwgReferenceType::HardOwnership,
+                4 => DwgReferenceType::SoftPointer,
+                _ => DwgReferenceType::HardPointer,
+            };
+            let refs: Vec<Ref> = o.typed_handles().iter().map(|(v, k)| Ref(kind(*k), if gone(*v) { 0 } else { *v })).collect();
+            let strings = o.decode().strings;
+            rewrite_object(doc, *h, |w| bits(w, &run), Body { refs, strings })
+        };
+        if let Err(e) = write() {
+            restore_records(doc, &done)?;
+            return Err(e);
+        }
+        done.push((*h, snapshot.0, snapshot.1));
+    }
+    if let Err(e) = remove_node_child(doc, owner, style) {
+        restore_records(doc, &done)?;
+        return Err(e);
+    }
+    for h in &owned {
+        doc.objects.remove(h);
+    }
+    doc.objects.remove(&style);
+    Ok(())
+}
+
 /// A record's carried form: its field bits, references and texts.
 fn snapshot_record(doc: &CadDocument, h: Handle) -> Result<(Vec<bool>, Body), DxfError> {
     let o = object(doc, h).ok_or_else(|| invalid("label style record lost"))?;
@@ -1411,6 +1529,199 @@ mod tests {
     use crate::types::{Color, Vector3};
     use crate::{DwgReader, DwgWriter};
 
+
+    /// The captured application removes (Civil 3D 2027, 2026-12-13: the
+    /// parcel line label style "Overall Distance and Bearing", the parcel
+    /// curve label style "Curve tag" and the point label style
+    /// "Elevation Only" — one style no label uses per kind — each on a
+    /// fresh scratch copy of the tutorial corpus's Labels-Parcels.dwg,
+    /// saved by the application; the paired control LC3_R0 is the same
+    /// drawing re-saved untouched; see the lane's CAPTURE.md). The
+    /// writer's remove of the same style on the control takes exactly the
+    /// application's records away, rewrites exactly the collection's
+    /// record — its entry, soft ownership and name string gone, every
+    /// other entry, reference and text carried, bit for bit the
+    /// application's collection record — touches no other record, and the
+    /// written file re-opens with the style gone and the others listed.
+    /// No capture byte ships in the tree: the test returns without
+    /// `LABELCD3_CAP_DIR`.
+    #[test]
+    fn label_style_the_captured_removes_are_bit_for_bit() {
+        use crate::classes::civil::create::support::{fields_of, object, read_node, root_node};
+        use super::super::tree::KEY_STYLES;
+        let Some(dir) = std::env::var_os("LABELCD3_CAP_DIR").map(std::path::PathBuf::from) else { return };
+        let open = |name: &str| DwgReader::from_file(dir.join(format!("{name}.dwg"))).unwrap().read().unwrap();
+        // The kind's collection through its tree chain; the style of the
+        // name among its entries (the collection's stored order, not a
+        // record search — three label roots carry styles of the same
+        // name).
+        let style_in = |doc: &CadDocument, chain: &[i32], name: &str| {
+            let styles = root_node(doc, KEY_STYLES).expect("the drawing has a style tree");
+            let mut level = read_node(doc, styles)
+                .and_then(|n| n.children.iter().find(|c| c.0 == KEY_LABELS).map(|c| Handle::new(c.1)))
+                .expect("the style tree has a label node");
+            for &k in chain {
+                level = read_node(doc, level)
+                    .and_then(|n| n.children.iter().find(|c| c.0 == k).map(|c| Handle::new(c.1)))
+                    .unwrap_or_else(|| panic!("the label tree lacks the node of key {k}"));
+            }
+            label_style_named(doc, level, name).expect("the collection lists the style")
+        };
+        // The record's carried form: its body's field bits, its
+        // references and texts (the captured-edit test's comparison; the
+        // handle section's byte encoding is this crate's own form, as in
+        // every civil writer here — the application's acceptance of the
+        // form is recorded by the app-side legs of the label CRUD lanes).
+        let record = |doc: &CadDocument, h: Handle| -> Option<(Vec<bool>, Vec<(u64, u8)>, Vec<String>, Option<Vec<u8>>)> {
+            let o = object(doc, h)?;
+            let (data, fs, fe) = fields_of(o)?;
+            let bits: Vec<bool> = (fs..fe).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
+            Some((bits, o.typed_handles(), o.decode().strings, o.raw_dwg_data.clone()))
+        };
+        let handles = |doc: &CadDocument| {
+            let mut v: Vec<u64> = doc.objects.keys().map(|h| h.value()).collect();
+            v.sort();
+            v
+        };
+        for (stage, chain, name) in [
+            ("LC3_A1", &[2, 251704371][..], "Overall Distance and Bearing"),
+            ("LC3_A2", &[2, 251704372][..], "Curve tag"),
+            ("LC3_A3", &[275, 268481548][..], "Elevation Only"),
+        ] {
+            let control = open("LC3_R0");
+            let app = open(stage);
+            let h = style_in(&control, chain, name);
+            let owner = object(&control, h).expect("the style's record").owner;
+            let mut doc = control.clone();
+            remove_label_style(&mut doc, h).unwrap();
+            // The same records gone, the collection record bit for bit
+            // the application's, no other record touched.
+            assert_eq!(handles(&doc), handles(&app), "{stage}: the records taken");
+            let (my_bits, my_refs, my_strings, _) = record(&doc, owner).expect("the collection record");
+            let (app_bits, app_refs, app_strings, _) = record(&app, owner).expect("the application's collection record");
+            assert_eq!(my_bits, app_bits, "{stage}: the collection record's bits");
+            assert_eq!(my_refs, app_refs, "{stage}: the collection record's references");
+            assert_eq!(my_strings, app_strings, "{stage}: the collection record's texts");
+            let same = |x: &CadDocument, y: &CadDocument, k: &Handle| match (record(x, *k), record(y, *k)) {
+                (Some(p), Some(q)) => (p.0, p.1, p.2) == (q.0, q.1, q.2),
+                // A record the body parser does not take (or a non-civil
+                // object): its carried form.
+                _ => x.objects.get(k) == y.objects.get(k),
+            };
+            let mut keys: Vec<Handle> = doc.objects.keys().copied().collect();
+            keys.sort();
+            for k in &keys {
+                assert!(same(&doc, &app, k) || same(&doc, &control, k), "{stage}: record {:x} changed beyond the remove", k.value());
+            }
+            // The written file re-opens with the style gone and the
+            // others listed.
+            let path = std::env::temp_dir().join(format!("labelcd3-remove-{stage}-{}.dwg", std::process::id()));
+            DwgWriter::write_to_file(&path, &doc).unwrap();
+            let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+            std::fs::remove_file(&path).unwrap();
+            assert_eq!(handles(&back), handles(&app), "{stage}: the round trip");
+            let listed: Vec<String> = {
+                let styles = root_node(&back, KEY_STYLES).unwrap();
+                let mut level = styles;
+                level = read_node(&back, level).and_then(|n| n.children.iter().find(|c| c.0 == KEY_LABELS).map(|c| Handle::new(c.1))).unwrap();
+                for &k in chain {
+                    level = read_node(&back, level).and_then(|n| n.children.iter().find(|c| c.0 == k).map(|c| Handle::new(c.1))).unwrap();
+                }
+                label_styles_in_collection(&back, level).into_iter().map(|(n, _)| n).collect()
+            };
+            assert!(!listed.iter().any(|n| n == name), "{stage}: the name is gone");
+            let app_listed: Vec<String> = {
+                let styles = root_node(&app, KEY_STYLES).unwrap();
+                let mut level = styles;
+                level = read_node(&app, level).and_then(|n| n.children.iter().find(|c| c.0 == KEY_LABELS).map(|c| Handle::new(c.1))).unwrap();
+                for &k in chain {
+                    level = read_node(&app, level).and_then(|n| n.children.iter().find(|c| c.0 == k).map(|c| Handle::new(c.1))).unwrap();
+                }
+                label_styles_in_collection(&app, level).into_iter().map(|(n, _)| n).collect()
+            };
+            assert_eq!(listed, app_listed, "{stage}: the remaining list");
+        }
+    }
+
+    /// A label style a label uses is refused (the application's Remove
+    /// throws the same refusal), the refused style stays listed, and the
+    /// drawing is unchanged; an unused style of the same collection goes.
+    #[test]
+    fn label_style_in_use_is_refused() {
+        use crate::types::Vector3;
+        let mut doc = CadDocument::new();
+        doc.version = crate::types::DxfVersion::AC1032;
+        crate::classes::civil::ensure_civil(&mut doc).unwrap();
+        let point = crate::classes::civil::add_cogo_point(&mut doc, Some(1), Vector3::new(1.0, 2.0, 3.0), None, None, None).unwrap();
+        let used = add_new_label_style(&mut doc, NewLabelKind::Point, "ZZU Used Point Label Style", |_| {}).unwrap();
+        let spare = add_new_label_style(&mut doc, NewLabelKind::Point, "ZZU Spare Point Label Style", |_| {}).unwrap();
+        crate::classes::civil::set_cogo_point_label_style(&mut doc, point, used).unwrap();
+        assert!(matches!(remove_label_style(&mut doc, used), Err(_)));
+        assert!(label_style(&doc, used).is_some(), "the refused style stays");
+        assert!(matches!(remove_label_style(&mut doc, spare), Ok(())));
+        assert!(label_style(&doc, spare).is_none(), "the unused style goes");
+        assert!(label_style(&doc, used).is_some(), "the refusal left everything as it was");
+    }
+
+    /// The acceptance leg of the collection-creation ensure (Civil 3D
+    /// 2027, 2026-12-13: the crate-made empty drawing LC3_E0.dwg — one new
+    /// label style of each of the first five kinds — opened in the
+    /// application, its styles read back through the typed API, saved as a
+    /// copy LC3_E1.dwg by the application's `SaveAs`; see the lane's
+    /// CAPTURE.md). Both drawings read with the crate's typed API list the
+    /// same styles per kind's collection — name, handle and component
+    /// count — and every style reads. The application's save re-keys the
+    /// created styles' listing keys to its own id block (here
+    /// 0x80001406..0a -> 0x800036bd..c1, the session counter the
+    /// component-rename refusal names — state ahead of the file, not
+    /// derivable), so the collections' stored child order is the
+    /// re-keyed hash buckets' (the curve collection's flips) — recorded,
+    /// not patched: the writer keeps the file-derivable keys. The save
+    /// also fills the area collection's default-style soft pointer (from
+    /// null to the created style's handle). No drawing ships in the tree:
+    /// the test returns without `LABELCD3_ACCEPT_DIR`.
+    #[test]
+    fn label_style_the_acceptance_drawing_reads_back() {
+        use crate::classes::civil::create::support::{read_node, root_node};
+        use super::super::tree::KEY_STYLES;
+        let Some(dir) = std::env::var_os("LABELCD3_ACCEPT_DIR").map(std::path::PathBuf::from) else { return };
+        let open = |name: &str| DwgReader::from_file(dir.join(name)).unwrap().read().unwrap();
+        let lists = |doc: &CadDocument| {
+            let styles = root_node(doc, KEY_STYLES).expect("the drawing has a style tree");
+            let labels = read_node(doc, styles)
+                .and_then(|n| n.children.iter().find(|c| c.0 == KEY_LABELS).map(|c| Handle::new(c.1)))
+                .expect("the style tree has a label node");
+            const KIND_CHAINS: [(&[i32], NewLabelKind); 5] = [ (&[2, 251704371], NewLabelKind::ParcelLine), (&[2, 251704372], NewLabelKind::ParcelCurve), (&[2, 251704370], NewLabelKind::ParcelArea), (&[275, 268481548], NewLabelKind::Point), (&[37, 251704321], NewLabelKind::AlignmentMajorStation) ];
+            KIND_CHAINS
+                .iter()
+                .map(|(chain, kind)| {
+                    let mut level = labels;
+                    for &k in *chain {
+                        level = read_node(doc, level)
+                            .and_then(|n| n.children.iter().find(|c| c.0 == k).map(|c| Handle::new(c.1)))
+                            .unwrap_or_else(|| panic!("{kind:?}: the label tree lacks the node of key {k:x}"));
+                    }
+                    let listed: Vec<(String, u64, usize)> = label_styles_in_collection(doc, level)
+                        .into_iter()
+                        .map(|(name, h)| (name, h.value(), label_style(doc, h).map(|s| s.components.len()).unwrap_or(usize::MAX)))
+                        .collect();
+                    for (_, _, comps) in &listed {
+                        assert_ne!(*comps, usize::MAX, "{kind:?}: a listed style does not read");
+                    }
+                    (kind, listed)
+                })
+                .collect::<Vec<_>>()
+        };
+        // Sorted: the stored order is the listing keys' hash buckets, and
+        // the application re-keys them on save (the doc comment's gap).
+        // The kind's name stands in for the reference (Debug output).
+        let flat = |v: Vec<(&NewLabelKind, Vec<(String, u64, usize)>)>| -> Vec<(String, Vec<(String, u64, usize)>)> {
+            v.into_iter().map(|(k, mut l)| (format!("{k:?}"), { l.sort(); l })).collect()
+        };
+        let emit = flat(lists(&open("LC3_E0.dwg")));
+        let saved = flat(lists(&open("LC3_E1.dwg")));
+        assert_eq!(emit, saved, "the application-saved copy reads differently (the gap, exact)");
+    }
 
     /// A blank name is refused; a missing kind collection is not (the
     /// ensure creates it — see the zero-drawing test).
@@ -2498,7 +2809,7 @@ mod tests {
     /// `LABELSTYLE_CAP_DIR` (no capture byte ships in the tree).
     #[test]
     fn label_style_orders_are_the_records_not_the_process() {
-        use crate::classes::civil::create::support::{object, read_node, root_node};
+        use crate::classes::civil::create::support::{fields_of, object, read_node, root_node};
         let Some(dir) = std::env::var_os("LABELSTYLE_CAP_DIR").map(std::path::PathBuf::from) else { return };
         let open = |name: &str| DwgReader::from_file(dir.join(format!("{name}.dwg"))).unwrap().read().unwrap();
         let sig = |doc: &CadDocument, h: Handle| -> Vec<(u32, Option<String>, String)> {
