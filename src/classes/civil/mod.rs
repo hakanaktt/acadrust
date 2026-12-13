@@ -26,6 +26,7 @@ mod net_labels;
 mod offset_labels;
 mod depth_labels;
 mod plan_prod_labels;
+mod catchment_labels;
 mod parameters;
 mod profile;
 mod sample_lines;
@@ -61,6 +62,7 @@ pub use section_grade_breaks::SectionGradeBreakGroup;
 pub use offset_labels::OffsetElevationLabel;
 pub use plan_prod_labels::{MatchLineLabelGroup, PipeNetworkBandGroup, ViewFrameLabelGroup};
 pub use depth_labels::SectionViewDepthLabel;
+pub use catchment_labels::CatchmentAreaLabel;
 pub use net_labels::{NetworkLabelKind, NetworkPartLabel};
 pub use label_style::{LabelArrowComponent, LabelBlockComponent, LabelBorder, LabelDraggedState, LabelIteratorComponent, LabelLeader, LabelLineComponent, LabelStyleSettings, LabelTextComponent, LabelTickComponent};
 pub use network::{PartField, PressurePipe, PressurePort};
@@ -289,6 +291,21 @@ pub const ENTITY_CLASSES: &[(&str, &str, CivilKind)] = &[
         "AECC_PARCEL_SEGMENT_TABLE",
         "AeccDbParcelSegmentTable",
         CivilKind::Label,
+    ),
+    (
+        "AECC_CATCHMENTAREA_LABEL",
+        "AeccDbCatchmentAreaLabel",
+        CivilKind::Label,
+    ),
+    (
+        "AECC_FLOWPATH_LABEL",
+        "AeccDbFlowSegmentLabel",
+        CivilKind::Label,
+    ),
+    (
+        "AECC_CATCHMENT",
+        "AeccDbCatchmentArea",
+        CivilKind::Other,
     ),
 ];
 
@@ -948,6 +965,26 @@ impl ArchEntityData {
         }
         let (data, start, end) = self.main_stream()?;
         depth_labels::label(data, start, end)
+    }
+
+    /// A catchment area label (`AECC_CATCHMENTAREA_LABEL`), by its
+    /// fields; `None` when the record stores a form the crate does not
+    /// read (not exactly one label over the class's keyless node, a
+    /// settings key block that is not the one reference key, or a class
+    /// tag or header of another form). The capture's one record (the
+    /// application-added label of the Grading-3 catchment round) reads:
+    /// the label stores no keys — its text is the label style's — and
+    /// carries the settings (the label-set key `0x0F00B590`, the words
+    /// `69, 1`, the four doubles and the stagger) and the class's own
+    /// 135-bit run verbatim. The labelled catchment (soft and hard in
+    /// the handle stream) and the collector style (hard) are the
+    /// record's references, not stored fields.
+    pub fn catchment_area_label(&self) -> Option<CatchmentAreaLabel> {
+        if self.dxf_name != "AECC_CATCHMENTAREA_LABEL" {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        catchment_labels::label(data, start, end)
     }
 
     /// A pipe network label — a pipe plan label (`AECC_PIPE_LABEL`), a
