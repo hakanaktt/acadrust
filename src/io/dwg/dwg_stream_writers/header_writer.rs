@@ -854,7 +854,7 @@ fn write_header_fields(w: &mut SectionWriter, v: DxfVersion, h: &HeaderVariables
 
         if h.current_plotstyle_type == 3 {
             // CPSNID (only if CEPSNTYPE == 3/ByObjectId)
-            w.write_handle_ref(DwgReferenceType::HardPointer, Handle::NULL);
+            w.write_handle_ref(DwgReferenceType::HardPointer, h.current_plotstyle_handle);
         }
 
         w.write_variable_text(&h.fingerprint_guid);

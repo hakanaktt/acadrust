@@ -788,7 +788,7 @@ fn read_header_fields(r: &mut SectionReader, v: DxfVersion, h: &mut HeaderVariab
         h.current_plotstyle_type = r.read_bit_short();
 
         if h.current_plotstyle_type == 3 {
-            r.read_handle(); // CPSNID
+            h.current_plotstyle_handle = Handle::new(r.read_handle()); // CPSNID
         }
 
         h.fingerprint_guid = r.read_variable_text();

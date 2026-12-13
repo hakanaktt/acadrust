@@ -2727,6 +2727,12 @@ impl<'a> SectionReader<'a> {
                         }
                     }
                 }
+                "$CEPSNID" => {
+                    if let Some(p) = self.reader.read_pair()? {
+                        hdr.current_plotstyle_handle =
+                            p.as_handle().map(Handle::new).unwrap_or(Handle::NULL);
+                    }
+                }
                 "$ENDCAPS" => {
                     if let Some(p) = self.reader.read_pair()? {
                         if let Some(v) = p.as_i16() {
