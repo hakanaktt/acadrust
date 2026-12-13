@@ -39,3 +39,17 @@ fn turning_about_its_own_point_leaves_the_offset_zero() {
         .rotate(Vector3::new(1000.0, 0.0, 0.0), 0.3);
     assert!(offset(&entity).length() < 1e-9, "{:?}", offset(&entity));
 }
+
+#[test]
+fn turning_a_dimension_leaves_its_block_unrotated() {
+    // Group 54 turns the drawn block about its origin: for a block drawn in place that moves it away.
+    let mut entity = dimension();
+    entity
+        .as_entity_mut()
+        .rotate(Vector3::new(1000.0, 0.0, 0.0), 0.3);
+    let EntityType::Dimension(dimension) = &entity else {
+        panic!("dimension")
+    };
+    let rotation = dimension.base().insertion_rotation;
+    assert!(rotation.abs() < 1e-9, "block rotation {rotation}");
+}
