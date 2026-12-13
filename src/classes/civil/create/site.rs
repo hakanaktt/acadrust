@@ -1,5 +1,14 @@
 //! Sites (`AECC_PARCEL` records named `AeccImpFace` without a site of
 //! their own), their containers and the alignments on them.
+//!
+//! The named gap of this module: moving a parcel between sites is not
+//! written. The application erases the moved parcel's record and rebuilds
+//! it under the new site (a different class body), re-solves the source
+//! site — erasing two further parcels in the captured 2026-12-13 move —
+//! and stamps the new site's record with the creating user's name (session
+//! data). The capture-gated test
+//! `the_captured_site_move_maps_what_the_application_changes` records the
+//! mapped delta; [`add_site`] writes its own, four-text site form.
 
 use super::stormwater::graphic_image;
 use super::arrangement::{build, Arrangement, Input};
@@ -4931,6 +4940,157 @@ mod tests {
         let read = lot_line_pieces(&back, t_line).expect("the line survives the round trip");
         assert_eq!(read.len(), 1);
         assert_eq!((read[0].start, read[0].end, read[0].bulge, read[0].length), ((pieces[1].start, pieces[1].end, pieces[1].bulge, pieces[1].length)));
+    }
+    /// What the application changes when a parcel is moved onto another
+    /// site (the 2026-12-13 user-click pair: the application's typed
+    /// interface refuses the operation, the user created a site and moved
+    /// one parcel; the drawing is read under `PARCELOPS_CAP_DIR` — no
+    /// captured bytes in the repository). The mapped delta, every fact
+    /// read from the pair:
+    ///
+    /// * a NEW site record (named, with the drawing's default settings),
+    ///   whose record carries a fifth, NON-EMPTY text slot — the
+    ///   creating user's stamp, session data no writer derives; the
+    ///   crate's [`add_site`] writes a four-text form and the two
+    ///   records' bodies differ, so the application's site record is
+    ///   not this crate's create form;
+    /// * the moved parcel is NOT edited in place: its record is erased
+    ///   and REBUILT at a new handle under the new site (same name, same
+    ///   style slots, a DIFFERENT class body), so no in-place
+    ///   `move_parcel_to_site` update reproduces the application's
+    ///   record;
+    /// * the application's re-solve ERASES two further parcels of the
+    ///   source site (no other parcel record changes), an outcome of the
+    ///   application's site solver that no typed input derives;
+    /// * one lot line of the source site is rebuilt (identical class
+    ///   body, new owner), the site's record changes in a few body bits
+    ///   (its member list) and the node of the sites grows to carry the
+    ///   new site's entries;
+    /// * neither site's numbering counters move.
+    ///
+    /// The move therefore stays a NAMED GAP: not written, with this
+    /// capture as the record of what a writer would have to derive.
+    #[test]
+    fn the_captured_site_move_maps_what_the_application_changes() {
+        let Some(dir) = std::env::var_os("PARCELOPS_CAP_DIR").map(std::path::PathBuf::from) else {
+            return;
+        };
+        let open = |name: &str| DwgReader::from_file(dir.join(format!("{name}.dwg"))).unwrap().read().unwrap();
+        let before = open("P1_mov_SITE");
+        let after = open("P1_mov_SITE_done");
+        let sites_of = |doc: &CadDocument| {
+            let mut v: Vec<(Handle, String)> = doc
+                .entities()
+                .filter_map(|e| match e {
+                    EntityType::Extended(x) => match &x.data {
+                        ExtendedEntityData::Arch(a)
+                            if a.dxf_name == "AECC_PARCEL" && a.parcel_site().is_none() =>
+                        {
+                            Some((x.common.handle, parcel_name(doc, x.common.handle).unwrap_or_default()))
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect();
+            v.sort_by(|a, b| a.0.value().cmp(&b.0.value()));
+            v
+        };
+        let parcels_of = |doc: &CadDocument| {
+            let mut v: Vec<(Handle, String, u64)> = doc
+                .entities()
+                .filter_map(|e| match e {
+                    EntityType::Extended(x) => match &x.data {
+                        ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PARCEL" => {
+                            let site = a.parcel_site()?;
+                            Some((x.common.handle, parcel_name(doc, x.common.handle).unwrap_or_default(), site))
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect();
+            v.sort_by(|a, b| a.0.value().cmp(&b.0.value()));
+            v
+        };
+        let before_sites = sites_of(&before);
+        let after_sites = sites_of(&after);
+        assert_eq!(before_sites.len(), 1, "the capture starts with one site");
+        assert_eq!(after_sites.len(), 2, "the move adds one site");
+        let old_site = before_sites[0].0;
+        let new_site = after_sites.iter().map(|&(h, _)| h).find(|&h| h != old_site).unwrap();
+        let before_parcels = parcels_of(&before);
+        let after_parcels = parcels_of(&after);
+        // the moved parcel: the one parcel of the new site; its name
+        // names the before record it replaces
+        let moved = after_parcels.iter().filter(|(_, _, s)| *s == new_site.value()).cloned().collect::<Vec<_>>();
+        assert_eq!(moved.len(), 1, "exactly one parcel moved");
+        let (moved_handle, moved_name, _) = moved[0].clone();
+        let old_moved = before_parcels.iter().filter(|(_, n, _)| *n == moved_name).cloned().collect::<Vec<_>>();
+        assert_eq!(old_moved.len(), 1, "the moved parcel's name is unique");
+        let (old_moved_handle, _, _) = old_moved[0].clone();
+        assert_ne!(moved_handle, old_moved_handle, "the moved parcel is rebuilt at a new handle");
+        // the same name stands; the style slots stand; the body differs
+        let bits_of = |doc: &CadDocument, h: Handle| -> String {
+            match doc.get_entity(h) {
+                Some(EntityType::Extended(x)) => match &x.data {
+                    ExtendedEntityData::Arch(a) => {
+                        let (d, s, e) = a.main_stream().unwrap();
+                        (s..e).map(|p| char::from(b'0' + ((d[p / 8] >> (7 - p % 8)) & 1))).collect()
+                    }
+                    _ => panic!(),
+                },
+                _ => panic!(),
+            }
+        };
+        let refs_of = |doc: &CadDocument, h: Handle| -> Vec<(u64, u8)> {
+            match doc.get_entity(h) {
+                Some(EntityType::Extended(x)) => match &x.data {
+                    ExtendedEntityData::Arch(a) => a.typed_handles(),
+                    _ => panic!(),
+                },
+                _ => panic!(),
+            }
+        };
+        assert_ne!(bits_of(&before, old_moved_handle), bits_of(&after, moved_handle), "the rebuild changes the class body");
+        assert_eq!(refs_of(&after, moved_handle)[1].0, new_site.value(), "the rebuilt record's site slot is the new site");
+        // the app's solve erases two further parcels of the source site
+        let after_names = after_parcels.iter().map(|(_, n, _)| n.clone()).collect::<Vec<_>>();
+        let erased = before_parcels.iter().filter(|(h, n, _)| *h != old_moved_handle && !after_names.iter().any(|an| an == n) && !after_parcels.iter().any(|(ah, _, _)| ah == h)).count();
+        assert_eq!(erased, 2, "the re-solve erases two further parcels");
+        // every surviving parcel record keeps its handle and its site
+        for (h, _, s) in after_parcels.iter().filter(|(_, _, s)| *s == old_site.value()) {
+            let old = before_parcels.iter().find(|(bh, _, _)| bh == h).unwrap_or_else(|| panic!("{h:X}: a parcel of the after drawing has no before record"));
+            assert_eq!(old.2, old_site.value(), "{h:X}: its site stands");
+        }
+        // neither site renumbers
+        for (h, _) in before_sites.iter().chain(after_sites.iter()) {
+            let st = site_settings(&before, *h).or_else(|| site_settings(&after, *h));
+            assert!(st.is_some(), "{h:X}: the site's settings read");
+            if let Some(st) = st {
+                assert_eq!((st.next_manual, st.next_auto), (1, 1), "{h:X}: no renumbering");
+            }
+        }
+        // the new site's record: the named non-derivation. The
+        // application's record carries a fifth, non-empty text (the
+        // creating user's stamp); this crate's add_site writes a
+        // four-text form whose body differs.
+        let a = match after.get_entity(new_site) {
+            Some(EntityType::Extended(x)) => match &x.data {
+                ExtendedEntityData::Arch(a) => a,
+                _ => panic!(),
+            },
+            _ => panic!(),
+        };
+        let texts = a.decode().strings;
+        assert_eq!(texts.first().map(String::as_str), Some("AeccImpFace"));
+        assert!(texts.len() >= 5 && !texts[4].is_empty(), "the application stamps its creating user");
+        let name = texts[2].clone();
+        let mut crate_form = before.clone();
+        let crate_site = add_site(&mut crate_form, &name, "").unwrap();
+        let crate_texts = arch(&crate_form, crate_site).decode().strings;
+        assert_eq!(crate_texts.len(), 4, "the crate's create form names the site, no user stamp");
+        assert_ne!(bits_of(&after, new_site), bits_of(&crate_form, crate_site), "the application's site record is not this crate's create form");
     }
 }
 
