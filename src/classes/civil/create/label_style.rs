@@ -532,7 +532,13 @@ pub fn remove_label_style(doc: &mut CadDocument, style: Handle) -> Result<(), Dx
     // rewrite can fail, so an error leaves everything as it was read.
     let mut done: Vec<(Handle, Vec<bool>, Body)> = Vec::new();
     for h in &nulled {
-        let snapshot = snapshot_record(doc, *h)?;
+        let snapshot = match snapshot_record(doc, *h) {
+            Ok(s) => s,
+            Err(e) => {
+                restore_records(doc, &done)?;
+                return Err(e);
+            }
+        };
         let mut write = || -> Result<(), DxfError> {
             let o = object(doc, *h).ok_or_else(|| invalid("settings record lost"))?.clone();
             let (data, start, end) = fields_of(&o).ok_or_else(|| invalid("settings record body cannot be read"))?;
