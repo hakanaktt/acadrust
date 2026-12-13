@@ -1947,10 +1947,11 @@ impl DwgDocumentBuilder {
                     // Only mark xref-dependent if the xref block record handle is valid
                     style.xref_dependent = data.xref_dependent && data.xref_handle != 0;
                     style.xref_block_record_handle = Handle::from(data.xref_handle);
-                    // Use add_allow_duplicate for shape-file-only styles (empty name)
-                    // so multiple empty-named styles are preserved. Named styles use
-                    // add_or_replace to avoid duplicates (e.g. "Standard").
-                    if data.name.is_empty() {
+                    // Shape-file styles may share a name: they are often unnamed,
+                    // and a host records each xref's shape fonts as `SHAPE|REF`.
+                    // Keep them all; other named styles use add_or_replace to
+                    // avoid duplicates (e.g. "Standard").
+                    if data.name.is_empty() || data.is_shape_file {
                         document.text_styles.add_allow_duplicate(style);
                     } else {
                         document.text_styles.add_or_replace(style);
