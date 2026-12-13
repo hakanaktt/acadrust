@@ -23,6 +23,7 @@ mod section_bands;
 mod section_grade_breaks;
 mod network;
 mod net_labels;
+mod offset_labels;
 mod parameters;
 mod profile;
 mod sample_lines;
@@ -55,6 +56,7 @@ pub use intersection::IntersectionLayout;
 pub use labels::{parse_format, property, LabelDimensionAnchor, LabelPart, LabelText, LabelGroupRecord, LabelGroupSettings, LabelGroupLabel, LabelNode, LabelProperty, LabelOverride, LabelOverrideBlock, LabelValue, GeometryPointRef, AlignmentElementLabel};
 pub use section_bands::{BandKeyValue, SectionDataBandGroup, SectionDataBandLabel};
 pub use section_grade_breaks::SectionGradeBreakGroup;
+pub use offset_labels::OffsetElevationLabel;
 pub use net_labels::{NetworkLabelKind, NetworkPartLabel};
 pub use label_style::{LabelArrowComponent, LabelBlockComponent, LabelBorder, LabelDraggedState, LabelIteratorComponent, LabelLeader, LabelLineComponent, LabelStyleSettings, LabelTextComponent, LabelTickComponent};
 pub use network::{PartField, PressurePipe, PressurePort};
@@ -227,6 +229,7 @@ pub const ENTITY_CLASSES: &[(&str, &str, CivilKind)] = &[
         "AeccDbSectionGradeBreakLabeling",
         CivilKind::Label,
     ),
+    ("AECC_OFFSET_ELEVATION_LABEL", "AeccDbOffsetElevLabel", CivilKind::Label),
     (
         "AECC_STATION_ELEVATION_LABEL",
         "AeccDbStaElevLabel",
@@ -892,6 +895,23 @@ impl ArchEntityData {
         }
         let (data, start, end) = self.main_stream()?;
         section_grade_breaks::group(data, start, end)
+    }
+
+    /// An offset elevation label (`AECC_OFFSET_ELEVATION_LABEL`), by
+    /// its fields; `None` when the record stores a form the crate does
+    /// not read (not exactly one label over the class's own keys, a
+    /// settings key block that is not the one reference key, or a
+    /// class tag or header of another form). The corpus's 12 records
+    /// (Plan Production-Section Sheets-Create: two per each of six
+    /// section views) all read. The section view the label sits on,
+    /// its collector style and the label style are the record's
+    /// references, not stored fields.
+    pub fn offset_elevation_label(&self) -> Option<OffsetElevationLabel> {
+        if self.dxf_name != "AECC_OFFSET_ELEVATION_LABEL" {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        offset_labels::label(data, start, end)
     }
 
     /// A pipe network label — a pipe plan label (`AECC_PIPE_LABEL`), a
