@@ -616,6 +616,39 @@ pub(super) fn add_node_child(doc: &mut CadDocument, node: Handle, key: i32, chil
     )
 }
 
+/// Takes child `child` out of a node, keeping everything else the node
+/// holds (the other children keep their order, so their buckets stand).
+pub(super) fn remove_node_child(doc: &mut CadDocument, node: Handle, child: Handle) -> Result<(), DxfError> {
+    let mut n = read_node(doc, node).ok_or_else(|| invalid("node record cannot be read"))?;
+    let o = object(doc, node).ok_or_else(|| invalid("node record cannot be read"))?;
+    let (dxf, owner, reactors) = (o.dxf_name.clone(), o.owner, o.reactors.clone());
+    let text = |k: i32| k as u32 & 0x8000_0000 != 0;
+    let mut names = n.names.clone().into_iter();
+    let list: Vec<(i32, u64, Option<String>)> = n.children.iter().map(|c| (c.0, c.1, text(c.0).then(|| names.next().unwrap_or_default()))).filter(|c| c.1 != child.value()).collect();
+    n.children = list.iter().map(|c| (c.0, c.1)).collect();
+    let mut refs: Vec<Ref> = list.iter().map(|c| soft_owner(c.1)).collect();
+    refs.extend(n.refs);
+    let mut strings = n.own;
+    strings.extend(list.iter().filter_map(|c| c.2.clone()));
+    strings.extend(n.texts);
+    put_object(
+        doc,
+        &dxf,
+        node,
+        owner,
+        reactors,
+        |w| {
+            w.write_bit_long(n.key);
+            w.write_bit_long(n.children.len() as i32);
+            for c in &n.children {
+                w.write_bit_long(c.0);
+            }
+            bits(w, &n.bits);
+        },
+        Body { refs, strings },
+    )
+}
+
 /// Renames child `child` of a node: the name the node keeps for it when
 /// its key is a text id (a child keyed by a number is named by its own
 /// record); everything else the node holds stays.
