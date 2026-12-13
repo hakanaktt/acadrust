@@ -35,6 +35,8 @@ pub enum AuditIssueCode {
     InvalidHandleSeed,
     StaleTableKey,
     UnsupportedRecord,
+    /// A symbol-table entry that must be named has no name.
+    EmptyName,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -154,6 +156,8 @@ pub enum RepairAction {
     RepairBlockOwners { count: usize },
     ClearAttributeDefinitionFlags { count: usize },
     SynchronizeHandleAllocator,
+    /// Application IDs with no name, and nothing using them, were removed.
+    RemoveUnnamedAppIds { count: usize },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -372,6 +376,26 @@ impl CadDocument {
         let mut report = AuditReport::default();
         let mut handles: HashMap<Handle, Vec<AuditLocation>> = HashMap::new();
         table_handles(self, &mut handles, &mut report);
+
+        for app in self.app_ids.iter().filter(|app| app.name.trim().is_empty()) {
+            let used = self.app_id_in_use(app.handle);
+            report.issue(
+                AuditIssueCode::EmptyName,
+                AuditSeverity::Error,
+                AuditLocation::TableEntry {
+                    table: "APPID".to_string(),
+                    name: app.name.clone(),
+                    handle: app.handle,
+                },
+                Some(app.handle),
+                if used {
+                    "APPID entry has no name and extended data uses it"
+                } else {
+                    "APPID entry has no name"
+                },
+                !used,
+            );
+        }
 
         for entity in &self.entities {
             let handle = entity.common().handle;
@@ -815,6 +839,22 @@ impl CadDocument {
         report
     }
 
+    /// Whether any extended data points at this application ID, by handle as
+    /// read from DWG or by its (empty) name.
+    fn app_id_in_use(&self, app: Handle) -> bool {
+        let raw = |blocks: &[(u64, Vec<u8>)]| blocks.iter().any(|(id, _)| *id == app.value());
+        let data = |data: &crate::xdata::ExtendedData| {
+            raw(&data.raw_dwg_eed)
+                || data.records().iter().any(|record| record.application_name.trim().is_empty())
+        };
+        self.entities().any(|entity| data(&entity.common().extended_data))
+            || self.object_xdata.values().any(data)
+            || self.eed_by_handle.values().any(|blocks| raw(blocks))
+            || self.objects.values().any(|object| {
+                matches!(object, ObjectType::Field(field) if data(&field.xdata))
+            })
+    }
+
     fn block_has_attdef(&self, block: &crate::tables::BlockRecord) -> bool {
         block.entity_handles.iter().any(|h| {
             matches!(self.get_entity(*h), Some(EntityType::AttributeDefinition(_)))
@@ -997,6 +1037,19 @@ impl CadDocument {
             actions.push(RepairAction::ReindexEntities {
                 count: self.entity_index.len(),
             });
+        }
+        let unnamed: Vec<String> = self
+            .app_ids
+            .iter()
+            .filter(|app| app.name.trim().is_empty() && !self.app_id_in_use(app.handle))
+            .map(|app| app.name.clone())
+            .collect();
+        let removed = unnamed
+            .iter()
+            .filter(|name| self.app_ids.remove(name).is_some())
+            .count();
+        if removed > 0 {
+            actions.push(RepairAction::RemoveUnnamedAppIds { count: removed });
         }
         if before.count(AuditIssueCode::InvalidHandleSeed) > 0 || !actions.is_empty() {
             self.synchronize_handle_allocator();
