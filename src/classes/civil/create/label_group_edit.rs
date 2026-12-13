@@ -1,0 +1,747 @@
+//! The profile view band and section view label groups' update and delete
+//! writers — the application's edits of an EXISTING group of six classes
+//! (a profile view's data, vertical geometry, horizontal geometry,
+//! superelevation, sectional data and pipe network band's label group is
+//! `AECC_PROFILEDATABAND_LABELGROUP`,
+//! `AECC_VERTICALGEOMETRYBAND_LABELGROUP`,
+//! `AECC_HORIZONTALGEOMETRYBAND_LABELGROUP`,
+//! `AECC_SUPERELEVATIONBAND_LABELGROUP`,
+//! `AECC_SECTIONALDTABAND_LABELGROUP` or
+//! `AECC_PIPENETWORKBAND_LABELGROUP`; a section view's data band label
+//! group is `AECC_SECTIONDATABAND_LABELGROUP`; a section view's grade
+//! label group is `AECC_SECTION_GRADEBREAK_LABEL_GROUP`) in place: a
+//! label's override (a text override or a drag) and the group's default
+//! dimension anchor option, and the group's removal.
+//!
+//! The captured application forms (the labelcd1 lane's stages, Civil 3D
+//! 2027, one typed edit each on a scratch copy of the tutorial corpus's
+//! Profile-2B.dwg and Sections-Data-Band.dwg):
+//!
+//! * a text override (`SetTextComponentOverride` on the group's first
+//!   sub-entity) adds the label's override block — words (0, 0), 2 bits
+//!   00, RC 8 × property count, the text property (id 0x2C, set C0 0C)
+//!   beside the id 0x2A byte — the same block form the alignment and
+//!   vertical-alignment families' captures record (stages P_P3 and
+//!   S_S5); the application's save appends the edited label an anchor
+//!   pair after its own pointer in the group's reference list, ending in
+//!   a freshly allocated object handle — churn outside the typed record
+//!   form, so the update writer's proof is at the record, the #1029
+//!   precedent;
+//! * a default dimension anchor option edit
+//!   (`DefaultDimensionAnchorOption`, Above → Below) changes the
+//!   settings' option word 1 → 2 and nothing else (stage S_S6); the
+//!   default dimension anchor VALUE the application sets on a band
+//!   group's .NET object does not reach the record (stages P_P2, P_P5
+//!   and S_S2 saved records equal to their bases), so the update writer
+//!   accepts no anchor value for these classes;
+//! * the group's deletion (the group's own `Erase`) removes the group's
+//!   record and nothing else (stages P_P1, S_S1 and S_S3: the file's
+//!   entity count falls by one, no other record changes, and the view's
+//!   band table keeps its row).
+//!
+//! All six classes store the shared label-group grammar
+//! ([`super::super::labels::LabelGroupRecord`]) and the reference corpus
+//! decodes and re-encodes their records bit for bit; the crate builds
+//! all six classes' records itself (the bands of a profile view, the
+//! section data band and the section grade break), so every kind has a
+//! built record to edit and remove in the tests.
+
+use super::support::{hard_pointer, invalid, put_entity, soft_pointer, Body};
+use crate::classes::civil::LabelGroupLabel;
+use crate::entities::{EntityType, ExtendedEntityData};
+use crate::error::DxfError;
+use crate::types::Handle;
+use crate::CadDocument;
+
+use super::super::{LabelOverrideProperty, LabelOverrideValue};
+
+/// Which band or section view a group labels — the six recorded
+/// band-and-section label group classes this lane changes and deletes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum BandSectionLabelGroupKind {
+    /// The profile view's station and elevation data band
+    /// (`AECC_PROFILEDATABAND_LABELGROUP`).
+    ProfileDataBand,
+    /// The profile view's vertical geometry band
+    /// (`AECC_VERTICALGEOMETRYBAND_LABELGROUP`).
+    VerticalGeometryBand,
+    /// The profile view's horizontal geometry band
+    /// (`AECC_HORIZONTALGEOMETRYBAND_LABELGROUP`).
+    HorizontalGeometryBand,
+    /// The profile view's superelevation band
+    /// (`AECC_SUPERELEVATIONBAND_LABELGROUP`).
+    SuperelevationBand,
+    /// The profile view's sectional data band
+    /// (`AECC_SECTIONALDTABAND_LABELGROUP`).
+    SectionalDataBand,
+    /// The profile view's pipe network band
+    /// (`AECC_PIPENETWORKBAND_LABELGROUP`).
+    PipeNetworkBand,
+    /// The section view's data band
+    /// (`AECC_SECTIONDATABAND_LABELGROUP`).
+    SectionDataBand,
+    /// The section view's grade label group
+    /// (`AECC_SECTION_GRADEBREAK_LABEL_GROUP`).
+    SectionGradeBreak,
+}
+
+impl BandSectionLabelGroupKind {
+    /// The record's dxf name, per kind.
+    pub fn dxf(self) -> &'static str {
+        match self {
+            Self::ProfileDataBand => "AECC_PROFILEDATABAND_LABELGROUP",
+            Self::VerticalGeometryBand => "AECC_VERTICALGEOMETRYBAND_LABELGROUP",
+            Self::HorizontalGeometryBand => "AECC_HORIZONTALGEOMETRYBAND_LABELGROUP",
+            Self::SuperelevationBand => "AECC_SUPERELEVATIONBAND_LABELGROUP",
+            Self::SectionalDataBand => "AECC_SECTIONALDTABAND_LABELGROUP",
+            Self::PipeNetworkBand => "AECC_PIPENETWORKBAND_LABELGROUP",
+            Self::SectionDataBand => "AECC_SECTIONDATABAND_LABELGROUP",
+            Self::SectionGradeBreak => "AECC_SECTION_GRADEBREAK_LABEL_GROUP",
+        }
+    }
+
+    /// The kind of a record's dxf name, `None` for another class.
+    fn of(dxf: &str) -> Option<Self> {
+        Some(match dxf {
+            "AECC_PROFILEDATABAND_LABELGROUP" => Self::ProfileDataBand,
+            "AECC_VERTICALGEOMETRYBAND_LABELGROUP" => Self::VerticalGeometryBand,
+            "AECC_HORIZONTALGEOMETRYBAND_LABELGROUP" => Self::HorizontalGeometryBand,
+            "AECC_SUPERELEVATIONBAND_LABELGROUP" => Self::SuperelevationBand,
+            "AECC_SECTIONALDTABAND_LABELGROUP" => Self::SectionalDataBand,
+            "AECC_PIPENETWORKBAND_LABELGROUP" => Self::PipeNetworkBand,
+            "AECC_SECTIONDATABAND_LABELGROUP" => Self::SectionDataBand,
+            "AECC_SECTION_GRADEBREAK_LABEL_GROUP" => Self::SectionGradeBreak,
+            _ => return None,
+        })
+    }
+}
+
+/// A band or section view label group's typed settings edit: `None`
+/// members carry the record's own value; `Some` members replace it.
+/// The default dimension anchor VALUE is deliberately absent — the
+/// application does not persist it into these classes' records (the
+/// labelcd1 stages P_P2, P_P5 and S_S2), so a written value would be
+/// dead storage, not an edit the application keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct LabelGroupSettingsEdit {
+    /// The default dimension anchor option (the settings' second word:
+    /// 1 above the labelled point, 2 below it).
+    pub anchor_option: Option<u32>,
+}
+
+/// A band or section view label group's update: the typed settings edit
+/// and, when `Some`, one override list per label in the record's stored
+/// order (the application's per-label edits keep the group's label
+/// count).
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct BandSectionLabelGroupUpdate {
+    /// The settings' typed edit (the default carries every value).
+    pub settings: LabelGroupSettingsEdit,
+    /// The labels' overrides, in the record's stored order: override →
+    /// blocks → properties. `None` carries the record's own overrides.
+    pub overrides: Option<Vec<Vec<Vec<LabelOverrideProperty>>>>,
+}
+
+/// The record's bits re-encode from `record` exactly (the writers'
+/// qualification: an edit is written only over a record this crate
+/// reproduces bit for bit).
+fn reencodes(data: &[u8], record: &super::super::labels::LabelGroupRecord, start: usize, end: usize) -> bool {
+    let out = record.encoded();
+    let nbits = end - start;
+    out.len() * 8 >= nbits
+        && (0..nbits).all(|i| (out[i / 8] >> (7 - i % 8)) & 1 == (data[(start + i) / 8] >> (7 - (start + i) % 8)) & 1)
+}
+
+/// A label's typed overrides as the record's own blocks (the captured
+/// block shape: words (0, 0), 2 bits 00, RC 8 × property count).
+fn blocks_in(overrides: &[Vec<LabelOverrideProperty>]) -> Vec<crate::classes::civil::LabelOverrideBlock> {    overrides
+        .iter()
+        .map(|properties| crate::classes::civil::LabelOverrideBlock {
+            words: (0, 0),
+            bits: 0b00,
+            rc: (properties.len() * 8) as u8,
+            properties: properties
+                .iter()
+                .map(|p| crate::classes::civil::LabelProperty {
+                    id: p.id,
+                    set: p.set,
+                    value: match &p.value {
+                        LabelOverrideValue::Double(v) => crate::classes::civil::LabelValue::Double(*v),
+                        LabelOverrideValue::Byte(v) => crate::classes::civil::LabelValue::Byte(*v),
+                        LabelOverrideValue::Point(v) => crate::classes::civil::LabelValue::Offset(*v),
+                        LabelOverrideValue::Long(v) => crate::classes::civil::LabelValue::Long(*v),
+                        LabelOverrideValue::Text(t) => crate::classes::civil::LabelValue::Text(t.clone()),
+                        LabelOverrideValue::None => crate::classes::civil::LabelValue::Ref,
+                    },
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+/// Whether `handle` is a collector style object
+/// (`AECC_LABEL_COLLECTOR_STYLE`).
+pub(super) fn is_collector(doc: &CadDocument, handle: u64) -> bool {
+    matches!(
+        doc.objects.get(&Handle::new(handle)),
+        Some(crate::objects::ObjectType::Arch(a)) if a.dxf_name == "AECC_LABEL_COLLECTOR_STYLE"
+    )
+}
+
+/// Whether `handle` is a text style object (`AECC_LABEL_TEXT_STYLE`).
+pub(super) fn is_text_style(doc: &CadDocument, handle: u64) -> bool {
+    matches!(
+        doc.objects.get(&Handle::new(handle)),
+        Some(crate::objects::ObjectType::Arch(a)) if a.dxf_name == "AECC_LABEL_TEXT_STYLE"
+    )
+}
+
+/// The first text style a collector style names.
+pub(super) fn first_text_style(doc: &CadDocument, collector: u64) -> Option<u64> {
+    doc.objects
+        .get(&Handle::new(collector))
+        .and_then(|o| match o {
+            crate::objects::ObjectType::Arch(a) => Some(a),
+            _ => None,
+        })
+        .and_then(|a| a.typed_handles().iter().find(|r| is_text_style(doc, r.0)).map(|r| r.0))
+}
+
+/// The band style dxf a profile view band label group's row carries,
+/// per the group's class (the template's one style per band kind).
+fn band_style_dxf(kind: BandSectionLabelGroupKind) -> Option<&'static str> {
+    Some(match kind {
+        BandSectionLabelGroupKind::ProfileDataBand => "AECC_PROFILE_VIEW_DATA_BAND_STYLE",
+        BandSectionLabelGroupKind::VerticalGeometryBand => "AECC_PROFILE_VIEW_VERTICAL_GEOMETRY_BAND_STYLE",
+        BandSectionLabelGroupKind::HorizontalGeometryBand => "AECC_PROFILE_VIEW_HORIZONTAL_GEOMETRY_BAND_STYLE",
+        BandSectionLabelGroupKind::SuperelevationBand => "AECC_PROFILE_VIEW_SUPERELEVATION_DIAGRAM_BAND_STYLE",
+        BandSectionLabelGroupKind::PipeNetworkBand => "AECC_PROFILE_VIEW_PIPE_NETWORK_BAND_STYLE",
+        _ => return None,
+    })
+}
+
+/// The text-style anchor the application's save hard-points after an
+/// edited label's own slot: the first text style of the band's
+/// collector style — the collector at the captured template slot
+/// (reference 4) of the view's band style of the group's kind (the
+/// labelcd1 stage P_P3: the application's overridden
+/// `AECC_PROFILEDATABAND_LABELGROUP` record carries the pair
+/// `soft 0, hard AECC_LABEL_TEXT_STYLE` after its first label's slot,
+/// hard-pointing the data band style's fifth reference, a collector
+/// style, whose first text style it names). A label saved without the
+/// pair is opened and saved by the application with the whole group
+/// erased (the #1249 defect, reproduced on the lane's stage files).
+///
+/// Refused, by name, when the anchor is not derivable: the group's view
+/// is not a record this crate reads, the view carries no band style of
+/// the group's kind (or several, where the group's own slot does not
+/// name the group), the band style's fifth reference is not a collector
+/// style, or the collector names no text style.
+fn band_text_anchor(doc: &CadDocument, refs: &[(u64, u8)], kind: BandSectionLabelGroupKind, group: u64) -> Result<u64, DxfError> {
+    let view = refs.get(2).map(|r| r.0).filter(|h| *h != 0).ok_or_else(|| {
+        invalid("the group's view slot is null; the application's text-style anchor is not derivable")
+    })?;
+    let Some(EntityType::Extended(x)) = doc.get_entity(Handle::new(view)) else {
+        return Err(invalid("the group's view is not a record this crate reads; the application's text-style anchor is not derivable"));
+    };
+    let ExtendedEntityData::Arch(v) = &x.data else {
+        return Err(invalid("the group's view is not a record this crate reads; the application's text-style anchor is not derivable"));
+    };
+    let want = band_style_dxf(kind).ok_or_else(|| invalid("the group's class carries no captured text-style anchor (the capture that would settle it: an application save of a text-overridden label group of this class)"))?;
+    let band_styles: Vec<u64> = v
+        .typed_handles()
+        .iter()
+        .filter(|r| matches!(doc.objects.get(&Handle::new(r.0)), Some(crate::objects::ObjectType::Arch(a)) if a.dxf_name == want))
+        .map(|r| r.0)
+        .collect();
+    // The row this group labels: the view's own slot naming the group
+    // where it does, else the one band style of the group's kind.
+    let band_style = match band_styles.as_slice() {
+        [one] => *one,
+        _ => {
+            let slot = v.typed_handles().iter().position(|r| r.0 == group && band_style_dxf(kind).is_some());
+            match slot {
+                Some(_) => return Err(invalid("the view carries several band styles of the group's kind and the group's slot does not name the row's style; the application's text-style anchor is not derivable (capture: an application save of a text-overridden label group of a view with two bands of one kind)")),
+                None => return Err(invalid("the view carries no band style of the group's kind; the application's text-style anchor is not derivable")),
+            }
+        }
+    };
+    let Some(crate::objects::ObjectType::Arch(style)) = doc.objects.get(&Handle::new(band_style)) else {
+        return Err(invalid("the row's band style is not a record this crate reads; the application's text-style anchor is not derivable"));
+    };
+    let collector = style.typed_handles().get(4).map(|r| r.0).filter(|h| is_collector(doc, *h)).ok_or_else(|| {
+        invalid("the band style's captured collector slot (reference 4) is not a collector style; the application's text-style anchor is not derivable (capture: an application save of a text-overridden label group whose band style was not drawn from the template)")
+    })?;
+    first_text_style(doc, collector).ok_or_else(|| {
+        invalid("the band's collector style names no text style this crate reads; the application's text-style anchor is not derivable (capture: an application save of a text-overridden label group whose collector owns no text style)")
+    })
+}
+
+/// Rewrites an existing band or section view label group (`group`) with
+/// `update` — the application's edits of such a group: a label's text
+/// override or drag, and the default dimension anchor option. The
+/// labels' keys, ids and node heads carry, as do the record's class run,
+/// texts, handle, owner and layer, and the reference list carries
+/// verbatim (the application's save adds each edited label an anchor
+/// pair after its own pair — churn this writer does not claim, the
+/// #1029 record-level precedent).
+///
+/// The record is qualified first: it must be one of the eight band and
+/// section label group classes, decode losslessly and re-encode bit for
+/// bit. An overrides list must carry exactly one override list per
+/// stored label.
+///
+/// Refused, by name: a `group` that is not a civil record; a record of
+/// another class (the alignment and vertical-alignment label groups
+/// have their own writers); a record that is not one this crate reads or
+/// does not re-encode bit for bit; an update whose overrides do not
+/// match the record's label count; a band label group whose reference
+/// list is not the base form (a saved anchor pair already sits after a
+/// label's slot); an override without a text property (a drag — the
+/// application's anchor pair for one is not captured); a text override
+/// whose class carries no captured text-style anchor or whose anchor is
+/// not derivable (see [`band_text_anchor`]).
+pub fn set_band_section_label_group(doc: &mut CadDocument, group: Handle, update: &BandSectionLabelGroupUpdate) -> Result<(), DxfError> {
+    let (common, mut record, refs, strings, dxf, kind) = {
+        let Some(EntityType::Extended(x)) = doc.get_entity(group) else {
+            return Err(invalid("the label group was not found"));
+        };
+        let ExtendedEntityData::Arch(a) = &x.data else {
+            return Err(invalid("the record is not a band or section label group"));
+        };
+        let kind = BandSectionLabelGroupKind::of(a.dxf_name.as_str())
+            .ok_or_else(|| invalid("the record is not a band or section label group (the alignment and vertical-alignment label groups have their own writers)"))?;
+        let data = a.raw_dwg_data.clone().unwrap_or_default();
+        let Some((record, start, end)) = a.label_group_record_at() else {
+            return Err(invalid("the label group's record is not one this crate reads"));
+        };
+        if !reencodes(&data, &record, start, end) {
+            return Err(invalid("the label group's record does not re-encode bit for bit"));
+        }
+        if let Some(overrides) = &update.overrides {
+            if overrides.len() != record.labels.len() {
+                return Err(invalid(
+                    "the update does not match the record's label count — the application's per-label edits keep the count",
+                ));
+            }
+        }
+        (x.common.clone(), record, a.typed_handles(), a.decode().strings, kind.dxf(), kind)
+    };
+    if let Some(option) = update.settings.anchor_option {
+        record.settings.words.1 = option;
+    }
+    let is_band = kind != BandSectionLabelGroupKind::SectionDataBand && kind != BandSectionLabelGroupKind::SectionGradeBreak;
+    let labels_count = record.labels.len();
+    if let Some(overrides) = &update.overrides {
+        record.labels = record
+            .labels
+            .drain(..)
+            .zip(overrides)
+            .map(|(mut label, overrides)| {
+                label.overrides = vec![crate::classes::civil::LabelOverride { blocks: blocks_in(overrides) }]
+                    .into_iter()
+                    .filter(|o| !o.blocks.is_empty())
+                    .collect();
+                LabelGroupLabel { node: label.node, overrides: label.overrides }
+            })
+            .collect();
+    }
+    // The reference list carries, with the application's anchor pairs
+    // after the edited labels' own slots: a text override's pair ends in
+    // the band's text style (the derived anchor), a dragged label's pair
+    // is the captured null form; the section view groups' records take
+    // no pair (the S_S5 stage). The band classes' base form is the head
+    // of four references and one slot per label — a record whose list
+    // already carries anchor pairs is refused by name (it is not a form
+    // this writer claims; the application's own re-save carries them).
+    let mut new_refs: Vec<_> = refs
+        .iter()
+        .map(|r| if r.1 == 5 { hard_pointer(r.0) } else { soft_pointer(r.0) })
+        .collect();
+    if is_band {
+        if let Some(overrides) = &update.overrides {
+            if refs.len() != 4 + labels_count {
+                return Err(invalid(
+                    "the record's reference list is not a band label group's base form (a saved anchor pair already sits after a label's slot)",
+                ));
+            }
+            let mut anchored: Vec<(usize, u64)> = Vec::new();
+            for (i, list) in overrides.iter().enumerate() {
+                let has_text = list.iter().flatten().any(|p| p.id == 0x2C);
+                if list.is_empty() {
+                    continue;
+                }
+                if !has_text {
+                    return Err(invalid(
+                        "the update carries an override without a text property; the application's anchor pair for a dragged band label is not captured (the capture that would settle it: an application save of a dragged band label group's label)",
+                    ));
+                }
+                if kind != BandSectionLabelGroupKind::ProfileDataBand {
+                    return Err(invalid(
+                        "the group's class carries no captured text-style anchor (the capture that would settle it: an application save of a text-overridden label group of this class)",
+                    ));
+                }
+                anchored.push((4 + i, band_text_anchor(doc, &refs, kind, group.value())?));
+            }
+            for (at, anchor) in anchored.into_iter().rev() {
+                new_refs.insert(at + 1, hard_pointer(anchor));
+                new_refs.insert(at + 1, soft_pointer(0));
+            }
+        }
+    }
+    put_entity(doc, dxf, common, |w| {
+        super::super::labels::write_record(w, &record);
+    }, Body { refs: new_refs, strings })?;
+    Ok(())
+}
+
+/// Removes an existing band or section view label group (`group`) from
+/// the drawing — the application's deletion of such a group (the group's
+/// own `Erase`). The captures (the labelcd1 lane's stages P_P1, S_S1 and
+/// S_S3, 2026-12-13) show what that leaves in the file: the group's
+/// record disappears and nothing else changes — no other record names
+/// the group back (the view's band table keeps its row), so no repair is
+/// written and no derived record is removed (a band group has no minor).
+///
+/// The record is qualified first (all-or-nothing): it must be one of the
+/// eight band and section label group classes, decode losslessly and
+/// re-encode bit for bit.
+///
+/// Refused, by name: a `group` that is not a civil record; a record of
+/// another class (the alignment and vertical-alignment label groups have
+/// their own writers); a record that is not one this crate reads or does
+/// not re-encode bit for bit.
+pub fn remove_band_section_label_group(doc: &mut CadDocument, group: Handle) -> Result<(), DxfError> {
+    {
+        let Some(EntityType::Extended(x)) = doc.get_entity(group) else {
+            return Err(invalid("the label group was not found"));
+        };
+        let ExtendedEntityData::Arch(a) = &x.data else {
+            return Err(invalid("the record is not a band or section label group"));
+        };
+        if BandSectionLabelGroupKind::of(a.dxf_name.as_str()).is_none() {
+            return Err(invalid("the record is not a band or section label group (the alignment and vertical-alignment label groups have their own writers)"));
+        }
+        let data = a.raw_dwg_data.clone().unwrap_or_default();
+        let Some((record, start, end)) = a.label_group_record_at() else {
+            return Err(invalid("the label group's record is not one this crate reads"));
+        };
+        if !reencodes(&data, &record, start, end) {
+            return Err(invalid("the label group's record does not re-encode bit for bit"));
+        }
+    }
+    if doc.remove_entity(group).is_none() {
+        return Err(invalid("the label group was not found"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::classes::civil::{
+        add_alignment, add_profile, add_profile_view_with_bands, add_sample_line, add_sample_line_group,
+        add_section_data_band_label_group, add_section_grade_break_label_group, add_section_view, add_sections,
+        add_tin_surface, ensure_civil, BandKeyValue, BandKind, ProfileViewBand, SectionDataBandGroup,
+        SectionDataBandLabel, SectionGradeBreakGroup,
+    };
+    use crate::io::dwg::{DwgReader, DwgWriter};
+    use crate::types::{DxfVersion, Vector2, Vector3};
+
+    fn drawing() -> CadDocument {
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        ensure_civil(&mut doc).unwrap();
+        doc
+    }
+
+    fn roundtrip(doc: &CadDocument, tag: &str) -> CadDocument {
+        let path = std::env::temp_dir().join(format!("rt_band_edit_{tag}_{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        back
+    }
+
+    fn entity(doc: &CadDocument, h: Handle) -> crate::classes::arch::ArchEntityData {
+        match doc.get_entity(h) {
+            Some(EntityType::Extended(e)) => match &e.data {
+                ExtendedEntityData::Arch(a) => a.clone(),
+                _ => panic!("not arch"),
+            },
+            _ => panic!("missing"),
+        }
+    }
+
+    /// The drawing's label groups of the lane's classes, by handle.
+    fn groups_of(doc: &CadDocument) -> Vec<Handle> {
+        doc.entities()
+            .filter_map(|e| match e {
+                EntityType::Extended(x) => match &x.data {
+                    ExtendedEntityData::Arch(a) if BandSectionLabelGroupKind::of(a.dxf_name.as_str()).is_some() => Some(x.common.handle),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A captured text override on a label (the P_P3/S_S5 form: the
+    /// text property beside the id 0x2A byte).
+    fn text_override() -> Vec<LabelOverrideProperty> {
+        vec![
+            LabelOverrideProperty { id: 0x2C, set: 0x0CC0, value: LabelOverrideValue::Text("ZZLC\0".to_owned()) },
+            LabelOverrideProperty { id: 0x2A, set: 0x0CC0, value: LabelOverrideValue::Byte(1) },
+        ]
+    }
+
+    /// A profile view with a data band and a horizontal geometry band:
+    /// the two band label group kinds the tutorial corpus carries.
+    fn band_stage() -> (CadDocument, Vec<Handle>) {
+        let mut doc = drawing();
+        let al = add_alignment(&mut doc, "AL-B", &[Vector2::new(0.0, 0.0), Vector2::new(2000.0, 0.0)], None).unwrap();
+        let prof = add_profile(&mut doc, al, "PF-B", &[Vector2::new(0.0, 600.0), Vector2::new(200.0, 640.0), Vector2::new(2000.0, 636.0)], &[0.0], None).unwrap();
+        let mut below = ProfileViewBand::new(BandKind::ProfileData);
+        below.profile1 = Some(prof);
+        let mut hgeom = ProfileViewBand::new(BandKind::HorizontalGeometry);
+        hgeom.profile1 = Some(prof);
+        add_profile_view_with_bands(&mut doc, al, "PV-B", Vector2::new(0.0, 0.0), None, &[below, hgeom], None).unwrap();
+        let groups = groups_of(&doc);
+        assert_eq!(groups.len(), 2, "one label group per band");
+        (doc, groups)
+    }
+
+    /// A section view with a data band group and a grade-break group:
+    /// the two section view group kinds the tutorial corpus carries.
+    fn section_stage() -> (CadDocument, Handle, Handle) {
+        let mut doc = drawing();
+        let al = add_alignment(&mut doc, "AL-S", &[Vector2::new(0.0, 0.0), Vector2::new(100.0, 0.0)], None).unwrap();
+        let g = add_sample_line_group(&mut doc, al, "SLG-S", None).unwrap();
+        let line = add_sample_line(&mut doc, g, "SL-S", 50.0, 25.0, 15.0, None).unwrap();
+        let surface = add_tin_surface(&mut doc, "S-S", &[Vector3::new(-10.0, -40.0, 10.0), Vector3::new(110.0, -40.0, 10.0), Vector3::new(110.0, 40.0, 10.0)], None).unwrap();
+        let section = add_sections(&mut doc, g, surface).unwrap().remove(0);
+        let view = add_section_view(&mut doc, line, "SV-S", Vector2::new(500.0, 0.0), None).unwrap();
+        let band = SectionDataBandGroup {
+            labels: vec![SectionDataBandLabel { keys: vec![(0x0101_5013, BandKeyValue::Long(1))], run: 0xA001, ids: vec![0x0101_5013] }],
+            words: (69, 1),
+            doubles: [0.0, 0.0, 0.0, 0.0],
+            stagger: 0,
+            range: (7, 0.0, 0.0),
+            band: 1,
+            guid: [0; 16],
+        };
+        let band_group = add_section_data_band_label_group(&mut doc, view, None, &band).unwrap();
+        let grade = SectionGradeBreakGroup {
+            style_key: 0x0F00_B451,
+            words: (69, 1),
+            doubles: [0.0, 5.0, 1.0 / 12.0, 1.0 / 6.0],
+            stagger: 0,
+            guid: [0; 16],
+            run: vec![0xF4, 0xA8, 0x2A, 0x00, 0x00, 0x05, 0xF0, 0x20],
+            run_bits: 61,
+        };
+        let grade_group = add_section_grade_break_label_group(&mut doc, view, section, surface, None, &grade).unwrap();
+        (doc, band_group, grade_group)
+    }
+
+    /// A created band group takes the captured edits — the labels'
+    /// text override and the anchor option — through a file round trip,
+    /// and the created section view groups take them the same way.
+    #[test]
+    fn created_groups_take_the_captured_edits() {
+        let (mut doc, groups) = band_stage();
+        let n = entity(&doc, groups[0]).label_group_record_at().unwrap().0.labels.len();
+        let mut lists = vec![Vec::new(); n];
+        lists[0] = vec![text_override()];
+        let u = BandSectionLabelGroupUpdate {
+            settings: LabelGroupSettingsEdit { anchor_option: Some(2) },
+            overrides: Some(lists),
+        };
+        set_band_section_label_group(&mut doc, groups[0], &u).unwrap();
+        let back = roundtrip(&doc, "band-edits");
+        let e = entity(&back, groups[0]);
+        let (record, _s, _e) = e.label_group_record_at().unwrap();
+        assert_eq!(record.labels.len(), n);
+        assert_eq!(record.settings.words.1, 2);
+        assert_eq!(record.labels[0].overrides.len(), 1);
+        assert_eq!(record.labels[0].overrides[0].blocks[0].properties.len(), 2);
+        assert_eq!(record.labels[1].overrides.len(), 0);
+        // The second band group stands untouched.
+        let other = entity(&back, groups[1]).label_group_record_at().unwrap().0;
+        assert_eq!(other.settings.words.1, 1);
+
+        let (mut doc, band_group, grade_group) = section_stage();
+        let u = BandSectionLabelGroupUpdate {
+            settings: LabelGroupSettingsEdit { anchor_option: Some(2) },
+            overrides: Some(vec![vec![text_override()]]),
+        };
+        set_band_section_label_group(&mut doc, band_group, &u).unwrap();
+        let u = BandSectionLabelGroupUpdate { settings: LabelGroupSettingsEdit { anchor_option: Some(2) }, overrides: None };
+        set_band_section_label_group(&mut doc, grade_group, &u).unwrap();
+        let back = roundtrip(&doc, "section-edits");
+        let band_record = entity(&back, band_group).label_group_record_at().unwrap().0;
+        assert_eq!(band_record.settings.words.1, 2);
+        assert_eq!(band_record.labels[0].overrides.len(), 1);
+        let grade_record = entity(&back, grade_group).label_group_record_at().unwrap().0;
+        assert_eq!(grade_record.settings.words.1, 2);
+    }
+
+    /// A created group's removal leaves every other record: the record
+    /// set loses exactly the group (the captured application form).
+    #[test]
+    fn a_created_group_is_removed_alone() {
+        let (mut doc, groups) = band_stage();
+        let before = doc.entities().count();
+        remove_band_section_label_group(&mut doc, groups[0]).unwrap();
+        assert_eq!(doc.entities().count(), before - 1);
+        let back = roundtrip(&doc, "band-remove");
+        assert_eq!(groups_of(&back), vec![groups[1]]);
+
+        let (mut doc, band_group, grade_group) = section_stage();
+        remove_band_section_label_group(&mut doc, grade_group).unwrap();
+        let back = roundtrip(&doc, "section-remove");
+        assert_eq!(groups_of(&back), vec![band_group]);
+    }
+
+    /// The writers refuse by name: a handle that is not a civil record,
+    /// a record of another class (the vertical-alignment groups have
+    /// their own writers), an update whose overrides do not match the
+    /// record's label count, and a record that does not re-encode bit
+    /// for bit.
+    #[test]
+    fn the_band_section_writers_refuse_by_name() {
+        let (mut doc, groups) = band_stage();
+        let al = doc
+            .entities()
+            .find_map(|e| match e {
+                EntityType::Extended(x) => match &x.data {
+                    ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_ALIGNMENT" => Some(x.common.handle),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .unwrap();
+        // Not a civil record, and a record of another class.
+        assert!(matches!(set_band_section_label_group(&mut doc, Handle::new(0xDEAD), &BandSectionLabelGroupUpdate::default()), Err(_)));
+        assert!(matches!(set_band_section_label_group(&mut doc, al, &BandSectionLabelGroupUpdate::default()), Err(_)));
+        assert!(matches!(remove_band_section_label_group(&mut doc, Handle::new(0xDEAD)), Err(_)));
+        assert!(matches!(remove_band_section_label_group(&mut doc, al), Err(_)));
+        // An override count the record does not hold.
+        let u = BandSectionLabelGroupUpdate { overrides: Some(vec![Vec::new(); 5]), ..Default::default() };
+        assert!(matches!(set_band_section_label_group(&mut doc, groups[0], &u), Err(_)));
+        // A record that does not re-encode bit for bit.
+        let (_, start, _) = entity(&doc, groups[0]).label_group_record_at().unwrap();
+        let bit = start + 300;
+        let mut raw = entity(&doc, groups[0]).raw_dwg_data.clone().unwrap();
+        raw[bit / 8] ^= 1 << (7 - bit % 8);
+        match doc.get_entity_mut(groups[0]) {
+            Some(EntityType::Extended(x)) => match &mut x.data {
+                ExtendedEntityData::Arch(a) => a.raw_dwg_data = Some(raw),
+                _ => panic!("not arch"),
+            },
+            _ => panic!("missing"),
+        }
+        let u = BandSectionLabelGroupUpdate { settings: LabelGroupSettingsEdit { anchor_option: Some(2) }, overrides: None };
+        assert!(matches!(set_band_section_label_group(&mut doc, groups[0], &u), Err(_)));
+        assert!(matches!(remove_band_section_label_group(&mut doc, groups[0]), Err(_)));
+    }
+
+    /// The captured application records (the LABELCD1_CAP_DIR stages:
+    /// P_P0/P_P1/P_P3 for the profile data band, S_S0/S_S1/S_S3/S_S5/S_S6
+    /// for the section data band and the grade-break group) decode and
+    /// re-encode bit for bit; the removals reproduce the application's
+    /// after-record sets; the text overrides and the anchor option equal
+    /// the application's edited records field for field. Skipped without
+    /// the captures.
+    #[test]
+    fn captured_application_records_remove_and_edit_like_the_application() {
+        let Some(dir) = std::env::var_os("LABELCD1_CAP_DIR").map(std::path::PathBuf::from) else { return };
+        let open = |name: &str| DwgReader::from_file(dir.join(name)).unwrap().read().unwrap();
+        let handle_of = |doc: &CadDocument, handle: u64| {
+            doc.entities()
+                .find_map(|e| match e {
+                    EntityType::Extended(x) if x.common.handle.value() == handle => Some(x.common.handle),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let group = |doc: &CadDocument, handle: u64| {
+            doc.entities()
+                .find_map(|e| match e {
+                    EntityType::Extended(x) if x.common.handle.value() == handle => match &x.data {
+                        ExtendedEntityData::Arch(a) => Some(a.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let label_groups = |doc: &CadDocument| {
+            let mut v: Vec<u64> = doc
+                .entities()
+                .filter_map(|e| match e {
+                    EntityType::Extended(x) => match &x.data {
+                        ExtendedEntityData::Arch(a) if BandSectionLabelGroupKind::of(a.dxf_name.as_str()).is_some() => Some(x.common.handle.value()),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect();
+            v.sort();
+            v
+        };
+        // (1) every stage's edited group decodes and re-encodes bit for
+        // bit before the edit (the qualification's real inputs).
+        for (name, handle) in [("P_P0.dwg", 0x1DC5), ("S_S0.dwg", 0x1E9F), ("S_S0.dwg", 0x1E9E)] {
+            let a = group(&open(name), handle);
+            let (record, start, end) = a.label_group_record_at().unwrap_or_else(|| panic!("{name} {handle:#x} does not decode"));
+            let data = a.raw_dwg_data.clone().unwrap();
+            assert!(
+                (0..end - start).all(|i| (record.encoded()[i / 8] >> (7 - i % 8)) & 1 == (data[(start + i) / 8] >> (7 - (start + i) % 8)) & 1),
+                "{name} {handle:#x} does not re-encode bit for bit"
+            );
+        }
+        // (2) the removals: the group's record gone, the other records
+        // equal — the application's after-record sets.
+        for (base, stage, handle) in [("P_P0.dwg", "P_P1.dwg", 0x1DC5u64), ("S_S0.dwg", "S_S1.dwg", 0x1E9F), ("S_S0.dwg", "S_S3.dwg", 0x1E9E)] {
+            let mut doc = open(base);
+            let h = handle_of(&doc, handle);
+            remove_band_section_label_group(&mut doc, h).unwrap();
+            let after = open(stage);
+            assert_eq!(label_groups(&doc), label_groups(&after), "{stage}: the removal's label group set");
+            assert_eq!(doc.entities().count(), after.entities().count(), "{stage}: the removal leaves the file's entity set");
+        }
+        // (3) the text override on the first stored label: the update
+        // writer's record equals the application's field for field.
+        for (base, stage, handle) in [("P_P0.dwg", "P_P3.dwg", 0x1DC5u64), ("S_S0.dwg", "S_S5.dwg", 0x1E9F)] {
+            let mut doc = open(base);
+            let h = handle_of(&doc, handle);
+            let n = group(&doc, handle).label_group_record_at().unwrap().0.labels.len();
+            let mut lists: Vec<Vec<Vec<LabelOverrideProperty>>> = vec![Vec::new(); n];
+            lists[0] = vec![text_override()];
+            set_band_section_label_group(&mut doc, h, &BandSectionLabelGroupUpdate { overrides: Some(lists), ..Default::default() }).unwrap();
+            let got = group(&doc, handle).label_group_record_at().unwrap().0;
+            let want = group(&open(stage), handle).label_group_record_at().unwrap().0;
+            assert_eq!(got, want, "{stage}: the text override's record");
+            // The reference list: the application's anchor pair sits
+            // after the edited label's own slot, hard-pointing the
+            // derived text style (the P_P3 stage's full form).
+            if stage == "P_P3.dwg" {
+                let got_refs = group(&doc, handle).typed_handles();
+                let want_refs = group(&open(stage), handle).typed_handles();
+                assert_eq!(got_refs, want_refs, "{stage}: the text override's reference list");
+            }
+        }
+        // (4) the anchor option edit: the settings' option word.
+        let mut doc = open("S_S0.dwg");
+        let h = handle_of(&doc, 0x1E9E);
+        set_band_section_label_group(&mut doc, h, &BandSectionLabelGroupUpdate { settings: LabelGroupSettingsEdit { anchor_option: Some(2) }, overrides: None }).unwrap();
+        let got = group(&doc, 0x1E9E).label_group_record_at().unwrap().0;
+        let want = group(&open("S_S6.dwg"), 0x1E9E).label_group_record_at().unwrap().0;
+        assert_eq!(got, want, "S_S6: the anchor option's record");
+    }
+}
+
