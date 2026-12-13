@@ -1310,3 +1310,49 @@ mod tests {
         println!("sweep: {attached} DIST-attached, {figure} figure-attached, {note} note, {inserted} inserted, {unmapped} unmapped — the attached subsets and the note form are the writer's forms; the rest is the named refusal census");
     }
 }
+
+#[cfg(test)]
+mod corridor_capture_tests {
+    use super::*;
+    use crate::classes::civil::{auto_corridor_feature_line_vertices, GeneralSegmentBody};
+
+    /// The capture's general label on a corridor feature line: its
+    /// figure-attached anchor point is the crate's interpolation over
+    /// the labeled record's site traverse — to the bit. The site
+    /// traverse has no bulge (corridor extraction breaks curves into
+    /// chords), so the linear branch is the one under test.
+    #[test]
+    fn the_corridor_label_anchor_is_the_traverse_interpolation_to_the_bit() {
+        let Some(dir) = std::env::var_os("CORRIDORLABELS_CAP_DIR").map(std::path::PathBuf::from) else { return };
+        let doc = crate::io::dwg::DwgReader::from_file(dir.join("L2_corridor_labels_done.dwg"))
+            .unwrap()
+            .read()
+            .unwrap();
+        let mut labels = Vec::new();
+        for e in doc.entities() {
+            let EntityType::Extended(x) = e else { continue };
+            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            if a.dxf_name == "AECC_GENERAL_SEGMENT_LABEL" {
+                labels.push(x.common.handle);
+            }
+        }
+        let [h] = labels.as_slice() else { panic!("the capture holds one general label, not {}", labels.len()) };
+        let EntityType::Extended(x) = doc.get_entity(*h).unwrap() else { unreachable!() };
+        let ExtendedEntityData::Arch(a) = &x.data else { unreachable!() };
+        let label = a.segment_label().expect("the label decodes");
+        let GeneralSegmentBody::FigureAttached(body) = a.general_segment_body().expect("the body decodes") else {
+            panic!("the body is not the figure-attached form");
+        };
+        let points = auto_corridor_feature_line_vertices(&doc, Handle::new(label.labeled))
+            .expect("the labeled feature line's traverse");
+        let index = body.ratio.floor() as usize;
+        assert!(index + 1 < points.len(), "the ratio's segment exists");
+        let got = point_at_fraction(
+            (Vector2::new(points[index].point.x, points[index].point.y), points[index].bulge),
+            (Vector2::new(points[index + 1].point.x, points[index + 1].point.y), points[index + 1].bulge),
+            body.ratio - body.ratio.floor(),
+        );
+        assert_eq!(got[0].to_bits(), body.anchor_point[0].to_bits(), "anchor x to the bit");
+        assert_eq!(got[1].to_bits(), body.anchor_point[1].to_bits(), "anchor y to the bit");
+    }
+}
