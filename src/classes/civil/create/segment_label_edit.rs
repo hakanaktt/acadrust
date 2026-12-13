@@ -17,9 +17,14 @@
 //! * a text override (`SetTextComponentOverride`) adds the label a
 //!   SECOND override whose block holds the text property (id 0x2C, set
 //!   C0 0C, the text with its trailing zero) beside the id 0x2A byte —
-//!   the application's save also appends the label a fresh anchor
-//!   object's hard slot (the handle after the styles), churn the writer
-//!   does not claim (the #1029 record-level precedent);
+//!   and the application's save also appends the label a tenth hard
+//!   slot naming the text style the label's last style slot's collector
+//!   style owns. That slot is part of the form, not save churn: a crate
+//!   file whose overridden label lacks it is opened and saved by the
+//!   application with the label ERASED — the label gone, every other
+//!   entity of the file intact (the parcelstyle4 acceptance finding,
+//!   2026-12-13: ACCEPT.dwg, one surviving crate-created label, the
+//!   application's SaveAs kept zero segment labels).
 //! * the label's deletion (the label's own `Erase`) removes the record
 //!   and nothing else changes — nothing names a segment label back.
 //!
@@ -102,13 +107,18 @@ fn blocks_in(overrides: &[Vec<LabelOverrideProperty>]) -> Vec<LabelOverrideBlock
 /// settings, the class run), its reference slots, texts, handle, owner
 /// and layer carry.
 ///
+/// A text override also writes the application's tenth slot (the
+/// text-style anchor — see [`text_style_anchor`]); a drag writes none.
+///
 /// The record is qualified first: it must be a segment label and decode
 /// losslessly and re-encode bit for bit, and it must carry exactly one
 /// label (the form every recorded segment label stores).
 ///
 /// Refused, by name: a `label` that is not a civil record; a record of
 /// another class; a record that is not one this crate reads or does not
-/// re-encode bit for bit; a record that stores a different label count.
+/// re-encode bit for bit; a record that stores a different label count;
+/// a text override whose label's text-style anchor is not derivable
+/// (the collector style owns none this crate reads).
 pub fn set_segment_label(doc: &mut CadDocument, label: Handle, update: &SegmentLabelUpdate) -> Result<(), DxfError> {
     let (common, mut record, refs, strings, dxf) = {
         let Some(EntityType::Extended(x)) = doc.get_entity(label) else {
@@ -140,8 +150,85 @@ pub fn set_segment_label(doc: &mut CadDocument, label: Handle, update: &SegmentL
         .iter()
         .map(|r| if r.1 == 5 { hard_pointer(r.0) } else { soft_pointer(r.0) })
         .collect();
+    // The application's text-style anchor slot: part of the text
+    // override's form (see `text_style_anchor`), written when the update
+    // carries the text property and the record does not carry the anchor
+    // already (a re-edit of an application-saved overridden label).
+    if update
+        .overrides
+        .iter()
+        .flatten()
+        .flatten()
+        .any(|p| p.id == 44)
+        && !refs.iter().any(|r| r.1 == 5 && is_text_style(doc, r.0))
+    {
+        let anchor = text_style_anchor(doc, &refs)?;
+        let mut with_anchor = body_refs;
+        with_anchor.push(hard_pointer(anchor));
+        put_entity(doc, dxf, common, |w| super::super::labels::write_record(w, &record), Body { refs: with_anchor, strings })?;
+        return Ok(());
+    }
     put_entity(doc, dxf, common, |w| super::super::labels::write_record(w, &record), Body { refs: body_refs, strings })?;
     Ok(())
+}
+
+/// Whether `handle` is a text style object (`AECC_LABEL_TEXT_STYLE`).
+fn is_text_style(doc: &CadDocument, handle: u64) -> bool {
+    matches!(
+        doc.objects.get(&Handle::new(handle)),
+        Some(crate::objects::ObjectType::Arch(a)) if a.dxf_name == "AECC_LABEL_TEXT_STYLE"
+    )
+}
+
+/// The application's text-style anchor slot for a text-overridden label:
+/// the first `AECC_LABEL_TEXT_STYLE` in the reference stream of the
+/// label's last hard style slot (the collector style). The captured
+/// application form (the labelcrud2 lane's stages C_C0→C_C3, and the
+/// parcelstyle4 acceptance leg, 2026-12-13): the overridden label's
+/// ninth slot hard-points the collector style, the collector's own
+/// stream names its text styles, and the application's overridden
+/// record hard-points the collector's first text style as its tenth
+/// slot — a label saved without that slot is opened and saved by the
+/// application with the label erased (the label gone, every other
+/// entity intact).
+///
+/// Refused, by name, when the anchor is not derivable: the label's last
+/// hard slot is null or not a label collector style this crate reads,
+/// or the collector names no text style. The capture that would settle
+/// the choice where a collector owns several text styles is an
+/// application save of a label whose overridden component's text style
+/// is not the collector's first.
+fn text_style_anchor(doc: &CadDocument, refs: &[(u64, u8)]) -> Result<u64, DxfError> {
+    let collector = refs
+        .iter()
+        .rev()
+        .find(|r| r.1 == 5 && r.0 != 0)
+        .map(|r| r.0)
+        .ok_or_else(|| {
+            invalid(
+                "the label's style slots are all null; the application's text-style anchor is not derivable (capture: an application save of a text-overridden label with a null collector slot)",
+            )
+        })?;
+    let Some(crate::objects::ObjectType::Arch(style)) = doc.objects.get(&Handle::new(collector)) else {
+        return Err(invalid(
+            "the label's collector style is not a civil object this crate reads; the application's text-style anchor is not derivable",
+        ));
+    };
+    if style.dxf_name != "AECC_LABEL_COLLECTOR_STYLE" {
+        return Err(invalid(
+            "the label's last style slot is not a label collector style; the application's text-style anchor is not derivable",
+        ));
+    }
+    style
+        .typed_handles()
+        .iter()
+        .find(|r| is_text_style(doc, r.0))
+        .map(|r| r.0)
+        .ok_or_else(|| {
+            invalid(
+                "the label's collector style names no text style this crate reads; the application's text-style anchor is not derivable (capture: an application save of a text-overridden label whose collector owns no text style)",
+            )
+        })
 }
 
 /// Removes an existing segment label (`label` — a parcel segment label or
@@ -281,9 +368,10 @@ mod tests {
         // (3) the drag and the text override: the update writer's
         // one-edit records equal the application's. The drag's
         // reference slots equal too (they carry); the text override's
-        // do not — the application's save appends the slot a fresh
-        // anchor object (15094, the handle after the styles), churn the
-        // writer does not claim (the #1029 record-level precedent).
+        // now equal as well — the tenth slot the application appends
+        // (the collector's text style, 15094) is written, the
+        // parcelstyle4 acceptance finding: an overridden label saved
+        // without it is erased by the application at open.
         for (stage, overrides) in [
             (
                 "C_C2.dwg",
@@ -316,8 +404,12 @@ mod tests {
             let (want, want_refs, want_strings) = record_of(&open(stage), 0x396D);
             assert_eq!(got, want, "{stage}: the edit's record");
             assert_eq!(strings, want_strings, "{stage}: the edit's texts");
-            if stage == "C_C2.dwg" {
-                assert_eq!(refs, want_refs, "{stage}: the edit's reference slots");
+            assert_eq!(refs, want_refs, "{stage}: the edit's reference slots");
+            if stage == "C_C3.dwg" {
+                // The text-style anchor slot the application appends with
+                // a text override: the collector's text style, hard-pointed
+                // after the styles.
+                assert_eq!(refs.last().map(|r| *r), Some((15094, 5)), "{stage}: the text-style anchor slot");
             }
             let back = roundtrip(&doc, stage);
             let (back_record, _, _) = record_of(&back, 0x396D);
