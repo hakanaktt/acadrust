@@ -21,6 +21,7 @@ mod label_style;
 pub mod partcatalog;
 mod section_bands;
 mod section_grade_breaks;
+mod section_labels;
 mod network;
 mod net_labels;
 mod offset_labels;
@@ -57,6 +58,7 @@ pub use corridor::{CorridorBaseline, CorridorBoundary, CorridorDefinition, Corri
 pub use grading::{CriteriaValue, GradingCriteria, GradingEntity, GradingGroup, GradingGroupRecord, GradingGroupTree};
 pub use intersection::IntersectionLayout;
 pub use labels::{parse_format, property, LabelDimensionAnchor, LabelPart, LabelText, LabelGroupRecord, LabelGroupSettings, LabelGroupLabel, LabelNode, LabelProperty, LabelOverride, LabelOverrideBlock, LabelValue, GeometryPointRef, AlignmentElementLabel};
+pub use section_labels::{SectionCorridorPointGroup, SectionCorridorPointLabel, SectionLabelSettings, SectionMinorOffsetLabel, SectionMinorOffsetLabelGroup, SectionOffsetLabel, SectionOffsetLabelGroup, SectionSegmentLabel, SectionSegmentLabelGroup};
 pub use section_bands::{BandKeyValue, SectionDataBandGroup, SectionDataBandLabel};
 pub use section_grade_breaks::SectionGradeBreakGroup;
 pub use offset_labels::OffsetElevationLabel;
@@ -253,6 +255,26 @@ pub const ENTITY_CLASSES: &[(&str, &str, CivilKind)] = &[
     (
         "AECC_SECTION_GRADEBREAK_LABEL_GROUP",
         "AeccDbSectionGradeBreakLabeling",
+        CivilKind::Label,
+    ),
+    (
+        "AECC_SECTION_OFFSET_LABEL_GROUP",
+        "AeccDbSectionOffsetLabeling",
+        CivilKind::Label,
+    ),
+    (
+        "AECC_SECTION_MINOR_OFFSET_LABEL_GROUP",
+        "AeccDbSectionMinorOffsetLabeling",
+        CivilKind::Label,
+    ),
+    (
+        "AECC_SECTION_SEGMENT_LABEL_GROUP",
+        "AeccDbSectionSegmentLabeling",
+        CivilKind::Label,
+    ),
+    (
+        "AECC_SECTION_CORRIDOR_POINT_LABEL_GROUP",
+        "AeccDbSectionCorridorPointLabeling",
         CivilKind::Label,
     ),
     ("AECC_OFFSET_ELEVATION_LABEL", "AeccDbOffsetElevLabel", CivilKind::Label),
@@ -954,6 +976,68 @@ impl ArchEntityData {
         }
         let (data, start, end) = self.main_stream()?;
         section_grade_breaks::group(data, start, end)
+    }
+
+    /// An offset label group (`AECC_SECTION_OFFSET_LABEL_GROUP`, the
+    /// application's `AeccDbSectionOffsetLabeling`), by its fields; see
+    /// [`SectionOffsetLabelGroup`]. `None` when the record stores a form
+    /// the crate does not read (a label with a nested label, an
+    /// override block, a key block beyond the class's own keys, a node
+    /// head or id list of another form, a header or settings key block
+    /// of another form). The capture's record (L3_section_labels_done,
+    /// one group over one section and view) reads; the section, the
+    /// label style and the section view are the record's references,
+    /// not stored fields.
+    pub fn section_offset_label_group(&self) -> Option<SectionOffsetLabelGroup> {
+        if self.dxf_name != "AECC_SECTION_OFFSET_LABEL_GROUP" {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        section_labels::offset_group(data, start, end)
+    }
+
+    /// A minor offset label group (`AECC_SECTION_MINOR_OFFSET_LABEL_GROUP`,
+    /// the application's `AeccDbSectionMinorOffsetLabeling`), by its
+    /// fields; see [`SectionMinorOffsetLabelGroup`]. `None` for a form
+    /// the crate does not read (see
+    /// [`Self::section_offset_label_group`]). The record's handle stream
+    /// ends in one more reference than the other classes': the offset
+    /// label group of the same view.
+    pub fn section_minor_offset_label_group(&self) -> Option<SectionMinorOffsetLabelGroup> {
+        if self.dxf_name != "AECC_SECTION_MINOR_OFFSET_LABEL_GROUP" {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        section_labels::minor_offset_group(data, start, end)
+    }
+
+    /// A link label group (`AECC_SECTION_SEGMENT_LABEL_GROUP`, the
+    /// application's `AeccDbSectionSegmentLabeling`), by its fields; see
+    /// [`SectionSegmentLabelGroup`]. `None` for a form the crate does
+    /// not read (see [`Self::section_offset_label_group`]).
+    pub fn section_segment_label_group(&self) -> Option<SectionSegmentLabelGroup> {
+        if self.dxf_name != "AECC_SECTION_SEGMENT_LABEL_GROUP" {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        section_labels::segment_group(data, start, end)
+    }
+
+    /// A corridor point label group
+    /// (`AECC_SECTION_CORRIDOR_POINT_LABEL_GROUP`, the application's
+    /// `AeccDbSectionCorridorPointLabeling`), by its fields; see
+    /// [`SectionCorridorPointGroup`]. `None` for a form the crate does
+    /// not read: a stored label of another form (the record either
+    /// stores no labels — the application generates the corridor point
+    /// labels from the corridor's feature points — or one label per
+    /// labelled point of the corridor section) or a header or settings
+    /// key block of another form.
+    pub fn section_corridor_point_group(&self) -> Option<SectionCorridorPointGroup> {
+        if self.dxf_name != "AECC_SECTION_CORRIDOR_POINT_LABEL_GROUP" {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        section_labels::corridor_point_group(data, start, end)
     }
 
     /// An offset elevation label (`AECC_OFFSET_ELEVATION_LABEL`), by
