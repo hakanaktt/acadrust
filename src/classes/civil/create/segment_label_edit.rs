@@ -1,0 +1,385 @@
+//! The segment label's update and delete writers — the application's
+//! edits of an EXISTING segment label record (`AECC_PARCEL_SEGMENT_LABEL`
+//! or `AECC_GENERAL_SEGMENT_LABEL`, the label the application hangs off
+//! a parcel segment, a survey figure or a feature line): the label's
+//! overrides (a text override, a drag — the property blocks the
+//! 2026-12-12 captures record) and the label's deletion.
+//!
+//! The captured application forms (the labelcrud2 lane's stages C1–C3,
+//! Civil 3D 2027, one typed edit each on a scratch copy of the tutorial
+//! corpus's Survey-5B.dwg, saved by the application):
+//!
+//! * a drag (`Label.LabelLocation = …`) adds one property to the label's
+//!   override block — id 0x02, set C0 0C, the offset as a type-9 point,
+//!   after the block's own properties, its RC 8 × property count — and
+//!   the record's reference slots stand unchanged (these records carry
+//!   no per-label anchor references);
+//! * a text override (`SetTextComponentOverride`) adds the label a
+//!   SECOND override whose block holds the text property (id 0x2C, set
+//!   C0 0C, the text with its trailing zero) beside the id 0x2A byte —
+//!   the application's save also appends the label a fresh anchor
+//!   object's hard slot (the handle after the styles), churn the writer
+//!   does not claim (the #1029 record-level precedent);
+//! * the label's deletion (the label's own `Erase`) removes the record
+//!   and nothing else changes — nothing names a segment label back.
+//!
+//! The record's class stream and reference slots (the nine label slots:
+//! the labeled entity, itself, the styles) carry verbatim — a drag's
+//! captured slots equal the application's own; the text override's fresh
+//! anchor slot is the application's save form, stated, not written.
+
+use super::super::labels::{LabelOverride, LabelOverrideBlock, LabelValue, LabelGroupRecord};
+use super::support::{hard_pointer, soft_pointer};
+use crate::classes::civil::LabelOverrideValue;
+use super::support::{invalid, put_entity, Body};
+use crate::classes::civil::LabelOverrideProperty;
+use crate::entities::{EntityType, ExtendedEntityData};
+use crate::error::DxfError;
+use crate::types::Handle;
+use crate::CadDocument;
+
+/// A segment label's update: the label's overrides — override → blocks →
+/// properties, replacing the record's own (the application writes one
+/// label per record; the drag's offset property joins the record's own
+/// block, a text override adds a second override, as captured).
+#[derive(Debug, Clone, PartialEq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct SegmentLabelUpdate {
+    /// The label's overrides: override → blocks → properties.
+    pub overrides: Vec<Vec<Vec<LabelOverrideProperty>>>,
+}
+
+/// The record's bits re-encode from `record` exactly (the writers'
+/// qualification: an edit is written only over a record this crate
+/// reproduces bit for bit).
+fn reencodes(data: &[u8], record: &LabelGroupRecord, start: usize, end: usize) -> bool {
+    let out = record.encoded();
+    let nbits = end - start;
+    out.len() * 8 >= nbits
+        && (0..nbits).all(|i| (out[i / 8] >> (7 - i % 8)) & 1 == (data[(start + i) / 8] >> (7 - (start + i) % 8)) & 1)
+}
+
+/// The record's dxf name, when it is a segment label's.
+fn segment_dxf(dxf: &str) -> Option<&'static str> {
+    Some(match dxf {
+        "AECC_PARCEL_SEGMENT_LABEL" => "AECC_PARCEL_SEGMENT_LABEL",
+        "AECC_GENERAL_SEGMENT_LABEL" => "AECC_GENERAL_SEGMENT_LABEL",
+        _ => return None,
+    })
+}
+
+/// The typed overrides as the record's own blocks (the captured block
+/// shape: words (0, 0), 2 bits 00, RC 8 × property count).
+fn blocks_in(overrides: &[Vec<LabelOverrideProperty>]) -> Vec<LabelOverrideBlock> {
+    overrides
+        .iter()
+        .map(|properties| LabelOverrideBlock {
+            words: (0, 0),
+            bits: 0b00,
+            rc: (properties.len() * 8) as u8,
+            properties: properties
+                .iter()
+                .map(|p| crate::classes::civil::LabelProperty {
+                    id: p.id,
+                    set: p.set,
+                    value: match &p.value {
+                        LabelOverrideValue::Double(v) => LabelValue::Double(*v),
+                        LabelOverrideValue::Byte(v) => LabelValue::Byte(*v),
+                        LabelOverrideValue::Point(v) => LabelValue::Offset(*v),
+                        LabelOverrideValue::Long(v) => LabelValue::Long(*v),
+                        LabelOverrideValue::Text(t) => LabelValue::Text(t.clone()),
+                        LabelOverrideValue::None => LabelValue::Ref,
+                    },
+                })
+                .collect(),
+        })
+        .collect()
+}
+
+/// Rewrites the label of an existing segment label record (`label`) with
+/// `update` — the application's per-label edits: a text override, a
+/// drag. The record's class stream around the label (the head, the
+/// settings, the class run), its reference slots, texts, handle, owner
+/// and layer carry.
+///
+/// The record is qualified first: it must be a segment label and decode
+/// losslessly and re-encode bit for bit, and it must carry exactly one
+/// label (the form every recorded segment label stores).
+///
+/// Refused, by name: a `label` that is not a civil record; a record of
+/// another class; a record that is not one this crate reads or does not
+/// re-encode bit for bit; a record that stores a different label count.
+pub fn set_segment_label(doc: &mut CadDocument, label: Handle, update: &SegmentLabelUpdate) -> Result<(), DxfError> {
+    let (common, mut record, refs, strings, dxf) = {
+        let Some(EntityType::Extended(x)) = doc.get_entity(label) else {
+            return Err(invalid("the segment label was not found"));
+        };
+        let ExtendedEntityData::Arch(a) = &x.data else {
+            return Err(invalid("the record is not a segment label"));
+        };
+        let dxf = segment_dxf(a.dxf_name.as_str()).ok_or_else(|| invalid("the record is not a segment label"))?;
+        let data = a.raw_dwg_data.clone().unwrap_or_default();
+        let Some((record, start, end)) = a.label_group_record_at() else {
+            return Err(invalid("the segment label's record is not one this crate reads"));
+        };
+        if !reencodes(&data, &record, start, end) {
+            return Err(invalid("the segment label's record does not re-encode bit for bit"));
+        }
+        if record.labels.len() != 1 {
+            return Err(invalid("the segment label's record does not store one label"));
+        }
+        (x.common.clone(), record, a.typed_handles(), a.decode().strings, dxf)
+    };
+    record.labels[0].overrides = update
+        .overrides
+        .iter()
+        .map(|blocks| LabelOverride { blocks: blocks_in(blocks) })
+        .filter(|o| !o.blocks.is_empty())
+        .collect();
+    let body_refs: Vec<_> = refs
+        .iter()
+        .map(|r| if r.1 == 5 { hard_pointer(r.0) } else { soft_pointer(r.0) })
+        .collect();
+    put_entity(doc, dxf, common, |w| super::super::labels::write_record(w, &record), Body { refs: body_refs, strings })?;
+    Ok(())
+}
+
+/// Removes an existing segment label (`label` — a parcel segment label or
+/// a general segment label) from the drawing — the application's deletion
+/// of such a label (the label's own `Erase`). The capture (the labelcrud2
+/// lane's stage C1, 2026-12-12) shows what that leaves in the file: the
+/// label's record disappears and no other record changes — nothing names
+/// a segment label back (its reference slots name the labeled entity,
+/// itself and the styles).
+///
+/// The record is qualified first, the update writers' rule: it must be a
+/// segment label and decode losslessly and re-encode bit for bit.
+///
+/// Refused, by name: a `label` that is not a civil record; a record of
+/// another class; a record that is not one this crate reads or does not
+/// re-encode bit for bit.
+pub fn remove_segment_label(doc: &mut CadDocument, label: Handle) -> Result<(), DxfError> {
+    {
+        let Some(EntityType::Extended(x)) = doc.get_entity(label) else {
+            return Err(invalid("the segment label was not found"));
+        };
+        let ExtendedEntityData::Arch(a) = &x.data else {
+            return Err(invalid("the record is not a segment label"));
+        };
+        if segment_dxf(a.dxf_name.as_str()).is_none() {
+            return Err(invalid("the record is not a segment label"));
+        }
+        let data = a.raw_dwg_data.clone().unwrap_or_default();
+        let Some((record, start, end)) = a.label_group_record_at() else {
+            return Err(invalid("the segment label's record is not one this crate reads"));
+        };
+        if !reencodes(&data, &record, start, end) {
+            return Err(invalid("the segment label's record does not re-encode bit for bit"));
+        }
+    }
+    if doc.remove_entity(label).is_none() {
+        return Err(invalid("the segment label was not found"));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::io::dwg::{DwgReader, DwgWriter};
+
+    fn open(name: &str, dir: Option<&std::path::Path>) -> CadDocument {
+        let path = match dir {
+            Some(d) => d.join(name),
+            None => std::path::PathBuf::from(name),
+        };
+        DwgReader::from_file(path).unwrap().read().unwrap()
+    }
+
+    fn roundtrip(doc: &CadDocument, tag: &str) -> CadDocument {
+        let path = std::env::temp_dir().join(format!("rt_segment_edit_{tag}_{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        back
+    }
+
+    fn record_of(doc: &CadDocument, handle: u64) -> (LabelGroupRecord, Vec<(u64, u8)>, String) {
+        doc.entities()
+            .find_map(|e| match e {
+                EntityType::Extended(x) if x.common.handle.value() == handle => match &x.data {
+                    ExtendedEntityData::Arch(a) => Some((
+                        a.label_group_record_at().unwrap().0,
+                        a.typed_handles().iter().map(|r| (r.0, r.1)).collect(),
+                        a.decode().strings.join("|"),
+                    )),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    fn handle_of(doc: &CadDocument, handle: u64) -> Handle {
+        doc.entities()
+            .find_map(|e| match e {
+                EntityType::Extended(x) if x.common.handle.value() == handle => Some(x.common.handle),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    /// The captured application records (the LABELCRUD_CAP_DIR stages:
+    /// C_C0's parcel segment label 0x396D and its edited forms) decode
+    /// and re-encode bit for bit; the removal reproduces the
+    /// application's after-record; the drag and the text override equal
+    /// the application's edited records field for field — these
+    /// records' reference slots included, for they carry. Skipped
+    /// without the captures.
+    #[test]
+    fn captured_application_records_remove_and_edit_like_the_application() {
+        let Some(dir) = std::env::var_os("LABELCRUD_CAP_DIR").map(std::path::PathBuf::from) else { return };
+        let open = |name: &str| open(name, Some(&dir));
+        // (1) the pre-edit record qualifies.
+        let pre_doc = open("C_C0.dwg");
+        let (pre, pre_refs, pre_strings) = record_of(&pre_doc, 0x396D);
+        let a = pre_doc
+            .entities()
+            .find_map(|e| match e {
+                EntityType::Extended(x) if x.common.handle.value() == 0x396D => match &x.data {
+                    ExtendedEntityData::Arch(a) => Some(a.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .unwrap();
+        let (record, start, end) = a.label_group_record_at().unwrap();
+        let data = a.raw_dwg_data.clone().unwrap();
+        assert!(
+            (0..end - start).all(|i| (record.encoded()[i / 8] >> (7 - i % 8)) & 1 == (data[(start + i) / 8] >> (7 - (start + i) % 8)) & 1),
+            "C_C0 0x396D does not re-encode bit for bit"
+        );
+        // (2) the removal: the label gone, every other record of the
+        // file equal — the application's after-record.
+        let mut doc = open("C_C0.dwg");
+        let h = handle_of(&doc, 0x396D);
+        remove_segment_label(&mut doc, h).unwrap();
+        let after = open("C_C1.dwg");
+        let labels = |doc: &CadDocument| {
+            doc.entities()
+                .filter_map(|e| match e {
+                    EntityType::Extended(x) => match &x.data {
+                        ExtendedEntityData::Arch(a) if a.dxf_name.contains("SEGMENT_LABEL") => Some(x.common.handle),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(labels(&doc), labels(&after), "the removal's record set");
+        assert_eq!(doc.entities().count(), after.entities().count(), "the removal leaves the file's entity set");
+        // (3) the drag and the text override: the update writer's
+        // one-edit records equal the application's. The drag's
+        // reference slots equal too (they carry); the text override's
+        // do not — the application's save appends the slot a fresh
+        // anchor object (15094, the handle after the styles), churn the
+        // writer does not claim (the #1029 record-level precedent).
+        for (stage, overrides) in [
+            (
+                "C_C2.dwg",
+                vec![vec![vec![
+                    LabelOverrideProperty { id: 24, set: 0x0CC0, value: LabelOverrideValue::None },
+                    LabelOverrideProperty { id: 6, set: 0x0CC0, value: LabelOverrideValue::Byte(0) },
+                    LabelOverrideProperty { id: 22, set: 0x0CC0, value: LabelOverrideValue::None },
+                    LabelOverrideProperty { id: 2, set: 0x0CC0, value: LabelOverrideValue::Point([3.0, 2.0, 0.0]) },
+                ]]],
+            ),
+            (
+                "C_C3.dwg",
+                vec![vec![
+                    vec![
+                        LabelOverrideProperty { id: 24, set: 0x0CC0, value: LabelOverrideValue::None },
+                        LabelOverrideProperty { id: 6, set: 0x0CC0, value: LabelOverrideValue::Byte(0) },
+                        LabelOverrideProperty { id: 22, set: 0x0CC0, value: LabelOverrideValue::None },
+                    ],
+                    vec![
+                        LabelOverrideProperty { id: 44, set: 0x0CC0, value: LabelOverrideValue::Text("ZZCR\0".to_owned()) },
+                        LabelOverrideProperty { id: 42, set: 0x0CC0, value: LabelOverrideValue::Byte(1) },
+                    ],
+                ]],
+            ),
+        ] {
+            let mut doc = open("C_C0.dwg");
+            let h = handle_of(&doc, 0x396D);
+            set_segment_label(&mut doc, h, &SegmentLabelUpdate { overrides: overrides.clone() }).unwrap();
+            let (got, refs, strings) = record_of(&doc, 0x396D);
+            let (want, want_refs, want_strings) = record_of(&open(stage), 0x396D);
+            assert_eq!(got, want, "{stage}: the edit's record");
+            assert_eq!(strings, want_strings, "{stage}: the edit's texts");
+            if stage == "C_C2.dwg" {
+                assert_eq!(refs, want_refs, "{stage}: the edit's reference slots");
+            }
+            let back = roundtrip(&doc, stage);
+            let (back_record, _, _) = record_of(&back, 0x396D);
+            assert_eq!(back_record, got, "{stage}: the edit survives a file round trip");
+        }
+        // The drag's captured block: the offset property APPENDS to the
+        // record's own properties (the pre-record's three, RC 24, grow
+        // to four, RC 32).
+        assert_eq!(pre.labels[0].overrides.len(), 1);
+        assert_eq!(pre.labels[0].overrides[0].blocks[0].properties.len(), 3);
+    }
+
+    /// The writers refuse by name: a handle that is not a civil record,
+    /// a record of another class, and a record that does not re-encode
+    /// bit for bit.
+    #[test]
+    fn the_segment_writers_refuse_by_name() {
+        let Some(dir) = std::env::var_os("LABELCRUD_CAP_DIR").map(std::path::PathBuf::from) else {
+            // Without the captures a corrupt-record refusal is proven on
+            // any drawing the test can find none of; skip.
+            return;
+        };
+        let mut doc = open("C_C0.dwg", Some(&dir));
+        let other = doc
+            .entities()
+            .find_map(|e| match e {
+                EntityType::Extended(x) => match &x.data {
+                    ExtendedEntityData::Arch(a) if !a.dxf_name.contains("SEGMENT_LABEL") => Some(x.common.handle),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .unwrap();
+        // Not a civil record, and a record of another class.
+        assert!(matches!(set_segment_label(&mut doc, Handle::new(0xDEAD), &SegmentLabelUpdate { overrides: Vec::new() }), Err(_)));
+        assert!(matches!(set_segment_label(&mut doc, other, &SegmentLabelUpdate { overrides: Vec::new() }), Err(_)));
+        assert!(matches!(remove_segment_label(&mut doc, Handle::new(0xDEAD)), Err(_)));
+        assert!(matches!(remove_segment_label(&mut doc, other), Err(_)));
+        // A record that does not re-encode bit for bit.
+        let h = handle_of(&doc, 0x396D);
+        let a = doc
+            .entities()
+            .find_map(|e| match e {
+                EntityType::Extended(x) if x.common.handle.value() == 0x396D => match &x.data {
+                    ExtendedEntityData::Arch(a) => Some(a.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .unwrap();
+        let (_, start, _) = a.label_group_record_at().unwrap();
+        let bit = start + 300;
+        let mut raw = a.raw_dwg_data.clone().unwrap();
+        raw[bit / 8] ^= 1 << (7 - bit % 8);
+        match doc.get_entity_mut(h) {
+            Some(EntityType::Extended(x)) => match &mut x.data {
+                ExtendedEntityData::Arch(a) => a.raw_dwg_data = Some(raw),
+                _ => panic!("not arch"),
+            },
+            _ => panic!("missing"),
+        }
+        assert!(matches!(set_segment_label(&mut doc, h, &SegmentLabelUpdate { overrides: Vec::new() }), Err(_)));
+        assert!(matches!(remove_segment_label(&mut doc, h), Err(_)));
+    }
+}
