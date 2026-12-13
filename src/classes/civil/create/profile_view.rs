@@ -209,7 +209,7 @@ const GRAPH: &[Piece] = &[
 /// (DU01, DW01: every one the same); references soft 0 and the part
 /// (hard); texts "AeccImpGraphProfileNetworkPart", "", "". The view lists
 /// it among its items and at the end of its references.
-fn write_drawn_part(doc: &mut CadDocument, common: EntityCommon, part: u64) -> Result<Handle, DxfError> {
+pub(super) fn write_drawn_part(doc: &mut CadDocument, common: EntityCommon, part: u64) -> Result<Handle, DxfError> {
     const RUN: &str = "01010100001001010100000101010000100000000100010111110000001000010000010010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001011111000000100";
     let strings = ["AeccImpGraphProfileNetworkPart", "", ""].iter().map(|s| s.to_string()).collect();
     put_entity(doc, "AECC_GRAPH_PROFILE_NETWORK_PART", common, |w| bits(w, RUN), Body { refs: vec![soft_pointer(0), hard_pointer(part)], strings })
