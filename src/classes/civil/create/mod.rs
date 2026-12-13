@@ -62,6 +62,7 @@ mod paste;
 mod tree;
 mod user_properties;
 mod valignment_labels;
+mod plan_prod_label_groups;
 mod valignment_entity_labels;
 mod valignment_station_labels;
 mod valignment_label_group_edit;
@@ -76,6 +77,7 @@ pub use alignment_labels::{add_alignment_label_group, set_alignment_label_group,
 pub use valignment_labels::{add_valignment_curve_label_group, CurveKind, CurveLabelGroup, ClassRun, default_class_run};
 pub use general_segment_labels::{add_general_segment_label, add_general_segment_note, GeneralSegmentPosition};
 pub use valignment_entity_labels::{add_valignment_entity_label_group, set_valignment_entity_label_group_anchor, EntityLabelGroup, EntityLabelKind};
+pub use plan_prod_label_groups::{add_view_frame_label_group, add_match_line_label_group};
 pub use segment_label_edit::{set_segment_label, remove_segment_label, SegmentLabelUpdate};
 pub use segment_label_style::set_segment_label_line_style;
 pub use valignment_station_labels::{add_valignment_station_label_group, StationLabelGroup, StationLabelGroupKind};
