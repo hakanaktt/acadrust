@@ -2152,8 +2152,9 @@ impl ArchEntityData {
 
     /// A general segment label's (`AECC_GENERAL_SEGMENT_LABEL`) class
     /// body in its attached form (or the dragged-off/reversed record's
-    /// classification): the ratio and distance words, the revision and
-    /// placement bytes, and the carried scaffold; see
+    /// classification, or the free-standing note form): the ratio and
+    /// distance words, the revision and placement bytes, and the
+    /// carried scaffold; see
     /// [`segment_labels::GeneralSegmentBody`].
     pub fn general_segment_body(&self) -> Option<GeneralSegmentBody> {
         if self.dxf_name != "AECC_GENERAL_SEGMENT_LABEL" {

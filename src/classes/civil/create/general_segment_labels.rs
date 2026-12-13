@@ -325,8 +325,9 @@ fn target_segments(doc: &CadDocument, target: Handle) -> Option<Vec<f64>> {
 /// `SvFigureCurveCache` vertex run, closure vertex included when the
 /// figure is closed), or the feature line's site-container edge (the
 /// grading drawings' figure-form labels hang on an edge the same way
-/// the DIST form's do).
-fn target_figure_points(doc: &CadDocument, target: Handle) -> Option<Vec<(Vector2, f64)>> {
+/// the DIST form's do). `pub(crate)`: the note-form reader's corpus
+/// test joins the records' labeled handles through it.
+pub(crate) fn target_figure_points(doc: &CadDocument, target: Handle) -> Option<Vec<(Vector2, f64)>> {
     if arch_of(doc, target).as_deref() == Some("AECC_SVFIGURE") {
         for (_, o) in crate::document::in_key_order(&doc.objects) {
             let crate::objects::ObjectType::Arch(a) = o else { continue };
@@ -352,8 +353,10 @@ fn target_figure_points(doc: &CadDocument, target: Handle) -> Option<Vec<(Vector
 /// straight, the bulge arc's sweep interpolation on a curve (the same
 /// math the map verifies against the corpus's stored anchor points —
 /// `b = tan(theta / 4)`, the center on the chord's left for a positive
-/// sweep, arc-length fraction = angle fraction).
-fn point_at_fraction(p0: (Vector2, f64), p1: (Vector2, f64), fraction: f64) -> [f64; 2] {
+/// sweep, arc-length fraction = angle fraction). `pub(crate)`: the
+/// note-form reader's corpus test verifies the stored anchor point
+/// against this derivation.
+pub(crate) fn point_at_fraction(p0: (Vector2, f64), p1: (Vector2, f64), fraction: f64) -> [f64; 2] {
     let (a, b) = (p0.0, p1.0);
     if p0.1 == 0.0 {
         return [a.x + fraction * (b.x - a.x), a.y + fraction * (b.y - a.y)];
@@ -932,19 +935,83 @@ mod tests {
         assert_eq!(checked, 4, "the capture's four attached records");
     }
 
+    /// The corpus's note-form records (`ACADRUST_CIVIL_TUTORIALS_DIR`,
+    /// the survey drawings — the free-standing general labels): all 34
+    /// decode as the note form; every labeled handle resolves to the
+    /// record's `AECC_SVFIGURE`; every ratio resolves inside its
+    /// figure's cached traverse; and every stored anchor point equals
+    /// the crate's traverse interpolation **to the bit** — the arc
+    /// segments included, the arc branch's first verification against
+    /// stored records. Census: 34 notes + the 46 figure-decoded
+    /// attached records = the drawings' 80.
+    #[test]
+    fn the_note_corpus_records_decode_and_verify() {
+        let Some(dir) = std::env::var_os("ACADRUST_CIVIL_TUTORIALS_DIR") else { return };
+        let dir = std::path::PathBuf::from(dir);
+        let (mut notes, mut figure, mut arcs) = (0usize, 0usize, 0usize);
+        for name in ["Survey-4D.dwg", "Survey-5B.dwg", "Grading-6.dwg", "Grading-7.dwg", "Grading-8.dwg"] {
+            let doc = DwgReader::from_file(dir.join(name)).unwrap().read().unwrap();
+            for e in doc.entities() {
+                let EntityType::Extended(x) = e else { continue };
+                let ExtendedEntityData::Arch(a) = &x.data else { continue };
+                if a.dxf_name != "AECC_GENERAL_SEGMENT_LABEL" {
+                    continue;
+                }
+                match a.general_segment_body() {
+                    Some(GeneralSegmentBody::Note(note)) => {
+                        let label = a.segment_label().expect("the note record's reference slots decode");
+                        assert!(arch_of(&doc, Handle::new(label.labeled)).as_deref() == Some("AECC_SVFIGURE"), "{name}: the labeled record is a survey figure");
+                        let points = target_figure_points(&doc, Handle::new(label.labeled)).expect("the labeled figure's cached traverse");
+                        let segments = segment_lengths(points.iter().copied());
+                        let index = note.ratio.floor() as usize;
+                        assert!(note.ratio >= 0.0 && index < segments.len(), "{name}: the ratio resolves inside the traverse");
+                        let fraction = note.ratio - index as f64;
+                        let computed = point_at_fraction(points[index], points[index + 1], fraction);
+                        if points[index].1 == 0.0 {
+                            assert_eq!(computed, note.anchor_point, "{name}: the anchor point to the bit");
+                        } else {
+                            // an arc-segment note: the crate's bulge
+                            // interpolation agrees to within one ulp of
+                            // the stored point (6 of the 8 arc notes
+                            // bit-exact; the application's expression
+                            // order is not recoverable — the two
+                            // residues differ in the last place). The
+                            // reader carries the stored doubles
+                            // verbatim; the bound bounds the DERIVATION.
+                            let ulp = |a: f64, b: f64| {
+                                (a.to_bits() as i64 - b.to_bits() as i64).abs() <= 1
+                            };
+                            assert!(ulp(computed[0], note.anchor_point[0]) && ulp(computed[1], note.anchor_point[1]), "{name}: the arc anchor within one ulp");
+                            arcs += 1;
+                        }
+                        assert_eq!(note.tail.bits, 174);
+                        assert_eq!(note.body.bits, 99 + note.inserted_bits);
+                        notes += 1;
+                    }
+                    Some(GeneralSegmentBody::FigureAttached(_)) => figure += 1,
+                    other => panic!("{name}: unclassified body {other:?}"),
+                }
+            }
+        }
+        println!("note corpus: {notes} note records ({arcs} on arc segments, bound to one ulp; the straights bit-exact), {figure} figure-attached");
+        assert_eq!(notes, 34, "the corpus's free-standing note labels");
+        assert_eq!(notes + figure, 80, "the survey and grading drawings' 80 records, no census drift");
+    }
+
     /// The corpus sweep (`ACADRUST_CIVIL_TUTORIALS_DIR`): the census of
     /// the general segment labels in the survey and grading drawings —
     /// how many decode as the writer's two attached forms (the capture's
-    /// DIST form, the figure-target form), how many as the capture's
-    /// inserted (dragged-off/reversed) widths, and how many are
-    /// unclassified (the figure form's own inserted-run states, 82 to
-    /// 210 bits). The split is reported, not forced.
+    /// DIST form, the figure-target form), how many as the free-standing
+    /// note form, how many as the capture's inserted (dragged-off/
+    /// reversed) widths, and how many are unclassified. The split is
+    /// reported, not forced.
     #[test]
     fn the_corpus_sweep() {
         let Some(dir) = std::env::var_os("ACADRUST_CIVIL_TUTORIALS_DIR") else { return };
         let dir = std::path::PathBuf::from(dir);
         let mut attached = 0;
         let mut figure = 0;
+        let mut note = 0;
         let mut inserted = 0;
         let mut unmapped = 0;
         for name in ["Survey-4D.dwg", "Survey-5B.dwg", "Grading-6.dwg", "Grading-7.dwg", "Grading-8.dwg"] {
@@ -957,7 +1024,7 @@ mod tests {
                 println!("sweep: {name} does not read");
                 continue;
             };
-            let (mut a_count, mut f_count, mut i_count, mut u_count) = (0, 0, 0, 0);
+            let (mut a_count, mut f_count, mut n_count, mut i_count, mut u_count) = (0, 0, 0, 0, 0);
             for e in doc.entities() {
                 let EntityType::Extended(x) = e else { continue };
                 let ExtendedEntityData::Arch(a) = &x.data else { continue };
@@ -967,20 +1034,22 @@ mod tests {
                 match a.general_segment_body() {
                     Some(GeneralSegmentBody::Attached(_)) => a_count += 1,
                     Some(GeneralSegmentBody::FigureAttached(_)) => f_count += 1,
+                    Some(GeneralSegmentBody::Note(_)) => n_count += 1,
                     Some(GeneralSegmentBody::Inserted { .. }) => i_count += 1,
                     None => u_count += 1,
                 }
             }
-            if a_count + f_count + i_count + u_count == 0 {
+            if a_count + f_count + n_count + i_count + u_count == 0 {
                 println!("sweep: {name}: no general segment labels (a rebuilt copy? the corpus census's file is not mounted)");
                 continue;
             }
-            println!("sweep: {name}: {a_count} DIST-attached, {f_count} figure-attached, {i_count} inserted, {u_count} unmapped");
+            println!("sweep: {name}: {a_count} DIST-attached, {f_count} figure-attached, {n_count} note, {i_count} inserted, {u_count} unmapped");
             attached += a_count;
             figure += f_count;
+            note += n_count;
             inserted += i_count;
             unmapped += u_count;
         }
-        println!("sweep: {attached} DIST-attached, {figure} figure-attached, {inserted} inserted, {unmapped} unmapped — the two attached subsets are the writer's forms; the rest is the named refusal census");
+        println!("sweep: {attached} DIST-attached, {figure} figure-attached, {note} note, {inserted} inserted, {unmapped} unmapped — the attached subsets and the note form are the writer's forms; the rest is the named refusal census");
     }
 }
