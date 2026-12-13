@@ -22,7 +22,9 @@
 //! the writers do not reproduce, as with every label writer before).
 
 use acadrust::classes::civil::{
-    add_spot_elevation_label, add_surface_slope_label, label_style, SurfaceLabel, SurfaceLabelKind,
+    add_spot_elevation_label, add_surface_slope_label, label_style, remove_spot_elevation_label,
+    remove_surface_slope_label, set_spot_elevation_label_position, set_surface_slope_label_position, SurfaceLabel,
+    SurfaceLabelKind,
 };
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::{DwgReader, DwgWriter};
@@ -319,6 +321,201 @@ fn the_writers_refuse_unreadable_forms() {
     short.run.pop();
     assert!(matches!(
         add_surface_slope_label(&mut doc, surface, style, None, &short),
+        Err(acadrust::DxfError::Parse(_))
+    ));
+}
+
+/// The edit pair's directory: the drawing the labels were added to
+/// AFTER the labels and BEFORE the move (`L1_surface_labels_done.dwg`),
+/// and the same drawing after the application's own move and delete
+/// (`L1_surface_labels_done_1.dwg`) — the 2026-12-13 user-click pair's
+/// second round (the user moved the slope label and deleted the spot
+/// elevation label in one save). Set `SURFACELABELEDIT_CAP_DIR`; without
+/// it these checks skip.
+fn edit_capture_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("SURFACELABELEDIT_CAP_DIR").map(std::path::PathBuf::from)
+}
+
+/// The move the application saved is written in place: over the
+/// pre-move drawing, `set_surface_slope_label_position` with the moved
+/// anchor rewrites the slope label's record so its class body — the
+/// anchor key, the class run's stored surface elevation included —
+/// equals the application's moved record bit for bit, at the same
+/// handle, with the references and texts carried; and the written
+/// drawing re-reads with the moved anchor and the run's derived
+/// elevation. The label's rendered graphic-image cache, which the
+/// application regenerates on open, is the one part the crate does not
+/// reproduce (as with every label writer).
+#[test]
+fn the_captured_move_is_written_in_place() {
+    let Some(dir) = edit_capture_dir() else { return };
+    let done = read(&dir.join("L1_surface_labels_done.dwg"));
+    let moved = read(&dir.join("L1_surface_labels_done_1.dwg"));
+    let captured = labels(&done);
+    let [(slope_handle, _, slope), _] = captured.as_slice() else {
+        panic!("both labels before the move");
+    };
+    let slope = slope.clone();
+    let moved_handle = *slope_handle;
+    let moved_labels = labels(&moved);
+    let [(_, _, m_slope)] = moved_labels.as_slice() else {
+        panic!("exactly the slope label survives the move");
+    };
+    // The capture's own facts: the slope label moved in place (same
+    // handle, same record length), the spot elevation label deleted.
+    let (_, ostart, oend) = arch_of(&moved, moved_labels[0].0).label_group_record_at().unwrap();
+    let (_, bstart, bend) = arch_of(&done, moved_handle).label_group_record_at().unwrap();
+    assert_eq!(oend - ostart, bend - bstart, "the moved record keeps its length");
+
+    // The move, written by the writer over the pre-move drawing.
+    let mut doc = done;
+    set_surface_slope_label_position(&mut doc, moved_handle, m_slope.anchor).unwrap();
+    let path = std::env::temp_dir().join(format!("rt_surface_move_{}.dwg", std::process::id()));
+    DwgWriter::write_to_file(&path, &doc).unwrap();
+    let back = read(&path);
+    if let Err(e) = std::fs::remove_file(&path) {
+        eprintln!("the round-trip scratch file stayed: {e}");
+    }
+    let written = labels(&back);
+    assert_eq!(written.len(), 2, "both labels stand; the spot delete is not this test's edit");
+    let [(w_slope_handle, _, w_slope), _] = written.as_slice() else { panic!("both labels") };
+    assert_eq!(*w_slope_handle, moved_handle, "the written move keeps the handle");
+    assert_eq!(w_slope.anchor, m_slope.anchor, "the written anchor is the moved one");
+    assert_ne!(w_slope.anchor, slope.anchor, "the anchor moved");
+    // The class body — the record from its version word to its close —
+    // equals the application's moved record bit for bit.
+    let (_, wstart, wend) = arch_of(&back, *w_slope_handle).label_group_record_at().unwrap();
+    assert_eq!(wend - wstart, oend - ostart, "the class body's bit width");
+    let raw = arch_of(&back, *w_slope_handle).raw_dwg_data.unwrap();
+    let oraw = arch_of(&moved, moved_labels[0].0).raw_dwg_data.unwrap();
+    let mut mismatches = 0usize;
+    for i in 0..(wend - wstart) {
+        let got = (raw[(wstart + i) / 8] >> (7 - (wstart + i) % 8)) & 1;
+        let want = (oraw[(ostart + i) / 8] >> (7 - (ostart + i) % 8)) & 1;
+        if got != want {
+            mismatches += 1;
+        }
+    }
+    assert_eq!(mismatches, 0, "the moved record's class body differs");
+    // The references and texts carry.
+    assert_eq!(
+        arch_of(&back, *w_slope_handle).typed_handles(),
+        arch_of(&moved, moved_labels[0].0).typed_handles(),
+        "the references"
+    );
+    assert_eq!(
+        arch_of(&back, *w_slope_handle).decode().strings,
+        arch_of(&moved, moved_labels[0].0).decode().strings,
+        "the texts"
+    );
+}
+
+/// The deletion the application saved is the record's removal and
+/// nothing else: over the pre-delete drawing,
+/// `remove_spot_elevation_label` leaves one slope label reading exactly
+/// as before, no spot elevation label record or object at the removed
+/// handle, and no other entity class's count moved.
+#[test]
+fn the_captured_delete_removes_the_record() {
+    let Some(dir) = edit_capture_dir() else { return };
+    let done = read(&dir.join("L1_surface_labels_done.dwg"));
+    let captured = labels(&done);
+    let [(slope_handle, _, slope), (spot_handle, _, _)] = captured.as_slice() else {
+        panic!("both labels before the delete");
+    };
+    let slope = slope.clone();
+    let mut doc = done;
+    remove_spot_elevation_label(&mut doc, *spot_handle).unwrap();
+    let path = std::env::temp_dir().join(format!("rt_surface_delete_{}.dwg", std::process::id()));
+    DwgWriter::write_to_file(&path, &doc).unwrap();
+    let back = read(&path);
+    if let Err(e) = std::fs::remove_file(&path) {
+        eprintln!("the round-trip scratch file stayed: {e}");
+    }
+    let mut counts = std::collections::BTreeMap::new();
+    for e in back.entities() {
+        let dxf = match e {
+            EntityType::Extended(x) => match &x.data {
+                ExtendedEntityData::Arch(a) => a.dxf_name.clone(),
+                _ => continue,
+            },
+            _ => continue,
+        };
+        *counts.entry(dxf).or_insert(0u32) += 1;
+    }
+    let mut before_counts = std::collections::BTreeMap::new();
+    for e in read(&dir.join("L1_surface_labels_done.dwg")).entities() {
+        let dxf = match e {
+            EntityType::Extended(x) => match &x.data {
+                ExtendedEntityData::Arch(a) => a.dxf_name.clone(),
+                _ => continue,
+            },
+            _ => continue,
+        };
+        *before_counts.entry(dxf).or_insert(0u32) += 1;
+    }
+    // Every class's entity count stands except the deleted label's.
+    let keys: Vec<_> = before_counts.keys().chain(counts.keys()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    for dxf in keys {
+        let was = before_counts.get(dxf).copied().unwrap_or(0);
+        let now = counts.get(dxf).copied().unwrap_or(0);
+        if dxf == "AECC_SURFACE_ELEVATION_LABEL" {
+            assert_eq!((was, now), (1, 0), "{dxf}: the deleted label's class");
+        } else {
+            assert_eq!(was, now, "{dxf}: no other class's count moved");
+        }
+    }
+    // The surviving slope label reads exactly as before.
+    assert_eq!(labels(&back).as_slice(), &[(*slope_handle, "AECC_SURFACE_SLOPE_LABEL".to_owned(), slope.clone())], "the slope label stands");
+    // Nothing left behind: no object at the removed handle.
+    assert!(!back.objects.contains_key(spot_handle), "no object at the deleted label's handle");
+}
+
+/// The edit writers refuse, by name, what the captures do not show and
+/// the readers do not read: a handle that is not the class's record, a
+/// non-finite anchor, an anchor outside the surface's triangles, an
+/// edit on the other class's writer, a second removal of the same
+/// label, and a removal of a record that is not a surface label.
+#[test]
+fn the_edit_writers_refuse_unreadable_forms() {
+    let Some(dir) = edit_capture_dir() else { return };
+    let done = read(&dir.join("L1_surface_labels_done.dwg"));
+    let captured = labels(&done);
+    let [(slope_handle, _, _), (spot_handle, _, _)] = captured.as_slice() else {
+        panic!("both labels");
+    };
+    let mut doc = done;
+    // A non-finite anchor.
+    assert!(matches!(
+        set_surface_slope_label_position(&mut doc, *slope_handle, [f64::NAN, 0.0]),
+        Err(acadrust::DxfError::Parse(_))
+    ));
+    // The other class's writer on the slope label's handle.
+    assert!(matches!(
+        set_spot_elevation_label_position(&mut doc, *slope_handle, [298_600.0, 54_310.0]),
+        Err(acadrust::DxfError::Parse(_))
+    ));
+    // An anchor outside the surface (far south of the surface's
+    // extents, which the labels' anchors sit inside).
+    assert!(matches!(
+        set_surface_slope_label_position(&mut doc, *slope_handle, [0.0, 0.0]),
+        Err(acadrust::DxfError::Parse(_))
+    ));
+    // A removal of a handle that is not a surface label (the surface
+    // itself), on either remove writer.
+    let surface = Handle::new(arch_of(&doc, *slope_handle).typed_handles()[2].0);
+    assert!(matches!(
+        remove_spot_elevation_label(&mut doc, surface),
+        Err(acadrust::DxfError::Parse(_))
+    ));
+    assert!(matches!(
+        remove_surface_slope_label(&mut doc, surface),
+        Err(acadrust::DxfError::Parse(_))
+    ));
+    // A second removal of the same label.
+    remove_spot_elevation_label(&mut doc, *spot_handle).unwrap();
+    assert!(matches!(
+        remove_spot_elevation_label(&mut doc, *spot_handle),
         Err(acadrust::DxfError::Parse(_))
     ));
 }
