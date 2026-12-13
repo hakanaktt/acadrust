@@ -812,10 +812,7 @@ impl Compiler<'_> {
     }
 
     fn note_missing_shape_file(&mut self, style_name: &str) {
-        let file = self
-            .doc
-            .text_styles
-            .get(style_name)
+        let file = super::style::text_style(self.doc, style_name)
             .map(|style| style.font_file.as_str())
             .filter(|file| !file.is_empty())
             .unwrap_or(style_name);
@@ -2189,7 +2186,7 @@ impl Compiler<'_> {
         label: &super::text_draw::GlyphLabel<'a>,
         style_name: &str,
     ) -> super::text_draw::GlyphLabel<'a> {
-        let Some(style) = self.doc.text_styles.get(style_name) else {
+        let Some(style) = super::style::text_style(self.doc, style_name) else {
             return super::text_draw::GlyphLabel {
                 text: label.text,
                 shape_number: label.shape_number,
@@ -2300,7 +2297,7 @@ impl Compiler<'_> {
 
     fn load_font(&mut self, style_name: &str) -> Option<FaceFont> {
         let doc = self.doc;
-        let style = doc.text_styles.get(style_name);
+        let style = super::style::text_style(doc, style_name);
         let shape_file = style.is_some_and(|style| style.is_shape_file);
         if let Some(style) = style {
             if let Some(font) = self.load_style_font(style) {
@@ -2316,7 +2313,9 @@ impl Compiler<'_> {
                 }
             }
         }
-        if shape_file {
+        // A missing shape style must not borrow the stroke font: its numbers
+        // mean something else there.
+        if shape_file || (style.is_none() && style_name.starts_with('\u{0}')) {
             None
         } else {
             Some(FaceFont::Shape(super::stroke_font::font()))
