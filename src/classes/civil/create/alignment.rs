@@ -2332,6 +2332,240 @@ pub(super) fn anchor_at(elements: &[AlignmentElement], start: f64, kind: i32, id
     })
 }
 
+/// Replaces the elements of `alignment` (an alignment this crate writes
+/// again) with the fixed lines through `vertices` and the curve
+/// `curves[j]` at inner vertex `j + 1`, as [`add_alignment_with_curves`]
+/// lays them out, keeping its handle, name, layer, type, style, class
+/// keys, profiles, profile views and sample line groups. Its companion
+/// feature style takes the new path in place (same handle, tag and name).
+///
+/// Every station anchor stays at its station and moves onto the new
+/// element there: a profile's start, a station equation's and a design
+/// speed's anchors keep their identifiers, so what ties to them stands.
+/// An anchor past the new end refuses the rewrite.
+///
+/// Refused: an offset alignment, an alignment with superelevation curves
+/// (their critical stations are laid on the elements), an alignment
+/// another alignment follows (an offset alignment or a curb return, whose
+/// own elements would have to move with it), a best-fit group (its
+/// regression record cannot be rebuilt from vertices), and a record this
+/// crate cannot write again bit for bit. Objects that sample the
+/// alignment (a surface profile's samples, a profile view's grid, a
+/// corridor's frequency stations) keep what they hold until the
+/// application rebuilds them.
+pub fn set_alignment_elements(doc: &mut CadDocument, alignment: Handle, vertices: &[Vector2], curves: &[VertexCurve]) -> Result<(), DxfError> {
+    if vertices.len() < 2 || vertices.iter().any(|p| !p.x.is_finite() || !p.y.is_finite()) || vertices.windows(2).any(|w| w[0] == w[1]) {
+        return Err(invalid("an alignment needs two or more distinct finite vertices"));
+    }
+    if curves.len() + 2 != vertices.len() {
+        return Err(invalid("an alignment needs one curve per inner vertex"));
+    }
+    if curves.iter().any(|c| matches!(c, VertexCurve::BestFitArcTo { .. })) {
+        return Err(invalid("a best-fit arc needs its regression record, which a rewrite cannot rebuild"));
+    }
+    let elements = elements(vertices, curves);
+    if elements.iter().any(|e| !(1..=255).contains(&e.id)) {
+        return Err(invalid("the alignment's element ids must stay in 1..=255 (the application's stored record); a longer chain is a record the application erases"));
+    }
+    let path = solve(vertices, curves, &elements).ok_or_else(|| invalid("a curve has no turn or is not positive, or the curves do not fit on the lines"))?;
+    let (w, profiles) = rewritable(doc, alignment, |h| super::profile::identifier(doc, h)).ok_or_else(|| invalid("the alignment is not one this crate writes"))?;
+    if w.offset.is_some() {
+        return Err(invalid("an offset alignment follows its parent; it is not rewritten from vertices"));
+    }
+    if !w.timing.superelevation.is_empty() {
+        return Err(invalid("an alignment with superelevation curves is not rewritten (their stations are laid on its elements)"));
+    }
+    let followed = doc.entities().any(|e| match e {
+        crate::entities::EntityType::Extended(x) if x.common.handle != alignment => {
+            matches!(&x.data, crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_ALIGNMENT" && a.typed_handles().iter().any(|r| r.0 == alignment.value()))
+        }
+        _ => false,
+    });
+    if followed {
+        return Err(invalid("another alignment (an offset alignment or a curb return) follows this one"));
+    }
+    let anchors = w
+        .anchors
+        .iter()
+        .map(|a| anchor_at(&elements, 0.0, a.kind, a.id, a.station).ok_or_else(|| invalid("a station tied to the alignment (a profile's start, a station equation, a design speed) is past its new end")))
+        .collect::<Result<Vec<_>, _>>()?;
+    // The companion feature style: its node and its entry there.
+    let companion = Handle::new(w.feature);
+    let node = object(doc, companion).filter(|o| o.dxf_name == "AECC_FEATURE_STYLE").map(|o| o.owner).ok_or_else(|| invalid("the alignment's feature style cannot be read"))?;
+    let entry = read_node(doc, node).and_then(|n| {
+        let text = |k: i32| k as u32 & 0x8000_0000 != 0;
+        let mut names = n.names.iter();
+        let mut found = None;
+        for c in &n.children {
+            let name = if text(c.0) { names.next().cloned() } else { None };
+            if c.1 == w.feature {
+                found = name.map(|name| (c.0 as u32, name));
+            }
+        }
+        found
+    });
+    let (tag, label) = entry.ok_or_else(|| invalid("the alignment's feature style is not in its node"))?;
+    let original_companion = doc.objects.get(&companion).cloned().ok_or_else(|| invalid("the alignment's feature style cannot be read"))?;
+    let handles: Vec<u64> = profiles.iter().map(|p| p.handle).collect();
+    let original = checked_original(doc, alignment, &w, &handles)?;
+    let restore = |doc: &mut CadDocument| {
+        if let Some(slot) = doc.get_entity_mut(alignment) {
+            *slot = original.clone();
+        }
+        doc.objects.insert(companion, original_companion.clone());
+    };
+    let written = write_alignment_of(doc, w.common.clone(), &w.name, &elements, w.style, w.feature, w.edge, Some(&w.keys), &handles, &anchors, &w.views, &w.groups, None, w.kind, &w.timing)
+        .and_then(|_| write_companion(doc, companion, node, tag, alignment, &path, &label, false));
+    if let Err(e) = written {
+        restore(doc);
+        return Err(e);
+    }
+    Ok(())
+}
+
+/// Writes `alignment` again from `w` with the profiles `profiles` and
+/// checks that this gives its record back bit for bit (nothing this crate
+/// does not write is lost); returns the record as it was, to restore it
+/// if a later step fails. A record that does not come back is restored
+/// and refused.
+fn checked_original(doc: &mut CadDocument, alignment: Handle, w: &Written, profiles: &[u64]) -> Result<crate::entities::EntityType, DxfError> {
+    let bits_of = |doc: &CadDocument| -> Option<Vec<u8>> {
+        match doc.get_entity(alignment)? {
+            crate::entities::EntityType::Extended(x) => match &x.data {
+                crate::entities::ExtendedEntityData::Arch(a) => {
+                    let (data, start, end) = a.main_stream()?;
+                    Some((start..end).map(|i| data[i / 8] >> (7 - i % 8) & 1).collect())
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    };
+    let original = doc.get_entity(alignment).cloned().ok_or_else(|| invalid("alignment not found"))?;
+    let old = bits_of(doc);
+    let same = write_alignment_of(doc, w.common.clone(), &w.name, &w.elements, w.style, w.feature, w.edge, Some(&w.keys), profiles, &w.anchors, &w.views, &w.groups, w.offset.as_ref(), w.kind, &w.timing).is_ok() && bits_of(doc) == old;
+    if !same {
+        if let Some(slot) = doc.get_entity_mut(alignment) {
+            *slot = original;
+        }
+        return Err(invalid("the alignment holds data this crate does not write"));
+    }
+    Ok(original)
+}
+
+/// The records other than `except` that refer to `record` (by any
+/// reference), and the companion feature styles that refer to it (they
+/// go with it).
+fn referrers(doc: &CadDocument, record: Handle, except: &[Handle]) -> (Vec<Handle>, Vec<Handle>) {
+    let mut others = Vec::new();
+    let mut companions = Vec::new();
+    for e in doc.entities() {
+        if let crate::entities::EntityType::Extended(x) = e {
+            if let crate::entities::ExtendedEntityData::Arch(a) = &x.data {
+                if x.common.handle != record && !except.contains(&x.common.handle) && a.typed_handles().iter().any(|r| r.0 == record.value()) {
+                    others.push(x.common.handle);
+                }
+            }
+        }
+    }
+    // In handle order (not the map's), so the lists do not depend on it.
+    let mut handles: Vec<Handle> = doc.objects.keys().copied().collect();
+    handles.sort();
+    for h in &handles {
+        if let Some(crate::objects::ObjectType::Arch(a)) = doc.objects.get(h) {
+            if *h == record || except.contains(h) || a.owner == record || !a.typed_handles().iter().any(|r| r.0 == record.value()) {
+                continue;
+            }
+            if a.dxf_name == "AECC_FEATURE_STYLE" && a.typed_handles().first().map(|r| r.0) == Some(record.value()) {
+                companions.push(*h);
+            } else {
+                others.push(*h);
+            }
+        }
+    }
+    (others, companions)
+}
+
+/// Takes `record` away with the objects it owns and its companion feature
+/// styles (out of their nodes).
+fn drop_record(doc: &mut CadDocument, record: Handle, companions: &[Handle]) -> Result<(), DxfError> {
+    for c in companions {
+        let node = object(doc, *c).map(|o| o.owner);
+        if let Some(node) = node.filter(|n| read_node(doc, *n).is_some_and(|t| t.children.iter().any(|x| x.1 == c.value()))) {
+            remove_node_child(doc, node, *c)?;
+        }
+        doc.objects.remove(c);
+    }
+    let mut owned: Vec<Handle> = doc.objects.iter().filter_map(|(h, o)| matches!(o, crate::objects::ObjectType::Arch(a) if a.owner == record).then_some(*h)).collect();
+    owned.sort();
+    for h in owned {
+        doc.objects.remove(&h);
+    }
+    doc.remove_entity(record);
+    Ok(())
+}
+
+/// Removes the profile `profile` of an alignment this crate writes: the
+/// alignment is written again without it in its profile list and without
+/// its station anchor, and the profile's record, the helper records it
+/// owns and its companion feature style (an offset profile's) go.
+///
+/// Refused while anything else refers to the profile: a profile view
+/// drawing it, its labels, an offset or static profile made from it, a
+/// corridor or a curb return. Remove those first.
+pub fn remove_profile(doc: &mut CadDocument, profile: Handle) -> Result<(), DxfError> {
+    let alignment = match doc.get_entity(profile) {
+        Some(crate::entities::EntityType::Extended(x)) => match &x.data {
+            crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PROFILE" => a.typed_handles().get(12).map(|r| Handle::new(r.0)),
+            _ => None,
+        },
+        _ => None,
+    }
+    .ok_or_else(|| invalid("profile not found"))?;
+    let (others, companions) = referrers(doc, profile, &[alignment]);
+    if !others.is_empty() {
+        return Err(invalid("other records refer to the profile (a profile view, labels, a profile made from it, a corridor); remove them first"));
+    }
+    let (w, before) = rewritable(doc, alignment, |h| super::profile::identifier(doc, h)).ok_or_else(|| invalid("the profile's alignment is not one this crate writes"))?;
+    let gone = before.iter().find(|p| p.handle == profile.value()).ok_or_else(|| invalid("the alignment does not list the profile"))?.id;
+    let handles: Vec<u64> = before.iter().map(|p| p.handle).filter(|h| *h != profile.value()).collect();
+    let all: Vec<u64> = before.iter().map(|p| p.handle).collect();
+    let original = checked_original(doc, alignment, &w, &all)?;
+    // A surface profile has no identifier (a zero one): it has no anchor.
+    let anchors: Vec<AlignmentAnchor> = w.anchors.iter().filter(|a| gone == [0; 16] || a.id != gone).cloned().collect();
+    let written = write_alignment_of(doc, w.common.clone(), &w.name, &w.elements, w.style, w.feature, w.edge, Some(&w.keys), &handles, &anchors, &w.views, &w.groups, w.offset.as_ref(), w.kind, &w.timing);
+    if let Err(e) = written {
+        if let Some(slot) = doc.get_entity_mut(alignment) {
+            *slot = original;
+        }
+        return Err(e);
+    }
+    drop_record(doc, profile, &companions)
+}
+
+/// Removes the alignment `alignment` (one this crate writes): its record,
+/// the objects it owns and its companion feature style, out of its node.
+///
+/// Refused for an offset alignment (its parent keeps station anchors for
+/// it), and while it has profiles, profile views or sample line groups, or
+/// anything else refers to it (an offset alignment or curb return
+/// following it, a corridor, an intersection, labels). Remove those
+/// first ([`remove_profile`] for its profiles).
+pub fn remove_alignment(doc: &mut CadDocument, alignment: Handle) -> Result<(), DxfError> {
+    let (w, profiles) = rewritable(doc, alignment, |h| super::profile::identifier(doc, h)).ok_or_else(|| invalid("the alignment is not one this crate writes"))?;
+    if !profiles.is_empty() || !w.views.is_empty() || !w.groups.is_empty() {
+        return Err(invalid("the alignment has profiles, profile views or sample line groups; remove them first"));
+    }
+    if w.offset.is_some() {
+        return Err(invalid("an offset alignment is not removed (its parent keeps anchors for it)"));
+    }
+    let (others, companions) = referrers(doc, alignment, &[]);
+    if !others.is_empty() {
+        return Err(invalid("other records refer to the alignment (an offset alignment, a curb return, a corridor, labels); remove them first"));
+    }
+    drop_record(doc, alignment, &companions)
+}
+
 /// Adds an alignment through `vertices` (fixed lines, no curves) on
 /// `layer` (layer "0" when `None`). A drawing without an alignment style
 /// collection or a node for siteless alignments gets them (`tree.rs`).
@@ -3580,6 +3814,151 @@ mod tests {
         let mut kinds: Vec<i32> = r.alignment_anchors().unwrap().iter().map(|a| a.kind).collect();
         kinds.sort();
         assert_eq!(kinds, [2, 2, 3, 3, 3]);
+    }
+
+    #[test]
+    fn elements_are_rewritten_in_place() {
+        use crate::classes::civil::create::add_profile;
+        let mut doc = drawing();
+        let v = [Vector2::new(0.0, 0.0), Vector2::new(100.0, 0.0), Vector2::new(200.0, 60.0)];
+        let a = add_alignment_with_curves(&mut doc, "A", &v, &[VertexCurve::Arc(80.0)], None).unwrap();
+        add_design_speeds(&mut doc, a, &[(0.0, 50.0), (60.0, 30.0)]).unwrap();
+        add_station_equations(&mut doc, a, &[(80.0, 1000.0, true)]).unwrap();
+        let p = add_profile(&mut doc, a, "P", &[Vector2::new(0.0, 10.0), Vector2::new(100.0, 12.0), Vector2::new(150.0, 11.0)], &[40.0], None).unwrap();
+        let read = |doc: &CadDocument, h: Handle| match doc.get_entity(h) {
+            Some(crate::entities::EntityType::Extended(x)) => match &x.data {
+                crate::entities::ExtendedEntityData::Arch(r) => r.clone(),
+                _ => panic!(),
+            },
+            _ => panic!(),
+        };
+        let before = read(&doc, a);
+        let companion = before.typed_handles()[1].0;
+        // A longer road with a spiral-curve-spiral and a simple curve.
+        let w = [Vector2::new(0.0, 0.0), Vector2::new(150.0, 0.0), Vector2::new(300.0, 80.0), Vector2::new(420.0, 80.0)];
+        let curves = [VertexCurve::SpiralCurveSpiral { spiral_in: 30.0, radius: 120.0, spiral_out: 30.0 }, VertexCurve::Arc(100.0)];
+        set_alignment_elements(&mut doc, a, &w, &curves).unwrap();
+        let path = std::env::temp_dir().join(format!("civil-alignment-set-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let after = read(&back, a);
+        // The record keeps its name, companion and profile; its elements
+        // are the ones a new alignment through them has.
+        let fresh = add_alignment_with_curves(&mut doc, "B", &w, &curves, None).unwrap();
+        assert_eq!(after.alignment_name().as_deref(), Some("A"));
+        assert_eq!(after.alignment_elements(), read(&doc, fresh).alignment_elements());
+        assert_eq!(after.typed_handles()[1].0, companion);
+        assert!(after.typed_handles().iter().any(|r| r.0 == p.value()));
+        // The anchors keep their identifiers, kinds and stations, and lie
+        // on the new geometry.
+        let key = |x: &AlignmentAnchor| (x.id, x.kind, x.station.to_bits());
+        let (old, new) = (before.alignment_anchors().unwrap(), after.alignment_anchors().unwrap());
+        assert_eq!(old.iter().map(key).collect::<Vec<_>>(), new.iter().map(key).collect::<Vec<_>>());
+        let at_80 = new.iter().find(|x| x.station == 80.0).unwrap();
+        assert!((at_80.point.x - 80.0).abs() < 1e-9 && at_80.point.y.abs() < 1e-9);
+        assert_eq!(after.alignment_station_equations(), before.alignment_station_equations());
+        assert_eq!(after.alignment_design_speeds(), before.alignment_design_speeds());
+        // The companion feature style is still its node's child.
+        let node = read_node(&back, companion_node(&back).unwrap()).unwrap();
+        assert_eq!(node.children.iter().filter(|c| c.1 == companion).count(), 1);
+        assert_eq!(object(&back, Handle::new(companion)).unwrap().dxf_name, "AECC_FEATURE_STYLE");
+    }
+
+    #[test]
+    fn element_rewrites_that_cannot_stand_are_refused() {
+        let mut doc = drawing();
+        let v = [Vector2::new(0.0, 0.0), Vector2::new(200.0, 0.0)];
+        let a = add_alignment(&mut doc, "A", &v, None).unwrap();
+        add_station_equations(&mut doc, a, &[(150.0, 1000.0, true)]).unwrap();
+        let bits = |doc: &CadDocument| match doc.get_entity(a) {
+            Some(crate::entities::EntityType::Extended(x)) => match &x.data {
+                crate::entities::ExtendedEntityData::Arch(r) => r.main_stream().map(|(d, s, e)| (d.to_vec(), s, e)),
+                _ => None,
+            },
+            _ => None,
+        };
+        let snapshot = bits(&doc);
+        // Bad input.
+        assert!(set_alignment_elements(&mut doc, a, &v[..1], &[]).is_err());
+        assert!(set_alignment_elements(&mut doc, a, &[v[0], v[0]], &[]).is_err());
+        assert!(set_alignment_elements(&mut doc, a, &v, &[VertexCurve::Arc(10.0)]).is_err());
+        // An equation's station past the new end.
+        assert!(set_alignment_elements(&mut doc, a, &[v[0], Vector2::new(100.0, 0.0)], &[]).is_err());
+        assert_eq!(bits(&doc), snapshot, "a refused rewrite leaves the record");
+        // An alignment an offset alignment follows, and the offset one.
+        let b = add_alignment(&mut doc, "B", &[Vector2::new(0.0, 50.0), Vector2::new(200.0, 50.0)], None).unwrap();
+        let o = add_offset_alignment(&mut doc, b, "B-R", 5.0, None, None).unwrap();
+        assert!(set_alignment_elements(&mut doc, b, &[Vector2::new(0.0, 50.0), Vector2::new(300.0, 50.0)], &[]).is_err());
+        assert!(set_alignment_elements(&mut doc, o, &[Vector2::new(0.0, 45.0), Vector2::new(300.0, 45.0)], &[]).is_err());
+        assert!(set_alignment_elements(&mut doc, Handle::new(0xFF_FFFF), &v, &[]).is_err());
+    }
+
+    #[test]
+    fn profiles_and_alignments_are_removed() {
+        use crate::classes::civil::create::add_profile;
+        let mut doc = drawing();
+        let v = [Vector2::new(0.0, 0.0), Vector2::new(100.0, 0.0), Vector2::new(200.0, 60.0)];
+        let a = add_alignment_with_curves(&mut doc, "A", &v, &[VertexCurve::Arc(80.0)], None).unwrap();
+        let pvis = [Vector2::new(0.0, 10.0), Vector2::new(100.0, 12.0), Vector2::new(150.0, 11.0)];
+        let p1 = add_profile(&mut doc, a, "P1", &pvis, &[40.0], None).unwrap();
+        let p2 = add_profile(&mut doc, a, "P2", &pvis, &[0.0], None).unwrap();
+        let arch = |doc: &CadDocument, h: Handle| match doc.get_entity(h) {
+            Some(crate::entities::EntityType::Extended(x)) => match &x.data {
+                crate::entities::ExtendedEntityData::Arch(r) => Some(r.clone()),
+                _ => None,
+            },
+            _ => None,
+        };
+        let id = |doc: &CadDocument, h: Handle| super::super::profile::identifier(doc, h.value()).unwrap();
+        let (id1, id2) = (id(&doc, p1), id(&doc, p2));
+        let owned = |doc: &CadDocument, h: Handle| doc.objects.values().filter(|o| matches!(o, crate::objects::ObjectType::Arch(a) if a.owner == h)).count();
+        assert_eq!(owned(&doc, p1), 7, "the profile's helper records");
+        // The alignment with profiles is not removed.
+        assert!(remove_alignment(&mut doc, a).is_err());
+        remove_profile(&mut doc, p1).unwrap();
+        let path = std::env::temp_dir().join(format!("civil-alignment-remove-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        // The profile, its helpers, its list entry and its anchor are gone;
+        // the other profile stays as it was.
+        assert!(back.get_entity(p1).is_none());
+        assert_eq!(owned(&back, p1), 0);
+        let al = arch(&back, a).unwrap();
+        assert!(al.typed_handles().iter().all(|r| r.0 != p1.value()));
+        assert!(al.typed_handles().iter().any(|r| r.0 == p2.value()));
+        let anchors = al.alignment_anchors().unwrap();
+        assert!(anchors.iter().all(|x| x.id != id1) && anchors.iter().any(|x| x.id == id2));
+        assert_eq!(arch(&back, p2).unwrap().profile_name().as_deref(), Some("P2"));
+        // Profiles can still be added and the alignment written again.
+        let p3 = add_profile(&mut doc, a, "P3", &pvis, &[0.0], None).unwrap();
+        // With no profiles left, the alignment and its companion go.
+        remove_profile(&mut doc, p2).unwrap();
+        remove_profile(&mut doc, p3).unwrap();
+        assert!(remove_profile(&mut doc, p3).is_err(), "already removed");
+        let companion = Handle::new(arch(&doc, a).unwrap().typed_handles()[1].0);
+        remove_alignment(&mut doc, a).unwrap();
+        assert!(doc.get_entity(a).is_none() && object(&doc, companion).is_none());
+        let node = read_node(&doc, companion_node(&doc).unwrap()).unwrap();
+        assert!(node.children.iter().all(|c| c.1 != companion.value()));
+        assert!(remove_alignment(&mut doc, a).is_err());
+        // A drawing still writes and reads after the removals.
+        let path = std::env::temp_dir().join(format!("civil-alignment-removed-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        DwgReader::from_file(&path).unwrap().read().unwrap();
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn alignments_others_follow_are_not_removed() {
+        let mut doc = drawing();
+        let b = add_alignment(&mut doc, "B", &[Vector2::new(0.0, 50.0), Vector2::new(200.0, 50.0)], None).unwrap();
+        let o = add_offset_alignment(&mut doc, b, "B-R", 5.0, None, None).unwrap();
+        assert!(remove_alignment(&mut doc, b).is_err(), "an offset alignment follows it");
+        assert!(remove_alignment(&mut doc, o).is_err(), "its parent keeps anchors for it");
+        assert!(doc.get_entity(b).is_some() && doc.get_entity(o).is_some());
+        assert!(remove_profile(&mut doc, b).is_err(), "not a profile");
     }
 
     #[test]

@@ -66,6 +66,11 @@ fn source_state_diagnostics(document: &CadDocument, diagnostics: &mut Vec<ReadDi
             }
         }
     }
+    // By handle, the first entry winning, so each entity costs one lookup.
+    let mut blocks_by_handle = HashMap::new();
+    for record in document.block_records.iter() {
+        blocks_by_handle.entry(record.handle).or_insert(record);
+    }
     for entity in &document.entities {
         let common = entity.common();
         let handle = common.handle;
@@ -74,10 +79,7 @@ fn source_state_diagnostics(document: &CadDocument, diagnostics: &mut Vec<ReadDi
             EntityType::BlockEnd(_) => ("ENDBLK", true),
             _ => continue,
         };
-        let record = document
-            .block_records
-            .iter()
-            .find(|record| record.handle == common.owner_handle);
+        let record = blocks_by_handle.get(&common.owner_handle);
         match record {
             None => report(
                 "orphan-block-marker",
@@ -110,11 +112,15 @@ fn source_state_diagnostics(document: &CadDocument, diagnostics: &mut Vec<ReadDi
             }
         }
     }
+    let mut layers_by_handle = HashMap::new();
+    for layer in document.layers.iter() {
+        layers_by_handle.entry(layer.handle).or_insert(layer);
+    }
     for entity in document.entities() {
         let common = entity.common();
         let kind = entity.as_entity().entity_type();
         if let Some(layer_handle) = common.layer_handle.filter(|handle| !handle.is_null()) {
-            match document.layers.iter().find(|layer| layer.handle == layer_handle) {
+            match layers_by_handle.get(&layer_handle) {
                 None => report(
                     "unresolved-layer-handle",
                     common.handle,
@@ -8686,6 +8692,44 @@ mod tests {
                 [0.0, 0.0, 1.0, 0.0],
                 [0.0, 0.0, 0.0, 1.0],
             ]
+        );
+    }
+
+    /// Every read runs these checks, so their time grows with the drawing,
+    /// not with layers times entities.
+    #[test]
+    fn layer_reference_checks_stay_quick_with_many_layers() {
+        use crate::entities::{EntityType, Line};
+        use crate::tables::Layer;
+        let time = |layers: u64| {
+            let mut document = CadDocument::new();
+            let mut last = (Handle::NULL, String::new());
+            for number in 0..layers {
+                let mut layer = Layer::new(format!("L{number}"));
+                layer.handle = Handle::new(0x10_0000 + number);
+                last = (layer.handle, layer.name.clone());
+                document.layers.add(layer).unwrap();
+            }
+            for _ in 0..20_000 {
+                let mut line = Line::from_coords(0.0, 0.0, 0.0, 1.0, 0.0, 0.0);
+                line.common.layer = last.1.clone();
+                let handle = document.add_entity(EntityType::Line(line)).unwrap();
+                document
+                    .get_entity_mut(handle)
+                    .unwrap()
+                    .common_mut()
+                    .layer_handle = Some(last.0);
+            }
+            let started = std::time::Instant::now();
+            let mut diagnostics = Vec::new();
+            source_state_diagnostics(&document, &mut diagnostics);
+            assert!(diagnostics.is_empty(), "{diagnostics:?}");
+            started.elapsed()
+        };
+        let (few, many) = (time(1), time(5_000));
+        assert!(
+            many < few * 8 + std::time::Duration::from_millis(100),
+            "1 layer: {few:?}, 5000 layers: {many:?}"
         );
     }
 
