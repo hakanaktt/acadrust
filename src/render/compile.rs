@@ -2599,10 +2599,10 @@ impl Compiler<'_> {
         }
     }
 
-    /// The background mask (flags 1 and 2) under an MTEXT's laid-out lines and
-    /// its text frame (flag 16) around them (#1080): the lines' extents, at
-    /// least the defined width, grown by `background_scale` - 1 times the text
-    /// height in all (half on each side).
+    /// The background mask (flag 1, in the drawing's background colour with
+    /// flag 2) under an MTEXT's laid-out lines and its text frame (flag 16)
+    /// around them (#1080): the lines' extents, at least the defined width,
+    /// grown on every side by `background_scale` - 1 times the text height.
     fn draw_mtext_background(
         &mut self,
         mtext: &crate::entities::MText,
@@ -2613,7 +2613,8 @@ impl Compiler<'_> {
         source: &EntityRef,
     ) {
         let flags = mtext.background_fill_flags;
-        if flags & (1 | 2 | 16) == 0 {
+        // Flag 2 only says what colour a mask has: on its own there is none.
+        if flags & (1 | 16) == 0 {
             return;
         }
         let (x_axis, y_axis) = mtext_text_axes(mtext);
@@ -2634,11 +2635,7 @@ impl Compiler<'_> {
         if mtext.rectangle_width > 0.0 {
             max[0] = max[0].max(min[0] + mtext.rectangle_width);
         }
-        let margin = if flags & (1 | 2) != 0 {
-            (mtext.background_scale - 1.0).max(0.0) * mtext.height.abs() / 2.0
-        } else {
-            0.0
-        };
+        let margin = (mtext.background_scale - 1.0).max(0.0) * mtext.height.abs();
         let corner = |x: f64, y: f64| {
             transform.apply(mtext.insertion_point + x_axis * x + y_axis * y)
         };
@@ -2648,7 +2645,7 @@ impl Compiler<'_> {
             corner(max[0] + margin, max[1] + margin),
             corner(min[0] - margin, max[1] + margin),
         ];
-        if flags & (1 | 2) != 0 {
+        if flags & 1 != 0 {
             let triangles = fan_triangles(&ring);
             if flags & 2 != 0 {
                 // The drawing's background: the GPU supplies it.
