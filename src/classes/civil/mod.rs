@@ -25,6 +25,7 @@ mod network;
 mod net_labels;
 mod offset_labels;
 mod depth_labels;
+mod plan_prod_labels;
 mod parameters;
 mod profile;
 mod sample_lines;
@@ -58,6 +59,7 @@ pub use labels::{parse_format, property, LabelDimensionAnchor, LabelPart, LabelT
 pub use section_bands::{BandKeyValue, SectionDataBandGroup, SectionDataBandLabel};
 pub use section_grade_breaks::SectionGradeBreakGroup;
 pub use offset_labels::OffsetElevationLabel;
+pub use plan_prod_labels::{MatchLineLabelGroup, PipeNetworkBandGroup, ViewFrameLabelGroup};
 pub use depth_labels::SectionViewDepthLabel;
 pub use net_labels::{NetworkLabelKind, NetworkPartLabel};
 pub use label_style::{LabelArrowComponent, LabelBlockComponent, LabelBorder, LabelDraggedState, LabelIteratorComponent, LabelLeader, LabelLineComponent, LabelStyleSettings, LabelTextComponent, LabelTickComponent};
@@ -179,6 +181,21 @@ pub const ENTITY_CLASSES: &[(&str, &str, CivilKind)] = &[
     (
         "AECC_PROFILEDATABAND_LABELGROUP",
         "AeccDbProfileDataBandLabeling",
+        CivilKind::Label,
+    ),
+    (
+        "AECC_MATCHLINE_LABEL_GROUP",
+        "AeccDbMatchLineLabeling",
+        CivilKind::Label,
+    ),
+    (
+        "AECC_VIEWFRAME_LABEL_GROUP",
+        "AeccDbViewFrameLabeling",
+        CivilKind::Label,
+    ),
+    (
+        "AECC_PIPENETWORKBAND_LABELGROUP",
+        "AeccDbPipeNetworkBandLabeling",
         CivilKind::Label,
     ),
     (
@@ -2010,6 +2027,45 @@ impl ArchEntityData {
         let graphic = super::arch::decode::entity_graphic_data(self)?;
         let (data, start, end) = self.main_stream()?;
         view_frames::match_line_geometry(data, start, end, &graphic)
+    }
+
+    /// A view frame label group (`AECC_VIEWFRAME_LABEL_GROUP`): its whole
+    /// record, the view frame group it belongs to, its label style and
+    /// the view frames it labels (see
+    /// [`ViewFrameLabelGroup`]); `None` for a form the grammar does not
+    /// map or a reference layout of another shape.
+    pub fn view_frame_label_group(&self) -> Option<ViewFrameLabelGroup> {
+        if self.dxf_name != "AECC_VIEWFRAME_LABEL_GROUP" {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        plan_prod_labels::view_frame_label_group(data, start, end, &self.typed_handles())
+    }
+
+    /// A match line label group (`AECC_MATCHLINE_LABEL_GROUP`): its whole
+    /// record, the view frame group it belongs to, its label style and
+    /// the match lines it labels (see [`MatchLineLabelGroup`]); `None`
+    /// for a form the grammar does not map or a reference layout of
+    /// another shape.
+    pub fn match_line_label_group(&self) -> Option<MatchLineLabelGroup> {
+        if self.dxf_name != "AECC_MATCHLINE_LABEL_GROUP" {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        plan_prod_labels::match_line_label_group(data, start, end, &self.typed_handles())
+    }
+
+    /// A pipe network band label group (`AECC_PIPENETWORKBAND_LABELGROUP`):
+    /// its whole record, the profile view whose band it labels and the
+    /// network parts it labels, each label's station range under
+    /// [`PipeNetworkBandGroup::station_ranges`]; `None` for a form the
+    /// grammar does not map or a reference layout of another shape.
+    pub fn pipe_network_band_group(&self) -> Option<PipeNetworkBandGroup> {
+        if self.dxf_name != "AECC_PIPENETWORKBAND_LABELGROUP" {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        plan_prod_labels::pipe_network_band_group(data, start, end, &self.typed_handles())
     }
 
     /// Name a Civil 3D pipe network part (`AECC_PIPE`, `AECC_STRUCTURE`)

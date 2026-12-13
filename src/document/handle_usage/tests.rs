@@ -61,6 +61,14 @@ fn header_reference_slots_protect_dangling_values() {
     }
     {
         let mut d = CadDocument::new();
+        d.header.current_plotstyle_handle = Handle::new(HIGH);
+        assert!(
+            census(&d).unwrap() >= HIGH,
+            "header.current_plotstyle_handle"
+        );
+    }
+    {
+        let mut d = CadDocument::new();
         d.header.dim_text_style_handle = Handle::new(HIGH);
         assert!(census(&d).unwrap() >= HIGH, "header.dim_text_style_handle");
     }

@@ -504,8 +504,12 @@ pub struct HeaderVariables {
     pub current_entity_color: Color,
     /// CELWEIGHT - Current line weight
     pub current_line_weight: i16,
-    /// CEPSNTYPE - Current plot style name type
+    /// CEPSNTYPE - Current plot style name type (0 ByLayer, 1 ByBlock,
+    /// 2 the dictionary default, 3 the style in `current_plotstyle_handle`)
     pub current_plotstyle_type: i16,
+    /// CEPSNID - The current plot style when CEPSNTYPE is 3: a placeholder
+    /// in the ACAD_PLOTSTYLENAME dictionary
+    pub current_plotstyle_handle: Handle,
     /// ENDCAPS - Line end cap style
     pub end_caps: i16,
     /// JOINSTYLE - Line join style
@@ -1037,6 +1041,7 @@ impl Default for HeaderVariables {
             current_entity_color: Color::ByLayer,
             current_line_weight: -1, // ByLayer
             current_plotstyle_type: 0,
+            current_plotstyle_handle: Handle::NULL,
             end_caps: 0,
             join_style: 0,
             lineweight_display: false,

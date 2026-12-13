@@ -1879,6 +1879,13 @@ fn prepare_header(
         }
     }
 
+    // CPSNID names a plot style placeholder; when it isn't written, new
+    // objects go back to ByLayer rather than pointing at nothing.
+    if h.current_plotstyle_type == 3 && !emitted(h.current_plotstyle_handle) {
+        h.current_plotstyle_handle = Handle::NULL;
+        h.current_plotstyle_type = 0;
+    }
+
     // R2007+: current_material_handle — validate against emitted objects.
     // Unsupported raw materials may be dropped during a version conversion.
     {
