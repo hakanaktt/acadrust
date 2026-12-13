@@ -160,20 +160,52 @@ fn triangulate(outer: &[V], holes: &[&[V]]) -> Vec<V> {
         .collect()
 }
 
+/// A point of `ring` that is not on `other`'s boundary, where inside and
+/// outside can be told apart: loops of a hatch often share corners and
+/// edges. A corner when one is clear, else the middle of an edge.
+fn clear_of(ring: &[V], other: &[V]) -> Vector2 {
+    let corners = ring.iter().map(|p| Vector2::new(p.x, p.y));
+    let middles = (0..ring.len()).map(|i| {
+        let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+        Vector2::new((a.x + b.x) / 2.0, (a.y + b.y) / 2.0)
+    });
+    corners
+        .chain(middles)
+        .find(|point| !on_boundary(other, *point))
+        .unwrap_or(Vector2::new(ring[0].x, ring[0].y))
+}
+
+fn on_boundary(ring: &[V], point: Vector2) -> bool {
+    (0..ring.len()).any(|i| {
+        let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        let long = dx * dx + dy * dy;
+        let along = if long > 0.0 {
+            (((point.x - a.x) * dx + (point.y - a.y) * dy) / long).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let (x, y) = (a.x + along * dx - point.x, a.y + along * dy - point.y);
+        // A millionth of the edge: drawing coordinates can be in the millions.
+        x * x + y * y <= (long * 1e-12).max(1e-12)
+    })
+}
+
 fn parents_of(rings: &[Vec<V>], text_boxes: &[bool]) -> Vec<Option<usize>> {
     let mut parents = vec![None; rings.len()];
     for (index, ring) in rings.iter().enumerate() {
-        let sample = Vector2::new(ring[0].x, ring[0].y);
+        let area = signed_area(ring).abs();
         let mut parent = None;
         let mut parent_area = f64::MAX;
         for (other, candidate) in rings.iter().enumerate() {
             if other == index || text_boxes[other] {
                 continue;
             }
-            let area = signed_area(candidate).abs();
-            if area < parent_area && contains(candidate, sample) {
+            let around = signed_area(candidate).abs();
+            if around < parent_area && around > area && contains(candidate, clear_of(ring, candidate))
+            {
                 parent = Some(other);
-                parent_area = area;
+                parent_area = around;
             }
         }
         parents[index] = parent;
