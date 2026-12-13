@@ -2150,6 +2150,63 @@ impl ArchEntityData {
         segment_labels::table(data, start, end, &handles)
     }
 
+    /// Where a parcel segment table (`AECC_PARCEL_SEGMENT_TABLE`) sits:
+    /// the two anchor points the record's class stream stores as
+    /// raw-form BDs, in drawing units — points the application's table
+    /// move (an entity transform) displaces. The map (the parcelstyle4
+    /// lane's move captures, Civil 3D 2027, one `TransformBy`
+    /// displacement each on a scratch copy of the corpus's Survey-5b.dwg
+    /// member table and Labels-5a.dwg area-table pair, saved by the
+    /// application): the first pair sits at bit 190 of the record (the X
+    /// raw BD, its Y 64 bits on at 254), the second pair at bit 1694 —
+    /// both displaced by the exact move vector, every other bit of the
+    /// record and all reference slots standing, and nothing else of the
+    /// drawing changing. The member form (Survey-5b's state-0x20 table)
+    /// stores both pairs as full raw BDs and is read. The pair form
+    /// (the Labels-* drawings' state-0x27 tables — the "area table") has
+    /// its X fields at the same offsets but its Y fields in a
+    /// compressed bit-double form this crate's grammar does not decode
+    /// (form `01` with a payload — the shared grammar's form words end
+    /// at the constant forms), so that form is refused: `None` (the
+    /// unlock: the family's compressed-BD decode, named in the
+    /// parcelstyle4 lane's CAPTURE notes). The member form stores
+    /// FURTHER anchor pairs past the second (one per member row, at a
+    /// 192-bit stride — the move capture's differing bits); their count
+    /// is not on record, so those are not read (the unlock: an
+    /// application-saved regenerate of a member table — the parcelstyle4
+    /// regenerate stage is pending-blocked on an application dialog).
+    pub fn segment_table_anchor_points(&self) -> Option<[(f64, f64); 2]> {
+        if self.dxf_name != "AECC_PARCEL_SEGMENT_TABLE" {
+            return None;
+        }
+        // The anchor pairs sit at the class stream's recorded absolute
+        // bit offsets of the raw record (the parcelstyle4 move captures:
+        // the application's transform displaced exactly these doubles in
+        // both recorded forms, and the corpus's five pair-form copies
+        // carry the record bit-identically, so the offsets are the
+        // form's, not an instance's).
+        let data = self.raw_dwg_data.as_deref()?;
+        let at = |off: usize| -> Option<f64> {
+            // raw-form BD: the 2-bit form word `00`, then the 64 little-endian bytes
+            let bit = |i: usize| -> Option<bool> {
+                Some((data.get(i / 8)? >> (7 - i % 8)) & 1 == 1)
+            };
+            if bit(off)? || bit(off + 1)? {
+                return None;
+            }
+            let mut bytes = [0u8; 8];
+            for (j, byte) in bytes.iter_mut().enumerate() {
+                let mut b = 0u8;
+                for k in 0..8 {
+                    b = (b << 1) | bit(off + 2 + j * 8 + k)? as u8;
+                }
+                *byte = b;
+            }
+            Some(f64::from_le_bytes(bytes))
+        };
+        Some([(at(190)?, at(254)?), (at(1694)?, at(1758)?)])
+    }
+
     /// A general segment label's (`AECC_GENERAL_SEGMENT_LABEL`) class
     /// body in its attached form (or the dragged-off/reversed record's
     /// classification, or the free-standing note form): the ratio and
