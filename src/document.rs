@@ -4032,7 +4032,12 @@ impl CadDocument {
         Some(entity)
     }
 
-    /// Remove an entity by handle.
+    /// Remove an entity by handle, and take it off its block record's
+    /// `entity_handles`.
+    ///
+    /// The result is not for [`restore_entity_arc`](Self::restore_entity_arc),
+    /// which expects the listing to be still there; use
+    /// [`remove_entity_arc`](Self::remove_entity_arc) for that.
     ///
     /// Arch entities anchored to this one (a door, window, opening, or
     /// window corner on a wall) are removed with it, along with the anchor and
@@ -4063,11 +4068,31 @@ impl CadDocument {
                 continue;
             };
             let entity = Arc::try_unwrap(entity).unwrap_or_else(|arc| (*arc).clone());
+            self.unlist_entity(handle, entity.common().owner_handle);
             if removed.is_none() {
                 removed = Some(entity);
             }
         }
         removed
+    }
+
+    /// Take `handle` off the block record that lists it. The owner is tried
+    /// first; the other records only if it does not list the handle. Searching
+    /// from the end keeps erasing recently added entities cheap.
+    fn unlist_entity(&mut self, handle: Handle, owner: Handle) {
+        let unlist = |record: &mut BlockRecord| {
+            let members = &mut record.entity_handles;
+            let index = members.iter().rposition(|member| *member == handle);
+            index.map(|index| members.remove(index)).is_some()
+        };
+        let in_owner = self
+            .block_records
+            .iter_mut()
+            .find(|record| record.handle == owner)
+            .is_some_and(unlist);
+        if !in_owner {
+            self.block_records.iter_mut().any(unlist);
+        }
     }
 
     /// Add a new paper space layout to the document.
