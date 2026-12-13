@@ -621,13 +621,14 @@ pub(crate) fn transform_dimension(e: &mut Dimension, transform: &Transform) {
         let base = e.base_mut();
         base.text_middle_point = transform.apply(base.text_middle_point);
         let (old_ocs, new_wcs_to_ocs) = ocs_pair(old_normal, new_normal);
+        // A block drawn in place stays put: its rotation (group 54) would turn it about the origin.
         if moves_block_offset(transform, base.insertion_point) {
             base.insertion_point = new_wcs_to_ocs * transform.apply(old_ocs * base.insertion_point);
+            base.insertion_rotation = insertion_rotation;
         }
         base.normal = new_normal;
         base.text_rotation = text_rotation;
         base.horizontal_direction = horizontal_direction;
-        base.insertion_rotation = insertion_rotation;
     }
 
     match e {
