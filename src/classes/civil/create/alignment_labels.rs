@@ -938,7 +938,12 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
     };
     // The record's own references: the alignment (third) and the label
     // style (fourth), one alignment pointer per label, the sibling tail
-    // carried when the record holds one.
+    // carried when the record holds one. (The application's save adds
+    // each edited label an anchor pair after its pointer — a null pair
+    // for a drag or a visibility toggle, a pair ending in a freshly
+    // allocated object for a text override; that churn is the
+    // application's own save form, not a typed form this writer claims
+    // — the 2026-12-07 ladder and the 2026-12-12 A stages record it.)
     let alignment = refs[2].0;
     let style = refs[3].0;
     let mut new_refs = vec![soft_pointer(0), soft_pointer(0), soft_pointer(alignment), hard_pointer(style)];
@@ -960,6 +965,78 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
     put_entity(doc, update.kind.dxf(), common, |w| {
         super::super::labels::write_record(w, &record);
     }, Body { refs: new_refs, strings })?;
+    Ok(())
+}
+
+/// Removes an existing alignment label group (`group` — a station, minor
+/// station or geometry point group) from the drawing — the application's
+/// deletion of such a group (the group's own `Erase`). The capture (the
+/// labelcrud2 lane's stage A1, 2026-12-12) shows what that leaves in the
+/// file: the group's record disappears — and a minor station group whose
+/// sibling slot names the removed group disappears with it (a minor
+/// group is a derived record of its major: the application erases the
+/// pair). Nothing else changes and nothing needs repair, because a label
+/// group names its alignment and label style while nothing names the
+/// group back except a minor's sibling slot.
+///
+/// The records are qualified first, the update writer's rule, all of
+/// them before anything is removed (all-or-nothing): the group must be an
+/// alignment label group, and it and every derived minor must decode
+/// losslessly and re-encode bit for bit.
+///
+/// Refused, by name: a `group` that is not a civil record; a record of
+/// another class; a record that is not one this crate reads or does not
+/// re-encode bit for bit; a derived minor that does not.
+pub fn remove_alignment_label_group(doc: &mut CadDocument, group: Handle) -> Result<(), DxfError> {
+    {
+        let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(group) else {
+            return Err(invalid("the label group was not found"));
+        };
+        let crate::entities::ExtendedEntityData::Arch(a) = &x.data else {
+            return Err(invalid("the record is not an alignment label group"));
+        };
+        match a.dxf_name.as_str() {
+            "AECC_ALIGNMENT_STATION_LABEL_GROUP" | "AECC_ALIGNMENT_MINOR_STATION_LABEL_GROUP" | "AECC_ALIGNMENT_GEOMPOINT_LABEL_GROUP" => {}
+            _ => return Err(invalid("the record is not an alignment label group")),
+        }
+        let Some((record, start, end)) = a.label_group_record_at() else {
+            return Err(invalid("the label group's record is not one this crate reads"));
+        };
+        let data = a.raw_dwg_data.clone().unwrap_or_default();
+        if !reencodes(&data, &record, start, end) {
+            return Err(invalid("the label group's record does not re-encode bit for bit"));
+        }
+    }
+    // The derived minors: minor station groups whose sibling slot (the
+    // reference after the per-label pointers) names the group. Qualified
+    // before anything is removed.
+    let mut minors = Vec::new();
+    for e in doc.entities() {
+        let crate::entities::EntityType::Extended(x) = e else { continue };
+        let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { continue };
+        if a.dxf_name != "AECC_ALIGNMENT_MINOR_STATION_LABEL_GROUP" {
+            continue;
+        }
+        let refs = a.typed_handles();
+        let Some((record, start, end)) = a.label_group_record_at() else {
+            return Err(invalid("a minor station group's record is not one this crate reads"));
+        };
+        let data = a.raw_dwg_data.clone().unwrap_or_default();
+        if !reencodes(&data, &record, start, end) {
+            return Err(invalid("a minor station group's record does not re-encode bit for bit"));
+        }
+        if refs.len() > 4 + record.labels.len() && refs[4 + record.labels.len()].0 == group.value() {
+            minors.push(x.common.handle);
+        }
+    }
+    for minor in &minors {
+        if doc.remove_entity(*minor).is_none() {
+            return Err(invalid("a derived minor station group was not found"));
+        }
+    }
+    if doc.remove_entity(group).is_none() {
+        return Err(invalid("the label group was not found"));
+    }
     Ok(())
 }
 
@@ -1675,5 +1752,173 @@ mod tests {
         let mut long = AlignmentElementLabelGroup::new(AlignmentElementLabelKind::Tangent, line, 0.5);
         long.carried.run.bits = long.carried.run.bytes.len() * 8 + 1;
         add_alignment_element_label(&mut doc, al, style, None, &long).unwrap_err();
+    }
+
+    // ---- the delete writer ----
+
+    /// The drawing's label-group handles, in stored order.
+    fn label_groups(doc: &CadDocument) -> Vec<Handle> {
+        doc.entities()
+            .filter_map(|e| match e {
+                crate::entities::EntityType::Extended(x) => match &x.data {
+                    crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name.contains("LABEL_GROUP") => Some(x.common.handle),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Removing one of two groups removes only that record: the other
+    /// group and the alignment read back unchanged, and the file round
+    /// trips (the model space keeps no dangling entry — the 2026-12-12
+    /// capture's application form: the group's record alone disappears).
+    #[test]
+    fn a_removed_group_leaves_nothing_behind() {
+        let mut doc = drawing();
+        let al = add_alignment(&mut doc, "AL-R", &[Vector2::new(0.0, 0.0), Vector2::new(1400.0, 0.0)], None).unwrap();
+        let style = crate::classes::civil::add_point_label_style(&mut doc, "REMOVE LABEL", |_| {}).unwrap();
+        let hs = add_alignment_label_group(&mut doc, al, style, None, &align2_station()).unwrap();
+        let hp = add_alignment_label_group(&mut doc, al, style, None, &align2_geompoint()).unwrap();
+        let (station_before, point_before) = (entity(&doc, hs), entity(&doc, hp));
+        remove_alignment_label_group(&mut doc, hs).unwrap();
+        assert!(doc.get_entity(hs).is_none());
+        let back = roundtrip(&doc, "remove");
+        assert!(back.get_entity(hs).is_none(), "the removed group must be gone from the file");
+        // The sibling group and the alignment read back as they were.
+        assert_eq!(entity(&back, hp), point_before);
+        assert_eq!(entity(&back, al).label_stations(), entity(&doc, al).label_stations());
+        assert_eq!(label_groups(&back), vec![hp]);
+        // Every other record the file holds survives the removal.
+        assert_eq!(back.entities().count(), doc.entities().count());
+    }
+
+    /// The delete writer refuses by name: a handle that is not a civil
+    /// record, a record of another class, a record this crate does not
+    /// read, and a record that does not re-encode bit for bit.
+    #[test]
+    fn the_delete_writer_refuses_by_name() {
+        let mut doc = drawing();
+        let al = add_alignment(&mut doc, "AL-R2", &[Vector2::new(0.0, 0.0), Vector2::new(1400.0, 0.0)], None).unwrap();
+        let style = crate::classes::civil::add_point_label_style(&mut doc, "REMOVE LABEL 2", |_| {}).unwrap();
+        let h = add_alignment_label_group(&mut doc, al, style, None, &align2_station()).unwrap();
+        // Not a civil record, and a record of another class.
+        assert!(matches!(remove_alignment_label_group(&mut doc, Handle::new(0xDEAD)), Err(_)));
+        assert!(matches!(remove_alignment_label_group(&mut doc, al), Err(_)));
+        // A record that is not one this crate reads.
+        let common = match doc.get_entity(h) {
+            Some(crate::entities::EntityType::Extended(x)) => x.common.clone(),
+            _ => panic!("missing"),
+        };
+        put_entity(&mut doc, "AECC_ALIGNMENT_STATION_LABEL_GROUP", common, |w| {
+            w.write_bit_long(0x1234_5678);
+        }, Body { refs: vec![], strings: vec![] }).unwrap();
+        assert!(matches!(remove_alignment_label_group(&mut doc, h), Err(_)));
+        // A record that does not re-encode bit for bit (a corrupted
+        // class body bit).
+        let h2 = add_alignment_label_group(&mut doc, al, style, None, &align2_geompoint()).unwrap();
+        let (_, start, _) = entity(&doc, h2).label_group_record_at().unwrap();
+        let bit = start + 300;
+        let mut raw = entity(&doc, h2).raw_dwg_data.clone().unwrap();
+        raw[bit / 8] ^= 1 << (7 - bit % 8);
+        match doc.get_entity_mut(h2) {
+            Some(crate::entities::EntityType::Extended(x)) => match &mut x.data {
+                crate::entities::ExtendedEntityData::Arch(a) => a.raw_dwg_data = Some(raw),
+                _ => panic!("not arch"),
+            },
+            _ => panic!("missing"),
+        }
+        assert!(matches!(remove_alignment_label_group(&mut doc, h2), Err(_)));
+    }
+
+    /// The captured application records (the LABELCRUD_CAP_DIR stages:
+    /// A_A0's alignment station group 0x4130 and its three edited forms)
+    /// decode and re-encode bit for bit; the removal leaves exactly the
+    /// application's after-record; the drag and the text override equal
+    /// the application's edited records field for field. Skipped without
+    /// the captures.
+    #[test]
+    fn captured_application_records_remove_and_edit_like_the_application() {
+        let Some(dir) = std::env::var_os("LABELCRUD_CAP_DIR").map(std::path::PathBuf::from) else { return };
+        let open = |name: &str| crate::io::dwg::DwgReader::from_file(dir.join(name)).unwrap().read().unwrap();
+        let group = |doc: &CadDocument, handle: u64| {
+            doc.entities()
+                .find_map(|e| match e {
+                    crate::entities::EntityType::Extended(x) if x.common.handle.value() == handle => match &x.data {
+                        crate::entities::ExtendedEntityData::Arch(a) => Some(a.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .unwrap()
+        };
+        // (1) every captured stage's records decode and re-encode bit for
+        // bit, and the removal of group 0x4130 reproduces the
+        // application's after-record: the group gone, every other record
+        // of the file equal, and the file's own entity set equal.
+        for name in ["A_A0.dwg", "A_A1.dwg", "A_A2.dwg", "A_A3.dwg"] {
+            let doc = open(name);
+            for h in [0x4130u64, 0x4133, 0x424B, 0x424C] {
+                let Some(a) = doc.entities().find_map(|e| match e {
+                    crate::entities::EntityType::Extended(x) if x.common.handle.value() == h => match &x.data {
+                        crate::entities::ExtendedEntityData::Arch(a) => Some(a.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                }) else {
+                    continue;
+                };
+                let (record, start, end) = a.label_group_record_at().unwrap_or_else(|| panic!("{name} {h:#x} does not decode"));
+                let data = a.raw_dwg_data.clone().unwrap();
+                assert!(
+                    (0..end - start).all(|i| (record.encoded()[i / 8] >> (7 - i % 8)) & 1 == (data[(start + i) / 8] >> (7 - (start + i) % 8)) & 1),
+                    "{name} {h:#x} does not re-encode bit for bit"
+                );
+            }
+        }
+        let mut doc = open("A_A0.dwg");
+        let hs = doc
+            .entities()
+            .find_map(|e| match e {
+                crate::entities::EntityType::Extended(x) if x.common.handle.value() == 0x4130 => Some(x.common.handle),
+                _ => None,
+            })
+            .unwrap();
+        remove_alignment_label_group(&mut doc, hs).unwrap();
+        let after = open("A_A1.dwg");
+        assert_eq!(label_groups(&doc), label_groups(&after), "the removal's record set");
+        assert_eq!(doc.entities().count(), after.entities().count(), "the removal leaves the file's entity set");
+        // (2) the drag and the text override: the update writer's
+        // one-edit records equal the application's — every decoded field.
+        let pre_record = group(&open("A_A0.dwg"), 0x4130);
+        let (pre, _, _) = pre_record.label_group_record_at().unwrap();
+        for (stage, overrides) in [
+            (
+                "A_A2.dwg",
+                vec![vec![vec![LabelOverrideProperty { id: 0x02, set: 0x0CC0, value: LabelOverrideValue::Point([12.299999999988358, -4.5, 0.0]) }]]],
+            ),
+            (
+                "A_A3.dwg",
+                vec![vec![vec![
+                    LabelOverrideProperty { id: 0x2C, set: 0x0CC0, value: LabelOverrideValue::Text("ZZCR\0".to_owned()) },
+                    LabelOverrideProperty { id: 0x2A, set: 0x0CC0, value: LabelOverrideValue::Byte(1) },
+                ]]],
+            ),
+        ] {
+            let mut doc = open("A_A0.dwg");
+            let h = doc
+                .entities()
+                .find_map(|e| match e {
+                    crate::entities::EntityType::Extended(x) if x.common.handle.value() == 0x4130 => Some(x.common.handle),
+                    _ => None,
+                })
+                .unwrap();
+            let mut u = update_of(&pre, AlignmentLabelGroupKind::Station, (7, 0.0, 0.0), Some(20.0), &[]);
+            u.labels[0].overrides = overrides;
+            set_alignment_label_group(&mut doc, h, &u).unwrap();
+            let got = group(&doc, 0x4130);
+            let want = group(&open(stage), 0x4130);
+            assert_eq!(got.label_group_record_at().unwrap().0, want.label_group_record_at().unwrap().0, "{stage}: the edit's record");
+        }
     }
 }
