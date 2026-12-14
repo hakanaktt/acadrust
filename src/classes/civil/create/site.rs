@@ -771,7 +771,6 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                     // first, 0x800000 on the crossings, 0x40 on the line's
                     // last crossing).
                     let flags = flags | read.map_or(0, |f| f & (0x800 | SHARED_NODE | 0x80 | 0x40));
-                    let flags = if m.kind == MemberKind::FeatureLine && v.inserted && read.is_none() && m.read.is_some() { flags | 0x40 } else { flags };
                     let flags = if marked {
                         flags | if i == 0 { 0x80 } else { 0 } | if splits { 0x800 } else { 0 } | if v.inserted && on_feature_lines.contains(&v.node) { SHARED_NODE } else { 0 }
                     } else {
