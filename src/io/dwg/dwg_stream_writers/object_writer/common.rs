@@ -764,6 +764,36 @@ impl<'a> DwgObjectWriter<'a> {
         );
     }
 
+    /// As [`Self::write_common_non_entity_data_eed`], but the owner
+    /// reference is written in `owner_form`, the form the record's own
+    /// bytes used (see [`HandleRefForm`]); `None` keeps the crate's
+    /// present choice, the absolute soft pointer. The civil rewrite keeps
+    /// the records it touches on their captured owner chunks.
+    pub(super) fn write_common_non_entity_data_owner_formed(
+        &mut self,
+        type_code: i16,
+        handle: Handle,
+        owner_handle: Handle,
+        reactors: &[Handle],
+        xdictionary_handle: &Option<Handle>,
+        extra_eed: Vec<(u64, Vec<u8>)>,
+        owner_form: Option<HandleRefForm>,
+    ) {
+        self.write_common_non_entity_data_eed_internal(
+            type_code,
+            handle,
+            owner_handle,
+            reactors,
+            xdictionary_handle,
+            extra_eed,
+            false,
+            false,
+            None,
+            false,
+            owner_form,
+        );
+    }
+
     /// As [`write_common_non_entity_data_eed`], but each extra EED block is
     /// the whole record of its application: it replaces the source record
     /// instead of being merged into it.

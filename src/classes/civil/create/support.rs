@@ -405,6 +405,24 @@ pub(super) fn rewrite_object_keeping_handle_tail(
     body: Body,
 ) -> Result<(), DxfError> {
     let old = object(doc, handle).ok_or_else(|| invalid("no civil object to rewrite"))?.clone();
+    // The owner chunk's form in the record's own bytes: the rewrite
+    // re-encodes the record when its references change, and the owner
+    // chunk is part of the bytes the captures prove (the grading stages
+    // carry a relative owner chunk where the crate's default re-encode
+    // writes an absolute one). Unreadable bytes keep the crate's
+    // present choice.
+    let owner_form = old.raw_dwg_data.as_deref().and_then(|raw| {
+        let objects = crate::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader::new(
+            Vec::new(),
+            doc.version,
+            Default::default(),
+        )
+        .ok()?;
+        let (_, mut reader) = objects.read_raw_record(raw, old.raw_dwg_handle_bits).ok()?;
+        let (_, form) = objects.read_common_non_entity_data_formed(&mut reader, 0);
+        reader.check_error().ok()?;
+        Some(form)
+    }).flatten();
     let carried = match (&old.raw_dwg_data, old.raw_dwg_handle_bits) {
         (Some(raw), bits) if bits > 0 => Some((raw.clone(), bits)),
         _ => None,
@@ -420,7 +438,7 @@ pub(super) fn rewrite_object_keeping_handle_tail(
     });
     let type_code = register(doc, &old.dxf_name)?;
     let mut writer = DwgObjectWriter::new(doc)?;
-    let (mut raw, handle_bits) = writer.encode_civil_object_with(type_code, handle, old.owner, &old.reactors, &old.xdictionary_handle, |w| {
+    let (mut raw, handle_bits) = writer.encode_civil_object_with_owner_form(type_code, handle, old.owner, &old.reactors, &old.xdictionary_handle, owner_form, |w| {
         w.write_bit_short(VERSION);
         fields(w);
         finish(w, &body);

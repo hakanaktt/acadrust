@@ -260,7 +260,35 @@ impl DwgObjectWriter<'_> {
         xdictionary: &Option<Handle>,
         body: impl FnOnce(&mut DwgMergedWriter),
     ) -> (Vec<u8>, i64) {
-        self.write_common_non_entity_data(type_code, handle, owner, reactors, xdictionary);
+        self.encode_civil_object_with_owner_form(
+            type_code, handle, owner, reactors, xdictionary, None, body,
+        )
+    }
+
+    /// [`Self::encode_civil_object_with`] with the owner reference written
+    /// in `owner_form`, the form the record's own bytes used; `None` keeps
+    /// the crate's present absolute choice. The civil rewrite re-encodes a
+    /// record the application saved with a relative owner chunk, and the
+    /// chunk is part of the bytes the captures prove.
+    pub(crate) fn encode_civil_object_with_owner_form(
+        &mut self,
+        type_code: i16,
+        handle: Handle,
+        owner: Handle,
+        reactors: &[Handle],
+        xdictionary: &Option<Handle>,
+        owner_form: Option<crate::io::dwg::dwg_reference_type::HandleRefForm>,
+        body: impl FnOnce(&mut DwgMergedWriter),
+    ) -> (Vec<u8>, i64) {
+        self.write_common_non_entity_data_owner_formed(
+            type_code,
+            handle,
+            owner,
+            reactors,
+            xdictionary,
+            Vec::new(),
+            owner_form,
+        );
         body(&mut self.writer);
         self.finish_architecture_record()
     }
