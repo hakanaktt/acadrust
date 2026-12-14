@@ -154,7 +154,6 @@ pub(super) fn reencodes(data: &[u8], record: &super::super::labels::LabelGroupRe
     out.len() * 8 >= nbits
         && (0..nbits).all(|i| (out[i / 8] >> (7 - i % 8)) & 1 == (data[(start + i) / 8] >> (7 - (start + i) % 8)) & 1)
 }
-
 /// A label's typed overrides as the record's own blocks (the captured
 /// block shape: words (0, 0), 2 bits 00, RC 8 × property count).
 fn blocks_in(overrides: &[Vec<LabelOverrideProperty>]) -> Vec<crate::classes::civil::LabelOverrideBlock> {    overrides
