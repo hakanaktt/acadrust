@@ -556,6 +556,36 @@ pub(super) fn build(members: &[Input]) -> Result<Arrangement, &'static str> {
                 }
             }
         }
+        // A member crossing itself is split there too: the crossing is a
+        // node of both its segments, at the later segment's elevation
+        // (measured: a closed line whose closing segment crosses its first
+        // leg at (150, 133.333) takes 11.333 there, the closing segment's).
+        for i in 0..segs {
+            for j in i + 1..segs {
+                let pi = Piece { p: m.path[i].0, q: m.path[(i + 1) % n].0, g: m.path[i].1.unwrap_or(0.0) };
+                let pj = Piece { p: m.path[j].0, q: m.path[(j + 1) % n].0, g: m.path[j].1.unwrap_or(0.0) };
+                for (t, u, x) in meet(pi, pj)? {
+                    let tol = 1e-9;
+                    if !(t > tol && t < 1.0 - tol && u > tol && u < 1.0 - tol) {
+                        continue;
+                    }
+                    let node = match placed.iter().find(|p| near(p.0, x)) {
+                        Some(p) => p.1,
+                        None => {
+                            let (z0, z1) = (m.elevations[j], m.elevations[(j + 1) % n]);
+                            s.nodes.push((x, z0 + (z1 - z0) * u));
+                            placed.push((x, s.nodes.len() - 1));
+                            s.nodes.len() - 1
+                        }
+                    };
+                    for (k, at) in [(i, t), (j, u)] {
+                        if !on_new[k].iter().any(|v| v.1 == node) {
+                            on_new[k].push((at, node));
+                        }
+                    }
+                }
+            }
+        }
         // A node a stretch of two old edges takes once.
         {
             let mut seen: Vec<(Half, usize)> = Vec::new();

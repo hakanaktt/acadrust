@@ -4544,6 +4544,9 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             self.writer.write_i16(70, vertex.flags.bits() as i16)?;
             self.writer
                 .write_double(50, super::degrees(vertex.curve_tangent))?;
+            if vertex.id != 0 && self.dxf_version >= DxfVersion::AC1024 {
+                self.writer.write_i32(91, vertex.id)?;
+            }
         }
 
         // Write SEQEND

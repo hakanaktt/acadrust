@@ -45,6 +45,10 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         return scene;
     };
     let sheet = super::sheet::is_sheet_block(&block);
+    let viewports_first = match &options.space {
+        super::DisplaySpace::Layout(name) => sheet && super::sheet::draws_viewports_first(doc, name),
+        super::DisplaySpace::Model => false,
+    };
     let scene = blank_scene(doc, options, visual, sheet);
     let visual = scene.visual_style.clone();
     let mut compiler = Compiler {
@@ -58,6 +62,7 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         fonts: HashMap::new(),
         ttf_fonts: HashMap::new(),
         sheet,
+        viewports_first,
         pattern_scale: 1.0,
         block_scale: 1.0,
         viewport_frozen: HashSet::new(),
@@ -261,6 +266,8 @@ struct Compiler<'a> {
     /// repeatedly, so parsing the file per call would dominate compile time.
     ttf_fonts: HashMap<std::path::PathBuf, Option<fontdue::Font>>,
     /// Layout tab. Lineweights are paper millimetres, and viewports open model space.
+    /// The layout plots its viewports before its own objects.
+    viewports_first: bool,
     sheet: bool,
     /// Extra multiplier for linetype lengths. Viewport contents use the
     /// viewport scale when `PSLTSCALE` is off, because the picture is already
@@ -535,7 +542,12 @@ impl Compiler<'_> {
         if !self.stack.insert(key.clone()) {
             return;
         }
-        let handles = self.ordered_handles(record);
+        let mut handles = self.ordered_handles(record);
+        if self.viewports_first && path.is_empty() && key != "*model_space" {
+            // "Plot paper space last": every window goes down first, then the
+            // paper's own objects over them, each set keeping its draw order.
+            handles.sort_by_key(|h| !matches!(self.doc.get_entity(*h), Some(EntityType::Viewport(_))));
+        }
         let cull = path.is_empty() && key == "*model_space";
         let top_model = path.is_empty() && key == "*model_space";
         for handle in handles {
