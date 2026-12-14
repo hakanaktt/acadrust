@@ -79,9 +79,10 @@ mod depth_label_edit;
 mod single_label_edit;
 
 pub use single_label_edit::{
-    add_station_offset_label, add_alignment_single_label, set_station_offset_label, set_alignment_single_label,
-    remove_station_offset_label, remove_alignment_single_label, StationOffsetLabelCreate, StationOffsetLabelUpdate,
-    AlignmentSingleLabelCreate, AlignmentSingleLabelUpdate, AlignmentSingleLabelKind,
+    add_station_offset_label, add_anchored_station_offset_label, add_alignment_single_label, set_station_offset_label,
+    set_alignment_single_label, remove_station_offset_label, remove_alignment_single_label, StationOffsetLabelCreate,
+    AnchoredStationOffsetLabelCreate, StationOffsetLabelUpdate, AlignmentSingleLabelCreate, AlignmentSingleLabelUpdate,
+    AlignmentSingleLabelKind,
 };
 
 pub use style_choice::{civil_style_named, CivilStyleKind};
