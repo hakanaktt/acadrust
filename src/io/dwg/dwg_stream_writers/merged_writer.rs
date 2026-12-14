@@ -55,6 +55,11 @@ pub struct DwgMergedWriter {
     /// Bit position in the merged main stream where the handle section starts.
     /// Set during merge, used by R2010+ record framing to compute MC handle_bits.
     handle_start_bits: i64,
+    /// The record's carried final-partial-byte pad: `(pad bits, width)`, the
+    /// low `width` bits of the record's own last byte after its handle
+    /// stream. `None` (or a different pad width than the new record ends
+    /// with) falls back to the application's 1-fill.
+    final_pad: Option<(u8, u32)>,
 }
 
 impl DwgMergedWriter {
@@ -74,6 +79,7 @@ impl DwgMergedWriter {
             saved_position: false,
             position_in_bits: -1,
             handle_start_bits: -1,
+            final_pad: None,
         }
     }
 
@@ -98,6 +104,7 @@ impl DwgMergedWriter {
             saved_position: false,
             position_in_bits: -1,
             handle_start_bits: -1,
+            final_pad: None,
         }
     }
 
@@ -164,6 +171,20 @@ impl DwgMergedWriter {
         self.saved_position = false;
         self.position_in_bits = -1;
         self.handle_start_bits = -1;
+        self.final_pad = None;
+    }
+
+    /// Carry the final partial byte's pad bits from the record's own
+    /// bytes, `(pad bits, width)`: the low `width` bits of the record's
+    /// last byte after its handle stream. The merge writes them when the
+    /// new record's final partial byte has the same width and uses the
+    /// application's 1-fill otherwise, so an unchanged record's last byte
+    /// is reproduced exactly and a fresh record keeps the application's
+    /// own fill. The writer's `width` is its handle-bits count mod 8,
+    /// which is the pad width itself (the count spans the handle stream
+    /// plus the pad).
+    pub fn set_final_pad(&mut self, pad: Option<(u8, u32)>) {
+        self.final_pad = pad;
     }
 
     // ════════════════════════════════════════════════════════════════════════
@@ -462,7 +483,16 @@ impl DwgMergedWriter {
         self.handle_start_bits = self.main.position_in_bits();
         self.handle.flush();
         self.main.write_bytes(self.handle.buffer());
-        self.main.write_spear_shift();
+
+        // Final byte-alignment. A re-encoded record keeps the pad bits its
+        // own bytes used when the final partial byte has the same width;
+        // otherwise the application's 1-fill, as on records it writes afresh.
+        match self.final_pad {
+            Some((pad, width)) if self.main.bit_shift() + width as u8 == 8 => {
+                self.main.write_spear_shift_value(pad)
+            }
+            _ => self.main.write_spear_shift_ones(),
+        }
 
         self.main.take_bytes()
     }
@@ -552,8 +582,15 @@ impl DwgMergedWriter {
         self.handle.flush();
         self.main.write_bytes(self.handle.buffer());
 
-        // Final byte-alignment for CRC computation.
-        self.main.write_spear_shift();
+        // Final byte-alignment for CRC computation. A re-encoded record
+        // keeps the pad bits its own bytes used when the final partial
+        // byte has the same width; otherwise the application's 1-fill.
+        match self.final_pad {
+            Some((pad, width)) if self.main.bit_shift() + width as u8 == 8 => {
+                self.main.write_spear_shift_value(pad)
+            }
+            _ => self.main.write_spear_shift_ones(),
+        }
 
         self.main.take_bytes()
     }
@@ -593,6 +630,46 @@ mod tests {
 
         let bytes = w.merge();
         assert!(!bytes.is_empty());
+    }
+
+    /// A three-stream record whose final byte stays partial: 1 main bit,
+    /// then the no-text flag bit (2 bits), then a one-byte handle (16
+    /// bits) — 18 meaningful bits, so the last byte carries 2 meaningful
+    /// bits and a 6-bit pad.
+    fn partial_three_stream_writer() -> DwgMergedWriter {
+        let mut w = DwgMergedWriter::new(DwgVersion::AC24, DxfVersion::AC1024);
+        w.write_bit(true);
+        w.write_handle(DwgReferenceType::SoftPointer, 0x10);
+        w
+    }
+
+    #[test]
+    fn carried_final_pad_keeps_the_record_s_own_tail_bits() {
+        let mut carried = partial_three_stream_writer();
+        carried.set_final_pad(Some((0b000000, 6)));
+        let zeros = carried.merge();
+
+        let mut fresh = partial_three_stream_writer();
+        let ones = fresh.merge();
+
+        assert_eq!(zeros.len(), ones.len());
+        let last = ones.len() - 1;
+        assert_eq!(&zeros[..last], &ones[..last]);
+        // The fresh record carries the application's 1-fill; the carried
+        // one keeps the 0-filled tail the record's own bytes had.
+        assert_eq!(ones[last] & 0x3F, 0x3F);
+        assert_eq!(zeros[last], ones[last] & 0xC0);
+    }
+
+    #[test]
+    fn a_carried_pad_of_another_width_falls_back_to_the_ones_fill() {
+        let mut mismatched = partial_three_stream_writer();
+        mismatched.set_final_pad(Some((0b1111, 4)));
+        let bytes = mismatched.merge();
+
+        let mut fresh = partial_three_stream_writer();
+        let ones = fresh.merge();
+        assert_eq!(bytes, ones);
     }
 
     #[test]

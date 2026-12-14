@@ -906,6 +906,38 @@ impl DwgBitWriter {
         }
     }
 
+    /// Pad remaining bits in the current byte with ones (align to byte
+    /// boundary). The reference application fills a record's final partial
+    /// byte with 1 bits — every record it re-encodes afresh ends 0x..FF —
+    /// while interior stream pads are zero-filled
+    /// ([`Self::write_spear_shift`]).
+    pub fn write_spear_shift_ones(&mut self) {
+        while self.bit_shift > 0 {
+            self.write_bit(true);
+        }
+    }
+
+    /// Remaining bits in the current partial byte (0–7).
+    pub fn bit_shift(&self) -> u8 {
+        self.bit_shift
+    }
+
+    /// Pad the remaining bits in the current byte with the carried pad
+    /// bits, MSB-first: the low `8 − bit_shift` bits of `pad` fill the
+    /// positions after the byte's meaningful bits. A record re-encoded
+    /// from its own bytes keeps the pad bits its final partial byte
+    /// already carried.
+    pub fn write_spear_shift_value(&mut self, pad: u8) {
+        if self.bit_shift == 0 {
+            return;
+        }
+        let count = 8 - self.bit_shift;
+        for index in 0..count {
+            let bit = pad >> (count - 1 - index) & 1 != 0;
+            self.write_bit(bit);
+        }
+    }
+
     /// Save the current bit position and write 4 zero bytes as a size placeholder.
     ///
     /// Later, `set_position_in_bits` + writing can patch the actual size.
@@ -1364,6 +1396,27 @@ mod tests {
         w.write_spear_shift();
         assert_eq!(w.buffer, vec![0xC0]); // 11000000
         assert_eq!(w.bit_shift, 0);
+    }
+
+    #[test]
+    fn test_spear_shift_value_pads_the_carried_bits() {
+        let mut w = writer();
+        w.write_bit(true);
+        w.write_bit(true);
+        assert_eq!(w.bit_shift(), 2);
+        w.write_spear_shift_value(0b000010);
+        assert_eq!(w.buffer, vec![0b11000010]);
+    }
+
+    #[test]
+    fn test_spear_shift_value_all_ones_matches_ones_fill() {
+        let mut a = writer();
+        a.write_bit(true);
+        a.write_spear_shift_value(0xFF);
+        let mut b = writer();
+        b.write_bit(true);
+        b.write_spear_shift_ones();
+        assert_eq!(a.buffer, b.buffer);
     }
 
     // ── Default double ──

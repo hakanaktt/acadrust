@@ -25,6 +25,28 @@ struct ArchitectureObjectBody {
     reference_forms: Vec<Option<HandleRefForm>>,
     /// The form the record's own bytes used for the owner reference.
     owner_form: Option<HandleRefForm>,
+    /// The pad bits the record's own final partial byte carries after its
+    /// handle stream, `(pad bits, width)`; `None` when the record ends on
+    /// a byte boundary. Kept on re-encode so an unchanged record's last
+    /// byte is reproduced exactly (the pads vary between the application's
+    /// saved records: both 0-filled and 1-filled tails exist).
+    final_pad: Option<(u8, u32)>,
+}
+
+/// The pad bits the record's own final partial byte carries after its
+/// handle stream. The carried handle-bits count spans the handle stream
+/// plus that pad (the framing counts from the handle section's start to
+/// the byte-aligned record end), so its remainder mod 8 is the pad
+/// width, and the pad is the low `handle_bits % 8` bits of the record's
+/// last byte. `None` when the record ends on a byte boundary (there is
+/// nothing to carry).
+pub(crate) fn final_pad_bits(raw: &[u8], handle_bits: i64) -> Option<(u8, u32)> {
+    let width = handle_bits.rem_euclid(8) as u32;
+    if width == 0 {
+        return None;
+    }
+    let last = *raw.last()?;
+    Some((last & ((1u8 << width) - 1), width))
 }
 
 impl DwgObjectWriter<'_> {
@@ -59,6 +81,7 @@ impl DwgObjectWriter<'_> {
             references,
             reference_forms,
             owner_form,
+            final_pad: final_pad_bits(raw, object.raw_dwg_handle_bits),
         })
     }
 
@@ -99,6 +122,7 @@ impl DwgObjectWriter<'_> {
             self.writer
                 .write_text_bit(text[bit / 8] & (0x80 >> (bit % 8)) != 0);
         }
+        self.writer.set_final_pad(body.final_pad);
         self.register_object(object.handle);
     }
 
@@ -210,6 +234,7 @@ impl DwgObjectWriter<'_> {
             self.writer
                 .write_text_bit(text[bit / 8] & (0x80 >> (bit % 8)) != 0);
         }
+        self.writer.set_final_pad(body.final_pad);
         Ok(self.finish_architecture_record())
     }
 
