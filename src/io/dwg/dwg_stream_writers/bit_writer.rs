@@ -684,6 +684,15 @@ impl DwgBitWriter {
         handle: u64,
         form: HandleRefForm,
     ) {
+        if handle == 0 {
+            // A zeroed reference keeps its kind and drops the payload: the
+            // plain writer's single header byte, as the application's
+            // repaired records read (a removed target leaves the slot
+            // soft-pointer-to-0). The carried form's byte count would
+            // re-emit zero payload bytes the captures do not carry.
+            self.write_handle(ref_type, handle);
+            return;
+        }
         match form.code {
             0x6 | 0x8 => {
                 let matches_direction = if form.code == 0x6 {
@@ -1650,6 +1659,18 @@ mod tests {
 
     fn formed(code: u8, byte_count: u8) -> HandleRefForm {
         HandleRefForm { code, byte_count }
+    }
+
+    /// A zeroed reference keeps its kind and drops the payload, whatever
+    /// form the record's own bytes used for the slot before the target was
+    /// removed: the band remover's repaired owner reads soft-pointer-to-0
+    /// in one byte where the carried absolute form would re-emit the two
+    /// zero payload bytes the captures do not carry.
+    #[test]
+    fn a_zeroed_reference_writes_the_kind_kept_zero_form() {
+        let mut w = writer();
+        w.write_handle_with_form(SoftPointer, 0x1000, 0, formed(0x4, 2));
+        assert_eq!(w.buffer, vec![0x40]);
     }
 
     /// Each carried form re-encodes to bytes that read back as the same
