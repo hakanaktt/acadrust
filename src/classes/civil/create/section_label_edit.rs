@@ -24,7 +24,7 @@
 //!   same pair form the #1302 band captures record ("a dragged label's
 //!   pair is the captured null form"). The minor offset class's drag is
 //!   captured too (the userclicks4 lane's O0 pair, 2026-12-14: the
-//!   dragged label of a two-label minor offset group — the same block,
+//!   minor offset label group's dragged label — the same block,
 //!   the null pair beside its slots, the record +200 bits); the segment
 //!   and corridor point classes' drags remain derived from the captured
 //!   forms: the block identical, the null pair inserted after the
@@ -37,19 +37,20 @@
 //!   (the L3 pair deletes the whole group) — the form is the record's
 //!   own (an empty group of each class is a recorded form), stated as
 //!   derived, proven by the record form and the file round trip;
-//! * the whole group's deletion (the group's own `Erase`) removes the
+//! * a label group is deleted as a group: the section offset label
+//!   and the section minor offset label are GROUP labels — one object
+//!   labels the view's offsets, and no individual label inside the
+//!   group is pickable or deletable. The captured group deletes show
+//!   the offset classes' rule: deleting the view's offset label group
+//!   removes, with it, the minor offset label group whose trailing
+//!   hard reference names it back — one click, both records, no other
+//!   record changed and no reference repair (the O0 pair's second
+//!   save and the O7→O8 pair both show exactly that pair of handles
+//!   go). The whole group's deletion of the other classes removes the
 //!   group's record and nothing else (the L3 capture: the segment
 //!   group with its 16 labels gone, the empty segment group beside it
-//!   byte-equal, no other record changed) — nothing names the group
-//!   back except a minor offset group's trailing hard reference to its
-//!   view's offset group, which refuses (the application's behavior
-//!   for that one-entity deletion is not captured: the O0 pair shows a
-//!   minor offset group and its parent offset group gone TOGETHER, but
-//!   not whether the application removes the parent with its last
-//!   minor label or the user's click selected both — the capture that
-//!   would settle it: an application save deleting a minor offset
-//!   label on a view whose offset group keeps other labels, or keeping
-//!   some).
+//!   byte-equal, no other record changed). A minor offset group alone
+//!   is not a captured delete — no application stage of one exists.
 //!
 //! All-or-nothing: the record qualifies first (class, lossless decode,
 //! bit-exact re-encode, base-form references) and the rewritten entity
@@ -282,42 +283,51 @@ pub fn remove_section_label(doc: &mut CadDocument, group: Handle, label: usize) 
 }
 
 /// Removes an existing section label group (`group`) from the drawing —
-/// the application's deletion of such a group (the group's own `Erase`).
-/// The capture (the L3 pair's second save) shows what that leaves in the
-/// file: the group's record disappears and nothing else changes — no
-/// other record names the group back (the empty segment group beside
-/// the deleted one keeps its bytes).
+/// the application's deletion of such a group. The section offset label
+/// and the section minor offset label are GROUP labels (one object
+/// labels the view's offsets; no label inside the group is pickable),
+/// and the captured group deletes (the O0 pair's second save, then the
+/// O7→O8 pair — the same pair of handles) state the offset classes'
+/// rule: deleting the view's offset label group removes, with it, the
+/// minor offset label group whose trailing hard reference names it
+/// back — one user delete, both records, no other record changed and
+/// no reference repair. This remover writes that rule: an offset group
+/// named back by a minor offset group takes the minor group with it.
+/// A segment or corridor point group deletes alone (the L3 capture: no
+/// other record changes); a minor offset group asked for alone removes
+/// only the minor group (no application stage of a minor-group-alone
+/// delete exists — the captured group deletes of the offset classes
+/// take the pair together).
 ///
-/// The record is qualified first (all-or-nothing), as in
-/// [`set_section_label_override`].
+/// All-or-nothing: the group and every minor group it takes are
+/// qualified first (class, lossless decode, bit-exact re-encode, as in
+/// [`set_section_label_override`]), so a refusal leaves the drawing
+/// untouched.
 ///
-/// Refused, by name: the setter's class, read and re-encode refusals,
-/// and an offset group that a minor offset group names back (a minor
-/// offset group's trailing hard reference is its view's offset group;
-/// the application's behavior for that one-entity deletion is not
-/// captured — the O0 pair shows the minor offset group and its parent
-/// offset group gone together, but not whether the application removes
-/// the parent with its last minor label or the user's click selected
-/// both, so this remover stays per-entity and a caller reproducing the
-/// O0 delete asks for the pair, the minor group first).
+/// Refused, by name: the setter's class, read and re-encode refusals —
+/// for the group and for every minor group the delete takes with it.
 pub fn remove_section_label_group(doc: &mut CadDocument, group: Handle) -> Result<(), DxfError> {
-    {
-        let (_, _record, _refs, _, _, kind) = qualify(doc, group)?;
-        if kind == SectionLabelGroupKind::Offset {
-            let named = doc.entities().any(|e| match e {
-                EntityType::Extended(x) => match &x.data {
-                    ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_SECTION_MINOR_OFFSET_LABEL_GROUP" => {
-                        a.typed_handles().last().is_some_and(|r| r.0 == group.value())
+    let (_, _record, _refs, _, _, kind) = qualify(doc, group)?;
+    let mut taken: Vec<Handle> = Vec::new();
+    if kind == SectionLabelGroupKind::Offset {
+        for e in doc.entities() {
+            if let EntityType::Extended(x) = e {
+                if let ExtendedEntityData::Arch(a) = &x.data {
+                    if a.dxf_name == "AECC_SECTION_MINOR_OFFSET_LABEL_GROUP"
+                        && a.typed_handles().last().is_some_and(|r| r.0 == group.value())
+                    {
+                        taken.push(x.common.handle);
                     }
-                    _ => false,
-                },
-                _ => false,
-            });
-            if named {
-                return Err(invalid(
-                    "a minor offset group names this offset group back (its trailing hard reference); the application's behavior for that deletion is not captured (the capture that would settle it: an application save after erasing an offset group whose view carries a minor offset group)",
-                ));
+                }
             }
+        }
+        for &minor in &taken {
+            qualify(doc, minor)?;
+        }
+    }
+    for minor in taken {
+        if doc.remove_entity(minor).is_none() {
+            return Err(invalid("the minor offset group naming the offset group back was not found"));
         }
     }
     if doc.remove_entity(group).is_none() {
@@ -517,12 +527,20 @@ mod tests {
         // the null anchor pair already).
         let e = remove_section_label(&mut after, dragged, 0).unwrap_err();
         assert!(e.to_string().contains("not the class's base form"), "{e}");
-        // The offset group a minor offset group names back.
+        // The offset group a minor offset group names back: the delete
+        // takes the minor group with it (the captured rule — proven
+        // against the O0 and O7→O8 stages under MINOFFSET_CAP_DIR in
+        // `the_offset_group_delete_takes_its_minor_group_to_the_after_file`;
+        // here both records).
         let offset = groups(&doc, "AECC_SECTION_OFFSET_LABEL_GROUP").iter().find(|(_, n)| *n == 5).map(|(h, _)| *h).unwrap();
-        let e = remove_section_label_group(&mut doc, offset).unwrap_err();
-        assert!(e.to_string().contains("names this offset group back"), "{e}");
-        // Nothing was written (all-or-nothing).
-        assert_eq!(entity(&doc, offset).typed_handles().len(), 15);
+        let minor = groups(&doc, "AECC_SECTION_MINOR_OFFSET_LABEL_GROUP")
+            .into_iter()
+            .find(|(h, _)| entity(&doc, *h).typed_handles().last().is_some_and(|r| r.0 == offset.value()))
+            .map(|(h, _)| h)
+            .unwrap();
+        remove_section_label_group(&mut doc, offset).unwrap();
+        assert!(doc.get_entity(offset).is_none(), "the offset group gone");
+        assert!(doc.get_entity(minor).is_none(), "the naming minor group taken with it");
     }
 
     /// The derived corridor point drag writes over the triple form and
@@ -617,40 +635,53 @@ mod tests {
         }
     }
 
-    /// The captured delete of a dragged minor offset label (the O0
-    /// pair's second save): the application removed the dragged minor
-    /// offset group AND the offset group its trailing hard reference
-    /// names — two records for the one user delete — and nothing else
-    /// changed. Asked for the pair (the minor group first, then the
-    /// offset group it names), the branch's group remover reproduces
-    /// the after file: both groups gone, every other group of the four
-    /// classes at the application's after state, and the surviving
-    /// groups' records equal to the application's.
+    /// The captured group delete (the O0 pair's second save and the
+    /// O7→O8 pair): the application's one click on the view's offset
+    /// label group removes it AND the minor offset label group whose
+    /// trailing hard reference names it back — two records for the one
+    /// user delete, no other record changed, no reference repair. The
+    /// remover's cascade applied to the unchanged stage reproduces the
+    /// application's after file: exactly the pair the after save shows
+    /// gone is gone (the click target identified by the capture), every
+    /// other group of the four classes at the application's after
+    /// census, and the surviving groups' records equal to the
+    /// application's.
     #[test]
-    fn the_minor_offset_and_its_offset_group_delete_to_the_after_file() {
-        let Some(mut doc) = ocap("O0_offset_elev_1.dwg") else { return };
-        let Some(after) = ocap("O0_offset_elev_2.dwg") else { return };
-        let (minor, _, _) = dragged_minor(&doc);
-        let offset = Handle::new(entity(&doc, minor).typed_handles().last().unwrap().0);
-        remove_section_label_group(&mut doc, minor).unwrap();
-        remove_section_label_group(&mut doc, offset).unwrap();
-        for dxf in [
-            "AECC_SECTION_OFFSET_LABEL_GROUP",
-            "AECC_SECTION_MINOR_OFFSET_LABEL_GROUP",
-            "AECC_SECTION_SEGMENT_LABEL_GROUP",
-            "AECC_SECTION_CORRIDOR_POINT_LABEL_GROUP",
-        ] {
-            let mut got: Vec<(u64, usize)> = groups(&doc, dxf).iter().map(|(h, n)| (h.value(), *n)).collect();
-            let mut want: Vec<(u64, usize)> = groups(&after, dxf).iter().map(|(h, n)| (h.value(), *n)).collect();
-            got.sort_unstable();
-            want.sort_unstable();
-            assert_eq!(got, want, "{dxf} after the pair delete");
-            for (h, _) in groups(&doc, dxf) {
-                assert_eq!(
-                    entity(&doc, h).label_group_record_at().unwrap(),
-                    entity(&after, Handle::new(h.value())).label_group_record_at().unwrap(),
-                    "{dxf} {h}: the surviving record equals the application's"
-                );
+    fn the_offset_group_delete_takes_its_minor_group_to_the_after_file() {
+        for (stage, after_name) in [("O0_offset_elev_1.dwg", "O0_offset_elev_2.dwg"), ("O7_minoroffset_0.dwg", "O8_minoroffset_1.dwg")] {
+            let Some(mut doc) = ocap(stage) else { return };
+            let Some(after) = ocap(after_name) else { return };
+            // The pair the application's one click removed, per the
+            // after save: the minor offset group and the offset group
+            // absent from the after file.
+            let stage_minors: Vec<u64> = groups(&doc, "AECC_SECTION_MINOR_OFFSET_LABEL_GROUP").iter().map(|(h, _)| h.value()).collect();
+            let after_minors: Vec<u64> = groups(&after, "AECC_SECTION_MINOR_OFFSET_LABEL_GROUP").iter().map(|(h, _)| h.value()).collect();
+            let mut removed_minors: Vec<u64> = stage_minors.iter().filter(|h| !after_minors.contains(h)).copied().collect();
+            removed_minors.sort_unstable();
+            assert_eq!(removed_minors.len(), 1, "{stage}: the after save removes one minor offset group");
+            let minor = Handle::new(removed_minors[0]);
+            let offset = Handle::new(entity(&doc, minor).typed_handles().last().unwrap().0);
+            remove_section_label_group(&mut doc, offset).unwrap();
+            assert!(doc.get_entity(offset).is_none(), "{stage}: the offset group gone");
+            assert!(doc.get_entity(minor).is_none(), "{stage}: the naming minor group taken with it");
+            for dxf in [
+                "AECC_SECTION_OFFSET_LABEL_GROUP",
+                "AECC_SECTION_MINOR_OFFSET_LABEL_GROUP",
+                "AECC_SECTION_SEGMENT_LABEL_GROUP",
+                "AECC_SECTION_CORRIDOR_POINT_LABEL_GROUP",
+            ] {
+                let mut got: Vec<(u64, usize)> = groups(&doc, dxf).iter().map(|(h, n)| (h.value(), *n)).collect();
+                let mut want: Vec<(u64, usize)> = groups(&after, dxf).iter().map(|(h, n)| (h.value(), *n)).collect();
+                got.sort_unstable();
+                want.sort_unstable();
+                assert_eq!(got, want, "{stage} {dxf}: the after census");
+                for (h, _) in groups(&doc, dxf) {
+                    assert_eq!(
+                        entity(&doc, h).label_group_record_at().unwrap(),
+                        entity(&after, Handle::new(h.value())).label_group_record_at().unwrap(),
+                        "{stage} {dxf} {h}: the surviving record equals the application's"
+                    );
+                }
             }
         }
     }
