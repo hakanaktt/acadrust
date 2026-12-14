@@ -2752,10 +2752,13 @@ impl Compiler<'_> {
     fn layout_mtext_parts(&mut self, mtext: &crate::entities::MText, parts: &mut [EntityType]) {
         let (x_axis, y_axis) = mtext_text_axes(mtext);
 
+        // A run after a tab keeps its stop (or goes past it, when the
+        // measured text before it is longer than laid out).
+        let tabs = crate::entities::modification::explode::mtext_tab_starts(mtext);
         let mut row_y: Option<f64> = None;
         let mut row_start = Vector3::ZERO;
         let mut advance = 0.0;
-        for part in parts {
+        for (index, part) in parts.iter_mut().enumerate() {
             let EntityType::Text(text) = part else {
                 continue;
             };
@@ -2765,6 +2768,8 @@ impl Compiler<'_> {
                 row_y = Some(y);
                 row_start = text.insertion_point;
                 advance = 0.0;
+            } else if tabs.get(index).copied().unwrap_or(false) {
+                advance = f64::max(advance, (text.insertion_point - row_start).dot(&x_axis));
             }
             text.insertion_point = row_start + x_axis * advance;
             if text.alignment_point.is_some() {
