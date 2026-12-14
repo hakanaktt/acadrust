@@ -3878,25 +3878,37 @@ impl AlignmentType {
 
 /// The type after the equations and speeds read at `pos` (see
 /// [`post_cache_at`]): `BD, BL superelevation (0 none, 1 a block, see
-/// [`superelevation`]), BL m, m x BD element id, BL type`, confirmed by
-/// what follows it.
+/// [`superelevation`]), BL type`, confirmed by what follows it. With a
+/// block the type follows the block's element-id list (`BL m, m x BD`),
+/// which accompanies curves only (a lanes-only block is followed by the
+/// type directly). The writer records an empty list (`BL 0`) without a
+/// block; a `BL 0` before the type is that empty list, never a type.
 fn typed_at(data: &[u8], pos: usize, end: usize, first: f64, last: f64, empty: bool) -> Option<(AlignmentType, usize)> {
     let (_, _, pos) = post_cache_at(data, pos, end, first, last, empty)?;
     let mut bits = Bits::new(data, pos, end);
     bits.bit_double()?;
-    match bits.bit_long()? {
-        0 => {}
-        1 => superelevation(&mut bits)?,
+    let code = match bits.bit_long()? {
+        0 => {
+            let word = bits.bit_long()?;
+            if word == 0 { bits.bit_long()? } else { word }
+        }
+        1 => {
+            let curves = superelevation(&mut bits)?;
+            // The block's element-id list, only with curves (a lanes-only
+            // block is followed by the type directly).
+            if curves > 0 {
+                let m = bits.bit_long()?;
+                if !(0..=10_000).contains(&m) {
+                    return None;
+                }
+                for _ in 0..m {
+                    bits.bit_double()?;
+                }
+            }
+            bits.bit_long()?
+        }
         _ => return None,
-    }
-    let m = bits.bit_long()?;
-    if !(0..=10_000).contains(&m) {
-        return None;
-    }
-    for _ in 0..m {
-        bits.bit_double()?;
-    }
-    let code = bits.bit_long()?;
+    };
     let kind = AlignmentType::from_code(code);
     let after = bits.pos;
     // What follows the type confirms it: a centerline's `BL 2, 2, 2`,
@@ -3955,8 +3967,8 @@ fn superelevation_entry(bits: &mut Bits, fields: usize) -> Option<()> {
     bits.bit_long().map(|_| ())
 }
 
-/// An alignment's superelevation, read after its `BL 1`:
-///
+/// An alignment's superelevation, read after its `BL 1`, returning its
+/// curve count (0 for a lanes-only block):
 /// ```text
 /// B, BL k (curves), B, [k = 0: 1 bit],
 /// k x { node, BL 0, B, [last: BL], B }
@@ -3984,7 +3996,7 @@ fn superelevation_entry(bits: &mut Bits, fields: usize) -> Option<()> {
 /// after it).
 // ponytail: the 582-bit settings, the 10 bits after them and the 4 lane
 // groups are the same in every sample.
-fn superelevation(bits: &mut Bits) -> Option<()> {
+fn superelevation(bits: &mut Bits) -> Option<i32> {
     bits.bit()?;
     let curves = bits.bit_long()?;
     (0..=1000).contains(&curves).then_some(())?;
@@ -4059,7 +4071,7 @@ fn superelevation(bits: &mut Bits) -> Option<()> {
             bits.bit_long()?;
         }
     }
-    Some(())
+    Some(curves)
 }
 
 pub(super) fn alignment_type(data: &[u8], start: usize, end: usize, first: f64, last: f64) -> Option<(AlignmentType, usize)> {
@@ -5039,7 +5051,7 @@ mod tests {
         let s: Vec<u8> = s.bytes().filter(|b| *b == b'0' || *b == b'1').collect();
         let data: Vec<u8> = s.chunks(8).map(|c| c.iter().enumerate().fold(0u8, |a, (i, b)| a | ((b - b'0') << (7 - i)))).collect();
         let mut bits = Bits::new(&data, 0, s.len());
-        assert_eq!(superelevation(&mut bits), Some(()));
+        assert_eq!(superelevation(&mut bits), Some(1));
         assert_eq!(bits.pos, s.len());
     }
 
@@ -5076,8 +5088,60 @@ mod tests {
         let s: Vec<u8> = s.bytes().filter(|b| *b == b'0' || *b == b'1').collect();
         let data: Vec<u8> = s.chunks(8).map(|c| c.iter().enumerate().fold(0u8, |a, (i, b)| a | ((b - b'0') << (7 - i)))).collect();
         let mut bits = Bits::new(&data, 0, s.len());
-        assert_eq!(superelevation(&mut bits), Some(()));
+        assert_eq!(superelevation(&mut bits), Some(0));
         assert_eq!(bits.pos, s.len());
+    }
+
+    #[test]
+    fn reads_the_type_after_a_lanes_only_block_and_after_the_writers_empty_list() {
+        // The application's lanes-only superelevation block (Align-2's
+        // shape) is followed by the type directly: the block's element-id
+        // list only accompanies curves. The writer's records put an empty
+        // list (`BL 0`) after a `BL 0` selector instead; a `BL 0` before
+        // the type is that list, never a type.
+        let bl = |v: i32| match v {
+            0 => "10".to_string(),
+            -1 => format!("00{}", "1".repeat(32)),
+            _ => format!("01{:08b}", v),
+        };
+        let bd64 = |v: f64| format!("00{}", v.to_le_bytes().iter().map(|b| format!("{b:08b}")).collect::<String>());
+        // The lanes-only block, the body of the block test above (one
+        // lane, its two entries): the application's record sets the
+        // tail selector to 1 and ends the block at the closing pair —
+        // the cross-segment table accompanies a 0 selector only.
+        let bd = |v: f64| format!("00{}", v.to_le_bytes().iter().map(|b| format!("{b:08b}")).collect::<String>());
+        let entry = |kind: i32, fields: &[i32]| {
+            let mut e = bl(kind);
+            if kind == 0 {
+                e += "10";
+            }
+            for f in fields {
+                e += &bl(*f);
+            }
+            format!("{e}{}{}{}{} 0{}10{}", bl(0), bl(0), bd(0.5), "01", bl(-1), bl(-1))
+        };
+        let block = [
+            format!("0{}1 0", bl(0)),
+            format!("{}{}{}{} {}{}{}", bl(1), bl(1), bl(0), bl(1), bl(0), bl(0), bl(0)),
+            entry(8, &[1, 0, 1, 1]),
+            entry(0, &[2]),
+            format!("{}{}", bl(0), bl(0)),
+        ]
+        .concat();
+        // Head: BL 0 equations, BL 1, BL 0 speeds, BD 100, BL 1 selector.
+        let head = format!("10 {} 10 {} {}", bl(1), bd64(100.0), bl(1));
+        // A centerline's tail: BL 1 type, BL 2, 2, 2, 0, 3.
+        let tail = format!("{}{}{}{}{}{}", bl(1), bl(2), bl(2), bl(2), bl(0), bl(3));
+        let bits_to_data = |s: String| {
+            let s: Vec<u8> = s.bytes().filter(|b| *b == b'0' || *b == b'1').collect();
+            s.chunks(8).map(|c| c.iter().enumerate().fold(0u8, |a, (i, b)| a | ((b - b'0') << (7 - i)))).collect::<Vec<u8>>()
+        };
+        // The application's form: block, then the type.
+        let data = bits_to_data(format!("{head}{block}{tail}"));
+        assert_eq!(typed_at(&data, 0, data.len() * 8, 0.0, 200.0, true).map(|(k, _)| k), Some(AlignmentType::Centerline));
+        // The writer's form: BL 0 selector, BL 0 empty list, the type.
+        let data = bits_to_data(format!("10 {} 10 {} {}{}", bl(1), bd64(100.0), bl(0), tail));
+        assert_eq!(typed_at(&data, 0, data.len() * 8, 0.0, 200.0, true).map(|(k, _)| k), Some(AlignmentType::Centerline));
     }
 
     #[test]
