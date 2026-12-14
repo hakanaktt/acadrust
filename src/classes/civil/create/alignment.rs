@@ -25,11 +25,10 @@ const BEST_FIT_ARC: i32 = 46;
 /// alignment (its points).
 const TRANSITION: i32 = 267;
 const POINT_SETS: i32 = 3;
-/// Element kind of a spiral-curve-spiral, its constraint between two
-/// lines, and the spiral definition of WA04's group.
+/// Element kind of a spiral-curve-spiral and its constraint between two
+/// lines.
 const SPIRAL_CURVE_SPIRAL: i32 = 260;
 const SCS_BETWEEN_LINES: i32 = 0;
-const SPIRAL_DEFINITION: i32 = 256;
 /// Element kind of a spiral.
 const SPIRAL: i32 = 259;
 /// Element kind of a floating spiral-spiral-curve leaving the curve
@@ -158,7 +157,7 @@ pub(super) fn elements(vertices: &[Vector2], curves: &[VertexCurve]) -> Vec<Alig
             } else {
                 match curves[*j] {
                     VertexCurve::Arc(radius) | VertexCurve::FreeArc(radius) => vec![AlignmentElementKind::FreeArc { radius }],
-                    VertexCurve::SpiralCurveSpiral { spiral_in, radius, spiral_out } => vec![AlignmentElementKind::FreeSpiralCurveSpiral { spiral_in, radius, spiral_out }],
+                    VertexCurve::SpiralCurveSpiral { spiral_in, radius, spiral_out } => vec![AlignmentElementKind::FreeSpiralCurveSpiral { spiral_in, radius, spiral_out, shape: crate::classes::civil::SpiralShape::Clothoid }],
                     VertexCurve::FixedArc { mid } => vec![AlignmentElementKind::FixedArc { start: vertices[*j + 1], mid, end: vertices[*j + 2] }],
                     // The fit's stored three points; where the tail leaves
                     // the fit solves from the last vertex (the recorded
@@ -174,7 +173,7 @@ pub(super) fn elements(vertices: &[Vector2], curves: &[VertexCurve]) -> Vec<Alig
                         let leave = Vector2::new(center.x + radius * a.cos(), center.y + radius * a.sin());
                         vec![
                             AlignmentElementKind::FixedArc { start, mid, end: leave },
-                            AlignmentElementKind::FloatingSpiralSpiralCurve { spiral_out, spiral_in, radius: curve_radius, end: vertices[*j + 2] },
+                            AlignmentElementKind::FloatingSpiralSpiralCurve { spiral_out, spiral_in, radius: curve_radius, end: vertices[*j + 2], shape: crate::classes::civil::SpiralShape::Clothoid },
                         ]
                     }
                     VertexCurve::None => Vec::new(),
@@ -1868,20 +1867,19 @@ pub(super) fn write_alignment_of(doc: &mut CadDocument, common: EntityCommon, na
                             point(w, *p);
                         }
                     }
-                    AlignmentElementKind::FreeSpiralCurveSpiral { spiral_in, radius, spiral_out } => {
+                    AlignmentElementKind::FreeSpiralCurveSpiral { spiral_in, radius, spiral_out, shape } => {
                         curve(w, SPIRAL_CURVE_SPIRAL, 2, SCS_BETWEEN_LINES);
                         ids(w);
-                        w.write_bit_long(SPIRAL_DEFINITION);
+                        w.write_bit_long(shape.code());
                         for v in [spiral_in, radius, spiral_out] {
                             w.write_bit_double(v);
                         }
                     }
-                    AlignmentElementKind::FloatingSpiralSpiralCurve { spiral_out, spiral_in, radius, end } => {
+                    AlignmentElementKind::FloatingSpiralSpiralCurve { spiral_out, spiral_in, radius, end, shape } => {
                         curve(w, FLOATING_SPIRAL_SPIRAL_CURVE, line_flags, 1);
                         ids(w);
-                        // The group's spiral definition (the clothoid code
-                        // the record's head carries).
-                        w.write_bit_long(SPIRAL_DEFINITION);
+                        // The group's spiral definition.
+                        w.write_bit_long(shape.code());
                         for v in [spiral_out, spiral_in, radius] {
                             w.write_bit_double(v);
                         }
@@ -3674,7 +3672,7 @@ mod tests {
             _ => panic!(),
         };
         let elements = a.alignment_elements().unwrap();
-        assert_eq!(elements[2].kind, AlignmentElementKind::FreeSpiralCurveSpiral { spiral_in: 20.0, radius: 50.0, spiral_out: 20.0 });
+        assert_eq!(elements[2].kind, AlignmentElementKind::FreeSpiralCurveSpiral { spiral_in: 20.0, radius: 50.0, spiral_out: 20.0, shape: SpiralShape::Clothoid });
         let kinds: Vec<AlignmentPiece> = a.alignment_pieces().iter().map(|p| p.0).collect();
         assert_eq!(kinds, vec![AlignmentPiece::Line, AlignmentPiece::Spiral, AlignmentPiece::Curve, AlignmentPiece::Spiral, AlignmentPiece::Line]);
     }
