@@ -180,6 +180,14 @@ pub struct SectionMinorOffsetLabel {
     /// The label's third double key (`0x0202C10A`; 100 in the
     /// capture's labels — the same key the offset labels carry).
     pub unknown_double_2: f64,
+    /// The label's drag position, when the record stores the captured
+    /// drag override: exactly one override of one block in the drag
+    /// form (words (0, 0), 2 bits 00, RC 8, the property id 0x02, set
+    /// `0x0CC0`, the position as the grammar's type-9 offset point —
+    /// the captured form on the O0 pair's dragged minor offset label).
+    /// `None` for a label without an override; any other override form
+    /// leaves the whole group unread.
+    pub override_position: Option<[f64; 3]>,
     /// The label node's id list, verbatim (the stored keys' ids).
     pub ids: Vec<u32>,
 }
@@ -383,6 +391,28 @@ fn offset_of_record(record: &LabelGroupRecord) -> Option<SectionOffsetLabelGroup
     })
 }
 
+/// The captured drag override's position: `Some(None)` for a label
+/// without an override, `Some(Some(position))` for exactly one
+/// override of the drag form (words (0, 0), 2 bits 00, RC 8, one
+/// property of the id/set/value the application's drags carry), and
+/// `None` — the group unread — for any other override form.
+fn drag_override(overrides: &[labels::LabelOverride]) -> Option<Option<[f64; 3]>> {
+    match overrides {
+        [] => Some(None),
+        [o] => match o.blocks.as_slice() {
+            [b] if b.words == (0, 0) && b.bits == 0b00 && b.rc == 8 => match b.properties.as_slice() {
+                [p] if p.id == 2 && p.set == 0x0CC0 => match p.value {
+                    labels::LabelValue::Offset(pos) => Some(Some(pos)),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        },
+        [..] => None,
+    }
+}
+
 /// The typed minor offset label group over the shared grammar's fields;
 /// `None` for a form the recorded grammar does not map (see
 /// [`offset_of_record`]).
@@ -392,9 +422,7 @@ fn minor_offset_of_record(record: &LabelGroupRecord) -> Option<SectionMinorOffse
     for label in &record.labels {
         let node = &label.node;
         checked_ids(node, (0, 1, 0x3000), &[OFFSET_KEY, BYTE_KEY])?;
-        if !label.overrides.is_empty() {
-            return None;
-        }
+        let override_position = drag_override(&label.overrides)?;
         let mut offset = None;
         let mut unknown_double = None;
         let mut unknown_byte = None;
@@ -413,6 +441,7 @@ fn minor_offset_of_record(record: &LabelGroupRecord) -> Option<SectionMinorOffse
             unknown_double: unknown_double?,
             unknown_byte: unknown_byte?,
             unknown_double_2: unknown_double_2?,
+            override_position,
             ids: node.ids.clone(),
         });
     }
@@ -684,6 +713,49 @@ mod tests {
             assert_eq!(l.unknown_double_2, 100.0, "the third double key");
             assert_eq!(l.ids, [0x0202_C012, 0x1A02_C10F], "the id list");
         }
+    }
+
+    /// The capture drawing under `MINOFFSET_CAP_DIR`, opened.
+    fn ocap(name: &str) -> Option<crate::CadDocument> {
+        let dir = std::env::var_os("MINOFFSET_CAP_DIR").map(std::path::PathBuf::from)?;
+        Some(crate::io::dwg::DwgReader::from_file(dir.join(name)).unwrap().read().unwrap())
+    }
+
+    /// The captured drag override reads on the minor offset label: the
+    /// dragged label (the one whose references the application saved
+    /// the null anchor pair beside) carries its drag position, the
+    /// other label reads without one, and both labels' stored keys
+    /// carry. Without the drag override carried (the reader before it),
+    /// this record returned `None`.
+    #[test]
+    fn the_dragged_minor_offset_label_reads_with_its_override() {
+        let Some(doc) = ocap("O0_offset_elev_1.dwg") else { return };
+        let mut groups = arch_of(&doc, "AECC_SECTION_MINOR_OFFSET_LABEL_GROUP");
+        groups.retain(|a| {
+            a.section_minor_offset_label_group()
+                .is_some_and(|g| g.labels.iter().any(|l| l.override_position.is_some()))
+        });
+        assert_eq!(groups.len(), 1, "one dragged minor offset group");
+        let g = groups[0].section_minor_offset_label_group().expect("the dragged record decodes");
+        assert_eq!(g.labels.len(), 2);
+        let dragged: Vec<&crate::classes::civil::SectionMinorOffsetLabel> =
+            g.labels.iter().filter(|l| l.override_position.is_some()).collect();
+        assert_eq!(dragged.len(), 1, "one dragged label");
+        assert_eq!(dragged[0].offset, -50.0, "the dragged label is the record's first (offset -50)");
+        assert_eq!(dragged[0].unknown_double, 50.0, "the dragged label's stored keys carry");
+        assert_eq!(dragged[0].ids, [0x0202_C012, 0x1A02_C10F], "the dragged label's id list");
+        assert!(dragged[0].override_position.unwrap().iter().all(|d| d.is_finite()));
+        assert_eq!(g.labels[1].override_position, None, "the other label carries no override");
+        // The unchanged stage's same group reads with both labels
+        // override-free.
+        let Some(before) = ocap("O0_offset_elev_0.dwg") else { return };
+        let mut plain = arch_of(&before, "AECC_SECTION_MINOR_OFFSET_LABEL_GROUP");
+        plain.retain(|a| a.section_minor_offset_label_group().is_some_and(|g| g.labels.len() == 2));
+        let g0 = plain
+            .iter()
+            .find_map(|a| a.section_minor_offset_label_group())
+            .expect("the unchanged record decodes");
+        assert!(g0.labels.iter().all(|l| l.override_position.is_none()));
     }
 
     /// The capture's link label group decodes by its fields: one label

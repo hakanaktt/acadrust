@@ -22,12 +22,15 @@
 //!   pair form (captured, the offset group: the pair section hard,
 //!   view soft becomes section hard, soft 0, hard 0, view soft); the
 //!   same pair form the #1302 band captures record ("a dragged label's
-//!   pair is the captured null form"). The minor offset, segment and
-//!   corridor point classes store the same shared grammar, so their
-//!   drags are derived from the captured form: the block identical,
-//!   the null pair inserted after the dragged label's section slot in
-//!   the class's own per-label references (the pairs' second slot, the
-//!   corridor point triples' middle slot);
+//!   pair is the captured null form"). The minor offset class's drag is
+//!   captured too (the userclicks4 lane's O0 pair, 2026-12-14: the
+//!   dragged label of a two-label minor offset group — the same block,
+//!   the null pair beside its slots, the record +200 bits); the segment
+//!   and corridor point classes' drags remain derived from the captured
+//!   forms: the block identical, the null pair inserted after the
+//!   dragged label's section slot in the class's own per-label
+//!   references (the pairs' second slot, the corridor point triples'
+//!   middle slot);
 //! * one label's removal rewrites the group over the base form: the
 //!   label node and the label's own references gone, everything else
 //!   carried. No application stage of a single-label removal exists
@@ -40,9 +43,13 @@
 //!   byte-equal, no other record changed) — nothing names the group
 //!   back except a minor offset group's trailing hard reference to its
 //!   view's offset group, which refuses (the application's behavior
-//!   for that deletion is not captured; the capture that would settle
-//!   it: an application save after erasing an offset group whose view
-//!   carries a minor offset group).
+//!   for that one-entity deletion is not captured: the O0 pair shows a
+//!   minor offset group and its parent offset group gone TOGETHER, but
+//!   not whether the application removes the parent with its last
+//!   minor label or the user's click selected both — the capture that
+//!   would settle it: an application save deleting a minor offset
+//!   label on a view whose offset group keeps other labels, or keeping
+//!   some).
 //!
 //! All-or-nothing: the record qualifies first (class, lossless decode,
 //! bit-exact re-encode, base-form references) and the rewritten entity
@@ -208,9 +215,11 @@ fn anchored_refs(kind: SectionLabelGroupKind, refs: &[(u64, u8)], label: usize) 
 /// the four section label group classes, decode losslessly and
 /// re-encode bit for bit, and its reference list must be the base form.
 ///
-/// The offset group's drag is the capture; the other three classes'
-/// drags are derived from it (the same shared grammar, the same block,
-/// the null pair at the class's own per-label position).
+/// The offset group's drag (the L3 pair) and the minor offset group's
+/// drag (the O0 pair, 2026-12-14) are the captures; the segment and
+/// corridor point classes' drags are derived from them (the same shared
+/// grammar, the same block, the null pair at the class's own per-label
+/// position).
 ///
 /// Refused, by name: a `group` that is not a civil record; a record of
 /// another class; a record that is not one this crate reads or does
@@ -285,9 +294,12 @@ pub fn remove_section_label(doc: &mut CadDocument, group: Handle, label: usize) 
 /// Refused, by name: the setter's class, read and re-encode refusals,
 /// and an offset group that a minor offset group names back (a minor
 /// offset group's trailing hard reference is its view's offset group;
-/// the application's behavior for that deletion is not captured — the
-/// capture that would settle it: an application save after erasing an
-/// offset group whose view carries a minor offset group).
+/// the application's behavior for that one-entity deletion is not
+/// captured — the O0 pair shows the minor offset group and its parent
+/// offset group gone together, but not whether the application removes
+/// the parent with its last minor label or the user's click selected
+/// both, so this remover stays per-entity and a caller reproducing the
+/// O0 delete asks for the pair, the minor group first).
 pub fn remove_section_label_group(doc: &mut CadDocument, group: Handle) -> Result<(), DxfError> {
     {
         let (_, _record, _refs, _, _, kind) = qualify(doc, group)?;
@@ -536,5 +548,110 @@ mod tests {
         assert_eq!((e.typed_handles()[at], e.typed_handles()[at + 1]), ((0, 4), (0, 5)));
         assert_eq!(record.labels[3].overrides.len(), 1);
         assert_eq!(record.labels[3].overrides[0].blocks[0].properties.len(), 1);
+    }
+
+    /// The capture drawing under `MINOFFSET_CAP_DIR`, opened.
+    fn ocap(name: &str) -> Option<crate::CadDocument> {
+        let dir = std::env::var_os("MINOFFSET_CAP_DIR").map(std::path::PathBuf::from)?;
+        Some(crate::io::dwg::DwgReader::from_file(dir.join(name)).unwrap().read().unwrap())
+    }
+
+    /// The dragged minor offset group of `doc`: the group whose record
+    /// stores exactly one label override, with the overridden label's
+    /// index and the drag position read from the stored block.
+    fn dragged_minor(doc: &crate::CadDocument) -> (Handle, usize, [f64; 3]) {
+        groups(doc, "AECC_SECTION_MINOR_OFFSET_LABEL_GROUP")
+            .iter()
+            .filter_map(|(h, _)| {
+                let (record, _, _) = entity(doc, *h).label_group_record_at()?;
+                let label = record.labels.iter().position(|l| !l.overrides.is_empty())?;
+                let LabelValue::Offset(position) = record.labels[label].overrides[0].blocks[0].properties[0].value else {
+                    return None;
+                };
+                Some((*h, label, position))
+            })
+            .next()
+            .expect("one dragged minor offset group")
+    }
+
+    /// The capture's minor offset drag: the setter applied to the
+    /// unchanged stage reproduces the application's after record — the
+    /// decoded records equal (the override block's words, bits, RC and
+    /// property included), the bit ranges equal, and both records
+    /// re-encode bit for bit, so the class bodies are bit for bit — the
+    /// references equal (the application's null anchor pair beside the
+    /// dragged label's slots), and nothing else changed: the four
+    /// classes' groups keep the unchanged stage's census. (The drag
+    /// position is read from the application's after record, not
+    /// restated here.)
+    #[test]
+    fn the_minor_offset_drag_setter_reproduces_the_captured_record() {
+        let Some(mut doc) = ocap("O0_offset_elev_0.dwg") else { return };
+        let Some(after) = ocap("O0_offset_elev_1.dwg") else { return };
+        let (target, label, position) = dragged_minor(&after);
+        let census: Vec<(&str, Vec<(u64, usize)>)> = [
+            "AECC_SECTION_OFFSET_LABEL_GROUP",
+            "AECC_SECTION_MINOR_OFFSET_LABEL_GROUP",
+            "AECC_SECTION_SEGMENT_LABEL_GROUP",
+            "AECC_SECTION_CORRIDOR_POINT_LABEL_GROUP",
+        ]
+        .iter()
+        .map(|dxf| (*dxf, groups(&doc, dxf).iter().map(|(h, n)| (h.value(), *n)).collect()))
+        .collect();
+        set_section_label_override(&mut doc, target, label, position).unwrap();
+        let edited = entity(&doc, target);
+        let want = entity(&after, target);
+        let (record, start, end) = edited.label_group_record_at().unwrap();
+        let (want_record, want_start, want_end) = want.label_group_record_at().unwrap();
+        assert_eq!(record, want_record, "the rewritten record equals the application's");
+        assert_eq!((start, end), (want_start, want_end), "the rewritten record's bit range equals the application's");
+        assert!(reencodes(&edited.raw_dwg_data.clone().unwrap_or_default(), &record, start, end));
+        assert!(reencodes(&want.raw_dwg_data.clone().unwrap_or_default(), &want_record, want_start, want_end));
+        assert_eq!(edited.typed_handles(), want.typed_handles(), "the rewritten references equal the application's");
+        let at = 5 + 2 * label + 1;
+        assert_eq!((edited.typed_handles()[at], edited.typed_handles()[at + 1]), ((0, 4), (0, 5)), "the null anchor pair");
+        for (dxf, before) in census {
+            let mut got: Vec<(u64, usize)> = groups(&doc, dxf).iter().map(|(h, n)| (h.value(), *n)).collect();
+            got.sort_unstable();
+            assert_eq!(got, before, "{dxf} keeps the unchanged stage's census");
+        }
+    }
+
+    /// The captured delete of a dragged minor offset label (the O0
+    /// pair's second save): the application removed the dragged minor
+    /// offset group AND the offset group its trailing hard reference
+    /// names — two records for the one user delete — and nothing else
+    /// changed. Asked for the pair (the minor group first, then the
+    /// offset group it names), the branch's group remover reproduces
+    /// the after file: both groups gone, every other group of the four
+    /// classes at the application's after state, and the surviving
+    /// groups' records equal to the application's.
+    #[test]
+    fn the_minor_offset_and_its_offset_group_delete_to_the_after_file() {
+        let Some(mut doc) = ocap("O0_offset_elev_1.dwg") else { return };
+        let Some(after) = ocap("O0_offset_elev_2.dwg") else { return };
+        let (minor, _, _) = dragged_minor(&doc);
+        let offset = Handle::new(entity(&doc, minor).typed_handles().last().unwrap().0);
+        remove_section_label_group(&mut doc, minor).unwrap();
+        remove_section_label_group(&mut doc, offset).unwrap();
+        for dxf in [
+            "AECC_SECTION_OFFSET_LABEL_GROUP",
+            "AECC_SECTION_MINOR_OFFSET_LABEL_GROUP",
+            "AECC_SECTION_SEGMENT_LABEL_GROUP",
+            "AECC_SECTION_CORRIDOR_POINT_LABEL_GROUP",
+        ] {
+            let mut got: Vec<(u64, usize)> = groups(&doc, dxf).iter().map(|(h, n)| (h.value(), *n)).collect();
+            let mut want: Vec<(u64, usize)> = groups(&after, dxf).iter().map(|(h, n)| (h.value(), *n)).collect();
+            got.sort_unstable();
+            want.sort_unstable();
+            assert_eq!(got, want, "{dxf} after the pair delete");
+            for (h, _) in groups(&doc, dxf) {
+                assert_eq!(
+                    entity(&doc, h).label_group_record_at().unwrap(),
+                    entity(&after, Handle::new(h.value())).label_group_record_at().unwrap(),
+                    "{dxf} {h}: the surviving record equals the application's"
+                );
+            }
+        }
     }
 }

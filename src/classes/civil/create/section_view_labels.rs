@@ -613,4 +613,78 @@ mod tests {
             }
         }
     }
+
+    /// The O5 capture's two at-birth offset elevation labels (the
+    /// application's offset-elevation-label command, two labels placed
+    /// in one command on one section view) carry the create writer's
+    /// exact form: the class, the eight reference slots (the view soft
+    /// and hard, the collector style hard, the label style hard, the
+    /// two zero slots and the null anchor pair) and a record that
+    /// decodes to what the writer builds from the label's own typed
+    /// fields — and the written form re-encodes bit for bit. #1305's
+    /// create form is this command's at-birth form.
+    #[test]
+    fn the_added_offset_elevation_labels_match_the_create_writer() {
+        let Some(dir) = std::env::var_os("MINOFFSET_CAP_DIR").map(std::path::PathBuf::from) else { return };
+        let mut doc = DwgReader::from_file(dir.join("O5_offsetelev_1.dwg")).unwrap().read().unwrap();
+        let added: Vec<(Handle, OffsetElevationLabel)> = doc
+            .entities()
+            .filter_map(|e| match e {
+                crate::entities::EntityType::Extended(x) => match &x.data {
+                    crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_OFFSET_ELEVATION_LABEL" => {
+                        Some((x.common.handle, a.offset_elevation_label().expect("the at-birth record decodes")))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(added.len(), 2, "the command added two labels");
+        for (handle, label) in added {
+            let refs = match doc.get_entity(handle) {
+                Some(crate::entities::EntityType::Extended(x)) => match &x.data {
+                    crate::entities::ExtendedEntityData::Arch(a) => a.typed_handles(),
+                    _ => panic!("not an arch entity"),
+                },
+                _ => panic!("missing"),
+            };
+            assert_eq!(refs.len(), 8, "the eight reference slots");
+            assert_eq!((refs[5], refs[6]), ((0, 4), (0, 5)), "the null anchor pair at birth");
+            // The writer's own form, written with the captured label's
+            // typed fields and the captured record's references.
+            let made = add_offset_elevation_label(
+                &mut doc,
+                Handle::new(refs[2].0),
+                Handle::new(refs[3].0),
+                Handle::new(refs[7].0),
+                None,
+                &label,
+            )
+            .unwrap();
+            let arch = |doc: &CadDocument, h: Handle| match doc.get_entity(h) {
+                Some(crate::entities::EntityType::Extended(x)) => match &x.data {
+                    crate::entities::ExtendedEntityData::Arch(a) => a.clone(),
+                    _ => panic!("not an arch entity"),
+                },
+                _ => panic!("missing"),
+            };
+            let (made_record, made_start, made_end) = arch(&doc, made).label_group_record_at().unwrap();
+            let captured = arch(&doc, handle);
+            let (cap_record, cap_start, cap_end) = captured.label_group_record_at().unwrap();
+            assert_eq!(made_record, cap_record, "the written record equals the application's at-birth record");
+            assert_eq!(arch(&doc, made).typed_handles(), captured.typed_handles(), "the references");
+            assert!(super::super::label_group_edit::reencodes(
+                &arch(&doc, made).raw_dwg_data.clone().unwrap_or_default(),
+                &made_record,
+                made_start,
+                made_end
+            ));
+            assert!(super::super::label_group_edit::reencodes(
+                &captured.raw_dwg_data.clone().unwrap_or_default(),
+                &cap_record,
+                cap_start,
+                cap_end
+            ));
+        }
+    }
 }
