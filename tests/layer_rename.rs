@@ -176,3 +176,41 @@ fn rename_layer_reaches_the_extended_data_of_an_attribute() {
     let record = &insert.attributes[0].common.extended_data.records()[0];
     assert!(matches!(&record.values[0], XDataValue::LayerName(name) if name == "B"));
 }
+
+#[test]
+fn renaming_many_at_once_matches_renaming_one_at_a_time() {
+    let build = || {
+        let mut document = CadDocument::new();
+        for name in ["A", "B", "C"] {
+            document.layers.add(Layer::new(name)).unwrap();
+            let mut line = Line::new();
+            line.common.layer = name.to_string();
+            document.add_entity(EntityType::Line(line)).unwrap();
+        }
+        document.header.current_layer_name = "B".into();
+        document
+    };
+    // a chain: A leaves its name free for B
+    let renames = [("A", "X"), ("B", "A"), ("C", "c")];
+    let mut one = build();
+    let singly: Vec<_> = renames
+        .iter()
+        .map(|(old, new)| one.rename_layer(old, new).unwrap())
+        .collect();
+    let mut all = build();
+    assert_eq!(all.rename_layers(&renames).unwrap(), singly);
+    let layers = |d: &CadDocument| d.entities().map(|e| e.common().layer.clone()).collect::<Vec<_>>();
+    assert_eq!(layers(&all), ["X", "A", "c"]);
+    assert_eq!(layers(&all), layers(&one));
+    assert_eq!(all.header.current_layer_name, "A");
+}
+
+#[test]
+fn a_refused_rename_in_a_batch_changes_nothing() {
+    let mut document = CadDocument::new();
+    document.layers.add(Layer::new("A")).unwrap();
+    document.layers.add(Layer::new("B")).unwrap();
+    let before = document.clone();
+    document.rename_layers(&[("A", "X"), ("B", "x")]).unwrap_err();
+    assert_eq!(document, before);
+}
