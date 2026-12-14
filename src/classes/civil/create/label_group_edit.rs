@@ -27,6 +27,13 @@
 //!   a freshly allocated object handle — churn outside the typed record
 //!   form, so the update writer's proof is at the record, the #1029
 //!   precedent;
+//! * a drag (a label's position override) adds the label's override
+//!   block with the position property (id 2, set 0xCC0, an Offset
+//!   value) — the same property form the section offset label group's
+//!   capture records — and the save anchors the dragged label with the
+//!   null pair, soft 0, hard 0, after its own slot (the bandcatchedit
+//!   capture: a dragged pipe network band label, whose record this
+//!   writer reproduces bit for bit);
 //! * a default dimension anchor option edit
 //!   (`DefaultDimensionAnchorOption`, Above → Below) changes the
 //!   settings' option word 1 → 2 and nothing else (stage S_S6); the
@@ -35,9 +42,15 @@
 //!   and S_S2 saved records equal to their bases), so the update writer
 //!   accepts no anchor value for these classes;
 //! * the group's deletion (the group's own `Erase`) removes the group's
-//!   record and nothing else (stages P_P1, S_S1 and S_S3: the file's
-//!   entity count falls by one, no other record changes, and the view's
-//!   band table keeps its row).
+//!   record and repairs the one entity that names the group back: the
+//!   bandcatchedit capture (a pipe network band group's erase) shows the
+//!   owner profile view's class-body reference to the group zeroed (soft
+//!   handle → soft 0, the record's body bits otherwise identical); where
+//!   nothing names the group back the removal changes no other record
+//!   (stages P_P1, S_S1 and S_S3: the file's entity count falls by one
+//!   and the view's band table keeps its row). A naming entity that does
+//!   not re-encode bit for bit is a named refusal, the update writer's
+//!   all-or-nothing rule.
 //!
 //! All six classes store the shared label-group grammar
 //! ([`super::super::labels::LabelGroupRecord`]) and the reference corpus
@@ -280,6 +293,19 @@ fn band_text_anchor(doc: &CadDocument, refs: &[(u64, u8)], kind: BandSectionLabe
     })
 }
 
+/// The captured drag form: exactly one property, id 2, set 0xCC0, an
+/// Offset value (the bandcatchedit capture: a dragged pipe network band
+/// label's save; the same property form the section offset label
+/// group's capture records — a drag stores the label's position
+/// override, not a text).
+fn is_drag(list: &[Vec<LabelOverrideProperty>]) -> bool {
+    match list {
+        [properties] => matches!(properties.as_slice(), [p]
+            if p.id == 2 && p.set == 0x0CC0 && matches!(p.value, LabelOverrideValue::Point(_))),
+        _ => false,
+    }
+}
+
 /// Rewrites an existing band or section view label group (`group`) with
 /// `update` — the application's edits of such a group: a label's text
 /// override or drag, and the default dimension anchor option. The
@@ -300,10 +326,14 @@ fn band_text_anchor(doc: &CadDocument, refs: &[(u64, u8)], kind: BandSectionLabe
 /// does not re-encode bit for bit; an update whose overrides do not
 /// match the record's label count; a band label group whose reference
 /// list is not the base form (a saved anchor pair already sits after a
-/// label's slot); an override without a text property (a drag — the
-/// application's anchor pair for one is not captured); a text override
-/// whose class carries no captured text-style anchor or whose anchor is
-/// not derivable (see [`band_text_anchor`]).
+/// label's slot); an override that is neither the captured text
+/// override nor the captured drag (one property, id 2, set 0xCC0, an
+/// Offset value — a drag's anchor pair is the captured null form, soft
+/// 0, hard 0, after the dragged label's own slot, the bandcatchedit
+/// capture); a drag on one of the two section view classes (their
+/// anchor form is not captured); a text override whose class carries no
+/// captured text-style anchor or whose anchor is not derivable (see
+/// [`band_text_anchor`]).
 pub fn set_band_section_label_group(doc: &mut CadDocument, group: Handle, update: &BandSectionLabelGroupUpdate) -> Result<(), DxfError> {
     let (common, mut record, refs, strings, dxf, kind) = {
         let Some(EntityType::Extended(x)) = doc.get_entity(group) else {
@@ -335,6 +365,25 @@ pub fn set_band_section_label_group(doc: &mut CadDocument, group: Handle, update
     }
     let is_band = kind != BandSectionLabelGroupKind::SectionDataBand && kind != BandSectionLabelGroupKind::SectionGradeBreak;
     let labels_count = record.labels.len();
+    // The band classes' base reference list: four head references and
+    // one slot per label (the captured data band's form) or two slots
+    // per label (the pipe network band's: the label's slot and its
+    // part's owner slot — the bandcatchedit capture's 4 + 2 x 11). A
+    // list of another length already carries saved anchor pairs and is
+    // refused by name.
+    let slots_per_label = if is_band && update.overrides.is_some() {
+        match refs.len().saturating_sub(4) {
+            n if n == labels_count => 1usize,
+            n if n == 2 * labels_count => 2,
+            _ => {
+                return Err(invalid(
+                    "the record's reference list is not a band label group's base form (a saved anchor pair already sits after a label's slot)",
+                ))
+            }
+        }
+    } else {
+        1
+    };
     if let Some(overrides) = &update.overrides {
         record.labels = record
             .labels
@@ -363,20 +412,28 @@ pub fn set_band_section_label_group(doc: &mut CadDocument, group: Handle, update
         .collect();
     if is_band {
         if let Some(overrides) = &update.overrides {
-            if refs.len() != 4 + labels_count {
-                return Err(invalid(
-                    "the record's reference list is not a band label group's base form (a saved anchor pair already sits after a label's slot)",
-                ));
-            }
-            let mut anchored: Vec<(usize, u64)> = Vec::new();
+            let mut anchored: Vec<(usize, Option<u64>)> = Vec::new();
             for (i, list) in overrides.iter().enumerate() {
-                let has_text = list.iter().flatten().any(|p| p.id == 0x2C);
                 if list.is_empty() {
                     continue;
                 }
+                if is_drag(list) {
+                    // The captured drag pair sits after the dragged
+                    // label's own slots (the pipe network band capture,
+                    // the two-slots-per-label form: label 5's slots at
+                    // 14/15, the null pair at 16/17).
+                    if slots_per_label != 2 {
+                        return Err(invalid(
+                            "the captured drag anchor pair is a two-slots-per-label form (the pipe network band's reference list); a drag on a one-slot band label group's label is not captured (the capture that would settle it: an application save of a dragged label of that class)",
+                        ));
+                    }
+                    anchored.push((6 + 2 * i, None));
+                    continue;
+                }
+                let has_text = list.iter().flatten().any(|p| p.id == 0x2C);
                 if !has_text {
                     return Err(invalid(
-                        "the update carries an override without a text property; the application's anchor pair for a dragged band label is not captured (the capture that would settle it: an application save of a dragged band label group's label)",
+                        "the update carries an override that is neither the captured text override nor the captured drag (the drag form: one property, id 2, set 0xCC0, an Offset value; the capture that would settle another form: an application save of a band label group's label carrying it)",
                     ));
                 }
                 if kind != BandSectionLabelGroupKind::ProfileDataBand {
@@ -384,12 +441,22 @@ pub fn set_band_section_label_group(doc: &mut CadDocument, group: Handle, update
                         "the group's class carries no captured text-style anchor (the capture that would settle it: an application save of a text-overridden label group of this class)",
                     ));
                 }
-                anchored.push((4 + i, band_text_anchor(doc, &refs, kind, group.value())?));
+                anchored.push((5 + i, Some(band_text_anchor(doc, &refs, kind, group.value())?)));
             }
             for (at, anchor) in anchored.into_iter().rev() {
-                new_refs.insert(at + 1, hard_pointer(anchor));
-                new_refs.insert(at + 1, soft_pointer(0));
+                new_refs.insert(at, hard_pointer(anchor.unwrap_or(0)));
+                new_refs.insert(at, soft_pointer(0));
             }
+        }
+    } else if let Some(overrides) = &update.overrides {
+        // The section view classes' drag anchor pair is not captured:
+        // the S_S5 stage shows a text override saved without a pair, a
+        // dragged label of either class was never saved by the
+        // application in a stage.
+        if overrides.iter().any(|list| !list.is_empty() && is_drag(list)) {
+            return Err(invalid(
+                "the section view label groups' drag anchor pair is not captured (the capture that would settle it: an application save of a dragged label of one of the two section classes)",
+            ));
         }
     }
     put_entity(doc, dxf, common, |w| {
@@ -414,6 +481,21 @@ pub fn set_band_section_label_group(doc: &mut CadDocument, group: Handle, update
 /// another class (the alignment and vertical-alignment label groups have
 /// their own writers); a record that is not one this crate reads or does
 /// not re-encode bit for bit.
+/// Whether two full Arch record encodings are equal below their trailing
+/// padding: the writer pads the final byte with zeros, the application's
+/// save with ones (the L4b capture: raw ends `2B FF`, the writer's
+/// re-encode `2B 80`), so the last byte is compared down to its last
+/// written bit only.
+fn same_record_bits(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let (last_a, last_b) = (a[a.len() - 1], b[b.len() - 1]);
+    let tz = last_a.trailing_zeros().min(7);
+    let mask: u8 = 0xFFu8 << tz;
+    a[..a.len() - 1] == b[..b.len() - 1] && (last_a & mask) == (last_b & mask)
+}
+
 pub fn remove_band_section_label_group(doc: &mut CadDocument, group: Handle) -> Result<(), DxfError> {
     {
         let Some(EntityType::Extended(x)) = doc.get_entity(group) else {
@@ -433,8 +515,80 @@ pub fn remove_band_section_label_group(doc: &mut CadDocument, group: Handle) -> 
             return Err(invalid("the label group's record does not re-encode bit for bit"));
         }
     }
+    // The application's deletion repairs the entity that names the group
+    // back: its class-body reference to the group is zeroed, kind kept
+    // (the bandcatchedit capture: the owner profile view's soft pointer
+    // 0x4964 reads soft 0, the record's body bits otherwise identical).
+    // Every naming entity qualifies first, all of it before anything is
+    // removed: the naming record must decode losslessly and re-encode bit
+    // for bit with the reference unmutated (the round-trip rule), and the
+    // repaired record is computed before the group is removed.
+    struct Repair {
+        owner: Handle,
+        data: crate::classes::arch::ArchEntityData,
+        raw: Vec<u8>,
+        handle_bits: i64,
+    }
+    let namers: Vec<(Handle, usize)> = doc
+        .entities()
+        .filter_map(|e| match e {
+            EntityType::Extended(x) if x.common.handle != group => match &x.data {
+                ExtendedEntityData::Arch(a) => {
+                    let slots: Vec<usize> = a
+                        .typed_handles()
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, (h, _))| *h == group.value())
+                        .map(|(i, _)| i)
+                        .collect();
+                    (!slots.is_empty()).then_some((x.common.handle, slots.len()))
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    let mut repairs = Vec::new();
+    if !namers.is_empty() {
+        let mut writer = crate::io::dwg::dwg_stream_writers::object_writer::DwgObjectWriter::new(doc)?;
+        for (owner, _) in namers {
+            let Some(EntityType::Extended(x)) = doc.get_entity(owner) else {
+                return Err(invalid("the label group's naming entity was not found"));
+            };
+            let ExtendedEntityData::Arch(a) = &x.data else {
+                return Err(invalid("the label group's naming entity is not a civil record"));
+            };
+            let common = &x.common;
+            let data = a.clone();
+            let (raw0, _) = writer.encode_architecture_entity_with_references(common, &data, |_| {})?;
+            if !same_record_bits(&raw0, a.raw_dwg_data.as_deref().unwrap_or(&Vec::new())) {
+                return Err(invalid("the label group's naming entity does not re-encode bit for bit"));
+            }
+            let (raw, handle_bits) =
+                writer.encode_architecture_entity_with_references(common, &data, |refs| {
+                    for r in refs.iter_mut() {
+                        if r.handle == group {
+                            r.handle = Handle::NULL;
+                        }
+                    }
+                })?;
+            repairs.push(Repair { owner, data, raw, handle_bits });
+        }
+    }
     if doc.remove_entity(group).is_none() {
         return Err(invalid("the label group was not found"));
+    }
+    for repair in repairs {
+        let Some(EntityType::Extended(x)) = doc.get_entity_mut(repair.owner) else {
+            continue;
+        };
+        let ExtendedEntityData::Arch(a) = &mut x.data else {
+            continue;
+        };
+        *a = repair.data;
+        a.raw_dwg_data = Some(repair.raw);
+        a.dwg_handle_bits = repair.handle_bits;
+        a.dwg_source_version = Some(crate::types::DxfVersion::AC1032);
     }
     Ok(())
 }
@@ -587,6 +741,124 @@ mod tests {
         assert_eq!(band_record.labels[0].overrides.len(), 1);
         let grade_record = entity(&back, grade_group).label_group_record_at().unwrap().0;
         assert_eq!(grade_record.settings.words.1, 2);
+    }
+
+    /// A crate-built pipe network band label group over the class's
+    /// captured reference form: four head references and two slots per
+    /// label (the bandcatchedit capture's base list).
+    fn pipe_band_stage() -> (CadDocument, Handle) {
+        use crate::classes::civil::{LabelGroupRecord, LabelGroupSettings, LabelNode};
+        use crate::entities::EntityCommon;
+        let mut doc = drawing();
+        let record = LabelGroupRecord {
+            tag: 0b01_0010,
+            tag_bits: None,
+            guid: [0; 16],
+            word: 0x00FF_FFFF,
+            bits: 0b010,
+            class_word: 0x1002_5F04,
+            labels: (0..3)
+                .map(|_| LabelGroupLabel {
+                    node: LabelNode { keys: vec![(0x0101_5013, crate::classes::civil::KeyValue::Long(1))], head: (0, 1, 0x14000), ids: Vec::new(), nested: Vec::new() },
+                    overrides: Vec::new(),
+                })
+                .collect(),
+            settings: LabelGroupSettings {
+                keys: vec![(0x0F00_B451, crate::classes::civil::KeyValue::None)],
+                words: (69, 1),
+                doubles: [0.0, 0.0, 1.0 / 12.0, 1.0 / 6.0],
+                stagger: 0,
+            },
+            residual: vec![0; 17],
+            residual_bits: 135,
+            close: false,
+        };
+        let common = EntityCommon { handle: Handle::new(0x9001), ..EntityCommon::default() };
+        let mut refs = vec![
+            super::super::support::soft_pointer(0),
+            super::super::support::soft_pointer(0),
+            super::super::support::soft_pointer(0x0C49),
+            super::super::support::soft_pointer(0),
+        ];
+        for _ in 0..3 {
+            refs.push(super::super::support::soft_pointer(0x3001));
+            refs.push(super::super::support::hard_pointer(0x3002));
+        }
+        let group = super::super::support::put_entity(
+            &mut doc,
+            "AECC_PIPENETWORKBAND_LABELGROUP",
+            common,
+            |w| super::super::super::labels::write_record(w, &record),
+            super::super::support::Body {
+                refs,
+                strings: vec!["AeccImpPipeNetworkBandLabeling".to_string(), String::new(), String::new(), String::new()],
+            },
+        )
+        .unwrap();
+        (doc, group)
+    }
+
+    /// A drag (the captured position-override form) on a pipe network
+    /// band label: the record carries the override block and the
+    /// reference list gains the captured null anchor pair (soft 0,
+    /// hard 0) after the dragged label's own slots; the other labels'
+    /// slots keep their places.
+    #[test]
+    fn a_drag_takes_the_captured_form_and_null_pair() {
+        let (mut doc, group) = pipe_band_stage();
+        let refs_before = entity(&doc, group).typed_handles();
+        let mut lists: Vec<Vec<Vec<LabelOverrideProperty>>> = vec![Vec::new(); 3];
+        lists[1] = vec![vec![LabelOverrideProperty { id: 2, set: 0x0CC0, value: LabelOverrideValue::Point([1.5, -2.25, 0.0]) }]];
+        let u = BandSectionLabelGroupUpdate { overrides: Some(lists), ..Default::default() };
+        set_band_section_label_group(&mut doc, group, &u).unwrap();
+        let e = entity(&doc, group);
+        let (record, _s, _e) = e.label_group_record_at().unwrap();
+        assert_eq!(record.labels.len(), 3);
+        assert_eq!(record.labels[1].overrides.len(), 1);
+        assert_eq!(record.labels[1].overrides[0].blocks[0].properties.len(), 1);
+        assert_eq!(record.labels[1].overrides[0].blocks[0].properties[0].id, 2);
+        assert_eq!(record.labels[0].overrides.len(), 0);
+        // The captured null pair after the dragged label's own slots
+        // (slots at 6/7 for label 1, the pair at 8/9).
+        let refs_after = e.typed_handles();
+        assert_eq!(refs_after.len(), refs_before.len() + 2);
+        assert_eq!((refs_after[6].0, refs_after[6].1), (refs_before[6].0, refs_before[6].1), "the dragged label's own slot pair");
+        assert_eq!((refs_after[7].0, refs_after[7].1), (refs_before[7].0, refs_before[7].1));
+        assert_eq!((refs_after[8].0, refs_after[8].1), (0, 4), "the null pair's soft 0");
+        assert_eq!((refs_after[9].0, refs_after[9].1), (0, 5), "the null pair's hard 0");
+        assert_eq!((refs_after[10].0, refs_after[10].1), (refs_before[8].0, refs_before[8].1), "the next label's slot pair");
+        // Through a file round trip.
+        let back = roundtrip(&doc, "band-drag");
+        let (record, _s, _e) = entity(&back, group).label_group_record_at().unwrap();
+        assert_eq!(record.labels[1].overrides.len(), 1);
+        assert_eq!(record.labels[0].overrides.len(), 0);
+    }
+
+    /// Overrides that are neither the captured text override nor the
+    /// captured drag are refused by name, so is a drag on one of the
+    /// two section view classes (their anchor form is not captured),
+    /// and so is a drag on a one-slot-per-label band record (the
+    /// captured drag anchor pair is the pipe network band's form).
+    #[test]
+    fn non_captured_override_forms_are_refused() {
+        let (mut doc, groups) = band_stage();
+        let n = entity(&doc, groups[0]).label_group_record_at().unwrap().0.labels.len();
+        let mut lists: Vec<Vec<Vec<LabelOverrideProperty>>> = vec![Vec::new(); n];
+        lists[0] = vec![vec![LabelOverrideProperty { id: 7, set: 0x0CC0, value: LabelOverrideValue::Double(1.0) }]];
+        let u = BandSectionLabelGroupUpdate { overrides: Some(lists), ..Default::default() };
+        assert!(matches!(set_band_section_label_group(&mut doc, groups[0], &u), Err(_)));
+        // A drag on the one-slot data band record.
+        let mut lists: Vec<Vec<Vec<LabelOverrideProperty>>> = vec![Vec::new(); n];
+        lists[0] = vec![vec![LabelOverrideProperty { id: 2, set: 0x0CC0, value: LabelOverrideValue::Point([1.0, 2.0, 0.0]) }]];
+        let u = BandSectionLabelGroupUpdate { overrides: Some(lists), ..Default::default() };
+        assert!(matches!(set_band_section_label_group(&mut doc, groups[0], &u), Err(_)));
+
+        let (mut doc, band_group, _grade_group) = section_stage();
+        let u = BandSectionLabelGroupUpdate {
+            overrides: Some(vec![vec![vec![LabelOverrideProperty { id: 2, set: 0x0CC0, value: LabelOverrideValue::Point([1.0, 2.0, 0.0]) }]]]),
+            ..Default::default()
+        };
+        assert!(matches!(set_band_section_label_group(&mut doc, band_group, &u), Err(_)));
     }
 
     /// A created group's removal leaves every other record: the record
