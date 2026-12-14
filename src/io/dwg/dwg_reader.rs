@@ -1923,52 +1923,6 @@ impl<R: Read + Seek> DwgReader<R> {
             recover_mtext_bg_roundtrip(&mut document);
         }
 
-        // 7. Preview / thumbnail image. Stored uncompressed at the raw file
-        //    offset in the header's preview seeker (all versions), wrapped in a
-        //    sentinel-bracketed container. Best-effort: a malformed or absent
-        //    preview simply leaves `document.preview` as `None`.
-        if info.preview_address > 0 {
-            let base = info.preview_address as u64;
-            if self.stream.seek(SeekFrom::Start(base)).is_ok() {
-                let mut head = [0u8; 20];
-                if self.stream.read_exact(&mut head).is_ok() {
-                    if let Some(overall) = crate::io::dwg::preview::overall_size(&head) {
-                        // Guard against a garbage size before allocating.
-                        if overall > 0 && overall < 64 * 1024 * 1024 {
-                            let total = crate::io::dwg::preview::container_len(overall);
-                            // Best-effort: an allocation failure leaves the preview empty.
-                            if let Ok(mut buf) = try_zeroed_vec(total, "DWG preview") {
-                                if self.stream.seek(SeekFrom::Start(base)).is_ok()
-                                    && self.stream.read_exact(&mut buf).is_ok()
-                                {
-                                    document.preview =
-                                        crate::io::dwg::preview::parse_preview(&buf, base);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Record the source path (Filename / FilePath fields) when opened from a
-        // file rather than a bare stream.
-        document.source_path = self.source_path.clone();
-        decode_field_xdata(&mut document);
-        decode_block_units_xdata(&mut document);
-        crate::objects::restore_visual_style_roundtrip(&mut document);
-        crate::objects::restore_table_style_roundtrip(&mut document);
-
-        // Document summary information (Author/Title/Subject/… → the
-        // Document-category dynamic-text fields).
-        if let Ok(buf) = self.get_section_buffer("AcDb:SummaryInfo", &info) {
-            let utf16 = crate::io::dwg::dwg_version::DwgVersion::from_dxf_version(dxf_version)
-                .map(|v| v.r2007_plus())
-                .unwrap_or(true);
-            let encoding = crate::io::dxf::code_page::encoding_from_dwg_code_page(info.code_page);
-            document.summary_info = parse_summary_info(&buf, utf16, encoding);
-        }
-
         // Transfer reader notifications to the document so callers can
         // inspect them via `document.notifications`.
         document
