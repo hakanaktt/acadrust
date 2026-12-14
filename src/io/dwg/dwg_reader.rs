@@ -3821,6 +3821,49 @@ fn system_page_checksum(header: [i32; 4], data: &[u8]) -> u32 {
 }
 
 #[cfg(test)]
+mod field_xdata_tests {
+    use crate::objects::{Field, ObjectType};
+    use crate::tables::{AppId, TableEntry};
+    use crate::{CadDocument, DwgReader, DwgWriter};
+
+    /// A field with one application's data that decodes and another's that does not (a value
+    /// type this reader does not know): the first must still be there after reading.
+    #[test]
+    fn extended_data_survives_beside_a_block_that_does_not_decode() {
+        let mut doc = CadDocument::new();
+        let mut apps = Vec::new();
+        for name in ["KNOWN", "OTHER"] {
+            let mut app = AppId::new(name);
+            let handle = doc.allocate_handle();
+            app.set_handle(handle);
+            doc.app_ids.add(app).unwrap();
+            apps.push(handle.value());
+        }
+        let handle = doc.allocate_handle();
+        let mut field = Field::default();
+        field.handle = handle;
+        let mut class = crate::classes::DxfClass::new("FIELD", "AcDbField");
+        class.proxy_flags = crate::classes::ProxyFlags(1152);
+        doc.classes.add_or_update(class);
+        // Listed in the root dictionary, so that it is written.
+        let root = doc.header.named_objects_dict_handle;
+        field.owner = root;
+        doc.objects.insert(handle, ObjectType::Field(Box::new(field)));
+        let Some(ObjectType::Dictionary(dictionary)) = doc.objects.get_mut(&root) else { panic!("no root dictionary") };
+        dictionary.add_entry("ACAD_TEST_FIELD", handle);
+        // 1070 (16 bit integer) = 7; then a code no value has.
+        doc.eed_by_handle.insert(handle, vec![(apps[0], vec![70, 7, 0]), (apps[1], vec![200, 1])]);
+
+        let bytes = DwgWriter::write_to_vec(&doc).unwrap();
+        let read = DwgReader::from_stream(std::io::Cursor::new(bytes)).read().unwrap();
+
+        let Some(ObjectType::Field(field)) = read.objects.get(&handle) else { panic!("the field was not read back") };
+        let names: Vec<&str> = field.xdata.records().iter().map(|r| r.application_name.as_str()).collect();
+        assert_eq!(names, ["KNOWN"]);
+    }
+}
+
+#[cfg(test)]
 mod dwg_reader_tests {
     use super::{acds_modeler_bodies, section_name_from_field};
 
