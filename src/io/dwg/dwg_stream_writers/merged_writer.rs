@@ -390,6 +390,20 @@ impl DwgMergedWriter {
         self.handle.write_handle_relative(reference_handle, handle);
     }
 
+    /// Write a handle reference in the form the record's own bytes used (see
+    /// [`DwgBitWriter::write_handle_with_form`]), recomputing the offset from
+    /// the record's current own handle and the resolved target.
+    pub fn write_handle_with_form(
+        &mut self,
+        ref_type: DwgReferenceType,
+        reference_handle: u64,
+        handle: u64,
+        form: crate::io::dwg::dwg_reference_type::HandleRefForm,
+    ) {
+        self.handle
+            .write_handle_with_form(ref_type, reference_handle, handle, form);
+    }
+
     /// Write a handle reference into the MAIN (data) stream, for objects that
     /// store some handle refs inline in the data section rather than the handle
     /// stream — e.g. the SORTENTSTABLE sort handles. Symmetric with the

@@ -25,6 +25,10 @@ pub(super) struct ArchitectureRecordBody {
     pub(super) payload: crate::objects::ProxyPayload,
     pub(super) text: crate::objects::ProxyPayload,
     pub(super) references: Vec<crate::objects::ProxyObjectReference>,
+    /// The form each reference's bytes used in the record the payload came
+    /// from, parallel to `references` (see
+    /// [`crate::io::dwg::dwg_reference_type::HandleRefForm`]).
+    pub(super) reference_forms: Vec<Option<crate::io::dwg::dwg_reference_type::HandleRefForm>>,
 }
 
 impl<'a> DwgObjectWriter<'a> {
@@ -33,7 +37,7 @@ impl<'a> DwgObjectWriter<'a> {
         version: crate::types::DxfVersion,
     ) -> crate::error::Result<ArchitectureRecordBody> {
         use crate::io::dwg::dwg_stream_readers::object_reader::{
-            entities::read_proxy_payload, DwgObjectReader,
+            entities::read_proxy_payload_formed, DwgObjectReader,
         };
 
         let raw = data.raw_dwg_data.as_deref().ok_or_else(|| {
@@ -46,14 +50,21 @@ impl<'a> DwgObjectWriter<'a> {
         let (type_code, mut reader) = objects.read_raw_record(raw, data.dwg_handle_bits)?;
         let common = objects.read_common_entity_data(&mut reader, type_code);
         reader.check_error()?;
-        let (payload, text, references) = read_proxy_payload(&mut reader, common.common.handle);
+        let (payload, text, references, reference_forms) =
+            read_proxy_payload_formed(&mut reader, common.common.handle);
         reader.check_error()?;
+        let reference_forms = if reference_forms.len() == references.len() {
+            reference_forms
+        } else {
+            Vec::new()
+        };
         Ok(ArchitectureRecordBody {
             type_code,
             has_ds_data: common.has_ds_data,
             payload,
             text,
             references,
+            reference_forms,
         })
     }
 
@@ -75,8 +86,14 @@ impl<'a> DwgObjectWriter<'a> {
         self.pending_has_ds_data = body.has_ds_data;
         self.entity_preamble(type_code, &entity.common);
         // The opaque class body is independent of the common entity header.
-        // Decode its handle stream so relative references survive a new handle.
-        self.write_registered_payload(&body.payload, &body.references);
+        // Decode its handle stream so relative references survive a new
+        // handle, in the form the record's own bytes used.
+        self.write_registered_payload_with_forms(
+            &body.payload,
+            &body.references,
+            &body.reference_forms,
+            entity.common.handle.value(),
+        );
         let text = body.text.data();
         for bit in 0..body.text.bit_count as usize {
             self.writer

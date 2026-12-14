@@ -740,6 +740,20 @@ impl DwgObjectReader {
         reader: &mut DwgMergedReader,
         type_code: i16,
     ) -> NonEntityCommonData {
+        self.read_common_non_entity_data_formed(reader, type_code).0
+    }
+
+    /// [`Self::read_common_non_entity_data`] with the form the record's own
+    /// bytes used for the owner reference (see
+    /// [`crate::io::dwg::dwg_reference_type::HandleRefForm`]). Reactors and
+    /// the extension dictionary carry no form: no captured stage shows them
+    /// in anything but the absolute form, and the writer keeps its present
+    /// choice for them.
+    pub fn read_common_non_entity_data_formed(
+        &self,
+        reader: &mut DwgMergedReader,
+        type_code: i16,
+    ) -> (NonEntityCommonData, Option<crate::io::dwg::dwg_reference_type::HandleRefForm>) {
         // Read common data (type + size + handle + xdata)
         let common = self.read_common_data(reader, type_code);
 
@@ -750,7 +764,7 @@ impl DwgObjectReader {
         }
 
         // Owner handle (soft pointer)
-        let owner_handle = reader.read_handle();
+        let (owner_handle, _, owner_form) = reader.read_typed_handle_formed();
 
         // Reactor count + handles
         let reactor_count = safe_count(reader.read_bit_long(), reader);
@@ -773,13 +787,16 @@ impl DwgObjectReader {
         // R2013+: binary data flag
         let has_ds_data = self.version.r2013_plus(self.dxf_version) && reader.read_bit();
 
-        NonEntityCommonData {
-            common,
-            owner_handle,
-            reactors,
-            xdictionary_handle,
-            has_ds_data,
-        }
+        (
+            NonEntityCommonData {
+                common,
+                owner_handle,
+                reactors,
+                xdictionary_handle,
+                has_ds_data,
+            },
+            owner_form,
+        )
     }
 
     /// Read extended data and return raw bytes per application.

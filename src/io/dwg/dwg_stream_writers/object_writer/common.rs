@@ -5,7 +5,7 @@
 //! preambles, extended-data emission, and handle-map registration.
 
 use crate::io::dwg::crc;
-use crate::io::dwg::dwg_reference_type::DwgReferenceType;
+use crate::io::dwg::dwg_reference_type::{DwgReferenceType, HandleRefForm};
 use crate::types::{Color, Handle, Transparency};
 
 use super::DwgObjectWriter;
@@ -760,6 +760,7 @@ impl<'a> DwgObjectWriter<'a> {
             false,
             None,
             false,
+            None,
         );
     }
 
@@ -786,6 +787,7 @@ impl<'a> DwgObjectWriter<'a> {
             false,
             None,
             true,
+            None,
         );
     }
 
@@ -808,10 +810,14 @@ impl<'a> DwgObjectWriter<'a> {
             false,
             None,
             false,
+            None,
         );
     }
 
     /// Write common fields that are fully represented by the typed object.
+    /// `owner_form` is the reference form the record's own bytes used for the
+    /// owner (see [`HandleRefForm`]); `None` keeps the crate's present
+    /// choice, the absolute soft pointer.
     pub(super) fn write_complete_non_entity_data(
         &mut self,
         type_code: i16,
@@ -821,6 +827,7 @@ impl<'a> DwgObjectWriter<'a> {
         xdictionary_handle: &Option<Handle>,
         extra_eed: Vec<(u64, Vec<u8>)>,
         has_ds_data: bool,
+        owner_form: Option<HandleRefForm>,
     ) {
         self.write_common_non_entity_data_eed_internal(
             type_code,
@@ -833,6 +840,7 @@ impl<'a> DwgObjectWriter<'a> {
             true,
             Some(has_ds_data),
             false,
+            owner_form,
         );
     }
 
@@ -848,6 +856,7 @@ impl<'a> DwgObjectWriter<'a> {
         complete_common: bool,
         has_ds_data_override: Option<bool>,
         replace_extra: bool,
+        owner_form: Option<HandleRefForm>,
     ) {
         // ── writeCommonData portion ──
 
@@ -935,6 +944,17 @@ impl<'a> DwgObjectWriter<'a> {
         if relative_owner && !effective_owner.is_null() {
             self.writer
                 .write_handle_relative(handle.value(), effective_owner.value());
+        } else if let Some(form) = owner_form.filter(|_| !effective_owner.is_null()) {
+            // The form the record's own bytes used for the owner: the same
+            // code, the offset recomputed from the current pair (an
+            // unchanged record re-encodes byte for byte; a remapped record
+            // handle keeps the owner pointing at the same target).
+            self.writer.write_handle_with_form(
+                DwgReferenceType::SoftPointer,
+                handle.value(),
+                effective_owner.value(),
+                form,
+            );
         } else {
             self.writer
                 .write_handle(DwgReferenceType::SoftPointer, effective_owner.value());

@@ -35,6 +35,24 @@ impl DwgReferenceType {
     }
 }
 
+/// The reference form one record's own bytes used for a handle reference:
+/// the header byte's code nibble and the stored payload byte count. The
+/// offset (or absolute) value is deliberately not carried — a writer
+/// recomputes it from the resolved target and the record's own handle, so
+/// a record written back unchanged reproduces the file's bytes and a
+/// record whose own handle changed keeps its references pointing at the
+/// same targets in the same code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct HandleRefForm {
+    /// The header byte's code nibble (0..=5 absolute, 6/8 the ±1 forms,
+    /// 0xA/0xC the ± offset forms).
+    pub code: u8,
+    /// The stored payload byte count (0 for the ±1 forms, which carry no
+    /// offset bytes).
+    pub byte_count: u8,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

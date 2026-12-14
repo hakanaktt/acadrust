@@ -3,8 +3,9 @@
 use super::DwgObjectWriter;
 use crate::classes::arch::ArchObject;
 use crate::entities::EntityCommon;
+use crate::io::dwg::dwg_reference_type::HandleRefForm;
 use crate::io::dwg::dwg_stream_readers::object_reader::{
-    entities::read_proxy_payload, DwgObjectReader,
+    entities::read_proxy_payload_formed, DwgObjectReader,
 };
 use crate::io::dwg::dwg_stream_writers::DwgMergedWriter;
 use crate::objects::{ProxyObjectReference, ProxyPayload};
@@ -17,6 +18,13 @@ struct ArchitectureObjectBody {
     payload: ProxyPayload,
     text: ProxyPayload,
     references: Vec<ProxyObjectReference>,
+    /// The form each reference's bytes used in the record the payload came
+    /// from, parallel to `references` (see [`HandleRefForm`]). An edit that
+    /// adds or removes references drops the forms: the crate's present
+    /// choice is kept for a reference with no carried form.
+    reference_forms: Vec<Option<HandleRefForm>>,
+    /// The form the record's own bytes used for the owner reference.
+    owner_form: Option<HandleRefForm>,
 }
 
 impl DwgObjectWriter<'_> {
@@ -32,10 +40,16 @@ impl DwgObjectWriter<'_> {
         })?;
         let objects = DwgObjectReader::new(Vec::new(), version, Default::default())?;
         let (type_code, mut reader) = objects.read_raw_record(raw, object.raw_dwg_handle_bits)?;
-        let common = objects.read_common_non_entity_data(&mut reader, type_code);
+        let (common, owner_form) = objects.read_common_non_entity_data_formed(&mut reader, type_code);
         reader.check_error()?;
-        let (payload, text, references) = read_proxy_payload(&mut reader, common.common.handle);
+        let (payload, text, references, reference_forms) =
+            read_proxy_payload_formed(&mut reader, common.common.handle);
         reader.check_error()?;
+        let reference_forms = if reference_forms.len() == references.len() {
+            reference_forms
+        } else {
+            Vec::new()
+        };
         Ok(ArchitectureObjectBody {
             type_code,
             has_ds_data: common.has_ds_data,
@@ -43,6 +57,8 @@ impl DwgObjectWriter<'_> {
             payload,
             text,
             references,
+            reference_forms,
+            owner_form,
         })
     }
 
@@ -70,8 +86,14 @@ impl DwgObjectWriter<'_> {
             &object.xdictionary_handle,
             source_eed,
             body.has_ds_data,
+            body.owner_form,
         );
-        self.write_registered_payload(&body.payload, &body.references);
+        self.write_registered_payload_with_forms(
+            &body.payload,
+            &body.references,
+            &body.reference_forms,
+            object.handle.value(),
+        );
         let text = body.text.data();
         for bit in 0..body.text.bit_count as usize {
             self.writer
@@ -141,6 +163,12 @@ impl DwgObjectWriter<'_> {
     ) -> crate::error::Result<(Vec<u8>, i64)> {
         let mut body = Self::architecture_record_body(data, self.dxf_version)?;
         mutate(&mut body.references);
+        // An edit that added or removed references drops the carried forms:
+        // the crate's present choice is kept for a reference with no
+        // carried form, and the forms stay aligned by index otherwise.
+        if body.reference_forms.len() != body.references.len() {
+            body.reference_forms.clear();
+        }
         let type_code = self.source_class_type_code(&data.dxf_name, body.type_code);
         self.pending_has_ds_data = body.has_ds_data;
         self.write_common_entity_data(
@@ -171,7 +199,12 @@ impl DwgObjectWriter<'_> {
             &common.edge_visual_style_handle,
         );
         // The opaque class body is independent of the common entity header.
-        self.write_registered_payload(&body.payload, &body.references);
+        self.write_registered_payload_with_forms(
+            &body.payload,
+            &body.references,
+            &body.reference_forms,
+            common.handle.value(),
+        );
         let text = body.text.data();
         for bit in 0..body.text.bit_count as usize {
             self.writer
@@ -213,5 +246,215 @@ impl DwgObjectWriter<'_> {
         self.writer.reset();
         self.pending_type_code = None;
         (raw, handle_bits)
+    }
+}
+
+#[cfg(test)]
+mod reference_form_tests {
+    use crate::document::CadDocument;
+    use crate::io::dwg::dwg_stream_readers::object_reader::{
+        entities::read_proxy_payload_formed, DwgObjectReader,
+    };
+    use crate::io::dwg::{DwgReader, DwgWriter};
+    use crate::objects::ObjectType;
+    use crate::types::DxfVersion;
+
+    /// The guarded application-saved capture stages, when the environment
+    /// points at their folder; the tests skip when it does not (no
+    /// captured bytes are committed).
+    fn cap_dir() -> Option<std::path::PathBuf> {
+        let dir = std::env::var_os("OWNERREF_CAP_DIR")?;
+        let dir = std::path::PathBuf::from(dir);
+        dir.is_dir().then_some(dir)
+    }
+
+    fn read_stage(path: &std::path::Path) -> CadDocument {
+        let mut doc = DwgReader::from_file(path).unwrap().read().unwrap();
+        doc.version = DxfVersion::AC1032;
+        doc
+    }
+
+    /// The Arch objects' raw record bytes and handle-stream bit lengths,
+    /// sorted by handle so the comparison is stable.
+    fn arch_object_records(doc: &CadDocument) -> Vec<(u64, String, Vec<u8>, i64)> {
+        let mut records: Vec<(u64, String, Vec<u8>, i64)> = doc
+            .objects
+            .iter()
+            .filter_map(|(handle, value)| match value {
+                ObjectType::Arch(a) if a.raw_dwg_data.is_some() => Some((
+                    handle.value(),
+                    a.dxf_name.clone(),
+                    a.raw_dwg_data.clone().unwrap(),
+                    a.raw_dwg_handle_bits,
+                )),
+                _ => None,
+            })
+            .collect();
+        records.sort_by_key(|entry| entry.0);
+        records
+    }
+
+    fn write_back(doc: &CadDocument, stage_index: usize) -> CadDocument {
+        let test = std::thread::current().name().unwrap_or("t").replace("::", "_");
+        let path = std::env::temp_dir().join(format!(
+            "ownerref_form_{}_{test}_{stage_index}.dwg",
+            std::process::id()
+        ));
+        DwgWriter::write_to_file(&path, doc).unwrap();
+        let back = read_stage(&path);
+        std::fs::remove_file(&path).unwrap();
+        back
+    }
+
+    /// Names the first differing byte and a small window around it, so the
+    /// failing chunk is in the test output on disk, not guessed from
+    /// memory. The record's final byte may lose 1-fill padding bits — the
+    /// application sets the bits between the handle stream's end and the
+    /// byte boundary and the re-encode leaves them 0 — which the written
+    /// file's byte must not ADD, only lose; that separate, known deviation
+    /// is not a reference-form one and is tolerated here exactly as the
+    /// lane that found the gap tolerates it. Any other difference is a
+    /// failure, returned as a description.
+    fn raw_mismatch(handle: u64, written: &[u8], written_bits: i64, captured: &[u8], captured_bits: i64) -> Option<String> {
+        if written == captured && written_bits == captured_bits {
+            return None;
+        }
+        if written_bits != captured_bits {
+            return Some(format!(
+                "record {handle:X}: the written handle-stream length {written_bits} differs from the captured stage's {captured_bits}"
+            ));
+        }
+        if written.len() != captured.len() {
+            return Some(format!(
+                "record {handle:X}: the written record length {} differs from the captured stage's {}",
+                written.len(),
+                captured.len()
+            ));
+        }
+        let differing: Vec<usize> = (0..written.len())
+            .filter(|&index| written[index] != captured[index])
+            .collect();
+        let lost_fill_only = differing.len() == 1
+            && differing[0] == written.len() - 1
+            && (written[differing[0]] & captured[differing[0]]) == written[differing[0]];
+        if lost_fill_only {
+            return None;
+        }
+        let first = differing[0];
+        let lo = first.saturating_sub(2);
+        let hi = (first + 6).min(written.len());
+        let hex = |slice: &[u8]| -> String { slice.iter().map(|byte| format!("{byte:02x}")).collect() };
+        Some(format!(
+            "record {handle:X}: the written record differs from the captured stage at byte {first} (bytes {lo}..{hi}: written {} vs captured {})",
+            hex(&written[lo..hi]),
+            hex(&captured[lo..hi])
+        ))
+    }
+
+    /// A record written back unchanged re-encodes byte for byte: every
+    /// reference keeps the form the file used. The application's saves keep
+    /// a relative owner reference (code 0xC) on records the crate's writer
+    /// used to re-encode in the absolute form (code 4), the same resolved
+    /// owner in different bytes. Skipped unless `OWNERREF_CAP_DIR` names
+    /// the guarded capture folder.
+    #[test]
+    fn a_written_back_record_keeps_its_reference_forms() {
+        let Some(dir) = cap_dir() else { return };
+        let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("dwg"))
+            .collect();
+        paths.sort();
+        let mut stages = 0;
+        let mut compared = 0;
+        let mut mismatches = Vec::new();
+        for path in paths {
+            let captured = read_stage(&path);
+            let records = arch_object_records(&captured);
+            if records.is_empty() {
+                continue;
+            }
+            stages += 1;
+            let back = write_back(&captured, stages);
+            let written = arch_object_records(&back);
+            let name = path.file_name().unwrap().to_string_lossy();
+            if written.len() != records.len() {
+                mismatches.push(format!(
+                    "{name}: the written file's Arch record count {} differs from the stage's {}",
+                    written.len(),
+                    records.len()
+                ));
+                continue;
+            }
+            for ((handle, _, raw, bits), (whandle, _, wraw, wbits)) in records.iter().zip(written.iter()) {
+                if handle != whandle {
+                    mismatches.push(format!("{name}: the written file's record set differs from the stage"));
+                    continue;
+                }
+                compared += 1;
+                if let Some(mismatch) = raw_mismatch(*handle, wraw, *wbits, raw, *bits) {
+                    mismatches.push(format!("{name}: {mismatch}"));
+                }
+            }
+        }
+        assert!(stages > 0, "no stage with Arch records found under {}", dir.display());
+        assert!(compared > 0, "no Arch record was compared across {stages} stages");
+        assert!(
+            mismatches.is_empty(),
+            "{} of {compared} written-back records differ from their captured stages (first {}):\n{}",
+            mismatches.len(),
+            mismatches.len().min(200),
+            mismatches.iter().take(200).cloned().collect::<Vec<_>>().join("\n")
+        );
+    }
+
+    /// The reference forms the stages carry, per record: the owner chunk's
+    /// code and payload width at the head of the handle stream, and how
+    /// many of the class body's references use a relative code. Diagnostic
+    /// for the lane's field map; runs only with `OWNERREF_CAP_DIR` set.
+    #[test]
+    #[ignore = "diagnostic: run with OWNERREF_CAP_DIR set to list the captured reference forms"]
+    fn list_the_captured_reference_forms() {
+        let Some(dir) = cap_dir() else { return };
+        let mut paths: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("dwg"))
+            .collect();
+        paths.sort();
+        for path in paths {
+            let doc = read_stage(&path);
+            let records = arch_object_records(&doc);
+            let name = path.file_name().unwrap().to_string_lossy();
+            for (handle, dxf_name, raw, handle_bits) in records {
+                let objects = match DwgObjectReader::new(Vec::new(), doc.version, Default::default()) {
+                    Ok(objects) => objects,
+                    Err(_) => continue,
+                };
+                let Ok((_, mut reader)) = objects.read_raw_record(&raw, handle_bits) else {
+                    continue;
+                };
+                let (common, owner_form) =
+                    objects.read_common_non_entity_data_formed(&mut reader, 0);
+                let Ok(_) = reader.check_error() else {
+                    continue;
+                };
+                let (_, _, references, forms) =
+                    read_proxy_payload_formed(&mut reader, common.common.handle);
+                let relative_body = forms.iter().filter(|form| matches!(form, Some(f) if matches!(f.code, 0x6 | 0x8 | 0xA | 0xC))).count();
+                let owner = match owner_form {
+                    Some(form) => format!("code {} bytes {}", form.code, form.byte_count),
+                    None => "uncarried".to_string(),
+                };
+                println!(
+                    "{name} {:X} {dxf_name} own={:X} owner_val={:X} owner[{owner}] bodyrefs={} relative_bodyrefs={relative_body}",
+                    handle,
+                    common.common.handle,
+                    common.owner_handle,
+                    references.len(),
+                );
+            }
+        }
     }
 }

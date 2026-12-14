@@ -6,7 +6,7 @@
 //!
 //! Based on the reference `DwgStreamWriterBase` and version-specific subclasses.
 
-use crate::io::dwg::dwg_reference_type::DwgReferenceType;
+use crate::io::dwg::dwg_reference_type::{DwgReferenceType, HandleRefForm};
 use crate::io::dwg::dwg_version::DwgVersion;
 use crate::types::Transparency;
 use crate::types::{Color, DxfVersion, Vector2, Vector3};
@@ -658,6 +658,83 @@ impl DwgBitWriter {
         let start = (8 - byte_count) as usize;
         for i in start..8 {
             self.write_byte(bytes[i]);
+        }
+    }
+
+    /// Write a handle reference in the form the record's own bytes used,
+    /// recomputing the offset (or payload width) from the record's current
+    /// own handle and the resolved target:
+    ///
+    /// - absolute codes (0..=5): the carried code and payload width; the
+    ///   width widens only if the value no longer fits it;
+    /// - the ±offset codes (0xA/0xC): the carried code with the offset
+    ///   recomputed from the current pair, in the carried width when it
+    ///   still fits;
+    /// - the ±1 codes (0x6/0x8): carried only while the pair still differs
+    ///   by exactly one in the code's direction; any other pair falls back
+    ///   to the absolute form (`ref_type`), the crate's present choice.
+    ///
+    /// An unchanged record therefore re-encodes byte for byte, and a record
+    /// whose own handle was remapped keeps its references pointing at the
+    /// same targets in the same code.
+    pub fn write_handle_with_form(
+        &mut self,
+        ref_type: DwgReferenceType,
+        reference_handle: u64,
+        handle: u64,
+        form: HandleRefForm,
+    ) {
+        match form.code {
+            0x6 | 0x8 => {
+                let matches_direction = if form.code == 0x6 {
+                    handle == reference_handle.wrapping_add(1)
+                } else {
+                    handle == reference_handle.wrapping_sub(1)
+                };
+                if matches_direction {
+                    self.write_byte(form.code << 4);
+                    return;
+                }
+                self.write_handle(ref_type, handle);
+            }
+            0xA | 0xC => {
+                let direction_ok = if form.code == 0xA {
+                    handle >= reference_handle
+                } else {
+                    handle <= reference_handle
+                };
+                if !direction_ok {
+                    // The carried code points one way across the base and
+                    // the pair now lies the other way: no offset in this
+                    // code expresses it, so the crate's present absolute
+                    // choice stands.
+                    self.write_handle(ref_type, handle);
+                    return;
+                }
+                let offset = if form.code == 0xA {
+                    handle - reference_handle
+                } else {
+                    reference_handle - handle
+                };
+                let minimal = handle_byte_count(offset);
+                let byte_count = form.byte_count.max(minimal).min(8);
+                self.write_byte((form.code << 4) | byte_count);
+                let bytes = offset.to_be_bytes();
+                let start = 8 - byte_count as usize;
+                for i in start..8 {
+                    self.write_byte(bytes[i]);
+                }
+            }
+            _ => {
+                let minimal = handle_byte_count(handle);
+                let byte_count = form.byte_count.max(minimal).min(8);
+                self.write_byte((form.code << 4) | byte_count);
+                let bytes = handle.to_be_bytes();
+                let start = 8 - byte_count as usize;
+                for i in start..8 {
+                    self.write_byte(bytes[i]);
+                }
+            }
         }
     }
 
@@ -1511,5 +1588,155 @@ mod tests {
         // After write_shift_value, bit_shift should be 0
         assert_eq!(w.bit_shift, 0);
         assert_eq!(w.last_byte, 0);
+    }
+
+    // ── Reference-form carry ──
+
+    use crate::io::dwg::dwg_reference_type::DwgReferenceType::SoftPointer;
+    use crate::io::dwg::dwg_stream_readers::bit_reader::DwgBitReader;
+
+    fn formed(code: u8, byte_count: u8) -> HandleRefForm {
+        HandleRefForm { code, byte_count }
+    }
+
+    /// Each carried form re-encodes to bytes that read back as the same
+    /// resolved handle and the same form. `reference_handle` is the
+    /// record's own handle: a code-0xC target lies below it (the capture's
+    /// witness `c2 07 bb`: record 13BF, owner 0C04, offset 7BB).
+    #[test]
+    fn formed_write_and_read_round_trip_the_header_byte() {
+        let cases = [
+            (formed(0x4, 1), 0x1234, 0x42, vec![0x41, 0x42]),
+            (formed(0x4, 1), 0x1000, 0x1234, vec![0x42, 0x12, 0x34]),
+            (formed(0x4, 2), 0x1000, 0x1234, vec![0x42, 0x12, 0x34]),
+            (formed(0xC, 2), 0x13BF, 0x0C04, vec![0xC2, 0x07, 0xBB]),
+            (formed(0xC, 1), 0x0C10, 0x0C09, vec![0xC1, 0x07]),
+            (formed(0x8, 0), 0x42, 0x41, vec![0x80]),
+            (formed(0x6, 0), 0x42, 0x43, vec![0x60]),
+            (formed(0xA, 2), 0x0C04, 0x13BF, vec![0xA2, 0x07, 0xBB]),
+        ];
+        for (form, base, target, expected) in cases {
+            let mut w = writer();
+            w.write_handle_with_form(SoftPointer, base, target, form);
+            assert_eq!(
+                w.buffer, expected,
+                "code {:#X} bytes {}: unexpected bytes",
+                form.code, form.byte_count
+            );
+            let mut r = DwgBitReader::new(w.buffer.clone(), DwgVersion::AC18, DxfVersion::AC1018);
+            let mut ref_type = SoftPointer;
+            let (handle, back) = r.read_handle_reference_formed(base, &mut ref_type);
+            assert_eq!(handle, target, "code {:#X}: resolved handle differs", form.code);
+            // The form read back is the one the written header byte carries
+            // (a widened width is part of the bytes, not of the carried wish).
+            let stored = formed(expected[0] >> 4, expected[0] & 0x0F);
+            assert_eq!(back, Some(stored), "code {:#X}: carried form differs", form.code);
+        }
+    }
+
+    /// An unchanged record that already uses the canonical absolute form
+    /// re-encodes to exactly the bytes the pre-form writer emits.
+    #[test]
+    fn formed_absolute_write_matches_the_absolute_writer() {
+        for handle in [0x05u64, 0xFF, 0x1234, 0xABCDEF] {
+            let mut plain = writer();
+            plain.write_handle(SoftPointer, handle);
+            let mut carried = writer();
+            carried.write_handle_with_form(
+                SoftPointer,
+                0x0C04,
+                handle,
+                formed(0x4, crate::io::dwg::dwg_stream_writers::bit_writer::handle_byte_count(handle)),
+            );
+            assert_eq!(
+                carried.buffer, plain.buffer,
+                "handle {handle:X}: the carried absolute form re-encodes differently"
+            );
+        }
+    }
+
+    /// An unchanged record that already uses a canonical relative form
+    /// re-encodes to exactly the bytes the pre-form writer emits: recover
+    /// the form from the relative writer's own output and re-emit it.
+    #[test]
+    fn formed_relative_write_matches_the_relative_writer() {
+        let pairs = [
+            (0x0C04u64, 0x13BFu64),
+            (0x42, 0x41),
+            (0x42, 0x43),
+            (0x1000, 0x1080),
+        ];
+        for (base, target) in pairs {
+            let mut plain = writer();
+            plain.write_handle_relative(base, target);
+            let mut r =
+                DwgBitReader::new(plain.buffer.clone(), DwgVersion::AC18, DxfVersion::AC1018);
+            let mut ref_type = SoftPointer;
+            let (handle, Some(form)) = r.read_handle_reference_formed(base, &mut ref_type) else {
+                panic!("relative bytes carried no form for base {base:X}");
+            };
+            assert_eq!(handle, target);
+            let mut carried = writer();
+            carried.write_handle_with_form(SoftPointer, base, target, form);
+            assert_eq!(
+                carried.buffer, plain.buffer,
+                "base {base:X}: the carried relative form re-encodes differently"
+            );
+        }
+    }
+
+    /// A record whose own handle was remapped keeps its code and recomputes
+    /// the offset; a grown offset widens the payload minimally.
+    #[test]
+    fn remapped_base_keeps_the_code_and_recomputes_the_offset() {
+        let mut w = writer();
+        w.write_handle_with_form(SoftPointer, 0x13BF, 0x0C04, formed(0xC, 2));
+        assert_eq!(w.buffer, vec![0xC2, 0x07, 0xBB], "the capture's witness bytes");
+
+        let mut w = writer();
+        w.write_handle_with_form(SoftPointer, 0x13C0, 0x0C04, formed(0xC, 2));
+        assert_eq!(w.buffer, vec![0xC2, 0x07, 0xBC], "same width, recomputed offset");
+        let mut r = DwgBitReader::new(w.buffer.clone(), DwgVersion::AC18, DxfVersion::AC1018);
+        let mut ref_type = SoftPointer;
+        assert_eq!(
+            r.read_handle_reference_formed(0x13C0, &mut ref_type).0,
+            0x0C04,
+            "the remapped record still resolves to the same owner"
+        );
+
+        let mut w = writer();
+        w.write_handle_with_form(SoftPointer, 0x1400, 0x0C00, formed(0xC, 1));
+        assert_eq!(w.buffer, vec![0xC2, 0x08, 0x00], "offset no longer fits: widened");
+    }
+
+    /// A ±1 form whose pair no longer differs by one falls back to the
+    /// absolute form; likewise a relative code whose pair crossed the base.
+    #[test]
+    fn stale_shortcut_forms_fall_back_to_absolute() {
+        let mut w = writer();
+        w.write_handle_with_form(SoftPointer, 0x42, 0x47, formed(0x6, 0));
+        assert_eq!(w.buffer, vec![0x41, 0x47]);
+
+        let mut w = writer();
+        w.write_handle_with_form(SoftPointer, 0x42, 0x40, formed(0x8, 0));
+        assert_eq!(w.buffer, vec![0x41, 0x40]);
+
+        let mut w = writer();
+        w.write_handle_with_form(SoftPointer, 0x0C04, 0x0C10, formed(0xC, 1));
+        assert_eq!(w.buffer, vec![0x42, 0x0C, 0x10]);
+    }
+
+    /// The carried payload width survives even where a smaller width would
+    /// have been minimal: the file's chosen form is preserved.
+    #[test]
+    fn carried_width_is_kept_when_a_smaller_one_would_do() {
+        let mut w = writer();
+        w.write_handle_with_form(SoftPointer, 0x0C09, 0x0C04, formed(0xC, 2));
+        assert_eq!(w.buffer, vec![0xC2, 0x00, 0x05]);
+        let mut r = DwgBitReader::new(w.buffer.clone(), DwgVersion::AC18, DxfVersion::AC1018);
+        let mut ref_type = SoftPointer;
+        let (handle, back) = r.read_handle_reference_formed(0x0C09, &mut ref_type);
+        assert_eq!(handle, 0x0C04);
+        assert_eq!(back, Some(formed(0xC, 2)));
     }
 }
