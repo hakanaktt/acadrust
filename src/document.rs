@@ -1522,6 +1522,12 @@ pub struct CadDocument {
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) dwg_data_store_handles: HashSet<Handle>,
 
+    /// The site container edges (container handle, edge id) the civil
+    /// writers added in this session: the others came with the file,
+    /// which the application marks once another member joins.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) civil_session_edges: HashSet<(u64, i32)>,
+
     /// Section-view style (`AcDbSectionViewStyle`) display fields, decoded from
     /// the DWG for rendering section marks (arrow size, label height, …). A file
     /// normally has one; the first decoded is kept. `None` for new/DXF documents
@@ -1702,6 +1708,7 @@ impl CadDocument {
             raw_record_owners: SeededMap::default(),
             raw_acds_fingerprint: Vec::new(),
             dwg_data_store_handles: HashSet::new(),
+            civil_session_edges: HashSet::new(),
             section_view_style: None,
             view_rep_refs: std::collections::HashMap::new(),
             section_view_reps: Vec::new(),
