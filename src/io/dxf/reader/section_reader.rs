@@ -12997,6 +12997,7 @@ impl<'a> SectionReader<'a> {
             has_end_width: bool,
             bulge: f64,
             tangent: f64,
+            id: i32,
             handle: u64,
             layer: String,
         }
@@ -13030,6 +13031,7 @@ impl<'a> SectionReader<'a> {
                     let mut has_ew = false;
                     let mut bulge = 0.0f64;
                     let mut tangent = 0.0f64;
+                    let mut id = 0i32;
                     let mut vi1: i16 = 0;
                     let mut vi2: i16 = 0;
                     let mut vi3: i16 = 0;
@@ -13123,6 +13125,11 @@ impl<'a> SectionReader<'a> {
                                     vi4 = v;
                                 }
                             }
+                            91 => {
+                                if let Some(v) = vpair.as_i32() {
+                                    id = v;
+                                }
+                            }
                             _ => {}
                         }
                     }
@@ -13164,6 +13171,7 @@ impl<'a> SectionReader<'a> {
                             has_end_width: has_ew,
                             bulge,
                             tangent,
+                            id,
                             handle: vhandle,
                             layer: vlayer.clone(),
                         });
@@ -13348,6 +13356,7 @@ impl<'a> SectionReader<'a> {
                     };
                     v.bulge = rv.bulge;
                     v.curve_tangent = rv.tangent;
+                    v.id = rv.id;
                     v.handle = Handle::new(rv.handle);
                     v
                 })
