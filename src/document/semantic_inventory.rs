@@ -183,6 +183,7 @@ impl<'a> SemanticInventoryV1<'a> {
             notifications: _,
             entities,
             entity_index: _,
+            last_owner: _,
             objects,
             block_visibility_params: _,
             context_scales: _,

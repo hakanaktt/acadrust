@@ -89,6 +89,7 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
         notifications: _,
         entities: _,
         entity_index: _,
+        last_owner: _,
         objects: _,
         block_visibility_params: _,
         context_scales: _,
