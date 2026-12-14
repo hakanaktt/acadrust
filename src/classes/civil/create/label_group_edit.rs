@@ -156,6 +156,12 @@ pub struct BandSectionLabelGroupUpdate {
     /// The labels' overrides, in the record's stored order: override →
     /// blocks → properties. `None` carries the record's own overrides.
     pub overrides: Option<Vec<Vec<Vec<LabelOverrideProperty>>>>,
+    /// The group's label style: `None` carries the record's own hard
+    /// style reference. `Some` restates it — the captured edit: the
+    /// group's collector-style reference (slot 3) moves to another
+    /// collector style, the style records themselves stay byte-identical
+    /// — the svgrade stages' restyle form.
+    pub style: Option<Handle>,
 }
 
 /// The record's bits re-encode from `record` exactly (the writers'
@@ -362,7 +368,15 @@ pub fn set_band_section_label_group(doc: &mut CadDocument, group: Handle, update
     if let Some(option) = update.settings.anchor_option {
         record.settings.words.1 = option;
     }
+    if let Some(style) = update.style {
+        if !is_collector(doc, style.value()) {
+            return Err(invalid(
+                "the update's style is not an AECC_LABEL_COLLECTOR_STYLE — only the collector style restyle is one this crate's captures prove",
+            ));
+        }
+    }
     let is_band = kind != BandSectionLabelGroupKind::SectionDataBand && kind != BandSectionLabelGroupKind::SectionGradeBreak;
+    let is_gradebreak = kind == BandSectionLabelGroupKind::SectionGradeBreak;
     let labels_count = record.labels.len();
     // The band classes' base reference list: four head references and
     // one slot per label (the captured data band's form) or two slots
@@ -380,6 +394,17 @@ pub fn set_band_section_label_group(doc: &mut CadDocument, group: Handle, update
                 ))
             }
         }
+    } else if is_gradebreak && update.overrides.is_some() {
+        // The section grade-break groups' base form: the head of four,
+        // two slots per label and the closing view (the svgrade stages'
+        // created 13-ref form) — a list of another length already
+        // carries saved anchor pairs and is refused by name.
+        if refs.len() != 5 + 2 * labels_count {
+            return Err(invalid(
+                "the record's reference list is not a section grade-break label group's base form (a saved anchor pair already sits after a label's slots)",
+            ));
+        }
+        2
     } else {
         1
     };
@@ -409,6 +434,13 @@ pub fn set_band_section_label_group(doc: &mut CadDocument, group: Handle, update
         .iter()
         .map(|r| if r.1 == 5 { hard_pointer(r.0) } else { soft_pointer(r.0) })
         .collect();
+    // The restyle: the group's hard style reference (slot 3) moves to
+    // the update's collector style; the captured form changes that slot
+    // alone (the svgrade stages' restyle of a section grade-break
+    // group).
+    if let Some(style) = update.style {
+        new_refs[3] = hard_pointer(style.value());
+    }
     if is_band {
         if let Some(overrides) = &update.overrides {
             let mut anchored: Vec<(usize, Option<u64>)> = Vec::new();
@@ -448,14 +480,24 @@ pub fn set_band_section_label_group(doc: &mut CadDocument, group: Handle, update
             }
         }
     } else if let Some(overrides) = &update.overrides {
-        // The section view classes' drag anchor pair is not captured:
-        // the S_S5 stage shows a text override saved without a pair, a
-        // dragged label of either class was never saved by the
-        // application in a stage.
-        if overrides.iter().any(|list| !list.is_empty() && is_drag(list)) {
-            return Err(invalid(
-                "the section view label groups' drag anchor pair is not captured (the capture that would settle it: an application save of a dragged label of one of the two section classes)",
-            ));
+        // The section view classes' text override is saved without an
+        // anchor pair (the S_S5 stage). The svgrade capture adds the
+        // drag's pair for the grade-break groups: the null form after
+        // the dragged label's own slots, the closing view shifting back
+        // (the svgrade P2 stage's dragged 4-label group — the pair at
+        // 4 + 2i + 2, the same insertion the two-slots-per-label bands
+        // take).
+        for (i, list) in overrides.iter().enumerate() {
+            if list.is_empty() || !is_drag(list) {
+                continue;
+            }
+            if !is_gradebreak {
+                return Err(invalid(
+                    "the section view label groups' drag anchor pair is not captured for this class (the capture that would settle it: an application save of a dragged label of one of the other section classes)",
+                ));
+            }
+            new_refs.insert(6 + 2 * i, hard_pointer(0));
+            new_refs.insert(6 + 2 * i, soft_pointer(0));
         }
     }
     put_entity(doc, dxf, common, |w| {
@@ -717,6 +759,7 @@ mod tests {
         let u = BandSectionLabelGroupUpdate {
             settings: LabelGroupSettingsEdit { anchor_option: Some(2) },
             overrides: Some(lists),
+            style: None,
         };
         set_band_section_label_group(&mut doc, groups[0], &u).unwrap();
         let back = roundtrip(&doc, "band-edits");
@@ -735,9 +778,10 @@ mod tests {
         let u = BandSectionLabelGroupUpdate {
             settings: LabelGroupSettingsEdit { anchor_option: Some(2) },
             overrides: Some(vec![vec![text_override()]]),
+            style: None,
         };
         set_band_section_label_group(&mut doc, band_group, &u).unwrap();
-        let u = BandSectionLabelGroupUpdate { settings: LabelGroupSettingsEdit { anchor_option: Some(2) }, overrides: None };
+        let u = BandSectionLabelGroupUpdate { settings: LabelGroupSettingsEdit { anchor_option: Some(2) }, overrides: None, style: None };
         set_band_section_label_group(&mut doc, grade_group, &u).unwrap();
         let back = roundtrip(&doc, "section-edits");
         let band_record = entity(&back, band_group).label_group_record_at().unwrap().0;
@@ -920,7 +964,7 @@ mod tests {
             },
             _ => panic!("missing"),
         }
-        let u = BandSectionLabelGroupUpdate { settings: LabelGroupSettingsEdit { anchor_option: Some(2) }, overrides: None };
+        let u = BandSectionLabelGroupUpdate { settings: LabelGroupSettingsEdit { anchor_option: Some(2) }, overrides: None, style: None };
         assert!(matches!(set_band_section_label_group(&mut doc, groups[0], &u), Err(_)));
         assert!(matches!(remove_band_section_label_group(&mut doc, groups[0]), Err(_)));
     }
@@ -1014,10 +1058,97 @@ mod tests {
         // (4) the anchor option edit: the settings' option word.
         let mut doc = open("S_S0.dwg");
         let h = handle_of(&doc, 0x1E9E);
-        set_band_section_label_group(&mut doc, h, &BandSectionLabelGroupUpdate { settings: LabelGroupSettingsEdit { anchor_option: Some(2) }, overrides: None }).unwrap();
+        set_band_section_label_group(&mut doc, h, &BandSectionLabelGroupUpdate { settings: LabelGroupSettingsEdit { anchor_option: Some(2) }, overrides: None, style: None }).unwrap();
         let got = group(&doc, 0x1E9E).label_group_record_at().unwrap().0;
         let want = group(&open("S_S6.dwg"), 0x1E9E).label_group_record_at().unwrap().0;
         assert_eq!(got, want, "S_S6: the anchor option's record");
+    }
+
+    /// The svgrade captures (the `userclicks5` stages, gated by
+    /// `SVGRADE_CAP_DIR`): the restyle and the drag reproduce the
+    /// application's P2 edits record for record and reference for
+    /// reference, the removals reproduce the application's P3 and P4
+    /// entity sets, and a style that is not a collector style is
+    /// refused by name.
+    #[test]
+    fn the_svgrade_stages_edit_and_remove_like_the_application() {
+        let Some(dir) = std::env::var_os("SVGRADE_CAP_DIR").map(std::path::PathBuf::from) else { return };
+        let open = |name: &str| DwgReader::from_file(dir.join(name)).unwrap().read().unwrap();
+        let group = |doc: &CadDocument, handle: u64| {
+            doc.entities()
+                .find_map(|e| match e {
+                    EntityType::Extended(x) if x.common.handle.value() == handle => match &x.data {
+                        ExtendedEntityData::Arch(a) => Some(a.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .unwrap()
+        };
+        // (1) the restyle: P1's 0x27EA's collector style 0x925 moves to
+        // 0x7CF — the captured form changes that slot alone.
+        let mut doc = open("P1_svgrade_1.dwg");
+        set_band_section_label_group(&mut doc, Handle::new(0x27EA), &BandSectionLabelGroupUpdate { style: Some(Handle::new(0x7CF)), ..Default::default() }).unwrap();
+        let p2 = open("P2_svgrade_2.dwg");
+        assert_eq!(
+            group(&doc, 0x27EA).label_group_record_at().unwrap().0,
+            group(&p2, 0x27EA).label_group_record_at().unwrap().0,
+            "P2: the restyle's record"
+        );
+        assert_eq!(group(&doc, 0x27EA).typed_handles(), group(&p2, 0x27EA).typed_handles(), "P2: the restyle's references");
+        // A style that is not a collector style is refused by name (the
+        // section — an entity, not a style object).
+        assert!(matches!(
+            set_band_section_label_group(&mut doc, Handle::new(0x27EA), &BandSectionLabelGroupUpdate { style: Some(Handle::new(0x1C9F)), ..Default::default() }),
+            Err(_)
+        ));
+        // (2) the drag: P1's 0x27ED, its fourth label dragged by the
+        // captured offset — the override block and the anchor pair
+        // (soft 0, hard 0) after the label's slots, the closing view
+        // shifting back (P2's captured form).
+        let mut doc = open("P1_svgrade_1.dwg");
+        let drag = vec![LabelOverrideProperty {
+            id: 0x02,
+            set: 0x0CC0,
+            value: LabelOverrideValue::Point([16.51622249547472, 30.798094410439262, 0.0]),
+        }];
+        set_band_section_label_group(&mut doc, Handle::new(0x27ED), &BandSectionLabelGroupUpdate { overrides: Some(vec![Vec::new(), Vec::new(), Vec::new(), vec![drag]]), ..Default::default() }).unwrap();
+        assert_eq!(
+            group(&doc, 0x27ED).label_group_record_at().unwrap().0,
+            group(&p2, 0x27ED).label_group_record_at().unwrap().0,
+            "P2: the drag's record"
+        );
+        assert_eq!(group(&doc, 0x27ED).typed_handles(), group(&p2, 0x27ED).typed_handles(), "P2: the drag's references");
+        // (3) the removals: P2 minus the dragged group is P3, the
+        // restyled group gone is P4.
+        let mut doc = open("P2_svgrade_2.dwg");
+        let grade_handles = |doc: &CadDocument| {
+            let mut hs: Vec<u64> = doc
+                .entities()
+                .filter_map(|e| match e {
+                    EntityType::Extended(x) => match &x.data {
+                        ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_SECTION_GRADEBREAK_LABEL_GROUP" => Some(x.common.handle.value()),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect();
+            hs.sort_unstable();
+            hs
+        };
+        remove_band_section_label_group(&mut doc, Handle::new(0x27ED)).unwrap();
+        let p3 = open("P3_svgrade_3.dwg");
+        assert_eq!(grade_handles(&doc), grade_handles(&p3), "P3: the removal's entity set");
+        for h in grade_handles(&doc) {
+            assert_eq!(
+                group(&doc, h).label_group_record_at().unwrap().0,
+                group(&p3, h).label_group_record_at().unwrap().0,
+                "P3 {h:#x}: the surviving record"
+            );
+        }
+        remove_band_section_label_group(&mut doc, Handle::new(0x27EA)).unwrap();
+        let p4 = open("P4_svgrade_4.dwg");
+        assert_eq!(grade_handles(&doc), grade_handles(&p4), "P4: the removal's entity set");
     }
 }
 
