@@ -629,8 +629,7 @@ pub(super) fn write_container(doc: &mut CadDocument, handle: Handle, site: Handl
 /// (`arrangement::drawn_rings`), not re-derived from the members, which
 /// would split every crossing into cells.
 #[expect(clippy::too_many_arguments, reason = "one argument per field of the record it writes")]
-pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, site: Handle, members: &[Member], parcels: &[u64], style: u64, next: NextIds, arrangement: Arrangement) -> Result<Arrangement, DxfError> {
-    let mut arrangement = arrangement;
+pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, site: Handle, members: &[Member], parcels: &[u64], style: u64, next: NextIds, mut arrangement: Arrangement) -> Result<Arrangement, DxfError> {
     next.number_faces(&mut arrangement);
     // The ids of the arrangement's nodes and the keys of the members'
     // elevation points: those the container gave them, the rest the next
