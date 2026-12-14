@@ -14,8 +14,7 @@ fn polyline(document: &CadDocument) -> &Polyline2D {
         .expect("classic POLYLINE must retain its form")
 }
 
-#[test]
-fn classic_polyline_dwg_to_dxf_retains_vertex_ids() {
+fn assert_dwg_to_dxf_ids(binary: bool) {
     let expected = vec![17, 0, 23, 31];
     let mut source = CadDocument::with_version(DxfVersion::AC1032);
     let mut value = Polyline2D::new();
@@ -40,7 +39,12 @@ fn classic_polyline_dwg_to_dxf_retains_vertex_ids() {
         .vertices
         .iter()
         .all(|v| !v.handle.is_null()));
-    let dxf = DxfWriter::new(&from_dwg).write_to_vec().unwrap();
+    let writer = if binary {
+        DxfWriter::new_binary(&from_dwg)
+    } else {
+        DxfWriter::new(&from_dwg)
+    };
+    let dxf = writer.write_to_vec().unwrap();
     let from_dxf = DxfReader::from_reader(Cursor::new(dxf))
         .unwrap()
         .read()
@@ -53,5 +57,135 @@ fn classic_polyline_dwg_to_dxf_retains_vertex_ids() {
             .collect::<Vec<_>>(),
         expected,
         "classic VERTEX IDs must survive modern DXF readback"
+    );
+}
+
+#[test]
+fn classic_polyline_dwg_to_dxf_retains_vertex_ids() {
+    assert_dwg_to_dxf_ids(false);
+}
+
+#[test]
+fn classic_polyline_dwg_to_binary_dxf_retains_vertex_ids() {
+    assert_dwg_to_dxf_ids(true);
+}
+
+#[test]
+fn classic_vertex_reader_accepts_explicit_and_absent_identifiers() {
+    // Hand-authored input isolates group 91 parsing from acadrust's writer.
+    let dxf = "0
+SECTION
+2
+HEADER
+9
+$ACADVER
+1
+AC1032
+0
+ENDSEC
+0
+SECTION
+2
+ENTITIES
+0
+POLYLINE
+5
+20
+100
+AcDbEntity
+8
+0
+100
+AcDb2dPolyline
+66
+1
+70
+0
+0
+VERTEX
+5
+21
+100
+AcDbEntity
+8
+0
+100
+AcDbVertex
+100
+AcDb2dVertex
+10
+0
+20
+0
+30
+0
+70
+0
+91
+17
+0
+VERTEX
+5
+22
+100
+AcDbEntity
+8
+0
+100
+AcDbVertex
+100
+AcDb2dVertex
+10
+10
+20
+0
+30
+0
+70
+0
+0
+VERTEX
+5
+23
+100
+AcDbEntity
+8
+0
+100
+AcDbVertex
+100
+AcDb2dVertex
+10
+20
+20
+0
+30
+0
+70
+0
+91
+2147483647
+0
+SEQEND
+5
+24
+8
+0
+0
+ENDSEC
+0
+EOF
+";
+    let document = DxfReader::from_reader(Cursor::new(dxf.as_bytes()))
+        .unwrap()
+        .read()
+        .unwrap();
+    assert_eq!(
+        polyline(&document)
+            .vertices
+            .iter()
+            .map(|v| v.id)
+            .collect::<Vec<_>>(),
+        vec![17, 0, i32::MAX]
     );
 }
