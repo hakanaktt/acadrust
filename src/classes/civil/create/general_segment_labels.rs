@@ -152,7 +152,10 @@ pub enum GeneralSegmentPosition {
 }
 
 /// Writes a general segment label attached to `target` — an
-/// `AECC_FEATURE_LINE` (the capture's DIST form) or an `AECC_SVFIGURE`
+/// `AECC_FEATURE_LINE` (the capture's DIST form), an
+/// `AECC_AUTO_CORRIDOR_FEATURE_LINE` (the corridor feature line
+/// extraction's record; always the figure-target form, its traverse
+/// the site container's edge) or an `AECC_SVFIGURE`
 /// (the figure-target form; a feature-line target takes that form too
 /// when the carried scaffold's tail runs 174 bits, as the grading
 /// drawings' labels do) — positioned by `position`, labeled with the
@@ -177,18 +180,19 @@ pub fn add_general_segment_label(
 ) -> Result<Handle, DxfError> {
     let kind = arch_of(doc, target);
     let figure_target = kind.as_deref() == Some("AECC_SVFIGURE");
+    let corridor_target = kind.as_deref() == Some("AECC_AUTO_CORRIDOR_FEATURE_LINE");
     let line_target = kind.as_deref() == Some("AECC_FEATURE_LINE");
-    if !figure_target && !line_target {
+    if !figure_target && !corridor_target && !line_target {
         return Err(invalid(
-            "the general segment label's target must be an AECC_FEATURE_LINE or an AECC_SVFIGURE (the two labeled kinds the two attached forms map)",
+            "the general segment label's target must be an AECC_FEATURE_LINE, an AECC_AUTO_CORRIDOR_FEATURE_LINE or an AECC_SVFIGURE (the three labeled kinds the attached forms map)",
         ));
     }
     // the form follows the carried scaffold's tail (the ClassRun rule:
     // the form is the record's, not the caller's whim)
     let figure_form = scaffold.tail.bits == SCAFFOLD_TAIL_FIGURE;
-    if figure_target && !figure_form {
+    if (figure_target || corridor_target) && !figure_form {
         return Err(invalid(
-            "a survey figure target's label carries the figure-target form: its scaffold tail runs 174 bits, not the DIST form's 112",
+            "a survey figure or corridor feature line target's label carries the figure-target form: its scaffold tail runs 174 bits, not the DIST form's 112",
         ));
     }
     check_scaffold(scaffold, if figure_form { SCAFFOLD_TAIL_FIGURE } else { SCAFFOLD_TAIL })?;
@@ -458,10 +462,13 @@ fn target_segments(doc: &CadDocument, target: Handle) -> Option<Vec<f64>> {
 /// The labeled target's cached traverse as (xy, bulge) points: a survey
 /// figure's class-739 satellite's curve cache (the
 /// `SvFigureCurveCache` vertex run, closure vertex included when the
-/// figure is closed), or the feature line's site-container edge (the
-/// grading drawings' figure-form labels hang on an edge the same way
-/// the DIST form's do). `pub(crate)`: the note-form reader's corpus
-/// test joins the records' labeled handles through it.
+/// figure is closed), a corridor feature line's site-container edge
+/// ([`auto_corridor_feature_line_vertices`], the corridor-label
+/// capture's figure-form target), or the feature line's
+/// site-container edge (the grading drawings' figure-form labels hang
+/// on an edge the same way the DIST form's do). `pub(crate)`: the
+/// note-form reader's corpus test joins the records' labeled handles
+/// through it.
 pub(crate) fn target_figure_points(doc: &CadDocument, target: Handle) -> Option<Vec<(Vector2, f64)>> {
     if arch_of(doc, target).as_deref() == Some("AECC_SVFIGURE") {
         for (_, o) in crate::document::in_key_order(&doc.objects) {
@@ -479,6 +486,10 @@ pub(crate) fn target_figure_points(doc: &CadDocument, target: Handle) -> Option<
             }
         }
         return None;
+    }
+    if arch_of(doc, target).as_deref() == Some("AECC_AUTO_CORRIDOR_FEATURE_LINE") {
+        let vertices = super::site::auto_corridor_feature_line_vertices(doc, target)?;
+        return Some(vertices.iter().map(|v| (Vector2::new(v.point.x, v.point.y), v.bulge)).collect());
     }
     let vertices = super::site::feature_line_vertices(doc, target)?;
     Some(vertices.iter().map(|v| (Vector2::new(v.point.x, v.point.y), v.bulge)).collect())
@@ -1354,5 +1365,52 @@ mod corridor_capture_tests {
         );
         assert_eq!(got[0].to_bits(), body.anchor_point[0].to_bits(), "anchor x to the bit");
         assert_eq!(got[1].to_bits(), body.anchor_point[1].to_bits(), "anchor y to the bit");
+    }
+
+    /// The capture's corridor feature line label rebuilds bit for bit:
+    /// the captured record's own ratio, anchor doubles and carried
+    /// scaffold go through `add_general_segment_label` with the
+    /// labeled corridor feature line as the target, and the written
+    /// class body equals the captured one — every bit (the anchor
+    /// point is the writer's derivation; the scaffold is carried).
+    #[test]
+    fn the_corridor_label_rebuilds_bit_for_bit_from_its_fields() {
+        let Some(dir) = std::env::var_os("CORRIDORLABELS_CAP_DIR").map(std::path::PathBuf::from) else { return };
+        let mut doc = crate::io::dwg::DwgReader::from_file(dir.join("L2_corridor_labels_done.dwg"))
+            .unwrap()
+            .read()
+            .unwrap();
+        let mut labels = Vec::new();
+        for e in doc.entities() {
+            let EntityType::Extended(x) = e else { continue };
+            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            if a.dxf_name == "AECC_GENERAL_SEGMENT_LABEL" {
+                labels.push(x.common.handle);
+            }
+        }
+        let [h] = labels.as_slice() else { panic!("the capture holds one general label, not {}", labels.len()) };
+        let (layer, label, body) = {
+            let EntityType::Extended(x) = doc.get_entity(*h).unwrap() else { unreachable!() };
+            let ExtendedEntityData::Arch(a) = &x.data else { unreachable!() };
+            (
+                x.common.layer.clone(),
+                a.segment_label().expect("the captured label decodes"),
+                a.general_segment_body().expect("the captured body decodes"),
+            )
+        };
+        let GeneralSegmentBody::FigureAttached(body) = body else { panic!("the captured body is not the figure form") };
+        let written = add_general_segment_label(
+            &mut doc,
+            Handle::new(label.labeled),
+            GeneralSegmentPosition::Ratio(body.ratio),
+            body.anchors,
+            Handle::new(label.label_style),
+            Handle::new(label.alt_label_style),
+            Some(&layer),
+            &body.scaffold,
+        )
+        .expect("the corridor feature line target writes");
+        assert_ne!(written.value(), h.value(), "the rebuilt record is a new one");
+        assert_eq!(super::tests::class_stream(&doc, written), super::tests::class_stream(&doc, *h), "the rebuilt class body is the captured one, bit for bit");
     }
 }

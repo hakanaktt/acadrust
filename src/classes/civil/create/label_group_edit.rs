@@ -148,7 +148,7 @@ pub struct BandSectionLabelGroupUpdate {
 /// The record's bits re-encode from `record` exactly (the writers'
 /// qualification: an edit is written only over a record this crate
 /// reproduces bit for bit).
-fn reencodes(data: &[u8], record: &super::super::labels::LabelGroupRecord, start: usize, end: usize) -> bool {
+pub(super) fn reencodes(data: &[u8], record: &super::super::labels::LabelGroupRecord, start: usize, end: usize) -> bool {
     let out = record.encoded();
     let nbits = end - start;
     out.len() * 8 >= nbits

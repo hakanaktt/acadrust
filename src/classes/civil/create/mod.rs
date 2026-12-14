@@ -12,6 +12,7 @@ mod band_styles;
 mod bands;
 mod assoc;
 mod corridor;
+mod corridor_feature_lines;
 mod default_styles;
 mod grading;
 mod grading_entity;
@@ -66,9 +67,12 @@ mod plan_prod_label_groups;
 mod valignment_entity_labels;
 mod valignment_station_labels;
 mod valignment_label_group_edit;
+mod plan_prod_label_group_edit;
+mod depth_label_edit;
 
 pub use assembly::{add_assembly, add_pkt_subassembly, add_pkt_subassembly_on, name_counter, set_name_counter, set_subassembly_cells, PktSource, SubassemblyUpdate, SURFACE_NAMES};
-pub use section_band::add_section_data_band_label_group;
+pub use depth_label_edit::{set_section_view_depth_label, remove_section_view_depth_label, SectionViewDepthLabelUpdate};
+pub use section_band::{add_section_data_band_label_group, add_vertical_geometry_band_label_group};
 pub use section_grade_break::add_section_grade_break_label_group;
 pub use net_labels_edit::{remove_network_label, set_network_label, NetworkLabelUpdate};
 pub use net_labels::{add_pipe_label, add_structure_label, add_spanning_pipe_label, add_pipe_profile_label};
@@ -76,6 +80,7 @@ pub use alignment::{add_curb_return, add_curb_return_with, add_curb_return_with_
 pub use alignment_labels::{add_alignment_label_group, set_alignment_label_group, remove_alignment_label_group, add_alignment_element_label, AlignmentGroupLabel, AlignmentLabelGroup, AlignmentLabelGroupKind, AlignmentLabelGroupUpdate, AlignmentElementLabelGroup, AlignmentElementLabelKind, AlignmentElementLabelCarried, AlignmentUpdateLabel, LabelKeyValue, LabelOverrideProperty, LabelOverrideValue};
 pub use valignment_labels::{add_valignment_curve_label_group, CurveKind, CurveLabelGroup, ClassRun, default_class_run};
 pub use general_segment_labels::{add_general_segment_label, add_general_segment_note, GeneralSegmentPosition};
+pub use corridor_feature_lines::{add_corridor_feature_line, add_corridor_feature_lines_in_site, CorridorFeatureLineCarry, CorridorFeatureLineEntry, CorridorFeatureLineSite};
 pub use valignment_entity_labels::{add_valignment_entity_label_group, set_valignment_entity_label_group_anchor, EntityLabelGroup, EntityLabelKind};
 pub use plan_prod_label_groups::{add_view_frame_label_group, add_match_line_label_group};
 pub use segment_label_edit::{set_segment_label, remove_segment_label, SegmentLabelUpdate};
@@ -83,6 +88,7 @@ pub use segment_label_style::set_segment_label_line_style;
 pub use valignment_station_labels::{add_valignment_station_label_group, StationLabelGroup, StationLabelGroupKind};
 pub use valignment_label_group_edit::{set_valignment_label_group, remove_valignment_label_group, ValignmentLabelGroupKind, ValignmentLabelGroupUpdate};
 pub use label_group_edit::{set_band_section_label_group, remove_band_section_label_group, BandSectionLabelGroupKind, BandSectionLabelGroupUpdate, LabelGroupSettingsEdit};
+pub use plan_prod_label_group_edit::{set_plan_prod_label_group_drag, remove_plan_prod_label_group, PlanProdLabelGroupKind, PlanProdLabelDrag};
 pub use corridor::{add_corridor, add_corridor_with, set_corridor_region_targets, set_corridor_region_stations};
 
 pub use intersection::{add_intersection, add_intersection_with, add_intersection_with_curb_returns, IntersectionOffsets, CURB_RETURN_MARGIN, add_intersection_with_curb_return_profiles, CurbReturnProfiles};
