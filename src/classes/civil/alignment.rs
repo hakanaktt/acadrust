@@ -597,10 +597,12 @@ pub(super) fn class_header(bits: &mut Bits) -> Option<u8> {
     bits.bits_value(6)
 }
 
-/// An alignment's own fields after [`read_keys`]: BL first element id, BD,
-/// BD start station, 7 criteria bits, BD track gauge, 1 bit, BL, then the
-/// element count.
+/// An alignment's own fields after [`read_keys`]: BL id of the element
+/// holding the reference point, BD its fraction along that element, BD the
+/// reference point's station, 7 criteria bits, BD track gauge, 1 bit, BL,
+/// then the element count.
 struct Section2 {
+    reference: AlignmentReference,
     start_station: f64,
     /// The track gauge (rail alignments).
     gauge: f64,
@@ -628,8 +630,8 @@ fn section2_with(data: &[u8], start: usize, end: usize, run: usize) -> Option<Se
     bits.bits(2)?;
     bits.pos += 64;
     bits.pos += 7;
-    bits.bit_long()?;
-    bits.bit_double()?;
+    let element = bits.bit_long()?;
+    let fraction = bits.bit_double()?;
     let start_station = bits.bit_double()?;
     let criteria_at = bits.pos;
     bits.pos += 7;
@@ -648,7 +650,8 @@ fn section2_with(data: &[u8], start: usize, end: usize, run: usize) -> Option<Se
         _ => element_list_at(data, bits.pos, end).is_some(),
     };
     listed.then_some(())?;
-    Some(Section2 { start_station, gauge, criteria_at, count_at: bits.pos })
+    let reference = AlignmentReference { element, fraction, station: start_station };
+    Some(Section2 { reference, start_station, gauge, criteria_at, count_at: bits.pos })
 }
 
 /// Design elements found in a main stream, keyed by their own ids.
@@ -3086,7 +3089,29 @@ fn reverse_curves(
     best.map(|(_, solved)| solved)
 }
 
-/// Start station: read from section 2 (see [`section2`]).
+/// Where an alignment's reference point lies and its station: the element
+/// holding it (by id), the fraction of that element's length before it and
+/// the station it carries. Measured (acadrust#1347): an alignment whose
+/// reference point was not moved keeps element 1, fraction 0 and station 0;
+/// one moved to 64 along its 128-long fixed line (id 1) with station 1000
+/// keeps 1, 0.5 and 1000, and Civil 3D gives it a start station of
+/// `1000 - 0.5 * 128` less the length walked before that element. Seen on
+/// lines only: on an arc or a spiral the fraction is not checked.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct AlignmentReference {
+    pub element: i32,
+    pub fraction: f64,
+    pub station: f64,
+}
+
+pub(super) fn reference(data: &[u8], start: usize, end: usize) -> Option<AlignmentReference> {
+    section2(data, start, end).map(|s| s.reference)
+}
+
+/// The reference point's station: read from section 2 (see [`section2`]).
+/// It is the start's only while the reference point sits where the walk
+/// starts (see [`AlignmentReference`]).
 pub(super) fn start_station(data: &[u8], start: usize, end: usize) -> f64 {
     if let Some(s) = section2(data, start, end) {
         return s.start_station;
@@ -4710,6 +4735,7 @@ pub(super) fn superelevation_view(strings: &[String], refs: &[(u64, u8)]) -> Opt
 mod tests {
     use super::*;
     use std::fmt::Write as _;
+
 
     #[test]
     fn reads_and_places_elements_floating_on_the_next_one() {
