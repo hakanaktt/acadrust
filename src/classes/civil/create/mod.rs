@@ -146,7 +146,7 @@ pub use stormwater_context::{
     attach_pond_style_chain, attach_pond_style_families, attach_schema_root,
     attach_stage_storage_design_table, set_connection_connector,
 };
-pub use points::{add_cogo_point, cogo_points, create_cogo_point, point_creation_layer, point_creation_settings, set_point_creation_settings, PointCreationSettings, transformation_applied, ambient_precision, AmbientPrecision, NO_ELEVATION, remove_cogo_point, set_cogo_point, set_cogo_point_name, set_cogo_point_label_style};
+pub use points::{add_cogo_point, add_cogo_points, cogo_points, create_cogo_point, point_creation_layer, point_creation_settings, set_point_creation_settings, PointCreationSettings, transformation_applied, ambient_precision, AmbientPrecision, NO_ELEVATION, remove_cogo_point, set_cogo_point, set_cogo_point_name, set_cogo_point_label_style};
 pub use label_style::{add_label_style, add_new_label_style, add_point_label_style, label_style, remove_label_style, set_label_style, LabelStyle, NewLabelKind};
 pub use support::ensure_civil;
 pub use user_properties::{add_point_choice_property, add_point_property, add_point_property_classification, point_properties, set_cogo_point_property};

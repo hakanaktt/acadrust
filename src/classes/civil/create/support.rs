@@ -428,6 +428,43 @@ pub(super) fn put_entity(
     doc.add_entity(entity).map_err(|e| invalid(&format!("civil entity was not added: {e}")))
 }
 
+/// New civil entities of one class (`commons` with new handles), as
+/// [`put_entity`] for each, `fields` writing the i-th one's fields. One
+/// writer encodes them all, so many entities do not scan the drawing once
+/// each.
+pub(super) fn put_new_entities(
+    doc: &mut CadDocument,
+    dxf: &str,
+    commons: Vec<EntityCommon>,
+    fields: impl Fn(usize, &mut DwgMergedWriter),
+    body: &Body,
+) -> Result<Vec<Handle>, DxfError> {
+    let type_code = register(doc, dxf)?;
+    let cpp = CLASSES.iter().find(|c| c.dxf == dxf).map(|c| c.cpp).unwrap_or("");
+    let mut writer = DwgObjectWriter::new(doc)?;
+    let entities: Vec<EntityType> = commons
+        .into_iter()
+        .enumerate()
+        .map(|(i, common)| {
+            let (raw, handle_bits) = writer.encode_architecture_entity(type_code, &common, |w| {
+                fields(i, w);
+                finish(w, body);
+            });
+            let mut data = ArchEntityData::from_parts(dxf, cpp, common.graphic_data.as_deref());
+            data.dwg_type_code = type_code;
+            data.dwg_handle_bits = handle_bits;
+            data.dwg_source_version = Some(DxfVersion::AC1032);
+            data.raw_dwg_data = Some(raw);
+            EntityType::Extended(Box::new(ExtendedEntity { common, data: ExtendedEntityData::Arch(data) }))
+        })
+        .collect();
+    drop(writer);
+    entities
+        .into_iter()
+        .map(|entity| doc.add_entity(entity).map_err(|e| invalid(&format!("civil entity was not added: {e}"))))
+        .collect()
+}
+
 /// The civil object at `handle`.
 pub(super) fn object<'a>(doc: &'a CadDocument, handle: Handle) -> Option<&'a ArchObject> {
     match doc.objects.get(&handle) {
