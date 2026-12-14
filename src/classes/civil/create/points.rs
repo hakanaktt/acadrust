@@ -760,18 +760,35 @@ pub fn transformation_applied(doc: &CadDocument) -> Option<bool> {
 }
 
 /// The precisions (decimal places) the drawing's ambient settings give
-/// distances, elevations, grades and slopes: the root settings' keys
-/// `0x0103_4081`, `0x0103_40C1`, `0x0103_4581` and `0x0103_4281`
-/// (measured: the metric template keeps 3, 3, 2, 2, Corridor-5c 4, 3, 3,
-/// 3; setting them to 7, 6, 5, 1 changes those four words alone). `None`
-/// for a precision the drawing does not keep (the application's default
-/// applies).
+/// each kind of value: the root settings' keys (measured: setting each of
+/// the nineteen to its own value changes its word alone; the metric
+/// template keeps distance 3, elevation 3, grade 2, slope 2, Corridor-5c
+/// acceleration 3, angle 4, area 2, coordinate 4, dimension 3, direction
+/// 6, distance 4, elevation 3, grade 3, grade/slope 3, grid coordinate 4,
+/// latitude/longitude 6, pressure 2, slope 3, speed 0, station 2, time 3,
+/// unitless 4, volume 2). `None` for a precision the drawing does not
+/// keep (the application's default applies).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct AmbientPrecision {
     pub distance: Option<u32>,
     pub elevation: Option<u32>,
     pub grade: Option<u32>,
     pub slope: Option<u32>,
+    pub acceleration: Option<u32>,
+    pub angle: Option<u32>,
+    pub area: Option<u32>,
+    pub coordinate: Option<u32>,
+    pub dimension: Option<u32>,
+    pub direction: Option<u32>,
+    pub grade_slope: Option<u32>,
+    pub grid_coordinate: Option<u32>,
+    pub lat_long: Option<u32>,
+    pub pressure: Option<u32>,
+    pub speed: Option<u32>,
+    pub station: Option<u32>,
+    pub time: Option<u32>,
+    pub unitless: Option<u32>,
+    pub volume: Option<u32>,
 }
 
 pub fn ambient_precision(doc: &CadDocument) -> AmbientPrecision {
@@ -785,7 +802,27 @@ pub fn ambient_precision(doc: &CadDocument) -> AmbientPrecision {
         KeyValue::Long(v) => u32::try_from(v).ok(),
         _ => None,
     };
-    AmbientPrecision { distance: get(0x0103_4081), elevation: get(0x0103_40C1), grade: get(0x0103_4581), slope: get(0x0103_4281) }
+    AmbientPrecision {
+        distance: get(0x0103_4081),
+        elevation: get(0x0103_40C1),
+        grade: get(0x0103_4581),
+        slope: get(0x0103_4281),
+        acceleration: get(0x0103_4341),
+        angle: get(0x0103_4181),
+        area: get(0x0103_4101),
+        coordinate: get(0x0103_4041),
+        dimension: get(0x0103_4541),
+        direction: get(0x0103_41C1),
+        grade_slope: get(0x0103_4241),
+        grid_coordinate: get(0x0103_4061),
+        lat_long: get(0x0103_4201),
+        pressure: get(0x0103_47C1),
+        speed: get(0x0103_4301),
+        station: get(0x0103_42C1),
+        time: get(0x0103_46C1),
+        unitless: get(0x0103_4401),
+        volume: get(0x0103_4141),
+    }
 }
 
 /// The create-points settings node, its record and the bit span of the
