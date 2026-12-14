@@ -333,13 +333,12 @@ mod reference_form_tests {
 
     /// Names the first differing byte and a small window around it, so the
     /// failing chunk is in the test output on disk, not guessed from
-    /// memory. The record's final byte may lose 1-fill padding bits — the
-    /// application sets the bits between the handle stream's end and the
-    /// byte boundary and the re-encode leaves them 0 — which the written
-    /// file's byte must not ADD, only lose; that separate, known deviation
-    /// is not a reference-form one and is tolerated here exactly as the
-    /// lane that found the gap tolerates it. Any other difference is a
-    /// failure, returned as a description.
+    /// memory. The comparison is strict: the record's final partial byte
+    /// carries its own pad through the re-encode
+    /// ([`final_pad_bits`]/[`DwgMergedWriter::set_final_pad`]), so a
+    /// written-back record matches its captured stage byte for byte
+    /// where the crate claimed byte-for-byte parity; any differing byte
+    /// is a failure, returned as a description.
     fn raw_mismatch(handle: u64, written: &[u8], written_bits: i64, captured: &[u8], captured_bits: i64) -> Option<String> {
         if written == captured && written_bits == captured_bits {
             return None;
@@ -359,12 +358,6 @@ mod reference_form_tests {
         let differing: Vec<usize> = (0..written.len())
             .filter(|&index| written[index] != captured[index])
             .collect();
-        let lost_fill_only = differing.len() == 1
-            && differing[0] == written.len() - 1
-            && (written[differing[0]] & captured[differing[0]]) == written[differing[0]];
-        if lost_fill_only {
-            return None;
-        }
         let first = differing[0];
         let lo = first.saturating_sub(2);
         let hi = (first + 6).min(written.len());
