@@ -367,6 +367,24 @@ fn test_native_multileader_text_uses_polyline_arrow_and_shaft() {
 }
 
 #[test]
+fn test_explode_multileader_text_keeps_the_side_it_hangs_from() {
+    use crate::entities::TextAttachmentPointType as Held;
+    use crate::entities::AttachmentPoint as Drawn;
+    for (held, drawn) in [(Held::TopLeft, Drawn::TopLeft), (Held::TopRight, Drawn::TopRight)] {
+        let mut ml = callout(&[Vector3::ZERO]);
+        ml.context.has_text_contents = true;
+        ml.context.text_string = "NOTE".to_string();
+        ml.context.text_attachment_point = held;
+        let parts = EntityType::MultiLeader(Box::new(ml)).explode();
+        let attached = parts.iter().find_map(|part| match part {
+            EntityType::MText(mtext) => Some(mtext.attachment_point),
+            _ => None,
+        });
+        assert_eq!(attached, Some(drawn));
+    }
+}
+
+#[test]
 fn test_explode_multileader_does_not_repeat_the_connection_point() {
     let mut ml = callout(&[Vector3::ZERO]);
     ml.context.arrowhead_size = 0.0;
