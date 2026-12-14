@@ -68,9 +68,11 @@ mod valignment_entity_labels;
 mod valignment_station_labels;
 mod valignment_label_group_edit;
 mod plan_prod_label_group_edit;
+mod depth_label_edit;
 
 pub use assembly::{add_assembly, add_pkt_subassembly, add_pkt_subassembly_on, name_counter, set_name_counter, set_subassembly_cells, PktSource, SubassemblyUpdate, SURFACE_NAMES};
 pub use section_band::add_section_data_band_label_group;
+pub use depth_label_edit::{set_section_view_depth_label, remove_section_view_depth_label, SectionViewDepthLabelUpdate};
 pub use section_grade_break::add_section_grade_break_label_group;
 pub use net_labels_edit::{remove_network_label, set_network_label, NetworkLabelUpdate};
 pub use net_labels::{add_pipe_label, add_structure_label, add_spanning_pipe_label, add_pipe_profile_label};
