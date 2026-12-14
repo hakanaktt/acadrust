@@ -150,7 +150,8 @@ type Qualified = (
 /// grammar and re-encode bit for bit. Returns the fields the writers
 /// carry or rewrite: the entity's common part, the decoded record, the
 /// reference list, the texts, the dxf name and the kind.
-fn qualify(doc: &CadDocument, group: Handle) -> Result<Qualified, DxfError> {    let Some(EntityType::Extended(x)) = doc.get_entity(group) else {
+fn qualify(doc: &CadDocument, group: Handle) -> Result<Qualified, DxfError> {
+    let Some(EntityType::Extended(x)) = doc.get_entity(group) else {
         return Err(invalid("the label group was not found"));
     };
     let ExtendedEntityData::Arch(a) = &x.data else {
