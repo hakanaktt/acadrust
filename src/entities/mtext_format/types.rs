@@ -301,6 +301,10 @@ pub struct ParagraphProperties {
     /// Tab stops from `t<n>` (comma-separated, each optionally prefixed by
     /// `c`/`r`/`D` for center/right/decimal alignment).
     pub tab_stops: Vec<TabStop>,
+    /// `x` in the code (`\pxi-3,l3;`): its indents, margins and tab stops
+    /// are in text heights, not drawing units. Layout keeps that for the
+    /// later paragraph codes of the same MTEXT too.
+    pub in_text_heights: bool,
 }
 
 impl ParagraphProperties {
@@ -925,6 +929,7 @@ fn para_has_props(p: &ParagraphProperties) -> bool {
         || p.spacing_after.is_some()
         || p.line_spacing.is_some()
         || !p.tab_stops.is_empty()
+        || p.in_text_heights
 }
 
 impl MTextDocument {
@@ -1016,6 +1021,9 @@ impl MTextDocument {
             let para_props = &paragraph.properties;
             if para_has_props(para_props) {
                 result.push_str("\\p");
+                if para_props.in_text_heights {
+                    result.push('x');
+                }
                 if let Some(ref align) = para_props.alignment {
                     match align {
                         MTextParagraphAlignment::Left => result.push_str("ql"),
