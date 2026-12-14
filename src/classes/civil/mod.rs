@@ -52,7 +52,7 @@ pub use create::{dissolve_parcel_union, lot_line_pieces, parcel_at, remove_lot_l
     StormWaterComponentContext, StormWaterComponentVersions, StormWaterModelContext,
     add_basic_analysis_parameters, add_depth_area_volume_table, add_volume_geometry_component, attach_mesh_data_schema, attach_pond_native_records, attach_stage_storage_design_table, add_connection_component, add_drainage_connector,
     add_identity_component, add_outlet_details, attach_component_versions,
-    attach_extension_dictionary, attach_schema_root, set_connection_connector, add_valignment_curve_label_group, CurveKind, CurveLabelGroup, ClassRun, default_class_run, add_valignment_entity_label_group, set_valignment_entity_label_group_anchor, EntityLabelGroup, EntityLabelKind, add_valignment_station_label_group, StationLabelGroup, StationLabelGroupKind, add_general_segment_label, add_general_segment_note, GeneralSegmentPosition, add_view_frame_label_group, add_match_line_label_group};
+    attach_extension_dictionary, attach_schema_root, set_connection_connector, add_valignment_curve_label_group, CurveKind, CurveLabelGroup, ClassRun, default_class_run, add_valignment_entity_label_group, set_valignment_entity_label_group_anchor, EntityLabelGroup, EntityLabelKind, add_valignment_station_label_group, StationLabelGroup, StationLabelGroupKind, add_general_segment_label, add_general_segment_note, GeneralSegmentPosition, add_view_frame_label_group, add_match_line_label_group, set_general_segment_label_position, remove_general_segment_label};
 pub use corridor::{CorridorBaseline, CorridorBoundary, CorridorDefinition, CorridorRegion, CorridorSurfaceDefinition, CurveStations, RegionFrequency, RegionTarget, TargetCurveStations, TargetKind};
 pub use grading::{CriteriaValue, GradingCriteria, GradingEntity, GradingGroup, GradingGroupRecord, GradingGroupTree};
 pub use intersection::IntersectionLayout;
@@ -2312,8 +2312,11 @@ impl ArchEntityData {
         stormwater::entity(kind, data, start, end, &graphic, &handles)
     }
 
-    /// Raw record and the bit range of its class body.
-    fn main_stream(&self) -> Option<(&[u8], usize, usize)> {
+    /// Raw record and the bit range of its class body — the record
+    /// tooling's content grain (the class body is the record's mapped
+    /// payload; the record's final partial byte also carries the
+    /// merged stream's tail, which is framing).
+    pub fn main_stream(&self) -> Option<(&[u8], usize, usize)> {
         let reader = super::arch::decode::open_entity(self).ok()?;
         let start = usize::try_from(reader.position_in_bits()).ok()?;
         let len = usize::try_from(reader.main_remaining_bits()).ok()?;
@@ -3042,8 +3045,11 @@ impl ArchObject {
             .unwrap_or_default()
     }
 
-    /// Raw record and the bit range of its class body.
-    fn main_stream(&self) -> Option<(&[u8], usize, usize)> {
+    /// Raw record and the bit range of its class body — the record
+    /// tooling's content grain (the class body is the record's mapped
+    /// payload; the record's final partial byte also carries the
+    /// merged stream's tail, which is framing).
+    pub fn main_stream(&self) -> Option<(&[u8], usize, usize)> {
         let objects = crate::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader::new(
             Vec::new(),
             self.raw_dwg_version.unwrap_or(crate::types::DxfVersion::AC1032),
