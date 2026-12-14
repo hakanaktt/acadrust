@@ -14,9 +14,30 @@
 //! | [`VPort`] | Viewport configurations |
 //! | [`Ucs`] | User coordinate systems |
 
+use crate::document::SeededState;
 use crate::error::DxfError;
 use crate::types::Handle;
 use indexmap::IndexMap;
+
+/// Run `f` with the normalized lookup key for `name`, using a stack buffer for
+/// short ASCII names (the common case in CAD tables) to avoid heap allocation
+/// and Unicode case-mapping overhead.
+#[inline]
+fn with_normalized_name<R>(name: &str, f: impl FnOnce(&str) -> R) -> R {
+    let bytes = name.as_bytes();
+    if bytes.len() <= 128 && bytes.is_ascii() {
+        let mut buf = [0u8; 128];
+        for (dst, &src) in buf.iter_mut().zip(bytes) {
+            *dst = src.to_ascii_uppercase();
+        }
+        // All bytes are ASCII, so UTF-8 is guaranteed.
+        let key = std::str::from_utf8(&buf[..bytes.len()]).unwrap();
+        f(key)
+    } else {
+        let key = normalize_name(name);
+        f(&key)
+    }
+}
 
 /// Normalize a symbol-table name for case-insensitive lookup.
 ///
@@ -97,7 +118,7 @@ pub trait TableEntry {
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Table<T: TableEntry> {
     /// Entries stored by name (case-insensitive)
-    entries: IndexMap<String, T>,
+    entries: IndexMap<String, T, SeededState>,
     /// Table handle
     handle: Handle,
 }
@@ -106,7 +127,7 @@ impl<T: TableEntry> Table<T> {
     /// Create a new empty table
     pub fn new() -> Self {
         Table {
-            entries: IndexMap::new(),
+            entries: IndexMap::with_hasher(SeededState::default()),
             handle: Handle::NULL,
         }
     }
@@ -114,7 +135,7 @@ impl<T: TableEntry> Table<T> {
     /// Create a table with a specific handle
     pub fn with_handle(handle: Handle) -> Self {
         Table {
-            entries: IndexMap::new(),
+            entries: IndexMap::with_hasher(SeededState::default()),
             handle,
         }
     }
@@ -145,6 +166,21 @@ impl<T: TableEntry> Table<T> {
         self.entries.insert(name, entry);
     }
 
+    /// Add an entry the caller knows is absent; an entry of the same name
+    /// stays as it is.
+    pub(crate) fn add_missing(&mut self, entry: T) {
+        let name = normalize_name(entry.name());
+        self.entries.entry(name).or_insert(entry);
+    }
+
+    /// Add an entry after all the others, in place of any entry of the same
+    /// name.
+    pub(crate) fn add_last(&mut self, entry: T) {
+        let name = normalize_name(entry.name());
+        self.entries.shift_remove(&name);
+        self.entries.insert(name, entry);
+    }
+
     /// Add an entry while preserving existing entries with the same display
     /// name. This is needed for VPORT tables, where tiled model-space
     /// viewports can all be named "*Active".
@@ -170,23 +206,27 @@ impl<T: TableEntry> Table<T> {
     }
 
     /// Get an entry by name (case-insensitive)
+    #[inline]
     pub fn get(&self, name: &str) -> Option<&T> {
-        self.entries.get(&normalize_name(name))
+        with_normalized_name(name, |key| self.entries.get(key))
     }
 
     /// Get a mutable entry by name (case-insensitive)
+    #[inline]
     pub fn get_mut(&mut self, name: &str) -> Option<&mut T> {
-        self.entries.get_mut(&normalize_name(name))
+        with_normalized_name(name, |key| self.entries.get_mut(key))
     }
 
     /// Remove an entry by name (case-insensitive)
+    #[inline]
     pub fn remove(&mut self, name: &str) -> Option<T> {
-        self.entries.shift_remove(&normalize_name(name))
+        with_normalized_name(name, |key| self.entries.shift_remove(key))
     }
 
     /// Check if an entry exists (case-insensitive)
+    #[inline]
     pub fn contains(&self, name: &str) -> bool {
-        self.entries.contains_key(&normalize_name(name))
+        with_normalized_name(name, |key| self.entries.contains_key(key))
     }
 
     /// Rename an entry without changing its handle or table position.

@@ -453,6 +453,7 @@ fn truncated_file_is_typed_error() {
 }
 
 #[test]
+#[expect(clippy::let_underscore_must_use, reason = "only a panic fails this test")]
 fn mutated_files_never_panic() {
     // the deterministic stand-in for a fuzz corpus: flip every byte of three valid files
     let files = [
@@ -490,8 +491,8 @@ fn mutated_files_never_panic() {
                 if let Ok(font) = ShxFont::parse(&bytes) {
                     let codes: Vec<u32> = font.glyphs().map(|g| g.code).collect();
                     for code in codes {
-                        let _ = font.strokes(code, false);
-                        let _ = font.strokes(code, true);
+                        let _: Result<_, _> = font.strokes(code, false);
+                        let _: Result<_, _> = font.strokes(code, true);
                     }
                 }
             }

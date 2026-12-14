@@ -25,10 +25,25 @@ impl Transparency {
         Self::Explicit(alpha)
     }
 
+    /// Transparency from a 0.0-1.0 fraction (0.2 = 20% transparent), not a
+    /// 0-100 percent despite the name; kept for existing callers. Prefer
+    /// [`Self::from_fraction`] or [`Self::from_percent_points`].
     pub fn from_percent(percent: f64) -> Self {
+        Self::from_fraction(percent)
+    }
+
+    /// Transparency from a 0.0-1.0 fraction: 0.2 is 20% transparent.
+    pub fn from_fraction(fraction: f64) -> Self {
         // Packed CAD alpha stores opacity rounded down. The complementary
         // transparency amount therefore rounds up to the next byte value.
-        Self::Explicit((percent.clamp(0.0, 1.0) * 255.0).ceil() as u8)
+        Self::Explicit((fraction.clamp(0.0, 1.0) * 255.0).ceil() as u8)
+    }
+
+    /// Transparency from a 0-100 percent, as CAD hosts show it: 20.0 is 20%.
+    pub fn from_percent_points(percent: f64) -> Self {
+        // Scale before dividing so whole percents land on the byte a CAD host
+        // writes (20 → 51); 0.2 * 255.0 is a hair over 51 and would ceil to 52.
+        Self::Explicit((percent.clamp(0.0, 100.0) * 255.0 / 100.0).ceil() as u8)
     }
 
     /// Decode a packed DXF or DWG transparency value.
@@ -73,8 +88,22 @@ impl Transparency {
         }
     }
 
+    /// The transparency as a 0.0-1.0 fraction, not a 0-100 percent despite the
+    /// name; kept for existing callers. Prefer [`Self::as_fraction`] or
+    /// [`Self::as_percent_points`].
     pub fn as_percent(&self) -> f64 {
+        self.as_fraction()
+    }
+
+    /// The transparency as a 0.0-1.0 fraction: 0.2 is 20% transparent.
+    pub fn as_fraction(&self) -> f64 {
         self.alpha() as f64 / 255.0
+    }
+
+    /// The transparency as a 0-100 percent, rounded to a whole percent as CAD
+    /// hosts show it: a layer set to 20% gives 20.0.
+    pub fn as_percent_points(&self) -> f64 {
+        (self.as_fraction() * 100.0).round()
     }
 
     pub const fn is_by_layer(&self) -> bool {
@@ -173,6 +202,15 @@ mod tests {
         assert_eq!(Transparency::from_percent(0.5).alpha(), 128);
         assert!(Transparency::OPAQUE.is_opaque());
         assert!(Transparency::TRANSPARENT.is_transparent());
+    }
+
+    #[test]
+    fn percent_points_are_0_to_100() {
+        assert_eq!(Transparency::from_percent_points(20.0), Transparency::Explicit(51));
+        assert_eq!(Transparency::from_percent_points(30.0), Transparency::from_fraction(0.30));
+        assert_eq!(Transparency::from_percent_points(20.0).as_percent_points(), 20.0);
+        assert_eq!(Transparency::from_percent_points(90.0).as_percent_points(), 90.0);
+        assert_eq!(Transparency::from_percent(0.5), Transparency::from_fraction(0.5));
     }
 
     #[test]

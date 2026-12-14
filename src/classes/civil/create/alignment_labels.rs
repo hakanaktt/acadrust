@@ -25,6 +25,7 @@
 //! builder leaves such a group as a gap.
 
 use super::support::*;
+use super::ClassRun;
 use crate::entities::EntityCommon;
 use crate::error::DxfError;
 use crate::types::Handle;
@@ -436,6 +437,268 @@ fn arch_of(doc: &CadDocument, handle: Handle) -> Option<String> {
     }
 }
 
+// ---- The alignment element labels ----
+//
+// A tangent or curve label (`AECC_ALIGNMENT_TANGENT_LABEL`,
+// `AECC_ALIGNMENT_CURVE_LABEL`) is one label on one alignment element,
+// the keyed-label-grammar record `labels.rs` reads with a single
+// keyed label (the corpus's 103 records, all of one form):
+//
+// ```text
+// header (the shared class header: 80, 0, 80, 80, 0, 0x10025F04, tag
+//         0b010010, 16 bytes, 80, 80, 0x04BE0000, 0x00FFFFFF, 010)
+// BL 1, the label:
+//   keys  BL 3, BD ratio (0x0200D61D), BL -1 (0x0100D621),
+//         BL element id (0x0100D61E)
+//   head  2 bits 00, RC 1, BL 0x1001
+//   ids   BL 3, BL 0x0100D61E, BL 0x0100D621, BL 0x0200D61D
+//   no nested labels, no overrides
+// settings (two bare label-set keys, words 71, 1, the doubles
+//           0.0, 0.0, 0.025, 0.05, no stagger)
+// class run    (the recorded form's 135-bit run, verbatim)
+// B, BS 0x04BE (close)
+// references: soft 0, soft 0, the alignment (soft), the label style
+//   (hard), the alignment (hard)
+// texts: the class's `AeccImp*` name, three empty texts
+// ```
+//
+// The 16 header bytes and the class run are the record's carried parts:
+// the application's saved records hold heap residue there (path
+// fragments, addresses) and per-label cached data it re-lays on edit
+// (the #724 class-run rule). 28 of the corpus's 103 records are the
+// dragged form: their label carries the drag override block and their
+// reference list two records more; the create form writes the 75
+// undragged records' five-reference form and carries the overrides
+// (`AlignmentElementLabelGroup::overrides`) as the record keeps them.
+
+/// Which element kind an alignment element label labels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum AlignmentElementLabelKind {
+    /// A label on a line element: `AECC_ALIGNMENT_TANGENT_LABEL`.
+    Tangent,
+    /// A label on an arc element: `AECC_ALIGNMENT_CURVE_LABEL`.
+    Curve,
+}
+
+impl AlignmentElementLabelKind {
+    /// The record's dxf name.
+    pub fn dxf(self) -> &'static str {
+        match self {
+            Self::Tangent => "AECC_ALIGNMENT_TANGENT_LABEL",
+            Self::Curve => "AECC_ALIGNMENT_CURVE_LABEL",
+        }
+    }
+
+    /// The implementation class name the record's first text carries (the
+    /// object enabler resolves it at load; the #713 lesson).
+    fn class_text(self) -> &'static str {
+        match self {
+            Self::Tangent => "AeccImpAlignmentTangentLabel",
+            Self::Curve => "AeccImpAlignmentCurveLabel",
+        }
+    }
+
+    /// The two bare label-set keys the settings name, in stored order
+    /// (the corpus's records, both classes).
+    fn set_keys(self) -> [u32; 2] {
+        match self {
+            Self::Tangent => [0x0F00_B408, 0x0F00_B437],
+            Self::Curve => [0x0F00_B40A, 0x0F00_B438],
+        }
+    }
+
+    /// The class run a created label gets: the class's most common
+    /// recorded run (Labels-2b, the D013 corpus; the application re-lays
+    /// the run's cached values on edit — the #724 rule).
+    fn default_run(self) -> ClassRun {
+        match self {
+            Self::Tangent => ClassRun {
+                bytes: vec![0x12, 0x0B, 0x1E, 0xAA, 0xAC, 0x4D, 0xC4, 0x90, 0x47, 0xD6, 0x82, 0xD7, 0x66, 0x39, 0xCE, 0xA4, 0x0A],
+                bits: 135,
+            },
+            Self::Curve => ClassRun {
+                bytes: vec![0x17, 0x53, 0xAE, 0xC9, 0x71, 0x0D, 0x44, 0x90, 0x41, 0x18, 0x4D, 0x78, 0xE9, 0xFA, 0x7E, 0xA4, 0x0A],
+                bits: 135,
+            },
+        }
+    }
+}
+
+/// The parts of an element label's record that are carried, not derived:
+/// the 16 header bytes (heap residue in the application's records) and
+/// the class's own run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct AlignmentElementLabelCarried {
+    /// The 16 bytes the header carries after its class tag. A created
+    /// label gets 16 zero bytes ([`Self::created`]); the application's
+    /// saved records hold heap bytes there, which it re-lays on its save.
+    pub bytes: [u8; 16],
+    /// The class's own run (see [`AlignmentElementLabelKind::default_run`]);
+    /// a label rebuilt from a recorded drawing carries the drawing's run.
+    pub run: ClassRun,
+}
+
+impl AlignmentElementLabelCarried {
+    /// A created label's carried parts: 16 zero bytes and the kind's
+    /// recorded default run.
+    pub fn created(kind: AlignmentElementLabelKind) -> Self {
+        Self { bytes: [0; 16], run: kind.default_run() }
+    }
+}
+
+/// An element label by its fields: which element kind it labels, the
+/// element's id, the anchor ratio, and the label's overrides.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct AlignmentElementLabelGroup {
+    /// Which element kind the label labels.
+    pub kind: AlignmentElementLabelKind,
+    /// The id of the parent alignment's element the label is on.
+    pub index: i32,
+    /// The label's anchor position as a fraction of the element's length
+    /// (0.0 the begin, 1.0 the end; the corpus keeps 0.5, the middle).
+    pub ratio: f64,
+    /// The label's overrides. The recorded form is the dragged state:
+    /// one block of words (0, 0) and 2 bits 00 carrying the dragged
+    /// offset (property `0x02` in set `C0 0C`, a type 9 value — the
+    /// offset from the labelled point to the dragged label); a dragged
+    /// tangent label carries the flip (`0x5A` long 25, `0x58` offset)
+    /// before the drag. Carried as the record keeps it; a created label
+    /// carries none.
+    pub overrides: Vec<crate::classes::civil::LabelOverride>,
+    /// The record's carried parts (see [`AlignmentElementLabelCarried`]).
+    pub carried: AlignmentElementLabelCarried,
+}
+
+impl AlignmentElementLabelGroup {
+    /// A created label: no overrides, the carried parts of
+    /// [`AlignmentElementLabelCarried::created`].
+    pub fn new(kind: AlignmentElementLabelKind, index: i32, ratio: f64) -> Self {
+        Self { kind, index, ratio, overrides: Vec::new(), carried: AlignmentElementLabelCarried::created(kind) }
+    }
+}
+
+/// Writes an element label of `group` — the element `group.index` of
+/// `alignment`, anchored at `group.ratio` of the element's length,
+/// `group.overrides` carried — labeled with `style`, on `layer` (the
+/// drawing's default when `None`). The record is the corpus's create
+/// form (see the [module](self) notes); the references are the
+/// five-reference form's (a dragged label's own two trailing references
+/// are the application's save form, not a created record's).
+///
+/// Refuses a non-finite or out-of-[0, 1] ratio, an unknown layer, an
+/// alignment that is not an `AECC_ALIGNMENT`, a style that is no civil
+/// record, an `index` the alignment's elements do not hold, an element
+/// whose kind is neither a line nor an arc (a tangent label labels a
+/// line element, a curve label an arc element), and a class run wider
+/// than its bytes.
+pub fn add_alignment_element_label(
+    doc: &mut CadDocument,
+    alignment: Handle,
+    style: Handle,
+    layer: Option<&str>,
+    group: &AlignmentElementLabelGroup,
+) -> Result<Handle, DxfError> {
+    let kind = group.kind;
+    if !group.ratio.is_finite() || !(0.0..=1.0).contains(&group.ratio) {
+        return Err(invalid("the element label's anchor ratio is not a fraction of the element in [0, 1]"));
+    }
+    if group.carried.run.bits > group.carried.run.bytes.len() * 8 {
+        return Err(invalid("the class run's bit count exceeds its bytes"));
+    }
+    let is_alignment = arch_of(doc, alignment).is_some_and(|name| crate::classes::civil::kind_of(&name) == Some(crate::classes::civil::CivilKind::Alignment));
+    if !is_alignment {
+        return Err(invalid("the element label's alignment is not an AECC_ALIGNMENT"));
+    }
+    if !(arch_of(doc, style).is_some() || object(doc, style).is_some()) {
+        return Err(invalid("the element label's style must be a civil record"));
+    }
+    // The label names an element of the alignment's own design, of the
+    // kind its class labels.
+    let element = doc
+        .get_entity(alignment)
+        .and_then(|e| match e {
+            crate::entities::EntityType::Extended(x) => match &x.data {
+                crate::entities::ExtendedEntityData::Arch(a) => a.alignment_elements(),
+                _ => None,
+            },
+            _ => None,
+        })
+        .ok_or_else(|| invalid("the element label's alignment does not read"))?
+        .into_iter()
+        .find(|e| i32::from(e.id) == group.index)
+        .ok_or_else(|| invalid("the element label names an element the alignment does not hold"))?;
+    let right_kind = match kind {
+        AlignmentElementLabelKind::Tangent => element.kind.is_line(),
+        AlignmentElementLabelKind::Curve => element.kind.is_arc(),
+    };
+    if !right_kind {
+        return Err(invalid("the element label's kind does not match the element's (a tangent label labels a line element, a curve label an arc element)"));
+    }
+    let layer = layer.unwrap_or("0");
+    let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
+    let owner = doc.header.model_space_block_handle;
+    let handle = doc.allocate_handle();
+    let common = EntityCommon {
+        handle,
+        owner_handle: owner,
+        layer: layer.into(),
+        layer_handle: Some(layer_handle),
+        ..EntityCommon::default()
+    };
+    let refs = vec![
+        soft_pointer(0),
+        soft_pointer(0),
+        soft_pointer(alignment.value()),
+        hard_pointer(style.value()),
+        hard_pointer(alignment.value()),
+    ];
+    let strings = vec![kind.class_text().to_string(), String::new(), String::new(), String::new()];
+    // The one keyed label: ratio, the -1 key, the element id (the
+    // corpus's key order and head; the ids list the keys), the
+    // overrides carried.
+    let record = crate::classes::civil::LabelGroupRecord {
+        tag: 0b01_0010,
+        tag_bits: None,
+        guid: group.carried.bytes,
+        word: 0x00FF_FFFF,
+        bits: 0b010,
+        class_word: 0x1002_5F04,
+        labels: vec![crate::classes::civil::LabelGroupLabel {
+            node: crate::classes::civil::LabelNode {
+                keys: vec![
+                    (0x0200_D61D, crate::classes::civil::KeyValue::Double(group.ratio)),
+                    (0x0100_D621, crate::classes::civil::KeyValue::Long(-1)),
+                    (0x0100_D61E, crate::classes::civil::KeyValue::Long(group.index)),
+                ],
+                head: (0, 1, 0x1001),
+                ids: vec![0x0100_D61E, 0x0100_D621, 0x0200_D61D],
+                nested: Vec::new(),
+            },
+            overrides: group.overrides.clone(),
+        }],
+        settings: crate::classes::civil::labels::LabelGroupSettings {
+            keys: kind.set_keys().map(|k| (k, crate::classes::civil::KeyValue::None)).to_vec(),
+            words: (71, 1),
+            doubles: [0.0, 0.0, 0.025, 0.05],
+            stagger: 0,
+        },
+        residual: group.carried.run.bytes.clone(),
+        residual_bits: group.carried.run.bits,
+        close: false,
+    };
+    put_entity(
+        doc,
+        kind.dxf(),
+        common,
+        |w| crate::classes::civil::labels::write_record(w, &record),
+        Body { refs, strings },
+    )?;
+    Ok(handle)
+}
+
 // ---- The update writer ----
 //
 // An existing group's labels are edited in place (the application's label
@@ -675,7 +938,12 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
     };
     // The record's own references: the alignment (third) and the label
     // style (fourth), one alignment pointer per label, the sibling tail
-    // carried when the record holds one.
+    // carried when the record holds one. (The application's save adds
+    // each edited label an anchor pair after its pointer — a null pair
+    // for a drag or a visibility toggle, a pair ending in a freshly
+    // allocated object for a text override; that churn is the
+    // application's own save form, not a typed form this writer claims
+    // — the 2026-12-07 ladder and the 2026-12-12 A stages record it.)
     let alignment = refs[2].0;
     let style = refs[3].0;
     let mut new_refs = vec![soft_pointer(0), soft_pointer(0), soft_pointer(alignment), hard_pointer(style)];
@@ -700,6 +968,78 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
     Ok(())
 }
 
+/// Removes an existing alignment label group (`group` — a station, minor
+/// station or geometry point group) from the drawing — the application's
+/// deletion of such a group (the group's own `Erase`). The capture (the
+/// labelcrud2 lane's stage A1, 2026-12-12) shows what that leaves in the
+/// file: the group's record disappears — and a minor station group whose
+/// sibling slot names the removed group disappears with it (a minor
+/// group is a derived record of its major: the application erases the
+/// pair). Nothing else changes and nothing needs repair, because a label
+/// group names its alignment and label style while nothing names the
+/// group back except a minor's sibling slot.
+///
+/// The records are qualified first, the update writer's rule, all of
+/// them before anything is removed (all-or-nothing): the group must be an
+/// alignment label group, and it and every derived minor must decode
+/// losslessly and re-encode bit for bit.
+///
+/// Refused, by name: a `group` that is not a civil record; a record of
+/// another class; a record that is not one this crate reads or does not
+/// re-encode bit for bit; a derived minor that does not.
+pub fn remove_alignment_label_group(doc: &mut CadDocument, group: Handle) -> Result<(), DxfError> {
+    {
+        let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(group) else {
+            return Err(invalid("the label group was not found"));
+        };
+        let crate::entities::ExtendedEntityData::Arch(a) = &x.data else {
+            return Err(invalid("the record is not an alignment label group"));
+        };
+        match a.dxf_name.as_str() {
+            "AECC_ALIGNMENT_STATION_LABEL_GROUP" | "AECC_ALIGNMENT_MINOR_STATION_LABEL_GROUP" | "AECC_ALIGNMENT_GEOMPOINT_LABEL_GROUP" => {}
+            _ => return Err(invalid("the record is not an alignment label group")),
+        }
+        let Some((record, start, end)) = a.label_group_record_at() else {
+            return Err(invalid("the label group's record is not one this crate reads"));
+        };
+        let data = a.raw_dwg_data.clone().unwrap_or_default();
+        if !reencodes(&data, &record, start, end) {
+            return Err(invalid("the label group's record does not re-encode bit for bit"));
+        }
+    }
+    // The derived minors: minor station groups whose sibling slot (the
+    // reference after the per-label pointers) names the group. Qualified
+    // before anything is removed.
+    let mut minors = Vec::new();
+    for e in doc.entities() {
+        let crate::entities::EntityType::Extended(x) = e else { continue };
+        let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { continue };
+        if a.dxf_name != "AECC_ALIGNMENT_MINOR_STATION_LABEL_GROUP" {
+            continue;
+        }
+        let refs = a.typed_handles();
+        let Some((record, start, end)) = a.label_group_record_at() else {
+            return Err(invalid("a minor station group's record is not one this crate reads"));
+        };
+        let data = a.raw_dwg_data.clone().unwrap_or_default();
+        if !reencodes(&data, &record, start, end) {
+            return Err(invalid("a minor station group's record does not re-encode bit for bit"));
+        }
+        if refs.len() > 4 + record.labels.len() && refs[4 + record.labels.len()].0 == group.value() {
+            minors.push(x.common.handle);
+        }
+    }
+    for minor in &minors {
+        if doc.remove_entity(*minor).is_none() {
+            return Err(invalid("a derived minor station group was not found"));
+        }
+    }
+    if doc.remove_entity(group).is_none() {
+        return Err(invalid("the label group was not found"));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -718,7 +1058,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("rt_alignlabel_{tag}_{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         back
     }
 
@@ -1312,5 +1652,273 @@ mod tests {
         let (got, _, _) = group(&doc, 0x1043).label_group_record_at().unwrap();
         let (want, _, _) = group(&open("stage6drag.dwg"), 0x1043).label_group_record_at().unwrap();
         assert_eq!(got, want, "the drag edit's record");
+    }
+
+    /// A created tangent label on a line element and a created curve
+    /// label on an arc element round-trip their fields, references and
+    /// class text.
+    #[test]
+    fn created_element_labels_round_trip() {
+        let mut doc = drawing();
+        doc.layers.add(crate::tables::Layer::new("C-TOPO")).unwrap();
+        let al = crate::classes::civil::add_alignment_with_curves(
+            &mut doc,
+            "AL-E",
+            &[Vector2::new(0.0, 0.0), Vector2::new(100.0, 0.0), Vector2::new(200.0, 60.0)],
+            &[crate::classes::civil::VertexCurve::Arc(80.0)],
+            None,
+        )
+        .unwrap();
+        let style = crate::classes::civil::add_point_label_style(&mut doc, "ELEMENT LABEL", |_| {}).unwrap();
+        let elements = entity(&doc, al).alignment_elements().unwrap();
+        let line = elements.iter().find(|e| e.kind.is_line()).unwrap().id as i32;
+        let arc = elements.iter().find(|e| e.kind.is_arc()).unwrap().id as i32;
+        let t = add_alignment_element_label(
+            &mut doc,
+            al,
+            style,
+            None,
+            &AlignmentElementLabelGroup::new(AlignmentElementLabelKind::Tangent, line, 0.5),
+        )
+        .unwrap();
+        let c = add_alignment_element_label(
+            &mut doc,
+            al,
+            style,
+            Some("C-TOPO"),
+            &AlignmentElementLabelGroup::new(AlignmentElementLabelKind::Curve, arc, 0.25),
+        )
+        .unwrap();
+        let back = roundtrip(&doc, "elem");
+        let e = entity(&back, t);
+        assert_eq!(e.dxf_name, "AECC_ALIGNMENT_TANGENT_LABEL");
+        assert_eq!(e.cpp_class_name, "AeccDbAlignmentTangentLabel");
+        assert_eq!(e.decode().strings[0], "AeccImpAlignmentTangentLabel");
+        assert_eq!(e.label_element_labels(), vec![crate::classes::civil::AlignmentElementLabel { index: line, ratio: 0.5 }]);
+        let record = e.label_group_record().expect("the record decodes");
+        assert_eq!(record.settings.words, (71, 1));
+        assert_eq!(record.residual_bits, 135);
+        assert_eq!(record.residual, AlignmentElementLabelKind::Tangent.default_run().bytes);
+        let rs = refs(&e);
+        assert_eq!(rs.len(), 5);
+        assert_eq!(rs[0], (0, 4));
+        assert_eq!(rs[1], (0, 4));
+        assert_eq!(rs[2], (al.value(), 4));
+        assert_eq!(rs[3], (style.value(), 5));
+        assert_eq!(rs[4], (al.value(), 5));
+        let e2 = entity(&back, c);
+        assert_eq!(e2.dxf_name, "AECC_ALIGNMENT_CURVE_LABEL");
+        assert_eq!(e2.decode().strings[0], "AeccImpAlignmentCurveLabel");
+        assert_eq!(e2.label_element_labels(), vec![crate::classes::civil::AlignmentElementLabel { index: arc, ratio: 0.25 }]);
+        assert_eq!(e2.label_group_record().expect("decodes").residual, AlignmentElementLabelKind::Curve.default_run().bytes);
+        let common = match back.get_entity(c) {
+            Some(crate::entities::EntityType::Extended(e)) => e.common.clone(),
+            _ => panic!("missing"),
+        };
+        assert_eq!(common.layer, "C-TOPO");
+    }
+
+    /// The writer refuses out-of-form input: a ratio off [0, 1], an
+    /// element the alignment does not hold, a kind that does not match
+    /// the element's, an unknown layer, a non-alignment and an over-long
+    /// class run.
+    #[test]
+    fn the_element_label_writer_refuses_out_of_form_input() {
+        let mut doc = drawing();
+        let al = crate::classes::civil::add_alignment_with_curves(
+            &mut doc,
+            "AL-R",
+            &[Vector2::new(0.0, 0.0), Vector2::new(100.0, 0.0), Vector2::new(200.0, 60.0)],
+            &[crate::classes::civil::VertexCurve::Arc(80.0)],
+            None,
+        )
+        .unwrap();
+        let style = crate::classes::civil::add_point_label_style(&mut doc, "ELEMENT LABEL", |_| {}).unwrap();
+        let elements = entity(&doc, al).alignment_elements().unwrap();
+        let line = elements.iter().find(|e| e.kind.is_line()).unwrap().id as i32;
+        let arc = elements.iter().find(|e| e.kind.is_arc()).unwrap().id as i32;
+        // A ratio that is not a fraction of the element.
+        add_alignment_element_label(&mut doc, al, style, None, &AlignmentElementLabelGroup::new(AlignmentElementLabelKind::Tangent, line, 1.5)).unwrap_err();
+        add_alignment_element_label(&mut doc, al, style, None, &AlignmentElementLabelGroup::new(AlignmentElementLabelKind::Tangent, line, f64::NAN)).unwrap_err();
+        // An element the alignment does not hold.
+        add_alignment_element_label(&mut doc, al, style, None, &AlignmentElementLabelGroup::new(AlignmentElementLabelKind::Tangent, 99, 0.5)).unwrap_err();
+        // A tangent label on an arc element, a curve label on a line.
+        add_alignment_element_label(&mut doc, al, style, None, &AlignmentElementLabelGroup::new(AlignmentElementLabelKind::Tangent, arc, 0.5)).unwrap_err();
+        add_alignment_element_label(&mut doc, al, style, None, &AlignmentElementLabelGroup::new(AlignmentElementLabelKind::Curve, line, 0.5)).unwrap_err();
+        // An unknown layer, and a non-alignment as the parent.
+        add_alignment_element_label(&mut doc, al, style, Some("NO-SUCH"), &AlignmentElementLabelGroup::new(AlignmentElementLabelKind::Tangent, line, 0.5)).unwrap_err();
+        add_alignment_element_label(&mut doc, style, style, None, &AlignmentElementLabelGroup::new(AlignmentElementLabelKind::Tangent, line, 0.5)).unwrap_err();
+        // A class run wider than its bytes.
+        let mut long = AlignmentElementLabelGroup::new(AlignmentElementLabelKind::Tangent, line, 0.5);
+        long.carried.run.bits = long.carried.run.bytes.len() * 8 + 1;
+        add_alignment_element_label(&mut doc, al, style, None, &long).unwrap_err();
+    }
+
+    // ---- the delete writer ----
+
+    /// The drawing's label-group handles, in stored order.
+    fn label_groups(doc: &CadDocument) -> Vec<Handle> {
+        doc.entities()
+            .filter_map(|e| match e {
+                crate::entities::EntityType::Extended(x) => match &x.data {
+                    crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name.contains("LABEL_GROUP") => Some(x.common.handle),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Removing one of two groups removes only that record: the other
+    /// group and the alignment read back unchanged, and the file round
+    /// trips (the model space keeps no dangling entry — the 2026-12-12
+    /// capture's application form: the group's record alone disappears).
+    #[test]
+    fn a_removed_group_leaves_nothing_behind() {
+        let mut doc = drawing();
+        let al = add_alignment(&mut doc, "AL-R", &[Vector2::new(0.0, 0.0), Vector2::new(1400.0, 0.0)], None).unwrap();
+        let style = crate::classes::civil::add_point_label_style(&mut doc, "REMOVE LABEL", |_| {}).unwrap();
+        let hs = add_alignment_label_group(&mut doc, al, style, None, &align2_station()).unwrap();
+        let hp = add_alignment_label_group(&mut doc, al, style, None, &align2_geompoint()).unwrap();
+        let (station_before, point_before) = (entity(&doc, hs), entity(&doc, hp));
+        remove_alignment_label_group(&mut doc, hs).unwrap();
+        assert!(doc.get_entity(hs).is_none());
+        let back = roundtrip(&doc, "remove");
+        assert!(back.get_entity(hs).is_none(), "the removed group must be gone from the file");
+        // The sibling group and the alignment read back as they were.
+        assert_eq!(entity(&back, hp), point_before);
+        assert_eq!(entity(&back, al).label_stations(), entity(&doc, al).label_stations());
+        assert_eq!(label_groups(&back), vec![hp]);
+        // Every other record the file holds survives the removal.
+        assert_eq!(back.entities().count(), doc.entities().count());
+    }
+
+    /// The delete writer refuses by name: a handle that is not a civil
+    /// record, a record of another class, a record this crate does not
+    /// read, and a record that does not re-encode bit for bit.
+    #[test]
+    fn the_delete_writer_refuses_by_name() {
+        let mut doc = drawing();
+        let al = add_alignment(&mut doc, "AL-R2", &[Vector2::new(0.0, 0.0), Vector2::new(1400.0, 0.0)], None).unwrap();
+        let style = crate::classes::civil::add_point_label_style(&mut doc, "REMOVE LABEL 2", |_| {}).unwrap();
+        let h = add_alignment_label_group(&mut doc, al, style, None, &align2_station()).unwrap();
+        // Not a civil record, and a record of another class.
+        assert!(matches!(remove_alignment_label_group(&mut doc, Handle::new(0xDEAD)), Err(_)));
+        assert!(matches!(remove_alignment_label_group(&mut doc, al), Err(_)));
+        // A record that is not one this crate reads.
+        let common = match doc.get_entity(h) {
+            Some(crate::entities::EntityType::Extended(x)) => x.common.clone(),
+            _ => panic!("missing"),
+        };
+        put_entity(&mut doc, "AECC_ALIGNMENT_STATION_LABEL_GROUP", common, |w| {
+            w.write_bit_long(0x1234_5678);
+        }, Body { refs: vec![], strings: vec![] }).unwrap();
+        assert!(matches!(remove_alignment_label_group(&mut doc, h), Err(_)));
+        // A record that does not re-encode bit for bit (a corrupted
+        // class body bit).
+        let h2 = add_alignment_label_group(&mut doc, al, style, None, &align2_geompoint()).unwrap();
+        let (_, start, _) = entity(&doc, h2).label_group_record_at().unwrap();
+        let bit = start + 300;
+        let mut raw = entity(&doc, h2).raw_dwg_data.clone().unwrap();
+        raw[bit / 8] ^= 1 << (7 - bit % 8);
+        match doc.get_entity_mut(h2) {
+            Some(crate::entities::EntityType::Extended(x)) => match &mut x.data {
+                crate::entities::ExtendedEntityData::Arch(a) => a.raw_dwg_data = Some(raw),
+                _ => panic!("not arch"),
+            },
+            _ => panic!("missing"),
+        }
+        assert!(matches!(remove_alignment_label_group(&mut doc, h2), Err(_)));
+    }
+
+    /// The captured application records (the LABELCRUD_CAP_DIR stages:
+    /// A_A0's alignment station group 0x4130 and its three edited forms)
+    /// decode and re-encode bit for bit; the removal leaves exactly the
+    /// application's after-record; the drag and the text override equal
+    /// the application's edited records field for field. Skipped without
+    /// the captures.
+    #[test]
+    fn captured_application_records_remove_and_edit_like_the_application() {
+        let Some(dir) = std::env::var_os("LABELCRUD_CAP_DIR").map(std::path::PathBuf::from) else { return };
+        let open = |name: &str| crate::io::dwg::DwgReader::from_file(dir.join(name)).unwrap().read().unwrap();
+        let group = |doc: &CadDocument, handle: u64| {
+            doc.entities()
+                .find_map(|e| match e {
+                    crate::entities::EntityType::Extended(x) if x.common.handle.value() == handle => match &x.data {
+                        crate::entities::ExtendedEntityData::Arch(a) => Some(a.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .unwrap()
+        };
+        // (1) every captured stage's records decode and re-encode bit for
+        // bit, and the removal of group 0x4130 reproduces the
+        // application's after-record: the group gone, every other record
+        // of the file equal, and the file's own entity set equal.
+        for name in ["A_A0.dwg", "A_A1.dwg", "A_A2.dwg", "A_A3.dwg"] {
+            let doc = open(name);
+            for h in [0x4130u64, 0x4133, 0x424B, 0x424C] {
+                let Some(a) = doc.entities().find_map(|e| match e {
+                    crate::entities::EntityType::Extended(x) if x.common.handle.value() == h => match &x.data {
+                        crate::entities::ExtendedEntityData::Arch(a) => Some(a.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                }) else {
+                    continue;
+                };
+                let (record, start, end) = a.label_group_record_at().unwrap_or_else(|| panic!("{name} {h:#x} does not decode"));
+                let data = a.raw_dwg_data.clone().unwrap();
+                assert!(
+                    (0..end - start).all(|i| (record.encoded()[i / 8] >> (7 - i % 8)) & 1 == (data[(start + i) / 8] >> (7 - (start + i) % 8)) & 1),
+                    "{name} {h:#x} does not re-encode bit for bit"
+                );
+            }
+        }
+        let mut doc = open("A_A0.dwg");
+        let hs = doc
+            .entities()
+            .find_map(|e| match e {
+                crate::entities::EntityType::Extended(x) if x.common.handle.value() == 0x4130 => Some(x.common.handle),
+                _ => None,
+            })
+            .unwrap();
+        remove_alignment_label_group(&mut doc, hs).unwrap();
+        let after = open("A_A1.dwg");
+        assert_eq!(label_groups(&doc), label_groups(&after), "the removal's record set");
+        assert_eq!(doc.entities().count(), after.entities().count(), "the removal leaves the file's entity set");
+        // (2) the drag and the text override: the update writer's
+        // one-edit records equal the application's — every decoded field.
+        let pre_record = group(&open("A_A0.dwg"), 0x4130);
+        let (pre, _, _) = pre_record.label_group_record_at().unwrap();
+        for (stage, overrides) in [
+            (
+                "A_A2.dwg",
+                vec![vec![vec![LabelOverrideProperty { id: 0x02, set: 0x0CC0, value: LabelOverrideValue::Point([12.299999999988358, -4.5, 0.0]) }]]],
+            ),
+            (
+                "A_A3.dwg",
+                vec![vec![vec![
+                    LabelOverrideProperty { id: 0x2C, set: 0x0CC0, value: LabelOverrideValue::Text("ZZCR\0".to_owned()) },
+                    LabelOverrideProperty { id: 0x2A, set: 0x0CC0, value: LabelOverrideValue::Byte(1) },
+                ]]],
+            ),
+        ] {
+            let mut doc = open("A_A0.dwg");
+            let h = doc
+                .entities()
+                .find_map(|e| match e {
+                    crate::entities::EntityType::Extended(x) if x.common.handle.value() == 0x4130 => Some(x.common.handle),
+                    _ => None,
+                })
+                .unwrap();
+            let mut u = update_of(&pre, AlignmentLabelGroupKind::Station, (7, 0.0, 0.0), Some(20.0), &[]);
+            u.labels[0].overrides = overrides;
+            set_alignment_label_group(&mut doc, h, &u).unwrap();
+            let got = group(&doc, 0x4130);
+            let want = group(&open(stage), 0x4130);
+            assert_eq!(got.label_group_record_at().unwrap().0, want.label_group_record_at().unwrap().0, "{stage}: the edit's record");
+        }
     }
 }

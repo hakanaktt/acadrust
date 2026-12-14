@@ -923,7 +923,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-sample-lines-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let group = read_group(&back, g).unwrap();
         assert_eq!(group.lines, vec![c.value(), a.value(), b.value()]);
         let label = super::super::labels::default_label_style(&back, super::super::labels::SAMPLE_LINE_LABELS).unwrap();
@@ -974,7 +974,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-sections-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let group = read_group(&back, g).unwrap();
         assert_eq!(group.lines, vec![b.value(), a.value()]);
         // The drawing gets the default section style.
@@ -1110,7 +1110,7 @@ mod tests {
             std::env::temp_dir().join(format!("civil-slstat-zero-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let raw =
             |doc: &CadDocument, h: Handle| arch(doc, h).unwrap().raw_dwg_data.clone().unwrap();
         let before = [g, a, b].map(|h| raw(&back, h));
@@ -1190,7 +1190,7 @@ mod tests {
             std::env::temp_dir().join(format!("civil-slstat-edit-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let l = read_line(&back, s1).unwrap();
         assert_eq!(l.station, len);
         assert_eq!(l.sides, [vec![(-25.0, 0.0)], vec![(12.0, 0.0)]]);

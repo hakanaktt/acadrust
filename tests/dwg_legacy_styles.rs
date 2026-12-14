@@ -52,7 +52,7 @@ fn write_at(doc: &CadDocument, version: DxfVersion) -> CadDocument {
     std::fs::write(&path, &bytes).expect("spill written bytes");
     let mut reader = DwgReader::from_file(&path).expect("reopen written bytes");
     let back = reader.read().expect("read back");
-    let _ = std::fs::remove_file(&path);
+    std::fs::remove_file(&path).unwrap();
     back
 }
 

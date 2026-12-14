@@ -1894,7 +1894,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("rq-sentinel-{}.dwg", std::process::id()));
         crate::DwgWriter::write_to_file(&path, &doc).unwrap();
         let mut back = crate::DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let mut statements: Vec<_> = back.objects.values().filter_map(|o| match o {
             crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_QUERY_STATEMENT" => Some(a.clone()),
             _ => None,

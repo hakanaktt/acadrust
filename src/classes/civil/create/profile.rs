@@ -1672,7 +1672,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-profile-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let kinds = |h: Handle| arch(&back, h).profile_pieces().iter().map(|p| p.0).collect::<Vec<_>>();
         assert_eq!(kinds(p1), vec![ProfilePiece::Tangent, ProfilePiece::Tangent]);
         assert_eq!(kinds(p2), vec![ProfilePiece::Tangent, ProfilePiece::Parabola, ProfilePiece::Tangent]);
@@ -1706,7 +1706,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-profile-new-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let style = default_style(&back).unwrap();
         let st = object(&back, Handle::new(style)).unwrap();
         assert_eq!(st.dxf_name, "AECC_PROFILE_STYLE");
@@ -1731,7 +1731,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-profile-curves-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let pieces = arch(&back, p).profile_pieces();
         let kinds: Vec<_> = pieces.iter().map(|p| p.0).collect();
         use ProfilePiece::*;
@@ -1762,7 +1762,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-profile-curve-kinds-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         for (h, (_, (from, to))) in handles.iter().zip(&curves) {
             let pieces = match back.get_entity(*h) {
                 Some(crate::entities::EntityType::Extended(x)) => match &x.data {
@@ -1790,7 +1790,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-surface-profile-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let arch = |h: Handle| match back.get_entity(h) {
             Some(EntityType::Extended(x)) => match &x.data {
                 ExtendedEntityData::Arch(a) => a.clone(),
@@ -1860,7 +1860,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-profile-entities-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let pieces = |h: Handle| match back.get_entity(h) {
             Some(EntityType::Extended(x)) => match &x.data {
                 ExtendedEntityData::Arch(a) => a.profile_pieces(),
@@ -1890,7 +1890,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("acadrust_offset_profile_{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let EntityType::Extended(x) = back.get_entity(op).unwrap() else { panic!() };
         let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
         // The parabola crossing the arc's start is cut in two (OB01).
@@ -1927,7 +1927,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("acadrust_offset_widening_{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let pieces = |h| arch(&back, h).profile_pieces().iter().map(|p| p.0).collect::<Vec<_>>();
         use ProfilePiece::{Circular as C, Parabola as P, Tangent as T};
         assert_eq!(pieces(circle), [T, C, C, C, P, C, P, C, T]);
@@ -2003,7 +2003,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-profile-tangents-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         // The tangents leave the parabolas where they touch them (the
         // application's stations: 25.836 and 22.102 to 134.741).
         let floating = arch(&back, floating).profile_pieces();
@@ -2045,7 +2045,7 @@ fn an_update_moves_adds_removes_pvis_and_round_trips() {
     let path = std::env::temp_dir().join(format!("civil-profile-update-{}.dwg", std::process::id()));
     DwgWriter::write_to_file(&path, &doc).unwrap();
     let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-    let _ = std::fs::remove_file(&path);
+    std::fs::remove_file(&path).unwrap();
     assert_eq!(arch(&back, p).profile_pvis().iter().map(|q| q.point).collect::<Vec<_>>(), vec![v(0.0, 10.0), v(150.0, 20.0), v(280.0, 16.0)]);
     assert_eq!(arch(&back, p).profile_vertical_curves(), Some(vec![VerticalCurve::Asymmetric { before: 30.0, after: 50.0 }]));
     // The alignment still lists the profile once, by the identifier

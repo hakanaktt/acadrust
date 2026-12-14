@@ -35,7 +35,7 @@ fn roundtrip(doc: &CadDocument, tag: &str) -> CadDocument {
         .expect("DWG reopen failed")
         .read()
         .expect("DWG read failed");
-    let _ = std::fs::remove_file(&path);
+    std::fs::remove_file(&path).unwrap();
     back
 }
 
@@ -203,7 +203,6 @@ fn profile_view_style_and_label_groups_survive() {
     // A label group names its profile and view.
     assert_eq!(refs(&line).get(2), Some(&pf.value()));
     assert_eq!(refs(&line).get(4), Some(&view.value()));
-    let _ = al;
 }
 
 /// A view with bands: the written band kinds reopen with their label

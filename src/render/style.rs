@@ -252,8 +252,18 @@ pub(crate) fn pattern_elements(
                     .text_styles
                     .iter()
                     .find(|style| style.handle == complex.style_handle)
-                    .map(|style| std::borrow::Cow::Owned(style.name.clone()))
-                    .unwrap_or(std::borrow::Cow::Borrowed("Standard"));
+                    .map(|style| std::borrow::Cow::Owned(style_key(style)))
+                    .unwrap_or_else(|| match complex.content {
+                        // A shape cannot be stood in for: name the style that
+                        // is missing, so that it is reported.
+                        crate::tables::LineTypeComplexContent::Shape { .. } => {
+                            std::borrow::Cow::Owned(format!(
+                                "\u{0}{:X}",
+                                complex.style_handle.value()
+                            ))
+                        }
+                        _ => std::borrow::Cow::Borrowed("Standard"),
+                    });
                 mark.scale = complex.scale * scale;
                 mark.rotation = complex.rotation;
                 mark.absolute = complex.absolute_rotation;
@@ -274,6 +284,30 @@ pub(crate) fn pattern_elements(
         .collect()
 }
 
+/// What a mark calls its style. Shape-file styles have no name, so one is
+/// called by its handle instead.
+fn style_key(style: &crate::tables::TextStyle) -> String {
+    if style.name.is_empty() {
+        format!("\u{0}{:X}", style.handle.value())
+    } else {
+        style.name.clone()
+    }
+}
+
+/// The text style called `name`: a style's name, or its [`style_key`].
+pub(crate) fn text_style<'a>(
+    doc: &'a CadDocument,
+    name: &str,
+) -> Option<&'a crate::tables::TextStyle> {
+    match name.strip_prefix('\u{0}') {
+        Some(handle) => {
+            let handle = u64::from_str_radix(handle, 16).ok()?;
+            doc.text_styles.iter().find(|style| style.handle.value() == handle)
+        }
+        None => doc.text_styles.get(name),
+    }
+}
+
 /// Whether a complex linetype element has anything to draw. Shape 0 is the
 /// header record of a shape file, never a glyph, and an empty text draws
 /// nothing: such an element is a plain dash, gap or dot. Some files store
@@ -291,6 +325,12 @@ pub(crate) fn layer_is_hidden(doc: &CadDocument, layer_name: &str) -> bool {
     doc.layers
         .get(layer_name)
         .is_some_and(|layer| layer.flags.off || layer.flags.frozen)
+}
+
+/// The layer's plot flag is off, or it is `Defpoints`, which never plots.
+pub(crate) fn layer_is_not_plotted(doc: &CadDocument, layer_name: &str) -> bool {
+    layer_name.eq_ignore_ascii_case("Defpoints")
+        || doc.layers.get(layer_name).is_some_and(|layer| !layer.is_plottable)
 }
 
 fn effective_layer(layer: &str, frame: &Frame) -> String {

@@ -138,8 +138,8 @@ fn assert_generated_layout(block_owned: bool) {
                 assert_eq!(reader.read_3bit_double(), INSERTION);
                 assert_eq!(reader.read_bit_double(), 30.0);
                 assert_eq!(reader.read_bit_double(), 0.0);
-                let _ = reader.read_bit_double();
-                let _ = reader.read_bit_double();
+                reader.read_bit_double();
+                reader.read_bit_double();
                 assert_column_tail(&mut reader);
             }
             assert_eq!(

@@ -46,6 +46,11 @@
 //! * Survey-5B's 35 placed/moved parcel labels (states 0x20-0x2F, bodies
 //!   1043..1253 bits with variable-length inserted runs, no 0.025/0.05
 //!   constants anywhere in them) do not fit the map and are not written.
+//!   The zeroed-anchor end of that placed family IS written:
+//!   [`add_parcel_area_label`] emits the application's area-label form
+//!   (state 0x20, a 124-bit zeroed anchor run) — proven bit for bit
+//!   against the application's own area-label record (2026-12-13 user
+//!   click capture; the test reads it under `PARCELOPS_CAP_DIR`).
 
 use super::super::parcel_segments::SCHEMA;
 use super::sample_lines::arch;
@@ -74,16 +79,18 @@ const CONST_STYLES: &str = "0000000000100100000001000010011000010000000000000000
 /// The constant tail after the anchor point ([868..1046)).
 const CONST_TAIL: &str = "1000100000010000011001110110100000000000000111100001101111011010000000000000011110100000010000011010010110100000000000000111100001110001011010000000000000011110001011111000000100";
 
-/// Writes the class body: the shared head, the state word, the zeroed
-/// 127-bit anchor run, the constants, and the three raw-form BDs (ratio,
-/// anchor X, anchor Y). 1046 bits, the caps' attached-record size.
-fn body(w: &mut DwgMergedWriter, ratio: f64, x: f64, y: f64) {
+/// Writes the class body: the shared head, the state word `state`, the
+/// zeroed `anchor_zeros`-bit anchor run, the constants, and the three
+/// raw-form BDs (ratio, anchor X, anchor Y). 1046 bits on the caps'
+/// attached form (`state` 0x64, 127 anchor zeros); 1043 bits on the
+/// application's placed area-label form (0x20, 124).
+fn body(w: &mut DwgMergedWriter, state: u8, anchor_zeros: usize, ratio: f64, x: f64, y: f64) {
     for v in [80, 0, 80, 80, 0] {
         w.write_bit_long(v);
     }
     w.write_bit_long(SCHEMA as i32);
-    bl_byte(w, STATE);
-    bits(w, &"0".repeat(127)); // the anchor run: the caps' zeroed create form
+    bl_byte(w, state);
+    bits(w, &"0".repeat(anchor_zeros)); // the anchor run: the zeroed create form
     bits(w, CONST_ANCHOR_TAIL);
     w.write_2bits(0);
     w.write_raw_double(ratio);
@@ -155,12 +162,113 @@ pub fn add_parcel_segment_label(
         doc,
         "AECC_PARCEL_SEGMENT_LABEL",
         common,
-        |w| body(w, segment_index as f64 + fraction, position.0, position.1),
+        |w| body(w, STATE, 127, segment_index as f64 + fraction, position.0, position.1),
         Body {
             // The caps' nine slots: the labeled lot line (soft pointer), the
             // label itself (hard pointer, slot 4 — every observed label
             // stores itself there), the two collector styles (hard
             // pointers, slots 7/8), the rest null in the caps' kinds.
+            refs: vec![
+                soft_pointer(0),
+                soft_pointer(0),
+                soft_pointer(labeled.value()),
+                hard_pointer(0),
+                hard_pointer(handle.value()),
+                soft_pointer(0),
+                hard_pointer(0),
+                hard_pointer(style.value()),
+                hard_pointer(alt.value()),
+            ],
+            strings: vec![
+                "AeccImpParcelSegmentLabel".into(),
+                String::new(),
+                String::new(),
+                String::new(),
+            ],
+        },
+    )
+}
+
+/// The placed area-label create form's state word: `0x20` on the
+/// application's parcel area label (the "Add Labels" placed form; the
+/// crate's reader maps this family as the placed labels' state range).
+const AREA_STATE: u8 = 0x20;
+
+/// The placed area-label create form's zeroed anchor run: 124 bits on the
+/// application's area label (the caps' attached form zeroes 127; the run
+/// is unnamed, so the form written here is the observed application
+/// output, as with the attached form's zeroed run).
+const AREA_ANCHOR_ZEROS: usize = 124;
+
+/// Adds a parcel AREA label on the lot line `labeled` in the application's
+/// placed form: the same record family and field map as
+/// [`add_parcel_segment_label`], with the placed state word (`0x20`) and
+/// the placed anchor-run width (124 zeroed bits) the application's
+/// "Add Labels" area-label command stores. It anchors the lot line's
+/// segment `segment_index` (0-based) at `fraction` (in `[0, 1)` of that
+/// segment's length), carries the label collector styles `style` and `alt`,
+/// and its text anchor sits at `position` (drawing units). `layer` (layer
+/// "0" when `None`) must exist.
+///
+/// Proof: the written record's class body equals the application's
+/// area-label record bit for bit (the captured 2026-12-13 user-click pair;
+/// the test reads the captured drawing under `PARCELOPS_CAP_DIR` — no
+/// captured bytes in the repository).
+///
+/// The named boundary: only this zeroed-anchor placed form is written. The
+/// unnamed anchor run is not derived from the typed inputs, so a record
+/// carrying a non-zero run, the flipped state (`0x65`) or any other state
+/// word is refused; moving an existing label in place is not written.
+#[expect(clippy::too_many_arguments, reason = "public API: grouping the arguments into a struct would break callers")]
+pub fn add_parcel_area_label(
+    doc: &mut CadDocument,
+    labeled: Handle,
+    style: Handle,
+    alt: Handle,
+    segment_index: usize,
+    fraction: f64,
+    position: (f64, f64),
+    layer: Option<&str>,
+) -> Result<Handle, DxfError> {
+    if !fraction.is_finite() || !(0.0..1.0).contains(&fraction) {
+        return Err(invalid(
+            "the fraction along the lot line's segment must be finite and in [0, 1)",
+        ));
+    }
+    if segment_index > i32::MAX as usize {
+        return Err(invalid("the segment index overflows the ratio's integer part"));
+    }
+    if !position.0.is_finite() || !position.1.is_finite() {
+        return Err(invalid("the label position must be finite"));
+    }
+    arch(doc, labeled)
+        .filter(|a| a.dxf_name == "AECC_PARCEL_SEGMENT")
+        .ok_or_else(|| invalid("the labeled entity is not a parcel segment (lot line)"))?;
+    for (handle, what) in [(style, "label style"), (alt, "alternate label style")] {
+        object(doc, handle)
+            .filter(|o| o.dxf_name == "AECC_LABEL_COLLECTOR_STYLE")
+            .ok_or_else(|| invalid(format!("the {what} is not a label collector style").as_str()))?;
+    }
+    let handle = doc.allocate_handle();
+    let layer = layer.unwrap_or("0");
+    let layer_handle = doc
+        .layers
+        .get(layer)
+        .map(|l| l.handle)
+        .ok_or_else(|| invalid("layer does not exist"))?;
+    let common = EntityCommon {
+        handle,
+        owner_handle: doc.header.model_space_block_handle,
+        layer: layer.into(),
+        layer_handle: Some(layer_handle),
+        ..EntityCommon::default()
+    };
+    put_entity(
+        doc,
+        "AECC_PARCEL_SEGMENT_LABEL",
+        common,
+        |w| body(w, AREA_STATE, AREA_ANCHOR_ZEROS, segment_index as f64 + fraction, position.0, position.1),
+        Body {
             refs: vec![
                 soft_pointer(0),
                 soft_pointer(0),
@@ -354,7 +462,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-psl-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         assert_eq!(label(&back), label(&doc));
         let (bits_back, _) = body_bits(&back, h);
         assert_eq!(bits_back, bits, "the body survives the save/reopen bit-exactly");
@@ -491,5 +599,157 @@ mod tests {
             assert_eq!(rebuilt, zero_anchor, "{name}: every zero-anchor record rebuilds");
             assert!(rebuilt >= 40, "{name}: the zeroed create form is attested");
         }
+    }
+
+    /// The body's expected bit string in an arbitrary (state, anchor-run)
+    /// form (the write order of [`body`], as bits).
+    fn expected_body_form(state: u8, anchor_zeros: usize, ratio: f64, x: f64, y: f64) -> String {
+        let mut s = head_bits();
+        write!(s, "01{state:08b}").unwrap();
+        s.push_str(&"0".repeat(anchor_zeros));
+        s.push_str(CONST_ANCHOR_TAIL);
+        for (i, value) in [ratio, x, y].into_iter().enumerate() {
+            if i == 1 {
+                s.push_str(CONST_STYLES);
+            }
+            s.push_str("00");
+            for b in value.to_le_bytes() {
+                write!(s, "{b:08b}").unwrap();
+            }
+        }
+        s.push_str(CONST_TAIL);
+        s
+    }
+
+    /// The written area label equals the application's area-label record
+    /// bit for bit: the captured "Add Labels" area label's class body
+    /// (state word, anchor run, constants, ratio, anchor point) and its
+    /// reference slots and texts, rebuilt from the shipped readers' own
+    /// typed values. The captured drawing is read under `PARCELOPS_CAP_DIR`
+    /// — no captured bytes in the repository.
+    #[test]
+    fn the_area_labels_create_form_equals_the_application_s_record() {
+        let Some(dir) = std::env::var_os("PARCELOPS_CAP_DIR").map(std::path::PathBuf::from) else {
+            return;
+        };
+        let doc = DwgReader::from_file(dir.join("P3_arealabel_done.dwg")).unwrap().read().unwrap();
+        let app = doc
+            .entities()
+            .filter_map(|e| match e {
+                crate::entities::EntityType::Extended(x) => match &x.data {
+                    crate::entities::extended_entity::ExtendedEntityData::Arch(a)
+                        if a.dxf_name == "AECC_PARCEL_SEGMENT_LABEL" =>
+                    {
+                        Some((x.common.handle, a.clone()))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(app.len(), 1, "the capture holds exactly one area label");
+        let (app_handle, a) = &app[0];
+        let label = a.segment_label().unwrap();
+        let place = a.parcel_segment_label_place().unwrap();
+        assert_eq!(label.state, AREA_STATE, "the capture is the placed form");
+        assert_eq!(label.labeled, 0x467A, "the capture labels a lot line");
+        assert_eq!(label.self_reference, app_handle.value());
+        // Rebuild from the typed inputs the shipped readers give.
+        let (mut doc, lot, style, alt) = setup();
+        let made = add_parcel_area_label(
+            &mut doc,
+            lot,
+            style,
+            alt,
+            place.segment,
+            place.fraction,
+            (place.anchor.x, place.anchor.y),
+            None,
+        )
+        .unwrap();
+        let (bits, size) = body_bits(&doc, made);
+        assert_eq!(size, 1043, "the placed form is the application's size");
+        // The application's class body, bit for bit.
+        let app_raw = a.raw_dwg_data.as_ref().unwrap();
+        let objects =
+            DwgObjectReader::new(Vec::new(), DxfVersion::AC1032, Default::default()).unwrap();
+        let (_tc, mut reader) = objects
+            .read_raw_record(app_raw, a.dwg_handle_bits)
+            .expect("record opens");
+        let common = objects.read_common_entity_data(&mut reader, _tc);
+        reader.set_ref_handle(common.common.handle);
+        let start = reader.position_in_bits() as usize;
+        let end = start + reader.main_remaining_bits() as usize;
+        let app_bits: String = (start..end)
+            .map(|p| char::from(b'0' + ((app_raw[p / 8] >> (7 - p % 8)) & 1)))
+            .collect();
+        assert_bits_eq(&bits, &app_bits);
+        assert_bits_eq(&bits, &expected_body_form(AREA_STATE, AREA_ANCHOR_ZEROS, place.segment as f64 + place.fraction, place.anchor.x, place.anchor.y));
+        // The reference slots: same nine slots, same types; the self slot
+        // carries each record's own handle, the labeled/style slots the
+        // typed inputs (the capture's own values, re-read).
+        let app_refs: Vec<(u64, u8)> =
+            a.typed_handles().iter().map(|r| (r.0, r.1)).collect();
+        let our_refs: Vec<(u64, u8)> = arch(&doc, made)
+            .unwrap()
+            .typed_handles()
+            .iter()
+            .map(|r| (r.0, r.1))
+            .collect();
+        // The two records live in different documents, so the slot values
+        // are compared by role: labeled, self, style, alt each to a
+        // sentinel; every other slot must be null in both.
+        let subst = |mut refs: Vec<(u64, u8)>| {
+            refs[2].0 = 100;
+            refs[4].0 = 200;
+            refs[7].0 = 300;
+            refs[8].0 = 400;
+            refs
+        };
+        assert_eq!(subst(our_refs), subst(app_refs), "same slots and types");
+        assert_eq!(
+            arch(&doc, made).unwrap().decode().strings,
+            a.decode().strings,
+            "same texts"
+        );
+    }
+
+    /// The area label reads back what it writes — in memory and after a
+    /// file round trip — and refuses, by name, what it does not derive:
+    /// non-lot-line targets, non-collector styles, an out-of-range
+    /// fraction, a non-finite position, a missing layer.
+    #[test]
+    fn the_area_label_reads_back_and_refuses() {
+        let (mut doc, lot, style, alt) = setup();
+        let h = add_parcel_area_label(
+            &mut doc, lot, style, alt, 3, 0.25, (10.0, 20.0), None,
+        )
+        .unwrap();
+        let label = arch(&doc, h).unwrap().segment_label().unwrap();
+        assert_eq!(
+            (label.kind, label.state, label.labeled, label.self_reference, label.label_style, label.alt_label_style),
+            (SegmentLabelKind::ParcelSegment, AREA_STATE, lot.value(), h.value(), style.value(), alt.value())
+        );
+        let place = arch(&doc, h).unwrap().parcel_segment_label_place().unwrap();
+        assert_eq!((place.segment, place.fraction, place.anchor.x, place.anchor.y), (3, 0.25, 10.0, 20.0));
+        let path = std::env::temp_dir().join(format!("civil-pal-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let back_label = arch(&back, h).unwrap().segment_label().unwrap();
+        assert_eq!(back_label.state, AREA_STATE);
+        assert_eq!(arch(&back, h).unwrap().parcel_segment_label_place(), arch(&doc, h).unwrap().parcel_segment_label_place());
+        let (bits, size) = body_bits(&back, h);
+        assert_eq!(size, 1043);
+        assert_bits_eq(&bits, &expected_body_form(AREA_STATE, AREA_ANCHOR_ZEROS, 3.25, 10.0, 20.0));
+        // The refusals, each naming what it refused.
+        let err = |r: Result<Handle, DxfError>| r.unwrap_err().to_string();
+        assert!(err(add_parcel_area_label(&mut doc, style, style, alt, 0, 0.5, (0.0, 0.0), None)).contains("lot line"));
+        assert!(err(add_parcel_area_label(&mut doc, lot, lot, alt, 0, 0.5, (0.0, 0.0), None)).contains("label collector style"));
+        assert!(err(add_parcel_area_label(&mut doc, lot, style, lot, 0, 0.5, (0.0, 0.0), None)).contains("label collector style"));
+        assert!(err(add_parcel_area_label(&mut doc, lot, style, alt, 0, 1.0, (0.0, 0.0), None)).contains("[0, 1)"));
+        assert!(err(add_parcel_area_label(&mut doc, lot, style, alt, 0, -0.25, (0.0, 0.0), None)).contains("[0, 1)"));
+        assert!(err(add_parcel_area_label(&mut doc, lot, style, alt, 0, 0.5, (f64::NAN, 0.0), None)).contains("finite"));
+        assert!(err(add_parcel_area_label(&mut doc, lot, style, alt, 0, 0.5, (0.0, 0.0), Some("no-such-layer"))).contains("layer"));
     }
 }

@@ -208,7 +208,7 @@ fn triangle_model() -> AsmModel {
         lump,
     }); // 3
         // Face 4 and loop 5 reference each other; the indexes are fixed.
-    let face = model.push(AsmClass::Face {
+    model.push(AsmClass::Face {
         prev: -1,
         next: -1,
         first_loop: 5,
@@ -219,8 +219,7 @@ fn triangle_model() -> AsmModel {
         side: false,
         third_sense: None,
     }); // 4
-    let _ = face;
-    let _ = model.push(AsmClass::Loop {
+    model.push(AsmClass::Loop {
         head: [-1; 2],
         first_coedge: 6,
         face: 4,

@@ -199,7 +199,7 @@ pub(crate) fn native_plan_frame(data: &ArchEntityData, schema: i16) -> Option<Na
         return None;
     }
     let flag = reader.read_byte();
-    let _ = reader.read_bit();
+    reader.read_bit();
     if flag == 0 {
         // Local box: corner and three edges, then a bit.
         for _ in 0..12 {
@@ -207,7 +207,7 @@ pub(crate) fn native_plan_frame(data: &ArchEntityData, schema: i16) -> Option<Na
                 return None;
             }
         }
-        let _ = reader.read_bit();
+        reader.read_bit();
     }
     if reader.read_bit_short() != marker {
         return None;

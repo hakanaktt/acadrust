@@ -377,6 +377,7 @@ fn graphics_reachable_for_every_entity_class() {
 }
 
 #[test]
+#[expect(clippy::let_underscore_must_use, reason = "only a panic fails this test")]
 fn mutated_streams_never_panic() {
     // the deterministic stand-in for a fuzz corpus: every byte of a stream with each new record flipped
     let mut mesh = u32s(&[1, 2]);
@@ -406,12 +407,12 @@ fn mutated_streams_never_panic() {
                 let mut bytes = seed.clone();
                 bytes[at] ^= flip;
                 if let Ok(decoded) = CheckedProxyGraphics::decode_checked(&bytes) {
-                    let _ = decoded.encode_checked();
+                    let _: Result<_, _> = decoded.encode_checked();
                 }
             }
         }
         for cut in 0..seed.len() {
-            let _ = CheckedProxyGraphics::decode_checked(&seed[..cut]);
+            let _: Result<_, _> = CheckedProxyGraphics::decode_checked(&seed[..cut]);
         }
     }
 }

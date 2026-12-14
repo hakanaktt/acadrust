@@ -3344,7 +3344,7 @@ impl CadDocument {
         // Cell backgrounds first, under the texts and the grid.
         for mut f in fills {
             f.common.owner_handle = owner;
-            let _ = self.add_entity(EntityType::Solid(f));
+            self.push_entity(EntityType::Solid(f));
         }
         for (cell, mut m) in texts {
             m.common.owner_handle = owner;
@@ -3363,7 +3363,7 @@ impl CadDocument {
         }
         for mut l in lines {
             l.common.owner_handle = owner;
-            let _ = self.add_entity(EntityType::Line(l));
+            self.push_entity(EntityType::Line(l));
         }
         Some(handles)
     }

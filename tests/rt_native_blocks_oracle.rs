@@ -28,7 +28,7 @@ fn roundtrip(doc: &CadDocument) -> CadDocument {
         .expect("reopen the scratch DWG")
         .read()
         .expect("parse the scratch DWG");
-    let _ = std::fs::remove_file(&path);
+    std::fs::remove_file(&path).unwrap();
     back
 }
 

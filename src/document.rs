@@ -504,8 +504,12 @@ pub struct HeaderVariables {
     pub current_entity_color: Color,
     /// CELWEIGHT - Current line weight
     pub current_line_weight: i16,
-    /// CEPSNTYPE - Current plot style name type
+    /// CEPSNTYPE - Current plot style name type (0 ByLayer, 1 ByBlock,
+    /// 2 the dictionary default, 3 the style in `current_plotstyle_handle`)
     pub current_plotstyle_type: i16,
+    /// CEPSNID - The current plot style when CEPSNTYPE is 3: a placeholder
+    /// in the ACAD_PLOTSTYLENAME dictionary
+    pub current_plotstyle_handle: Handle,
     /// ENDCAPS - Line end cap style
     pub end_caps: i16,
     /// JOINSTYLE - Line join style
@@ -1037,6 +1041,7 @@ impl Default for HeaderVariables {
             current_entity_color: Color::ByLayer,
             current_line_weight: -1, // ByLayer
             current_plotstyle_type: 0,
+            current_plotstyle_handle: Handle::NULL,
             end_caps: 0,
             join_style: 0,
             lineweight_display: false,
@@ -1717,6 +1722,79 @@ impl CadDocument {
         doc
     }
 
+    /// Add the row an attached xref's layer has in the host drawing's layer table,
+    /// named `<xref block name>|<layer name>` and tied to the xref's block record.
+    ///
+    /// `xref_name` is the name of the xref's block record **in this drawing**, which
+    /// need not be its file's name. The row starts as a copy of `template` (colour,
+    /// linetype, lineweight, plot flag, on / frozen / locked, transparency), so it can
+    /// be given a layer state before it is written; AutoCAD and BricsCAD keep such
+    /// rows' states for an xref when `VISRETAIN` is on (`header.retain_xref_visibility`).
+    /// Returns the new layer's handle, or an error if the xref is unknown, is not an
+    /// xref, or the row exists already.
+    pub fn add_xref_layer(
+        &mut self,
+        xref_name: &str,
+        layer_name: &str,
+        template: &Layer,
+    ) -> crate::error::Result<Handle> {
+        let Some(record) = self.block_records.get(xref_name) else {
+            return Err(format!("Block '{xref_name}' does not exist").into());
+        };
+        if !record.flags.is_xref {
+            return Err(format!("Block '{xref_name}' is not an xref").into());
+        }
+        let record_name = record.name.clone();
+        let record_handle = record.handle;
+        let mut layer = template.clone();
+        // A linetype of the xref's own file: its row here is `<xref>|<name>`
+        // (see `add_xref_linetype`); a plain name would read back Continuous.
+        let dependent = format!("{record_name}|{}", layer.line_type);
+        if !layer.line_type.contains('|') && self.line_types.get(&dependent).is_some() {
+            layer.line_type = dependent;
+        }
+        layer.name = format!("{record_name}|{layer_name}");
+        layer.handle = self.allocate_handle();
+        layer.flags.xref_dependent = true;
+        layer.xref_block_record_handle = record_handle;
+        let handle = layer.handle;
+        self.layers.add(layer)?;
+        Ok(handle)
+    }
+
+    /// Add the row a linetype of an attached xref's file has in this drawing's
+    /// linetype table, named `<xref block name>|<linetype name>` and tied to the
+    /// xref's block record. Returns its handle; a row that exists already is kept.
+    ///
+    /// Add it before [`Self::add_xref_layer`]: a layer whose template names the
+    /// linetype then lands on this row. Shapes and text of a complex linetype
+    /// must name a text style of this drawing.
+    pub fn add_xref_linetype(
+        &mut self,
+        xref_name: &str,
+        line_type: &LineType,
+    ) -> crate::error::Result<Handle> {
+        let Some(record) = self.block_records.get(xref_name) else {
+            return Err(format!("Block '{xref_name}' does not exist").into());
+        };
+        if !record.flags.is_xref {
+            return Err(format!("Block '{xref_name}' is not an xref").into());
+        }
+        let name = format!("{}|{}", record.name, line_type.name);
+        let record_handle = record.handle;
+        if let Some(existing) = self.line_types.get(&name) {
+            return Ok(existing.handle);
+        }
+        let mut row = line_type.clone();
+        row.name = name;
+        row.handle = self.allocate_handle();
+        row.xref_dependent = true;
+        row.xref_block_record_handle = record_handle;
+        let handle = row.handle;
+        self.line_types.add(row)?;
+        Ok(handle)
+    }
+
     /// Rename a layer and every name-based reference to it.
     pub fn rename_layer(&mut self, old_name: &str, new_name: &str) -> crate::error::Result<Handle> {
         if old_name == new_name || !valid_symbol_table_name(new_name) {
@@ -1739,17 +1817,22 @@ impl CadDocument {
             .iter()
             .map(|app| (normalize_name(&app.name), app.handle.value()))
             .collect();
+        // A block reference's attributes live inside it, each with its own layer.
+        let names_the_layer = |common: &EntityCommon| {
+            normalize_name(&common.layer) == source_key
+                || common.extended_data.records().iter().any(|record| {
+                    record.values.iter().any(|value| {
+                        matches!(value, XDataValue::LayerName(name) if normalize_name(name) == source_key)
+                    })
+                })
+        };
         let affected: Vec<Handle> = self
             .entities
             .iter()
             .filter(|entity| {
-                let common = entity.common();
-                normalize_name(&common.layer) == source_key
-                    || common.extended_data.records().iter().any(|record| {
-                        record.values.iter().any(|value| {
-                            matches!(value, XDataValue::LayerName(name) if normalize_name(name) == source_key)
-                        })
-                    })
+                names_the_layer(entity.common())
+                    || matches!(entity.as_ref(), EntityType::Insert(insert)
+                        if insert.attributes.iter().any(|attribute| names_the_layer(&attribute.common)))
             })
             .map(|entity| entity.common().handle)
             .collect();
@@ -1775,37 +1858,44 @@ impl CadDocument {
                 .handle
         };
         self.rename_layer_state_references(&source_key, new_name);
+        let repoint = |common: &mut EntityCommon| {
+            if normalize_name(&common.layer) == source_key {
+                common.layer = new_name.to_string();
+            }
+            let mut changed_apps = Vec::new();
+            for record in common.extended_data.records_mut() {
+                let mut changed = false;
+                for value in &mut record.values {
+                    let XDataValue::LayerName(name) = value else {
+                        continue;
+                    };
+                    if normalize_name(name) == source_key {
+                        *name = new_name.to_string();
+                        changed = true;
+                    }
+                }
+                if changed {
+                    if let Some(handle) =
+                        app_handles.get(&normalize_name(&record.application_name))
+                    {
+                        changed_apps.push(*handle);
+                    }
+                }
+            }
+            if layer_handle != source_handle && !changed_apps.is_empty() {
+                common
+                    .extended_data
+                    .raw_dwg_eed
+                    .retain(|(handle, _)| !changed_apps.contains(handle));
+            }
+        };
         for handle in affected {
             if let Some(entity) = self.get_entity_mut(handle) {
-                let common = entity.common_mut();
-                if normalize_name(&common.layer) == source_key {
-                    common.layer = new_name.to_string();
-                }
-                let mut changed_apps = Vec::new();
-                for record in common.extended_data.records_mut() {
-                    let mut changed = false;
-                    for value in &mut record.values {
-                        let XDataValue::LayerName(name) = value else {
-                            continue;
-                        };
-                        if normalize_name(name) == source_key {
-                            *name = new_name.to_string();
-                            changed = true;
-                        }
+                repoint(entity.common_mut());
+                if let EntityType::Insert(insert) = entity {
+                    for attribute in &mut insert.attributes {
+                        repoint(&mut attribute.common);
                     }
-                    if changed {
-                        if let Some(handle) =
-                            app_handles.get(&normalize_name(&record.application_name))
-                        {
-                            changed_apps.push(*handle);
-                        }
-                    }
-                }
-                if layer_handle != source_handle && !changed_apps.is_empty() {
-                    common
-                        .extended_data
-                        .raw_dwg_eed
-                        .retain(|(handle, _)| !changed_apps.contains(handle));
                 }
             }
         }
@@ -3531,7 +3621,13 @@ impl CadDocument {
     ///
     /// The entity is stored in both the flat entity map (used by the DXF
     /// writer) and the *Model_Space block record (used by the DWG writer).
-    pub fn add_entity(&mut self, mut entity: EntityType) -> Result<Handle> {
+    /// It never fails.
+    pub fn add_entity(&mut self, entity: EntityType) -> Result<Handle> {
+        Ok(self.push_entity(entity))
+    }
+
+    /// [`add_entity`](Self::add_entity), without the `Result` it never fails with.
+    pub(crate) fn push_entity(&mut self, mut entity: EntityType) -> Handle {
         entity.common_mut().raw_record = None; // (re)placed in the document: owner/handle may differ from the source bytes
                                                // Allocate a handle if the entity doesn't have one
         let handle = if entity.common().handle.is_null() {
@@ -3602,7 +3698,7 @@ impl CadDocument {
         let idx = self.entities.len();
         self.entities.push(Arc::new(entity));
         self.entity_index.insert(handle, idx);
-        Ok(handle)
+        handle
     }
 
     /// Reserve room for at least `additional` more entities, so a run of
@@ -3953,42 +4049,138 @@ impl CadDocument {
         Some(entity)
     }
 
-    /// Remove an entity by handle.
+    /// Remove an entity by handle, and take it off its block record's
+    /// `entity_handles`.
+    ///
+    /// The result is not for [`restore_entity_arc`](Self::restore_entity_arc),
+    /// which expects the listing to be still there; use
+    /// [`remove_entity_arc`](Self::remove_entity_arc) for that.
     ///
     /// Arch entities anchored to this one (a door, window, opening, or
     /// window corner on a wall) are removed with it, along with the anchor and
     /// associative objects they own.
+    ///
+    /// Each call looks through every object of the drawing for the ones the
+    /// entity owns. To remove many entities, use
+    /// [`remove_entities`](Self::remove_entities), which looks once.
     pub fn remove_entity(&mut self, handle: Handle) -> Option<EntityType> {
-        if self.get_entity(handle).is_none() {
-            return None;
-        }
-        let mut queue = vec![handle];
+        self.remove_entities([handle]).pop()
+    }
+
+    /// Remove several entities: the same result as
+    /// [`remove_entity`](Self::remove_entity) for each handle, searching the
+    /// drawing's objects once for all of them.
+    ///
+    /// Returns the named entities that were removed, in the order named.
+    /// Handles with no entity are skipped, and a handle named twice is
+    /// returned once. Arch entities removed because their host was named are
+    /// not returned unless they were named too.
+    pub fn remove_entities(
+        &mut self,
+        handles: impl IntoIterator<Item = Handle>,
+    ) -> Vec<EntityType> {
+        let mut named = Vec::new();
+        let mut wanted = HashSet::new();
         let mut doomed = Vec::new();
         let mut seen = HashSet::new();
-        while let Some(handle) = queue.pop() {
-            if !seen.insert(handle) {
+        for handle in handles {
+            if self.get_entity(handle).is_none() {
                 continue;
             }
-            if crate::classes::arch::is_architecture_entity(self, handle) {
-                queue.extend(crate::classes::arch::entities_anchored_to(self, handle));
+            if wanted.insert(handle) {
+                named.push(handle);
             }
-            doomed.push(handle);
+            let mut queue = vec![handle];
+            while let Some(handle) = queue.pop() {
+                if !seen.insert(handle) {
+                    continue;
+                }
+                if crate::classes::arch::is_architecture_entity(self, handle) {
+                    queue.extend(crate::classes::arch::entities_anchored_to(self, handle));
+                }
+                doomed.push(handle);
+            }
         }
-        let mut removed = None;
+        if doomed.is_empty() {
+            return Vec::new();
+        }
+        // Sorted rather than hashed: every step of every object's owner chain is
+        // looked up here, and for a single entity this is one comparison.
+        let mut roots = doomed.clone();
+        roots.sort_unstable();
+        let is_root = |owner: Handle| roots.binary_search(&owner).is_ok();
+        for owned in crate::classes::arch::objects_owned_by(self, is_root) {
+            self.objects.remove(&owned);
+            self.reactors_by_handle.remove(&owned);
+        }
+        let mut listed = Vec::with_capacity(doomed.len());
+        let mut removed = HashMap::new();
         for handle in doomed {
-            for owned in crate::classes::arch::objects_owned_by(self, handle) {
-                self.objects.remove(&owned);
-                self.reactors_by_handle.remove(&owned);
-            }
             let Some(entity) = self.remove_entity_arc(handle) else {
                 continue;
             };
             let entity = Arc::try_unwrap(entity).unwrap_or_else(|arc| (*arc).clone());
-            if removed.is_none() {
-                removed = Some(entity);
+            listed.push((handle, entity.common().owner_handle));
+            if wanted.contains(&handle) {
+                removed.insert(handle, entity);
             }
         }
-        removed
+        self.unlist_entities(&listed);
+        named
+            .iter()
+            .filter_map(|handle| removed.remove(handle))
+            .collect()
+    }
+
+    /// Take `handle` off the block record that lists it. The owner is tried
+    /// first; the other records only if it does not list the handle. Searching
+    /// from the end keeps erasing recently added entities cheap.
+    fn unlist_entity(&mut self, handle: Handle, owner: Handle) {
+        let unlist = |record: &mut BlockRecord| {
+            let members = &mut record.entity_handles;
+            let index = members.iter().rposition(|member| *member == handle);
+            index.map(|index| members.remove(index)).is_some()
+        };
+        let in_owner = self
+            .block_records
+            .iter_mut()
+            .find(|record| record.handle == owner)
+            .is_some_and(unlist);
+        if !in_owner {
+            self.block_records.iter_mut().any(unlist);
+        }
+    }
+
+    /// [`unlist_entity`](Self::unlist_entity) for many `(handle, owner)`
+    /// pairs, going through each owning block record once.
+    fn unlist_entities(&mut self, removed: &[(Handle, Handle)]) {
+        if let [(handle, owner)] = *removed {
+            return self.unlist_entity(handle, owner);
+        }
+        let mut waiting: HashMap<Handle, Handle> = removed.iter().copied().collect();
+        let owners: HashSet<Handle> = removed.iter().map(|(_, owner)| *owner).collect();
+        for record in self.block_records.iter_mut() {
+            if !owners.contains(&record.handle) {
+                continue;
+            }
+            // From the end, so a handle listed twice loses its later listing.
+            let members = &mut record.entity_handles;
+            members.reverse();
+            members.retain(|member| {
+                let going = waiting.get(member) == Some(&record.handle);
+                if going {
+                    waiting.remove(member);
+                }
+                !going
+            });
+            members.reverse();
+        }
+        // Those their owner did not list.
+        for (handle, owner) in removed {
+            if waiting.contains_key(handle) {
+                self.unlist_entity(*handle, *owner);
+            }
+        }
     }
 
     /// Add a new paper space layout to the document.
@@ -4091,6 +4283,129 @@ impl CadDocument {
             .insert(layout_handle, ObjectType::Layout(Box::new(layout)));
 
         Ok(layout_handle)
+    }
+
+    /// Delete a paper space layout (a tab), with its viewports and everything drawn on it.
+    ///
+    /// Removes the entities the layout's block record holds, the layout's entry in the
+    /// `ACAD_LAYOUT` dictionary, the `Layout` object and its `*Paper_Space` block record. The
+    /// remaining paper space tabs are renumbered from 1 in their existing order, and the
+    /// header's paper space block is pointed at a tab that is still there. The name is matched
+    /// without regard to case.
+    ///
+    /// Refused: the Model layout, a name that is not a layout, and the drawing's last paper
+    /// space layout (a drawing keeps one).
+    ///
+    /// Returns the number of entities removed, viewports included.
+    pub fn remove_layout(&mut self, name: &str) -> Result<usize> {
+        let (layout_handle, record_handle) = self
+            .objects
+            .iter()
+            .find_map(|(h, o)| match o {
+                ObjectType::Layout(l) if l.name.eq_ignore_ascii_case(name) => {
+                    Some((*h, l.block_record))
+                }
+                _ => None,
+            })
+            .ok_or_else(|| crate::error::DxfError::Custom(format!("No layout named '{name}'")))?;
+        let model_record = self
+            .block_records
+            .iter()
+            .find(|r| r.is_model_space())
+            .map(|r| r.handle);
+        if Some(record_handle) == model_record || name.eq_ignore_ascii_case("Model") {
+            return Err(crate::error::DxfError::Custom(
+                "The Model layout cannot be removed".to_string(),
+            ));
+        }
+        let paper_layouts = self
+            .objects
+            .values()
+            .filter(|o| matches!(o, ObjectType::Layout(l) if Some(l.block_record) != model_record && !l.name.eq_ignore_ascii_case("Model")))
+            .count();
+        if paper_layouts <= 1 {
+            return Err(crate::error::DxfError::Custom(format!(
+                "'{name}' is the last paper space layout, and a drawing keeps one"
+            )));
+        }
+
+        let mut doomed: Vec<Handle> = self
+            .block_records
+            .iter()
+            .find(|r| r.handle == record_handle)
+            .map(|r| r.entity_handles.clone())
+            .unwrap_or_default();
+        doomed.extend(
+            self.entities
+                .iter()
+                .filter(|e| e.common().owner_handle == record_handle)
+                .map(|e| e.common().handle),
+        );
+        doomed.sort();
+        doomed.dedup();
+        let removed = self.remove_entities(doomed).len();
+
+        if let Some(ObjectType::Dictionary(dict)) =
+            self.objects.get_mut(&self.header.acad_layout_dict_handle)
+        {
+            let keys: Vec<String> = dict
+                .entries
+                .iter()
+                .filter(|(k, h)| *h == layout_handle || k.eq_ignore_ascii_case(name))
+                .map(|(k, _)| k.clone())
+                .collect();
+            for key in keys {
+                dict.remove(&key);
+            }
+        }
+        self.objects.remove(&layout_handle);
+        self.reactors_by_handle.remove(&layout_handle);
+        let record_name = self
+            .block_records
+            .iter()
+            .find(|r| r.handle == record_handle)
+            .map(|r| r.name.clone());
+        if let Some(record_name) = record_name {
+            self.block_records.remove(&record_name);
+        }
+
+        let mut rest: Vec<(i16, Handle, Handle)> = self
+            .objects
+            .iter()
+            .filter_map(|(h, o)| match o {
+                ObjectType::Layout(l)
+                    if Some(l.block_record) != model_record
+                        && !l.name.eq_ignore_ascii_case("Model") =>
+                {
+                    Some((l.tab_order, *h, l.block_record))
+                }
+                _ => None,
+            })
+            .collect();
+        rest.sort();
+        if self.header.paper_space_block_handle == record_handle {
+            if let Some((_, _, record)) = rest.first() {
+                self.header.paper_space_block_handle = *record;
+                // The active paper space is the record named `*Paper_Space`;
+                // the removed one held that name, so the new active one takes it.
+                let name = self
+                    .block_records
+                    .iter()
+                    .find(|r| r.handle == *record)
+                    .map(|r| r.name.clone());
+                if let Some(name) = name {
+                    if self.block_records.get("*Paper_Space").is_none() {
+                        self.block_records.rename(&name, "*Paper_Space")?;
+                    }
+                }
+            }
+        }
+        for (n, (_, handle, _)) in rest.iter().enumerate() {
+            if let Some(ObjectType::Layout(layout)) = self.objects.get_mut(handle) {
+                layout.tab_order = (n + 1) as i16;
+            }
+        }
+        Ok(removed)
     }
 
     pub fn ensure_model_layout(&mut self) {
@@ -7128,8 +7443,6 @@ impl CadDocument {
         // Paper-space entities — if an entity's owner is the paper space block,
         // the entity is already correctly assigned by the reader.
         // We just skip further assignment here.
-
-        let _ = paper_handle; // suppress unused warning; future: paper space logic
 
         // Cache each RasterImage's file path from its IMAGEDEF object. The OCS
         // renderer reads `RasterImage.file_path`, but DXF stores the path only

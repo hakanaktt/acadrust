@@ -94,6 +94,16 @@ fn push_lines(out: &mut Vec<Vec<Vector2>>, lines: &[TextLine], stops: &[f64], ab
     }
 }
 
+/// The point a label is laid out from. Aligned and fit text (3 and 5) runs
+/// from its insertion point to the alignment point, so it starts at the former.
+fn anchor_of(label: &GlyphLabel) -> Vector3 {
+    if label.use_alignment && !matches!(label.horizontal, 3 | 5) {
+        label.alignment
+    } else {
+        label.insertion
+    }
+}
+
 /// Justify `local`, strokes in font units on a run `cursor` long whose cap
 /// height is `above`, and map them through the label's placement.
 fn place_local(
@@ -124,11 +134,7 @@ fn place_local(
     if label.backward {
         shift_x = -shift_x;
     }
-    let anchor = if label.use_alignment {
-        label.alignment
-    } else {
-        label.insertion
-    };
+    let anchor = anchor_of(label);
     let basis = Matrix3::arbitrary_axis(label.normal);
     let rotation = Matrix3::rotation_z(label.rotation);
     let oblique = label.oblique.tan();
@@ -191,11 +197,7 @@ pub(crate) fn quick_box(label: &GlyphLabel<'_>) -> Vec<Vector3> {
     ];
     let basis = Matrix3::arbitrary_axis(label.normal);
     let rotation = Matrix3::rotation_z(label.rotation);
-    let anchor = if label.use_alignment {
-        label.alignment
-    } else {
-        label.insertion
-    };
+    let anchor = anchor_of(label);
     local
         .into_iter()
         .map(|point| anchor + basis * (rotation * point))

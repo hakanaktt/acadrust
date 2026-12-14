@@ -51,13 +51,12 @@ pub fn set_window_assembly(
 /// Unsupported: linked stair rise, tread, and offset parameters are not decoded.
 /// The entity and its graphics stay unchanged.
 pub fn set_stair(
-    data: &mut ArchEntityData,
-    graphic_data: &mut Option<Vec<u8>>,
+    _data: &mut ArchEntityData,
+    _graphic_data: &mut Option<Vec<u8>>,
     run: f64,
     width: f64,
     height: f64,
 ) -> Result<(), ArchEditError> {
-    let _ = (data, graphic_data);
     if !positive(run) || !positive(width) || !positive(height) {
         return Err(ArchEditError::InvalidValue);
     }
@@ -308,12 +307,11 @@ fn rectangular_opening_preview(data: &ArchEntityData, frame: PlanFrame, width: f
 
 fn set_kind_bounds(
     data: &mut ArchEntityData,
-    graphic_data: &mut Option<Vec<u8>>,
+    _graphic_data: &mut Option<Vec<u8>>,
     kind: ArchKind,
     min: Vector3,
     max: Vector3,
 ) -> Result<(), ArchEditError> {
-    let _ = graphic_data;
     if data.kind != kind {
         return Err(ArchEditError::UnsupportedLayout);
     }

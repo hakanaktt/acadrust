@@ -126,14 +126,55 @@
 //! stays the standard bulge geometry, flagged as unverified against a
 //! stored anchor). No distance word exists
 //! in the form (verified: the station value appears in no body double).
-//! The form's 34 other corpus records carry inserted runs (82/84/124/
-//! 168/210 bits, strictly between the ratio word and the first anchor
-//! double — post-placement edit states) that do not decompose; they
-//! read as `None` and the writer refuses them (the #518 named
-//! refusal). The writer's own derivation from the cached traverse
+//! The form's 34 other corpus records are the **note form** — the
+//! free-standing general labels mapped below — not insert states; see
+//! [`GeneralSegmentBody::Note`]. The writer's own derivation from the
 //! reproduces the stored anchor points to the bit, so a rebuilt record
 //! re-encodes bit-exact through it — see
 //! [`super::create::general_segment_labels`].
+//!
+//! The corpus's third general-label form is the **note form** — the
+//! free-standing (note) body the 2026-12-13 census found behind the
+//! figure form's refused insert states (the audit's "note labels"
+//! row): 34 records, Survey-4D 17 and Survey-5B 17, byte-identical
+//! between the two drawings (one template). The body opens like the
+//! figure-attached form — head, state word 0x20, 269-bit scaffold, BD
+//! ratio, 81-bit scaffold, RC revision — but after the revision byte
+//! (0x03–0x05, against the attached forms' 0x02) the record carries a
+//! wider run whose interior does not decompose into civil forms, and
+//! the mapped fields resume shifted by the run's width `w`:
+//!
+//! ```text
+//! scaffold            269 bits (as the attached forms)
+//! BD ratio            the labeled figure's traverse ratio (as the
+//!                     figure-target form)
+//! scaffold            81 bits
+//! RC revision         0x03–0x05 on the corpus's 34 (post-placement
+//!                     edits of a note label)
+//! body run            99 + w bits ([424..523+w) of the post-state
+//!                     body; the 64-bit block, a 0x30/0x00 byte, the
+//!                     27-bit gap and the inserted run — carried
+//!                     verbatim, never interpreted, constant within a
+//!                     width class)
+//! BD, BD              the two anchor doubles (the (1/12, 1/6) pair,
+//!                     as the figure-target form)
+//! BD, BD              the anchor point — to the bit the labeled
+//!                     figure's cached-traverse interpolation at the
+//!                     ratio (verified on the corpus's 34, the arc
+//!                     segments included)
+//! scaffold            the last 174 bits
+//! ```
+//!
+//! The post-state body is 961 + w bits with `w` one of the corpus's
+//! five run widths **{82, 84, 124, 168, 210}** — the enumerated
+//! classification (the capture's dragged-off/reversed widths 104/146
+//! off the DIST form's 833-bit body are the separate
+//! [`GeneralSegmentBody::Inserted`] forms); a body of another size is
+//! not classified. The records keep the nine reference slots (the
+//! labeled figure in slot 2, the record itself in slot 4, the two
+//! collector styles in slots 7/8), so they are figure-anchored labels
+//! — free-standing only in the sense that the application renders them
+//! as static note texts; the class record cannot distinguish that.
 //!
 //! Corpus (the 163-file D013 tutorial set, 2026-12-01 census): 672
 //! records in 15 files — 581 `AECC_PARCEL_SEGMENT_LABEL` (Assembly-1b/1c
@@ -345,6 +386,46 @@ pub struct GeneralSegmentFigureAttached {
     pub scaffold: GeneralSegmentScaffold,
 }
 
+/// A general segment label's note-form body — the free-standing
+/// (note) records of the survey drawings; see the [module](self)
+/// notes and [`GeneralSegmentBody::Note`].
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct GeneralSegmentNote {
+    /// The scaffold run before the ratio word ([0..269) of the
+    /// post-state body), carried verbatim.
+    pub head: ClassRun,
+    /// The ratio word's run between it and the revision byte
+    /// ([335..416)), carried verbatim.
+    pub mid: ClassRun,
+    /// The 0-based segment index plus the fraction of that segment's
+    /// arc length the label sits at (the RATIO word) — the same
+    /// cached-traverse enumeration the figure-target form proves.
+    pub ratio: f64,
+    /// The revision counter byte (0x03–0x05 on the corpus's 34
+    /// records; the attached forms carry 0x02).
+    pub revision: u8,
+    /// The two anchor doubles — the figure-form drawings' (1/12, 1/6)
+    /// pair (carried, not class constants).
+    pub anchors: [f64; 2],
+    /// The label's anchor point: to the bit the labeled figure's
+    /// cached-traverse interpolation at the ratio (the arc segments
+    /// included — the corpus's note records are the first records the
+    /// arc branch is verified against).
+    pub anchor_point: [f64; 2],
+    /// The run between the revision byte and the anchor doubles:
+    /// [424..523+w) of the post-state body — the 64-bit block, a
+    /// 0x30/0x00 byte, the 27-bit gap and the inserted run (whose
+    /// interior does not decompose into civil forms). Carried verbatim
+    /// (the `ClassRun` rule); constant within a width class.
+    pub body: ClassRun,
+    /// The post-state body's last 174 bits, carried verbatim.
+    pub tail: ClassRun,
+    /// The inserted run's width in bits (the note form's post-state
+    /// body is 961 + `inserted_bits`).
+    pub inserted_bits: usize,
+}
+
 /// What a general segment label's class body carries (see the
 /// [module](self) notes).
 #[derive(Debug, Clone, PartialEq)]
@@ -357,6 +438,12 @@ pub enum GeneralSegmentBody {
     /// exactly 961 bits — the anchor point in the DIST slot's place and
     /// one BD more, the 174-bit tail.
     FigureAttached(GeneralSegmentFigureAttached),
+    /// The note form — the free-standing general labels: the body run
+    /// (block, a 0x30/0x00 byte, gap, and an inserted run of one of the
+    /// corpus's five note widths) between the revision byte and the
+    /// anchor doubles, the post-state body 961 + w bits. See the
+    /// [module](self) notes and [`GeneralSegmentNote`].
+    Note(GeneralSegmentNote),
     /// A dragged-off or reversed record: the placement byte stores 0x00
     /// and an inserted bit run (the capture's drag-off 104 bits, its
     /// reverse 146; the runs do not decompose into civil forms) shifts
@@ -469,12 +556,39 @@ pub(super) fn general_body(data: &[u8], start: usize, end: usize) -> Option<Gene
         // a dragged-off or reversed record: the placement byte stores 0
         // and an inserted run shifts the tail. The run widths are the
         // capture's resync-proved two (104 drag-off, 146 reverse); a
-        // body of another size is not classified — the corpus's figure
-        // insert states (82/84/124/168/210-bit runs, post-placement
-        // edits) read as `None` here and the writer refuses them.
+        // body of another size is not that classification — it may
+        // still be the note form (whose carried run can store a 0x00
+        // byte in this position), checked below.
         let run_bits = total - ATTACHED_BITS;
-        (matches!(run_bits, 104 | 146) && ratio_form_ok(RATIO)).then_some(())?;
-        return Some(GeneralSegmentBody::Inserted { ratio, run_bits });
+        if matches!(run_bits, 104 | 146) && ratio_form_ok(RATIO) {
+            return Some(GeneralSegmentBody::Inserted { ratio, run_bits });
+        }
+    }
+    // the note form: the figure-target layout behind an inserted run —
+    // the post-state body 961 + w bits, w one of the corpus's five note
+    // widths (the enumerated classification; a body of another size is
+    // not classified). The run sits between the revision byte and the
+    // anchor doubles; the mapped fields after it resume shifted by w.
+    // The byte at the attached form's placement offset is inside the
+    // carried run and carries no placement semantics here.
+    if total > FIGURE_ATTACHED_BITS {
+        let inserted = total.checked_sub(FIGURE_ATTACHED_BITS)?;
+        (matches!(inserted, 82 | 84 | 124 | 168 | 210)).then_some(())?;
+        for p in [ANCHOR_1, ANCHOR_2, POINT_X, POINT_Y] {
+            ratio_form_ok(p + inserted).then_some(())?;
+        }
+        let run = |p: usize, bits: usize| ClassRun { bytes: bit_bytes(data, post + p, bits), bits };
+        return Some(GeneralSegmentBody::Note(GeneralSegmentNote {
+            head: run(0, RATIO),
+            mid: run(RATIO + 66, REVISION - RATIO - 66),
+            ratio,
+            revision: bit_bytes(data, post + REVISION, 8)[0],
+            anchors: [bit_f64(data, post + ANCHOR_1 + inserted + 2), bit_f64(data, post + ANCHOR_2 + inserted + 2)],
+            anchor_point: [bit_f64(data, post + POINT_X + inserted + 2), bit_f64(data, post + POINT_Y + inserted + 2)],
+            body: run(REVISION + 8, ANCHOR_1 + inserted - REVISION - 8),
+            tail: run(POINT_Y + inserted + 66, FIGURE_ATTACHED_BITS - POINT_Y - 66),
+            inserted_bits: inserted,
+        }));
     }
     (placement == 0x05).then_some(())?;
     if total == ATTACHED_BITS {
@@ -764,6 +878,76 @@ mod tests {
             .map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap(), 2).unwrap())
             .collect();
         assert_eq!(general_body(&data, 0, data.len() * 8), None);
+    }
+
+    #[test]
+    fn reads_the_note_form() {
+        // the note form: the figure layout behind an inserted run — the
+        // post-state body 961 + 84 bits, the run between the revision
+        // byte and the anchor doubles, the anchor point where the DIST
+        // slot's place's X sits
+        let mut bits = String::new();
+        let bl = |v: u32, bits: &mut String| match v {
+            0 => bits.push_str("10"),
+            _ if v < 256 => write!(bits, "01{v:08b}").unwrap(),
+            _ => {
+                bits.push_str("00");
+                for b in v.to_le_bytes() {
+                    write!(bits, "{b:08b}").unwrap();
+                }
+            }
+        };
+        for v in [80, 0, 80, 80, 0, super::super::parcel_segments::SCHEMA] {
+            bl(v, &mut bits);
+        }
+        write!(bits, "01{:08b}", 0x20u8).unwrap();
+        let bd = |v: f64, bits: &mut String| {
+            bits.push_str("00");
+            for b in v.to_le_bytes() {
+                write!(bits, "{b:08b}").unwrap();
+            }
+        };
+        bits.push_str(&"0".repeat(269));
+        bd(2.4215, &mut bits);
+        bits.push_str(&"0".repeat(81));
+        write!(bits, "{:08b}", 0x04u8).unwrap();
+        // the carried body run [424..607): block, the 0x30 byte, gap,
+        // the 84-bit inserted run (synthetic zero bits here)
+        bits.push_str(&"0".repeat(488 - 424));
+        write!(bits, "{:08b}", 0x30u8).unwrap();
+        bits.push_str(&"0".repeat(27 + 84));
+        bd(1.0 / 12.0, &mut bits);
+        bd(1.0 / 6.0, &mut bits);
+        bd(5407.565317607897, &mut bits);
+        bd(5190.981543216985, &mut bits);
+        bits.push_str(&"0".repeat(174));
+        bits.push_str(&"0".repeat(bits.len().next_multiple_of(8) - bits.len()));
+        let data: Vec<u8> = bits
+            .as_bytes()
+            .chunks(8)
+            .map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap(), 2).unwrap())
+            .collect();
+        let read = general_body(&data, 0, 78 + 961 + 84).expect("the note form decodes");
+        let GeneralSegmentBody::Note(note) = read else { panic!("note form") };
+        assert_eq!(note.ratio, 2.4215);
+        assert_eq!(note.revision, 0x04);
+        assert_eq!(note.anchors, [1.0 / 12.0, 1.0 / 6.0]);
+        assert_eq!(note.anchor_point, [5407.565317607897, 5190.981543216985]);
+        assert_eq!(note.inserted_bits, 84);
+        assert_eq!(note.head.bits, 269);
+        assert_eq!(note.mid.bits, 81);
+        assert_eq!(note.body.bits, 99 + 84);
+        assert_eq!(note.tail.bits, 174);
+        // a body a width outside the note form's five corpus widths is
+        // not classified (no scan, no fallback)
+        let mut other = bits.clone();
+        other.push_str("00000000");
+        let data: Vec<u8> = other
+            .as_bytes()
+            .chunks(8)
+            .map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap(), 2).unwrap())
+            .collect();
+        assert_eq!(general_body(&data, 0, 78 + 961 + 92), None);
     }
 
     #[test]

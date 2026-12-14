@@ -48,7 +48,7 @@ fn roundtrip(doc: &CadDocument, tag: &str) -> CadDocument {
     let path = std::env::temp_dir().join(format!("rt_surface_chain_{tag}_{}_{}.dwg", std::process::id(), n));
     DwgWriter::write_to_file(&path, doc).unwrap();
     let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-    let _ = std::fs::remove_file(&path);
+    std::fs::remove_file(&path).unwrap();
     back
 }
 

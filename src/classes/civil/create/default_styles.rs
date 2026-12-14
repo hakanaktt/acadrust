@@ -766,7 +766,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-style-roots-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
 
         let styles_node = root_node(&back, KEY_STYLES).unwrap();
         for (dxf, table) in [

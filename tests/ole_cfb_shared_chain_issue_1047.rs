@@ -27,7 +27,8 @@ thread_local! {
 static TRIPPED: AtomicBool = AtomicBool::new(false);
 
 fn grow(by: usize, block: usize) {
-    let _ = ON.try_with(|on| {
+    #[expect(clippy::let_underscore_must_use, reason = "allocations made while the thread's locals are torn down are not counted")]
+    let _: Result<(), std::thread::AccessError> = ON.try_with(|on| {
         if !on.get() {
             return;
         }
@@ -45,7 +46,8 @@ fn grow(by: usize, block: usize) {
 }
 
 fn shrink(by: usize) {
-    let _ = ON.try_with(|on| {
+    #[expect(clippy::let_underscore_must_use, reason = "allocations made while the thread's locals are torn down are not counted")]
+    let _: Result<(), std::thread::AccessError> = ON.try_with(|on| {
         if on.get() {
             CUR.with(|c| c.set(c.get().saturating_sub(by)));
         }
@@ -92,7 +94,7 @@ fn bounded<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<
         ON.with(|on| on.set(true));
         let out = f();
         ON.with(|on| on.set(false));
-        let _ = tx.send(out);
+        tx.send(out).unwrap();
     });
     let start = Instant::now();
     loop {

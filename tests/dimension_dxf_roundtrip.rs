@@ -13,7 +13,7 @@ fn roundtrip(doc: &CadDocument, tag: &str) -> CadDocument {
         .expect("open")
         .read()
         .expect("read");
-    let _ = std::fs::remove_file(&path);
+    std::fs::remove_file(&path).unwrap();
     loaded
 }
 

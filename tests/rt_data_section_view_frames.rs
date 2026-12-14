@@ -279,5 +279,5 @@ fn every_project_objects_view_reads_its_frame() {
         }
     }
     assert_eq!(frames, 19);
-    let _ = Handle::new(0);
+    Handle::new(0);
 }

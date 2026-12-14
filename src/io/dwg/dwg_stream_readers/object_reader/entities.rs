@@ -4562,7 +4562,7 @@ pub fn read_attribute_definition(
         let mtext = read_embedded_mtext(reader, version, dxf_version);
         let annotative_data_size = reader.read_bit_short();
         if annotative_data_size > 0 {
-            let _ = reader.read_bytes(annotative_data_size as usize);
+            reader.read_bytes(annotative_data_size as usize);
             let _application = reader.read_handle();
             let _unknown = reader.read_bit_short();
         }
@@ -4627,7 +4627,7 @@ pub fn read_attribute_entity(
         let mtext = read_embedded_mtext(reader, version, dxf_version);
         let annotative_data_size = reader.read_bit_short();
         if annotative_data_size > 0 {
-            let _ = reader.read_bytes(annotative_data_size as usize);
+            reader.read_bytes(annotative_data_size as usize);
             let _application = reader.read_handle();
             let _unknown = reader.read_bit_short();
         }

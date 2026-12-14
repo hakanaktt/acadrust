@@ -1470,7 +1470,7 @@ pub(super) fn graph_head(bits: &mut Bits) -> Option<i32> {
     }
 }
 
-fn view_frame_fields(data: &[u8], start: usize, end: usize) -> Option<ProfileViewFrame> {
+fn view_frame_fields(data: &[u8], start: usize, end: usize) -> Option<(ProfileViewFrame, usize, usize)> {
     let mut bits = Bits::new(data, start, end);
     graph_head(&mut bits)?;
     let point = |bits: &mut Bits| -> Option<Vector2> {
@@ -1524,20 +1524,28 @@ fn view_frame_fields(data: &[u8], start: usize, end: usize) -> Option<ProfileVie
     for _ in 0..4 {
         bits.bit_double()?;
     }
+    let at = bits.pos;
     let vertical_scale = bits.bit_double().filter(|v| v.is_finite() && *v > 0.0)?;
-    Some(ProfileViewFrame {
+    Some((ProfileViewFrame {
         origin,
         station_min: a.x,
         station_max: c.x,
         elevation_min: a.y,
         elevation_max: c.y,
         vertical_scale,
-    })
+    }, at, bits.pos))
 }
 
 /// Frame from the body: [`view_frame_fields`].
 pub(super) fn view_frame_stored(data: &[u8], start: usize, end: usize) -> Option<ProfileViewFrame> {
-    view_frame_fields(data, start, end)
+    view_frame_fields(data, start, end).map(|(f, _, _)| f)
+}
+
+/// The stored vertical scale of a view record with its bits: the last of
+/// the five doubles after the frame's second origin (see
+/// [`view_frame_fields`]).
+pub(super) fn view_vertical_scale_span(data: &[u8], start: usize, end: usize) -> Option<(f64, usize, usize)> {
+    view_frame_fields(data, start, end).map(|(f, at, end)| (f.vertical_scale, at, end))
 }
 
 /// One band row of a profile view's bands table, read field by field (see
@@ -1642,6 +1650,73 @@ pub(super) fn view_band_rows(data: &[u8], start: usize, end: usize, refs: &[(u64
             profile2: row[4].0,
         })
     }).collect()
+}
+
+/// One band row's span in the record, its raw members, and the offsets
+/// the rows update needs ([`view_band_rows`](super::profile::view_band_rows)
+/// reads the same grammar).
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct BandRowSpan {
+    /// The row's bits, from its gap to its minor interval inclusive.
+    pub start: usize,
+    pub end: usize,
+    /// The run of private bytes and the two private id lists.
+    pub run_at: usize,
+    pub lists_at: usize,
+    pub lists_end: usize,
+    /// The row's members as the record stores them: the gap, the flags
+    /// word, the weeding distance, the stagger and its height, the band
+    /// id, and the stored major and minor label intervals.
+    pub gap: f64,
+    pub flags: i32,
+    pub weeding: f64,
+    pub stagger: i32,
+    pub height: f64,
+    pub id: i32,
+    pub major: f64,
+    pub minor: f64,
+}
+
+/// The spans of a view record's band rows, in the record's stored order;
+/// `None` outside the grammar [`view_band_rows`](super::profile::view_band_rows)
+/// reads.
+pub(super) fn view_band_row_spans(data: &[u8], start: usize, end: usize) -> Option<Vec<BandRowSpan>> {
+    let mut b = Bits::new(data, start, end);
+    graph_head(&mut b)?;
+    let origin = |b: &mut Bits| -> Option<Vector2> {
+        let p = Vector2::new(b.bit_double()?, b.bit_double()?);
+        (p.x.is_finite() && p.y.is_finite() && b.bit_double()? == 0.0).then_some(p)
+    };
+    origin(&mut b)?;
+    for _ in 0..10 {
+        b.bit_double()?;
+    }
+    let items = usize::from(b.bits_value(8)?);
+    b.pos += 5 * items;
+    let count = usize::try_from(b.bit_long()?).ok()?;
+    let mut spans = Vec::new();
+    for _ in 0..count {
+        let row = b.pos;
+        let gap = b.bit_double()?;
+        let flags = b.bit_long()?;
+        let weeding = b.bit_double()?;
+        let stagger = b.bit_long()?;
+        let height = b.bit_double()?;
+        let run_at = b.pos;
+        b.pos += 258;
+        let lists_at = b.pos;
+        for _ in 0..2 {
+            for _ in 0..b.bit_long()? {
+                b.bit_long()?;
+            }
+        }
+        let lists_end = b.pos;
+        let id = b.bit_long()?;
+        let major = b.bit_double()?;
+        let minor = b.bit_double()?;
+        spans.push(BandRowSpan { start: row, end: b.pos, run_at, lists_at, lists_end, gap, flags, weeding, stagger, height, id, major, minor });
+    }
+    Some(spans)
 }
 
 

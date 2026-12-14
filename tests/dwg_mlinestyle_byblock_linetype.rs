@@ -17,7 +17,7 @@ fn byblock_element_linetype_survives_dwg() {
         DxfVersion::AC1032,
     ] {
         let mut doc = CadDocument::with_version(version);
-        let _ = doc.line_types.add(LineType::dashed());
+        doc.line_types.add(LineType::dashed()).unwrap();
         let mut style = MLineStyle::new("LAB3");
         style.add_element(MLineStyleElement::full(0.5, Color::from_index(1), "Dashed"));
         style.add_element(MLineStyleElement::full(0.0, Color::ByLayer, "ByLayer"));

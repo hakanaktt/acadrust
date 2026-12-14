@@ -190,7 +190,7 @@ impl CadDocument {
                 if !self.app_ids.contains(&record.application_name) {
                     let mut app = crate::tables::AppId::new(&record.application_name);
                     app.handle = self.allocate_handle();
-                    let _ = self.app_ids.add(app);
+                    self.app_ids.add_missing(app);
                 }
                 copy.add_record(record);
             }

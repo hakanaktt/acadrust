@@ -201,7 +201,7 @@ impl MvBlockDef {
 /// its trailing prefix marker, to the end of the main stream.
 fn ref_class_body(data: &ArchEntityData) -> Option<ClassBody> {
     let mut reader = open_entity(data).ok()?;
-    let _ = read_entity_tag(&mut reader);
+    read_entity_tag(&mut reader);
     if reader.check_error().is_err() || reader.read_bit_short() != 80 {
         return None;
     }
@@ -212,15 +212,15 @@ fn ref_class_body(data: &ArchEntityData) -> Option<ClassBody> {
 /// two name texts, a clear byte, and the closing marker) to the main end.
 fn def_class_body(object: &ArchObject) -> Option<ClassBody> {
     let mut reader = open_object(object).ok()?;
-    let _ = read_object_tag(&mut reader);
+    read_object_tag(&mut reader);
     if reader.read_bit_short() != 80 {
         return None;
     }
-    let _ = reader.read_variable_text();
+    reader.read_variable_text();
     if reader.read_bit_short() != 80 {
         return None;
     }
-    let _ = reader.read_variable_text();
+    reader.read_variable_text();
     if reader.read_bit() || reader.read_byte() != 0 || reader.read_bit_short() != 80 {
         return None;
     }

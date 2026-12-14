@@ -587,7 +587,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-grading-tree-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         // The class table entry, as the application's own files carry it.
         let class = back.classes.get_by_name("AECC_GRADING_GROUP").unwrap();
         assert_eq!(class.cpp_class_name, "AeccDbGradingGroup");
@@ -717,7 +717,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-grading-named-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         // The class table entry, as the application's own files carry it.
         let class = back.classes.get_by_name("AECC_GRADING_GROUP").unwrap();
         assert_eq!(class.cpp_class_name, "AeccDbGradingGroup");
@@ -926,7 +926,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-grading-members-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let record = match back.objects.get(&made) {
             Some(crate::objects::ObjectType::Arch(a)) => a.clone(),
             _ => panic!("not a civil object"),
@@ -1118,7 +1118,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-grading-csdate-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         // The class table entry, as the application's own files carry it.
         let class = back.classes.get_by_name("AECC_GRADING_CRITERIA_SET").unwrap();
         assert_eq!(class.cpp_class_name, "AeccDbGradingCriteriaSet");

@@ -50,7 +50,7 @@ fn roundtrip(doc: &CadDocument, tag: &str) -> CadDocument {
         .expect("DWG reopen failed")
         .read()
         .expect("DWG read failed");
-    let _ = std::fs::remove_file(&path);
+    std::fs::remove_file(&path).unwrap();
     back
 }
 

@@ -2163,9 +2163,9 @@ fn push_cone_isolines(
     _tolerance: f64,
     tess: &mut Tessellation,
 ) {
-    let Some(first) = rings.first() else {
+    if rings.is_empty() {
         return;
-    };
+    }
     let mut heights: Vec<f64> = rings
         .iter()
         .filter_map(|ring| ring.first().map(|point| frame.height(*point)))
@@ -2185,7 +2185,6 @@ fn push_cone_isolines(
             let end = frame.point_at(angle, high);
             tess.isolines.push(vec![start, end]);
         }
-        let _ = first;
     }
 }
 

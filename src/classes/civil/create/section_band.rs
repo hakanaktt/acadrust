@@ -36,11 +36,62 @@ pub fn add_section_data_band_label_group(
     layer: Option<&str>,
     group: &SectionDataBandGroup,
 ) -> Result<Handle, DxfError> {
-    let is_view = arch_of(doc, view).is_some_and(|name| name == "AECC_GRAPH_SECTION_VIEW");
+    write_band_group(
+        doc,
+        "AECC_SECTIONDATABAND_LABELGROUP",
+        "AeccImpSectionDataBandLabeling",
+        "AECC_GRAPH_SECTION_VIEW",
+        view,
+        layer,
+        group,
+    )
+}
+
+/// Writes a profile view's vertical geometry band label group for
+/// `view` (the `AECC_PROFILE_VIEW` whose geometry band the group
+/// labels), on `layer` (the drawing's default when `None`). The class
+/// (`AECC_VERTICALGEOMETRYBAND_LABELGROUP`,
+/// `AeccImpVerticalGeometryBandLabeling`) shares the section data
+/// band's record grammar and reference shape — the shared
+/// [`SectionDataBandGroup`] fields carry it, and the same
+/// [`SectionDataBandGroup`]-shaped group the reader decodes from the
+/// capture's record rebuilds it bit for bit.
+///
+/// Refuses an unknown layer, a handle that is not a profile view, an
+/// empty group and a range wider than the 3 recorded flag bits.
+pub fn add_vertical_geometry_band_label_group(
+    doc: &mut CadDocument,
+    view: Handle,
+    layer: Option<&str>,
+    group: &SectionDataBandGroup,
+) -> Result<Handle, DxfError> {
+    write_band_group(
+        doc,
+        "AECC_VERTICALGEOMETRYBAND_LABELGROUP",
+        "AeccImpVerticalGeometryBandLabeling",
+        "AECC_PROFILE_VIEW",
+        view,
+        layer,
+        group,
+    )
+}
+
+/// The two band-group classes' shared writer body: the record grammar
+/// and the reference shape are the class family's; `dxf`, `tag` and
+/// `view_dxf` name the class (the record's dxf name, its text-stream
+/// class tag and the kind of view it labels).
+fn write_band_group(
+    doc: &mut CadDocument,
+    dxf: &str,
+    tag: &str,
+    view_dxf: &str,
+    view: Handle,
+    layer: Option<&str>,
+    group: &SectionDataBandGroup,
+) -> Result<Handle, DxfError> {
+    let is_view = arch_of(doc, view).is_some_and(|name| name == view_dxf);
     if !is_view {
-        return Err(invalid(
-            "the label group's view is not an AECC_GRAPH_SECTION_VIEW",
-        ));
+        return Err(invalid(&format!("the label group's view is not a {view_dxf}")));
     }
     let layer = layer.unwrap_or("0");
     let layer_handle = doc
@@ -69,15 +120,10 @@ pub fn add_section_data_band_label_group(
     for _ in &group.labels {
         refs.push(hard_pointer(view.value()));
     }
-    let strings = vec![
-        "AeccImpSectionDataBandLabeling".to_string(),
-        String::new(),
-        String::new(),
-        String::new(),
-    ];
+    let strings = vec![tag.to_string(), String::new(), String::new(), String::new()];
     put_entity(
         doc,
-        "AECC_SECTIONDATABAND_LABELGROUP",
+        dxf,
         common,
         |w| {
             header(w, &group.guid);
@@ -182,7 +228,7 @@ mod tests {
             std::env::temp_dir().join(format!("rt_secband_{tag}_{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         back
     }
 
@@ -340,6 +386,61 @@ mod tests {
     /// mapped, the residual bytes included. (The class body holds no
     /// handles, so the rebuilt groups' references — one view of this
     /// drawing instead of the records' own — do not enter the compare.)
+    /// The capture's vertical geometry band group (the corridor-label
+    /// capture's one `AECC_VERTICALGEOMETRYBAND_LABELGROUP`) rebuilds
+    /// bit for bit through the shared writer: the captured record's own
+    /// group fields go in with the profile view it names, the written
+    /// class body equals the captured one.
+    #[test]
+    fn the_vertical_geometry_band_group_rebuilds_bit_for_bit() {
+        use crate::classes::civil::bits::Bits;
+        let Some(dir) = std::env::var_os("CORRIDORLABELS_CAP_DIR").map(std::path::PathBuf::from) else { return };
+        let oracle = DwgReader::from_file(dir.join("L2_corridor_labels_done.dwg")).unwrap().read().unwrap();
+        let mut found = None;
+        for e in oracle.entities() {
+            let EntityType::Extended(x) = e else { continue };
+            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            if a.dxf_name != "AECC_VERTICALGEOMETRYBAND_LABELGROUP" {
+                continue;
+            }
+            let group = a.vertical_geometry_band_group().expect("the captured band group decodes");
+            let (raw, start, end) = a.main_stream().expect("the captured band's record");
+            found = Some((x.common.handle.value(), x.common.layer.clone(), group, raw.to_vec(), start, end));
+        }
+        let (handle, layer, group, oraw, ostart, oend) = found.expect("the capture holds one vertical geometry band group");
+        // the view the record names (every non-null handle of the
+        // captured record names the profile view)
+        let view = oracle
+            .entities()
+            .find_map(|e| match e {
+                EntityType::Extended(x) if x.common.handle.value() == handle => match &x.data {
+                    ExtendedEntityData::Arch(a) => a.decode().handles.iter().copied().find(|r| *r != 0),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .map(Handle::new)
+            .expect("the captured band names its view");
+        let mut doc = oracle;
+        let written = add_vertical_geometry_band_label_group(&mut doc, view, Some(&layer), &group)
+            .expect("the captured group writes");
+        assert_ne!(written.value(), handle, "the rebuilt record is a new one");
+        let EntityType::Extended(x) = doc.get_entity(written).unwrap() else { unreachable!() };
+        let ExtendedEntityData::Arch(a) = &x.data else { unreachable!() };
+        let (raw, start, end) = a.main_stream().expect("the written band's record");
+        let mut a_bits = Bits::new(&oraw, ostart, oend);
+        let mut b_bits = Bits::new(raw, start, end);
+        assert_eq!(a_bits.remaining(), b_bits.remaining(), "bit length of the rebuilt band group");
+        let mut byte = 0;
+        while a_bits.remaining() >= 8 {
+            let (x_bits, y_bits) = (a_bits.raw_short_byte(), b_bits.raw_short_byte());
+            assert_eq!(x_bits, y_bits, "the rebuilt band group's bits differ at byte {byte}");
+            byte += 1;
+        }
+        let last = a_bits.remaining();
+        assert_eq!(a_bits.bits_value(last), b_bits.bits_value(last), "the rebuilt band group's final bits");
+    }
+
     #[test]
     fn the_drawing_bands_rebuild_bit_for_bit() {
         use crate::classes::civil::bits::Bits;

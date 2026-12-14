@@ -161,6 +161,13 @@ pub struct CompileOptions {
     /// specific viewport is still honored inside that viewport, and
     /// entities flagged invisible are still dropped. Defaults to `false`.
     pub include_hidden_layers: bool,
+    /// Compile the drawing as it plots: an entity whose layer is set not to
+    /// plot ([`Layer::is_plottable`](crate::tables::Layer::is_plottable)
+    /// false) or is `Defpoints`, which never plots, is skipped with reason
+    /// `layer {name} is not plotted`. The layer is the effective one, so
+    /// layer-0 geometry inside an insert follows the insert's layer.
+    /// Defaults to `false`: the on-screen view keeps those layers.
+    pub skip_non_plot_layers: bool,
     /// Stop compiling once the scene holds this many vertices (stroke points
     /// plus fill and picture triangle corners). Every entity reached after
     /// that is dropped and one [`SkippedEntity`] with reason
@@ -216,6 +223,7 @@ impl Default for CompileOptions {
             solid_style: SolidStyle::ShadedWithEdges,
             chord_tolerance: None,
             include_hidden_layers: false,
+            skip_non_plot_layers: false,
             max_vertices: None,
             max_hatch_pattern_lines: None,
             linetypes: None,

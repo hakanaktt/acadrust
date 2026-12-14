@@ -3102,7 +3102,7 @@ fn xdata_record_survives_dwg_roundtrip(version: DxfVersion) {
     let mut doc = CadDocument::with_version(version);
     let mut app = AppId::new("DEMO_SURVEY");
     app.handle = doc.allocate_handle();
-    let _ = doc.app_ids.add(app);
+    doc.app_ids.add(app).unwrap();
     let h = doc
         .add_entity(EntityType::Point(Point::from_coords(5.0, 6.0, 0.0)))
         .expect("add point");

@@ -74,8 +74,7 @@ pub struct PktLayout {
     pub codes: Vec<String>,
 }
 
-struct Run<'a> {
-    pkg: &'a PktPackage,
+struct Run {
     sign: f64,
     values: HashMap<String, Value>,
     /// every point by name (auxiliary ones too): offset, elevation
@@ -84,7 +83,7 @@ struct Run<'a> {
     links: HashMap<String, usize>,
 }
 
-impl Scope for Run<'_> {
+impl Scope for Run {
     fn get(&self, name: &str) -> Option<Value> {
         let k = name.to_ascii_lowercase();
         self.values.get(&k).cloned().or_else(|| self.at.get(&k).map(|p| Value::Point(p.0, p.1)))
@@ -118,7 +117,7 @@ fn choice(pkg: &PktPackage, p: &PktParameter, key: i32) -> Result<Value, DxfErro
     Ok(Value::Enum(key, name.ok_or_else(|| fail(format!("{key} is not a choice of {}", p.name)))?))
 }
 
-impl Run<'_> {
+impl Run {
     fn arg<'b>(&self, p: &'b PktPoint, key: &str) -> Result<&'b str, DxfError> {
         p.arguments.iter().find(|a| a.key.as_deref() == Some(key)).and_then(|a| a.value.as_deref()).ok_or_else(|| fail(format!("{} has no {key}", p.name)))
     }
@@ -222,7 +221,7 @@ pub fn layout(pkg: &PktPackage, side: PktSide, values: &[(String, PktValue)]) ->
     if let Some(x) = values.iter().find(|x| !x.0.eq_ignore_ascii_case("Side") && !pkg.parameters.iter().any(|p| p.name.eq_ignore_ascii_case(&x.0))) {
         return Err(fail(format!("{} is not a parameter", x.0)));
     }
-    let mut run = Run { pkg, sign: if side == PktSide::Left { -1.0 } else { 1.0 }, values: v, at: HashMap::new(), out: PktLayout::default(), links: HashMap::new() };
+    let mut run = Run { sign: if side == PktSide::Left { -1.0 } else { 1.0 }, values: v, at: HashMap::new(), out: PktLayout::default(), links: HashMap::new() };
     let mut node = pkg.start;
     let mut steps = 0;
     while let Some(i) = node {
@@ -250,7 +249,6 @@ pub fn layout(pkg: &PktPackage, side: PktSide, values: &[(String, PktValue)]) ->
             }
         };
     }
-    let _ = run.pkg;
     let o = &mut run.out;
     o.codes = o.points.iter().flat_map(|p| p.codes.clone()).chain(o.links.iter().flat_map(|l| l.codes.clone())).chain(o.shapes.iter().flat_map(|s| s.codes.clone())).collect();
     Ok(run.out)

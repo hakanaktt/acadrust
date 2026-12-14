@@ -256,6 +256,42 @@ pub enum AlignmentElementKind {
     Other { element_type: i32, constraint: Option<i32> },
 }
 
+impl AlignmentElementKind {
+    /// Whether the element is one of the line kinds (a fixed, floating,
+    /// free or from-point line): a tangent label labels a line element.
+    pub fn is_line(&self) -> bool {
+        matches!(
+            self,
+            Self::FixedLine { .. }
+                | Self::FloatingLine { .. }
+                | Self::FloatingLineOnNext { .. }
+                | Self::FreeLine
+                | Self::FloatingLineFrom { .. }
+        )
+    }
+
+    /// Whether the element is one of the arc kinds (a fixed, floating,
+    /// free, to/from-point or three-centered arc, a circle, a widening
+    /// or a best fit): a curve label labels an arc element. A spiral
+    /// kind is neither (see [`Self::is_line`]).
+    pub fn is_arc(&self) -> bool {
+        matches!(
+            self,
+            Self::FixedArc { .. }
+                | Self::FloatingArc { .. }
+                | Self::FloatingArcToPoint { .. }
+                | Self::FloatingArcFromPoint { .. }
+                | Self::FreeArc { .. }
+                | Self::FloatingArcOnNext { .. }
+                | Self::Circle { .. }
+                | Self::ThreeCenteredArc { .. }
+                | Self::WideningCurves { .. }
+                | Self::WideningCompoundReverse { .. }
+                | Self::BestFitArc { .. }
+        )
+    }
+}
+
 /// One source point of a best-fit arc's regression record.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

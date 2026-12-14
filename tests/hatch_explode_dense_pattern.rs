@@ -58,8 +58,11 @@ fn too_many_dashes_on_few_scan_lines_are_given_up_quickly() {
     let start = Instant::now();
     let lines = square_hatch(100.0, 0.1, vec![0.04, -0.04]).explode();
     assert!(lines.is_empty());
+    // The walk stops once the bound is passed, so the time is about that of
+    // building one million dashes; an unoptimised build on a shared macOS
+    // runner took 5-6 s for that, so the ceiling only catches a runaway.
     assert!(
-        start.elapsed() < Duration::from_secs(5),
+        start.elapsed() < Duration::from_secs(30),
         "{:?}",
         start.elapsed()
     );

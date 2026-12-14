@@ -130,7 +130,7 @@ fn proxy_object_references_and_payload_read_back() {
     let path = std::env::temp_dir().join("acadrust_proxy_object_rt.dxf");
     std::fs::write(&path, bytes).unwrap();
     let loaded = DxfReader::from_file(&path).unwrap().read().unwrap();
-    let _ = std::fs::remove_file(&path);
+    std::fs::remove_file(&path).unwrap();
     let Some(ObjectType::ProxyObject(object)) = loaded.objects.get(&handle) else {
         panic!("proxy object not read back");
     };
@@ -336,7 +336,7 @@ fn mtext_context_data_has_no_subclass_marker_and_autocad_point_codes() {
     let path = std::env::temp_dir().join("acadrust_mtext_context_rt.dxf");
     std::fs::write(&path, DxfWriter::new(&doc).write_to_vec().unwrap()).unwrap();
     let loaded = DxfReader::from_file(&path).unwrap().read().unwrap();
-    let _ = std::fs::remove_file(&path);
+    std::fs::remove_file(&path).unwrap();
     let Some(ObjectType::ObjectContextData(read)) = loaded.objects.get(&handle) else {
         panic!("context data not read back");
     };
@@ -386,7 +386,7 @@ fn text_context_data_has_no_subclass_marker() {
     let path = std::env::temp_dir().join("acadrust_text_context_rt.dxf");
     std::fs::write(&path, DxfWriter::new(&doc).write_to_vec().unwrap()).unwrap();
     let loaded = DxfReader::from_file(&path).unwrap().read().unwrap();
-    let _ = std::fs::remove_file(&path);
+    std::fs::remove_file(&path).unwrap();
     let Some(ObjectType::ObjectContextData(read)) = loaded.objects.get(&handle) else {
         panic!("context data not read back");
     };

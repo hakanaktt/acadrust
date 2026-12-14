@@ -10,6 +10,7 @@ use super::assembly::{ensure_name_template, entity_common, run};
 use super::network_content::*;
 use super::network_families::{PIPES, STRUCTURES};
 use super::network_sizes::{PIPE_SIZES, SIZE_TEMPLATES};
+use super::network_structure_sizes::STRUCTURE_SIZES;
 use super::profile::new_identifier;
 use super::support::*;
 use crate::classes::arch::ArchEntityData;
@@ -863,9 +864,23 @@ fn value_snapshot(doc: &CadDocument, handle: Handle) -> Option<ValueSnapshot> {
 fn write_part_bits(doc: &mut CadDocument, handle: Handle, bits: &[bool]) -> Result<(), DxfError> {
     let refused = || invalid("the part's record is not one this crate reads");
     let a = arch_entity(doc, handle).ok_or_else(refused)?;
-    let dxf = a.dxf_name.clone();
     let strings = a.decode().strings;
     let refs: Vec<Ref> = a.typed_handles().into_iter().map(typed).collect();
+    write_part_body(doc, handle, bits, refs, strings)
+}
+
+/// Writes `bits`, `refs` and `strings` over `handle`'s record, keeping
+/// its handle, layer and graphic data.
+fn write_part_body(
+    doc: &mut CadDocument,
+    handle: Handle,
+    bits: &[bool],
+    refs: Vec<Ref>,
+    strings: Vec<String>,
+) -> Result<(), DxfError> {
+    let refused = || invalid("the part's record is not one this crate reads");
+    let a = arch_entity(doc, handle).ok_or_else(refused)?;
+    let dxf = a.dxf_name.clone();
     let common = doc.get_entity(handle).ok_or_else(refused)?.common().clone();
     put_entity(
         doc,
@@ -1259,6 +1274,421 @@ pub fn set_pipe_values(
     Ok(())
 }
 
+/// A pipe's slope with its sign convention named. The captured edit
+/// (`SetSlopeHoldStart(0.02)`) is `Rise(0.02)` — the pipe's end rose from
+/// its start — while the application's `Slope` property reads the fall of
+/// the same record, `-0.02`: the setter's argument and the property's
+/// read differ in sign, and this type names the one a caller means.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PipeSlope {
+    /// The end rises from the start: end Z − start Z = rise × plan length.
+    Rise(f64),
+    /// The end falls from the start: end Z − start Z = −(fall × plan length).
+    Fall(f64),
+}
+
+/// Edits the slope of an existing `pipe` this crate reads (the layout
+/// `add_pipe` writes and the application's save form alike): `slope` sets
+/// the pipe's rise or fall over its plan length, the application's
+/// `SetSlopeHoldStart` edit — the start end is held and the end's Z is
+/// recomputed.
+///
+/// The map (Civil 3D 2027, one typed edit on a scratch copy of a tutorial
+/// pipe network): `SetSlopeHoldStart(0.02)` left the record's start end
+/// bit for bit and rewrote the end's Z to
+/// `start Z + 0.02 × plan length` exactly (the plan length is the
+/// hypotenuse of the ends' X and Y differences; the end's X and Y
+/// stand), and no other word of the record changed but the record's head
+/// key block — the per-save stamp the application rewrites and reorders
+/// on its own save, which stays as the record's own bits here. No
+/// structure record changed (every other pipe and all ten structures of
+/// the capture are byte-identical), so a connected pipe's slope edit is
+/// written to the pipe alone.
+///
+/// The pipe qualifies first: on a copy of the drawing it is rewritten as
+/// it is and must re-encode bit for bit, so the drawing itself is
+/// touched only after the record has qualified. A zero-change edit (the
+/// slope the record already has) writes nothing.
+///
+/// Refused, by name: a `pipe` that is not a pipe this crate reads, whose
+/// record is not laid out as a pipe, or does not re-encode bit for bit; a
+/// slope that is not a finite number; and a pipe whose ends have no plan
+/// length (a vertical pipe: the slope acts over the plan length, and
+/// there is none).
+///
+/// Not claimed: the application's per-save key block beside the edit
+/// (carried as the record's own bits) and any cached slope and length
+/// words the application may refresh when it reopens the drawing (no
+/// word of the capture's record changed but the end's Z and the keys).
+pub fn set_pipe_slope(doc: &mut CadDocument, pipe: Handle, slope: PipeSlope) -> Result<(), DxfError> {
+    let rise = match slope {
+        PipeSlope::Rise(r) => r,
+        PipeSlope::Fall(f) => -f,
+    };
+    if !rise.is_finite() {
+        return Err(invalid("the pipe's slope is not a finite number"));
+    }
+    let refused = || invalid("not a pipe network pipe this crate reads");
+    let a = arch_entity(doc, pipe)
+        .filter(|a| a.dxf_name == "AECC_PIPE")
+        .ok_or_else(refused)?;
+    let (data, start, end) = a.main_stream().ok_or_else(refused)?;
+    let slots = crate::classes::civil::pipe_slots(data, start, end)
+        .ok_or_else(|| invalid("the pipe's record is not laid out as a pipe"))?;
+    let start_at: [f64; 3] = (0..3)
+        .map(|k| crate::classes::civil::bd_at_span(data, slots.start[k]))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(refused)?
+        .try_into()
+        .unwrap();
+    let end_at: [f64; 3] = (0..3)
+        .map(|k| crate::classes::civil::bd_at_span(data, slots.end[k]))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(refused)?
+        .try_into()
+        .unwrap();
+    let plan = ((end_at[0] - start_at[0]).powi(2) + (end_at[1] - start_at[1]).powi(2)).sqrt();
+    if plan == 0.0 {
+        return Err(invalid("the pipe is vertical: its slope acts over the plan length, and there is none"));
+    }
+    let new_end_z = start_at[2] + rise * plan;
+    if new_end_z == end_at[2] {
+        return Ok(());
+    }
+    let mut bits: Vec<bool> = (start..end)
+        .map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1)
+        .collect();
+    apply_patches(
+        &mut bits,
+        vec![Patch::Bd((slots.end[2].0 - start, slots.end[2].1 - start), new_end_z)],
+    );
+    qualifies_values(doc, pipe)?;
+    write_part_bits(doc, pipe, &bits)?;
+    Ok(())
+}
+
+/// A part definition's catalog text: the value of the field group whose
+/// code is `code` (the groups the read side's module docs describe:
+/// `AeccNetworkPartDataField`, empty text, code, description, context,
+/// unit, value).
+fn definition_text<'a, S: AsRef<str>>(strings: &'a [S], code: &str) -> Option<&'a str> {
+    (0..strings.len().saturating_sub(6))
+        .find(|&i| {
+            strings[i].as_ref() == "AeccNetworkPartDataField"
+                && strings.get(i + 2).is_some_and(|s| s.as_ref() == code)
+        })
+        .and_then(|i| strings.get(i + 6)).map(|s| s.as_ref())
+}
+
+/// A part definition's `PipeInnerDiameter` field, in inches (the read
+/// side's number-field walk of the definition's record).
+fn definition_inner_diameter(doc: &CadDocument, definition: Handle) -> Option<f64> {
+    let o = object(doc, definition)?;
+    let (data, start, end) = o.main_stream()?;
+    let strings = o.decode().strings;
+    crate::classes::civil::network::number_field_slots(data, start, end, &strings)
+        .into_iter()
+        .find(|f| f.1 == "PipeInnerDiameter")
+        .map(|f| f.4)
+}
+
+/// Sets the part size of an existing `pipe` this crate reads to the
+/// catalog size `size` (one of [`network_pipe_sizes`]) of the pipe's own
+/// family: the application's same-family `SwapPartFamilyAndSize` edit.
+///
+/// The map (Civil 3D 2027, one typed swap on a scratch copy of a tutorial
+/// pipe network, an 18 inch Concrete Pipe swapped to the 12 inch size of
+/// the same family): the record's part-definition reference (its fifth
+/// reference, hard pointer) names the size's part definition — the
+/// application wrote the size's definition beside the swap, this writer
+/// ensures it by the same construction [`add_pipe_of_size`] uses, keyed
+/// by family id and catalog row, and reuses one already present; the
+/// description text the two record forms keep as their third carrier text
+/// becomes the family's name (the capture's swap wrote "Concrete Pipe"
+/// there); and both end Zs are lowered by
+/// `(old − new) inner diameter / 24` feet — half the inner-diameter
+/// change — so the pipe's inverts stand and its slope and plan length do
+/// not move (the capture moved both ends by exactly 0.25 feet for
+/// 18 → 12 inch). No other bit of the pipe record changed in the capture.
+///
+/// All-or-nothing: nothing is written before the pipe's expected form
+/// qualifies — the as-is record is rewritten as it is on a copy of the
+/// drawing and must re-encode bit for bit, and the expected form (new
+/// definition reference, description, end Zs) is written to a copy, the
+/// size's definition ensured there, and must read back exactly as
+/// intended — and only then are the size's definition and the edited
+/// record written. A size that is already the pipe's writes nothing.
+///
+/// Refused, by name: a `pipe` that is not a pipe this crate reads, whose
+/// record is not laid out as a pipe, or does not re-encode bit for bit; a
+/// size of no such name in the catalog; a pipe whose part definition is
+/// not a definition this crate reads, names another family (its
+/// `Catalog_PartName` differs from the size's family's), or keeps no
+/// readable `PipeInnerDiameter` (the invert-keeping move cannot be
+/// derived); and a record whose carrier texts do not read.
+///
+/// Not claimed: the network record's cached per-part data (the
+/// application rewrites it on its own save; the capture's swap moved 10
+/// bits of it, the records this crate writes hold none), and a
+/// structure's part family or size swap — the capture's Eccentric →
+/// Concentric Cylindrical swap rebuilds the structure's whole part record
+/// in the application's own form (the record grows by 500 bits and two
+/// texts join its stream), a form this crate's structure records do not
+/// take.
+pub fn set_pipe_part_size(doc: &mut CadDocument, pipe: Handle, size: &str) -> Result<(), DxfError> {
+    let sized = PIPE_SIZES.iter().find(|s| s.name == size).ok_or_else(|| invalid("no pipe size of that name"))?;
+    let family = PIPES.iter().find(|f| f.name == sized.family).ok_or_else(|| invalid("no pipe family of that name"))?;
+    let (suffix, (bits_len, hex), template_strings) = match sized.template {
+        Some(i) => (
+            SIZE_TEMPLATES[i].key_suffix,
+            SIZE_TEMPLATES[i].definition,
+            SIZE_TEMPLATES[i].definition_strings,
+        ),
+        None => (&family.key[64..], family.definition, family.definition_strings),
+    };
+    let mut target_strings: Vec<&str> = template_strings.to_vec();
+    for (context, value) in [("Catalog_BasicTableRowID", sized.row), ("Catalog_PartSizeName", sized.name)] {
+        let i = target_strings.iter().position(|s| *s == context).ok_or_else(|| invalid("the family's definition lacks a size field"))?;
+        target_strings[i + 2] = value;
+    }
+    let target_part_name = definition_text(&target_strings, "PrtNm")
+        .ok_or_else(|| invalid("the family's definition lacks a part name"))?;
+    let key = format!("{}{}{suffix}", family.family.replace('-', ""), sized.row.replace('-', ""));
+    let refused = || invalid("not a pipe network pipe this crate reads");
+    let a = arch_entity(doc, pipe)
+        .filter(|a| a.dxf_name == "AECC_PIPE")
+        .ok_or_else(refused)?;
+    let (data, start, end) = a.main_stream().ok_or_else(refused)?;
+    let slots = crate::classes::civil::pipe_slots(data, start, end)
+        .ok_or_else(|| invalid("the pipe's record is not laid out as a pipe"))?;
+    let refs = a.typed_handles();
+    let definition = crate::classes::civil::network::part_definition(&refs)
+        .ok_or_else(|| invalid("the pipe's part definition is not one this crate reads"))?;
+    if object(doc, Handle::new(definition))
+        .filter(|o| o.dxf_name == "AECC_NETWORK_PART_DEF")
+        .is_none()
+    {
+        return Err(invalid("the pipe's part definition is not one this crate reads"));
+    }
+    let cur_strings = object(doc, Handle::new(definition))
+        .and_then(|o| Some((o.decode().strings.clone(), o.main_stream()?)))
+        .ok_or_else(|| invalid("the pipe's part definition is not one this crate reads"))?;
+    if definition_text(&cur_strings.0, "PrtNm") != Some(target_part_name) {
+        return Err(invalid(
+            "the size belongs to another pipe family than the pipe's part definition names",
+        ));
+    }
+    let old_dia = crate::classes::civil::network::number_field_slots(cur_strings.1 .0, cur_strings.1 .1, cur_strings.1 .2, &cur_strings.0)
+        .into_iter()
+        .find(|f| f.1 == "PipeInnerDiameter")
+        .map(|f| f.4)
+        .ok_or_else(|| invalid("the pipe's part definition keeps no readable inner diameter"))?;
+    let old_start_z = crate::classes::civil::bd_at_span(data, slots.start[2]).ok_or_else(refused)?;
+    let old_end_z = crate::classes::civil::bd_at_span(data, slots.end[2]).ok_or_else(refused)?;
+    // The size's definition is ensured on a copy of the drawing first and
+    // its inner diameter read there (the read side's number-field walk of
+    // the definition's record), so the invert-keeping move is derived
+    // before anything is written.
+    qualifies_values(doc, pipe)?;
+    let mut copy = doc.clone();
+    let copy_def =
+        ensure_definition_with(&mut copy, &key, (bits_len, hex), &target_strings, |_| Ok(Vec::new()))?;
+    let target_dia = definition_inner_diameter(&copy, copy_def)
+        .ok_or_else(|| invalid("the size's part definition keeps no readable inner diameter"))?;
+    let drop = (old_dia - target_dia) / 24.0;
+    let mut bits: Vec<bool> = (start..end)
+        .map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1)
+        .collect();
+    let mut patches: Vec<Patch> = Vec::new();
+    if old_start_z - drop != old_start_z {
+        patches.push(Patch::Bd(
+            (slots.start[2].0 - start, slots.start[2].1 - start),
+            old_start_z - drop,
+        ));
+    }
+    if old_end_z - drop != old_end_z {
+        patches.push(Patch::Bd((slots.end[2].0 - start, slots.end[2].1 - start), old_end_z - drop));
+    }
+    apply_patches(&mut bits, patches);
+    let mut texts = a.decode().strings;
+    if texts.len() < 3 {
+        return Err(invalid("the pipe's carrier texts do not read"));
+    }
+    texts[2] = sized.family.to_string();
+    // The expected record as it will read back: the same walk, with the
+    // ensured definition's reference in the part definition's place.
+    let expected = |def: Handle| ValueSnapshot {
+        refs: {
+            let mut r = refs.clone();
+            r[4].0 = def.value();
+            r
+        },
+        bits: bits.clone(),
+        texts: texts.clone(),
+    };
+    // Nothing is written before the expected form qualifies: the expected
+    // form written to the copy (the size's definition ensured there) must
+    // read back exactly as intended.
+    let wanted = expected(copy_def);
+    write_part_body(
+        &mut copy,
+        pipe,
+        &bits,
+        wanted.refs.iter().map(|r| typed(*r)).collect(),
+        texts.clone(),
+    )?;
+    let after = value_snapshot(&copy, pipe)
+        .ok_or_else(|| invalid("the record is not one this crate reads"))?;
+    if after != wanted {
+        return Err(invalid("the pipe's record does not re-encode bit for bit"));
+    }
+    // Commit: the same construction on the drawing gives the definition
+    // the same handle and the same inner diameter, and an unchanged
+    // record writes nothing.
+    let def = ensure_definition_with(doc, &key, (bits_len, hex), &target_strings, |_| Ok(Vec::new()))?;
+    if definition_inner_diameter(doc, def) != Some(target_dia) {
+        return Err(invalid("the size's part definition keeps no readable inner diameter"));
+    }
+    let wanted = expected(def);
+    if value_snapshot(doc, pipe).is_some_and(|s| s == wanted) {
+        return Ok(());
+    }
+    write_part_body(doc, pipe, &bits, wanted.refs.iter().map(|r| typed(*r)).collect(), texts)?;
+    Ok(())
+}
+
+/// Sets the part size of an existing `structure` this crate reads to a
+/// catalog size of the structure's own family (the application's
+/// same-family `SwapPartFamilyAndSize` edit): `family` is one of
+/// [`network_part_families`] with a structure record and
+/// [`network_structure_size_fields`], `fields` the size fields (code and
+/// value; the fields not given keep the family's own size).
+///
+/// The map (Civil 3D 2027, one typed swap on a scratch copy of a tutorial
+/// pipe network, a 44 x 6 x 37 inch Concrete Rectangular Headwall swapped
+/// to the 56 x 6 x 37 inch size of the same family): the record's
+/// part-definition reference (its fifth reference, hard pointer) names
+/// the size's part definition — the application wrote the size's
+/// definition beside the swap, this writer ensures it by the same
+/// construction [`add_structure_of_size`] uses, keyed by family id and
+/// size fields, and reuses one already present; the record's second
+/// carrier text becomes the family's name (the capture's swap wrote
+/// "Concrete Rectangular Headwall" there). Every other bit of the
+/// structure record the capture carried, this writer carries: the record
+/// does not change length or layout on a same-family size swap, its
+/// insertion point and axes stand, and its cached place outline is the
+/// application's own recompute — the application rewrites it from the
+/// insertion point when it opens the drawing (the create path's own
+/// rule, [`add_structure`]'s cached outline), so those bits are the
+/// record's own carried value here, not words this writer derives.
+///
+/// All-or-nothing: nothing is written before the structure's expected
+/// form qualifies — the as-is record is rewritten as it is on a copy of
+/// the drawing and must re-encode bit for bit, and the expected form (new
+/// definition reference, family text) is written to a copy, the size's
+/// definition ensured there, and must read back exactly as intended — and
+/// only then are the size's definition and the edited record written. A
+/// size that is already the structure's writes nothing.
+///
+/// Refused, by name: a `structure` that is not a structure this crate
+/// reads, whose record is not laid out as a structure, or does not
+/// re-encode bit for bit; a family with no structure record, a field
+/// that is not one of the family's size fields, a value the catalog does
+/// not list, a size the catalog rejects; a structure whose part
+/// definition is not a definition this crate reads or names another
+/// family (its `Catalog_PartName` differs from the target family's); and
+/// a record whose carrier texts do not read.
+///
+/// Not claimed: the application's per-save key block beside the edit
+/// (carried as the record's own bits) and the cached place outline's
+/// rewrite for the new size (see the map; the capture's swap rewrote 153
+/// bits of that cache, all of them the four corner points the application
+/// re-derives from the insertion point and the size).
+pub fn set_structure_part_size(doc: &mut CadDocument, structure: Handle, family: &str, fields: &[(&str, f64)]) -> Result<(), DxfError> {
+    let sizes = STRUCTURE_SIZES.iter().find(|s| s.family == family).ok_or_else(|| invalid("no structure family of that name"))?;
+    let part = STRUCTURES.iter().find(|f| f.name == family).ok_or_else(|| invalid("no structure family of that name"))?;
+    part.record.ok_or_else(|| invalid("the family has no structure record"))?;
+    let sized = super::network_structure_sizes::sized_structure(part, sizes, fields)?;
+    let target_part_name = definition_text(&sized.texts, "PrtNm")
+        .ok_or_else(|| invalid("the family's definition lacks a part name"))?;
+    let refused = || invalid("not a pipe network structure this crate reads");
+    let a = arch_entity(doc, structure)
+        .filter(|a| a.dxf_name == "AECC_STRUCTURE")
+        .ok_or_else(refused)?;
+    let (data, start, end) = a.main_stream().ok_or_else(refused)?;
+    crate::classes::civil::structure_slots(data, start, end)
+        .ok_or_else(|| invalid("the structure's record is not laid out as a structure"))?;
+    let refs = a.typed_handles();
+    let definition = crate::classes::civil::network::part_definition(&refs)
+        .ok_or_else(|| invalid("the structure's part definition is not one this crate reads"))?;
+    let Some(def_object) = object(doc, Handle::new(definition)).filter(|o| o.dxf_name == "AECC_NETWORK_PART_DEF") else {
+        return Err(invalid("the structure's part definition is not one this crate reads"));
+    };
+    let cur_strings = def_object.decode().strings;
+    if definition_text(&cur_strings, "PrtNm") != Some(target_part_name) {
+        return Err(invalid(
+            "the size belongs to another structure family than the structure's part definition names",
+        ));
+    }
+    if definition_text(&cur_strings, "PrtSN") == definition_text(&sized.texts, "PrtSN") {
+        return Ok(());
+    }
+    // The size's definition is ensured on a copy of the drawing first, so
+    // the expected form qualifies before anything is written.
+    qualifies_values(doc, structure)?;
+    let mut copy = doc.clone();
+    let copy_def = ensure_definition_with(&mut copy, &sized.key, (sized.definition.0, &sized.definition.1), &sized.texts.iter().map(|s| s.as_str()).collect::<Vec<_>>(), |doc| body_refs(doc, &sized.body))?;
+    let mut texts = a.decode().strings;
+    if texts.len() < 3 {
+        return Err(invalid("the structure's carrier texts do not read"));
+    }
+    texts[2] = part.name.to_string();
+    let bits: Vec<bool> = (start..end)
+        .map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1)
+        .collect();
+    // The expected record as it will read back: the record as it stands,
+    // with the ensured definition's reference in the part definition's
+    // place and the family's name in the second carrier text.
+    let expected = |def: Handle| ValueSnapshot {
+        refs: {
+            let mut r = refs.clone();
+            r[4].0 = def.value();
+            r
+        },
+        bits: bits.clone(),
+        texts: texts.clone(),
+    };
+    let wanted = expected(copy_def);
+    write_part_body(
+        &mut copy,
+        structure,
+        &bits,
+        wanted.refs.iter().map(|r| typed(*r)).collect(),
+        texts.clone(),
+    )?;
+    let after = value_snapshot(&copy, structure)
+        .ok_or_else(|| invalid("the record is not one this crate reads"))?;
+    if after != wanted {
+        return Err(invalid("the structure's record does not re-encode bit for bit"));
+    }
+    // Commit: the same construction on the drawing gives the definition
+    // the same handle, and an unchanged record writes nothing.
+    let def = ensure_definition_with(doc, &sized.key, (sized.definition.0, &sized.definition.1), &sized.texts.iter().map(|s| s.as_str()).collect::<Vec<_>>(), |doc| body_refs(doc, &sized.body))?;
+    let wanted = expected(def);
+    if value_snapshot(doc, structure).is_some_and(|s| s == wanted) {
+        return Ok(());
+    }
+    let before = value_snapshot(doc, structure)
+        .ok_or_else(|| invalid("the record is not one this crate reads"))?;
+    write_part_body(doc, structure, &bits, wanted.refs.iter().map(|r| typed(*r)).collect(), texts)?;
+    if value_snapshot(doc, structure).is_some_and(|s| s == wanted) {
+        return Ok(());
+    }
+    // The write did not land as intended: restore the record as it stood.
+    write_part_body(doc, structure, &before.bits, before.refs.iter().map(|r| typed(*r)).collect(), before.texts)?;
+    Err(invalid("the structure's record does not re-encode bit for bit"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1341,7 +1771,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-networks-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let net = read_network(&back, n).unwrap();
         assert_eq!(net.name, "NW1");
         assert_eq!(net.structures, vec![s1.value(), s2.value()]);
@@ -1401,7 +1831,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-families-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         assert_eq!(arch_entity(&back, s).unwrap().structure_position(), Some(v(50.0, 0.0, 0.0)));
         assert_eq!(arch_entity(&back, t).unwrap().structure_position(), Some(v(100.0, 0.0, 0.0)));
         let pipe = arch_entity(&back, p).unwrap();
@@ -1431,7 +1861,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-pipe-sizes-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         // Both pipes share the size's definition, keyed by family and row.
         let defs = match back.named_objects_dictionary().and_then(|d| d.get(PART_DEFS)).and_then(|h| back.objects.get(&h)) {
             Some(ObjectType::Dictionary(d)) => d.clone(),
@@ -1602,7 +2032,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-part-slots-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let a = arch_entity(&back, s).unwrap();
         assert_eq!((a.decode().strings[6].as_str(), a.decode().strings[12].as_str(), a.decode().strings[13].as_str()), ("AeccNetworkPartDataField", "Reinforced Concrete", "Storm 2"));
         let a = arch_entity(&back, p2).unwrap();
@@ -1717,7 +2147,7 @@ mod tests {
         );
         let a = arch_entity(&doc, s1).unwrap();
         let (data, start, end) = a.main_stream().unwrap();
-        let slots = crate::classes::civil::structure_slots(&data, start, end).unwrap();
+        let slots = crate::classes::civil::structure_slots(data, start, end).unwrap();
         for (i, arc) in outline_slots(&data, start, &slots, end)
             .unwrap()
             .iter()
@@ -1893,7 +2323,7 @@ mod tests {
             std::env::temp_dir().join(format!("civil-part-values-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         assert_eq!(
             arch_entity(&back, s1).unwrap().structure_position(),
             Some(v(15.0, 22.0, 3.0))
@@ -1924,6 +2354,161 @@ mod tests {
         )
         .unwrap();
         assert_eq!(bits_of(&back, s1), before);
+    }
+
+    /// The pipe slope update writer: a rise recomputes the end's Z over
+    /// the plan length exactly and holds the start, a connected pipe's
+    /// structures stand, a fall negates, the same edit again and after a
+    /// file roundtrip writes nothing, and every refusal fires before any
+    /// record is written.
+    #[test]
+    fn pipe_slope_edits_in_place() {
+        let v = Vector3::new;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let n = add_pipe_network(&mut doc, "NW-SLOPE", None).unwrap();
+        let s1 = add_structure(&mut doc, n, v(0.0, 0.0, 3.0), 0.0).unwrap();
+        let s2 = add_structure(&mut doc, n, v(100.0, 0.0, 2.0), 0.0).unwrap();
+        let p = add_pipe(&mut doc, n, v(0.0, 0.0, -2.0), v(100.0, 0.0, -3.0)).unwrap();
+        connect_pipe(&mut doc, p, Some(s1), Some(s2)).unwrap();
+        let bits_of = |doc: &CadDocument, h: Handle| {
+            let a = arch_entity(doc, h).unwrap();
+            let (data, start, end) = a.main_stream().unwrap();
+            (start..end)
+                .map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1)
+                .collect::<Vec<bool>>()
+        };
+
+        // A rise of 0.02 holds the start and recomputes the end's Z to
+        // start Z + 0.02 x plan length exactly; the end's X and Y and the
+        // connected structures stand.
+        let (start0, end0) = arch_entity(&doc, p).unwrap().pipe_ends().unwrap();
+        let (s1_bits, s2_bits, p_bits) = (bits_of(&doc, s1), bits_of(&doc, s2), bits_of(&doc, p));
+        set_pipe_slope(&mut doc, p, PipeSlope::Rise(0.02)).unwrap();
+        let (start1, end1) = arch_entity(&doc, p).unwrap().pipe_ends().unwrap();
+        assert_eq!(start1, start0);
+        assert_eq!((end1.x, end1.y), (end0.x, end0.y));
+        let plan = ((end0.x - start0.x).powi(2) + (end0.y - start0.y).powi(2)).sqrt();
+        assert_eq!(end1.z.to_bits(), (start0.z + 0.02 * plan).to_bits());
+        assert_eq!(bits_of(&doc, s1), s1_bits);
+        assert_eq!(bits_of(&doc, s2), s2_bits);
+
+        // The same edit again writes nothing, and the pipe's own slope
+        // (a fall of 0.01: it drops one foot over the plan) returns the
+        // record to its first bits.
+        let edited = bits_of(&doc, p);
+        set_pipe_slope(&mut doc, p, PipeSlope::Rise(0.02)).unwrap();
+        assert_eq!(bits_of(&doc, p), edited);
+        set_pipe_slope(&mut doc, p, PipeSlope::Fall(0.01)).unwrap();
+        assert_eq!(bits_of(&doc, p), p_bits);
+
+        // A fall lowers the end by the same rule.
+        set_pipe_slope(&mut doc, p, PipeSlope::Fall(0.02)).unwrap();
+        let (_, end2) = arch_entity(&doc, p).unwrap().pipe_ends().unwrap();
+        assert_eq!(end2.z.to_bits(), (start0.z - 0.02 * plan).to_bits());
+        set_pipe_slope(&mut doc, p, PipeSlope::Fall(0.01)).unwrap();
+
+        // The written record re-opens as itself: the edit applies to the
+        // re-opened record and, applied again, writes nothing.
+        let path = std::env::temp_dir().join(format!("civil-pipe-slope-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let p = Handle::new(p.value());
+        set_pipe_slope(&mut back, p, PipeSlope::Rise(0.02)).unwrap();
+        let edited = bits_of(&back, p);
+        set_pipe_slope(&mut back, p, PipeSlope::Rise(0.02)).unwrap();
+        assert_eq!(bits_of(&back, p), edited);
+
+        // Refusals: a non-finite slope, a vertical pipe (no plan length
+        // for the slope to act over), a handle that is no pipe, and a
+        // record that is not laid out as a pipe.
+        assert!(set_pipe_slope(&mut doc, p, PipeSlope::Rise(f64::NAN)).is_err());
+        let pv = add_pipe(&mut doc, n, v(5.0, 5.0, 0.0), v(5.0, 5.0, -9.0)).unwrap();
+        assert!(set_pipe_slope(&mut doc, pv, PipeSlope::Rise(0.02)).is_err());
+        assert!(set_pipe_slope(&mut doc, s1, PipeSlope::Rise(0.02)).is_err());
+        rebody(&mut doc, pv, vec![false; 512], texts(PIPE_STRINGS));
+        assert!(set_pipe_slope(&mut doc, pv, PipeSlope::Rise(0.02)).is_err());
+    }
+
+    /// The part size update writer: a same-family size swap re-points the
+    /// definition, names the family in the description text and keeps the
+    /// inverts (both end Zs by half the inner-diameter change, exactly),
+    /// the same size again writes nothing, a swap back returns the
+    /// record's first form, and every refusal fires before any record is
+    /// written.
+    #[test]
+    fn pipe_part_size_swaps_in_place() {
+        let v = Vector3::new;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let n = add_pipe_network(&mut doc, "NW-SIZE", None).unwrap();
+        let p = add_pipe_of_size(&mut doc, n, "18 inch Concrete Pipe", v(0.0, 0.0, -2.0), v(100.0, 0.0, -3.0)).unwrap();
+        let snapshot = |doc: &CadDocument, h: Handle| {
+            let a = arch_entity(doc, h).unwrap();
+            let (data, start, end) = a.main_stream().unwrap();
+            (
+                (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect::<Vec<bool>>(),
+                a.typed_handles(),
+                a.decode().strings,
+            )
+        };
+        let (bits0, refs0, texts0) = snapshot(&doc, p);
+        let (start0, end0) = arch_entity(&doc, p).unwrap().pipe_ends().unwrap();
+        let dia_of = |doc: &CadDocument, def: u64| definition_inner_diameter(doc, Handle::new(def)).unwrap();
+
+        // The same-family swap: the definition's is the size's (inner
+        // diameter 12, the size name in its catalog field), the
+        // description names the family, and both end Zs are lowered by
+        // exactly 0.25 feet — half the 18 to 12 inch change — so the
+        // inverts stand.
+        set_pipe_part_size(&mut doc, p, "12 inch Concrete Pipe").unwrap();
+        let (bits1, refs1, texts1) = snapshot(&doc, p);
+        assert_ne!(refs1[4], refs0[4]);
+        assert_eq!(dia_of(&doc, refs0[4].0), 18.0);
+        assert_eq!(dia_of(&doc, refs1[4].0), 12.0);
+        let def_strings = object(&doc, Handle::new(refs1[4].0)).unwrap().decode().strings;
+        assert_eq!(definition_text(&def_strings, "PrtSN"), Some("12 inch Concrete Pipe"));
+        assert_eq!(texts1[2], "Concrete Pipe");
+        assert_eq!((bits0.len(), refs1.len(), texts0.len()), (bits1.len(), refs1.len(), texts1.len()));
+        let (start1, end1) = arch_entity(&doc, p).unwrap().pipe_ends().unwrap();
+        assert_eq!((start1.x.to_bits(), start1.y.to_bits()), (start0.x.to_bits(), start0.y.to_bits()));
+        assert_eq!(start1.z.to_bits(), (start0.z - 0.25).to_bits());
+        assert_eq!((end1.x.to_bits(), end1.y.to_bits()), (end0.x.to_bits(), end0.y.to_bits()));
+        assert_eq!(end1.z.to_bits(), (end0.z - 0.25).to_bits());
+
+        // The same size again writes nothing.
+        let edited = snapshot(&doc, p);
+        set_pipe_part_size(&mut doc, p, "12 inch Concrete Pipe").unwrap();
+        assert_eq!(snapshot(&doc, p), edited);
+
+        // A swap back returns the record's first form bit for bit.
+        set_pipe_part_size(&mut doc, p, "18 inch Concrete Pipe").unwrap();
+        let back_snap = snapshot(&doc, p);
+        assert_eq!(back_snap, (bits0, refs0, texts0));
+
+        // The written record re-opens as itself: after a file roundtrip
+        // the same swap applies and, applied again, writes nothing.
+        let path = std::env::temp_dir().join(format!("civil-pipe-size-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let p = Handle::new(p.value());
+        set_pipe_part_size(&mut back, p, "12 inch Concrete Pipe").unwrap();
+        let edited = snapshot(&back, p);
+        set_pipe_part_size(&mut back, p, "12 inch Concrete Pipe").unwrap();
+        assert_eq!(snapshot(&back, p), edited);
+
+        // Refusals: a size of no such name, a size of another family
+        // (the catalog part name differs), a handle that is no pipe, and
+        // a record that is not laid out as a pipe.
+        assert!(set_pipe_part_size(&mut doc, p, "13 inch Concrete Pipe").is_err());
+        assert!(set_pipe_part_size(&mut doc, p, "12 inch Corrugated Metal Pipe").is_err());
+        assert!(set_pipe_part_size(&mut doc, p, "x").is_err());
+        let s = add_structure(&mut doc, n, v(0.0, 0.0, 0.0), 0.0).unwrap();
+        assert!(set_pipe_part_size(&mut doc, s, "12 inch Concrete Pipe").is_err());
+        rebody(&mut doc, p, vec![false; 512], texts(PIPE_STRINGS));
+        assert!(set_pipe_part_size(&mut doc, p, "12 inch Concrete Pipe").is_err());
     }
 
     /// The captured application records (the PARTSVAL_CAP_DIR ladder: the
@@ -2030,7 +2615,7 @@ mod tests {
         let rim = |doc: &CadDocument, want: f64| {
             let a = part(doc, 0xEEC);
             let (data, start, end) = a.main_stream().unwrap();
-            let slots = crate::classes::civil::structure_slots(&data, start, end).unwrap();
+            let slots = crate::classes::civil::structure_slots(data, start, end).unwrap();
             let at = crate::classes::civil::bd_at_span(data, slots.insertion[2]).unwrap();
             assert!((at - want).abs() < 1e-9, "rim {at} != {want}");
         };
@@ -2059,7 +2644,7 @@ mod tests {
         let s6 = open("pn3b_stage6_rim2.dwg");
         let a6 = part(&s6, 0xEEC);
         let (data, start, end) = a6.main_stream().unwrap();
-        let slots = crate::classes::civil::structure_slots(&data, start, end).unwrap();
+        let slots = crate::classes::civil::structure_slots(data, start, end).unwrap();
         let x = crate::classes::civil::bd_at_span(data, slots.insertion[0]).unwrap();
         let y = crate::classes::civil::bd_at_span(data, slots.insertion[1]).unwrap();
         let mut doc = s6;
@@ -2126,5 +2711,263 @@ mod tests {
             got_refs, want_refs
         );
         assert_eq!(got.decode().strings, want.decode().strings, "the texts");
+    }
+
+    /// The structure part size update writer: a same-family size swap
+    /// re-points the definition, names the family in the second carrier
+    /// text and carries the record's own bits (the record's cached place
+    /// outline is the application's recompute, not this writer's word),
+    /// the same size again writes nothing, a swap back returns the
+    /// record's first form bit for bit, and every refusal fires before
+    /// any record is written.
+    #[test]
+    fn structure_part_size_swaps_in_place() {
+        let v = Vector3::new;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let n = add_pipe_network(&mut doc, "NW-STRUCT-SIZE", None).unwrap();
+        let s = super::super::network_structure_sizes::add_structure_of_size(
+            &mut doc,
+            n,
+            "Concrete Rectangular Headwall",
+            &[("SHBW", 44.0), ("SBSH", 37.0)],
+            v(10.0, 20.0, 5.0),
+            0.3,
+        )
+        .unwrap();
+        let snapshot = |doc: &CadDocument, h: Handle| {
+            let a = arch_entity(doc, h).unwrap();
+            let (data, start, end) = a.main_stream().unwrap();
+            (
+                (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect::<Vec<bool>>(),
+                a.typed_handles(),
+                a.decode().strings,
+            )
+        };
+        let fields_of = |doc: &CadDocument, def: u64| {
+            let o = object(doc, Handle::new(def)).unwrap();
+            let (data, start, end) = o.main_stream().unwrap();
+            let strings = o.decode().strings;
+            let fields = crate::classes::civil::network::number_field_slots(data, start, end, &strings);
+            (fields, definition_text(&strings, "PrtSN").map(str::to_string), definition_text(&strings, "PrtNm").map(str::to_string))
+        };
+        let (bits0, refs0, texts0) = snapshot(&doc, s);
+        assert_eq!(texts0[2], "Concrete Rectangular Headwall");
+        let (fields0, _, prtnm0) = fields_of(&doc, refs0[4].0);
+        assert_eq!(prtnm0.as_deref(), Some("AeccStructRectHeadwall_Imperial"));
+
+        // The same-family swap: the record's own bits stand (the cached
+        // place outline included), only the definition reference moves,
+        // and the size's definition is the size's (the swapped fields and
+        // the size name in its catalog field).
+        set_structure_part_size(&mut doc, s, "Concrete Rectangular Headwall", &[("SHBW", 56.0), ("SBSH", 37.0)]).unwrap();
+        let (bits1, refs1, texts1) = snapshot(&doc, s);
+        assert_eq!(bits1, bits0, "the record's own bits are carried");
+        assert_eq!(refs1.len(), refs0.len(), "the reference count");
+        assert_eq!(
+            refs1.iter().zip(refs0.iter()).filter(|(a, b)| a != b).count(),
+            1,
+            "only the part definition's reference differs: {refs0:?} vs {refs1:?}"
+        );
+        assert_ne!(refs1[4], refs0[4]);
+        assert_eq!(texts1, texts0, "the texts stand");
+        let (fields1, prtsn1, prtnm1) = fields_of(&doc, refs1[4].0);
+        assert_eq!(prtnm1, prtnm0, "the family stands");
+        assert_eq!(prtsn1.as_deref(), Some("56 x 6 x 37 inch Concrete Rectangular Headwall"));
+        let value = |fields: &[(String, String, String, (usize, usize), f64)], code: &str| {
+            fields.iter().find(|f| f.0 == code).map(|f| f.4).unwrap_or(f64::NAN)
+        };
+        assert_eq!(value(&fields1, "SHBW"), 56.0);
+        assert_eq!(value(&fields1, "SBSL"), 56.0);
+        assert_eq!(value(&fields1, "LenA2"), 56.0);
+        assert_eq!(value(&fields1, "SBSH"), 37.0);
+        assert_eq!(value(&fields1, "SBSW"), 6.0);
+        assert_eq!(value(&fields1, "SHBTh"), 6.0);
+        assert_eq!(value(&fields0, "SHBW"), 44.0);
+        assert_eq!(value(&fields0, "SBSL"), 44.0);
+        assert_eq!(value(&fields0, "LenA2"), 44.0);
+        assert_eq!(value(&fields0, "SBSH"), 37.0);
+
+        // The same size again writes nothing.
+        let edited = snapshot(&doc, s);
+        set_structure_part_size(&mut doc, s, "Concrete Rectangular Headwall", &[("SHBW", 56.0), ("SBSH", 37.0)]).unwrap();
+        assert_eq!(snapshot(&doc, s), edited);
+
+        // A swap back returns the record's first form bit for bit: the
+        // size's definition is the one the record started with.
+        set_structure_part_size(&mut doc, s, "Concrete Rectangular Headwall", &[("SHBW", 44.0), ("SBSH", 37.0)]).unwrap();
+        assert_eq!(snapshot(&doc, s), (bits0, refs0.clone(), texts0));
+        let (_, prtsn_back, _) = fields_of(&doc, refs0[4].0);
+        assert_eq!(prtsn_back.as_deref(), Some("44 x 6 x 37 inch Concrete Rectangular Headwall"));
+
+        // The written record re-opens as itself: after a file roundtrip
+        // the same swap applies and, applied again, writes nothing.
+        let path = std::env::temp_dir().join(format!("civil-structure-size-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let s = Handle::new(s.value());
+        set_structure_part_size(&mut back, s, "Concrete Rectangular Headwall", &[("SHBW", 56.0), ("SBSH", 37.0)]).unwrap();
+        let edited = snapshot(&back, s);
+        set_structure_part_size(&mut back, s, "Concrete Rectangular Headwall", &[("SHBW", 56.0), ("SBSH", 37.0)]).unwrap();
+        assert_eq!(snapshot(&back, s), edited);
+
+        // Refusals: a family of another kind than the structure's part
+        // definition names, a field that is not one of the family's, a
+        // value the catalog does not list, a family with no structure
+        // record, a handle that is no structure, and a record that is not
+        // laid out as a structure.
+        assert!(matches!(
+            set_structure_part_size(&mut doc, s, "Concentric Cylindrical Structure", &[("SID", 48.0)]),
+            Err(_)
+        ));
+        assert!(matches!(
+            set_structure_part_size(&mut doc, s, "Concrete Rectangular Headwall", &[("SID", 48.0)]),
+            Err(_)
+        ));
+        assert!(matches!(
+            set_structure_part_size(&mut doc, s, "Concrete Rectangular Headwall", &[("SHBW", 45.0)]),
+            Err(_)
+        ));
+        assert!(matches!(
+            set_structure_part_size(&mut doc, s, "Null Structure", &[("SBSH", 37.0)]),
+            Err(_)
+        ));
+        assert!(matches!(
+            set_structure_part_size(&mut doc, n, "Concrete Rectangular Headwall", &[("SHBW", 56.0)]),
+            Err(_)
+        ));
+        rebody(&mut doc, s, vec![false; 512], texts(STRUCTURE_STRINGS));
+        assert!(matches!(
+            set_structure_part_size(&mut doc, s, "Concrete Rectangular Headwall", &[("SHBW", 56.0)]),
+            Err(_)
+        ));
+    }
+
+    /// The captured application records (the STRUCTSWAP_CAP_DIR ladder:
+    /// the base and the application's own same-family size swap on a
+    /// scratch copy of Pipe Networks-3) decode and re-encode bit for bit,
+    /// and the writer's one-edit size update equals the application's own
+    /// edited record in every bit the application's edit carried — the
+    /// record's definition reference, its second carrier text and the
+    /// cached place outline the application recomputes for the new size
+    /// excepted — with the ensured definition's catalog fields equal to
+    /// the application's. Skipped without the captures.
+    #[test]
+    fn captured_structure_size_swap_equals_the_writers() {
+        let Some(dir) = std::env::var_os("STRUCTSWAP_CAP_DIR").map(std::path::PathBuf::from) else {
+            return;
+        };
+        let open = |name: &str| {
+            crate::io::dwg::DwgReader::from_file(dir.join(name))
+                .unwrap()
+                .read()
+                .unwrap()
+        };
+        let part = |doc: &CadDocument, handle: u64| {
+            doc.entities()
+                .find_map(|e| match e {
+                    crate::entities::EntityType::Extended(x) if x.common.handle.value() == handle => match &x.data {
+                        crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_STRUCTURE" => Some(a.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .unwrap()
+        };
+        // Every structure record of both stages walks by its own layout
+        // and re-encodes bit for bit.
+        for name in ["st1.bak", "st1.dwg"] {
+            let doc = open(name);
+            let a = part(&doc, 0x1007);
+            let (data, start, end) = a.main_stream().unwrap();
+            crate::classes::civil::structure_slots(data, start, end).unwrap();
+            let mut copy = doc.clone();
+            let record: Vec<bool> = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
+            super::write_part_bits(&mut copy, Handle::new(0x1007), &record).unwrap();
+            let back = part(&copy, 0x1007);
+            let (bdata, bstart, bend) = back.main_stream().unwrap();
+            assert_eq!(bend - bstart, end - start, "{name} re-encode length");
+            assert!(
+                (0..end - start).all(|i| (bdata[(bstart + i) / 8] >> (7 - (bstart + i) % 8)) & 1 == (data[(start + i) / 8] >> (7 - (start + i) % 8)) & 1),
+                "{name} does not re-encode bit for bit"
+            );
+        }
+        let base = open("st1.bak");
+        let mut doc = base;
+        let a = part(&doc, 0x1007);
+        let (data, start, end) = a.main_stream().unwrap();
+        let base_bits: Vec<bool> = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
+        set_structure_part_size(&mut doc, Handle::new(0x1007), "Concrete Rectangular Headwall", &[("SHBW", 56.0), ("SBSH", 37.0)]).unwrap();
+        let got = part(&doc, 0x1007);
+        let want = part(&open("st1.dwg"), 0x1007);
+        let (gdata, gstart, gend) = got.main_stream().unwrap();
+        let (wdata, wstart, wend) = want.main_stream().unwrap();
+        assert_eq!(gend - gstart, end - start, "the edited record's length");
+        assert_eq!(wend - wstart, end - start, "the application's record's length");
+        // The bits the application's own edit rewrote: its recomputed
+        // place outline. The writer's record may differ from the
+        // application's only inside that span — every bit the
+        // application's edit carried, this writer carries.
+        let rewritten: Vec<usize> = (0..end - start)
+            .filter(|i| {
+                (data[(start + i) / 8] >> (7 - (start + i) % 8)) & 1 != (wdata[(wstart + i) / 8] >> (7 - (wstart + i) % 8)) & 1
+            })
+            .collect();
+        let (first, last) = (rewritten.first().copied().unwrap_or(0), rewritten.last().copied().unwrap_or(0));
+        let differing: Vec<usize> = (0..end - start)
+            .filter(|i| {
+                (gdata[(gstart + i) / 8] >> (7 - (gstart + i) % 8)) & 1 != (wdata[(wstart + i) / 8] >> (7 - (wstart + i) % 8)) & 1
+            })
+            .collect();
+        assert!(
+            differing.iter().all(|i| *i >= first && *i <= last),
+            "differing bits outside the application's rewritten span ({first}..{last}): {differing:?}"
+        );
+        // The record's references: only the part definition's differs,
+        // and the second carrier text is the family's name in both.
+        let got_refs = got.typed_handles();
+        let want_refs = want.typed_handles();
+        assert_eq!(got_refs.len(), want_refs.len(), "the reference count");
+        assert_eq!(
+            got_refs.iter().zip(want_refs.iter()).filter(|(a, b)| a != b).count(),
+            1,
+            "only the part definition's reference differs: {got_refs:?} vs {want_refs:?}"
+        );
+        assert_eq!(got.decode().strings[2], want.decode().strings[2], "the family text");
+        assert_eq!(got.decode().strings.len(), want.decode().strings.len(), "the text count");
+        // The writer's record starts from the base record's own bits: the
+        // application carried them but the rewritten span.
+        let got_bits: Vec<bool> = (gstart..gend).map(|p| gdata[p / 8] >> (7 - p % 8) & 1 == 1).collect();
+        let carried = (0..end - start)
+            .filter(|i| !rewritten.contains(i))
+            .all(|i| got_bits[i] == base_bits[i]);
+        assert!(carried, "the record's carried bits are the base record's");
+        // The ensured definition's catalog fields are the application
+        // definition's, value for value and text for text (the fields'
+        // record order is each construction's own; the writer does not
+        // claim it).
+        let fields = |doc: &CadDocument, def: u64| {
+            let o = object(doc, Handle::new(def)).unwrap();
+            let (data, start, end) = o.main_stream().unwrap();
+            let strings = o.decode().strings;
+            let mut fields = crate::classes::civil::network::number_field_slots(data, start, end, &strings)
+                .into_iter()
+                .map(|(code, context, unit, _, value)| (code, context, unit, value.to_bits()))
+                .collect::<Vec<_>>();
+            fields.sort_by(|a, b| a.0.cmp(&b.0));
+            (fields,
+                definition_text(&strings, "PrtNm").map(str::to_string),
+                definition_text(&strings, "PrtSN").map(str::to_string),
+                definition_text(&strings, "PrtD").map(str::to_string))
+        };
+        let want_def = want_refs[4].0;
+        assert!(object(&doc, Handle::new(want_def)).is_none(), "the application's definition is not this drawing's");
+        let mine = fields(&doc, got_refs[4].0);
+        let theirs = fields(&open("st1.dwg"), want_def);
+        assert_eq!(mine.0, theirs.0, "the definition's number fields");
+        assert_eq!(mine.1, theirs.1, "the part name");
+        assert_eq!(mine.2, theirs.2, "the size name");
+        assert_eq!(mine.3, theirs.3, "the part description");
     }
 }

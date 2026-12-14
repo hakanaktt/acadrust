@@ -357,7 +357,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-grading-pool-{}.dwg", std::process::id()));
         crate::io::dwg::DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = crate::io::dwg::DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let mut found = 0;
         for e in back.entities() {
             if let crate::entities::EntityType::Extended(x) = e {
@@ -407,7 +407,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("civil-grading-min-{}.dwg", std::process::id()));
         crate::io::dwg::DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = crate::io::dwg::DwgReader::from_file(&path).unwrap().read().unwrap();
-        let _ = std::fs::remove_file(&path);
+        std::fs::remove_file(&path).unwrap();
         let mut found = 0;
         for e in back.entities() {
             if let crate::entities::EntityType::Extended(x) = e {

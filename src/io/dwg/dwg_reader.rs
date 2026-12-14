@@ -1397,15 +1397,35 @@ impl<R: Read + Seek> DwgReader<R> {
                     .entities()
                     .map(|entity| entity.common().handle)
                     .collect();
+                // Dropped entities are taken off the block records in one
+                // pass afterwards: a visitor may drop most of the drawing.
+                let mut dropped = std::collections::HashSet::new();
                 for handle in handles {
                     let Some(entity) = document.get_entity(handle).cloned() else {
                         continue;
                     };
-                    let replacement = visit(&document, entity);
-                    document.remove_entity(handle);
-                    if let Some(entity) = replacement {
-                        document.add_entity(entity)?;
+                    let owner = entity.common().owner_handle;
+                    match visit(&document, entity) {
+                        Some(entity)
+                            if entity.common().handle == handle
+                                && entity.common().owner_handle == owner =>
+                        {
+                            document.replace_entity_arc(handle, std::sync::Arc::new(entity));
+                        }
+                        Some(entity) => {
+                            document.remove_entity(handle);
+                            document.add_entity(entity)?;
+                        }
+                        None => {
+                            document.remove_entity_arc(handle);
+                            dropped.insert(handle);
+                        }
                     }
+                }
+                for record in document.block_records.iter_mut() {
+                    record
+                        .entity_handles
+                        .retain(|handle| !dropped.contains(handle));
                 }
             }
             self.report_progress(1000);

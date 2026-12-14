@@ -204,6 +204,9 @@ pub(super) fn explode_formatted_mtext(
                     MTextColor::None => text.common.color,
                 };
             }
+            if let Some((r, g, b)) = span.properties.color_rgb {
+                text.common.color = Color::Rgb { r, g, b };
+            }
             result.push(EntityType::Text(text));
         }
     }

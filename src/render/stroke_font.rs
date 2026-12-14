@@ -1623,7 +1623,6 @@ fn format_codes(codes: &[u8]) -> String {
         let signed = match code {
             8 => 2,
             9 => {
-                let start = parts.len();
                 while index + 1 < codes.len() {
                     let dx = codes[index] as i8;
                     let dy = codes[index + 1] as i8;
@@ -1634,7 +1633,6 @@ fn format_codes(codes: &[u8]) -> String {
                         break;
                     }
                 }
-                let _ = start;
                 0
             }
             _ => 0,

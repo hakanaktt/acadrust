@@ -400,7 +400,8 @@ impl Entity for ExtendedEntity {
                 data.ucs_origin = data.ucs_origin + offset;
             }
             ExtendedEntityData::Arch(data) => {
-                let _ = data.translate(&mut self.common.graphic_data, offset);
+                #[expect(clippy::let_underscore_must_use, reason = "an arch entity it cannot move stays unchanged, as `translate` documents")]
+                let _: Result<(), crate::classes::arch::ArchEditError> = data.translate(&mut self.common.graphic_data, offset);
             }
             _ => {}
         }
@@ -495,7 +496,8 @@ impl Entity for ExtendedEntity {
                 data.ucs_z_direction = transform.apply_rotation(data.ucs_z_direction);
             }
             ExtendedEntityData::Arch(data) => {
-                let _ = data.transform_points(&mut self.common.graphic_data, |point| {
+                #[expect(clippy::let_underscore_must_use, reason = "an arch entity it cannot transform stays unchanged, as `transform_points` documents")]
+                let _: Result<(), crate::classes::arch::ArchEditError> = data.transform_points(&mut self.common.graphic_data, |point| {
                     transform.apply(point)
                 });
                 return;

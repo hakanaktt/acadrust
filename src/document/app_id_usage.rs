@@ -5,7 +5,7 @@ use crate::entities::EntityType;
 use crate::objects::ObjectType;
 use crate::types::Handle;
 use crate::xdata::ExtendedData;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 /// Applications the writers derive extended data for from modelled fields
 /// (dimension overrides, annotative styles, layer transparency and
@@ -25,17 +25,31 @@ impl CadDocument {
     /// that owns objects is in use too. These can be removed without leaving
     /// a reference to a missing application or owner.
     pub fn unused_app_ids(&self) -> Vec<Handle> {
-        let mut handles = HashSet::new();
-        let mut names = HashSet::new();
-        let mut note = |xdata: &ExtendedData| {
-            handles.extend(xdata.raw_dwg_eed.iter().map(|(app, _)| *app));
-            names.extend(
-                xdata
-                    .records()
-                    .iter()
-                    .map(|record| record.application_name.to_uppercase()),
-            );
-        };
+        let (mut handles, found) = self.app_usage();
+        let mut names: HashSet<String> = found.into_keys().collect();
+
+        names.extend(WRITER_APPS.iter().map(|name| name.to_uppercase()));
+        // A record that owns objects (its extension dictionary) stays, or
+        // they would name a missing owner.
+        handles.extend(self.xdic_by_handle.keys().map(|owner| owner.value()));
+        handles.extend(
+            self.objects
+                .keys()
+                .filter_map(|h| self.object_owner(*h))
+                .map(|owner| owner.value()),
+        );
+        self.app_ids
+            .iter()
+            .filter(|app| {
+                !handles.contains(&app.handle.value()) && !names.contains(&app.name.to_uppercase())
+            })
+            .map(|app| app.handle)
+            .collect()
+    }
+
+    /// Calls `note` with the extended data of every entity, attributes and
+    /// mesh vertices included: what the writers put on the entities they write.
+    fn each_entity_xdata(&self, note: &mut impl FnMut(&ExtendedData)) {
         for entity in &self.entities {
             note(&entity.common().extended_data);
             match entity.as_ref() {
@@ -47,7 +61,9 @@ impl CadDocument {
                     mesh.vertices
                         .iter()
                         .for_each(|v| note(&v.common.extended_data));
-                    mesh.faces.iter().for_each(|f| note(&f.common.extended_data));
+                    mesh.faces
+                        .iter()
+                        .for_each(|f| note(&f.common.extended_data));
                 }
                 EntityType::PolygonMesh(mesh) => mesh
                     .vertices
@@ -56,6 +72,22 @@ impl CadDocument {
                 _ => {}
             }
         }
+    }
+
+    /// The extended-data application handles and names (upper case, with
+    /// the name as written) the drawing's data refers to.
+    fn app_usage(&self) -> (HashSet<u64>, BTreeMap<String, String>) {
+        let mut handles = HashSet::new();
+        let mut names = BTreeMap::new();
+        let mut note = |xdata: &ExtendedData| {
+            handles.extend(xdata.raw_dwg_eed.iter().map(|(app, _)| *app));
+            for record in xdata.records() {
+                names
+                    .entry(record.application_name.to_uppercase())
+                    .or_insert_with(|| record.application_name.clone());
+            }
+        };
+        self.each_entity_xdata(&mut note);
         #[expect(clippy::iter_over_hash_type, reason = "fills a set")]
         for xdata in self.object_xdata.values() {
             note(xdata);
@@ -86,33 +118,48 @@ impl CadDocument {
                 _ => {}
             }
         }
-        names.extend(
-            raw_names
-                .into_iter()
-                .filter(|(code, _)| *code == 1001)
-                .map(|(_, name)| name.to_uppercase()),
-        );
+        for (code, name) in raw_names {
+            if *code == 1001 {
+                names
+                    .entry(name.to_uppercase())
+                    .or_insert_with(|| name.clone());
+            }
+        }
         #[expect(clippy::iter_over_hash_type, reason = "fills a set")]
         for blocks in self.eed_by_handle.values() {
             handles.extend(blocks.iter().map(|(app, _)| *app));
         }
-        names.extend(WRITER_APPS.iter().map(|name| name.to_uppercase()));
-        // A record that owns objects (its extension dictionary) stays, or
-        // they would name a missing owner.
-        handles.extend(self.xdic_by_handle.keys().map(|owner| owner.value()));
-        handles.extend(
-            self.objects
-                .keys()
-                .filter_map(|h| self.object_owner(*h))
-                .map(|owner| owner.value()),
-        );
-        self.app_ids
-            .iter()
-            .filter(|app| {
-                !handles.contains(&app.handle.value()) && !names.contains(&app.name.to_uppercase())
-            })
-            .map(|app| app.handle)
+        (handles, names)
+    }
+
+    /// Names of applications an entity's extended data names that have no APPID
+    /// record. A file with XDATA for one is not what AutoCAD writes (it
+    /// writes the record itself), and the DWG writer drops that XDATA.
+    pub(crate) fn unregistered_xdata_apps(&self) -> Vec<String> {
+        // Entities only: an object the writers leave out (an index cache)
+        // must not get a record for its extended data.
+        let mut names = BTreeMap::new();
+        self.each_entity_xdata(&mut |xdata: &ExtendedData| {
+            for record in xdata.records() {
+                names
+                    .entry(record.application_name.to_uppercase())
+                    .or_insert_with(|| record.application_name.clone());
+            }
+        });
+        names
+            .into_values()
+            .filter(|name| !self.app_ids.contains(name))
             .collect()
+    }
+
+    /// Add an APPID record for each application name given (see
+    /// [`Self::unregistered_xdata_apps`]).
+    pub(crate) fn register_apps(&mut self, names: Vec<String>) {
+        for name in names {
+            let mut app = crate::tables::AppId::new(name);
+            app.handle = self.allocate_handle();
+            self.app_ids.add_missing(app);
+        }
     }
 }
 
@@ -138,9 +185,9 @@ mod tests {
             .extended_data
             .add_record(ExtendedDataRecord::new("used"));
         doc.add_entity(EntityType::Line(line)).unwrap();
-        doc.eed_by_handle.insert(Handle::new(0x99), vec![(raw.value(), vec![])]);
+        doc.eed_by_handle
+            .insert(Handle::new(0x99), vec![(raw.value(), vec![])]);
         let idle = doc.app_ids.get("IDLE").unwrap().handle;
         assert_eq!(doc.unused_app_ids(), vec![idle]);
     }
-
 }

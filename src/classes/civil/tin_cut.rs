@@ -38,67 +38,97 @@ pub struct SectionPoint {
 /// `drawn` list of another length, or a point that is not a number or
 /// lies more than 268 million units from the segment it is cut with.
 pub fn cut_triangles(vertices: &[Vector3], triangles: &[[usize; 3]], drawn: &[bool], line: &[Vector2]) -> Result<Vec<Vec<SectionPoint>>, DxfError> {
-    if drawn.len() != triangles.len() {
-        return Err(refused("the drawn flags do not match the triangles"));
-    }
-    if triangles.iter().flatten().any(|&i| i >= vertices.len()) {
-        return Err(refused("a triangle uses a vertex that is not there"));
-    }
-    let kept: Vec<usize> = (0..triangles.len()).filter(|&t| drawn[t]).collect();
-    let index = Buckets::new(vertices, triangles, &kept);
-    let mut runs: Vec<Vec<SectionPoint>> = Vec::new();
-    let mut run: Vec<SectionPoint> = Vec::new();
-    // Where the run so far ends: the segment and the parameter on it.
-    let mut end: Option<(usize, Frac)> = None;
-    let mut previous: Option<usize> = None;
-    let mut chainage = 0.0;
-    for k in 0..line.len().saturating_sub(1) {
-        let (a, b) = (line[k], line[k + 1]);
-        let length = (b.x - a.x).hypot(b.y - a.y);
-        if same_on_grid(a, b)? {
-            // No length to cut: the run goes on through the repeated point.
-            chainage += length;
-            continue;
+    TriangleCut::new(vertices.to_vec(), triangles.to_vec(), drawn)?.cut(line)
+}
+
+/// Drawn triangles made ready for many cuts: checked and indexed by plan
+/// cell once, so each line is cut against the triangles near it only.
+#[derive(Debug, Clone)]
+pub struct TriangleCut {
+    vertices: Vec<Vector3>,
+    triangles: Vec<[usize; 3]>,
+    index: Buckets,
+}
+
+impl TriangleCut {
+    /// The triangles `triangles` (indices into `vertices`), of which those
+    /// whose `drawn` flag is set count as surface. Refused: a triangle index
+    /// past `vertices`, or a `drawn` list of another length.
+    pub fn new(vertices: Vec<Vector3>, triangles: Vec<[usize; 3]>, drawn: &[bool]) -> Result<Self, DxfError> {
+        if drawn.len() != triangles.len() {
+            return Err(refused("the drawn flags do not match the triangles"));
         }
-        let at = |t: Frac, z: f64| {
-            let (x, y) = along(a, b, t);
-            SectionPoint { chainage: chainage + t.value() * length, position: Vector3::new(x, y, z) }
-        };
-        for piece in segment_pieces(vertices, triangles, index.near(a, b), a, b)? {
-            let goes_on = match end {
-                Some((s, e)) if s == k => piece.from <= e,
-                Some((s, e)) => Some(s) == previous && e == Frac::ONE && piece.from == Frac::ZERO,
-                None => false,
-            };
-            if goes_on {
-                if matches!(end, Some((s, e)) if s == k && piece.to <= e) {
-                    continue;
-                }
-            } else {
-                if !run.is_empty() {
-                    runs.push(std::mem::take(&mut run));
-                }
-                run.push(at(piece.from, piece.from_z));
+        if triangles.iter().flatten().any(|&i| i >= vertices.len()) {
+            return Err(refused("a triangle uses a vertex that is not there"));
+        }
+        let kept: Vec<usize> = (0..triangles.len()).filter(|&t| drawn[t]).collect();
+        let index = Buckets::new(&vertices, &triangles, &kept);
+        Ok(TriangleCut { vertices, triangles, index })
+    }
+
+    /// The section along the plan polyline `line` (see [`cut_triangles`]).
+    pub fn cut(&self, line: &[Vector2]) -> Result<Vec<Vec<SectionPoint>>, DxfError> {
+        let (vertices, triangles, index) = (&self.vertices[..], &self.triangles[..], &self.index);
+        let mut runs: Vec<Vec<SectionPoint>> = Vec::new();
+        let mut run: Vec<SectionPoint> = Vec::new();
+        // Where the run so far ends: the segment and the parameter on it.
+        let mut end: Option<(usize, Frac)> = None;
+        let mut previous: Option<usize> = None;
+        let mut chainage = 0.0;
+        for k in 0..line.len().saturating_sub(1) {
+            let (a, b) = (line[k], line[k + 1]);
+            let length = (b.x - a.x).hypot(b.y - a.y);
+            if same_on_grid(a, b)? {
+                // No length to cut: the run goes on through the repeated point.
+                chainage += length;
+                continue;
             }
-            run.push(at(piece.to, piece.to_z));
-            end = Some((k, piece.to));
+            let at = |t: Frac, z: f64| {
+                let (x, y) = along(a, b, t);
+                SectionPoint { chainage: chainage + t.value() * length, position: Vector3::new(x, y, z) }
+            };
+            for piece in segment_pieces(vertices, triangles, index.near(a, b), a, b)? {
+                let goes_on = match end {
+                    Some((s, e)) if s == k => piece.from <= e,
+                    Some((s, e)) => Some(s) == previous && e == Frac::ONE && piece.from == Frac::ZERO,
+                    None => false,
+                };
+                if goes_on {
+                    if matches!(end, Some((s, e)) if s == k && piece.to <= e) {
+                        continue;
+                    }
+                } else {
+                    if !run.is_empty() {
+                        runs.push(std::mem::take(&mut run));
+                    }
+                    run.push(at(piece.from, piece.from_z));
+                }
+                run.push(at(piece.to, piece.to_z));
+                end = Some((k, piece.to));
+            }
+            previous = Some(k);
+            chainage += length;
         }
-        previous = Some(k);
-        chainage += length;
+        if !run.is_empty() {
+            runs.push(run);
+        }
+        Ok(runs)
     }
-    if !run.is_empty() {
-        runs.push(run);
-    }
-    Ok(runs)
 }
 
 impl TinSurface {
     /// The section of the drawn surface along the plan polyline `line`
     /// (see [`cut_triangles`]).
     pub fn cut(&self, line: &[Vector2]) -> Result<Vec<Vec<SectionPoint>>, DxfError> {
+        self.cutter()?.cut(line)
+    }
+
+    /// The drawn surface made ready for many cuts (see [`TriangleCut`]).
+    pub fn cutter(&self) -> Result<TriangleCut, DxfError> {
         let vertices: Vec<Vector3> = self.vertices.iter().map(|v| v.position).collect();
         let triangles: Vec<[usize; 3]> = self.triangles.iter().filter(|t| t.is_visible()).map(|t| t.vertices.map(|v| v as usize)).collect();
-        cut_triangles(&vertices, &triangles, &vec![true; triangles.len()], line)
+        let drawn = vec![true; triangles.len()];
+        TriangleCut::new(vertices, triangles, &drawn)
     }
 }
 
@@ -289,6 +319,7 @@ fn plane_z([p, q, r]: [Vector3; 3], x: f64, y: f64) -> f64 {
 
 /// The drawn triangles by plan cell, so a segment is cut against the
 /// triangles near it only.
+#[derive(Debug, Clone)]
 struct Buckets {
     min: (f64, f64),
     cell: f64,

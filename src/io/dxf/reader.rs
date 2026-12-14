@@ -368,7 +368,8 @@ impl DxfReader {
                                 push_read_diagnostic(&mut diagnostics, diagnostic);
                                 skipped_source_records = skipped_source_records.saturating_add(1);
                                 // Try to skip to the end of the section
-                                let _ = self.skip_section();
+                                #[expect(clippy::let_underscore_must_use, reason = "a section that cannot be skipped fails the next read, which reports it")]
+                                let _: Result<()> = self.skip_section();
                             } else {
                                 return Err(e);
                             }
@@ -1032,7 +1033,7 @@ fn add_referenced_missing_layers(document: &mut CadDocument) {
         }
     }
     for name in missing {
-        let _ = document.layers.add(crate::tables::Layer::new(name));
+        document.layers.add_missing(crate::tables::Layer::new(name));
     }
 }
 

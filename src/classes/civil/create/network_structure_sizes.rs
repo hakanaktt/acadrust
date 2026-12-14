@@ -9,7 +9,7 @@
 //! structure's extents from the blocks of its body, which the writer
 //! scales from the family's.
 
-use super::network::{body_refs, ensure_definition_with, place_with, write_structure_record, FamilyBody};
+use super::network::{body_refs, ensure_definition_with, place_with, write_structure_record, Family, FamilyBody};
 use super::network_families::STRUCTURES;
 use super::support::invalid;
 use crate::error::DxfError;
@@ -65,28 +65,24 @@ pub fn network_structure_size_fields(family: &str) -> Vec<(&'static str, Structu
     STRUCTURE_SIZES.iter().find(|s| s.family == family).map(|s| s.choices.to_vec()).unwrap_or_default()
 }
 
-/// Adds a structure of the family `family` to `network` at `position`,
-/// turned by `rotation` (radians) about Z, with the size fields `fields`
-/// (code and value, see [`network_structure_size_fields`]; the fields not
-/// given keep the family's own size). Its part definition:
-///
-/// ```text
-/// the family's definition with the chosen values, the fields the catalog
-/// derives from them (body and bounding sizes, offsets, clearances) and
-/// the size name ("60 inch Cylindrical Structure")
-/// key: family id, then the key fields' codes and values
-/// body: the family's body scaled to the size's width, length and height
-/// ```
-///
-/// The structure record is the family's (see
-/// [`super::add_structure_of_family`]).
-pub fn add_structure_of_size(doc: &mut CadDocument, network: Handle, family: &str, fields: &[(&str, f64)], position: Vector3, rotation: f64) -> Result<Handle, DxfError> {
-    let sizes = STRUCTURE_SIZES.iter().find(|s| s.family == family).ok_or_else(|| invalid("no structure family of that name"))?;
-    let part = STRUCTURES.iter().find(|f| f.name == family).ok_or_else(|| invalid("no structure family of that name"))?;
-    part.record.ok_or_else(|| invalid("the family has no structure record"))?;
-    if ![position.x, position.y, position.z, rotation].iter().all(|v| v.is_finite()) {
-        return Err(invalid("a structure needs a finite position and rotation"));
-    }
+/// One structure size's ensured definition, the parts its writer needs.
+pub(super) struct SizedStructure {
+    /// The ensured definition's dedup key (family id and size fields).
+    pub(super) key: String,
+    /// The definition record: bit count and hex.
+    pub(super) definition: (usize, String),
+    /// The definition's text stream, the size name in `Catalog_PartSizeName`.
+    pub(super) texts: Vec<String>,
+    /// The size's body, about the insertion point, in feet.
+    pub(super) body: FamilyBody,
+}
+
+/// The definition, key, texts and body of `part` (a structure family with
+/// a `STRUCTURE_SIZES` entry) at the size `fields` (code and value, see
+/// [`network_structure_size_fields`]; the fields not given keep the
+/// family's own size): the same construction
+/// [`add_structure_of_size`] ensures its part definition with.
+pub(super) fn sized_structure(part: &Family, sizes: &StructureSizes, fields: &[(&str, f64)]) -> Result<SizedStructure, DxfError> {
     for (code, value) in fields {
         let ok = match sizes.choices.iter().find(|(c, _)| c == code) {
             Some((_, StructureSizeChoice::List(values))) => values.iter().any(|v| (v - value).abs() < 1e-9),
@@ -175,8 +171,34 @@ pub fn add_structure_of_size(doc: &mut CadDocument, network: Handle, family: &st
         FamilyBody::Sphere(r) => FamilyBody::Sphere(r),
         FamilyBody::None => FamilyBody::None,
     };
-    let text_refs: Vec<&str> = texts.iter().map(String::as_str).collect();
-    let definition = ensure_definition_with(doc, &key, (bits, &hex), &text_refs, |doc| body_refs(doc, &body))?;
+    Ok(SizedStructure { key, definition: (bits, hex), texts, body })
+}
+
+/// Adds a structure of the family `family` to `network` at `position`,
+/// turned by `rotation` (radians) about Z, with the size fields `fields`
+/// (code and value, see [`network_structure_size_fields`]; the fields not
+/// given keep the family's own size). Its part definition:
+///
+/// ```text
+/// the family's definition with the chosen values, the fields the catalog
+/// derives from them (body and bounding sizes, offsets, clearances) and
+/// the size name ("60 inch Cylindrical Structure")
+/// key: family id, then the key fields' codes and values
+/// body: the family's body scaled to the size's width, length and height
+/// ```
+///
+/// The structure record is the family's (see
+/// [`super::add_structure_of_family`]).
+pub fn add_structure_of_size(doc: &mut CadDocument, network: Handle, family: &str, fields: &[(&str, f64)], position: Vector3, rotation: f64) -> Result<Handle, DxfError> {
+    let sizes = STRUCTURE_SIZES.iter().find(|s| s.family == family).ok_or_else(|| invalid("no structure family of that name"))?;
+    let part = STRUCTURES.iter().find(|f| f.name == family).ok_or_else(|| invalid("no structure family of that name"))?;
+    part.record.ok_or_else(|| invalid("the family has no structure record"))?;
+    if ![position.x, position.y, position.z, rotation].iter().all(|v| v.is_finite()) {
+        return Err(invalid("a structure needs a finite position and rotation"));
+    }
+    let sized = sized_structure(part, sizes, fields)?;
+    let text_refs: Vec<&str> = sized.texts.iter().map(String::as_str).collect();
+    let definition = ensure_definition_with(doc, &sized.key, (sized.definition.0, &sized.definition.1), &text_refs, |doc| body_refs(doc, &sized.body))?;
     place_with(doc, network, part, true, Some(definition), |doc, common, refs, n| write_structure_record(doc, part, common, refs, n, position, rotation))
 }
 

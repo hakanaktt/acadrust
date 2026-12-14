@@ -345,7 +345,7 @@ fn rebuild_lot_line(
 ) -> Result<Vec<Handle>, DxfError> {
     let old = arrangement_of(&members, next.outside)?;
     let earlier = site_parcels(doc, &parcels)?;
-    let gone = members.remove(mi);
+    members.remove(mi);
     let old_edge = member_edge_ids(&next, members.len() + 1).get(mi).copied();
     next.edge_ids.remove(mi);
     let (layer, layer_handle) = match doc.get_entity(segment) {
@@ -359,7 +359,6 @@ fn rebuild_lot_line(
         members.push(Member { handle: handle.value(), path, elevations, elevation_points: vec![false; points], kind: MemberKind::LotLine { closed }, ids, read: None });
         records.push(handle);
     }
-    let _ = gone;
     let new = arrangement_of(&members, next.outside)?;
     // Each parcel's part goes to the face its label lies in; a face two
     // parts reach keeps the one on the piece's left, else the highest
