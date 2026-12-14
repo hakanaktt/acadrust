@@ -485,6 +485,11 @@ pub fn set_band_section_label_group(doc: &mut CadDocument, group: Handle, update
 /// save with ones (the L4b capture: raw ends `2B FF`, the writer's
 /// re-encode `2B 80`), so the last byte is compared down to its last
 /// written bit only.
+///
+/// Note: because the trailing zero bits of the tail byte are masked off,
+/// this also hides a real zero data bit at the very end of a record.
+/// That is harmless here, where the comparison only qualifies whether two
+/// encodings agree down to the last written bit.
 fn same_record_bits(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
