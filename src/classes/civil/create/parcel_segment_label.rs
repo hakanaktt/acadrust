@@ -52,6 +52,7 @@
 //!   against the application's own area-label record (2026-12-13 user
 //!   click capture; the test reads it under `PARCELOPS_CAP_DIR`).
 
+use super::super::bits::Bits;
 use super::super::parcel_segments::SCHEMA;
 use super::sample_lines::arch;
 use super::support::*;
@@ -288,6 +289,383 @@ pub fn add_parcel_area_label(
             ],
         },
     )
+}
+
+// ---------------------------------------------------------------------------
+// The parcel area label's edit writers — the `AECC_PARCEL_FACE_LABEL`
+// (`AeccDbParcelFaceLabel`) family, the label the application's PARCEL
+// AREA command stores on a parcel's face. The create writer above writes
+// the sibling `AECC_PARCEL_SEGMENT_LABEL` placed form; the 2026-12-13
+// user-click captures (move, then delete of one PARCEL AREA label) hold
+// the face-label family, and this section writes its edits.
+//
+// # The face label's body map (the class stream, MSB-first bits)
+//
+// ```text
+// [0..68)      head (the family's bit-coded words, carried)
+// [68..78)     state word BS 0x20
+// [78..203)    anchor run: 125 zero bits (the zero-form word and the
+//              area anchor)
+// [203..351)   constant 148 bits (carried)
+// [351..353)   the ratio's BD form word 10 (zero)
+// --- the application's move inserts its 200-bit run here ---
+// [..+72]      constant 72 bits (carried; the capture's second label
+//              carries 138 there instead — a 66-bit window ahead of
+//              the same 72)
+// +4 raw-form BDs (form 00 + 64 LE bits): 0.025, 0.05, anchor X, anchor Y
+// +22-bit constant tail (carried)
+// ```
+//
+// The capture's three layouts: the birth form (5 references, 358 bits
+// after the ratio word), the application's move form (7 references —
+// two nulls appended — and the 200-bit run: 65 carried bits, the moved
+// position as two raw-form BDs, 3 carried bits; 558 bits after the
+// ratio word), and the capture's second label's form (8 references —
+// three nulls — 424 bits after the ratio word). The anchor point, the
+// state word, the constants and the tail are identical across the move
+// pair: the drag's typed change is exactly the inserted run.
+//
+// The record's pre-body region (the common entity data and the
+// application's extended data) is not part of the map: the move save
+// also translates the application's private text-extent cache there,
+// which the crate carries as the record's own bytes and this writer
+// leaves as it found them (the create writers' boundary: the drawn
+// result is the application's own regeneration on its next save).
+
+/// The carried bits ahead of the moved position's two BDs (the
+/// application's move run's head; the capture's moved record's run).
+const FACE_MOVE_RUN_HEAD: &str = "01000000010100000001101000000010000000001011000000000011000001001";
+
+/// The carried bits behind the moved position's two BDs.
+const FACE_MOVE_RUN_TAIL: &str = "100";
+
+/// The moved run's mapped widths: 65 carried bits ahead, 3 behind —
+/// the writer never pads or trims a carried run.
+const FACE_MOVE_RUN_HEAD_BITS: usize = 65;
+const FACE_MOVE_RUN_TAIL_BITS: usize = 3;
+
+/// The birth form's mapped widths (the face label family's, the
+/// create-form convention).
+const FACE_HEAD_BITS: usize = 68;
+const FACE_STATE: u8 = 0x20;
+const FACE_ANCHOR_ZEROS: usize = 125;
+const FACE_C1_BITS: usize = 148;
+const FACE_C2_BITS: usize = 72;
+const FACE_WIDE_C2_BITS: usize = 138;
+const FACE_TAIL_BITS: usize = 22;
+
+/// Which of the capture's three layouts the record carries.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum FaceForm {
+    /// The birth form: 5 references, no move run.
+    Birth,
+    /// The application's move form: 7 references, the 200-bit run.
+    Moved,
+    /// The capture's second label: 8 references, the 138-bit window.
+    Wide,
+}
+
+/// A carried run: mapped bits the writer re-emits verbatim (a final
+/// partial byte high-aligned, the `ClassRun` packing).
+#[derive(Clone)]
+struct FaceRun {
+    bits: usize,
+    bytes: Vec<u8>,
+}
+
+impl FaceRun {
+    fn read(r: &mut Bits, bits: usize) -> Option<Self> {
+        let mut bytes = vec![0u8; bits.div_ceil(8)];
+        for i in 0..bits {
+            if r.bits(1)? == 1 {
+                bytes[i / 8] |= 0x80 >> (i % 8);
+            }
+        }
+        Some(Self { bits, bytes })
+    }
+
+    fn write(&self, w: &mut DwgMergedWriter) {
+        for i in 0..self.bits {
+            w.write_bit(self.bytes[i / 8] & (0x80 >> (i % 8)) != 0);
+        }
+    }
+}
+
+/// The application's move run: the carried head, the moved position as
+/// two raw-form BDs, the carried tail.
+#[derive(Clone)]
+struct FaceMoveRun {
+    head: FaceRun,
+    position: (f64, f64),
+    tail: FaceRun,
+}
+
+/// The face label's mapped class body: the carried runs, the checked
+/// form words, and the typed fields (the state word, the text sizes,
+/// the anchor point, the move run's position).
+#[derive(Clone)]
+struct FaceBody {
+    head: FaceRun,
+    anchor_zeros: FaceRun,
+    c1: FaceRun,
+    run: Option<FaceMoveRun>,
+    c2: FaceRun,
+    text_height: f64,
+    text_gap: f64,
+    anchor: (f64, f64),
+    tail: FaceRun,
+}
+
+impl FaceBody {
+    /// Reads the mapped body out of the class stream `start..end`.
+    /// `refs` (the record's reference count) picks the layout; the
+    /// reader refuses any other shape with `None`.
+    fn read(data: &[u8], start: usize, end: usize, refs: usize) -> Option<(Self, FaceForm)> {
+        let mut r = Bits::new(data, start, end);
+        let head = FaceRun::read(&mut r, FACE_HEAD_BITS)?;
+        if r.bits(2)? != 1 || r.byte()? != FACE_STATE {
+            return None;
+        }
+        let anchor_zeros = FaceRun::read(&mut r, FACE_ANCHOR_ZEROS)?;
+        if anchor_zeros.bytes.iter().any(|&b| b != 0) {
+            return None;
+        }
+        let c1 = FaceRun::read(&mut r, FACE_C1_BITS)?;
+        if r.bits(2)? != 2 {
+            return None;
+        }
+        let suffix = end - r.pos;
+        let bd = |r: &mut Bits| match r.bits(2) {
+            Some(0) => r.raw_double(),
+            _ => None,
+        };
+        let (run, c2_bits, form) = match (refs, suffix) {
+            (5, s) if s == FACE_C2_BITS + 4 * 66 + FACE_TAIL_BITS => {
+                (None, FACE_C2_BITS, FaceForm::Birth)
+            }
+            (7, s)
+                if s ==
+                    FACE_MOVE_RUN_HEAD_BITS +
+                    2 * 66 +
+                    FACE_MOVE_RUN_TAIL_BITS +
+                    FACE_C2_BITS +
+                    4 * 66 +
+                    FACE_TAIL_BITS =>
+            {
+                let head = FaceRun::read(&mut r, FACE_MOVE_RUN_HEAD_BITS)?;
+                let position = (bd(&mut r)?, bd(&mut r)?);
+                let tail = FaceRun::read(&mut r, FACE_MOVE_RUN_TAIL_BITS)?;
+                (Some(FaceMoveRun { head, position, tail }), FACE_C2_BITS, FaceForm::Moved)
+            }
+            (8, s) if s == FACE_WIDE_C2_BITS + 4 * 66 + FACE_TAIL_BITS => {
+                (None, FACE_WIDE_C2_BITS, FaceForm::Wide)
+            }
+            _ => return None,
+        };
+        let c2 = FaceRun::read(&mut r, c2_bits)?;
+        let text_height = bd(&mut r)?;
+        let text_gap = bd(&mut r)?;
+        let anchor = (bd(&mut r)?, bd(&mut r)?);
+        let tail = FaceRun::read(&mut r, FACE_TAIL_BITS)?;
+        if r.pos != end {
+            return None;
+        }
+        Some((
+            Self { head, anchor_zeros, c1, run, c2, text_height, text_gap, anchor, tail },
+            form,
+        ))
+    }
+
+    /// Writes the mapped body: the carried runs verbatim, the checked
+    /// words in their captured forms, the typed fields.
+    fn write(&self, w: &mut DwgMergedWriter) {
+        self.head.write(w);
+        w.write_2bits(1);
+        w.write_byte(FACE_STATE);
+        self.anchor_zeros.write(w);
+        self.c1.write(w);
+        w.write_2bits(2);
+        if let Some(m) = &self.run {
+            m.head.write(w);
+            w.write_2bits(0);
+            w.write_raw_double(m.position.0);
+            w.write_2bits(0);
+            w.write_raw_double(m.position.1);
+            m.tail.write(w);
+        }
+        self.c2.write(w);
+        for value in [self.text_height, self.text_gap, self.anchor.0, self.anchor.1] {
+            w.write_2bits(0);
+            w.write_raw_double(value);
+        }
+        self.tail.write(w);
+    }
+}
+
+/// The qualified record: everything the edit writers need, read back
+/// and proven re-encodable.
+struct QualifiedFaceLabel {
+    common: crate::entities::EntityCommon,
+    body: FaceBody,
+    form: FaceForm,
+    refs: Vec<(u64, u8)>,
+    strings: Vec<String>,
+}
+
+/// Reads the parcel area label `label` (the `AECC_PARCEL_FACE_LABEL`
+/// family) and qualifies it: the record must decode to one of the
+/// capture's three layouts, and its class body must re-encode bit for
+/// bit from the decoded values and carried runs — a refusal leaves the
+/// drawing untouched, and an accepted edit starts from a record this
+/// crate reproduces exactly.
+///
+/// Refused, by name: a `label` that is not found or not a face label
+/// (including the sibling `AECC_PARCEL_SEGMENT_LABEL` area-label form
+/// the create writer above emits — not this family); a record whose
+/// body is not one of the capture's three layouts; a state word other
+/// than 0x20 or a non-zero anchor run (the create-form boundaries); a
+/// body that does not re-encode bit for bit.
+fn qualified_face_label(doc: &CadDocument, label: Handle) -> Result<QualifiedFaceLabel, DxfError> {
+    let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(label) else {
+        return Err(invalid("the parcel area label was not found"));
+    };
+    let crate::entities::extended_entity::ExtendedEntityData::Arch(a) = &x.data else {
+        return Err(invalid("the record is not a parcel area label"));
+    };
+    if a.dxf_name != "AECC_PARCEL_FACE_LABEL" {
+        return Err(invalid(
+            "the record is not a parcel area label (this writer edits only the AECC_PARCEL_FACE_LABEL family the application's PARCEL AREA command stores; the sibling AECC_PARCEL_SEGMENT_LABEL area-label form is not this family)",
+        ));
+    }
+    let refs: Vec<(u64, u8)> = a.typed_handles().iter().map(|r| (r.0, r.1)).collect();
+    let strings = a.decode().strings;
+    let (data, start, end) = a
+        .main_stream()
+        .ok_or_else(|| invalid("the parcel area label's class body is not readable"))?;
+    let Some((body, form)) = FaceBody::read(data, start, end, refs.len()) else {
+        return Err(invalid(
+            "the parcel area label's body is not one this crate reads (the capture's three layouts are the mapped forms: 5 references without the move run, 7 with it, 8 with the wide window; a non-zero anchor run or another state word is also refused)",
+        ));
+    };
+    let mut w = DwgMergedWriter::new(crate::io::dwg::DwgVersion::AC24, crate::types::DxfVersion::AC1032);
+    body.write(&mut w);
+    w.main_mut().flush();
+    let bits = usize::try_from(w.main().position_in_bits()).unwrap_or(usize::MAX);
+    let out = w.main().buffer();
+    let nbits = end - start;
+    let same = bits >= nbits
+        && (0..nbits)
+            .all(|i| (out[i / 8] >> (7 - i % 8)) & 1 == (data[(start + i) / 8] >> (7 - (start + i) % 8)) & 1);
+    if !same {
+        return Err(invalid(
+            "the parcel area label's record does not re-encode bit for bit from its decoded values",
+        ));
+    }
+    Ok(QualifiedFaceLabel { common: x.common.clone(), body, form, refs, strings })
+}
+
+/// Moves an existing parcel area label (`label`, the
+/// `AECC_PARCEL_FACE_LABEL` family) — `position` in drawing units, the
+/// text anchor's new sheet position. The record's typed fields are all
+/// the record's own except the move: the application's move run (65
+/// carried bits, the new position as two raw-form BDs, 3 carried bits)
+/// is inserted ahead of the constant window, and the two null
+/// reference slots the move form carries are appended — the capture
+/// shows no other change in the record (the anchor point, the state
+/// word, the constants, the texts, the handle, the owner and the layer
+/// stand; the label's drawn content is the application's own
+/// regeneration on its next save, the create writers' boundary).
+///
+/// Proof: the written class body equals the application's moved record
+/// bit for bit (the captured 2026-12-13 move save; the test reads the
+/// capture pair under `PARCELEDIT_CAP_DIR` — no captured bytes in the
+/// repository).
+///
+/// The record is qualified first (all-or-nothing; see
+/// [`qualified_face_label`]). Refused, by name: every
+/// [`qualified_face_label`] refusal; a position that is not finite; a
+/// label already in the move form (moving a moved label again is not
+/// captured) or in the capture's wide form (its move is not captured).
+pub fn set_parcel_area_label_position(
+    doc: &mut CadDocument,
+    label: Handle,
+    position: (f64, f64),
+) -> Result<(), DxfError> {
+    if !position.0.is_finite() || !position.1.is_finite() {
+        return Err(invalid("the label position must be finite"));
+    }
+    let q = qualified_face_label(doc, label)?;
+    match q.form {
+        FaceForm::Birth => {}
+        FaceForm::Moved => {
+            return Err(invalid(
+                "the label already carries the application's move form (moving a moved label again is not captured)",
+            ));
+        }
+        FaceForm::Wide => {
+            return Err(invalid(
+                "the label is the capture's wide form (8 references, a 138-bit window; its move is not captured)",
+            ));
+        }
+    }
+    let mut run_head = Vec::new();
+    for chunk in FACE_MOVE_RUN_HEAD.as_bytes().chunks(8) {
+        let mut byte = 0u8;
+        for (i, &c) in chunk.iter().enumerate() {
+            if c == b'1' {
+                byte |= 0x80 >> i;
+            }
+        }
+        run_head.push(byte);
+    }
+    let mut moved = q.body.clone();
+    let tail_byte = FACE_MOVE_RUN_TAIL.bytes().fold(0u8, |acc, c| (acc << 1) | u8::from(c == b'1')) << (8 - FACE_MOVE_RUN_TAIL_BITS);
+    moved.run = Some(FaceMoveRun {
+        head: FaceRun { bits: FACE_MOVE_RUN_HEAD_BITS, bytes: run_head },
+        position,
+        tail: FaceRun { bits: FACE_MOVE_RUN_TAIL_BITS, bytes: vec![tail_byte] },
+    });
+    put_entity(
+        doc,
+        "AECC_PARCEL_FACE_LABEL",
+        q.common,
+        |w| moved.write(w),
+        Body {
+            refs: q
+                .refs
+                .iter()
+                .map(|&(h, kind)| match kind {
+                    2 => soft_owner(h),
+                    3 => Ref(crate::io::dwg::DwgReferenceType::HardOwnership, h),
+                    5 => hard_pointer(h),
+                    _ => soft_pointer(h),
+                })
+                .chain([soft_pointer(0), hard_pointer(0)])
+                .collect(),
+            strings: q.strings,
+        },
+    )?;
+    Ok(())
+}
+
+/// Removes an existing parcel area label (`label`) from the drawing —
+/// the application's deletion of such a label. The capture (the
+/// 2026-12-13 user-click triple's delete save) shows what that leaves
+/// in the file: the label's record disappears and nothing else changes
+/// — no tombstone, and no surviving record names the label back (the
+/// labeled parcel, the styles and the sibling label stand byte for
+/// byte), so no repair is written.
+///
+/// The record is qualified first (all-or-nothing; see
+/// [`qualified_face_label`]) — the writer deletes only a record this
+/// crate reads back exactly, in any of the capture's three layouts.
+/// Refused, by name: every [`qualified_face_label`] refusal.
+pub fn remove_parcel_area_label(doc: &mut CadDocument, label: Handle) -> Result<(), DxfError> {
+    qualified_face_label(doc, label)?;
+    if doc.remove_entity(label).is_none() {
+        return Err(invalid("the parcel area label was not found"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -751,5 +1129,209 @@ mod tests {
         assert!(err(add_parcel_area_label(&mut doc, lot, style, alt, 0, -0.25, (0.0, 0.0), None)).contains("[0, 1)"));
         assert!(err(add_parcel_area_label(&mut doc, lot, style, alt, 0, 0.5, (f64::NAN, 0.0), None)).contains("finite"));
         assert!(err(add_parcel_area_label(&mut doc, lot, style, alt, 0, 0.5, (0.0, 0.0), Some("no-such-layer"))).contains("layer"));
+    }
+
+    // -------------------------------------------------------------------
+    // The face label's edit writers (the capture tests read the
+    // 2026-12-13 user-click triple under `PARCELEDIT_CAP_DIR` — no
+    // captured bytes in the repository).
+
+    /// The drawing's face labels: handle and reference count.
+    fn face_labels(doc: &CadDocument) -> Vec<(Handle, usize)> {
+        doc.entities()
+            .filter_map(|e| match e {
+                crate::entities::EntityType::Extended(x) => match &x.data {
+                    crate::entities::extended_entity::ExtendedEntityData::Arch(a)
+                        if a.dxf_name == "AECC_PARCEL_FACE_LABEL" =>
+                    {
+                        Some((x.common.handle, a.typed_handles().len()))
+                    }
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The qualified body of the face label at `handle` (the writer's
+    /// own typed read, through the shipped framing).
+    fn face_body(doc: &CadDocument, handle: Handle) -> (FaceBody, FaceForm, usize) {
+        let a = arch(doc, handle).unwrap();
+        let (data, start, end) = a.main_stream().unwrap();
+        let refs = a.typed_handles().len();
+        let (body, form) = FaceBody::read(data, start, end, refs).expect("the body decodes");
+        (body, form, end - start)
+    }
+
+    /// Every Arch record of the drawing that carries its raw bytes:
+    /// handle → (class name, record bytes). The delete proof compares
+    /// the survivor sets record for record.
+    fn arch_records(doc: &CadDocument) -> std::collections::BTreeMap<u64, (String, Vec<u8>)> {
+        let mut out = std::collections::BTreeMap::new();
+        for e in doc.entities() {
+            if let crate::entities::EntityType::Extended(x) = e {
+                if let crate::entities::extended_entity::ExtendedEntityData::Arch(a) = &x.data {
+                    if let Some(raw) = a.raw_dwg_data.as_ref() {
+                        out.insert(x.common.handle.value(), (a.dxf_name.clone(), raw.clone()));
+                    }
+                }
+            }
+        }
+        for (_, o) in crate::document::in_key_order(&doc.objects) {
+            if let crate::objects::ObjectType::Arch(a) = o {
+                if let Some(raw) = a.raw_dwg_data.as_ref() {
+                    out.insert(a.handle.value(), (a.dxf_name.clone(), raw.clone()));
+                }
+            }
+        }
+        out
+    }
+
+    /// The move reproduces the application's moved record: the birth
+    /// label of the capture's first save, moved to the captured save's
+    /// position, carries that saved record's class body bit for bit
+    /// (the record's pre-body region — the application's private
+    /// extended data, translated by its own save — is not part of the
+    /// map and is left as the record carries it). The reference slots
+    /// gain exactly the move form's two nulls. Comparison: class-body
+    /// bits and typed reads.
+    #[test]
+    fn the_face_label_s_move_matches_the_application_s_moved_record() {
+        let Some(dir) = std::env::var_os("PARCELEDIT_CAP_DIR").map(std::path::PathBuf::from) else {
+            return;
+        };
+        let mut birth =
+            DwgReader::from_file(dir.join("P0_parcelarea_0.dwg")).unwrap().read().unwrap();
+        let moved_cap =
+            DwgReader::from_file(dir.join("P2_parcelarea_1.dwg")).unwrap().read().unwrap();
+        let mut birth_labels = face_labels(&birth);
+        birth_labels.sort_by_key(|&(_, refs)| refs);
+        assert_eq!(birth_labels.iter().map(|&(_, r)| r).collect::<Vec<_>>(), vec![5, 8],
+            "the first save holds the birth form and the wide form");
+        let (label, _) = birth_labels[0];
+        let moved_labels = face_labels(&moved_cap);
+        assert_eq!(moved_labels.iter().map(|&(_, r)| r).collect::<Vec<_>>(), vec![7, 8],
+            "the move save holds the move form and the wide form");
+        let (moved, _) = moved_labels[0];
+        // The capture's move run carries the position the writer takes.
+        let (cap_body, FaceForm::Moved, cap_size) = face_body(&moved_cap, moved) else {
+            panic!("the captured moved label is the move form");
+        };
+        let position = cap_body.run.as_ref().unwrap().position;
+        // The birth label qualifies and moves.
+        let (birth_body, FaceForm::Birth, birth_size) = face_body(&birth, label) else {
+            panic!("the captured birth label is the birth form");
+        };
+        set_parcel_area_label_position(&mut birth, label, position).expect("the move writes");
+        let (ours, FaceForm::Moved, our_size) = face_body(&birth, label) else {
+            panic!("the moved record is the move form");
+        };
+        assert_eq!(our_size, cap_size, "the moved form is the application's size");
+        assert_eq!((birth_size, cap_size), (711, 911), "the map's widths");
+        // The moved class body is the captured one, bit for bit.
+        assert_bits_eq(&body_bits(&birth, label).0, &body_bits(&moved_cap, moved).0);
+        // The typed read: the anchor and constants are the birth's own,
+        // the run carries the position.
+        assert_eq!(ours.anchor, birth_body.anchor, "the anchor point stands");
+        assert_eq!(
+            (ours.text_height, ours.text_gap),
+            (birth_body.text_height, birth_body.text_gap),
+            "the text constants stand"
+        );
+        assert_eq!(ours.run.as_ref().unwrap().position, position, "the run carries the move");
+        // The reference slots: the birth's five, then the two nulls.
+        let a = arch(&birth, label).unwrap();
+        let ours_refs: Vec<(u64, u8)> = a.typed_handles().iter().map(|r| (r.0, r.1)).collect();
+        let cap_refs: Vec<(u64, u8)> = {
+            let x = match moved_cap.get_entity(moved).unwrap() {
+                crate::entities::EntityType::Extended(x) => x,
+                _ => unreachable!("the moved label is an entity"),
+            };
+            let crate::entities::extended_entity::ExtendedEntityData::Arch(a) = &x.data else {
+                unreachable!("the moved label is an arch record")
+            };
+            a.typed_handles().iter().map(|r| (r.0, r.1)).collect()
+        };
+        assert_eq!(ours_refs.len(), 7, "the move form carries seven slots");
+        assert_eq!(&ours_refs[..5], &cap_refs[..5], "the birth's five slots stand");
+        assert_eq!(&ours_refs[5..], &[cap_refs[5], cap_refs[6]], "the move's two nulls");
+        assert_eq!(&cap_refs[5..], &[(0, 4), (0, 5)], "the capture's nulls");
+    }
+
+    /// The move's refusals, each naming what it refused: the wide form
+    /// (its move is not captured), an already-moved label, a position
+    /// that is not finite, a label that is not found, and a record
+    /// that is not a face label (the sibling create family included).
+    #[test]
+    fn the_face_label_s_move_refuses_by_name() {
+        let Some(dir) = std::env::var_os("PARCELEDIT_CAP_DIR").map(std::path::PathBuf::from) else {
+            return;
+        };
+        let mut doc = DwgReader::from_file(dir.join("P0_parcelarea_0.dwg")).unwrap().read().unwrap();
+        let mut labels = face_labels(&doc);
+        labels.sort_by_key(|&(_, refs)| refs);
+        let (birth, _) = labels[0];
+        let (wide, _) = labels[1];
+        let err = |r: Result<(), DxfError>| r.unwrap_err().to_string();
+        assert!(err(set_parcel_area_label_position(&mut doc, wide, (1.0, 2.0))).contains("wide form"));
+        assert!(err(set_parcel_area_label_position(&mut doc, Handle::new(0x9999), (1.0, 2.0)))
+            .contains("not found"));
+        assert!(err(set_parcel_area_label_position(&mut doc, birth, (f64::NAN, 2.0)))
+            .contains("finite"));
+        assert!(err(set_parcel_area_label_position(&mut doc, birth, (1.0, f64::INFINITY)))
+            .contains("finite"));
+        // The sibling create family is not this writer's family (a
+        // record of another civil class in a drawing of this one's
+        // own making).
+        let (mut plain, lot, _, _) = setup();
+        assert!(err(set_parcel_area_label_position(&mut plain, lot, (1.0, 2.0)))
+            .contains("not a parcel area label"));
+        // A moved label does not move again.
+        set_parcel_area_label_position(&mut doc, birth, (5.0, 6.0)).expect("the first move writes");
+        assert!(err(set_parcel_area_label_position(&mut doc, birth, (7.0, 8.0)))
+            .contains("move form"));
+    }
+
+    /// The removal reproduces the application's delete save: removing
+    /// the capture's wide-form label leaves every surviving record
+    /// this crate carries byte for byte, except the drawing's
+    /// per-save churn (the part catalog definition node re-encodes at
+    /// the same length on every application save — the pair's noise
+    /// floor, and the removal writes nothing). Comparison: raw record
+    /// bytes.
+    #[test]
+    fn the_face_label_s_removal_matches_the_application_s_delete_save() {
+        let Some(dir) = std::env::var_os("PARCELEDIT_CAP_DIR").map(std::path::PathBuf::from) else {
+            return;
+        };
+        let mut doc = DwgReader::from_file(dir.join("P2_parcelarea_1.dwg")).unwrap().read().unwrap();
+        let after = DwgReader::from_file(dir.join("P3_parcelarea_2.dwg")).unwrap().read().unwrap();
+        let mut labels = face_labels(&doc);
+        labels.sort_by_key(|&(_, refs)| refs);
+        assert_eq!(labels.iter().map(|&(_, r)| r).collect::<Vec<_>>(), vec![7, 8],
+            "the move save holds the move form and the wide form");
+        let (wide, _) = labels[1];
+        remove_parcel_area_label(&mut doc, wide).expect("the removal writes");
+        assert_eq!(face_labels(&doc).iter().map(|&(_, r)| r).collect::<Vec<_>>(), vec![7],
+            "only the moved label stands, as the application's delete save leaves it");
+        let ours = arch_records(&doc);
+        let app = arch_records(&after);
+        assert_eq!(
+            ours.keys().collect::<std::collections::BTreeSet<_>>(),
+            app.keys().collect::<std::collections::BTreeSet<_>>(),
+            "the survivors are the application's survivors"
+        );
+        let mut diffs = Vec::new();
+        for (handle, (name, raw)) in &ours {
+            if app[handle].1 != *raw {
+                diffs.push((name.as_str(), raw.len(), app[handle].1.len()));
+            }
+        }
+        let ok = diffs.iter().all(|(name, ours_len, app_len)| {
+            name.contains("PART_CATALOG_DEF") && ours_len == app_len
+        });
+        assert!(ok, "only the part catalog definition node churns, at its own length: {diffs:?}");
+        // The refusal: an already-removed label is not found.
+        assert!(remove_parcel_area_label(&mut doc, wide).unwrap_err().to_string().contains("not found"));
     }
 }
