@@ -25,6 +25,7 @@ mod network;
 mod net_labels;
 mod offset_labels;
 mod depth_labels;
+mod surface_labels;
 mod plan_prod_labels;
 mod catchment_labels;
 mod parameters;
@@ -64,6 +65,7 @@ pub use plan_prod_labels::{MatchLineLabelGroup, PipeNetworkBandGroup, ViewFrameL
 pub use depth_labels::SectionViewDepthLabel;
 pub use catchment_labels::CatchmentAreaLabel;
 pub use net_labels::{NetworkLabelKind, NetworkPartLabel};
+pub use surface_labels::{SurfaceLabel, SurfaceLabelKind};
 pub use label_style::{LabelArrowComponent, LabelBlockComponent, LabelBorder, LabelDraggedState, LabelIteratorComponent, LabelLeader, LabelLineComponent, LabelStyleSettings, LabelTextComponent, LabelTickComponent};
 pub use network::{PartField, PressurePipe, PressurePort};
 pub use parameters::{Parameter, ParameterValue};
@@ -311,6 +313,16 @@ pub const ENTITY_CLASSES: &[(&str, &str, CivilKind)] = &[
         "AECC_CATCHMENT",
         "AeccDbCatchmentArea",
         CivilKind::Other,
+    ),
+    (
+        "AECC_SURFACE_SLOPE_LABEL",
+        "AeccDbSurfaceSlopeLabel",
+        CivilKind::Label,
+    ),
+    (
+        "AECC_SURFACE_ELEVATION_LABEL",
+        "AeccDbSurfaceElevLabel",
+        CivilKind::Label,
     ),
 ];
 
@@ -1022,6 +1034,32 @@ impl ArchEntityData {
         let kind = net_labels::NetworkLabelKind::of_dxf_name(&self.dxf_name)?;
         let (data, start, end) = self.main_stream()?;
         net_labels::group(kind, data, start, end)
+    }
+
+    /// A surface slope label (`AECC_SURFACE_SLOPE_LABEL`) by its
+    /// fields; see [`SurfaceLabel`]. `None` when the record stores a
+    /// form the crate does not read (see the [surface
+    /// labels](surface_labels) module docs) or when the record is of
+    /// another class.
+    pub fn surface_slope_label(&self) -> Option<SurfaceLabel> {
+        if self.dxf_name != "AECC_SURFACE_SLOPE_LABEL" {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        surface_labels::surface_slope_label(data, start, end)
+    }
+
+    /// A surface spot elevation label (`AECC_SURFACE_ELEVATION_LABEL`)
+    /// by its fields; see [`SurfaceLabel`]. `None` when the record
+    /// stores a form the crate does not read (see the [surface
+    /// labels](surface_labels) module docs) or when the record is of
+    /// another class.
+    pub fn spot_elevation_label(&self) -> Option<SurfaceLabel> {
+        if self.dxf_name != "AECC_SURFACE_ELEVATION_LABEL" {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        surface_labels::spot_elevation_label(data, start, end)
     }
 
     /// Offset from the labelled point to where a dragged label sits, `None`
