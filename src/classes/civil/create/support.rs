@@ -60,6 +60,8 @@ const CLASSES: &[Class] = &[
     Class { dxf: "AECC_FEATURE_LINE", cpp: "AeccDbFeatureLine", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_AUTO_CORRIDOR_FEATURE_LINE", cpp: "AeccDbAutoCorridorFeatureLine", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_GENERAL_SEGMENT_LABEL", cpp: "AeccDbGeneralLabel", module: "AeccLand130|Product Desc: Autodesk Civil 3D |Company: Autodesk,Inc. |WEB Address: www.autodesk.com", proxy_flags: 0x37d, entity: true },
+    Class { dxf: "AECC_SURFACE_SLOPE_LABEL", cpp: "AeccDbSurfaceSlopeLabel", module: "AeccLand130|Product Desc: Autodesk Civil 3D |Company: Autodesk,Inc. |WEB Address: www.autodesk.com", proxy_flags: 0x37d, entity: true },
+    Class { dxf: "AECC_SURFACE_ELEVATION_LABEL", cpp: "AeccDbSurfaceElevLabel", module: "AeccLand130|Product Desc: Autodesk Civil 3D |Company: Autodesk,Inc. |WEB Address: www.autodesk.com", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_PARCEL", cpp: "AeccDbFace", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_SVFIGURE_STYLE", cpp: "AeccDbSvFigureStyle", module: "AeccSurvey130", proxy_flags: 0x81, entity: false },
     Class { dxf: "AECC_SVFIGURE", cpp: "AeccDbSvFigure", module: "AeccSurvey130", proxy_flags: 0x37d, entity: true },

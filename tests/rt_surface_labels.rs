@@ -1,7 +1,7 @@
 //! The surface labels — the slope label (`AECC_SURFACE_SLOPE_LABEL`)
 //! and the spot elevation label (`AECC_SURFACE_ELEVATION_LABEL`) —
-//! read by their fields, proven against the application-created
-//! records.
+//! read by their fields, written by their fields, and proven bit for
+//! bit against the application-created records.
 //!
 //! Oracle: the Civil 3D 2027 capture pair (2026-12-13): a crate-built
 //! surface drawing before the labels (`L1_surface_labels.dwg`) and the
@@ -13,14 +13,19 @@
 //!
 //! The application's own save of the drawing rewrites nearly every
 //! record (a per-save state stamp, and the template defaults the
-//! crate-built base did not carry). Those records are save churn, not
-//! label work; the label-attributable changes the capture shows are
-//! the two label records themselves and the two class-table entries —
-//! and those are what these checks read.
+//! crate-built base did not carry). Those records are save churn the
+//! writers do not write by name; what the capture shows as changed by
+//! the two labels is the two label records themselves and the two
+//! class-table entries — and those are what these checks prove bit
+//! for bit (a label's rendered graphic-image cache, which the
+//! application regenerates on open, is the one part of a label record
+//! the writers do not reproduce, as with every label writer before).
 
-use acadrust::classes::civil::{label_style, SurfaceLabel, SurfaceLabelKind};
+use acadrust::classes::civil::{
+    add_spot_elevation_label, add_surface_slope_label, label_style, SurfaceLabel, SurfaceLabelKind,
+};
 use acadrust::entities::{EntityType, ExtendedEntityData};
-use acadrust::io::dwg::DwgReader;
+use acadrust::io::dwg::{DwgReader, DwgWriter};
 use acadrust::objects::ObjectType;
 use acadrust::types::Handle;
 
@@ -156,4 +161,164 @@ fn the_captured_records_decode_by_their_fields() {
     let spot_style = Handle::new(arch_of(&done, *spot_handle).typed_handles()[3].0);
     assert!(label_style(&done, slope_style).is_some(), "the slope label's style reads");
     assert!(label_style(&done, spot_style).is_some(), "the spot elevation label's style reads");
+}
+
+/// The records the writers write over the before drawing — from the
+/// typed fields the done capture's records decode to, on the same
+/// surface, styles and marker, at the capture's own handles — come
+/// back bit for bit: each written record's class body re-encodes to
+/// the capture's record's class body bits (run included), its
+/// references and texts equal the capture's, and every written label
+/// reads back through the reader with the values it was written from.
+#[test]
+fn the_written_records_reproduce_the_captured_records() {
+    let Some(dir) = capture_dir() else { return };
+    let before = read(&dir.join("L1_surface_labels.dwg"));
+    let done = read(&dir.join("L1_surface_labels_done.dwg"));
+    let captured = labels(&done);
+    let [(slope_handle, _, slope), (spot_handle, _, spot)] = captured.as_slice() else {
+        panic!("both labels");
+    };
+    // The capture's reference targets, read from its records (the
+    // surface, the styles, the roadway marker style).
+    let surface = Handle::new(arch_of(&done, *slope_handle).typed_handles()[2].0);
+    let slope_style = Handle::new(arch_of(&done, *slope_handle).typed_handles()[3].0);
+    let spot_style = Handle::new(arch_of(&done, *spot_handle).typed_handles()[3].0);
+    let marker = Handle::new(arch_of(&done, *spot_handle).typed_handles()[7].0);
+    let layer = {
+        let Some(EntityType::Extended(x)) = done.get_entity(*slope_handle) else { panic!("slope entity") };
+        x.common.layer.clone()
+    };
+    // The capture's label handles, so the written records sit at the
+    // same identities and their reference encodings compare directly.
+    let mut doc = before;
+    doc.header.handle_seed = slope_handle.value();
+    let written_slope = add_surface_slope_label(&mut doc, surface, slope_style, Some(&layer), slope).unwrap();
+    let written_spot = add_spot_elevation_label(&mut doc, surface, spot_style, marker, Some(&layer), spot).unwrap();
+    assert_eq!(written_slope, *slope_handle, "the slope label's identity");
+    assert_eq!(written_spot, *spot_handle, "the spot elevation label's identity");
+
+    let path = dir.join("rt_surface_labels_written.dwg");
+    DwgWriter::write_to_file(&path, &doc).unwrap();
+    let back = read(&path);
+    if let Err(e) = std::fs::remove_file(&path) {
+        eprintln!("the round-trip scratch file stayed: {e}");
+    }
+    let written = labels(&back);
+    assert_eq!(written.len(), 2, "both written labels");
+    // Class table: the written file carries both classes exactly as
+    // the capture's save does.
+    assert_eq!(class_entry(&back, "AECC_SURFACE_SLOPE_LABEL"), class_entry(&done, "AECC_SURFACE_SLOPE_LABEL"));
+    assert_eq!(
+        class_entry(&back, "AECC_SURFACE_ELEVATION_LABEL"),
+        class_entry(&done, "AECC_SURFACE_ELEVATION_LABEL")
+    );
+    for ((handle, dxf, _), (o_handle, o_dxf, _)) in written.iter().zip(captured.iter()) {
+        assert_eq!(handle, o_handle, "{dxf}: the identity");
+        assert_eq!(dxf, o_dxf, "the class");
+        // The class body — the record from its version word to its
+        // close, references and texts excluded — re-encodes to the
+        // capture's bits, bit for bit.
+        let (_, start, end) = arch_of(&back, *handle).label_group_record_at().unwrap();
+        let (_, ostart, oend) = arch_of(&done, *o_handle).label_group_record_at().unwrap();
+        assert_eq!(end - start, oend - ostart, "{dxf}: the class body's bit width");
+        let raw = arch_of(&back, *handle).raw_dwg_data.unwrap();
+        let oraw = arch_of(&done, *o_handle).raw_dwg_data.unwrap();
+        let mut mismatches = 0usize;
+        for i in 0..(end - start) {
+            let got = (raw[(start + i) / 8] >> (7 - (start + i) % 8)) & 1;
+            let want = (oraw[(ostart + i) / 8] >> (7 - (ostart + i) % 8)) & 1;
+            if got != want {
+                mismatches += 1;
+            }
+        }
+        assert_eq!(mismatches, 0, "{dxf}: the class body differs");
+        // The references and texts, exactly as the capture carries
+        // them.
+        assert_eq!(
+            arch_of(&back, *handle).typed_handles(),
+            arch_of(&done, *o_handle).typed_handles(),
+            "{dxf}: the references"
+        );
+        assert_eq!(
+            arch_of(&back, *handle).decode().strings,
+            arch_of(&done, *o_handle).decode().strings,
+            "{dxf}: the texts"
+        );
+    }
+    // The read-back rule: the written labels read back with the typed
+    // values they were written from, through the named readers.
+    assert_eq!(&written[0].2, slope, "the slope label reads back");
+    assert_eq!(&written[1].2, spot, "the spot elevation label reads back");
+    assert_eq!(written[0].2.kind, SurfaceLabelKind::Slope);
+    assert_eq!(written[1].2.kind, SurfaceLabelKind::SpotElevation);
+}
+
+/// The writers refuse, by name, what the readers do not read: a
+/// target that is not the class's TIN surface, a style that is not a
+/// label style collector, a marker that is not the roadway marker
+/// style, a label of the other class's kind, a style key that is not
+/// the kind's own reference key, a non-finite anchor, and a class run
+/// that is not in the reader's own byte form.
+#[test]
+fn the_writers_refuse_unreadable_forms() {
+    let Some(dir) = capture_dir() else { return };
+    let done = read(&dir.join("L1_surface_labels_done.dwg"));
+    let captured = labels(&done);
+    let [(slope_handle, _, slope), (_, _, spot)] = captured.as_slice() else { panic!("both labels") };
+    let surface = Handle::new(arch_of(&done, *slope_handle).typed_handles()[2].0);
+    let style = Handle::new(arch_of(&done, *slope_handle).typed_handles()[3].0);
+    let marker = Handle::new(arch_of(&done, captured[1].0).typed_handles()[7].0);
+    let mut doc = done;
+    // A target that is not a TIN surface (the roadway marker style is
+    // a dictionary object, never the class's entity).
+    assert!(matches!(
+        add_surface_slope_label(&mut doc, marker, style, None, slope),
+        Err(acadrust::DxfError::Parse(_))
+    ));
+    // The roadway marker style is not a label style collector.
+    assert!(matches!(
+        add_surface_slope_label(&mut doc, surface, marker, None, slope),
+        Err(acadrust::DxfError::Parse(_))
+    ));
+    // A spot elevation label whose marker is not the roadway marker
+    // style (the style collector instead).
+    assert!(matches!(
+        add_spot_elevation_label(&mut doc, surface, style, style, None, spot),
+        Err(acadrust::DxfError::Parse(_))
+    ));
+    // A label of the other class's kind: the slope form on the spot
+    // elevation writer (the kinds' keys and reference streams differ).
+    assert!(matches!(
+        add_spot_elevation_label(&mut doc, surface, style, marker, None, slope),
+        Err(acadrust::DxfError::Parse(_))
+    ));
+    // A style key that is not the kind's own reference key.
+    let mut wrong_key = slope.clone();
+    wrong_key.style_key = spot.style_key;
+    assert!(matches!(
+        add_surface_slope_label(&mut doc, surface, style, None, &wrong_key),
+        Err(acadrust::DxfError::Parse(_))
+    ));
+    // A non-finite anchor.
+    let mut nan = slope.clone();
+    nan.anchor[1] = f64::NAN;
+    assert!(matches!(
+        add_surface_slope_label(&mut doc, surface, style, None, &nan),
+        Err(acadrust::DxfError::Parse(_))
+    ));
+    // A class run whose last byte carries bits past its bit count.
+    let mut padded = slope.clone();
+    *padded.run.last_mut().unwrap() |= 1;
+    assert!(matches!(
+        add_surface_slope_label(&mut doc, surface, style, None, &padded),
+        Err(acadrust::DxfError::Parse(_))
+    ));
+    // A class run that is not in the reader's own byte form.
+    let mut short = slope.clone();
+    short.run.pop();
+    assert!(matches!(
+        add_surface_slope_label(&mut doc, surface, style, None, &short),
+        Err(acadrust::DxfError::Parse(_))
+    ));
 }
