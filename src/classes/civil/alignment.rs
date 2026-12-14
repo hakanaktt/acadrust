@@ -3683,16 +3683,30 @@ fn superelevation_entry(bits: &mut Bits, fields: usize) -> Option<()> {
 ///             without a slope), [kind 0: BD slope], BL v
 /// lane table: 4 x { BL n, n x (BL, BL, BL) }, then per lane two entries
 ///             (see [`superelevation_entry`]) with 4 and 1 fields,
-///             BL 0, BL 0, BL n, n x (BL side, BL inside, BL lane)
-///             (the cross segments in name order)
+///             BL 0, BL 0, [B 0: BL n, n x (BL side, BL inside, BL lane)
+///             — the cross segments in name order]
 /// ```
+///
+/// The bit after the curve count tells the two tails apart: the reader's
+/// own records set it to 0 and close with the cross-segment count and
+/// its table; the application's records set it to 1 and end the block at
+/// the closing pair, with the type word following directly (verified
+/// across the corpus: Align-2/5's alignments and offsets,
+/// Sections-Project-Objects' `Left (1)`/`Right (1)`, Corridor-3a's
+/// offsets — each type head reads at the stop, confirmed by the block
+/// after it).
 // ponytail: the 582-bit settings, the 10 bits after them and the 4 lane
 // groups are the same in every sample.
 fn superelevation(bits: &mut Bits) -> Option<i32> {
     bits.bit()?;
     let curves = bits.bit_long()?;
     (0..=1000).contains(&curves).then_some(())?;
-    bits.bit()?;
+    // The bit after the curve count tells the block's two tails apart:
+    // 0 in the reader's own records, which close with the cross-segment
+    // count and its table; 1 in the application's, which end at the
+    // closing pair and are followed by the type word directly (the
+    // type-head confirm in [`typed_at`] then reads it).
+    let cross_table = !bits.bit()?;
     if curves == 0 {
         // A block with no curves (lanes only, as after a start-station
         // change) carries one more bit before the lane table; 0 in the
@@ -3751,10 +3765,12 @@ fn superelevation(bits: &mut Bits) -> Option<i32> {
         superelevation_entry(bits, 1)?;
     }
     (bits.bit_long()? == 0 && bits.bit_long()? == 0).then_some(())?;
-    let n = bits.bit_long()?;
-    (0..=64).contains(&n).then_some(())?;
-    for _ in 0..3 * n {
-        bits.bit_long()?;
+    if cross_table {
+        let n = bits.bit_long()?;
+        (0..=64).contains(&n).then_some(())?;
+        for _ in 0..3 * n {
+            bits.bit_long()?;
+        }
     }
     Some(curves)
 }
@@ -4712,7 +4728,8 @@ mod tests {
             format!("{e}{}{}{}{} 0{}10{}", bl(0), bl(0), bd(0.5), "01", bl(-1), bl(-1))
         };
         let s = [
-            format!("0{}1 0", bl(0)),
+            // B 0, BL 0 curves, B 0 (the cross table follows), B 0.
+            format!("0{}0 0", bl(0)),
             format!("{}{}{}{} {}{}{}", bl(1), bl(1), bl(0), bl(1), bl(0), bl(0), bl(0)),
             entry(8, &[1, 0, 1, 1]),
             entry(0, &[2]),
@@ -4737,11 +4754,13 @@ mod tests {
         let bl = |v: i32| match v {
             0 => "10".to_string(),
             -1 => format!("00{}", "1".repeat(32)),
-            v => format!("01{:08b}", v),
+            _ => format!("01{:08b}", v),
         };
         let bd64 = |v: f64| format!("00{}", v.to_le_bytes().iter().map(|b| format!("{b:08b}")).collect::<String>());
         // The lanes-only block, the body of the block test above (one
-        // lane, its two entries, the cross segment).
+        // lane, its two entries): the application's record sets the
+        // tail selector to 1 and ends the block at the closing pair —
+        // the cross-segment table accompanies a 0 selector only.
         let bd = |v: f64| format!("00{}", v.to_le_bytes().iter().map(|b| format!("{b:08b}")).collect::<String>());
         let entry = |kind: i32, fields: &[i32]| {
             let mut e = bl(kind);
@@ -4758,7 +4777,7 @@ mod tests {
             format!("{}{}{}{} {}{}{}", bl(1), bl(1), bl(0), bl(1), bl(0), bl(0), bl(0)),
             entry(8, &[1, 0, 1, 1]),
             entry(0, &[2]),
-            format!("{}{}{}{}{}{}", bl(0), bl(0), bl(1), bl(1), bl(0), bl(1)),
+            format!("{}{}", bl(0), bl(0)),
         ]
         .concat();
         // Head: BL 0 equations, BL 1, BL 0 speeds, BD 100, BL 1 selector.
