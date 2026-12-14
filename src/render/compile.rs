@@ -1216,6 +1216,7 @@ impl Compiler<'_> {
                 self.draw_mpolygon(hatch, entity, frame, transform, source);
             }
             EntityType::Hatch(hatch) => {
+                let hatch = &*close_open_chains(hatch);
                 if hatch.is_solid || hatch.gradient_color.is_enabled() {
                     let style = self.styles.share(resolve_style(
                         self.doc,
@@ -4934,6 +4935,58 @@ impl Compiler<'_> {
         }
         self.scene.fallbacks.push(FallbackEntry { kind, source });
     }
+}
+
+/// A path flagged "not closed" can hold several chains of edges, each missing its closing side (a footpath either side
+/// of a road, say). BricsCAD closes each chain on itself; read as one loop they would be joined across the gap. Such a
+/// path comes back as one path per chain.
+fn close_open_chains(hatch: &crate::entities::Hatch) -> std::borrow::Cow<'_, crate::entities::Hatch> {
+    use crate::entities::{BoundaryEdge, BoundaryPath};
+    let open = |path: &BoundaryPath| {
+        path.flags.is_not_closed() && path.edges.iter().all(|edge| !matches!(edge, BoundaryEdge::Polyline(_)))
+    };
+    if !hatch.paths.iter().any(open) {
+        return std::borrow::Cow::Borrowed(hatch);
+    }
+    let ends = |edge: &BoundaryEdge| {
+        let mut one = BoundaryPath::with_flags(crate::entities::BoundaryPathFlags::DEFAULT);
+        one.edges.push(edge.clone());
+        let ring = super::curves::path_ring(hatch, &one);
+        Some((*ring.first()?, *ring.last()?))
+    };
+    let mut paths = Vec::with_capacity(hatch.paths.len());
+    for path in &hatch.paths {
+        if !open(path) {
+            paths.push(path.clone());
+            continue;
+        }
+        let points: Vec<_> = path.edges.iter().map(ends).collect();
+        // A break is a jump large beside the path itself, not the rounding between two edges that meet.
+        let (mut low, mut high) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+        for (start, end) in points.iter().flatten() {
+            for p in [start, end] {
+                low = (low.0.min(p.x), low.1.min(p.y));
+                high = (high.0.max(p.x), high.1.max(p.y));
+            }
+        }
+        let slack = (high.0 - low.0).hypot(high.1 - low.1) * 1e-3;
+        let mut chain = BoundaryPath::with_flags(path.flags);
+        let mut last: Option<Vector3> = None;
+        for (edge, at) in path.edges.iter().zip(&points) {
+            if let (Some(last), Some((start, _))) = (last, at) {
+                if (start.x - last.x).hypot(start.y - last.y) > slack {
+                    let finished = std::mem::replace(&mut chain, BoundaryPath::with_flags(path.flags));
+                    paths.push(finished);
+                }
+            }
+            chain.edges.push(edge.clone());
+            last = at.map(|(_, end)| end).or(last);
+        }
+        paths.push(chain);
+    }
+    let mut split = hatch.clone();
+    split.paths = paths;
+    std::borrow::Cow::Owned(split)
 }
 
 /// Whether `hatch` has a definition line its explode can draw (the lines

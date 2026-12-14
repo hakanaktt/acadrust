@@ -1185,6 +1185,34 @@ fn linear_gradient_runs_from_red_to_blue() {
 }
 
 #[test]
+fn open_chains_in_one_hatch_path_are_closed_each_on_itself() {
+    // Two squares written as one "not closed" path, three sides each.
+    let mut path = BoundaryPath::with_flags(crate::entities::BoundaryPathFlags::NOT_CLOSED);
+    for x in [0.0, 30.0] {
+        let corners = [(x, 0.0), (x + 10.0, 0.0), (x + 10.0, 10.0), (x, 10.0)];
+        for side in corners.windows(2) {
+            path.add_edge(BoundaryEdge::Line(crate::entities::LineEdge {
+                start: Vector2::new(side[0].0, side[0].1),
+                end: Vector2::new(side[1].0, side[1].1),
+            }));
+        }
+    }
+    let mut hatch = Hatch::solid();
+    hatch.paths.push(path);
+    let mut doc = doc();
+    doc.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap();
+
+    let scene = compile(&doc, &CompileOptions::default());
+    let area: f64 = scene
+        .fills
+        .iter()
+        .flat_map(|fill| fill.triangles.chunks_exact(3))
+        .map(|t| ((t[1].x - t[0].x) * (t[2].y - t[0].y) - (t[2].x - t[0].x) * (t[1].y - t[0].y)).abs() / 2.0)
+        .sum();
+    assert!((area - 200.0).abs() < 1e-6, "filled {area}, the two squares are 200");
+}
+
+#[test]
 fn sortents_draws_the_lower_handle_first() {
     let mut doc = doc();
     let mut first = Line::from_coords(0.0, 0.0, 0.0, 1.0, 0.0, 0.0);
