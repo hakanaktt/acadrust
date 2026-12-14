@@ -313,6 +313,10 @@ pub(super) struct NextIds {
     face_next: (i32, i32),
     /// The ids a drawn line takes (see [`drawn_numbering`]).
     drawn: Option<Drawn>,
+    /// The ids of the parts of faces no parcel covers that the new line
+    /// split: its points starting a segment across one lose 0x10
+    /// (measured: (1000, 45) 0x420 where the line splits face 4).
+    split_faces: Vec<i32>,
 }
 
 /// The node and face ids DRAWFEATURELINE leaves, after the next free ones
@@ -929,7 +933,10 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                 let last_member = e + 1 == members.len();
                 let keys: Vec<i32> = member_keys.iter().copied().filter(|k| *k != 0).collect();
                 let fresh = matches!(next.marks, Marks::Drawn | Marks::FromObjects | Marks::Reelevated);
-                let newest_crossing = if fresh && !actor && m.kind == MemberKind::FeatureLine {
+                // A line from objects marks none of the crossings it adds to
+                // the lines a drawing was opened with (measured: (1010, 200)
+                // and (1010, 210) 0x430).
+                let newest_crossing = if fresh && !actor && m.kind == MemberKind::FeatureLine && !(opened[e] && next.marks == Marks::FromObjects) {
                     m.read.as_ref().and_then(|r| {
                         edge.vertices
                             .iter()
@@ -988,11 +995,15 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                     // A line another member's change split marks the newest
                     // of the crossings it took 0x40, its others not (one mark
                     // a line: measured over lines drawn one after another),
-                    // but for the object model's lines and edits in plan.
+                    // but for the object model's lines and edits in plan. A
+                    // line the drawing was opened with keeps the marks read
+                    // (measured: 0x40 at (1000, 260) and the new crossing's).
+                    let kept = if opened[e] { read.map_or(0, |f| f & 0x40) } else { 0 };
                     let flags = match newest_crossing {
-                        Some(node) if v.inserted => (flags & !0x40) | if v.node == node { 0x40 } else { 0 },
+                        Some(node) if v.inserted => (flags & !0x40) | kept | if v.node == node { 0x40 } else { 0 },
                         _ => flags,
                     };
+                    let flags = if actor && !last && next.split_faces.contains(&a.face_id(v.faces.0)) && next.split_faces.contains(&a.face_id(v.faces.1)) { flags & !0x10 } else { flags };
                     let flags = if (actor || next.actor.is_none()) && m.read.as_ref().is_some_and(|r| r.plain.contains(&own.wrapping_sub(1))) && !v.inserted { flags & !0x30 } else { flags };
                     let flags = if marked {
                         flags | if i == 0 { 0x80 } else { 0 } | if splits { 0x800 } else { 0 } | if v.inserted && on_feature_lines.contains(&v.node) { SHARED_NODE } else { 0 }
@@ -1209,7 +1220,7 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
         // A node's half-edges: the segments of the runs it lies on.
         let degree = |id: i32| t.edges.iter().map(|e| e.windows(2).filter(|w| w[0].node != w[1].node && (w[0].node == id || w[1].node == id)).count()).sum::<usize>();
         let outside_entries = t.outside_entries.iter().map(|&(n, k)| (n, k, degree(n))).collect();
-        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { companion: None, node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), unstyled: false, outside_entries, edge_ids: Vec::new(), next_edge: t.next_edge, attachments: t.attachments, attachment_next: t.attachment_next, counters: None, numbers: Vec::new(), head: 0, counter_words: Vec::new(), next_face: 0, actor: None, marks: Marks::Created, face_map: Vec::new(), face_next: (0, 0), drawn: None })
+        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { companion: None, node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), unstyled: false, outside_entries, edge_ids: Vec::new(), next_edge: t.next_edge, attachments: t.attachments, attachment_next: t.attachment_next, counters: None, numbers: Vec::new(), head: 0, counter_words: Vec::new(), next_face: 0, actor: None, marks: Marks::Created, face_map: Vec::new(), face_next: (0, 0), drawn: None, split_faces: Vec::new() })
     };
     // The table's entries each keep a reference (elevation points and
     // attached lot lines alike), and an attached line's record two more
@@ -1967,7 +1978,9 @@ fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices
     // over four). One that closes a region outside every parcel makes the
     // application add a grading of that face (FX04, FX07; acadrust#1012:
     // the lens a line crossing an arc twice closes, the grading at
-    // (5, -2, 1) inside it). Splitting a face no parcel covers is refused.
+    // (5, -2, 1) inside it), and so does each new part of a face no parcel
+    // covers that the line splits, the face's grading staying with the part
+    // that keeps its id (measured: face 44 and a new grading).
     let after = arrange(&members, &next)?;
     let Some(new) = &after else {
         write_container(doc, container, site, &members, &parcels, line_style, next)?;
@@ -1993,18 +2006,7 @@ fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices
         return Ok(line);
     }
     let was: Vec<Option<i32>> = (1..new.faces.len()).map(|i| before.as_ref()?.face_at(new.faces[i].label, 0)).collect();
-    let owners: Vec<u64> = was
-        .iter()
-        .map(|f| match f {
-            None => Some(0),
-            Some(f) => match parcels.get(*f as usize - 2).copied() {
-                Some(h) if h != 0 => Some(h),
-                // A face no parcel covers that the line left whole.
-                _ => (was.iter().filter(|x| *x == &Some(*f)).count() == 1).then_some(0),
-            },
-        })
-        .collect::<Option<_>>()
-        .ok_or_else(|| invalid("the feature line splits a region of the site no parcel covers"))?;
+    let owners: Vec<u64> = was.iter().map(|f| f.and_then(|f| parcels.get(f as usize - 2).copied()).unwrap_or(0)).collect();
     let mut distinct = parcels.clone();
     distinct.sort_unstable();
     distinct.dedup();
@@ -2023,12 +2025,21 @@ fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices
         })
         .collect::<Option<_>>()
         .ok_or_else(|| invalid("a parcel of the site cannot be read"))?;
-    for i in (0..was.len()).filter(|i| was[*i].is_none()) {
+    let split = |f: i32| was.iter().filter(|x| **x == Some(f)).count() > 1;
+    let graded: Vec<usize> = (0..was.len()).filter(|i| owners[*i] == 0 && was[*i].is_none_or(split)).collect();
+    next.split_faces = graded.iter().filter(|i| was[**i].is_some()).map(|i| new.face_ids[i + 1]).collect();
+    for i in graded {
         let f = &new.faces[i + 1];
         let nodes = face_nodes(&new, i as i32 + 2);
         let z = nodes.iter().map(|n| new.nodes[*n as usize - 1].1).sum::<f64>() / nodes.len().max(1) as f64;
-        let grading = super::grading_entity::add_face_grading(doc, [f.label.x, f.label.y, z])?;
-        next.gradings.push((new.face_ids[i + 1], grading.value()));
+        let anchor = [f.label.x, f.label.y, z];
+        match next.gradings.iter().find(|g| g.0 == new.face_ids[i + 1]) {
+            Some(g) => super::grading_entity::move_face_grading(doc, Handle::new(g.1), anchor)?,
+            None => {
+                let grading = super::grading_entity::add_face_grading(doc, anchor)?;
+                next.gradings.push((new.face_ids[i + 1], grading.value()));
+            }
+        }
     }
     write_container(doc, container, site, &members, &owners, line_style, next)?;
     let line = write_feature_line(doc, common, name, new_id, container, chosen)?;
@@ -2108,11 +2119,6 @@ pub fn set_feature_line_vertices(doc: &mut CadDocument, feature_line: Handle, ve
     };
     let n = vertices.len();
     let path: Vec<PathPoint> = vertices.iter().enumerate().map(|(i, v)| (Vector2::new(v.point.x, v.point.y), Some(v.bulge).filter(|b| *b != 0.0 && (i + 1 < n || closed)))).collect();
-    // A line edited across parcel segments would split parcels, which
-    // is not written here.
-    if members.iter().enumerate().any(|(j, m)| j != i && matches!(m.kind, MemberKind::LotLine { .. }) && paths_meet(&m.outline(), &path)) {
-        return Err(invalid("the feature line crosses or touches a parcel segment of the site"));
-    }
     let before = arrangement_of(&members, next.outside).ok().map(|mut a| {
         next.number_faces(&mut a);
         a
@@ -2174,7 +2180,37 @@ pub fn set_feature_line_vertices(doc: &mut CadDocument, feature_line: Handle, ve
         }
         next.actor = Some(members.len() - 1);
     }
-    let after = arranged(&members, &next)?;
+    let mut after = arranged(&members, &next)?;
+    // A parcel's face the edit leaves whole keeps its id, and the regions
+    // the edit closes take the next free ones (measured: a line moved out
+    // over a parcel's segment, face 2 kept; a PI put out of it, the new
+    // region 3).
+    if let Some(before) = &before {
+        let whole = |f: usize, after: &Arrangement| {
+            before.face_at(after.faces[f].label, 0).filter(|b| {
+                *b > 1 && parcels.get(*b as usize - 2).is_some_and(|h| *h != 0) && (1..after.faces.len()).filter(|g| before.face_at(after.faces[*g].label, 0) == Some(*b)).count() == 1
+            })
+        };
+        let kept: Vec<(usize, i32)> = (1..after.faces.len()).filter(|f| before.face_number(after.face_ids[*f]).is_none()).filter_map(|f| whole(f, &after).map(|b| (f, before.face_id(b)))).filter(|(_, id)| !after.face_ids.contains(id)).collect();
+        if !kept.is_empty() {
+            let raw = arrangement_of(&members, next.outside)?;
+            let mut free = before.next_face;
+            for f in 1..after.faces.len() {
+                if before.face_number(after.face_ids[f]).is_some() {
+                    continue;
+                }
+                let id = match kept.iter().find(|k| k.0 == f) {
+                    Some(k) => k.1,
+                    None => {
+                        free += 1;
+                        free - 1
+                    }
+                };
+                next.face_map.insert(0, (raw.face_ids[f], id));
+            }
+            after = arranged(&members, &next)?;
+        }
+    }
     // A region the edit closes takes a grading, as one a new line closes
     // does (measured: a PI inserted so that a line crosses another twice);
     // the gradings of the regions that stay follow them.
@@ -2186,9 +2222,19 @@ pub fn set_feature_line_vertices(doc: &mut CadDocument, feature_line: Handle, ve
                 gradings.push((after.face_id(now), *g));
             }
         }
+        // A line edited across parcel segments may leave the parcels'
+        // faces as they were (measured: a line moved out over one, a PI
+        // put out of one so the line closes a region outside it); one
+        // that splits a parcel's face is not written here.
+        if (1..after.faces.len()).any(|f| before.face_number(after.face_ids[f]).is_none() && before.face_at(after.faces[f].label, 0).is_some_and(|b| parcels.get(b as usize - 2).is_some_and(|h| *h != 0))) {
+            return Err(invalid("the feature line splits a parcel of the site"));
+        }
+        // The faces a lot line bounds take no grading (measured: the
+        // region a PI put out of a parcel closes).
+        let on_lot_line = |f: usize| after.edges.iter().zip(&members).any(|(e, m)| matches!(m.kind, MemberKind::LotLine { .. }) && e.vertices.iter().any(|v| v.faces.0 == f as i32 + 1 || v.faces.1 == f as i32 + 1));
         for f in 1..after.faces.len() {
             let id = after.face_ids[f];
-            if parcels.get(f - 1).is_some_and(|h| *h != 0) || gradings.iter().any(|g| g.0 == id) || before.face_at(after.faces[f].label, 0).is_some_and(|b| b > 1) {
+            if parcels.get(f - 1).is_some_and(|h| *h != 0) || gradings.iter().any(|g| g.0 == id) || before.face_at(after.faces[f].label, 0).is_some_and(|b| b > 1) || on_lot_line(f) {
                 continue;
             }
             let nodes = face_nodes(&after, f as i32 + 1);
