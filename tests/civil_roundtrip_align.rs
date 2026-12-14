@@ -90,7 +90,7 @@ fn rt_align_siteless_curves_and_kinds_round_trip() {
     let elements = a.alignment_elements().unwrap();
     assert_eq!(elements.iter().map(|e| (e.id, e.previous, e.next)).collect::<Vec<_>>(), [(1, 0, 4), (2, 4, 5), (3, 5, 0), (4, 1, 2), (5, 2, 3)]);
     assert_eq!(elements[3].kind, FreeArc { radius: arc_r });
-    assert_eq!(elements[4].kind, FreeSpiralCurveSpiral { spiral_in: 20.0, radius: 50.0, spiral_out: 20.0 });
+    assert_eq!(elements[4].kind, FreeSpiralCurveSpiral { spiral_in: 20.0, radius: 50.0, spiral_out: 20.0, shape: acadrust::classes::civil::SpiralShape::Clothoid });
     let pieces = a.alignment_pieces();
     assert_eq!(pieces.iter().map(|p| p.0).collect::<Vec<_>>(), [
         AlignmentPiece::Line,
@@ -1093,7 +1093,7 @@ fn rt_align_the_best_fit_tail_rebuilds_live_station_exact() {
     assert!(matches!(chain[0], K::FixedLine { .. }));
     assert!(matches!(chain[1], K::FreeArc { radius } if radius.to_bits() == head_radius.to_bits()));
     assert!(matches!(chain[2], K::FixedLine { .. }));
-    assert!(matches!(chain[3], K::FreeSpiralCurveSpiral { spiral_in, radius, spiral_out } if spiral_in == scs.0 && radius == scs.1 && spiral_out == scs.2));
+    assert!(matches!(chain[3], K::FreeSpiralCurveSpiral { spiral_in, radius, spiral_out, .. } if spiral_in == scs.0 && radius == scs.1 && spiral_out == scs.2));
     assert!(matches!(chain[4], K::FixedLine { .. }));
     let K::BestFitArc { radius, points, before_radius, after_radius } = &chain[5] else {
         panic!("the sixth record is the best-fit arc, got {:?}", chain[5]);
@@ -1104,7 +1104,7 @@ fn rt_align_the_best_fit_tail_rebuilds_live_station_exact() {
     // them from the decoded source, never as zeros.
     assert_eq!(before_radius, &regression.before_radius);
     assert_eq!(after_radius, &regression.after_radius);
-    let K::FloatingSpiralSpiralCurve { spiral_out, spiral_in, radius, end } = &chain[6] else {
+    let K::FloatingSpiralSpiralCurve { spiral_out, spiral_in, radius, end, .. } = &chain[6] else {
         panic!("the last record is the tail, got {:?}", chain[6]);
     };
     assert_eq!((spiral_out.to_bits(), spiral_in.to_bits(), radius.to_bits()), (tail.0.to_bits(), tail.1.to_bits(), tail.2.to_bits()));
