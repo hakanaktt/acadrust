@@ -1317,6 +1317,17 @@ pub struct FileDependency {
     pub reference_count: u32,
 }
 
+/// Where the block record an entity was last listed in stands in the table. Entities arrive in runs with one owner, so
+/// this saves a search through every record for each. Only a hint, checked before use: it is no part of the drawing.
+#[derive(Debug, Clone, Copy, Default)]
+struct LastOwner(usize);
+
+impl PartialEq for LastOwner {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 /// A CAD document containing all drawing data
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -1395,6 +1406,8 @@ pub struct CadDocument {
     /// seed, so every lookup from the other binary missed. [`SeededState`]
     /// keeps its seed in the map, where the other binary finds it.
     pub(crate) entity_index: SeededMap<Handle, usize>,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    last_owner: LastOwner,
 
     /// All objects in the document (indexed by handle)
     pub objects: HashMap<Handle, ObjectType>,
@@ -1677,6 +1690,7 @@ impl CadDocument {
             notifications: crate::notification::NotificationCollection::new(),
             entities: Vec::new(),
             entity_index: Default::default(),
+            last_owner: Default::default(),
             objects: HashMap::new(),
             block_visibility_params: HashMap::new(),
             context_scales: HashMap::new(),
@@ -3676,12 +3690,9 @@ impl CadDocument {
         let owner = entity.common().owner_handle;
         let mut added_to_block = false;
         if !is_excluded && !owner.is_null() {
-            for br in self.block_records.iter_mut() {
-                if br.handle == owner {
-                    br.entity_handles.push(handle);
-                    added_to_block = true;
-                    break;
-                }
+            if let Some(br) = self.block_record_owning(owner) {
+                br.entity_handles.push(handle);
+                added_to_block = true;
             }
         }
         // Fallback: add to *Model_Space if owner didn't match any block record
@@ -3699,6 +3710,15 @@ impl CadDocument {
         self.entities.push(Arc::new(entity));
         self.entity_index.insert(handle, idx);
         handle
+    }
+
+    /// The block record with this handle, the one found last time first.
+    fn block_record_owning(&mut self, owner: Handle) -> Option<&mut BlockRecord> {
+        let last = self.last_owner.0;
+        if self.block_records.at(last).is_none_or(|br| br.handle != owner) {
+            self.last_owner.0 = self.block_records.iter().position(|br| br.handle == owner)?;
+        }
+        self.block_records.at_mut(self.last_owner.0)
     }
 
     /// Reserve room for at least `additional` more entities, so a run of
