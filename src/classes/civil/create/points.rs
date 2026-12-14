@@ -759,6 +759,35 @@ pub fn transformation_applied(doc: &CadDocument) -> Option<bool> {
     }
 }
 
+/// The precisions (decimal places) the drawing's ambient settings give
+/// distances, elevations, grades and slopes: the root settings' keys
+/// `0x0103_4081`, `0x0103_40C1`, `0x0103_4581` and `0x0103_4281`
+/// (measured: the metric template keeps 3, 3, 2, 2, Corridor-5c 4, 3, 3,
+/// 3; setting them to 7, 6, 5, 1 changes those four words alone). `None`
+/// for a precision the drawing does not keep (the application's default
+/// applies).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AmbientPrecision {
+    pub distance: Option<u32>,
+    pub elevation: Option<u32>,
+    pub grade: Option<u32>,
+    pub slope: Option<u32>,
+}
+
+pub fn ambient_precision(doc: &CadDocument) -> AmbientPrecision {
+    use crate::classes::civil::alignment::KeyValue;
+    let node = doc.objects.iter().find_map(|(h, o)| match o {
+        crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_ROOT_SETTINGS_NODE" => Some(*h),
+        _ => None,
+    });
+    let keys = node.and_then(|n| settings_keys(doc, n)).map(|k| k.1).unwrap_or_default();
+    let get = |key: u32| match keys.iter().find(|k| k.key == key)?.value {
+        KeyValue::Long(v) => u32::try_from(v).ok(),
+        _ => None,
+    };
+    AmbientPrecision { distance: get(0x0103_4081), elevation: get(0x0103_40C1), grade: get(0x0103_4581), slope: get(0x0103_4281) }
+}
+
 /// The create-points settings node, its record and the bit span of the
 /// next point number's value in the record's tail, with the value.
 fn next_number_setting(doc: &CadDocument) -> Option<(Handle, NodeTail, std::ops::Range<usize>, u32)> {
