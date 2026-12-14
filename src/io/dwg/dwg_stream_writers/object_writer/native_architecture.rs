@@ -129,6 +129,57 @@ impl DwgObjectWriter<'_> {
         self.finish_architecture_record()
     }
 
+    /// Re-encodes an Arch entity record with its class-body references edited
+    /// by `mutate`, the payload and text preserved bit for bit. Returns the new
+    /// raw record and its trailing handle bits, like
+    /// [`Self::encode_architecture_entity`].
+    pub fn encode_architecture_entity_with_references(
+        &mut self,
+        common: &EntityCommon,
+        data: &crate::classes::arch::ArchEntityData,
+        mutate: impl FnOnce(&mut Vec<ProxyObjectReference>),
+    ) -> crate::error::Result<(Vec<u8>, i64)> {
+        let mut body = Self::architecture_record_body(data, self.dxf_version)?;
+        mutate(&mut body.references);
+        let type_code = self.source_class_type_code(&data.dxf_name, body.type_code);
+        self.pending_has_ds_data = body.has_ds_data;
+        self.write_common_entity_data(
+            type_code,
+            common.handle,
+            common.owner_handle,
+            &common.layer,
+            &common.color,
+            &common.line_weight,
+            &common.transparency,
+            common.invisible,
+            common.linetype_scale,
+            &common.linetype,
+            &common.linetype_handle,
+            &common.extended_data,
+            &common.reactors,
+            &common.xdictionary_handle,
+            common.graphic_data.as_deref(),
+            common.entity_mode,
+            common.material_flags,
+            &common.material_handle,
+            common.shadow_flags,
+            common.plotstyle_flags,
+            &common.plotstyle_handle,
+            &common.color_book_handle,
+            &common.full_visual_style_handle,
+            &common.face_visual_style_handle,
+            &common.edge_visual_style_handle,
+        );
+        // The opaque class body is independent of the common entity header.
+        self.write_registered_payload(&body.payload, &body.references);
+        let text = body.text.data();
+        for bit in 0..body.text.bit_count as usize {
+            self.writer
+                .write_text_bit(text[bit / 8] & (0x80 >> (bit % 8)) != 0);
+        }
+        Ok(self.finish_architecture_record())
+    }
+
     /// A civil record: like an Arch object, with the reactors given.
     pub(crate) fn encode_civil_object(
         &mut self,
