@@ -109,37 +109,67 @@ impl PipeNetworkBandGroup {
 
 /// Reads a view frame label group's record and references; `None` for a
 /// form the grammar does not map or a reference layout of another shape.
+///
+/// The captured drag form reads too: the application's save of a
+/// dragged label keeps the label's own pair in place and inserts a null
+/// anchor pair (soft 0, hard 0) immediately after it (the 2026-12-13
+/// drag stage), so a dragged label's slot takes four references.
 pub(super) fn view_frame_label_group(data: &[u8], start: usize, end: usize, refs: &[(u64, u8)]) -> Option<ViewFrameLabelGroup> {
     let record = labels::record_full(data, start, end)?;
-    let [(.., 4), (.., 4), (group, 4), (style, 5), rest @ ..] = refs else { return None };
-    if rest.len() != record.labels.len() * 2 {
+    let [(.., 4), (.., 4), (group, 4), (style, 5), units @ ..] = refs else { return None };
+    let mut frames = Vec::with_capacity(record.labels.len());
+    let mut rest = units;
+    for _ in 0..record.labels.len() {
+        match rest {
+            [(frame, 4), (g, 5), ..] if g == group => {
+                frames.push(*frame);
+                rest = &rest[2..];
+            }
+            _ => return None,
+        }
+        // The dragged label's saved anchor pair: a null pair (soft 0,
+        // hard 0) right after the label's own pair. A stored label's
+        // own pair never opens with it (the label's pair ends in the
+        // group hard pointer), so the pair is unambiguous.
+        if matches!(rest, [(0, 4), (0, 5), ..]) {
+            rest = &rest[2..];
+        }
+    }
+    if !rest.is_empty() {
         return None;
     }
-    let frames = rest
-        .chunks(2)
-        .map(|c| match c {
-            [(frame, 4), (g, 5)] if g == group => Some(*frame),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>()?;
     Some(ViewFrameLabelGroup { record, group: *group, style: *style, frames })
 }
 
 /// Reads a match line label group's record and references; `None` for a
 /// form the grammar does not map or a reference layout of another shape.
+///
+/// The captured drag form reads too: the application's save of a
+/// dragged label keeps the label's own triple in place and inserts a
+/// null anchor pair (soft 0, hard 0) immediately after it (the
+/// 2026-12-13 drag stage), so a dragged label's slot takes five
+/// references. The null pair is unambiguous here too: a stored label's
+/// triple's second reference is a soft pointer, never the pair's hard 0.
 pub(super) fn match_line_label_group(data: &[u8], start: usize, end: usize, refs: &[(u64, u8)]) -> Option<MatchLineLabelGroup> {
     let record = labels::record_full(data, start, end)?;
-    let [(.., 4), (.., 4), (group, 4), (style, 5), rest @ ..] = refs else { return None };
-    if rest.len() != record.labels.len() * 3 {
+    let [(.., 4), (.., 4), (group, 4), (style, 5), units @ ..] = refs else { return None };
+    let mut match_lines = Vec::with_capacity(record.labels.len());
+    let mut rest = units;
+    for _ in 0..record.labels.len() {
+        match rest {
+            [(0, 4), (m, 4), (g, 5), ..] if g == group => {
+                match_lines.push(*m);
+                rest = &rest[3..];
+            }
+            _ => return None,
+        }
+        if matches!(rest, [(0, 4), (0, 5), ..]) {
+            rest = &rest[2..];
+        }
+    }
+    if !rest.is_empty() {
         return None;
     }
-    let match_lines = rest
-        .chunks(3)
-        .map(|c| match c {
-            [(0, 4), (m, 4), (g, 5)] if g == group => Some(*m),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>()?;
     Some(MatchLineLabelGroup { record, group: *group, style: *style, match_lines })
 }
 
