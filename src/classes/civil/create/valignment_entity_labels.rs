@@ -189,6 +189,7 @@ impl EntityLabelGroup {
             guid: self.guid,
             word: self.word,
             bits: self.bits,
+            form_byte: None,
             class_word: self.class_word,
             labels: self.labels.clone(),
             settings: crate::classes::civil::labels::LabelGroupSettings {

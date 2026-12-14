@@ -6,7 +6,10 @@
 //! ```text
 //! BL 80, 0, 80, 80, 0, BL, 6-bit class tag    0b010010; 0b010110 adds 3 bits
 //! 16 raw bytes                                 (a GUID; zero in most records)
-//! BL 80, BL 80, BL 0x04BE0000, BL, 3 bits
+//! BL 80, BL 80, BL 0x04BE0000, BL, 3 bits      (3 bits 0b001: one more byte,
+//!                                             the surface contour class's
+//!                                             second form — see
+//!                                             [`LabelGroupRecord::form_byte`])
 //! BL n, n x label
 //! settings                                     (see [`settings`])
 //! B, BS 0x04BE                                 closes the record
@@ -1067,6 +1070,12 @@ pub struct LabelGroupRecord {
     pub word: u32,
     /// The 3 trailing bits of the header (`0b010` in the writers' form).
     pub bits: u8,
+    /// An 8-bit field between the header and the label count, `Some`
+    /// only in records whose trailing 3 bits are `0b001` — the surface
+    /// contour class's second form carries it (`0b00000001` in every
+    /// sample so far); `None` in the plain form and in every other
+    /// label class so far.
+    pub form_byte: Option<u8>,
     /// The shared class header's own long, between the fixed
     /// `80, 0, 80, 80, 0` words and the class tag (`0x10025F04` in the
     /// writers' form).
@@ -1280,8 +1289,56 @@ fn settings_full(bits: &mut Bits) -> Option<LabelGroupSettings> {
 pub(super) fn record_full(data: &[u8], start: usize, end: usize) -> Option<LabelGroupRecord> {
     let mut bits = Bits::new(data, start, end);
     let (tag, tag_bits, guid, word, bits3, class_word) = header_full(&mut bits)?;
-    let labels = (0..bits.bit_long()?).map(|_| label_full(&mut bits)).collect::<Option<Vec<_>>>()?;
-    let settings = settings_full(&mut bits)?;
+    let (labels, settings, residual, residual_bits, close) = record_tail(&mut bits, end)?;
+    Some(LabelGroupRecord {
+        tag,
+        tag_bits,
+        guid,
+        word,
+        bits: bits3,
+        form_byte: None,
+        class_word,
+        labels,
+        settings,
+        residual,
+        residual_bits,
+        close,
+    })
+}
+
+/// The surface contour class's record: the shared grammar plus the
+/// 8-bit form field its `0b001` header form carries (see
+/// [`LabelGroupRecord::form_byte`]).
+pub(super) fn contour_record_full(data: &[u8], start: usize, end: usize) -> Option<LabelGroupRecord> {
+    let mut bits = Bits::new(data, start, end);
+    let (tag, tag_bits, guid, word, bits3, class_word) = header_full(&mut bits)?;
+    let form_byte = if bits3 == 0b001 { Some(bits.bits_value(8)?) } else { None };
+    let (labels, settings, residual, residual_bits, close) = record_tail(&mut bits, end)?;
+    Some(LabelGroupRecord {
+        tag,
+        tag_bits,
+        guid,
+        word,
+        bits: bits3,
+        form_byte,
+        class_word,
+        labels,
+        settings,
+        residual,
+        residual_bits,
+        close,
+    })
+}
+
+/// A record's run after its header: the labels, the settings, the
+/// class's own residual run and the close; the close must fit before
+/// `end`.
+fn record_tail(
+    bits: &mut Bits,
+    end: usize,
+) -> Option<(Vec<LabelGroupLabel>, LabelGroupSettings, Vec<u8>, usize, bool)> {
+    let labels = (0..bits.bit_long()?).map(|_| label_full(bits)).collect::<Option<Vec<_>>>()?;
+    let settings = settings_full(bits)?;
     (end >= bits.pos + 19).then_some(())?; // the close (B + BS 0x04BE) must fit
     let residual_bits = end - bits.pos - 19;
     let mut residual = Vec::new();
@@ -1294,7 +1351,7 @@ pub(super) fn record_full(data: &[u8], start: usize, end: usize) -> Option<Label
     }
     let close = bits.bit()?;
     (bits.bit_short()? == 0x04BE && bits.remaining() == 0).then_some(())?;
-    Some(LabelGroupRecord { tag, tag_bits, guid, word, bits: bits3, class_word, labels, settings, residual, residual_bits, close })
+    Some((labels, settings, residual, residual_bits, close))
 }
 
 // ---- The encoder side of the shared label grammar ----
@@ -1420,6 +1477,9 @@ pub(super) fn write_record(w: &mut crate::io::dwg::dwg_stream_writers::merged_wr
     }
     w.write_bit_long(record.word as i32);
     bit_run(w, &format!("{:03b}", record.bits));
+    if let Some(form) = record.form_byte {
+        w.write_byte(form);
+    }
     w.write_bit_long(record.labels.len() as i32);
     for label in &record.labels {
         write_label(w, label);

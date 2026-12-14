@@ -209,6 +209,7 @@ pub fn add_station_offset_label(
         word: 0x00FF_FFFF,
         bits: 0b010,
         class_word: 0x1002_5F04,
+        form_byte: None,
         labels: vec![LabelGroupLabel {
             node: LabelNode {
                 keys: vec![(0x0600_102B, KeyValue::Point(create.point))],
@@ -445,6 +446,7 @@ pub fn add_alignment_single_label(
         word: 0x00FF_FFFF,
         bits: 0b010,
         class_word: 0x1002_5F04,
+        form_byte: None,
         labels: vec![LabelGroupLabel {
             node: LabelNode { keys, head, ids, nested: Vec::new() },
             overrides: Vec::new(),
@@ -946,6 +948,7 @@ mod tests {
             word: 0x00FF_FFFF,
             bits: 0b010,
             class_word: 0x1002_5F04,
+            form_byte: None,
             labels: vec![LabelGroupLabel {
                 node: LabelNode {
                     keys: vec![(0x0200_D022, KeyValue::Double(19.69)), (0x0200_D020, KeyValue::Double(316.81))],

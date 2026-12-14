@@ -266,6 +266,11 @@ pub const ENTITY_CLASSES: &[(&str, &str, CivilKind)] = &[
         CivilKind::Label,
     ),
     (
+        "AECC_SURFACE_CONTOUR_LABEL_GROUP",
+        "AeccDbSurfaceContourLabeling",
+        CivilKind::Label,
+    ),
+    (
         "AECC_SECTIONDATABAND_LABELGROUP",
         "AeccDbSectionDataBandLabeling",
         CivilKind::Label,
@@ -1246,7 +1251,14 @@ impl ArchEntityData {
             return None;
         }
         let (data, start, end) = self.main_stream()?;
-        let record = labels::record_full(data, start, end)?;
+        // The surface contour class's second header form carries the
+        // extra 8-bit field (see `LabelGroupRecord::form_byte`); no
+        // other label class's corpus record does.
+        let record = if self.dxf_name == "AECC_SURFACE_CONTOUR_LABEL_GROUP" {
+            labels::contour_record_full(data, start, end)?
+        } else {
+            labels::record_full(data, start, end)?
+        };
         Some((record, start, end))
     }
 
