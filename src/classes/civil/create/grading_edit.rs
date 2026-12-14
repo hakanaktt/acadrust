@@ -27,8 +27,11 @@ use super::super::alignment::{read_key, KeyValue};
 use super::super::bits::Bits;
 use super::support::*;
 use crate::classes::arch::ArchObject;
+use crate::classes::civil::GradingGroupRecord;
+use crate::entities::{EntityType, ExtendedEntityData};
 use crate::error::DxfError;
 use crate::io::dwg::dwg_stream_writers::merged_writer::DwgMergedWriter;
+use crate::objects::ObjectType;
 use crate::types::Handle;
 use crate::CadDocument;
 
@@ -370,6 +373,173 @@ pub fn rename_grading_criteria_set(doc: &mut CadDocument, set: Handle, name: &st
     Ok(())
 }
 
+/// Deletes a grading (`grading`): removes its `AECC_GRADING` record and
+/// drops its 24-bit reference from the owning `AECC_GRADING_GROUP`'s
+/// handle stream — the application's grading deletes of the captured
+/// stages G2→G3 (`13EA` out of group `13BF`) and G4→G5 (`20E5` out of
+/// `20EC`).
+///
+/// The group record is rewritten by bit surgery on its own bytes. The
+/// record's envelope (five bytes) carries no size and stays; the member's
+/// `42 hh ll` chunk leaves the handle stream; and the count word that
+/// the short form stores at record byte 13 (`b + 8 × members`, `b` the
+/// group's own base — 6, 2 and 16 observed) drops by eight while a
+/// member remains, so the record's main data keeps its 203-bit length.
+/// When the member removed is the group's last, the application moves
+/// the count into byte 12 (`0x48 + count`: `0x56` from 14 on `13BF`,
+/// `0x52` from 10 on `20EC`) and drops byte 13 — the 195-bit empty form
+/// the application itself resaves a group without members in. The text
+/// stream's bits are untouched (proven identical on both captured
+/// pairs); the criteria copies the deleted grading owned stay orphaned
+/// and untouched, as the captures show.
+///
+/// The group is qualified first: its record must be the short form that
+/// decodes as a grading group and re-encodes bit for bit — main data
+/// 203 bits, byte 12 = `0x48`, the member listed exactly once in the
+/// handle stream. The long layout the target-surface groups carry (main
+/// data 282 bits and more) is refused by name: no captured pair shows a
+/// delete from it.
+///
+/// Refused, by name: a handle that is not a grading (`AECC_GRADING`
+/// entity); a grading that no grading group lists, or that two list; a
+/// group record that does not read or re-encode; a record whose count
+/// word does not fit the proven forms; a grading whose handle does not
+/// fit the 24-bit reference form.
+pub fn remove_grading(doc: &mut CadDocument, grading: Handle) -> Result<(), DxfError> {
+    let value = grading.value();
+    if !matches!(
+        doc.get_entity(grading),
+        Some(EntityType::Extended(x))
+            if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_GRADING")
+    ) {
+        return Err(invalid("the handle is not a grading (AECC_GRADING entity)"));
+    }
+    // The owning group: the grading group that lists the grading in its
+    // handle stream. Exactly one — a grading grades through its group.
+    let listed: Vec<Handle> = doc
+        .objects
+        .keys()
+        .copied()
+        .filter(|h| {
+            object(doc, *h).is_some_and(|a| {
+                a.dxf_name == "AECC_GRADING_GROUP"
+                    && a.typed_handles().iter().any(|(v, _)| *v == value)
+            })
+        })
+        .collect();
+    let group = match listed.len() {
+        0 => return Err(invalid("no grading group lists this grading (a grading is deleted through its group)")),
+        1 => listed[0],
+        _ => return Err(invalid("two grading groups list this grading (the captured deletes show one group per grading)")),
+    };
+    let a = object(doc, group).unwrap().clone();
+    let members = a
+        .typed_handles()
+        .into_iter()
+        .filter(|(v, _)| is_grading_entity(doc, *v))
+        .count();
+    let Some((data, start, end)) = fields_of(&a) else {
+        return Err(invalid("the group's record is not one this crate reads"));
+    };
+    let main_len = end - start;
+    let Some(raw) = a.raw_dwg_data.clone() else {
+        return Err(invalid("the group's record carries no raw bytes"));
+    };
+    let handle_bits = usize::try_from(a.raw_dwg_handle_bits)
+        .ok()
+        .filter(|bits| bits % 24 == 0 && *bits >= 24)
+        .ok_or_else(|| invalid("the group's handle stream is not 24-bit reference chunks"))?;
+    if start != 40 + 18 || end > raw.len() * 8 - handle_bits {
+        return Err(invalid("the group's record's framing is not one this crate writes"));
+    }
+    // The delete is proven for the short form only: main data 203 bits
+    // counting the 18-bit version word (185 after it) while a member
+    // remains, byte 12 the 0x48 marker and byte 13 the count word. The
+    // long layout (the target-surface groups) stores its count
+    // elsewhere.
+    if main_len != 203 - 18 || data.len() < 15 || raw[12] != 0x48 {
+        return Err(invalid(&format!(
+            "the group's record is a layout the captured deletes do not show (main data {main_len} bits, byte 12 = {:02x}; the delete is proven for the 203-bit short form)",
+            raw.get(12).copied().unwrap_or(0)
+        )));
+    }
+    if !matches!(a.grading_group(), Some(GradingGroupRecord::Group(_))) {
+        return Err(invalid("the group's record does not decode as a grading group"));
+    }
+    if members == 0 {
+        return Err(invalid("the group lists no grading among its references (nothing to remove)"));
+    }
+    let count = raw[13];
+    if members == 1 {
+        // The last member: the count moves into byte 12 and must fit.
+        if count > 0xB7 {
+            return Err(invalid("the group's count word does not fit the proven empty form (0x48 + count over the byte)"));
+        }
+    } else if count <= 8 {
+        return Err(invalid("the group's count word would drop below the proven floor (eight per member)"));
+    }
+    // The member's chunk in the handle stream: `42 hh ll`, exactly once.
+    if value > 0xFFFF {
+        return Err(invalid("the grading's handle does not fit the 24-bit reference form the captured deletes remove"));
+    }
+    let (hi, lo) = ((value >> 8) as u8, value as u8);
+    let tail_at = raw.len() - handle_bits / 8;
+    let mut chunk = None;
+    let mut hits = 0;
+    for k in 0..handle_bits / 24 {
+        let at = tail_at + k * 3;
+        if raw[at] == 0x42 && raw[at + 1] == hi && raw[at + 2] == lo {
+            hits += 1;
+            chunk = chunk.or(Some(at));
+        }
+    }
+    let chunk = match (chunk, hits) {
+        (Some(at), 1) => at,
+        (_, 0) => return Err(invalid("the group's handle stream carries no reference to the grading")),
+        _ => return Err(invalid("the group's handle stream lists the grading twice")),
+    };
+    // The surgery: the member's chunk leaves the tail; the count word
+    // drops by eight, or moves into byte 12 when the group empties and
+    // the count byte goes.
+    let mut out = raw;
+    out.drain(chunk..chunk + 3);
+    if members == 1 {
+        out[12] = 0x48 + count;
+        out.remove(13);
+    } else {
+        out[13] = count - 8;
+    }
+    let Some(ObjectType::Arch(g)) = doc.objects.get_mut(&group) else {
+        return Err(invalid("the group's record left the drawing while it was rewritten"));
+    };
+    g.raw_dwg_data = Some(out);
+    g.raw_dwg_handle_bits -= 24;
+    if doc.remove_entity_arc(grading).is_none() {
+        return Err(invalid("the grading's record did not remove"));
+    }
+    // The all-or-nothing backstop: the rewritten group reads back as a
+    // grading group without the member.
+    let Some(back) = object(doc, group) else {
+        return Err(invalid("the group's record left the drawing"));
+    };
+    if !matches!(back.grading_group(), Some(GradingGroupRecord::Group(_))) {
+        return Err(invalid("the rewritten group's record does not read back as a grading group"));
+    }
+    if back.typed_handles().iter().any(|(v, _)| *v == value) {
+        return Err(invalid("the member's reference did not leave the group's handle stream"));
+    }
+    Ok(())
+}
+
+/// Whether `value` names a grading (`AECC_GRADING` entity).
+fn is_grading_entity(doc: &CadDocument, value: u64) -> bool {
+    matches!(
+        doc.get_entity(Handle::from(value)),
+        Some(EntityType::Extended(x))
+            if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_GRADING")
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -399,6 +569,17 @@ mod tests {
     fn record_raw(doc: &CadDocument, handle: u64) -> Vec<u8> {
         match doc.objects.get(&Handle::from(handle)) {
             Some(ObjectType::Arch(a)) => a.raw_dwg_data.clone().unwrap(),
+            _ => panic!("record {handle:X} missing"),
+        }
+    }
+
+    /// The record's raw bytes and its handle-stream bit length.
+    fn record_arch(doc: &CadDocument, handle: u64) -> (Vec<u8>, usize) {
+        match doc.objects.get(&Handle::from(handle)) {
+            Some(ObjectType::Arch(a)) => (
+                a.raw_dwg_data.clone().unwrap(),
+                usize::try_from(a.raw_dwg_handle_bits).unwrap(),
+            ),
             _ => panic!("record {handle:X} missing"),
         }
     }
@@ -459,6 +640,152 @@ mod tests {
     #[test]
     fn the_relative_elevation_writer_reproduces_the_captured_stage() {
         run_edit("GP_BASE.dwg", "GP_ELEV.dwg", 0x133A, &GradingCriteriaUpdate { relative_elevation: Some(-2.0), ..Default::default() }, &[0x133A]);
+    }
+
+    /// The delete writer's bit-for-bit test: the grading's record leaves,
+    /// the group re-encodes to the captured stage's bytes in memory (the
+    /// surgery's own bytes), and the witness records — everything else
+    /// the captured pair shows unchanged — carry. With `file_proof` the
+    /// written file must read back to the captured stage's bytes for the
+    /// group too; without it the group's written record may differ in
+    /// the owner chunk alone (the writer re-encodes the captured
+    /// relative owner reference in the absolute form; see the named
+    /// gap on `the_g2_g3_delete_writes_the_captured_bytes`).
+    fn run_delete(base: &str, stage: &str, grading: u64, group: u64, witnesses: &[u64], member_absent_in_stage: bool, file_proof: bool) {
+        let Some(base) = cap(base) else { return };
+        let Some(stage) = cap(stage) else { return };
+        let mut doc = read(&base);
+        let captured = read(&stage);
+        ensure_civil(&mut doc).unwrap();
+        if member_absent_in_stage {
+            assert!(captured.get_entity(Handle::from(grading)).is_none(), "the captured stage still carries the grading {grading:X}");
+        }
+        remove_grading(&mut doc, Handle::from(grading)).unwrap();
+        assert!(doc.get_entity(Handle::from(grading)).is_none(), "the grading {grading:X} did not remove");
+        assert_eq!(record_raw(&doc, group), record_raw(&captured, group), "the group {group:X} differs from the captured stage");
+        for w in witnesses {
+            assert_eq!(record_raw(&doc, *w), record_raw(&captured, *w), "witness {w:X} changed where the captured stage keeps it");
+        }
+        // The written file reads back: the grading stays gone and the
+        // group's record returns to the captured stage's bytes.
+        let test = std::thread::current().name().unwrap_or("t").replace("::", "_");
+        let path = std::env::temp_dir().join(format!("ge_delete_{}_{test}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = read(&path);
+        std::fs::remove_file(&path).unwrap();
+        assert!(back.get_entity(Handle::from(grading)).is_none(), "the written file carries the grading {grading:X}");
+        if file_proof {
+            assert_eq!(record_raw(&back, group), record_raw(&captured, group), "the group {group:X} written record differs from the captured stage");
+        } else {
+            written_record_matches(&back, &captured, group);
+        }
+        for w in witnesses {
+            written_record_matches(&back, &captured, *w);
+        }
+    }
+
+    /// The written file's record vs the captured stage's. Bit for bit
+    /// — or, when they differ, in the one way this crate's Arch
+    /// re-encode is known to deviate from the application's saves on
+    /// records the delete never touched (see the named gap on
+    /// `the_g2_g3_delete_writes_the_captured_bytes`): the handle
+    /// stream's owner chunk — the same resolved owner, written in the
+    /// absolute code-4 form where the capture keeps the relative
+    /// code-0xC form. Every differing bit must lie inside the owner
+    /// chunk's window at the head of the handle stream (which may start
+    /// mid-byte); the record's final byte may additionally lose 1-fill
+    /// padding bits, which the application sets and the re-encode may
+    /// leave 0.
+    fn written_record_matches(back: &CadDocument, captured: &CadDocument, handle: u64) {
+        let (a, abits) = record_arch(back, handle);
+        let (b, bbits) = record_arch(captured, handle);
+        if a == b {
+            return;
+        }
+        assert_eq!(a.len(), b.len(), "record {handle:X}: the written record length differs from the captured stage");
+        assert_eq!(abits, bbits, "record {handle:X}: the written handle stream length differs from the captured stage");
+        // The final byte: only lost 1-fill padding bits are tolerated.
+        let (la, lb) = (a.last().unwrap(), b.last().unwrap());
+        assert_eq!(la & lb, *la, "record {handle:X}: the written final byte carries bits the captured stage does not (0x{la:02x} vs 0x{lb:02x})");
+        // The owner chunk window at the head of the handle stream.
+        let owner = |d: &CadDocument| match object(d, Handle::from(handle)) {
+            Some(x) => x.owner,
+            _ => panic!("record {handle:X} missing"),
+        };
+        assert_eq!(owner(back), owner(captured), "record {handle:X}: the written owner differs from the captured stage");
+        assert!(abits >= 24, "record {handle:X}: differs from the captured stage with no handle stream to blame");
+        let total = a.len() * 8;
+        let at = total - abits;
+        let bit = |buf: &[u8], i: usize| (buf[i / 8] >> (7 - i % 8)) & 1;
+        let nib = |buf: &[u8], i: usize| (bit(buf, i) << 3) | (bit(buf, i + 1) << 2) | (bit(buf, i + 2) << 1) | bit(buf, i + 3);
+        let diffs: Vec<usize> = (0..total).filter(|&i| bit(&a, i) != bit(&b, i)).collect();
+        assert!(!diffs.is_empty(), "record {handle:X}: the written record differs from the captured stage in no bit");
+        assert!(diffs.iter().all(|&i| i >= at && i < at + 72), "record {handle:X}: the written record differs from the captured stage outside the owner chunk (first differing bit {}, handle stream at bit {at})", diffs[0]);
+        assert_eq!(nib(&a, at), 4, "record {handle:X}: the written owner chunk is not the absolute form");
+        assert_eq!(nib(&b, at), 0xC, "record {handle:X}: the captured owner chunk is not the relative form");
+    }
+
+    /// The G2→G3 delete: grading `13EA` leaves group `13BF` (two members
+    /// to one; the count word 22 → 14, main data keeps 203 bits). The
+    /// stage also carries the refused surface change on the criteria
+    /// copy `13E6`, which is no part of this operation.
+    #[test]
+    fn the_g2_g3_grading_delete_reproduces_the_captured_stage() {
+        run_delete("G2_grading_override_1.dwg", "G3_grading_target_1.dwg", 0x13EA, 0x13BF, &[0x13C6, 0xC04], true, false);
+    }
+
+    /// NAMED GAP (ignore reason): the written file's `13BF` record
+    /// matches the captured stage in every byte but the owner chunk.
+    /// The application's saves keep the record's relative owner
+    /// reference (code 0xC, `13BF` − `0x07BB`, resolving to `0x0C04`)
+    /// in G2, G3 and G4 alike, while this crate's DWG writer
+    /// re-encodes every Arch record's handle stream from the parsed
+    /// references and writes the owner absolute (code 4, `42 0c 04`).
+    /// The owner value is the same; the three bytes are not. This test
+    /// starts to pass when the writer preserves the captured reference
+    /// forms.
+    #[ignore = "named gap: the writer re-encodes the group's relative owner reference (c2 07 bb -> 42 0c 04, the same resolved owner 0x0C04) where the application keeps the relative form; the written record matches the capture in every other byte"]
+    #[test]
+    fn the_g2_g3_delete_writes_the_captured_bytes() {
+        run_delete("G2_grading_override_1.dwg", "G3_grading_target_1.dwg", 0x13EA, 0x13BF, &[0x13C6, 0xC04], true, true);
+    }
+
+    /// The G4→G5 delete: grading `20E5` — the last member of group
+    /// `20EC` — leaves (the count 10 moves into byte 12 as 0x52 and byte
+    /// 13 drops; main data 203 → 195 bits, the application's empty
+    /// form). This pair proves the delete end to end: the written file
+    /// reads back to the captured stage's bytes bit for bit.
+    #[test]
+    fn the_g4_g5_grading_delete_reproduces_the_captured_stage() {
+        run_delete("G4_grading_move_1.dwg", "G5_grading_delete_1.dwg", 0x20E5, 0x20EC, &[0x13BF, 0x13C6, 0xC04], true, true);
+    }
+
+    /// The G3→G4 group move emptied `13BF` of its last member `13DA` by
+    /// the same record transform a delete writes (the move's other
+    /// effects — the new group `20EC`, the new grading `20E5`, and the
+    /// tree `C04`'s new reference to it — are no part of it): the
+    /// writer's surgery on `13BF` alone reproduces the captured record
+    /// bit for bit, with the criteria set `13C6` the pair's unchanged
+    /// witness.
+    #[test]
+    fn the_g3_g4_record_transform_reproduces_the_captured_group() {
+        run_delete("G3_grading_target_1.dwg", "G4_grading_move_1.dwg", 0x13DA, 0x13BF, &[0x13C6], false, false);
+    }
+
+    #[test]
+    fn the_delete_refusals_hold() {
+        let Some(base) = cap("G4_grading_move_1.dwg") else { return };
+        let mut doc = read(&base);
+        ensure_civil(&mut doc).unwrap();
+        // The group record itself is no grading.
+        let err = remove_grading(&mut doc, Handle::from(0x20EC)).unwrap_err();
+        assert!(err.to_string().contains("not a grading"), "{err}");
+        // The parcel is no grading either.
+        let err = remove_grading(&mut doc, Handle::from(0x20E3)).unwrap_err();
+        assert!(err.to_string().contains("not a grading"), "{err}");
+        // The already-deleted grading is gone from G4.
+        let err = remove_grading(&mut doc, Handle::from(0x13EA)).unwrap_err();
+        assert!(err.to_string().contains("not a grading"), "{err}");
     }
 
     /// NAMED GAP (ignore reason): the application re-points the copy's
