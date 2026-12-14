@@ -232,17 +232,6 @@ pub fn set_grading_criteria(doc: &mut CadDocument, criteria: Handle, update: &Gr
     if update.is_empty() {
         return Err(invalid("the criteria update is empty"));
     }
-    if update.target_surface.is_some() {
-        // NAMED REFUSAL (until the gap closes): the application writes
-        // the re-pointed surface reference of the grading's own
-        // criteria copy in the shorter reference form the record
-        // already carries (16 bits where re-encoding produces 24), and
-        // no rule for choosing that form is shown by the captures. A
-        // reference-changing write would not match the application, so
-        // nothing is written; the value changes (cut, fill, distance,
-        // elevation) stay writable.
-        return Err(invalid("the target surface change is refused: the application writes the re-pointed reference in a shorter reference form whose rule no captured pair shows; the surface change is not written (the value changes stay writable)"));
-    }
     let (a, mut body) = qualified_criteria(doc, criteria)?;
     for (primary, copy, get) in VALUE_KEYS {
         let Some(value) = get(update) else { continue };
@@ -684,67 +673,25 @@ mod tests {
         }
     }
 
-    /// The written file's record vs the captured stage's. Bit for bit
-    /// — or, when they differ, in the one way this crate's Arch
-    /// re-encode is known to deviate from the application's saves on
-    /// records the delete never touched (see the named gap on
-    /// `the_g2_g3_delete_writes_the_captured_bytes`): the handle
-    /// stream's owner chunk — the same resolved owner, written in the
-    /// absolute code-4 form where the capture keeps the relative
-    /// code-0xC form. Every differing bit must lie inside the owner
-    /// chunk's window at the head of the handle stream (which may start
-    /// mid-byte); the record's final byte may additionally lose 1-fill
-    /// padding bits, which the application sets and the re-encode may
-    /// leave 0.
+    /// The written file's record vs the captured stage's, byte for byte:
+    /// the carried reference forms keep the owner chunk the crate used to
+    /// re-encode absolute, and the carried final-byte pad keeps the fill
+    /// the crate used to lose, so no deviation remains to tolerate.
     fn written_record_matches(back: &CadDocument, captured: &CadDocument, handle: u64) {
         let (a, abits) = record_arch(back, handle);
         let (b, bbits) = record_arch(captured, handle);
-        if a == b {
-            return;
-        }
-        assert_eq!(a.len(), b.len(), "record {handle:X}: the written record length differs from the captured stage");
+        assert_eq!(a, b, "record {handle:X}: the written record differs from the captured stage");
         assert_eq!(abits, bbits, "record {handle:X}: the written handle stream length differs from the captured stage");
-        // The final byte: only lost 1-fill padding bits are tolerated.
-        let (la, lb) = (a.last().unwrap(), b.last().unwrap());
-        assert_eq!(la & lb, *la, "record {handle:X}: the written final byte carries bits the captured stage does not (0x{la:02x} vs 0x{lb:02x})");
-        // The owner chunk window at the head of the handle stream.
-        let owner = |d: &CadDocument| match object(d, Handle::from(handle)) {
-            Some(x) => x.owner,
-            _ => panic!("record {handle:X} missing"),
-        };
-        assert_eq!(owner(back), owner(captured), "record {handle:X}: the written owner differs from the captured stage");
-        assert!(abits >= 24, "record {handle:X}: differs from the captured stage with no handle stream to blame");
-        let total = a.len() * 8;
-        let at = total - abits;
-        let bit = |buf: &[u8], i: usize| (buf[i / 8] >> (7 - i % 8)) & 1;
-        let nib = |buf: &[u8], i: usize| (bit(buf, i) << 3) | (bit(buf, i + 1) << 2) | (bit(buf, i + 2) << 1) | bit(buf, i + 3);
-        let diffs: Vec<usize> = (0..total).filter(|&i| bit(&a, i) != bit(&b, i)).collect();
-        assert!(!diffs.is_empty(), "record {handle:X}: the written record differs from the captured stage in no bit");
-        assert!(diffs.iter().all(|&i| i >= at && i < at + 72), "record {handle:X}: the written record differs from the captured stage outside the owner chunk (first differing bit {}, handle stream at bit {at})", diffs[0]);
-        assert_eq!(nib(&a, at), 4, "record {handle:X}: the written owner chunk is not the absolute form");
-        assert_eq!(nib(&b, at), 0xC, "record {handle:X}: the captured owner chunk is not the relative form");
     }
 
     /// The G2→G3 delete: grading `13EA` leaves group `13BF` (two members
     /// to one; the count word 22 → 14, main data keeps 203 bits). The
-    /// stage also carries the refused surface change on the criteria
-    /// copy `13E6`, which is no part of this operation.
-    #[test]
-    fn the_g2_g3_grading_delete_reproduces_the_captured_stage() {
-        run_delete("G2_grading_override_1.dwg", "G3_grading_target_1.dwg", 0x13EA, 0x13BF, &[0x13C6, 0xC04], true, false);
-    }
-
-    /// NAMED GAP (ignore reason): the written file's `13BF` record
-    /// matches the captured stage in every byte but the owner chunk.
-    /// The application's saves keep the record's relative owner
-    /// reference (code 0xC, `13BF` − `0x07BB`, resolving to `0x0C04`)
-    /// in G2, G3 and G4 alike, while this crate's DWG writer
-    /// re-encodes every Arch record's handle stream from the parsed
-    /// references and writes the owner absolute (code 4, `42 0c 04`).
-    /// The owner value is the same; the three bytes are not. This test
-    /// starts to pass when the writer preserves the captured reference
-    /// forms.
-    #[ignore = "named gap: the writer re-encodes the group's relative owner reference (c2 07 bb -> 42 0c 04, the same resolved owner 0x0C04) where the application keeps the relative form; the written record matches the capture in every other byte"]
+    /// delete's surgery on the group record and the written file's
+    /// records — the witnesses included — match the captured stage byte
+    /// for byte: the carried reference forms keep the group's relative
+    /// owner chunk (code 0xC, `13BF` − `0x07BB`, resolving to `0x0C04`)
+    /// that the crate's DWG writer used to re-encode absolute, and the
+    /// carried final-byte pad keeps the fill.
     #[test]
     fn the_g2_g3_delete_writes_the_captured_bytes() {
         run_delete("G2_grading_override_1.dwg", "G3_grading_target_1.dwg", 0x13EA, 0x13BF, &[0x13C6, 0xC04], true, true);
@@ -788,12 +735,13 @@ mod tests {
         assert!(err.to_string().contains("not a grading"), "{err}");
     }
 
-    /// NAMED GAP (ignore reason): the application re-points the copy's
-    /// surface reference AND writes it in the shorter reference form
-    /// the record already carries (16 bits where re-encoding produces
-    /// 24); no rule for that form is shown by the captures, so the
-    /// surface change is refused and this stage is not reproduced yet.
-    #[ignore = "named gap: the copy's re-pointed surface reference is written by the application in a shorter reference form whose rule no captured pair shows; the target surface change is refused until the rule is learned"]
+    /// The G2→G3 criteria copy `13E6` takes its captured stage's values:
+    /// cut slope 0.5 and the re-pointed target surface `13F7`. The
+    /// capture bytes decide the form: the re-pointed surface reference is
+    /// absolute code 4 with a 2-byte payload in BOTH stages (the earlier
+    /// "16-bit shorter form" reading does not match today's captures),
+    /// which the re-encode writes; the record's relative owner chunk is
+    /// carried by the rewrite, and the final byte's pad by the writer.
     #[test]
     fn a_per_grading_copy_takes_its_target_surface_and_slope() {
         run_edit(
@@ -830,11 +778,10 @@ mod tests {
         assert!(set_grading_criteria(&mut doc, Handle::from(0x999), &GradingCriteriaUpdate::default()).is_err());
         let err = set_grading_criteria(&mut doc, Handle::from(0x999), &GradingCriteriaUpdate { cut_slope: Some(0.5), ..Default::default() }).unwrap_err();
         assert!(format!("{err}").contains("not found"));
-        // The named refusals: the target surface change (the shorter
-        // reference form) and the set rename (the unexplained main-data
-        // word) write nothing until their rules are learned.
-        let err = set_grading_criteria(&mut doc, Handle::from(0x999), &GradingCriteriaUpdate { target_surface: Some(Handle::from(0x1)), ..Default::default() }).unwrap_err();
-        assert!(format!("{err}").contains("target surface change is refused"), "{err}");
+        // The named refusal: the set rename (the unexplained main-data
+        // word) writes nothing until its rule is learned. The target
+        // surface change writes: the capture bytes show the re-pointed
+        // reference in the absolute form the re-encode writes.
         let err = rename_grading_criteria_set(&mut doc, Handle::from(0x999), "Any Name").unwrap_err();
         assert!(format!("{err}").contains("rename is refused"), "{err}");
     }
