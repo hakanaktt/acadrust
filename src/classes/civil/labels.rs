@@ -2531,6 +2531,7 @@ const STATION_CAPTURES: &[StationCapture] = &[
             settings: LabelGroupSettings { keys: Vec::new(), words: (69, 1), doubles: [0.0; 4], stagger: 0 },
             residual: bytes("11101010"),
             residual_bits: 7,
+            form_byte: None,
             close: false,
         };
         // 3 flag bits, BD 1.0, BD 1.0 — the writers' range form
