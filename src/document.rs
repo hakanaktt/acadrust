@@ -4059,38 +4059,77 @@ impl CadDocument {
     /// Arch entities anchored to this one (a door, window, opening, or
     /// window corner on a wall) are removed with it, along with the anchor and
     /// associative objects they own.
+    ///
+    /// Each call looks through every object of the drawing for the ones the
+    /// entity owns. To remove many entities, use
+    /// [`remove_entities`](Self::remove_entities), which looks once.
     pub fn remove_entity(&mut self, handle: Handle) -> Option<EntityType> {
-        if self.get_entity(handle).is_none() {
-            return None;
-        }
-        let mut queue = vec![handle];
+        self.remove_entities([handle]).pop()
+    }
+
+    /// Remove several entities: the same result as
+    /// [`remove_entity`](Self::remove_entity) for each handle, searching the
+    /// drawing's objects once for all of them.
+    ///
+    /// Returns the named entities that were removed, in the order named.
+    /// Handles with no entity are skipped, and a handle named twice is
+    /// returned once. Arch entities removed because their host was named are
+    /// not returned unless they were named too.
+    pub fn remove_entities(
+        &mut self,
+        handles: impl IntoIterator<Item = Handle>,
+    ) -> Vec<EntityType> {
+        let mut named = Vec::new();
+        let mut wanted = HashSet::new();
         let mut doomed = Vec::new();
         let mut seen = HashSet::new();
-        while let Some(handle) = queue.pop() {
-            if !seen.insert(handle) {
+        for handle in handles {
+            if self.get_entity(handle).is_none() {
                 continue;
             }
-            if crate::classes::arch::is_architecture_entity(self, handle) {
-                queue.extend(crate::classes::arch::entities_anchored_to(self, handle));
+            if wanted.insert(handle) {
+                named.push(handle);
             }
-            doomed.push(handle);
+            let mut queue = vec![handle];
+            while let Some(handle) = queue.pop() {
+                if !seen.insert(handle) {
+                    continue;
+                }
+                if crate::classes::arch::is_architecture_entity(self, handle) {
+                    queue.extend(crate::classes::arch::entities_anchored_to(self, handle));
+                }
+                doomed.push(handle);
+            }
         }
-        let mut removed = None;
+        if doomed.is_empty() {
+            return Vec::new();
+        }
+        // Sorted rather than hashed: every step of every object's owner chain is
+        // looked up here, and for a single entity this is one comparison.
+        let mut roots = doomed.clone();
+        roots.sort_unstable();
+        let is_root = |owner: Handle| roots.binary_search(&owner).is_ok();
+        for owned in crate::classes::arch::objects_owned_by(self, is_root) {
+            self.objects.remove(&owned);
+            self.reactors_by_handle.remove(&owned);
+        }
+        let mut listed = Vec::with_capacity(doomed.len());
+        let mut removed = HashMap::new();
         for handle in doomed {
-            for owned in crate::classes::arch::objects_owned_by(self, handle) {
-                self.objects.remove(&owned);
-                self.reactors_by_handle.remove(&owned);
-            }
             let Some(entity) = self.remove_entity_arc(handle) else {
                 continue;
             };
             let entity = Arc::try_unwrap(entity).unwrap_or_else(|arc| (*arc).clone());
-            self.unlist_entity(handle, entity.common().owner_handle);
-            if removed.is_none() {
-                removed = Some(entity);
+            listed.push((handle, entity.common().owner_handle));
+            if wanted.contains(&handle) {
+                removed.insert(handle, entity);
             }
         }
-        removed
+        self.unlist_entities(&listed);
+        named
+            .iter()
+            .filter_map(|handle| removed.remove(handle))
+            .collect()
     }
 
     /// Take `handle` off the block record that lists it. The owner is tried
@@ -4109,6 +4148,38 @@ impl CadDocument {
             .is_some_and(unlist);
         if !in_owner {
             self.block_records.iter_mut().any(unlist);
+        }
+    }
+
+    /// [`unlist_entity`](Self::unlist_entity) for many `(handle, owner)`
+    /// pairs, going through each owning block record once.
+    fn unlist_entities(&mut self, removed: &[(Handle, Handle)]) {
+        if let [(handle, owner)] = *removed {
+            return self.unlist_entity(handle, owner);
+        }
+        let mut waiting: HashMap<Handle, Handle> = removed.iter().copied().collect();
+        let owners: HashSet<Handle> = removed.iter().map(|(_, owner)| *owner).collect();
+        for record in self.block_records.iter_mut() {
+            if !owners.contains(&record.handle) {
+                continue;
+            }
+            // From the end, so a handle listed twice loses its later listing.
+            let members = &mut record.entity_handles;
+            members.reverse();
+            members.retain(|member| {
+                let going = waiting.get(member) == Some(&record.handle);
+                if going {
+                    waiting.remove(member);
+                }
+                !going
+            });
+            members.reverse();
+        }
+        // Those their owner did not list.
+        for (handle, owner) in removed {
+            if waiting.contains_key(handle) {
+                self.unlist_entity(*handle, *owner);
+            }
         }
     }
 
@@ -4272,12 +4343,7 @@ impl CadDocument {
         );
         doomed.sort();
         doomed.dedup();
-        let mut removed = 0;
-        for handle in doomed {
-            if self.remove_entity(handle).is_some() {
-                removed += 1;
-            }
-        }
+        let removed = self.remove_entities(doomed).len();
 
         if let Some(ObjectType::Dictionary(dict)) =
             self.objects.get_mut(&self.header.acad_layout_dict_handle)
