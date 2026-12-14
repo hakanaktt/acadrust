@@ -1779,6 +1779,109 @@ fn complex_linetype_places_text_on_the_gap() {
         .any(|point| point.y > 1.0));
 }
 
+/// A linetype's text offsets give the lower left corner of its text, as in the
+/// linetype file format: with no offset the letter stands on the line.
+#[test]
+fn linetype_text_stands_on_the_point_its_offsets_give() {
+    let dir = std::env::temp_dir().join("acadrust-render-linetype-text");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("mini.shp"),
+        "*0,4,TEST\n6,2,0,0\n*65,12,A\n1,8,(4,6),8,(4,-6),2,8,(2,0),0\n",
+    )
+    .unwrap();
+    let extents = |upright: bool| {
+        let mut doc = doc();
+        doc.text_styles.get_mut("Standard").unwrap().font_file = "mini".to_string();
+        let mut linetype = LineType::new("GAS");
+        let mut gap = LineTypeElement::space(12.0);
+        gap.complex = Some(crate::tables::LineTypeComplexData {
+            content: crate::tables::LineTypeComplexContent::Text {
+                text: "A".to_string(),
+            },
+            scale: 6.0,
+            upright,
+            ..crate::tables::LineTypeComplexData::default()
+        });
+        linetype.elements = vec![LineTypeElement::dash(4.0), gap];
+        linetype.pattern_length = 16.0;
+        doc.line_types.add(linetype).unwrap();
+        let mut line = Line::from_coords(0.0, 0.0, 0.0, 16.0, 0.0, 0.0);
+        line.common.linetype = "GAS".to_string();
+        doc.add_entity(EntityType::Line(line)).unwrap();
+        let mut options = CompileOptions::default();
+        options.font_dirs.push(dir.clone());
+        let scene = compile(&doc, &options);
+        // The letter's strokes: those that leave the line.
+        let text: Vec<_> = scene
+            .strokes
+            .iter()
+            .filter(|stroke| stroke.points.iter().any(|point| point.y.abs() > 0.5))
+            .flat_map(|stroke| &stroke.points)
+            .copied()
+            .collect();
+        let low = |f: fn(&Vector3) -> f64| text.iter().map(f).fold(f64::MAX, f64::min);
+        let high = |f: fn(&Vector3) -> f64| text.iter().map(f).fold(f64::MIN, f64::max);
+        [low(|p| p.x), low(|p| p.y), high(|p| p.x), high(|p| p.y)]
+    };
+    let [_, bottom, _, top] = extents(false);
+    assert!(bottom.abs() < 1e-6, "{bottom} {top}");
+    assert!(top > 1.0, "{bottom} {top}");
+}
+
+/// Text turned to stay upright keeps the place it had, as BricsCAD plots it:
+/// it turns about its own middle, not about its lower left corner.
+#[test]
+fn upright_linetype_text_stays_where_it_lay() {
+    let dir = std::env::temp_dir().join("acadrust-render-upright");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("mini.shp"),
+        "*0,4,TEST\n6,2,0,0\n*65,12,A\n1,8,(4,6),8,(4,-6),2,8,(2,0),0\n",
+    )
+    .unwrap();
+    let extents = |upright: bool| {
+        let mut doc = doc();
+        doc.text_styles.get_mut("Standard").unwrap().font_file = "mini".to_string();
+        let mut linetype = LineType::new("GAS");
+        let mut gap = LineTypeElement::space(12.0);
+        gap.complex = Some(crate::tables::LineTypeComplexData {
+            content: crate::tables::LineTypeComplexContent::Text {
+                text: "A".to_string(),
+            },
+            scale: 6.0,
+            upright,
+            ..crate::tables::LineTypeComplexData::default()
+        });
+        linetype.elements = vec![LineTypeElement::dash(4.0), gap];
+        linetype.pattern_length = 16.0;
+        doc.line_types.add(linetype).unwrap();
+        // Drawn leftwards, so upright text has to turn.
+        let mut line = Line::from_coords(16.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        line.common.linetype = "GAS".to_string();
+        doc.add_entity(EntityType::Line(line)).unwrap();
+        let mut options = CompileOptions::default();
+        options.font_dirs.push(dir.clone());
+        let scene = compile(&doc, &options);
+        // The letter's strokes: those that leave the line.
+        let text: Vec<_> = scene
+            .strokes
+            .iter()
+            .filter(|stroke| stroke.points.iter().any(|point| point.y.abs() > 0.5))
+            .flat_map(|stroke| &stroke.points)
+            .copied()
+            .collect();
+        let low = |f: fn(&Vector3) -> f64| text.iter().map(f).fold(f64::MAX, f64::min);
+        let high = |f: fn(&Vector3) -> f64| text.iter().map(f).fold(f64::MIN, f64::max);
+        [low(|p| p.x), low(|p| p.y), high(|p| p.x), high(|p| p.y)]
+    };
+    let (turned, as_drawn) = (extents(true), extents(false));
+    assert!((turned[1] - as_drawn[1]).abs() < 1e-6, "{turned:?} {as_drawn:?}");
+    assert!((turned[3] - as_drawn[3]).abs() < 1e-6, "{turned:?} {as_drawn:?}");
+    // The glyph's advance runs two units past its ink, so x may differ by that.
+    assert!((turned[0] - as_drawn[0]).abs() <= 2.0 + 1e-6, "{turned:?} {as_drawn:?}");
+}
+
 #[test]
 fn insert_clip_cuts_a_line_to_the_rectangle() {
     let mut doc = doc();

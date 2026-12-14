@@ -2741,6 +2741,19 @@ impl Compiler<'_> {
         }
     }
 
+    /// Cap height as a part of the em, to turn an advance measured at a TEXT
+    /// height into the drawn width.
+    fn cap_ratio(&mut self, style: &str) -> f64 {
+        match self.font_for(style) {
+            Some(FaceFont::TrueType(font)) => {
+                let font = font.clone();
+                self.ttf_font(&font)
+                    .map_or(1.0, |f| f.metrics('H', 1000.0).height as f64 / 1000.0)
+            }
+            _ => 1.0,
+        }
+    }
+
     fn text_advance(&mut self, text: &Text) -> f64 {
         let height = text.height.abs();
         if height <= 1e-12 {
@@ -2942,27 +2955,44 @@ impl Compiler<'_> {
         } else {
             tangent.y.atan2(tangent.x) + mark.rotation
         };
-        if mark.upright {
-            let turned = angle.sin().abs();
-            if angle.cos() < 0.0 && turned < 0.999 {
-                angle += std::f64::consts::PI;
-            }
-        }
-        let side = Vector3::new(-tangent.y, tangent.x, 0.0);
-        let anchor = position + tangent * mark.offset_along + side * mark.offset_perp;
-        let text = mark.text.clone().unwrap_or_default();
         let glyph_transform = self.active_transform.clone();
+        let glyph_scale = glyph_transform
+            .apply_rotation(Vector3::UNIT_X)
+            .length()
+            .max(1e-9);
         let shape_scale = if matches!(
             self.font_for(mark.style_name.as_ref()),
             Some(FaceFont::Shape(_))
         ) {
-            glyph_transform
-                .apply_rotation(Vector3::UNIT_X)
-                .length()
-                .max(1e-9)
+            glyph_scale
         } else {
             1.0
         };
+        let height = mark.scale.abs().max(1e-6) * shape_scale;
+        let mut turned = Vector3::ZERO;
+        if mark.upright {
+            let steep = angle.sin().abs();
+            if angle.cos() < 0.0 && steep < 0.999 {
+                // Text turns about its own middle, so that it stays where it
+                // lay: its corner goes to the opposite one.
+                if let Some(text) = &mark.text {
+                    let style = mark.style_name.as_ref();
+                    let mut measured = Text::new();
+                    measured.value = text.clone();
+                    measured.height = height;
+                    measured.style = style.to_string();
+                    let width = self.text_advance(&measured) / self.cap_ratio(style);
+                    let (sin, cos) = angle.sin_cos();
+                    turned = (Vector3::new(cos, sin, 0.0) * width
+                        + Vector3::new(-sin, cos, 0.0) * height)
+                        * glyph_scale;
+                }
+                angle += std::f64::consts::PI;
+            }
+        }
+        let side = Vector3::new(-tangent.y, tangent.x, 0.0);
+        let anchor = position + tangent * mark.offset_along + side * mark.offset_perp + turned;
+        let text = mark.text.clone().unwrap_or_default();
         self.draw_label_with_transforms(
             &super::text_draw::GlyphLabel {
                 text: &text,
@@ -2970,12 +3000,12 @@ impl Compiler<'_> {
                 insertion: anchor,
                 alignment: anchor,
                 use_alignment: false,
-                height: mark.scale.abs().max(1e-6) * shape_scale,
+                height,
                 rotation: angle,
                 width_factor: 1.0,
                 oblique: 0.0,
-                horizontal: 1,
-                vertical: 2,
+                horizontal: 0,
+                vertical: 0,
                 normal: Vector3::UNIT_Z,
                 backward: false,
                 upside_down: false,
