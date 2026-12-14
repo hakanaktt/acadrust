@@ -163,6 +163,7 @@ pub const ENTITY_CLASSES: &[(&str, &str, CivilKind)] = &[
         CivilKind::Label,
     ),
     ("AECC_PROFILE_PROJECTION_LABEL", "AeccDbProfileProjectionLabel", CivilKind::Label),
+    ("AECC_PROFILE_VIEW_DEPTH_LABEL", "AeccDbProfileViewDepthLabel", CivilKind::Label),
     ("AECC_HORIZONTALGEOMETRYBAND_LABELGROUP", "AeccDbHorizontalGeometryBandLabeling", CivilKind::Label),
     ("AECC_VERTICALGEOMETRYBAND_LABELGROUP", "AeccDbVerticalGeometryBandLabeling", CivilKind::Label),
     ("AECC_SUPERELEVATIONBAND_LABELGROUP", "AeccDbSuperElevationBandLabeling", CivilKind::Label),
@@ -170,6 +171,7 @@ pub const ENTITY_CLASSES: &[(&str, &str, CivilKind)] = &[
     ("AECC_ALIGNMENT_DESIGNSPEED_LABEL_GROUP", "AeccDbAlignmentDesignSpeedLabeling", CivilKind::Label),
     ("AECC_ALIGNMENT_SUPERELEVATION_LABEL_GROUP", "AeccDbAlignmentSuperelevationLabeling", CivilKind::Label),
     ("AECC_ALIGNMENT_VAGEOMPOINT_LABELING", "AeccDbAlignmentVAGeomPointLabeling", CivilKind::Label),
+    ("AECC_ALIGNMENT_CANT_LABEL_GROUP", "AeccDbAlignmentCantLabeling", CivilKind::Label),
     (
         "AECC_ALIGNMENT_TANGENT_LABEL",
         "AeccDbAlignmentTangentLabel",
@@ -330,6 +332,11 @@ pub const ENTITY_CLASSES: &[(&str, &str, CivilKind)] = &[
     (
         "AECC_PIPE_PROFILE_LABEL",
         "AeccDbPipeProfileLabel",
+        CivilKind::Label,
+    ),
+    (
+        "AECC_PIPE_SECTION_LABEL",
+        "AeccDbPipeSectionLabel",
         CivilKind::Label,
     ),
     (
