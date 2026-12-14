@@ -4739,7 +4739,7 @@ mod tests {
             -1 => format!("00{}", "1".repeat(32)),
             v => format!("01{:08b}", v),
         };
-        let bd64 = |v: f64| v.to_le_bytes().iter().map(|b| format!("{b:08b}")).collect::<String>();
+        let bd64 = |v: f64| format!("00{}", v.to_le_bytes().iter().map(|b| format!("{b:08b}")).collect::<String>());
         // The lanes-only block, the body of the block test above (one
         // lane, its two entries, the cross segment).
         let bd = |v: f64| format!("00{}", v.to_le_bytes().iter().map(|b| format!("{b:08b}")).collect::<String>());
