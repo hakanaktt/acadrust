@@ -123,9 +123,10 @@ pub enum AlignmentElementKind {
         offset: f64,
         from: f64,
         to: f64,
+        shape: SpiralShape,
     },
     /// Line from a stored point, then a spiral into the next curve.
-    LineSpiralInto { start: Vector2, spiral: f64 },
+    LineSpiralInto { start: Vector2, spiral: f64, shape: SpiralShape },
     /// Spiral from a stored point and direction, curvature rising to `1/radius`.
     SpiralIn {
         start: Vector2,
@@ -147,6 +148,7 @@ pub enum AlignmentElementKind {
         spiral_in: f64,
         radius: f64,
         spiral_out: f64,
+        shape: SpiralShape,
     },
     /// Spiral from the previous curvature to `1/radius`, then an arc.
     FloatingSpiralCurve {
@@ -154,6 +156,7 @@ pub enum AlignmentElementKind {
         radius: f64,
         arc_length: f64,
         clockwise: bool,
+        shape: SpiralShape,
     },
     /// Arc then spiral to zero curvature, ending at the next line's first point.
     FloatingCurveSpiral {
@@ -161,26 +164,27 @@ pub enum AlignmentElementKind {
         arc_length: f64,
         spiral: f64,
         clockwise: bool,
+        shape: SpiralShape,
     },
     /// Spiral from the previous curvature to zero, tangent to the next line.
-    FreeSpiral,
+    FreeSpiral { shape: SpiralShape },
     /// Spiral out of the previous curve and spiral into the next one, with
     /// `A1 / A2 = ratio`.
-    FreeSpiralSpiralCurves { ratio: f64 },
+    FreeSpiralSpiralCurves { ratio: f64, shape: SpiralShape },
     /// Spiral out of the previous curve, a line, spiral into the next
     /// curve: by both spiral lengths, or by the line's length with equal
     /// `A` on both spirals.
-    FreeSpiralLineSpiralCurves { spirals: Option<(f64, f64)>, line: Option<f64> },
+    FreeSpiralLineSpiralCurves { spirals: Option<(f64, f64)>, line: Option<f64>, shape: SpiralShape },
     /// Spiral of `length` between the previous and next lines, curvature
     /// rising from the first line (`incurve`) or falling onto the second.
-    FreeSpiralBetweenLines { length: f64, incurve: bool },
+    FreeSpiralBetweenLines { length: f64, incurve: bool, shape: SpiralShape },
     /// Two spirals meeting without a curve between the previous and next
     /// lines.
-    FreeSpiralSpiralLines { spiral_in: f64, spiral_out: f64 },
+    FreeSpiralSpiralLines { spiral_in: f64, spiral_out: f64, shape: SpiralShape },
     /// Spiral from the previous line into an arc that ends at `end`.
-    FloatingSpiralCurveTo { spiral: f64, radius: f64, end: Vector2 },
+    FloatingSpiralCurveTo { spiral: f64, radius: f64, end: Vector2, shape: SpiralShape },
     /// Spiral out of the previous curve, then a line.
-    FloatingSpiralLine { spiral: f64, line: f64 },
+    FloatingSpiralLine { spiral: f64, line: f64, shape: SpiralShape },
     /// Spiral from a stored point and direction, curvature running from
     /// `1/start_radius` to `1/end_radius`.
     CompoundSpiral {
@@ -190,6 +194,7 @@ pub enum AlignmentElementKind {
         length: f64,
         end_radius: f64,
         clockwise: bool,
+        shape: SpiralShape,
     },
     /// Spiral continuing the previous element, curvature running to
     /// `1/end_radius` (zero when it is not finite).
@@ -206,6 +211,7 @@ pub enum AlignmentElementKind {
         spiral_in: f64,
         through: Vector2,
         end: Vector2,
+        shape: SpiralShape,
     },
     /// Line from the previous element's end to `end`.
     FloatingLineTo { end: Vector2 },
@@ -221,6 +227,7 @@ pub enum AlignmentElementKind {
         spiral_in: f64,
         radius: f64,
         end: Vector2,
+        shape: SpiralShape,
     },
     /// Spiral-curve-spiral and a reverse spiral-curve-spiral from the
     /// previous line's end to the next line; the second arc takes up the
@@ -308,7 +315,7 @@ pub struct BestFitPoint {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum SpiralShape {
-    /// Linear in arc length (type 256), and types not decoded.
+    /// Linear in arc length (type 256).
     #[default]
     Clothoid,
     /// `(1 - cos(pi x/X)) / 2` against the tangent offset, with
@@ -326,6 +333,9 @@ pub enum SpiralShape {
     CubicParabola,
     /// `2t^2`, then `1 - 2(1-t)^2`, of arc length (262).
     Biquadratic,
+    /// A definition code not decoded (264 NSW cubic, the offset types from
+    /// 1048832): kept as read, never drawn as another shape.
+    Other(i32),
 }
 
 impl SpiralShape {
@@ -336,13 +346,14 @@ impl SpiralShape {
             259 => Self::Bloss,
             260 => Self::CubicParabola,
             261 => Self::Sinusoidal,
+            256 => Self::Clothoid,
             262 => Self::Biquadratic,
-            _ => Self::Clothoid,
+            other => Self::Other(other),
         }
     }
 
     /// The spiral definition code the records store.
-    pub(crate) fn code(self) -> i32 {
+    pub fn code(self) -> i32 {
         match self {
             Self::Clothoid => 256,
             Self::SineHalfWave => 257,
@@ -351,7 +362,13 @@ impl SpiralShape {
             Self::CubicParabola => 260,
             Self::Sinusoidal => 261,
             Self::Biquadratic => 262,
+            Self::Other(code) => code,
         }
+    }
+
+    /// Whether this crate draws the shape: not a code it does not decode.
+    pub fn solved(self) -> bool {
+        !matches!(self, Self::Other(_))
     }
 
     /// Whether a spiral of `length` ending at `radius` has this shape's
@@ -359,6 +376,7 @@ impl SpiralShape {
     pub(crate) fn length_ok(self, length: f64, radius: f64) -> bool {
         match self {
             Self::SineHalfWave => 3.0 * SINE_HALF_WAVE_X * length * length < radius * radius,
+            Self::Other(_) => false,
             _ => true,
         }
     }
@@ -904,9 +922,10 @@ fn read_element(bits: &mut Bits, member: Option<usize>, after_type: Option<usize
             radius: bits.bit_double()?,
         },
         (259, Some(5)) => {
-            bits.bit_long()?;
+            let shape = SpiralShape::from_code(bits.bit_long()?);
             let clockwise = bits.bit()?;
             AlignmentElementKind::OffsetSpiral {
+                shape,
                 point: point(bits)?,
                 direction: point(bits)?,
                 start_radius: bits.bit_double()?,
@@ -923,6 +942,7 @@ fn read_element(bits: &mut Bits, member: Option<usize>, after_type: Option<usize
             let clockwise = bits.bit()?;
             if code == 2 {
                 AlignmentElementKind::CompoundSpiral {
+                    shape,
                     start: point(bits)?,
                     direction: point(bits)?,
                     start_radius: bits.bit_double()?,
@@ -956,16 +976,18 @@ fn read_element(bits: &mut Bits, member: Option<usize>, after_type: Option<usize
             }
         }
         (260, Some(0)) => {
-            bits.bit_long()?;
+            let shape = SpiralShape::from_code(bits.bit_long()?);
             AlignmentElementKind::FreeSpiralCurveSpiral {
+                shape,
                 spiral_in: bits.bit_double()?,
                 radius: bits.bit_double()?,
                 spiral_out: bits.bit_double()?,
             }
         }
         (260, Some(6)) => {
-            bits.bit_long()?;
+            let shape = SpiralShape::from_code(bits.bit_long()?);
             AlignmentElementKind::FloatingSpiralCurve {
+                shape,
                 spiral: bits.bit_double()?,
                 radius: bits.bit_double()?,
                 arc_length: bits.bit_double()?,
@@ -973,8 +995,9 @@ fn read_element(bits: &mut Bits, member: Option<usize>, after_type: Option<usize
             }
         }
         (260, Some(7)) => {
-            bits.bit_long()?;
+            let shape = SpiralShape::from_code(bits.bit_long()?);
             AlignmentElementKind::FloatingCurveSpiral {
+                shape,
                 radius: bits.bit_double()?,
                 arc_length: bits.bit_double()?,
                 spiral: bits.bit_double()?,
@@ -982,27 +1005,30 @@ fn read_element(bits: &mut Bits, member: Option<usize>, after_type: Option<usize
             }
         }
         (260, Some(14)) => {
-            // The spiral shape, as in the other kinds above (256: clothoid).
-            bits.bit_long()?;
-            AlignmentElementKind::FreeSpiral
+            AlignmentElementKind::FreeSpiral {
+                shape: SpiralShape::from_code(bits.bit_long()?),
+            }
         }
         (260, Some(code @ (10 | 12))) => {
-            bits.bit_long()?;
+            let shape = SpiralShape::from_code(bits.bit_long()?);
             AlignmentElementKind::FreeSpiralBetweenLines {
+                shape,
                 length: bits.bit_double()?,
                 incurve: code == 10,
             }
         }
         (260, Some(8)) => {
-            bits.bit_long()?;
+            let shape = SpiralShape::from_code(bits.bit_long()?);
             AlignmentElementKind::FreeSpiralSpiralLines {
+                shape,
                 spiral_in: bits.bit_double()?,
                 spiral_out: bits.bit_double()?,
             }
         }
         (260, Some(2)) => {
-            bits.bit_long()?;
+            let shape = SpiralShape::from_code(bits.bit_long()?);
             AlignmentElementKind::FloatingSpiralCurveTo {
+                shape,
                 spiral: bits.bit_double()?,
                 radius: bits.bit_double()?,
                 end: point(bits)?,
@@ -1010,28 +1036,32 @@ fn read_element(bits: &mut Bits, member: Option<usize>, after_type: Option<usize
         }
         // Civil 3D 2013 writes code 5 where later releases write 4.
         (261, Some(4 | 5)) => {
-            bits.bit_long()?;
+            let shape = SpiralShape::from_code(bits.bit_long()?);
             AlignmentElementKind::FreeSpiralSpiralCurves {
+                shape,
                 ratio: bits.bit_double()?,
             }
         }
         (261, Some(0)) => {
-            bits.bit_long()?;
+            let shape = SpiralShape::from_code(bits.bit_long()?);
             AlignmentElementKind::FreeSpiralLineSpiralCurves {
+                shape,
                 spirals: Some((bits.bit_double()?, bits.bit_double()?)),
                 line: None,
             }
         }
         (261, Some(1)) => {
-            bits.bit_long()?;
+            let shape = SpiralShape::from_code(bits.bit_long()?);
             AlignmentElementKind::FreeSpiralLineSpiralCurves {
+                shape,
                 spirals: None,
                 line: Some(bits.bit_double()?),
             }
         }
         (261, Some(161)) => {
-            bits.bit_long()?;
+            let shape = SpiralShape::from_code(bits.bit_long()?);
             AlignmentElementKind::FloatingSpiralLine {
+                shape,
                 spiral: bits.bit_double()?,
                 line: bits.bit_double()?,
             }
@@ -1060,15 +1090,17 @@ fn read_element(bits: &mut Bits, member: Option<usize>, after_type: Option<usize
             AlignmentElementKind::WideningCompoundReverse { radii }
         }
         (261, Some(162)) => {
-            bits.bit_long()?;
+            let shape = SpiralShape::from_code(bits.bit_long()?);
             AlignmentElementKind::LineSpiralInto {
+                shape,
                 start: point(bits)?,
                 spiral: bits.bit_double()?,
             }
         }
         (266, Some(2)) => {
-            bits.bit_long()?;
+            let shape = SpiralShape::from_code(bits.bit_long()?);
             AlignmentElementKind::FloatingReverseSpiralsThrough {
+                shape,
                 spiral_out: bits.bit_double()?,
                 spiral_in: bits.bit_double()?,
                 through: point(bits)?,
@@ -1076,8 +1108,9 @@ fn read_element(bits: &mut Bits, member: Option<usize>, after_type: Option<usize
             }
         }
         (266, Some(1)) => {
-            bits.bit_long()?;
+            let shape = SpiralShape::from_code(bits.bit_long()?);
             AlignmentElementKind::FloatingSpiralSpiralCurve {
+                shape,
                 spiral_out: bits.bit_double()?,
                 spiral_in: bits.bit_double()?,
                 radius: bits.bit_double()?,
@@ -1223,6 +1256,7 @@ fn read_element(bits: &mut Bits, member: Option<usize>, after_type: Option<usize
             spiral_in,
             radius,
             spiral_out,
+            ..
         } => positive(*radius) && *spiral_in >= 0.0 && *spiral_out >= 0.0,
         AlignmentElementKind::FloatingSpiralCurve {
             spiral,
@@ -1241,6 +1275,7 @@ fn read_element(bits: &mut Bits, member: Option<usize>, after_type: Option<usize
             spiral_in,
             radius,
             end,
+            ..
         } => {
             positive(*radius)
                 && *spiral_out >= 0.0
@@ -1882,7 +1917,7 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
             } => {
                 attach(&mut points, &mut pending, &mut state);
                 let k = curvature(*radius, *clockwise);
-                state.map(|s| spiral(s, k, false, *length, *shape))
+                state.filter(|_| shape.solved()).map(|s| spiral(s, k, false, *length, *shape))
             }
             AlignmentElementKind::SpiralIn {
                 start,
@@ -1898,7 +1933,7 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                     heading: heading(*d),
                     curvature: 0.0,
                 };
-                Some(spiral(begin, curvature(*radius, *clockwise), true, *length, *shape))
+                shape.solved().then(|| spiral(begin, curvature(*radius, *clockwise), true, *length, *shape))
             }
             AlignmentElementKind::FixedArc { start, mid, end } => {
                 close(&mut points, &mut pending, *start);
@@ -1927,7 +1962,7 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                         Some(AlignmentElementKind::FixedArc { start: a2, mid: m2, end: e2 }) => {
                             let parts = |k1: f64, k2: f64, value: f64| -> Option<Vec<(f64, f64, f64)>> {
                                 Some(match group {
-                                    AlignmentElementKind::FreeSpiralSpiralCurves { ratio } => {
+                                    AlignmentElementKind::FreeSpiralSpiralCurves { ratio, .. } => {
                                         let a2 = value / ratio;
                                         vec![(k1, 0.0, value * value * k1.abs()), (0.0, k2, a2 * a2 * k2.abs())]
                                     }
@@ -1971,12 +2006,14 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                                 spiral_in,
                                 radius,
                                 end: to,
+                                ..
                             } => reverse_from_circle((*start, *mid, *end), *spiral_out, *spiral_in, Some(*radius), *to, *to),
                             AlignmentElementKind::FloatingReverseSpiralsThrough {
                                 spiral_out,
                                 spiral_in,
                                 through,
                                 end: to,
+                                ..
                             } => reverse_from_circle((*start, *mid, *end), *spiral_out, *spiral_in, None, *through, *to),
                             _ => None,
                         };
@@ -2029,6 +2066,7 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                 spiral_in,
                 radius,
                 spiral_out,
+                ..
             } => fitted_curve(
                 &mut points,
                 &mut pending,
@@ -2043,6 +2081,7 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                 radius,
                 arc_length,
                 clockwise,
+                ..
             } => {
                 attach(&mut points, &mut pending, &mut state);
                 let k = curvature(*radius, *clockwise);
@@ -2056,7 +2095,7 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                     })
                     .map(|(q, _, end)| (q, end))
             }
-            AlignmentElementKind::FreeSpiral => {
+            AlignmentElementKind::FreeSpiral { .. } => {
                 attach(&mut points, &mut pending, &mut state);
                 state.zip(next.and_then(line_carrier)).and_then(|(s, (b, v))| {
                     if s.curvature.abs() < 1e-12 {
@@ -2098,25 +2137,25 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                     _ => None,
                 }
             }
-            AlignmentElementKind::FreeSpiralBetweenLines { length, incurve } => {
+            AlignmentElementKind::FreeSpiralBetweenLines { length, incurve, .. } => {
                 slide_between_lines(&mut points, &mut pending, next, |turn| {
                     let k = 2.0 * turn / length;
                     vec![if *incurve { (0.0, k, *length) } else { (k, 0.0, *length) }]
                 })
             }
-            AlignmentElementKind::FreeSpiralSpiralLines { spiral_in, spiral_out } => {
+            AlignmentElementKind::FreeSpiralSpiralLines { spiral_in, spiral_out, .. } => {
                 slide_between_lines(&mut points, &mut pending, next, |turn| {
                     let k = 2.0 * turn / (spiral_in + spiral_out);
                     vec![(0.0, k, *spiral_in), (k, 0.0, *spiral_out)]
                 })
             }
-            AlignmentElementKind::FloatingSpiralCurveTo { spiral, radius, end } => line_from(&pending, state)
+            AlignmentElementKind::FloatingSpiralCurveTo { spiral, radius, end, .. } => line_from(&pending, state)
                 .and_then(|(p, u)| spiral_curve_to(p, u, *spiral, *radius, *end))
                 .map(|(start, q, end)| {
                     close(&mut points, &mut pending, start);
                     (q, end)
                 }),
-            AlignmentElementKind::FloatingSpiralLine { spiral, line } => {
+            AlignmentElementKind::FloatingSpiralLine { spiral, line, .. } => {
                 attach(&mut points, &mut pending, &mut state);
                 state.map(|s| pieces(s, &[(s.curvature, 0.0, *spiral), (0.0, 0.0, *line)]))
             }
@@ -2127,6 +2166,7 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                 length,
                 end_radius,
                 clockwise,
+                ..
             } => {
                 close(&mut points, &mut pending, *start);
                 let (k0, k1) = (curvature(*start_radius, *clockwise), curvature(*end_radius, *clockwise));
@@ -2149,7 +2189,7 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                 } else {
                     0.0
                 };
-                state.map(|s| {
+                state.filter(|_| shape.solved()).map(|s| {
                     if s.curvature.abs() < 1e-12 {
                         spiral(s, k1, true, *length, *shape)
                     } else if k1 == 0.0 {
@@ -2234,7 +2274,7 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                     Some(pieces(begin, &parts(c1.max(0.0), c2.max(0.0))))
                 })
             }
-            AlignmentElementKind::LineSpiralInto { start, spiral } => {
+            AlignmentElementKind::LineSpiralInto { start, spiral, .. } => {
                 // The line meets the curve shifted out by the spiral's
                 // offset; the spiral starts its tangent offset before that.
                 let circle = open_circle(next.as_ref()).or_else(|| match next.map(|n| &n.kind) {
@@ -2281,6 +2321,7 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                 offset,
                 from,
                 to,
+                ..
             } => parallel_spiral(*point, *d, *start_radius, *length, *end_radius, *clockwise, *offset, (*from, *to))
                 .map(|(q, end)| {
                     close(&mut points, &mut pending, q[0]);
@@ -2345,6 +2386,7 @@ fn solve_run(run: &[&AlignmentElement], out: &mut Vec<Vec<Vector2>>) {
                 spiral_in,
                 radius,
                 end,
+                ..
             } => {
                 attach(&mut points, &mut pending, &mut state);
                 state.and_then(|s| {
@@ -2919,6 +2961,7 @@ fn curve_spiral_to_next(
         arc_length,
         spiral,
         clockwise,
+        ..
     } = &element.kind
     else {
         return None;
