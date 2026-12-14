@@ -356,7 +356,7 @@ fn rebuild_lot_line(
     for (k, (path, elevations, ids, closed)) in parts.into_iter().enumerate() {
         let handle = if k == 0 { segment } else { doc.allocate_handle() };
         let points = path.len();
-        members.push(Member { handle: handle.value(), path, elevations, elevation_points: vec![false; points], kind: MemberKind::LotLine { closed }, ids, read: None });
+        members.push(Member { handle: handle.value(), path, elevations, elevation_points: vec![false; points], kind: MemberKind::LotLine { closed }, ids, read: None, closed: false });
         records.push(handle);
     }
     let new = arrangement_of(&members, next.outside)?;
