@@ -58,6 +58,11 @@ const ELEMENT_INDEX: u32 = 0x0100_D61E;
 /// groups' begin/end flag key; 0.0 an element's begin, 1.0 its end).
 const ELEMENT_RATIO: u32 = 0x0200_D61D;
 
+/// The carried long a spiral label keys beside its ratio and element
+/// (the tangent and curve labels' -1 key; the spiral records carry 273
+/// and 275 — its semantics are not proven from the records).
+const PI_LONG: u32 = 0x0100_D621;
+
 /// The label override property set (bytes C0 0C) and, in it, the dragged
 /// offset property: a type 9 value whose X and Y are the offset from the
 /// labelled point to the dragged label.
@@ -386,6 +391,150 @@ pub(super) fn element_labels(data: &[u8], start: usize, end: usize) -> Option<Ve
                     }
                 }
                 Some(AlignmentElementLabel { index: index?, ratio })
+            })
+            .collect(),
+    )
+}
+
+/// The station offset key's point (the fixed-point anchor form: the
+/// label carries the point it sits at, a type `0x06` point key).
+const STAOFF_POINT: u32 = 0x0600_102B;
+/// The station offset key (the anchored anchor form's station double).
+const ANCHOR_STATION: u32 = 0x0200_D020;
+/// The offset key (the anchored anchor form's offset double).
+const ANCHOR_OFFSET: u32 = 0x0200_D022;
+
+/// A station offset label's anchor form (the two forms the application
+/// saves — the mcpthree `alsingle` series' records: the four created
+/// labels sit at a fixed point, the user's own labels anchor to a
+/// station and offset along the alignment).
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum StationOffsetAnchor {
+    /// The fixed-point form: the keyed point the label sits at (key
+    /// `0x0600102B`, drawing coordinates).
+    Fixed([f64; 2]),
+    /// The anchored form: the station (key `0x0200D020`) and offset
+    /// (key `0x0200D022`) doubles along the labelled alignment.
+    Anchored { station: f64, offset: f64 },
+}
+
+/// A station offset label (`AECC_STATION_OFFSET_LABEL`) by its fields.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct StationOffsetLabel {
+    /// The label's anchor form.
+    pub anchor: StationOffsetAnchor,
+    /// The dragged offset the record carries (the override property
+    /// `0x02` in set `C0 0C`, a type 9 value), as the record keeps it.
+    pub dragged: Option<[f64; 3]>,
+}
+
+/// The station offset labels of an `AECC_STATION_OFFSET_LABEL` record,
+/// in record order (the point `0x0600102B` / station `0x0200D020` /
+/// offset `0x0200D022` keys, the two anchor forms the application
+/// saves; the mcpthree `alsingle` series, 2026-12-14). `None` when a
+/// label carries neither form's keys.
+pub(super) fn station_offset_labels(data: &[u8], start: usize, end: usize) -> Option<Vec<StationOffsetLabel>> {
+    Some(
+        labels(data, start, end)?
+            .iter()
+            .filter_map(|label| {
+                let mut point = None;
+                let mut station = None;
+                let mut offset = None;
+                for (k, v, _) in &label.keys {
+                    match (*k, v) {
+                        (STAOFF_POINT, KeyValue::Point(p)) => point = Some(*p),
+                        (ANCHOR_STATION, KeyValue::Double(s)) => station = Some(*s),
+                        (ANCHOR_OFFSET, KeyValue::Double(o)) => offset = Some(*o),
+                        _ => {}
+                    }
+                }
+                let anchor = match (point, station, offset) {
+                    (Some([x, y]), _, _) => StationOffsetAnchor::Fixed([x, y]),
+                    (_, Some(s), Some(o)) => StationOffsetAnchor::Anchored { station: s, offset: o },
+                    _ => return None,
+                };
+                let dragged = label.properties.iter().find_map(|(set, id, value)| match (*set, *id, value) {
+                    (OVERRIDE_SET, DRAGGED_OFFSET, Some(v)) => Some(*v),
+                    _ => None,
+                });
+                Some(StationOffsetLabel { anchor, dragged })
+            })
+            .collect(),
+    )
+}
+
+/// One alignment spiral label's typed keys.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct AlignmentSpiralLabel {
+    /// The id of the parent alignment's spiral element the label is on
+    /// (key `0x0100D61E`).
+    pub index: i32,
+    /// The label's anchor position as a fraction of that element's
+    /// length (key `0x0200D61D`).
+    pub ratio: f64,
+    /// The carried anchor long (key `0x0100D621`; the series' records
+    /// carry 273 and 275, the tangent and curve labels -1 — its
+    /// semantics are not proven from the records).
+    pub anchor_long: i32,
+}
+
+/// The alignment spiral labels an `AECC_ALIGNMENT_SPIRAL_LABEL` record
+/// carries, in record order (the ratio `0x0200D61D`, carried long
+/// `0x0100D621` and element `0x0100D61E` keys). Labels that carry no
+/// element key are skipped.
+pub(super) fn spiral_labels(data: &[u8], start: usize, end: usize) -> Option<Vec<AlignmentSpiralLabel>> {
+    Some(
+        labels(data, start, end)?
+            .iter()
+            .filter_map(|label| {
+                let mut index = None;
+                let mut ratio = 0.0;
+                let mut anchor_long = 0;
+                for (k, v, _) in &label.keys {
+                    match (*k, v) {
+                        (ELEMENT_INDEX, KeyValue::Long(i)) => index = Some(*i),
+                        (ELEMENT_RATIO, KeyValue::Double(d)) => ratio = *d,
+                        (PI_LONG, KeyValue::Long(l)) => anchor_long = *l,
+                        _ => {}
+                    }
+                }
+                Some(AlignmentSpiralLabel { index: index?, ratio, anchor_long })
+            })
+            .collect(),
+    )
+}
+
+/// One alignment PI label's typed key (the tangent-intersect and
+/// indexed point-of-intersection classes).
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct AlignmentPiLabel {
+    /// The carried index of the labelled PI (key `0x0100D61E`; the
+    /// series' created records carry 4 and 5 — the record keeps the
+    /// value as it is, what it counts is not proven here).
+    pub index: i32,
+}
+
+/// The alignment PI labels an `AECC_ALIGNMENT_PI_LABEL` or
+/// `AECC_ALIGNMENT_INDEXED_PI_LABEL` record carries, in record order
+/// (the index key `0x0100D61E`). Labels that carry no index key are
+/// skipped.
+pub(super) fn pi_labels(data: &[u8], start: usize, end: usize) -> Option<Vec<AlignmentPiLabel>> {
+    Some(
+        labels(data, start, end)?
+            .iter()
+            .filter_map(|label| {
+                let mut index = None;
+                for (k, v, _) in &label.keys {
+                    if let (ELEMENT_INDEX, KeyValue::Long(i)) = (*k, v) {
+                        index = Some(*i);
+                    }
+                }
+                Some(AlignmentPiLabel { index: index? })
             })
             .collect(),
     )

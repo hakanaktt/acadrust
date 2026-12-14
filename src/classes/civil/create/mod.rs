@@ -75,6 +75,13 @@ mod valignment_station_labels;
 mod valignment_label_group_edit;
 mod plan_prod_label_group_edit;
 mod depth_label_edit;
+mod single_label_edit;
+
+pub use single_label_edit::{
+    add_station_offset_label, add_alignment_single_label, set_station_offset_label, set_alignment_single_label,
+    remove_station_offset_label, remove_alignment_single_label, StationOffsetLabelCreate, StationOffsetLabelUpdate,
+    AlignmentSingleLabelCreate, AlignmentSingleLabelUpdate, AlignmentSingleLabelKind,
+};
 
 pub use assembly::{add_assembly, add_pkt_subassembly, add_pkt_subassembly_on, name_counter, set_name_counter, set_subassembly_cells, PktSource, SubassemblyUpdate, SURFACE_NAMES};
 pub use depth_label_edit::{set_section_view_depth_label, remove_section_view_depth_label, SectionViewDepthLabelUpdate};

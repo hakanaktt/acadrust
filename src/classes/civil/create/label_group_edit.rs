@@ -490,7 +490,7 @@ pub fn set_band_section_label_group(doc: &mut CadDocument, group: Handle, update
 /// this also hides a real zero data bit at the very end of a record.
 /// That is harmless here, where the comparison only qualifies whether two
 /// encodings agree down to the last written bit.
-fn same_record_bits(a: &[u8], b: &[u8]) -> bool {
+pub(super) fn same_record_bits(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
