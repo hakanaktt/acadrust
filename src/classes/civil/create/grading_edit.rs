@@ -57,6 +57,13 @@ pub struct GradingCriteriaUpdate {
     /// The surface a surface-targeting criteria grades to (`0x3008`'s
     /// reference). Only a criteria whose target is a surface carries
     /// the key — the per-grading copies of the userclicks4 stages do.
+    ///
+    /// Setting this field is REFUSED: the application writes the
+    /// re-pointed reference in a shorter reference form whose rule the
+    /// captures do not show (the copied record already carries a 16-bit
+    /// form where re-encoding produces 24 bits), so a surface change
+    /// would not match the application. The value changes stay
+    /// writable.
     pub target_surface: Option<Handle>,
 }
 
@@ -222,6 +229,17 @@ pub fn set_grading_criteria(doc: &mut CadDocument, criteria: Handle, update: &Gr
     if update.is_empty() {
         return Err(invalid("the criteria update is empty"));
     }
+    if update.target_surface.is_some() {
+        // NAMED REFUSAL (until the gap closes): the application writes
+        // the re-pointed surface reference of the grading's own
+        // criteria copy in the shorter reference form the record
+        // already carries (16 bits where re-encoding produces 24), and
+        // no rule for choosing that form is shown by the captures. A
+        // reference-changing write would not match the application, so
+        // nothing is written; the value changes (cut, fill, distance,
+        // elevation) stay writable.
+        return Err(invalid("the target surface change is refused: the application writes the re-pointed reference in a shorter reference form whose rule no captured pair shows; the surface change is not written (the value changes stay writable)"));
+    }
     let (a, mut body) = qualified_criteria(doc, criteria)?;
     for (primary, copy, get) in VALUE_KEYS {
         let Some(value) = get(update) else { continue };
@@ -279,7 +297,17 @@ pub fn set_grading_criteria(doc: &mut CadDocument, criteria: Handle, update: &Gr
 /// Refused, by name: a handle that is not a criteria-set record; an
 /// empty name; a set record whose name does not read; a record whose
 /// re-encode over its own bits is not exact.
+#[expect(unreachable_code, reason = "the proven rename flow body is kept below the named refusal until the set record's main-data word rule is learned")]
 pub fn rename_grading_criteria_set(doc: &mut CadDocument, set: Handle, name: &str) -> Result<(), DxfError> {
+    // NAMED REFUSAL (until the gap closes): the application's rename
+    // rewrites a main-data word of the set record (record bits 60..75;
+    // 0x5E10 -> 0x833F on the captured rename) for which no rule is
+    // shown by the captured pairs, and the set record has no field
+    // grammar to place the word. A rename written without it would not
+    // match the application, so every rename is refused and nothing is
+    // written. The body below is the proven rest of the flow, kept for
+    // when the word's rule is learned.
+    return Err(invalid("the grading criteria set rename is refused: the application's rename rewrites a main-data word of the set record (record bits 60..75) that no captured pair explains; the rename is not written"));
     if name.is_empty() {
         return Err(invalid("the criteria set needs a name"));
     }
@@ -433,6 +461,12 @@ mod tests {
         run_edit("GP_BASE.dwg", "GP_ELEV.dwg", 0x133A, &GradingCriteriaUpdate { relative_elevation: Some(-2.0), ..Default::default() }, &[0x133A]);
     }
 
+    /// NAMED GAP (ignore reason): the application re-points the copy's
+    /// surface reference AND writes it in the shorter reference form
+    /// the record already carries (16 bits where re-encoding produces
+    /// 24); no rule for that form is shown by the captures, so the
+    /// surface change is refused and this stage is not reproduced yet.
+    #[ignore = "named gap: the copy's re-pointed surface reference is written by the application in a shorter reference form whose rule no captured pair shows; the target surface change is refused until the rule is learned"]
     #[test]
     fn a_per_grading_copy_takes_its_target_surface_and_slope() {
         run_edit(
@@ -444,6 +478,12 @@ mod tests {
         );
     }
 
+    /// NAMED GAP (ignore reason): the application's rename rewrites the
+    /// set record's main-data word at record bits 60..75
+    /// (0x5E10 -> 0x833F on this captured pair) and no rule for the
+    /// word is shown by the captures; the rename is refused until the
+    /// word's rule is learned.
+    #[ignore = "named gap: the application's rename rewrites the set record's main-data word at record bits 60..75 (0x5E10 -> 0x833F) that no captured pair explains; the rename is refused until the rule is learned"]
     #[test]
     fn the_set_rename_reproduces_the_captured_stage() {
         let Some(base) = cap("GP_BASE.dwg") else { return };
@@ -463,6 +503,13 @@ mod tests {
         assert!(set_grading_criteria(&mut doc, Handle::from(0x999), &GradingCriteriaUpdate::default()).is_err());
         let err = set_grading_criteria(&mut doc, Handle::from(0x999), &GradingCriteriaUpdate { cut_slope: Some(0.5), ..Default::default() }).unwrap_err();
         assert!(format!("{err}").contains("not found"));
+        // The named refusals: the target surface change (the shorter
+        // reference form) and the set rename (the unexplained main-data
+        // word) write nothing until their rules are learned.
+        let err = set_grading_criteria(&mut doc, Handle::from(0x999), &GradingCriteriaUpdate { target_surface: Some(Handle::from(0x1)), ..Default::default() }).unwrap_err();
+        assert!(format!("{err}").contains("target surface change is refused"), "{err}");
+        let err = rename_grading_criteria_set(&mut doc, Handle::from(0x999), "Any Name").unwrap_err();
+        assert!(format!("{err}").contains("rename is refused"), "{err}");
     }
 
     fn drawing() -> CadDocument {
