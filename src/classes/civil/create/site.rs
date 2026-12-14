@@ -1671,7 +1671,7 @@ fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices
         }
         return Ok(line);
     }
-    let was: Vec<Option<i32>> = (1..new.faces.len()).map(|i| before.as_ref().and_then(|old| old.face_at(new.faces[i].label, 0))).collect();
+    let was: Vec<Option<i32>> = (1..new.faces.len()).map(|i| before.as_ref()?.face_at(new.faces[i].label, 0)).collect();
     let owners: Vec<u64> = was
         .iter()
         .map(|f| match f {
