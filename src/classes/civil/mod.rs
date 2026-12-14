@@ -350,6 +350,26 @@ pub const ENTITY_CLASSES: &[(&str, &str, CivilKind)] = &[
         CivilKind::Label,
     ),
     (
+        "AECC_LEGEND_TABLE",
+        "AeccDbLegendScheduleTable",
+        CivilKind::Label,
+    ),
+    (
+        "AECC_ALIGNMENT_TABLE",
+        "AeccDbAlignmentTable",
+        CivilKind::Label,
+    ),
+    (
+        "AECC_PIPE_STRUCTURE_TABLE",
+        "AeccDbPipeAndStructureTable",
+        CivilKind::Label,
+    ),
+    (
+        "AECC_PRESSURE_PART_TABLE",
+        "AeccDbPressurePartTable",
+        CivilKind::Label,
+    ),
+    (
         "AECC_CATCHMENTAREA_LABEL",
         "AeccDbCatchmentAreaLabel",
         CivilKind::Label,
@@ -2569,11 +2589,23 @@ impl ArchEntityData {
         segment_labels::parcel_body(data, start, end)
     }
 
-    /// What a parcel segment table (`AECC_PARCEL_SEGMENT_TABLE`) record
-    /// maps — its table style, the table it pairs with, and its member
-    /// rows' references; see [`segment_labels::SegmentTable`].
+    /// What a schedule table record maps — its table style, the table
+    /// it pairs with, and its member rows' references; see
+    /// [`segment_labels::SegmentTable`]. The shared table grammar is
+    /// read for the parcel segment table (`AECC_PARCEL_SEGMENT_TABLE`)
+    /// and, since the vendorread leg, the legend
+    /// (`AECC_LEGEND_TABLE`), alignment (`AECC_ALIGNMENT_TABLE`), pipe
+    /// structure (`AECC_PIPE_STRUCTURE_TABLE`) and pressure part
+    /// (`AECC_PRESSURE_PART_TABLE`) tables of the 2026 sample corpus.
     pub fn segment_table(&self) -> Option<SegmentTable> {
-        if self.dxf_name != "AECC_PARCEL_SEGMENT_TABLE" {
+        if !matches!(
+            self.dxf_name.as_str(),
+            "AECC_PARCEL_SEGMENT_TABLE"
+                | "AECC_LEGEND_TABLE"
+                | "AECC_ALIGNMENT_TABLE"
+                | "AECC_PIPE_STRUCTURE_TABLE"
+                | "AECC_PRESSURE_PART_TABLE"
+        ) {
             return None;
         }
         let handles = self.decode().handles;
