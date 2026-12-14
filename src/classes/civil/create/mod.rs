@@ -41,6 +41,7 @@ mod profile_view;
 mod sample_lines;
 mod section_band;
 mod section_grade_break;
+mod section_labels;
 mod net_labels;
 mod net_labels_edit;
 mod surface_labels;
@@ -77,6 +78,7 @@ pub use depth_label_edit::{set_section_view_depth_label, remove_section_view_dep
 pub use section_band::{add_section_data_band_label_group, add_vertical_geometry_band_label_group};
 pub use section_grade_break::add_section_grade_break_label_group;
 pub use net_labels_edit::{remove_network_label, set_network_label, NetworkLabelUpdate};
+pub use section_labels::{add_section_corridor_point_group, add_section_minor_offset_label_group, add_section_offset_label_group, add_section_segment_label_group};
 pub use net_labels::{add_pipe_label, add_structure_label, add_spanning_pipe_label, add_pipe_profile_label};
 pub use surface_labels::{add_spot_elevation_label, add_surface_slope_label};
 pub use alignment::{add_curb_return, add_curb_return_with, add_curb_return_with_profile, CurbReturnProfile, CurbReturnCurve, add_alignment, add_alignment_with_curves, add_offset_alignment, add_offset_alignment_with_widenings, add_alignment_of_kind, add_alignment_with_best_fit_regression, add_design_speeds, add_station_equations, add_superelevation, set_alignment_elements, remove_alignment, remove_profile, CriticalStation, CriticalStationKind, SuperelevationCurve, AlignmentKind, BestFitRegression, VertexCurve, Widening};
