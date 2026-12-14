@@ -55,13 +55,18 @@ fn group_of(
 /// among the collector styles).
 fn style_named(doc: &CadDocument, name: &str) -> u64 {
     let mut hits: Vec<u64> = Vec::new();
-    for (h, o) in &doc.objects {
+    // Iterate the handle map in a deterministic order (a hash map's order
+    // must never reach an assertion or an output).
+    let mut objects: Vec<(u64, &ObjectType)> =
+        doc.objects.iter().map(|(h, o)| (h.value(), o)).collect();
+    objects.sort_by_key(|(h, _)| *h);
+    for (h, o) in objects {
         let ObjectType::Arch(a) = o else { continue };
         if a.dxf_name != "AECC_LABEL_COLLECTOR_STYLE" {
             continue;
         }
         if a.decode().strings.first().is_some_and(|s| s == name) {
-            hits.push(h.value());
+            hits.push(h);
         }
     }
     assert_eq!(hits.len(), 1, "exactly one collector style named {name}");
