@@ -116,7 +116,7 @@ fn mtext(v: &MText, u: &mut HandleUsage) -> Result<()> {
         column_data: _,
         extents_width: _,
         extents_height: _,
-    } = v.as_ref();
+    } = v;
     u.text(&v.value, "MText.value")?;
     Ok(())
 }
