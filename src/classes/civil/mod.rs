@@ -1040,7 +1040,9 @@ impl ArchEntityData {
     /// the application's `AeccDbSectionMinorOffsetLabeling`), by its
     /// fields; see [`SectionMinorOffsetLabelGroup`]. `None` for a form
     /// the crate does not read (see
-    /// [`Self::section_offset_label_group`]). The record's handle stream
+    /// [`Self::section_offset_label_group`], whose refusals this class
+    /// shares — except the captured drag override, which reads as the
+    /// label's `override_position`). The record's handle stream
     /// ends in one more reference than the other classes': the offset
     /// label group of the same view.
     pub fn section_minor_offset_label_group(&self) -> Option<SectionMinorOffsetLabelGroup> {
