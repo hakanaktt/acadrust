@@ -877,7 +877,11 @@ pub struct GeoData {
     pub civil_unknown_flag1: bool,
     pub civil_zero_point1: Vector2,
     pub civil_zero_point2: Vector2,
+    /// The civil north angle. Despite the name, drawings store it in
+    /// radians, the same value as [`Self::civil_north_angle_radians`]
+    /// (hakanaktt/acadrust#681); the name is kept for compatibility.
     pub civil_north_angle_degrees: f64,
+    /// The civil north angle in radians.
     pub civil_north_angle_radians: f64,
     /// DWG class-version-1 payload after the projection radius, kept as
     /// read (raw 64-bit words) so a save writes the record back whole.
