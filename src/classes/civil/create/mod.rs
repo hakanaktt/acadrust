@@ -62,7 +62,7 @@ mod support;
 mod templates;
 mod tin;
 mod grid;
-mod tin_build;
+mod engine;
 mod tin_fill;
 mod merge;
 mod paste;
@@ -160,6 +160,7 @@ pub use points::{add_cogo_point, add_cogo_points, cogo_points, create_cogo_point
 pub use label_style::{add_label_style, add_new_label_style, add_point_label_style, label_style, remove_label_style, set_label_style, LabelStyle, NewLabelKind};
 pub use support::ensure_civil;
 pub use user_properties::{add_point_choice_property, add_point_property, add_point_property_classification, point_properties, set_cogo_point_property};
+pub use engine::{set_surface_engine, GridNodes, Overlay, SurfaceEngine, Triangulation};
 pub use merge::{add_tin_surface_merged, MergeKeep};
 pub use paste::{add_tin_surface_composite, rebuild_surfaces_pasting, rebuild_tin_surface, set_tin_surface_definitions};
 pub use grid::{add_dem_grid_surface, dem_grid, add_empty_grid_surface, add_grid_volume_surface, add_tin_volume_surface, add_tin_volume_surface_bounded, VolumeBoundary};
