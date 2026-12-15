@@ -346,3 +346,69 @@ fn field_cell_text_survives_a_block_redraw_after_a_row_is_added() {
         Some("5")
     );
 }
+
+/// Each text as (x, y, rotation) and each line as [x0, y0, x1, y1].
+type Picture = (Vec<(f64, f64, f64)>, Vec<[f64; 4]>);
+
+fn table_picture(doc: &CadDocument, table: Handle) -> Picture {
+    let EntityType::Table(table) = doc.get_entity(table).unwrap() else {
+        panic!("expected table");
+    };
+    let mut texts = Vec::new();
+    let mut lines = Vec::new();
+    for handle in &doc
+        .block_records
+        .get(&table.block_name)
+        .unwrap()
+        .entity_handles
+    {
+        match doc.get_entity(*handle) {
+            Some(EntityType::MText(text)) => texts.push((
+                text.insertion_point.x,
+                text.insertion_point.y,
+                text.rotation,
+            )),
+            Some(EntityType::Line(line)) => {
+                lines.push([line.start.x, line.start.y, line.end.x, line.end.y])
+            }
+            _ => {}
+        }
+    }
+    (texts, lines)
+}
+
+#[test]
+fn table_block_is_turned_to_the_table_direction() {
+    let picture = |direction: Vector3| {
+        let mut doc = CadDocument::new();
+        let mut table = Table::new(Vector3::new(40.0, 0.0, 0.0), 2, 2);
+        table.horizontal_direction = direction;
+        for (row, column) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+            table.set_cell_text(row, column, &format!("{row}{column}"));
+        }
+        let handle = doc.add_entity(EntityType::Table(Box::new(table))).unwrap();
+        assert!(doc.refresh_table_block(handle));
+        assert!(!doc.refresh_table_block(handle));
+        table_picture(&doc, handle)
+    };
+    let (flat_texts, flat_lines) = picture(Vector3::UNIT_X);
+    let (texts, lines) = picture(Vector3::new(0.0, 1.0, 0.0));
+
+    // The block is drawn at the insertion point with no rotation, so it holds
+    // the table turned a quarter round its origin: (x, y) becomes (-y, x).
+    let close = |a: f64, b: f64| (a - b).abs() < 1e-9;
+    assert_eq!(texts.len(), flat_texts.len());
+    for ((x, y, rotation), (fx, fy, frotation)) in texts.iter().zip(&flat_texts) {
+        assert!(close(*frotation, 0.0));
+        assert!(close(*x, -fy) && close(*y, *fx), "{x},{y} from {fx},{fy}");
+        assert!(close(*rotation, std::f64::consts::FRAC_PI_2), "{rotation}");
+    }
+    assert_eq!(lines.len(), flat_lines.len());
+    for (line, flat) in lines.iter().zip(&flat_lines) {
+        let turned = [-flat[1], flat[0], -flat[3], flat[2]];
+        assert!(
+            line.iter().zip(turned).all(|(a, b)| close(*a, b)),
+            "{line:?} from {flat:?}"
+        );
+    }
+}
