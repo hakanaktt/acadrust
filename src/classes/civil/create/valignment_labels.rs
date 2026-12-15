@@ -212,10 +212,184 @@ fn arch_of(doc: &CadDocument, handle: Handle) -> Option<String> {
     }
 }
 
+/// A standalone profile grade-break (PVI) label group, by its fields.
+///
+/// The corpus's PVI label groups (`AECC_VALIGNMENT_PVI_LABEL_GROUP`) are
+/// keyed-label-grammar records that, unlike the curve groups, carry
+/// their labels keyed: one grade-in and one grade-out label per
+/// grade-break pair. Their keys' meaning is not decoded — the values
+/// ride the record verbatim.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct PviLabelGroup {
+    /// The record's keyed labels (one grade-in and one grade-out label
+    /// in the captured form).
+    pub labels: Vec<crate::classes::civil::labels::LabelGroupLabel>,
+    /// The settings' reference keys (the captured form's `0x0F00B414`).
+    pub keys: Vec<(u32, crate::classes::civil::KeyValue)>,
+    /// The settings' two words (`69, 1` in the captured form).
+    pub words: (u32, u32),
+    /// The settings' four doubles: the default dimension anchor value,
+    /// the weeding, and the two stagger line heights (`0.125, 100, 1/12,
+    /// 1/6` in the captured form).
+    pub doubles: [f64; 4],
+    /// The label stagger (0 none, 1 both sides, 2 right, 3 left).
+    pub stagger: u32,
+    /// The class's own run (see [`LabelGroupRecord`]); created groups get
+    /// [`default_pvi_class_run`], the pfgrade captures' recorded run.
+    pub class_run: ClassRun,
+}
+
+/// The class run the created PVI groups get: the pfgrade captures'
+/// recorded 61-bit form (identical in every captured PVI record; the
+/// application recomputes the run's cached values on edit).
+pub fn default_pvi_class_run() -> ClassRun {
+    ClassRun {
+        bytes: vec![0xf4, 0xa8, 0x2a, 0x00, 0x00, 0x05, 0xf0, 0x20],
+        bits: 61,
+    }
+}
+
+impl PviLabelGroup {
+    /// The captured create form: the pfgrade stages' created groups'
+    /// settings (the label-set key `0x0F00B414`, words `69, 1`, doubles
+    /// `0.125, 100, 1/12, 1/6`, no stagger), the pair's two keyed labels
+    /// — grade-in `0x100FC32=0, 0x100FC33=2, 0x1A00FF1A=0` and grade-out
+    /// `0x100FC32=7, 0x100FC33=0, 0x1A00FF1A=0`, each label's keys in
+    /// the captured storage order and its three ids ascending — and the
+    /// captures' recorded class run.
+    #[must_use]
+    pub fn new() -> Self {
+        let label = |keys: Vec<(u32, crate::classes::civil::KeyValue)>| crate::classes::civil::labels::LabelGroupLabel {
+            node: crate::classes::civil::labels::LabelNode {
+                keys,
+                head: (0, 1, 8195),
+                ids: vec![0x100FC32, 0x100FC33, 0x1A00FF1A],
+                nested: Vec::new(),
+            },
+            overrides: Vec::new(),
+        };
+        Self {
+            labels: vec![
+                label(vec![
+                    (0x100FC33, crate::classes::civil::KeyValue::Long(2)),
+                    (0x1A00FF1A, crate::classes::civil::KeyValue::Byte(0)),
+                    (0x100FC32, crate::classes::civil::KeyValue::Long(0)),
+                ]),
+                label(vec![
+                    (0x1A00FF1A, crate::classes::civil::KeyValue::Byte(0)),
+                    (0x100FC33, crate::classes::civil::KeyValue::Long(0)),
+                    (0x100FC32, crate::classes::civil::KeyValue::Long(7)),
+                ]),
+            ],
+            keys: vec![(0x0F00_B414, crate::classes::civil::KeyValue::None)],
+            words: (69, 1),
+            doubles: [0.125, 100.0, 1.0 / 12.0, 1.0 / 6.0],
+            stagger: 0,
+            class_run: default_pvi_class_run(),
+        }
+    }
+
+    /// The group's record, ready to encode.
+    fn record(&self) -> LabelGroupRecord {
+        LabelGroupRecord {
+            tag: 0b01_0010,
+            tag_bits: None,
+            guid: [0; 16],
+            word: 0x00FF_FFFF,
+            bits: 0b010,
+            class_word: 0x1002_5F04,
+            labels: self.labels.clone(),
+            settings: crate::classes::civil::labels::LabelGroupSettings {
+                keys: self.keys.clone(),
+                words: self.words,
+                doubles: self.doubles,
+                stagger: self.stagger,
+            },
+            residual: self.class_run.bytes.clone(),
+            residual_bits: self.class_run.bits,
+            close: false,
+        }
+    }
+}
+
+impl Default for PviLabelGroup {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Writes a standalone profile grade-break label group for `profile`,
+/// labeled with `style`, in `view`, on `layer` (the drawing's default
+/// when `None`). The record is [`PviLabelGroup`]; the references are the
+/// pfgrade captures' (the `userclicks5` stages): soft 0, soft 0, the
+/// profile (soft), the style (hard), then per label the view (soft) and
+/// the profile (hard), then the view (soft) again.
+///
+/// Refuses an unknown layer, a profile that is not an `AECC_PROFILE`, a
+/// style that is not an `AECC_LABEL_COLLECTOR_STYLE`, a view that is not
+/// a civil record and a class run wider than its bytes.
+pub fn add_valignment_pvi_label_group(
+    doc: &mut CadDocument,
+    profile: Handle,
+    style: Handle,
+    view: Handle,
+    layer: Option<&str>,
+    group: &PviLabelGroup,
+) -> Result<Handle, DxfError> {
+    let is_profile = arch_of(doc, profile).is_some_and(|name| crate::classes::civil::kind_of(&name) == Some(crate::classes::civil::CivilKind::Profile));
+    if !is_profile {
+        return Err(invalid("the PVI label group's profile is not an AECC_PROFILE"));
+    }
+    if !super::label_group_edit::is_collector(doc, style.value()) {
+        return Err(invalid("the PVI label group's style is not an AECC_LABEL_COLLECTOR_STYLE"));
+    }
+    if !(arch_of(doc, view).is_some() || object(doc, view).is_some()) {
+        return Err(invalid("the PVI label group's view is not a civil record"));
+    }
+    let layer = layer.unwrap_or("0");
+    let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
+    if group.class_run.bits > group.class_run.bytes.len() * 8 {
+        return Err(invalid("the class run's bit count exceeds its bytes"));
+    }
+    let owner = doc.header.model_space_block_handle;
+    let handle = doc.allocate_handle();
+    let common = EntityCommon {
+        handle,
+        owner_handle: owner,
+        layer: layer.into(),
+        layer_handle: Some(layer_handle),
+        ..EntityCommon::default()
+    };
+    let mut refs = vec![soft_pointer(0), soft_pointer(0), soft_pointer(profile.value()), hard_pointer(style.value())];
+    for _ in 0..group.labels.len() {
+        refs.push(soft_pointer(view.value()));
+        refs.push(hard_pointer(profile.value()));
+    }
+    refs.push(soft_pointer(view.value()));
+    let strings = vec![
+        "AeccImpVAlignmentPVILabeling".to_string(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+    ];
+    let record = group.record();
+    put_entity(
+        doc,
+        "AECC_VALIGNMENT_PVI_LABEL_GROUP",
+        common,
+        |w| crate::classes::civil::labels::write_record(w, &record),
+        Body { refs, strings },
+    )?;
+    Ok(handle)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::classes::civil::{add_profile, add_profile_view, ensure_civil};
+    use crate::entities::{EntityType, ExtendedEntityData};
     use crate::io::dwg::{DwgReader, DwgWriter};
     use crate::types::{DxfVersion, Vector2};
 
@@ -318,5 +492,98 @@ mod tests {
         let mut long = CurveLabelGroup::new(CurveKind::Crest);
         long.class_run.bits = long.class_run.bytes.len() * 8 + 1;
         add_valignment_curve_label_group(&mut doc, prof, style, view, None, &long).unwrap_err();
+    }
+
+    /// The pfgrade captures (the `userclicks5` stages, gated by
+    /// `PFGRADE_CAP_DIR`): every stage's PVI records decode and re-encode
+    /// bit for bit, the created groups equal the application's P1 creates
+    /// record for record, reference for reference and text for text, and
+    /// the base group keeps its P0 form in the created file — the
+    /// application's own P1 save reorders the base group's label keys
+    /// (the same keys and values, the record's bit count unchanged):
+    /// the named per-save normalization the writers do not reproduce.
+    #[test]
+    fn the_pfgrade_stages_create_like_the_application() {
+        let Some(dir) = std::env::var_os("PFGRADE_CAP_DIR").map(std::path::PathBuf::from) else { return };
+        let open = |name: &str| DwgReader::from_file(dir.join(name)).unwrap().read().unwrap();
+        // (1) the lossless reader: every stage's records (P4 holds none).
+        for (name, count) in
+            [("P0_pfgrade_0.dwg", 1), ("P1_pfgrade_1.dwg", 4), ("P2_pfgrade_2.dwg", 4), ("P3_pfgrade_3.dwg", 3)]
+        {
+            let doc = open(name);
+            let mut n = 0;
+            for e in doc.entities() {
+                let EntityType::Extended(x) = e else { continue };
+                let ExtendedEntityData::Arch(a) = &x.data else { continue };
+                if a.dxf_name != "AECC_VALIGNMENT_PVI_LABEL_GROUP" {
+                    continue;
+                }
+                let (record, start, end) = a.label_group_record_at().unwrap();
+                let out = record.encoded();
+                let raw = a.raw_dwg_data.as_deref().unwrap_or(&[]);
+                for i in 0..(end - start) {
+                    assert_eq!(
+                        (out[i / 8] >> (7 - (i % 8))) & 1,
+                        (raw[(start + i) / 8] >> (7 - ((start + i) % 8))) & 1,
+                        "{name}: the record re-encodes bit for bit"
+                    );
+                }
+                n += 1;
+            }
+            assert_eq!(n, count, "{name}: the stage's PVI record count");
+        }
+        // (2) the create: P0 plus the three captured creates equals P1's
+        // three new groups (the captures' handles: the profile 0x1DED,
+        // the collector styles 0x6F0/0x14FC, the views 0x1F84/0x1DDF).
+        let mut doc = open("P0_pfgrade_0.dwg");
+        let p1 = open("P1_pfgrade_1.dwg");
+        let group = PviLabelGroup::new();
+        let created: Vec<Handle> = [
+            (0x14FC_u64, 0x1F84_u64),
+            (0x6F0, 0x1DDF),
+            (0x14FC, 0x1DDF),
+        ]
+        .iter()
+        .map(|(style, view)| add_valignment_pvi_label_group(&mut doc, Handle::new(0x1DED), Handle::new(*style), Handle::new(*view), None, &group).unwrap())
+        .collect();
+        for (created, want) in created.iter().zip([0x2982_u64, 0x2983, 0x2984]) {
+            let got = entity(&doc, *created);
+            let want_entity = entity(&p1, Handle::new(want));
+            assert_eq!(
+                got.label_group_record_at().unwrap().0,
+                want_entity.label_group_record_at().unwrap().0,
+                "{want:#x}: the created record"
+            );
+            assert_eq!(got.typed_handles(), want_entity.typed_handles(), "{want:#x}: the created references");
+            assert_eq!(got.decode().strings, want_entity.decode().strings, "{want:#x}: the created texts");
+        }
+        // (3) the base group keeps its P0 form.
+        assert_eq!(
+            entity(&doc, Handle::new(0x295B)).label_group_record_at().unwrap().0,
+            entity(&open("P0_pfgrade_0.dwg"), Handle::new(0x295B)).label_group_record_at().unwrap().0,
+            "the base group keeps its P0 form"
+        );
+        // (4) the refusals: a style that is not a collector style (the
+        // profile — an entity, not a style object), a profile that is
+        // not a profile, an unknown layer and a class run wider than
+        // its bytes.
+        assert!(matches!(
+            add_valignment_pvi_label_group(&mut doc, Handle::new(0x1DED), Handle::new(0x1DED), Handle::new(0x1F84), None, &group),
+            Err(_)
+        ));
+        assert!(matches!(
+            add_valignment_pvi_label_group(&mut doc, Handle::new(0x295B), Handle::new(0x6F0), Handle::new(0x1F84), None, &group),
+            Err(_)
+        ));
+        assert!(matches!(
+            add_valignment_pvi_label_group(&mut doc, Handle::new(0x1DED), Handle::new(0x6F0), Handle::new(0x1F84), Some("NO-SUCH"), &group),
+            Err(_)
+        ));
+        let mut wide = PviLabelGroup::new();
+        wide.class_run.bits = wide.class_run.bytes.len() * 8 + 1;
+        assert!(matches!(
+            add_valignment_pvi_label_group(&mut doc, Handle::new(0x1DED), Handle::new(0x6F0), Handle::new(0x1F84), None, &wide),
+            Err(_)
+        ));
     }
 }

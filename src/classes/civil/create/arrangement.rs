@@ -683,8 +683,11 @@ pub(super) fn build(members: &[Input]) -> Result<Arrangement, &'static str> {
                 if let Some(last) = vertices.last_mut() {
                     last.bulge = g.map(|g| part_bulge(g, 0.0, ends[0]));
                 }
+                // A lot line through an earlier node marks it 0x800000; a
+                // feature line through a crossing two others made does not
+                // (measured: (1015, 210) on three lines).
                 for (k, (t, node)) in add.into_iter().enumerate() {
-                    vertices.push(V { node, bulge: g.map(|g| part_bulge(g, t, ends[k + 1])), inserted: true, shared: node < old_nodes });
+                    vertices.push(V { node, bulge: g.map(|g| part_bulge(g, t, ends[k + 1])), inserted: true, shared: m.lot_line && node < old_nodes });
                 }
             }
         }
