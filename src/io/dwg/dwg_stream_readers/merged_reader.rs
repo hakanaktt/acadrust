@@ -624,12 +624,49 @@ impl DwgMergedReader {
         }
     }
 
+    /// [`Self::read_handle_reference`] with the form the record's bytes used
+    /// (see [`crate::io::dwg::dwg_reference_type::HandleRefForm`]).
+    pub fn read_handle_reference_formed(
+        &mut self,
+        ref_handle: u64,
+    ) -> (
+        u64,
+        crate::io::dwg::dwg_reference_type::DwgReferenceType,
+        Option<crate::io::dwg::dwg_reference_type::HandleRefForm>,
+    ) {
+        match &mut self.handle {
+            Some(handle_reader) => {
+                let mut ref_type = crate::io::dwg::dwg_reference_type::DwgReferenceType::Undefined;
+                let (h, form) =
+                    handle_reader.read_handle_reference_formed(ref_handle, &mut ref_type);
+                (h, ref_type, form)
+            }
+            None => {
+                let mut ref_type = crate::io::dwg::dwg_reference_type::DwgReferenceType::Undefined;
+                let (h, form) = self.main.read_handle_reference_formed(ref_handle, &mut ref_type);
+                (h, ref_type, form)
+            }
+        }
+    }
+
     /// Read a handle reference using the current object's handle as the base
     /// and return both the resolved handle and its ownership/pointer kind.
     pub fn read_typed_handle(
         &mut self,
     ) -> (u64, crate::io::dwg::dwg_reference_type::DwgReferenceType) {
         self.read_handle_reference(self.ref_handle)
+    }
+
+    /// [`Self::read_typed_handle`] with the form the record's bytes used
+    /// (see [`crate::io::dwg::dwg_reference_type::HandleRefForm`]).
+    pub fn read_typed_handle_formed(
+        &mut self,
+    ) -> (
+        u64,
+        crate::io::dwg::dwg_reference_type::DwgReferenceType,
+        Option<crate::io::dwg::dwg_reference_type::HandleRefForm>,
+    ) {
+        self.read_handle_reference_formed(self.ref_handle)
     }
 
     // ════════════════════════════════════════════════════════════════════════
