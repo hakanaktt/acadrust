@@ -315,7 +315,7 @@ fn bits_that_do_not_fit_the_file_layout_are_kept_as_read() {
                 ..
             } = data
             else {
-                unreachable!();
+                panic!("expected DgnLineStyleData::Definition");
             };
             assert_eq!((version, style_number), (1, 7), "{dxf_version:?}");
             assert_eq!(component_uid, [0; 16], "{dxf_version:?}");

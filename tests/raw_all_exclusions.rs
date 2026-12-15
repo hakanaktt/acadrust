@@ -109,7 +109,7 @@ fn exclusions_force_serialization_in_serial_and_parallel_writers() {
             match entity {
                 EntityType::Line(line) => line.end.x = 9.,
                 EntityType::Helix(helix) => helix.radius = 7.,
-                _ => unreachable!(),
+                _ => panic!("the entity is a line or a helix"),
             }
             entity.common_mut().raw_record = raw;
         }

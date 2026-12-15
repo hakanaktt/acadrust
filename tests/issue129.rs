@@ -394,7 +394,7 @@ fn supplied_issue129_samples_keep_modeler_entities() {
                 "NECI94GE.dwg" => 5,
                 "NEFE73210.dwg" => 14,
                 "NEFE74215.dwg" => 15,
-                _ => unreachable!(),
+                _ => panic!("unexpected file {name}"),
             };
             let solids = document
                 .entities()

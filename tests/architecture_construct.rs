@@ -725,7 +725,7 @@ fn constructed_entities_survive_dwg_serialization_without_fixture_state() {
             ),
             "AEC_DOOR" => (558, Vector3::ZERO, Vector3::UNIT_X),
             "AEC_WINDOW" => (559, Vector3::ZERO, Vector3::UNIT_X),
-            _ => unreachable!(),
+            _ => panic!("unexpected class {class_name}"),
         };
         assert_native_entity_prefix_and_self_reference(
             &document, class_name, schema, location, direction,
@@ -754,7 +754,7 @@ fn constructed_entities_survive_dwg_serialization_without_fixture_state() {
                     acadrust::classes::arch::window_size(&data).expect("native window fields");
                 assert_eq!((size.width, size.height), (1800.0, 2400.0));
             }
-            _ => unreachable!(),
+            _ => panic!("unexpected class {class_name}"),
         }
     }
 }

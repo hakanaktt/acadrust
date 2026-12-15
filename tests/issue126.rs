@@ -60,7 +60,7 @@ fn dimension_writes_all_common_entity_properties_and_insertion_point() {
         .find(|entity| matches!(entity, EntityType::Dimension(_)))
         .unwrap()
     else {
-        unreachable!()
+        panic!("expected EntityType::Dimension")
     };
     assert!(dimension.base().common.invisible);
     assert_eq!(dimension.base().common.linetype, "DASHED");

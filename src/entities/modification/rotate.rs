@@ -206,7 +206,7 @@ mod tests {
         let mut entity = EntityType::Light(Box::new(light));
         entity.rotate(Vector3::new(2.0, 2.0, 0.0), FRAC_PI_2);
         let EntityType::Light(light) = entity else {
-            unreachable!()
+            panic!("expected EntityType::Light")
         };
         assert_vector(light.position, Vector3::new(2.0, 3.0, 1.0));
         assert_vector(light.target, Vector3::new(2.0, 4.0, 1.0));
@@ -228,7 +228,7 @@ mod tests {
         let mut entity = EntityType::SectionSymbol(section);
         entity.rotate(Vector3::ZERO, FRAC_PI_2);
         let EntityType::SectionSymbol(section) = entity else {
-            unreachable!()
+            panic!("expected EntityType::SectionSymbol")
         };
         assert_vector(section.points[0].point, Vector3::new(0.0, 2.0, 0.0));
         assert_vector(section.points[0].label_offset, -Vector3::UNIT_X);
@@ -244,7 +244,7 @@ mod tests {
         let mut entity = EntityType::ViewBorder(border);
         entity.rotate(Vector3::ZERO, FRAC_PI_2);
         let EntityType::ViewBorder(border) = entity else {
-            unreachable!()
+            panic!("expected EntityType::ViewBorder")
         };
         assert_vector(
             Vector3::new(border.center[0], border.center[1], 0.0),
@@ -284,7 +284,7 @@ mod tests {
             FRAC_PI_2,
         );
         let EntityType::MText(mtext) = entity else {
-            unreachable!()
+            panic!("expected EntityType::MText")
         };
         assert_vector(mtext.normal, Vector3::new(0.0, -1.0, 0.0));
         assert_vector(
@@ -302,7 +302,7 @@ mod tests {
         ));
         line.rotate_by_points(Vector3::ZERO, Vector3::UNIT_X, Vector3::UNIT_Y);
         let EntityType::Line(line) = line else {
-            unreachable!()
+            panic!("expected EntityType::Line")
         };
         assert_vector(line.start, Vector3::new(0.0, 1.0, 0.0));
         assert_vector(line.end, Vector3::new(0.0, 2.0, 0.0));
@@ -321,7 +321,7 @@ mod tests {
             Vector3::UNIT_Z,
         );
         let EntityType::Line(line) = line else {
-            unreachable!()
+            panic!("expected EntityType::Line")
         };
         assert_vector(line.start, Vector3::new(0.0, 0.0, 1.0));
         assert_vector(line.end, Vector3::new(0.0, 0.0, 2.0));
@@ -335,7 +335,7 @@ mod tests {
         ));
         line.rotate_about_line(Vector3::ZERO, Vector3::UNIT_X, FRAC_PI_2);
         let EntityType::Line(line) = line else {
-            unreachable!()
+            panic!("expected EntityType::Line")
         };
         assert_vector(line.start, Vector3::new(0.0, 0.0, 1.0));
         assert_vector(line.end, Vector3::new(0.0, 0.0, 2.0));
@@ -354,7 +354,7 @@ mod tests {
             FRAC_PI_2,
         );
         let EntityType::Line(line) = line else {
-            unreachable!()
+            panic!("expected EntityType::Line")
         };
         assert_vector(line.start, Vector3::new(0.0, 0.0, 1.0));
 
@@ -370,7 +370,7 @@ mod tests {
             FRAC_PI_2,
         );
         let EntityType::Line(line) = line else {
-            unreachable!()
+            panic!("expected EntityType::Line")
         };
         assert_vector(line.start, Vector3::new(0.0, 1.0, 0.0));
     }

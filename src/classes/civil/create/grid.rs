@@ -282,6 +282,7 @@ pub fn add_tin_volume_surface_bounded(doc: &mut CadDocument, props: &SurfaceProp
     }
     let mut outlines = Vec::with_capacity(limits.len());
     for d in with_source_geometry(doc, &limits)? {
+        #[expect(clippy::unreachable, reason = "`with_source_geometry` keeps each boundary a boundary")]
         let TinOperation::Boundary { boundary_type, lines, .. } = d.operation else { unreachable!("a boundary stays a boundary") };
         let mut rings = Vec::with_capacity(lines.polylines.len());
         for mut ring in lines.polylines {

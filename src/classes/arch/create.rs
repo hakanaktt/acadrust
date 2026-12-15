@@ -276,6 +276,7 @@ fn construct(
             "AEC_WINDOW_STYLES",
             548,
         ),
+        #[expect(clippy::unreachable, reason = "`construct` is called for walls, doors and windows only")]
         _ => unreachable!(),
     };
     let mut cleanup = Handle::NULL;
@@ -326,6 +327,7 @@ fn construct(
         ArchKind::Wall => ("AEC_WALL", "AecDbWall", 569),
         ArchKind::Door => ("AEC_DOOR", "AecDbDoor", 558),
         ArchKind::Window => ("AEC_WINDOW", "AecDbWindow", 559),
+        #[expect(clippy::unreachable, reason = "`construct` is called for walls, doors and windows only")]
         _ => unreachable!(),
     };
     let type_code = register_class(&mut document, name, cpp, true)?;
@@ -358,6 +360,7 @@ fn construct(
         match kind {
             ArchKind::Wall => wall_body(w, width, height, length, style, cleanup),
             ArchKind::Door | ArchKind::Window => opening_body(w, kind, width, height, style),
+            #[expect(clippy::unreachable, reason = "`construct` is called for walls, doors and windows only")]
             _ => unreachable!(),
         }
         entity_tail(w, kind, common.handle);

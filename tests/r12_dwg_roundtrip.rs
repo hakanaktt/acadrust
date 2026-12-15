@@ -239,7 +239,7 @@ fn ac1009_preserves_custom_layer_names() {
         .find(|entity| matches!(entity, EntityType::Line(_)))
         .unwrap()
     else {
-        unreachable!()
+        panic!("expected EntityType::Line")
     };
     assert_eq!(line.common.layer, "CUT");
 }
@@ -262,7 +262,7 @@ fn ac1009_decodes_legacy_entity_string_escapes() {
         .find(|entity| matches!(entity, EntityType::Text(_)))
         .expect("missing text")
     else {
-        unreachable!();
+        panic!("expected EntityType::Text");
     };
     assert_eq!(text.value, "中文 件号");
 }

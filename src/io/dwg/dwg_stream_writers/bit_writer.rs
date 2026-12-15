@@ -259,6 +259,7 @@ impl DwgBitWriter {
                 self.last_byte = (value & 0x01) << 7;
                 self.bit_shift = 1;
             }
+            #[expect(clippy::unreachable, reason = "a bit shift within a byte is 0 to 7")]
             _ => unreachable!(),
         }
     }

@@ -224,6 +224,7 @@ fn clone_metadata(
             }
         }
         ObjectType::DictionaryVariable(value) => value.owner_handle = owner,
+        #[expect(clippy::unreachable, reason = "the object types are checked at the top of `clone_metadata`")]
         _ => unreachable!(),
     }
     if let Some(child) = extension {

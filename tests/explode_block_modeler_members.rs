@@ -102,7 +102,7 @@ fn a_body_in_a_block_stays_a_body() {
     assert_eq!(kinds(&parts), ["BODY"]);
     match &parts[0] {
         EntityType::Body(body) => assert_placed(body.acis_data.geometry_centre()),
-        _ => unreachable!(),
+        _ => panic!("the member explodes to a body"),
     }
 }
 
@@ -125,7 +125,7 @@ fn an_exploded_surface_does_not_name_its_member_history() {
     assert_eq!(kinds(&parts), ["SURFACE"]);
     match &parts[0] {
         EntityType::Surface(surface) => assert_eq!(surface.history_handle, None),
-        _ => unreachable!(),
+        _ => panic!("the member explodes to a surface"),
     }
 }
 

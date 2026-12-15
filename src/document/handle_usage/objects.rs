@@ -1239,7 +1239,7 @@ mod slot_tests {
                     90,
                     XRecordValue::Handle(Handle::new(HIGH)),
                 )),
-                _ => unreachable!(),
+                _ => panic!("no case {case}"),
             }
             let mut u = HandleUsage::new();
             assert!(visit(v.handle, &ObjectType::XRecord(v), &mut u).is_err());

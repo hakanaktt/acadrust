@@ -823,6 +823,7 @@ impl<'a> DwgObjectWriter<'a> {
                             DataTableCellType::HardPointerId => self
                                 .writer
                                 .write_handle(DwgReferenceType::HardPointer, row.handle.value()),
+                            #[expect(clippy::unreachable, reason = "the object writer validated the DATATABLE cell types")]
                             _ => unreachable!("DATATABLE validated by object writer"),
                         }
                     }

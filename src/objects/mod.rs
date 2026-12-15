@@ -956,7 +956,7 @@ mod tests {
             ..
         } = edited
         else {
-            unreachable!()
+            panic!("expected ObjectType::Unknown")
         };
         assert_eq!(type_name, "EDITED_OBJECT");
         assert_eq!(raw_dxf_codes, Some(vec![(1, "source".into())]));

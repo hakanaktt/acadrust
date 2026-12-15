@@ -508,6 +508,7 @@ pub(crate) fn store_visual_style_roundtrip(document: &mut crate::document::CadDo
                             code: 1,
                             value: XRecordValue::String(v.clone()),
                         },
+                        #[expect(clippy::unreachable, reason = "colors are matched in the outer arm above")]
                         VisualStylePropertyValue::Color(_) => unreachable!(),
                     });
                 }
