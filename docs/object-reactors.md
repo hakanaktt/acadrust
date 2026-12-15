@@ -70,10 +70,11 @@ if let Some(record) = document.xrecord(layer_handle, "MY_APP_DATA") {
 }
 ```
 
-Read `xrecord` for a shared borrow and `xrecord_mut` for an exclusive one. There
-is no setter that creates an extension dictionary; create the `Dictionary`
-object, set the owner's `xdictionary_handle`, and store the dictionary in the
-document.
+Read `xrecord` for a shared borrow and `xrecord_mut` for an exclusive one.
+`ensure_extension_dictionary(owner)` returns the owner's extension dictionary,
+creating an owned one and attaching it when there is none, and
+`ensure_xrecord(owner, key)` does the same for a named XRecord in it; both
+return the handle.
 
 See [Reservation field manifest](handle-reservation-fields.md) for the field
 slots of each struct that carries a reactor or extension-dictionary handle.
