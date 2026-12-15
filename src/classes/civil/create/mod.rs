@@ -13,6 +13,8 @@ mod bands;
 mod assoc;
 mod corridor;
 mod corridor_feature_lines;
+mod catchment;
+mod catchment_label_edit;
 mod default_styles;
 mod grading;
 mod grading_entity;
@@ -41,8 +43,11 @@ mod profile_view;
 mod sample_lines;
 mod section_band;
 mod section_grade_break;
+mod section_labels;
+mod section_label_edit;
 mod net_labels;
 mod net_labels_edit;
+mod surface_labels;
 mod section_view;
 mod section_view_labels;
 mod segment_tables;
@@ -70,13 +75,26 @@ mod valignment_station_labels;
 mod valignment_label_group_edit;
 mod plan_prod_label_group_edit;
 mod depth_label_edit;
+mod single_label_edit;
+
+pub use single_label_edit::{
+    add_station_offset_label, add_alignment_single_label, set_station_offset_label, set_alignment_single_label,
+    remove_station_offset_label, remove_alignment_single_label, StationOffsetLabelCreate, StationOffsetLabelUpdate,
+    AlignmentSingleLabelCreate, AlignmentSingleLabelUpdate, AlignmentSingleLabelKind,
+};
 
 pub use assembly::{add_assembly, add_pkt_subassembly, add_pkt_subassembly_on, name_counter, set_name_counter, set_subassembly_cells, PktSource, SubassemblyUpdate, SURFACE_NAMES};
 pub use depth_label_edit::{set_section_view_depth_label, remove_section_view_depth_label, SectionViewDepthLabelUpdate};
 pub use section_band::{add_section_data_band_label_group, add_vertical_geometry_band_label_group};
 pub use section_grade_break::add_section_grade_break_label_group;
 pub use net_labels_edit::{remove_network_label, set_network_label, NetworkLabelUpdate};
+pub use section_labels::{add_section_corridor_point_group, add_section_minor_offset_label_group, add_section_offset_label_group, add_section_segment_label_group};
+pub use section_label_edit::{remove_section_label, remove_section_label_group, set_section_label_override, SectionLabelGroupKind};
 pub use net_labels::{add_pipe_label, add_structure_label, add_spanning_pipe_label, add_pipe_profile_label};
+pub use surface_labels::{
+    add_spot_elevation_label, add_surface_slope_label, remove_spot_elevation_label, remove_surface_slope_label,
+    set_spot_elevation_label_position, set_surface_slope_label_position,
+};
 pub use alignment::{add_curb_return, add_curb_return_with, add_curb_return_with_profile, CurbReturnProfile, CurbReturnCurve, add_alignment, add_alignment_with_curves, add_offset_alignment, add_offset_alignment_with_widenings, add_alignment_of_kind, add_alignment_with_best_fit_regression, add_design_speeds, add_station_equations, add_superelevation, set_alignment_elements, remove_alignment, remove_profile, CriticalStation, CriticalStationKind, SuperelevationCurve, AlignmentKind, BestFitRegression, VertexCurve, Widening};
 pub use alignment_labels::{add_alignment_label_group, set_alignment_label_group, remove_alignment_label_group, add_alignment_element_label, AlignmentGroupLabel, AlignmentLabelGroup, AlignmentLabelGroupKind, AlignmentLabelGroupUpdate, AlignmentElementLabelGroup, AlignmentElementLabelKind, AlignmentElementLabelCarried, AlignmentUpdateLabel, LabelKeyValue, LabelOverrideProperty, LabelOverrideValue};
 pub use valignment_labels::{add_valignment_curve_label_group, CurveKind, CurveLabelGroup, ClassRun, default_class_run};
@@ -91,6 +109,8 @@ pub use valignment_station_labels::{add_valignment_station_label_group, StationL
 pub use valignment_label_group_edit::{set_valignment_label_group, remove_valignment_label_group, ValignmentLabelGroupKind, ValignmentLabelGroupUpdate};
 pub use label_group_edit::{set_band_section_label_group, remove_band_section_label_group, BandSectionLabelGroupKind, BandSectionLabelGroupUpdate, LabelGroupSettingsEdit};
 pub use plan_prod_label_group_edit::{set_plan_prod_label_group_drag, remove_plan_prod_label_group, PlanProdLabelGroupKind, PlanProdLabelDrag};
+pub use catchment::set_catchment_name;
+pub use catchment_label_edit::remove_catchment_area_label;
 pub use corridor::{add_corridor, add_corridor_with, set_corridor_region_targets, set_corridor_region_stations};
 
 pub use intersection::{add_intersection, add_intersection_with, add_intersection_with_curb_returns, IntersectionOffsets, CURB_RETURN_MARGIN, add_intersection_with_curb_return_profiles, CurbReturnProfiles};
@@ -102,7 +122,7 @@ pub use groups::{add_point_group, add_point_group_query, set_point_group, set_po
 pub use grading::{add_grading_criteria_set, add_grading_group_named, add_grading_group_tree, add_grading_group_with_members, STANDARD_CRITERIA_SET};
 pub use grading_entity::{add_grading_minimal, add_grading_pool_head, GradingSkeleton};
 pub use profile::{add_profile, add_profile_entities, add_profile_with_curves, add_static_profile, set_profile_pvis, add_surface_profile, add_surface_profile_with_chain, ProfileEntity, VerticalCurve, add_offset_profile};
-pub use profile_view::{add_profile_view, add_profile_view_with_bands, add_profile_view_with_range, add_profile_view_style, add_profile_view_with_style, add_profile_view_style_with, set_profile_view_band, set_profile_view_name, ProfileViewBandUpdate};
+pub use profile_view::{add_profile_view, add_profile_view_with_bands, add_profile_view_with_range, add_profile_view_style, add_profile_view_with_style, add_profile_view_style_with, set_profile_view_band, set_profile_view_name, set_profile_view_style, set_profile_view_style_vertical_exaggeration, ProfileViewBandUpdate};
 pub use bands::{BandKind, BandStagger, ProfileViewBand};
 pub use sample_lines::{add_sample_line, add_sample_line_through, add_sample_line_group, add_sections, set_sample_line_stations, SampleLineUpdate};
 pub use parcel_segment_label::{add_parcel_area_label, add_parcel_segment_label};
@@ -119,7 +139,7 @@ pub use section_view_labels::{add_offset_elevation_label, add_section_view_depth
 pub use segment_tables::add_segment_table;
 pub use right_of_way::{add_right_of_way, RightOfWay, RowCleanup};
 pub use parcel_style::{add_new_parcel_style, parcel_style_settings, set_parcel_style_settings, marker_style_settings, set_marker_style_settings, add_new_marker_style, MarkerShape, MarkerStyleSettings, ParcelStyleComponent, ParcelStyleHatch, ParcelStyleSettings, NEW_PARCEL_NAME_TEMPLATE};
-pub use site::{dissolve_parcel_union, lot_line_pieces, parcel_at, remove_lot_line_piece, set_lot_line, lot_line_attachment, union_parcels, LotLinePiece, add_alignment_on_site, add_feature_line, add_lot_line, add_lot_line_with, add_empty_lot_line, add_parcel_style, set_parcel_style_info, parcel_style_info, StyleInfo, renumber_parcels, set_parcel_name, LotLineOptions, parcel_style_choices, ParcelStyleChoices, add_parcel, add_parcel_meeting, add_parcel_without_segment, add_parcel_segment_record, add_parcel_drawn_rings, add_feature_line_vertices, add_feature_line_with, FeatureLineStyle, feature_line_vertices, parcel_name, FeatureLineVertex, DrawnRing, add_site, set_feature_line_vertices, set_site_name, set_site_description, site_settings, set_site_settings, SiteSettings, PARCEL_STYLE_NAME, PARCEL_NUMBER, auto_feature_line_vertices, auto_corridor_feature_line_vertices, write_feature_style_root, parcel_info, set_parcel_info, ParcelInfo, parcel_properties, set_parcel_properties, ParcelProperties};
+pub use site::{dissolve_parcel_union, lot_line_pieces, parcel_at, remove_lot_line_piece, set_lot_line, lot_line_attachment, union_parcels, LotLinePiece, add_alignment_on_site, add_feature_line, add_lot_line, add_lot_line_with, add_empty_lot_line, add_parcel_style, set_parcel_style_info, parcel_style_info, StyleInfo, renumber_parcels, set_parcel_name, LotLineOptions, parcel_style_choices, ParcelStyleChoices, add_parcel, add_parcel_meeting, add_parcel_without_segment, add_parcel_segment_record, add_parcel_drawn_rings, add_feature_line_vertices, add_feature_line_with, add_closed_feature_line, add_feature_line_from, FeatureLineOrigin, feature_line_closed, FeatureLineStyle, feature_line_vertices, parcel_name, FeatureLineVertex, DrawnRing, add_site, set_feature_line_vertices, set_site_name, set_site_description, site_settings, set_site_settings, SiteSettings, PARCEL_STYLE_NAME, PARCEL_NUMBER, auto_feature_line_vertices, auto_corridor_feature_line_vertices, write_feature_style_root, parcel_info, set_parcel_info, ParcelInfo, parcel_properties, set_parcel_properties, ParcelProperties};
 pub use stormwater::{
     add_channel, add_pond, add_underground_storage, set_pond_style, stormwater_component_versions,
     stormwater_model_context, stormwater_schema_root, StormWaterComponentContext,
@@ -133,7 +153,7 @@ pub use stormwater_context::{
     attach_pond_style_chain, attach_pond_style_families, attach_schema_root,
     attach_stage_storage_design_table, set_connection_connector,
 };
-pub use points::{add_cogo_point, cogo_points, create_cogo_point, point_creation_layer, point_creation_settings, set_point_creation_settings, PointCreationSettings, transformation_applied, NO_ELEVATION, remove_cogo_point, set_cogo_point, set_cogo_point_name, set_cogo_point_label_style};
+pub use points::{add_cogo_point, add_cogo_points, cogo_points, create_cogo_point, point_creation_layer, point_creation_settings, set_point_creation_settings, PointCreationSettings, transformation_applied, ambient_precision, AmbientPrecision, NO_ELEVATION, remove_cogo_point, set_cogo_point, set_cogo_point_name, set_cogo_point_label_style};
 pub use label_style::{add_label_style, add_new_label_style, add_point_label_style, label_style, remove_label_style, set_label_style, LabelStyle, NewLabelKind};
 pub use support::ensure_civil;
 pub use user_properties::{add_point_choice_property, add_point_property, add_point_property_classification, point_properties, set_cogo_point_property};

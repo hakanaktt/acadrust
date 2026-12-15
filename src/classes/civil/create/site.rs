@@ -207,6 +207,7 @@ pub(super) fn write_site(doc: &mut CadDocument, common: EntityCommon, tag: u32, 
 /// A member of a site: an alignment (its solved path, elevations 0), a
 /// feature line (its points with their elevations) or a lot line (a
 /// parcel segment, open or closed).
+#[derive(Clone)]
 pub(super) struct Member {
     handle: u64,
     path: Vec<PathPoint>,
@@ -219,6 +220,9 @@ pub(super) struct Member {
     ids: Vec<(i32, i32)>,
     /// What a container read gave the member's edge besides.
     read: Option<ReadEdge>,
+    /// A closed feature line (edge flag 1, its first point repeated last;
+    /// a lot line keeps it in its kind).
+    closed: bool,
 }
 
 /// What a container read gave a member's edge: its flags, each of the
@@ -227,9 +231,16 @@ pub(super) struct Member {
 /// are kept: edge flag 0x800 and the last point's flag 8 with it (WF04),
 /// the newest member's point flags 0x10 and 0x20 while it is the newest
 /// (WP08, WP09) and those of the nodes crossings added (WP04, WP05).
+#[derive(Clone)]
 pub(super) struct ReadEdge {
     flags: i32,
     points: Vec<i32>,
+    /// The elevations of the nodes in `inserted`, in its order.
+    inserted_z: Vec<f64>,
+    /// The member's points (by index) that lose the follow marks 0x30:
+    /// the point after a PI the application deleted (measured: its flags
+    /// 2 until the container is written again for another edit).
+    plain: Vec<usize>,
     inserted: Vec<(Vector2, i32, i32)>,
     /// An alignment's path solved from its record when its edge has no
     /// points (moved onto the site), for the crossing checks.
@@ -282,6 +293,152 @@ pub(super) struct NextIds {
     /// node of the siteless companions and its 32-digit name (see
     /// [`add_feature_line_with`]).
     companion: Option<(u32, String)>,
+    /// The words a site container carries as read (see
+    /// [`crate::classes::civil::ContainerFrame`]): the head's first word,
+    /// the ten after the parcel counters (none when written anew: ten 1s)
+    /// and the next free face id of a container without members.
+    head: i32,
+    counter_words: Vec<i32>,
+    next_face: i32,
+    /// The member a change came from and how it came (see [`Marks`]):
+    /// the edge and point marks it leaves on itself and on the members it
+    /// meets.
+    actor: Option<usize>,
+    marks: Marks,
+    /// The faces' ids as read where they are not those the arrangement
+    /// replays (`(replayed, read)`; empty when they are), and the next
+    /// free face id the arrangement and the record give the faces after
+    /// them (a drawn feature line skips ids: see [`drawn_numbering`]).
+    face_map: Vec<(i32, i32)>,
+    face_next: (i32, i32),
+    /// The ids a drawn line takes (see [`drawn_numbering`]).
+    drawn: Option<Drawn>,
+    /// The ids of the parts of faces no parcel covers that the new line
+    /// split: its points starting a segment across one lose 0x10
+    /// (measured: (1000, 45) 0x420 where the line splits face 4).
+    split_faces: Vec<i32>,
+}
+
+/// The node and face ids DRAWFEATURELINE leaves, after the next free ones
+/// the container had: the line's points', the first of its crossings'
+/// (in the order the line found them) and the nodes taken, the faces'
+/// ids skipped and taken.
+#[derive(Clone, Default)]
+pub(super) struct Drawn {
+    own: Vec<i32>,
+    crossings: i32,
+    nodes: i32,
+    face_skip: i32,
+    faces: i32,
+}
+
+/// The ids DRAWFEATURELINE gives the last of `members`: each point takes
+/// the next free node id when it is placed (the first two once the first
+/// segment is), and the command puts the line on the site again several
+/// times as it goes, each time with new ids for all its crossings and the
+/// faces it makes: four times after the first segment and three after
+/// each later one when the segment starts at elevation 0, a time less
+/// otherwise, and once more when the line is closed; the last time's ids
+/// stay (measured in the template's `Site` over two crossed lines: one
+/// to four segments, crossings on any of them, lines crossing themselves,
+/// closed lines, start elevations 0 and 10).
+// ponytail: the event counts are measured for straight segments typed in
+// order; an arc segment or a rise the command solves is taken alike.
+fn drawn_numbering(members: &[Member], outside: i32) -> Result<Drawn, DxfError> {
+    let k = members.len() - 1;
+    let line = &members[k];
+    let n = line.path.len();
+    let before = arrangement_of(&members[..k], outside)?;
+    // The crossings and the faces the line's first `j` points make.
+    let state = |j: usize, closed: bool| -> Result<(i32, i32), DxfError> {
+        let mut prefix = line.clone();
+        prefix.path.truncate(j);
+        prefix.elevations.truncate(j);
+        prefix.elevation_points.truncate(j);
+        prefix.closed = closed;
+        if let Some(last) = prefix.path.last_mut().filter(|_| !closed) {
+            last.1 = None;
+        }
+        let mut all = members[..k].to_vec();
+        all.push(prefix);
+        let a = arrangement_of(&all, outside)?;
+        let edge = &a.edges[k];
+        let mut own: Vec<i32> = edge.vertices.iter().filter(|v| !v.inserted && v.node as usize > before.nodes.len()).map(|v| v.node).collect();
+        own.sort_unstable();
+        own.dedup();
+        Ok(((a.nodes.len() - before.nodes.len() - own.len()) as i32, a.next_face - before.next_face))
+    };
+    let mut d = Drawn { own: vec![0, 1], nodes: 2, ..Drawn::default() };
+    let event = |d: &mut Drawn, (crossings, faces): (i32, i32)| {
+        d.crossings = d.nodes;
+        d.nodes += crossings;
+        d.face_skip = d.faces;
+        d.faces += faces;
+    };
+    for j in 2..=n {
+        if j > 2 {
+            d.own.push(d.nodes);
+            d.nodes += 1;
+        }
+        let times = if j == 2 { 3 } else { 2 } + (line.elevations[j - 2] == 0.0) as usize;
+        let made = state(j, false)?;
+        for _ in 0..times {
+            event(&mut d, made);
+        }
+    }
+    if line.closed {
+        event(&mut d, state(n, true)?);
+    }
+    Ok(d)
+}
+
+/// How a member came to meet the others, for the marks the application
+/// leaves (measured in the template's `Site` over two crossed lines):
+/// - `Created`: a feature line made from a 3D polyline by the object
+///   model: every split edge, the new one's too, takes 0x80;
+/// - `Drawn`: DRAWFEATURELINE: the new line keeps 0x10030, the lines it
+///   splits take 0x80 and their new crossing points 0x40, and its node
+///   and face ids skip those of the line's earlier states (see
+///   [`drawn_numbering`]);
+/// - `FromObjects`: Create Feature Lines from objects: as `Created`, the
+///   crossed lines' new crossing points 0x40 too;
+/// - `Moved`: an edit of a line's points in plan (moved, a PI inserted
+///   or deleted): the line keeps its edge flags, the lines it now splits
+///   take 0x80, no point 0x40;
+/// - `Reelevated`: an edit of its elevations alone: the line joins again
+///   as the newest member (its 0x80 cleared, 0x80 on its first point off
+///   the others, its crossings new nodes, the crossed lines' points there
+///   0x40).
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Marks {
+    #[default]
+    Created,
+    Drawn,
+    FromObjects,
+    Moved,
+    Reelevated,
+}
+
+impl NextIds {
+    /// The face ids an arrangement replays, as the record numbers them.
+    fn number_faces(&self, a: &mut Arrangement) {
+        if self.face_map.is_empty() && self.drawn.is_none() {
+            return;
+        }
+        let skip = self.drawn.as_ref().map_or(0, |d| d.face_skip);
+        let real = |id: i32| match self.face_map.iter().find(|(s, _)| *s == id) {
+            Some(&(_, r)) => r,
+            None if id >= self.face_next.0 => self.face_next.1 + skip + id - self.face_next.0,
+            None => id,
+        };
+        for id in &mut a.face_ids {
+            *id = real(*id);
+        }
+        a.next_face = match &self.drawn {
+            Some(d) => self.face_next.1 + d.faces,
+            None => real(a.next_face),
+        };
+    }
 }
 
 /// The edge ids of `count` members: those the container gave its members,
@@ -309,7 +466,7 @@ pub(super) enum MemberKind {
 
 impl Member {
     fn closed(&self) -> bool {
-        self.kind == MemberKind::LotLine { closed: true }
+        self.closed || self.kind == MemberKind::LotLine { closed: true }
     }
 
     /// The path the member takes, closed back to its first point for a
@@ -426,10 +583,11 @@ const READ_POINT: i32 = 0x30;
 /// carries 0x800000, and 0x80 on a first point only marks an edge that
 /// starts off every earlier line. The faces, their entries and flags are
 /// those [`build`] gives (WP03 to WP20: written for their segments the
-/// containers equal the samples' but for edge flag 0x800, which the
-/// application sets on an edge read from a file when another member joins,
-/// and the newest member's point flags 0x10 and 0x20 once it meets
-/// another).
+/// containers equal the samples' but for the newest member's point flags
+/// 0x10 and 0x20 once it meets another). Edge flag 0x800 marks the feature
+/// lines a drawing was opened with once another member joins (see
+/// `CadDocument::civil_session_edges`).
+///
 /// The members with points as the arrangement takes them.
 fn member_inputs(members: &[Member]) -> Vec<Input<'_>> {
     members
@@ -475,11 +633,13 @@ pub(super) fn write_container(doc: &mut CadDocument, handle: Handle, site: Handl
 /// (`arrangement::drawn_rings`), not re-derived from the members, which
 /// would split every crossing into cells.
 #[expect(clippy::too_many_arguments, reason = "one argument per field of the record it writes")]
-pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, site: Handle, members: &[Member], parcels: &[u64], style: u64, next: NextIds, arrangement: Arrangement) -> Result<Arrangement, DxfError> {
+pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, site: Handle, members: &[Member], parcels: &[u64], style: u64, next: NextIds, mut arrangement: Arrangement) -> Result<Arrangement, DxfError> {
+    next.number_faces(&mut arrangement);
     // The ids of the arrangement's nodes and the keys of the members'
     // elevation points: those the container gave them, the rest the next
     // free ones in node and edge order (1.. when written anew).
     let mut node_ids = vec![0; arrangement.nodes.len()];
+    let mut node_z: Vec<Option<f64>> = vec![None; arrangement.nodes.len()];
     let mut point_keys: Vec<Vec<i32>> = Vec::with_capacity(members.len());
     for (m, edge) in members.iter().zip(&arrangement.edges) {
         let own = edge.vertices.iter().filter(|v| !v.inserted);
@@ -489,11 +649,17 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                 node_ids[v.node as usize - 1] = id;
             }
         }
-        // Nodes other members' crossings added keep the ids read.
+        // Nodes other members' crossings added keep the ids read, and the
+        // elevations: the line put on the site last gave its own there
+        // (measured: a line's elevations edited, the crossing takes them).
         for v in edge.vertices.iter().filter(|v| v.inserted) {
             let p = arrangement.nodes[v.node as usize - 1].0;
-            if let Some(&(_, id, _)) = m.read.iter().flat_map(|r| &r.inserted).find(|(q, _, _)| crate::classes::civil::alignment::same_solved_point(*q, p)) {
-                node_ids[v.node as usize - 1] = id;
+            let Some(r) = &m.read else { continue };
+            if let Some(k) = r.inserted.iter().position(|(q, _, _)| crate::classes::civil::alignment::same_solved_point(*q, p)) {
+                node_ids[v.node as usize - 1] = r.inserted[k].1;
+                if let Some(z) = r.inserted_z.get(k) {
+                    node_z[v.node as usize - 1] = Some(*z);
+                }
             }
         }
         point_keys.push((0..m.path.len()).map(|i| if m.elevation_points[i] { m.ids.get(i).map_or(0, |x| x.1) } else { 0 }).collect());
@@ -502,6 +668,37 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
     for id in node_ids.iter_mut().filter(|id| **id == 0) {
         *id = next_node;
         next_node += 1;
+    }
+    // A drawn line's points and crossings take the ids its last state
+    // took (see [`drawn_numbering`]).
+    if let (Some(d), Some(k)) = (&next.drawn, next.actor) {
+        let base = next.node.max(1);
+        let mut own = 0;
+        let mut crossings: Vec<(usize, usize)> = Vec::new();
+        let mut done: Vec<usize> = Vec::new();
+        for (at, v) in arrangement.edges[k].vertices.iter().enumerate() {
+            let i = v.node as usize - 1;
+            if v.inserted {
+                if node_ids[i] >= base {
+                    match crossings.iter_mut().find(|c| c.1 == i) {
+                        Some(c) => c.0 = at,
+                        None => crossings.push((at, i)),
+                    }
+                }
+                continue;
+            }
+            if let Some(id) = d.own.get(own).filter(|_| node_ids[i] >= base && !done.contains(&i)) {
+                node_ids[i] = base + id;
+                done.push(i);
+            }
+            own += 1;
+        }
+        // A crossing is found where the line reaches it the last time.
+        crossings.sort_unstable();
+        for (c, (_, i)) in crossings.iter().enumerate() {
+            node_ids[*i] = base + d.crossings + c as i32;
+        }
+        next_node = base + d.nodes;
     }
     // A feature line joining the site across lot lines makes the
     // application number every node where a feature line meets a lot line
@@ -568,11 +765,21 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
             refs.push(hard_pointer(style));
         }
     }
-    let tag = next.companion.as_ref().map_or(0, |c| c.0 as i32);
+    let tag = next.companion.as_ref().map_or(next.head, |c| c.0 as i32);
     let strings = match &next.companion {
         Some((_, label)) => vec![label.clone(), String::new()],
         None => vec![String::new()],
     };
+    // A member joining the site marks the feature lines the drawing was
+    // opened with 0x800, their last points 2 for 10 (measured: lines
+    // drawn in a drawing opened from a file, the lines drawn before in
+    // the same session keep theirs).
+    let joining = members.iter().any(|m| m.read.is_none()) && members.iter().any(|m| m.read.is_some());
+    let opened: Vec<bool> = members
+        .iter()
+        .zip(&edge_ids)
+        .map(|(m, id)| joining && m.kind == MemberKind::FeatureLine && m.read.as_ref().is_some_and(|r| r.flags & READ_EDGE == 0) && !doc.civil_session_edges.contains(&(handle.value(), *id)))
+        .collect();
     let a = &arrangement;
     put_object(
         doc,
@@ -652,6 +859,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
             w.write_bit_long(ids.first().copied().unwrap_or(0));
             for (k, i) in order.iter().enumerate() {
                 let (p, z) = a.nodes[*i];
+                let z = node_z[*i].unwrap_or(z);
                 for v in [p.x, p.y, z] {
                     w.write_bit_double(v);
                 }
@@ -683,11 +891,24 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                 let (m, edge, member_keys) = (&members[e], &a.edges[e], &point_keys[e]);
                 let n = edge.vertices.len();
                 let closed = m.closed();
+                // A feature line's edge takes 0x80 once another member's
+                // change splits it; the member the change came from as
+                // [`Marks`] says.
+                let actor = next.actor == Some(e);
+                let crossed = match (m.kind, &m.read) {
+                    (MemberKind::FeatureLine, _) if actor => match next.marks {
+                        Marks::Created | Marks::FromObjects => edge.crossed,
+                        Marks::Moved => m.read.as_ref().map_or(edge.crossed, |r| r.flags & CROSSED_EDGE != 0),
+                        Marks::Drawn | Marks::Reelevated => false,
+                    },
+                    (MemberKind::FeatureLine, Some(r)) => r.flags & CROSSED_EDGE != 0 || edge.vertices.iter().any(|v| v.inserted && !r.inserted.iter().any(|(q, _, _)| q.distance(&a.nodes[v.node as usize - 1].0) <= 1e-9)),
+                    _ => edge.crossed,
+                };
                 let flags = match m.kind {
                     MemberKind::Alignment | MemberKind::Profile => ALIGNMENT_EDGE,
-                    MemberKind::FeatureLine => FEATURE_LINE_EDGE,
+                    MemberKind::FeatureLine => FEATURE_LINE_EDGE | m.closed as i32,
                     MemberKind::LotLine { closed } => LOT_LINE_EDGE | closed as i32,
-                } | if edge.crossed { CROSSED_EDGE } else { 0 }
+                } | if crossed { CROSSED_EDGE } else { 0 }
                     | m.read.as_ref().map_or(0, |r| r.flags & READ_EDGE);
                 // An edge without points keeps the flags read (0x10), and so
                 // does an edge the new member left as read (PD01's lot line
@@ -704,16 +925,36 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                 } else {
                     flags
                 };
+                let flags = if opened[e] { flags | READ_EDGE } else { flags };
                 let marked = new_line.is_some() && lot_line && met_by_new[e];
                 for v in [0, edge_ids[e], flags, n as i32, 0] {
                     w.write_bit_long(v);
                 }
                 let last_member = e + 1 == members.len();
                 let keys: Vec<i32> = member_keys.iter().copied().filter(|k| *k != 0).collect();
+                let fresh = matches!(next.marks, Marks::Drawn | Marks::FromObjects | Marks::Reelevated);
+                // A line from objects marks none of the crossings it adds to
+                // the lines a drawing was opened with (measured: (1010, 200)
+                // and (1010, 210) 0x430).
+                let newest_crossing = if fresh && !actor && m.kind == MemberKind::FeatureLine && !(opened[e] && next.marks == Marks::FromObjects) {
+                    m.read.as_ref().and_then(|r| {
+                        edge.vertices
+                            .iter()
+                            .filter(|v| v.inserted && !r.inserted.iter().any(|(q, _, _)| q.distance(&a.nodes[v.node as usize - 1].0) <= 1e-9))
+                            .max_by_key(|v| id_of(v.node))
+                            .map(|v| v.node)
+                    })
+                } else {
+                    None
+                };
                 let mut own = 0;
                 // A newest feature line that crosses another member marks
                 // its points as the others' are (FX01, FX03).
                 let meets = m.kind == MemberKind::FeatureLine && edge.vertices.iter().any(|v| v.inserted);
+                // ... up to its last crossing: the points after it are marked
+                // as a newest line's (measured: drawn and from objects, the
+                // crossing on the first of three segments).
+                let last_crossing = edge.vertices.iter().rposition(|v| v.inserted);
                 for (i, v) in edge.vertices.iter().enumerate() {
                     let read = m.read.as_ref().and_then(|r| {
                         if v.inserted {
@@ -731,10 +972,13 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                     own += !v.inserted as usize;
                     let last = i + 1 == n && !closed;
                     let arc = v.bulge.filter(|_| !last);
-                    let follows = i + 2 < n || (closed && i + 1 < n) || !last_member || meets;
+                    // A closed line's last PI keeps 0x20 alone even where the line
+                    // meets others (measured: a closed drawn line crossing a
+                    // line twice).
+                    let follows = i + 2 < n || (closed && i + 1 < n) || !last_member || (meets && !(closed && i + 1 == n) && last_crossing.is_some_and(|k| i <= k));
                     let shared = if v.shared { SHARED_NODE } else { 0 };
                     let flags = if last {
-                        (if m.read.as_ref().is_some_and(|r| r.flags & READ_EDGE != 0) { 2 | read.unwrap_or(10) & 8 } else { 10 }) | shared
+                        (if opened[e] { 2 } else if m.read.as_ref().is_some_and(|r| r.flags & READ_EDGE != 0) { 2 | read.unwrap_or(10) & 8 } else { 10 }) | shared
                     } else if let Some(marks) = marks {
                         (if elevation_point { 0x40_0400 } else if v.inserted { 0x400 } else { 2 }) | marks | if i == 0 && edge.loose_start { 0x80 } else { 0 } | if arc.is_some() { ARC_EDGE } else { 0 } | shared
                     } else {
@@ -748,6 +992,19 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                     // first, 0x800000 on the crossings, 0x40 on the line's
                     // last crossing).
                     let flags = flags | read.map_or(0, |f| f & (0x800 | SHARED_NODE | 0x80 | 0x40));
+                    // A line another member's change split marks the newest
+                    // of the crossings it took 0x40, its others not (one mark
+                    // a line: measured over lines drawn one after another),
+                    // but for the object model's lines and edits in plan. A
+                    // line the drawing was opened with keeps the marks read
+                    // (measured: 0x40 at (1000, 260) and the new crossing's).
+                    let kept = if opened[e] { read.map_or(0, |f| f & 0x40) } else { 0 };
+                    let flags = match newest_crossing {
+                        Some(node) if v.inserted => (flags & !0x40) | kept | if v.node == node { 0x40 } else { 0 },
+                        _ => flags,
+                    };
+                    let flags = if actor && !last && next.split_faces.contains(&a.face_id(v.faces.0)) && next.split_faces.contains(&a.face_id(v.faces.1)) { flags & !0x10 } else { flags };
+                    let flags = if (actor || next.actor.is_none()) && m.read.as_ref().is_some_and(|r| r.plain.contains(&own.wrapping_sub(1))) && !v.inserted { flags & !0x30 } else { flags };
                     let flags = if marked {
                         flags | if i == 0 { 0x80 } else { 0 } | if splits { 0x800 } else { 0 } | if v.inserted && on_feature_lines.contains(&v.node) { SHARED_NODE } else { 0 }
                     } else {
@@ -778,13 +1035,13 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                 w.write_bit_long(0);
             }
             let p = a.faces.len().saturating_sub(1) as i32;
-            w.write_bit_long(a.next_face);
+            w.write_bit_long(a.next_face.max(next.next_face));
             w.write_bit_long(a.faces.len() as i32);
             for &i in &face_slots {
                 let f = &a.faces[i];
                 // The outside face's flags lose 8 once a member has an
                 // elevation point or its elevations were edited.
-                let flags = if i == 0 && (next.edited || members.iter().any(|m| m.elevation_points.contains(&true))) { f.flags & !8 } else { f.flags };
+                let flags = if i == 0 && (next.edited || opened.contains(&true) || members.iter().any(|m| m.elevation_points.contains(&true))) { f.flags & !8 } else { f.flags };
                 // A siteless feature line's outside face is flagged as a
                 // siteless companion's (FW02, FW03: 7).
                 let flags = if i == 0 && next.companion.is_some() { 7 } else { flags };
@@ -836,13 +1093,19 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                 }
                 return;
             }
-            let tail = [if next.unstyled { 0 } else { next.styles.len() as i32 + 1 }, manual, auto].into_iter().chain([1; 10]).chain([p]).chain(listed);
+            let words = if next.counter_words.len() == 10 { next.counter_words.clone() } else { vec![1; 10] };
+            let tail = [if next.unstyled { 0 } else { next.styles.len() as i32 + 1 }, manual, auto].into_iter().chain(words).chain([p]).chain(listed);
             for v in tail.chain([0; 5]) {
                 w.write_bit_long(v);
             }
         },
         Body { refs, strings },
     )?;
+    for (m, id) in members.iter().zip(&edge_ids) {
+        if m.read.is_none() {
+            doc.civil_session_edges.insert((handle.value(), *id));
+        }
+    }
     Ok(arrangement)
 }
 
@@ -935,9 +1198,14 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
     let container = Handle::new(a.typed_handles().get(5).map(|r| r.0).ok_or_else(refused)?);
     let o = object(doc, container).ok_or_else(refused)?.clone();
     let refs = o.typed_handles();
-    let style = refs.last().map(|r| r.0).ok_or_else(refused)?;
-    let (edges, edge_flags, edge_ids, face_ids, mut next) = if refs.len() == 1 {
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), NextIds::default())
+    let frame = o.container_frame().ok_or_else(refused)?;
+    // A container without members lists its style alone, or nothing at
+    // all on the site a drawing template brings (Corridor-5c's `Site`):
+    // its feature lines then name their style, the drawing's default.
+    let style = refs.last().map(|r| r.0).or_else(|| default_style_of(doc, KEY_FEATURE_LINE_STYLES)).ok_or_else(refused)?;
+    let (edges, edge_flags, edge_ids, face_ids, mut next) = if refs.len() <= 1 {
+        let next = NextIds { node: frame.next_node, key: frame.next_key, next_edge: frame.next_edge, next_face: frame.next_face, unstyled: refs.is_empty(), ..NextIds::default() };
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new(), next)
     } else {
         let t = o.topology().ok_or_else(refused)?;
         // Slots a removed member left (lone 2s) are not written back.
@@ -952,7 +1220,7 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
         // A node's half-edges: the segments of the runs it lies on.
         let degree = |id: i32| t.edges.iter().map(|e| e.windows(2).filter(|w| w[0].node != w[1].node && (w[0].node == id || w[1].node == id)).count()).sum::<usize>();
         let outside_entries = t.outside_entries.iter().map(|&(n, k)| (n, k, degree(n))).collect();
-        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { companion: None, node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), unstyled: false, outside_entries, edge_ids: Vec::new(), next_edge: t.next_edge, attachments: t.attachments, attachment_next: t.attachment_next, counters: None, numbers: Vec::new() })
+        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { companion: None, node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), unstyled: false, outside_entries, edge_ids: Vec::new(), next_edge: t.next_edge, attachments: t.attachments, attachment_next: t.attachment_next, counters: None, numbers: Vec::new(), head: 0, counter_words: Vec::new(), next_face: 0, actor: None, marks: Marks::Created, face_map: Vec::new(), face_next: (0, 0), drawn: None, split_faces: Vec::new() })
     };
     // The table's entries each keep a reference (elevation points and
     // attached lot lines alike), and an attached line's record two more
@@ -987,9 +1255,11 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
     if next.styles.iter().zip(refs.get(first_face + 2 * face_ids.len()..).unwrap_or_default()).any(|(r, x)| !matches!(x.1, 4 | 5) || r.1 != x.0) {
         return Err(refused());
     }
+    next.head = frame.head;
+    next.counter_words = frame.counter_words;
     // Without a style in the container its feature lines name theirs.
     next.unstyled = refs.len() == first_face + 2 * face_ids.len();
-    let style = if next.unstyled {
+    let style = if next.unstyled && !handles.is_empty() {
         handles
             .iter()
             .find_map(|h| match doc.get_entity(Handle::new(*h)) {
@@ -1032,7 +1302,10 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
             // A member moved onto the site has no points: its alignment's
             // path stands in for it in the crossing checks.
             let shape = if run.is_empty() { alignment_path(doc, *h) } else { Vec::new() };
-            let read = ReadEdge { flags, points: own.iter().map(|v| v.flags).collect(), inserted: run.iter().filter(|v| !is_own(v)).map(|v| (v.point, v.node, v.flags)).collect(), shape };
+            // A point between others without the follow marks is one an edit
+            // left so (see `ReadEdge::plain`).
+            let plain = own.iter().enumerate().filter(|(k, v)| *k + 1 < own.len() && v.flags & 0x30 == 0 && v.flags & 0x400 == 0).map(|(k, _)| k).collect();
+            let read = ReadEdge { flags, plain, inserted_z: run.iter().filter(|v| !is_own(v)).map(|v| v.z).collect(), points: own.iter().map(|v| v.flags).collect(), inserted: run.iter().filter(|v| !is_own(v)).map(|v| (v.point, v.node, v.flags)).collect(), shape };
             Some(Member {
                 handle: *h,
                 path: {
@@ -1073,6 +1346,7 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
                 kind,
                 ids: own.iter().map(|v| (v.node, v.key)).collect(),
                 read: Some(read),
+                closed: closed && kind == MemberKind::FeatureLine,
             })
         })
         .collect::<Option<_>>()
@@ -1080,7 +1354,33 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
     // The faces' ids need not run from 1 (a feature line renumbers the
     // faces it meets: PD01's 1, 4, 5): each names the face the
     // arrangement gives it.
-    let arrangement = arrangement_of(&members, next.outside).map_err(|e| invalid(&format!("the site is not one this crate writes: {e}")))?;
+    let mut arrangement = arrangement_of(&members, next.outside).map_err(|e| invalid(&format!("the site is not one this crate writes: {e}")))?;
+    // The faces keep the ids the record gives them where the replay
+    // numbers them otherwise (a drawn line's skipped ids): each segment's
+    // two faces as read name the replayed ones.
+    let mut face_map: Vec<(i32, i32)> = Vec::new();
+    for (run, edge) in edges.iter().zip(&arrangement.edges) {
+        for (r, v) in run.iter().zip(&edge.vertices) {
+            for (read, face) in [(r.faces.0, v.faces.0), (r.faces.1, v.faces.1)] {
+                let replayed = arrangement.face_id(face);
+                if read <= 0 || face <= 0 {
+                    continue;
+                }
+                match face_map.iter().find(|(s, _)| *s == replayed) {
+                    Some(&(_, known)) if known != read => return Err(refused()),
+                    Some(_) => {}
+                    None => face_map.push((replayed, read)),
+                }
+            }
+        }
+    }
+    if face_map.iter().any(|(s, r)| s != r) {
+        if let Some(t) = o.topology() {
+            next.face_next = (arrangement.next_face, t.next_face);
+        }
+        next.face_map = face_map;
+        next.number_faces(&mut arrangement);
+    }
     let mut parcels: Vec<u64> = vec![0; face_ids.len().saturating_sub(1)];
     for (id, h) in face_refs {
         match arrangement.face_number(id) {
@@ -1169,7 +1469,7 @@ pub(super) fn join_profile(doc: &mut CadDocument, container: Handle, profile: Ha
     if members.len() >= 255 {
         return Err(invalid("the site's container has too many members for a profile"));
     }
-    members.push(Member { handle: profile.value(), path: Vec::new(), elevations: Vec::new(), elevation_points: Vec::new(), kind: MemberKind::Profile, ids: Vec::new(), read: None });
+    members.push(Member { handle: profile.value(), path: Vec::new(), elevations: Vec::new(), elevation_points: Vec::new(), kind: MemberKind::Profile, ids: Vec::new(), read: None, closed: false });
     let id = *member_edge_ids(&next, members.len()).last().unwrap_or(&1);
     write_container(doc, container, site, &members, &parcels, style, next)?;
     Ok(id)
@@ -1455,7 +1755,7 @@ pub fn add_feature_line_vertices(doc: &mut CadDocument, site: Handle, name: &str
     if name.is_empty() {
         return Err(invalid("a feature line needs a name"));
     }
-    add_feature_line_on(doc, site, name, vertices, layer, FeatureLineStyle::Container)
+    add_feature_line_on(doc, site, name, vertices, false, layer, FeatureLineStyle::Container, Marks::Created)
 }
 
 /// The feature line style a written feature line refers to.
@@ -1483,8 +1783,76 @@ pub enum FeatureLineStyle {
 /// [`FeatureLineStyle::Container`] style is the drawing's first feature
 /// line style there.
 pub fn add_feature_line_with(doc: &mut CadDocument, site: Option<Handle>, name: &str, vertices: &[FeatureLineVertex], layer: Option<&str>, style: FeatureLineStyle) -> Result<Handle, DxfError> {
+    add_feature_line_closing(doc, site, name, vertices, false, layer, style)
+}
+
+/// [`add_feature_line_with`] for a closed feature line: the last vertex's
+/// bulge is the closing segment's, and the line's edge carries flag 1
+/// with its first point repeated last (measured: a closed line made in
+/// the template's `Site` and one without a site, its last PI flagged
+/// 0x22 and the repeated first 0x32). A closed line in a site closes a
+/// region of it, which takes a grading as any region a feature line
+/// closes; without a site the region takes none.
+pub fn add_closed_feature_line(doc: &mut CadDocument, site: Option<Handle>, name: &str, vertices: &[FeatureLineVertex], layer: Option<&str>, style: FeatureLineStyle) -> Result<Handle, DxfError> {
+    if vertices.len() < 3 {
+        return Err(invalid("a closed feature line needs three or more points"));
+    }
+    add_feature_line_closing(doc, site, name, vertices, true, layer, style)
+}
+
+/// Whether a feature line is closed: its edge's flag 1. `None` when the
+/// record is not a feature line or its edge cannot be read.
+pub fn feature_line_closed(doc: &CadDocument, feature_line: Handle) -> Option<bool> {
+    let Some(EntityType::Extended(x)) = doc.get_entity(feature_line) else { return None };
+    let ExtendedEntityData::Arch(a) = &x.data else { return None };
+    if a.dxf_name != "AECC_FEATURE_LINE" {
+        return None;
+    }
+    let container = Handle::new(a.typed_handles().get(1)?.0);
+    let topology = object(doc, container)?.feature_line_topology()?;
+    let edge = a.feature_line_edge()?;
+    let index = topology.edge_ids.iter().position(|id| *id == edge)?;
+    Some(topology.edge_flags[index] & 1 != 0)
+}
+
+/// How a feature line came to be: the marks and ids the application
+/// leaves on the site differ by command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FeatureLineOrigin {
+    /// Made by the object model from a 3D polyline (what the other
+    /// `add_feature_line` functions write).
+    #[default]
+    Created,
+    /// Drawn point by point (DRAWFEATURELINE): the vertices in the order
+    /// placed, each elevation as the command gave it.
+    Drawn,
+    /// Made from drawn objects (Create Feature Lines).
+    FromObjects,
+}
+
+/// [`add_feature_line_with`] or [`add_closed_feature_line`] for a line
+/// that came to be as `origin` says (without a site the origin changes
+/// nothing).
+#[expect(clippy::too_many_arguments, reason = "one argument per field of the line it writes")]
+pub fn add_feature_line_from(doc: &mut CadDocument, site: Option<Handle>, name: &str, vertices: &[FeatureLineVertex], closed: bool, layer: Option<&str>, style: FeatureLineStyle, origin: FeatureLineOrigin) -> Result<Handle, DxfError> {
+    if closed && vertices.len() < 3 {
+        return Err(invalid("a closed feature line needs three or more points"));
+    }
+    let marks = match origin {
+        FeatureLineOrigin::Created => Marks::Created,
+        FeatureLineOrigin::Drawn => Marks::Drawn,
+        FeatureLineOrigin::FromObjects => Marks::FromObjects,
+    };
+    match site {
+        Some(site) => add_feature_line_on(doc, site, name, vertices, closed, layer, style, marks),
+        None => add_feature_line_closing(doc, None, name, vertices, closed, layer, style),
+    }
+}
+
+#[expect(clippy::too_many_arguments, reason = "one argument per field of the line it writes")]
+fn add_feature_line_closing(doc: &mut CadDocument, site: Option<Handle>, name: &str, vertices: &[FeatureLineVertex], closed: bool, layer: Option<&str>, style: FeatureLineStyle) -> Result<Handle, DxfError> {
     if let Some(site) = site {
-        return add_feature_line_on(doc, site, name, vertices, layer, style);
+        return add_feature_line_on(doc, site, name, vertices, closed, layer, style, Marks::Created);
     }
     check_feature_line(vertices)?;
     let n = vertices.len();
@@ -1513,7 +1881,7 @@ pub fn add_feature_line_with(doc: &mut CadDocument, site: Option<Handle>, name: 
         ..EntityCommon::default()
     };
     let label = super::alignment::new_name(container.value());
-    let path: Vec<PathPoint> = vertices.iter().enumerate().map(|(i, v)| (Vector2::new(v.point.x, v.point.y), Some(v.bulge).filter(|b| *b != 0.0 && i + 1 < n))).collect();
+    let path: Vec<PathPoint> = vertices.iter().enumerate().map(|(i, v)| (Vector2::new(v.point.x, v.point.y), Some(v.bulge).filter(|b| *b != 0.0 && (i + 1 < n || closed)))).collect();
     let members = vec![Member {
         handle: common.handle.value(),
         path,
@@ -1521,7 +1889,7 @@ pub fn add_feature_line_with(doc: &mut CadDocument, site: Option<Handle>, name: 
         elevation_points: vertices.iter().map(|v| v.elevation_point).collect(),
         kind: MemberKind::FeatureLine,
         ids: Vec::new(),
-        read: None,
+        read: None, closed,
     }];
     let next = NextIds { companion: Some((tag, label.clone())), ..NextIds::default() };
     write_container(doc, container, node, &members, &[], 0, next)?;
@@ -1549,7 +1917,8 @@ fn check_feature_line(vertices: &[FeatureLineVertex]) -> Result<(), DxfError> {
     Ok(())
 }
 
-fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices: &[FeatureLineVertex], layer: Option<&str>, style: FeatureLineStyle) -> Result<Handle, DxfError> {
+#[expect(clippy::too_many_arguments, reason = "one argument per field of the line it writes")]
+fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices: &[FeatureLineVertex], closed: bool, layer: Option<&str>, style: FeatureLineStyle, marks: Marks) -> Result<Handle, DxfError> {
     let n = vertices.len();
     if n < 2 || vertices.iter().any(|v| !v.point.x.is_finite() || !v.point.y.is_finite() || !v.point.z.is_finite() || !v.bulge.is_finite()) || vertices.windows(2).any(|w| w[0].point.x == w[1].point.x && w[0].point.y == w[1].point.y) {
         return Err(invalid("a feature line needs two or more finite points, apart in plan"));
@@ -1557,7 +1926,7 @@ fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices
     if vertices[0].elevation_point || vertices[n - 1].elevation_point {
         return Err(invalid("the ends of a feature line are PIs"));
     }
-    let path: Vec<PathPoint> = vertices.iter().enumerate().map(|(i, v)| (Vector2::new(v.point.x, v.point.y), Some(v.bulge).filter(|b| *b != 0.0 && i + 1 < n))).collect();
+    let path: Vec<PathPoint> = vertices.iter().enumerate().map(|(i, v)| (Vector2::new(v.point.x, v.point.y), Some(v.bulge).filter(|b| *b != 0.0 && (i + 1 < n || closed)))).collect();
     let layer = layer.unwrap_or("0");
     let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
     let (container, mut members, parcels, line_style, mut next) = members_of(doc, site)?;
@@ -1566,11 +1935,18 @@ fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices
         FeatureLineStyle::None => 0,
         FeatureLineStyle::Style(h) => h.value(),
     };
-    let arrange = |members: &[Member]| {
+    let arrange = |members: &[Member], next: &NextIds| {
         let inputs = member_inputs(members);
-        if inputs.is_empty() { Ok(None) } else { build(&inputs).map(Some).map_err(invalid) }
+        if inputs.is_empty() {
+            Ok(None)
+        } else {
+            build(&inputs).map(|mut a| {
+                next.number_faces(&mut a);
+                Some(a)
+            }).map_err(invalid)
+        }
     };
-    let before = arrange(&members)?;
+    let before = arrange(&members, &next)?;
     let common = EntityCommon {
         handle: doc.allocate_handle(),
         owner_handle: doc.header.model_space_block_handle,
@@ -1585,23 +1961,38 @@ fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices
         elevation_points: vertices.iter().map(|v| v.elevation_point).collect(),
         kind: MemberKind::FeatureLine,
         ids: Vec::new(),
-        read: None,
+        read: None, closed,
     });
+    next.actor = Some(members.len() - 1);
+    next.marks = marks;
+    if marks == Marks::Drawn {
+        if next.face_map.is_empty() {
+            let from = arrangement_of(&members[..members.len() - 1], next.outside)?.next_face;
+            next.face_next = (from, from);
+        }
+        next.drawn = Some(drawn_numbering(&members, next.outside)?);
+    }
     let new_id = *member_edge_ids(&next, members.len()).last().unwrap_or(&1);
     // A feature line that splits a parcel's face leaves the parcel over
     // the parts (PD01, PD05, PD06, PD09: one parcel over two faces; PD08:
     // over four). One that closes a region outside every parcel makes the
     // application add a grading of that face (FX04, FX07; acadrust#1012:
     // the lens a line crossing an arc twice closes, the grading at
-    // (5, -2, 1) inside it). Splitting a face no parcel covers is refused.
-    let after = arrange(&members)?;
-    let (Some(old), Some(new)) = (&before, &after) else {
+    // (5, -2, 1) inside it), and so does each new part of a face no parcel
+    // covers that the line splits, the face's grading staying with the part
+    // that keeps its id (measured: face 44 and a new grading).
+    let after = arrange(&members, &next)?;
+    let Some(new) = &after else {
         write_container(doc, container, site, &members, &parcels, line_style, next)?;
         return write_feature_line(doc, common, name, new_id, container, chosen);
     };
-    if old.faces.len() == new.faces.len() {
+    // The first line of a site without members has the outside face alone
+    // before it: a closed one closes a region (measured: a closed line in
+    // the template's `Site` takes a grading of its inside).
+    if before.as_ref().map_or(1, |old| old.faces.len()) == new.faces.len() {
         write_container(doc, container, site, &members, &parcels, line_style, next)?;
         let line = write_feature_line(doc, common, name, new_id, container, chosen)?;
+        let Some(old) = &before else { return Ok(line) };
         // A parcel whose face the line entered takes the face's new id and
         // label (PD03: face 3, (25, 25)).
         for (i, h) in parcels.iter().enumerate().filter(|(i, h)| **h != 0 && old.face_ids.get(i + 1) != new.face_ids.get(i + 1)) {
@@ -1614,19 +2005,8 @@ fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices
         }
         return Ok(line);
     }
-    let was: Vec<Option<i32>> = (1..new.faces.len()).map(|i| old.face_at(new.faces[i].label, 0)).collect();
-    let owners: Vec<u64> = was
-        .iter()
-        .map(|f| match f {
-            None => Some(0),
-            Some(f) => match parcels.get(*f as usize - 2).copied() {
-                Some(h) if h != 0 => Some(h),
-                // A face no parcel covers that the line left whole.
-                _ => (was.iter().filter(|x| *x == &Some(*f)).count() == 1).then_some(0),
-            },
-        })
-        .collect::<Option<_>>()
-        .ok_or_else(|| invalid("the feature line splits a region of the site no parcel covers"))?;
+    let was: Vec<Option<i32>> = (1..new.faces.len()).map(|i| before.as_ref()?.face_at(new.faces[i].label, 0)).collect();
+    let owners: Vec<u64> = was.iter().map(|f| f.and_then(|f| parcels.get(f as usize - 2).copied()).unwrap_or(0)).collect();
     let mut distinct = parcels.clone();
     distinct.sort_unstable();
     distinct.dedup();
@@ -1645,12 +2025,21 @@ fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices
         })
         .collect::<Option<_>>()
         .ok_or_else(|| invalid("a parcel of the site cannot be read"))?;
-    for i in (0..was.len()).filter(|i| was[*i].is_none()) {
+    let split = |f: i32| was.iter().filter(|x| **x == Some(f)).count() > 1;
+    let graded: Vec<usize> = (0..was.len()).filter(|i| owners[*i] == 0 && was[*i].is_none_or(split)).collect();
+    next.split_faces = graded.iter().filter(|i| was[**i].is_some()).map(|i| new.face_ids[i + 1]).collect();
+    for i in graded {
         let f = &new.faces[i + 1];
         let nodes = face_nodes(&new, i as i32 + 2);
         let z = nodes.iter().map(|n| new.nodes[*n as usize - 1].1).sum::<f64>() / nodes.len().max(1) as f64;
-        let grading = super::grading_entity::add_face_grading(doc, [f.label.x, f.label.y, z])?;
-        next.gradings.push((new.face_ids[i + 1], grading.value()));
+        let anchor = [f.label.x, f.label.y, z];
+        match next.gradings.iter().find(|g| g.0 == new.face_ids[i + 1]) {
+            Some(g) => super::grading_entity::move_face_grading(doc, Handle::new(g.1), anchor)?,
+            None => {
+                let grading = super::grading_entity::add_face_grading(doc, anchor)?;
+                next.gradings.push((new.face_ids[i + 1], grading.value()));
+            }
+        }
     }
     write_container(doc, container, site, &members, &owners, line_style, next)?;
     let line = write_feature_line(doc, common, name, new_id, container, chosen)?;
@@ -1721,19 +2110,41 @@ pub fn set_feature_line_vertices(doc: &mut CadDocument, feature_line: Handle, ve
     let site = object(doc, container).map(|o| o.owner).ok_or_else(|| invalid("the feature line's container is missing"))?;
     let (container, mut members, parcels, line_style, next) = members_of(doc, site)?;
     let i = members.iter().position(|m| m.handle == feature_line.value()).ok_or_else(|| invalid("the site does not list the feature line"))?;
-    let path: Vec<PathPoint> = vertices.iter().enumerate().map(|(i, v)| (Vector2::new(v.point.x, v.point.y), Some(v.bulge).filter(|b| *b != 0.0 && i + 1 < n))).collect();
-    if members.iter().enumerate().any(|(j, m)| j != i && paths_meet(&m.outline(), &path)) {
-        return Err(invalid("the feature line crosses or touches another member of the site"));
-    }
+    // A closed line stays closed; its first point repeated last (as
+    // `feature_line_vertices` reads it) is the closing, not a vertex.
+    let closed = members[i].closed;
+    let vertices = match vertices {
+        [first, .., last] if closed && first.point.x == last.point.x && first.point.y == last.point.y => &vertices[..n - 1],
+        _ => vertices,
+    };
+    let n = vertices.len();
+    let path: Vec<PathPoint> = vertices.iter().enumerate().map(|(i, v)| (Vector2::new(v.point.x, v.point.y), Some(v.bulge).filter(|b| *b != 0.0 && (i + 1 < n || closed)))).collect();
+    let before = arrangement_of(&members, next.outside).ok().map(|mut a| {
+        next.number_faces(&mut a);
+        a
+    });
     let old = &members[i];
+    // A line keeping its number of points keeps their ids in order (a
+    // moved line: measured), else a point at the place of one keeps its.
+    let same_count = old.path.len() == vertices.len();
     let ids = vertices
         .iter()
-        .map(|v| match old.path.iter().position(|p| p.0.x == v.point.x && p.0.y == v.point.y) {
+        .enumerate()
+        .map(|(i, v)| match if same_count { Some(i) } else { old.path.iter().position(|p| p.0.x == v.point.x && p.0.y == v.point.y) } {
             Some(k) => (old.ids.get(k).map_or(0, |x| x.0), if v.elevation_point && old.elevation_points[k] { old.ids.get(k).map_or(0, |x| x.1) } else { 0 }),
             None => (0, 0),
         })
         .collect();
-    let read = old.read.as_ref().map(|r| ReadEdge { flags: r.flags, points: Vec::new(), inserted: r.inserted.clone(), shape: Vec::new() });
+    // Only the elevations changed: the application puts the line on the
+    // site again (see [`Marks::Reelevated`]); else it is an edit in plan.
+    let reelevated = old.path.len() == path.len() && old.path.iter().zip(&path).all(|(a, b)| a.0 == b.0 && a.1 == b.1) && old.elevation_points.iter().zip(vertices).all(|(a, v)| *a == v.elevation_point);
+    // The point after a PI the edit deleted loses its follow marks.
+    let plain: Vec<usize> = (0..old.path.len().saturating_sub(1))
+        .filter(|k| !path.iter().any(|p| p.0 == old.path[*k].0))
+        .filter_map(|k| path.iter().position(|p| p.0 == old.path[k + 1].0))
+        .collect();
+    let crossings: Vec<Vector2> = old.read.as_ref().map(|r| r.inserted.iter().map(|x| x.0).collect()).unwrap_or_default();
+    let read = old.read.as_ref().map(|r| ReadEdge { flags: r.flags, plain: if reelevated { Vec::new() } else { plain }, points: Vec::new(), inserted: if reelevated { Vec::new() } else { r.inserted.clone() }, inserted_z: if reelevated { Vec::new() } else { r.inserted_z.clone() }, shape: Vec::new() });
     members[i] = Member {
         read,
         handle: old.handle,
@@ -1742,8 +2153,98 @@ pub fn set_feature_line_vertices(doc: &mut CadDocument, feature_line: Handle, ve
         elevation_points: vertices.iter().map(|v| v.elevation_point).collect(),
         kind: MemberKind::FeatureLine,
         ids,
+        closed,
     };
-    write_container(doc, container, site, &members, &parcels, line_style, NextIds { edited: true, ..next })?;
+    let mut next = NextIds { edited: true, marks: if reelevated { Marks::Reelevated } else { Marks::Moved }, actor: Some(i), ..next };
+    let arranged = |members: &[Member], next: &NextIds| -> Result<Arrangement, DxfError> {
+        let mut a = arrangement_of(members, next.outside)?;
+        next.number_faces(&mut a);
+        Ok(a)
+    };
+    if reelevated {
+        // Its crossings become new nodes, and it the newest member.
+        for m in members.iter_mut() {
+            if let Some(r) = m.read.as_mut() {
+                let keep: Vec<bool> = r.inserted.iter().map(|x| !crossings.iter().any(|q| q.distance(&x.0) <= 1e-9)).collect();
+                let mut k = keep.iter();
+                r.inserted.retain(|_| *k.next().unwrap_or(&true));
+                let mut k = keep.iter();
+                r.inserted_z.retain(|_| *k.next().unwrap_or(&true));
+            }
+        }
+        let line = members.remove(i);
+        members.push(line);
+        if i < next.edge_ids.len() {
+            let id = next.edge_ids.remove(i);
+            next.edge_ids.push(id);
+        }
+        next.actor = Some(members.len() - 1);
+    }
+    let mut after = arranged(&members, &next)?;
+    // A parcel's face the edit leaves whole keeps its id, and the regions
+    // the edit closes take the next free ones (measured: a line moved out
+    // over a parcel's segment, face 2 kept; a PI put out of it, the new
+    // region 3).
+    if let Some(before) = &before {
+        let whole = |f: usize, after: &Arrangement| {
+            before.face_at(after.faces[f].label, 0).filter(|b| {
+                *b > 1 && parcels.get(*b as usize - 2).is_some_and(|h| *h != 0) && (1..after.faces.len()).filter(|g| before.face_at(after.faces[*g].label, 0) == Some(*b)).count() == 1
+            })
+        };
+        let kept: Vec<(usize, i32)> = (1..after.faces.len()).filter(|f| before.face_number(after.face_ids[*f]).is_none()).filter_map(|f| whole(f, &after).map(|b| (f, before.face_id(b)))).filter(|(_, id)| !after.face_ids.contains(id)).collect();
+        if !kept.is_empty() {
+            let raw = arrangement_of(&members, next.outside)?;
+            let mut free = before.next_face;
+            for f in 1..after.faces.len() {
+                if before.face_number(after.face_ids[f]).is_some() {
+                    continue;
+                }
+                let id = match kept.iter().find(|k| k.0 == f) {
+                    Some(k) => k.1,
+                    None => {
+                        free += 1;
+                        free - 1
+                    }
+                };
+                next.face_map.insert(0, (raw.face_ids[f], id));
+            }
+            after = arranged(&members, &next)?;
+        }
+    }
+    // A region the edit closes takes a grading, as one a new line closes
+    // does (measured: a PI inserted so that a line crosses another twice);
+    // the gradings of the regions that stay follow them.
+    if let Some(before) = &before {
+        let mut gradings = Vec::new();
+        for (id, g) in &next.gradings {
+            let Some(f) = before.face_number(*id) else { continue };
+            if let Some(now) = after.face_at(before.faces[f as usize - 1].label, 0) {
+                gradings.push((after.face_id(now), *g));
+            }
+        }
+        // A line edited across parcel segments may leave the parcels'
+        // faces as they were (measured: a line moved out over one, a PI
+        // put out of one so the line closes a region outside it); one
+        // that splits a parcel's face is not written here.
+        if (1..after.faces.len()).any(|f| before.face_number(after.face_ids[f]).is_none() && before.face_at(after.faces[f].label, 0).is_some_and(|b| parcels.get(b as usize - 2).is_some_and(|h| *h != 0))) {
+            return Err(invalid("the feature line splits a parcel of the site"));
+        }
+        // The faces a lot line bounds take no grading (measured: the
+        // region a PI put out of a parcel closes).
+        let on_lot_line = |f: usize| after.edges.iter().zip(&members).any(|(e, m)| matches!(m.kind, MemberKind::LotLine { .. }) && e.vertices.iter().any(|v| v.faces.0 == f as i32 + 1 || v.faces.1 == f as i32 + 1));
+        for f in 1..after.faces.len() {
+            let id = after.face_ids[f];
+            if parcels.get(f - 1).is_some_and(|h| *h != 0) || gradings.iter().any(|g| g.0 == id) || before.face_at(after.faces[f].label, 0).is_some_and(|b| b > 1) || on_lot_line(f) {
+                continue;
+            }
+            let nodes = face_nodes(&after, f as i32 + 1);
+            let z = nodes.iter().map(|n| after.nodes[*n as usize - 1].1).sum::<f64>() / nodes.len().max(1) as f64;
+            let grading = super::grading_entity::add_face_grading(doc, [after.faces[f].label.x, after.faces[f].label.y, z])?;
+            gradings.push((id, grading.value()));
+        }
+        next.gradings = gradings;
+    }
+    write_container(doc, container, site, &members, &parcels, line_style, next)?;
     Ok(())
 }
 
@@ -2011,7 +2512,7 @@ fn join_site_with(doc: &mut CadDocument, site: Handle, line: EntityCommon, path:
         None => (line.layer.clone(), line.layer_handle),
     };
     let (container, mut members, parcels, line_style, mut next) = members_of(doc, site)?;
-    let probe = Member { handle: 0, path: path.clone(), elevations: Vec::new(), elevation_points: Vec::new(), kind, ids: Vec::new(), read: None };
+    let probe = Member { handle: 0, path: path.clone(), elevations: Vec::new(), elevation_points: Vec::new(), kind, ids: Vec::new(), read: None, closed: false };
     let outline = probe.outline();
     let met = members.iter().filter(|m| paths_meet(&m.outline(), &outline)).map(|m| m.kind).collect::<Vec<_>>();
     if met.iter().any(|k| !meet || (matches!(k, MemberKind::FeatureLine) && !matches!(kind, MemberKind::LotLine { .. }))) {
@@ -2043,7 +2544,7 @@ fn join_site_with(doc: &mut CadDocument, site: Handle, line: EntityCommon, path:
     // 5.5, (50, 0) and (50, 50) at 2.444).
     let (path, elevations) = if matches!(kind, MemberKind::LotLine { .. }) { raised_by_feature_lines(&members, path, elevations) } else { (path, elevations.to_vec()) };
     let n = path.len();
-    members.push(Member { handle: line.handle.value(), path, elevations, elevation_points: vec![false; n], kind, ids: Vec::new(), read: None });
+    members.push(Member { handle: line.handle.value(), path, elevations, elevation_points: vec![false; n], kind, ids: Vec::new(), read: None, closed: false });
     // Members without points (profiles, members moved onto the site) take
     // no part in the arrangement.
     let inputs = member_inputs(&members);
@@ -2520,7 +3021,7 @@ pub fn add_parcel_drawn_rings(doc: &mut CadDocument, site: Handle, rings: &[Draw
             elevation_points: vec![false; path.len()],
             kind: MemberKind::LotLine { closed: true },
             ids: Vec::new(),
-            read: None,
+            read: None, closed: false,
         });
     }
     let inputs: Vec<Input<'_>> = member_inputs(&members);
@@ -2605,7 +3106,7 @@ pub fn add_empty_lot_line(doc: &mut CadDocument, site: Handle, layer: Option<&st
         ..EntityCommon::default()
     };
     let (container, mut members, parcels, line_style, next) = members_of(doc, site)?;
-    members.push(Member { handle: line.handle.value(), path: Vec::new(), elevations: Vec::new(), elevation_points: Vec::new(), kind: MemberKind::LotLine { closed: false }, ids: Vec::new(), read: None });
+    members.push(Member { handle: line.handle.value(), path: Vec::new(), elevations: Vec::new(), elevation_points: Vec::new(), kind: MemberKind::LotLine { closed: false }, ids: Vec::new(), read: None, closed: false });
     let edge = *member_edge_ids(&next, members.len()).last().unwrap_or(&1);
     write_container(doc, container, site, &members, &parcels, line_style, next)?;
     write_lot_line(doc, line, edge, container, None)
@@ -3945,7 +4446,7 @@ mod tests {
         // face with flags 6 and no entries.
         let (container, mut members, parcels, style, _) = members_of(&mut doc, s).unwrap();
         members[0].path.clear();
-        members[0].read = Some(ReadEdge { flags: 0x10, points: Vec::new(), inserted: Vec::new(), shape: Vec::new() });
+        members[0].read = Some(ReadEdge { flags: 0x10, plain: Vec::new(), inserted_z: Vec::new(), points: Vec::new(), inserted: Vec::new(), shape: Vec::new() });
         write_container(&mut doc, container, s, &members, &parcels, style, NextIds { node: 5, outside: 6, ..NextIds::default() }).unwrap();
         let t = object(&doc, container).unwrap().topology().unwrap();
         assert_eq!((t.edges.len(), t.edges[0].len(), t.edge_flags[0], t.next_node, t.outside_face_flags), (1, 0, 0x10, 5, 6));

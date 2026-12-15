@@ -45,6 +45,10 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         return scene;
     };
     let sheet = super::sheet::is_sheet_block(&block);
+    let viewports_first = match &options.space {
+        super::DisplaySpace::Layout(name) => sheet && super::sheet::draws_viewports_first(doc, name),
+        super::DisplaySpace::Model => false,
+    };
     let scene = blank_scene(doc, options, visual, sheet);
     let visual = scene.visual_style.clone();
     let mut compiler = Compiler {
@@ -58,6 +62,7 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         fonts: HashMap::new(),
         ttf_fonts: HashMap::new(),
         sheet,
+        viewports_first,
         pattern_scale: 1.0,
         block_scale: 1.0,
         viewport_frozen: HashSet::new(),
@@ -261,6 +266,8 @@ struct Compiler<'a> {
     /// repeatedly, so parsing the file per call would dominate compile time.
     ttf_fonts: HashMap<std::path::PathBuf, Option<fontdue::Font>>,
     /// Layout tab. Lineweights are paper millimetres, and viewports open model space.
+    /// The layout plots its viewports before its own objects.
+    viewports_first: bool,
     sheet: bool,
     /// Extra multiplier for linetype lengths. Viewport contents use the
     /// viewport scale when `PSLTSCALE` is off, because the picture is already
@@ -535,7 +542,12 @@ impl Compiler<'_> {
         if !self.stack.insert(key.clone()) {
             return;
         }
-        let handles = self.ordered_handles(record);
+        let mut handles = self.ordered_handles(record);
+        if self.viewports_first && path.is_empty() && key != "*model_space" {
+            // "Plot paper space last": every window goes down first, then the
+            // paper's own objects over them, each set keeping its draw order.
+            handles.sort_by_key(|h| !matches!(self.doc.get_entity(*h), Some(EntityType::Viewport(_))));
+        }
         let cull = path.is_empty() && key == "*model_space";
         let top_model = path.is_empty() && key == "*model_space";
         for handle in handles {
@@ -1216,6 +1228,7 @@ impl Compiler<'_> {
                 self.draw_mpolygon(hatch, entity, frame, transform, source);
             }
             EntityType::Hatch(hatch) => {
+                let hatch = &*close_open_chains(hatch);
                 if hatch.is_solid || hatch.gradient_color.is_enabled() {
                     let style = self.styles.share(resolve_style(
                         self.doc,
@@ -2448,7 +2461,7 @@ impl Compiler<'_> {
     /// A multileader as it is shown rather than as EXPLODE leaves it: filled arrowheads and the landing,
     /// with an insert for each arrowhead that is a block.
     fn multileader_parts(
-        &self,
+        &mut self,
         entity: &EntityType,
         leader: &crate::entities::MultiLeader,
     ) -> Vec<EntityType> {
@@ -2480,7 +2493,90 @@ impl Compiler<'_> {
                 parts.push(EntityType::Insert(arrow));
             }
         }
+        if leader.extend_leader_to_text {
+            let extensions = self.leader_extensions(leader, &parts);
+            parts.extend(extensions);
+        }
         parts
+    }
+
+    /// "Extend leader to text": the landing runs on past its own length to the
+    /// end of the line of text it is attached to, a landing gap short of it,
+    /// where that line stops short of the text's box.
+    fn leader_extensions(&mut self, leader: &crate::entities::MultiLeader, parts: &[EntityType]) -> Vec<EntityType> {
+        use crate::entities::modification::explode as ex;
+        use crate::entities::TextAttachmentType as At;
+        let Some(mtext) = parts.iter().find_map(|part| match part {
+            EntityType::MText(mtext) => Some(mtext),
+            _ => None,
+        }) else {
+            return Vec::new();
+        };
+        if !leader.enable_dogleg {
+            return Vec::new();
+        }
+        let mut laid = EntityType::MText(mtext.clone()).explode();
+        self.layout_mtext_parts(mtext, &mut laid);
+        let (u, v) = mtext_text_axes(mtext);
+        // Each run: how far up the text it sits, and where it starts and ends along it.
+        let mut runs: Vec<(f64, f64, f64)> = Vec::new();
+        for part in &laid {
+            let EntityType::Text(text) = part else {
+                continue;
+            };
+            let mut ink = text.clone();
+            ink.value = ink.value.trim_end().to_string();
+            if ink.value.is_empty() {
+                continue;
+            }
+            let face = self.cap_ratio(&ink.style);
+            let start = ink.insertion_point.dot(&u);
+            runs.push((ink.insertion_point.dot(&v), start, start + self.text_advance(&ink) / face));
+        }
+        let top = runs.iter().map(|r| r.0).fold(f64::NEG_INFINITY, f64::max);
+        let bottom = runs.iter().map(|r| r.0).fold(f64::INFINITY, f64::min);
+        let slack = 0.5 * mtext.height.abs();
+        let context = &leader.context;
+        let mut extensions = Vec::new();
+        for root in &context.leader_roots {
+            let length = root.direction.length();
+            if length <= f64::EPSILON || root.landing_distance <= 0.0 {
+                continue;
+            }
+            let direction = root.direction * (1.0 / length);
+            // Negative where the landing runs back into the text, from its right.
+            let along = direction.dot(&u);
+            if along.abs() < 0.5 {
+                continue;
+            }
+            let attached = if along < 0.0 { context.text_right_attachment } else { context.text_left_attachment };
+            let line = match attached {
+                At::TopOfTopLine
+                | At::MiddleOfTopLine
+                | At::BottomOfTopLineUnderlineBottomLine
+                | At::BottomOfTopLineUnderlineTopLine
+                | At::BottomOfTopLineUnderlineAll => top,
+                At::MiddleOfBottomLine | At::BottomOfBottomLine | At::BottomLine => bottom,
+                At::MiddleOfText | At::CenterOfText | At::CenterOfTextOverline => continue,
+            };
+            let on_line = runs.iter().filter(|r| (r.0 - line).abs() < slack);
+            let edge = if along < 0.0 {
+                on_line.map(|r| r.2).fold(f64::NEG_INFINITY, f64::max) + context.landing_gap
+            } else {
+                on_line.map(|r| r.1).fold(f64::INFINITY, f64::min) - context.landing_gap
+            };
+            let reach = (edge - root.connection_point.dot(&u)) / along;
+            if reach.is_finite() && reach > root.landing_distance {
+                let mut rule = crate::entities::Line::from_points(
+                    root.connection_point + direction * root.landing_distance,
+                    root.connection_point + direction * reach,
+                );
+                rule.common = ex::leader_common(leader, None);
+                rule.common.handle = Handle::NULL;
+                extensions.push(EntityType::Line(rule));
+            }
+        }
+        extensions
     }
 
     fn draw_exploded(
@@ -2656,10 +2752,13 @@ impl Compiler<'_> {
     fn layout_mtext_parts(&mut self, mtext: &crate::entities::MText, parts: &mut [EntityType]) {
         let (x_axis, y_axis) = mtext_text_axes(mtext);
 
+        // A run after a tab keeps its stop (or goes past it, when the
+        // measured text before it is longer than laid out).
+        let tabs = crate::entities::modification::explode::mtext_tab_starts(mtext);
         let mut row_y: Option<f64> = None;
         let mut row_start = Vector3::ZERO;
         let mut advance = 0.0;
-        for part in parts {
+        for (index, part) in parts.iter_mut().enumerate() {
             let EntityType::Text(text) = part else {
                 continue;
             };
@@ -2669,6 +2768,8 @@ impl Compiler<'_> {
                 row_y = Some(y);
                 row_start = text.insertion_point;
                 advance = 0.0;
+            } else if tabs.get(index).copied().unwrap_or(false) {
+                advance = f64::max(advance, (text.insertion_point - row_start).dot(&x_axis));
             }
             text.insertion_point = row_start + x_axis * advance;
             if text.alignment_point.is_some() {
@@ -2738,6 +2839,19 @@ impl Compiler<'_> {
         if flags & 16 != 0 {
             let outline = [ring[0], ring[1], ring[2], ring[3], ring[0]];
             self.emit_dedicated(&outline, entity, frame, source.clone());
+        }
+    }
+
+    /// Cap height as a part of the em, to turn an advance measured at a TEXT
+    /// height into the drawn width.
+    fn cap_ratio(&mut self, style: &str) -> f64 {
+        match self.font_for(style) {
+            Some(FaceFont::TrueType(font)) => {
+                let font = font.clone();
+                self.ttf_font(&font)
+                    .map_or(1.0, |f| f.metrics('H', 1000.0).height as f64 / 1000.0)
+            }
+            _ => 1.0,
         }
     }
 
@@ -2942,27 +3056,44 @@ impl Compiler<'_> {
         } else {
             tangent.y.atan2(tangent.x) + mark.rotation
         };
-        if mark.upright {
-            let turned = angle.sin().abs();
-            if angle.cos() < 0.0 && turned < 0.999 {
-                angle += std::f64::consts::PI;
-            }
-        }
-        let side = Vector3::new(-tangent.y, tangent.x, 0.0);
-        let anchor = position + tangent * mark.offset_along + side * mark.offset_perp;
-        let text = mark.text.clone().unwrap_or_default();
         let glyph_transform = self.active_transform.clone();
+        let glyph_scale = glyph_transform
+            .apply_rotation(Vector3::UNIT_X)
+            .length()
+            .max(1e-9);
         let shape_scale = if matches!(
             self.font_for(mark.style_name.as_ref()),
             Some(FaceFont::Shape(_))
         ) {
-            glyph_transform
-                .apply_rotation(Vector3::UNIT_X)
-                .length()
-                .max(1e-9)
+            glyph_scale
         } else {
             1.0
         };
+        let height = mark.scale.abs().max(1e-6) * shape_scale;
+        let mut turned = Vector3::ZERO;
+        if mark.upright {
+            let steep = angle.sin().abs();
+            if angle.cos() < 0.0 && steep < 0.999 {
+                // Text turns about its own middle, so that it stays where it
+                // lay: its corner goes to the opposite one.
+                if let Some(text) = &mark.text {
+                    let style = mark.style_name.as_ref();
+                    let mut measured = Text::new();
+                    measured.value = text.clone();
+                    measured.height = height;
+                    measured.style = style.to_string();
+                    let width = self.text_advance(&measured) / self.cap_ratio(style);
+                    let (sin, cos) = angle.sin_cos();
+                    turned = (Vector3::new(cos, sin, 0.0) * width
+                        + Vector3::new(-sin, cos, 0.0) * height)
+                        * glyph_scale;
+                }
+                angle += std::f64::consts::PI;
+            }
+        }
+        let side = Vector3::new(-tangent.y, tangent.x, 0.0);
+        let anchor = position + tangent * mark.offset_along + side * mark.offset_perp + turned;
+        let text = mark.text.clone().unwrap_or_default();
         self.draw_label_with_transforms(
             &super::text_draw::GlyphLabel {
                 text: &text,
@@ -2970,12 +3101,12 @@ impl Compiler<'_> {
                 insertion: anchor,
                 alignment: anchor,
                 use_alignment: false,
-                height: mark.scale.abs().max(1e-6) * shape_scale,
+                height,
                 rotation: angle,
                 width_factor: 1.0,
                 oblique: 0.0,
-                horizontal: 1,
-                vertical: 2,
+                horizontal: 0,
+                vertical: 0,
                 normal: Vector3::UNIT_Z,
                 backward: false,
                 upside_down: false,
@@ -4904,6 +5035,58 @@ impl Compiler<'_> {
         }
         self.scene.fallbacks.push(FallbackEntry { kind, source });
     }
+}
+
+/// A path flagged "not closed" can hold several chains of edges, each missing its closing side (a footpath either side
+/// of a road, say). BricsCAD closes each chain on itself; read as one loop they would be joined across the gap. Such a
+/// path comes back as one path per chain.
+fn close_open_chains(hatch: &crate::entities::Hatch) -> std::borrow::Cow<'_, crate::entities::Hatch> {
+    use crate::entities::{BoundaryEdge, BoundaryPath};
+    let open = |path: &BoundaryPath| {
+        path.flags.is_not_closed() && path.edges.iter().all(|edge| !matches!(edge, BoundaryEdge::Polyline(_)))
+    };
+    if !hatch.paths.iter().any(open) {
+        return std::borrow::Cow::Borrowed(hatch);
+    }
+    let ends = |edge: &BoundaryEdge| {
+        let mut one = BoundaryPath::with_flags(crate::entities::BoundaryPathFlags::DEFAULT);
+        one.edges.push(edge.clone());
+        let ring = super::curves::path_ring(hatch, &one);
+        Some((*ring.first()?, *ring.last()?))
+    };
+    let mut paths = Vec::with_capacity(hatch.paths.len());
+    for path in &hatch.paths {
+        if !open(path) {
+            paths.push(path.clone());
+            continue;
+        }
+        let points: Vec<_> = path.edges.iter().map(ends).collect();
+        // A break is a jump large beside the path itself, not the rounding between two edges that meet.
+        let (mut low, mut high) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+        for (start, end) in points.iter().flatten() {
+            for p in [start, end] {
+                low = (low.0.min(p.x), low.1.min(p.y));
+                high = (high.0.max(p.x), high.1.max(p.y));
+            }
+        }
+        let slack = (high.0 - low.0).hypot(high.1 - low.1) * 1e-3;
+        let mut chain = BoundaryPath::with_flags(path.flags);
+        let mut last: Option<Vector3> = None;
+        for (edge, at) in path.edges.iter().zip(&points) {
+            if let (Some(last), Some((start, _))) = (last, at) {
+                if (start.x - last.x).hypot(start.y - last.y) > slack {
+                    let finished = std::mem::replace(&mut chain, BoundaryPath::with_flags(path.flags));
+                    paths.push(finished);
+                }
+            }
+            chain.edges.push(edge.clone());
+            last = at.map(|(_, end)| end).or(last);
+        }
+        paths.push(chain);
+    }
+    let mut split = hatch.clone();
+    split.paths = paths;
+    std::borrow::Cow::Owned(split)
 }
 
 /// Whether `hatch` has a definition line its explode can draw (the lines

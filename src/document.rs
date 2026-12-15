@@ -1317,6 +1317,17 @@ pub struct FileDependency {
     pub reference_count: u32,
 }
 
+/// Where the block record an entity was last listed in stands in the table. Entities arrive in runs with one owner, so
+/// this saves a search through every record for each. Only a hint, checked before use: it is no part of the drawing.
+#[derive(Debug, Clone, Copy, Default)]
+struct LastOwner(usize);
+
+impl PartialEq for LastOwner {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 /// A CAD document containing all drawing data
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -1395,6 +1406,8 @@ pub struct CadDocument {
     /// seed, so every lookup from the other binary missed. [`SeededState`]
     /// keeps its seed in the map, where the other binary finds it.
     pub(crate) entity_index: SeededMap<Handle, usize>,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    last_owner: LastOwner,
 
     /// All objects in the document (indexed by handle)
     pub objects: HashMap<Handle, ObjectType>,
@@ -1521,6 +1534,12 @@ pub struct CadDocument {
     /// Retained for same-version saves together with the original section.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) dwg_data_store_handles: HashSet<Handle>,
+
+    /// The site container edges (container handle, edge id) the civil
+    /// writers added in this session: the others came with the file,
+    /// which the application marks once another member joins.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) civil_session_edges: HashSet<(u64, i32)>,
 
     /// Section-view style (`AcDbSectionViewStyle`) display fields, decoded from
     /// the DWG for rendering section marks (arrow size, label height, …). A file
@@ -1677,6 +1696,7 @@ impl CadDocument {
             notifications: crate::notification::NotificationCollection::new(),
             entities: Vec::new(),
             entity_index: Default::default(),
+            last_owner: Default::default(),
             objects: HashMap::new(),
             block_visibility_params: HashMap::new(),
             context_scales: HashMap::new(),
@@ -1702,6 +1722,7 @@ impl CadDocument {
             raw_record_owners: SeededMap::default(),
             raw_acds_fingerprint: Vec::new(),
             dwg_data_store_handles: HashSet::new(),
+            civil_session_edges: HashSet::new(),
             section_view_style: None,
             view_rep_refs: std::collections::HashMap::new(),
             section_view_reps: Vec::new(),
@@ -1797,32 +1818,97 @@ impl CadDocument {
 
     /// Rename a layer and every name-based reference to it.
     pub fn rename_layer(&mut self, old_name: &str, new_name: &str) -> crate::error::Result<Handle> {
-        if old_name == new_name || !valid_symbol_table_name(new_name) {
-            return Err("Invalid layer rename".into());
+        let mut handles = self.rename_layers(&[(old_name, new_name)])?;
+        handles.pop().ok_or_else(|| "Invalid layer rename".into())
+    }
+
+    /// Rename many layers, and every name-based reference to them, in one
+    /// pass over the drawing. The renames apply in order, as if
+    /// [`rename_layer`](Self::rename_layer) were called for each, but every
+    /// one is checked first: if any is refused, nothing changes. Returns the
+    /// layer handle for each pair.
+    pub fn rename_layers<S: AsRef<str>>(
+        &mut self,
+        renames: &[(S, S)],
+    ) -> crate::error::Result<Vec<Handle>> {
+        // What the table holds after each rename, and which original layer is
+        // behind each current name.
+        let mut present: HashMap<String, (String, String)> = self
+            .layers
+            .iter()
+            .map(|layer| {
+                let key = normalize_name(&layer.name);
+                (key.clone(), (key, layer.name.clone()))
+            })
+            .collect();
+        let zero = normalize_name("0");
+        let defpoints = normalize_name("Defpoints");
+        for (old, new) in renames {
+            let (old, new) = (old.as_ref(), new.as_ref());
+            if old == new || !valid_symbol_table_name(new) {
+                return Err("Invalid layer rename".into());
+            }
+            let old_key = normalize_name(old);
+            let Some((origin, name)) = present.get(&old_key).cloned() else {
+                return Err(format!("Layer '{old}' does not exist").into());
+            };
+            if old_key == zero || old_key == defpoints || name.contains('|') {
+                return Err(format!("Layer '{name}' cannot be renamed").into());
+            }
+            let new_key = normalize_name(new);
+            if old_key != new_key && present.contains_key(&new_key) {
+                return Err(format!("Entry '{new}' already exists in table").into());
+            }
+            present.remove(&old_key);
+            present.insert(new_key, (origin, new.to_string()));
         }
-        let Some(source) = self.layers.get(old_name) else {
-            return Err(format!("Layer '{old_name}' does not exist").into());
-        };
-        let source_name = source.name.clone();
-        let source_handle = source.handle;
-        let source_key = normalize_name(&source_name);
-        if source_key == "0"
-            || source_key == normalize_name("Defpoints")
-            || source_name.contains('|')
-        {
-            return Err(format!("Layer '{source_name}' cannot be renamed").into());
+
+        // Original key -> (final name, original handle), for the layers named.
+        let mut changed: HashMap<String, (String, Handle)> = HashMap::new();
+        // the original layer each rename acted on
+        let mut origins = Vec::with_capacity(renames.len());
+        for (old, new) in renames {
+            let (old, new) = (old.as_ref(), new.as_ref());
+            let old_key = normalize_name(old);
+            let origin = changed
+                .iter()
+                .find(|(_, (name, _))| normalize_name(name) == old_key)
+                .map(|(origin, _)| origin.clone())
+                .unwrap_or_else(|| old_key.clone());
+            let handle = self.layers.get(old).map_or(Handle::NULL, |layer| layer.handle);
+            self.layers.rename(old, new.to_string())?;
+            origins.push(origin.clone());
+            changed
+                .entry(origin)
+                .and_modify(|entry| entry.0 = new.to_string())
+                .or_insert_with(|| (new.to_string(), handle));
         }
+
+        let mut layer_handles: HashMap<String, Handle> = HashMap::new();
+        // In list order, not map order: the same renames give the same handles.
+        for (name, _) in origins.iter().filter_map(|origin| changed.get(origin)) {
+            let Some(layer) = self.layers.get(name) else { continue };
+            let mut handle = layer.handle;
+            if !handle.is_valid() {
+                handle = self.allocate_handle();
+                if let Some(layer) = self.layers.get_mut(name) {
+                    layer.handle = handle;
+                }
+            }
+            layer_handles.insert(normalize_name(name), handle);
+        }
+
         let app_handles: HashMap<String, u64> = self
             .app_ids
             .iter()
             .map(|app| (normalize_name(&app.name), app.handle.value()))
             .collect();
         // A block reference's attributes live inside it, each with its own layer.
-        let names_the_layer = |common: &EntityCommon| {
-            normalize_name(&common.layer) == source_key
+        let names_a_changed_layer = |common: &EntityCommon| {
+            changed.contains_key(&normalize_name(&common.layer))
                 || common.extended_data.records().iter().any(|record| {
                     record.values.iter().any(|value| {
-                        matches!(value, XDataValue::LayerName(name) if normalize_name(name) == source_key)
+                        matches!(value, XDataValue::LayerName(name) if changed.contains_key(&normalize_name(name)))
                     })
                 })
         };
@@ -1830,51 +1916,43 @@ impl CadDocument {
             .entities
             .iter()
             .filter(|entity| {
-                names_the_layer(entity.common())
+                names_a_changed_layer(entity.common())
                     || matches!(entity.as_ref(), EntityType::Insert(insert)
-                        if insert.attributes.iter().any(|attribute| names_the_layer(&attribute.common)))
+                        if insert.attributes.iter().any(|attribute| names_a_changed_layer(&attribute.common)))
             })
             .map(|entity| entity.common().handle)
             .collect();
-        let current = normalize_name(&self.header.current_layer_name) == source_key
-            || (source_handle.is_valid() && self.header.current_layer_handle == source_handle);
+        let current_key = normalize_name(&self.header.current_layer_name);
+        let current = self.header.current_layer_handle;
+        let current = changed
+            .iter()
+            .find(|(origin, (_, handle))| {
+                **origin == current_key || (handle.is_valid() && current == *handle)
+            })
+            .map(|(_, (name, _))| name.clone());
 
-        self.layers.rename(&source_name, new_name.to_string())?;
-        let needs_handle = self
-            .layers
-            .get(new_name)
-            .is_some_and(|layer| !layer.handle.is_valid());
-        let layer_handle = if needs_handle {
-            let handle = self.allocate_handle();
-            self.layers
-                .get_mut(new_name)
-                .expect("renamed layer is present")
-                .handle = handle;
-            handle
-        } else {
-            self.layers
-                .get(new_name)
-                .expect("renamed layer is present")
-                .handle
-        };
-        self.rename_layer_state_references(&source_key, new_name);
+        let states: HashMap<String, String> = changed
+            .iter()
+            .map(|(origin, (name, _))| (origin.clone(), name.clone()))
+            .collect();
+        self.rename_layer_state_references(&states);
         let repoint = |common: &mut EntityCommon| {
-            if normalize_name(&common.layer) == source_key {
-                common.layer = new_name.to_string();
-            }
+            // Apps whose raw extended data names a layer by a handle that
+            // no longer is that layer's.
             let mut changed_apps = Vec::new();
             for record in common.extended_data.records_mut() {
-                let mut changed = false;
+                let mut replaced_handle = false;
                 for value in &mut record.values {
                     let XDataValue::LayerName(name) = value else {
                         continue;
                     };
-                    if normalize_name(name) == source_key {
-                        *name = new_name.to_string();
-                        changed = true;
+                    if let Some((new_name, old_handle)) = changed.get(&normalize_name(name)) {
+                        replaced_handle |=
+                            layer_handles.get(&normalize_name(new_name)) != Some(old_handle);
+                        *name = new_name.clone();
                     }
                 }
-                if changed {
+                if replaced_handle {
                     if let Some(handle) =
                         app_handles.get(&normalize_name(&record.application_name))
                     {
@@ -1882,11 +1960,14 @@ impl CadDocument {
                     }
                 }
             }
-            if layer_handle != source_handle && !changed_apps.is_empty() {
+            if !changed_apps.is_empty() {
                 common
                     .extended_data
                     .raw_dwg_eed
                     .retain(|(handle, _)| !changed_apps.contains(handle));
+            }
+            if let Some((new_name, _)) = changed.get(&normalize_name(&common.layer)) {
+                common.layer = new_name.clone();
             }
         };
         for handle in affected {
@@ -1899,11 +1980,17 @@ impl CadDocument {
                 }
             }
         }
-        if current {
-            self.header.current_layer_name = new_name.to_string();
-            self.header.current_layer_handle = layer_handle;
+        if let Some(name) = current {
+            if let Some(handle) = layer_handles.get(&normalize_name(&name)) {
+                self.header.current_layer_handle = *handle;
+            }
+            self.header.current_layer_name = name;
         }
-        Ok(layer_handle)
+        Ok(origins
+            .iter()
+            .filter_map(|origin| changed.get(origin))
+            .filter_map(|(name, _)| layer_handles.get(&normalize_name(name)).copied())
+            .collect())
     }
 
     /// Whether writing this document to `target` would lose or corrupt data
@@ -3676,12 +3763,9 @@ impl CadDocument {
         let owner = entity.common().owner_handle;
         let mut added_to_block = false;
         if !is_excluded && !owner.is_null() {
-            for br in self.block_records.iter_mut() {
-                if br.handle == owner {
-                    br.entity_handles.push(handle);
-                    added_to_block = true;
-                    break;
-                }
+            if let Some(br) = self.block_record_owning(owner) {
+                br.entity_handles.push(handle);
+                added_to_block = true;
             }
         }
         // Fallback: add to *Model_Space if owner didn't match any block record
@@ -3699,6 +3783,15 @@ impl CadDocument {
         self.entities.push(Arc::new(entity));
         self.entity_index.insert(handle, idx);
         handle
+    }
+
+    /// The block record with this handle, the one found last time first.
+    fn block_record_owning(&mut self, owner: Handle) -> Option<&mut BlockRecord> {
+        let last = self.last_owner.0;
+        if self.block_records.at(last).is_none_or(|br| br.handle != owner) {
+            self.last_owner.0 = self.block_records.iter().position(|br| br.handle == owner)?;
+        }
+        self.block_records.at_mut(self.last_owner.0)
     }
 
     /// Reserve room for at least `additional` more entities, so a run of

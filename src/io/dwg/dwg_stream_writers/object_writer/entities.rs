@@ -19,16 +19,16 @@ use super::DwgObjectWriter;
 /// Largest block AutoCAD writes in a version 1 (SAT) ACIS body.
 const SAT_BLOCK_SIZE: usize = 4096;
 
-struct ArchitectureRecordBody {
-    type_code: i16,
-    has_ds_data: bool,
-    payload: crate::objects::ProxyPayload,
-    text: crate::objects::ProxyPayload,
-    references: Vec<crate::objects::ProxyObjectReference>,
+pub(super) struct ArchitectureRecordBody {
+    pub(super) type_code: i16,
+    pub(super) has_ds_data: bool,
+    pub(super) payload: crate::objects::ProxyPayload,
+    pub(super) text: crate::objects::ProxyPayload,
+    pub(super) references: Vec<crate::objects::ProxyObjectReference>,
 }
 
 impl<'a> DwgObjectWriter<'a> {
-    fn architecture_record_body(
+    pub(crate) fn architecture_record_body(
         data: &crate::classes::arch::ArchEntityData,
         version: crate::types::DxfVersion,
     ) -> crate::error::Result<ArchitectureRecordBody> {

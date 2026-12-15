@@ -1185,6 +1185,34 @@ fn linear_gradient_runs_from_red_to_blue() {
 }
 
 #[test]
+fn open_chains_in_one_hatch_path_are_closed_each_on_itself() {
+    // Two squares written as one "not closed" path, three sides each.
+    let mut path = BoundaryPath::with_flags(crate::entities::BoundaryPathFlags::NOT_CLOSED);
+    for x in [0.0, 30.0] {
+        let corners = [(x, 0.0), (x + 10.0, 0.0), (x + 10.0, 10.0), (x, 10.0)];
+        for side in corners.windows(2) {
+            path.add_edge(BoundaryEdge::Line(crate::entities::LineEdge {
+                start: Vector2::new(side[0].0, side[0].1),
+                end: Vector2::new(side[1].0, side[1].1),
+            }));
+        }
+    }
+    let mut hatch = Hatch::solid();
+    hatch.paths.push(path);
+    let mut doc = doc();
+    doc.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap();
+
+    let scene = compile(&doc, &CompileOptions::default());
+    let area: f64 = scene
+        .fills
+        .iter()
+        .flat_map(|fill| fill.triangles.chunks_exact(3))
+        .map(|t| ((t[1].x - t[0].x) * (t[2].y - t[0].y) - (t[2].x - t[0].x) * (t[1].y - t[0].y)).abs() / 2.0)
+        .sum();
+    assert!((area - 200.0).abs() < 1e-6, "filled {area}, the two squares are 200");
+}
+
+#[test]
 fn sortents_draws_the_lower_handle_first() {
     let mut doc = doc();
     let mut first = Line::from_coords(0.0, 0.0, 0.0, 1.0, 0.0, 0.0);
@@ -1777,6 +1805,109 @@ fn complex_linetype_places_text_on_the_gap() {
         .iter()
         .flat_map(|stroke| &stroke.points)
         .any(|point| point.y > 1.0));
+}
+
+/// A linetype's text offsets give the lower left corner of its text, as in the
+/// linetype file format: with no offset the letter stands on the line.
+#[test]
+fn linetype_text_stands_on_the_point_its_offsets_give() {
+    let dir = std::env::temp_dir().join("acadrust-render-linetype-text");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("mini.shp"),
+        "*0,4,TEST\n6,2,0,0\n*65,12,A\n1,8,(4,6),8,(4,-6),2,8,(2,0),0\n",
+    )
+    .unwrap();
+    let extents = |upright: bool| {
+        let mut doc = doc();
+        doc.text_styles.get_mut("Standard").unwrap().font_file = "mini".to_string();
+        let mut linetype = LineType::new("GAS");
+        let mut gap = LineTypeElement::space(12.0);
+        gap.complex = Some(crate::tables::LineTypeComplexData {
+            content: crate::tables::LineTypeComplexContent::Text {
+                text: "A".to_string(),
+            },
+            scale: 6.0,
+            upright,
+            ..crate::tables::LineTypeComplexData::default()
+        });
+        linetype.elements = vec![LineTypeElement::dash(4.0), gap];
+        linetype.pattern_length = 16.0;
+        doc.line_types.add(linetype).unwrap();
+        let mut line = Line::from_coords(0.0, 0.0, 0.0, 16.0, 0.0, 0.0);
+        line.common.linetype = "GAS".to_string();
+        doc.add_entity(EntityType::Line(line)).unwrap();
+        let mut options = CompileOptions::default();
+        options.font_dirs.push(dir.clone());
+        let scene = compile(&doc, &options);
+        // The letter's strokes: those that leave the line.
+        let text: Vec<_> = scene
+            .strokes
+            .iter()
+            .filter(|stroke| stroke.points.iter().any(|point| point.y.abs() > 0.5))
+            .flat_map(|stroke| &stroke.points)
+            .copied()
+            .collect();
+        let low = |f: fn(&Vector3) -> f64| text.iter().map(f).fold(f64::MAX, f64::min);
+        let high = |f: fn(&Vector3) -> f64| text.iter().map(f).fold(f64::MIN, f64::max);
+        [low(|p| p.x), low(|p| p.y), high(|p| p.x), high(|p| p.y)]
+    };
+    let [_, bottom, _, top] = extents(false);
+    assert!(bottom.abs() < 1e-6, "{bottom} {top}");
+    assert!(top > 1.0, "{bottom} {top}");
+}
+
+/// Text turned to stay upright keeps the place it had, as BricsCAD plots it:
+/// it turns about its own middle, not about its lower left corner.
+#[test]
+fn upright_linetype_text_stays_where_it_lay() {
+    let dir = std::env::temp_dir().join("acadrust-render-upright");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("mini.shp"),
+        "*0,4,TEST\n6,2,0,0\n*65,12,A\n1,8,(4,6),8,(4,-6),2,8,(2,0),0\n",
+    )
+    .unwrap();
+    let extents = |upright: bool| {
+        let mut doc = doc();
+        doc.text_styles.get_mut("Standard").unwrap().font_file = "mini".to_string();
+        let mut linetype = LineType::new("GAS");
+        let mut gap = LineTypeElement::space(12.0);
+        gap.complex = Some(crate::tables::LineTypeComplexData {
+            content: crate::tables::LineTypeComplexContent::Text {
+                text: "A".to_string(),
+            },
+            scale: 6.0,
+            upright,
+            ..crate::tables::LineTypeComplexData::default()
+        });
+        linetype.elements = vec![LineTypeElement::dash(4.0), gap];
+        linetype.pattern_length = 16.0;
+        doc.line_types.add(linetype).unwrap();
+        // Drawn leftwards, so upright text has to turn.
+        let mut line = Line::from_coords(16.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        line.common.linetype = "GAS".to_string();
+        doc.add_entity(EntityType::Line(line)).unwrap();
+        let mut options = CompileOptions::default();
+        options.font_dirs.push(dir.clone());
+        let scene = compile(&doc, &options);
+        // The letter's strokes: those that leave the line.
+        let text: Vec<_> = scene
+            .strokes
+            .iter()
+            .filter(|stroke| stroke.points.iter().any(|point| point.y.abs() > 0.5))
+            .flat_map(|stroke| &stroke.points)
+            .copied()
+            .collect();
+        let low = |f: fn(&Vector3) -> f64| text.iter().map(f).fold(f64::MAX, f64::min);
+        let high = |f: fn(&Vector3) -> f64| text.iter().map(f).fold(f64::MIN, f64::max);
+        [low(|p| p.x), low(|p| p.y), high(|p| p.x), high(|p| p.y)]
+    };
+    let (turned, as_drawn) = (extents(true), extents(false));
+    assert!((turned[1] - as_drawn[1]).abs() < 1e-6, "{turned:?} {as_drawn:?}");
+    assert!((turned[3] - as_drawn[3]).abs() < 1e-6, "{turned:?} {as_drawn:?}");
+    // The glyph's advance runs two units past its ink, so x may differ by that.
+    assert!((turned[0] - as_drawn[0]).abs() <= 2.0 + 1e-6, "{turned:?} {as_drawn:?}");
 }
 
 #[test]

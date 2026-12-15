@@ -304,7 +304,7 @@ pub(super) fn explode_multileader(ml: &MultiLeader) -> Vec<EntityType> {
             rectangle_height: None,
             rotation: text_rotation(ml),
             style: "Standard".to_string(),
-            attachment_point: AttachmentPoint::TopLeft,
+            attachment_point: text_hangs_from(ml),
             drawing_direction: DrawingDirection::LeftToRight,
             line_spacing_factor: ml.context.line_spacing_factor,
             normal: ml.context.text_normal,
@@ -314,6 +314,25 @@ pub(super) fn explode_multileader(ml: &MultiLeader) -> Vec<EntityType> {
     }
 
     result
+}
+
+/// Which side of its text point the text lies: a leader pointing left often holds the right-hand end of its text,
+/// and the words run back from there. Centred only when the alignment says so too, as centre is also this field's
+/// default.
+fn text_hangs_from(ml: &MultiLeader) -> AttachmentPoint {
+    match ml.context.text_attachment_point {
+        TextAttachmentPointType::TopRight
+        | TextAttachmentPointType::MiddleRight
+        | TextAttachmentPointType::BottomRight => AttachmentPoint::TopRight,
+        TextAttachmentPointType::TopCenter
+        | TextAttachmentPointType::MiddleCenter
+        | TextAttachmentPointType::BottomCenter
+            if ml.context.text_alignment == TextAlignmentType::Center =>
+        {
+            AttachmentPoint::TopCenter
+        }
+        _ => AttachmentPoint::TopLeft,
+    }
 }
 
 /// The angle of a multileader's text. A drawing keeps it as a direction, and

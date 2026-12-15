@@ -38,6 +38,15 @@ pub(crate) fn layout_block_name(doc: &CadDocument, name: &str) -> Option<String>
         .map(|record| record.name.clone())
 }
 
+/// The layout's "plot paper space last" box: viewports plot under the paper's
+/// own objects, whatever the draw order says.
+pub(crate) fn draws_viewports_first(doc: &CadDocument, name: &str) -> bool {
+    doc.objects.values().any(|object| {
+        matches!(object, ObjectType::Layout(layout)
+            if layout.name.eq_ignore_ascii_case(name) && layout.plot_flags.draw_viewports_first)
+    })
+}
+
 /// Paper units per model unit. `view_height` wins. `custom_scale` is the fallback.
 pub(crate) fn viewport_scale(viewport: &Viewport) -> f64 {
     if viewport.view_height.abs() > 1e-10 {

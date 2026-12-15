@@ -60,6 +60,8 @@ const CLASSES: &[Class] = &[
     Class { dxf: "AECC_FEATURE_LINE", cpp: "AeccDbFeatureLine", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_AUTO_CORRIDOR_FEATURE_LINE", cpp: "AeccDbAutoCorridorFeatureLine", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_GENERAL_SEGMENT_LABEL", cpp: "AeccDbGeneralLabel", module: "AeccLand130|Product Desc: Autodesk Civil 3D |Company: Autodesk,Inc. |WEB Address: www.autodesk.com", proxy_flags: 0x37d, entity: true },
+    Class { dxf: "AECC_SURFACE_SLOPE_LABEL", cpp: "AeccDbSurfaceSlopeLabel", module: "AeccLand130|Product Desc: Autodesk Civil 3D |Company: Autodesk,Inc. |WEB Address: www.autodesk.com", proxy_flags: 0x37d, entity: true },
+    Class { dxf: "AECC_SURFACE_ELEVATION_LABEL", cpp: "AeccDbSurfaceElevLabel", module: "AeccLand130|Product Desc: Autodesk Civil 3D |Company: Autodesk,Inc. |WEB Address: www.autodesk.com", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_PARCEL", cpp: "AeccDbFace", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_SVFIGURE_STYLE", cpp: "AeccDbSvFigureStyle", module: "AeccSurvey130", proxy_flags: 0x81, entity: false },
     Class { dxf: "AECC_SVFIGURE", cpp: "AeccDbSvFigure", module: "AeccSurvey130", proxy_flags: 0x37d, entity: true },
@@ -115,6 +117,10 @@ const CLASSES: &[Class] = &[
     Class { dxf: "AECC_ALIGNMENT_GEOMPOINT_LABEL_GROUP", cpp: "AeccDbAlignmentGeomPointLabeling", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_ALIGNMENT_TANGENT_LABEL", cpp: "AeccDbAlignmentTangentLabel", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_ALIGNMENT_CURVE_LABEL", cpp: "AeccDbAlignmentCurveLabel", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
+    Class { dxf: "AECC_ALIGNMENT_SPIRAL_LABEL", cpp: "AeccDbAlignmentSpiralLabel", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
+    Class { dxf: "AECC_ALIGNMENT_PI_LABEL", cpp: "AeccDbAlignmentPILabel", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
+    Class { dxf: "AECC_ALIGNMENT_INDEXED_PI_LABEL", cpp: "AeccDbAlignmentIndexedPILabel", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
+    Class { dxf: "AECC_STATION_OFFSET_LABEL", cpp: "AeccDbStaOffsetLabel", module: "AeccLand130", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_ASSEMBLY", cpp: "AeccDbAssembly", module: "AeccRoadway130", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_SUBASSEMBLY", cpp: "AeccDbSubassembly", module: "AeccRoadway130", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_SUBASSEMBLY_STYLE", cpp: "AeccDbSubAssemblyStyle", module: "AeccRoadway130", proxy_flags: 0x81, entity: false },
@@ -424,6 +430,43 @@ pub(super) fn put_entity(
         return Ok(handle);
     }
     doc.add_entity(entity).map_err(|e| invalid(&format!("civil entity was not added: {e}")))
+}
+
+/// New civil entities of one class (`commons` with new handles), as
+/// [`put_entity`] for each, `fields` writing the i-th one's fields. One
+/// writer encodes them all, so many entities do not scan the drawing once
+/// each.
+pub(super) fn put_new_entities(
+    doc: &mut CadDocument,
+    dxf: &str,
+    commons: Vec<EntityCommon>,
+    fields: impl Fn(usize, &mut DwgMergedWriter),
+    body: &Body,
+) -> Result<Vec<Handle>, DxfError> {
+    let type_code = register(doc, dxf)?;
+    let cpp = CLASSES.iter().find(|c| c.dxf == dxf).map(|c| c.cpp).unwrap_or("");
+    let mut writer = DwgObjectWriter::new(doc)?;
+    let entities: Vec<EntityType> = commons
+        .into_iter()
+        .enumerate()
+        .map(|(i, common)| {
+            let (raw, handle_bits) = writer.encode_architecture_entity(type_code, &common, |w| {
+                fields(i, w);
+                finish(w, body);
+            });
+            let mut data = ArchEntityData::from_parts(dxf, cpp, common.graphic_data.as_deref());
+            data.dwg_type_code = type_code;
+            data.dwg_handle_bits = handle_bits;
+            data.dwg_source_version = Some(DxfVersion::AC1032);
+            data.raw_dwg_data = Some(raw);
+            EntityType::Extended(Box::new(ExtendedEntity { common, data: ExtendedEntityData::Arch(data) }))
+        })
+        .collect();
+    drop(writer);
+    entities
+        .into_iter()
+        .map(|entity| doc.add_entity(entity).map_err(|e| invalid(&format!("civil entity was not added: {e}"))))
+        .collect()
 }
 
 /// The civil object at `handle`.

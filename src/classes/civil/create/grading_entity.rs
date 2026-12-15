@@ -160,8 +160,29 @@ pub fn add_grading_pool_head(doc: &mut CadDocument, anchor: [f64; 3], layer: Opt
 /// run, on layer 0; the references are null, as [`add_grading_minimal`]
 /// writes them.
 pub(super) fn add_face_grading(doc: &mut CadDocument, anchor: [f64; 3]) -> Result<Handle, DxfError> {
-    let skeleton = GradingSkeleton { head_bits: pool_head_bits(&[(0, 0); 4]), section_counters: vec![2], run: [0, 0, 0], ..GradingSkeleton::pool() };
-    add_grading_minimal(doc, Handle::NULL, Handle::NULL, &skeleton, anchor, None)
+    add_grading_minimal(doc, Handle::NULL, Handle::NULL, &face_skeleton(), anchor, None)
+}
+
+fn face_skeleton() -> GradingSkeleton {
+    GradingSkeleton { head_bits: pool_head_bits(&[(0, 0); 4]), section_counters: vec![2], run: [0, 0, 0], ..GradingSkeleton::pool() }
+}
+
+/// Moves the grading of a face to `anchor` (the label of the part of the
+/// face it stays with, at the mean elevation of the part's nodes), keeping
+/// its record's references: the application rewrites the grading of a
+/// face a feature line splits so (measured: (1025, 45, 2.5) to
+/// (1025, 42.5, 0), the site and label style kept).
+pub(super) fn move_face_grading(doc: &mut CadDocument, grading: Handle, anchor: [f64; 3]) -> Result<(), DxfError> {
+    let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(grading) else { return Err(invalid("the face's grading is missing")) };
+    let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { return Err(invalid("the face's grading is not a grading")) };
+    if a.dxf_name != "AECC_GRADING" {
+        return Err(invalid("the face's grading is not a grading"));
+    }
+    let refs = a.typed_handles();
+    let (site, label_style) = (refs.get(1).map_or(0, |r| r.0), refs.get(4).map_or(0, |r| r.0));
+    let common = x.common.clone();
+    write_grading(doc, common, Handle::new(site), Handle::new(label_style), &face_skeleton(), anchor)?;
+    Ok(())
 }
 
 /// Adds a minimal grading entity: `skeleton` (verbatim from a source
@@ -188,9 +209,6 @@ pub fn add_grading_minimal(doc: &mut CadDocument, parcel: Handle, label_style: H
     if parcel != Handle::NULL || label_style != Handle::NULL {
         return Err(invalid("the adopt-test writer writes null references (the application re-points them on save); non-null references are not verified"));
     }
-    if !anchor.iter().all(|v| v.is_finite()) {
-        return Err(invalid("the grading anchor needs finite coordinates"));
-    }
     let layer = layer.unwrap_or("0");
     let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
     let common = crate::entities::EntityCommon {
@@ -200,6 +218,13 @@ pub fn add_grading_minimal(doc: &mut CadDocument, parcel: Handle, label_style: H
         layer_handle: Some(layer_handle),
         ..crate::entities::EntityCommon::default()
     };
+    write_grading(doc, common, parcel, label_style, skeleton, anchor)
+}
+
+fn write_grading(doc: &mut CadDocument, common: crate::entities::EntityCommon, parcel: Handle, label_style: Handle, skeleton: &GradingSkeleton, anchor: [f64; 3]) -> Result<Handle, DxfError> {
+    if !anchor.iter().all(|v| v.is_finite()) {
+        return Err(invalid("the grading anchor needs finite coordinates"));
+    }
     let head_bits = skeleton.head_bits.clone();
     let k = skeleton.k;
     let counters = skeleton.section_counters.clone();

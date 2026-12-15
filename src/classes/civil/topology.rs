@@ -903,6 +903,43 @@ pub(super) fn parcel_counters(data: &[u8], start: usize, end: usize) -> Option<(
     Some((b.bit_long()?, b.bit_long()?))
 }
 
+/// The words of a site container the writer carries rather than derives:
+/// the head's first word (0 on the sites this crate writes, 30 on the
+/// site a drawing template brings: Corridor-5c's `Site`), the next free
+/// node, edge, face and elevation-point key ids (read from a container
+/// without members too: that `Site` lists none but keeps 19, 8, 2 and 1
+/// from the members that left it), and the ten words after the parcel
+/// counters (`1` ten times on the sites this crate writes, `1, 100` five
+/// times on that `Site`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContainerFrame {
+    pub head: i32,
+    pub next_node: i32,
+    pub next_edge: i32,
+    pub next_face: i32,
+    pub next_key: i32,
+    pub counter_words: Vec<i32>,
+}
+
+pub(super) fn container_frame(data: &[u8], start: usize, end: usize) -> Option<ContainerFrame> {
+    let mut head = Bits::new(data, start, end);
+    (head.bit_short()? == 0x04BE).then_some(())?;
+    let head = head.bit_long()?;
+    let t = elevation_keys(data, start, end)?;
+    let mut bits = Bits::new(data, elements(data, t.after, end)?, end);
+    (bits.bit_long()? as u32 == 0x8000_0001).then_some(())?;
+    let (nodes, after, next_node) = node_list(data, bits.pos, end)?;
+    let next_edge = Bits::new(data, after, end).bit_long()?;
+    let (_, _, _, faces, _) = edges(data, after, end, &nodes)?;
+    let next_face = Bits::new(data, faces, end).bit_long()?;
+    let mut b = Bits::new(data, face_list(data, faces, end)?.4, end);
+    for _ in 0..3 {
+        b.bit_long()?;
+    }
+    let counter_words = (0..10).map(|_| b.bit_long()).collect::<Option<Vec<_>>>()?;
+    Some(ContainerFrame { head, next_node, next_edge, next_face, next_key: t.next_key, counter_words })
+}
+
 /// The element list's next free id and its attached lot line records
 /// `(id, angle, key, edge)` (see [`LotLineAttachment`]).
 fn attachments(data: &[u8], pos: usize, end: usize) -> Option<(i32, Vec<(i32, f64, i32, i32)>)> {

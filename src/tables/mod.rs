@@ -217,6 +217,15 @@ impl<T: TableEntry> Table<T> {
         with_normalized_name(name, |key| self.entries.get_mut(key))
     }
 
+    /// The entry at `index` in the order they are iterated.
+    pub(crate) fn at(&self, index: usize) -> Option<&T> {
+        self.entries.get_index(index).map(|(_, entry)| entry)
+    }
+
+    pub(crate) fn at_mut(&mut self, index: usize) -> Option<&mut T> {
+        self.entries.get_index_mut(index).map(|(_, entry)| entry)
+    }
+
     /// Remove an entry by name (case-insensitive)
     #[inline]
     pub fn remove(&mut self, name: &str) -> Option<T> {

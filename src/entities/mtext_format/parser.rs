@@ -1205,6 +1205,10 @@ impl MTextParser {
                 if i < chars.len() && chars[i] == ',' {
                     i += 1;
                 }
+            } else if ch == 'x' && i == 0 {
+                // `\px...`: the values that follow are in text heights.
+                self.current_paragraph.properties.in_text_heights = true;
+                i += 1;
             } else {
                 i += 1;
             }

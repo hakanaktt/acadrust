@@ -368,6 +368,81 @@ pub fn add_cogo_point(
     put_point(doc, None, number, layer)
 }
 
+/// Adds many COGO points at once: as [`add_cogo_point`] for each, but the
+/// point database and its groups are read and written once, so a point
+/// file of tens of thousands of points takes one pass instead of one per
+/// point. A point's number is `None`, zero, or one already used (in the
+/// drawing or earlier in `new`) takes the number after the highest so far.
+/// Each point gets the default styles and `layer`. Returns the handles in
+/// the order of `new`.
+pub fn add_cogo_points(
+    doc: &mut CadDocument,
+    new: &[(Option<u32>, Vector3, Option<&str>)],
+    layer: Option<&str>,
+) -> Result<Vec<Handle>, DxfError> {
+    if new.iter().any(|(_, p, _)| !finite(*p)) {
+        return Err(invalid("point position must be finite"));
+    }
+    if layer.is_some_and(|l| doc.layers.get(l).is_none()) {
+        return Err(invalid("layer does not exist"));
+    }
+    if new.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut points = cogo_points(doc);
+    let mut used: std::collections::HashSet<u32> = points.iter().map(|p| p.number).collect();
+    let mut highest = used.iter().copied().max().unwrap_or(0);
+    let s = support(doc)?;
+    let mut numbers = Vec::with_capacity(new.len());
+    for &(number, position, description) in new {
+        let number = match number.filter(|n| *n != 0 && !used.contains(n)) {
+            Some(n) => n,
+            None => highest + 1,
+        };
+        if number > i32::MAX as u32 {
+            return Err(invalid("point number is too large"));
+        }
+        used.insert(number);
+        highest = highest.max(number);
+        numbers.push(number);
+        points.push(CogoPoint {
+            number,
+            position,
+            style: s.defaults.point_style,
+            label_style: s.defaults.label_style,
+            description: description.map(str::to_string),
+            name: None,
+            description_format: None,
+            ..Default::default()
+        });
+    }
+    store(doc, &s, &points)?;
+    let layer = layer.unwrap_or("0");
+    let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
+    let commons = numbers
+        .iter()
+        .map(|_| EntityCommon {
+            handle: doc.allocate_handle(),
+            owner_handle: doc.header.model_space_block_handle,
+            layer: layer.into(),
+            layer_handle: Some(layer_handle),
+            ..EntityCommon::default()
+        })
+        .collect();
+    let body = Body { refs: Vec::new(), strings: Vec::new() };
+    put_new_entities(
+        doc,
+        "AECC_COGO_POINT",
+        commons,
+        |i, w| {
+            w.write_bit_short(VERSION);
+            w.write_bit_long(numbers[i] as i32);
+            bits(w, "001010");
+        },
+        &body,
+    )
+}
+
 /// The stored elevation of a point made without one (`.` at the
 /// elevation prompt).
 pub const NO_ELEVATION: f64 = -1.0e20;
@@ -593,6 +668,11 @@ pub fn point_creation_settings(doc: &CadDocument) -> Option<PointCreationSetting
 /// has no such node, or the layer does not exist.
 pub fn set_point_creation_settings(doc: &mut CadDocument, s: &PointCreationSettings) -> Result<(), DxfError> {
     let bad = || invalid("the create-points settings cannot be written");
+    // A drawing without points has no settings tree yet: write it, as the
+    // first point does.
+    if create_settings(doc).is_none() {
+        support(doc)?;
+    }
     let (node, tail, keys) = create_settings(doc).ok_or_else(bad)?;
     let layer = match &s.layer {
         Some(name) => doc.layers.get(name).map(|l| l.handle.value()).ok_or_else(|| invalid("layer does not exist"))?,
@@ -756,6 +836,72 @@ pub fn transformation_applied(doc: &CadDocument) -> Option<bool> {
     match keys.into_iter().find(|k| k.key == KEY_APPLY_TRANSFORMATION)?.value {
         KeyValue::Byte(b) => Some(b != 0),
         _ => None,
+    }
+}
+
+/// The precisions (decimal places) the drawing's ambient settings give
+/// each kind of value: the root settings' keys (measured: setting each of
+/// the nineteen to its own value changes its word alone; the metric
+/// template keeps distance 3, elevation 3, grade 2, slope 2, Corridor-5c
+/// acceleration 3, angle 4, area 2, coordinate 4, dimension 3, direction
+/// 6, distance 4, elevation 3, grade 3, grade/slope 3, grid coordinate 4,
+/// latitude/longitude 6, pressure 2, slope 3, speed 0, station 2, time 3,
+/// unitless 4, volume 2). `None` for a precision the drawing does not
+/// keep (the application's default applies).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct AmbientPrecision {
+    pub distance: Option<u32>,
+    pub elevation: Option<u32>,
+    pub grade: Option<u32>,
+    pub slope: Option<u32>,
+    pub acceleration: Option<u32>,
+    pub angle: Option<u32>,
+    pub area: Option<u32>,
+    pub coordinate: Option<u32>,
+    pub dimension: Option<u32>,
+    pub direction: Option<u32>,
+    pub grade_slope: Option<u32>,
+    pub grid_coordinate: Option<u32>,
+    pub lat_long: Option<u32>,
+    pub pressure: Option<u32>,
+    pub speed: Option<u32>,
+    pub station: Option<u32>,
+    pub time: Option<u32>,
+    pub unitless: Option<u32>,
+    pub volume: Option<u32>,
+}
+
+pub fn ambient_precision(doc: &CadDocument) -> AmbientPrecision {
+    use crate::classes::civil::alignment::KeyValue;
+    let node = doc.objects.iter().find_map(|(h, o)| match o {
+        crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_ROOT_SETTINGS_NODE" => Some(*h),
+        _ => None,
+    });
+    let keys = node.and_then(|n| settings_keys(doc, n)).map(|k| k.1).unwrap_or_default();
+    let get = |key: u32| match keys.iter().find(|k| k.key == key)?.value {
+        KeyValue::Long(v) => u32::try_from(v).ok(),
+        _ => None,
+    };
+    AmbientPrecision {
+        distance: get(0x0103_4081),
+        elevation: get(0x0103_40C1),
+        grade: get(0x0103_4581),
+        slope: get(0x0103_4281),
+        acceleration: get(0x0103_4341),
+        angle: get(0x0103_4181),
+        area: get(0x0103_4101),
+        coordinate: get(0x0103_4041),
+        dimension: get(0x0103_4541),
+        direction: get(0x0103_41C1),
+        grade_slope: get(0x0103_4241),
+        grid_coordinate: get(0x0103_4061),
+        lat_long: get(0x0103_4201),
+        pressure: get(0x0103_47C1),
+        speed: get(0x0103_4301),
+        station: get(0x0103_42C1),
+        time: get(0x0103_46C1),
+        unitless: get(0x0103_4401),
+        volume: get(0x0103_4141),
     }
 }
 
@@ -1067,6 +1213,39 @@ mod tests {
         assert_eq!(components.len(), 6);
         assert!(components[0].visible && !components[2].visible);
         assert_eq!(crate::classes::civil::style::marker(data, start, end).map(|m| (m.kind, m.absolute)), Some((3, false)));
+    }
+
+    #[test]
+    fn many_points_are_added_at_once() {
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        add_cogo_point(&mut doc, Some(2), Vector3::new(0.0, 0.0, 0.0), None, None, None).unwrap();
+        let new = [
+            (Some(10), Vector3::new(1.0, 2.0, 3.0), Some("IPS")),
+            (Some(2), Vector3::new(4.0, 5.0, 6.0), None),
+            (Some(10), Vector3::new(7.0, 8.0, 9.0), None),
+            (None, Vector3::new(1.0, 1.0, 1.0), None),
+        ];
+        let handles = add_cogo_points(&mut doc, &new, None).unwrap();
+        assert_eq!(handles.len(), 4);
+        let back = round_trip(&doc);
+        let mut numbers: Vec<u32> = cogo_points(&back).iter().map(|p| p.number).collect();
+        numbers.sort_unstable();
+        // The used 2 and the repeated 10 take the next numbers.
+        assert_eq!(numbers, [2, 10, 11, 12, 13]);
+        let p = cogo_points(&back).into_iter().find(|p| p.number == 10).unwrap();
+        assert_eq!((p.position.z, p.description.as_deref()), (3.0, Some("IPS")));
+        assert_ne!(p.style, 0);
+    }
+
+    #[test]
+    fn creation_settings_are_written_to_a_drawing_without_points() {
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let mut s = point_creation_settings(&doc).unwrap_or_default();
+        s.layer = Some("0".into());
+        set_point_creation_settings(&mut doc, &s).unwrap();
+        assert_eq!(point_creation_layer(&round_trip(&doc)).as_deref(), Some("0"));
     }
 
     #[test]

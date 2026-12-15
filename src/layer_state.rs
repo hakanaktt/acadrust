@@ -115,7 +115,10 @@ pub struct LayerState {
 }
 
 impl CadDocument {
-    pub(crate) fn rename_layer_state_references(&mut self, old_key: &str, new_name: &str) {
+    pub(crate) fn rename_layer_state_references(
+        &mut self,
+        renames: &std::collections::HashMap<String, String>,
+    ) {
         let Some(dictionary_handle) = self.layer_states_dictionary_handle() else {
             return;
         };
@@ -136,16 +139,16 @@ impl CadDocument {
                 .iter()
                 .position(|entry| entry.code == 330)
                 .unwrap_or(xrecord.entries.len());
-            let Some(entry) = xrecord.entries[..header_end].iter_mut().find(|entry| {
-                entry.code == 302
-                    && entry
-                        .value
-                        .as_string()
-                        .is_some_and(|name| normalize_name(name) == old_key)
+            let Some((entry, new_name)) = xrecord.entries[..header_end].iter_mut().find_map(|entry| {
+                if entry.code != 302 {
+                    return None;
+                }
+                let new_name = renames.get(&normalize_name(entry.value.as_string()?))?;
+                Some((entry, new_name))
             }) else {
                 continue;
             };
-            entry.value = XRecordValue::String(new_name.to_string());
+            entry.value = XRecordValue::String(new_name.clone());
             xrecord.raw_data.clear();
             xrecord.raw_dwg_data = None;
         }
