@@ -216,6 +216,88 @@ pub(super) fn baselines(data: &[u8], start: usize, end: usize) -> Vec<Groups> {
     walk(&mut Bits::new(data, start, end)).map(|found| found.groups).unwrap_or_default()
 }
 
+/// A link of a corridor's applied subassembly at a built station: its
+/// codes and its points as (station, offset, elevation).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct CorridorLink {
+    pub codes: Vec<String>,
+    pub points: Vec<[f64; 3]>,
+}
+
+/// A built station of a corridor baseline and the links its applied
+/// subassemblies hold there.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct CorridorSection {
+    pub baseline: usize,
+    pub station: f64,
+    pub links: Vec<CorridorLink>,
+}
+
+/// The corridor's built stations with their links, the codes read from the
+/// record's text stream. `None` for an unreadable record.
+pub(super) fn sections(data: &[u8], start: usize, end: usize, open_text: impl FnOnce() -> Option<DwgMergedReader>) -> Option<Vec<CorridorSection>> {
+    let found = walk(&mut Bits::new(data, start, end))?;
+    if found.sections.iter().all(|s| s.shapes.iter().all(|shape| shape.links.is_empty())) {
+        return Some(Vec::new());
+    }
+    let mut reader = open_text()?;
+    let mut texts: Vec<String> = Vec::new();
+    while let Some(text) = read_corridor_text(&mut reader) {
+        texts.push(text);
+    }
+    // The texts before the first station that the count misses: what the
+    // stream holds beyond the counted texts and the stations' own.
+    // ponytail: measured on one region; a corridor of several regions may
+    // place them per region.
+    let base = isize::try_from(texts.len()).ok()? - isize::try_from(found.built_text_end).ok()? - found.section_text_fix;
+    let codes = |r: &Range<usize>| texts.get(r.start.checked_add_signed(base)?..r.end.checked_add_signed(base)?).map(<[String]>::to_vec);
+    found
+        .sections
+        .iter()
+        .map(|s| {
+            let origins = shape_origins(s);
+            let mut links = Vec::new();
+            for (shape, [offset, elevation]) in s.shapes.iter().zip(origins) {
+                for (slots, at) in &shape.links {
+                    let points = at
+                        .iter()
+                        .map(|i| shape.points.get(usize::try_from(*i).ok()?).map(|p| [p[0], p[1] + offset, p[2] + elevation]))
+                        .collect::<Option<Vec<_>>>()?;
+                    links.push(CorridorLink { codes: codes(slots)?, points });
+                }
+            }
+            Some(CorridorSection { baseline: s.baseline, station: s.station, links })
+        })
+        .collect()
+}
+
+/// Where each applied subassembly of a station sits, as offset and
+/// elevation: its points are written from there. The first sits on the
+/// baseline; every other one hangs from the last one before it on its side
+/// (the first if none), at that one's outermost point on that side, the
+/// highest of several at that offset.
+// ponytail: hang points as every subassembly in the samples has them; read
+// the assembly's attachment points once one hangs elsewhere.
+fn shape_origins(section: &RawSection) -> Vec<[f64; 2]> {
+    let side_of = |shape: &RawShape| shape.points.iter().map(|p| p[1]).sum::<f64>().signum();
+    let mut origins: Vec<[f64; 2]> = Vec::with_capacity(section.shapes.len());
+    for (index, shape) in section.shapes.iter().enumerate() {
+        let origin = (index > 0)
+            .then(|| {
+                let side = side_of(shape);
+                let parent = (1..index).rev().find(|&p| side_of(&section.shapes[p]) == side).unwrap_or(0);
+                let outer = section.shapes[parent]
+                    .points
+                    .iter()
+                    .max_by(|a, b| (side * a[1]).total_cmp(&(side * b[1])).then(a[2].total_cmp(&b[2])))?;
+                Some([origins[parent][0] + outer[1], origins[parent][1] + outer[2]])
+            })
+            .flatten();
+        origins.push(origin.unwrap_or([0.0, 0.0]));
+    }
+    origins
+}
+
 /// Return groups aligned to the record-wide point-code catalog.
 pub(super) fn aligned_baselines(
     data: &[u8], start: usize, end: usize, open_text: impl FnOnce() -> Option<DwgMergedReader>,
@@ -372,6 +454,28 @@ struct Walked {
     /// Per region: its target entries, each a list of (list, object count)
     /// per target item, `None` for an item that holds no object.
     region_items: Vec<Vec<Vec<Option<(usize, usize, bool)>>>>,
+    /// The built stations' applied subassemblies, with the text slots of
+    /// their codes.
+    sections: Vec<RawSection>,
+    /// The texts the stations hold beyond those counted (see
+    /// [`station`]).
+    section_text_fix: isize,
+}
+
+/// A built station as stored: its baseline, station and applied
+/// subassemblies.
+struct RawSection {
+    baseline: usize,
+    station: f64,
+    shapes: Vec<RawShape>,
+}
+
+/// An applied subassembly's points (station, offset, elevation) and links
+/// (code slots, point indices).
+#[derive(Default)]
+struct RawShape {
+    points: Vec<[f64; 3]>,
+    links: Vec<(Range<usize>, Vec<i32>)>,
 }
 
 /// The record read field by field:
@@ -509,10 +613,14 @@ fn walk(bits: &mut Bits) -> Option<Walked> {
         let mut line = CorridorBaseline { name: String::new(), feature_line: 0, alignment: 0, profile: 0, regions: Vec::new(), stations: Vec::new(), built: !w.unbuilt };
         for _ in 0..regions {
             let mut words = None;
+            let mut fix: isize = 0;
             for index in 0..records {
-                words = station(bits, index > 0, &mut text_slots)?.or(words);
+                let mut section = RawSection { baseline: usize::from(baseline), station: 0.0, shapes: Vec::new() };
+                words = station(bits, index > 0, &mut text_slots, &mut section, &mut fix)?.or(words);
+                w.sections.push(section);
             }
             let (next, found) = region(bits, guids, words, !w.unbuilt, &mut w, &mut text_slots)?;
+            w.section_text_fix += fix;
             line.regions.push(found);
             records = next;
         }
@@ -622,11 +730,17 @@ fn object_rest(bits: &mut Bits) -> Option<()> {
 /// One station: `[after a region's first: B], BD station, GUID, BL, BL, BL,
 /// BL`, assembly groups (see [`assembly`]), `BL n`, `n x` applied
 /// subassembly (see [`body`]), `BL 19`. Returns the last body's word count.
-fn station(bits: &mut Bits, after_first: bool, text_slots: &mut usize) -> Option<Option<u32>> {
+///
+/// `fix` gathers how far the station's texts in the stream are from the
+/// count (measured on the links' codes the application lists): a station
+/// holds two texts fewer, each applied subassembly two more before its
+/// point codes, each target one fewer.
+fn station(bits: &mut Bits, after_first: bool, text_slots: &mut usize, section: &mut RawSection, fix: &mut isize) -> Option<Option<u32>> {
+    *fix -= 2;
     if after_first {
         bits.bit()?;
     }
-    bits.bit_double()?;
+    section.station = bits.bit_double()?;
     bits.skip(128)?;
     for _ in 0..4 {
         bits.bit_long()?;
@@ -635,7 +749,9 @@ fn station(bits: &mut Bits, after_first: bool, text_slots: &mut usize) -> Option
     let mut words = None;
     let bodies = bits.bit_long()?;
     for index in 0..bodies {
-        words = Some(body(bits, index + 1 < bodies, text_slots)?);
+        let mut shape = RawShape::default();
+        words = Some(body(bits, index + 1 < bodies, text_slots, &mut shape, fix)?);
+        section.shapes.push(shape);
     }
     (bits.bit_long()? == 19).then_some(words)
 }
@@ -697,27 +813,31 @@ const WORDS: u32 = 18;
 // ponytail: the word list is read as 18 words and its end; every sample
 // (all versions, 39084 lists) has 18. A list ending earlier with -1 is still
 // read.
-fn body(bits: &mut Bits, has_next_body: bool, text_slots: &mut usize) -> Option<u32> {
+fn body(bits: &mut Bits, has_next_body: bool, text_slots: &mut usize, shape: &mut RawShape, fix: &mut isize) -> Option<u32> {
+    *fix += 2;
+    let at = |slots: usize, fix: isize| slots.checked_add_signed(fix).unwrap_or(slots);
     object(bits)?;
     (bits.bit_long()? == 8).then_some(())?;
     object(bits)?;
     for _ in 0..bits.bit_long()? {
         count_shape_codes(bits, text_slots)?;
         bits.bit_long()?;
-        for _ in 0..3 {
-            bits.bit_double()?;
-        }
+        shape.points.push([bits.bit_double()?, bits.bit_double()?, bits.bit_double()?]);
     }
     for areas in [false, true] {
         for _ in 0..bits.bit_long()? {
+            let from = at(*text_slots, *fix);
             count_shape_codes(bits, text_slots)?;
             bits.bit()?;
             bits.bit()?;
+            let mut points = Vec::new();
             for _ in 0..bits.bit_long()? {
-                bits.raw_long()?;
+                points.push(bits.raw_long()?);
             }
             if areas {
                 bits.bit_long()?;
+            } else {
+                shape.links.push((from..at(*text_slots, *fix), points));
             }
         }
     }
@@ -737,6 +857,7 @@ fn body(bits: &mut Bits, has_next_body: bool, text_slots: &mut usize) -> Option<
             0.. => {
                 for _ in 0..count {
                     let objects = target(bits)?.map_or(0, |item| item.0);
+                    *fix -= 1;
                     *text_slots = text_slots.checked_add(5 + objects)?;
                 }
             }
