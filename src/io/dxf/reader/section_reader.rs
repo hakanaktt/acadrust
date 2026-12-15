@@ -17595,11 +17595,13 @@ impl<'a> SectionReader<'a> {
                 1004 => {
                     if let Some(ref mut record) = current_record {
                         // Parse hex string to bytes
-                        let bytes: Vec<u8> = (0..pair.value_string.len())
-                            .step_by(2)
-                            .filter_map(|i| {
-                                let end = (i + 2).min(pair.value_string.len());
-                                u8::from_str_radix(&pair.value_string[i..end], 16).ok()
+                        let bytes: Vec<u8> = pair
+                            .value_string
+                            .as_bytes()
+                            .chunks(2)
+                            .filter_map(|digits| {
+                                let digits = std::str::from_utf8(digits).ok()?;
+                                u8::from_str_radix(digits, 16).ok()
                             })
                             .collect();
                         record.add_value(XDataValue::BinaryData(bytes));

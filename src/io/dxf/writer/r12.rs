@@ -122,7 +122,7 @@ fn is_model_space(name: &str) -> bool {
 }
 
 fn is_paper_space(name: &str) -> bool {
-    name.len() >= 12 && name[..12].eq_ignore_ascii_case("*Paper_Space")
+    name.get(..12).is_some_and(|prefix| prefix.eq_ignore_ascii_case("*Paper_Space"))
 }
 
 fn degrees(radians: f64) -> f64 {
