@@ -593,7 +593,10 @@ pub fn set_station_offset_label(doc: &mut CadDocument, label: Handle, update: &S
         }
         let label0 = &mut new_record.labels[0];
         let block = match label0.overrides.last_mut() {
-            Some(block) => block.blocks.last_mut().expect("a carried override holds a block"),
+            Some(block) => match block.blocks.last_mut() {
+                Some(block) => block,
+                None => return Err(invalid("the label's carried override holds no block")),
+            },
             None => {
                 label0.overrides.push(LabelOverride {
                     blocks: vec![LabelOverrideBlock { words: (0, 0), bits: 0, rc: 0, properties: Vec::new() }],
