@@ -3,7 +3,7 @@
 use std::io::Cursor;
 
 use acadrust::entities::*;
-use acadrust::tables::Layer;
+use acadrust::tables::{BlockRecord, Layer};
 use acadrust::types::{DxfVersion, Vector2, Vector3};
 use acadrust::{CadDocument, DxfReader, DxfWriter};
 
@@ -174,6 +174,21 @@ fn names_are_valid_r12_symbols() {
         "entity layer renamed consistently"
     );
     assert!(!pairs.iter().any(|(c, v)| *c == 8 && v.contains(' ')));
+}
+
+#[test]
+fn a_block_name_with_a_character_across_byte_12_is_written() {
+    let mut doc = sample_document();
+    // `ç` takes bytes 11 and 12: a 12-byte prefix would cut it.
+    let mut record = BlockRecord::new("Fenêtre_Façade");
+    record.handle = doc.allocate_handle();
+    record.block_entity_handle = doc.allocate_handle();
+    record.block_end_handle = doc.allocate_handle();
+    doc.block_records.add(record).unwrap();
+
+    let text = write_r12(&doc);
+
+    assert!(pairs(&text).contains(&(2, "Fen_tre_Fa_ade".into())), "block renamed to an R12 symbol");
 }
 
 #[test]

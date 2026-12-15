@@ -4636,3 +4636,38 @@ fn current_ucs_names(doc: &mut crate::document::CadDocument) {
         doc.header.paper_space_ucs_name = n;
     }
 }
+
+#[cfg(test)]
+mod roundtrip_gradient_tests {
+    use super::recover_roundtrip_gradients;
+    use crate::document::CadDocument;
+    use crate::entities::{EntityType, Hatch};
+    use crate::objects::{Dictionary, ObjectType};
+    use crate::xdata::{ExtendedDataRecord, XDataValue};
+
+    #[test]
+    fn a_dictionary_key_cut_inside_a_character_is_not_the_roundtrip_key() {
+        let mut document = CadDocument::new();
+        let xdictionary = document.allocate_handle();
+        let mut dictionary = Dictionary::new();
+        dictionary.handle = xdictionary;
+        // 18 ASCII bytes and a two-byte character: byte 19 falls inside it.
+        dictionary.entries.push(("ACAD_XREC_ROUNDTRIé".to_owned(), document.allocate_handle()));
+        document.objects.insert(xdictionary, ObjectType::Dictionary(dictionary));
+        let mut hatch = Hatch::solid();
+        hatch.common.xdictionary_handle = Some(xdictionary);
+        for (app, aci) in [("GradientColor1ACI", 1), ("GradientColor2ACI", 5)] {
+            let mut record = ExtendedDataRecord::new(app);
+            record.add_value(XDataValue::Integer16(aci));
+            hatch.common.extended_data.add_record(record);
+        }
+        let handle = document.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap();
+
+        recover_roundtrip_gradients(&mut document);
+
+        let Some(EntityType::Hatch(hatch)) = document.get_entity(handle) else {
+            panic!("expected EntityType::Hatch");
+        };
+        assert!(!hatch.gradient_color.enabled, "no roundtrip XRecord, so the hatch stays solid");
+    }
+}

@@ -692,3 +692,19 @@ pub(super) fn write(pkg: &PktPackage) -> Result<String, DxfError> {
     super::xml::write(&root, 0, true, &mut out);
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn member_type(ty: &str) -> Result<Option<(String, PktDirection, String, Vec<PktAttribute>)>, DxfError> {
+        read_member(&Element::new("x:Property").attr("Name", "Width").attr("Type", ty))
+    }
+
+    #[test]
+    fn an_argument_type_without_its_closing_parenthesis_is_an_error() {
+        member_type("InArgument(").unwrap_err();
+        // `é` takes the last two bytes: dropping one byte would cut it.
+        member_type("InArgument(x:Stringé").unwrap_err();
+    }
+}
