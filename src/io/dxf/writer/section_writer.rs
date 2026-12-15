@@ -12189,10 +12189,26 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         let legacy = self.dxf_version < DxfVersion::AC1024;
         for (row_index, row) in table.rows.iter().enumerate() {
             for (column_index, cell) in row.cells.iter().enumerate() {
-                let legacy_cell = legacy
+                // From R2010 on the overrides of a cell's content, row, column
+                // and table have no place of their own in these groups either,
+                // so they are written as the cell's.
+                let stored = cell.style.as_ref().is_some_and(|s| s.legacy_override_bits);
+                let layout = (legacy || !stored)
                     .then(|| table.legacy_layout_cell(row_index, column_index))
                     .flatten();
-                let cell = legacy_cell.as_deref().unwrap_or(cell);
+                let layout = if legacy {
+                    layout
+                } else {
+                    layout
+                        .and_then(|l| l.style.clone())
+                        .filter(|s| s.legacy_override_bits && s.override_flags != 0)
+                        .map(|style| {
+                            let mut cell = cell.clone();
+                            cell.style = Some(style);
+                            std::borrow::Cow::Owned(cell)
+                        })
+                };
+                let cell = layout.as_deref().unwrap_or(cell);
                 let merged_range = index
                     .first(row_index, column_index)
                     .and_then(|i| merged_ranges.get(i));
@@ -12239,7 +12255,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         // layout and its style holds the legacy word.
         let legacy = self.dxf_version < DxfVersion::AC1024;
         let overrides = cell.style.as_ref().map_or(0, |s| {
-            if legacy {
+            if legacy || s.legacy_override_bits {
                 s.legacy_override_flags()
             } else {
                 s.property_override_bits()
