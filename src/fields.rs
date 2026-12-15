@@ -2733,6 +2733,50 @@ enum TextHostKind {
     Attribute,
 }
 
+type TableBlockPlan = (
+    Vec<((usize, usize), crate::entities::MText)>,
+    Vec<crate::entities::Line>,
+    Vec<crate::entities::Solid>,
+);
+
+/// A table's picture block is drawn at the table's insertion point without
+/// a rotation of its own, so it holds the table already turned to its
+/// horizontal direction: the plan, laid out along +X, is turned about the
+/// insertion point (the block origin) to that direction.
+fn along_table_direction(
+    t: &Table,
+    (mut texts, mut lines, mut fills): TableBlockPlan,
+) -> TableBlockPlan {
+    use crate::types::Vector3;
+    let direction = t.horizontal_direction;
+    let length = direction.x.hypot(direction.y);
+    if !length.is_finite() || length < 1e-12 {
+        return (texts, lines, fills);
+    }
+    let (cos, sin) = (direction.x / length, direction.y / length);
+    if (cos - 1.0).abs() < 1e-15 && sin.abs() < 1e-15 {
+        return (texts, lines, fills);
+    }
+    let turn = |p: Vector3| Vector3::new(p.x * cos - p.y * sin, p.x * sin + p.y * cos, p.z);
+    let angle = sin.atan2(cos);
+    for (_, text) in &mut texts {
+        text.insertion_point = turn(text.insertion_point);
+        text.rotation = angle;
+        text.dwg_x_direction = None;
+    }
+    for line in &mut lines {
+        line.start = turn(line.start);
+        line.end = turn(line.end);
+    }
+    for fill in &mut fills {
+        fill.first_corner = turn(fill.first_corner);
+        fill.second_corner = turn(fill.second_corner);
+        fill.third_corner = turn(fill.third_corner);
+        fill.fourth_corner = turn(fill.fourth_corner);
+    }
+    (texts, lines, fills)
+}
+
 impl CadDocument {
     pub fn set_text_field(
         &mut self,
@@ -3167,7 +3211,7 @@ impl CadDocument {
             return None;
         };
         let t = (**t).clone();
-        let (texts, lines, fills) = self.table_block_plan(&t, extra);
+        let (texts, lines, fills) = along_table_direction(&t, self.table_block_plan(&t, extra));
         let record = t
             .block_record_handle
             .and_then(|h| self.block_records.iter().find(|r| r.handle == h))
@@ -3187,9 +3231,10 @@ impl CadDocument {
             let r = |v: f64| format!("{:.9}", v + 0.0);
             match e {
                 EntityType::MText(m) => Some(format!(
-                    "T {} {} {} {} {} {:?} {:?} {:?}",
+                    "T {} {} {} {} {} {} {:?} {:?} {:?}",
                     r(m.insertion_point.x),
                     r(m.insertion_point.y),
+                    r(m.rotation),
                     r(m.height),
                     r(m.rectangle_width),
                     m.attachment_point as i32,
