@@ -175,6 +175,9 @@ pub struct DxfWriter<'a> {
     pub binary: bool,
     /// Explicit target version; `None` writes the document's own version.
     version: Option<crate::types::DxfVersion>,
+    /// Decimal places of the real values of an ASCII file; `None` writes
+    /// as many as round-trip.
+    precision: Option<u8>,
 }
 
 impl<'a> DxfWriter<'a> {
@@ -184,6 +187,7 @@ impl<'a> DxfWriter<'a> {
             document,
             binary: false,
             version: None,
+            precision: None,
         }
     }
 
@@ -193,6 +197,7 @@ impl<'a> DxfWriter<'a> {
             document,
             binary: true,
             version: None,
+            precision: None,
         }
     }
 
@@ -205,6 +210,14 @@ impl<'a> DxfWriter<'a> {
     /// because the R13 structure preserves everything the document holds.
     pub fn with_version(mut self, version: crate::types::DxfVersion) -> Self {
         self.version = Some(version);
+        self
+    }
+
+    /// Write the real values of an ASCII file rounded to `places` decimal
+    /// places (0 to 16), the accuracy a DXF save asks for. A binary file
+    /// keeps every value exactly.
+    pub fn with_precision(mut self, places: u8) -> Self {
+        self.precision = Some(places.min(16));
         self
     }
 
@@ -304,6 +317,9 @@ impl<'a> DxfWriter<'a> {
             stream_writer.flush()?;
         } else {
             let mut stream_writer = DxfTextWriter::new(writer);
+            if let Some(places) = self.precision {
+                stream_writer.set_precision(places);
+            }
             if let Some(encoding) = encoding {
                 stream_writer.set_encoding(encoding);
             } else if output_version < crate::types::DxfVersion::AC1021 {
@@ -470,6 +486,9 @@ impl<'a> DxfWriter<'a> {
             ));
         }
         let mut stream_writer = DxfTextWriter::new(writer);
+        if let Some(places) = self.precision {
+            stream_writer.set_precision(places);
+        }
         if let Some(encoding) =
             crate::io::dxf::code_page::encoding_from_code_page(&self.document.header.code_page)
         {
