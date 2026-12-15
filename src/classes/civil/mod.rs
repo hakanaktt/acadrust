@@ -57,7 +57,7 @@ pub use create::{civil_style_named, CivilStyleKind, add_alignment_with_style, ad
 pub use corridor::{CorridorBaseline, CorridorBoundary, CorridorDefinition, CorridorRegion, CorridorSurfaceDefinition, CurveStations, RegionFrequency, RegionTarget, TargetCurveStations, TargetKind};
 pub use grading::{CriteriaValue, GradingCriteria, GradingEntity, GradingGroup, GradingGroupRecord, GradingGroupTree};
 pub use intersection::IntersectionLayout;
-pub use labels::{parse_format, property, LabelDimensionAnchor, LabelPart, LabelText, LabelGroupRecord, LabelGroupSettings, LabelGroupLabel, LabelNode, LabelProperty, LabelOverride, LabelOverrideBlock, LabelValue, GeometryPointRef, AlignmentElementLabel, StationOffsetAnchor, StationOffsetLabel, AlignmentSpiralLabel, AlignmentPiLabel};
+pub use labels::{parse_format, property, LabelDimensionAnchor, LabelPart, LabelText, LabelGroupRecord, LabelGroupSettings, LabelGroupLabel, LabelNode, LabelProperty, LabelOverride, LabelOverrideBlock, LabelValue, GeometryPointRef, AlignmentElementLabel, StationOffsetAnchor, StationOffsetLabel, AlignmentSpiralLabel, AlignmentPiLabel, LabelGroupRange};
 pub use section_labels::{SectionCorridorPointGroup, SectionCorridorPointLabel, SectionLabelSettings, SectionMinorOffsetLabel, SectionMinorOffsetLabelGroup, SectionOffsetLabel, SectionOffsetLabelGroup, SectionSegmentLabel, SectionSegmentLabelGroup};
 pub use section_bands::{BandKeyValue, SectionDataBandGroup, SectionDataBandLabel};
 pub use section_grade_breaks::SectionGradeBreakGroup;
@@ -1262,6 +1262,78 @@ impl ArchEntityData {
             labels::record_full(data, start, end)?
         };
         Some((record, start, end))
+    }
+
+    /// The label record of an alignment station equation label group
+    /// (`AECC_ALIGNMENT_STAEQU_LABEL_GROUP`,
+    /// `AeccDbAlignmentStaEquLabeling`); `None` on every other class.
+    /// The corpus's records are empty groups: no labels, and a class run
+    /// that ends at its range (see [`Self::label_group_range`]).
+    pub fn sta_equation_label_record(&self) -> Option<LabelGroupRecord> {
+        if self.dxf_name != "AECC_ALIGNMENT_STAEQU_LABEL_GROUP" {
+            return None;
+        }
+        self.label_group_record()
+    }
+
+    /// The label record of an alignment design speed label group
+    /// (`AECC_ALIGNMENT_DESIGNSPEED_LABEL_GROUP`,
+    /// `AeccDbAlignmentDesignSpeedLabeling`); `None` on every other
+    /// class. The corpus's records are empty groups or carry one
+    /// design-speed label; the class run ends at its range.
+    pub fn design_speed_label_record(&self) -> Option<LabelGroupRecord> {
+        if self.dxf_name != "AECC_ALIGNMENT_DESIGNSPEED_LABEL_GROUP" {
+            return None;
+        }
+        self.label_group_record()
+    }
+
+    /// The label record of a superelevation critical point label group
+    /// (`AECC_ALIGNMENT_SUPERELEVATION_LABEL_GROUP`,
+    /// `AeccDbAlignmentSuperelevationLabeling`); `None` on every other
+    /// class. The corpus's records are empty groups or carry a
+    /// critical-point table; the class run continues past its range with
+    /// a section this crate does not map (kept raw in
+    /// [`LabelGroupRecord::residual`]).
+    pub fn superelevation_label_record(&self) -> Option<LabelGroupRecord> {
+        if self.dxf_name != "AECC_ALIGNMENT_SUPERELEVATION_LABEL_GROUP" {
+            return None;
+        }
+        self.label_group_record()
+    }
+
+    /// The label record of an alignment vertical geometry point label
+    /// group (`AECC_ALIGNMENT_VAGEOMPOINT_LABELING`,
+    /// `AeccDbAlignmentVAGeomPointLabeling`); `None` on every other
+    /// class. The corpus's records are empty groups or carry a geometry
+    /// point table; the class run continues past its range with a
+    /// section this crate does not map (kept raw in
+    /// [`LabelGroupRecord::residual`]).
+    pub fn va_geom_point_label_record(&self) -> Option<LabelGroupRecord> {
+        if self.dxf_name != "AECC_ALIGNMENT_VAGEOMPOINT_LABELING" {
+            return None;
+        }
+        self.label_group_record()
+    }
+
+    /// The label record of a sample line label
+    /// (`AECC_SAMPLELINE_LABELING`, `AeccDbSampleLineLabeling`); `None`
+    /// on every other class. The corpus's records are empty groups or
+    /// carry the line's label set; the class run ends at its range.
+    pub fn sample_line_label_record(&self) -> Option<LabelGroupRecord> {
+        if self.dxf_name != "AECC_SAMPLELINE_LABELING" {
+            return None;
+        }
+        self.label_group_record()
+    }
+
+    /// A label record's class run, as far as the grammar maps it: the
+    /// range the run opens with ([`LabelGroupRange`]); `None` when the
+    /// record does not decode. The superelevation and vertical geometry
+    /// point runs continue past the range with a class-specific section
+    /// this crate does not map.
+    pub fn label_group_range(&self) -> Option<LabelGroupRange> {
+        labels::class_run_range(&self.label_group_record()?)
     }
 
     /// Every entity id a profile label group's records name, with its bit

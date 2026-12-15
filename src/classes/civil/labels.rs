@@ -1051,6 +1051,22 @@ pub struct LabelGroupSettings {
     pub stagger: u32,
 }
 
+/// The range a label record's class run opens with, right after the
+/// settings: the 3 flag bits, the range start, the range end (see
+/// [`range`]). Every alignment station-family group's and sample line
+/// label's corpus record opens its class run with this form — the empty
+/// groups with flags `0b111` and a `0.0`/`0.0` range, the vertical
+/// geometry point groups with labels with flags `0b100` and the
+/// alignment's stationing range — and the station equation, design speed
+/// and sample line runs end right there.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct LabelGroupRange {
+    pub flags: u8,
+    pub start: f64,
+    pub end: f64,
+}
+
 /// A whole label record, lossless (see the module docs for the layout).
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -1352,6 +1368,17 @@ fn record_tail(
     let close = bits.bit()?;
     (bits.bit_short()? == 0x04BE && bits.remaining() == 0).then_some(())?;
     Some((labels, settings, residual, residual_bits, close))
+}
+
+/// The opening range of a decoded record's class run
+/// ([`LabelGroupRange`]); `None` when the run is shorter than the range.
+pub(super) fn class_run_range(record: &LabelGroupRecord) -> Option<LabelGroupRange> {
+    let mut bits = Bits::new(&record.residual, 0, record.residual_bits);
+    Some(LabelGroupRange {
+        flags: bits.bits_value(3)?,
+        start: bits.bit_double()?,
+        end: bits.bit_double()?,
+    })
 }
 
 // ---- The encoder side of the shared label grammar ----
@@ -2487,5 +2514,142 @@ const STATION_CAPTURES: &[StationCapture] = &[
             }
         }
         assert_eq!((standard, swapped, empty), (31, 3, 9));
+    }
+
+    /// The class run's opening range reads by its fields, and a run too
+    /// short for the range reads as none.
+    #[test]
+    fn class_run_range_reads_the_range_and_rejects_a_short_run() {
+        let record = LabelGroupRecord {
+            tag: 0b010010,
+            tag_bits: None,
+            guid: [0; 16],
+            word: 0x00FF_FFFF,
+            bits: 0b010,
+            class_word: 0x1002_5F04,
+            labels: Vec::new(),
+            settings: LabelGroupSettings { keys: Vec::new(), words: (69, 1), doubles: [0.0; 4], stagger: 0 },
+            residual: bytes("11101010"),
+            residual_bits: 7,
+            form_byte: None,
+            close: false,
+        };
+        // 3 flag bits, BD 1.0, BD 1.0 — the writers' range form
+        assert_eq!(class_run_range(&record), Some(LabelGroupRange { flags: 0b111, start: 1.0, end: 1.0 }));
+        // an empty class run has no range
+        let empty = LabelGroupRecord { residual: Vec::new(), residual_bits: 0, ..record };
+        assert_eq!(class_run_range(&empty), None);
+    }
+
+    /// The five label classes the application saves as groups — the
+    /// alignment's station equations, design speeds, superelevation
+    /// critical points and vertical geometry points, and the sample
+    /// line's labels — decode by the shared grammar from every corpus
+    /// record, re-encode bit for bit at their recorded positions, and
+    /// open their class run with the same range. Runs only with the
+    /// corpus mounted (`ACADRUST_CIVIL_TUTORIALS_DIR`).
+    #[test]
+    fn the_application_saved_label_groups_decode_and_verify() {
+        use crate::entities::{EntityType, ExtendedEntityData};
+
+        // class: (DXF name, the settings' key block, the settings doubles
+        // the corpus carries — the vertical geometry point records carry
+        // either default, the metric one or the foot one)
+        const FORMS: [(&str, u32, &[&[f64; 4]]); 5] = [
+            ("AECC_ALIGNMENT_STAEQU_LABEL_GROUP", 0x0F00_B404, &[&[0.0, 0.0, 0.025, 0.05]]),
+            ("AECC_ALIGNMENT_DESIGNSPEED_LABEL_GROUP", 0x0F00_B405, &[&[0.0, 0.0, 0.025, 0.05]]),
+            ("AECC_ALIGNMENT_SUPERELEVATION_LABEL_GROUP", 0x0F00_B40B, &[&[0.0, 0.0, 0.025, 0.05]]),
+            (
+                "AECC_ALIGNMENT_VAGEOMPOINT_LABELING",
+                0x0F00_B600,
+                &[&[0.0, 0.0, 0.025, 0.05], &[0.0, 0.0, 1.0 / 12.0, 1.0 / 6.0]],
+            ),
+            ("AECC_SAMPLELINE_LABELING", 0x1002_A00F, &[&[0.0, 0.0, 1.0 / 12.0, 1.0 / 6.0]]),
+        ];
+        let Some(dir) = std::env::var_os("ACADRUST_CIVIL_TUTORIALS_DIR") else { return };
+        let mut files = Vec::new();
+        collect_dwgs(std::path::Path::new(&dir), &mut files);
+        files.sort();
+        let mut histograms: [std::collections::BTreeMap<usize, usize>; 5] = Default::default();
+        for file in &files {
+            let Ok(mut reader) = crate::io::dwg::DwgReader::from_file(file) else { continue };
+            let Ok(doc) = reader.read() else { continue };
+            for e in doc.entities() {
+                let EntityType::Extended(x) = e else { continue };
+                let ExtendedEntityData::Arch(a) = &x.data else { continue };
+                let Some(slot) = FORMS.iter().position(|(name, _, _)| a.dxf_name == *name) else { continue };
+                let (_, key, allowed_doubles) = FORMS[slot];
+                let record = match slot {
+                    0 => a.sta_equation_label_record(),
+                    1 => a.design_speed_label_record(),
+                    2 => a.superelevation_label_record(),
+                    3 => a.va_geom_point_label_record(),
+                    _ => a.sample_line_label_record(),
+                }
+                .expect("the record decodes");
+                assert_eq!(record.settings.keys, vec![(key, KeyValue::None)], "{}: the class's settings key", a.dxf_name);
+                assert_eq!(record.settings.words, (69u32, 1), "{}: the settings words", a.dxf_name);
+                assert_eq!(record.settings.stagger, 0, "{}: the settings stagger", a.dxf_name);
+                assert!(
+                    allowed_doubles.contains(&&record.settings.doubles),
+                    "{}: the settings doubles {:?}",
+                    a.dxf_name,
+                    record.settings.doubles
+                );
+                assert_eq!(record.class_word, 0x1002_5F04, "{}: the class header's word", a.dxf_name);
+                assert_eq!(record.word, 0x00FF_FFFF, "{}: the header's word", a.dxf_name);
+                assert_eq!(
+                    a.label_group_range(),
+                    Some(if slot == 3 && !record.labels.is_empty() {
+                        // the vertical geometry point groups with labels
+                        // carry the alignment's stationing range; the
+                        // corpus's three such class runs are identical
+                        LabelGroupRange { flags: 0b100, start: 0.0, end: 1462.331_274_150_979_7 }
+                    } else {
+                        LabelGroupRange { flags: 0b111, start: 0.0, end: 0.0 }
+                    }),
+                    "{}: the class run's range",
+                    a.dxf_name
+                );
+                *histograms[slot].entry(record.labels.len()).or_insert(0) += 1;
+                // the record re-encodes bit for bit at its recorded position
+                let Some((decoded, start, end)) = a.label_group_record_at() else {
+                    panic!("{}: reads at a position", a.dxf_name);
+                };
+                let out = decoded.encoded();
+                let raw = a.raw_dwg_data.as_deref().expect("raw body");
+                for i in 0..(end - start) {
+                    let got = (out[i / 8] >> (7 - (i % 8))) & 1;
+                    let at = start + i;
+                    let want = (raw[at / 8] >> (7 - (at % 8))) & 1;
+                    assert_eq!(got, want, "{}: re-encode bit {i}", a.dxf_name);
+                }
+            }
+        }
+        // the corpus's records per class, by their label counts
+        let expected: [&[(usize, usize)]; 5] = [
+            &[(0, 25)],
+            &[(0, 20), (1, 5)],
+            &[(0, 1), (42, 4)],
+            &[(0, 36), (12, 3)],
+            &[(0, 1), (19, 1), (32, 2), (91, 6), (132, 2)],
+        ];
+        for (slot, want) in expected.iter().enumerate() {
+            let got: Vec<(usize, usize)> = histograms[slot].iter().map(|(labels, count)| (*labels, *count)).collect();
+            assert_eq!(got, *want, "{}: the corpus's label counts", FORMS[slot].0);
+        }
+    }
+
+    /// The corpus's drawings: every `.dwg` under the mounted directory.
+    fn collect_dwgs(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                collect_dwgs(&path, out);
+            } else if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("dwg")) {
+                out.push(path);
+            }
+        }
     }
 }
