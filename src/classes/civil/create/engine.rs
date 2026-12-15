@@ -67,7 +67,7 @@ pub fn set_surface_engine(engine: &'static dyn SurfaceEngine) -> bool {
 
 pub(super) fn engine() -> Result<&'static dyn SurfaceEngine, DxfError> {
     #[cfg(test)]
-    let _ = ENGINE.set(&test_engine::TEST_ENGINE);
+    ENGINE.get_or_init(|| &test_engine::TEST_ENGINE);
     ENGINE.get().copied().ok_or_else(|| invalid("no surface engine is set: building a surface needs one (set_surface_engine)"))
 }
 
