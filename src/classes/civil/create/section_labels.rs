@@ -421,6 +421,7 @@ fn record_of(
         guid: *guid,
         word: 0x00FF_FFFF,
         bits: 0b010,
+        form_byte: None,
         class_word: 0x1002_5F04,
         labels,
         settings: LabelGroupSettings {

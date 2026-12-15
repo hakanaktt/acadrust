@@ -280,6 +280,7 @@ mod tests {
                 _ => 0x0800_B174,
             },
             bits: 0b010,
+            form_byte: None,
             class_word: 0x1002_5F04,
             labels: vec![LabelGroupLabel {
                 node: LabelNode { keys, head, ids, nested: Vec::new() },

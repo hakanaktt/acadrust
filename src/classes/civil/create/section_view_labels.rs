@@ -207,6 +207,7 @@ pub fn add_offset_elevation_label(
             guid: label.guid,
             word: 0x00FF_FFFF,
             bits: 0b010,
+            form_byte: None,
             class_word: 0x1002_5F04,
             labels: vec![LabelGroupLabel {
                 node: LabelNode {
@@ -288,6 +289,7 @@ pub fn add_section_view_depth_label(
             guid: label.guid,
             word: 0x00FF_FFFF,
             bits: 0b110,
+            form_byte: None,
             class_word: 0x1002_5F04,
             labels: vec![LabelGroupLabel {
                 node: LabelNode {

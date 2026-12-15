@@ -112,6 +112,7 @@ impl GradeBreakLabels {
             guid: [0; 16],
             word: 0x00FF_FFFF,
             bits: 0b010,
+            form_byte: None,
             class_word: 0x1002_5F04,
             labels: self.components.iter().copied().map(label).collect(),
             settings: crate::classes::civil::labels::LabelGroupSettings {

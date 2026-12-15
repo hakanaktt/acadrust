@@ -144,6 +144,7 @@ impl NewCatchmentAreaLabel {
             guid: self.guid,
             word: self.word,
             bits: self.bits,
+            form_byte: None,
             class_word: self.class_word,
             labels: vec![LabelGroupLabel {
                 node: LabelNode { keys: Vec::new(), head: NODE_HEAD, ids: Vec::new(), nested: Vec::new() },
