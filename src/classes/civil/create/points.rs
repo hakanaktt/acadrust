@@ -874,6 +874,12 @@ pub struct AmbientPrecision {
     /// template keeps 2708, Corridor-5c 2707; direction and
     /// latitude/longitude keep the same word beside theirs).
     pub angle_format: Option<u32>,
+    /// How directions are written: 2468 decimal degrees (`30.000000
+    /// (d)`), 2469 degrees, minutes and seconds (`30°00'00"`), 2470 the
+    /// same spaced (`30° 00' 00"`), 2471 packed in a decimal (`30.0000
+    /// (dms)`) (measured: the format set to each in turn changes this word
+    /// alone).
+    pub direction_format: Option<u32>,
 }
 
 pub fn ambient_precision(doc: &CadDocument) -> AmbientPrecision {
@@ -908,6 +914,10 @@ pub fn ambient_precision(doc: &CadDocument) -> AmbientPrecision {
         unitless: get(0x0103_4401),
         volume: get(0x0103_4141),
         angle_format: match keys.iter().find(|k| k.key == 0x0D03_4191).map(|k| &k.value) {
+            Some(KeyValue::Long(v)) => u32::try_from(*v).ok(),
+            _ => None,
+        },
+        direction_format: match keys.iter().find(|k| k.key == 0x0D03_41C3).map(|k| &k.value) {
             Some(KeyValue::Long(v)) => u32::try_from(*v).ok(),
             _ => None,
         },
