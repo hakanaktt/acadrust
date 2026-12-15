@@ -79,8 +79,8 @@ mod tests {
 
         // A style of another kind, or no style, is refused before anything is written.
         let count = doc.entity_count();
-        assert!(add_alignment_with_style(&mut doc, "C", &line, &[], AlignmentKind::Centerline, Handle::new(profile_style), None).is_err());
-        assert!(add_profile_with_style(&mut doc, al, "R", &[Vector2::new(0.0, 1.0), Vector2::new(100.0, 2.0)], &[], Handle::new(0), None).is_err());
+        add_alignment_with_style(&mut doc, "C", &line, &[], AlignmentKind::Centerline, Handle::new(profile_style), None).unwrap_err();
+        add_profile_with_style(&mut doc, al, "R", &[Vector2::new(0.0, 1.0), Vector2::new(100.0, 2.0)], &[], Handle::new(0), None).unwrap_err();
         assert_eq!(doc.entity_count(), count);
 
         assert_eq!(civil_style_named(&doc, CivilStyleKind::Alignment, "no such style"), None);
