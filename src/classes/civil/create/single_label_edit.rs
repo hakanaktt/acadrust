@@ -1225,7 +1225,7 @@ mod tests {
         let a = arch_at(doc, handle);
         let layer = match doc.get_entity(Handle::new(handle)) {
             Some(EntityType::Extended(e)) => e.common.layer.clone(),
-            _ => unreachable!(),
+            _ => panic!("the label is an extended entity"),
         };
         (a.label_group_record().expect("the record decodes"), a.typed_handles(), a.decode().strings, a.dxf_name.clone(), a.cpp_class_name.clone(), layer)
     }

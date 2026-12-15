@@ -130,6 +130,7 @@ fn read_bit_long(reader: &mut DwgBitReader) -> DecodeResult<i32> {
             1 => Ok(i32::from(read_exact(next, 1)?[0])),
             2 => Ok(0),
             3 => Err("reserved BL prefix in DXF filer".into()),
+            #[expect(clippy::unreachable, reason = "two bits read as 0 to 3")]
             _ => unreachable!(),
         }
     })
@@ -166,6 +167,7 @@ fn read_bit_double(reader: &mut DwgBitReader) -> DecodeResult<f64> {
             1 => Ok(1.0),
             2 => Ok(0.0),
             3 => Err("reserved BD prefix in DXF filer".into()),
+            #[expect(clippy::unreachable, reason = "two bits read as 0 to 3")]
             _ => unreachable!(),
         }
     })

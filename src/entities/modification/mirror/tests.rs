@@ -234,7 +234,7 @@ fn all_acis_solid_family_entities_mirror_without_losing_brep_topology() {
             EntityType::Surface(value) => {
                 (&value.point_of_reference, &value.wires, value.parse_sat())
             }
-            _ => unreachable!(),
+            _ => panic!("the entity carries ACIS data"),
         };
         close(*point, mirror.apply(Vector3::new(1.0, 2.0, 3.0)));
         assert_eq!(parsed.unwrap().faces().len(), topology);
@@ -269,10 +269,10 @@ fn solid_and_trace_mirror_preserve_the_entity_family_and_storage_flags() {
         value.mirror_x();
     }
     let EntityType::Solid(solid) = &entities[0] else {
-        unreachable!()
+        panic!("expected EntityType::Solid")
     };
     let EntityType::Solid(trace) = &entities[1] else {
-        unreachable!()
+        panic!("expected EntityType::Solid")
     };
     assert!(!solid.is_trace);
     assert!(trace.is_trace);
@@ -306,7 +306,7 @@ fn tilted_mtext_retains_its_world_direction_in_dwg_and_dxf() {
             );
             let expected = match &entity {
                 EntityType::MText(text) => text.as_ref().clone(),
-                _ => unreachable!(),
+                _ => panic!("the entity is an MText"),
             };
             let mut document = CadDocument::with_version(DxfVersion::AC1032);
             let handle = document.add_entity(entity).unwrap();
@@ -321,7 +321,7 @@ fn tilted_mtext_retains_its_world_direction_in_dwg_and_dxf() {
                 .unwrap();
             for restored in [&dwg, &dxf] {
                 let EntityType::MText(actual) = restored.get_entity(handle).unwrap() else {
-                    unreachable!()
+                    panic!("expected EntityType::MText")
                 };
                 close(
                     actual.dwg_x_direction.unwrap(),
@@ -380,7 +380,7 @@ fn nearly_vertical_mtext_direction_survives_geometric_mirror_and_dwg_save() {
         .read()
         .unwrap();
     let EntityType::MText(text) = restored.get_entity(handle).unwrap() else {
-        unreachable!()
+        panic!("expected EntityType::MText")
     };
     close(text.dwg_x_direction.unwrap(), reflected_direction);
 }
@@ -1197,7 +1197,7 @@ fn shape_axis_mirror_methods_match_entity_dispatch() {
             entity.mirror_y();
         }
         let EntityType::Shape(expected) = entity else {
-            unreachable!()
+            panic!("expected EntityType::Shape")
         };
         close(shape.insertion_point, expected.insertion_point);
         assert!((shape.rotation - expected.rotation).abs() < 1e-9);

@@ -831,6 +831,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                             w.write_bit(a.key_bits >> k & 1 != 0);
                         }
                     }
+                    #[expect(clippy::unreachable, reason = "every entry has a point or an attachment")]
                     (None, None) => unreachable!(),
                 }
                 for v in [key, 0, 0] {

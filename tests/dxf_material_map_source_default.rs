@@ -57,7 +57,7 @@ fn map_source(m: &Material, name: &str) -> u8 {
         "opacity" => m.opacity_map.source,
         "bump" => m.bump_map.source,
         "refraction" => m.refraction_map.source,
-        _ => unreachable!(),
+        _ => panic!("unknown map {name}"),
     }
 }
 

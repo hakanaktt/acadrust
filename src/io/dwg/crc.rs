@@ -1078,6 +1078,7 @@ pub fn reorder_for_crc(data: &[u8]) -> Vec<u8> {
             result.push(data[base + 5]);
             result.push(data[base + 6]);
         }
+        #[expect(clippy::unreachable, reason = "a remainder of a division by 8")]
         _ => unreachable!(),
     }
     result

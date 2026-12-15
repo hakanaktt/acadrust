@@ -250,6 +250,7 @@ pub(super) fn style(doc: &mut CadDocument, handle: Handle, owner: Handle, st: St
                         let t = match value {
                             Value::WideString(t) => t.as_str(),
                             Value::Wide(t) => t,
+                            #[expect(clippy::unreachable, reason = "the outer arm matched `Wide` or `WideString`")]
                             _ => unreachable!(),
                         };
                         let mut bytes: Vec<u8> = t.encode_utf16().flat_map(u16::to_le_bytes).collect();

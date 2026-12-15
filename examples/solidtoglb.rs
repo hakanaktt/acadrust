@@ -559,6 +559,7 @@ fn add_clip(glb: &[u8], clip: &Clip) -> Vec<u8> {
     let (path, output) = match (clip.translation, clip.rotation) {
         (Some(t), _) => ("translation", push(&mut json, &[0.0, 0.0, 0.0, t[0] as f32, t[1] as f32, t[2] as f32], "VEC3", false)),
         (_, Some(q)) => ("rotation", push(&mut json, &[0.0, 0.0, 0.0, 1.0, q[0] as f32, q[1] as f32, q[2] as f32, q[3] as f32], "VEC4", false)),
+        #[expect(clippy::unreachable, reason = "every clip moves or turns its part")]
         _ => unreachable!(),
     };
     json["animations"] = json!([{

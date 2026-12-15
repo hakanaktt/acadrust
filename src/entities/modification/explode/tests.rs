@@ -561,7 +561,7 @@ fn test_explode_mtext_paragraphs_and_formatting() {
     // second line one line spacing (5/3 of the height) lower
     let y = |i: usize| match &parts[i] {
         EntityType::Text(t) => t.insertion_point.y,
-        _ => unreachable!(),
+        _ => panic!("every part is a text"),
     };
     assert!((y(0) - y(1) - 2.0 * 5.0 / 3.0).abs() < 1e-9);
 }

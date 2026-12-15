@@ -319,7 +319,7 @@ fn acds_material_bindings_survive_modeler_entity_roundtrips() {
                 EntityType::Region(entity) => &entity.acis_data,
                 EntityType::Body(entity) => &entity.acis_data,
                 EntityType::Surface(entity) => &entity.acis_data,
-                _ => unreachable!(),
+                _ => panic!("the entity carries ACIS data"),
             };
             assert_eq!(actual.materials, data.materials);
             assert!(actual.has_data());

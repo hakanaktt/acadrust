@@ -415,6 +415,7 @@ impl DwgBitReader {
                 // 11: 256
                 256
             }
+            #[expect(clippy::unreachable, reason = "two bits read as 0 to 3")]
             _ => unreachable!(),
         }
     }
@@ -544,6 +545,7 @@ impl DwgBitReader {
                 // 11: A full RD follows
                 self.read_raw_double()
             }
+            #[expect(clippy::unreachable, reason = "two bits read as 0 to 3")]
             _ => unreachable!(),
         }
     }
@@ -1180,6 +1182,7 @@ impl DwgBitReader {
                     // Read following two bytes (raw short)
                     self.read_raw_short()
                 }
+                #[expect(clippy::unreachable, reason = "two bits read as 0 to 3")]
                 _ => unreachable!(),
             }
         } else {

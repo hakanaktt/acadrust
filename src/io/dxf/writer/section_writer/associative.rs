@@ -606,6 +606,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             AssocAnnotationKind::ThreePointAngularDimension => "Assoc3PointAngularDimActionBody",
             AssocAnnotationKind::OrdinateDimension => "AssocOrdinatedDimActionBody",
             AssocAnnotationKind::RotatedDimension => "AssocRotatedDimActionBody",
+            #[expect(clippy::unreachable, reason = "`RestoreEntityState` returns early above")]
             AssocAnnotationKind::RestoreEntityState => unreachable!(),
         };
         self.writer.write_subclass(section)?;

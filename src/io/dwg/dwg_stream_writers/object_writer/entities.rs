@@ -6062,7 +6062,7 @@ mod tests {
                         Color::ByBlock => 0,
                         Color::ByLayer => 256,
                         Color::Index(index) => i16::from(index),
-                        _ => unreachable!(),
+                        _ => panic!("the test colors are ByBlock, ByLayer or an index"),
                     },
                     "{dxf_version:?} {color:?}"
                 );

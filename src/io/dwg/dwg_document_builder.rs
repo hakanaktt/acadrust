@@ -4418,6 +4418,7 @@ impl DwgDocumentBuilder {
                             entity_common.graphic_data.clone().unwrap_or_default(),
                             entity_common.handle.value(),
                         ),
+                        #[expect(clippy::unreachable, reason = "the outer arm matched only these object types")]
                         _ => unreachable!(),
                     };
                     document.push_entity(EntityType::Extended(Box::new(ExtendedEntity {

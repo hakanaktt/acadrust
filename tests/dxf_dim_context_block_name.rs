@@ -98,7 +98,7 @@ fn group2_line(text: &str, leaf: Handle) -> usize {
 fn block_of(doc: &CadDocument, leaf: Handle) -> Handle {
     match doc.objects.get(&leaf) {
         Some(ObjectType::ObjectContextData(ocd)) if matches!(ocd.kind, ObjectContextKind::Dim(_)) => {
-            let ObjectContextKind::Dim(d) = &ocd.kind else { unreachable!() };
+            let ObjectContextKind::Dim(d) = &ocd.kind else { panic!("expected ObjectContextKind::Dim") };
             d.block
         }
         other => panic!("context lost: {other:?}"),

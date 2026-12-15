@@ -192,6 +192,7 @@ fn store_references(document: &mut CadDocument) {
         })
         .collect();
     for surface in surfaces {
+        #[expect(clippy::unreachable, reason = "the surfaces were filtered to lofted ones above")]
         let SurfaceData::Lofted {
             cross_sections,
             guide_curves,

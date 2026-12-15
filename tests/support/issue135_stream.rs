@@ -322,6 +322,6 @@ pub fn read_native_group(
     assert!(reader.handle_remaining_bits() < 8);
     match value {
         AssociativeData::ConstraintGroup(value) => *(value),
-        _ => unreachable!(),
+        _ => panic!("expected a constraint group"),
     }
 }
