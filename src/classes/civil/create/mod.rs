@@ -53,6 +53,7 @@ mod section_view;
 mod section_view_labels;
 mod segment_tables;
 mod site;
+mod style_choice;
 mod stormwater;
 mod stormwater_context;
 mod catchment_label;
@@ -83,7 +84,8 @@ pub use single_label_edit::{
     AlignmentSingleLabelCreate, AlignmentSingleLabelUpdate, AlignmentSingleLabelKind,
 };
 
-pub use assembly::{add_assembly, add_pkt_subassembly, add_pkt_subassembly_on, name_counter, set_name_counter, set_subassembly_cells, PktSource, SubassemblyUpdate, SURFACE_NAMES};
+pub use style_choice::{civil_style_named, CivilStyleKind};
+pub use assembly::{add_assembly, add_assembly_with_style, add_pkt_subassembly, add_pkt_subassembly_on, name_counter, set_name_counter, set_subassembly_cells, PktSource, SubassemblyUpdate, SURFACE_NAMES};
 pub use depth_label_edit::{set_section_view_depth_label, remove_section_view_depth_label, SectionViewDepthLabelUpdate};
 pub use section_band::{add_section_data_band_label_group, add_vertical_geometry_band_label_group};
 pub use section_grade_break::add_section_grade_break_label_group;
@@ -95,7 +97,7 @@ pub use surface_labels::{
     add_spot_elevation_label, add_surface_slope_label, remove_spot_elevation_label, remove_surface_slope_label,
     set_spot_elevation_label_position, set_surface_slope_label_position,
 };
-pub use alignment::{add_curb_return, add_curb_return_with, add_curb_return_with_profile, CurbReturnProfile, CurbReturnCurve, add_alignment, add_alignment_with_curves, add_offset_alignment, add_offset_alignment_with_widenings, add_alignment_of_kind, add_alignment_with_best_fit_regression, add_design_speeds, add_station_equations, add_superelevation, set_alignment_elements, remove_alignment, remove_profile, CriticalStation, CriticalStationKind, SuperelevationCurve, AlignmentKind, BestFitRegression, VertexCurve, Widening};
+pub use alignment::{add_curb_return, add_curb_return_with, add_curb_return_with_profile, CurbReturnProfile, CurbReturnCurve, add_alignment, add_alignment_with_style, add_offset_alignment_with_style, add_alignment_with_curves, add_offset_alignment, add_offset_alignment_with_widenings, add_alignment_of_kind, add_alignment_with_best_fit_regression, add_design_speeds, add_station_equations, add_superelevation, set_alignment_elements, remove_alignment, remove_profile, CriticalStation, CriticalStationKind, SuperelevationCurve, AlignmentKind, BestFitRegression, VertexCurve, Widening};
 pub use alignment_labels::{add_alignment_label_group, set_alignment_label_group, remove_alignment_label_group, add_alignment_element_label, AlignmentGroupLabel, AlignmentLabelGroup, AlignmentLabelGroupKind, AlignmentLabelGroupUpdate, AlignmentElementLabelGroup, AlignmentElementLabelKind, AlignmentElementLabelCarried, AlignmentUpdateLabel, LabelKeyValue, LabelOverrideProperty, LabelOverrideValue};
 pub use valignment_labels::{add_valignment_curve_label_group, CurveKind, CurveLabelGroup, ClassRun, default_class_run, PviLabelGroup, add_valignment_pvi_label_group, default_pvi_class_run};
 pub use section_gradebreak_labels::{add_section_gradebreak_labels, GradeBreakLabels, default_gradebreak_class_run};
@@ -112,7 +114,7 @@ pub use label_group_edit::{set_band_section_label_group, remove_band_section_lab
 pub use plan_prod_label_group_edit::{set_plan_prod_label_group_drag, remove_plan_prod_label_group, PlanProdLabelGroupKind, PlanProdLabelDrag};
 pub use catchment::set_catchment_name;
 pub use catchment_label_edit::remove_catchment_area_label;
-pub use corridor::{add_corridor, add_corridor_with, set_corridor_region_targets, set_corridor_region_stations};
+pub use corridor::{add_corridor, add_corridor_with, add_corridor_with_style, set_corridor_region_targets, set_corridor_region_stations};
 
 pub use intersection::{add_intersection, add_intersection_with, add_intersection_with_curb_returns, IntersectionOffsets, CURB_RETURN_MARGIN, add_intersection_with_curb_return_profiles, CurbReturnProfiles};
 pub use network::{add_pipe, add_pipe_network, add_pipe_of_family, add_structure, add_structure_of_family, connect_pipe, set_network_part_name, network_part_families, add_pipe_of_size, network_pipe_sizes, set_structure_values, StructureValuesUpdate, set_pipe_values, PipeValuesUpdate, set_pipe_slope, PipeSlope, set_pipe_part_size};
@@ -123,7 +125,7 @@ pub use groups::{add_point_group, add_point_group_query, set_point_group, set_po
 pub use grading::{add_grading_criteria_set, add_grading_group_named, add_grading_group_tree, add_grading_group_with_members, set_grading_criteria_values, GradingCriteriaValues, STANDARD_CRITERIA_SET};
 pub use grading_edit::{remove_grading, rename_grading_criteria_set, set_grading_criteria, GradingCriteriaUpdate};
 pub use grading_entity::{add_grading_minimal, add_grading_pool_head, GradingSkeleton};
-pub use profile::{add_profile, add_profile_entities, add_profile_with_curves, add_static_profile, set_profile_pvis, add_surface_profile, add_surface_profile_with_chain, ProfileEntity, VerticalCurve, add_offset_profile};
+pub use profile::{add_profile, add_profile_entities, add_profile_with_curves, add_profile_with_style, add_static_profile, set_profile_pvis, add_surface_profile, add_surface_profile_with_chain, ProfileEntity, VerticalCurve, add_offset_profile};
 pub use profile_view::{add_profile_view, add_profile_view_with_bands, add_profile_view_with_range, add_profile_view_style, add_profile_view_with_style, add_profile_view_style_with, set_profile_view_band, set_profile_view_name, set_profile_view_style, set_profile_view_style_vertical_exaggeration, ProfileViewBandUpdate};
 pub use bands::{BandKind, BandStagger, ProfileViewBand};
 pub use sample_lines::{add_sample_line, add_sample_line_through, add_sample_line_group, add_sections, set_sample_line_stations, SampleLineUpdate};

@@ -527,6 +527,19 @@ pub(super) fn alignment_length(al: &ArchEntityData) -> f64 {
 /// application's own makes them hidden); the rebuild follows the alignment
 /// and profile.
 pub fn add_corridor_with(doc: &mut CadDocument, def: &CorridorDefinition, layer: Option<&str>) -> Result<Handle, DxfError> {
+    corridor_with(doc, def, None, layer)
+}
+
+/// [`add_corridor_with`] in the corridor style `style`, one of the
+/// drawing's corridor styles (see [`civil_style_named`]).
+///
+/// [`civil_style_named`]: super::civil_style_named
+pub fn add_corridor_with_style(doc: &mut CadDocument, def: &CorridorDefinition, style: Handle, layer: Option<&str>) -> Result<Handle, DxfError> {
+    let style = super::style_choice::chosen(doc, super::CivilStyleKind::Corridor, style)?;
+    corridor_with(doc, def, Some(style), layer)
+}
+
+fn corridor_with(doc: &mut CadDocument, def: &CorridorDefinition, style: Option<u64>, layer: Option<&str>) -> Result<Handle, DxfError> {
     if def.name.is_empty() || def.baselines.len() > 31 || (def.baselines.is_empty() && (!def.surfaces.is_empty() || !def.boundaries.is_empty() || def.geometry_lock)) {
         return Err(invalid("a corridor needs a name and up to 31 baselines (surfaces and a geometry lock only with baselines)"));
     }
@@ -566,7 +579,7 @@ pub fn add_corridor_with(doc: &mut CadDocument, def: &CorridorDefinition, layer:
         asms.push(list);
     }
     ensure_corridor_styles(doc)?;
-    let corridor = default_style_of(doc, KEY_CORRIDOR_STYLES).ok_or_else(|| invalid("drawing has no corridor styles"))?;
+    let corridor = match style { Some(s) => s, None => default_style_of(doc, KEY_CORRIDOR_STYLES).ok_or_else(|| invalid("drawing has no corridor styles"))? };
     let mut surface = 0;
     if !def.surfaces.is_empty() {
         if super::tin::default_style(doc).is_none() {

@@ -2609,7 +2609,7 @@ pub struct BestFitRegression {
 /// the replayed group the way it solves the drawing's own. The solve runs
 /// on the group's primitive fixed arc either way.
 pub fn add_alignment_with_best_fit_regression(doc: &mut CadDocument, name: &str, vertices: &[Vector2], curves: &[VertexCurve], regression: Option<&BestFitRegression>, layer: Option<&str>) -> Result<Handle, DxfError> {
-    add_alignment_of(doc, name, vertices, curves, AlignmentKind::Centerline, regression, layer)
+    add_alignment_of(doc, name, vertices, curves, AlignmentKind::Centerline, regression, None, layer)
 }
 
 /// The recorded elements with each best-fit group's fixed arc written as
@@ -2632,10 +2632,20 @@ fn with_record_regression(elements: &[AlignmentElement], regression: &BestFitReg
 /// [`add_alignment_with_curves`] of type `kind`: a utility alignment, or a
 /// rail alignment with a positive track gauge.
 pub fn add_alignment_of_kind(doc: &mut CadDocument, name: &str, vertices: &[Vector2], curves: &[VertexCurve], kind: AlignmentKind, layer: Option<&str>) -> Result<Handle, DxfError> {
-    add_alignment_of(doc, name, vertices, curves, kind, None, layer)
+    add_alignment_of(doc, name, vertices, curves, kind, None, None, layer)
 }
 
-fn add_alignment_of(doc: &mut CadDocument, name: &str, vertices: &[Vector2], curves: &[VertexCurve], kind: AlignmentKind, regression: Option<&BestFitRegression>, layer: Option<&str>) -> Result<Handle, DxfError> {
+/// [`add_alignment_of_kind`] in the alignment style `style`, one of the
+/// drawing's alignment styles (see [`civil_style_named`]).
+///
+/// [`civil_style_named`]: super::civil_style_named
+pub fn add_alignment_with_style(doc: &mut CadDocument, name: &str, vertices: &[Vector2], curves: &[VertexCurve], kind: AlignmentKind, style: Handle, layer: Option<&str>) -> Result<Handle, DxfError> {
+    let style = super::style_choice::chosen(doc, super::CivilStyleKind::Alignment, style)?;
+    add_alignment_of(doc, name, vertices, curves, kind, None, Some(style), layer)
+}
+
+#[expect(clippy::too_many_arguments, reason = "the shared body of several public functions, which pass their arguments through")]
+fn add_alignment_of(doc: &mut CadDocument, name: &str, vertices: &[Vector2], curves: &[VertexCurve], kind: AlignmentKind, regression: Option<&BestFitRegression>, style: Option<u64>, layer: Option<&str>) -> Result<Handle, DxfError> {
     if matches!(kind, AlignmentKind::Rail { gauge } if !(gauge.is_finite() && gauge > 0.0)) {
         return Err(invalid("a rail alignment needs a positive track gauge"));
     }
@@ -2683,7 +2693,10 @@ fn add_alignment_of(doc: &mut CadDocument, name: &str, vertices: &[Vector2], cur
     if default_style(doc).is_none() || companion_node(doc).is_none() {
         ensure_alignment_tree(doc)?;
     }
-    let style = default_style(doc).ok_or_else(|| invalid("drawing has no alignment styles"))?;
+    let style = match style {
+        Some(s) => s,
+        None => default_style(doc).ok_or_else(|| invalid("drawing has no alignment styles"))?,
+    };
     let node = companion_node(doc).ok_or_else(|| invalid("drawing has no node for siteless alignments"))?;
     let used = read_node(doc, node).ok_or_else(|| invalid("feature style node cannot be read"))?;
     let tag = (FIRST_COMPANION_TAG..).find(|t| used.children.iter().all(|c| c.0 as u32 != *t)).unwrap_or(FIRST_COMPANION_TAG);
@@ -2753,6 +2766,16 @@ struct Stretch {
 /// boundaries it crosses, with the offset interpolated along the parent.
 pub fn add_offset_alignment_with_widenings(doc: &mut CadDocument, parent: Handle, name: &str, offset: f64, range: Option<(f64, f64)>, widenings: &[Widening], layer: Option<&str>) -> Result<Handle, DxfError> {
     write_offset_alignment(doc, parent, name, offset, range, widenings, layer, (0.0, false), None)
+}
+
+/// [`add_offset_alignment_with_widenings`] in the alignment style `style`,
+/// one of the drawing's alignment styles (see [`civil_style_named`]).
+///
+/// [`civil_style_named`]: super::civil_style_named
+#[expect(clippy::too_many_arguments, reason = "one argument per field of the record it writes")]
+pub fn add_offset_alignment_with_style(doc: &mut CadDocument, parent: Handle, name: &str, offset: f64, range: Option<(f64, f64)>, widenings: &[Widening], style: Handle, layer: Option<&str>) -> Result<Handle, DxfError> {
+    let style = super::style_choice::chosen(doc, super::CivilStyleKind::Alignment, style)?;
+    write_offset_alignment(doc, parent, name, offset, range, widenings, layer, (0.0, false), Some(style))
 }
 
 /// [`add_offset_alignment`] over the parent's whole length (or `range`)
