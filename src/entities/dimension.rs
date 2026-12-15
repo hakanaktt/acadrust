@@ -762,7 +762,12 @@ impl DimensionOrdinate {
         )
     }
 
-    /// Derive the visible ordinate leader.
+    /// Derive the visible ordinate leader: from the feature (less the
+    /// extension offset) along the axis the ordinate reads across, a jog that
+    /// starts two doglegs short of the end, and a last dogleg back on that
+    /// axis into the end, so the text beyond it stands on a straight leg. An
+    /// end in line with the feature gives a straight leader; with no dogleg
+    /// the leader turns square at the end.
     pub fn leader_polyline(
         &self,
         dogleg_length: f64,
@@ -770,20 +775,22 @@ impl DimensionOrdinate {
         fixed_extension_length: Option<f64>,
     ) -> [Vector3; 4] {
         let (x_axis, y_axis) = self.local_axes();
-        let (main_axis, landing_axis) = if self.is_ordinate_type_x {
-            (y_axis, x_axis)
+        let main_axis = if self.is_ordinate_type_x {
+            y_axis
         } else {
-            (x_axis, y_axis)
+            x_axis
         };
         let delta = self.leader_endpoint - self.feature_location;
         let signed = |value: f64| if value < 0.0 { -1.0 } else { 1.0 };
         let main_direction = main_axis * signed(delta.dot(&main_axis));
-        let landing_direction = landing_axis * signed(delta.dot(&landing_axis));
         let main_distance = delta.dot(&main_direction).abs();
         let dogleg = dogleg_length.max(0.0);
         let first_leg = (main_distance - 2.0 * dogleg).max(dogleg);
         let elbow = self.feature_location + main_direction * first_leg;
-        let landing_start = self.leader_endpoint - landing_direction * dogleg;
+        // A leader too short for both doglegs keeps what is left after the
+        // first leg for the last one, so it never runs back on itself.
+        let last_leg = dogleg.min(main_distance - first_leg).max(0.0);
+        let landing_start = self.leader_endpoint - main_direction * last_leg;
         let extension_start = if let Some(length) = fixed_extension_length {
             elbow - main_direction * length.max(0.0)
         } else {
