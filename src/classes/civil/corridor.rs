@@ -1296,7 +1296,7 @@ mod tests {
         let data = bits_of(&s);
         let len = s.bytes().filter(|b| *b == b'0' || *b == b'1').count();
         let mut bits = Bits::new(&data, 0, len);
-        assert_eq!(station(&mut bits, false, &mut 0), Some(Some(18)));
+        assert_eq!(station(&mut bits, false, &mut 0, &mut RawSection { baseline: 0, station: 0.0, shapes: Vec::new() }, &mut 0), Some(Some(18)));
         assert_eq!(bits.pos, len);
     }
 
