@@ -384,6 +384,99 @@ pub(super) fn rewrite_object(doc: &mut CadDocument, handle: Handle, fields: impl
     Ok(())
 }
 
+/// [`rewrite_object`] for records whose references stay the same: the
+/// record's handle-stream tail (owner, reactors, extension dictionary,
+/// class-body references) is carried over from the old record verbatim
+/// instead of being re-encoded.
+///
+/// Why: the reference application writes some records' references in a
+/// shorter relative form (a criterion-set record carries a 2-byte
+/// reference where re-encoding produces 3 bytes) while other records
+/// (the criteria themselves) carry exactly the re-encoded absolute
+/// form. The captures do not show the rule behind the choice, so the
+/// shared encoder is left untouched and records this lane rewrites
+/// keep the reference bytes the application wrote. The new handle
+/// stream is byte-aligned, so the splice replaces whole tail bits; the
+/// carried tail ends in the application's own 1-filled final byte.
+pub(super) fn rewrite_object_keeping_handle_tail(
+    doc: &mut CadDocument,
+    handle: Handle,
+    fields: impl FnOnce(&mut DwgMergedWriter),
+    body: Body,
+) -> Result<(), DxfError> {
+    let old = object(doc, handle).ok_or_else(|| invalid("no civil object to rewrite"))?.clone();
+    // The owner chunk's form in the record's own bytes: the rewrite
+    // re-encodes the record when its references change, and the owner
+    // chunk is part of the bytes the captures prove (the grading stages
+    // carry a relative owner chunk where the crate's default re-encode
+    // writes an absolute one). Unreadable bytes keep the crate's
+    // present choice.
+    let owner_form = old.raw_dwg_data.as_deref().and_then(|raw| {
+        let objects = crate::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader::new(
+            Vec::new(),
+            doc.version,
+            Default::default(),
+        )
+        .ok()?;
+        let (_, mut reader) = objects.read_raw_record(raw, old.raw_dwg_handle_bits).ok()?;
+        let (_, form) = objects.read_common_non_entity_data_formed(&mut reader, 0);
+        reader.check_error().ok()?;
+        Some(form)
+    }).flatten();
+    let carried = match (&old.raw_dwg_data, old.raw_dwg_handle_bits) {
+        (Some(raw), bits) if bits > 0 => Some((raw.clone(), bits)),
+        _ => None,
+    };
+    // The tail is only faithful when the reference values it carries are
+    // the references the body wants; otherwise fall back to re-encoding.
+    let refs_unchanged = carried.as_ref().map_or(false, |_| {
+        let kind = |r: &Ref| r.0.code();
+        refs_of(&old).map_or(false, |r| {
+            r.len() == body.refs.len()
+                && r.iter().zip(&body.refs).all(|(a, b)| kind(a) == kind(b) && a.1 == b.1)
+        })
+    });
+    let type_code = register(doc, &old.dxf_name)?;
+    let mut writer = DwgObjectWriter::new(doc)?;
+    let (mut raw, handle_bits) = writer.encode_civil_object_with_owner_form(type_code, handle, old.owner, &old.reactors, &old.xdictionary_handle, owner_form, |w| {
+        w.write_bit_short(VERSION);
+        fields(w);
+        finish(w, &body);
+    });
+    if let (Some((old_raw, old_bits)), true) = (carried, refs_unchanged) {
+        let prefix_bits = raw.len() as i64 * 8 - handle_bits;
+        let old_total_bits = old_raw.len() as i64 * 8;
+        if prefix_bits > 0 && old_total_bits >= old_bits {
+            // Bit-precise splice: the new record's data prefix, then the
+            // old record's handle-stream tail verbatim (which ends in the
+            // application's own 1-filled final byte).
+            let total_bits = prefix_bits + old_bits;
+            let get = |buf: &[u8], i: i64| (buf[(i / 8) as usize] >> (7 - i % 8)) & 1;
+            let mut out = vec![0u8; ((total_bits + 7) / 8) as usize];
+            for i in 0..total_bits {
+                let bit = if i < prefix_bits {
+                    get(&raw, i)
+                } else {
+                    get(&old_raw, old_total_bits - old_bits + (i - prefix_bits))
+                };
+                out[(i / 8) as usize] |= bit << (7 - i % 8);
+            }
+            let mut object = old;
+            object.raw_dwg_data = Some(out);
+            object.raw_dwg_handle_bits = old_bits;
+            object.raw_dwg_version = Some(DxfVersion::AC1032);
+            doc.objects.insert(handle, ObjectType::Arch(object));
+            return Ok(());
+        }
+    }
+    let mut object = old;
+    object.raw_dwg_data = Some(raw);
+    object.raw_dwg_handle_bits = handle_bits;
+    object.raw_dwg_version = Some(DxfVersion::AC1032);
+    doc.objects.insert(handle, ObjectType::Arch(object));
+    Ok(())
+}
+
 /// The references of a civil object as written: kind and handle, in
 /// stream order.
 pub(super) fn refs_of(object: &ArchObject) -> Option<Vec<Ref>> {

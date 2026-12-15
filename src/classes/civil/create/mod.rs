@@ -17,6 +17,7 @@ mod catchment;
 mod catchment_label_edit;
 mod default_styles;
 mod grading;
+mod grading_edit;
 mod grading_entity;
 mod groups;
 mod intersection;
@@ -64,11 +65,11 @@ mod grid;
 mod tin_build;
 mod tin_fill;
 mod merge;
-mod tin_intersect;
 mod paste;
 mod tree;
 mod user_properties;
 mod valignment_labels;
+mod section_gradebreak_labels;
 mod plan_prod_label_groups;
 mod valignment_entity_labels;
 mod valignment_station_labels;
@@ -98,6 +99,7 @@ pub use surface_labels::{
 pub use alignment::{add_curb_return, add_curb_return_with, add_curb_return_with_profile, CurbReturnProfile, CurbReturnCurve, add_alignment, add_alignment_with_curves, add_offset_alignment, add_offset_alignment_with_widenings, add_alignment_of_kind, add_alignment_with_best_fit_regression, add_design_speeds, add_station_equations, add_superelevation, set_alignment_elements, remove_alignment, remove_profile, CriticalStation, CriticalStationKind, SuperelevationCurve, AlignmentKind, BestFitRegression, VertexCurve, Widening};
 pub use alignment_labels::{add_alignment_label_group, set_alignment_label_group, remove_alignment_label_group, add_alignment_element_label, AlignmentGroupLabel, AlignmentLabelGroup, AlignmentLabelGroupKind, AlignmentLabelGroupUpdate, AlignmentElementLabelGroup, AlignmentElementLabelKind, AlignmentElementLabelCarried, AlignmentUpdateLabel, LabelKeyValue, LabelOverrideProperty, LabelOverrideValue};
 pub use valignment_labels::{add_valignment_curve_label_group, CurveKind, CurveLabelGroup, ClassRun, default_class_run, PviLabelGroup, add_valignment_pvi_label_group, default_pvi_class_run};
+pub use section_gradebreak_labels::{add_section_gradebreak_labels, GradeBreakLabels, default_gradebreak_class_run};
 pub use general_segment_labels::{add_general_segment_label, add_general_segment_note, remove_general_segment_label, set_general_segment_label_position, GeneralSegmentPosition};
 pub use corridor_feature_lines::{add_corridor_feature_line, add_corridor_feature_lines_in_site, CorridorFeatureLineCarry, CorridorFeatureLineEntry, CorridorFeatureLineSite};
 pub use valignment_entity_labels::{add_valignment_entity_label_group, set_valignment_entity_label_group_anchor, EntityLabelGroup, EntityLabelKind};
@@ -120,6 +122,7 @@ pub use network::set_structure_part_size;
 pub use pressure::{add_pressure_appurtenance, add_pressure_arc_pipe, add_pressure_cross, add_pressure_fitting, add_pressure_network, add_pressure_part, add_pressure_pipe, add_pressure_pipe_of_size, add_pressure_tee, connect_pressure_parts, pressure_part_descriptions, remove_pressure_part, split_pressure_pipe};
 pub use groups::{add_point_group, add_point_group_query, set_point_group, set_point_group_draw_order, set_point_group_overrides, set_point_group_query, set_point_group_styles, point_group_query, Comparison, PointAttribute, PointQuery, QueryConstant, QueryExpression};
 pub use grading::{add_grading_criteria_set, add_grading_group_named, add_grading_group_tree, add_grading_group_with_members, set_grading_criteria_values, GradingCriteriaValues, STANDARD_CRITERIA_SET};
+pub use grading_edit::{remove_grading, rename_grading_criteria_set, set_grading_criteria, GradingCriteriaUpdate};
 pub use grading_entity::{add_grading_minimal, add_grading_pool_head, GradingSkeleton};
 pub use profile::{add_profile, add_profile_entities, add_profile_with_curves, add_static_profile, set_profile_pvis, add_surface_profile, add_surface_profile_with_chain, ProfileEntity, VerticalCurve, add_offset_profile};
 pub use profile_view::{add_profile_view, add_profile_view_with_bands, add_profile_view_with_range, add_profile_view_style, add_profile_view_with_style, add_profile_view_style_with, set_profile_view_band, set_profile_view_name, set_profile_view_style, set_profile_view_style_vertical_exaggeration, ProfileViewBandUpdate};
@@ -158,10 +161,10 @@ pub use label_style::{add_label_style, add_new_label_style, add_point_label_styl
 pub use support::ensure_civil;
 pub use user_properties::{add_point_choice_property, add_point_property, add_point_property_classification, point_properties, set_cogo_point_property};
 pub use merge::{add_tin_surface_merged, MergeKeep};
-pub use tin_intersect::{intersect_triangles, surface_intersection, SurfaceCrossing, SurfaceIntersection};
 pub use paste::{add_tin_surface_composite, rebuild_surfaces_pasting, rebuild_tin_surface, set_tin_surface_definitions};
 pub use grid::{add_dem_grid_surface, dem_grid, add_empty_grid_surface, add_grid_volume_surface, add_tin_volume_surface, add_tin_volume_surface_bounded, VolumeBoundary};
 pub use tin::{add_empty_tin_surface, add_tin_surface, add_tin_surface_boundary, add_tin_surface_breakline, add_tin_surface_copy, add_tin_surface_from_triangles, add_tin_surface_hidden, add_tin_surface_point_file, add_tin_surface_with, add_tin_surface_with_hidden, add_tin_surface_with_properties, add_tin_surface_with_crossing, command_surface_style, default_surface_style, object_layer, SurfaceProperties};
 
 mod label_group_edit;
 mod label_style_more_kinds;
+

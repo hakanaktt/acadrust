@@ -7,6 +7,8 @@ single local shape check.
 
 I = assigned identity; P = protected reference, including dangling; S = typed scalar/geometry; X = refuse active backing. Root/private-map protocols are described in [the contract](handle-reservation.md). A newly added field or variant must be classified and tested before positive coverage is extended.
 
+A `reactors` slot is a `Vec<Handle>` on the typed record itself (for example `Dictionary.reactors` and `Layout.reactors` in `src/objects/mod.rs`), holding the handles of the objects attached to notify it of changes; these are the `{ACAD_REACTORS}` references, read from and written back to DXF group code 330 under that marker. Callers populate it when they bind a record to the objects that must be notified, and the document keeps an equivalent `reactors_by_handle` map so the links survive edits; the census treats each held handle as a protected reference, matching the other typed handle lists.
+
 | Struct | Owning module | Declared handle slots |
 | --- | --- | --- |
 | AppId | `src/tables/appid.rs` | `handle` I |

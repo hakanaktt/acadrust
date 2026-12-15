@@ -7,7 +7,7 @@
 //! Based on the reference `DwgStreamReaderBase` and version-specific subclasses
 //! (AC12, AC15, AC18, AC21, AC24).
 
-use crate::io::dwg::dwg_reference_type::DwgReferenceType;
+use crate::io::dwg::dwg_reference_type::{DwgReferenceType, HandleRefForm};
 use crate::io::dwg::dwg_version::DwgVersion;
 use crate::types::{Color, DxfVersion, Transparency, Vector2, Vector3};
 use std::sync::Arc;
@@ -799,6 +799,19 @@ impl DwgBitReader {
         reference_handle: u64,
         ref_type: &mut DwgReferenceType,
     ) -> u64 {
+        self.read_handle_reference_formed(reference_handle, ref_type)
+            .0
+    }
+
+    /// Read a handle reference, also returning the form the record's bytes
+    /// used (see [`HandleRefForm`]); `None` for a code this reader cannot
+    /// interpret. The relative codes resolve to a type of `Undefined` here,
+    /// exactly as [`Self::read_handle_reference`] has always reported them.
+    pub fn read_handle_reference_formed(
+        &mut self,
+        reference_handle: u64,
+        ref_type: &mut DwgReferenceType,
+    ) -> (u64, Option<HandleRefForm>) {
         // |CODE (4 bits)|COUNTER (4 bits)|HANDLE or OFFSET|
         let form = self.read_byte();
         let code = form >> 4;
@@ -813,27 +826,43 @@ impl DwgBitReader {
             _ => DwgReferenceType::Undefined,
         };
 
-        if code <= 0x5 {
-            // 0x2..0x5: just read offset and use it as result
-            self.read_handle_bytes(counter)
-        } else if code == 0x6 {
-            // result is reference_handle + 1
-            reference_handle.wrapping_add(1)
-        } else if code == 0x8 {
-            // result is reference_handle - 1
-            reference_handle.wrapping_sub(1)
-        } else if code == 0xA {
-            // result is reference_handle + offset
-            let offset = self.read_handle_bytes(counter);
-            reference_handle.wrapping_add(offset)
-        } else if code == 0xC {
-            // result is reference_handle - offset
-            let offset = self.read_handle_bytes(counter);
-            reference_handle.wrapping_sub(offset)
-        } else {
-            // Invalid code — return 0
-            0
-        }
+        let result = match code {
+            0..=0x5 => {
+                // 0x2..0x5: just read offset and use it as result
+                self.read_handle_bytes(counter)
+            }
+            0x6 => {
+                // result is reference_handle + 1
+                reference_handle.wrapping_add(1)
+            }
+            0x8 => {
+                // result is reference_handle - 1
+                reference_handle.wrapping_sub(1)
+            }
+            0xA => {
+                // result is reference_handle + offset
+                let offset = self.read_handle_bytes(counter);
+                reference_handle.wrapping_add(offset)
+            }
+            0xC => {
+                // result is reference_handle - offset
+                let offset = self.read_handle_bytes(counter);
+                reference_handle.wrapping_sub(offset)
+            }
+            // Invalid code — return 0, carrying no form
+            _ => return (0, None),
+        };
+        let carried = HandleRefForm {
+            code,
+            // The ±1 codes carry no offset bytes; their counter nibble is
+            // meaningless and the canonical writer emits 0.
+            byte_count: if matches!(code, 0x6 | 0x8) {
+                0
+            } else {
+                counter as u8
+            },
+        };
+        (result, Some(carried))
     }
 
     /// Read `length` big-endian handle bytes and convert to u64.
