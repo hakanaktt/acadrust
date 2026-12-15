@@ -928,6 +928,23 @@ pub(crate) fn read_proxy_payload(
     crate::objects::ProxyPayload,
     Vec<crate::objects::ProxyObjectReference>,
 ) {
+    let (payload, text, object_ids, _) = read_proxy_payload_formed(reader, current_handle);
+    (payload, text, object_ids)
+}
+
+/// [`read_proxy_payload`] with the form each object reference's bytes used
+/// (see [`crate::io::dwg::dwg_reference_type::HandleRefForm`]), parallel to
+/// the returned references. A reference the reader cannot interpret carries
+/// no form.
+pub(crate) fn read_proxy_payload_formed(
+    reader: &mut DwgMergedReader,
+    current_handle: u64,
+) -> (
+    crate::objects::ProxyPayload,
+    crate::objects::ProxyPayload,
+    Vec<crate::objects::ProxyObjectReference>,
+    Vec<Option<crate::io::dwg::dwg_reference_type::HandleRefForm>>,
+) {
     let object_data_bits = reader.main_remaining_bits() as u32;
     let mut object_data = vec![0u8; object_data_bits.div_ceil(8) as usize];
     let whole = object_data_bits as usize / 8;
@@ -946,6 +963,7 @@ pub(crate) fn read_proxy_payload(
         }
     }
     let mut object_ids = Vec::new();
+    let mut object_id_forms = Vec::new();
     // R2010+ records carry the exact handle-stream length in the object
     // framing. The backing byte slice is rounded up, so using its full
     // length would interpret padding bits as another object reference.
@@ -958,7 +976,7 @@ pub(crate) fn read_proxy_payload(
     let mut handle_remaining = handle_bits.min(handle_start);
     while handle_remaining >= 8 {
         let before = reader.handle_remaining_bits();
-        let (handle, reference_type) = reader.read_handle_reference(current_handle);
+        let (handle, reference_type, form) = reader.read_handle_reference_formed(current_handle);
         let consumed = before.saturating_sub(reader.handle_remaining_bits());
         if consumed <= 0 || consumed > handle_remaining {
             break;
@@ -985,11 +1003,13 @@ pub(crate) fn read_proxy_payload(
             handle: Handle::from(handle),
             kind,
         });
+        object_id_forms.push(form);
     }
     (
         crate::objects::ProxyPayload::from_bits(&object_data, object_data_bits),
         crate::objects::ProxyPayload::from_bits(&text_data, text_data_bits),
         object_ids,
+        object_id_forms,
     )
 }
 

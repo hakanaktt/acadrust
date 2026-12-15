@@ -10,7 +10,7 @@
 //!
 //! Ported from the reference `DwgObjectWriter` objects module.
 
-use crate::io::dwg::dwg_reference_type::DwgReferenceType;
+use crate::io::dwg::dwg_reference_type::{DwgReferenceType, HandleRefForm};
 use crate::objects::*;
 use crate::types::{Color, DxfVersion, Handle};
 
@@ -715,13 +715,29 @@ impl<'a> DwgObjectWriter<'a> {
         payload: &crate::objects::ProxyPayload,
         object_ids: &[crate::objects::ProxyObjectReference],
     ) {
+        self.write_registered_payload_with_forms(payload, object_ids, &[], 0);
+    }
+
+    /// [`Self::write_registered_payload`] with the form each reference's
+    /// bytes used in the record the payload came from (see
+    /// [`HandleRefForm`]), parallel to `object_ids`, and the record's own
+    /// handle as the base the relative codes resolve against. A reference
+    /// beyond the carried forms, or with `None`, keeps the crate's present
+    /// choice (the absolute form).
+    pub(super) fn write_registered_payload_with_forms(
+        &mut self,
+        payload: &crate::objects::ProxyPayload,
+        object_ids: &[crate::objects::ProxyObjectReference],
+        forms: &[Option<HandleRefForm>],
+        base_handle: u64,
+    ) {
         let data = payload.data();
         for bit_index in 0..payload.bit_count as usize {
             let byte = data.get(bit_index / 8).copied().unwrap_or(0);
             self.writer
                 .write_bit((byte & (0x80 >> (bit_index % 8))) != 0);
         }
-        for object_id in object_ids {
+        for (index, object_id) in object_ids.iter().enumerate() {
             let reference_type = match object_id.kind {
                 crate::objects::ProxyReferenceKind::Undefined => DwgReferenceType::Undefined,
                 crate::objects::ProxyReferenceKind::SoftOwnership => {
@@ -733,8 +749,15 @@ impl<'a> DwgObjectWriter<'a> {
                 crate::objects::ProxyReferenceKind::SoftPointer => DwgReferenceType::SoftPointer,
                 crate::objects::ProxyReferenceKind::HardPointer => DwgReferenceType::HardPointer,
             };
-            self.writer
-                .write_handle(reference_type, object_id.handle.value());
+            match forms.get(index).copied().flatten() {
+                Some(form) => self.writer.write_handle_with_form(
+                    reference_type,
+                    base_handle,
+                    object_id.handle.value(),
+                    form,
+                ),
+                None => self.writer.write_handle(reference_type, object_id.handle.value()),
+            }
         }
     }
 
