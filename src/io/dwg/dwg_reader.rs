@@ -4321,7 +4321,7 @@ pub(crate) fn recover_roundtrip_gradients(document: &mut crate::document::CadDoc
                 // garbage bytes ("ACAD_XREC_ROUNDTRIP\x03q0…"), so match by
                 // prefix rather than equality.
                 if let Some((_, xrec_h)) = d.entries.iter().find(|(k, _)| {
-                    k.len() >= 19 && k[..19].eq_ignore_ascii_case("ACAD_XREC_ROUNDTRIP")
+                    k.get(..19).is_some_and(|prefix| prefix.eq_ignore_ascii_case("ACAD_XREC_ROUNDTRIP"))
                 }) {
                     has_roundtrip = true;
                     if let Some(ObjectType::XRecord(xr)) = document.objects.get(xrec_h) {

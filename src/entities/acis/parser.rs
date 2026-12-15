@@ -559,8 +559,9 @@ impl<'a> SatTokenizer<'a> {
             let raw = self.next_raw_token()?;
             let len: usize = raw.parse().unwrap_or(0);
             self.skip_whitespace();
-            if self.pos + len <= self.text.len() {
-                let s = &self.text[self.pos..self.pos + len];
+            // A count past the end, or ending inside a character, reads the
+            // rest of the record as below.
+            if let Some(s) = self.pos.checked_add(len).and_then(|end| self.text.get(self.pos..end)) {
                 self.pos += len;
                 return Some(SatToken::String(s.to_string()));
             }
@@ -731,8 +732,8 @@ fn read_counted_string(bytes: &[u8], pos: &mut usize) -> Option<String> {
     }
 
     // Read exactly `len` bytes
-    if *pos + len <= bytes.len() {
-        let s = std::str::from_utf8(&bytes[*pos..*pos + len]).ok()?;
+    if let Some(chunk) = pos.checked_add(len).and_then(|end| bytes.get(*pos..end)) {
+        let s = std::str::from_utf8(chunk).ok()?;
         *pos += len;
         Some(s.to_string())
     } else {
@@ -773,8 +774,8 @@ fn read_legacy_string(bytes: &[u8], pos: &mut usize) -> Option<String> {
     }
 
     // Read exactly `len` bytes
-    if *pos + len <= bytes.len() {
-        let s = std::str::from_utf8(&bytes[*pos..*pos + len]).ok()?;
+    if let Some(chunk) = pos.checked_add(len).and_then(|end| bytes.get(*pos..end)) {
+        let s = std::str::from_utf8(chunk).ok()?;
         *pos += len;
         Some(s.to_string())
     } else {
