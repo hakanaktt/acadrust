@@ -1055,8 +1055,44 @@ pub(super) fn definition(data: &[u8], start: usize, end: usize, strings: &[Strin
     } else {
         let outlines = std::mem::take(&mut w.outline_lists);
         w.definition.boundaries = outlines.into_iter().flatten().collect();
+        built_references(&mut w, refs);
     }
     Some(w.definition)
+}
+
+/// The references of a built record's baselines, laid out as in
+/// [`name`] except that each boundary holds one reference more per
+/// feature line component (measured: 5 boundaries of 2, 3, 3, 3 and 2
+/// components hold 18). A baseline is left as it is from where the
+/// references run out.
+fn built_references(w: &mut Walked, refs: &[u64]) {
+    let boundaries: usize = w.definition.boundaries.iter().map(|b| 1 + b.components).sum();
+    let mut refs = refs.iter().copied().skip(3 + w.codes + 4 * w.definition.surfaces.len() + boundaries);
+    let mut index = 0;
+    for line in &mut w.definition.baselines {
+        let (Some(feature_line), Some(alignment), Some(profile)) = (refs.next(), refs.next(), refs.next()) else { return };
+        (line.feature_line, line.alignment, line.profile) = (feature_line, alignment, profile);
+        for region in &mut line.regions {
+            let (Some(groups), Some(entries)) = (w.region_groups.get(index), w.region_items.get(index)) else { return };
+            let Some(assembly) = refs.next() else { return };
+            region.assembly = assembly;
+            for _ in 0..2 * groups.iter().sum::<usize>() {
+                refs.next();
+            }
+            let mut found = region.targets.iter_mut();
+            for entry in entries {
+                let Some(subassembly) = refs.next() else { return };
+                for &(list, objects, _) in entry.iter().flatten() {
+                    let objects: Vec<u64> = refs.by_ref().take(objects).collect();
+                    if TargetKind::of_list(list).is_some() {
+                        let Some(t) = found.next() else { return };
+                        (t.subassembly, t.objects) = (subassembly, objects);
+                    }
+                }
+            }
+            index += 1;
+        }
+    }
 }
 
 /// Where a region's stations sit in the record: the bit position and form
