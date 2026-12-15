@@ -17,19 +17,18 @@ side map so a record with no typed field keeps its reactors through a save. Two
 methods read and update it:
 
 ```rust
-use acadrust::{CadDocument, EntityType, Point};
+use acadrust::CadDocument;
 
 let mut document = CadDocument::new();
-let point = document.add_entity(EntityType::Point(Point::from_coords(0.0, 0.0, 0.0)))?;
-let reactor = /* the handle of a non-entity object, for example a Dictionary */;
+let object = /* the handle of a non-entity object, for example a block record */;
+let reactor = /* the handle of the object to be told, for example a Dictionary */;
 
-document.add_object_reactor(point, reactor);
-assert_eq!(document.object_reactors(point), &[reactor]);
+document.add_object_reactor(object, reactor);
+assert_eq!(document.object_reactors(object), &[reactor]);
 
-// `add_object_reactor` is idempotent: adding the same reactor twice keeps one.
-document.add_object_reactor(point, reactor);
-assert_eq!(document.object_reactors(point).len(), 1);
-# Ok::<(), acadrust::Result<()>>(())
+// `add_object_reactor` adds a pair once: adding it again keeps one.
+document.add_object_reactor(object, reactor);
+assert_eq!(document.object_reactors(object).len(), 1);
 ```
 
 `object_reactors(object)` returns the reactors of a non-entity object (a block
@@ -65,7 +64,7 @@ use acadrust::CadDocument;
 
 let document = CadDocument::new();
 let layer_handle = /* a handle to a layer */;
-if let Some(record) = document.xrecord(layer_handle, "ACAD_XDICTIONARY_DATA") {
+if let Some(record) = document.xrecord(layer_handle, "MY_APP_DATA") {
     // `record` is a borrowed `XRecord`.
     println!("{} values", record.entries.len());
 }
