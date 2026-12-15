@@ -1048,6 +1048,19 @@ pub fn add_profile(doc: &mut CadDocument, alignment: Handle, name: &str, pvis: &
 /// (it is written again with the profile in its list); a drawing without
 /// a profile style gets the default one.
 pub fn add_profile_with_curves(doc: &mut CadDocument, alignment: Handle, name: &str, pvis: &[Vector2], curves: &[VerticalCurve], layer: Option<&str>) -> Result<Handle, DxfError> {
+    layout_profile(doc, alignment, name, pvis, curves, None, layer)
+}
+
+/// [`add_profile_with_curves`] in the profile style `style`, one of the
+/// drawing's profile styles (see [`civil_style_named`]).
+///
+/// [`civil_style_named`]: super::civil_style_named
+pub fn add_profile_with_style(doc: &mut CadDocument, alignment: Handle, name: &str, pvis: &[Vector2], curves: &[VerticalCurve], style: Handle, layer: Option<&str>) -> Result<Handle, DxfError> {
+    let style = super::style_choice::chosen(doc, super::CivilStyleKind::Profile, style)?;
+    layout_profile(doc, alignment, name, pvis, curves, Some(style), layer)
+}
+
+fn layout_profile(doc: &mut CadDocument, alignment: Handle, name: &str, pvis: &[Vector2], curves: &[VerticalCurve], style: Option<u64>, layer: Option<&str>) -> Result<Handle, DxfError> {
     if pvis.len() < 2 || pvis.iter().any(|p| !p.x.is_finite() || !p.y.is_finite()) || pvis.windows(2).any(|w| w[1].x <= w[0].x) {
         return Err(invalid("a profile needs two or more finite PVIs with increasing stations"));
     }
@@ -1062,7 +1075,7 @@ pub fn add_profile_with_curves(doc: &mut CadDocument, alignment: Handle, name: &
     let layer = layer.unwrap_or("0");
     let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
     ensure_profile_tree(doc)?;
-    let style = default_style(doc).ok_or_else(|| invalid("drawing has no profile styles"))?;
+    let style = match style { Some(s) => s, None => default_style(doc).ok_or_else(|| invalid("drawing has no profile styles"))? };
     let handle = doc.allocate_handle();
     let id = new_identifier(handle.value());
     let mut profiles: Vec<ProfileRef> = before.iter().map(|p| ProfileRef { handle: p.handle, id: p.id }).collect();

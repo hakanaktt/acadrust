@@ -199,6 +199,19 @@ pub(super) fn entity_common(doc: &mut CadDocument, layer: Option<&str>) -> Resul
 /// "0" when `None`), with the drawing's default assembly style and code
 /// set style; a drawing without them gets the application's defaults.
 pub fn add_assembly(doc: &mut CadDocument, name: &str, location: Vector3, layer: Option<&str>) -> Result<Handle, DxfError> {
+    empty_assembly(doc, name, location, None, layer)
+}
+
+/// [`add_assembly`] in the assembly style `style`, one of the drawing's
+/// assembly styles (see [`civil_style_named`]).
+///
+/// [`civil_style_named`]: super::civil_style_named
+pub fn add_assembly_with_style(doc: &mut CadDocument, name: &str, location: Vector3, style: Handle, layer: Option<&str>) -> Result<Handle, DxfError> {
+    let style = super::style_choice::chosen(doc, super::CivilStyleKind::Assembly, style)?;
+    empty_assembly(doc, name, location, Some(style), layer)
+}
+
+fn empty_assembly(doc: &mut CadDocument, name: &str, location: Vector3, style: Option<u64>, layer: Option<&str>) -> Result<Handle, DxfError> {
     if name.is_empty() {
         return Err(invalid("an assembly needs a name"));
     }
@@ -206,7 +219,7 @@ pub fn add_assembly(doc: &mut CadDocument, name: &str, location: Vector3, layer:
         return Err(invalid("an assembly needs a finite location"));
     }
     ensure_assembly_styles(doc)?;
-    let style = default_style_of(doc, KEY_ASSEMBLY_STYLES).ok_or_else(|| invalid("drawing has no assembly styles"))?;
+    let style = match style { Some(s) => s, None => default_style_of(doc, KEY_ASSEMBLY_STYLES).ok_or_else(|| invalid("drawing has no assembly styles"))? };
     let code_set = default_style_of(doc, KEY_CODE_SET_STYLES).ok_or_else(|| invalid("drawing has no code set styles"))?;
     let common = entity_common(doc, layer)?;
     let id = new_identifier(common.handle.value());
