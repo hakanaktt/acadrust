@@ -132,3 +132,10 @@ Tests live in `document::handle_reservation`, `document::handle_usage`, owning-m
 `HeaderVariables.legacy` is typed drafting/view/unit data, with an exhaustive scalar shape guard in `src/document/legacy_header.rs`; it is distinct from the refused `r12_header_raw` backing.
 
 Upstream model audit: signed AttributeDefinition/AttributeEntity.thickness is scalar; Map Object Data remains outside scope through the ClassObject refusal. Seeded private maps retain their complete key/value traversal.
+
+Valid typed multiline ATTDEF/ATTRIB carriers are inspectable when the multiline
+flag and embedded MTEXT agree. The embedded MTEXT is inline data rather than a
+separate document record: its non-null common handle and every common reference
+are protected, and its text uses the same field-expression refusal as ordinary
+MTEXT. Missing/inconsistent multiline backing, raw common data and field-bearing
+text (including single_line_value) remain refusals before allocator mutation.

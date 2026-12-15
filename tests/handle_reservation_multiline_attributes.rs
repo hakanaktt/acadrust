@@ -121,3 +121,24 @@ fn raw_or_field_backings_inside_multiline_text_still_refuse_atomically() {
         assert_refused_without_mutation(document);
     }
 }
+
+#[test]
+fn embedded_numeric_identity_is_protected_without_becoming_a_separate_record() {
+    let mut document = CadDocument::new();
+    let mut value = definition();
+    let high = (1_u64 << 53) + 211;
+    value.mtext_flag = MTextFlag::ConstantMultiLine;
+    value.embedded_mtext.as_mut().unwrap().common.handle = Handle::new(high);
+    document
+        .add_entity(EntityType::AttributeDefinition(value))
+        .unwrap();
+    assert!(
+        document
+            .try_reserve_handles(1)
+            .unwrap()
+            .get(0)
+            .unwrap()
+            .value()
+            > high
+    );
+}
