@@ -1505,8 +1505,9 @@ same after rebuilding the surface and the snapshot.
 
 Without a flag that makes the application rebuild a surface on open
 (none found: `auto_rebuild` only marks the surface to follow its
-sources), the writer builds the triangulation the definitions give, in
-order (`tin_build.rs`):
+sources), the writer stores the triangulation the definitions give, as
+the surface engine builds it in order (`SurfaceEngine::build`; the
+application's engine, Open CAD Studio's `ocs_tin`, does it as follows):
 
 - the four corners lie 100 units outside the extents of every position
   the definitions bring in, the lower two at the lowest elevation, the
