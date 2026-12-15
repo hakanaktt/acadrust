@@ -2806,6 +2806,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             ExtendedEntityData::PointCloudEx(data) => {
                 self.write_point_cloud_ex_dxf(data)?;
             }
+            #[expect(clippy::unreachable, reason = "proxies are written by the early return above")]
             ExtendedEntityData::Proxy(_) => unreachable!("written by the early return above"),
             ExtendedEntityData::OleFrame(data) => {
                 self.writer.write_subclass("AcDbOleFrame")?;
@@ -3660,6 +3661,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 }
                 self.writer.write_i16(170, value.value_type)?;
             }
+            #[expect(clippy::unreachable, reason = "visibility parameters return early at the top of the function")]
             DynamicBlockData::VisibilityParameter(_) => unreachable!(),
             DynamicBlockData::AngularConstraintParameter(value) => {
                 self.write_dynamic_constraint_dxf(&value.constraint)?;
@@ -7769,6 +7771,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                             }
                             kind => match kind.dxf_handle_code() {
                                 Some(code) => self.writer.write_handle(code, row.handle)?,
+                                #[expect(clippy::unreachable, reason = "the cell types without a handle are matched above")]
                                 None => unreachable!("DATATABLE validated above"),
                             },
                         }

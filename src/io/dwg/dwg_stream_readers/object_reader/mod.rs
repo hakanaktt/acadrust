@@ -905,6 +905,7 @@ impl<'a> PrefixBitReader<'a> {
                 0 => self.read_byte() as i16,
                 1 => 0x1F0 + self.read_byte() as i16,
                 2 | 3 => self.read_raw_short(),
+                #[expect(clippy::unreachable, reason = "two bits read as 0 to 3")]
                 _ => unreachable!(),
             }
         } else {
@@ -913,6 +914,7 @@ impl<'a> PrefixBitReader<'a> {
                 1 => self.read_byte() as i16,
                 2 => 0,
                 3 => 256,
+                #[expect(clippy::unreachable, reason = "two bits read as 0 to 3")]
                 _ => unreachable!(),
             }
         }

@@ -4583,6 +4583,7 @@ impl CadDocument {
             }
         };
         self.header.named_objects_dict_handle = root;
+        #[expect(clippy::unreachable, reason = "`root` is a dictionary, found or created above")]
         let Some(ObjectType::Dictionary(root_dictionary)) = self.objects.get(&root) else {
             unreachable!();
         };

@@ -166,6 +166,12 @@ rest_pat_in_fully_bound_structs = "deny"
 # unused value goes away.
 let_underscore_must_use = "deny"
 let_underscore_untyped = "deny"
+# `unreachable!()` claims an invariant without saying which: an
+# `#[expect]` names it where the code relies on it, a test panics with what
+# it expected. `process::exit` skips destructors, so it is left to the
+# examples that are command-line programs.
+exit = "deny"
+unreachable = "deny"
 
 # Compiler lints off by default. Each has no hit in the crate today.
 [lints.rust]

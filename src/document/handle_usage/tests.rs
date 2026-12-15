@@ -439,7 +439,7 @@ fn failure_and_success_preserve_private_raw_nan_and_history_state() {
             d.entities.iter().find(|e| e.common().handle == h).unwrap()
         ));
         let EntityType::Line(l) = d.get_entity(h).unwrap() else {
-            unreachable!()
+            panic!("expected EntityType::Line")
         };
         assert_eq!(l.start.x.to_bits(), 0x7ff8000000000042);
         if let Some(raw) = raw {
@@ -520,7 +520,7 @@ fn private_raw_stores_are_all_refused_without_discard() {
                     crate::objects::BlockVisibilityParameter::default(),
                 );
             }
-            _ => unreachable!(),
+            _ => panic!("no case {case}"),
         }
         let before = format!("{:?}", d);
         assert!(matches!(
@@ -662,7 +662,7 @@ fn remaining_side_stores_are_explicit_coverage_refusals() {
                     arrow_is_default: true,
                 });
             }
-            _ => unreachable!(),
+            _ => panic!("no case {case}"),
         }
         let before = format!("{:?}", d);
         assert!(matches!(

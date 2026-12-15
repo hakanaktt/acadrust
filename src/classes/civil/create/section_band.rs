@@ -425,8 +425,8 @@ mod tests {
         let written = add_vertical_geometry_band_label_group(&mut doc, view, Some(&layer), &group)
             .expect("the captured group writes");
         assert_ne!(written.value(), handle, "the rebuilt record is a new one");
-        let EntityType::Extended(x) = doc.get_entity(written).unwrap() else { unreachable!() };
-        let ExtendedEntityData::Arch(a) = &x.data else { unreachable!() };
+        let EntityType::Extended(x) = doc.get_entity(written).unwrap() else { panic!("expected EntityType::Extended") };
+        let ExtendedEntityData::Arch(a) = &x.data else { panic!("expected ExtendedEntityData::Arch") };
         let (raw, start, end) = a.main_stream().expect("the written band's record");
         let mut a_bits = Bits::new(&oraw, ostart, oend);
         let mut b_bits = Bits::new(raw, start, end);

@@ -27,7 +27,7 @@
 //! Exit codes: 0 converted, 1 conversion failed or nothing to convert
 //! (the report is still written), 2 usage error.
 
-#![expect(clippy::print_stderr, reason = "a command-line program")]
+#![expect(clippy::exit, clippy::print_stderr, reason = "a command-line program")]
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

@@ -831,6 +831,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                             w.write_bit(a.key_bits >> k & 1 != 0);
                         }
                     }
+                    #[expect(clippy::unreachable, reason = "every entry has a point or an attachment")]
                     (None, None) => unreachable!(),
                 }
                 for v in [key, 0, 0] {
@@ -3127,13 +3128,14 @@ pub fn add_empty_lot_line(doc: &mut CadDocument, site: Handle, layer: Option<&st
 
 /// A site's alignments (their paths as pieces: start, end, bulge) and its
 /// parcels' outer rings (counterclockwise, not closed).
-pub(super) struct SiteGeometry {
+#[derive(Debug, Clone, PartialEq)]
+pub struct SiteGeometry {
     pub alignments: Vec<Vec<(Vector2, Vector2, f64)>>,
     pub faces: Vec<(Handle, Vec<Vector2>)>,
 }
 
 /// The geometry of `site` as its container arranges it.
-pub(super) fn site_geometry(doc: &mut CadDocument, site: Handle) -> Result<SiteGeometry, DxfError> {
+pub fn site_geometry(doc: &mut CadDocument, site: Handle) -> Result<SiteGeometry, DxfError> {
     let (_, members, parcels, _, _) = members_of(doc, site)?;
     let arrangement = arrangement_of(&members, 0)?;
     let alignments = members

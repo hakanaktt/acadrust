@@ -87,10 +87,10 @@ fn empty_r2010_inline_group_preserves_its_sparse_id_seed() {
     let (mut document, handle) = document();
     document.version = DxfVersion::AC1024;
     let Some(ObjectType::Associative(object)) = document.objects.get_mut(&handle) else {
-        unreachable!()
+        panic!("expected ObjectType::Associative")
     };
     let AssociativeData::ConstraintGroup(group) = &mut object.data else {
-        unreachable!()
+        panic!("expected AssociativeData::ConstraintGroup")
     };
     group.next_node_id = 1_000_000;
     let bytes = DwgWriter::write_to_vec(&document).unwrap();
@@ -106,7 +106,7 @@ fn empty_r2010_inline_group_preserves_its_sparse_id_seed() {
         panic!("group must remain typed")
     };
     let AssociativeData::ConstraintGroup(group) = &object.data else {
-        unreachable!()
+        panic!("expected AssociativeData::ConstraintGroup")
     };
     assert!(group.nodes.is_empty());
     assert_eq!(group.next_node_id, 1_000_000);

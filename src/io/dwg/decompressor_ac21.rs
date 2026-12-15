@@ -447,6 +447,7 @@ fn copy_n_reordered(src: &[u8], si: usize, dst: &mut [u8], di: usize, length: us
             copy_8b(src, si + 2, dst, di + 21);
             copy_2b(src, si, dst, di + 29);
         }
+        #[expect(clippy::unreachable, reason = "the loop above leaves fewer than 32 bytes")]
         _ => unreachable!("copy_n_reordered called with length >= 32"),
     }
 }

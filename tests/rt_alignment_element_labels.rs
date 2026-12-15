@@ -50,10 +50,9 @@ fn element_labels_rebuild_the_corpus_records_bit_exact() {
                 "AECC_ALIGNMENT_CURVE_LABEL" => AlignmentElementLabelKind::Curve,
                 _ => continue,
             };
-            let at = |what: &str| panic!("{name} {} {:#x}: {what}", a.dxf_name, x.common.handle.value());
+            let at = |what: &str| -> ! { panic!("{name} {} {:#x}: {what}", a.dxf_name, x.common.handle.value()) };
             let Some((record, start, end)) = a.label_group_record_at() else {
                 at("does not decode");
-                unreachable!("at panics");
             };
             // The record's typed values: one label, one element, one ratio.
             let labels = a.label_element_labels();

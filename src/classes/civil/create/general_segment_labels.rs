@@ -1569,8 +1569,8 @@ mod corridor_capture_tests {
             }
         }
         let [h] = labels.as_slice() else { panic!("the capture holds one general label, not {}", labels.len()) };
-        let EntityType::Extended(x) = doc.get_entity(*h).unwrap() else { unreachable!() };
-        let ExtendedEntityData::Arch(a) = &x.data else { unreachable!() };
+        let EntityType::Extended(x) = doc.get_entity(*h).unwrap() else { panic!("expected EntityType::Extended") };
+        let ExtendedEntityData::Arch(a) = &x.data else { panic!("expected ExtendedEntityData::Arch") };
         let label = a.segment_label().expect("the label decodes");
         let GeneralSegmentBody::FigureAttached(body) = a.general_segment_body().expect("the body decodes") else {
             panic!("the body is not the figure-attached form");
@@ -1611,8 +1611,8 @@ mod corridor_capture_tests {
         }
         let [h] = labels.as_slice() else { panic!("the capture holds one general label, not {}", labels.len()) };
         let (layer, label, body) = {
-            let EntityType::Extended(x) = doc.get_entity(*h).unwrap() else { unreachable!() };
-            let ExtendedEntityData::Arch(a) = &x.data else { unreachable!() };
+            let EntityType::Extended(x) = doc.get_entity(*h).unwrap() else { panic!("expected EntityType::Extended") };
+            let ExtendedEntityData::Arch(a) = &x.data else { panic!("expected ExtendedEntityData::Arch") };
             (
                 x.common.layer.clone(),
                 a.segment_label().expect("the captured label decodes"),
