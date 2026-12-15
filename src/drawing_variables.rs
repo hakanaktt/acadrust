@@ -138,7 +138,7 @@ mod tests {
         assert!(document.set_drawing_variable("test", "second"));
         assert_eq!(document.drawing_variable("TEST"), Some("second"));
         let ObjectType::Dictionary(variables) = &document.objects[&variables_handle] else {
-            unreachable!()
+            panic!("expected ObjectType::Dictionary")
         };
         assert_eq!(variables.get("TEST"), Some(value_handle));
     }
@@ -154,7 +154,7 @@ mod tests {
             .insert(wrong_handle, ObjectType::DictionaryVariable(wrong));
         let root_handle = document.header.named_objects_dict_handle;
         let ObjectType::Dictionary(root) = document.objects.get_mut(&root_handle).unwrap() else {
-            unreachable!()
+            panic!("expected ObjectType::Dictionary")
         };
         root.insert(VARIABLES, wrong_handle);
         let object_count = document.objects.len();

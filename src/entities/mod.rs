@@ -966,7 +966,7 @@ mod storage_data_tests {
         edited.preserve_storage_data_from(&source);
 
         let EntityType::Unknown(edited) = edited else {
-            unreachable!()
+            panic!("expected EntityType::Unknown")
         };
         assert_eq!(edited.common.layer, "Edited");
         assert_eq!(edited.common.graphic_data, Some(vec![1, 2, 3]));

@@ -81,9 +81,9 @@ fn scs(hex: &[&str]) -> AlignmentElementKind {
 
 #[test]
 fn a_spiral_curve_spiral_keeps_its_spiral_definition() {
-    let AlignmentElementKind::FreeSpiralCurveSpiral { spiral_in, radius, spiral_out, shape } = scs(A04) else { unreachable!() };
+    let AlignmentElementKind::FreeSpiralCurveSpiral { spiral_in, radius, spiral_out, shape } = scs(A04) else { panic!("expected AlignmentElementKind::FreeSpiralCurveSpiral") };
     assert_eq!((spiral_in, radius, spiral_out, shape), (32.0, 128.0, 32.0, SpiralShape::Clothoid));
-    let AlignmentElementKind::FreeSpiralCurveSpiral { spiral_in, radius, spiral_out, shape } = scs(B13) else { unreachable!() };
+    let AlignmentElementKind::FreeSpiralCurveSpiral { spiral_in, radius, spiral_out, shape } = scs(B13) else { panic!("expected AlignmentElementKind::FreeSpiralCurveSpiral") };
     assert_eq!((spiral_in, radius, spiral_out, shape), (32.0, 128.0, 32.0, SpiralShape::SineHalfWave));
 }
 

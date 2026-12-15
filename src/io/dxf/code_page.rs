@@ -176,6 +176,7 @@ impl LegacyEncoding {
                         bytes.push(b'?');
                     }
                 }
+                #[expect(clippy::unreachable, reason = "WHATWG encodings return early above")]
                 Self::Whatwg(_) | Self::WhatwgExact(_) => unreachable!(),
             }
         }

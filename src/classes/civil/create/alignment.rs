@@ -2981,6 +2981,7 @@ fn write_offset_alignment(doc: &mut CadDocument, parent: Handle, name: &str, off
         AlignmentElementKind::FixedLine { start, end } => (*start, *end),
         AlignmentElementKind::FixedArc { start, end, .. } => (*start, *end),
         AlignmentElementKind::Points { points } => (points[0], points[points.len() - 1]),
+        #[expect(clippy::unreachable, reason = "the pieces built here are lines, arcs or point runs")]
         _ => unreachable!(),
     };
     let mut path: Vec<PathPoint> = pieces.iter().map(|p| (starts_of(&p.2).0, p.3)).collect();

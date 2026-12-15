@@ -53,7 +53,6 @@ mod section_view;
 mod section_view_labels;
 mod segment_tables;
 mod site;
-mod right_of_way;
 mod stormwater;
 mod stormwater_context;
 mod catchment_label;
@@ -62,7 +61,7 @@ mod support;
 mod templates;
 mod tin;
 mod grid;
-mod tin_build;
+mod engine;
 mod tin_fill;
 mod merge;
 mod paste;
@@ -140,7 +139,7 @@ pub use survey_figure::{
 pub use section_view::{add_section_view, add_section_view_group};
 pub use section_view_labels::{add_offset_elevation_label, add_section_view_depth_label};
 pub use segment_tables::add_segment_table;
-pub use right_of_way::{add_right_of_way, RightOfWay, RowCleanup};
+pub use site::{site_geometry, SiteGeometry};
 pub use parcel_style::{add_new_parcel_style, parcel_style_settings, set_parcel_style_settings, marker_style_settings, set_marker_style_settings, add_new_marker_style, MarkerShape, MarkerStyleSettings, ParcelStyleComponent, ParcelStyleHatch, ParcelStyleSettings, NEW_PARCEL_NAME_TEMPLATE};
 pub use site::{dissolve_parcel_union, lot_line_pieces, parcel_at, remove_lot_line_piece, set_lot_line, lot_line_attachment, union_parcels, LotLinePiece, add_alignment_on_site, add_feature_line, add_lot_line, add_lot_line_with, add_empty_lot_line, add_parcel_style, set_parcel_style_info, parcel_style_info, StyleInfo, renumber_parcels, set_parcel_name, LotLineOptions, parcel_style_choices, ParcelStyleChoices, add_parcel, add_parcel_meeting, add_parcel_without_segment, add_parcel_segment_record, add_parcel_drawn_rings, add_feature_line_vertices, add_feature_line_with, add_closed_feature_line, add_feature_line_from, FeatureLineOrigin, feature_line_closed, FeatureLineStyle, feature_line_vertices, parcel_name, FeatureLineVertex, DrawnRing, add_site, set_feature_line_vertices, set_site_name, set_site_description, site_settings, set_site_settings, SiteSettings, PARCEL_STYLE_NAME, PARCEL_NUMBER, auto_feature_line_vertices, auto_corridor_feature_line_vertices, write_feature_style_root, parcel_info, set_parcel_info, ParcelInfo, parcel_properties, set_parcel_properties, ParcelProperties};
 pub use stormwater::{
@@ -160,6 +159,7 @@ pub use points::{add_cogo_point, add_cogo_points, cogo_points, create_cogo_point
 pub use label_style::{add_label_style, add_new_label_style, add_point_label_style, label_style, remove_label_style, set_label_style, LabelStyle, NewLabelKind};
 pub use support::ensure_civil;
 pub use user_properties::{add_point_choice_property, add_point_property, add_point_property_classification, point_properties, set_cogo_point_property};
+pub use engine::{set_surface_engine, GridNodes, Overlay, SurfaceEngine, Triangulation};
 pub use merge::{add_tin_surface_merged, MergeKeep};
 pub use paste::{add_tin_surface_composite, rebuild_surfaces_pasting, rebuild_tin_surface, set_tin_surface_definitions};
 pub use grid::{add_dem_grid_surface, dem_grid, add_empty_grid_surface, add_grid_volume_surface, add_tin_volume_surface, add_tin_volume_surface_bounded, VolumeBoundary};

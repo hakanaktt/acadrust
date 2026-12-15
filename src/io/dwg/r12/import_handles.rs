@@ -211,6 +211,7 @@ impl ImportHandles {
                     "AC1009 imported layout handle collision".into(),
                 ));
             }
+            #[expect(clippy::unreachable, reason = "`old` was found among the layouts above")]
             let Some(ObjectType::Layout(mut layout)) = document.objects.remove(&old) else {
                 unreachable!()
             };

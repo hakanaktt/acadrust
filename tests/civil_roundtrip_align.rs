@@ -25,6 +25,20 @@ use acadrust::types::{DxfVersion, Handle, Vector2};
 use acadrust::CadDocument;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// The codec builds no surfaces: the tests' engine (see `support/surface_engine.rs`).
+mod engine_support {
+    pub use acadrust::classes::civil::{GridNodes, MergeKeep, Overlay, SurfaceEngine, TinBoundaryType, TinCrossingElevation, TinDefinition, TinOperation, Triangulation};
+    pub use acadrust::types::{Vector2, Vector3};
+    pub mod engine {
+        use super::*;
+        include!("support/surface_engine.rs");
+    }
+}
+
+fn surface_engine() {
+    acadrust::classes::civil::set_surface_engine(&engine_support::engine::TEST_ENGINE);
+}
+
 static SCRATCH: AtomicUsize = AtomicUsize::new(0);
 
 /// A drawing with the civil tree the alignment and profile writers need.
@@ -59,6 +73,7 @@ fn roundtrip(doc: &CadDocument, tag: &str) -> CadDocument {
 ///    kind (centerline, utility, rail).
 #[test]
 fn rt_align_siteless_curves_and_kinds_round_trip() {
+    surface_engine();
     use AlignmentElementKind::{FixedLine, FreeArc, FreeSpiralCurveSpiral};
     let mut doc = drawing();
     let v = [Vector2::new(0.0, 0.0), Vector2::new(100.0, 0.0), Vector2::new(200.0, 50.0), Vector2::new(300.0, -50.0)];
@@ -119,6 +134,7 @@ fn rt_align_siteless_curves_and_kinds_round_trip() {
 ///    and 3 by a version-4 GUID.
 #[test]
 fn rt_align_anchors_speeds_and_equations_round_trip() {
+    surface_engine();
     let mut doc = drawing();
     let v = [Vector2::new(0.0, 0.0), Vector2::new(100.0, 0.0), Vector2::new(200.0, 50.0)];
     let a = add_alignment_with_curves(&mut doc, "AL1", &v, &[VertexCurve::Arc(169.4427190999918)], None).unwrap();
@@ -174,6 +190,7 @@ fn rt_align_anchors_speeds_and_equations_round_trip() {
 ///    boundaries it crosses.
 #[test]
 fn rt_align_offset_and_widenings_round_trip() {
+    surface_engine();
     let v = [Vector2::new(0.0, 0.0), Vector2::new(100.0, 0.0), Vector2::new(200.0, 50.0)];
     let arc_r = 169.4427190999918;
 
@@ -284,6 +301,7 @@ fn rt_align_offset_and_widenings_round_trip() {
 ///    spiral-curve-spiral between two siteless roads.
 #[test]
 fn rt_align_curb_returns_round_trip() {
+    surface_engine();
     let v = Vector2::new;
     let mut doc = drawing();
     let a = add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(200.0, 0.0)], None).unwrap();
@@ -342,6 +360,7 @@ fn rt_align_curb_returns_round_trip() {
 ///     drawing origin).
 #[test]
 fn rt_align_curb_return_quadrant_profiles_round_trip() {
+    surface_engine();
     let v = Vector2::new;
     let mut doc = drawing();
     // The crossing roads (perpendicular, so the curb return's arc is the
@@ -475,6 +494,7 @@ fn profile_by_name(doc: &CadDocument, name: &str) -> Handle {
 ///    parabola.
 #[test]
 fn rt_align_layout_profiles_round_trip() {
+    surface_engine();
     let v = Vector2::new;
     let mut doc = drawing();
     let al = add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(300.0, 0.0)], None).unwrap();
@@ -552,6 +572,7 @@ fn rt_align_layout_profiles_round_trip() {
 ///    floating parabolas, floating and free tangents.
 #[test]
 fn rt_align_profile_entities_round_trip() {
+    surface_engine();
     let v = Vector2::new;
     let mut doc = drawing();
     let al = add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(200.0, 0.0)], None).unwrap();
@@ -604,6 +625,7 @@ fn rt_align_profile_entities_round_trip() {
 ///    tests/civil_write_surface_profile_chains.rs).
 #[test]
 fn rt_align_surface_profile_round_trip() {
+    surface_engine();
     let v = Vector2::new;
     let mut doc = drawing();
     let al = add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(100.0, 0.0)], None).unwrap();
@@ -632,6 +654,7 @@ fn rt_align_surface_profile_round_trip() {
 ///    offset alignment's elements change.
 #[test]
 fn rt_align_offset_profile_round_trip() {
+    surface_engine();
     let v = Vector2::new;
     let mut doc = drawing();
     let al = add_alignment_with_curves(&mut doc, "AL1", &[v(0.0, 0.0), v(100.0, 0.0), v(200.0, 50.0)], &[VertexCurve::Arc(80.0)], None).unwrap();
@@ -679,6 +702,7 @@ fn rt_align_offset_profile_round_trip() {
 /// "Right (1)" (execute_civil_code `Alignment.Name`, 2026-11-23).
 #[test]
 fn an_app_written_alignments_name_is_not_its_created_by_name() {
+    surface_engine();
     // The application's tutorial drawing, from `ACADRUST_CIVIL_TUTORIALS_DIR`.
     let Some(dir) = std::env::var_os("ACADRUST_CIVIL_TUTORIALS_DIR") else { return };
     let path = std::path::Path::new(&dir).join("Sections-Project-Objects.dwg");
@@ -707,6 +731,7 @@ fn an_app_written_alignments_name_is_not_its_created_by_name() {
 /// `real_superelevation` in `alignment.rs`).
 #[test]
 fn the_parameterless_offsets_decode_and_the_real_form_stays_refused() {
+    surface_engine();
     let Some(dir) = std::env::var_os("ACADRUST_CIVIL_TUTORIALS_DIR") else { return };
     let path = std::path::Path::new(&dir).join("Sections-Project-Objects.dwg");
     if !path.exists() {
@@ -742,6 +767,7 @@ fn the_parameterless_offsets_decode_and_the_real_form_stays_refused() {
 ///     one ramp joining the two regions' offsets.
 #[test]
 fn rt_align_transitions_over_arcs_round_trip() {
+    surface_engine();
     let v = Vector2::new;
     // A parent with two 90-degree fillet arcs of radius 50: the solved
     // spans run line 0..50, arc 50..128.5398, line ..150, arc ..228.5398,
@@ -843,6 +869,7 @@ fn station_chain(elements: &[AlignmentElement]) -> Vec<AlignmentElementKind> {
 ///    replace the segment between their end vertices, which gets no line.
 #[test]
 fn rt_align_spanning_arcs_round_trip() {
+    surface_engine();
     use AlignmentElementKind::{FixedArc, FixedLine, FreeArc};
     let v = Vector2::new;
     let mut doc = drawing();
@@ -923,6 +950,7 @@ fn rt_align_spanning_arcs_round_trip() {
 /// ending stations, come back bit-exact.
 #[test]
 fn rt_align_the_oracle_fixed_arcs_rebuild_station_exact() {
+    surface_engine();
     let Some(dir) = std::env::var_os("ACADRUST_CIVIL_TUTORIALS_DIR") else { return };
     let path = std::path::Path::new(&dir).join("Sections-Project-Objects.dwg");
     if !path.exists() {
@@ -1008,6 +1036,7 @@ fn rt_align_the_oracle_fixed_arcs_rebuild_station_exact() {
 ///     ..1685.3610314359485..1760.3610314359485..1995.7103622345194.
 #[test]
 fn rt_align_the_best_fit_tail_rebuilds_live_station_exact() {
+    surface_engine();
     let v = Vector2::new;
     // Align-4.dwg's decoded record (the #683 fixtures pin the same values
     // bit-exact): three stored lines, a free arc, a spiral-curve-spiral,
@@ -1139,6 +1168,7 @@ fn rt_align_the_best_fit_tail_rebuilds_live_station_exact() {
 ///     path a gap, so it is refused.
 #[test]
 fn rt_align_the_best_fit_replay_refuses_the_unclosable_and_out_of_bounds_forms() {
+    surface_engine();
     let v = Vector2::new;
     let regression = |radius: f64| BestFitRegression {
         radius,

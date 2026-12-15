@@ -1700,6 +1700,7 @@ impl<'a> SectionReader<'a> {
                         "$SNAPUNIT" => state.snap_spacing = Vector2::new(point.x, point.y),
                         "$GRIDUNIT" => state.grid_spacing = Vector2::new(point.x, point.y),
                         "$AXISUNIT" => state.axis_spacing = Vector2::new(point.x, point.y),
+                        #[expect(clippy::unreachable, reason = "the outer arm matched only these names")]
                         _ => unreachable!(),
                     }
                 }
@@ -1723,6 +1724,7 @@ impl<'a> SectionReader<'a> {
                                 state.unit_mode = value;
                                 hdr.unit_mode = value;
                             }
+                            #[expect(clippy::unreachable, reason = "the outer arm matched only these names")]
                             _ => unreachable!(),
                         }
                     }
@@ -1736,6 +1738,7 @@ impl<'a> SectionReader<'a> {
                             "$SNAPANG" => state.snap_angle = value.to_radians(),
                             "$FRONTZ" => state.front_clip = value,
                             "$BACKZ" => state.back_clip = value,
+                            #[expect(clippy::unreachable, reason = "the outer arm matched only these names")]
                             _ => unreachable!(),
                         }
                     }
@@ -6417,6 +6420,7 @@ impl<'a> SectionReader<'a> {
                             DataTableCellType::Point => value.point = fields.point3(section, 10),
                             kind => match kind.dxf_handle_code() {
                                 Some(code) => value.handle = fields.handle(section, code),
+                                #[expect(clippy::unreachable, reason = "the cell types without a handle are matched above")]
                                 None => unreachable!("cell type checked above"),
                             },
                         }
@@ -12328,6 +12332,7 @@ impl<'a> SectionReader<'a> {
                         340 => crate::objects::ProxyReferenceKind::HardPointer,
                         350 => crate::objects::ProxyReferenceKind::SoftOwnership,
                         360 => crate::objects::ProxyReferenceKind::HardOwnership,
+                        #[expect(clippy::unreachable, reason = "the outer arm matched 330, 340, 350 or 360")]
                         _ => unreachable!(),
                     };
                     object
@@ -15384,6 +15389,7 @@ impl<'a> SectionReader<'a> {
                         340 => crate::objects::ProxyReferenceKind::HardPointer,
                         350 => crate::objects::ProxyReferenceKind::SoftOwnership,
                         360 => crate::objects::ProxyReferenceKind::HardOwnership,
+                        #[expect(clippy::unreachable, reason = "the outer arm matched 330, 340, 350 or 360")]
                         _ => unreachable!(),
                     };
                     object_ids.push(crate::objects::ProxyObjectReference {

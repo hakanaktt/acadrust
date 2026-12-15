@@ -137,7 +137,7 @@ fn every_common_raw_carrier_refuses_without_discard() {
                 })
             }
             3 => c.has_ds_data = true,
-            _ => unreachable!(),
+            _ => panic!("no case {case}"),
         }
         assert_public_coverage_refusal(d);
     }
@@ -168,7 +168,7 @@ fn layout_style_and_order_raw_replays_refuse_even_when_empty() {
                 v.raw_dxf_codes = Some(vec![]);
                 ObjectType::SortEntitiesTable(v)
             }
-            _ => unreachable!(),
+            _ => panic!("no case {case}"),
         };
         d.objects.insert(h, o);
         assert_public_coverage_refusal(d);

@@ -1311,6 +1311,7 @@ pub fn set_profile_view_style_vertical_exaggeration(doc: &mut CadDocument, style
     let Some((_, old, vs, ve)) = keys.into_iter().find(|k| k.0 == KEY_EXAGGERATION && matches!(k.1, KeyValue::Double(_))) else {
         return Err(invalid("the style's settings do not read as this crate writes them"));
     };
+    #[expect(clippy::unreachable, reason = "the key was found above by its `Double` value")]
     let KeyValue::Double(old) = old else { unreachable!() };
     // The views on the style: their bands tables and frames read, and
     // each holds its scale where the frame stores it.

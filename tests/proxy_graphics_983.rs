@@ -41,7 +41,7 @@ fn round_trip(kind: u32, payload: Vec<u8>, expected: Cmd) {
     let rec = one(kind, payload);
     assert_eq!(rec, Rec::Command(expected.clone()));
     let Rec::Command(cmd) = &rec else {
-        unreachable!()
+        panic!("expected Rec::Command")
     };
     assert_eq!(cmd.record_type(), kind);
     let bytes = CheckedProxyGraphics {

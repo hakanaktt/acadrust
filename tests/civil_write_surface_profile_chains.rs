@@ -22,6 +22,20 @@ use acadrust::types::{DxfVersion, Handle, Vector2};
 use acadrust::CadDocument;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// The codec builds no surfaces: the tests' engine (see `support/surface_engine.rs`).
+mod engine_support {
+    pub use acadrust::classes::civil::{GridNodes, MergeKeep, Overlay, SurfaceEngine, TinBoundaryType, TinCrossingElevation, TinDefinition, TinOperation, Triangulation};
+    pub use acadrust::types::{Vector2, Vector3};
+    pub mod engine {
+        use super::*;
+        include!("support/surface_engine.rs");
+    }
+}
+
+fn surface_engine() {
+    acadrust::classes::civil::set_surface_engine(&engine_support::engine::TEST_ENGINE);
+}
+
 static SCRATCH: AtomicUsize = AtomicUsize::new(0);
 
 /// A drawing with the civil tree the alignment and profile writers need.
@@ -78,6 +92,7 @@ fn sample_chain(n: usize) -> Vec<Vector2> {
 /// the design section locator does not cross).
 #[test]
 fn a_written_surface_profile_chain_round_trips_bit_exact() {
+    surface_engine();
     let (mut doc, al, s) = drawing_with_alignment_and_surface();
     // 300 points: the ids pass 255, so the raw `BL` form is exercised too.
     let chain = sample_chain(300);
@@ -110,6 +125,7 @@ fn a_written_surface_profile_chain_round_trips_bit_exact() {
 /// strictly ascend, non-finite or out-of-bounds points.
 #[test]
 fn the_chain_writer_refuses_chains_the_reader_would_refuse() {
+    surface_engine();
     let (mut doc, al, s) = drawing_with_alignment_and_surface();
     let v = Vector2::new;
     let ok = sample_chain(5);
@@ -133,6 +149,7 @@ fn the_chain_writer_refuses_chains_the_reader_would_refuse() {
 /// same full-precision sums, as the application's record.
 #[test]
 fn the_captured_chain_round_trips_through_the_writer() {
+    surface_engine();
     // The application's tutorial drawing, from `ACADRUST_CIVIL_TUTORIALS_DIR`.
     let Some(dir) = std::env::var_os("ACADRUST_CIVIL_TUTORIALS_DIR") else { return };
     let path = std::path::Path::new(&dir).join("Assembly-2a.dwg");
@@ -170,6 +187,7 @@ fn the_captured_chain_round_trips_through_the_writer() {
 /// come back as the same equal-station pairs.
 #[test]
 fn a_chain_with_resampled_joints_round_trips_bit_exact() {
+    surface_engine();
     let (mut doc, al, s) = drawing_with_alignment_and_surface();
     let v = Vector2::new;
     // Two joints (one step down, one step up), otherwise ascending.
@@ -205,6 +223,7 @@ fn a_chain_with_resampled_joints_round_trips_bit_exact() {
 /// drop from the record).
 #[test]
 fn the_joint_writer_refuses_joints_without_records_around_them() {
+    surface_engine();
     let (mut doc, al, s) = drawing_with_alignment_and_surface();
     let v = Vector2::new;
     assert!(add_surface_profile_with_chain(&mut doc, al, s, "EG", 0.0, None, &[v(0.0, 1.0), v(0.0, 2.0)], None).is_err(), "a joint alone is no chain");
@@ -219,6 +238,7 @@ fn the_joint_writer_refuses_joints_without_records_around_them() {
 /// writer and reads back bit-exact.
 #[test]
 fn the_captured_offset_chain_round_trips_through_the_writer() {
+    surface_engine();
     // The application's tutorial drawing, from `ACADRUST_CIVIL_TUTORIALS_DIR`.
     let Some(dir) = std::env::var_os("ACADRUST_CIVIL_TUTORIALS_DIR") else { return };
     let path = std::path::Path::new(&dir).join("Profile-6C.dwg");
@@ -255,6 +275,7 @@ fn the_captured_offset_chain_round_trips_through_the_writer() {
 /// surface) — `add_surface_profile` is unchanged.
 #[test]
 fn the_chainless_surface_profile_stays_chainless() {
+    surface_engine();
     let (mut doc, al, s) = drawing_with_alignment_and_surface();
     let eg = add_surface_profile(&mut doc, al, s, "EG", 5.0, Some((10.0, 90.0)), None).unwrap();
     let back = roundtrip(&doc, "chainless");
