@@ -1076,22 +1076,31 @@ fn region(bits: &mut Bits, guids: bool, words: Option<u32>, lead: bool, w: &mut 
 }
 
 /// A feature line group read by its counts: `BL n`, `n x { BL m, m x { BD
-/// station, BD x, BD y, BD z, B } }`.
+/// station, BD x, BD y, BD z, B } }`. The bit marks the last point of a
+/// piece: the code stops at the station after it (measured: a cut daylight
+/// run of 58 points flagged at 825, 1350 and 1625 is the application's
+/// three lines, 0 to 825, 1175 to 1350 and 1575 to 1625), so a run is
+/// returned as its pieces. A piece of one point is a station the code
+/// appears at alone; it draws no line.
 fn fields_group(bits: &mut Bits) -> Option<Vec<Vec<(f64, Vector3)>>> {
     let n = bits.bit_long()?;
-    (0..n)
-        .map(|_| {
-            let n = usize::try_from(bits.bit_long()?).ok().filter(|n| n * 9 <= bits.remaining())?;
-            (0..n)
-                .map(|_| {
-                    let station = bits.bit_double()?;
-                    let point = Vector3::new(bits.bit_double()?, bits.bit_double()?, bits.bit_double()?);
-                    bits.bit()?;
-                    Some((station, point))
-                })
-                .collect()
-        })
-        .collect()
+    let mut pieces = Vec::new();
+    for _ in 0..n {
+        let n = usize::try_from(bits.bit_long()?).ok().filter(|n| n * 9 <= bits.remaining())?;
+        let mut piece = Vec::new();
+        for _ in 0..n {
+            let station = bits.bit_double()?;
+            let point = Vector3::new(bits.bit_double()?, bits.bit_double()?, bits.bit_double()?);
+            piece.push((station, point));
+            if bits.bit()? {
+                pieces.push(std::mem::take(&mut piece));
+            }
+        }
+        if !piece.is_empty() {
+            pieces.push(piece);
+        }
+    }
+    Some(pieces)
 }
 
 /// Feature line groups of every baseline, one after another.
