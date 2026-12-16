@@ -48,6 +48,7 @@ mod section_labels;
 mod section_label_edit;
 mod net_labels;
 mod net_labels_edit;
+mod offset_label_edit;
 mod surface_labels;
 mod section_view;
 mod section_view_labels;
@@ -88,6 +89,7 @@ pub use single_label_edit::{
 pub use style_choice::{civil_style_named, CivilStyleKind};
 pub use assembly::{add_assembly, add_assembly_with_style, add_pkt_subassembly, add_pkt_subassembly_on, name_counter, set_name_counter, set_subassembly_cells, PktSource, SubassemblyUpdate, SURFACE_NAMES};
 pub use depth_label_edit::{set_section_view_depth_label, remove_section_view_depth_label, SectionViewDepthLabelUpdate};
+pub use offset_label_edit::remove_offset_elevation_label;
 pub use section_band::{add_section_data_band_label_group, add_vertical_geometry_band_label_group};
 pub use section_grade_break::add_section_grade_break_label_group;
 pub use net_labels_edit::{remove_network_label, set_network_label, set_network_label_style, NetworkLabelUpdate};
