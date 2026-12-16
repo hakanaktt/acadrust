@@ -817,6 +817,7 @@ fn test_explode_dimension_uses_dimstyle_geometry_and_formatting() {
     style.dimlfac = 2.0;
     style.dimdec = 1;
     style.dimpost = "<> mm".to_owned();
+    style.dimzin = 0; // keep the trailing zero
 
     let parts = explode_dimension_with_style(&Dimension::Linear(dimension), Some(&style));
     let lines = line_ends(&parts);
@@ -1099,6 +1100,7 @@ fn test_document_explode_dimension_resolves_dimstyle() {
     style.dimdec = 1;
     style.dimtxt = 3.0;
     style.dimpost = "<> mm".to_string();
+    style.dimzin = 0; // keep the trailing zero
     document.dim_styles.add(style).unwrap();
 
     let mut dimension = DimensionLinear::horizontal(Vector3::ZERO, Vector3::new(10.0, 0.0, 0.0));

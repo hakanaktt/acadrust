@@ -19,12 +19,14 @@ pub(super) fn format_dimension_value(dim: &Dimension, style: &DimStyle) -> Strin
     if style.dimdsep == 44 {
         text = text.replace('.', ",");
     }
-    let zero_flags = if is_angular {
-        style.dimazin
+    // DIMAZIN counts 1 leading, 2 trailing; DIMZIN's decimal bits are 4 and 8
+    // (its low two bits are about feet and inches).
+    let (leading, trailing) = if is_angular {
+        (style.dimazin & 1 != 0, style.dimazin & 2 != 0)
     } else {
-        style.dimzin
+        (style.dimzin & 4 != 0, style.dimzin & 8 != 0)
     };
-    if zero_flags & 1 != 0 {
+    if leading {
         if let Some(index) = text.find("0.") {
             if index == 0 {
                 text.remove(0);
@@ -40,7 +42,7 @@ pub(super) fn format_dimension_value(dim: &Dimension, style: &DimStyle) -> Strin
             }
         }
     }
-    if zero_flags & 2 != 0 {
+    if trailing {
         let separator = if style.dimdsep == 44 { ',' } else { '.' };
         if let Some(index) = text.find(separator) {
             let trimmed = text.trim_end_matches('0');
