@@ -300,7 +300,14 @@ pub(crate) fn explode_dimension_with_style(
         .and_then(|style| text_beside_line(dim, style, text_value.as_deref()));
     let straddles = !base.text_user_positioned
         && base.text_override().is_some_and(|t| t.contains("\\X"));
-    let line_gap = if placement.is_some() || straddles { 0.0 } else { dimension_gap };
+    let line_gap = if placement.is_some() || straddles {
+        0.0
+    } else {
+        let reach = style
+            .filter(|_| !base.text_user_positioned)
+            .and_then(|style| horizontal_text_reach(dim, style, text_value.as_deref()));
+        dimension_gap + reach.unwrap_or(0.0)
+    };
     let text_rotation = style.and_then(|style| aligned_text_rotation(dim, style));
 
     // Dimension geometry is defined by two measured points and a point on the
@@ -606,11 +613,37 @@ fn text_beside_line(dim: &Dimension, style: &DimStyle, text: Option<&str>) -> Op
         return None;
     }
     let d = reading_direction(dim)?;
+    // Text kept horizontal (DIMTIH) is only lifted off a horizontal line.
+    if style.dimtih && d.y.abs() > 1.0e-9 {
+        return None;
+    }
     let scale = style.dimscale.abs();
     let height = style.dimtxt.abs() * scale;
     let lines = text.matches("\\P").count() as f64;
     let offset = style.dimgap.abs() * scale + height * (0.5 + lines * 5.0 / 6.0);
     offset.is_finite().then(|| Vector3::new(-d.y, d.x, 0.0) * (offset * side))
+}
+
+/// How far horizontal text (DIMTIH) reaches, either side of its middle, along
+/// a dimension line that is not horizontal.
+fn horizontal_text_reach(dim: &Dimension, style: &DimStyle, text: Option<&str>) -> Option<f64> {
+    if !style.dimtih || dim.base().text_rotation.abs() > 1.0e-12 {
+        return None;
+    }
+    let text = text?;
+    let d = reading_direction(dim)?;
+    if d.y.abs() <= 1.0e-9 {
+        return None;
+    }
+    let height = style.dimtxt.abs() * style.dimscale.abs();
+    let lines = text.matches("\\P").count() as f64;
+    let widest = text
+        .split("\\P")
+        .map(crate::entities::text::estimated_width_in_heights)
+        .fold(0.0, f64::max);
+    let reach = (height * (0.5 + lines * 5.0 / 6.0) / d.y.abs())
+        .min(height * widest * 0.5 / d.x.abs());
+    reach.is_finite().then_some(reach)
 }
 
 /// Text that follows its dimension line (DIMTIH off) takes the line's angle.
