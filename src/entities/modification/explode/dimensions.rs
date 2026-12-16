@@ -274,6 +274,14 @@ pub(crate) fn explode_dimension_with_style(
         text_middle_point = default_dimension_text_point(dim);
     }
 
+    // DIMTAD: text nobody has placed sits clear of the dimension line, and the
+    // line runs unbroken under it. Text split by `\X` straddles the line.
+    let placement = style
+        .filter(|_| !base.text_user_positioned)
+        .and_then(|style| text_beside_line(dim, style, text_value.as_deref()));
+    let line_gap = if placement.is_some() { 0.0 } else { dimension_gap };
+    let text_rotation = style.and_then(|style| aligned_text_rotation(dim, style));
+
     // Dimension geometry is defined by two measured points and a point on the
     // dimension line.  Project each measured point onto that line so the
     // exploded extension and dimension lines meet at their endpoints.
@@ -313,7 +321,7 @@ pub(crate) fn explode_dimension_with_style(
                         second_on_line,
                         text_middle_point,
                         arrow_size,
-                        dimension_gap,
+                        line_gap,
                     ) {
                         result.push(line_entity(start, end, 0.0, base.normal, common));
                     }
@@ -373,7 +381,7 @@ pub(crate) fn explode_dimension_with_style(
                         second_on_line,
                         text_middle_point,
                         arrow_size,
-                        dimension_gap,
+                        line_gap,
                     ) {
                         result.push(line_entity(start, end, 0.0, base.normal, common));
                     }
@@ -536,10 +544,60 @@ pub(crate) fn explode_dimension_with_style(
         }
     }
     if let Some(text_value) = text_value {
-        result.push(dimension_mtext(base, text_value, style, text_middle_point));
+        let at = text_middle_point + placement.unwrap_or(Vector3::ZERO);
+        let mut text = dimension_mtext(base, text_value, style, at);
+        if let (EntityType::MText(m), Some(rotation)) = (&mut text, text_rotation) {
+            m.rotation = rotation;
+        }
+        result.push(text);
     }
 
     result
+}
+
+/// The direction a linear or aligned dimension's line is read in: left to
+/// right, or upwards when it is vertical.
+fn reading_direction(dim: &Dimension) -> Option<Vector3> {
+    let direction = match dim {
+        Dimension::Linear(d) => {
+            Matrix3::arbitrary_axis(d.base.normal) * Vector3::new(d.rotation.cos(), d.rotation.sin(), 0.0)
+        }
+        Dimension::Aligned(d) => d.second_point - d.first_point,
+        _ => return None,
+    };
+    if direction.length_squared() <= 1.0e-20 {
+        return None;
+    }
+    let d = direction.normalize();
+    let backwards = if d.x.abs() < 1.0e-9 { d.y < 0.0 } else { d.x < 0.0 };
+    Some(if backwards { d * -1.0 } else { d })
+}
+
+/// How far text with DIMTAD set moves off the middle of the dimension line.
+fn text_beside_line(dim: &Dimension, style: &DimStyle, text: Option<&str>) -> Option<Vector3> {
+    let side = match style.dimtad {
+        1..=3 => 1.0,
+        4 => -1.0,
+        _ => return None,
+    };
+    let text = text?;
+    if dim.base().text_override().is_some_and(|t| t.contains("\\X")) {
+        return None;
+    }
+    let d = reading_direction(dim)?;
+    let scale = style.dimscale.abs();
+    let height = style.dimtxt.abs() * scale;
+    let lines = text.matches("\\P").count() as f64;
+    let offset = style.dimgap.abs() * scale + height * (0.5 + lines * 5.0 / 6.0);
+    offset.is_finite().then(|| Vector3::new(-d.y, d.x, 0.0) * (offset * side))
+}
+
+/// Text that follows its dimension line (DIMTIH off) takes the line's angle.
+fn aligned_text_rotation(dim: &Dimension, style: &DimStyle) -> Option<f64> {
+    if style.dimtih || dim.base().text_rotation.abs() > 1.0e-12 {
+        return None;
+    }
+    reading_direction(dim).map(|d| d.y.atan2(d.x))
 }
 
 pub(super) fn explode_dimension(dim: &Dimension) -> Vec<EntityType> {
