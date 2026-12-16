@@ -19,9 +19,13 @@
 //! and two `XRecord`s). That churn is the save's doing, not the
 //! deletion's; this writer removes the label, it does not attempt it.
 
+use std::collections::HashMap;
+
 use crate::entities::{EntityType, ExtendedEntityData};
 use crate::error::DxfError;
-use crate::types::Handle;
+use crate::io::dwg::dwg_reference_type::DwgReferenceType;
+use crate::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader;
+use crate::types::{DxfVersion, Handle};
 use crate::CadDocument;
 
 use super::support::invalid;
@@ -118,10 +122,10 @@ fn bd_at(data: &[u8], at: usize) -> Option<(u8, f64)> {
     Some((form, f64::from_bits(w.swap_bytes())))
 }
 
-/// Writes `value` as the 64 little-endian stream bits at `at` — the
-/// payload of a full-form BD, read back by [`bd_at`] at `at - 2`.
-fn write_raw_double(data: &mut [u8], at: usize, value: f64) {
-    for (j, byte) in value.to_bits().to_le_bytes().into_iter().enumerate() {
+/// Writes `bytes` as the stream's 8-bit groups at `at` — each byte
+/// most significant bit first, the stream's bit convention.
+fn write_raw_bytes(data: &mut [u8], at: usize, bytes: &[u8]) {
+    for (j, byte) in bytes.iter().enumerate() {
         for k in 0..8 {
             let bit = at + j * 8 + k;
             let mask = 1u8 << (7 - bit % 8);
@@ -132,6 +136,12 @@ fn write_raw_double(data: &mut [u8], at: usize, value: f64) {
             }
         }
     }
+}
+
+/// Writes `value` as the 64 little-endian stream bits at `at` — the
+/// payload of a full-form BD, read back by [`bd_at`] at `at - 2`.
+fn write_raw_double(data: &mut [u8], at: usize, value: f64) {
+    write_raw_bytes(data, at, &value.to_bits().to_le_bytes());
 }
 
 /// The span's full-form BDs whose payload is `value` bit for bit.
@@ -265,6 +275,153 @@ fn one_full_bd_copy(
             more.len()
         ))),
     }
+}
+
+/// One class-body reference as the record's handle stream stores it:
+/// the form byte's stream bit, the first value byte's stream bit, the
+/// form's reference code (`0x0`–`0x5` name the value absolutely), the
+/// reference kind, the stored byte count, and the resolved value.
+/// The stream's bits are the record's own — the stream runs from the
+/// record's `dwg_handle_bits` boundary to its last bit, so a walker
+/// holding a position in the stream holds a position in the record.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct HandleEntry {
+    form_bit: usize,
+    value_bit: usize,
+    code: u8,
+    kind: u8,
+    byte_count: u8,
+    value: u64,
+}
+
+/// The record's class-body references, walked exactly as the merged
+/// reader walks them (a fresh record reader over the raw bytes; each
+/// entry's span is what the walk consumed). `None` when the record's
+/// bytes do not walk as this crate reads them.
+fn handle_entries(
+    raw: &[u8],
+    handle_bits: i64,
+    version: Option<DxfVersion>,
+    own: Handle,
+) -> Option<Vec<HandleEntry>> {
+    let version = version.unwrap_or(DxfVersion::AC1032);
+    let objects = DwgObjectReader::new(Vec::new(), version, HashMap::new()).ok()?;
+    let (_, mut reader) = objects.read_raw_record(raw, handle_bits).ok()?;
+    reader.set_ref_handle(own.value());
+    let total = raw.len() as i64 * 8;
+    let mut entries = Vec::new();
+    let mut form_bit = total - reader.handle_remaining_bits();
+    while reader.handle_remaining_bits() >= 8 {
+        let remaining = reader.handle_remaining_bits();
+        let (value, kind, form) = reader.read_handle_reference_formed(own.value());
+        let end = total - reader.handle_remaining_bits();
+        if reader.handle_remaining_bits() >= remaining {
+            break;
+        }
+        let Some(form) = form else {
+            break;
+        };
+        entries.push(HandleEntry {
+            form_bit: form_bit as usize,
+            value_bit: (end - form.byte_count as i64 * 8) as usize,
+            code: form.code,
+            kind: kind.code(),
+            byte_count: form.byte_count,
+            value,
+        });
+        form_bit = end;
+    }
+    Some(entries)
+}
+
+/// Sets an existing offset elevation label's style (the application's
+/// style edit of such a label; the appcheck8-probe lane's oel series,
+/// stages `P1_oel_1.dwg` → `P2_oel_2.dwg`). The captured form: the
+/// record's style is one of its class-body references — a hard
+/// pointer stored absolutely, the walked `StyleId` — and the edit
+/// rewrites exactly that entry's value bytes in place, so the record
+/// keeps its length (905 → 905 bytes in the capture) and the
+/// application's walk carries the new handle as the label's `StyleId`.
+/// The record's keys, settings, residual run and preview bitmap are
+/// not written: the capture shows the application leaves them
+/// unchanged, and the preview is the application save's own rewrite.
+///
+/// The reference is located by its current value (as the values writer
+/// locates the keys): `current` must be the value of exactly one
+/// hard-pointer reference of the record — the entry this writer
+/// rewrites to `style`. The entry's form is kept: the same reference
+/// code and the same byte count, so the record's bit width never
+/// changes.
+///
+/// Refused, by name: a `label` that is not a civil record or of
+/// another class; a record that is not one this crate reads, does not
+/// re-encode bit for bit, or whose class-body references do not walk;
+/// a record carrying no hard-pointer reference to `current`, or more
+/// than one; and a `style` that would change the record's bit width
+/// (one needing more bytes than the record stores the current style
+/// in).
+pub fn set_offset_elevation_label_style(
+    doc: &mut CadDocument,
+    label: Handle,
+    current: Handle,
+    style: Handle,
+) -> Result<(), DxfError> {
+    qualify(doc, label)?;
+    let (at, width) = {
+        let Some(EntityType::Extended(x)) = doc.get_entity(label) else {
+            return Err(invalid("the offset elevation label was not found"));
+        };
+        let ExtendedEntityData::Arch(a) = &x.data else {
+            return Err(invalid("the record is not an offset elevation label"));
+        };
+        let Some(raw) = a.raw_dwg_data.as_deref() else {
+            return Err(invalid(
+                "the offset elevation label's record is not one this crate reads",
+            ));
+        };
+        let entries = handle_entries(raw, a.dwg_handle_bits, a.dwg_source_version, label).ok_or_else(
+            || {
+                invalid(
+                    "the offset elevation label's class-body references do not walk as this crate reads them",
+                )
+            },
+        )?;
+        let mut candidates = entries.iter().filter(|e| {
+            e.kind == DwgReferenceType::HardPointer.code()
+                && e.byte_count > 0
+                && e.value == current.value()
+        });
+        let Some(entry) = candidates.next() else {
+            return Err(invalid(
+                "the record carries no hard-pointer reference to the current style: a form this writer does not rewrite",
+            ));
+        };
+        if candidates.next().is_some() {
+            return Err(invalid(
+                "the record carries more than one hard-pointer reference to the current style, not the one the class writes",
+            ));
+        }
+        (entry.value_bit, entry.byte_count as usize)
+    };
+    if width < 8 && style.value() >= 1u64 << (width * 8) {
+        return Err(invalid(&format!(
+            "setting the style would change the record's bit width: the record stores its style reference in {width} byte(s)"
+        )));
+    }
+    let bytes = style.value().to_be_bytes()[8 - width..].to_vec();
+    let Some(EntityType::Extended(x)) = doc.get_entity_mut(label) else {
+        return Err(invalid("the offset elevation label was not found"));
+    };
+    let ExtendedEntityData::Arch(a) = &mut x.data else {
+        return Err(invalid("the record is not an offset elevation label"));
+    };
+    let Some(raw) = a.raw_dwg_data.as_mut() else {
+        return Err(invalid(
+            "the offset elevation label's record is not one this crate reads",
+        ));
+    };
+    write_raw_bytes(raw, at, &bytes);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -466,6 +623,126 @@ mod tests {
         ];
         let (mut doc3, h3) = stage_with(&compressed);
         let r = set_offset_elevation_label_values(&mut doc3, h3, 5.0, 6.0);
+        assert!(matches!(r, Err(e) if e.to_string().contains("would change the record's bit width")));
+    }
+
+    /// The record's walked class-body references.
+    fn walked(doc: &CadDocument, h: Handle) -> Vec<HandleEntry> {
+        match doc.get_entity(h) {
+            Some(EntityType::Extended(x)) => match &x.data {
+                ExtendedEntityData::Arch(a) => handle_entries(
+                    a.raw_dwg_data.as_deref().unwrap_or(&[]),
+                    a.dwg_handle_bits,
+                    a.dwg_source_version,
+                    h,
+                )
+                .unwrap_or_default(),
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_style_edit_rewrites_the_style_reference_in_place() {
+        let (mut doc, h) = stage();
+        let before = walked(&doc, h);
+        let typed_before = typed(&doc, h).expect("the record decodes");
+        let len_before = record_len(&doc, h);
+        // the slot to rewrite: a hard pointer stored in bytes, located
+        // by its current value — the writer's own rule (the capture's
+        // walked `StyleId` is the class's fourth reference slot, a
+        // hard pointer)
+        let hard: Vec<usize> = before
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| {
+                e.kind == DwgReferenceType::HardPointer.code() && e.byte_count > 0
+            })
+            .map(|(i, _)| i)
+            .collect();
+        let slot = *hard.last().expect("the stage carries a hard-pointer reference");
+        let current = Handle::new(before[slot].value);
+        let style = doc.allocate_handle();
+        set_offset_elevation_label_style(&mut doc, h, current, style).unwrap();
+        assert_eq!(record_len(&doc, h), len_before, "the record keeps its length");
+        let after = walked(&doc, h);
+        assert_eq!(after.len(), before.len(), "the reference count carries");
+        assert_eq!(
+            after[slot].value,
+            style.value(),
+            "the style reference carries the new style"
+        );
+        assert_eq!(
+            (after[slot].code, after[slot].kind, after[slot].byte_count),
+            (before[slot].code, before[slot].kind, before[slot].byte_count),
+            "the entry keeps its form"
+        );
+        for i in (0..before.len()).filter(|i| *i != slot) {
+            assert_eq!(after[i], before[i], "reference {i} carries");
+        }
+        let after_typed = typed(&doc, h).expect("the edited record still decodes");
+        assert_eq!(
+            after_typed.offset.to_bits(),
+            typed_before.offset.to_bits(),
+            "the offset key is not written"
+        );
+        assert_eq!(
+            after_typed.elevation.to_bits(),
+            typed_before.elevation.to_bits(),
+            "the elevation key is not written"
+        );
+        let back = roundtrip(&doc, "style");
+        let walked_back = walked(&back, h);
+        assert_eq!(
+            walked_back
+                .iter()
+                .filter(|e| e.value == style.value())
+                .count(),
+            1,
+            "the style survives the save as the record's style reference"
+        );
+        assert_eq!(
+            walked_back.iter().filter(|e| e.value == current.value()).count(),
+            0,
+            "the current style no longer names the record"
+        );
+        let back_typed = typed(&back, h).expect("the round-tripped record decodes");
+        assert_eq!(
+            back_typed.offset.to_bits(),
+            typed_before.offset.to_bits(),
+            "the offset key survives the save"
+        );
+    }
+
+    #[test]
+    fn the_style_edit_refusals_are_named() {
+        // a handle that is not in the drawing
+        let (doc, h) = stage();
+        let slot = walked(&doc, h)
+            .iter()
+            .rposition(|e| {
+                e.kind == DwgReferenceType::HardPointer.code() && e.byte_count > 0
+            })
+            .expect("the stage carries a hard-pointer reference");
+        let current = Handle::new(walked(&doc, h)[slot].value);
+        let (mut doc1, _h1) = stage();
+        let r = set_offset_elevation_label_style(&mut doc1, Handle::new(0xDEAD), current, current);
+        assert!(matches!(r, Err(e) if e.to_string().contains("was not found")));
+        // a record of the class that the reader does not read
+        let (mut doc2, h2) = stage_with(&unreadable_record());
+        let r = set_offset_elevation_label_style(&mut doc2, h2, current, current);
+        assert!(matches!(r, Err(e) if e.to_string().contains("not one this crate reads")));
+        // a current style no hard-pointer reference carries
+        let (mut doc3, h3) = stage();
+        let r = set_offset_elevation_label_style(&mut doc3, h3, Handle::new(0x5421), Handle::new(0x5422));
+        assert!(matches!(r, Err(e) if e.to_string().contains("no hard-pointer reference to the current style")));
+        // a style that would change the record's bit width
+        let (mut doc4, h4) = stage();
+        let current = Handle::new(walked(&doc4, h4)[slot].value);
+        let width = walked(&doc4, h4)[slot].byte_count as usize;
+        let style = Handle::new(1u64 << (width.min(7) * 8));
+        let r = set_offset_elevation_label_style(&mut doc4, h4, current, style);
         assert!(matches!(r, Err(e) if e.to_string().contains("would change the record's bit width")));
     }
 }
