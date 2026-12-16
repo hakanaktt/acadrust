@@ -897,7 +897,7 @@ mod tests {
         );
         let mut strings = ["AeccImpCorridor", "", "Corridor", "", "Crown", "Edge"].map(String::from).to_vec();
         for (code, name) in [("Edge", "East"), (second_code, "West")] {
-            strings.extend(std::iter::repeat_n(String::new(), 15));
+            strings.extend(std::iter::repeat_n(String::new(), 13));
             strings.extend([code.to_string(),name.to_string()]);
         }
         let encoded: String = main.chars().filter(|bit| matches!(bit, '0' | '1')).collect();
