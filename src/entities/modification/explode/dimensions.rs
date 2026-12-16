@@ -2,6 +2,16 @@ use super::*;
 use crate::tables::DimStyle;
 use crate::types::Color;
 
+/// The factor DIMSCALE puts on a style's sizes. 0 asks for the scale to be
+/// worked out, which in model space is 1.
+pub(super) fn dimension_scale(style: &DimStyle) -> f64 {
+    if style.dimscale.is_finite() && style.dimscale != 0.0 {
+        style.dimscale.abs()
+    } else {
+        1.0
+    }
+}
+
 pub(super) fn format_dimension_value(dim: &Dimension, style: &DimStyle) -> String {
     let is_angular = dim.base().is_angular();
     let mut value = dim.measurement();
@@ -112,11 +122,7 @@ pub(super) fn dimension_extension_points(
     } else {
         Vector3::ZERO
     };
-    let scale = if style.dimscale.is_finite() {
-        style.dimscale.abs()
-    } else {
-        1.0
-    };
+    let scale = dimension_scale(style);
     let start = measured + direction * (style.dimexo.max(0.0) * scale);
     let end = if style.dimfxlon {
         start + direction * (style.dimfxl.max(0.0) * scale)
@@ -285,18 +291,10 @@ pub(crate) fn explode_dimension_with_style(
     let text_colour = coloured(|s| s.dimclrt, |s| s.dimclrt_true_color);
 
     let text_value = dimension_text_value(dim, style);
-    let style_scale = style
-        .map(|style| {
-            if style.dimscale.is_finite() {
-                style.dimscale.abs()
-            } else {
-                1.0
-            }
-        })
-        .unwrap_or(1.0);
+    let style_scale = style.map(dimension_scale).unwrap_or(1.0);
     let arrow_size = style
         .map(|style| (style.dimasz * style_scale).abs())
-        .filter(|size| size.is_finite() && *size > 0.0)
+        .filter(|size| size.is_finite())
         .unwrap_or(2.5);
     let dimension_gap = style
         .map(|style| (style.dimgap * style_scale).abs())
@@ -579,7 +577,8 @@ pub(crate) fn explode_dimension_with_style(
             (index == 0 && style.dimblk1_name.eq_ignore_ascii_case("_none"))
                 || (index == 1 && style.dimblk2_name.eq_ignore_ascii_case("_none"))
         });
-        if !arrow_suppressed {
+        // DIMASZ 0: no arrowheads.
+        if !arrow_suppressed && arrow_size > 0.0 {
             result.push(dimension_style_arrow(
                 tip,
                 toward,
@@ -641,7 +640,7 @@ fn text_beside_line(dim: &Dimension, style: &DimStyle, text: Option<&str>) -> Op
     if style.dimtih && d.y.abs() > 1.0e-9 {
         return None;
     }
-    let scale = style.dimscale.abs();
+    let scale = dimension_scale(style);
     let height = style.dimtxt.abs() * scale;
     let lines = text.matches("\\P").count() as f64;
     let offset = style.dimgap.abs() * scale + height * (0.5 + lines * 5.0 / 6.0);
@@ -659,7 +658,7 @@ fn horizontal_text_reach(dim: &Dimension, style: &DimStyle, text: Option<&str>) 
     if d.y.abs() <= 1.0e-9 {
         return None;
     }
-    let height = style.dimtxt.abs() * style.dimscale.abs();
+    let height = style.dimtxt.abs() * dimension_scale(style);
     let lines = text.matches("\\P").count() as f64;
     let widest = text
         .split("\\P")
