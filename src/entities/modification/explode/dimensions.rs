@@ -19,12 +19,14 @@ pub(super) fn format_dimension_value(dim: &Dimension, style: &DimStyle) -> Strin
     if style.dimdsep == 44 {
         text = text.replace('.', ",");
     }
-    let zero_flags = if is_angular {
-        style.dimazin
+    // DIMAZIN counts 1 leading, 2 trailing; DIMZIN's decimal bits are 4 and 8
+    // (its low two bits are about feet and inches).
+    let (leading, trailing) = if is_angular {
+        (style.dimazin & 1 != 0, style.dimazin & 2 != 0)
     } else {
-        style.dimzin
+        (style.dimzin & 4 != 0, style.dimzin & 8 != 0)
     };
-    if zero_flags & 1 != 0 {
+    if leading {
         if let Some(index) = text.find("0.") {
             if index == 0 {
                 text.remove(0);
@@ -40,7 +42,7 @@ pub(super) fn format_dimension_value(dim: &Dimension, style: &DimStyle) -> Strin
             }
         }
     }
-    if zero_flags & 2 != 0 {
+    if trailing {
         let separator = if style.dimdsep == 44 { ',' } else { '.' };
         if let Some(index) = text.find(separator) {
             let trimmed = text.trim_end_matches('0');
@@ -52,7 +54,21 @@ pub(super) fn format_dimension_value(dim: &Dimension, style: &DimStyle) -> Strin
             }
         }
     }
+    // DIMPOST is for lengths; an angle takes the degree sign.
+    if is_angular {
+        text.push('\u{b0}');
+        return text;
+    }
     let postfix = &style.dimpost;
+    // A prefix given in DIMPOST takes the place of the radius or diameter sign.
+    let prefixed = postfix.find("<>").is_some_and(|at| at > 0);
+    if !prefixed {
+        match dim {
+            Dimension::Radius(_) | Dimension::LargeRadial(_) => text.insert(0, 'R'),
+            Dimension::Diameter(_) => text.insert(0, '\u{d8}'),
+            _ => {}
+        }
+    }
     if postfix.is_empty() {
         return text;
     }
@@ -79,7 +95,9 @@ pub(super) fn dimension_text_value(dim: &Dimension, style: Option<&DimStyle>) ->
     let formatted = style
         .map(|style| format_dimension_value(dim, style))
         .unwrap_or_else(|| format!("{:.4}", dim.measurement()));
-    Some(override_text.replace("<>", &formatted))
+    // `\X` sends what follows below the dimension line: a second line of text
+    // centred on the line.
+    Some(override_text.replace("<>", &formatted).replacen("\\X", "\\P", 1))
 }
 
 pub(super) fn dimension_extension_points(
@@ -274,10 +292,16 @@ pub(crate) fn explode_dimension_with_style(
         text_middle_point = default_dimension_text_point(dim);
     }
 
-    // Text split by `\X` sits either side of the line, which runs through unbroken.
+    // DIMTAD: text nobody has placed sits clear of the dimension line, and the
+    // line runs unbroken under it. Text split by `\X` straddles the line,
+    // which runs through unbroken too.
+    let placement = style
+        .filter(|_| !base.text_user_positioned)
+        .and_then(|style| text_beside_line(dim, style, text_value.as_deref()));
     let straddles = !base.text_user_positioned
         && base.text_override().is_some_and(|t| t.contains("\\X"));
-    let line_gap = if straddles { 0.0 } else { dimension_gap };
+    let line_gap = if placement.is_some() || straddles { 0.0 } else { dimension_gap };
+    let text_rotation = style.and_then(|style| aligned_text_rotation(dim, style));
 
     // Dimension geometry is defined by two measured points and a point on the
     // dimension line.  Project each measured point onto that line so the
@@ -541,10 +565,60 @@ pub(crate) fn explode_dimension_with_style(
         }
     }
     if let Some(text_value) = text_value {
-        result.push(dimension_mtext(base, text_value, style, text_middle_point));
+        let at = text_middle_point + placement.unwrap_or(Vector3::ZERO);
+        let mut text = dimension_mtext(base, text_value, style, at);
+        if let (EntityType::MText(m), Some(rotation)) = (&mut text, text_rotation) {
+            m.rotation = rotation;
+        }
+        result.push(text);
     }
 
     result
+}
+
+/// The direction a linear or aligned dimension's line is read in: left to
+/// right, or upwards when it is vertical.
+fn reading_direction(dim: &Dimension) -> Option<Vector3> {
+    let direction = match dim {
+        Dimension::Linear(d) => {
+            Matrix3::arbitrary_axis(d.base.normal) * Vector3::new(d.rotation.cos(), d.rotation.sin(), 0.0)
+        }
+        Dimension::Aligned(d) => d.second_point - d.first_point,
+        _ => return None,
+    };
+    if direction.length_squared() <= 1.0e-20 {
+        return None;
+    }
+    let d = direction.normalize();
+    let backwards = if d.x.abs() < 1.0e-9 { d.y < 0.0 } else { d.x < 0.0 };
+    Some(if backwards { d * -1.0 } else { d })
+}
+
+/// How far text with DIMTAD set moves off the middle of the dimension line.
+fn text_beside_line(dim: &Dimension, style: &DimStyle, text: Option<&str>) -> Option<Vector3> {
+    let side = match style.dimtad {
+        1..=3 => 1.0,
+        4 => -1.0,
+        _ => return None,
+    };
+    let text = text?;
+    if dim.base().text_override().is_some_and(|t| t.contains("\\X")) {
+        return None;
+    }
+    let d = reading_direction(dim)?;
+    let scale = style.dimscale.abs();
+    let height = style.dimtxt.abs() * scale;
+    let lines = text.matches("\\P").count() as f64;
+    let offset = style.dimgap.abs() * scale + height * (0.5 + lines * 5.0 / 6.0);
+    offset.is_finite().then(|| Vector3::new(-d.y, d.x, 0.0) * (offset * side))
+}
+
+/// Text that follows its dimension line (DIMTIH off) takes the line's angle.
+fn aligned_text_rotation(dim: &Dimension, style: &DimStyle) -> Option<f64> {
+    if style.dimtih || dim.base().text_rotation.abs() > 1.0e-12 {
+        return None;
+    }
+    reading_direction(dim).map(|d| d.y.atan2(d.x))
 }
 
 pub(super) fn explode_dimension(dim: &Dimension) -> Vec<EntityType> {

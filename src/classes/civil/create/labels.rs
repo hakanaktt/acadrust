@@ -40,6 +40,10 @@ pub(super) fn ensure_label_styles(doc: &mut CadDocument) -> Result<(), DxfError>
 /// and the default style of point labels and sample line labels.
 pub(super) const POINT_LABELS: [i32; 3] = [0x113, 0x1000_B40C, 30];
 pub(super) const SAMPLE_LINE_LABELS: [i32; 3] = [0x112, 0x1002_A00F, 30];
+/// (collection key, key of the application's built-in default style) for
+/// collections that keep their default neither as key 30 nor by pointer:
+/// the sample line label collection's "Section Station" (#1383).
+const BUILT_IN_DEFAULTS: [(i32, i32); 1] = [(0x1002_A00F, 0x0202_C004)];
 
 /// The key-block runs and class data of a label node record (a label
 /// root or collection, `AECC_LABEL_COLLECTOR_STYLE`): every such record
@@ -97,10 +101,18 @@ pub(super) fn default_label_style(doc: &CadDocument, path: [i32; 3]) -> Option<u
     let mut node = root_node(doc, KEY_STYLES);
     for key in std::iter::once(KEY_LABELS).chain(path) {
         node = node.and_then(|n| read_node(doc, n)).and_then(|n| {
-            n.children.iter().find(|c| c.0 == key).map(|c| Handle::new(c.1)).or_else(|| {
+            let child = |k: i32| n.children.iter().find(|c| c.0 == k).map(|c| Handle::new(c.1));
+            child(key).or_else(|| {
+                if key != DEFAULT_STYLE_ID {
+                    return None;
+                }
                 // A collection whose styles are all named lists its default
                 // as the first soft pointer after them instead (WC64base).
-                (key == DEFAULT_STYLE_ID).then(|| n.refs.iter().find(|r| r.0 == SoftPointer).map(|r| Handle::new(r.1))).flatten()
+                let pointed = n.refs.iter().find(|r| r.0 == SoftPointer).map(|r| r.1).filter(|h| *h != 0).map(Handle::new);
+                // Neither: the application's built-in style of the kind,
+                // which it takes by key (the stock metric NCS template's
+                // sample line labels, #1383).
+                pointed.or_else(|| BUILT_IN_DEFAULTS.iter().find(|d| d.0 == path[1]).and_then(|d| child(d.1)))
             })
         });
     }
