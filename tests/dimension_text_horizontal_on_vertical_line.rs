@@ -7,7 +7,7 @@ use acadrust::tables::DimStyle;
 use acadrust::types::Vector3;
 use acadrust::CadDocument;
 
-fn explode(dimension: Dimension, dimtad: i16, dimtih: bool) -> Vec<EntityType> {
+fn explode(mut dimension: Dimension, dimtad: i16, dimtih: bool) -> Vec<EntityType> {
     let mut doc = CadDocument::new();
     let mut style = DimStyle::new("T");
     style.dimtad = dimtad;
@@ -20,7 +20,6 @@ fn explode(dimension: Dimension, dimtad: i16, dimtih: bool) -> Vec<EntityType> {
     style.dimse1 = true;
     style.dimse2 = true;
     doc.dim_styles.add(style).unwrap();
-    let mut dimension = dimension;
     dimension.base_mut().style_name = "T".into();
     doc.explode_entity(&EntityType::Dimension(Box::new(dimension)))
 }
