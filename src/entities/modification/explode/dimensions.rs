@@ -81,7 +81,9 @@ pub(super) fn dimension_text_value(dim: &Dimension, style: Option<&DimStyle>) ->
     let formatted = style
         .map(|style| format_dimension_value(dim, style))
         .unwrap_or_else(|| format!("{:.4}", dim.measurement()));
-    Some(override_text.replace("<>", &formatted))
+    // `\X` sends what follows below the dimension line: a second line of text
+    // centred on the line.
+    Some(override_text.replace("<>", &formatted).replacen("\\X", "\\P", 1))
 }
 
 pub(super) fn dimension_extension_points(
