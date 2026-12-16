@@ -218,7 +218,11 @@ fn the_captured_drag_rebuilds_the_application_s_record() {
         panic!("the drag block's offset");
     };
     let walked = [BASE[0] + offset[0], BASE[1] + offset[1], BASE[2] + offset[2]];
-    assert_eq!(walked, LOCATION, "the walked location equals the walk's LabelLocation");
+    assert_eq!(
+        walked.map(f64::to_bits),
+        LOCATION.map(f64::to_bits),
+        "the walked location equals the walk's LabelLocation"
+    );
     assert_eq!(
         record_of(&back, OTHER),
         record_of(&p3, OTHER),

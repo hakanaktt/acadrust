@@ -40,7 +40,7 @@ use acadrust::io::dwg::{DwgReader, DwgWriter};
 use acadrust::types::Handle;
 use acadrust::CadDocument;
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The edited label and the label the edits must not touch.
 const LABEL: u64 = 0x2032;
@@ -54,8 +54,6 @@ const TEXT: &str = "AREA-X";
 /// The walked location the application's drag carries
 /// (`catchu_P3_walk_after.txt`, `LabelLocation`).
 const LOCATION: [f64; 3] = [5175.394181323085, 3043.0895888411533, 0.0];
-/// The stored base the dragged record keeps (`out/a0/A0.md`).
-const BASE: [f64; 3] = [5165.394181323085, 3043.0895888411533, 0.0];
 
 /// The zones A0's classification names for P1 → P2, the override
 /// (`catchu_table.txt`, the 16 merged groups over the common bits).
@@ -103,7 +101,7 @@ fn md5_hex(b: &[u8]) -> String {
 
 /// The capture's stages, verified against the manifest before anything
 /// is compared (an empty folder fails here).
-fn check_manifest(cap: &PathBuf, names: &[&str]) {
+fn check_manifest(cap: &Path, names: &[&str]) {
     let manifest = std::fs::read_to_string(cap.join("MANIFEST.md5")).expect("the capture's manifest reads");
     for name in names {
         let got = md5_hex(&std::fs::read(cap.join(name)).expect("the stage reads"));
