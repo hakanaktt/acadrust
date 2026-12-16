@@ -522,6 +522,107 @@ pub fn add_grading_criteria_set(doc: &mut CadDocument, name: &str) -> Result<Han
     Ok(set)
 }
 
+// ---- typed values of a grading criteria record ----
+
+/// Values [`set_grading_criteria_values`] gives a grading criteria
+/// (`AECC_GRADING_CRITERIA`); `None` keeps the stored value. Slopes are
+/// stored as rise over run (2:1 is 0.5), elevations and distances in
+/// drawing units.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct GradingCriteriaValues {
+    pub elevation: Option<f64>,
+    pub relative_elevation: Option<f64>,
+    pub distance: Option<f64>,
+    pub slope: Option<f64>,
+    pub cut_slope: Option<f64>,
+    pub fill_slope: Option<f64>,
+    /// The surface a criteria targeting a surface grades to.
+    pub target_surface: Option<Handle>,
+}
+
+/// Sets values of a grading criteria record (see
+/// [`crate::classes::civil::GradingCriteria`] for its layout) in place:
+/// a value is a key of the record, and only its value bits change, so
+/// every other bit of the record stays as stored. A slope's copy key
+/// (0x3101, 0x3111, 0x3121) that holds the same value follows it, as the
+/// application's own save does (one value change flips the slope in both
+/// keys); the target surface replaces the reference of key 0x3008.
+///
+/// Refuses a value the criteria has no key for, or keeps no value of its
+/// own for (a key without a value): those keys' words are not mapped.
+pub fn set_grading_criteria_values(doc: &mut CadDocument, criteria: Handle, values: &GradingCriteriaValues) -> Result<(), DxfError> {
+    use super::super::alignment::{read_key, KeyValue};
+    const NO_VALUE: u32 = 0x4000_0000;
+    let unread = || invalid("grading criteria record cannot be read");
+    let o = object(doc, criteria).filter(|o| o.dxf_name == "AECC_GRADING_CRITERIA").ok_or_else(|| invalid("not a grading criteria record"))?;
+    let (data, start, end) = fields_of(o).ok_or_else(unread)?;
+    let mut refs = refs_of(o).ok_or_else(unread)?;
+    let strings = o.decode().strings;
+    // BL id, two id lists, BL 0, B 1, RC count, count x key, tail.
+    let mut b = Bits::new(data, start, end);
+    b.bit_long().ok_or_else(unread)?;
+    let mut ref_at = 0;
+    for _ in 0..2 {
+        let n = usize::try_from(b.bit_long().ok_or_else(unread)?).ok().filter(|n| *n <= b.remaining() / 2).ok_or_else(unread)?;
+        for _ in 0..n {
+            b.bit_long().ok_or_else(unread)?;
+        }
+        ref_at += n;
+    }
+    (b.bit_long() == Some(0) && b.bit() == Some(true)).then_some(()).ok_or_else(unread)?;
+    // Per key: id, value bit range, value, reference index.
+    let mut keys = Vec::new();
+    for _ in 0..b.bits_value(8).ok_or_else(unread)? {
+        let at = b.pos;
+        let key = b.bit_long().ok_or_else(unread)? as u32;
+        let value_at = b.pos;
+        let value = if key & NO_VALUE != 0 {
+            KeyValue::None
+        } else {
+            b.pos = at;
+            read_key(&mut b).ok_or_else(unread)?.1
+        };
+        let takes_reference = matches!((key >> 24) & 0x3F, 0x0F | 0x10 | 0x12);
+        keys.push((key & 0xFFFF, value_at..b.pos, value, takes_reference.then_some(ref_at)));
+        ref_at += usize::from(takes_reference);
+    }
+    let mut edits: Vec<(std::ops::Range<usize>, f64)> = Vec::new();
+    for (id, name, value) in [
+        (0x3002, "elevation", values.elevation),
+        (0x3003, "relative elevation", values.relative_elevation),
+        (0x3004, "distance", values.distance),
+        (0x3122, "slope", values.slope),
+        (0x3102, "cut slope", values.cut_slope),
+        (0x3112, "fill slope", values.fill_slope),
+    ] {
+        let Some(value) = value else { continue };
+        let refused = || invalid(&format!("the grading criteria keeps no {name} of its own"));
+        let (_, range, old) = keys.iter().find(|k| k.0 == id).map(|k| (k.0, k.1.clone(), &k.2)).ok_or_else(refused)?;
+        let KeyValue::Double(old) = *old else { return Err(refused()) };
+        edits.push((range, value));
+        if id & 0xFF0F == 0x3102 {
+            if let Some((_, copy, _, _)) = keys.iter().find(|k| k.0 == id - 1 && matches!(k.2, KeyValue::Double(d) if d.to_bits() == old.to_bits())) {
+                edits.push((copy.clone(), value));
+            }
+        }
+    }
+    if let Some(surface) = values.target_surface {
+        let at = keys.iter().find(|k| k.0 == 0x3008).and_then(|k| k.3).ok_or_else(|| invalid("the grading criteria keeps no target surface of its own"))?;
+        refs.get_mut(at).ok_or_else(unread)?.1 = surface.value();
+    }
+    edits.sort_by_key(|e| e.0.start);
+    let raw: Vec<bool> = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
+    rewrite_object(doc, criteria, |w| {
+        let mut at = start;
+        for (range, value) in &edits {
+            raw[at - start..range.start - start].iter().for_each(|b| w.write_bit(*b));
+            w.write_bit_double(*value);
+            at = range.end;
+        }
+        raw[at - start..].iter().for_each(|b| w.write_bit(*b));
+    }, Body { refs, strings })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -557,6 +658,93 @@ mod tests {
             crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_GRADING_GROUP" => Some(a.clone()),
             _ => None,
         })
+    }
+
+    /// A criteria record with a cut slope and its copy, a fill slope, a
+    /// target surface key and a locked target, then a tail.
+    fn criteria_doc() -> (CadDocument, Handle) {
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let root = ensure_civil(&mut doc).unwrap();
+        doc.classes.add_or_update(crate::classes::DxfClass::new("AECC_GRADING_CRITERIA", "AeccDbGradingCriteria"));
+        let handle = doc.allocate_handle();
+        put_object(&mut doc, "AECC_GRADING_CRITERIA", handle, root, Vec::new(), |w| {
+            w.write_bit_long(7);
+            w.write_bit_long(0);
+            w.write_bit_long(0);
+            w.write_bit_long(0);
+            w.write_bit(true);
+            w.write_byte(5);
+            w.write_bit_long(0x0203_3102);
+            w.write_bit_double(0.25);
+            w.write_bit_long(0x0203_3101);
+            w.write_bit_double(0.25);
+            w.write_bit_long(0x0203_3112);
+            w.write_bit_double(0.25);
+            w.write_bit_long(0x1003_3008);
+            w.write_bit_long(0x0D43_3001);
+            w.write_bit_long(0);
+            bits(w, "0101");
+        }, Body { refs: vec![soft_pointer(0xAB), soft_pointer(0)], strings: vec!["Criteria".into()] })
+        .unwrap();
+        (doc, handle)
+    }
+
+    /// The keys of a criteria record as (id, value), and its last bits.
+    fn criteria_keys(doc: &CadDocument, handle: Handle) -> (Vec<(u32, crate::classes::civil::alignment::KeyValue)>, String) {
+        let o = object(doc, handle).unwrap();
+        let (data, start, end) = fields_of(o).unwrap();
+        let mut b = Bits::new(data, start, end);
+        for _ in 0..4 {
+            b.bit_long().unwrap();
+        }
+        b.bit().unwrap();
+        let keys = (0..b.bits_value(8).unwrap())
+            .map(|_| {
+                let (key, value) = crate::classes::civil::alignment::read_key(&mut b).unwrap();
+                (key & 0xFFFF, value)
+            })
+            .collect();
+        let tail = (b.pos..end).map(|p| if data[p / 8] >> (7 - p % 8) & 1 == 1 { '1' } else { '0' }).collect();
+        (keys, tail)
+    }
+
+    #[test]
+    fn sets_a_criterias_slopes_and_target_surface_in_place() {
+        use crate::classes::civil::alignment::KeyValue::{Double, Long, None as Valueless};
+        let (mut doc, handle) = criteria_doc();
+        let values = GradingCriteriaValues { cut_slope: Some(0.5), target_surface: Some(Handle::new(0xCD)), ..Default::default() };
+        set_grading_criteria_values(&mut doc, handle, &values).unwrap();
+        // The slope and its copy change, nothing else does.
+        let (keys, tail) = criteria_keys(&doc, handle);
+        assert_eq!(keys, [(0x3102, Double(0.5)), (0x3101, Double(0.5)), (0x3112, Double(0.25)), (0x3008, Valueless), (0x3001, Long(0))]);
+        assert_eq!(tail, "0101");
+        let o = object(&doc, handle).unwrap();
+        assert_eq!(o.decode().strings, ["Criteria"]);
+        // Through a DWG round trip.
+        let path = std::env::temp_dir().join(format!("civil-grading-criteria-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let read = object(&back, handle).unwrap().grading_criteria().unwrap();
+        assert_eq!(read.cut_slope.value, Some(0.5));
+        assert_eq!(read.fill_slope.value, Some(0.25));
+        assert_eq!(read.target.value, Some(0));
+        assert!(read.target.locked);
+        assert_eq!(read.target_surface, Some(0xCD));
+    }
+
+    #[test]
+    fn refuses_a_value_the_criteria_keeps_no_key_for() {
+        let (mut doc, handle) = criteria_doc();
+        let before = object(&doc, handle).unwrap().raw_dwg_data.clone();
+        let values = GradingCriteriaValues { fill_slope: Some(0.5), distance: Some(10.0), ..Default::default() };
+        set_grading_criteria_values(&mut doc, handle, &values).unwrap_err();
+        assert_eq!(object(&doc, handle).unwrap().raw_dwg_data, before);
+        // A fill slope with no copy key changes alone.
+        set_grading_criteria_values(&mut doc, handle, &GradingCriteriaValues { fill_slope: Some(0.5), ..Default::default() }).unwrap();
+        let read = object(&doc, handle).unwrap().grading_criteria().unwrap();
+        assert_eq!((read.cut_slope.value, read.fill_slope.value), (Some(0.25), Some(0.5)));
     }
 
     #[test]

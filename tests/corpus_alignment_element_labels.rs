@@ -79,7 +79,7 @@ fn corpus_alignment_element_labels_decode() {
             if !is_tangent && !is_curve {
                 continue;
             }
-            let at = |what: &str| {
+            let at = |what: &str| -> ! {
                 panic!("{name} {} {:#x}: {what}", a.dxf_name, x.common.handle.value());
             };
             if a.civil_kind() != Some(CivilKind::Label) {
@@ -89,7 +89,6 @@ fn corpus_alignment_element_labels_decode() {
             // bit at its recorded position.
             let Some((record, start, end)) = a.label_group_record_at() else {
                 at("the grammar does not map the record");
-                unreachable!("at panics");
             };
             bit_exact(name, a.dxf_name.as_str(), x.common.handle.value(), &record, a, start, end);
             // The settings carry the class's two label-set keys.
@@ -111,7 +110,6 @@ fn corpus_alignment_element_labels_decode() {
                 }
                 let Some(element) = elements.iter().find(|e| i32::from(e.id) == l.index) else {
                     at(&format!("names element {} the parent alignment does not have", l.index));
-                    unreachable!("at panics");
                 };
                 let line = element_is_line(&element.kind);
                 if line != is_tangent {

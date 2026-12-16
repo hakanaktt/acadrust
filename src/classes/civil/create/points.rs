@@ -869,6 +869,17 @@ pub struct AmbientPrecision {
     pub time: Option<u32>,
     pub unitless: Option<u32>,
     pub volume: Option<u32>,
+    /// How angles are written: 2707 decimal degrees (`0.5000`), 2708 the
+    /// degrees padded to three digits (`000.5000`) (measured: the metric
+    /// template keeps 2708, Corridor-5c 2707; direction and
+    /// latitude/longitude keep the same word beside theirs).
+    pub angle_format: Option<u32>,
+    /// How directions are written: 2468 decimal degrees (`30.000000
+    /// (d)`), 2469 degrees, minutes and seconds (`30°00'00"`), 2470 the
+    /// same spaced (`30° 00' 00"`), 2471 packed in a decimal (`30.0000
+    /// (dms)`) (measured: the format set to each in turn changes this word
+    /// alone).
+    pub direction_format: Option<u32>,
 }
 
 pub fn ambient_precision(doc: &CadDocument) -> AmbientPrecision {
@@ -902,7 +913,58 @@ pub fn ambient_precision(doc: &CadDocument) -> AmbientPrecision {
         time: get(0x0103_46C1),
         unitless: get(0x0103_4401),
         volume: get(0x0103_4141),
+        angle_format: match keys.iter().find(|k| k.key == 0x0D03_4191).map(|k| &k.value) {
+            Some(KeyValue::Long(v)) => u32::try_from(*v).ok(),
+            _ => None,
+        },
+        direction_format: match keys.iter().find(|k| k.key == 0x0D03_41C3).map(|k| &k.value) {
+            Some(KeyValue::Long(v)) => u32::try_from(*v).ok(),
+            _ => None,
+        },
     }
+}
+
+/// The weed vertices settings a drawing keeps (its `AeccWeedFeatures`
+/// command node), the values the Weed Vertices window starts with for
+/// feature lines from objects and from an alignment alike (measured: the
+/// metric template keeps angle 0.5 degrees, grade 0.2%, length 10 and 3D
+/// distance 0.1, which the window shows from objects; Corridor-5c keeps
+/// grade 0.01% and length 5, which it shows from an alignment and from
+/// objects). Angle in radians, grade as a ratio.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WeedSettings {
+    pub angle_on: bool,
+    pub angle: f64,
+    pub grade_on: bool,
+    pub grade: f64,
+    pub length_on: bool,
+    pub length: f64,
+    pub distance_on: bool,
+    pub distance: f64,
+}
+
+/// The drawing's weed vertices settings; `None` when the drawing has no
+/// such node.
+pub fn weed_settings(doc: &CadDocument) -> Option<WeedSettings> {
+    use crate::classes::civil::alignment::KeyValue;
+    let (_, keys) = settings_keys(doc, Handle::new(settings_node(doc, "AeccWeedFeatures")?.0))?;
+    let double = |key: u32| match keys.iter().find(|k| k.key == key)?.value {
+        KeyValue::Double(v) => Some(v),
+        _ => None,
+    };
+    // ponytail: the switches 0x133..0x136 are taken in the values' order
+    // (all on in every drawing measured).
+    let on = |key: u32| !matches!(keys.iter().find(|k| k.key == key).map(|k| &k.value), Some(KeyValue::Byte(0)));
+    Some(WeedSettings {
+        angle_on: on(0x0303_8133),
+        angle: double(0x0203_8130)?,
+        grade_on: on(0x0303_8134),
+        grade: double(0x0203_8131)?,
+        length_on: on(0x0303_8135),
+        length: double(0x0203_8132)?,
+        distance_on: on(0x0303_8136),
+        distance: double(0x0203_8137)?,
+    })
 }
 
 /// The create-points settings node, its record and the bit span of the

@@ -276,7 +276,9 @@ fn override_property(w: &mut crate::io::dwg::dwg_stream_writers::merged_writer::
 /// then one alignment soft pointer per label.
 ///
 /// Refuses an unknown layer, an alignment that is not an `AECC_ALIGNMENT`
-/// and a range or increment outside the form.
+/// and a range or increment outside the form. The empty label list is
+/// accepted for the minor-station kind alone (the application's recorded
+/// zero-label minor-station form); every other kind refuses it.
 pub fn add_alignment_label_group(
     doc: &mut CadDocument,
     alignment: Handle,
@@ -291,7 +293,14 @@ pub fn add_alignment_label_group(
     let layer = layer.unwrap_or("0");
     let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
     let (range_bits, _, _) = group.range;
-    if range_bits > 7 || group.labels.is_empty() {
+    // The empty list is the minor-station kind's own recorded form: the
+    // application's almingeo capture (Civil 3D 2027) holds a zero-label
+    // minor-station group at `5E57` — reference list [soft 0, soft 0,
+    // the alignment, the style, the sibling], body header + BL(0) + the
+    // class run, range (0, 0) and its own increment. Every other kind
+    // refuses (a label group of no labels is otherwise out of the
+    // recorded form).
+    if range_bits > 7 || (group.labels.is_empty() && group.kind != AlignmentLabelGroupKind::MinorStation) {
         return Err(invalid("alignment label group out of the recorded form"));
     }
     let tailed = match group.kind {
@@ -665,6 +674,7 @@ pub fn add_alignment_element_label(
         guid: group.carried.bytes,
         word: 0x00FF_FFFF,
         bits: 0b010,
+        form_byte: None,
         class_word: 0x1002_5F04,
         labels: vec![crate::classes::civil::LabelGroupLabel {
             node: crate::classes::civil::LabelNode {
@@ -1278,10 +1288,45 @@ mod tests {
         let mut group = align2_station();
         group.range = (7, 0.0, 0.0);
         add_alignment_label_group(&mut doc, al, style, Some("NO-SUCH"), &group).unwrap_err();
-        // An empty group refuses.
+        // An empty group refuses — the station kind's (the minor-station
+        // kind's zero-label form is the one recorded exception, see the
+        // next test).
         let mut group = align2_station();
         group.labels.clear();
         add_alignment_label_group(&mut doc, al, style, None, &group).unwrap_err();
+    }
+
+    /// The application's recorded zero-label minor-station form (the
+    /// almingeo capture's `5E57`): no labels, the class run's flags, a
+    /// (0, 0) range and the group's own increment.
+    fn zero_label_minor() -> AlignmentLabelGroup {
+        AlignmentLabelGroup {
+            kind: AlignmentLabelGroupKind::MinorStation,
+            labels: Vec::new(),
+            words: (69, 1),
+            doubles: [0.0, 0.0, 0.0, 1.0 / 12.0, 1.0 / 6.0],
+            range: (7, 0.0, 0.0),
+            increment: Some(20.0),
+            point_kinds: Vec::new(),
+            guid: [0; 16],
+        }
+    }
+
+    #[test]
+    fn the_zero_label_minor_station_form_is_accepted() {
+        let mut doc = drawing();
+        let al = add_alignment(&mut doc, "AL-R", &[Vector2::new(0.0, 0.0), Vector2::new(100.0, 0.0)], None).unwrap();
+        let style = crate::classes::civil::add_point_label_style(&mut doc, "ZERO MINOR", |_| {}).unwrap();
+        // The minor-station kind accepts the empty list; the record
+        // round-trips (the writer's own save/load path).
+        let h = add_alignment_label_group(&mut doc, al, style, None, &zero_label_minor())
+            .expect("the zero-label minor form must be accepted");
+        let data = entity(&roundtrip(&doc, "zero_label_minor"), h);
+        assert_eq!(data.dxf_name, AlignmentLabelGroupKind::MinorStation.dxf());
+        let refs = refs(&data);
+        assert_eq!(refs.len(), 4, "no labels and no sibling in the unit drawing: the four header slots alone");
+        let (r, _, _) = data.label_group_record_at().expect("the record decodes");
+        assert_eq!(r.labels.len(), 0, "the record holds no labels");
     }
 
     // ---- the update writer ----

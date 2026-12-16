@@ -597,6 +597,36 @@ fn member_inputs(members: &[Member]) -> Vec<Input<'_>> {
         .collect()
 }
 
+/// Where a feature line crossing itself breaks into pieces that pass no
+/// node twice once the drawing it was opened with is written for another
+/// member: the first point of each piece after the first takes 0x80.
+/// Walking the line, a node the current piece already passed closes a
+/// loop; a clockwise loop breaks at that node, a counter-clockwise one at
+/// the point after the node's first visit (measured on lines crossing
+/// themselves, triangle and square loops of either turn and a loop inside
+/// another, drawn, saved and opened again before a line was added). A
+/// line from objects leaves a clockwise loop unbroken where the piece after
+/// it would be the line's last segment alone (measured: such a loop marked
+/// after a drawn line, not after one from objects, while a loop with more
+/// segments after it is marked after either).
+fn loop_breaks(points: &[(i32, Vector2)], from_objects: bool) -> Vec<bool> {
+    let mut breaks = vec![false; points.len()];
+    let mut start = 0;
+    // The last point closes no loop (a closed line's comes back to its
+    // first).
+    for i in 1..points.len().saturating_sub(1) {
+        let Some(k) = (start..i).find(|&k| points[k].0 == points[i].0) else { continue };
+        // ponytail: the loop's turn from its chords; arcs left out.
+        let area: f64 = (k..i).map(|j| points[j].1.x * points[j + 1].1.y - points[j + 1].1.x * points[j].1.y).sum();
+        if area < 0.0 && from_objects && i + 2 == points.len() {
+            continue;
+        }
+        start = if area < 0.0 { i } else { k + 1 };
+        breaks[start] = true;
+    }
+    breaks
+}
+
 /// The arrangement of `members`, with an empty edge for each member
 /// without points (the outside face's `outside` flags without members
 /// with points).
@@ -780,6 +810,15 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
         .zip(&edge_ids)
         .map(|(m, id)| joining && m.kind == MemberKind::FeatureLine && m.read.as_ref().is_some_and(|r| r.flags & READ_EDGE == 0) && !doc.civil_session_edges.contains(&(handle.value(), *id)))
         .collect();
+    // The feature lines the drawing was opened with, those an earlier
+    // opening marked 0x800 as well: their crossing marks keep as read
+    // (measured: lines from objects added one after another, each in the
+    // drawing the last was saved to).
+    let from_file: Vec<bool> = members
+        .iter()
+        .zip(&edge_ids)
+        .map(|(m, id)| joining && m.kind == MemberKind::FeatureLine && m.read.is_some() && !doc.civil_session_edges.contains(&(handle.value(), *id)))
+        .collect();
     let a = &arrangement;
     put_object(
         doc,
@@ -822,6 +861,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                             w.write_bit(a.key_bits >> k & 1 != 0);
                         }
                     }
+                    #[expect(clippy::unreachable, reason = "every entry has a point or an attachment")]
                     (None, None) => unreachable!(),
                 }
                 for v in [key, 0, 0] {
@@ -901,7 +941,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                         Marks::Moved => m.read.as_ref().map_or(edge.crossed, |r| r.flags & CROSSED_EDGE != 0),
                         Marks::Drawn | Marks::Reelevated => false,
                     },
-                    (MemberKind::FeatureLine, Some(r)) => r.flags & CROSSED_EDGE != 0 || edge.vertices.iter().any(|v| v.inserted && !r.inserted.iter().any(|(q, _, _)| q.distance(&a.nodes[v.node as usize - 1].0) <= 1e-9)),
+                    (MemberKind::FeatureLine, Some(r)) => r.flags & CROSSED_EDGE != 0 || edge.vertices.iter().any(|v| v.inserted && !r.inserted.iter().any(|(q, _, _)| crate::classes::civil::alignment::same_solved_point(*q, a.nodes[v.node as usize - 1].0))),
                     _ => edge.crossed,
                 };
                 let flags = match m.kind {
@@ -915,7 +955,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                 // after a feature line crossed it: 0x831).
                 let as_read = m.read.as_ref().is_some_and(|r| {
                     let own = edge.vertices.iter().filter(|v| !v.inserted).count();
-                    own == r.points.len() && edge.vertices.iter().filter(|v| v.inserted).all(|v| r.inserted.iter().any(|(q, _, _)| q.distance(&a.nodes[v.node as usize - 1].0) <= 1e-9))
+                    own == r.points.len() && edge.vertices.iter().filter(|v| v.inserted).all(|v| r.inserted.iter().any(|(q, _, _)| crate::classes::civil::alignment::same_solved_point(*q, a.nodes[v.node as usize - 1].0)))
                 });
                 let flags = if n == 0 || as_read { m.read.as_ref().map_or(flags, |r| r.flags) } else { flags };
                 let lot_line = matches!(m.kind, MemberKind::LotLine { .. });
@@ -936,11 +976,11 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                 // A line from objects marks none of the crossings it adds to
                 // the lines a drawing was opened with (measured: (1010, 200)
                 // and (1010, 210) 0x430).
-                let newest_crossing = if fresh && !actor && m.kind == MemberKind::FeatureLine && !(opened[e] && next.marks == Marks::FromObjects) {
+                let newest_crossing = if fresh && !actor && m.kind == MemberKind::FeatureLine && !(from_file[e] && next.marks == Marks::FromObjects) {
                     m.read.as_ref().and_then(|r| {
                         edge.vertices
                             .iter()
-                            .filter(|v| v.inserted && !r.inserted.iter().any(|(q, _, _)| q.distance(&a.nodes[v.node as usize - 1].0) <= 1e-9))
+                            .filter(|v| v.inserted && !r.inserted.iter().any(|(q, _, _)| crate::classes::civil::alignment::same_solved_point(*q, a.nodes[v.node as usize - 1].0)))
                             .max_by_key(|v| id_of(v.node))
                             .map(|v| v.node)
                     })
@@ -955,11 +995,16 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                 // as a newest line's (measured: drawn and from objects, the
                 // crossing on the first of three segments).
                 let last_crossing = edge.vertices.iter().rposition(|v| v.inserted);
+                let loop_breaks = if opened[e] { loop_breaks(&edge.vertices.iter().map(|v| (v.node, a.nodes[v.node as usize - 1].0)).collect::<Vec<_>>(), next.marks == Marks::FromObjects) } else { Vec::new() };
                 for (i, v) in edge.vertices.iter().enumerate() {
                     let read = m.read.as_ref().and_then(|r| {
                         if v.inserted {
+                            // A node the line passes twice (a loop's) is read
+                            // once a visit, each with its own marks (0x80 on
+                            // the second): the visits match in order.
                             let p = a.nodes[v.node as usize - 1].0;
-                            r.inserted.iter().find(|(q, _, _)| q.distance(&p) <= 1e-9).map(|x| x.2)
+                            let visit = edge.vertices[..i].iter().filter(|u| u.inserted && u.node == v.node).count();
+                            r.inserted.iter().filter(|(q, _, _)| crate::classes::civil::alignment::same_solved_point(*q, p)).nth(visit).map(|x| x.2)
                         } else {
                             r.points.get(own).copied()
                         }
@@ -992,18 +1037,22 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                     // first, 0x800000 on the crossings, 0x40 on the line's
                     // last crossing).
                     let flags = flags | read.map_or(0, |f| f & (0x800 | SHARED_NODE | 0x80 | 0x40));
+                    let flags = if !last && loop_breaks.get(i) == Some(&true) { flags | 0x80 } else { flags };
                     // A line another member's change split marks the newest
                     // of the crossings it took 0x40, its others not (one mark
                     // a line: measured over lines drawn one after another),
                     // but for the object model's lines and edits in plan. A
                     // line the drawing was opened with keeps the marks read
                     // (measured: 0x40 at (1000, 260) and the new crossing's).
-                    let kept = if opened[e] { read.map_or(0, |f| f & 0x40) } else { 0 };
+                    let kept = if from_file[e] { read.map_or(0, |f| f & 0x40) } else { 0 };
                     let flags = match newest_crossing {
                         Some(node) if v.inserted => (flags & !0x40) | kept | if v.node == node { 0x40 } else { 0 },
                         _ => flags,
                     };
-                    let flags = if actor && !last && next.split_faces.contains(&a.face_id(v.faces.0)) && next.split_faces.contains(&a.face_id(v.faces.1)) { flags & !0x10 } else { flags };
+                    // A drawn line's points starting a segment across a region it
+                    // split lose 0x10; a line from objects keeps it (measured:
+                    // (1010, 195) to (1010, 220) 0xB2 and 0x430).
+                    let flags = if actor && !last && next.marks != Marks::FromObjects && next.split_faces.contains(&a.face_id(v.faces.0)) && next.split_faces.contains(&a.face_id(v.faces.1)) { flags & !0x10 } else { flags };
                     let flags = if (actor || next.actor.is_none()) && m.read.as_ref().is_some_and(|r| r.plain.contains(&own.wrapping_sub(1))) && !v.inserted { flags & !0x30 } else { flags };
                     let flags = if marked {
                         flags | if i == 0 { 0x80 } else { 0 } | if splits { 0x800 } else { 0 } | if v.inserted && on_feature_lines.contains(&v.node) { SHARED_NODE } else { 0 }
@@ -3114,13 +3163,14 @@ pub fn add_empty_lot_line(doc: &mut CadDocument, site: Handle, layer: Option<&st
 
 /// A site's alignments (their paths as pieces: start, end, bulge) and its
 /// parcels' outer rings (counterclockwise, not closed).
-pub(super) struct SiteGeometry {
+#[derive(Debug, Clone, PartialEq)]
+pub struct SiteGeometry {
     pub alignments: Vec<Vec<(Vector2, Vector2, f64)>>,
     pub faces: Vec<(Handle, Vec<Vector2>)>,
 }
 
 /// The geometry of `site` as its container arranges it.
-pub(super) fn site_geometry(doc: &mut CadDocument, site: Handle) -> Result<SiteGeometry, DxfError> {
+pub fn site_geometry(doc: &mut CadDocument, site: Handle) -> Result<SiteGeometry, DxfError> {
     let (_, members, parcels, _, _) = members_of(doc, site)?;
     let arrangement = arrangement_of(&members, 0)?;
     let alignments = members

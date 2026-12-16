@@ -377,8 +377,8 @@ mod tests {
         assert_eq!(lines.len(), 2, "the capture holds two corridor feature lines");
         for h in lines.clone() {
             let (layer, name, code, container, style, corridor, edge, carry) = {
-                let EntityType::Extended(x) = doc.get_entity(h).unwrap() else { unreachable!() };
-                let ExtendedEntityData::Arch(a) = &x.data else { unreachable!() };
+                let EntityType::Extended(x) = doc.get_entity(h).unwrap() else { panic!("expected EntityType::Extended") };
+                let ExtendedEntityData::Arch(a) = &x.data else { panic!("expected ExtendedEntityData::Arch") };
                 let strings = a.decode().strings;
                 let refs = a.typed_handles();
                 (
@@ -435,8 +435,8 @@ mod tests {
         let mut captured: Vec<(Handle, Handle, String)> = Vec::new();
         for h in captured_lines(&done) {
             let (name, code, style, container, edge, carry) = {
-                let EntityType::Extended(x) = done.get_entity(h).unwrap() else { unreachable!() };
-                let ExtendedEntityData::Arch(a) = &x.data else { unreachable!() };
+                let EntityType::Extended(x) = done.get_entity(h).unwrap() else { panic!("expected EntityType::Extended") };
+                let ExtendedEntityData::Arch(a) = &x.data else { panic!("expected ExtendedEntityData::Arch") };
                 let strings = a.decode().strings;
                 let refs = a.typed_handles();
                 (
@@ -503,8 +503,8 @@ mod tests {
         let done = crate::io::dwg::DwgReader::from_file(dir.join("L2_corridor_labels_done.dwg")).unwrap().read().unwrap();
         let mut items: Vec<(String, String, Handle, i32, CorridorFeatureLineCarry, CorridorFeatureLineSite)> = Vec::new();
         for h in captured_lines(&done) {
-            let EntityType::Extended(x) = done.get_entity(h).unwrap() else { unreachable!() };
-            let ExtendedEntityData::Arch(a) = &x.data else { unreachable!() };
+            let EntityType::Extended(x) = done.get_entity(h).unwrap() else { panic!("expected EntityType::Extended") };
+            let ExtendedEntityData::Arch(a) = &x.data else { panic!("expected ExtendedEntityData::Arch") };
             let strings = a.decode().strings;
             let refs = a.typed_handles();
             let carry = CorridorFeatureLineCarry::from_record(&done, h).expect("the captured line carries a tail");

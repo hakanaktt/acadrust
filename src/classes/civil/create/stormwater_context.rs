@@ -1429,7 +1429,7 @@ mod tests {
         for name in &entries {
             let h = match doc.objects.get(&dict) {
                 Some(ObjectType::Dictionary(d)) => d.get(name).unwrap(),
-                _ => unreachable!(),
+                _ => panic!("display dictionary missing"),
             };
             assert_bits(&payload_bits(&doc, h), CAPTURED_DISP_REP_POND, "S3 display representation");
             let refs: Vec<(u64, u8)> = match doc.objects.get(&h) {

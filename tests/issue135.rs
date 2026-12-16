@@ -71,7 +71,7 @@ fn r2010_geom_dependency_uses_the_text_stream_for_its_class_name() {
             data: AssociativeData::GeomDependency(value),
             ..
         }) => value.clone(),
-        _ => unreachable!(),
+        _ => panic!("expected a constraint group"),
     };
 
     let actual = read_geom_dependency(DwgWriter::write_to_vec(&source).unwrap());

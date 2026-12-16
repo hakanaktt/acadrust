@@ -20,6 +20,20 @@ use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::types::{DxfVersion, Handle, Vector2, Vector3};
 use acadrust::{CadDocument, DwgReader, DwgWriter};
 
+/// The codec builds no surfaces: the tests' engine (see `support/surface_engine.rs`).
+mod engine_support {
+    pub use acadrust::classes::civil::{GridNodes, MergeKeep, Overlay, SurfaceEngine, TinBoundaryType, TinCrossingElevation, TinDefinition, TinOperation, Triangulation};
+    pub use acadrust::types::{Vector2, Vector3};
+    pub mod engine {
+        use super::*;
+        include!("support/surface_engine.rs");
+    }
+}
+
+fn surface_engine() {
+    acadrust::classes::civil::set_surface_engine(&engine_support::engine::TEST_ENGINE);
+}
+
 fn v(x: f64, y: f64) -> Vector2 {
     Vector2::new(x, y)
 }
@@ -66,6 +80,7 @@ fn refs(data: &ArchEntityData) -> Vec<u64> {
 /// carry the style, line and source references and hold no points.
 #[test]
 fn unsampled_sections_survive_and_hold_no_points() {
+    surface_engine();
     let mut doc = doc();
     let al = add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(100.0, 0.0)], None).unwrap();
     let g = add_sample_line_group(&mut doc, al, "SLG-RT", None).unwrap();
@@ -132,6 +147,7 @@ fn unsampled_sections_survive_and_hold_no_points() {
 /// elevations -20..20 — and a group plot with one view per line (§3j).
 #[test]
 fn section_views_and_group_plots_survive() {
+    surface_engine();
     let mut doc = doc();
     let al = add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(100.0, 0.0)], None).unwrap();
     // A single-line group for the single view, a three-line group for
@@ -212,6 +228,7 @@ fn section_views_and_group_plots_survive() {
 /// the three `Location` vertices of each line sit 300 apart).
 #[test]
 fn a_sample_line_s_sides_carry_its_swath_widths() {
+    surface_engine();
     // A written line: left 25, right 15.
     let mut doc = CadDocument::new();
     doc.version = DxfVersion::AC1032;

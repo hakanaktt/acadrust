@@ -559,8 +559,9 @@ impl<'a> SatTokenizer<'a> {
             let raw = self.next_raw_token()?;
             let len: usize = raw.parse().unwrap_or(0);
             self.skip_whitespace();
-            if self.pos + len <= self.text.len() {
-                let s = &self.text[self.pos..self.pos + len];
+            // A count past the end, or ending inside a character, reads the
+            // rest of the record as below.
+            if let Some(s) = self.pos.checked_add(len).and_then(|end| self.text.get(self.pos..end)) {
                 self.pos += len;
                 return Some(SatToken::String(s.to_string()));
             }
@@ -731,8 +732,8 @@ fn read_counted_string(bytes: &[u8], pos: &mut usize) -> Option<String> {
     }
 
     // Read exactly `len` bytes
-    if *pos + len <= bytes.len() {
-        let s = std::str::from_utf8(&bytes[*pos..*pos + len]).ok()?;
+    if let Some(chunk) = pos.checked_add(len).and_then(|end| bytes.get(*pos..end)) {
+        let s = std::str::from_utf8(chunk).ok()?;
         *pos += len;
         Some(s.to_string())
     } else {
@@ -773,8 +774,8 @@ fn read_legacy_string(bytes: &[u8], pos: &mut usize) -> Option<String> {
     }
 
     // Read exactly `len` bytes
-    if *pos + len <= bytes.len() {
-        let s = std::str::from_utf8(&bytes[*pos..*pos + len]).ok()?;
+    if let Some(chunk) = pos.checked_add(len).and_then(|end| bytes.get(*pos..end)) {
+        let s = std::str::from_utf8(chunk).ok()?;
         *pos += len;
         Some(s.to_string())
     } else {
@@ -1151,5 +1152,48 @@ mod tests {
             planes.len(),
             splines.len()
         );
+    }
+
+    fn v700(product_line: &str, body_record: &str) -> String {
+        format!(
+            "700 0 1 0\n{product_line}\n1e-06 9.9999999999999995e-07\n\
+             -0 asmheader $-1 -1 @12 700 7 0 0 @5 ACIS @3 7.0 @24 Thu Jan 01 00:00:00 2023 #\n\
+             {body_record}\nEnd-of-ACIS-data\n"
+        )
+    }
+
+    const V700_PRODUCT: &str = "@8 acadrust @8 ACIS 7.0 @24 Thu Jan 01 00:00:00 2023";
+
+    #[test]
+    fn a_counted_string_cut_inside_a_character_is_read() {
+        // `@1` ends inside the two bytes of `é`.
+        let doc = SatDocument::parse(&v700(V700_PRODUCT, "-1 body $-1 $-1 $-1 $-1 @1 é #")).unwrap();
+        assert_eq!(doc.records.len(), 2);
+        assert_eq!(doc.records[1].entity_type, "body");
+    }
+
+    #[test]
+    fn a_counted_string_longer_than_memory_is_read() {
+        let doc = SatDocument::parse(&v700(V700_PRODUCT, "-1 body $-1 $-1 $-1 $-1 @18446744073709551615 x #")).unwrap();
+        assert_eq!(doc.records.len(), 2);
+        assert_eq!(doc.records[1].entity_type, "body");
+    }
+
+    #[test]
+    fn a_product_string_longer_than_memory_is_read() {
+        let product = "@18446744073709551615 acadrust @8 ACIS 7.0 @24 Thu Jan 01 00:00:00 2023";
+        let doc = SatDocument::parse(&v700(product, "-1 body $-1 $-1 $-1 $-1 #")).unwrap();
+        assert_eq!(doc.records.len(), 2);
+    }
+
+    #[test]
+    fn a_legacy_product_string_longer_than_memory_is_read() {
+        let sat = "400 0 1 0\n\
+            18446744073709551615 Spatial ACIS Modeler 7 ACIS 4.0 24 Thu Jan 01 00:00:00 2023\n\
+            1e-06 9.9999999999999995e-07\n\
+            body $-1 $-1 $-1 $-1 #\n\
+            End-of-ACIS-data\n";
+        let doc = SatDocument::parse(sat).unwrap();
+        assert_eq!(doc.records.len(), 1);
     }
 }

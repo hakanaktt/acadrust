@@ -1,12 +1,14 @@
 //! The pipe network's label entities, read by their fields.
 //!
-//! Four classes share the one label-record grammar (see
+//! Five classes share the one label-record grammar (see
 //! [`super::labels::LabelGroupRecord`]) over the part each marks: a pipe
 //! plan label (`AECC_PIPE_LABEL`, the application's `AeccDbPipeLabel`),
 //! a structure plan label (`AECC_STRUCTURE_LABEL`,
 //! `AeccDbStructureLabel`), a pipe profile label
-//! (`AECC_PIPE_PROFILE_LABEL`, `AeccDbPipeProfileLabel`) and a spanning
-//! pipe label (`AECC_SPANNING_PIPE_LABEL`, `AeccDbSpanningPipeLabel`).
+//! (`AECC_PIPE_PROFILE_LABEL`, `AeccDbPipeProfileLabel`), a structure
+//! profile label (`AECC_STRUCTURE_PROFILE_LABEL`,
+//! `AeccDbStructureProfileLabel`) and a spanning pipe label
+//! (`AECC_SPANNING_PIPE_LABEL`, `AeccDbSpanningPipeLabel`).
 //! Each stores exactly one label naming its part and the standard
 //! settings with one reference key (the label set's):
 //!
@@ -25,17 +27,39 @@
 //! and the anchor as a fraction of the part's length (`0x02001026`,
 //! `0.5` the part's middle); a pipe profile label adds the profile
 //! view's edge flag (`0x1A001063`) and drags its one label (one
-//! override block); a structure plan label sits on its structure, so
-//! it carries the structure-relative anchor point (`0x09001055`, the
-//! origin) and the fraction key at `0.0` — no item id key (the
-//! structure is the entity's reference). The part or parts the label
-//! marks, its label style and — a profile label — its profile view are
-//! the entity's references (the handle stream), not stored fields.
+//! override block). The structure-shaped classes carry no item id key
+//! — the part is the entity's reference only: a structure plan label
+//! sits on its structure, so it carries the structure-relative anchor
+//! point (`0x09001055`, the origin) and the fraction key at `0.0`;
+//! a structure profile label (typed from the application's own
+//! created record, the `appcheck3` stage's `1B77`) carries the
+//! structure-relative anchor point beside the profile view's edge
+//! flag and the fraction key at `0.0`, under the structure-shaped
+//! header word (`0x00FFFFFF`) and the view flag's node head with its
+//! low bit set (`(0, 1, 0x7001)`), and drags its one label. The part
+//! or parts the label marks, its label style and — a profile label —
+//! its profile view are the entity's references (the handle stream),
+//! not stored fields.
+//!
+//! The label node's ids list (the `BL k, k x BL` of the keys the
+//! label carries) has two recorded forms over the pipe-shaped
+//! classes: the corpus's records list the anchor's id alone (a pipe
+//! profile label's beside the view flag's); the application's own
+//! created pipe-shaped records — a `PipeLabel.Create`/`PipeProfile
+//! Label.Create`/`SpanningPipeLabel.Create` save's records — list the
+//! part-item id's `0x0D00B038` beside it, directly after the anchor's
+//! id. The structure-shaped records never list it (the created
+//! structure plan and structure profile labels keep the corpus's
+//! forms). The read field [`NetworkPartLabel::item_id_listed`] carries
+//! which form a record stores, so a record rebuilt from its typed
+//! fields writes the ids list back as it was read.
 //!
 //! The corpus's records (the D013 tutorial drawings' Pipe Networks-3B
 //! and -3C: 22 pipe, 24 structure, 4 pipe profile and 2 spanning pipe
-//! labels) all store these forms; the reader refuses a record that
-//! stores any other.
+//! labels) all store the corpus forms; the reader also reads the
+//! application's created forms (the `appcheck3` pipelabels stages'
+//! records, `NETLABEL_CAP_DIR`) and refuses a record that stores any
+//! other.
 
 use super::alignment::KeyValue;
 use super::labels::{self, LabelOverride};
@@ -58,6 +82,11 @@ const STRUCTURE_ANCHOR: u32 = 0x0900_1055;
 /// every corpus record).
 const VIEW_FLAG: u32 = 0x1A00_1063;
 
+/// A label node's head (the 2 bits, the RC, the flag BL) with the ids
+/// list's two recorded forms: the class's own list, and the listed one
+/// where a class carries it (see the module docs).
+type NodeForm = ((u8, u8, u32), &'static [u32], Option<&'static [u32]>);
+
 /// Which network label class a record stores; the classes' typed key
 /// sets and node heads differ (see the module docs).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +98,8 @@ pub enum NetworkLabelKind {
     Structure,
     /// `AECC_PIPE_PROFILE_LABEL` / `AeccDbPipeProfileLabel`.
     PipeProfile,
+    /// `AECC_STRUCTURE_PROFILE_LABEL` / `AeccDbStructureProfileLabel`.
+    StructureProfile,
     /// `AECC_SPANNING_PIPE_LABEL` / `AeccDbSpanningPipeLabel`.
     SpanningPipe,
 }
@@ -81,6 +112,7 @@ impl NetworkLabelKind {
             "AECC_PIPE_LABEL" => Self::Pipe,
             "AECC_STRUCTURE_LABEL" => Self::Structure,
             "AECC_PIPE_PROFILE_LABEL" => Self::PipeProfile,
+            "AECC_STRUCTURE_PROFILE_LABEL" => Self::StructureProfile,
             "AECC_SPANNING_PIPE_LABEL" => Self::SpanningPipe,
             _ => return None,
         })
@@ -99,19 +131,28 @@ pub struct NetworkPartLabel {
     /// reference application's constant for the class's part property,
     /// the same in every record). The part the label marks is the
     /// entity's reference, not this value. `None` where the record
-    /// stores no such key (a structure label names its structure in
-    /// the handle stream only).
+    /// stores no such key (a structure-shaped label — the structure
+    /// plan and structure profile labels — names its part in the
+    /// handle stream only).
     pub item_id: Option<i32>,
+    /// Whether the label node's ids list names the part-item id key
+    /// (`0x0D00B038`) — the application's created pipe-shaped records
+    /// do (the id sits directly after the anchor's id in the list; see
+    /// the module docs), the corpus's and the structure-shaped records
+    /// do not. A record rebuilt from its typed fields writes the ids
+    /// list back as it was read.
+    pub item_id_listed: bool,
     /// The label's anchor as a fraction of the part's length (key
     /// `0x02001026`; `0.5` — the part's middle — in every pipe plan
     /// and spanning pipe record, the pipe profile labels' anchor along
-    /// the profiled pipe, `0.0` in the structure records).
+    /// the profiled pipe, `0.0` in the structure-shaped records).
     pub anchor_ratio: f64,
-    /// A structure label's anchor point relative to its structure (key
-    /// `0x09001055`; the origin in every corpus record).
+    /// A structure-shaped label's anchor point relative to its
+    /// structure (key `0x09001055`; the origin in every recorded
+    /// form).
     pub structure_anchor: Option<[f64; 3]>,
-    /// A pipe profile label's profile-view edge flag (key
-    /// `0x1A001063`; `0` in every corpus record).
+    /// A profile label's profile-view edge flag (key `0x1A001063`;
+    /// `0` in every recorded form).
     pub view_flag: Option<u8>,
     /// The label's override blocks (a dragged or flipped label's state;
     /// the corpus's pipe profile labels carry one each, the other
@@ -160,26 +201,50 @@ fn of_record(kind: NetworkLabelKind, record: &labels::LabelGroupRecord) -> Optio
     // The shared header's recorded forms: the plain class tag and the
     // 3 trailing bits 0b010, not closed early; the long between the
     // 0x04BE0000 word and the trailing bits is the pipe-shaped
-    // classes' `0x0800B174`, the structure labels' `0x00FFFFFF`.
+    // classes' `0x0800B174`, the structure-shaped classes'
+    // `0x00FFFFFF` (the structure plan and structure profile labels).
     if record.tag != 0b01_0010
         || record.tag_bits.is_some()
         || record.bits != 0b010
         || record.close
-        || record.word != match kind {
-            NetworkLabelKind::Structure => 0x00FF_FFFF,
-            _ => 0x0800_B174,
-        }
+        || record.word
+            != match kind {
+                NetworkLabelKind::Structure | NetworkLabelKind::StructureProfile => 0x00FF_FFFF,
+                _ => 0x0800_B174,
+            }
     {
         return None;
     }
-    // The node head and the id list the class's records carry.
+    // The node head and the id list the class's records carry. The
+    // ids list's recorded forms: the class's own ids, and — where the
+    // application's created records carry a second form — the part-item
+    // id's `0x0D00B038` listed directly after the anchor ratio's id
+    // (`item_id_listed`; the created pipe-shaped records). The
+    // structure-shaped classes' records never list it.
     let node = &record.labels[0].node;
-    let (node_head, ids) = match kind {
-        NetworkLabelKind::Pipe | NetworkLabelKind::SpanningPipe => ((0, 1, 0x5000), vec![ANCHOR_RATIO]),
-        NetworkLabelKind::Structure => ((0, 1, 0x6000), vec![ANCHOR_RATIO, STRUCTURE_ANCHOR]),
-        NetworkLabelKind::PipeProfile => ((0, 1, 0x7000), vec![ANCHOR_RATIO, VIEW_FLAG]),
+    let (node_head, ids, listed_ids): NodeForm = match kind {
+        NetworkLabelKind::Pipe | NetworkLabelKind::SpanningPipe => {
+            ((0, 1, 0x5000), &[ANCHOR_RATIO], Some(&[ANCHOR_RATIO, PART_ID]))
+        }
+        NetworkLabelKind::Structure => ((0, 1, 0x6000), &[ANCHOR_RATIO, STRUCTURE_ANCHOR], None),
+        NetworkLabelKind::PipeProfile => (
+            (0, 1, 0x7000),
+            &[ANCHOR_RATIO, VIEW_FLAG],
+            Some(&[ANCHOR_RATIO, PART_ID, VIEW_FLAG]),
+        ),
+        // Typed from the application's own created record (the
+        // `appcheck3` stage's 1B77): the structure anchor beside the
+        // profile view's flag, under the structure-shaped header and
+        // the flag head with its low bit set. The ids list has one
+        // recorded form (the class's own; nothing listed).
+        NetworkLabelKind::StructureProfile => (
+            (0, 1, 0x7001),
+            &[ANCHOR_RATIO, STRUCTURE_ANCHOR, VIEW_FLAG],
+            None,
+        ),
     };
-    if node.head != node_head || node.ids != ids || !node.nested.is_empty() {
+    let item_id_listed = listed_ids.is_some_and(|known| node.ids == known);
+    if node.head != node_head || (node.ids != ids && !item_id_listed) || !node.nested.is_empty() {
         return None;
     }
     // The class's keys, in stored order, with their value types.
@@ -212,6 +277,15 @@ fn of_record(kind: NetworkLabelKind, record: &labels::LabelGroupRecord) -> Optio
                 return None;
             }
         }
+        // The structure profile label carries no part-item id key (the
+        // created record's keys are the view flag, the structure
+        // anchor and the anchor ratio alone) — the part is the
+        // entity's reference only.
+        NetworkLabelKind::StructureProfile => {
+            if item_id.is_some() || structure_anchor.is_none() || view_flag.is_none() {
+                return None;
+            }
+        }
     }
     let [key] = record.settings.keys.as_slice() else { return None };
     if key.0 >> 24 != 0x0F || !matches!(key.1, KeyValue::None) {
@@ -220,6 +294,7 @@ fn of_record(kind: NetworkLabelKind, record: &labels::LabelGroupRecord) -> Optio
     Some(NetworkPartLabel {
         kind,
         item_id,
+        item_id_listed,
         anchor_ratio: anchor_ratio?,
         structure_anchor,
         view_flag,
@@ -234,7 +309,7 @@ fn of_record(kind: NetworkLabelKind, record: &labels::LabelGroupRecord) -> Optio
     })
 }
 
-/// The shared record form of the four network label classes, by its
+/// The shared record form of the five network label classes, by its
 /// fields (see the module docs for the per-class key sets); `None` for
 /// a form the recorded grammar does not map (see [`of_record`]).
 pub(super) fn group(kind: NetworkLabelKind, data: &[u8], start: usize, end: usize) -> Option<NetworkPartLabel> {
@@ -280,6 +355,7 @@ mod tests {
                 _ => 0x0800_B174,
             },
             bits: 0b010,
+            form_byte: None,
             class_word: 0x1002_5F04,
             labels: vec![LabelGroupLabel {
                 node: LabelNode { keys, head, ids, nested: Vec::new() },

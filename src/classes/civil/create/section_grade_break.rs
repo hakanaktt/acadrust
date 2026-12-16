@@ -11,7 +11,7 @@
 //!
 //! ```text
 //! references: soft 0, soft 0, the section (soft), the label style
-//!   (hard), the section view (hard)
+//!   (hard), the section view (soft)
 //! texts: the class text, four empty texts
 //! ```
 //!
@@ -98,7 +98,11 @@ pub fn add_section_grade_break_label_group(
         soft_pointer(0),
         soft_pointer(section.value()),
         hard_pointer(style.value()),
-        hard_pointer(view.value()),
+        // The view rides soft: every captured record of this class
+        // carries the view's slot as a soft pointer (the userclicks5
+        // svgrade stages' 55 label-less records; the pre-capture writer's
+        // hard slot was never capture-proven).
+        soft_pointer(view.value()),
     ];
     let strings = vec![
         "AeccImpSectionGradeBreakLabeling".to_string(),
@@ -167,7 +171,7 @@ fn header(
 }
 
 /// The dxf name of the entity at `handle`, when it is an Arch entity.
-fn arch_of(doc: &CadDocument, handle: Handle) -> Option<String> {
+pub(super) fn arch_of(doc: &CadDocument, handle: Handle) -> Option<String> {
     match doc.get_entity(handle) {
         Some(crate::entities::EntityType::Extended(e)) => match &e.data {
             crate::entities::ExtendedEntityData::Arch(a) => Some(a.dxf_name.clone()),
@@ -251,9 +255,9 @@ mod tests {
         let h = add_section_grade_break_label_group(&mut doc, view, section, style, None, &group).unwrap();
         assert_eq!(entity(&doc, h).dxf_name, "AECC_SECTION_GRADEBREAK_LABEL_GROUP");
         // The references: soft 0, soft 0, the section (soft), the style
-        // (hard), the view (hard).
+        // (hard), the view (soft — the svgrade captures' form).
         let refs: Vec<(u64, u8)> = entity(&doc, h).typed_handles().iter().map(|r| (r.0, r.1)).collect();
-        assert_eq!(refs, vec![(0, 4), (0, 4), (section.value(), 4), (style.value(), 5), (view.value(), 5)]);
+        assert_eq!(refs, vec![(0, 4), (0, 4), (section.value(), 4), (style.value(), 5), (view.value(), 4)]);
         // The class text, then four empty texts.
         assert_eq!(entity(&doc, h).decode().strings[0], "AeccImpSectionGradeBreakLabeling");
         // It survives a file round trip and reads back by its fields.

@@ -41,7 +41,7 @@ fn source_document(version: DxfVersion) -> CadDocument {
     document.add_layout("Layout3").unwrap();
     let empty = document.add_layout("Empty").unwrap();
     let ObjectType::Layout(layout) = document.objects.get_mut(&empty).unwrap() else {
-        unreachable!();
+        panic!("expected ObjectType::Layout");
     };
     let viewport = layout.viewport;
     let owner = layout.block_record;

@@ -199,7 +199,7 @@ fn name_by_handle(document: &CadDocument, table: &str, handle: Handle) -> Option
         "DIMSTYLE" => find(document.dim_styles.iter(), handle),
         "BLOCK_RECORD" => find(document.block_records.iter(), handle),
         "APPID" => find(document.app_ids.iter(), handle),
-        _ => unreachable!("{table}"),
+        _ => panic!("unknown table {table}"),
     }
 }
 

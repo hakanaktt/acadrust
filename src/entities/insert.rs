@@ -1051,7 +1051,7 @@ mod tests {
             assert_eq!(actual.default_value, "Default");
         }
         let EntityType::AttributeDefinition(unchanged) = &input[0] else {
-            unreachable!()
+            panic!("expected EntityType::AttributeDefinition")
         };
         assert_eq!(unchanged.insertion_point, definition.insertion_point);
         assert_eq!(unchanged.height, definition.height);

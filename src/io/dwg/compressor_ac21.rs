@@ -262,6 +262,7 @@ fn build_inverse_permutation(n: usize) -> [u8; 32] {
             assign_8(&mut forward, 2, 21);
             assign_2(&mut forward, 0, 29);
         }
+        #[expect(clippy::unreachable, reason = "the loop above leaves fewer than 32 bytes")]
         _ => unreachable!(),
     }
 
@@ -893,6 +894,7 @@ impl<'a> Ac21Compressor<'a> {
 
                 let lit_len = pos - literal_start;
 
+                #[expect(clippy::unreachable, reason = "the loop above leaves at least 8 literal bytes before the end")]
                 if lit_len >= 8 {
                     self.emit_long_literal_run(literal_start, lit_len);
                     last_was_match = false;

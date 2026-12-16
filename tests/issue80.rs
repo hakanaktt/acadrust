@@ -266,7 +266,7 @@ fn assert_plot_view_reference_types(standalone: bool) {
             } else {
                 let handle = doc.add_layout("Plan EXE - Sheet A").unwrap();
                 let ObjectType::Layout(layout) = doc.objects.get_mut(&handle).unwrap() else {
-                    unreachable!()
+                    panic!("expected ObjectType::Layout")
                 };
                 layout.plot_view_handle = supplied_handle;
                 layout.plot_view_name = supplied_name.to_string();
@@ -296,7 +296,7 @@ fn assert_plot_view_reference_types(standalone: bool) {
             }
             if !standalone {
                 let ObjectType::Layout(layout) = &doc.objects[&handle] else {
-                    unreachable!()
+                    panic!("expected ObjectType::Layout")
                 };
                 assert_eq!(
                     record.read_typed_handle(),

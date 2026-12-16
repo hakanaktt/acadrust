@@ -292,6 +292,8 @@ entity to select it.
 
 - [API documentation](https://docs.rs/acadrust)
 - [Arch API](src/classes/arch/API.md)
+- [Blocks and dynamic blocks](docs/dynamic-blocks.md)
+- [Read statistics and failsafe diagnostics](docs/reading-diagnostics.md)
 - [Paper-space viewport example](examples/viewport_layouts.rs)
 
 ## Development

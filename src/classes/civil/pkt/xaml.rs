@@ -507,14 +507,14 @@ fn assignment_element(a: &PktAssignment, variable: bool) -> Element {
 fn read_member(p: &Element) -> Result<Option<(String, PktDirection, String, Vec<PktAttribute>)>, DxfError> {
     let name = req(p, "Name")?.to_string();
     let ty = req(p, "Type")?;
-    let open = ty.find('(').ok_or_else(|| err("argument type"))?;
-    let direction = match &ty[..open] {
+    let (direction, type_name) = ty.split_once('(').ok_or_else(|| err("argument type"))?;
+    let direction = match direction {
         "InArgument" => PktDirection::In,
         "OutArgument" => PktDirection::Out,
         "InOutArgument" => PktDirection::InOut,
         d => return Err(err(format!("argument direction {d}"))),
     };
-    let type_name = ty[open + 1..ty.len() - 1].to_string();
+    let type_name = type_name.strip_suffix(')').ok_or_else(|| err("argument type"))?.to_string();
     if direction == PktDirection::InOut {
         if RUN_ARGUMENTS.iter().any(|r| r.0 == name && type_name == format!("asw:{}", r.1)) {
             return Ok(None);
@@ -691,4 +691,20 @@ pub(super) fn write(pkg: &PktPackage) -> Result<String, DxfError> {
     let mut out = String::from("\u{feff}");
     super::xml::write(&root, 0, true, &mut out);
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn member_type(ty: &str) -> Result<Option<(String, PktDirection, String, Vec<PktAttribute>)>, DxfError> {
+        read_member(&Element::new("x:Property").attr("Name", "Width").attr("Type", ty))
+    }
+
+    #[test]
+    fn an_argument_type_without_its_closing_parenthesis_is_an_error() {
+        member_type("InArgument(").unwrap_err();
+        // `é` takes the last two bytes: dropping one byte would cut it.
+        member_type("InArgument(x:Stringé").unwrap_err();
+    }
 }

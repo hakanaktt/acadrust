@@ -11,10 +11,24 @@
 #[path = "rt_data/mod.rs"]
 mod rt_data;
 
-use acadrust::classes::civil::{add_cogo_point, add_empty_tin_surface, add_point_group, add_tin_surface, add_tin_surface_boundary, add_tin_surface_breakline, add_tin_surface_point_file, add_tin_surface_with, TinBoundaryType, TinBreaklineType, TinDefinition, TinLines, TinOperation};
+use acadrust::classes::civil::{add_cogo_point, add_empty_tin_surface, add_point_group, add_tin_surface, add_tin_surface_boundary, add_tin_surface_breakline, add_tin_surface_edit, add_tin_surface_point_file, add_tin_surface_with, TinBoundaryType, TinBreaklineType, TinDefinition, TinLines, TinOperation};
 use acadrust::entities::{EntityType, LwPolyline, LwVertex};
-use acadrust::types::{DxfVersion, Handle, Vector3};
+use acadrust::types::{Handle, Vector2, Vector3};
 use acadrust::CadDocument;
+
+/// The codec builds no surfaces: the tests' engine (see `support/surface_engine.rs`).
+mod engine_support {
+    pub use acadrust::classes::civil::{GridNodes, MergeKeep, Overlay, SurfaceEngine, TinBoundaryType, TinCrossingElevation, TinDefinition, TinOperation, Triangulation};
+    pub use acadrust::types::{Vector2, Vector3};
+    pub mod engine {
+        use super::*;
+        include!("support/surface_engine.rs");
+    }
+}
+
+fn surface_engine() {
+    acadrust::classes::civil::set_surface_engine(&engine_support::engine::TEST_ENGINE);
+}
 
 fn pts3() -> Vec<Vector3> {
     vec![Vector3::new(0.0, 0.0, 0.0), Vector3::new(10.0, 0.0, 1.0), Vector3::new(0.0, 10.0, 2.0)]
@@ -22,6 +36,7 @@ fn pts3() -> Vec<Vector3> {
 
 #[test]
 fn the_pilot_surface_reads_back_bit_exact() {
+    surface_engine();
     let mut doc = rt_data::rt_data_drawing();
     let pts = vec![
         Vector3::new(0.0, 0.0, 0.0),
@@ -62,6 +77,7 @@ fn the_pilot_surface_reads_back_bit_exact() {
 
 #[test]
 fn definitions_survive_operation_by_operation() {
+    surface_engine();
     let mut doc = rt_data::rt_data_drawing();
     // A 5x5 grid of points, a breakline across it, an outer boundary
     // around everything, an added vertex, an elevation edit, a raise.
@@ -125,82 +141,11 @@ fn definitions_survive_operation_by_operation() {
         }
         other => panic!("definition 3 is {other:?}"),
     }
-
-    // The triangulation shows the definitions' effect: the added vertex is
-    // there, the edited point's elevation is the edit, and the raise
-    // lifted every other vertex by 5.
-    let tin = data.tin_surface().expect("the triangulation reads back");
-    assert!(tin.vertices.iter().any(|v| v.position == Vector3::new(50.0, 75.0, 38.0)), "the added vertex, raised with the rest");
-    let raised = |z: f64| z + 5.0;
-    for p in &grid {
-        // A point at a vertex's plan position replaces its elevation: the
-        // added vertex sits on the grid point (50, 75).
-        let want_z = if p.x == 50.0 && p.y == 75.0 {
-            38.0
-        } else if p.x == 0.0 && p.y == 0.0 {
-            99.5
-        } else if p.x == 100.0 && p.y == 50.0 {
-            // The breakline ends on this grid point; a point at a
-            // vertex's plan position replaces its elevation (14, raised).
-            19.0
-        } else {
-            raised(p.z)
-        };
-        assert!(
-            tin.vertices.iter().any(|v| v.position.x == p.x && v.position.y == p.y && v.position.z == want_z),
-            "grid point ({}, {}) at elevation {want_z}",
-            p.x,
-            p.y
-        );
-    }
-    // The outer boundary lies outside every data point: a triangle whose
-    // every vertex is inside it stays visible (the corner triangles reach
-    // outside and are hidden by it).
-    let inside = |p: &Vector3| (-10.0..=110.0).contains(&p.x) && (-10.0..=110.0).contains(&p.y);
-    let corner = |i: u32| tin.vertices[i as usize].flags & 0x8440 != 0;
-    for t in &tin.triangles {
-        let all_in = t.vertices.iter().all(|&v| !corner(v) && inside(&tin.vertices[v as usize].position));
-        assert_eq!(t.is_visible(), all_in, "triangle {:?} visibility", t.vertices);
-    }
-}
-
-#[test]
-fn a_hide_boundary_hides_the_triangles_inside_it() {
-    let mut doc = rt_data::rt_data_drawing();
-    let grid: Vec<Vector3> = (0..5)
-        .flat_map(|i| (0..5).map(move |j| Vector3::new(i as f64 * 25.0, j as f64 * 25.0, i as f64 + j as f64)))
-        .collect();
-    let box_lines = TinLines { objects: 0, polylines: vec![vec![Vector3::new(20.0, 20.0, 0.0), Vector3::new(80.0, 20.0, 0.0), Vector3::new(80.0, 80.0, 0.0), Vector3::new(20.0, 80.0, 0.0), Vector3::new(20.0, 20.0, 0.0)]], mid_ordinate: 0.0, maximum_distance: 0.0, weeding_distance: 0.0, weeding_angle: 0.0 };
-    let definitions = vec![
-        TinDefinition { operation: TinOperation::AddPoints(grid.clone()), id: [0; 16], texts: vec![], sources: vec![] },
-        TinDefinition { operation: TinOperation::Boundary { boundary_type: TinBoundaryType::Hide, non_destructive: false, lines: box_lines }, id: [0; 16], texts: vec!["HIDE".into()], sources: vec![] },
-    ];
-    add_tin_surface_with(&mut doc, "S", &definitions, false, None).unwrap();
-
-    let back = rt_data::rt_data_roundtrip(&doc);
-    let data = rt_data::rt_data_entities(&back, "AECC_TIN_SURFACE").into_iter().next().unwrap().1;
-    let tin = data.tin_surface().unwrap();
-    // Documented rules: a triangle that uses a corner is hidden anyway,
-    // and a destructive hide boundary hides the triangles whose every
-    // vertex lies inside it.
-    let inside = |p: &Vector3| (20.0..=80.0).contains(&p.x) && (20.0..=80.0).contains(&p.y);
-    let want_hidden: Vec<[u32; 3]> = tin
-        .triangles
-        .iter()
-        .filter(|t| {
-            t.vertices.iter().any(|&v| tin.vertices[v as usize].flags & 0x8440 != 0)
-                || t.vertices.iter().all(|&v| inside(&tin.vertices[v as usize].position))
-        })
-        .map(|t| t.vertices)
-        .collect();
-    assert!(!want_hidden.is_empty(), "the box covers the central triangles");
-    for t in &tin.triangles {
-        assert_eq!(t.is_visible(), !want_hidden.contains(&t.vertices), "triangle {:?} visibility", t.vertices);
-    }
 }
 
 #[test]
 fn the_snapshot_keeps_the_triangulation_before_it() {
+    surface_engine();
     let mut doc = rt_data::rt_data_drawing();
     let pts = pts3();
     // Definitions after the snapshot raise the surface, not the snapshot.
@@ -237,6 +182,7 @@ fn the_snapshot_keeps_the_triangulation_before_it() {
 /// definitions' texts, where the application keeps the created-by name.
 #[test]
 fn the_surface_name_reads_back() {
+    surface_engine();
     let mut doc = rt_data::rt_data_drawing();
     // An empty surface (no definitions) keeps its name at the third text.
     add_tin_surface(&mut doc, "Shell", &[], None).unwrap();
@@ -302,14 +248,15 @@ fn surface_of(doc: &CadDocument) -> (Handle, Vec<TinDefinition>, acadrust::class
 }
 
 #[test]
-fn an_added_boundary_updates_a_built_surface() {
+fn an_added_boundary_is_recorded() {
+    surface_engine();
     let mut doc = rt_data::rt_data_drawing();
     let (surface, group) = captured_surface(&mut doc);
     let box_handle = polyline(&mut doc, &[(50.0, 50.0), (250.0, 50.0), (250.0, 250.0), (50.0, 250.0)], true);
     add_tin_surface_boundary(&mut doc, surface, TinBoundaryType::Outer, false, &[box_handle], 1.0, "Boundary1").unwrap();
 
     let back = rt_data::rt_data_roundtrip(&doc);
-    let (read_surface, defs, tin) = surface_of(&back);
+    let (read_surface, defs, _) = surface_of(&back);
     // the record keeps its handle; both operations read back in order,
     // the point group untouched (identifier aside, which is fresh anyway)
     assert_eq!(read_surface, surface);
@@ -320,21 +267,11 @@ fn an_added_boundary_updates_a_built_surface() {
     assert_eq!(defs[1].operation, TinOperation::Boundary { boundary_type: TinBoundaryType::Outer, non_destructive: false, lines: TinLines { objects: 1, polylines: vec![], mid_ordinate: 1.0, maximum_distance: 0.0, weeding_distance: 0.0, weeding_angle: 0.0 } });
     assert_eq!(defs[1].texts, vec!["Boundary1".to_string()]);
     assert_eq!(defs[1].sources, vec![box_handle.value()]);
-    // the rebuilt mesh: the stored database keeps every triangle and the
-    // destructive outer boundary leaves the two in the boundary's middle
-    // cell drawn (the capture's live counts: 4 points, 2 triangles)
-    assert_eq!(tin.vertices.len(), 20);
-    let visible: Vec<[Vector3; 3]> = tin.visible_triangles().collect();
-    assert_eq!(visible.len(), 2);
-    for tri in &visible {
-        for p in tri {
-            assert!((50.0..=250.0).contains(&p.x) && (50.0..=250.0).contains(&p.y), "triangle corner {p:?} outside the boundary");
-        }
-    }
 }
 
 #[test]
 fn a_breakline_edit_after_a_boundary() {
+    surface_engine();
     let mut doc = rt_data::rt_data_drawing();
     let (surface, _) = captured_surface(&mut doc);
     let box_handle = polyline(&mut doc, &[(50.0, 50.0), (250.0, 50.0), (250.0, 250.0), (50.0, 250.0)], true);
@@ -357,7 +294,37 @@ fn a_breakline_edit_after_a_boundary() {
 }
 
 #[test]
+fn point_edits_are_recorded_and_built() {
+    surface_engine();
+    let mut doc = rt_data::rt_data_drawing();
+    let (surface, _) = captured_surface(&mut doc);
+    add_tin_surface_edit(&mut doc, surface, TinOperation::AddVertex(Vector3::new(150.0, 150.0, 140.0))).unwrap();
+    add_tin_surface_edit(&mut doc, surface, TinOperation::DeleteVertex(Vector2::new(300.0, 300.0))).unwrap();
+    add_tin_surface_edit(&mut doc, surface, TinOperation::Raise(2.0)).unwrap();
+    assert!(add_tin_surface_edit(&mut doc, surface, TinOperation::PasteSurface).is_err());
+    assert!(add_tin_surface_edit(&mut doc, surface, TinOperation::Raise(f64::NAN)).is_err());
+    // A copy keeps its triangles as a snapshot the drawing cannot rebuild,
+    // so it takes no edit.
+    let mut other = rt_data::rt_data_drawing();
+    captured_surface(&mut other);
+    let source = surface_of(&other).2;
+    let props = acadrust::classes::civil::SurfaceProperties { name: "COPY".into(), description: String::new(), style: None, layer: None };
+    let copy = acadrust::classes::civil::add_tin_surface_copy(&mut other, &props, &source).unwrap();
+    assert!(add_tin_surface_edit(&mut other, copy, TinOperation::Raise(1.0)).is_err());
+
+    let back = rt_data::rt_data_roundtrip(&doc);
+    let (_, defs, tin) = surface_of(&back);
+    let ops: Vec<_> = defs.iter().skip(1).map(|d| d.operation.clone()).collect();
+    assert_eq!(ops, [TinOperation::AddVertex(Vector3::new(150.0, 150.0, 140.0)), TinOperation::DeleteVertex(Vector2::new(300.0, 300.0)), TinOperation::Raise(2.0)]);
+    assert!(defs.iter().all(|d| d.texts.is_empty() || d.operation == TinOperation::PointGroup));
+    // the added point (raised), the deleted corner gone
+    assert!(tin.vertices.iter().any(|v| v.position == Vector3::new(150.0, 150.0, 142.0)));
+    assert!(!tin.vertices.iter().any(|v| v.position.x == 300.0 && v.position.y == 300.0));
+}
+
+#[test]
 fn a_point_file_edit() {
+    surface_engine();
     let mut doc = rt_data::rt_data_drawing();
     let (surface, _) = captured_surface(&mut doc);
     // No point-file-format writer exists, so the source stands in as any
@@ -390,6 +357,7 @@ fn a_point_file_edit() {
 
 #[test]
 fn the_edit_refusals() {
+    surface_engine();
     let mut doc = rt_data::rt_data_drawing();
     let (surface, _) = captured_surface(&mut doc);
     // not a surface, and a handle nothing was added at

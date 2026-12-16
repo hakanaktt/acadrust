@@ -675,6 +675,7 @@ pub(crate) fn transform_dimension(e: &mut Dimension, transform: &Transform) {
             d.override_center = transform.apply(d.override_center);
             d.jog_point = transform.apply(d.jog_point);
         }
+        #[expect(clippy::unreachable, reason = "ordinate dimensions return early above")]
         Dimension::Ordinate(_) => unreachable!(),
     }
     e.base_mut().actual_measurement = e.stored_measurement();
@@ -1716,7 +1717,7 @@ mod tests {
         );
 
         let Dimension::Linear(linear) = dimension else {
-            unreachable!()
+            panic!("expected Dimension::Linear")
         };
         assert_vector_near(linear.second_point, Vector3::new(0.0, 0.0, -10.0));
         assert_vector_near(linear.base.normal, Vector3::UNIT_X);
@@ -1736,7 +1737,7 @@ mod tests {
             &Transform::from_rotation(Vector3::UNIT_Z, std::f64::consts::FRAC_PI_2),
         );
         let Dimension::Linear(linear) = dimension else {
-            unreachable!()
+            panic!("expected Dimension::Linear")
         };
         assert!((linear.rotation - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
         assert_eq!(linear.ext_line_rotation, 0.0);
@@ -1757,7 +1758,7 @@ mod tests {
         transform_dimension(&mut dimension, &reflection);
 
         let Dimension::Linear(linear) = dimension else {
-            unreachable!()
+            panic!("expected Dimension::Linear")
         };
         assert_vector_near(linear.definition_point, Vector3::new(0.0, -1.0, 0.0));
         assert!((linear.measurement() - 10.0).abs() < 1e-9);

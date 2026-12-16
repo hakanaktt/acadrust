@@ -652,7 +652,7 @@ fn duplicate_r11_dimension_block_names_keep_entity_identity() {
         .find(|entity| matches!(entity, EntityType::Dimension(_)))
         .expect("dimension");
     let EntityType::Dimension(dimension) = dimension else {
-        unreachable!()
+        panic!("expected EntityType::Dimension")
     };
     assert_eq!(dimension.base().block_name, "*D1");
     assert_eq!(

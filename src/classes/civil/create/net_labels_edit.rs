@@ -205,15 +205,16 @@ fn anchor_position(kind: NetworkLabelKind, refs: &[Ref]) -> usize {
     match kind {
         NetworkLabelKind::Pipe | NetworkLabelKind::Structure => refs.len(),
         NetworkLabelKind::SpanningPipe => 5,
-        NetworkLabelKind::PipeProfile => 8,
+        NetworkLabelKind::PipeProfile | NetworkLabelKind::StructureProfile => 8,
     }
 }
 
 /// Whether the class's captured anchor form carries the leading soft
-/// null beside the hard text-style slot (every class but the pipe
-/// profile labels).
+/// null beside the hard text-style slot (every class but the profile
+/// labels — the pipe profile's and the structure profile's carry the
+/// anchor alone).
 fn anchor_with_soft_null(kind: NetworkLabelKind) -> bool {
-    !matches!(kind, NetworkLabelKind::PipeProfile)
+    !matches!(kind, NetworkLabelKind::PipeProfile | NetworkLabelKind::StructureProfile)
 }
 
 /// Rewrites the label of an existing network label record (`label`) with
@@ -283,12 +284,143 @@ pub fn set_network_label(doc: &mut CadDocument, label: Handle, update: &NetworkL
     Ok(())
 }
 
+/// Reassigns the label style of an existing network label (`label` — a
+/// pipe plan, structure plan, pipe profile, structure profile or
+/// spanning pipe label) to `style` — the application's restyle of such
+/// a label (the appcheck3 round's stage P2: the five created labels'
+/// style references swap, the pipe-shaped ones within the pipe styles,
+/// the structure-shaped ones within the structure styles, and the
+/// records' class body, other reference slots, texts, handle, owner and
+/// layer carry — each restyled record is as long as the one it
+/// replaces).
+///
+/// Only the record's style reference slot changes: the fourth reference
+/// (index 3), a hard one, in every one of the five classes' captured
+/// and corpus records.
+///
+/// `style` must resolve to a label collector style record
+/// (`AECC_LABEL_COLLECTOR_STYLE`) of the label's kind in the same
+/// drawing. The kind is the record's own field: the label's settings
+/// carry one reference key (`style_key` of the reader) that names the
+/// kind's label style collection in the drawing's labels tree —
+/// `0x0F00B43B` for the pipe-shaped classes, `0x0F00B43C` for the
+/// structure-shaped ones, the same keys as the collection keys of the
+/// crate's own new-style chains (`PIPE_PLANPROF.chain = &[317,
+/// 0x0F00B43B]`, class "AeccDbPipe"; `ST_STYLE.chain = &[318,
+/// 0x0F00B43C]`, class "AeccDbStructure"). The style must sit in that
+/// collection node, the tree walked the way the crate's new-style
+/// writer walks it (`add_new_label_style`: the styles root's label
+/// node, then the chain's keys down to the collection) and the
+/// membership read the way [`add_label_style`](super::label_style::add_label_style)
+/// reads its collection. (Measured on the appcheck3 stage: the pipe
+/// collection holds 4E4 and 1068, the structure collection holds 4E0
+/// and 92F; the style records themselves name their labelled class —
+/// "AeccDbPipe" / "AeccDbStructure" — the class text slot the
+/// new-style writer writes.)
+///
+/// The record is qualified first, the update writers' rule: it must be
+/// a network label and decode losslessly and re-encode bit for bit,
+/// and it must store exactly one label. The rewrite is all-or-nothing:
+/// the entity is encoded in full before it replaces the record.
+///
+/// Refused, by name: a `label` that is not a civil record; a record of
+/// another class; a record that is not one this crate reads or does
+/// not re-encode bit for bit; a record that stores a different label
+/// count; a `style` the document does not hold; a style that is not a
+/// label collector style; a label whose style key is not a network
+/// label collection key; a drawing without the labels tree or without
+/// the kind's collection; a style that is not in the label's kind's
+/// style collection; and a label whose style slot is not the class's
+/// hard style reference.
+pub fn set_network_label_style(doc: &mut CadDocument, label: Handle, style: Handle) -> Result<(), DxfError> {
+    // The style is qualified before the label is read: it must be in
+    // the drawing and a label collector style record.
+    match super::support::object(doc, style) {
+        Some(a) if a.dxf_name == "AECC_LABEL_COLLECTOR_STYLE" => {}
+        Some(_) => return Err(invalid("the style is not a label collector style record")),
+        None => return Err(invalid("the style is not in the drawing")),
+    }
+    let (common, record, refs, strings, dxf, style_key) = {
+        let Some(EntityType::Extended(x)) = doc.get_entity(label) else {
+            return Err(invalid("the network label was not found"));
+        };
+        let ExtendedEntityData::Arch(a) = &x.data else {
+            return Err(invalid("the record is not a network label"));
+        };
+        if NetworkLabelKind::of_dxf_name(a.dxf_name.as_str()).is_none() {
+            return Err(invalid("the record is not a network label"));
+        }
+        let data = a.raw_dwg_data.clone().unwrap_or_default();
+        let Some((record, start, end)) = a.label_group_record_at() else {
+            return Err(invalid("the network label's record is not one this crate reads"));
+        };
+        if !reencodes(&data, &record, start, end) {
+            return Err(invalid("the network label's record does not re-encode bit for bit"));
+        }
+        if record.labels.len() != 1 {
+            return Err(invalid("the network label's record does not store one label"));
+        }
+        let style_key = a
+            .network_part_label()
+            .ok_or_else(|| invalid("the network label's record does not decode"))?
+            .style_key;
+        let refs = a.typed_handles().iter().map(|r| (r.0, r.1)).collect::<Vec<_>>();
+        if refs.get(3).map(|r| r.1) != Some(5) {
+            return Err(invalid(
+                "the label's style slot is not the class's hard style reference (the fourth reference); no captured form locates the style then",
+            ));
+        }
+        (x.common.clone(), record, refs, a.decode().strings, a.dxf_name.clone(), style_key)
+    };
+    // The kind's collection: the record's style key names it; the
+    // chain's keys walk the labels tree down to it.
+    let chain: &[i32] = match style_key {
+        0x0F00_B43B => super::label_style_more_kinds::PIPE_PLANPROF.chain,
+        0x0F00_B43C => super::label_style_more_kinds::ST_STYLE.chain,
+        k => return Err(invalid(&format!("the label's style key {k:#x} is not a network label collection key this crate reads"))),
+    };
+    let styles = super::support::root_node(doc, super::tree::KEY_STYLES).ok_or_else(|| invalid("the drawing has no style tree"))?;
+    let labels = super::support::read_node(doc, styles)
+        .and_then(|n| n.children.iter().find(|c| c.0 == super::labels::KEY_LABELS).map(|c| Handle::new(c.1)))
+        .ok_or_else(|| invalid("the drawing has no label node in its style tree"))?;
+    let mut level = labels;
+    for &k in chain {
+        level = super::support::read_node(doc, level)
+            .and_then(|n| n.children.iter().find(|c| c.0 == k).map(|c| Handle::new(c.1)))
+            .ok_or_else(|| invalid("the drawing has no label style collection of the label's kind"))?;
+    }
+    let collection = super::support::read_node(doc, level)
+        .ok_or_else(|| invalid("the label's kind's style collection cannot be read"))?;
+    if !collection.children.iter().any(|c| c.1 == style.value()) {
+        return Err(invalid(
+            "the style is not a label style of the label's kind (it is not in the kind's label style collection)",
+        ));
+    }
+    let body_refs = refs
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let h = if i == 3 { style.value() } else { r.0 };
+            if r.1 == 5 {
+                hard_pointer(h)
+            } else {
+                soft_pointer(h)
+            }
+        })
+        .collect();
+    // the class body carries unchanged: the application's restyled
+    // record re-encodes identically to the record it replaces
+    put_entity(doc, &dxf, common, |w| super::super::labels::write_record(w, &record), Body { refs: body_refs, strings })?;
+    Ok(())
+}
+
 /// Removes an existing network label (`label` — a pipe plan, structure
-/// plan, pipe profile or spanning pipe label) from the drawing — the
-/// application's deletion of such a label (the label's own `Erase`).
-/// The captures (the labelcd2 lane's stages NP2–NSP2, one per class)
-/// show what that leaves in the file: the label's record disappears,
-/// no other entity class changes, and nothing names the label back.
+/// plan, pipe profile, structure profile or spanning pipe label) from
+/// the drawing — the application's deletion of such a label (the
+/// label's own `Erase`). The captures (the labelcd2 lane's stages
+/// NP2–NSP2, one per class) show what that leaves in the file: the
+/// label's record disappears, no other entity class changes, and
+/// nothing names the label back.
 ///
 /// The record is qualified first, the update writers' rule: it must be
 /// a network label and decode losslessly and re-encode bit for bit.

@@ -55,11 +55,20 @@
 //!   show only the per-save churn objects, the #1029 precedent), so no
 //!   repair is written.
 //!
-//! The station offset label's anchored anchor form (the user labels'
-//! station `0x0200D020` and offset `0x0200D022` doubles) is read (see
-//! [`crate::classes::civil::StationOffsetAnchor`]) but no writer ships
-//! for it: every captured created label is fixed-point and no anchored
-//! create or edit pair exists on disk.
+//! The station offset label's anchored anchor form (the station
+//! `0x0200D020` and offset `0x0200D022` doubles) ships beside the
+//! fixed-point form: `add_anchored_station_offset_label` writes the
+//! anchored create (the owner-controlled `staoffanch` series' P0→P1
+//! pairs: two labels "station 100 offset 10" and "station 100 offset
+//! −10", each with the anchored keys, node head flag 7 and its own
+//! carried class run), and the drag and restyle write the anchored
+//! records exactly as the fixed ones (the series' P1→P2 pairs: the
+//! same appended dragged-offset property and the same style-slot
+//! swap; the drag does not re-anchor — the keys carry). The erase is
+//! proven on the same series (P2→P3→P4). Evidence for both series:
+//! mcpthree `alsingle` and the userclicks5 `staoffanch` stages
+//! (Civil 3D 2026, 2026-12-14; md5s verified against the stage
+//! folders' MANIFEST.md5 before reading).
 //!
 //! Every update qualifies its record first (all-or-nothing): it must
 //! decode losslessly, re-encode bit for bit, hold exactly one label
@@ -166,7 +175,8 @@ fn staoff_default_run() -> ClassRun {
 /// Refuses a non-finite point, an unknown layer, an alignment that is
 /// not an `AECC_ALIGNMENT`, a style or marker that is no civil record,
 /// and a class run wider than its bytes. The anchored anchor form is
-/// not a create form here (no anchored create pair exists on disk).
+/// [`add_anchored_station_offset_label`]'s create form (a caller names
+/// the anchor form in the type, so the two creates cannot be mixed).
 pub fn add_station_offset_label(
     doc: &mut CadDocument,
     alignment: Handle,
@@ -209,6 +219,7 @@ pub fn add_station_offset_label(
         word: 0x00FF_FFFF,
         bits: 0b010,
         class_word: 0x1002_5F04,
+        form_byte: None,
         labels: vec![LabelGroupLabel {
             node: LabelNode {
                 keys: vec![(0x0600_102B, KeyValue::Point(create.point))],
@@ -228,6 +239,126 @@ pub fn add_station_offset_label(
         },
         residual: run.bytes.clone(),
         residual_bits: run.bits,
+        close: false,
+    };
+    let refs = vec![
+        soft_pointer(0),
+        soft_pointer(0),
+        soft_pointer(alignment.value()),
+        hard_pointer(style.value()),
+        hard_pointer(alignment.value()),
+        soft_pointer(0),
+        hard_pointer(0),
+        hard_pointer(marker.value()),
+    ];
+    let strings = vec!["AeccImpStaOffsetLabel".to_string(), String::new(), String::new(), String::new()];
+    put_entity(doc, STAOFF, common, |w| crate::classes::civil::labels::write_record(w, &record), Body { refs, strings })?;
+    Ok(handle)
+}
+
+/// A created anchored station offset label's parts by its fields: the
+/// station and offset it anchors at along the alignment, and the
+/// carried class run.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct AnchoredStationOffsetLabelCreate {
+    /// The station along the labelled alignment (the anchored form's
+    /// key `0x0200D020`; the series' created labels anchor at 100).
+    pub station: f64,
+    /// The offset from the alignment (the anchored form's key
+    /// `0x0200D022`; the series' created labels carry 10 and −10).
+    pub offset: f64,
+    /// The class run carried (see the module notes). The anchored
+    /// create has no single default — the series' two created records
+    /// each carry their own 17-byte run (records whose label keys are
+    /// equal share a run; the anchored keys differ here) — so the
+    /// caller carries the run the record is compared against.
+    pub run: ClassRun,
+}
+
+/// Writes a station offset label anchored at `create.station` /
+/// `create.offset` along the alignment — the application's create of
+/// the anchored anchor form (the owner's "station 100 offset 10" /
+/// "station 100 offset −10" labels), labeled with `style`, marked with
+/// `marker`, on `layer` (the drawing's default when `None`). The
+/// record is the captured anchored create form (see the
+/// [module](self) notes and `FIELD_MAP_STAOFFANCH.md` of lane
+/// `anchpnl`): the anchored keys `0x0200D020`/`0x0200D022` in the
+/// captured stored order (offset first), node head flag 7, ids
+/// `[0x0200D020, 0x0200D022]`, the fixed create's override block,
+/// settings, eight-reference form and texts, and `create.run` as the
+/// class run.
+///
+/// Refuses a non-finite station or offset, a class run wider than its
+/// bytes, an unknown layer, an alignment that is not an
+/// `AECC_ALIGNMENT`, and a style or marker that is no civil record.
+pub fn add_anchored_station_offset_label(
+    doc: &mut CadDocument,
+    alignment: Handle,
+    style: Handle,
+    marker: Handle,
+    layer: Option<&str>,
+    create: &AnchoredStationOffsetLabelCreate,
+) -> Result<Handle, DxfError> {
+    if !create.station.is_finite() || !create.offset.is_finite() {
+        return Err(invalid("the station offset label's station and offset must be finite"));
+    }
+    if create.run.bits > create.run.bytes.len() * 8 {
+        return Err(invalid("the class run's bit count exceeds its bytes"));
+    }
+    let is_alignment = arch_of(doc, alignment).is_some_and(|name| crate::classes::civil::kind_of(&name) == Some(crate::classes::civil::CivilKind::Alignment));
+    if !is_alignment {
+        return Err(invalid("the station offset label's alignment is not an AECC_ALIGNMENT"));
+    }
+    for (what, handle) in [("style", style), ("marker", marker)] {
+        if !(arch_of(doc, handle).is_some() || object(doc, handle).is_some()) {
+            return Err(invalid(&format!("the station offset label's {what} must be a civil record")));
+        }
+    }
+    let layer = layer.unwrap_or("0");
+    let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
+    let owner = doc.header.model_space_block_handle;
+    let handle = doc.allocate_handle();
+    let common = EntityCommon {
+        handle,
+        owner_handle: owner,
+        layer: layer.into(),
+        layer_handle: Some(layer_handle),
+        ..EntityCommon::default()
+    };
+    let record = LabelGroupRecord {
+        tag: 0b01_0010,
+        tag_bits: None,
+        guid: [0; 16],
+        word: 0x00FF_FFFF,
+        bits: 0b010,
+        class_word: 0x1002_5F04,
+        form_byte: None,
+        labels: vec![LabelGroupLabel {
+            node: LabelNode {
+                keys: vec![
+                    // The captured stored order: the offset key first,
+                    // the station key second (every anchored record of
+                    // the series stores them this way).
+                    (0x0200_D022, KeyValue::Double(create.offset)),
+                    (0x0200_D020, KeyValue::Double(create.station)),
+                ],
+                head: (0, 1, 7),
+                ids: vec![0x0200_D020, 0x0200_D022],
+                nested: Vec::new(),
+            },
+            overrides: vec![LabelOverride {
+                blocks: vec![LabelOverrideBlock { words: (0, 0), bits: 0, rc: 0x8, properties: vec![own_reference_property()] }],
+            }],
+        }],
+        settings: LabelGroupSettings {
+            keys: vec![(0x0F00_B406, KeyValue::None)],
+            words: (77, 1),
+            doubles: [0.0, 0.0, 0.025, 0.05],
+            stagger: 0,
+        },
+        residual: create.run.bytes.clone(),
+        residual_bits: create.run.bits,
         close: false,
     };
     let refs = vec![
@@ -445,6 +576,7 @@ pub fn add_alignment_single_label(
         word: 0x00FF_FFFF,
         bits: 0b010,
         class_word: 0x1002_5F04,
+        form_byte: None,
         labels: vec![LabelGroupLabel {
             node: LabelNode { keys, head, ids, nested: Vec::new() },
             overrides: Vec::new(),
@@ -561,11 +693,8 @@ pub struct StationOffsetLabelUpdate {
 ///
 /// Refused, by name: a `label` that is not a civil record; a record of
 /// another class; a record that is not one this crate reads or does
-/// not re-encode bit for bit; a record whose anchor form is the
-/// anchored one (no anchored edit pair exists on disk — the capture
-/// that would settle it: an application save of an edited anchored
-/// station offset label); an update that sets both fields; a drag on a
-/// label that already carries the dragged offset; an update whose
+/// not re-encode bit for bit; an update that sets both fields; a drag
+/// on a label that already carries the dragged offset; an update whose
 /// reference list is not the captured eight-slot form; a restyle whose
 /// style slot (reference 4) is not the hard style slot.
 pub fn set_station_offset_label(doc: &mut CadDocument, label: Handle, update: &StationOffsetLabelUpdate) -> Result<(), DxfError> {
@@ -574,14 +703,6 @@ pub fn set_station_offset_label(doc: &mut CadDocument, label: Handle, update: &S
         return Err(invalid("the update sets a drag and a restyle (the application's saves carry one edit)"));
     }
     let record = &q.record;
-    // The anchored anchor form carries the station 0x0200D020 and
-    // offset 0x0200D022 keys; the fixed-point form the point key.
-    let anchored = record.labels[0].node.keys.iter().any(|(k, _)| *k == 0x0200_D020 || *k == 0x0200_D022);
-    if anchored {
-        return Err(invalid(
-            "the anchored anchor form's edit pair is not captured (the capture that would settle it: an application save of an edited anchored station offset label)",
-        ));
-    }
     if q.refs.len() != 8 {
         return Err(invalid("the label's reference list is not the captured eight-slot create form"));
     }
@@ -837,8 +958,7 @@ mod tests {
     /// class text and class run; the drag and restyle reproduce the
     /// captured edit forms (the property appended to the carried block
     /// with its RC doubled; the style slot alone swapped); the erase
-    /// removes the record alone; the anchored anchor form is refused by
-    /// name on every edit.
+    /// removes the record alone.
     #[test]
     fn created_station_offset_label_round_trip_and_edits() {
         let mut doc = drawing();
@@ -911,11 +1031,70 @@ mod tests {
         assert!(matches!(r, Err(e) if e.to_string().contains("was not found")));
     }
 
+    /// A created anchored station offset label round-trips its
+    /// anchored keys, references, class text and carried run; a
+    /// non-finite station and a run wider than its bytes are refused.
+    #[test]
+    fn created_anchored_station_offset_label_round_trips() {
+        let mut doc = drawing();
+        let al = add_alignment_with_curves(&mut doc, "AL-AN", &[Vector2::new(0.0, 0.0), Vector2::new(100.0, 0.0)], &[], None).unwrap();
+        let style = add_point_label_style(&mut doc, "STAOFF A", |_| {}).unwrap();
+        let marker = add_point_label_style(&mut doc, "STAOFF MARKER", |_| {}).unwrap();
+        let create = AnchoredStationOffsetLabelCreate { station: 100.0, offset: 10.0, run: staoff_default_run() };
+        let h = add_anchored_station_offset_label(&mut doc, al, style, marker, None, &create).unwrap();
+        let a = entity(&doc, h);
+        assert_eq!(a.dxf_name, "AECC_STATION_OFFSET_LABEL");
+        assert_eq!(a.cpp_class_name, "AeccDbStaOffsetLabel");
+        assert_eq!(a.decode().strings[0], "AeccImpStaOffsetLabel");
+        assert_eq!(
+            a.station_offset_labels(),
+            Some(vec![crate::classes::civil::StationOffsetLabel {
+                anchor: StationOffsetAnchor::Anchored { station: 100.0, offset: 10.0 },
+                dragged: None,
+            }])
+        );
+        // The anchored record form: the anchored keys in the captured
+        // stored order (offset first), node head flag 7, the ids in the
+        // captured order, the fixed create's override block, settings,
+        // eight-reference form and carried run.
+        let record = a.label_group_record().expect("the record decodes");
+        assert_eq!(record.labels[0].node.keys, vec![(0x0200_D022, KeyValue::Double(10.0)), (0x0200_D020, KeyValue::Double(100.0))]);
+        assert_eq!(record.labels[0].node.head, (0, 1, 7));
+        assert_eq!(record.labels[0].node.ids, vec![0x0200_D020, 0x0200_D022]);
+        let block = &record.labels[0].overrides[0].blocks[0];
+        assert_eq!((block.words, block.bits, block.rc), ((0, 0), 0, 0x8));
+        assert_eq!(block.properties, vec![own_reference_property()]);
+        assert_eq!(record.settings.words, (77, 1));
+        assert_eq!(record.residual, staoff_default_run().bytes);
+        assert_eq!(record.residual_bits, 135);
+        assert_eq!(
+            refs_of(&a),
+            vec![(0, 4), (0, 4), (al.value(), 4), (style.value(), 5), (al.value(), 5), (0, 4), (0, 5), (marker.value(), 5)]
+        );
+        // The round trip.
+        let back = roundtrip(&doc, "staoff_anchored");
+        let a = entity(&back, h);
+        assert_eq!(
+            a.station_offset_labels().unwrap()[0].anchor,
+            StationOffsetAnchor::Anchored { station: 100.0, offset: 10.0 }
+        );
+        // The refusals: a non-finite station; a run wider than its
+        // bytes; an unknown alignment.
+        let wide = AnchoredStationOffsetLabelCreate { station: 100.0, offset: 10.0, run: ClassRun { bytes: vec![0; 4], bits: 40 } };
+        let r = add_anchored_station_offset_label(&mut doc, al, style, marker, None, &wide);
+        assert!(matches!(r, Err(e) if e.to_string().contains("bit count exceeds its bytes")));
+        let nan = AnchoredStationOffsetLabelCreate { station: f64::NAN, offset: 10.0, run: staoff_default_run() };
+        let r = add_anchored_station_offset_label(&mut doc, al, style, marker, None, &nan);
+        assert!(matches!(r, Err(e) if e.to_string().contains("must be finite")));
+        let r = add_anchored_station_offset_label(&mut doc, style, style, marker, None, &create);
+        assert!(matches!(r, Err(e) if e.to_string().contains("not an AECC_ALIGNMENT")));
+    }
+
     /// The anchored anchor form (the user labels' station/offset keys)
     /// reads through the typed reader and refuses every edit by name;
     /// its erase works.
     #[test]
-    fn the_anchored_anchor_form_refuses_edits() {
+    fn the_anchored_anchor_form_edits_and_erases() {
         let mut doc = drawing();
         let al = add_alignment_with_curves(
             &mut doc,
@@ -928,8 +1107,9 @@ mod tests {
         let style = add_point_label_style(&mut doc, "STAOFF", |_| {}).unwrap();
         let marker = add_point_label_style(&mut doc, "STAOFF MARKER", |_| {}).unwrap();
         // The anchored record, hand-laid in the captured form (the
-        // series' P0 user labels: the offset and station keys, the node
-        // head (0, 1, 7), the ids in the captured order).
+        // series' P0 user labels: the offset and station keys in the
+        // captured stored order, the node head (0, 1, 7), the ids in
+        // the captured order).
         let owner = doc.header.model_space_block_handle;
         let handle = doc.allocate_handle();
         let common = EntityCommon {
@@ -946,6 +1126,7 @@ mod tests {
             word: 0x00FF_FFFF,
             bits: 0b010,
             class_word: 0x1002_5F04,
+            form_byte: None,
             labels: vec![LabelGroupLabel {
                 node: LabelNode {
                     keys: vec![(0x0200_D022, KeyValue::Double(19.69)), (0x0200_D020, KeyValue::Double(316.81))],
@@ -983,15 +1164,32 @@ mod tests {
             a.station_offset_labels().unwrap()[0].anchor,
             StationOffsetAnchor::Anchored { station: 316.81, offset: 19.69 }
         );
-        let refuse = "the anchored anchor form's edit pair is not captured";
-        let err = set_station_offset_label(&mut doc, handle, &StationOffsetLabelUpdate { drag: Some([10.0, 10.0, 0.0]), ..Default::default() })
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains(refuse), "{err}");
-        let err = set_station_offset_label(&mut doc, handle, &StationOffsetLabelUpdate { style: Some(style), ..Default::default() })
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains(refuse), "{err}");
+        // The drag appends the dragged-offset property to the carried
+        // block, its RC doubled (the staoffanch series' P1→P2 form);
+        // the keys carry — the label stays anchored at its station.
+        set_station_offset_label(&mut doc, handle, &StationOffsetLabelUpdate { drag: Some([10.0, 10.0, 0.0]), ..Default::default() }).unwrap();
+        let a = entity(&doc, handle);
+        let (record, _) = snap(&doc, handle);
+        assert_eq!(record.labels[0].overrides[0].blocks[0].rc, 0x10, "the block's RC doubles");
+        assert_eq!(a.station_offset_labels().unwrap()[0].dragged, Some([10.0, 10.0, 0.0]));
+        assert_eq!(
+            a.station_offset_labels().unwrap()[0].anchor,
+            StationOffsetAnchor::Anchored { station: 316.81, offset: 19.69 },
+            "the drag does not re-anchor"
+        );
+        // A second drag is refused (the record already carries it).
+        assert!(matches!(
+            set_station_offset_label(&mut doc, handle, &StationOffsetLabelUpdate { drag: Some([1.0, 1.0, 0.0]), ..Default::default() }),
+            Err(_)
+        ));
+        // The restyle swaps the style slot alone (the staoffanch
+        // series' P1→P2 form; the anchored keys carry).
+        let other = add_point_label_style(&mut doc, "STAOFF B", |_| {}).unwrap();
+        set_station_offset_label(&mut doc, handle, &StationOffsetLabelUpdate { style: Some(other), ..Default::default() }).unwrap();
+        let (record, refs) = snap(&doc, handle);
+        assert_eq!(refs[3], (other.value(), 5), "the style slot swapped");
+        assert_eq!(record.labels[0].overrides[0].blocks[0].rc, 0x10, "the restyle leaves the drag in place");
+        // The erase removes the record alone.
         remove_station_offset_label(&mut doc, handle).unwrap();
         assert!(doc.get_entity(handle).is_none());
     }
@@ -1225,7 +1423,7 @@ mod tests {
         let a = arch_at(doc, handle);
         let layer = match doc.get_entity(Handle::new(handle)) {
             Some(EntityType::Extended(e)) => e.common.layer.clone(),
-            _ => unreachable!(),
+            _ => panic!("the label is an extended entity"),
         };
         (a.label_group_record().expect("the record decodes"), a.typed_handles(), a.decode().strings, a.dxf_name.clone(), a.cpp_class_name.clone(), layer)
     }
@@ -1501,6 +1699,109 @@ mod tests {
         // still equals the application's.
         let back = roundtrip(&doc, "alsingle_cap");
         for app in class_handles(&p4, &single) {
+            assert_eq!(full(&back, app), full(&p4, app), "{app:#x}: the round-tripped record");
+        }
+    }
+
+    /// The captured anchored-create stages (the `STAOFFANCH_CAP_DIR`
+    /// folder: `P0_staoffanch_0.dwg` … `P4_staoffanch_4.dwg`) hold the
+    /// series' five stages with the captured counts, and every record
+    /// decodes and re-encodes bit for bit. The anchored create
+    /// reproduces the application's two created records field for field
+    /// from the stage's own station, offset, style, marker, layer and
+    /// run (the run carried from the record itself — the anchored
+    /// create has no single default); the drag reproduces the
+    /// application's dragged record exactly (the stage's own offset,
+    /// the keys carrying); the restyle the stage's own target (the
+    /// style slot alone swaps); the erases leave exactly the
+    /// application's after-record sets; the edited drawing round-trips
+    /// with every surviving record equal to the application's. Skipped
+    /// without the capture.
+    #[test]
+    fn captured_staoffanch_stages_reproduce() {
+        let Some(dir) = std::env::var_os("STAOFFANCH_CAP_DIR").map(std::path::PathBuf::from) else { return };
+        let stage = |n: &str| format!("P{n}_staoffanch_{n}.dwg");
+        // (1) the folder holds the series' five stages with the
+        // captured counts, and every record decodes and re-encodes
+        // bit for bit.
+        for (n, want) in [("0", 4usize), ("1", 6), ("2", 6), ("3", 5), ("4", 4)] {
+            let doc = cap_open(&dir, &stage(n));
+            assert_eq!(class_handles(&doc, &[STAOFF]).len(), want, "{}: the stage's record count", stage(n));
+            assert_all_reencode(&doc, &[STAOFF], &stage(n));
+        }
+        let p0 = cap_open(&dir, &stage("0"));
+        let p1 = cap_open(&dir, &stage("1"));
+        let p2 = cap_open(&dir, &stage("2"));
+        let p3 = cap_open(&dir, &stage("3"));
+        let p4 = cap_open(&dir, &stage("4"));
+        // The stage's created records (the P1\P0 set): both anchored.
+        let created = stage_diff(&p1, &p0, &[STAOFF]);
+        assert_eq!(created.len(), 2, "the capture creates two anchored station offset labels");
+        // (2) the creates: the stage's own station, offset, style,
+        // marker, layer and carried run — each written record equals
+        // the application's field for field.
+        let mut doc = p0;
+        for app in &created {
+            let (record, refs, strings, dxf, cpp, layer) = full(&p1, *app);
+            let (mut station, mut offset) = (None, None);
+            for (k, v) in &record.labels[0].node.keys {
+                match (*k, v) {
+                    (0x0200_D020, KeyValue::Double(s)) => station = Some(*s),
+                    (0x0200_D022, KeyValue::Double(o)) => offset = Some(*o),
+                    _ => panic!("{app:#x}: the created label's key {k:#x} is not the anchored form"),
+                }
+            }
+            let (Some(station), Some(offset)) = (station, offset) else {
+                panic!("{app:#x}: the created label's keys are not the anchored form");
+            };
+            let run = ClassRun { bytes: record.residual.clone(), bits: record.residual_bits };
+            let h = add_anchored_station_offset_label(
+                &mut doc,
+                Handle::new(refs[2].0),
+                Handle::new(refs[3].0),
+                Handle::new(refs[7].0),
+                Some(&layer),
+                &AnchoredStationOffsetLabelCreate { station, offset, run },
+            )
+            .unwrap();
+            assert_eq!(full(&doc, h.value()), (record, refs, strings, dxf, cpp, layer), "{app:#x}: the created record");
+        }
+        // (3) the edits: the record that grew in P2 is the drag (the
+        // stage's own offset; the anchored keys carry), the other the
+        // restyle (the stage's own target; it sits in the P1 stage).
+        let mut doc = cap_open(&dir, &stage("1"));
+        for app in &created {
+            let h = Handle::new(*app);
+            let (p1record, p1refs, ..) = full(&doc, *app);
+            let (p2record, p2refs, ..) = full(&p2, *app);
+            if p2record != p1record {
+                let drag = drag_offset(&p2record);
+                set_station_offset_label(&mut doc, h, &StationOffsetLabelUpdate { drag: Some(drag), ..Default::default() }).unwrap();
+            } else {
+                assert!(p2refs[3].0 != p1refs[3].0, "{app:#x}: the P2 stage names no edit");
+                let target = p2refs[3].0;
+                assert!(doc.objects.contains_key(&Handle::new(target)), "{app:#x}: the captured restyle target {target:#x} sits in P1");
+                set_station_offset_label(&mut doc, h, &StationOffsetLabelUpdate { style: Some(Handle::new(target)), ..Default::default() }).unwrap();
+            }
+            assert_eq!(full(&doc, *app), full(&p2, *app), "{app:#x}: the edited record");
+        }
+        // (4) the erases: exactly the application's after-record sets.
+        let erased3 = stage_diff(&p2, &p3, &[STAOFF]);
+        assert_eq!(erased3.len(), 1, "the P2→P3 stage erases one label");
+        for app in &erased3 {
+            remove_station_offset_label(&mut doc, Handle::new(*app)).unwrap();
+        }
+        assert_eq!(class_handles(&doc, &[STAOFF]), class_handles(&p3, &[STAOFF]), "P3: the after-erase set");
+        let erased4 = stage_diff(&p3, &p4, &[STAOFF]);
+        assert_eq!(erased4.len(), 1, "the P3→P4 stage erases one label");
+        for app in &erased4 {
+            remove_station_offset_label(&mut doc, Handle::new(*app)).unwrap();
+        }
+        assert_eq!(class_handles(&doc, &[STAOFF]), class_handles(&p4, &[STAOFF]), "P4: the after-erase set");
+        // (5) the edited drawing round-trips; every remaining record
+        // still equals the application's.
+        let back = roundtrip(&doc, "staoffanch_cap");
+        for app in class_handles(&p4, &[STAOFF]) {
             assert_eq!(full(&back, app), full(&p4, app), "{app:#x}: the round-tripped record");
         }
     }

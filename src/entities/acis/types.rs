@@ -491,6 +491,7 @@ fn sab_string_bytes_exact(tag: u8, data: &[u8]) -> Option<&[u8]> {
         1 => data[0] as usize,
         2 => u16::from_le_bytes(data[..2].try_into().ok()?) as usize,
         4 => u32::from_le_bytes(data[..4].try_into().ok()?) as usize,
+        #[expect(clippy::unreachable, reason = "`prefix` is 1, 2 or 4, set above")]
         _ => unreachable!(),
     };
     let bytes = &data[prefix..];
@@ -4164,7 +4165,7 @@ mod serde_tests {
             1 => vec![value.len() as u8],
             2 => (value.len() as u16).to_le_bytes().to_vec(),
             4 => (value.len() as u32).to_le_bytes().to_vec(),
-            _ => unreachable!(),
+            _ => panic!("a count prefix is 1, 2 or 4 bytes, not {prefix_size}"),
         };
         data.extend_from_slice(value.as_bytes());
         data

@@ -82,7 +82,7 @@ fn ambiguous_or_invalid_named_targets_do_not_select_a_layout_cache() {
         match case {
             0 => root.entries.push(("ACAD_LAYOUT".into(), target)),
             1..=3 => {}
-            _ => unreachable!(),
+            _ => panic!("no case {case}"),
         }
         let bytes = DxfWriter::new(&doc).write_to_vec().unwrap();
         let text = String::from_utf8(bytes).unwrap();
@@ -92,7 +92,7 @@ fn ambiguous_or_invalid_named_targets_do_not_select_a_layout_cache() {
                 1 => Handle::new(99999),
                 2 => doc.header.model_space_block_handle,
                 3 => doc.header.named_objects_dict_handle,
-                _ => unreachable!(),
+                _ => panic!("no case {case}"),
             };
             // Inject the invalid pointer after writing: the writer deliberately
             // omits dangling dictionary entries, so it cannot author this input.
