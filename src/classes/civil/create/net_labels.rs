@@ -15,8 +15,8 @@
 //! structure plan:       soft 0, soft 0, the structure (soft), the
 //!                       style (hard), the structure (hard)
 //! spanning pipe:        soft 0, soft 0, the pipe (soft), the style
-//!                       (hard), the pipe (hard), each member part
-//!                       (soft)
+//!                       (hard), the pipe (hard), the pipe again
+//!                       (soft), each further member part (soft)
 //! pipe profile:         soft 0, soft 0, the part (soft), the style
 //!                       (hard), the view (soft), the part (hard),
 //!                       soft 0, soft 0, the view (soft)
@@ -203,6 +203,11 @@ fn add(
         }
         NetworkLabelKind::SpanningPipe => {
             refs.push(hard_pointer(part.value()));
+            // The anchor names itself again as the record's first soft
+            // member (the application's own created `1B78` and the
+            // corpus's `0x106B`: the soft members are the anchor, then
+            // each further member part).
+            refs.push(soft_pointer(part.value()));
             refs.extend(extra.iter().map(|m| soft_pointer(m.value())));
         }
         NetworkLabelKind::PipeProfile | NetworkLabelKind::StructureProfile => {
@@ -251,9 +256,10 @@ pub fn add_structure_label(
 }
 
 /// Writes a spanning pipe label over `pipe` (the `AECC_PIPE` the
-/// spanning label names soft and hard) and its `members` (the further
-/// pipes, and the structure they span into, the record's soft
-/// references) with `style` (the label's label style, the record's
+/// spanning label names soft, hard, and again soft as the first of the
+/// record's soft members) and its `members` (the further pipes, and
+/// the structure they span into, the record's soft references after
+/// the anchor's) with `style` (the label's label style, the record's
 /// hard reference), on `layer` (the drawing's default when `None`).
 /// See [`add`] for the refusals.
 pub fn add_spanning_pipe_label(
@@ -282,6 +288,29 @@ pub fn add_pipe_profile_label(
     label: &NetworkPartLabel,
 ) -> Result<Handle, DxfError> {
     add(doc, NetworkLabelKind::PipeProfile, part, &[view], style, layer, label)
+}
+
+/// Writes a structure profile label over `part` (the
+/// `AECC_GRAPH_PROFILE_NETWORK_PART` the label names soft and hard)
+/// shown in `view` (the `AECC_PROFILE_VIEW` the label reads, the
+/// record's soft reference) with `style` (the label's label style, the
+/// record's hard reference), on `layer` (the drawing's default when
+/// `None`). See [`add`] for the refusals.
+///
+/// The arguments are in this crate's order of the sibling writer
+/// [`add_pipe_profile_label`]: the part first. The application's own
+/// create call is reversed (`StructureProfileLabel.Create(viewId,
+/// partId)` — the view first, then the part; the netlabelapis
+/// document).
+pub fn add_structure_profile_label(
+    doc: &mut CadDocument,
+    part: Handle,
+    view: Handle,
+    style: Handle,
+    layer: Option<&str>,
+    label: &NetworkPartLabel,
+) -> Result<Handle, DxfError> {
+    add(doc, NetworkLabelKind::StructureProfile, part, &[view], style, layer, label)
 }
 
 /// The record's body, by the typed label's fields (see the reader's

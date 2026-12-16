@@ -79,6 +79,7 @@ const CLASSES: &[Class] = &[
     Class { dxf: "AECC_STRUCTURE_LABEL", cpp: "AeccDbStructureLabel", module: "AeccNetwork130", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_PIPE_PROFILE_LABEL", cpp: "AeccDbPipeProfileLabel", module: "AeccNetwork130", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_SPANNING_PIPE_LABEL", cpp: "AeccDbSpanningPipeLabel", module: "AeccNetwork130", proxy_flags: 0x37d, entity: true },
+    Class { dxf: "AECC_STRUCTURE_PROFILE_LABEL", cpp: "AeccDbStructureProfileLabel", module: "AeccNetwork130", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_NETWORK_PART_CONNECTOR", cpp: "AeccDbNetworkPartConnector", module: "AeccNetwork130", proxy_flags: 0x81, entity: true },
     Class { dxf: "AECC_NETWORK_PART_DEF", cpp: "AeccDbNetworkPartDef", module: "AeccNetwork130", proxy_flags: 0x81, entity: false },
     Class { dxf: "AECC_PIPE_STYLE", cpp: "AeccDbPipeStyle", module: "AeccNetwork130", proxy_flags: 0x81, entity: false },

@@ -373,3 +373,635 @@ fn the_pre_existing_records_read_through_the_extended_reader() {
     assert_eq!(counts(&p0), [11, 12, 2, 0, 1], "P0 census");
     assert_eq!(labels(&p0).len(), 26, "P0: every record decodes");
 }
+
+// ════════════════════════════════════════════════════════════════════════════
+//  Part 2: the crate's own writes — create, restyle, erase — and the
+//  crate-made files read against the application's after-stages.
+// ════════════════════════════════════════════════════════════════════════════
+
+use acadrust::classes::civil::{
+    add_pipe_label, add_pipe_profile_label, add_spanning_pipe_label, add_structure_label,
+    add_structure_profile_label, remove_network_label, set_network_label_style,
+};
+use acadrust::io::dwg::DwgWriter;
+use std::path::{Path, PathBuf};
+
+/// The directory the crate-made files and the compare logs go to:
+/// `NETLABEL_WORK_DIR` for the durable run, a fresh scratch directory
+/// beside the system temp otherwise (the pid keeps runs apart).
+fn work_dir() -> PathBuf {
+    match std::env::var_os("NETLABEL_WORK_DIR") {
+        Some(d) => {
+            let d = PathBuf::from(d);
+            std::fs::create_dir_all(&d).expect("NETLABEL_WORK_DIR: create");
+            d
+        }
+        None => {
+            let d = std::env::temp_dir().join(format!("netlabelcrud_work_{}", std::process::id()));
+            std::fs::create_dir_all(&d).expect("scratch work dir: create");
+            d
+        }
+    }
+}
+
+/// The path for a new artifact; an existing file is never overwritten
+/// (the lane's rule — a repeat run moves the old one aside with a `_2`
+/// name first).
+fn fresh(work: &Path, name: &str) -> PathBuf {
+    let at = work.join(name);
+    assert!(
+        !at.exists(),
+        "{} exists — the lane never overwrites; move it aside (a `_2` name) first",
+        at.display()
+    );
+    at
+}
+
+/// A stage copied into the work dir — the crate mutates its copy; the
+/// capture itself is never touched.
+fn copy_stage(dir: &Path, work: &Path, name: &str, as_name: &str) -> PathBuf {
+    let to = fresh(work, as_name);
+    std::fs::copy(dir.join(name), &to)
+        .unwrap_or_else(|e| panic!("{name} -> {}: copy: {e}", to.display()));
+    to
+}
+
+fn open_path(at: &Path) -> acadrust::CadDocument {
+    DwgReader::from_file(at)
+        .unwrap_or_else(|e| panic!("{}: open: {e}", at.display()))
+        .read()
+        .unwrap_or_else(|e| panic!("{}: parse: {e}", at.display()))
+}
+
+/// The record-level facts of one label entity: the class, its own
+/// handle, layer, owner, references, decoded fields, the record's bit
+/// span and the body's byte length — everything the compare logs
+/// carry per record.
+#[derive(Debug)]
+struct RecordFacts {
+    handle: u64,
+    dxf: String,
+    layer: String,
+    owner: u64,
+    refs: Vec<(u64, u8)>,
+    label: NetworkPartLabel,
+    record_bits: usize,
+    body_bytes: usize,
+}
+
+fn record_of(doc: &acadrust::CadDocument, handle: u64) -> RecordFacts {
+    for e in doc.entities() {
+        let EntityType::Extended(x) = e else { continue };
+        if x.common.handle.value() != handle {
+            continue;
+        }
+        let ExtendedEntityData::Arch(a) = &x.data else {
+            panic!("{handle:X} is not a civil record");
+        };
+        let (_, start, end) = a.label_group_record_at().unwrap_or_else(|| {
+            panic!("{handle:X} {} does not read as a label record", a.dxf_name)
+        });
+        return RecordFacts {
+            handle,
+            dxf: a.dxf_name.clone(),
+            layer: x.common.layer.clone(),
+            owner: x.common.owner_handle.value(),
+            refs: a.typed_handles(),
+            label: a.network_part_label()
+                .unwrap_or_else(|| panic!("{handle:X} {} does not decode by its fields", a.dxf_name)),
+            record_bits: end - start,
+            body_bytes: a.raw_dwg_data.as_deref().map_or(0, |d| d.len()),
+        };
+    }
+    panic!("{handle:X} is not in the drawing");
+}
+
+/// The created records' named body gap per class (the orchestrator's
+/// interim decision, BRIEF_LN3 §0): the application's created record
+/// carries data outside the class body that this writer does not
+/// write — the application's `body_bytes` minus the crate's is the
+/// class's named gap. `None` for a class with no named gap. The
+/// spanning class's gap: LN2's 341 was measured against the writer
+/// that lacked the anchor's soft self-reference; the (iii) fix writes
+/// that 3-byte pointer, so the gap is 338.
+fn created_body_gap(dxf: &str) -> Option<usize> {
+    match dxf {
+        "AECC_PIPE_LABEL" => Some(323),
+        "AECC_STRUCTURE_LABEL" => Some(330),
+        "AECC_PIPE_PROFILE_LABEL" => Some(334),
+        "AECC_STRUCTURE_PROFILE_LABEL" => Some(347),
+        "AECC_SPANNING_PIPE_LABEL" => Some(338),
+        _ => None,
+    }
+}
+
+/// The created records' one named reference difference (BRIEF_LN3 §0
+/// (ii)): slot 7 of the two profile classes, a null reference on both
+/// sides — the crate encodes it soft `(0, 4)`, the application hard
+/// `(0, 5)`. Allowed at that slot of those classes only.
+fn named_null_slot(dxf: &str, slot: usize, crate_ref: (u64, u8), app_ref: (u64, u8)) -> bool {
+    slot == 7
+        && crate_ref == (0, 4)
+        && app_ref == (0, 5)
+        && matches!(
+            dxf,
+            "AECC_PIPE_PROFILE_LABEL" | "AECC_STRUCTURE_PROFILE_LABEL"
+        )
+}
+
+/// The two records' facts for the compare log: each fact's crate and
+/// application values, equal or not — a difference is named, never
+/// passed over silently. `created` names the created records' named
+/// differences (the body gap; the profile classes' null slot 7): in
+/// that mode the log prints each reference's slot, code, value and
+/// target class and names every difference; otherwise the references
+/// must be equal outright.
+fn compare_lines(
+    crate_at: &RecordFacts,
+    app_at: &RecordFacts,
+    crate_doc: &acadrust::CadDocument,
+    app_doc: &acadrust::CadDocument,
+    created: bool,
+) -> Vec<String> {
+    let eq = |same: bool| if same { "equal" } else { "DIFF" };
+    let mut out = vec![format!(
+        "record {} — crate {:X} | app {:X}",
+        crate_at.dxf, crate_at.handle, app_at.handle
+    )];
+    out.push(if crate_at.handle == app_at.handle {
+        "  handle: equal".to_string()
+    } else {
+        format!(
+            "  handle: DIFF — the crate allocated {:X}, the application {:X} (the allocators' stride: the created record's own handle, named per the lane's rule)",
+            crate_at.handle, app_at.handle
+        )
+    });
+    out.push(format!(
+        "  class: crate {} | app {} | {}",
+        crate_at.dxf,
+        app_at.dxf,
+        eq(crate_at.dxf == app_at.dxf)
+    ));
+    out.push(format!(
+        "  layer: crate {:?} | app {:?} | {}",
+        crate_at.layer,
+        app_at.layer,
+        eq(crate_at.layer == app_at.layer)
+    ));
+    out.push(format!(
+        "  owner: crate {:X} | app {:X} | {}",
+        crate_at.owner,
+        app_at.owner,
+        eq(crate_at.owner == app_at.owner)
+    ));
+    out.push(format!(
+        "  style slot (refs[3]): crate {:?} | app {:?} | {}",
+        crate_at.refs.get(3),
+        app_at.refs.get(3),
+        eq(crate_at.refs.get(3) == app_at.refs.get(3))
+    ));
+    if created {
+        // Each reference: slot, code and value both sides, the target
+        // class each side resolves to, the slot's verdict.
+        let crate_targets = ref_targets(crate_doc, &crate_at.refs);
+        let app_targets = ref_targets(app_doc, &app_at.refs);
+        let target = |t: &Option<String>| t.clone().unwrap_or_else(|| "-".into());
+        for (i, ((cv, cc), (av, ac))) in crate_at.refs.iter().zip(&app_at.refs).enumerate() {
+            let verdict = if (*cv, *cc) == (*av, *ac) {
+                "equal".to_string()
+            } else if named_null_slot(&crate_at.dxf, i, (*cv, *cc), (*av, *ac)) {
+                "NAMED — the null slot 7's encoding: the crate's soft (0,4), the application's hard (0,5)".to_string()
+            } else {
+                "UNNAMED DIFF — fails".to_string()
+            };
+            out.push(format!(
+                "  reference {i}: crate ({cv:X},{cc}) target {} | app ({av:X},{ac}) target {} | {verdict}",
+                crate_targets.get(i).map(&target).unwrap_or_else(|| "-".into()),
+                app_targets.get(i).map(&target).unwrap_or_else(|| "-".into()),
+            ));
+        }
+    } else {
+        out.push(format!(
+            "  references: crate {:X?} | app {:X?} | {}",
+            crate_at.refs,
+            app_at.refs,
+            eq(crate_at.refs == app_at.refs)
+        ));
+    }
+    out.push(format!(
+        "  raw: crate {} bits / {} body bytes | app {} bits / {} body bytes | record bits {}",
+        crate_at.record_bits,
+        crate_at.body_bytes,
+        app_at.record_bits,
+        app_at.body_bytes,
+        eq(crate_at.record_bits == app_at.record_bits)
+    ));
+    if created {
+        match created_body_gap(&crate_at.dxf) {
+            Some(gap) => out.push(format!(
+                "  body bytes: app {} - crate {} = {} | named gap {gap} | {}",
+                app_at.body_bytes,
+                crate_at.body_bytes,
+                app_at.body_bytes - crate_at.body_bytes,
+                eq(app_at.body_bytes - crate_at.body_bytes == gap)
+            )),
+            None => out.push("  body bytes: no named gap for this class — fails".to_string()),
+        }
+    } else {
+        out.push(format!(
+            "  body bytes: crate {} | app {} | {}",
+            crate_at.body_bytes,
+            app_at.body_bytes,
+            eq(crate_at.body_bytes == app_at.body_bytes)
+        ));
+    }
+    out.push(format!(
+        "  decoded fields: {}",
+        if crate_at.label == app_at.label {
+            "equal".to_string()
+        } else {
+            format!("DIFF — crate {:?} | app {:?}", crate_at.label, app_at.label)
+        }
+    ));
+    out
+}
+
+/// One record pair against each other: the record-level
+/// field-for-field proof (class, layer, owner, style reference, every
+/// reference slot, decoded fields, raw length), the differences named
+/// in the log. `created` applies the created records' named
+/// differences — the application's `body_bytes` minus the crate's
+/// equals the class's named gap, and the profile classes' null slot 7
+/// may differ in its encoding (soft `(0, 4)` against hard `(0, 5)`);
+/// otherwise every field must be equal outright.
+fn assert_records_match(c: &RecordFacts, a: &RecordFacts, what: &str, created: bool) {
+    let h = c.handle;
+    assert_eq!(c.dxf, a.dxf, "{what} {h:X}: class");
+    assert_eq!(c.layer, a.layer, "{what} {h:X}: layer");
+    assert_eq!(c.owner, a.owner, "{what} {h:X}: owner");
+    assert_eq!(
+        c.refs.len(),
+        a.refs.len(),
+        "{what} {h:X}: the references' count"
+    );
+    for (i, (cr, ar)) in c.refs.iter().zip(&a.refs).enumerate() {
+        assert_eq!(cr.0, ar.0, "{what} {h:X}: reference {i}'s value");
+        if cr.1 != ar.1 {
+            assert!(
+                created && named_null_slot(&c.dxf, i, *cr, *ar),
+                "{what} {h:X}: reference {i}'s code: crate {} | app {} — not a named difference",
+                cr.1,
+                ar.1
+            );
+        }
+    }
+    assert_eq!(c.label, a.label, "{what} {h:X}: decoded fields");
+    assert_eq!(c.record_bits, a.record_bits, "{what} {h:X}: record bits");
+    if created {
+        let gap = created_body_gap(&c.dxf)
+            .unwrap_or_else(|| panic!("{what} {h:X}: {} carries no named body gap", c.dxf));
+        assert_eq!(
+            a.body_bytes - c.body_bytes,
+            gap,
+            "{what} {h:X}: the application's created record carries {} bytes outside the class body; this writer writes the class body (crate {} | app {} | named gap {gap})",
+            a.body_bytes - c.body_bytes,
+            c.body_bytes,
+            a.body_bytes
+        );
+    } else {
+        assert_eq!(c.body_bytes, a.body_bytes, "{what} {h:X}: body bytes");
+    }
+}
+
+/// The five creates over the crate's own copy of the application's
+/// P0 stage, the records read against the application's P1.
+///
+/// The named differences (the orchestrator's interim decision,
+/// BRIEF_LN3 §0), each resting on the application's own check of the
+/// crate-made `LN_creates.dwg` (Part 2, `REPORT_LN3.md`: the typed
+/// reads equal and the records kept):
+///
+/// - the created records' own handles (`1B55`–`1B59` against the
+///   application's `1B74`–`1B78`, the allocators' stride);
+/// - the body bytes: the application's created record carries its
+///   class's named gap (323, 330, 334, 347 bytes by class; spanning
+///   338 — LN2's 341 less the 3 bytes of the anchor's soft
+///   self-reference this writer writes since the (iii) fix) outside
+///   the class body; this writer writes the class body;
+/// - the profile classes' slot 7: a null reference on both sides, the
+///   crate's soft `(0, 4)` against the application's hard `(0, 5)`.
+///
+/// Every other field — class, layer, owner, every other reference's
+/// code and value, the record's bit span, every decoded field — must
+/// be equal.
+#[test]
+fn the_crate_creates_the_five_labels_the_application_way() {
+    let Some(dir) = cap_dir() else { return };
+    check_manifest(&dir);
+    let work = work_dir();
+
+    // The create arguments are the application's own created records'
+    // fields, read through the crate's reader from its P1 stage (the
+    // lane's reading rule), and the references those records carry:
+    // the part, the style, the profile view, the spanning members.
+    let p1 = open(&dir, "P1_pipelabels_1.dwg");
+    let (pipe_label, pipe_refs) = label_of(&p1, 0x1B74);
+    let (struct_label, struct_refs) = label_of(&p1, 0x1B75);
+    let (pp_label, pp_refs) = label_of(&p1, 0x1B76);
+    let (sp_label, sp_refs) = label_of(&p1, 0x1B77);
+    let (span_label, span_refs) = label_of(&p1, 0x1B78);
+
+    // The crate's file: its own copy of the P0 stage, the five
+    // creates over it, written and re-opened from disk.
+    let src = copy_stage(&dir, &work, "P0_pipelabels_0.dwg", "src_creates_from_P0.dwg");
+    let mut doc = open_path(&src);
+    assert_eq!(counts(&doc), [11, 12, 2, 0, 1], "the P0 copy's census before the creates");
+    let made = [
+        add_pipe_label(&mut doc, Handle::new(pipe_refs[2].0), Handle::new(pipe_refs[3].0), None, &pipe_label)
+            .unwrap_or_else(|e| panic!("create the pipe label: {e}"))
+            .value(),
+        add_structure_label(&mut doc, Handle::new(struct_refs[2].0), Handle::new(struct_refs[3].0), None, &struct_label)
+            .unwrap_or_else(|e| panic!("create the structure label: {e}"))
+            .value(),
+        add_pipe_profile_label(
+            &mut doc,
+            Handle::new(pp_refs[2].0), // the part first — this crate's and the application's own order
+            Handle::new(pp_refs[4].0),
+            Handle::new(pp_refs[3].0),
+            None,
+            &pp_label,
+        )
+        .unwrap_or_else(|e| panic!("create the pipe profile label: {e}"))
+        .value(),
+        add_structure_profile_label(
+            &mut doc,
+            Handle::new(sp_refs[2].0), // the part first; the application's Create call is reversed (view, part)
+            Handle::new(sp_refs[4].0),
+            Handle::new(sp_refs[3].0),
+            None,
+            &sp_label,
+        )
+        .unwrap_or_else(|e| panic!("create the structure profile label: {e}"))
+        .value(),
+        add_spanning_pipe_label(
+            &mut doc,
+            Handle::new(span_refs[2].0),
+            &[Handle::new(span_refs[6].0), Handle::new(span_refs[7].0)],
+            Handle::new(span_refs[3].0),
+            None,
+            &span_label,
+        )
+        .unwrap_or_else(|e| panic!("create the spanning pipe label: {e}"))
+        .value(),
+    ];
+    let at = fresh(&work, "LN_creates.dwg");
+    DwgWriter::write_to_file(&at, &doc).unwrap_or_else(|e| panic!("write LN_creates.dwg: {e}"));
+    let made_doc = open_path(&at);
+
+    // Round trip create -> read: every created record reads back
+    // exactly its typed input.
+    let inputs = [&pipe_label, &struct_label, &pp_label, &sp_label, &span_label];
+    for (handle, input) in made.iter().zip(&inputs) {
+        assert_eq!(&record_of(&made_doc, *handle).label, *input, "{handle:X} reads back its typed input");
+    }
+
+    // Against the application's P1: the census of both files, then
+    // every record's facts (the compare log written before the
+    // asserts, so the facts are on disk either way).
+    let app = [0x1B74u64, 0x1B75, 0x1B76, 0x1B77, 0x1B78];
+    let mut log = vec![
+        "LN_creates.dwg — the crate's five creates over its P0 copy, read against the application's P1".to_string(),
+        format!(
+            "census: crate {:?} | app P1 {:?} (pipe, structure, pipe profile, structure profile, spanning pipe)",
+            counts(&made_doc),
+            counts(&p1)
+        ),
+        format!(
+            "entities: crate {} | app P1 {}",
+            made_doc.entities().count(),
+            p1.entities().count()
+        ),
+    ];
+    for (handle, app_handle) in made.iter().zip(&app) {
+        log.extend(compare_lines(
+            &record_of(&made_doc, *handle),
+            &record_of(&p1, *app_handle),
+            &made_doc,
+            &p1,
+            true,
+        ));
+    }
+    std::fs::write(fresh(&work, "cmp_ln_creates.log"), log.join("\n").as_bytes())
+        .expect("write cmp_ln_creates.log");
+    assert_eq!(counts(&made_doc), counts(&p1), "LN_creates against the application's P1: per-class census");
+    assert_eq!(
+        made_doc.entities().count(),
+        p1.entities().count(),
+        "LN_creates against the application's P1: entity count"
+    );
+    for (handle, app_handle) in made.iter().zip(&app) {
+        // The created record's own handle is the one field the
+        // allocators may disagree on — named in the log; everything
+        // else must match field for field.
+        let c = record_of(&made_doc, *handle);
+        let a = record_of(&p1, *app_handle);
+        assert_records_match(&c, &a, "LN_creates", true);
+        assert_eq!(c.dxf, a.dxf, "LN_creates {:X}: the application's {:X} is the same class", *handle, *app_handle);
+    }
+}
+
+#[test]
+fn the_crate_restylers_all_five_kinds_and_refuses_by_name() {
+    let Some(dir) = cap_dir() else { return };
+    check_manifest(&dir);
+    let work = work_dir();
+
+    let p1 = open(&dir, "P1_pipelabels_1.dwg");
+    let p2 = open(&dir, "P2_pipelabels_2.dwg");
+
+    // The crate's file: its copy of the application's P1 stage, the
+    // five restyles over it, written and re-opened from disk.
+    let src = copy_stage(&dir, &work, "P1_pipelabels_1.dwg", "src_restyle_from_P1.dwg");
+    let mut doc = open_path(&src);
+
+    // Refusals, by name: another class's record, a style the drawing
+    // does not hold, a style that is not a label collector style, and
+    // a style of the other kind (the pipe collection holds 4E4 and
+    // 1068, the structure collection 4E0 and 92F — the mechanism's
+    // measured form).
+    let eec = label_of(&p1, 0x1B75).1[2].0; // the structure the structure label marks — not a label
+    assert!(
+        set_network_label_style(&mut doc, Handle::new(eec), Handle::new(0x1068)).is_err(),
+        "a structure part is not a network label"
+    );
+    assert!(
+        set_network_label_style(&mut doc, Handle::new(0x1B74), Handle::new(0xDEAD)).is_err(),
+        "a style the drawing does not hold is refused"
+    );
+    assert!(
+        set_network_label_style(&mut doc, Handle::new(0x1B74), Handle::new(0x4E5)).is_err(),
+        "a text style is not a label collector style"
+    );
+    assert!(
+        set_network_label_style(&mut doc, Handle::new(0x1B74), Handle::new(0x92F)).is_err(),
+        "a pipe label refuses a structure style"
+    );
+    assert!(
+        set_network_label_style(&mut doc, Handle::new(0x1B75), Handle::new(0x1068)).is_err(),
+        "a structure label refuses a pipe style"
+    );
+
+    // The five restyles — the pipe-shaped labels to 1068, the
+    // structure-shaped to 92F, the application's own P2.
+    let handles = [0x1B74u64, 0x1B75, 0x1B76, 0x1B77, 0x1B78];
+    let to = [0x1068u64, 0x92F, 0x1068, 0x92F, 0x1068];
+    for (&h, &s) in handles.iter().zip(&to) {
+        set_network_label_style(&mut doc, Handle::new(h), Handle::new(s))
+            .unwrap_or_else(|e| panic!("restyle {h:X} to {s:X}: {e}"));
+    }
+    let at = fresh(&work, "LN_restyle.dwg");
+    DwgWriter::write_to_file(&at, &doc).unwrap_or_else(|e| panic!("write LN_restyle.dwg: {e}"));
+    let made = open_path(&at);
+
+    // Round trip restyle -> read: the style slots swapped, the
+    // decoded fields, the other references, the raw lengths, the
+    // layer and the owner unchanged from P1.
+    for (&h, &s) in handles.iter().zip(&to) {
+        let c = record_of(&made, h);
+        let before = record_of(&p1, h);
+        assert_eq!(c.refs[3], (s, 5u8), "{h:X} restyled: the style slot swapped");
+        let mut want = before.refs.clone();
+        want[3] = (s, 5);
+        assert_eq!(c.refs, want, "{h:X} restyled: only the style slot moved");
+        assert_eq!(c.label, before.label, "{h:X} restyled: the decoded fields carry");
+        assert_eq!(
+            (c.record_bits, c.body_bytes),
+            (before.record_bits, before.body_bytes),
+            "{h:X} restyled: the record's raw length carries"
+        );
+        assert_eq!(
+            (c.layer.as_str(), c.owner),
+            (before.layer.as_str(), before.owner),
+            "{h:X} restyled: layer and owner carry"
+        );
+    }
+
+    // Against the application's P2: the census of both files, then
+    // every record's facts — the handles are the application's own
+    // here, so the records must match field for field.
+    let mut log = vec![
+        "LN_restyle.dwg — the crate's five restyles over its P1 copy, read against the application's P2".to_string(),
+        format!(
+            "census: crate {:?} | app P2 {:?}",
+            counts(&made),
+            counts(&p2)
+        ),
+        format!(
+            "entities: crate {} | app P2 {}",
+            made.entities().count(),
+            p2.entities().count()
+        ),
+    ];
+    for &h in &handles {
+        log.extend(compare_lines(
+            &record_of(&made, h),
+            &record_of(&p2, h),
+            &made,
+            &p2,
+            false,
+        ));
+    }
+    std::fs::write(fresh(&work, "cmp_ln_restyle.log"), log.join("\n").as_bytes())
+        .expect("write cmp_ln_restyle.log");
+    assert_eq!(counts(&made), counts(&p2), "LN_restyle against the application's P2: per-class census");
+    assert_eq!(
+        made.entities().count(),
+        p2.entities().count(),
+        "LN_restyle against the application's P2: entity count"
+    );
+    for &h in &handles {
+        assert_records_match(&record_of(&made, h), &record_of(&p2, h), "LN_restyle", false);
+    }
+}
+
+#[test]
+fn the_crate_erases_any_kind_the_fifth_included() {
+    let Some(dir) = cap_dir() else { return };
+    check_manifest(&dir);
+    let work = work_dir();
+    let p2 = open(&dir, "P2_pipelabels_2.dwg");
+    let p3 = open(&dir, "P3_pipelabels_3.dwg");
+
+    // The application's own erase: the pipe label 1B74 (its P3). The
+    // crate's file: its copy of P2, the erase, written and re-opened
+    // from disk.
+    let src = copy_stage(&dir, &work, "P2_pipelabels_2.dwg", "src_erase_from_P2.dwg");
+    let mut doc = open_path(&src);
+    let eec = label_of(&p2, 0x1B75).1[2].0;
+    assert!(
+        remove_network_label(&mut doc, Handle::new(eec)).is_err(),
+        "a structure part is not a network label"
+    );
+    remove_network_label(&mut doc, Handle::new(0x1B74))
+        .unwrap_or_else(|e| panic!("erase the pipe label: {e}"));
+    let at = fresh(&work, "LN_erase.dwg");
+    DwgWriter::write_to_file(&at, &doc).unwrap_or_else(|e| panic!("write LN_erase.dwg: {e}"));
+    let made = open_path(&at);
+
+    // Round trip erase -> gone: the record is absent, the census is
+    // P3's, the four remaining created records read against the
+    // application's P3 field for field.
+    assert!(
+        !made.entities().any(|e| matches!(&e, EntityType::Extended(x) if x.common.handle.value() == 0x1B74)),
+        "LN_erase: the pipe label is gone"
+    );
+    let mut log = vec![
+        "LN_erase.dwg — the crate's erase of the pipe label 1B74 over its P2 copy, read against the application's P3".to_string(),
+        format!(
+            "census: crate {:?} | app P3 {:?}",
+            counts(&made),
+            counts(&p3)
+        ),
+        format!(
+            "entities: crate {} | app P3 {}",
+            made.entities().count(),
+            p3.entities().count()
+        ),
+    ];
+    for h in [0x1B75u64, 0x1B76, 0x1B77, 0x1B78] {
+        log.extend(compare_lines(
+            &record_of(&made, h),
+            &record_of(&p3, h),
+            &made,
+            &p3,
+            false,
+        ));
+    }
+    std::fs::write(fresh(&work, "cmp_ln_erase.log"), log.join("\n").as_bytes())
+        .expect("write cmp_ln_erase.log");
+    assert_eq!(counts(&made), counts(&p3), "LN_erase against the application's P3: per-class census");
+    assert_eq!(
+        made.entities().count(),
+        p3.entities().count(),
+        "LN_erase against the application's P3: entity count"
+    );
+    for h in [0x1B75u64, 0x1B76, 0x1B77, 0x1B78] {
+        assert_records_match(&record_of(&made, h), &record_of(&p3, h), "LN_erase", false);
+    }
+
+    // The fifth kind: the structure profile label 1B77 — the erase is
+    // kind-generic, the fifth class served like the other four (the
+    // proof file stays beside the three, the capture untouched).
+    let src2 = copy_stage(&dir, &work, "P2_pipelabels_2.dwg", "src_erase_sp_from_P2.dwg");
+    let mut doc2 = open_path(&src2);
+    remove_network_label(&mut doc2, Handle::new(0x1B77))
+        .unwrap_or_else(|e| panic!("erase the structure profile label: {e}"));
+    let at2 = fresh(&work, "LN_erase_structure_profile.dwg");
+    DwgWriter::write_to_file(&at2, &doc2).unwrap_or_else(|e| panic!("write LN_erase_structure_profile.dwg: {e}"));
+    let made2 = open_path(&at2);
+    assert!(
+        !made2.entities().any(|e| matches!(&e, EntityType::Extended(x) if x.common.handle.value() == 0x1B77)),
+        "LN_erase_structure_profile: the structure profile label is gone"
+    );
+    assert_eq!(counts(&made2), [12, 13, 3, 0, 2], "the fifth kind's erase census");
+}
