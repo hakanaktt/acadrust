@@ -274,6 +274,11 @@ pub(crate) fn explode_dimension_with_style(
         text_middle_point = default_dimension_text_point(dim);
     }
 
+    // Text split by `\X` sits either side of the line, which runs through unbroken.
+    let straddles = !base.text_user_positioned
+        && base.text_override().is_some_and(|t| t.contains("\\X"));
+    let line_gap = if straddles { 0.0 } else { dimension_gap };
+
     // Dimension geometry is defined by two measured points and a point on the
     // dimension line.  Project each measured point onto that line so the
     // exploded extension and dimension lines meet at their endpoints.
@@ -313,7 +318,7 @@ pub(crate) fn explode_dimension_with_style(
                         second_on_line,
                         text_middle_point,
                         arrow_size,
-                        dimension_gap,
+                        line_gap,
                     ) {
                         result.push(line_entity(start, end, 0.0, base.normal, common));
                     }
@@ -373,7 +378,7 @@ pub(crate) fn explode_dimension_with_style(
                         second_on_line,
                         text_middle_point,
                         arrow_size,
-                        dimension_gap,
+                        line_gap,
                     ) {
                         result.push(line_entity(start, end, 0.0, base.normal, common));
                     }
