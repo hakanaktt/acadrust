@@ -425,6 +425,84 @@ fn stored_base(residual: &[u8], bits: usize) -> Option<[f64; 3]> {
     Some([x, y, 0.0])
 }
 
+/// Overrides the text of an existing catchment's area label (`label`)
+/// with `text` — the application's text override of such a label (the
+/// catchuseries capture, stages `P1_catchu_1.dwg` → `P2_catchu_2.dwg`,
+/// the override of the untouched label with `AREA-X`; the lane's
+/// `out/a0/A0.md` characterizes it). The captured form stores the
+/// override as the label's own override block — properties `{id 44,
+/// set C0 0C, the overridden text}` and `{id 42, set C0 0C, byte 1}`
+/// in one rc-16 block appended after the label's other override
+/// blocks, the stored text in the class's own encoding and carrying
+/// the NUL terminator the application stores — and takes the text
+/// component style's hard pair after the stream's separator, the
+/// stream being the five base pairs, then one null soft separator and
+/// the text style's hard pair. The text style is the
+/// `AECC_LABEL_TEXT_STYLE` object the label's collector style (the
+/// stream's fourth base pair) owns — the resolution refuses when the
+/// objects do not name exactly one.
+///
+/// Clearing an override is not this function's: no application stage
+/// proves it, and the captured form's label carries no override — a
+/// label that already carries one is refused by name.
+///
+/// The record is qualified first (all-or-nothing; nothing is written
+/// before the qualification): it must be a catchment area label the
+/// typed reader reads, its record must re-encode bit for bit, and its
+/// reference list must be exactly the base five pairs.
+///
+/// Refused, by name: an empty `text`; a `label` that is not a civil
+/// record; a record of another class; a record that is not one the
+/// typed reader reads or does not re-encode bit for bit; a record that
+/// stores not exactly the class's one label; a reference list that is
+/// not the base form; a label that already carries an override; a
+/// label whose collector style's text component object cannot be
+/// resolved to exactly one.
+pub fn set_catchment_area_label_text_override(doc: &mut CadDocument, label: Handle, text: &str) -> Result<(), DxfError> {
+    if text.is_empty() {
+        return Err(invalid("an empty text override is refused — the application's clearing of an override is not a captured form"));
+    }
+    let q = qualify(doc, label)?;
+    let label_ = &q.record.labels[0];
+    if !label_.overrides.is_empty() {
+        return Err(invalid(
+            "the label already carries an override — the application's override of an already-overridden label (and the clearing of one) is not a captured form",
+        ));
+    }
+    let style = q.refs[3].0;
+    let text_style = text_style_handle(doc, style).ok_or_else(|| {
+        invalid("the label's collector style's text component object was not found (not resolved to exactly one) — the override's style pair cannot be written")
+    })?;
+    let base = base_pairs(&q.refs).ok_or_else(|| invalid("the record's reference list is not a catchment area label's base form"))?;
+    if q.refs.len() != base.len() {
+        return Err(invalid(
+            "the record's reference list is not the base form — it carries pairs beyond the base five",
+        ));
+    }
+    let mut record = q.record;
+    let new_blocks = vec![LabelOverrideBlock {
+        words: (0, 0),
+        bits: 0b00,
+        rc: 16,
+        properties: vec![
+            LabelProperty { id: 44, set: 0xCC0, value: LabelValue::Text(format!("{text}\0")) },
+            LabelProperty { id: 42, set: 0xCC0, value: LabelValue::Byte(1) },
+        ],
+    }];
+    let new_refs = expected_stream(&base, &new_blocks, Some(text_style))
+        .ok_or_else(|| invalid("the label's collector style's text component object was not found"))?;
+    record.labels[0].overrides.push(LabelOverride { blocks: new_blocks });
+    let refs = new_refs
+        .iter()
+        .map(|r| if r.1 == 5 { hard_pointer(r.0) } else { soft_pointer(r.0) })
+        .collect();
+    put_entity(doc, &q.dxf, q.common, |w| super::super::labels::write_record(w, &record), Body {
+        refs,
+        strings: q.strings,
+    })?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -719,5 +797,98 @@ mod tests {
             matches!(drag_catchment_area_label(&mut doc, label, [20.0, 0.0, 0.0]), Err(_)),
             "a second drag"
         );
+    }
+
+    /// The synthetic style chain the text override resolves: the
+    /// collector style the created labels name (hard pair 4) owns one
+    /// `AECC_LABEL_TEXT_STYLE` object.
+    fn add_style_chain(doc: &mut CadDocument) {
+        super::super::support::put_object(
+            doc,
+            "AECC_LABEL_TEXT_STYLE",
+            Handle::new(0x190E),
+            Handle::new(0x190D),
+            Vec::new(),
+            |_w| {},
+            Body { refs: Vec::new(), strings: Vec::new() },
+        )
+        .unwrap();
+        super::super::support::put_object(
+            doc,
+            "AECC_LABEL_COLLECTOR_STYLE",
+            Handle::new(0x190D),
+            Handle::new(0x190C),
+            Vec::new(),
+            |_w| {},
+            Body { refs: vec![hard_pointer(0x190E)], strings: Vec::new() },
+        )
+        .unwrap();
+    }
+
+    /// A text override of a created label stores the captured rc-16
+    /// block (the text with its NUL terminator and the byte 1) and the
+    /// text style's hard pair, and the override survives the save.
+    #[test]
+    fn a_text_override_of_a_created_label_carries_the_block() {
+        let mut doc = drawing();
+        add_style_chain(&mut doc);
+        let label = add_label(&mut doc, 0x9009);
+        set_catchment_area_label_text_override(&mut doc, label, "AREA-X").unwrap();
+        let typed = typed_of(&doc, label);
+        assert_eq!(typed.overrides.len(), 1, "one override");
+        assert_eq!(typed.overrides[0].blocks.len(), 1, "one block");
+        assert_eq!(typed.overrides[0].blocks[0].rc, 16, "the captured rc");
+        assert_eq!(
+            typed.overrides[0].blocks[0].properties,
+            vec![
+                LabelProperty { id: 44, set: 0xCC0, value: LabelValue::Text("AREA-X\0".to_string()) },
+                LabelProperty { id: 42, set: 0xCC0, value: LabelValue::Byte(1) },
+            ]
+        );
+        let refs = match doc.get_entity(label) {
+            Some(EntityType::Extended(x)) => match &x.data {
+                ExtendedEntityData::Arch(a) => a.typed_handles(),
+                _ => panic!("not arch"),
+            },
+            _ => panic!("missing"),
+        };
+        assert_eq!(
+            refs,
+            vec![(0, 4), (0, 4), (0x202F, 4), (0x190D, 5), (0x202F, 5), (0, 4), (0x190E, 5)],
+            "the text style's hard pair is appended after the separator"
+        );
+        let back = roundtrip(&doc, "text-created");
+        let back_typed = typed_of(&back, label);
+        assert_eq!(back_typed.overrides, typed.overrides, "the override survives the save");
+        let back_refs = match back.get_entity(label) {
+            Some(EntityType::Extended(x)) => match &x.data {
+                ExtendedEntityData::Arch(a) => a.typed_handles(),
+                _ => panic!("not arch"),
+            },
+            _ => panic!("missing"),
+        };
+        assert_eq!(back_refs, refs, "the style pair survives the save");
+    }
+
+    /// The text override refuses by name: an empty text, a handle that
+    /// is not a civil record, a label whose style chain does not
+    /// resolve, and a label that already carries an override.
+    #[test]
+    fn the_text_override_refuses_by_name() {
+        let mut doc = drawing();
+        add_style_chain(&mut doc);
+        let label = add_label(&mut doc, 0x900A);
+        assert!(matches!(set_catchment_area_label_text_override(&mut doc, label, ""), Err(_)));
+        assert!(matches!(set_catchment_area_label_text_override(&mut doc, Handle::new(0xDEAD), "X"), Err(_)));
+        set_catchment_area_label_text_override(&mut doc, label, "AREA-X").unwrap();
+        assert!(
+            matches!(set_catchment_area_label_text_override(&mut doc, label, "AREA-Y"), Err(_)),
+            "a second override"
+        );
+        // A drawing without the style chain: the writer refuses before
+        // anything is written.
+        let mut doc2 = drawing();
+        let label2 = add_label(&mut doc2, 0x900B);
+        assert!(matches!(set_catchment_area_label_text_override(&mut doc2, label2, "AREA-X"), Err(_)));
     }
 }

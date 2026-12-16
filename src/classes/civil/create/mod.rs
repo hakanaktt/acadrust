@@ -123,7 +123,9 @@ pub use valignment_label_group_edit::{set_valignment_label_group, remove_valignm
 pub use label_group_edit::{set_band_section_label_group, remove_band_section_label_group, BandSectionLabelGroupKind, BandSectionLabelGroupUpdate, LabelGroupSettingsEdit};
 pub use plan_prod_label_group_edit::{set_plan_prod_label_group_drag, remove_plan_prod_label_group, PlanProdLabelGroupKind, PlanProdLabelDrag};
 pub use catchment::set_catchment_name;
-pub use catchment_label_edit::{drag_catchment_area_label, flip_catchment_area_label, remove_catchment_area_label};
+pub use catchment_label_edit::{
+    drag_catchment_area_label, flip_catchment_area_label, remove_catchment_area_label, set_catchment_area_label_text_override,
+};
 pub use corridor::{add_corridor, add_corridor_with, add_corridor_with_style, set_corridor_region_targets, set_corridor_region_stations};
 
 pub use intersection::{add_intersection, add_intersection_with, add_intersection_with_curb_returns, IntersectionOffsets, CURB_RETURN_MARGIN, add_intersection_with_curb_return_profiles, CurbReturnProfiles};
