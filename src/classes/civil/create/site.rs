@@ -615,16 +615,13 @@ fn member_inputs(members: &[Member]) -> Vec<Input<'_>> {
 /// loop; a clockwise loop breaks at that node, a counter-clockwise one at
 /// the point after the node's first visit (measured on lines crossing
 /// themselves, triangle and square loops of either turn and a loop inside
-/// another, drawn, saved and opened again before a line was added). A
-/// line from objects leaves a clockwise loop unbroken where the piece after
-/// it would be the line's last segment alone (measured: such a loop marked
-/// after a drawn line, not after one from objects, while a loop with more
-/// segments after it is marked after either). A loop the piece reaches
+/// another, drawn, saved and opened again before a line was added; a line
+/// drawn or from objects alike). A loop the piece reaches
 /// past a point of its own or a crossing with another line, not only past
 /// nodes it passes twice, stays unbroken (measured: the same bowtie
 /// marked from its first point, not with a point of its own or a crossed
 /// line before the loop).
-fn loop_breaks(points: &[(i32, Vector2)], from_objects: bool) -> Vec<bool> {
+fn loop_breaks(points: &[(i32, Vector2)]) -> Vec<bool> {
     let mut breaks = vec![false; points.len()];
     let mut start = 0;
     // The last point closes no loop (a closed line's comes back to its
@@ -636,9 +633,6 @@ fn loop_breaks(points: &[(i32, Vector2)], from_objects: bool) -> Vec<bool> {
         }
         // ponytail: the loop's turn from its chords; arcs left out.
         let area: f64 = (k..i).map(|j| points[j].1.x * points[j + 1].1.y - points[j + 1].1.x * points[j].1.y).sum();
-        if area < 0.0 && from_objects && i + 2 == points.len() {
-            continue;
-        }
         start = if area < 0.0 { i } else { k + 1 };
         breaks[start] = true;
     }
@@ -992,9 +986,10 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                 let keys: Vec<i32> = member_keys.iter().copied().filter(|k| *k != 0).collect();
                 let fresh = matches!(next.marks, Marks::Drawn | Marks::FromObjects | Marks::Reelevated);
                 // A line from objects marks none of the crossings it adds to
-                // the lines a drawing was opened with (measured: (1010, 200)
-                // and (1010, 210) 0x430).
-                let newest_crossing = if fresh && !actor && m.kind == MemberKind::FeatureLine && !(from_file[e] && next.marks == Marks::FromObjects) {
+                // the lines made since the drawing was opened (measured:
+                // (1010, 200) and (1010, 210) 0x430), the newest on a line
+                // the drawing was opened with (measured: (1000, 310)).
+                let newest_crossing = if fresh && !actor && m.kind == MemberKind::FeatureLine && (from_file[e] || next.marks != Marks::FromObjects) {
                     m.read.as_ref().and_then(|r| {
                         edge.vertices
                             .iter()
@@ -1005,6 +1000,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                 } else {
                     None
                 };
+                let last_new = m.read.as_ref().and_then(|r| edge.vertices.iter().rposition(|v| v.inserted && !r.inserted.iter().any(|(q, _, _)| crate::classes::civil::alignment::same_solved_point(*q, a.nodes[v.node as usize - 1].0))));
                 let mut own = 0;
                 // A newest feature line that crosses another member marks
                 // its points as the others' are (FX01, FX03).
@@ -1013,7 +1009,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                 // as a newest line's (measured: drawn and from objects, the
                 // crossing on the first of three segments).
                 let last_crossing = edge.vertices.iter().rposition(|v| v.inserted);
-                let loop_breaks = if opened[e] { loop_breaks(&edge.vertices.iter().map(|v| (v.node, a.nodes[v.node as usize - 1].0)).collect::<Vec<_>>(), next.marks == Marks::FromObjects) } else { Vec::new() };
+                let loop_breaks = if opened[e] { loop_breaks(&edge.vertices.iter().map(|v| (v.node, a.nodes[v.node as usize - 1].0)).collect::<Vec<_>>()) } else { Vec::new() };
                 for (i, v) in edge.vertices.iter().enumerate() {
                     let read = m.read.as_ref().and_then(|r| {
                         if v.inserted {
@@ -1061,8 +1057,10 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                     // a line: measured over lines drawn one after another),
                     // but for the object model's lines and edits in plan. A
                     // line the drawing was opened with keeps the marks read
-                    // (measured: 0x40 at (1000, 260) and the new crossing's).
-                    let kept = if from_file[e] { read.map_or(0, |f| f & 0x40) } else { 0 };
+                    // that no new crossing follows along it (measured: 0x40
+                    // at (1000, 260) and at a new (1000, 45) before it; at
+                    // (1000, 300) cleared by a new (1000, 310) after it).
+                    let kept = if from_file[e] && last_new.is_some_and(|k| k < i) { read.map_or(0, |f| f & 0x40) } else { 0 };
                     let flags = match newest_crossing {
                         Some(node) if v.inserted => (flags & !0x40) | kept | if v.node == node { 0x40 } else { 0 },
                         _ => flags,
