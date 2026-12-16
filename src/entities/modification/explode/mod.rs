@@ -220,6 +220,23 @@ fn dimension_mtext(
     text.rotation = base.text_rotation;
     text.normal = base.normal;
     text.attachment_point = dimension_attachment(base.attachment_point);
+    if let Some(style) = style {
+        // DIMTFILL 1 masks in the drawing's background, 2 in DIMTFILLCLR. The
+        // border factor is the one the text in a saved `*D` block carries.
+        match style.dimtfill {
+            1 => text.background_fill_flags = 3,
+            2 => {
+                text.background_fill_flags = 1;
+                text.background_color = style
+                    .dimtfillclr_true_color
+                    .unwrap_or_else(|| crate::types::Color::from_index(style.dimtfillclr));
+            }
+            _ => {}
+        }
+        if text.background_fill_flags != 0 {
+            text.background_scale = 1.1;
+        }
+    }
     EntityType::MText(Box::new(text))
 }
 
