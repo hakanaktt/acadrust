@@ -1,5 +1,6 @@
 use super::*;
 use crate::tables::DimStyle;
+use std::borrow::Cow;
 
 pub(super) fn format_dimension_value(dim: &Dimension, style: &DimStyle) -> String {
     let is_angular = dim.base().is_angular();
@@ -254,17 +255,45 @@ pub(crate) fn explode_dimension_with_style(
     dim: &Dimension,
     style: Option<&DimStyle>,
 ) -> Vec<EntityType> {
+    let style = effective_style(dim, style);
+    explode_resolved(dim, style.as_deref())
+}
+
+/// The style a dimension is drawn with: what it overrides (its `DSTYLE`
+/// extended data) on top of the style it names. Borrowed when there is
+/// nothing to merge.
+fn effective_style<'a>(dim: &Dimension, style: Option<&'a DimStyle>) -> Option<Cow<'a, DimStyle>> {
+    let xdata = &dim.base().common.extended_data;
+    match style {
+        Some(style) => Some(style.with_overrides(xdata).map_or(Cow::Borrowed(style), Cow::Owned)),
+        None => {
+            xdata.get_record("ACAD")?;
+            DimStyle::standard().with_overrides(xdata).map(Cow::Owned)
+        }
+    }
+}
+
+/// Explode a dimension with the style its document gives it.
+pub(crate) fn explode_dimension_in(doc: &crate::document::CadDocument, dim: &Dimension) -> Vec<EntityType> {
+    let named = doc.dim_styles.get(&dim.base().style_name);
+    let mut style = effective_style(dim, named);
+    // An overridden DIMTXSTY is a handle; text takes its style by name.
+    if let Some(Cow::Owned(own)) = &mut style {
+        let handle = own.dimtxsty_handle;
+        if !handle.is_null() && named.map_or(true, |named| named.dimtxsty_handle != handle) {
+            if let Some(text_style) = doc.text_styles.iter().find(|s| s.handle == handle) {
+                own.dimtxsty = text_style.name.clone();
+            }
+        }
+    }
+    explode_resolved(dim, style.as_deref())
+}
+
+fn explode_resolved(dim: &Dimension, style: Option<&DimStyle>) -> Vec<EntityType> {
     // Simplified decomposition: produce extension lines, dimension line,
     // and a text entity with the measurement value.
     let base = dim.base();
     let common = &base.common;
-    // What this one dimension overrides (its `DSTYLE` extended data) wins
-    // over the style it names.
-    let overridden = style
-        .cloned()
-        .unwrap_or_else(DimStyle::standard)
-        .with_overrides(&common.extended_data);
-    let style = overridden.as_ref().or(style);
 
     let text_value = dimension_text_value(dim, style);
     let style_scale = style

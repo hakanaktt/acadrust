@@ -235,6 +235,8 @@ mod modeler;
 mod primitives;
 mod text;
 
+pub(crate) use dimensions::explode_dimension_in;
+#[cfg(test)]
 pub(crate) use dimensions::explode_dimension_with_style;
 pub(crate) use leaders::{leader_common, leader_line_path, line_arrowhead_handle, line_arrowhead_size};
 use dimensions::*;
