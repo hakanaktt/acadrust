@@ -4289,7 +4289,16 @@ mod tests {
         assert_eq!(a.alignment_elements().unwrap().len(), 1);
         // A curve fitted at the second vertex needs a line before it.
         let mut doc = drawing();
-        assert!(add_alignment_with_curves_at(&mut doc, "R3", 0.0, &vertices, VertexCurve::FixedArc { mid: v(50.0, -10.0) }, &[VertexCurve::Arc(30.0), VertexCurve::None], None).is_err());
+        add_alignment_with_curves_at(
+            &mut doc,
+            "R3",
+            0.0,
+            &vertices,
+            VertexCurve::FixedArc { mid: v(50.0, -10.0) },
+            &[VertexCurve::Arc(30.0), VertexCurve::None],
+            None,
+        )
+        .unwrap_err();
     }
 
     #[test]
