@@ -1541,6 +1541,13 @@ pub struct CadDocument {
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) civil_session_edges: HashSet<(u64, i32)>,
 
+    /// The site container edges the file came with that a change in this
+    /// session split (0x80): they keep the mark through later changes,
+    /// while one read with it loses it at the first change not splitting
+    /// it again.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) civil_session_crossed: HashSet<(u64, i32)>,
+
     /// Section-view style (`AcDbSectionViewStyle`) display fields, decoded from
     /// the DWG for rendering section marks (arrow size, label height, …). A file
     /// normally has one; the first decoded is kept. `None` for new/DXF documents
@@ -1723,6 +1730,7 @@ impl CadDocument {
             raw_acds_fingerprint: Vec::new(),
             dwg_data_store_handles: HashSet::new(),
             civil_session_edges: HashSet::new(),
+            civil_session_crossed: HashSet::new(),
             section_view_style: None,
             view_rep_refs: std::collections::HashMap::new(),
             section_view_reps: Vec::new(),
