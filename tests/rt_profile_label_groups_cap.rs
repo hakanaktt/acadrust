@@ -68,6 +68,7 @@ use acadrust::io::dwg::{DwgReader, DwgWriter};
 use acadrust::types::Handle;
 use acadrust::CadDocument;
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::path::PathBuf;
 
 /// The label-group classes and their label classes (the records rule 2
@@ -138,7 +139,7 @@ fn md5(bytes: &[u8]) -> [u8; 16] {
     }
     msg.extend_from_slice(&bit_len.to_le_bytes());
     let (mut a0, mut b0, mut c0, mut d0) = (0x6745_2301u32, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476);
-    for chunk in msg.chunks_exact(64) {
+    for chunk in msg.as_chunks::<64>().0 {
         let mut m = [0u32; 16];
         for (i, w) in m.iter_mut().enumerate() {
             *w = u32::from_le_bytes([chunk[4 * i], chunk[4 * i + 1], chunk[4 * i + 2], chunk[4 * i + 3]]);
@@ -215,7 +216,6 @@ fn open_stage(dir: &std::path::Path, name: &str) -> CadDocument {
 /// and re-opens it; every comparison below runs on the saved bytes.
 fn save_and_reopen(doc: &CadDocument, tag: &str) -> CadDocument {
     let path = std::env::temp_dir().join(format!("ptalign_c_{tag}_{}.dwg", std::process::id()));
-    let _ = std::fs::remove_file(&path);
     DwgWriter::write_to_file(&path, doc).unwrap_or_else(|e| panic!("{tag}: write failed: {e}"));
     DwgReader::from_file(&path)
         .unwrap_or_else(|e| panic!("{tag}: reopen: {e}"))
@@ -236,7 +236,10 @@ fn arch(doc: &CadDocument, handle: u64) -> Option<acadrust::classes::arch::ArchE
 }
 
 fn record_at(doc: &CadDocument, handle: u64) -> Option<LabelGroupRecord> {
-    arch(doc, handle).and_then(|a| a.label_group_record_at().map(|(r, _, _)| r))
+    match arch(doc, handle) {
+        Some(a) => a.label_group_record_at().map(|(r, _, _)| r),
+        None => None,
+    }
 }
 
 fn refs_of(doc: &CadDocument, handle: u64) -> Vec<(u64, u8)> {
@@ -356,7 +359,8 @@ fn assert_stage_pair(
     for k in cen_a.keys().chain(cen_c.keys()).collect::<std::collections::BTreeSet<_>>() {
         let expected_a = cen_a.get(k).map(|n| n - gap_classes.get(k).copied().unwrap_or(0));
         if expected_a != cen_c.get(k).copied() {
-            diff.push_str(&format!(" {}={:?} vs {:?}", k.trim_start_matches("AECC_"), cen_c.get(k), expected_a));
+            #[expect(clippy::let_underscore_must_use, reason = "writing to a `String` cannot fail")]
+            let _ = write!(diff, " {}={:?} vs {:?}", k.trim_start_matches("AECC_"), cen_c.get(k), expected_a);
         }
     }
     assert!(diff.is_empty(), "{what}: the AECC census differs (C vs A):{diff}");
