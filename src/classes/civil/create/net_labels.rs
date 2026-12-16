@@ -6,25 +6,42 @@
 //! grammar's header with the label's 16 residual bytes, the one label
 //! over the class's own keys, the settings with the label set's
 //! reference key, the class's own run and the `B, BS 0x04BE` close.
-//! The parts the label marks, its label style and — a pipe profile
-//! label — its profile view are the entity's references:
+//! The parts the label marks, its label style and — a profile label —
+//! its profile view are the entity's references:
 //!
 //! ```text
-//! pipe plan:       soft 0, soft 0, the pipe (soft), the style (hard),
-//!                  the pipe (hard)
-//! structure plan:  soft 0, soft 0, the structure (soft), the style
-//!                  (hard), the structure (hard)
-//! spanning pipe:   soft 0, soft 0, the pipe (soft), the style (hard),
-//!                  the pipe (hard), each member part (soft)
-//! pipe profile:    soft 0, soft 0, the part (soft), the style (hard),
-//!                  the view (soft), the part (hard), soft 0, soft 0,
-//!                  the view (soft)
+//! pipe plan:            soft 0, soft 0, the pipe (soft), the style
+//!                       (hard), the pipe (hard)
+//! structure plan:       soft 0, soft 0, the structure (soft), the
+//!                       style (hard), the structure (hard)
+//! spanning pipe:        soft 0, soft 0, the pipe (soft), the style
+//!                       (hard), the pipe (hard), the pipe again
+//!                       (soft), each further member part (soft)
+//! pipe profile:         soft 0, soft 0, the part (soft), the style
+//!                       (hard), the view (soft), the part (hard),
+//!                       soft 0, soft 0, the view (soft)
+//! structure profile:    soft 0, soft 0, the part (soft), the style
+//!                       (hard), the view (soft), the part (hard),
+//!                       soft 0, soft 0, the view (soft)
 //! ```
+//!
+//! The structure profile label's entity references are the pipe
+//! profile label's (the application's own created record
+//! `AECC_STRUCTURE_PROFILE_LABEL` carries the same nine-slot list —
+//! the part a profile network part, the view a profile view); only
+//! the application's create call takes its arguments the other way
+//! round (`StructureProfileLabel.Create(viewId, partId)` — the view
+//! FIRST, the application's 2027 page's recorded order), while this
+//! crate's writer takes the part first, as every other label writer
+//! here does.
 //!
 //! A label the reader refuses is not writable: the typed fields cannot
 //! hold a second or nested label, a key beyond the class's own keys,
 //! or a settings key block beyond the one reference key, and the
-//! writer leaves such a label as a gap.
+//! writer leaves such a label as a gap. The label node's ids list is
+//! written as the typed label read it (`item_id_listed` — the
+//! application's created pipe-shaped records list the part-item id's
+//! key beside the anchor's; the corpus's records do not).
 
 use super::support::*;
 use crate::classes::civil::net_labels::NetworkLabelKind;
@@ -46,16 +63,19 @@ fn arch_of(doc: &CadDocument, handle: Handle) -> Option<String> {
     }
 }
 
-/// The class table names and record texts of the four classes: the
+/// The class table names and record texts of the five classes: the
 /// entity's dxf name, its class text (`AeccImp*Label`) and how many
 /// empty texts follow (four for the pipe plan, structure plan and
-/// spanning pipe labels, five for the pipe profile labels — the
-/// corpus's records' forms).
+/// spanning pipe labels, five for the pipe profile and structure
+/// profile labels — the corpus's and the application's created
+/// records' forms; the structure profile's class text read from the
+/// application's own created record).
 fn class_of(kind: NetworkLabelKind) -> (&'static str, &'static str, usize) {
     match kind {
         NetworkLabelKind::Pipe => ("AECC_PIPE_LABEL", "AeccImpPipeLabel", 4),
         NetworkLabelKind::Structure => ("AECC_STRUCTURE_LABEL", "AeccImpStructureLabel", 4),
         NetworkLabelKind::PipeProfile => ("AECC_PIPE_PROFILE_LABEL", "AeccImpPipeProfileLabel", 5),
+        NetworkLabelKind::StructureProfile => ("AECC_STRUCTURE_PROFILE_LABEL", "AeccImpStructureProfileLabel", 5),
         NetworkLabelKind::SpanningPipe => ("AECC_SPANNING_PIPE_LABEL", "AeccImpSpanningPipeLabel", 4),
     }
 }
@@ -93,7 +113,9 @@ fn add(
     let (part_classes, _): (&[&str], ()) = match kind {
         NetworkLabelKind::Pipe | NetworkLabelKind::SpanningPipe => (&["AECC_PIPE"], ()),
         NetworkLabelKind::Structure => (&["AECC_STRUCTURE"], ()),
-        NetworkLabelKind::PipeProfile => (&["AECC_GRAPH_PROFILE_NETWORK_PART"], ()),
+        NetworkLabelKind::PipeProfile | NetworkLabelKind::StructureProfile => {
+            (&["AECC_GRAPH_PROFILE_NETWORK_PART"], ())
+        }
     };
     if !is_part(doc, part, part_classes) {
         return Err(invalid("the label's part is not the class's own entity class"));
@@ -105,10 +127,13 @@ fn add(
             }
         }
     }
-    if matches!(kind, NetworkLabelKind::PipeProfile) {
-        let is_view = is_part(doc, *extra.first().ok_or_else(|| invalid("a pipe profile label needs its profile view"))?, &["AECC_PROFILE_VIEW"]);
+    if matches!(
+        kind,
+        NetworkLabelKind::PipeProfile | NetworkLabelKind::StructureProfile
+    ) {
+        let is_view = is_part(doc, *extra.first().ok_or_else(|| invalid("a profile label needs its profile view"))?, &["AECC_PROFILE_VIEW"]);
         if !is_view {
-            return Err(invalid("a pipe profile label's view is not an AECC_PROFILE_VIEW"));
+            return Err(invalid("a profile label's view is not an AECC_PROFILE_VIEW"));
         }
     }
     if label.style_key >> 24 != 0x0F {
@@ -121,10 +146,25 @@ fn add(
     {
         return Err(invalid("a settings double or the anchor is not finite, or the anchor ratio is not a fraction of the part"));
     }
-    if matches!(kind, NetworkLabelKind::Pipe | NetworkLabelKind::SpanningPipe | NetworkLabelKind::PipeProfile)
-        && label.item_id.is_none()
+    // The per-class key presence the reader reads (see
+    // `net_labels::of_record`): the pipe-shaped classes carry the
+    // part-item id key and neither the structure anchor nor the view
+    // flag; the structure-shaped classes carry no item id key — the
+    // part is the entity's reference only — and the structure-relative
+    // anchor, the profile classes beside the view flag.
+    let (wants_item_id, wants_anchor, wants_view_flag) = match kind {
+        NetworkLabelKind::Pipe | NetworkLabelKind::SpanningPipe => (true, false, false),
+        NetworkLabelKind::Structure => (false, true, false),
+        NetworkLabelKind::PipeProfile => (true, false, true),
+        NetworkLabelKind::StructureProfile => (false, true, true),
+    };
+    if (wants_item_id != label.item_id.is_some())
+        || (wants_anchor != label.structure_anchor.is_some())
+        || (wants_view_flag != label.view_flag.is_some())
     {
-        return Err(invalid("the label stores no part-item id key (a form the reader does not read)"));
+        return Err(invalid(
+            "the label's keys are not the class's own set (a form the reader does not read)",
+        ));
     }
     let bytes = label.run_bits.div_ceil(8);
     if label.run.len() != bytes {
@@ -163,10 +203,15 @@ fn add(
         }
         NetworkLabelKind::SpanningPipe => {
             refs.push(hard_pointer(part.value()));
+            // The anchor names itself again as the record's first soft
+            // member (the application's own created `1B78` and the
+            // corpus's `0x106B`: the soft members are the anchor, then
+            // each further member part).
+            refs.push(soft_pointer(part.value()));
             refs.extend(extra.iter().map(|m| soft_pointer(m.value())));
         }
-        NetworkLabelKind::PipeProfile => {
-            let view = *extra.first().ok_or_else(|| invalid("a pipe profile label needs its profile view"))?;
+        NetworkLabelKind::PipeProfile | NetworkLabelKind::StructureProfile => {
+            let view = *extra.first().ok_or_else(|| invalid("a profile label needs its profile view"))?;
             refs.push(soft_pointer(view.value()));
             refs.push(hard_pointer(part.value()));
             refs.push(soft_pointer(0));
@@ -211,9 +256,10 @@ pub fn add_structure_label(
 }
 
 /// Writes a spanning pipe label over `pipe` (the `AECC_PIPE` the
-/// spanning label names soft and hard) and its `members` (the further
-/// pipes, and the structure they span into, the record's soft
-/// references) with `style` (the label's label style, the record's
+/// spanning label names soft, hard, and again soft as the first of the
+/// record's soft members) and its `members` (the further pipes, and
+/// the structure they span into, the record's soft references after
+/// the anchor's) with `style` (the label's label style, the record's
 /// hard reference), on `layer` (the drawing's default when `None`).
 /// See [`add`] for the refusals.
 pub fn add_spanning_pipe_label(
@@ -244,11 +290,34 @@ pub fn add_pipe_profile_label(
     add(doc, NetworkLabelKind::PipeProfile, part, &[view], style, layer, label)
 }
 
+/// Writes a structure profile label over `part` (the
+/// `AECC_GRAPH_PROFILE_NETWORK_PART` the label names soft and hard)
+/// shown in `view` (the `AECC_PROFILE_VIEW` the label reads, the
+/// record's soft reference) with `style` (the label's label style, the
+/// record's hard reference), on `layer` (the drawing's default when
+/// `None`). See [`add`] for the refusals.
+///
+/// The arguments are in this crate's order of the sibling writer
+/// [`add_pipe_profile_label`]: the part first. The application's own
+/// create call is reversed (`StructureProfileLabel.Create(viewId,
+/// partId)` — the view first, then the part; the netlabelapis
+/// document).
+pub fn add_structure_profile_label(
+    doc: &mut CadDocument,
+    part: Handle,
+    view: Handle,
+    style: Handle,
+    layer: Option<&str>,
+    label: &NetworkPartLabel,
+) -> Result<Handle, DxfError> {
+    add(doc, NetworkLabelKind::StructureProfile, part, &[view], style, layer, label)
+}
+
 /// The record's body, by the typed label's fields (see the reader's
 /// module docs for the per-class key sets).
 fn put_record(w: &mut DwgMergedWriter, kind: NetworkLabelKind, label: &NetworkPartLabel) {
     type Keys = Vec<(u32, crate::classes::civil::KeyValue)>;
-    let (keys, head, ids): (Keys, (u8, u8, u32), Vec<u32>) = match kind {
+    let (keys, head, mut ids): (Keys, (u8, u8, u32), Vec<u32>) = match kind {
         NetworkLabelKind::Pipe | NetworkLabelKind::SpanningPipe => (
             vec![
                 (0x0D00_B038, crate::classes::civil::KeyValue::Long(label.item_id.unwrap_or(0))),
@@ -274,13 +343,34 @@ fn put_record(w: &mut DwgMergedWriter, kind: NetworkLabelKind, label: &NetworkPa
             (0, 1, 0x7000),
             vec![0x0200_1026, 0x1A00_1063],
         ),
+        // Typed from the application's own created record (the
+        // `appcheck3` stage's 1B77): the structure anchor beside the
+        // view flag — no part-item id key, the part is the entity's
+        // reference only — under the flag head with its low bit set.
+        NetworkLabelKind::StructureProfile => (
+            vec![
+                (0x1A00_1063, crate::classes::civil::KeyValue::Byte(label.view_flag.unwrap_or(0))),
+                (0x0900_1055, crate::classes::civil::KeyValue::Vector(label.structure_anchor.unwrap_or([0.0; 3]))),
+                (0x0200_1026, crate::classes::civil::KeyValue::Double(label.anchor_ratio)),
+            ],
+            (0, 1, 0x7001),
+            vec![0x0200_1026, 0x0900_1055, 0x1A00_1063],
+        ),
     };
+    // The ids list as the typed label read it: the application's
+    // created pipe-shaped records list the part-item id's key directly
+    // after the anchor's id (the reader's `item_id_listed`; the
+    // structure-shaped classes never list it).
+    if label.item_id_listed && matches!(kind, NetworkLabelKind::Pipe | NetworkLabelKind::SpanningPipe | NetworkLabelKind::PipeProfile) {
+        let at = ids.iter().position(|id| *id == 0x0200_1026).map(|at| at + 1).unwrap_or(ids.len());
+        ids.insert(at, 0x0D00_B038);
+    }
     let record = LabelGroupRecord {
         tag: 0b01_0010,
         tag_bits: None,
         guid: label.guid,
         word: match kind {
-            NetworkLabelKind::Structure => 0x00FF_FFFF,
+            NetworkLabelKind::Structure | NetworkLabelKind::StructureProfile => 0x00FF_FFFF,
             _ => 0x0800_B174,
         },
         bits: 0b010,
@@ -322,6 +412,7 @@ mod tests {
         NetworkPartLabel {
             kind: NetworkLabelKind::Pipe,
             item_id: Some(0x0800_B174),
+            item_id_listed: false,
             anchor_ratio: 0.5,
             structure_anchor: None,
             view_flag: None,
@@ -464,6 +555,12 @@ mod tests {
                 NetworkLabelKind::Structure => add_structure_label(&mut doc, structure, style, None, label),
                 NetworkLabelKind::SpanningPipe => add_spanning_pipe_label(&mut doc, pipe1, &[pipe2, structure], style, None, label),
                 NetworkLabelKind::PipeProfile => add_pipe_profile_label(&mut doc, drawn, view, style, None, label),
+                // The corpus stores no structure profile records; the
+                // class's own create is the crate's
+                // `add_structure_profile_label` (Part 2 of the lane).
+                NetworkLabelKind::StructureProfile => {
+                    panic!("{file} label {n}: no corpus writer for the structure profile label yet")
+                }
             };
             written.unwrap_or_else(|e| panic!("{file} label {n}: {e}"));
         }
