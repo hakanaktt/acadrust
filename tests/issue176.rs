@@ -4,6 +4,8 @@
 //! same-direction (1). AutoCAD omits 74 when the hook runs with the horizontal
 //! vector.
 
+#![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
+
 use std::io::Cursor;
 
 use acadrust::entities::{EntityType, HooklineDirection, Leader, LeaderCreationType};

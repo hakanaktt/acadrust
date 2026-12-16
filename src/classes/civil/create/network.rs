@@ -507,6 +507,7 @@ pub fn network_pipe_sizes(family: &str) -> Vec<&'static str> {
 pub fn add_pipe_of_size(doc: &mut CadDocument, network: Handle, size: &str, start: Vector3, end: Vector3) -> Result<Handle, DxfError> {
     let sized = PIPE_SIZES.iter().find(|s| s.name == size).ok_or_else(|| invalid("no pipe size of that name"))?;
     let family = PIPES.iter().find(|f| f.name == sized.family).ok_or_else(|| invalid("no pipe family of that name"))?;
+    #[expect(clippy::string_slice, reason = "pipe family keys are constant ASCII text of at least 64 characters")]
     let (suffix, (bits, hex), template_strings) = match sized.template {
         Some(i) => {
             let t = &SIZE_TEMPLATES[i];
@@ -1438,6 +1439,7 @@ fn definition_inner_diameter(doc: &CadDocument, definition: Handle) -> Option<f6
 pub fn set_pipe_part_size(doc: &mut CadDocument, pipe: Handle, size: &str) -> Result<(), DxfError> {
     let sized = PIPE_SIZES.iter().find(|s| s.name == size).ok_or_else(|| invalid("no pipe size of that name"))?;
     let family = PIPES.iter().find(|f| f.name == sized.family).ok_or_else(|| invalid("no pipe family of that name"))?;
+    #[expect(clippy::string_slice, reason = "pipe family keys are constant ASCII text of at least 64 characters")]
     let (suffix, (bits_len, hex), template_strings) = match sized.template {
         Some(i) => (
             SIZE_TEMPLATES[i].key_suffix,

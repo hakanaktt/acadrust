@@ -196,31 +196,36 @@ fn unescape(s: &str) -> String {
     }
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
-    while let Some(p) = rest.find('&') {
-        out.push_str(&rest[..p]);
-        let after = &rest[p..];
-        let Some(end) = after.find(';') else {
+    while let Some((before, after)) = rest.split_once('&') {
+        out.push_str(before);
+        let Some((entity, tail)) = after.split_once(';') else {
+            out.push('&');
             out.push_str(after);
             return out;
         };
-        let entity = &after[1..end];
         let ch = match entity {
             "amp" => Some('&'),
             "lt" => Some('<'),
             "gt" => Some('>'),
             "quot" => Some('"'),
             "apos" => Some('\''),
-            e if e.starts_with("#x") || e.starts_with("#X") => u32::from_str_radix(&e[2..], 16)
-                .ok()
+            e => e
+                .strip_prefix('#')
+                .and_then(|number| match number.strip_prefix(['x', 'X']) {
+                    Some(hex) => u32::from_str_radix(hex, 16).ok(),
+                    None => number.parse().ok(),
+                })
                 .and_then(char::from_u32),
-            e if e.starts_with('#') => e[1..].parse().ok().and_then(char::from_u32),
-            _ => None,
         };
         match ch {
             Some(c) => out.push(c),
-            None => out.push_str(&after[..=end]),
+            None => {
+                out.push('&');
+                out.push_str(entity);
+                out.push(';');
+            }
         }
-        rest = &after[end + 1..];
+        rest = tail;
     }
     out.push_str(rest);
     out
@@ -231,6 +236,10 @@ struct Parser<'a> {
     i: usize,
 }
 
+#[expect(
+    clippy::string_slice,
+    reason = "`i` only moves by whole characters and `find` offsets"
+)]
 impl Parser<'_> {
     fn skip_ws(&mut self) {
         // Step by the character's width: a multi-byte space (U+00A0) would
@@ -1346,18 +1355,24 @@ pub fn parse_code(code: &str) -> Option<(String, String, String)> {
     let body = code.trim().trim_start_matches('\\');
     let body = body.split_once(char::is_whitespace)?.1.trim();
     // A navigation field may carry a hyperlink to its sheet after the format.
-    let body = body.find(" \\href ").map_or(body, |p| body[..p].trim());
-    let (target, fmt) = match body.find("\\f ") {
-        Some(p) => {
-            let f = body[p + 3..].trim();
+    let body = body
+        .split_once(" \\href ")
+        .map_or(body, |(before, _)| before.trim());
+    let (target, fmt) = match body.split_once("\\f ") {
+        Some((target, f)) => {
+            let f = f.trim();
             let f = f.strip_prefix('"').unwrap_or(f);
             let f = f.strip_suffix('"').unwrap_or(f);
-            (body[..p].trim(), f.replace("\\\"", "\""))
+            (target.trim(), f.replace("\\\"", "\""))
         }
         None => (body, String::new()),
     };
     // `Database("…").SheetSet("…")[.Component("…")].Property`: the path has
     // dots of its own, the property follows the last call.
+    #[expect(
+        clippy::string_slice,
+        reason = "`p` comes from `rfind` on the same string"
+    )]
     let (component, property) = if target.starts_with("Database(") {
         let p = target.rfind(").")?;
         (&target[..=p], &target[p + 2..])
@@ -1367,6 +1382,10 @@ pub fn parse_code(code: &str) -> Option<(String, String, String)> {
     Some((component.to_string(), property.to_string(), fmt))
 }
 
+#[expect(
+    clippy::string_slice,
+    reason = "offsets come from `find` on the same string"
+)]
 pub fn parse_navigation(component: &str) -> Option<(String, String, Option<String>)> {
     let arg = |s: &str, call: &str| -> Option<(String, usize)> {
         let start = s.find(call)? + call.len();

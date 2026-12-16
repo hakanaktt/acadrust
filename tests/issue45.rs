@@ -1,3 +1,5 @@
+#![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
+
 use acadrust::tables::Layer;
 use acadrust::types::{Color, DxfVersion};
 use acadrust::{CadDocument, DxfWriter};

@@ -2,6 +2,8 @@
 //! names in DXF and handles in a DWG. The readers already expose the names;
 //! these tests keep them when the document is written again.
 
+#![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
+
 use std::io::Cursor;
 
 use acadrust::tables::{LineType, TextStyle};

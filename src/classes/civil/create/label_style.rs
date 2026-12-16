@@ -1485,6 +1485,7 @@ fn write_default_style(doc: &mut CadDocument, t: &NewTemplate, collection: Handl
 }
 
 /// The bytes of a recorded constant's hex digits (the last padded).
+#[expect(clippy::string_slice, reason = "callers pass the constant ASCII hex tables")]
 fn bytes(hex: &str) -> Vec<u8> {
     let hex = if hex.len() % 2 == 1 { format!("{hex}0") } else { hex.to_string() };
     (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap_or(0)).collect()

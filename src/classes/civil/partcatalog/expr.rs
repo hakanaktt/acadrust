@@ -66,10 +66,8 @@ pub fn format_number(value: f64, decimals: u32) -> String {
     }
     let mut out = String::from(sign);
     out.push_str(&grouped);
-    if let Some(mut f) = fraction {
-        while f.ends_with('0') {
-            f = &f[..f.len() - 1];
-        }
+    if let Some(f) = fraction {
+        let f = f.trim_end_matches('0');
         if !f.is_empty() {
             out.push('.');
             out.push_str(f);

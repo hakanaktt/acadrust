@@ -59,6 +59,10 @@ pub(crate) fn paper_space_block_handle(document: &CadDocument) -> Handle {
 /// Reserve the bare paper-space name for the active record without colliding
 /// with other layouts. An anonymous name is stored bare (`*U`), as AutoCAD
 /// stores it in the BLOCK_HEADER; the BLOCK marker keeps the number.
+#[expect(
+    clippy::string_slice,
+    reason = "the cuts follow the leading `*` and ASCII letters"
+)]
 fn dwg_block_name<'a>(
     document: &'a CadDocument,
     record: &'a BlockRecord,

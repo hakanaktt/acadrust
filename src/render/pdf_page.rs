@@ -35,24 +35,19 @@ fn objects_of(bytes: &[u8]) -> std::collections::HashMap<(u32, u16), String> {
     let text = String::from_utf8_lossy(bytes);
     let mut objects = std::collections::HashMap::new();
     let mut rest = text.as_ref();
-    while let Some(start) = rest.find(" obj") {
-        let head = &rest[..start];
+    while let Some((head, after)) = rest.split_once(" obj") {
         let mut numbers = head.split_whitespace().rev();
         let generation = numbers.next().and_then(|word| word.parse::<u16>().ok());
         let number = numbers.next().and_then(|word| word.parse::<u32>().ok());
         let Some((number, generation)) = number.zip(generation) else {
-            rest = &rest[start + 4..];
+            rest = after;
             continue;
         };
-        let body_at = start + 4;
-        let Some(end) = rest[body_at..].find("endobj") else {
+        let Some((body, tail)) = after.split_once("endobj") else {
             break;
         };
-        objects.insert(
-            (number, generation),
-            rest[body_at..body_at + end].to_string(),
-        );
-        rest = &rest[body_at + end + 6..];
+        objects.insert((number, generation), body.to_string());
+        rest = tail;
     }
     objects
 }
@@ -71,10 +66,10 @@ fn page_bodies(objects: &std::collections::HashMap<(u32, u16), String>) -> Vec<&
 }
 
 fn media_box(body: &str) -> Option<((f64, f64), (f64, f64))> {
-    let at = body.find("/MediaBox")?;
-    let open = body[at..].find('[')? + at;
-    let close = body[open..].find(']')? + open;
-    let numbers: Vec<f64> = body[open + 1..close]
+    let (_, after) = body.split_once("/MediaBox")?;
+    let (_, list) = after.split_once('[')?;
+    let (list, _) = list.split_once(']')?;
+    let numbers: Vec<f64> = list
         .split_whitespace()
         .filter_map(|word| word.parse().ok())
         .collect();
@@ -85,10 +80,9 @@ fn media_box(body: &str) -> Option<((f64, f64), (f64, f64))> {
 }
 
 fn content_refs(body: &str) -> Vec<(u32, u16)> {
-    let Some(at) = body.find("/Contents") else {
+    let Some((_, tail)) = body.split_once("/Contents") else {
         return Vec::new();
     };
-    let tail = &body[at + "/Contents".len()..];
     let mut refs = Vec::new();
     let mut words = tail.split_whitespace();
     if tail.trim_start().starts_with('[') {
@@ -116,28 +110,22 @@ fn push_ref(refs: &mut Vec<(u32, u16)>, number: &str, generation: Option<&str>) 
 }
 
 fn stream_bytes(body: &str) -> Result<Vec<u8>, &'static str> {
-    let Some(marker) = body.find("stream") else {
+    let Some((head, after)) = body.split_once("stream") else {
         return Ok(Vec::new());
     };
-    let mut start = marker + "stream".len();
-    if body.as_bytes().get(start) == Some(&b'\r') {
-        start += 1;
-    }
-    if body.as_bytes().get(start) == Some(&b'\n') {
-        start += 1;
-    }
-    let end = body[start..]
-        .find("endstream")
-        .ok_or("pdf page was not found")?
-        + start;
-    let mut data = body.as_bytes()[start..end].to_vec();
+    let after = after.strip_prefix('\r').unwrap_or(after);
+    let after = after.strip_prefix('\n').unwrap_or(after);
+    let (content, _) = after
+        .split_once("endstream")
+        .ok_or("pdf page was not found")?;
+    let mut data = content.as_bytes().to_vec();
     if data.last() == Some(&b'\n') {
         data.pop();
         if data.last() == Some(&b'\r') {
             data.pop();
         }
     }
-    if body[..marker].contains("/FlateDecode") {
+    if head.contains("/FlateDecode") {
         let mut inflated = Vec::new();
         flate2::read::ZlibDecoder::new(data.as_slice())
             .read_to_end(&mut inflated)

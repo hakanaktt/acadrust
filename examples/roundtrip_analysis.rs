@@ -52,8 +52,8 @@ fn save_bytes(path: &Path, bytes: &[u8]) {
 
 fn entity_variant_name(entity: &EntityType) -> String {
     let dbg = format!("{:?}", entity);
-    if let Some(paren_pos) = dbg.find('(') {
-        dbg[..paren_pos].to_string()
+    if let Some((name, _)) = dbg.split_once('(') {
+        name.to_string()
     } else {
         dbg
     }
@@ -237,7 +237,7 @@ fn print_document_summary(label: &str, doc: &CadDocument) {
             println!(
                 "║    [{}] {}...",
                 n.notification_type,
-                &n.message[..n.message.len().min(80)]
+                n.message.chars().take(80).collect::<String>()
             );
         }
         if notifs.len() > 5 {

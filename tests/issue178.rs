@@ -6,6 +6,8 @@
 //! ellipse parameter. With an axis ratio other than 1 the two differ, and an
 //! edge read as if they were the same misses its neighbours.
 
+#![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
+
 use std::f64::consts::TAU;
 use std::io::Cursor;
 

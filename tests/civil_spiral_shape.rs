@@ -1,5 +1,7 @@
 //! A spiral group keeps the spiral definition its record stores (#1346).
 
+#![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
+
 use acadrust::classes::arch::{ArchEntityData, ArchKind};
 use acadrust::classes::civil::{AlignmentElementKind, SpiralShape};
 use acadrust::types::DxfVersion;

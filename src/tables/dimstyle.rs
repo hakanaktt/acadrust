@@ -382,6 +382,12 @@ impl DimStyle {
                 XDataValue::Integer32(v) => i16::try_from(*v).ok(),
                 _ => None,
             };
+            if let XDataValue::String(text) = value {
+                if code == 3 {
+                    style.dimpost = text.clone();
+                }
+                continue;
+            }
             match (code, real, int) {
                 (40, Some(v), _) => style.dimscale = v,
                 (41, Some(v), _) => style.dimasz = v,
@@ -399,6 +405,8 @@ impl DimStyle {
                 (70, _, Some(v)) => style.dimtfillclr = v,
                 (77, _, Some(v)) => style.dimtad = v,
                 (78, _, Some(v)) => style.dimzin = v,
+                (79, _, Some(v)) => style.dimazin = v,
+                (179, _, Some(v)) => style.dimadec = v,
                 (271, _, Some(v)) => style.dimdec = v,
                 (277, _, Some(v)) => style.dimlunit = v,
                 (278, _, Some(v)) => style.dimdsep = v,

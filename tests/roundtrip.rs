@@ -9,6 +9,8 @@
 //!   2. Write → Read → compare (single roundtrip)
 //!   3. Write → Read → Write → Read → compare (double roundtrip for stability)
 
+#![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
+
 use std::io::Cursor;
 
 use acadrust::entities::dimension::DimensionLinear;

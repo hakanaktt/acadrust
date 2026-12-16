@@ -703,26 +703,25 @@ pub fn parse_format(format: &str) -> Vec<LabelPart> {
             parts.push(LabelPart::NewLine);
             rest = after;
         } else if let Some(after) = rest.strip_prefix("<[") {
-            if let Some(close) = after.find("]>") {
-                let body = &after[..close];
-                let (id, options) = match body.find('(') {
-                    Some(open) => (&body[..open], body[open + 1..].trim_end_matches(')')),
+            if let Some((body, tail)) = after.split_once("]>") {
+                let (id, options) = match body.split_once('(') {
+                    Some((id, options)) => (id, options.trim_end_matches(')')),
                     None => (body, ""),
                 };
                 if let Ok(property) = id.trim().parse() {
                     flush(&mut text, &mut parts);
                     let options = options.split('|').filter_map(|o| o.trim().parse().ok()).collect();
                     parts.push(LabelPart::Field { property, options });
-                    rest = &after[close + 2..];
+                    rest = tail;
                     continue;
                 }
             }
             text.push_str("<[");
             rest = after;
         } else {
-            let ch = rest.chars().next().unwrap();
-            text.push(ch);
-            rest = &rest[ch.len_utf8()..];
+            let mut chars = rest.chars();
+            text.extend(chars.next());
+            rest = chars.as_str();
         }
     }
     flush(&mut text, &mut parts);

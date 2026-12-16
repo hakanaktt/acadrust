@@ -3745,11 +3745,9 @@ impl SatDocument {
     /// be preserved in SAB output.
     fn is_core_geometry_type(entity_type: &str) -> bool {
         // Get the base type (last segment after hyphen split)
-        let base = if let Some(pos) = entity_type.rfind('-') {
-            &entity_type[pos + 1..]
-        } else {
-            entity_type
-        };
+        let base = entity_type
+            .rsplit_once('-')
+            .map_or(entity_type, |(_, base)| base);
 
         matches!(
             base,

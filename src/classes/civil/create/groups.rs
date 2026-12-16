@@ -915,7 +915,8 @@ fn rule_query(value_type: u8, flags: u8, comparison: Comparison, ranges: &[bool]
         (2, 0x50, _, [true]) => {
             let t = &values[0];
             let cut = t.char_indices().skip(1).find(|(_, c)| *c == '-')?.0;
-            PointQuery::ElevationRange(t[..cut].parse().ok()?, t[cut + 1..].parse().ok()?)
+            let (low, high) = t.split_at_checked(cut)?;
+            PointQuery::ElevationRange(low.parse().ok()?, high.strip_prefix('-')?.parse().ok()?)
         }
         // A number range ("1-3", as the application's group properties
         // store a "With numbers matching" run) reads as its numbers.
@@ -962,6 +963,7 @@ pub(super) struct GroupSettings {
 }
 
 impl Default for GroupSettings {
+    #[expect(clippy::string_slice, reason = "`GROUP_TAIL` is a constant bit string of '0' and '1'")]
     fn default() -> Self {
         GroupSettings { flags: 0, run: 0, elevation: 0.0, raw: None, classification: (CLASSIFICATION_NONE, None), rest: GROUP_TAIL[14..].to_string() }
     }

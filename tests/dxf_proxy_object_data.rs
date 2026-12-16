@@ -7,6 +7,8 @@
 //! only binary data (none here) and let the data groups' own 70/90 overwrite
 //! the header; the writer then wrote `162 0 / 161 0 / 94 0` after `70 1`.
 
+#![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
+
 use acadrust::{DxfReader, DxfWriter};
 use std::io::Cursor;
 

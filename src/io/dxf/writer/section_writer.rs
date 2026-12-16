@@ -13074,6 +13074,10 @@ fn get_boundary_path_bits(flags: &BoundaryPathFlags) -> u32 {
     flags.bits()
 }
 
+#[expect(
+    clippy::string_slice,
+    reason = "every cut is next to an ASCII `@`, digit or space"
+)]
 fn wrap_sat_line(line: &str) -> Vec<&str> {
     const LIMIT: usize = 240;
     let bytes = line.as_bytes();
