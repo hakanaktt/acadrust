@@ -237,7 +237,7 @@ fn print_document_summary(label: &str, doc: &CadDocument) {
             println!(
                 "║    [{}] {}...",
                 n.notification_type,
-                &n.message[..n.message.len().min(80)]
+                n.message.chars().take(80).collect::<String>()
             );
         }
         if notifs.len() > 5 {
