@@ -6,6 +6,8 @@
 //! writer must split the same way, so a definition survives DXF and DWG
 //! round trips byte for byte.
 
+#![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
+
 use std::io::Cursor;
 
 use acadrust::objects::{GeoData, ObjectType};

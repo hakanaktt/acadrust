@@ -11,6 +11,8 @@
 //! lines with the new line's elevation and the crossed edge's 0x80 mark
 //! and 0x400 crossing points.
 
+#![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
+
 #[path = "rt_data/mod.rs"]
 mod rt_data;
 

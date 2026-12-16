@@ -4,6 +4,8 @@
 //! The drawing is synthetic: a DATALINK built here, with a data map in the form AutoCAD writes in
 //! DXF (a count, then for each item its name and a value ending with `ACVALUE_END`).
 
+#![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
+
 use acadrust::objects::{ClassObject, ClassObjectData, DataLink, ObjectType};
 use acadrust::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfWriter};
 use std::io::Cursor;

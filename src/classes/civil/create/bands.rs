@@ -675,6 +675,7 @@ fn write_node(w: &mut DwgMergedWriter, l: &Label) {
 /// entities, horizontal geometry bands the alignment's elements (written
 /// without labels for alignments [`horizontal_labels`] does not label:
 /// the application fills them once the view or its bands change).
+#[expect(clippy::string_slice, reason = "the band tails are constant bit strings of '0' and '1'")]
 pub(super) fn write_group(doc: &mut CadDocument, common: EntityCommon, b: &Resolved, number: i32, view: u64, frame: &ProfileViewFrame, alignment: Handle) -> Result<Handle, DxfError> {
     let a = super::network::arch_entity(doc, alignment).ok_or_else(|| invalid("alignment not found"))?;
     let labels: Vec<(Label, Vec<u64>)> = match b.band.kind {

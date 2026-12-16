@@ -77,6 +77,7 @@ impl NameMap {
     }
 
     /// Registers `name` and returns its R12 form.
+    #[expect(clippy::string_slice, reason = "`sanitize` returns ASCII text")]
     fn add(&mut self, name: &str) -> String {
         let key = name.to_ascii_uppercase();
         if let Some(v) = self.map.get(&key) {

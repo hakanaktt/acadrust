@@ -192,9 +192,7 @@ pub(crate) fn format_float(v: f64) -> String {
         // Rust's {:e} gives e.g. "1e-6"; we need "1e-006".
         let s = format!("{:e}", v);
         // Parse exponent part and reformat with 3-digit exponent
-        if let Some(pos) = s.find('e') {
-            let mantissa = &s[..pos];
-            let exp_str = &s[pos + 1..];
+        if let Some((mantissa, exp_str)) = s.split_once('e') {
             let exp: i32 = exp_str.parse().unwrap_or(0);
             // Trim trailing zeros from mantissa (keep at least one digit
             // after decimal point if present), but strip the point

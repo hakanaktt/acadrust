@@ -57,6 +57,7 @@ pub(super) fn read_text(text: &str, base: Option<&Path>, options: &ReadOptions) 
         let Some(keyword) = words.next() else {
             continue;
         };
+        #[expect(clippy::string_slice, reason = "`keyword` is the first word of `line`")]
         let rest = || line[keyword.len()..].trim().to_string();
         match keyword {
             "v" => {
@@ -272,6 +273,7 @@ fn apply_mtl(text: &str, materials: &mut [Material]) {
         let values: Vec<f32> = words.clone().filter_map(|w| w.parse().ok()).collect();
         match keyword {
             "newmtl" => {
+                #[expect(clippy::string_slice, reason = "`keyword` is the first word of `line`")]
                 let name = line[keyword.len()..].trim();
                 current = materials.iter().position(|m| m.name == name);
             }

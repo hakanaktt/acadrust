@@ -3368,8 +3368,9 @@ pub(super) fn rewritable(doc: &CadDocument, alignment: Handle, profile_id: impl 
     let keys_superelevation = if has_superelevation_key {
         keys.clone()
     } else {
-        let count = u8::from_str_radix(&keys[..8], 2).ok()?.checked_add(1)?;
-        format!("{count:08b}{}{}{}", &keys[8..], bl_bits(KEY_SUPERELEVATION), bl_bits(2))
+        let (count, rest) = keys.split_at_checked(8)?;
+        let count = u8::from_str_radix(count, 2).ok()?.checked_add(1)?;
+        format!("{count:08b}{rest}{}{}", bl_bits(KEY_SUPERELEVATION), bl_bits(2))
     };
     b.skip(10 + 115 + 8)?;
     let high = b.bits_value(8)?;

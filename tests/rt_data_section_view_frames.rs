@@ -10,6 +10,8 @@
 //! old grammar) and one zero-gap view of Sections-Data-Band.dwg (the form
 //! the old grammar already admitted, pinned so it stays admitted).
 
+#![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
+
 use acadrust::classes::arch::{ArchEntityData, ArchKind};
 use acadrust::classes::civil::SectionViewFrame;
 use acadrust::types::{DxfVersion, Handle};

@@ -244,9 +244,8 @@ impl ImageDefinition {
     pub fn file_name_only(&self) -> &str {
         // Find the last path separator
         let path = &self.file_name;
-        let last_sep = path.rfind(['/', '\\']);
-        match last_sep {
-            Some(pos) => &path[pos + 1..],
+        match path.rsplit_once(['/', '\\']) {
+            Some((_, name)) => name,
             None => path,
         }
     }
@@ -254,8 +253,8 @@ impl ImageDefinition {
     /// Get the file extension (without dot)
     pub fn file_extension(&self) -> Option<&str> {
         let name = self.file_name_only();
-        let dot_pos = name.rfind('.')?;
-        Some(&name[dot_pos + 1..])
+        let (_, extension) = name.rsplit_once('.')?;
+        Some(extension)
     }
 
     /// Check if this appears to be a supported image format

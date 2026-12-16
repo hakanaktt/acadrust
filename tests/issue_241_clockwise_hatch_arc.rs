@@ -6,6 +6,8 @@
 //! Hatch explosion (`flatten` and `explode`) must respect the stored angle convention
 //! so that clockwise circular and elliptic edges evaluate on the correct side of the circle/ellipse.
 
+#![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
+
 use acadrust::document::CadDocument;
 use acadrust::entities::hatch::{
     BoundaryEdge, BoundaryPath, BoundaryPathFlags, CircularArcEdge, EllipticArcEdge,

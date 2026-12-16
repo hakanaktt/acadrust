@@ -3,6 +3,8 @@
 //! OLE2FRAME (74): flags BS, R2000+ mode BS, data length BL, the data, R2000+ one more byte),
 //! and a damaged or hostile payload length neither panics nor allocates past the record.
 
+#![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
+
 use std::io::Cursor;
 
 use acadrust::compound_file::{
