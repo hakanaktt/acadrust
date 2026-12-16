@@ -28,7 +28,11 @@
 //! verified before anything reads a stage — with the variable naming an
 //! empty folder, every test fails.
 
-use acadrust::classes::civil::create::remove_alignment_label_group;
+use acadrust::classes::civil::create::{
+    remove_alignment_label_group, set_alignment_label_group, AlignmentLabelGroupKind,
+    AlignmentLabelGroupUpdate, AlignmentUpdateLabel, LabelKeyValue,
+};
+use acadrust::classes::civil::{KeyValue, LabelGroupLabel, LabelGroupRecord};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::{DwgReader, DwgWriter};
 use acadrust::types::Handle;
@@ -192,6 +196,13 @@ fn arch(doc: &CadDocument, handle: u64) -> Option<acadrust::classes::arch::ArchE
     })
 }
 
+fn record_at(doc: &CadDocument, handle: u64) -> Option<LabelGroupRecord> {
+    match arch(doc, handle) {
+        Some(a) => a.label_group_record_at().map(|(r, _, _)| r),
+        None => None,
+    }
+}
+
 fn layer_of(doc: &CadDocument, handle: u64) -> String {
     doc.entities()
         .find_map(|e| match e {
@@ -279,6 +290,36 @@ fn assert_stage_pair(
     unpaired_added: &[u64],
     what: &str,
 ) {
+    assert_stage_others(c, a, t, pairs, unpaired_added, what);
+    assert_stage_operated(c, a, pairs, what);
+}
+
+/// The pair rules over every object BESIDE the operated records: rules
+/// 2, 3 and 4, unchanged. The restyle test takes these alone — its
+/// operated record carries the application's named key-order rewrite
+/// (asserted in the test itself); every other test takes them through
+/// [`assert_stage_pair`], which adds the operated records' rule 1.
+fn assert_stage_others(
+    c: &CadDocument,
+    a: &CadDocument,
+    t: &CadDocument,
+    pairs: &[(u64, u64)],
+    unpaired_added: &[u64],
+    what: &str,
+) {
+    assert_stage_census_and_sets(c, a, t, pairs, unpaired_added, what);
+    assert_stage_family(c, a, t, pairs, what);
+}
+
+/// Rules 4 and 3 — the whole-file AECC census and the AECC handle sets.
+fn assert_stage_census_and_sets(
+    c: &CadDocument,
+    a: &CadDocument,
+    t: &CadDocument,
+    pairs: &[(u64, u64)],
+    unpaired_added: &[u64],
+    what: &str,
+) {
     // Rule 4 — the whole-file AECC census equals the after-stage's,
     // the named gaps aside (each `unpaired_added` handle is one record
     // of its class the crate must not hold).
@@ -340,10 +381,13 @@ fn assert_stage_pair(
         );
     }
 
-    // Rule 1 — the operated records: the typed read (every field), the
-    // reference list (positions equal; a position may name the paired
-    // counterpart of the application's own created object), the layer
-    // and the stations.
+}
+
+/// Rule 1 — the operated records: the typed read (every field), the
+/// reference list (positions equal; a position may name the paired
+/// counterpart of the application's own created object), the layer
+/// and the stations.
+fn assert_stage_operated(c: &CadDocument, a: &CadDocument, pairs: &[(u64, u64)], what: &str) {
     let sub: HashMap<u64, u64> = pairs.iter().copied().collect();
     for &(ah, ch) in pairs {
         let (ea, ec) = (arch(a, ah), arch(c, ch));
@@ -386,10 +430,12 @@ fn assert_stage_pair(
             (Some(_), None) => panic!("{what}: {ah:#x} <-> {ch:#x}: only the application holds the group"),
         }
     }
+}
 
-    // Rule 2 — every other family record equals A's byte for byte; where
-    // it does not, the SAME difference stands in the application's own
-    // pair (A against T) and C keeps T's bytes there.
+/// Rule 2 — every other family record equals A's byte for byte; where
+/// it does not, the SAME difference stands in the application's own
+/// pair (A against T) and C keeps T's bytes there.
+fn assert_stage_family(c: &CadDocument, a: &CadDocument, t: &CadDocument, pairs: &[(u64, u64)], what: &str) {
     let (fa, fc, ft) = (family_map(a), family_map(c), family_map(t));
     for (h, ra) in &fa {
         if pairs.iter().any(|&(x, y)| x == *h || y == *h) {
@@ -483,3 +529,289 @@ fn ln8_the_crate_erases_the_group_the_application_way() {
     check_manifest(&dir);
     erase_one(&dir, "ln8", 0x202C332, "LN_ln8_2.dwg", "LN_ln8_3.dwg");
 }
+
+// ---- the restyle (rows 2 and 5 U; the almingeo pair) ----
+
+struct RunBits<'a> {
+    data: &'a [u8],
+    pos: usize,
+    end: usize,
+}
+
+impl<'a> RunBits<'a> {
+    fn new(data: &'a [u8], end_bits: usize) -> Self {
+        Self { data, pos: 0, end: end_bits.min(data.len() * 8) }
+    }
+    fn bits(&mut self, n: usize) -> Option<u32> {
+        if self.end - self.pos < n {
+            return None;
+        }
+        let mut v = 0u32;
+        for _ in 0..n {
+            let bit = (self.data[self.pos / 8] >> (7 - self.pos % 8)) & 1;
+            v = (v << 1) | bit as u32;
+            self.pos += 1;
+        }
+        Some(v)
+    }
+    fn byte(&mut self) -> Option<u8> {
+        self.bits(8).map(|v| v as u8)
+    }
+    fn raw_long(&mut self) -> Option<i32> {
+        let mut b = [0u8; 4];
+        for out in &mut b {
+            *out = self.byte()?;
+        }
+        Some(i32::from_le_bytes(b))
+    }
+    fn bit_double(&mut self) -> Option<f64> {
+        match self.bits(2)? {
+            0 => {
+                let mut b = [0u8; 8];
+                for out in &mut b {
+                    *out = self.byte()?;
+                }
+                Some(f64::from_le_bytes(b))
+            }
+            1 => Some(1.0),
+            2 => Some(0.0),
+            _ => None,
+        }
+    }
+    fn bit_long(&mut self) -> Option<i32> {
+        match self.bits(2)? {
+            0 => {
+                let mut b = [0u8; 4];
+                for out in &mut b {
+                    *out = self.byte()?;
+                }
+                Some(i32::from_le_bytes(b))
+            }
+            1 => self.byte().map(i32::from),
+            2 => Some(0),
+            _ => None,
+        }
+    }
+}
+
+/// The geometry-point group's class run out of the application's own
+/// record residual: 3 flag bits, BD start, BD end, then BL count +
+/// count × (2 mode bits + raw 32-bit kind). Nothing may remain after it
+/// (`record_full`, labels.rs, reserves the close out of the residual, so
+/// the residual is the class run alone).
+fn parse_run(residual: &[u8], residual_bits: usize, app: u64) -> ((u32, f64, f64), Option<f64>, Vec<u32>) {
+    let mut p = RunBits::new(residual, residual_bits);
+    let flags = p.bits(3).unwrap_or_else(|| panic!("{app:#x}: run flags past the residual"));
+    let start = p.bit_double().unwrap_or_else(|| panic!("{app:#x}: run start past the residual"));
+    let end = p.bit_double().unwrap_or_else(|| panic!("{app:#x}: run end past the residual"));
+    let mut kinds = Vec::new();
+    let n = p.bit_long().unwrap_or_else(|| panic!("{app:#x}: run kind count past the residual"));
+    for _ in 0..n {
+        if p.bits(2) != Some(0) {
+            panic!("{app:#x}: a point kind is not in the raw-32 form the writer serves");
+        }
+        kinds.push(p.raw_long().unwrap_or_else(|| panic!("{app:#x}: a point kind past the residual")) as u32);
+    }
+    assert_eq!(residual_bits, p.pos, "{app:#x}: the residual holds bits after the run");
+    ((flags, start, end), None, kinds)
+}
+
+/// The record's labels as the update takes them: keys typed, ids
+/// carried, no overrides (the P1 geometry-point labels' form — anything
+/// else is named, not folded away).
+fn update_labels(record: &LabelGroupRecord, app: u64) -> Vec<AlignmentUpdateLabel> {
+    record
+        .labels
+        .iter()
+        .map(|l| {
+            assert!(l.overrides.is_empty(), "{app:#x}: the label carries overrides — not the P1 form");
+            AlignmentUpdateLabel {
+                keys: l
+                    .node
+                    .keys
+                    .iter()
+                    .map(|(k, v)| {
+                        (
+                            *k,
+                            match v {
+                                KeyValue::Double(v) => LabelKeyValue::Double(*v),
+                                KeyValue::Long(v) => LabelKeyValue::Long(*v as u32),
+                                KeyValue::Byte(v) => LabelKeyValue::Byte(*v),
+                                other => panic!("{app:#x}: key not in the typed form: {other:?}"),
+                            },
+                        )
+                    })
+                    .collect(),
+                ids: l.node.ids.clone(),
+                overrides: Vec::new(),
+            }
+        })
+        .collect()
+}
+
+/// One label's (key, typed value) pairs as an order-free multiset (the
+/// named difference compares them without their order).
+fn keys_order_free(l: &LabelGroupLabel) -> Vec<(u32, String)> {
+    let mut pairs: Vec<(u32, String)> = l.node.keys.iter().map(|(k, v)| (*k, format!("{v:?}"))).collect();
+    pairs.sort();
+    pairs
+}
+
+/// The restyled record through the reader, every field equal to the
+/// application's P2 record's except the labels' key order — each
+/// label's (key, value) pairs asserted the same multiset, order-free.
+/// The named difference this form carries (D040, STATE `ag_judged`):
+/// NAMED DIFFERENCE: on a restyle the application's save rewrites the
+/// key order of the labels' bags; the crate's update keeps the labels
+/// it was given.
+fn assert_restyle_record(ra: &LabelGroupRecord, rc: &LabelGroupRecord, app: u64) {
+    assert_eq!(rc.tag, ra.tag, "{app:#x}: the class tag differs");
+    assert_eq!(rc.tag_bits, ra.tag_bits, "{app:#x}: the tag's extra bits differ");
+    assert_eq!(rc.guid, ra.guid, "{app:#x}: the record's 16 carried bytes differ");
+    assert_eq!(rc.word, ra.word, "{app:#x}: the header's word differs");
+    assert_eq!(rc.bits, ra.bits, "{app:#x}: the header's trailing bits differ");
+    assert_eq!(rc.form_byte, ra.form_byte, "{app:#x}: the form byte differs");
+    assert_eq!(rc.class_word, ra.class_word, "{app:#x}: the header's class word differs");
+    assert_eq!(rc.settings.keys, ra.settings.keys, "{app:#x}: the settings' keys differ");
+    assert_eq!(rc.settings.words, ra.settings.words, "{app:#x}: the settings' words differ");
+    assert_eq!(rc.settings.doubles, ra.settings.doubles, "{app:#x}: the settings' doubles differ");
+    assert_eq!(rc.settings.stagger, ra.settings.stagger, "{app:#x}: the settings' stagger differs");
+    assert_eq!(rc.residual, ra.residual, "{app:#x}: the class run differs");
+    assert_eq!(rc.residual_bits, ra.residual_bits, "{app:#x}: the class run's bit count differs");
+    assert_eq!(rc.labels.len(), ra.labels.len(), "{app:#x}: the labels' count differs");
+    for (i, (la, lc)) in ra.labels.iter().zip(rc.labels.iter()).enumerate() {
+        assert_eq!(lc.node.head, la.node.head, "{app:#x}: label {i}: the node head differs");
+        assert_eq!(lc.node.ids, la.node.ids, "{app:#x}: label {i}: the node's key ids differ");
+        assert_eq!(lc.node.nested, la.node.nested, "{app:#x}: label {i}: the node's nested labels differ");
+        assert_eq!(lc.overrides, la.overrides, "{app:#x}: label {i}: the overrides differ");
+        assert_eq!(
+            keys_order_free(lc),
+            keys_order_free(la),
+            "{app:#x}: label {i}: NAMED DIFFERENCE: on a restyle the application's save rewrites the key \
+             order of the labels' bags; the crate's update keeps the labels it was given — the label's \
+             (key, value) pairs differ beyond their order"
+        );
+    }
+}
+
+/// The geometry-point group's update as the record's own decoded
+/// fields, with the given style slot.
+fn geompoint_update(record: &LabelGroupRecord, app: u64, style: Option<Handle>) -> AlignmentLabelGroupUpdate {
+    let ((flags, rs, re), increment, kinds) = parse_run(&record.residual, record.residual_bits, app);
+    assert!(increment.is_none(), "{app:#x}: a geometry-point group carries no increment");
+    AlignmentLabelGroupUpdate {
+        kind: AlignmentLabelGroupKind::GeomPoint,
+        labels: update_labels(record, app),
+        words: record.settings.words,
+        doubles: [
+            record.settings.doubles[0],
+            record.settings.doubles[1],
+            0.0,
+            record.settings.doubles[2],
+            record.settings.doubles[3],
+        ],
+        range: (flags, rs, re),
+        increment: None,
+        point_kinds: kinds,
+        style,
+    }
+}
+
+/// The crate restyles the application's way: the `almingeo` P1→P2 pair,
+/// for every group whose target style exists in the before-file (B0's
+/// answer) — the geometry-point groups `5E58` and `5E59` to style
+/// `47D7`, named by the application's P2 at the reference position and
+/// with the reference type P2 names it (reference 3, a hard pointer).
+/// The minor-station pair of this series (`5E56`/`5E57`, target `5E80`)
+/// gets NO test: the application creates `5E80` inside its own restyle
+/// edit, so the pair does not isolate the restyle (DECODE.md's answer
+/// (a)); its groups keep T's bytes — rule 2 asserts exactly that.
+///
+/// NAMED DIFFERENCE: on a restyle the application's save rewrites the
+/// key order of the labels' bags; the crate's update keeps the labels
+/// it was given. The operated record is therefore asserted through the
+/// reader field for field ([`assert_restyle_record`]: the class header,
+/// the settings, the class run, each label's head, ids, nested labels
+/// and overrides, the labels' keys order-free) — the interim form the
+/// brief gives this pair, the first brief's "equal through the reader
+/// and by bytes" being unreachable across the application's own save.
+/// Every other object runs under the pair rules 2–4 unchanged
+/// ([`assert_stage_others`]); [`assert_stage_pair`] keeps all its rules
+/// for every other test.
+///
+/// The refusal: a style handle that names no style object is refused by
+/// name, the record's raw bytes unchanged.
+#[test]
+fn the_crate_restyles_the_geompoint_groups_the_application_way() {
+    let Some(dir) = cap_dir() else { return };
+    check_manifest(&dir);
+    let p1 = open_stage(&dir, "P1_almingeo_1.dwg");
+    let p2 = open_stage(&dir, "P2_almingeo_2.dwg");
+
+    // The refusal: a style handle that names no style object, the
+    // record's raw bytes unchanged.
+    let mut refused = open_stage(&dir, "P1_almingeo_1.dwg");
+    let record = record_at(&p1, 0x5E58).unwrap_or_else(|| panic!("0x5E58: no record"));
+    let raw_before = arch(&p1, 0x5E58)
+        .unwrap_or_else(|| panic!("0x5E58: no entity in P1"))
+        .raw_dwg_data
+        .clone()
+        .unwrap_or_default();
+    let bad = geompoint_update(&record, 0x5E58, Some(Handle::new(0xDEAD)));
+    let err = set_alignment_label_group(&mut refused, Handle::new(0x5E58), &bad).unwrap_err();
+    assert!(
+        format!("{err}").contains("names no label style object"),
+        "0x5E58: the refusal does not name the style handle: {err}"
+    );
+    assert_eq!(
+        arch(&refused, 0x5E58)
+            .unwrap_or_else(|| panic!("0x5E58: no entity after the refusal"))
+            .raw_dwg_data
+            .clone()
+            .unwrap_or_default(),
+        raw_before,
+        "0x5E58: the refused update changed the record's bytes"
+    );
+
+    // The restyle of both geometry-point groups, from P1.
+    let mut doc = open_stage(&dir, "P1_almingeo_1.dwg");
+    for app in [0x5E58_u64, 0x5E59] {
+        let record = record_at(&p1, app).unwrap_or_else(|| panic!("{app:#x}: no record"));
+        let update = geompoint_update(&record, app, Some(Handle::new(0x47D7)));
+        set_alignment_label_group(&mut doc, Handle::new(app), &update)
+            .unwrap_or_else(|e| panic!("{app:#x}: the restyle refused: {e}"));
+    }
+    let c = save_and_reopen(&doc, "aog_restyle");
+
+    // The operated records: the style slot (the reference lists, whose
+    // reference 3 is the style) and the reader's fields with the labels'
+    // key order compared order-free.
+    for app in [0x5E58_u64, 0x5E59] {
+        let (ea, ec) = (
+            arch(&p2, app).unwrap_or_else(|| panic!("{app:#x}: absent from P2")),
+            arch(&c, app).unwrap_or_else(|| panic!("{app:#x}: absent from the crate's file")),
+        );
+        assert_eq!(
+            ec.typed_handles(),
+            ea.typed_handles(),
+            "{app:#x}: the reference lists differ (the style slot is reference 3, a hard pointer)"
+        );
+        let (ra, rc) = (
+            record_at(&p2, app).unwrap_or_else(|| panic!("{app:#x}: P2's record does not decode")),
+            record_at(&c, app).unwrap_or_else(|| panic!("{app:#x}: the crate's restyled record does not decode")),
+        );
+        assert_restyle_record(&ra, &rc, app);
+    }
+
+    // Rules 2–4 for every other object (the operated records' rule 1 is
+    // the reader form above, with the named key-order difference).
+    assert_stage_others(
+        &c,
+        &p2,
+        &p1,
+        &[(0x5E58, 0x5E58), (0x5E59, 0x5E59)],
+        &[],
+        "the almingeo restyle of the geometry-point groups",
+    );
+}
+

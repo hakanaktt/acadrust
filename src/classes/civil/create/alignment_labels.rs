@@ -769,6 +769,12 @@ pub struct AlignmentLabelGroupUpdate {
     /// The geometry point kinds (geometry point groups only), each a full
     /// word as the samples write them (`0x0100 | kind`).
     pub point_kinds: Vec<u32>,
+    /// The label style to restyle the group to (`None` keeps the
+    /// record's own): written into the record's style slot — reference
+    /// 3, a hard pointer — exactly as the application's restyle writes
+    /// it; nothing else of the record changes. The handle must name an
+    /// existing style object.
+    pub style: Option<Handle>,
 }
 
 /// The update's label set as the record's own lossless labels (the
@@ -893,6 +899,11 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
     if update.doubles[2] != 0.0 {
         return Err(invalid("the settings' third double sits where the recorded settings' stagger reads (only 0.0 is the recorded form)"));
     }
+    if let Some(style) = update.style {
+        if !matches!(doc.objects.get(&style), Some(crate::objects::ObjectType::Arch(_))) {
+            return Err(invalid("the update's style handle names no label style object"));
+        }
+    }
     // The record as it is.
     let (common, refs, strings, mut record) = {
         let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(group) else {
@@ -955,7 +966,7 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
     // application's own save form, not a typed form this writer claims
     // — the 2026-12-07 ladder and the 2026-12-12 A stages record it.)
     let alignment = refs[2].0;
-    let style = refs[3].0;
+    let style = update.style.map_or(refs[3].0, |h| h.value());
     let mut new_refs = vec![soft_pointer(0), soft_pointer(0), soft_pointer(alignment), hard_pointer(style)];
     for _ in &update.labels {
         new_refs.push(hard_pointer(alignment));
@@ -1355,6 +1366,7 @@ mod tests {
             range,
             increment,
             point_kinds: point_kinds.to_vec(),
+            style: None,
         }
     }
 
@@ -1490,6 +1502,7 @@ mod tests {
             range: (7, 0.0, 0.0),
             increment: Some(200.0),
             point_kinds: Vec::new(),
+            style: None,
         };
         set_alignment_label_group(&mut doc, h, &update).unwrap();
         let e = entity(&doc, h);
