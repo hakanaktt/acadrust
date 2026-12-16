@@ -185,19 +185,30 @@ pub(super) fn move_face_grading(doc: &mut CadDocument, grading: Handle, anchor: 
     Ok(())
 }
 
-/// The anchor a grading record holds: the point written twice around the
-/// `16, k` shorts (see [`write_grading`]).
+/// The anchor a grading record holds, read by the record's grammar (see
+/// [`write_grading`]): the six head shorts, the schema long, three
+/// shorts, the 137-bit pool head, two shorts, the anchor, the `16, k`
+/// shorts (16, or 17 once the application saved it) and the anchor again.
+/// A record whose fields do not check out gives `None`.
 pub(super) fn face_grading_anchor(doc: &CadDocument, grading: Handle) -> Option<[f64; 3]> {
     let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(grading) else { return None };
     let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { return None };
     let (data, start, end) = a.main_stream()?;
-    (start..end).find_map(|i| {
-        let mut b = super::super::bits::Bits::new(data, i, end);
-        let p = [b.bit_double()?, b.bit_double()?, b.bit_double()?];
-        (b.bit_short()? == 16 && (1..=8).contains(&b.bit_short()?)).then_some(())?;
-        let q = [b.bit_double()?, b.bit_double()?, b.bit_double()?];
-        (p == q && p.iter().all(|v| v.is_finite())).then_some(p)
-    })
+    let mut b = super::super::bits::Bits::new(data, start, end);
+    for _ in 0..6 {
+        b.bit_short()?;
+    }
+    b.bit_long()?;
+    for _ in 0..3 {
+        b.bit_short()?;
+    }
+    b.skip(137)?;
+    b.bit_short()?;
+    b.bit_short()?;
+    let p = [b.bit_double()?, b.bit_double()?, b.bit_double()?];
+    (matches!(b.bit_short()?, 16 | 17) && (1..=8).contains(&b.bit_short()?)).then_some(())?;
+    let q = [b.bit_double()?, b.bit_double()?, b.bit_double()?];
+    (p == q && p.iter().all(|v| v.is_finite())).then_some(p)
 }
 
 /// Adds a minimal grading entity: `skeleton` (verbatim from a source
