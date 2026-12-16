@@ -11,9 +11,9 @@
 #[path = "rt_data/mod.rs"]
 mod rt_data;
 
-use acadrust::classes::civil::{add_cogo_point, add_empty_tin_surface, add_point_group, add_tin_surface, add_tin_surface_boundary, add_tin_surface_breakline, add_tin_surface_point_file, add_tin_surface_with, TinBoundaryType, TinBreaklineType, TinDefinition, TinLines, TinOperation};
+use acadrust::classes::civil::{add_cogo_point, add_empty_tin_surface, add_point_group, add_tin_surface, add_tin_surface_boundary, add_tin_surface_breakline, add_tin_surface_edit, add_tin_surface_point_file, add_tin_surface_with, TinBoundaryType, TinBreaklineType, TinDefinition, TinLines, TinOperation};
 use acadrust::entities::{EntityType, LwPolyline, LwVertex};
-use acadrust::types::{Handle, Vector3};
+use acadrust::types::{Handle, Vector2, Vector3};
 use acadrust::CadDocument;
 
 /// The codec builds no surfaces: the tests' engine (see `support/surface_engine.rs`).
@@ -291,6 +291,35 @@ fn a_breakline_edit_after_a_boundary() {
     for x in [0.0, 150.0, 300.0] {
         assert!(tin.vertices.iter().any(|v| v.position == Vector3::new(x, 150.0, 0.0)), "breakline station {x} in the mesh");
     }
+}
+
+#[test]
+fn point_edits_are_recorded_and_built() {
+    surface_engine();
+    let mut doc = rt_data::rt_data_drawing();
+    let (surface, _) = captured_surface(&mut doc);
+    add_tin_surface_edit(&mut doc, surface, TinOperation::AddVertex(Vector3::new(150.0, 150.0, 140.0))).unwrap();
+    add_tin_surface_edit(&mut doc, surface, TinOperation::DeleteVertex(Vector2::new(300.0, 300.0))).unwrap();
+    add_tin_surface_edit(&mut doc, surface, TinOperation::Raise(2.0)).unwrap();
+    assert!(add_tin_surface_edit(&mut doc, surface, TinOperation::PasteSurface).is_err());
+    assert!(add_tin_surface_edit(&mut doc, surface, TinOperation::Raise(f64::NAN)).is_err());
+    // A copy keeps its triangles as a snapshot the drawing cannot rebuild,
+    // so it takes no edit.
+    let mut other = rt_data::rt_data_drawing();
+    captured_surface(&mut other);
+    let source = surface_of(&other).2;
+    let props = acadrust::classes::civil::SurfaceProperties { name: "COPY".into(), description: String::new(), style: None, layer: None };
+    let copy = acadrust::classes::civil::add_tin_surface_copy(&mut other, &props, &source).unwrap();
+    assert!(add_tin_surface_edit(&mut other, copy, TinOperation::Raise(1.0)).is_err());
+
+    let back = rt_data::rt_data_roundtrip(&doc);
+    let (_, defs, tin) = surface_of(&back);
+    let ops: Vec<_> = defs.iter().skip(1).map(|d| d.operation.clone()).collect();
+    assert_eq!(ops, [TinOperation::AddVertex(Vector3::new(150.0, 150.0, 140.0)), TinOperation::DeleteVertex(Vector2::new(300.0, 300.0)), TinOperation::Raise(2.0)]);
+    assert!(defs.iter().all(|d| d.texts.is_empty() || d.operation == TinOperation::PointGroup));
+    // the added point (raised), the deleted corner gone
+    assert!(tin.vertices.iter().any(|v| v.position == Vector3::new(150.0, 150.0, 142.0)));
+    assert!(!tin.vertices.iter().any(|v| v.position.x == 300.0 && v.position.y == 300.0));
 }
 
 #[test]
