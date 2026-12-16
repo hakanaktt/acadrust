@@ -1,7 +1,7 @@
 //! The catchment area label's edit writers — the application's edits
 //! of a catchment's area label (`AECC_CATCHMENTAREA_LABEL`, the
-//! application's `AeccDbCatchmentAreaLabel`): the label's removal and
-//! the label's flip.
+//! application's `AeccDbCatchmentAreaLabel`): the label's removal, the
+//! label's flip and the label's drag.
 //!
 //! The captured application form (the bandcatchedit capture, Civil 3D
 //! 2027, the user's delete of a catchment's area label on a scratch
@@ -290,6 +290,141 @@ pub fn remove_catchment_area_label(doc: &mut CadDocument, label: Handle) -> Resu
     Ok(())
 }
 
+/// Drags an existing catchment's area label (`label`) to `location` —
+/// the application's drag of such a label (the catchuseries capture,
+/// stages `P2_catchu_2.dwg` → `P3_catchu_3.dwg`, the drag of the
+/// untouched label; the lane's `out/a0/A0.md` characterizes it). The
+/// captured form stores the drag as the label's own override block —
+/// properties `{id 2, set C0 0C, three BD, the dragged offset}` in a
+/// block appended after the label's other override blocks — and takes
+/// the captured null anchor pair (soft 0, hard 0) after the stream's
+/// separator, the stream being the five base pairs, then one null soft
+/// separator and the block's anchor.
+///
+/// The offset is derived. The walked `LabelLocation` the caller names
+/// is not stored: the record keeps its stored base — the class run's
+/// full-form bit doubles (x at run bit 0, y at run bit 66, z the 0.0
+/// short form at run bit 132) — and the writer writes
+/// `offset = location − base`, the triple the application walks the
+/// location back from (`LabelLocation = base + DraggedOffset`); the
+/// `Dragged` state is the block's presence, no flag bit is written.
+///
+/// The application's save also re-renders the label's preview image
+/// and rewrites its render state; those bytes are not the record's
+/// stored state and this writer does not render — the proof names the
+/// preview zones (A0's classification of the transition) as the only
+/// differences it allows.
+///
+/// A drag of a label that carries an override is not a captured
+/// application form — refused by name (the captured drag's label is
+/// untouched; the application's drag of an already-overridden label is
+/// not a stage).
+///
+/// The record is qualified first (all-or-nothing; nothing is written
+/// before the qualification): it must be a catchment area label the
+/// typed reader reads, its record must re-encode bit for bit, its
+/// stored base must be the captured run form, and its reference list
+/// must be exactly the base five pairs.
+///
+/// Refused, by name: a `label` that is not a civil record; a record of
+/// another class; a record that is not one the typed reader reads or
+/// does not re-encode bit for bit; a record that stores not exactly
+/// the class's one label; a reference list that is not the base form;
+/// a `location` (or the derived offset) that is not finite; a stored
+/// base that is not the captured run form (a full-form x and y and the
+/// 0.0 short-form z); a label that already carries an override.
+pub fn drag_catchment_area_label(doc: &mut CadDocument, label: Handle, location: [f64; 3]) -> Result<(), DxfError> {
+    if !location.iter().all(|v| v.is_finite()) {
+        return Err(invalid(
+            "the drag location is not finite — the record's reader would not read back what this writer writes",
+        ));
+    }
+    let q = qualify(doc, label)?;
+    let label_ = &q.record.labels[0];
+    if !label_.overrides.is_empty() {
+        return Err(invalid(
+            "the label already carries an override — the application's drag of an already-overridden label is not a captured form",
+        ));
+    }
+    let base = stored_base(&q.record.residual, q.record.residual_bits).ok_or_else(|| {
+        invalid(
+            "the record's stored base location is not the captured run form (full-form x and y at run bits 0 and 66, the 0.0 short-form z at run bit 132)",
+        )
+    })?;
+    let offset = [location[0] - base[0], location[1] - base[1], location[2] - base[2]];
+    if !offset.iter().all(|v| v.is_finite()) {
+        return Err(invalid(
+            "the derived drag offset is not finite — the record's reader would not read back what this writer writes",
+        ));
+    }
+    let base = base_pairs(&q.refs).ok_or_else(|| invalid("the record's reference list is not a catchment area label's base form"))?;
+    if q.refs.len() != base.len() {
+        return Err(invalid(
+            "the record's reference list is not the base form — it carries pairs beyond the base five",
+        ));
+    }
+    let mut record = q.record;
+    record.labels[0].overrides.push(LabelOverride {
+        blocks: vec![LabelOverrideBlock {
+            words: (0, 0),
+            bits: 0b00,
+            rc: 8,
+            properties: vec![LabelProperty { id: 2, set: 0xCC0, value: LabelValue::Offset(offset) }],
+        }],
+    });
+    let mut refs: Vec<_> = q
+        .refs
+        .iter()
+        .map(|r| if r.1 == 5 { hard_pointer(r.0) } else { soft_pointer(r.0) })
+        .collect();
+    refs.push(soft_pointer(0));
+    refs.push(hard_pointer(0));
+    put_entity(doc, &q.dxf, q.common, |w| super::super::labels::write_record(w, &record), Body {
+        refs,
+        strings: q.strings,
+    })?;
+    Ok(())
+}
+
+/// The class run's stored base location: the full-form bit double at
+/// `bit` in `data` (the 0b00 selector and the 64-bit little-endian
+/// value after it).
+fn full_bd(data: &[u8], bit: usize) -> Option<f64> {
+    if bit + 66 > data.len() * 8 {
+        return None;
+    }
+    for i in 0..2 {
+        if (data[(bit + i) / 8] >> (7 - (bit + i) % 8)) & 1 != 0 {
+            return None;
+        }
+    }
+    let mut bytes = [0u8; 8];
+    for i in 0..64 {
+        if (data[(bit + 2 + i) / 8] >> (7 - (bit + 2 + i) % 8)) & 1 == 1 {
+            bytes[i / 8] |= 1 << (7 - i % 8);
+        }
+    }
+    Some(f64::from_le_bytes(bytes))
+}
+
+/// The stored base location of the class run (`residual`, `bits` long):
+/// x at run bit 0 and y at run bit 66 as full-form bit doubles, z the
+/// `0b10` short form (the 0.0) at run bit 132 — the captured form in
+/// all four stages and both labels (the lane's `out/a0/A0.md`). `None`
+/// on any other form.
+fn stored_base(residual: &[u8], bits: usize) -> Option<[f64; 3]> {
+    if bits < 134 {
+        return None;
+    }
+    let x = full_bd(residual, 0)?;
+    let y = full_bd(residual, 66)?;
+    let z_selector = ((residual[132 / 8] >> (7 - 132 % 8)) & 1) << 1 | ((residual[133 / 8] >> (7 - 133 % 8)) & 1);
+    if z_selector != 0b10 {
+        return None;
+    }
+    Some([x, y, 0.0])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -334,7 +469,7 @@ mod tests {
                 doubles: [0.0, 0.0, 1.0 / 12.0, 1.0 / 6.0],
                 stagger: 0,
             },
-            residual: vec![0; 17],
+            residual: residual_with_captured_z_selector(),
             residual_bits: 135,
             close: false,
         };
@@ -356,6 +491,15 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    /// The class run the synthetic records carry: all-zero (so the
+    /// stored base decodes as 0, 0) with the captured 0.0 short-form z
+    /// selector at run bit 132.
+    fn residual_with_captured_z_selector() -> Vec<u8> {
+        let mut residual = vec![0u8; 17];
+        residual[16] = 0x08;
+        residual
     }
 
     fn count(doc: &CadDocument) -> usize {
@@ -519,5 +663,61 @@ mod tests {
             _ => panic!("missing"),
         }
         assert!(matches!(flip_catchment_area_label(&mut doc2, label2, true), Err(_)));
+    }
+
+    /// A drag of a created label stores the derived offset triple (the
+    /// synthetic base is 0, 0, 0, so the offset is the location) and
+    /// the captured anchor pair, and the drag survives the save.
+    #[test]
+    fn a_drag_of_a_created_label_carries_the_offset() {
+        let mut doc = drawing();
+        let label = add_label(&mut doc, 0x9007);
+        drag_catchment_area_label(&mut doc, label, [10.0, 0.0, 0.0]).unwrap();
+        let typed = typed_of(&doc, label);
+        assert_eq!(typed.overrides.len(), 1, "one override");
+        assert_eq!(typed.overrides[0].blocks.len(), 1, "one block");
+        assert_eq!(
+            typed.overrides[0].blocks[0].properties,
+            vec![LabelProperty { id: 2, set: 0xCC0, value: LabelValue::Offset([10.0, 0.0, 0.0]) }]
+        );
+        let refs = match doc.get_entity(label) {
+            Some(EntityType::Extended(x)) => match &x.data {
+                ExtendedEntityData::Arch(a) => a.typed_handles(),
+                _ => panic!("not arch"),
+            },
+            _ => panic!("missing"),
+        };
+        assert_eq!(
+            refs,
+            vec![(0, 4), (0, 4), (0x202F, 4), (0x190D, 5), (0x202F, 5), (0, 4), (0, 5)],
+            "the captured anchor pair is appended after the separator"
+        );
+        let back = roundtrip(&doc, "drag-created");
+        let back_typed = typed_of(&back, label);
+        assert_eq!(back_typed.overrides, typed.overrides, "the drag survives the save");
+        let back_refs = match back.get_entity(label) {
+            Some(EntityType::Extended(x)) => match &x.data {
+                ExtendedEntityData::Arch(a) => a.typed_handles(),
+                _ => panic!("not arch"),
+            },
+            _ => panic!("missing"),
+        };
+        assert_eq!(back_refs, refs, "the anchor pair survives the save");
+    }
+
+    /// The drag writer refuses by name: a handle that is not a civil
+    /// record, a non-finite location, a label that already carries an
+    /// override (the flip's block), and a second drag.
+    #[test]
+    fn the_drag_refuses_by_name() {
+        let mut doc = drawing();
+        let label = add_label(&mut doc, 0x9008);
+        assert!(matches!(drag_catchment_area_label(&mut doc, Handle::new(0xDEAD), [0.0; 3]), Err(_)));
+        assert!(matches!(drag_catchment_area_label(&mut doc, label, [f64::NAN, 0.0, 0.0]), Err(_)));
+        drag_catchment_area_label(&mut doc, label, [10.0, 0.0, 0.0]).unwrap();
+        assert!(
+            matches!(drag_catchment_area_label(&mut doc, label, [20.0, 0.0, 0.0]), Err(_)),
+            "a second drag"
+        );
     }
 }
