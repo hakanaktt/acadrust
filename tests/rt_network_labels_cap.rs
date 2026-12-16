@@ -113,6 +113,31 @@ fn check_manifest(dir: &std::path::Path) {
     }
 }
 
+/// The erase legs' own manifest check: the parent `P2_pipelabels_2.dwg`
+/// and the leg's application stage against `MANIFEST.md5` — before
+/// anything reads them (`check_manifest` names the P0–P3 run's four
+/// files; this one serves the per-class erase legs).
+fn check_erase_manifest(dir: &std::path::Path, stage: &str) {
+    let manifest_path = dir.join("MANIFEST.md5");
+    let manifest = std::fs::read_to_string(&manifest_path)
+        .unwrap_or_else(|e| panic!("{}: no MANIFEST.md5 to verify the stages against: {e}", manifest_path.display()));
+    for name in ["P2_pipelabels_2.dwg", stage] {
+        let mut recorded = None;
+        for line in manifest.lines() {
+            let mut parts = line.split_whitespace();
+            if let (Some(digest), Some(file)) = (parts.next(), parts.next()) {
+                if file == name {
+                    recorded = Some(digest.to_string());
+                    break;
+                }
+            }
+        }
+        let recorded = recorded.unwrap_or_else(|| panic!("MANIFEST.md5 has no entry for {name}"));
+        let bytes = std::fs::read(dir.join(name)).unwrap_or_else(|e| panic!("{name}: read: {e}"));
+        assert_eq!(md5_hex(&bytes), recorded, "{name}'s bytes differ from the manifest");
+    }
+}
+
 fn open(dir: &std::path::Path, name: &str) -> acadrust::CadDocument {
     DwgReader::from_file(dir.join(name))
         .unwrap_or_else(|e| panic!("{name}: open: {e}"))
@@ -1004,4 +1029,275 @@ fn the_crate_erases_any_kind_the_fifth_included() {
         "LN_erase_structure_profile: the structure profile label is gone"
     );
     assert_eq!(counts(&made2), [12, 13, 3, 0, 2], "the fifth kind's erase census");
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+//  Part 3: the per-class erases the application staged (rows 48, 49, 52,
+//  50 D) — the crate's erase of each of the four remaining label classes
+//  read against the application's own erase stage by the pair rules
+//  (`tests/rt_alignment_label_groups_cap.rs`'s `assert_stage_pair` port;
+//  the pair is `[(h, h)]`, no unpaired additions).
+// ════════════════════════════════════════════════════════════════════════════
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+/// Every AECC entity's handle → class (rule 3's sets).
+fn aecc_handles(doc: &acadrust::CadDocument) -> BTreeMap<u64, String> {
+    doc.entities()
+        .filter_map(|e| match e {
+            EntityType::Extended(x) => match &x.data {
+                ExtendedEntityData::Arch(a) if a.dxf_name.starts_with("AECC_") => {
+                    Some((x.common.handle.value(), a.dxf_name.clone()))
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// The whole-file AECC census (rule 4).
+fn census_of(doc: &acadrust::CadDocument) -> BTreeMap<String, usize> {
+    let mut census: BTreeMap<String, usize> = BTreeMap::new();
+    for e in doc.entities() {
+        if let EntityType::Extended(x) = e {
+            if let ExtendedEntityData::Arch(a) = &x.data {
+                if a.dxf_name.starts_with("AECC_") {
+                    *census.entry(a.dxf_name.clone()).or_default() += 1;
+                }
+            }
+        }
+    }
+    census
+}
+
+/// One AECC column: the class and the raw stream bytes, per handle
+/// (rule 2's columns) — EVERY `AECC_` record, no family filter.
+struct FamilyRec {
+    dxf: String,
+    raw: Vec<u8>,
+}
+
+fn family_map(doc: &acadrust::CadDocument) -> BTreeMap<u64, FamilyRec> {
+    let mut map = BTreeMap::new();
+    for e in doc.entities() {
+        let EntityType::Extended(x) = e else { continue };
+        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        if !a.dxf_name.starts_with("AECC_") {
+            continue;
+        }
+        let raw = a
+            .raw_dwg_data
+            .clone()
+            .unwrap_or_else(|| panic!("{:#x}: no raw stream", x.common.handle.value()));
+        map.insert(x.common.handle.value(), FamilyRec {
+            dxf: a.dxf_name.clone(),
+            raw,
+        });
+    }
+    map
+}
+
+/// The first bit the two raw streams differ at (the panic's evidence).
+fn first_diff_bit(x: &[u8], y: &[u8]) -> String {
+    let n = x.len().min(y.len());
+    for i in 0..n * 8 {
+        let bx = (x[i / 8] >> (7 - i % 8)) & 1;
+        let by = (y[i / 8] >> (7 - i % 8)) & 1;
+        if bx != by {
+            return format!("bit {i} (0x{:X}:{})", i / 8, 7 - i % 8);
+        }
+    }
+    format!("length {} vs {}", x.len(), y.len())
+}
+
+/// The erase pair rules, asserted. `c` is the crate's saved file, `a`
+/// the application's stage (its own erase of the same label), `t` the
+/// parent `P2_pipelabels_2.dwg` the application erased from; `erased`
+/// is the operated handle (the pair `[(erased, erased)]`).
+fn assert_erase_pair(
+    c: &acadrust::CadDocument,
+    a: &acadrust::CadDocument,
+    t: &acadrust::CadDocument,
+    erased: u64,
+    what: &str,
+) {
+    let pairs = [(erased, erased)];
+
+    // Rule 4 — the AECC census of the crate's file equals the stage's.
+    let (cen_c, cen_a) = (census_of(c), census_of(a));
+    let mut diff = String::new();
+    for k in cen_a.keys().chain(cen_c.keys()).collect::<std::collections::BTreeSet<_>>() {
+        if cen_a.get(k) != cen_c.get(k) {
+            #[expect(clippy::let_underscore_must_use, reason = "writing to a `String` cannot fail")]
+            let _ = write!(diff, " {}={:?} vs {:?}", k.trim_start_matches("AECC_"), cen_c.get(k), cen_a.get(k));
+        }
+    }
+    assert!(diff.is_empty(), "{what}: the AECC census differs (C vs A):{diff}");
+
+    // Rule 3 — the AECC handle sets' differences against P2 are the
+    // same on both sides (the application's save churn), the entity
+    // counts equal.
+    let (ha, hc, ht) = (aecc_handles(a), aecc_handles(c), aecc_handles(t));
+    let pruned_a: Vec<u64> = ht.keys().copied().filter(|h| !ha.contains_key(h)).collect();
+    let pruned_c: Vec<u64> = ht.keys().copied().filter(|h| !hc.contains_key(h)).collect();
+    assert_eq!(pruned_a, pruned_c, "{what}: the pruned handles differ (C vs A)");
+    let added_a: Vec<u64> = ha.keys().copied().filter(|h| !ht.contains_key(h)).collect();
+    let added_c: Vec<u64> = hc.keys().copied().filter(|h| !ht.contains_key(h)).collect();
+    assert_eq!(
+        added_a.len(),
+        added_c.len(),
+        "{what}: the additions' counts differ (C has [{}], A has [{}])",
+        added_c.iter().map(|h| format!("{h:#x}")).collect::<Vec<_>>().join(","),
+        added_a.iter().map(|h| format!("{h:#x}")).collect::<Vec<_>>().join(",")
+    );
+    for &ah in &added_a {
+        assert!(
+            pairs.iter().any(|&(x, _)| x == ah),
+            "{what}: the application's addition {ah:#x} ({}) has no crate counterpart in the pairs",
+            ha.get(&ah).map(String::as_str).unwrap_or("?")
+        );
+    }
+    for &ch in &added_c {
+        assert!(
+            pairs.iter().any(|&(_, x)| x == ch),
+            "{what}: the crate's addition {ch:#x} ({}) is not in the pairs",
+            hc.get(&ch).map(String::as_str).unwrap_or("?")
+        );
+    }
+    assert_eq!(
+        c.entities().count(),
+        a.entities().count(),
+        "{what}: the entity counts differ"
+    );
+
+    // Rule 1 — the erased record is absent on both sides.
+    assert!(!ha.contains_key(&erased), "{what}: the application's stage still holds {erased:#x}");
+    assert!(!hc.contains_key(&erased), "{what}: the crate's file still holds {erased:#x}");
+
+    // Rule 2 — every other AECC record equals the stage's byte for
+    // byte; where it does not, the SAME difference stands in the
+    // application's own pair (stage against P2) and the crate's file
+    // keeps P2's bytes there. Anything else is an UNNAMED difference.
+    let (fa, fc, ft) = (family_map(a), family_map(c), family_map(t));
+    for (h, ra) in &fa {
+        if pairs.iter().any(|&(x, y)| x == *h || y == *h) {
+            continue; // the erased record: rule 1 above
+        }
+        let Some(rc) = fc.get(h) else { continue }; // pruned: rule 3 above
+        assert_eq!(ra.dxf, rc.dxf, "{what}: {h:#x}: the class differs between C and A");
+        if ra.raw == rc.raw {
+            continue;
+        }
+        let Some(rt) = ft.get(h) else {
+            panic!(
+                "{what}: {h:#x}: C's bytes differ from A's ({}) and the record is new in the application's own pair — an unnamed difference",
+                first_diff_bit(&rc.raw, &ra.raw)
+            );
+        };
+        assert!(
+            rt.raw != ra.raw,
+            "{what}: {h:#x}: C's bytes differ from A's ({}) but the application's own pair holds them equal — an unnamed difference",
+            first_diff_bit(&rc.raw, &ra.raw)
+        );
+        assert_eq!(
+            rc.raw, rt.raw,
+            "{what}: {h:#x}: C's bytes match neither A's nor T's ({}) — an unnamed difference",
+            first_diff_bit(&rc.raw, &rt.raw)
+        );
+    }
+}
+
+/// One erase leg: the crate's erase of `handle` (a fresh copy of the
+/// parent P2, the erase, written and re-opened from disk) read against
+/// the application's own erase stage `stage` by the pair rules.
+fn erase_the_application_way(
+    dir: &std::path::Path,
+    work: &Path,
+    stage: &str,
+    src_name: &str,
+    made_name: &str,
+    handle: u64,
+    kind: &str,
+) {
+    check_erase_manifest(dir, stage);
+    let p2 = open(dir, "P2_pipelabels_2.dwg");
+    let application = open(dir, stage);
+    let src = copy_stage(dir, work, "P2_pipelabels_2.dwg", src_name);
+    let mut doc = open_path(&src);
+    remove_network_label(&mut doc, Handle::new(handle))
+        .unwrap_or_else(|e| panic!("the erase of the {kind} label {handle:#x} refused: {e}"));
+    let at = fresh(work, made_name);
+    DwgWriter::write_to_file(&at, &doc).unwrap_or_else(|e| panic!("write {}: {e}", at.display()));
+    let made = open_path(&at);
+    assert_erase_pair(&made, &application, &p2, handle, &format!("the {kind} label's erase"));
+}
+
+/// Row 48: the application erased the structure label `1B75`
+/// (`AECC_STRUCTURE_LABEL`) and saved `LN_pipelabels_erase_struct_1.dwg`.
+#[test]
+fn the_crate_erases_the_structure_label_the_application_way() {
+    let Some(dir) = cap_dir() else { return };
+    let work = work_dir();
+    erase_the_application_way(
+        &dir,
+        &work,
+        "LN_pipelabels_erase_struct_1.dwg",
+        "src_erase_struct_the_app_way.dwg",
+        "LN_erase_struct_the_app_way.dwg",
+        0x1B75,
+        "structure",
+    );
+}
+
+/// Row 49: the application erased the pipe profile label `1B76`
+/// (`AECC_PIPE_PROFILE_LABEL`) and saved `LN_pipelabels_erase_pipeprof_1.dwg`.
+#[test]
+fn the_crate_erases_the_pipe_profile_label_the_application_way() {
+    let Some(dir) = cap_dir() else { return };
+    let work = work_dir();
+    erase_the_application_way(
+        &dir,
+        &work,
+        "LN_pipelabels_erase_pipeprof_1.dwg",
+        "src_erase_pipeprof_the_app_way.dwg",
+        "LN_erase_pipeprof_the_app_way.dwg",
+        0x1B76,
+        "pipe profile",
+    );
+}
+
+/// Row 52: the application erased the spanning pipe label `1B78`
+/// (`AECC_SPANNING_PIPE_LABEL`) and saved `LN_pipelabels_erase_spanning_1.dwg`.
+#[test]
+fn the_crate_erases_the_spanning_pipe_label_the_application_way() {
+    let Some(dir) = cap_dir() else { return };
+    let work = work_dir();
+    erase_the_application_way(
+        &dir,
+        &work,
+        "LN_pipelabels_erase_spanning_1.dwg",
+        "src_erase_spanning_the_app_way.dwg",
+        "LN_erase_spanning_the_app_way.dwg",
+        0x1B78,
+        "spanning pipe",
+    );
+}
+
+/// Row 50 D: the application erased the structure profile label `1B77`
+/// (`AECC_STRUCTURE_PROFILE_LABEL`) and saved `LN_pipelabels_erase_strprof_1.dwg`.
+#[test]
+fn the_crate_erases_the_structure_profile_label_the_application_way() {
+    let Some(dir) = cap_dir() else { return };
+    let work = work_dir();
+    erase_the_application_way(
+        &dir,
+        &work,
+        "LN_pipelabels_erase_strprof_1.dwg",
+        "src_erase_strprof_the_app_way.dwg",
+        "LN_erase_strprof_the_app_way.dwg",
+        0x1B77,
+        "structure profile",
+    );
 }
