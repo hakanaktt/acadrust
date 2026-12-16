@@ -185,6 +185,21 @@ pub(super) fn move_face_grading(doc: &mut CadDocument, grading: Handle, anchor: 
     Ok(())
 }
 
+/// The anchor a grading record holds: the point written twice around the
+/// `16, k` shorts (see [`write_grading`]).
+pub(super) fn face_grading_anchor(doc: &CadDocument, grading: Handle) -> Option<[f64; 3]> {
+    let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(grading) else { return None };
+    let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { return None };
+    let (data, start, end) = a.main_stream()?;
+    (start..end).find_map(|i| {
+        let mut b = super::super::bits::Bits::new(data, i, end);
+        let p = [b.bit_double()?, b.bit_double()?, b.bit_double()?];
+        (b.bit_short()? == 16 && (1..=8).contains(&b.bit_short()?)).then_some(())?;
+        let q = [b.bit_double()?, b.bit_double()?, b.bit_double()?];
+        (p == q && p.iter().all(|v| v.is_finite())).then_some(p)
+    })
+}
+
 /// Adds a minimal grading entity: `skeleton` (verbatim from a source
 /// record the application wrote) around the typed `anchor`. This is the
 /// adopt-test writer, verified against the reference application end to

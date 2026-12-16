@@ -311,6 +311,9 @@ pub(super) struct NextIds {
     /// them (a drawn feature line skips ids: see [`drawn_numbering`]).
     face_map: Vec<(i32, i32)>,
     face_next: (i32, i32),
+    /// Pairs of face ids the parts of a split face exchange (see
+    /// [`split_keepers`]), applied after `face_map`.
+    face_swap: Vec<(i32, i32)>,
     /// The ids a drawn line takes (see [`drawn_numbering`]).
     drawn: Option<Drawn>,
     /// The ids of the parts of faces no parcel covers that the new line
@@ -422,7 +425,7 @@ pub(super) enum Marks {
 impl NextIds {
     /// The face ids an arrangement replays, as the record numbers them.
     fn number_faces(&self, a: &mut Arrangement) {
-        if self.face_map.is_empty() && self.drawn.is_none() {
+        if self.face_map.is_empty() && self.drawn.is_none() && self.face_swap.is_empty() {
             return;
         }
         let skip = self.drawn.as_ref().map_or(0, |d| d.face_skip);
@@ -433,6 +436,14 @@ impl NextIds {
         };
         for id in &mut a.face_ids {
             *id = real(*id);
+        }
+        // Only an arrangement holding both parts swaps them.
+        for &(x, y) in &self.face_swap {
+            if a.face_ids.contains(&x) && a.face_ids.contains(&y) {
+                for id in &mut a.face_ids {
+                    *id = if *id == x { y } else if *id == y { x } else { *id };
+                }
+            }
         }
         a.next_face = match &self.drawn {
             Some(d) => self.face_next.1 + d.faces,
@@ -608,7 +619,11 @@ fn member_inputs(members: &[Member]) -> Vec<Input<'_>> {
 /// line from objects leaves a clockwise loop unbroken where the piece after
 /// it would be the line's last segment alone (measured: such a loop marked
 /// after a drawn line, not after one from objects, while a loop with more
-/// segments after it is marked after either).
+/// segments after it is marked after either). A loop the piece reaches
+/// past a point of its own or a crossing with another line, not only past
+/// nodes it passes twice, stays unbroken (measured: the same bowtie
+/// marked from its first point, not with a point of its own or a crossed
+/// line before the loop).
 fn loop_breaks(points: &[(i32, Vector2)], from_objects: bool) -> Vec<bool> {
     let mut breaks = vec![false; points.len()];
     let mut start = 0;
@@ -616,6 +631,9 @@ fn loop_breaks(points: &[(i32, Vector2)], from_objects: bool) -> Vec<bool> {
     // first).
     for i in 1..points.len().saturating_sub(1) {
         let Some(k) = (start..i).find(|&k| points[k].0 == points[i].0) else { continue };
+        if !(start + 1..k).all(|j| points.iter().filter(|p| p.0 == points[j].0).count() > 1) {
+            continue;
+        }
         // ponytail: the loop's turn from its chords; arcs left out.
         let area: f64 = (k..i).map(|j| points[j].1.x * points[j + 1].1.y - points[j + 1].1.x * points[j].1.y).sum();
         if area < 0.0 && from_objects && i + 2 == points.len() {
@@ -1269,7 +1287,7 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
         // A node's half-edges: the segments of the runs it lies on.
         let degree = |id: i32| t.edges.iter().map(|e| e.windows(2).filter(|w| w[0].node != w[1].node && (w[0].node == id || w[1].node == id)).count()).sum::<usize>();
         let outside_entries = t.outside_entries.iter().map(|&(n, k)| (n, k, degree(n))).collect();
-        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { companion: None, node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), unstyled: false, outside_entries, edge_ids: Vec::new(), next_edge: t.next_edge, attachments: t.attachments, attachment_next: t.attachment_next, counters: None, numbers: Vec::new(), head: 0, counter_words: Vec::new(), next_face: 0, actor: None, marks: Marks::Created, face_map: Vec::new(), face_next: (0, 0), drawn: None, split_faces: Vec::new() })
+        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { companion: None, node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), unstyled: false, outside_entries, edge_ids: Vec::new(), next_edge: t.next_edge, attachments: t.attachments, attachment_next: t.attachment_next, counters: None, numbers: Vec::new(), head: 0, counter_words: Vec::new(), next_face: 0, actor: None, marks: Marks::Created, face_map: Vec::new(), face_next: (0, 0), face_swap: Vec::new(), drawn: None, split_faces: Vec::new() })
     };
     // The table's entries each keep a reference (elevation points and
     // attached lot lines alike), and an attached line's record two more
@@ -2029,7 +2047,7 @@ fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices
     // the lens a line crossing an arc twice closes, the grading at
     // (5, -2, 1) inside it), and so does each new part of a face no parcel
     // covers that the line splits, the face's grading staying with the part
-    // that keeps its id (measured: face 44 and a new grading).
+    // that holds its label (see [`split_keepers`]).
     let after = arrange(&members, &next)?;
     let Some(new) = &after else {
         write_container(doc, container, site, &members, &parcels, line_style, next)?;
@@ -2076,12 +2094,42 @@ fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices
         .ok_or_else(|| invalid("a parcel of the site cannot be read"))?;
     let split = |f: i32| was.iter().filter(|x| **x == Some(f)).count() > 1;
     let graded: Vec<usize> = (0..was.len()).filter(|i| owners[*i] == 0 && was[*i].is_none_or(split)).collect();
+    // The part that keeps a split face's id, and the one its grading
+    // stays with (measured: split across, along and through corners).
+    let old = before.as_ref().ok_or_else(|| invalid("a split face has no arrangement"))?;
+    let (swaps, moves) = split_keepers(old, new, &was, &graded);
+    let renumbered;
+    let new = if swaps.is_empty() {
+        new
+    } else {
+        next.face_swap = swaps;
+        renumbered = arrange(&members, &next)?;
+        renumbered.as_ref().ok_or_else(|| invalid("a split face has no arrangement"))?
+    };
+    for (from, to) in moves {
+        if let Some(g) = next.gradings.iter_mut().find(|g| g.0 == from) {
+            g.0 = to;
+        }
+    }
     next.split_faces = graded.iter().filter(|i| was[**i].is_some()).map(|i| new.face_ids[i + 1]).collect();
+    // A graded face the line only reaches into (a loose end inside it, a
+    // node on its side) keeps its grading's place at its new elevation
+    // (measured: face 7 at (1015, 70), 2.3077 to 1.875).
+    for (id, g) in &next.gradings {
+        let (Some(a), Some(b)) = (old.face_number(*id), new.face_number(*id)) else { continue };
+        if graded.iter().any(|i| new.face_ids[i + 1] == *id) {
+            continue;
+        }
+        let z = face_z(new, b);
+        if (z - face_z(old, a)).abs() > 1e-9 {
+            let label = old.faces[a as usize - 1].label;
+            let [x, y, _] = super::grading_entity::face_grading_anchor(doc, Handle::new(*g)).unwrap_or([label.x, label.y, 0.0]);
+            super::grading_entity::move_face_grading(doc, Handle::new(*g), [x, y, z])?;
+        }
+    }
     for i in graded {
         let f = &new.faces[i + 1];
-        let nodes = face_nodes(&new, i as i32 + 2);
-        let z = nodes.iter().map(|n| new.nodes[*n as usize - 1].1).sum::<f64>() / nodes.len().max(1) as f64;
-        let anchor = [f.label.x, f.label.y, z];
+        let anchor = [f.label.x, f.label.y, face_z(new, i as i32 + 2)];
         match next.gradings.iter().find(|g| g.0 == new.face_ids[i + 1]) {
             Some(g) => super::grading_entity::move_face_grading(doc, Handle::new(g.1), anchor)?,
             None => {
@@ -2115,6 +2163,71 @@ fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices
         write_parcel_over(doc, common, site, number, &ids, &[], label, z, style, label_style)?;
     }
     Ok(line)
+}
+
+/// For each face of `old` no parcel covers that the new line splits
+/// (`was`: the face of `old` each part of `new` lies in; `graded`: the
+/// parts no parcel covers): the face id pairs to swap so that the part at
+/// the face's lowest corner (least y, then x) keeps the face's id, and the
+/// face id the face's grading moves to: the part holding the face's old
+/// label, the one keeping the id where the label is on the line
+/// (measured: a rectangle split across, along and through its corners).
+// ponytail: a lowest corner on the new line itself leaves the id where
+// the arrangement put it.
+fn split_keepers(old: &Arrangement, new: &Arrangement, was: &[Option<i32>], graded: &[usize]) -> (Vec<(i32, i32)>, Vec<(i32, i32)>) {
+    let (mut swaps, mut moves) = (Vec::new(), Vec::new());
+    let mut faces: Vec<i32> = graded.iter().filter_map(|i| was[*i]).collect();
+    faces.sort_unstable();
+    faces.dedup();
+    let at = |a: &Arrangement, n: i32| a.nodes[n as usize - 1].0;
+    for f in faces {
+        let parts: Vec<usize> = graded.iter().copied().filter(|i| was[*i] == Some(f)).collect();
+        if parts.len() < 2 {
+            continue;
+        }
+        let id = old.face_id(f);
+        let Some(corner) = face_nodes(old, f).into_iter().map(|n| at(old, n)).min_by(|p, q| p.y.total_cmp(&q.y).then(p.x.total_cmp(&q.x))) else { continue };
+        let holds = |i: usize| face_nodes(new, i as i32 + 2).into_iter().any(|n| (at(new, n) - corner).length() < 1e-9);
+        let corner_parts: Vec<usize> = parts.iter().copied().filter(|i| holds(*i)).collect();
+        let Some(holder) = parts.iter().copied().find(|i| new.face_ids[i + 1] == id) else { continue };
+        let keeper = match corner_parts[..] {
+            [k] => k,
+            _ => holder,
+        };
+        if keeper != holder {
+            swaps.push((id, new.face_ids[keeper + 1]));
+        }
+        // The ids after the swap: the keeper takes `id`, the holder the
+        // keeper's.
+        let id_of = |i: usize| if i == keeper { id } else if i == holder { new.face_ids[keeper + 1] } else { new.face_ids[i + 1] };
+        let label = old.faces[f as usize - 1].label;
+        if let Some(part) = new.face_at(label, keeper as i32 + 2).map(|n| n as usize - 2) {
+            if parts.contains(&part) && part != keeper {
+                moves.push((id, id_of(part)));
+            }
+        }
+    }
+    (swaps, moves)
+}
+
+/// The elevation a face's grading takes: over the half-edges round face
+/// `face` (number; a segment with the face on both sides counts twice),
+/// the mean elevation of the node each one's segment starts at in its
+/// edge's own direction (measured: a rectangle split across, along and
+/// through its corners, 0, 2, 2.5; a face with loose ends inside, 30 / 13
+/// and 30 / 16; one of 20 half-edges, 4.75).
+fn face_z(a: &Arrangement, face: i32) -> f64 {
+    let (mut sum, mut count) = (0.0, 0);
+    for e in &a.edges {
+        for (k, v) in e.vertices.iter().enumerate() {
+            if e.vertices.get(k + 1).or(e.vertices.first().filter(|_| k + 1 == e.vertices.len() && v.faces != (0, 0))).is_some() {
+                let n = (v.faces.0 == face) as i32 + (v.faces.1 == face) as i32;
+                sum += n as f64 * a.nodes[v.node as usize - 1].1;
+                count += n;
+            }
+        }
+    }
+    sum / count.max(1) as f64
 }
 
 /// The nodes on the outline of face `face` (number).
@@ -2286,9 +2399,7 @@ pub fn set_feature_line_vertices(doc: &mut CadDocument, feature_line: Handle, ve
             if parcels.get(f - 1).is_some_and(|h| *h != 0) || gradings.iter().any(|g| g.0 == id) || before.face_at(after.faces[f].label, 0).is_some_and(|b| b > 1) || on_lot_line(f) {
                 continue;
             }
-            let nodes = face_nodes(&after, f as i32 + 1);
-            let z = nodes.iter().map(|n| after.nodes[*n as usize - 1].1).sum::<f64>() / nodes.len().max(1) as f64;
-            let grading = super::grading_entity::add_face_grading(doc, [after.faces[f].label.x, after.faces[f].label.y, z])?;
+            let grading = super::grading_entity::add_face_grading(doc, [after.faces[f].label.x, after.faces[f].label.y, face_z(&after, f as i32 + 1)])?;
             gradings.push((id, grading.value()));
         }
         next.gradings = gradings;
