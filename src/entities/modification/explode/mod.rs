@@ -198,7 +198,7 @@ fn dimension_mtext(
     insertion_point: Vector3,
 ) -> EntityType {
     let height = style
-        .map(|style| (style.dimtxt * style.dimscale).abs())
+        .map(|style| (style.dimtxt * dimensions::dimension_scale(style)).abs())
         .filter(|height| height.is_finite() && *height > 0.0)
         .unwrap_or(2.5);
     let value = if value.starts_with("\\A") {
