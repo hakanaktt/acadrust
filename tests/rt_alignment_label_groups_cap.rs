@@ -30,11 +30,12 @@
 //!     clause): the application's P1 groups sit at `5E56`, `5E57`, `5E58`,
 //!     `5E59`; the crate's are allocated at create time and paired by
 //!     creation order;
-//!   * named gap A: the application's `5E57` (a minor-station group of
-//!     increment 20.0) holds ZERO labels — a form
-//!     `add_alignment_label_group` refuses ("alignment label group out
-//!     of the recorded form"), so `5E57` has no crate counterpart; the
-//!     refusal is asserted by name;
+//!   * the zero-label minor-station form: the application's `5E57` (a
+//!     minor-station group of increment 20.0) holds ZERO labels — the
+//!     crate accepts the empty list for the minor-station kind alone
+//!     and creates the fourth counterpart; the refusal ("alignment
+//!     label group out of the recorded form") stays for every other
+//!     kind and is asserted by name;
 //!   * the application's save-time rewrite of the pre-existing groups'
 //!     label-key order (the LA report's gap B): where a byte difference
 //!     stands, it stands in the application's own pair too, and C keeps
@@ -264,14 +265,11 @@ fn census_of(doc: &CadDocument) -> BTreeMap<String, usize> {
     census
 }
 
-/// One family column: the typed record, the reference list and the raw
-/// stream bytes, per handle.
+/// One family column: the class and the raw stream bytes, per handle
+/// (rule 2's columns).
 struct FamilyRec {
     dxf: String,
-    layer: String,
     raw: Vec<u8>,
-    refs: Vec<(u64, u8)>,
-    rec: Option<LabelGroupRecord>,
 }
 
 fn family_map(doc: &CadDocument) -> BTreeMap<u64, FamilyRec> {
@@ -283,16 +281,7 @@ fn family_map(doc: &CadDocument) -> BTreeMap<u64, FamilyRec> {
             continue;
         }
         let raw = a.raw_dwg_data.clone().unwrap_or_else(|| panic!("{:#x}: no raw stream", x.common.handle.value()));
-        map.insert(
-            x.common.handle.value(),
-            FamilyRec {
-                dxf: a.dxf_name.clone(),
-                layer: x.common.layer.clone(),
-                raw,
-                refs: a.typed_handles(),
-                rec: a.label_group_record_at().map(|(r, _, _)| r),
-            },
-        );
+        map.insert(x.common.handle.value(), FamilyRec { dxf: a.dxf_name.clone(), raw });
     }
     map
 }
@@ -606,8 +595,8 @@ fn the_stages_verify_against_the_manifest() {
 
 /// The application's own P1 created groups — `5E56`, `5E57`, `5E58`,
 /// `5E59` — read through the typed reader, every field, and re-encode
-/// bit for bit (`5E57` reads ZERO labels: named gap A, the fifth
-/// reference the sibling, no per-label pointers).
+/// bit for bit (`5E57` reads ZERO labels: the zero-label minor-station
+/// form, the fifth reference the sibling, no per-label pointers).
 #[test]
 fn the_applications_own_created_groups_read_field_for_field() {
     let Some(dir) = cap_dir() else { return };
@@ -634,7 +623,7 @@ fn the_applications_own_created_groups_read_field_for_field() {
             assert_eq!(rb, eb, "{app:#x}: the re-encode differs from the captured bytes at bit {i}");
         }
     }
-    // Named gap A's own read: the zero-label form's references are
+    // The zero-label form's own read: its references are
     // exactly [0, 0, alignment 55F1, style 2B56, sibling 55F2].
     let r57 = refs_of(&p1, 0x5E57);
     assert_eq!(
@@ -645,13 +634,14 @@ fn the_applications_own_created_groups_read_field_for_field() {
 }
 
 /// The crate creates the groups the application's way: from P0, the
-/// minor-station group of `5E56` (increment 10.0, 12 labels) and the two
-/// geometry-point groups of `5E58`/`5E59` (11 labels each, style `47DB`,
-/// the point kinds verbatim), the parameters exactly as the producer
-/// example builds them from the application's own records — rule (1)–(4)
-/// against the application's P1, with named gap A asserted: `5E57` has
-/// no counterpart, and `add_alignment_label_group` refuses an empty
-/// label list by name.
+/// minor-station group of `5E56` (increment 10.0, 12 labels), the
+/// zero-label minor-station form of `5E57` (increment 20.0 — accepted
+/// for the minor-station kind alone, the refusal stays for every other
+/// kind and is asserted by name), and the two geometry-point groups of
+/// `5E58`/`5E59` (11 labels each, style `47DB`, the point kinds
+/// verbatim), the parameters exactly as the producer example builds
+/// them from the application's own records — rule (1)–(4) against the
+/// application's P1, all four counterparts paired by creation order.
 #[test]
 fn the_crate_creates_the_groups_the_application_way() {
     let Some(dir) = cap_dir() else { return };
@@ -680,8 +670,13 @@ fn the_crate_creates_the_groups_the_application_way() {
     let h56 = add_alignment_label_group(&mut doc, alignment, style, Some(&layer), &group)
         .unwrap_or_else(|e| panic!("5E56: minor-station create refused: {e}"));
 
-    // Named gap A: the application's 5E57 (increment 20.0, zero labels).
-    // The writer refuses an empty group, by name.
+    // The zero-label minor-station form (the application's 5E57):
+    // accepted for the minor-station kind alone. The create carries the
+    // application's own parameters (the (0, 0) range, increment 20.0),
+    // the sibling search finds the alignment's own station group
+    // `55F2`, and the counterpart pairs by creation order. The refusal
+    // stays for every other kind, by name — the empty station group
+    // below.
     let r57 = record_at(&p1, 0x5E57).unwrap_or_else(|| panic!("5E57: no record"));
     assert!(r57.labels.is_empty(), "5E57: the record is expected to hold zero labels");
     let ((flags57, rs57, re57), inc57, _) = parse_run(&r57.residual, r57.residual_bits, false, 0x5E57);
@@ -696,23 +691,43 @@ fn the_crate_creates_the_groups_the_application_way() {
         point_kinds: Vec::new(),
         guid: r57.guid,
     };
-    let refused = add_alignment_label_group(
+    let h57 = add_alignment_label_group(
         &mut doc,
         alignment,
         Handle::new(refs_of(&p1, 0x5E57)[3].0),
         Some(&layer),
         &group57,
+    )
+    .unwrap_or_else(|e| panic!("5E57: the zero-label minor form refused: {e}"));
+    // The refusal stays for every other kind: an empty STATION group is
+    // out of the recorded form, by name.
+    let empty_station = AlignmentLabelGroup {
+        kind: AlignmentLabelGroupKind::Station,
+        labels: Vec::new(),
+        words: r57.settings.words,
+        doubles: map_doubles(&r57.settings, 0x5E57),
+        range: (flags57, rs57, re57),
+        increment: inc57,
+        point_kinds: Vec::new(),
+        guid: r57.guid,
+    };
+    let refused = add_alignment_label_group(
+        &mut doc,
+        alignment,
+        Handle::new(refs_of(&p1, 0x5E56)[3].0),
+        Some(&layer),
+        &empty_station,
     );
-    let err = refused
-        .err()
-        .unwrap_or_else(|| panic!("5E57: the empty group was ACCEPTED — named gap A's refusal is gone"));
+    let err = refused.err().unwrap_or_else(|| {
+        panic!("the empty station group was ACCEPTED — the refusal must stay for every kind but the minor's")
+    });
     assert!(
         err.to_string().contains("alignment label group out of the recorded form"),
-        "5E57: the refusal is not the recorded one: {err}"
+        "the refusal is not the recorded one: {err}"
     );
 
     // The geometry-point creates (the application's 5E58 / 5E59).
-    let mut created: Vec<(u64, u64)> = vec![(0x5E56, h56.value())];
+    let mut created: Vec<(u64, u64)> = vec![(0x5E56, h56.value()), (0x5E57, h57.value())];
     for app in [0x5E58_u64, 0x5E59] {
         let r = record_at(&p1, app).unwrap_or_else(|| panic!("{app:#x}: no record"));
         let ((flags, rs, re), inc, kinds) = parse_run(&r.residual, r.residual_bits, true, app);
@@ -742,7 +757,7 @@ fn the_crate_creates_the_groups_the_application_way() {
 
     let c = save_and_reopen(&doc, "alg_creates");
     let p0 = open_stage(&dir, "P0_almingeo_0.dwg");
-    assert_stage_pair(&c, &p1, &p0, &created, &[0x5E57], "the almingeo creates");
+    assert_stage_pair(&c, &p1, &p0, &created, &[], "the almingeo creates");
 }
 
 /// The crate erases the group the application's way: the `almingeo`
