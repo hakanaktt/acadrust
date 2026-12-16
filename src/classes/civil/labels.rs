@@ -1125,12 +1125,15 @@ impl LabelGroupRecord {
     }
 }
 
-/// One class key read exactly: [`super::alignment::read_key`] with the
-/// text value required to be UTF-16 and the color key's index word
-/// required to be 0 (the codec writes 0; the value word carries the
-/// color).
-fn key_exact(bits: &mut Bits) -> Option<(u32, KeyValue)> {
+/// One class key read exactly, with the stream bit its value starts
+/// at — `bits`' position right after the key's own BL, so for a
+/// Double key the first of the BD's two form bits (see
+/// [`Bits::bit_double`]). The position is captured by the same read
+/// that returns the value: the record's grammar, not a scan.
+/// [`key_exact`] drops the position.
+fn key_exact_at(bits: &mut Bits) -> Option<(u32, usize, KeyValue)> {
     let key = bits.bit_long()? as u32;
+    let at = bits.pos;
     let count = |bits: &mut Bits| usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining() / 2);
     let value = match key >> 24 {
         0x01 | 0x0A | 0x0D => KeyValue::Long(bits.bit_long()?),
@@ -1180,6 +1183,15 @@ fn key_exact(bits: &mut Bits) -> Option<(u32, KeyValue)> {
         }
         _ => return None,
     };
+    Some((key, at, value))
+}
+
+/// One class key read exactly: [`super::alignment::read_key`] with the
+/// text value required to be UTF-16 and the color key's index word
+/// required to be 0 (the codec writes 0; the value word carries the
+/// color).
+fn key_exact(bits: &mut Bits) -> Option<(u32, KeyValue)> {
+    let (key, _, value) = key_exact_at(bits)?;
     Some((key, value))
 }
 
@@ -1208,18 +1220,26 @@ fn header_full(bits: &mut Bits) -> Option<(u8, Option<u8>, [u8; 16], u32, u8, u3
     Some((tag, tag_bits, guid, word, bits3, class_word))
 }
 
-/// A label node, lossless (see [`LabelNode`]).
-fn node_full(bits: &mut Bits, depth: usize) -> Option<LabelNode> {
+/// A label node, lossless (see [`LabelNode`]); each of the node's own
+/// keys' value positions is pushed to `keys_at` as the key is read
+/// (nested nodes' keys are the caller's business — the callers pass a
+/// fresh vector for them, so only top-level labels' keys are
+/// reported).
+fn node_full(bits: &mut Bits, depth: usize, keys_at: &mut Vec<(u32, usize)>) -> Option<LabelNode> {
     (depth < NESTING).then_some(())?;
     let mut keys = Vec::new();
     for _ in 0..bits.bit_long()? {
-        keys.push(key_exact(bits)?);
+        let (key, at, value) = key_exact_at(bits)?;
+        keys.push((key, value));
+        keys_at.push((key, at));
     }
     let b2 = bits.bits_value(2)? as u8;
     let rc = bits.raw_short_byte()?;
     let flag = bits.bit_long()? as u32;
     let ids = (0..bits.bit_long()?).map(|_| bits.bit_long().map(|v| v as u32)).collect::<Option<Vec<_>>>()?;
-    let nested = (0..bits.bit_long()?).map(|_| node_full(bits, depth + 1)).collect::<Option<Vec<_>>>()?;
+    let nested = (0..bits.bit_long()?)
+        .map(|_| node_full(bits, depth + 1, &mut Vec::new()))
+        .collect::<Option<Vec<_>>>()?;
     Some(LabelNode { keys, head: (b2, rc, flag), ids, nested })
 }
 
@@ -1257,9 +1277,10 @@ fn property_full(bits: &mut Bits) -> Option<(LabelProperty, bool)> {
     Some((LabelProperty { id, set, value }, last))
 }
 
-/// A label with its overrides, lossless (see [`LabelGroupLabel`]).
-fn label_full(bits: &mut Bits) -> Option<LabelGroupLabel> {
-    let node = node_full(bits, 0)?;
+/// A label with its overrides, lossless (see [`LabelGroupLabel`]);
+/// the label's own node keys' value positions go to `keys_at`.
+fn label_full(bits: &mut Bits, keys_at: &mut Vec<(u32, usize)>) -> Option<LabelGroupLabel> {
+    let node = node_full(bits, 0, keys_at)?;
     let mut overrides = Vec::new();
     for _ in 0..bits.bit_long()? {
         let mut blocks = Vec::new();
@@ -1304,7 +1325,7 @@ fn settings_full(bits: &mut Bits) -> Option<LabelGroupSettings> {
 pub(super) fn record_full(data: &[u8], start: usize, end: usize) -> Option<LabelGroupRecord> {
     let mut bits = Bits::new(data, start, end);
     let (tag, tag_bits, guid, word, bits3, class_word) = header_full(&mut bits)?;
-    let (labels, settings, residual, residual_bits, close) = record_tail(&mut bits, end)?;
+    let (labels, settings, residual, residual_bits, close) = record_tail(&mut bits, end, &mut Vec::new())?;
     Some(LabelGroupRecord {
         tag,
         tag_bits,
@@ -1321,6 +1342,27 @@ pub(super) fn record_full(data: &[u8], start: usize, end: usize) -> Option<Label
     })
 }
 
+/// The stored labels' key positions in the record at `[start, end)` —
+/// the range a `label_group_record_at` read hands out: one entry per
+/// stored label, in walk order, each its node's keys in stored order
+/// as `(key id, the stream bit the value starts at)`. For a Double
+/// key that bit is the first of the BD's two form bits (see
+/// [`Bits::bit_double`]), so the BD's payload is read at that bit
+/// plus two. The position is captured by the same lossless key read
+/// that returns the value (`key_exact_at`) — the record's grammar,
+/// never a scan for a value. Only the top-level labels' own node keys
+/// are reported (nested nodes' keys are not). The walk is the grammar
+/// alone — it gates no class word — so its `None` rule is
+/// [`record_full`]'s: `None` exactly where
+/// `record_full(data, start, end)` returns `None`.
+pub(super) fn key_value_bits(data: &[u8], start: usize, end: usize) -> Option<Vec<Vec<(u32, usize)>>> {
+    let mut bits = Bits::new(data, start, end);
+    header_full(&mut bits)?;
+    let mut keys_at = Vec::new();
+    record_tail(&mut bits, end, &mut keys_at)?;
+    Some(keys_at)
+}
+
 /// The surface contour class's record: the shared grammar plus the
 /// 8-bit form field its `0b001` header form carries (see
 /// [`LabelGroupRecord::form_byte`]).
@@ -1328,7 +1370,7 @@ pub(super) fn contour_record_full(data: &[u8], start: usize, end: usize) -> Opti
     let mut bits = Bits::new(data, start, end);
     let (tag, tag_bits, guid, word, bits3, class_word) = header_full(&mut bits)?;
     let form_byte = if bits3 == 0b001 { Some(bits.bits_value(8)?) } else { None };
-    let (labels, settings, residual, residual_bits, close) = record_tail(&mut bits, end)?;
+    let (labels, settings, residual, residual_bits, close) = record_tail(&mut bits, end, &mut Vec::new())?;
     Some(LabelGroupRecord {
         tag,
         tag_bits,
@@ -1351,8 +1393,14 @@ pub(super) fn contour_record_full(data: &[u8], start: usize, end: usize) -> Opti
 fn record_tail(
     bits: &mut Bits,
     end: usize,
+    keys_at: &mut Vec<Vec<(u32, usize)>>,
 ) -> Option<(Vec<LabelGroupLabel>, LabelGroupSettings, Vec<u8>, usize, bool)> {
-    let labels = (0..bits.bit_long()?).map(|_| label_full(bits)).collect::<Option<Vec<_>>>()?;
+    let mut labels = Vec::new();
+    for _ in 0..bits.bit_long()? {
+        let mut at = Vec::new();
+        labels.push(label_full(bits, &mut at)?);
+        keys_at.push(at);
+    }
     let settings = settings_full(bits)?;
     (end >= bits.pos + 19).then_some(())?; // the close (B + BS 0x04BE) must fit
     let residual_bits = end - bits.pos - 19;

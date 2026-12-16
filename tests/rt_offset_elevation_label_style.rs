@@ -28,11 +28,12 @@ use acadrust::CadDocument;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// The edit, as the application's walks carry it: the label, its
-/// walked current style (`oel_P1_walk_after.txt`), and its walked new
-/// style (`oel_P2_walk_after.txt`).
+/// The edit, as the application's walks carry it: the label and its
+/// walked style after the edit (`oel_P2_walk_after.txt`); the walked
+/// current style (`oel_P1_walk_after.txt`'s `StyleId=9E0`) is the
+/// value the record's fourth reference carries — the place the
+/// writer rewrites — never a lookup key.
 const LABEL: u64 = 0x1F69;
-const CURRENT: u64 = 0x9E0;
 const STYLE: u64 = 0x17F;
 
 /// The zone of the 905-byte record the application's save rewrites
@@ -186,7 +187,7 @@ fn the_captured_style_edit_rebuilds_the_application_s_record() {
 
     // The writer's edit: the walked current style to the walked style.
     let mut doc = p1;
-    set_offset_elevation_label_style(&mut doc, Handle::new(LABEL), Handle::new(CURRENT), Handle::new(STYLE))
+    set_offset_elevation_label_style(&mut doc, Handle::new(LABEL), Handle::new(STYLE))
         .expect("the writer sets the style");
 
     // The edited record against the application's: differing only in
