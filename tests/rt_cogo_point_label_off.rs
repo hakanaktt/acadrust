@@ -88,7 +88,7 @@ fn all_handles(doc: &CadDocument) -> BTreeSet<u64> {
             _ => None,
         })
         .collect();
-    out.extend(doc.objects.iter().map(|(h, _)| h.value()));
+    out.extend(doc.objects.keys().map(|h| h.value()));
     out
 }
 
