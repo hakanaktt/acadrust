@@ -2602,6 +2602,23 @@ impl Compiler<'_> {
             EntityType::MultiLeader(leader) => self.multileader_parts(entity, leader),
             _ => entity.explode(),
         };
+        // A multileader's text is written in the style the multileader names, not the "Standard" explode leaves.
+        if let EntityType::MultiLeader(leader) = entity {
+            let style = leader
+                .context
+                .text_style_handle
+                .or(leader.text_style_handle)
+                .filter(|handle| !handle.is_null())
+                .and_then(|handle| self.doc.text_styles.iter().find(|style| style.handle == handle))
+                .map(|style| style.name.clone());
+            if let Some(name) = style {
+                for part in &mut parts {
+                    if let EntityType::MText(mtext) = part {
+                        mtext.style = name.clone();
+                    }
+                }
+            }
+        }
         // A multileader keeps its text's mask on itself, not on the text it shows.
         if let EntityType::MultiLeader(leader) = entity {
             let context = &leader.context;
