@@ -404,6 +404,7 @@ const PREVIEW_SEGMENTS: [&str; 8] = ["LeftInsideLane", "LeftInsideShoulder", "Le
 const PREVIEW_CANT: [(&str, &str); 5] = [("CantPivotType", "CenterLine"), ("LeftRail", ""), ("LeftRailDeltaElevation", "0"), ("RightRail", ""), ("RightRailDeltaElevation", "0")];
 const VB_SETTINGS: &str = "Assembly references and imported namespaces serialized as XML namespaces";
 
+#[expect(clippy::string_slice, reason = "callers pass 32 ASCII hex digits, checked in `PktPackage::new`")]
 fn guid(hex: &str) -> String {
     format!("{{{}-{}-{}-{}-{}}}", &hex[0..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..32])
 }
@@ -497,7 +498,7 @@ pub(crate) fn enum_default(d: &str) -> Option<(i32, String, Option<String>)> {
 
 /// The number inside `[new Grade(x)]` / `[new Slope(x)]`, or the text.
 pub(crate) fn number_default(d: &str) -> &str {
-    d.strip_prefix('[').and_then(|s| s.find('(').map(|i| &s[i + 1..])).and_then(|s| s.strip_suffix(")]")).unwrap_or(d)
+    d.strip_prefix('[').and_then(|s| s.split_once('(').map(|(_, inner)| inner)).and_then(|s| s.strip_suffix(")]")).unwrap_or(d)
 }
 
 /// The side choices the host defines (the workflow's `Side` group).

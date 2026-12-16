@@ -343,6 +343,7 @@ impl VisualStyle {
         ]
     }
 
+    #[expect(clippy::string_slice, reason = "`digits` counts leading ASCII digits")]
     pub(crate) fn restore_post_2010_properties(
         &mut self,
         entries: &[crate::objects::XRecordEntry],

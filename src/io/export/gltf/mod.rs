@@ -469,8 +469,8 @@ fn material_tag(
 
 /// `name` without a trailing ` (category)`, as in `Steel (metal)`.
 fn without_category(name: &str) -> &str {
-    match name.rfind(" (") {
-        Some(at) if name.ends_with(')') && !name[..at].trim().is_empty() => &name[..at],
+    match name.rsplit_once(" (") {
+        Some((base, _)) if name.ends_with(')') && !base.trim().is_empty() => base,
         _ => name,
     }
 }

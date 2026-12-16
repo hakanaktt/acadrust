@@ -199,6 +199,10 @@ fn output_place(path: &Path, relative: &Path) -> (PathBuf, String) {
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_default();
+    #[expect(
+        clippy::string_slice,
+        reason = "the name ends with the ASCII `.dwg` or `.dxf`"
+    )]
     let stem = if drawing_extension(relative).is_some() {
         // The name ends with the ASCII ".dwg" / ".dxf", so this is a char boundary.
         file_name[..file_name.len() - 4].to_string()

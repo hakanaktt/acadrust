@@ -771,8 +771,8 @@ pub struct WipeoutVariablesData {
 /// ACAD_MATERIAL dictionary) and the collision was then written back to the
 /// file. Only control characters can never be part of a key.
 fn clean_dict_key(name: String) -> String {
-    match name.find(|c: char| (c as u32) < 0x20) {
-        Some(pos) => name[..pos].to_string(),
+    match name.split_once(|c: char| (c as u32) < 0x20) {
+        Some((key, _)) => key.to_string(),
         None => name,
     }
 }

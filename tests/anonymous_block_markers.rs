@@ -8,6 +8,8 @@
 //! name. This crate's reader numbers bare records from BLOCK_CONTROL and does
 //! not notice; a reader that names a definition after its marker sees them all
 //! under one name.
+
+#![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
 use std::collections::{BTreeMap, HashSet};
 use std::io::Cursor;
 

@@ -1705,9 +1705,9 @@ impl DwgDocumentBuilder {
                     continue;
                 };
                 let extends = marker.len() > name.len()
-                    && marker.is_char_boundary(name.len())
-                    && marker[..name.len()].eq_ignore_ascii_case(name)
-                    && marker[name.len()..].bytes().all(|b| b.is_ascii_digit());
+                    && marker.split_at_checked(name.len()).is_some_and(|(head, tail)| {
+                        head.eq_ignore_ascii_case(name) && tail.bytes().all(|b| b.is_ascii_digit())
+                    });
                 if extends {
                     if let ParsedEntry::Block(_, ref mut data) = parsed_entries[*idx] {
                         data.name = marker.clone();

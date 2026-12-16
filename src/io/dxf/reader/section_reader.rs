@@ -22557,17 +22557,18 @@ impl<'a> SectionReader<'a> {
 /// never ending a chunk on a caret (ezdxf).
 fn push_geodata_chunk(definition: &mut String, chunk: &str) {
     if definition.ends_with('^') {
-        let control = match chunk.as_bytes().first() {
-            Some(b'J') => Some('\n'),
-            Some(b'M') => Some('\r'),
-            Some(b'I') => Some('\t'),
-            Some(b' ') => Some('^'),
+        let mut chars = chunk.chars();
+        let control = match chars.next() {
+            Some('J') => Some('\n'),
+            Some('M') => Some('\r'),
+            Some('I') => Some('\t'),
+            Some(' ') => Some('^'),
             _ => None,
         };
         if let Some(control) = control {
             definition.pop();
             definition.push(control);
-            definition.push_str(&chunk[1..]);
+            definition.push_str(chars.as_str());
             return;
         }
     }

@@ -4,6 +4,8 @@
 //! did not. A file from AutoCAD then swept the wrong arc, while acadrust's own
 //! DXF still round-tripped.
 
+#![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
+
 use std::f64::consts::PI;
 use std::io::Cursor;
 

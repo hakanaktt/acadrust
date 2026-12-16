@@ -2,6 +2,8 @@
 //! from its anonymous blocks) can be set through the public API and survive
 //! DXF and DWG.
 
+#![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
+
 use acadrust::tables::BlockRecord;
 use acadrust::types::DxfVersion;
 use acadrust::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfWriter};

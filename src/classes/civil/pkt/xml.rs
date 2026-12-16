@@ -84,10 +84,10 @@ impl Element {
 fn unescape(s: &str) -> Result<String, String> {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
-    while let Some(i) = rest.find('&') {
-        out.push_str(&rest[..i]);
-        let end = rest[i..].find(';').ok_or("unterminated entity")? + i;
-        let ent = &rest[i + 1..end];
+    while let Some((before, after)) = rest.split_once('&') {
+        out.push_str(before);
+        let (ent, after) = after.split_once(';').ok_or("unterminated entity")?;
+        #[expect(clippy::string_slice, reason = "the guards check the ASCII prefix cut off")]
         let c = match ent {
             "lt" => '<',
             "gt" => '>',
@@ -99,7 +99,7 @@ fn unescape(s: &str) -> Result<String, String> {
             _ => return Err(format!("unknown entity &{ent};")),
         };
         out.push(c);
-        rest = &rest[end + 1..];
+        rest = after;
     }
     out.push_str(rest);
     Ok(out)
@@ -110,6 +110,7 @@ fn unescape(s: &str) -> Result<String, String> {
 const MAX_DEPTH: usize = 4096;
 
 /// Parses a document; returns its root element.
+#[expect(clippy::string_slice, reason = "every offset is 0, the end, or next to an ASCII byte or pattern found in the text, so a char boundary")]
 pub fn parse(text: &str) -> Result<Element, String> {
     let text = text.trim_start_matches('\u{feff}');
     let b = text.as_bytes();

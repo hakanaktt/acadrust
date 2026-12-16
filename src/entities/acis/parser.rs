@@ -131,6 +131,10 @@ impl SatParser {
     }
 
     /// Parse v7+ product line with counted strings: `@<len> <text> @<len> <text> @<len> <text>`
+    #[expect(
+        clippy::string_slice,
+        reason = "`pos` only moves past ASCII delimiters and whole UTF-8 chunks"
+    )]
     fn parse_product_line_v7(line: &str) -> Result<(String, String, String), SatParseError> {
         let mut pos = 0;
         let bytes = line.as_bytes();
@@ -146,6 +150,10 @@ impl SatParser {
     }
 
     /// Parse legacy product line: `<num_len> <product> <num_len> <version> <num_len> <date>`
+    #[expect(
+        clippy::string_slice,
+        reason = "`pos` only moves past ASCII delimiters and whole UTF-8 chunks"
+    )]
     fn parse_product_line_legacy(line: &str) -> Result<(String, String, String), SatParseError> {
         let mut pos = 0;
         let bytes = line.as_bytes();
@@ -228,11 +236,9 @@ impl SatParser {
             // Also check if end marker is embedded after some whitespace
             if trimmed.contains("End-of-ACIS-data") || trimmed.contains("End-of-ASM-data") {
                 // Try to parse the part before the end marker
-                let before_end = if let Some(pos) = trimmed.find("End-of-") {
-                    trimmed[..pos].trim()
-                } else {
-                    ""
-                };
+                let before_end = trimmed
+                    .split_once("End-of-")
+                    .map_or("", |(before, _)| before.trim());
                 if before_end.is_empty() {
                     break;
                 }
@@ -417,9 +423,9 @@ impl<'a> SatLines<'a> {
         if self.pos >= self.text.len() {
             return None;
         }
-        let remaining = &self.text[self.pos..];
-        let end = remaining.find('\n').unwrap_or(remaining.len());
-        Some(remaining[..end].trim_end_matches('\r'))
+        let remaining = self.remaining();
+        let line = remaining.split_once('\n').map_or(remaining, |(line, _)| line);
+        Some(line.trim_end_matches('\r'))
     }
 
     /// Read the next line (up to the next newline).
@@ -428,14 +434,17 @@ impl<'a> SatLines<'a> {
             return None;
         }
 
-        let remaining = &self.text[self.pos..];
-        let end = remaining.find('\n').unwrap_or(remaining.len());
-        let line = &remaining[..end];
-        self.pos += end + 1; // skip the newline
+        let remaining = self.remaining();
+        let line = remaining.split_once('\n').map_or(remaining, |(line, _)| line);
+        self.pos += line.len() + 1; // skip the newline
         Some(line.trim_end_matches('\r'))
     }
 
     /// Return all remaining text from the current position.
+    #[expect(
+        clippy::string_slice,
+        reason = "`pos` only moves past whole lines ending at an ASCII newline"
+    )]
     fn remaining(&self) -> &'a str {
         if self.pos >= self.text.len() {
             ""
@@ -478,6 +487,10 @@ impl<'a> SatTokenizer<'a> {
     }
 
     /// Peek at the next raw token without consuming it.
+    #[expect(
+        clippy::string_slice,
+        reason = "tokens start and end at ASCII whitespace or at the text's ends"
+    )]
     fn peek_token(&self) -> Option<&'a str> {
         let mut pos = self.pos;
         // Skip whitespace
@@ -505,6 +518,10 @@ impl<'a> SatTokenizer<'a> {
     }
 
     /// Read the next raw token (space-delimited word).
+    #[expect(
+        clippy::string_slice,
+        reason = "tokens start and end at ASCII whitespace or at the text's ends"
+    )]
     fn next_raw_token(&mut self) -> Option<&'a str> {
         self.skip_whitespace();
         if self.pos >= self.text.len() {
@@ -566,6 +583,10 @@ impl<'a> SatTokenizer<'a> {
                 return Some(SatToken::String(s.to_string()));
             }
             // Read remaining as string
+            #[expect(
+                clippy::string_slice,
+                reason = "`pos` only moves past ASCII delimiters and checked `get` slices"
+            )]
             let s = &self.text[self.pos..];
             self.pos = self.text.len();
             return Some(SatToken::String(s.trim().to_string()));

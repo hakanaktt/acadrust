@@ -95,6 +95,7 @@ fn head(w: &mut DwgMergedWriter, word: i32) {
 ///
 /// The groups of WL10 to WL13 are reproduced bit for bit apart from the
 /// stamp, and so are the groups with plots of WX21 to WX23 and WG01.
+#[expect(clippy::string_slice, reason = "`GROUP_TAIL` is a constant bit string of '0' and '1'")]
 pub(super) fn write_group(doc: &mut CadDocument, g: &Group) -> Result<Handle, DxfError> {
     let mut refs = vec![soft_pointer(0), Ref(DwgReferenceType::HardOwnership, 0), hard_pointer(g.alignment), hard_pointer(0)];
     refs.extend(g.lines.iter().map(|l| soft_pointer(*l)));
@@ -186,6 +187,7 @@ pub(super) fn write_group(doc: &mut CadDocument, g: &Group) -> Result<Handle, Dx
 /// Sections-Project-Objects' SL-05 (station 500 to 512.5, saved by the
 /// application): its prefix is not derived from typed input, the record
 /// keeps it as its own, and the edit changes only the station after it.
+#[expect(clippy::string_slice, reason = "`LINE_TAIL` is a constant bit string of '0' and '1'")]
 pub(super) fn write_line(doc: &mut CadDocument, l: &Line) -> Result<Handle, DxfError> {
     let (name, station) = (l.name.as_str(), l.station);
     let mut refs = vec![soft_pointer(0), Ref(DwgReferenceType::HardOwnership, 0), hard_pointer(0)];

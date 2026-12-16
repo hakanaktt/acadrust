@@ -855,8 +855,8 @@ pub(crate) fn fmt_f64(value: f64) -> String {
     let text = format!("{value:?}");
     if text.contains('.') {
         text
-    } else if let Some(at) = text.find('e') {
-        format!("{}.0{}", &text[..at], &text[at..])
+    } else if let Some((mantissa, exponent)) = text.split_once('e') {
+        format!("{mantissa}.0e{exponent}")
     } else {
         format!("{text}.0")
     }
