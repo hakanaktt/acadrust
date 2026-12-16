@@ -205,15 +205,16 @@ fn anchor_position(kind: NetworkLabelKind, refs: &[Ref]) -> usize {
     match kind {
         NetworkLabelKind::Pipe | NetworkLabelKind::Structure => refs.len(),
         NetworkLabelKind::SpanningPipe => 5,
-        NetworkLabelKind::PipeProfile => 8,
+        NetworkLabelKind::PipeProfile | NetworkLabelKind::StructureProfile => 8,
     }
 }
 
 /// Whether the class's captured anchor form carries the leading soft
-/// null beside the hard text-style slot (every class but the pipe
-/// profile labels).
+/// null beside the hard text-style slot (every class but the profile
+/// labels — the pipe profile's and the structure profile's carry the
+/// anchor alone).
 fn anchor_with_soft_null(kind: NetworkLabelKind) -> bool {
-    !matches!(kind, NetworkLabelKind::PipeProfile)
+    !matches!(kind, NetworkLabelKind::PipeProfile | NetworkLabelKind::StructureProfile)
 }
 
 /// Rewrites the label of an existing network label record (`label`) with
@@ -284,11 +285,12 @@ pub fn set_network_label(doc: &mut CadDocument, label: Handle, update: &NetworkL
 }
 
 /// Removes an existing network label (`label` — a pipe plan, structure
-/// plan, pipe profile or spanning pipe label) from the drawing — the
-/// application's deletion of such a label (the label's own `Erase`).
-/// The captures (the labelcd2 lane's stages NP2–NSP2, one per class)
-/// show what that leaves in the file: the label's record disappears,
-/// no other entity class changes, and nothing names the label back.
+/// plan, pipe profile, structure profile or spanning pipe label) from
+/// the drawing — the application's deletion of such a label (the
+/// label's own `Erase`). The captures (the labelcd2 lane's stages
+/// NP2–NSP2, one per class) show what that leaves in the file: the
+/// label's record disappears, no other entity class changes, and
+/// nothing names the label back.
 ///
 /// The record is qualified first, the update writers' rule: it must be
 /// a network label and decode losslessly and re-encode bit for bit.

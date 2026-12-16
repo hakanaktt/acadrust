@@ -335,6 +335,11 @@ pub const ENTITY_CLASSES: &[(&str, &str, CivilKind)] = &[
         CivilKind::Label,
     ),
     (
+        "AECC_STRUCTURE_PROFILE_LABEL",
+        "AeccDbStructureProfileLabel",
+        CivilKind::Label,
+    ),
+    (
         "AECC_PIPE_SECTION_LABEL",
         "AeccDbPipeSectionLabel",
         CivilKind::Label,
@@ -1169,7 +1174,8 @@ impl ArchEntityData {
 
     /// A pipe network label — a pipe plan label (`AECC_PIPE_LABEL`), a
     /// structure plan label (`AECC_STRUCTURE_LABEL`), a pipe profile
-    /// label (`AECC_PIPE_PROFILE_LABEL`) or a spanning pipe label
+    /// label (`AECC_PIPE_PROFILE_LABEL`), a structure profile label
+    /// (`AECC_STRUCTURE_PROFILE_LABEL`) or a spanning pipe label
     /// (`AECC_SPANNING_PIPE_LABEL`) — by its fields; see
     /// [`NetworkPartLabel`]. `None` when the record stores a form the
     /// crate does not read (not exactly one label over the class's own
