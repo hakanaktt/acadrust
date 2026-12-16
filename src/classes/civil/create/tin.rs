@@ -804,6 +804,44 @@ pub fn add_tin_surface_point_file(doc: &mut CadDocument, surface: Handle, path: 
     update_tin_surface(doc, surface, TinOperation::PointFile { file_time, options }, vec![path.to_string()], vec![format.value()], points)
 }
 
+/// Appends an edit to the definitions of `surface` (the application's
+/// surface-editor edits: add, delete or move a point, set a point's
+/// elevation, swap an edge, add or delete a line, raise or lower the
+/// whole surface) and rebuilds the stored mesh. The record keeps what
+/// [`add_tin_surface_breakline`] keeps.
+///
+/// Refused under the conditions of [`add_tin_surface_boundary`], when
+/// `operation` is not one of those edits or has a coordinate that is not
+/// finite, and when a definition already there keeps its geometry outside
+/// the drawing (an import, a snapshot of stored triangles, a file ...):
+/// the rebuild would lose the triangles it stands for.
+pub fn add_tin_surface_edit(doc: &mut CadDocument, surface: Handle, operation: TinOperation) -> Result<(), DxfError> {
+    let finite2 = |p: &Vector2| p.x.is_finite() && p.y.is_finite();
+    let finite3 = |p: &Vector3| p.x.is_finite() && p.y.is_finite() && p.z.is_finite();
+    let valid = match &operation {
+        TinOperation::AddVertex(p) | TinOperation::VertexElevation(p) => finite3(p),
+        TinOperation::DeleteVertex(p) | TinOperation::SwapEdge(p) | TinOperation::DeleteLine(p) => finite2(p),
+        TinOperation::MoveVertex { from, to } => finite2(from) && finite2(to),
+        TinOperation::AddLine(a, b) => finite2(a) && finite2(b),
+        TinOperation::Raise(d) => d.is_finite(),
+        _ => return Err(invalid("not a surface edit")),
+    };
+    if !valid {
+        return Err(invalid("a surface edit needs finite coordinates"));
+    }
+    let kept = match doc.get_entity(surface) {
+        Some(EntityType::Extended(x)) => match &x.data {
+            ExtendedEntityData::Arch(a) => a.tin_definitions().map(|(defs, _)| defs.iter().all(|d| super::paste::rebuildable(&d.operation))),
+            _ => None,
+        },
+        _ => None,
+    };
+    if kept == Some(false) {
+        return Err(invalid("the surface is built from data the drawing does not hold (an import, a file or stored triangles), so it cannot be rebuilt with an edit"));
+    }
+    update_tin_surface(doc, surface, operation, Vec::new(), Vec::new(), &[])
+}
+
 /// The surface-editor edit both writers share: reads the surface's
 /// definitions, appends `operation` (with `texts` and `sources`), rebuilds
 /// the stored mesh — with `build_points` added to the build only (a point

@@ -123,6 +123,29 @@ pub fn add_tin_surface_composite(doc: &mut CadDocument, name: &str, members: &[H
     add_tin_surface_with(doc, name, &definitions, true, layer)
 }
 
+/// Whether a definition's geometry is kept in the drawing, so a surface
+/// built from it can be rebuilt here.
+pub(super) fn rebuildable(o: &TinOperation) -> bool {
+    matches!(
+        o,
+        TinOperation::AddPoints(_)
+            | TinOperation::PointGroup
+            | TinOperation::Breaklines(..)
+            | TinOperation::Contours(_)
+            | TinOperation::Boundary { .. }
+            | TinOperation::AddVertex(_)
+            | TinOperation::DeleteVertex(_)
+            | TinOperation::MoveVertex { .. }
+            | TinOperation::VertexElevation(_)
+            | TinOperation::SwapEdge(_)
+            | TinOperation::AddLine(..)
+            | TinOperation::DeleteLine(_)
+            | TinOperation::Raise(_)
+            | TinOperation::PasteSurface
+            | TinOperation::DrawingObjects { .. }
+    )
+}
+
 /// Replaces a TIN surface's definitions and rebuilds it in place: the same
 /// handle, entity properties (layer, colour ...), name, description and
 /// style, with the triangulation the new definitions build from the
@@ -147,26 +170,6 @@ pub fn set_tin_surface_definitions(doc: &mut CadDocument, surface: Handle, defin
     if pasted(definitions).any(|h| reaches(doc, h, surface, &mut HashSet::new())) {
         return Err(invalid("surfaces paste each other in a cycle"));
     }
-    let rebuildable = |o: &TinOperation| {
-        matches!(
-            o,
-            TinOperation::AddPoints(_)
-                | TinOperation::PointGroup
-                | TinOperation::Breaklines(..)
-                | TinOperation::Contours(_)
-                | TinOperation::Boundary { .. }
-                | TinOperation::AddVertex(_)
-                | TinOperation::DeleteVertex(_)
-                | TinOperation::MoveVertex { .. }
-                | TinOperation::VertexElevation(_)
-                | TinOperation::SwapEdge(_)
-                | TinOperation::AddLine(..)
-                | TinOperation::DeleteLine(_)
-                | TinOperation::Raise(_)
-                | TinOperation::PasteSurface
-                | TinOperation::DrawingObjects { .. }
-        )
-    };
     if !definitions.iter().all(|d| rebuildable(&d.operation)) {
         return Err(invalid("a definition's geometry is not kept in the drawing, so the surface cannot be rebuilt"));
     }
