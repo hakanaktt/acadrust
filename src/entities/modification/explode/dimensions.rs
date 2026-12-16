@@ -54,7 +54,21 @@ pub(super) fn format_dimension_value(dim: &Dimension, style: &DimStyle) -> Strin
             }
         }
     }
+    // DIMPOST is for lengths; an angle takes the degree sign.
+    if is_angular {
+        text.push('\u{b0}');
+        return text;
+    }
     let postfix = &style.dimpost;
+    // A prefix given in DIMPOST takes the place of the radius or diameter sign.
+    let prefixed = postfix.find("<>").is_some_and(|at| at > 0);
+    if !prefixed {
+        match dim {
+            Dimension::Radius(_) | Dimension::LargeRadial(_) => text.insert(0, 'R'),
+            Dimension::Diameter(_) => text.insert(0, '\u{d8}'),
+            _ => {}
+        }
+    }
     if postfix.is_empty() {
         return text;
     }
