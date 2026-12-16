@@ -979,8 +979,10 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
 }
 
 /// Removes an existing alignment label group (`group` — a station, minor
-/// station or geometry point group) from the drawing — the application's
-/// deletion of such a group (the group's own `Erase`). The capture (the
+/// station, geometry point, station-equation, design-speed,
+/// superelevation, vertical-geometry-point or cant group) from the
+/// drawing — the application's deletion of such a group (the group's
+/// own `Erase`). The capture (the
 /// labelcrud2 lane's stage A1, 2026-12-12) shows what that leaves in the
 /// file: the group's record disappears — and a minor station group whose
 /// sibling slot names the removed group disappears with it (a minor
@@ -1006,7 +1008,14 @@ pub fn remove_alignment_label_group(doc: &mut CadDocument, group: Handle) -> Res
             return Err(invalid("the record is not an alignment label group"));
         };
         match a.dxf_name.as_str() {
-            "AECC_ALIGNMENT_STATION_LABEL_GROUP" | "AECC_ALIGNMENT_MINOR_STATION_LABEL_GROUP" | "AECC_ALIGNMENT_GEOMPOINT_LABEL_GROUP" => {}
+            "AECC_ALIGNMENT_STATION_LABEL_GROUP"
+            | "AECC_ALIGNMENT_MINOR_STATION_LABEL_GROUP"
+            | "AECC_ALIGNMENT_GEOMPOINT_LABEL_GROUP"
+            | "AECC_ALIGNMENT_STAEQU_LABEL_GROUP"
+            | "AECC_ALIGNMENT_DESIGNSPEED_LABEL_GROUP"
+            | "AECC_ALIGNMENT_SUPERELEVATION_LABEL_GROUP"
+            | "AECC_ALIGNMENT_VAGEOMPOINT_LABELING"
+            | "AECC_ALIGNMENT_CANT_LABEL_GROUP" => {}
             _ => return Err(invalid("the record is not an alignment label group")),
         }
         let Some((record, start, end)) = a.label_group_record_at() else {
