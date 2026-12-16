@@ -816,6 +816,7 @@ fn test_explode_dimension_uses_dimstyle_geometry_and_formatting() {
     style.dimtxt = 3.0;
     style.dimlfac = 2.0;
     style.dimdec = 1;
+    style.dimtad = 0; // text on the line, breaking it
     style.dimpost = "<> mm".to_owned();
     style.dimzin = 0; // keep the trailing zero
 
