@@ -351,7 +351,8 @@ impl DimStyle {
     /// in the dimension's extended data: application `ACAD`, a string
     /// `DSTYLE`, then a `{ ... }` group of (DIMSTYLE group code, value) pairs.
     /// Returns `None` when the dimension carries no such group. Codes this
-    /// does not model, and handle values, are skipped.
+    /// does not model are skipped, as is DIMTXSTY (340): the text style is
+    /// used by name, which takes the document to resolve.
     pub fn with_overrides(&self, xdata: &crate::xdata::ExtendedData) -> Option<DimStyle> {
         use crate::xdata::XDataValue;
         let record = xdata.get_record("ACAD")?;
@@ -382,11 +383,29 @@ impl DimStyle {
                 XDataValue::Integer32(v) => i16::try_from(*v).ok(),
                 _ => None,
             };
-            if let XDataValue::String(text) = value {
-                if code == 3 {
-                    style.dimpost = text.clone();
+            match value {
+                XDataValue::String(text) => {
+                    match code {
+                        3 => style.dimpost = text.clone(),
+                        4 => style.dimapost = text.clone(),
+                        _ => {}
+                    }
+                    continue;
                 }
-                continue;
+                XDataValue::Handle(handle) => {
+                    match code {
+                        341 => style.dimldrblk = *handle,
+                        342 => style.dimblk = *handle,
+                        343 => style.dimblk1 = *handle,
+                        344 => style.dimblk2 = *handle,
+                        345 => style.dimltex_handle = *handle,
+                        346 => style.dimltex1_handle = *handle,
+                        347 => style.dimltex2_handle = *handle,
+                        _ => {}
+                    }
+                    continue;
+                }
+                _ => {}
             }
             match (code, real, int) {
                 (40, Some(v), _) => style.dimscale = v,
@@ -396,20 +415,76 @@ impl DimStyle {
                 (44, Some(v), _) => style.dimexe = v,
                 (45, Some(v), _) => style.dimrnd = v,
                 (46, Some(v), _) => style.dimdle = v,
+                (47, Some(v), _) => style.dimtp = v,
+                (48, Some(v), _) => style.dimtm = v,
+                (49, Some(v), _) => style.dimfxl = v,
+                (50, Some(v), _) => style.dimjogang = v,
                 (140, Some(v), _) => style.dimtxt = v,
                 (141, Some(v), _) => style.dimcen = v,
                 (142, Some(v), _) => style.dimtsz = v,
+                (143, Some(v), _) => style.dimaltf = v,
                 (144, Some(v), _) => style.dimlfac = v,
+                (145, Some(v), _) => style.dimtvp = v,
+                (146, Some(v), _) => style.dimtfac = v,
                 (147, Some(v), _) => style.dimgap = v,
+                (148, Some(v), _) => style.dimaltrnd = v,
                 (69, _, Some(v)) => style.dimtfill = v,
-                (70, _, Some(v)) => style.dimtfillclr = v,
+                (70, _, Some(v)) => {
+                    style.dimtfillclr = v;
+                    style.dimtfillclr_true_color = None;
+                }
+                (71, _, Some(v)) => style.dimtol = v != 0,
+                (72, _, Some(v)) => style.dimlim = v != 0,
+                (73, _, Some(v)) => style.dimtih = v != 0,
+                (74, _, Some(v)) => style.dimtoh = v != 0,
+                (75, _, Some(v)) => style.dimse1 = v != 0,
+                (76, _, Some(v)) => style.dimse2 = v != 0,
                 (77, _, Some(v)) => style.dimtad = v,
                 (78, _, Some(v)) => style.dimzin = v,
                 (79, _, Some(v)) => style.dimazin = v,
+                (90, _, Some(v)) => style.dimarcsym = v,
+                (170, _, Some(v)) => style.dimalt = v != 0,
+                (171, _, Some(v)) => style.dimaltd = v,
+                (172, _, Some(v)) => style.dimtofl = v != 0,
+                (173, _, Some(v)) => style.dimsah = v != 0,
+                (174, _, Some(v)) => style.dimtix = v != 0,
+                (175, _, Some(v)) => style.dimsoxd = v != 0,
+                (176, _, Some(v)) => {
+                    style.dimclrd = v;
+                    style.dimclrd_true_color = None;
+                }
+                (177, _, Some(v)) => {
+                    style.dimclre = v;
+                    style.dimclre_true_color = None;
+                }
+                (178, _, Some(v)) => {
+                    style.dimclrt = v;
+                    style.dimclrt_true_color = None;
+                }
                 (179, _, Some(v)) => style.dimadec = v,
                 (271, _, Some(v)) => style.dimdec = v,
+                (272, _, Some(v)) => style.dimtdec = v,
+                (273, _, Some(v)) => style.dimaltu = v,
+                (274, _, Some(v)) => style.dimalttd = v,
+                (275, _, Some(v)) => style.dimaunit = v,
+                (276, _, Some(v)) => style.dimfrac = v,
                 (277, _, Some(v)) => style.dimlunit = v,
                 (278, _, Some(v)) => style.dimdsep = v,
+                (279, _, Some(v)) => style.dimtmove = v,
+                (280, _, Some(v)) => style.dimjust = v,
+                (281, _, Some(v)) => style.dimsd1 = v != 0,
+                (282, _, Some(v)) => style.dimsd2 = v != 0,
+                (283, _, Some(v)) => style.dimtolj = v,
+                (284, _, Some(v)) => style.dimtzin = v,
+                (285, _, Some(v)) => style.dimaltz = v,
+                (286, _, Some(v)) => style.dimalttz = v,
+                (287, _, Some(v)) => style.dimfit = v,
+                (288, _, Some(v)) => style.dimupt = v != 0,
+                (289, _, Some(v)) => style.dimatfit = v,
+                (290, _, Some(v)) => style.dimfxlon = v != 0,
+                (295, _, Some(v)) => style.dimtxtdirection = v != 0,
+                (371, _, Some(v)) => style.dimlwd = v,
+                (372, _, Some(v)) => style.dimlwe = v,
                 _ => {}
             }
         }
