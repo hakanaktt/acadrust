@@ -2594,10 +2594,7 @@ impl Compiler<'_> {
         }
         let mut parts = match entity {
             EntityType::Dimension(dimension) => {
-                let style = self.doc.dim_styles.get(&dimension.base().style_name);
-                crate::entities::modification::explode::explode_dimension_with_style(
-                    dimension, style,
-                )
+                crate::entities::modification::explode::explode_dimension_in(self.doc, dimension)
             }
             EntityType::MultiLeader(leader) => self.multileader_parts(entity, leader),
             _ => entity.explode(),

@@ -351,7 +351,9 @@ impl DimStyle {
     /// in the dimension's extended data: application `ACAD`, a string
     /// `DSTYLE`, then a `{ ... }` group of (DIMSTYLE group code, value) pairs.
     /// Returns `None` when the dimension carries no such group. Codes this
-    /// does not model, and handle values, are skipped.
+    /// does not model are skipped, as are handle values other than DIMTXSTY
+    /// (340), which sets `dimtxsty_handle`; `dimtxsty`, the name, takes the
+    /// document to resolve.
     pub fn with_overrides(&self, xdata: &crate::xdata::ExtendedData) -> Option<DimStyle> {
         use crate::xdata::XDataValue;
         let record = xdata.get_record("ACAD")?;
@@ -371,6 +373,10 @@ impl DimStyle {
                 _ => continue,
             };
             let Some(value) = values.next() else { break };
+            if let (340, XDataValue::Handle(handle)) = (code, value) {
+                style.dimtxsty_handle = *handle;
+                continue;
+            }
             let real = match value {
                 XDataValue::Real(v) | XDataValue::Distance(v) | XDataValue::ScaleFactor(v) => {
                     Some(*v)
