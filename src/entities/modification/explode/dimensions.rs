@@ -1,6 +1,6 @@
 use super::*;
 use crate::tables::DimStyle;
-use crate::types::Color;
+use crate::types::{Color, LineWeight};
 
 /// The factor DIMSCALE puts on a style's sizes. 0 asks for the scale to be
 /// worked out, which in model space is 1.
@@ -273,21 +273,35 @@ pub(crate) fn explode_dimension_with_style(
         .with_overrides(&common.extended_data);
     let style = overridden.as_ref().or(style);
 
-    // DIMCLRE, DIMCLRD and DIMCLRT; ByBlock is the dimension's own colour.
+    // DIMCLRE, DIMCLRD and DIMCLRT, and DIMLWE and DIMLWD; ByBlock is the
+    // dimension's own colour or lineweight.
     let coloured = |index: fn(&DimStyle) -> i16, exact: fn(&DimStyle) -> Option<Color>| {
-        let color = style
+        style
             .map(|style| exact(style).unwrap_or_else(|| Color::from_index(index(style))))
-            .filter(|color| *color != Color::ByBlock)?;
+            .filter(|color| *color != Color::ByBlock)
+    };
+    let part = |color: Option<Color>, weight: fn(&DimStyle) -> i16| {
+        let weight = style
+            .map(|style| LineWeight::from_value(weight(style)))
+            .filter(|weight| *weight != LineWeight::ByBlock);
+        if color.is_none() && weight.is_none() {
+            return None;
+        }
         let mut own = common.clone();
-        own.color = color;
-        own.color_name = None;
-        own.color_book_handle = None;
+        if let Some(color) = color {
+            own.color = color;
+            own.color_name = None;
+            own.color_book_handle = None;
+        }
+        if let Some(weight) = weight {
+            own.line_weight = weight;
+        }
         Some(own)
     };
-    let extension_colour = coloured(|s| s.dimclre, |s| s.dimclre_true_color);
-    let extension_common = extension_colour.as_ref().unwrap_or(common);
-    let line_colour = coloured(|s| s.dimclrd, |s| s.dimclrd_true_color);
-    let line_common = line_colour.as_ref().unwrap_or(common);
+    let extension_part = part(coloured(|s| s.dimclre, |s| s.dimclre_true_color), |s| s.dimlwe);
+    let extension_common = extension_part.as_ref().unwrap_or(common);
+    let line_part = part(coloured(|s| s.dimclrd, |s| s.dimclrd_true_color), |s| s.dimlwd);
+    let line_common = line_part.as_ref().unwrap_or(common);
     let text_colour = coloured(|s| s.dimclrt, |s| s.dimclrt_true_color);
 
     let text_value = dimension_text_value(dim, style);
@@ -591,9 +605,9 @@ pub(crate) fn explode_dimension_with_style(
     if let Some(text_value) = text_value {
         let at = text_middle_point + placement.unwrap_or(Vector3::ZERO);
         let mut text = dimension_mtext(base, text_value, style, at);
-        if let Some(own) = &text_colour {
+        if let Some(color) = text_colour {
             let part = text.common_mut();
-            part.color = own.color;
+            part.color = color;
             part.color_name = None;
             part.color_book_handle = None;
         }
