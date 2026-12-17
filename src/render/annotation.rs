@@ -164,12 +164,11 @@ pub(crate) fn resolve(doc: &CadDocument, view: &AnnotationView, entity: &EntityT
             if !leaf.is_default && context.points.len() >= 2 {
                 l.vertices = context.points.clone();
             }
-            if l.arrow_size <= 1e-9 {
-                if let Some(style) = doc.dim_styles.get(&l.dimension_style) {
-                    let style = style.with_overrides(&l.common.extended_data).unwrap_or_else(|| style.clone());
-                    let scale = if style.dimscale > 0.0 { style.dimscale } else { at };
-                    l.arrow_size = style.dimasz * scale;
-                }
+            // DIMASZ is a paper size here; the annotation scale takes the place
+            // of DIMSCALE, whatever the style or the leader's overrides say.
+            if let Some(style) = doc.dim_styles.get(&l.dimension_style) {
+                let style = style.with_overrides(&l.common.extended_data).unwrap_or_else(|| style.clone());
+                l.arrow_size = style.dimasz * at;
             }
             EntityType::Leader(l)
         }

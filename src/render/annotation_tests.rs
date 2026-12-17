@@ -545,5 +545,5 @@ fn a_leaders_dimscale_override_does_not_size_its_arrow() {
     let owner = sheet.annotative(EntityType::Leader(leader), vec![(s500, context)]);
     let (low, high) = extent(&sheet.show_at(s500), owner);
     let height = high.y - low.y;
-    assert!(height > 0.5 && height < 0.9, "arrow 4 x 0.5: {low:?} {high:?}");
+    assert!(height > 0.9 && height < 1.4, "arrow 4 x 0.5: {low:?} {high:?}");
 }
