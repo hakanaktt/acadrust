@@ -141,3 +141,78 @@ fn table_cells_take_linear_time() {
         "{elapsed:?} against {alone:?} without merged ranges"
     );
 }
+
+/// The values of group `code` in the cells of `table`, written as R2018.
+fn group_values(table: &Table, code: &str) -> Vec<String> {
+    let mut buf = Vec::new();
+    {
+        let mut text = DxfTextWriter::new(&mut buf);
+        let mut writer = SectionWriter::new(&mut text, 1, 1);
+        writer.dxf_version = crate::types::DxfVersion::AC1032;
+        writer.write_table_cells(table).expect("cells written");
+    }
+    let text = String::from_utf8(buf).expect("text DXF");
+    let lines: Vec<&str> = text.lines().collect();
+    lines
+        .chunks_exact(2)
+        .filter(|pair| pair[0].trim() == code)
+        .map(|pair| pair[1].trim().to_string())
+        .collect()
+}
+
+#[test]
+fn a_height_and_alignment_set_on_the_cell_content_are_written() {
+    use crate::entities::table::{CellStyle, CellStylePropertyFlags as P};
+    let mut table = Table::new(Vector3::ZERO, 2, 1);
+    let mut cell = TableCell::text("a");
+    let content = &mut cell.contents[0];
+    content.format_override_flags = (P::TEXT_HEIGHT | P::ALIGNMENT).bits() as i32;
+    content.text_height = 0.6;
+    content.alignment = 5;
+    table.rows[0].cells[0] = cell;
+    // The second row sets its height on the row.
+    table.rows[1].cells[0] = TableCell::text("b");
+    let mut row = CellStyle::new();
+    row.property_flags = P::TEXT_HEIGHT;
+    row.text_height = 0.4;
+    table.rows[1].style = Some(row);
+
+    let heights: Vec<f64> = group_values(&table, "140")
+        .iter()
+        .map(|v| v.parse().unwrap())
+        .collect();
+    assert_eq!(heights, [0.6, 0.4]);
+    assert_eq!(group_values(&table, "170"), ["5"]);
+    let flags: Vec<i32> = group_values(&table, "91")
+        .iter()
+        .map(|v| v.parse().unwrap())
+        .collect();
+    assert_eq!(flags, [0x21, 0x20]);
+}
+
+/// A table scaled as a whole: the margins are the cell's, the height its row's.
+#[test]
+fn a_cell_margin_override_does_not_hide_the_height_of_its_row() {
+    use crate::entities::table::{CellStyle, CellStylePropertyFlags as P};
+    let mut table = Table::new(Vector3::ZERO, 1, 1);
+    let mut cell = TableCell::text("a");
+    let mut own = CellStyle::new();
+    own.override_flags = (P::MARGIN_LEFT | P::MARGIN_RIGHT).bits() as i32;
+    own.margin_left = 0.2;
+    own.margin_right = 0.2;
+    cell.style = Some(own);
+    table.rows[0].cells[0] = cell;
+    let mut row = CellStyle::new();
+    row.override_flags = P::TEXT_HEIGHT.bits() as i32;
+    row.text_height = 0.4;
+    table.rows[0].style = Some(row);
+
+    let heights: Vec<f64> = group_values(&table, "140")
+        .iter()
+        .map(|v| v.parse().unwrap())
+        .collect();
+    assert_eq!(heights, [0.4]);
+    assert_eq!(group_values(&table, "91"), ["32"]);
+    // No border was overridden.
+    assert!(group_values(&table, "275").is_empty());
+}
