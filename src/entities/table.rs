@@ -876,6 +876,27 @@ impl CellStyle {
         self.override_flags | self.property_override_bits()
     }
 
+    /// Whether the override word is in legacy bits: marked so by a reader,
+    /// or set by hand with border bits for edges that hold a border without
+    /// applying it, which a style in R2010+ bits never does.
+    pub(crate) fn has_legacy_word(&self) -> bool {
+        let none = CellBorder::default();
+        self.legacy_override_bits
+            || [
+                (CellEdgeFlags::TOP, &self.top_border),
+                (CellEdgeFlags::RIGHT, &self.right_border),
+                (CellEdgeFlags::BOTTOM, &self.bottom_border),
+                (CellEdgeFlags::LEFT, &self.left_border),
+            ]
+            .into_iter()
+            .enumerate()
+            .any(|(i, (edge, border))| {
+                self.override_flags & (0x4440 << i) != 0
+                    && !self.applied_border_edges.contains(edge)
+                    && *border != none
+            })
+    }
+
     pub fn overridden(&self) -> CellStylePropertyFlags {
         if self.legacy_override_bits {
             self.property_flags

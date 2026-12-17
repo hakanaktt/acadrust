@@ -189,3 +189,30 @@ fn a_height_and_alignment_set_on_the_cell_content_are_written() {
         .collect();
     assert_eq!(flags, [0x21, 0x20]);
 }
+
+/// A table scaled as a whole: the margins are the cell's, the height its row's.
+#[test]
+fn a_cell_margin_override_does_not_hide_the_height_of_its_row() {
+    use crate::entities::table::{CellStyle, CellStylePropertyFlags as P};
+    let mut table = Table::new(Vector3::ZERO, 1, 1);
+    let mut cell = TableCell::text("a");
+    let mut own = CellStyle::new();
+    own.override_flags = (P::MARGIN_LEFT | P::MARGIN_RIGHT).bits() as i32;
+    own.margin_left = 0.2;
+    own.margin_right = 0.2;
+    cell.style = Some(own);
+    table.rows[0].cells[0] = cell;
+    let mut row = CellStyle::new();
+    row.override_flags = P::TEXT_HEIGHT.bits() as i32;
+    row.text_height = 0.4;
+    table.rows[0].style = Some(row);
+
+    let heights: Vec<f64> = group_values(&table, "140")
+        .iter()
+        .map(|v| v.parse().unwrap())
+        .collect();
+    assert_eq!(heights, [0.4]);
+    assert_eq!(group_values(&table, "91"), ["32"]);
+    // No border was overridden.
+    assert!(group_values(&table, "275").is_empty());
+}

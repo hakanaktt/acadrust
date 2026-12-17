@@ -12192,7 +12192,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 // From R2010 on the overrides of a cell's content, row, column
                 // and table have no place of their own in these groups either,
                 // so they are written as the cell's.
-                let stored = cell.style.as_ref().is_some_and(|s| s.legacy_override_bits);
+                let stored = cell.style.as_ref().is_some_and(|s| s.has_legacy_word());
                 let layout = (legacy || !stored)
                     .then(|| table.legacy_layout_cell(row_index, column_index))
                     .flatten();
