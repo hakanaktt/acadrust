@@ -29,9 +29,9 @@
 //! empty folder, every test fails.
 
 use acadrust::classes::civil::create::{
-    add_alignment_label_group, add_alignment_label_group_with_raw_run, remove_alignment_label_group,
-    set_alignment_label_group, AlignmentLabelGroup, AlignmentLabelGroupKind, AlignmentLabelGroupUpdate,
-    AlignmentUpdateLabel, LabelKeyValue,
+    add_alignment_label_group, add_alignment_label_group_with_raw_run, add_alignment_label_group_with_record,
+    remove_alignment_label_group, set_alignment_label_group, AlignmentLabelGroup, AlignmentLabelGroupKind,
+    AlignmentLabelGroupUpdate, AlignmentUpdateLabel, LabelKeyValue,
 };
 use acadrust::classes::civil::{KeyValue, LabelGroupLabel, LabelGroupRecord};
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -1316,4 +1316,239 @@ fn ln7_the_crate_restyles_the_group_the_application_way() {
         arch(&p2, 0x59FD).unwrap_or_else(|| panic!("0x59FD: absent from P2")).raw_dwg_data,
         "ln7: the operated record's bytes differ from P2's"
     );
+}
+
+/// The crate creates the vertical-geometry-point label group the
+/// application's way: from `LN_ln6_0.dwg` the create of the
+/// application's `CF88` (alignment `C1BF`, style `41F7`, layer 0) in
+/// the application's own recorded form — 139 labels, each its own
+/// per-label head and its own two-reference pair (profile `C1C0`,
+/// alignment `C1BF`), the one profile tail pointer after them, the one bare label-set key `0x0F00B600`, words
+/// `(69, 1)`, the four settings doubles `0/0/0.025/0.05` (stagger 0),
+/// the class run the record's own 479 raw bits, strings[0]
+/// `AeccImpAlignmentVAGeomPointLabeling` with FOUR empty strings (five
+/// class texts — one more than the other kinds' four). None of that is
+/// the create grammar's mapped form, so the record is given verbatim
+/// (`add_alignment_label_group_with_record`: the decoded record, its
+/// 282 references, its class texts). The raw bytes: the label-group
+/// record range bit-identical; the envelope difference NAMED with
+/// offset and class — the application's created record carries the
+/// enabler protocol block (the UTF-16 string
+/// `AeccDbAlignmentVAGeomPointLabeling (AeccLand130)` at bytes
+/// 120..204) that the crate's writer does not reproduce (class
+/// AECC_ALIGNMENT_VAGEOMPOINT_LABELING).
+#[test]
+fn ln6_the_crate_creates_the_group_the_application_way() {
+    let Some(dir) = cap_dir() else { return };
+    check_manifest(&dir);
+    let p0 = open_stage(&dir, "LN_ln6_0.dwg");
+    let p1 = open_stage(&dir, "LN_ln6_1.dwg");
+    // The application's own record, verbatim: typed record, references,
+    // class texts — all from P1's CF88.
+    let record = record_at(&p1, 0xCF88).unwrap_or_else(|| panic!("0xCF88: the application's record does not decode"));
+    assert_eq!(record.labels.len(), 139, "ln6: the created group's label count");
+    assert_eq!(record.residual_bits, 479, "ln6: the created group's class run's bit count");
+    let refs = arch(&p1, 0xCF88).unwrap_or_else(|| panic!("0xCF88: absent from P1")).typed_handles();
+    assert_eq!(refs.len(), 283, "ln6: the created group's reference count (the header four, 139 labels' own pairs, the one profile tail pointer)");
+    assert_eq!(refs[282], (0xC1C0, 4), "ln6: the profile tail pointer");
+    assert_eq!(refs[2], (0xC1BF, 4), "ln6: the alignment slot");
+    assert_eq!(refs[3], (0x41F7, 5), "ln6: the style slot");
+    let strings = arch(&p1, 0xCF88).unwrap_or_else(|| panic!("0xCF88: absent from P1")).decode().strings;
+    assert_eq!(
+        strings.first().map(String::as_str),
+        Some("AeccImpAlignmentVAGeomPointLabeling"),
+        "ln6: the class text is not the implementation class's name"
+    );
+    assert_eq!(strings.len(), 5, "ln6: the class text stream's string count");
+
+    // The refusals: neither mapped create serves the kind, by name.
+    let mut refused = open_stage(&dir, "LN_ln6_0.dwg");
+    let group = AlignmentLabelGroup {
+        kind: AlignmentLabelGroupKind::VerticalGeomPoint,
+        labels: Vec::new(),
+        words: (69, 1),
+        doubles: [0.0; 5],
+        range: (0, 0.0, 0.0),
+        increment: None,
+        point_kinds: Vec::new(),
+        guid: [0; 16],
+    };
+    let err = add_alignment_label_group(&mut refused, Handle::new(0xC1BF), Handle::new(0x41F7), Some("0"), &group)
+        .err()
+        .unwrap_or_else(|| panic!("ln6: the mapped create ACCEPTED the vertical-geometry-point kind"));
+    assert!(
+        format!("{err}").contains("give the record verbatim"),
+        "ln6: the refusal is not the named one: {err}"
+    );
+    let err = add_alignment_label_group_with_raw_run(&mut refused, Handle::new(0xC1BF), Handle::new(0x41F7), Some("0"), &group, &record.residual, record.residual_bits)
+        .err()
+        .unwrap_or_else(|| panic!("ln6: the raw-run create ACCEPTED the vertical-geometry-point kind"));
+    assert!(
+        format!("{err}").contains("give the record verbatim"),
+        "ln6: the raw-run refusal is not the named one: {err}"
+    );
+
+    // The create, the record verbatim.
+    let mut doc = open_stage(&dir, "LN_ln6_0.dwg");
+    let h = add_alignment_label_group_with_record(
+        &mut doc,
+        Handle::new(0xC1BF),
+        Handle::new(0x41F7),
+        Some("0"),
+        AlignmentLabelGroupKind::VerticalGeomPoint,
+        &record,
+        &refs,
+        strings,
+    )
+    .unwrap_or_else(|e| panic!("ln6: the vertical-geometry-point create refused: {e}"));
+    let c = save_and_reopen(&doc, "aog_ln6_create");
+
+    // Rule 1 and the pair rules (the created counterpart paired).
+    assert_stage_pair(&c, &p1, &p0, &[(0xCF88, h.value())], &[], "the ln6 vertical-geometry-point create");
+
+    // The raw bytes: the record range bit-identical, the envelope
+    // difference named (see the test's doc).
+    let (ea, ec) = (
+        arch(&p1, 0xCF88).unwrap_or_else(|| panic!("0xCF88: absent from P1")),
+        arch(&c, h.value()).unwrap_or_else(|| panic!("{:x}: absent from the crate's file", h.value())),
+    );
+    let (ra, rc) = (
+        ea.raw_dwg_data.clone().unwrap_or_default(),
+        ec.raw_dwg_data.clone().unwrap_or_default(),
+    );
+    let (_, sa, ea_end) =
+        ea.label_group_record_at().unwrap_or_else(|| panic!("ln6: the application's record does not decode"));
+    let (_, sc, ec_end) =
+        ec.label_group_record_at().unwrap_or_else(|| panic!("ln6: the crate's record does not decode"));
+    assert_eq!(
+        bits_in(&ra, sa, ea_end),
+        bits_in(&rc, sc, ec_end),
+        "ln6: the label-group record range is not bit-identical"
+    );
+    let needle: Vec<u8> = "AeccDbAlignmentVAGeomPointLabeling (AeccLand130)"
+        .encode_utf16()
+        .flat_map(|u| u.to_le_bytes())
+        .collect();
+    let at = ra.windows(needle.len()).position(|w| w == needle);
+    assert_eq!(at, Some(120), "ln6: the application's enabler string is not at byte 120");
+    assert!(
+        !rc.windows(needle.len()).any(|w| w == needle),
+        "ln6: the crate's envelope unexpectedly carries the enabler string"
+    );
+    assert_eq!(ra.len(), 7923, "ln6: the application's created record's length");
+}
+
+/// The crate restyles the vertical-geometry-point group the
+/// application's way: the ln6 pair, the target style `41FB` (P2's own
+/// style slot). From `LN_ln6_1.dwg` the update carries the record's own
+/// labels (empty — the raw-run form keeps them), its own settings and
+/// its own 479-bit class run raw, the style slot set to `41FB`. The
+/// application's stage carries MORE than the restyle — the drag of the
+/// group's sub-entity 0, which the typed update does not serve and the
+/// test NAMES: P2's record grows 72 bits (53095 → 53167) and zeroes the
+/// dragged sub-entity's own reference pair (references 6 and 7, the
+/// profile/alignment pair `C1C0`/`C1BF` → `0`/`0`), while its style
+/// slot `41FB` is the restyle's only mapped change. The crate's file
+/// gives P2 beside the operated record: the pair rules over every other
+/// object, and the operated record asserted — the style slot `41FB`
+/// (P2's own), the record through the reader P1's own (the drag not
+/// served, the reference pair carried, the length P1's own 7923
+/// against P2's 7934).
+#[test]
+fn ln6_the_crate_restyles_the_group_the_application_way() {
+    let Some(dir) = cap_dir() else { return };
+    check_manifest(&dir);
+    let p1 = open_stage(&dir, "LN_ln6_1.dwg");
+    let p2 = open_stage(&dir, "LN_ln6_2.dwg");
+    // The named stage facts: P2's style slot, and P2's drag of
+    // sub-entity 0 (the grown record, the zeroed sub-entity pair).
+    assert_eq!(
+        arch(&p1, 0xCF88).unwrap_or_else(|| panic!("0xCF88: absent from P1")).typed_handles()[3].0,
+        0x41F7,
+        "ln6: P1's style slot is not the create's 41F7"
+    );
+    assert_eq!(
+        arch(&p2, 0xCF88).unwrap_or_else(|| panic!("0xCF88: absent from P2")).typed_handles()[3].0,
+        0x41FB,
+        "ln6: P2's style slot is not the restyle's 41FB"
+    );
+    assert_eq!(
+        arch(&p2, 0xCF88).unwrap_or_else(|| panic!("0xCF88: absent from P2")).typed_handles()[6],
+        (0, 4),
+        "ln6: P2's dragged sub-entity's profile reference is not zeroed"
+    );
+    assert_eq!(
+        arch(&p2, 0xCF88).unwrap_or_else(|| panic!("0xCF88: absent from P2")).typed_handles()[7],
+        (0, 5),
+        "ln6: P2's dragged sub-entity's alignment reference is not zeroed"
+    );
+    let (_, _, p1_end) = arch(&p1, 0xCF88).unwrap_or_else(|| panic!("0xCF88: absent from P1")).label_group_record_at().unwrap_or_else(|| panic!("0xCF88: P1's record does not decode"));
+    let (_, _, p2_end) = arch(&p2, 0xCF88).unwrap_or_else(|| panic!("0xCF88: absent from P2")).label_group_record_at().unwrap_or_else(|| panic!("0xCF88: P2's record does not decode"));
+    assert_eq!(p1_end, 56012, "ln6: P1's record range's end bit");
+    assert_eq!(p2_end, 56084, "ln6: P2's record range's end bit (the drag's 72 bits)");
+
+    let record = record_at(&p1, 0xCF88).unwrap_or_else(|| panic!("0xCF88: no record"));
+    let update = AlignmentLabelGroupUpdate {
+        kind: AlignmentLabelGroupKind::VerticalGeomPoint,
+        labels: Vec::new(),
+        words: record.settings.words,
+        doubles: [
+            record.settings.doubles[0],
+            record.settings.doubles[1],
+            0.0,
+            record.settings.doubles[2],
+            record.settings.doubles[3],
+        ],
+        range: (0, 0.0, 0.0),
+        increment: None,
+        point_kinds: Vec::new(),
+        style: Some(Handle::new(0x41FB)),
+        raw_run: Some((record.residual.clone(), record.residual_bits)),
+    };
+    let mut doc = open_stage(&dir, "LN_ln6_1.dwg");
+    set_alignment_label_group(&mut doc, Handle::new(0xCF88), &update)
+        .unwrap_or_else(|e| panic!("0xCF88: the restyle refused: {e}"));
+    let c = save_and_reopen(&doc, "aog_ln6_restyle");
+
+    // The pair rules over every object beside the operated record; the
+    // operated record's own asserts follow (the drag named above).
+    assert_stage_others(&c, &p2, &p1, &[(0xCF88, 0xCF88)], &[], "the ln6 vertical-geometry-point restyle");
+    let (ra1, rc, ra2) = (
+        arch(&p1, 0xCF88).unwrap_or_else(|| panic!("0xCF88: absent from P1")),
+        arch(&c, 0xCF88).unwrap_or_else(|| panic!("0xCF88: absent from the crate's file")),
+        arch(&p2, 0xCF88).unwrap_or_else(|| panic!("0xCF88: absent from P2")),
+    );
+    assert_eq!(
+        rc.typed_handles()[3].0,
+        ra2.typed_handles()[3].0,
+        "ln6: the crate's style slot is not P2's 41FB"
+    );
+    // The record through the reader: P1's own — the restyle serves the
+    // style slot alone; the drag is the application's, named above.
+    let (rec_c, sc, ec_end) = rc
+        .label_group_record_at()
+        .unwrap_or_else(|| panic!("0xCF88: the crate's record does not decode"));
+    let (rec_1, s1, _) = ra1
+        .label_group_record_at()
+        .unwrap_or_else(|| panic!("0xCF88: P1's record does not decode"));
+    let (_, s2, _) = ra2
+        .label_group_record_at()
+        .unwrap_or_else(|| panic!("0xCF88: P2's record does not decode"));
+    assert_eq!(rec_c, rec_1, "ln6: the crate's record is not P1's own (the drag must not be served)");
+    let (raw_c, raw_1, raw_2) = (
+        rc.raw_dwg_data.clone().unwrap_or_default(),
+        ra1.raw_dwg_data.clone().unwrap_or_default(),
+        ra2.raw_dwg_data.clone().unwrap_or_default(),
+    );
+    assert_eq!(raw_c.len(), 7923, "ln6: the crate's operated record's length (P1's own)");
+    assert_eq!(raw_2.len(), 7934, "ln6: P2's operated record's length (the drag's own growth)");
+    assert_eq!(s2, 2917, "ln6: P2's record range's start bit");
+    assert_eq!(sc, 2917, "ln6: the crate's record range's start bit");
+    // And the rest of P2's own edit, named: the drag's anchor pair
+    // appended after the record's own references (the crate's record
+    // keeps P1's 283, the style word alone is the restyle's change).
+    assert_eq!(ra2.typed_handles().len(), 285, "ln6: P2's reference count (the anchor pair appended)");
+    assert_eq!(ra2.typed_handles()[283], (0xC1BF, 5), "ln6: P2's anchor pair's alignment pointer");
+    assert_eq!(ra2.typed_handles()[284], (0xC1C0, 4), "ln6: P2's anchor pair's profile pointer");
+    assert_eq!(rc.typed_handles().len(), 283, "ln6: the crate's reference count (P1's own)");
 }

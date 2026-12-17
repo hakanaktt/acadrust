@@ -59,6 +59,16 @@ pub enum AlignmentLabelGroupKind {
     /// labels and the class run given raw) — the ln7 oracle's isolated
     /// restyle pair.
     SuperElevation,
+    /// Vertical geometry point labels
+    /// (`AECC_ALIGNMENT_VAGEOMPOINT_LABELING`). The created form is a
+    /// 139-label record whose per-label head and per-label reference
+    /// pair the create's label grammar does not serve: the create is
+    /// [`add_alignment_label_group_with_record`], the application's own
+    /// record and references given verbatim. The kind takes the style
+    /// restyle (`set_alignment_label_group`, the record's own labels
+    /// and class run given raw) — the ln6 oracle, whose stage carries
+    /// the drag of sub-entity 0 the update does not serve.
+    VerticalGeomPoint,
 }
 
 impl AlignmentLabelGroupKind {
@@ -71,6 +81,7 @@ impl AlignmentLabelGroupKind {
             Self::StaEqu => "AECC_ALIGNMENT_STAEQU_LABEL_GROUP",
             Self::DesignSpeed => "AECC_ALIGNMENT_DESIGNSPEED_LABEL_GROUP",
             Self::SuperElevation => "AECC_ALIGNMENT_SUPERELEVATION_LABEL_GROUP",
+            Self::VerticalGeomPoint => "AECC_ALIGNMENT_VAGEOMPOINT_LABELING",
         }
     }
 
@@ -85,6 +96,7 @@ impl AlignmentLabelGroupKind {
             Self::StaEqu => "AeccImpAlignmentStaEquLabeling",
             Self::DesignSpeed => "AeccImpAlignmentDesignSpeedLabeling",
             Self::SuperElevation => "AeccImpAlignmentSuperelevationLabeling",
+            Self::VerticalGeomPoint => "AeccImpAlignmentVAGeomPointLabeling",
         }
     }
 
@@ -98,6 +110,7 @@ impl AlignmentLabelGroupKind {
             Self::StaEqu => 0x0F00_B404,
             Self::DesignSpeed => 0x0F00_B405,
             Self::SuperElevation => 0x0F00_B40B,
+            Self::VerticalGeomPoint => 0x0F00_B600,
         }
     }
 
@@ -110,7 +123,7 @@ impl AlignmentLabelGroupKind {
         match self {
             Self::Station | Self::MinorStation => 0x1000,
             Self::GeomPoint => 0x1003,
-            Self::StaEqu | Self::DesignSpeed | Self::SuperElevation => 0,
+            Self::StaEqu | Self::DesignSpeed | Self::SuperElevation | Self::VerticalGeomPoint => 0,
         }
     }
 
@@ -125,7 +138,7 @@ impl AlignmentLabelGroupKind {
             Self::GeomPoint => &[0x0100_D068, 0x0100_D61E, 0x0100_D621, 0x0200_D61D],
             // No recorded label form (see `label_flag`): the guards
             // above refuse labels for the kind before this is reached.
-            Self::StaEqu | Self::DesignSpeed | Self::SuperElevation => &[],
+            Self::StaEqu | Self::DesignSpeed | Self::SuperElevation | Self::VerticalGeomPoint => &[],
         }
     }
 }
@@ -333,6 +346,11 @@ pub fn add_alignment_label_group(
             "this label group kind's class run is not mapped — give the class run raw (add_alignment_label_group_with_raw_run)",
         ));
     }
+    if group.kind == AlignmentLabelGroupKind::VerticalGeomPoint {
+        return Err(invalid(
+            "the vertical-geometry-point label group's labels and class run are not mapped — give the record verbatim (add_alignment_label_group_with_record)",
+        ));
+    }
     add_label_group(doc, alignment, style, layer, group, None)
 }
 
@@ -359,6 +377,74 @@ pub fn add_alignment_label_group_with_raw_run(
         return Err(invalid("the raw class run's bit count exceeds its bytes"));
     }
     add_label_group(doc, alignment, style, layer, group, Some((run, run_bits)))
+}
+
+/// Creates an alignment label group from the application's own record,
+/// verbatim — the form for the kinds whose labels and class run the
+/// create's label grammar does not serve ([`AlignmentLabelGroupKind::
+/// VerticalGeomPoint`]): the vertical-geometry-point group's created
+/// record carries 139 labels, each with its own per-label head and a
+/// two-reference pair of its own (profile, alignment), and a class run
+/// the crate does not map. The record, the references and the class
+/// texts are given exactly as the application's own record holds them
+/// (the decoded [`crate::classes::civil::LabelGroupRecord`], its
+/// reference list as `(handle, kind)` pairs — 4 soft pointer, 5 hard
+/// pointer — and the class text strings), and the crate writes them
+/// verbatim through the reader's own lossless record writer.
+///
+/// The record is qualified before anything is created: it must name the
+/// kind's label set (the one bare settings key), the references must be
+/// a label group's (at least the header four, the third the alignment,
+/// the fourth the style, every kind a recorded pointer), the alignment
+/// must be an `AECC_ALIGNMENT` and the layer must exist.
+///
+/// Refused, by name: an `alignment` that is not an `AECC_ALIGNMENT`; a
+/// `layer` that does not exist; a record whose settings do not name the
+/// kind's label set; a reference list that is not a label group's.
+pub fn add_alignment_label_group_with_record(
+    doc: &mut CadDocument,
+    alignment: Handle,
+    style: Handle,
+    layer: Option<&str>,
+    kind: AlignmentLabelGroupKind,
+    record: &crate::classes::civil::LabelGroupRecord,
+    refs: &[(u64, u8)],
+    strings: Vec<String>,
+) -> Result<Handle, DxfError> {
+    let is_alignment = arch_of(doc, alignment).is_some_and(|name| crate::classes::civil::kind_of(&name) == Some(crate::classes::civil::CivilKind::Alignment));
+    if !is_alignment {
+        return Err(invalid("the label group's alignment is not an AECC_ALIGNMENT"));
+    }
+    let layer = layer.unwrap_or("0");
+    let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
+    if record.settings.keys.len() != 1 || record.settings.keys[0] != (kind.set_key(), super::super::alignment::KeyValue::None) {
+        return Err(invalid("the record's settings do not name the kind's label set"));
+    }
+    if refs.len() < 4 || refs[2].0 != alignment.value() || refs[3].0 != style.value() {
+        return Err(invalid("the record's reference list is not a label group's (the third the alignment, the fourth the style)"));
+    }
+    let mut body_refs = refs
+        .iter()
+        .map(|&(v, c)| typed_pointer(v, c))
+        .collect::<Result<Vec<_>, _>>()?;
+    body_refs[3] = hard_pointer(style.value());
+    let owner = doc.header.model_space_block_handle;
+    let handle = doc.allocate_handle();
+    let common = EntityCommon {
+        handle,
+        owner_handle: owner,
+        layer: layer.into(),
+        layer_handle: Some(layer_handle),
+        ..EntityCommon::default()
+    };
+    put_entity(
+        doc,
+        kind.dxf(),
+        common,
+        |w| super::super::labels::write_record(w, record),
+        Body { refs: body_refs, strings },
+    )?;
+    Ok(handle)
 }
 
 /// The create's one body: the qualification, the references, the record.
@@ -414,6 +500,13 @@ fn add_label_group(
             ) =>
         {
             return Err(invalid("this label group kind has no recorded label form"));
+        }
+        // The vertical-geometry-point kind's labels and class run are
+        // both unmapped: the kind is the verbatim-record create's.
+        Some(_) if group.kind == AlignmentLabelGroupKind::VerticalGeomPoint => {
+            return Err(invalid(
+                "the vertical-geometry-point label group's labels and class run are not mapped — give the record verbatim (add_alignment_label_group_with_record)",
+            ));
         }
         Some(_) => {}
     }
@@ -899,6 +992,17 @@ pub struct AlignmentLabelGroupUpdate {
     pub raw_run: Option<(Vec<u8>, usize)>,
 }
 
+/// The record's own reference, verbatim: the kind the reader gives
+/// (4 soft pointer, 5 hard pointer — the label groups' recorded kinds).
+fn typed_pointer(value: u64, code: u8) -> Result<Ref, DxfError> {
+    let kind = match code {
+        4 => crate::io::dwg::dwg_reference_type::DwgReferenceType::SoftPointer,
+        5 => crate::io::dwg::dwg_reference_type::DwgReferenceType::HardPointer,
+        _ => return Err(invalid("the record's reference kind is not a recorded pointer")),
+    };
+    Ok(Ref(kind, value))
+}
+
 /// The update's label set as the record's own lossless labels (the
 /// create form's constant node head; one block per input block, in the
 /// create form's constant block shape `words (0, 0), 2 bits 00,
@@ -1064,6 +1168,7 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
                 return Err(invalid("the design-speed label group takes no update"))
             }
             "AECC_ALIGNMENT_SUPERELEVATION_LABEL_GROUP" => AlignmentLabelGroupKind::SuperElevation,
+            "AECC_ALIGNMENT_VAGEOMPOINT_LABELING" => AlignmentLabelGroupKind::VerticalGeomPoint,
             _ => return Err(invalid("the record is not an alignment label group")),
         };
         if update.kind != kind {
@@ -1096,15 +1201,22 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
         // The reference list: soft 0, soft 0, the alignment (soft), the
         // label style (hard), one alignment pointer per label (hard), and
         // a minor station group's sibling tail (hard) when the record
-        // holds one.
+        // holds one. The raw-run update takes the record's own
+        // references whatever their shape — the kinds whose labels carry
+        // their own reference pairs (the vertical-geometry-point
+        // group's 283: the header four, 139 labels' own pairs, the one
+        // profile tail pointer) — the header slots are still checked.
         let refs = a.typed_handles();
         let n = record.labels.len();
         let tail = match kind {
             AlignmentLabelGroupKind::MinorStation if refs.len() == 5 + n => 1,
             _ if refs.len() == 4 + n => 0,
+            _ if update.raw_run.is_some() && refs.len() >= 4 => 0,
             _ => return Err(invalid("the record's reference list is not a label group's")),
         };
-        if refs[0].1 != 4 || refs[1].1 != 4 || refs[2].1 != 4 || refs[3].1 != 5 || !refs[4..4 + n].iter().all(|r| r.1 == 5) {
+        if refs[0].1 != 4 || refs[1].1 != 4 || refs[2].1 != 4 || refs[3].1 != 5
+            || (update.raw_run.is_none() && !refs[4..4 + n].iter().all(|r| r.1 == 5))
+        {
             return Err(invalid("the record's reference list is not a label group's"));
         }
         if tail == 1 && refs[4 + n].1 != 5 {
@@ -1122,19 +1234,34 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
     // — the 2026-12-07 ladder and the 2026-12-12 A stages record it.)
     let alignment = refs[2].0;
     let style = update.style.map_or(refs[3].0, |h| h.value());
-    let mut new_refs = vec![soft_pointer(0), soft_pointer(0), soft_pointer(alignment), hard_pointer(style)];
-    for _ in &update.labels {
-        new_refs.push(hard_pointer(alignment));
-    }
-    let n_old = record.labels.len();
-    if update.kind == AlignmentLabelGroupKind::MinorStation && refs.len() == 5 + n_old {
-        new_refs.push(hard_pointer(refs[4 + n_old].0));
-    }
+    let mut new_refs = if update.raw_run.is_some() {
+        // The raw-run restyle keeps the record's own references and
+        // changes the style slot only (the ln6/ln7 oracles: a per-label
+        // pointer pair the mapped rebuild would flatten).
+        let mut r = refs.iter().map(|&(v, c)| typed_pointer(v, c)).collect::<Result<Vec<_>, _>>()?;
+        r[3] = hard_pointer(style);
+        r
+    } else {
+        let mut r = vec![soft_pointer(0), soft_pointer(0), soft_pointer(alignment), hard_pointer(style)];
+        for _ in &update.labels {
+            r.push(hard_pointer(alignment));
+        }
+        let n_old = record.labels.len();
+        if update.kind == AlignmentLabelGroupKind::MinorStation && refs.len() == 5 + n_old {
+            r.push(hard_pointer(refs[4 + n_old].0));
+        }
+        r
+    };
     // The mapped parts from the typed input; the record's own header
-    // words, keys and stagger carry.
-    record.labels = labels_in(update.kind, &update.labels);
-    record.settings.words = (update.words.0, update.words.1);
-    record.settings.doubles = [update.doubles[0], update.doubles[1], update.doubles[3], update.doubles[4]];
+    // words, keys and stagger carry. The raw-run update changes the
+    // style slot alone — the record's own labels, settings words and
+    // doubles stay (the kinds whose labels and class run are the
+    // record's own unmapped forms).
+    if update.raw_run.is_none() {
+        record.labels = labels_in(update.kind, &update.labels);
+        record.settings.words = (update.words.0, update.words.1);
+        record.settings.doubles = [update.doubles[0], update.doubles[1], update.doubles[3], update.doubles[4]];
+    }
     let (residual, residual_bits) = match &update.raw_run {
         Some((bytes, bits)) => (bytes.clone(), *bits),
         None => run_bits(update.range, update.increment, &update.point_kinds),
