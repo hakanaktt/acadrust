@@ -1016,6 +1016,7 @@ pub fn set_survey_figure_elevation(
             "the figure's record is not the straight 2D form this crate writes: only a straight 2D survey figure is rewritten",
         ));
     }
+    #[expect(clippy::string_slice, reason = "bit strings hold only '0' and '1'")]
     let class_bits = {
         let all = bit_string(data);
         all[start..end].to_string()
@@ -1238,6 +1239,7 @@ pub fn delete_survey_figure_point(
             "the figure's record is not the straight 2D form this crate writes: only a straight 2D survey figure is rewritten",
         ));
     }
+    #[expect(clippy::string_slice, reason = "bit strings hold only '0' and '1'")]
     let class_bits = {
         let all = bit_string(data);
         all[start..end].to_string()
@@ -1615,6 +1617,7 @@ struct VertSite {
 /// entries' flags and second-face words marked, and the face list's next
 /// free id and re-created face's ids — every other bit carried verbatim.
 /// Each patch refuses unless its re-encoding keeps the carried width.
+#[expect(clippy::string_slice, reason = "bit strings hold only '0' and '1'")]
 fn splice_insert_satellite_body(
     body: &str,
     n: usize,
@@ -2052,6 +2055,7 @@ pub fn insert_survey_figure_point(
     // the carried body opens with the record's version word (the 18 bits
     // [`BodyBits::short`] reads); [`rewrite_object`] writes that word
     // itself, so the splice's fields start behind it
+    #[expect(clippy::string_slice, reason = "bit strings hold only '0' and '1'")]
     let fields = &new_body[18..];
     rewrite_object(doc, display, |w| bits(w, fields), Body {
         refs: sat_refs,
@@ -2084,6 +2088,7 @@ struct NodeCoordSites {
 /// that id, and that entry's carried coordinates must be the stored
 /// vertex's own before the patch — a record whose ids, chain and
 /// coordinates do not agree is refused by name.
+#[expect(clippy::string_slice, reason = "bit strings hold only '0' and '1'")]
 fn splice_move_satellite_body(
     body: &str,
     nodes: &[Vector3],
@@ -2339,6 +2344,7 @@ fn splice_move_satellite_body(
 /// order within the shared solved-point tolerance (the record's own
 /// values sit a few ulps off the satellite's doubles — the cache is the
 /// application's display cache); a traverse of another order is refused.
+#[expect(clippy::string_slice, reason = "bit strings hold only '0' and '1'")]
 fn figure_traverse_body(class_bits: &str, values: &[(f64, f64, f64)]) -> Result<String, DxfError> {
     let wrong_form = |detail: &str| {
         invalid(&format!(
@@ -2419,6 +2425,7 @@ fn figure_traverse_body(class_bits: &str, values: &[(f64, f64, f64)]) -> Result<
 /// a traverse cache that does not track the satellite's vertex order;
 /// an index past the last vertex; non-finite coordinates; a field whose
 /// re-encoding would change its carried bit width.
+#[expect(clippy::string_slice, reason = "bit strings hold only '0' and '1'")]
 pub fn move_survey_figure_vertex(
     doc: &mut CadDocument,
     figure: Handle,

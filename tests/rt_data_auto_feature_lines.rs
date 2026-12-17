@@ -12,6 +12,8 @@
 //! the `BL 1, BL 1` head), so the chain from this record to points stops
 //! at the edge id — pinned as refused, not silently dropped.
 
+#![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
+
 use acadrust::classes::arch::ArchEntityData;
 use acadrust::types::{DxfVersion, Handle};
 

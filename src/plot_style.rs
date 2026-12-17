@@ -402,6 +402,10 @@ impl PlotStyleTable {
                 Some(new) => {
                     let (key, value) = raw.split_once('=').expect("a replaced line has a key");
                     let quote = if value.starts_with('"') { "\"" } else { "" };
+                    #[expect(
+                        clippy::string_slice,
+                        reason = "the cut is before the ASCII line ending"
+                    )]
                     let ending = &raw[raw.trim_end_matches(['\r', '\n']).len()..];
                     write!(out, "{key}={quote}{new}{ending}").unwrap();
                 }

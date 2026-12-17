@@ -666,6 +666,7 @@ pub fn point_creation_settings(doc: &CadDocument) -> Option<PointCreationSetting
 /// its text after the texts of the node's other text keys), the layer is
 /// the node's layer reference (`None` clears it). Fails when the drawing
 /// has no such node, or the layer does not exist.
+#[expect(clippy::string_slice, reason = "bit strings hold only '0' and '1'")]
 pub fn set_point_creation_settings(doc: &mut CadDocument, s: &PointCreationSettings) -> Result<(), DxfError> {
     let bad = || invalid("the create-points settings cannot be written");
     // A drawing without points has no settings tree yet: write it, as the
@@ -1003,6 +1004,7 @@ fn bit_long_text(v: i32) -> String {
 /// keep one (a drawing without the setting leaves it to the application).
 fn set_next_number(doc: &mut CadDocument, next: u32) -> Result<(), DxfError> {
     let Some((node, n, span, _)) = next_number_setting(doc) else { return Ok(()) };
+    #[expect(clippy::string_slice, reason = "bit strings hold only '0' and '1'")]
     let bits_text = format!("{}{}{}", &n.bits[..span.start], bit_long_text(next as i32), &n.bits[span.end..]);
     let o = object(doc, node).ok_or_else(|| invalid("settings node cannot be read"))?;
     let (dxf, owner, reactors) = (o.dxf_name.clone(), o.owner, o.reactors.clone());

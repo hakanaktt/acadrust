@@ -227,6 +227,7 @@
 
 #![expect(missing_docs, reason = "many public items have no doc comment yet")]
 #![warn(rustdoc::missing_crate_level_docs)]
+#![cfg_attr(test, expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does"))]
 
 pub mod classes;
 pub mod compound_file;

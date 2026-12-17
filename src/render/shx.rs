@@ -184,10 +184,9 @@ fn shp_number(token: &str) -> Option<i32> {
         Some(rest) => (true, rest.trim()),
         None => (false, token.strip_prefix('+').unwrap_or(token).trim()),
     };
-    let value = if digits.len() > 1 && digits.starts_with('0') {
-        i32::from_str_radix(&digits[1..], 16).ok()?
-    } else {
-        digits.parse().ok()?
+    let value = match digits.strip_prefix('0') {
+        Some(hex) if !hex.is_empty() => i32::from_str_radix(hex, 16).ok()?,
+        _ => digits.parse().ok()?,
     };
     Some(if negative { -value } else { value })
 }

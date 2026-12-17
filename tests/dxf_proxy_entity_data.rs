@@ -9,6 +9,8 @@
 //! dropping the entity's data. ACAD_PROXY_OBJECT already keeps its groups
 //! (ProxyObject::dxf_data); entities need the same.
 
+#![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
+
 use acadrust::{DxfReader, DxfWriter};
 use std::io::Cursor;
 

@@ -90,6 +90,8 @@ pub use style_choice::{civil_style_named, CivilStyleKind};
 pub use assembly::{add_assembly, add_assembly_with_style, add_pkt_subassembly, add_pkt_subassembly_on, name_counter, set_name_counter, set_subassembly_cells, PktSource, SubassemblyUpdate, SURFACE_NAMES};
 pub use depth_label_edit::{set_section_view_depth_label, remove_section_view_depth_label, SectionViewDepthLabelUpdate};
 pub use offset_label_edit::remove_offset_elevation_label;
+pub use offset_label_edit::set_offset_elevation_label_values;
+pub use offset_label_edit::set_offset_elevation_label_style;
 pub use section_band::{add_section_data_band_label_group, add_vertical_geometry_band_label_group};
 pub use section_grade_break::add_section_grade_break_label_group;
 pub use net_labels_edit::{remove_network_label, set_network_label, set_network_label_style, NetworkLabelUpdate};
@@ -100,7 +102,7 @@ pub use surface_labels::{
     add_spot_elevation_label, add_surface_slope_label, remove_spot_elevation_label, remove_surface_slope_label,
     set_spot_elevation_label_position, set_surface_slope_label_position,
 };
-pub use alignment::{add_curb_return, add_curb_return_with, add_curb_return_with_profile, CurbReturnProfile, CurbReturnCurve, add_alignment, add_alignment_with_style, add_offset_alignment_with_style, add_alignment_with_curves, add_offset_alignment, add_offset_alignment_with_widenings, add_alignment_of_kind, add_alignment_with_best_fit_regression, add_design_speeds, add_station_equations, add_superelevation, set_alignment_elements, remove_alignment, remove_profile, CriticalStation, CriticalStationKind, SuperelevationCurve, AlignmentKind, BestFitRegression, VertexCurve, Widening};
+pub use alignment::{add_curb_return, add_curb_return_with, add_curb_return_with_profile, CurbReturnProfile, CurbReturnCurve, add_alignment, add_alignment_with_style, add_offset_alignment_with_style, add_alignment_with_curves, add_alignment_with_curves_at, add_offset_alignment, add_offset_alignment_with_widenings, add_alignment_of_kind, add_alignment_with_best_fit_regression, add_design_speeds, add_station_equations, add_superelevation, set_alignment_elements, remove_alignment, remove_profile, CriticalStation, CriticalStationKind, SuperelevationCurve, AlignmentKind, BestFitRegression, VertexCurve, Widening};
 pub use alignment_labels::{add_alignment_label_group, set_alignment_label_group, remove_alignment_label_group, add_alignment_element_label, AlignmentGroupLabel, AlignmentLabelGroup, AlignmentLabelGroupKind, AlignmentLabelGroupUpdate, AlignmentElementLabelGroup, AlignmentElementLabelKind, AlignmentElementLabelCarried, AlignmentUpdateLabel, LabelKeyValue, LabelOverrideProperty, LabelOverrideValue};
 pub use valignment_labels::{add_valignment_curve_label_group, CurveKind, CurveLabelGroup, ClassRun, default_class_run, PviLabelGroup, add_valignment_pvi_label_group, default_pvi_class_run};
 pub use section_gradebreak_labels::{add_section_gradebreak_labels, GradeBreakLabels, default_gradebreak_class_run};

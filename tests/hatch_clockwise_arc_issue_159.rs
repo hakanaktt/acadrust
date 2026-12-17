@@ -4,6 +4,8 @@
 //! raw, so the pair round-tripped and AutoCAD, ezdxf and anything else saw the other half of
 //! the circle.
 
+#![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
+
 use acadrust::document::CadDocument;
 use acadrust::entities::hatch::{BoundaryEdge, BoundaryPath, BoundaryPathFlags, CircularArcEdge};
 use acadrust::entities::{EntityType, Hatch};

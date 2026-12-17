@@ -405,27 +405,23 @@ pub(crate) fn scale_inline_heights(contents: &mut String, factor: f64) {
     }
     let mut out = String::with_capacity(contents.len());
     let mut rest = contents.as_str();
-    while let Some(i) = rest.find('\\') {
-        out.push_str(&rest[..i]);
-        rest = &rest[i..];
-        let next = rest[1..].chars().next();
-        if next == Some('H') {
-            if let Some(end) = rest.find(';') {
-                let value = &rest[2..end];
-                if !value.ends_with(['x', 'X']) {
-                    if let Ok(h) = value.trim().parse::<f64>() {
-                        write!(out, "\\H{};", h * factor).unwrap();
-                        rest = &rest[end + 1..];
-                        continue;
-                    }
+    while let Some((before, code)) = rest.split_once('\\') {
+        out.push_str(before);
+        if let Some((value, after)) = code.strip_prefix('H').and_then(|c| c.split_once(';')) {
+            if !value.ends_with(['x', 'X']) {
+                if let Ok(h) = value.trim().parse::<f64>() {
+                    write!(out, "\\H{};", h * factor).unwrap();
+                    rest = after;
+                    continue;
                 }
             }
         }
         // Any other code (or `\\`) is copied with its next char so an
         // escaped backslash never starts a code.
-        let len = 1 + next.map_or(0, char::len_utf8);
-        out.push_str(&rest[..len]);
-        rest = &rest[len..];
+        let mut chars = code.chars();
+        out.push('\\');
+        out.extend(chars.next());
+        rest = chars.as_str();
     }
     out.push_str(rest);
     *contents = out;

@@ -832,9 +832,12 @@ fn read_element(bits: &mut Bits, member: Option<usize>, after_type: Option<usize
         }
         constraint
     };
-    let id = bits.bit_short()?;
-    let previous = bits.bit_short()?;
-    let next = bits.bit_short()?;
+    // The element's id and its neighbours' are BL: below 256 a BL and a BS
+    // keep the same bits, from 256 the BL takes its 32-bit form (#1417).
+    let mut link = || i16::try_from(bits.bit_long()?).ok();
+    let id = link()?;
+    let previous = link()?;
+    let next = link()?;
     let point = |bits: &mut Bits| Some(Vector2::new(bits.raw_double()?, bits.raw_double()?));
     let long = if matches!(element_type, 268 | 269) {
         long_group(bits, element_type == 269)

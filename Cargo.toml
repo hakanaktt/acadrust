@@ -172,6 +172,10 @@ let_underscore_untyped = "deny"
 # examples that are command-line programs.
 exit = "deny"
 unreachable = "deny"
+# A byte range that ends inside a character panics. Library code slices
+# without byte offsets where it can, or says why its offsets are character
+# boundaries; tests may cut, since a panic there is a failure.
+string_slice = "deny"
 
 # Compiler lints off by default. Each has no hit in the crate today.
 [lints.rust]

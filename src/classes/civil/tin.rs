@@ -398,6 +398,8 @@ pub(super) enum DefinitionsForm {
     Empty,
     AlternateCount,
     Wide,
+    /// The counts in their 32-bit form (see [`read_long_count_definitions`]).
+    LongCount,
 }
 
 /// The definitions of a surface record.
@@ -431,6 +433,11 @@ pub(super) fn read_definitions(bits: &mut Bits) -> Option<Definitions> {
     let start = bits.pos;
     if let Some(mut found) = read_counted_definitions(bits, 0) {
         found.form = DefinitionsForm::Counted;
+        return Some(found);
+    }
+    bits.pos = start;
+    if let Some(mut found) = read_long_count_definitions(bits) {
+        found.form = DefinitionsForm::LongCount;
         return Some(found);
     }
     // Validate the compact alternate count and the full-width count
@@ -470,6 +477,34 @@ fn read_counted_definitions(bits: &mut Bits, count_bias: usize) -> Option<Defini
     if bits.bits_value(7)? == 0x0A >> 1 {
         bits.skip(8)?;
     }
+    bits.bit_long()?;
+    read_definition_records(bits, n)
+}
+
+/// The head read as the longs it is:
+///
+/// ```text
+/// BL count, BL highest count, BL 1 (2 with a boundary), BL 1 (2 with
+/// contours), BL 1, BL (0, or 4 once the application rebuilt the
+/// snapshot), BL serial
+/// ```
+///
+/// Below 256 both counts take the BL's one-byte form, which the counted
+/// form reads as the `RC 1, 5 bits` item `definitions_at` skips and the
+/// ten bits after it; from 256 definitions they take the 32-bit form
+/// (#1417: surfaces of 256 and 257 build operations). `bits` stands where
+/// `definitions_at` left it, five bits into the first count.
+fn read_long_count_definitions(bits: &mut Bits) -> Option<Definitions> {
+    bits.pos = bits.pos.checked_sub(13)?;
+    (bits.raw_short_byte()? == 1).then_some(())?;
+    let n = usize::try_from(bits.bit_long()?).ok().filter(|n| *n >= 256 && *n <= bits.remaining() / 128)?;
+    let highest = usize::try_from(bits.bit_long()?).ok()?;
+    (highest >= n).then_some(())?;
+    for _ in 0..2 {
+        matches!(bits.bit_long()?, 1 | 2).then_some(())?;
+    }
+    (bits.bit_long()? == 1).then_some(())?;
+    bits.bit_long()?;
     bits.bit_long()?;
     read_definition_records(bits, n)
 }
@@ -1244,6 +1279,29 @@ mod tests {
         assert_eq!(found.list.len(), 70);
         assert!(found.list.iter().all(|d| d.operation == TinOperation::PointGroup));
         assert_eq!(marker(&mut bits), Some(end));
+    }
+
+    /// From 256 definitions the head's counts take the BL's 32-bit form
+    /// (#1417); `read_definitions` starts five bits into the first one,
+    /// where `definitions_at` leaves it.
+    #[test]
+    fn reads_256_definitions_from_the_long_count() {
+        let long = |n: i32| format!("00{}", n.to_le_bytes().iter().map(|b| format!("{b:08b}")).collect::<String>());
+        let definition = format!("10 0100001001 0100010000 {} 10", "0".repeat(128));
+        let body = format!(
+            "00000001 {} {} 0100000001 0100000001 0100000001 10 0100010010 {} {}1000",
+            long(256),
+            long(256),
+            definition.repeat(256),
+            "0".repeat(34),
+        );
+        let end = body.bytes().filter(|b| matches!(b, b'0' | b'1')).count();
+        let bytes = bits_of(&body);
+        let mut bits = Bits::new(&bytes, 13, end);
+        let found = read_definitions(&mut bits).expect("read the long count");
+        assert_eq!(found.list.len(), 256);
+        assert_eq!(found.form, DefinitionsForm::LongCount);
+        assert_eq!(bits.pos, end);
     }
 
     #[test]

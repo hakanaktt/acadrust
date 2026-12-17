@@ -1,6 +1,7 @@
 //! Integration tests for COLLADA import.
 
 #![cfg(feature = "import")]
+#![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
 
 use acadrust::entities::EntityType;
 use acadrust::io::import::collada::ColladaImporter;

@@ -958,6 +958,7 @@ const NEW_ARROW: (usize, &str) = (636, "a63fffffc00e0800d0749692002c80022a406954
 const NEW_LINE: (usize, &str) = (647, "a63fffffc00e0800d0749692002c80022a406954044444444444584fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a8fc07000080258800455550aaaaaaaaaaab6a7f54c");
 const NEW_BLOCK: (usize, &str) = (576, "a63fffffc00e0800d0749692002c80022a406954044444444444584fc28000000c0003fffffffe00000030000ffffffffa00000030000ffffffff40a91ba8111111111111813f909");
 
+#[expect(clippy::string_slice, reason = "callers pass the constant ASCII hex tables")]
 fn bytes(hex: &str) -> Vec<u8> {
     let hex = if hex.len() % 2 == 1 { format!("{hex}0") } else { hex.to_string() };
     (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap_or(0)).collect()

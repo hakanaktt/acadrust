@@ -15,6 +15,7 @@ fn doc_with_style() -> CadDocument {
     style.dimasz = 2.5;
     style.dimlfac = 1.0;
     style.dimdec = 2;
+    style.dimzin = 0;
     doc.dim_styles.add(style).expect("new style");
     doc
 }

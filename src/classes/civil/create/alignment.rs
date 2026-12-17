@@ -284,6 +284,15 @@ pub(super) type PathPoint = (Vector2, Option<f64>);
 /// chords between its solved points, then the end. `None` when a curved
 /// vertex has no turn or a curve is not positive, or the curves do not fit
 /// on the lines (a line would run backwards or a piece is missing).
+/// Whether `mid` leaves the chord `a`–`b` by more than rounding: the
+/// vectors are differences of points up to `scale` from the origin, so
+/// their cross product carries an error of about `f64::EPSILON * scale`
+/// times the chord. A threshold of the coordinates alone refused short
+/// arcs far from the origin (#1451).
+fn leaves_chord(a: Vector2, b: Vector2, mid: Vector2, scale: f64) -> bool {
+    mid.distance(&a) > 0.0 && mid.distance(&b) > 0.0 && (b - a).cross(&(mid - a)).abs() > 1e-12 * scale * a.distance(&b)
+}
+
 pub(super) fn solve(vertices: &[Vector2], curves: &[VertexCurve], elements: &[AlignmentElement]) -> Option<Vec<PathPoint>> {
     let n = vertices.len() - 1;
     // Line `i` is not written when the curve at vertex `i` spans.
@@ -308,7 +317,7 @@ pub(super) fn solve(vertices: &[Vector2], curves: &[VertexCurve], elements: &[Al
             VertexCurve::FixedArc { mid } => {
                 (j + 2 < vertices.len()).then_some(())?;
                 let (a, b) = (vertices[j + 1], vertices[j + 2]);
-                (mid.distance(&a) > 0.0 && mid.distance(&b) > 0.0 && (b - a).cross(&(mid - a)).abs() > 1e-9 * scale).then_some(())?;
+                leaves_chord(a, b, mid, scale).then_some(())?;
             }
             // A spanning free arc is fitted between the written lines on
             // either side, which have to turn.
@@ -328,7 +337,7 @@ pub(super) fn solve(vertices: &[Vector2], curves: &[VertexCurve], elements: &[Al
             VertexCurve::BestFitArcTo { start, mid, end, spiral_out, spiral_in, curve_radius } => {
                 let positive = |v: f64| v.is_finite() && v > 0.0;
                 (c.valid() && j + 2 == vertices.len() - 1 && positive(spiral_out) && positive(spiral_in) && positive(curve_radius)).then_some(())?;
-                ((mid - start).cross(&(end - start)).abs() > 1e-9 * scale).then_some(())?;
+                leaves_chord(start, end, mid, scale).then_some(())?;
                 let i = (0..=j).rev().find(|i| !at(*i))?;
                 let (a, b) = (vertices[i], vertices[i + 1]);
                 let along = b - a;
@@ -1134,6 +1143,9 @@ fn write_curb_return(doc: &mut CadDocument, name: &str, solved: SolvedCurbReturn
 /// anchor identifier), in station order.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Timing {
+    /// The station the alignment starts at (an offset alignment's comes
+    /// from its block).
+    pub start: f64,
     pub equations: Vec<Equation>,
     pub speeds: Vec<(f64, f64, [u8; 16])>,
     /// Its superelevation curves (none: no superelevation block).
@@ -1698,20 +1710,18 @@ pub(super) fn write_alignment_of(doc: &mut CadDocument, common: EntityCommon, na
     if !(1..256).contains(&edge) {
         return Err(invalid("the alignment's edge id is out of range"));
     }
-    // The application's stored record keeps every element id inside a byte
-    // (every recorded alignment stays at or under 71; the writer's own
-    // app-verified ceiling is the 8-bit form, id 255). A chain whose ids
-    // leave that form is written as a record the application erases on
-    // load — the audit reports it as a null-or-erased reference, and a
-    // 256-id chain leaves the open itself stuck — so it is refused here
-    // instead (the Quantities-6 "Existing Road - Southeast" best-fit
-    // source walk, whose 746 stroked segments the application discarded).
-    if elements.iter().any(|e| !(1..=255).contains(&e.id)) {
-        return Err(invalid("the alignment's element ids must stay in 1..=255 (the application's stored record); a longer chain is a record the application erases"));
+    // Element ids and links are BL (#1417); ids that wrapped past the i16
+    // the element keeps are refused. (They were written as BS, whose
+    // 16-bit form for 256 and more misplaced every field after it: the
+    // records the application erased or would not open.)
+    if elements.iter().any(|e| e.id < 1) {
+        return Err(invalid("the alignment's element ids must stay in 1..=32767"));
     }
     let curves = elements.iter().filter(|e| !matches!(e.kind, AlignmentElementKind::FixedLine { .. })).count();
-    let first_id = elements.iter().map(|e| i32::from(e.id)).min().unwrap_or(1);
-    let start = offset.map_or(0.0, |o| o.range.0);
+    // The reference point is the start of the element that starts the
+    // alignment (no element before it).
+    let first_id = elements.iter().find(|e| e.previous == 0).or_else(|| elements.iter().min_by_key(|e| e.id)).map_or(1, |e| i32::from(e.id));
+    let start = offset.map_or(timing.start, |o| o.range.0);
     let mut speeds: Vec<(f64, f64, [u8; 16])> = offset.iter().map(|o| (o.range.0, o.speed, o.own)).collect();
     speeds.extend(timing.speeds.iter().copied());
     let equations = &timing.equations;
@@ -1812,9 +1822,9 @@ pub(super) fn write_alignment_of(doc: &mut CadDocument, common: EntityCommon, na
             };
             for e in elements {
                 let ids = |w: &mut DwgMergedWriter| {
-                    w.write_bit_short(e.id);
-                    w.write_bit_short(e.previous);
-                    w.write_bit_short(e.next);
+                    w.write_bit_long(i32::from(e.id));
+                    w.write_bit_long(i32::from(e.previous));
+                    w.write_bit_long(i32::from(e.next));
                 };
                 // A curve element's head: its design speed (the speed in
                 // effect at the element's end, present flag set; none as
@@ -2362,8 +2372,8 @@ pub fn set_alignment_elements(doc: &mut CadDocument, alignment: Handle, vertices
         return Err(invalid("a best-fit arc needs its regression record, which a rewrite cannot rebuild"));
     }
     let elements = elements(vertices, curves);
-    if elements.iter().any(|e| !(1..=255).contains(&e.id)) {
-        return Err(invalid("the alignment's element ids must stay in 1..=255 (the application's stored record); a longer chain is a record the application erases"));
+    if elements.iter().any(|e| e.id < 1) {
+        return Err(invalid("the alignment's element ids must stay in 1..=32767"));
     }
     let path = solve(vertices, curves, &elements).ok_or_else(|| invalid("a curve has no turn or is not positive, or the curves do not fit on the lines"))?;
     let (w, profiles) = rewritable(doc, alignment, |h| super::profile::identifier(doc, h)).ok_or_else(|| invalid("the alignment is not one this crate writes"))?;
@@ -2385,7 +2395,7 @@ pub fn set_alignment_elements(doc: &mut CadDocument, alignment: Handle, vertices
     let anchors = w
         .anchors
         .iter()
-        .map(|a| anchor_at(&elements, 0.0, a.kind, a.id, a.station).ok_or_else(|| invalid("a station tied to the alignment (a profile's start, a station equation, a design speed) is past its new end")))
+        .map(|a| anchor_at(&elements, w.timing.start, a.kind, a.id, a.station).ok_or_else(|| invalid("a station tied to the alignment (a profile's start, a station equation, a design speed) is past its new end")))
         .collect::<Result<Vec<_>, _>>()?;
     // The companion feature style: its node and its entry there.
     let companion = Handle::new(w.feature);
@@ -2609,7 +2619,7 @@ pub struct BestFitRegression {
 /// the replayed group the way it solves the drawing's own. The solve runs
 /// on the group's primitive fixed arc either way.
 pub fn add_alignment_with_best_fit_regression(doc: &mut CadDocument, name: &str, vertices: &[Vector2], curves: &[VertexCurve], regression: Option<&BestFitRegression>, layer: Option<&str>) -> Result<Handle, DxfError> {
-    add_alignment_of(doc, name, vertices, curves, AlignmentKind::Centerline, regression, None, layer)
+    add_alignment_of(doc, name, vertices, curves, AlignmentKind::Centerline, regression, None, layer, 0.0, VertexCurve::None)
 }
 
 /// The recorded elements with each best-fit group's fixed arc written as
@@ -2632,7 +2642,18 @@ fn with_record_regression(elements: &[AlignmentElement], regression: &BestFitReg
 /// [`add_alignment_with_curves`] of type `kind`: a utility alignment, or a
 /// rail alignment with a positive track gauge.
 pub fn add_alignment_of_kind(doc: &mut CadDocument, name: &str, vertices: &[Vector2], curves: &[VertexCurve], kind: AlignmentKind, layer: Option<&str>) -> Result<Handle, DxfError> {
-    add_alignment_of(doc, name, vertices, curves, kind, None, None, layer)
+    add_alignment_of(doc, name, vertices, curves, kind, None, None, layer, 0.0, VertexCurve::None)
+}
+
+/// [`add_alignment_with_curves`] stationed from `start_station`, with
+/// `first` at the first vertex: `VertexCurve::None`, or a
+/// `VertexCurve::FixedArc` from the first vertex through `mid` to the
+/// second one in place of the first line (the curve at the second vertex
+/// is then `None` or a fixed arc too: a curve fitted at a vertex needs a
+/// line before it). Alignments made of fixed arcs alone are written this
+/// way too.
+pub fn add_alignment_with_curves_at(doc: &mut CadDocument, name: &str, start_station: f64, vertices: &[Vector2], first: VertexCurve, curves: &[VertexCurve], layer: Option<&str>) -> Result<Handle, DxfError> {
+    add_alignment_of(doc, name, vertices, curves, AlignmentKind::Centerline, None, None, layer, start_station, first)
 }
 
 /// [`add_alignment_of_kind`] in the alignment style `style`, one of the
@@ -2641,11 +2662,14 @@ pub fn add_alignment_of_kind(doc: &mut CadDocument, name: &str, vertices: &[Vect
 /// [`civil_style_named`]: super::civil_style_named
 pub fn add_alignment_with_style(doc: &mut CadDocument, name: &str, vertices: &[Vector2], curves: &[VertexCurve], kind: AlignmentKind, style: Handle, layer: Option<&str>) -> Result<Handle, DxfError> {
     let style = super::style_choice::chosen(doc, super::CivilStyleKind::Alignment, style)?;
-    add_alignment_of(doc, name, vertices, curves, kind, None, Some(style), layer)
+    add_alignment_of(doc, name, vertices, curves, kind, None, Some(style), layer, 0.0, VertexCurve::None)
 }
 
 #[expect(clippy::too_many_arguments, reason = "the shared body of several public functions, which pass their arguments through")]
-fn add_alignment_of(doc: &mut CadDocument, name: &str, vertices: &[Vector2], curves: &[VertexCurve], kind: AlignmentKind, regression: Option<&BestFitRegression>, style: Option<u64>, layer: Option<&str>) -> Result<Handle, DxfError> {
+fn add_alignment_of(doc: &mut CadDocument, name: &str, vertices: &[Vector2], curves: &[VertexCurve], kind: AlignmentKind, regression: Option<&BestFitRegression>, style: Option<u64>, layer: Option<&str>, start: f64, first: VertexCurve) -> Result<Handle, DxfError> {
+    if !start.is_finite() {
+        return Err(invalid("an alignment needs a finite start station"));
+    }
     if matches!(kind, AlignmentKind::Rail { gauge } if !(gauge.is_finite() && gauge > 0.0)) {
         return Err(invalid("a rail alignment needs a positive track gauge"));
     }
@@ -2677,17 +2701,20 @@ fn add_alignment_of(doc: &mut CadDocument, name: &str, vertices: &[Vector2], cur
     if curves.len() + 2 != vertices.len() {
         return Err(invalid("an alignment needs one curve per inner vertex"));
     }
-    let elements = elements(vertices, curves);
-    // The application's stored record keeps element ids in a byte (the
-    // rebuilt carriers verify at most 128; the recorded corpus reaches
-    // 71). A chain beyond that form is a record the application erases on
-    // load — the audit reports it as a null-or-erased reference (the
-    // Quantities-6 "Existing Road - Southeast" best-fit source walk, 746
-    // stroked segments) — so it is refused before anything is written.
-    if elements.iter().any(|e| !(1..=255).contains(&e.id)) {
-        return Err(invalid("the alignment's element ids must stay in 1..=255 (the application's stored record); a longer chain is a record the application erases"));
+    let (elements, path) = match first {
+        VertexCurve::None => {
+            let elements = elements(vertices, curves);
+            let path = solve(vertices, curves, &elements).ok_or_else(|| invalid("a curve has no turn or is not positive, or the curves do not fit on the lines"))?;
+            (elements, path)
+        }
+        VertexCurve::FixedArc { mid } => leading_arc(vertices, mid, curves).ok_or_else(|| invalid("the first arc's middle point must leave its chord, the curve at the second vertex must be none or a fixed arc, and the rest must fit on the lines"))?,
+        _ => return Err(invalid("an alignment can start with a fixed arc only (a curve fitted at a vertex needs a line before it)")),
+    };
+    // Element ids are BL (see `write_alignment_of`); ids that wrapped past
+    // the i16 the element keeps are refused before anything is written.
+    if elements.iter().any(|e| e.id < 1) {
+        return Err(invalid("the alignment's element ids must stay in 1..=32767"));
     }
-    let path = solve(vertices, curves, &elements).ok_or_else(|| invalid("a curve has no turn or is not positive, or the curves do not fit on the lines"))?;
     let layer = layer.unwrap_or("0");
     let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
     if default_style(doc).is_none() || companion_node(doc).is_none() {
@@ -2713,7 +2740,44 @@ fn add_alignment_of(doc: &mut CadDocument, name: &str, vertices: &[Vector2], cur
     write_companion(doc, companion, node, tag, handle, &path, &label, false)?;
     add_node_child(doc, node, tag as i32, companion, &label)?;
     let recorded = regression.map(|r| with_record_regression(&elements, r)).unwrap_or_else(|| elements.clone());
-    write_alignment_of(doc, common, name, &recorded, style, companion.value(), 1, None, &[], &[], &[], &[], None, kind, &Timing::default())
+    write_alignment_of(doc, common, name, &recorded, style, companion.value(), 1, None, &[], &[], &[], &[], None, kind, &Timing { start, ..Timing::default() })
+}
+
+/// The elements and path of an alignment that starts with the fixed arc
+/// from the first vertex through `mid` to the second one: the arc, then
+/// the alignment through the other vertices (itself starting with a fixed
+/// arc when the curve at the second vertex is one). The arc takes the
+/// first curve id, in station order with the rest's curves.
+fn leading_arc(vertices: &[Vector2], mid: Vector2, curves: &[VertexCurve]) -> Option<(Vec<AlignmentElement>, Vec<PathPoint>)> {
+    let (a, b) = (*vertices.first()?, *vertices.get(1)?);
+    let scale = vertices.iter().map(|p| p.x.abs().max(p.y.abs())).fold(1.0, f64::max);
+    leaves_chord(a, b, mid, scale).then_some(())?;
+    let arc = AlignmentElementKind::FixedArc { start: a, mid, end: b };
+    let mut rest = match (vertices.len(), curves.first()) {
+        (2, _) => Vec::new(),
+        (_, Some(VertexCurve::FixedArc { mid })) => leading_arc(&vertices[1..], *mid, &curves[1..])?.0,
+        (_, Some(VertexCurve::None)) => {
+            let rest = elements(&vertices[1..], &curves[1..]);
+            solve(&vertices[1..], &curves[1..], &rest)?;
+            rest
+        }
+        _ => return None,
+    };
+    let lines = rest.iter().filter(|e| matches!(e.kind, AlignmentElementKind::FixedLine { .. })).count() as i16;
+    let bump = |id: i16| if id > lines { id + 1 } else { id };
+    for e in &mut rest {
+        (e.id, e.previous, e.next) = (bump(e.id), bump(e.previous), bump(e.next));
+    }
+    let id = lines + 1;
+    let next = rest.iter_mut().find(|e| e.previous == 0).map_or(0, |e| {
+        e.previous = id;
+        e.id
+    });
+    rest.push(AlignmentElement { id, previous: 0, next, kind: arc });
+    rest.sort_by_key(|e| e.id);
+    let mut path = path_of(&rest);
+    path.push((*vertices.last()?, None));
+    Some((rest, path))
 }
 
 /// One widening of an offset alignment: from the parent's station `start`
@@ -3197,8 +3261,9 @@ pub fn add_alignment_station_equation(doc: &mut CadDocument, alignment: Handle, 
 
 /// Adds station equations `(raw station, station ahead, increasing)` to
 /// `alignment`, after the ones it has: each ties to an anchor at its raw
-/// station and keeps the station back the equations before it give. The
-/// alignment must be one this crate writes.
+/// station and keeps the station back the equations before it give. Raw
+/// stations count from the alignment's start station, as the application
+/// stores them. The alignment must be one this crate writes.
 pub fn add_station_equations(doc: &mut CadDocument, alignment: Handle, equations: &[(f64, f64, bool)]) -> Result<(), DxfError> {
     if equations.iter().any(|(r, a, _)| !r.is_finite() || !a.is_finite()) || equations.windows(2).any(|w| w[1].0 <= w[0].0) {
         return Err(invalid("station equations need finite stations in increasing order"));
@@ -3216,7 +3281,9 @@ fn add_timing(doc: &mut CadDocument, alignment: Handle, items: Vec<(f64, Option<
     let (written, profiles) = rewritable(doc, alignment, |h| super::profile::identifier(doc, h)).ok_or_else(|| invalid("the alignment is not one this crate writes"))?;
     let seed = written.common.handle.value() ^ (written.anchors.len() as u64) << 20;
     let mut extra = Vec::new();
-    let mut timing = Timing::default();
+    // Raw stations count from the alignment's start station (#1452).
+    let start = written.offset.as_ref().map_or(written.timing.start, |o| o.range.0);
+    let mut timing = Timing { start: written.timing.start, ..Timing::default() };
     let mut equations: Vec<crate::classes::civil::StationEquation> = written.timing.equations.iter().map(|e| crate::classes::civil::StationEquation { raw: e.0, back: e.2, ahead: e.3, increasing: e.4 }).collect();
     // The alignment's station range: an equation at either end is refused
     // (the anchor's element placement and the display station it would
@@ -3225,11 +3292,11 @@ fn add_timing(doc: &mut CadDocument, alignment: Handle, items: Vec<(f64, Option<
     for (i, (station, speed, equation)) in items.into_iter().enumerate() {
         let id = super::profile::new_identifier(seed ^ i as u64);
         let kind = if equation.is_some() { EQUATION_ANCHOR } else { SPEED_ANCHOR };
-        extra.push(anchor_at(&written.elements, 0.0, kind, id, station).ok_or_else(|| invalid("a station is not on the alignment"))?);
+        extra.push(anchor_at(&written.elements, start, kind, id, station).ok_or_else(|| invalid("a station is not on the alignment"))?);
         match (speed, equation) {
             (Some(v), _) => timing.speeds.push((station, v, id)),
             (_, Some((ahead, increasing))) => {
-                if station <= 0.0 || station >= total {
+                if station <= start || station >= start + total {
                     return Err(invalid("a station equation needs a raw station inside the alignment's stations, not at an end"));
                 }
                 if equations.iter().any(|e| e.raw == station) {
@@ -3272,9 +3339,10 @@ pub(super) const LOCK_ANCHOR: i32 = 582;
 /// by the given identifiers. The alignment must be one this crate writes.
 pub(super) fn add_anchors(doc: &mut CadDocument, alignment: Handle, kind: i32, anchors: &[([u8; 16], f64)]) -> Result<(), DxfError> {
     let (written, profiles) = rewritable(doc, alignment, |h| super::profile::identifier(doc, h)).ok_or_else(|| invalid("the alignment is not one this crate writes"))?;
+    let start = written.offset.as_ref().map_or(written.timing.start, |o| o.range.0);
     let extra = anchors
         .iter()
-        .map(|(id, station)| anchor_at(&written.elements, 0.0, kind, *id, *station).ok_or_else(|| invalid("a station is not on the alignment")))
+        .map(|(id, station)| anchor_at(&written.elements, start, kind, *id, *station).ok_or_else(|| invalid("a station is not on the alignment")))
         .collect::<Result<Vec<_>, _>>()?;
     let groups = written.groups.clone();
     rewrite_adding(doc, alignment, written, &profiles, &profiles, None, &groups, &extra, &Timing::default())
@@ -3368,8 +3436,9 @@ pub(super) fn rewritable(doc: &CadDocument, alignment: Handle, profile_id: impl 
     let keys_superelevation = if has_superelevation_key {
         keys.clone()
     } else {
-        let count = u8::from_str_radix(&keys[..8], 2).ok()?.checked_add(1)?;
-        format!("{count:08b}{}{}{}", &keys[8..], bl_bits(KEY_SUPERELEVATION), bl_bits(2))
+        let (count, rest) = keys.split_at_checked(8)?;
+        let count = u8::from_str_radix(count, 2).ok()?.checked_add(1)?;
+        format!("{count:08b}{rest}{}{}", bl_bits(KEY_SUPERELEVATION), bl_bits(2))
     };
     b.skip(10 + 115 + 8)?;
     let high = b.bits_value(8)?;
@@ -3385,6 +3454,7 @@ pub(super) fn rewritable(doc: &CadDocument, alignment: Handle, profile_id: impl 
     };
     let (equations, speeds) = a.alignment_timing_with_ids()?;
     let timing = Timing {
+        start: a.alignment_start_station()?,
         equations: equations.iter().map(|(e, id)| (e.raw, *id, e.back, e.ahead, e.increasing)).collect(),
         // An offset alignment's own speed is written from its block.
         speeds: speeds.iter().filter(|(_, id)| offset.as_ref().is_none_or(|o| *id != o.own)).map(|(s, id)| (s.station, s.speed, *id)).collect(),
@@ -3545,7 +3615,7 @@ fn rewrite_with_timing(doc: &mut CadDocument, alignment: Handle, w: Written, bef
     // profile sampled from a surface has none: a zero identifier).
     let mut anchors = w.anchors.clone();
     anchors.extend_from_slice(extra);
-    let start = w.offset.as_ref().map_or(0.0, |o| o.range.0);
+    let start = w.offset.as_ref().map_or(w.timing.start, |o| o.range.0);
     for p in profiles.iter().filter(|p| p.id != [0; 16] && w.anchors.iter().all(|a| a.id != p.id)) {
         anchors.push(anchor_at(&w.elements, start, PROFILE_ANCHOR, p.id, start).ok_or_else(|| invalid("the alignment's start cannot be placed"))?);
     }
@@ -3836,6 +3906,53 @@ mod tests {
         let mut kinds: Vec<i32> = r.alignment_anchors().unwrap().iter().map(|a| a.kind).collect();
         kinds.sort();
         assert_eq!(kinds, [2, 2, 3, 3, 3]);
+    }
+
+    #[test]
+    fn station_equations_count_from_the_start_station() {
+        // #1452: an alignment stationed from 1234.5 takes an equation 100
+        // along at raw station 1334.5, and keeps its start station.
+        let mut doc = drawing();
+        let v = [Vector2::new(0.0, 0.0), Vector2::new(150.0, 0.0)];
+        let a = add_alignment_with_curves_at(&mut doc, "A", 1234.5, &v, VertexCurve::None, &[], None).unwrap();
+        assert!(add_station_equations(&mut doc, a, &[(100.0, 2000.0, true)]).is_err());
+        add_station_equations(&mut doc, a, &[(1334.5, 2000.0, true)]).unwrap();
+        add_design_speeds(&mut doc, a, &[(1300.0, 40.0)]).unwrap();
+        let path = std::env::temp_dir().join(format!("civil-alignment-start-timing-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let Some(crate::entities::EntityType::Extended(x)) = back.get_entity(a) else { panic!() };
+        let crate::entities::ExtendedEntityData::Arch(r) = &x.data else { panic!() };
+        assert_eq!(r.alignment_start_station(), Some(1234.5));
+        let equations = r.alignment_station_equations();
+        assert_eq!((equations.len(), equations[0].raw, equations[0].back), (1, 1334.5, 1334.5));
+        let anchor = r.alignment_anchors().unwrap().into_iter().find(|a| a.kind == EQUATION_ANCHOR).unwrap();
+        assert!((anchor.along - 100.0).abs() < 1e-9 && (anchor.point.x - 100.0).abs() < 1e-9, "{anchor:?}");
+        assert_eq!(r.alignment_design_speeds()[0].station, 1300.0);
+    }
+
+    #[test]
+    fn a_short_fixed_arc_is_written_far_from_the_origin() {
+        // #1451: 0.18 m of arc on R 74 m between two lines, at projected
+        // coordinates and near the origin.
+        let (radius, length) = (74.0f64, 0.18f64);
+        let (sweep, centre) = (length / radius, Vector2::new(12.6, radius));
+        let on_arc = |t: f64| Vector2::new(centre.x + radius * t.sin(), centre.y - radius * t.cos());
+        let (end, mid) = (on_arc(sweep), on_arc(sweep / 2.0));
+        let tangent = Vector2::new(sweep.cos(), sweep.sin());
+        let shape = [Vector2::new(0.0, 0.0), Vector2::new(12.6, 0.0), end, end + tangent * 12.0];
+        for origin in [Vector2::new(500_000.0, 300_000.0), Vector2::new(1000.0, 1000.0)] {
+            let vertices: Vec<Vector2> = shape.iter().map(|p| *p + origin).collect();
+            let mut doc = drawing();
+            add_alignment_with_curves(&mut doc, "A", &vertices, &[VertexCurve::FixedArc { mid: mid + origin }, VertexCurve::None], None).unwrap();
+        }
+        // A middle point on the chord is still refused there.
+        let origin = Vector2::new(500_000.0, 300_000.0);
+        let vertices: Vec<Vector2> = shape.iter().map(|p| *p + origin).collect();
+        let on_chord = (vertices[1] + vertices[2]) * 0.5;
+        let mut doc = drawing();
+        add_alignment_with_curves(&mut doc, "A", &vertices, &[VertexCurve::FixedArc { mid: on_chord }, VertexCurve::None], None).unwrap_err();
     }
 
     #[test]
@@ -4197,33 +4314,69 @@ mod tests {
     }
 
     #[test]
-    fn an_element_chain_beyond_the_applications_byte_ids_is_refused() {
-        // The application's stored record keeps element ids in a byte: a
-        // rebuilt alignment whose chain leaves that form comes back as a
-        // record the application erases on load (the Quantities-6
-        // "Existing Road - Southeast" best-fit source walk — 746 stroked
-        // segments written, the application's own census kept 5 of 6 and
-        // the audit reported 1 nullOrErasedReference; a 256-id chain even
-        // left the open stuck). The writer refuses such a chain instead
-        // of writing a record the application discards; the app-verified
-        // ceiling is the 8-bit id form (the rebuilt carriers stay at or
-        // under 128 ids, the recorded corpus at 71).
+    fn an_alignment_from_a_start_station_and_a_leading_arc_round_trips() {
+        // #1420: a start station other than 0, a fixed arc as the first
+        // element, and an alignment of one fixed arc.
+        let back = |doc: &CadDocument| {
+            let path = std::env::temp_dir().join(format!("civil-alignment-at-{}-{}.dwg", std::process::id(), doc.entities().count()));
+            DwgWriter::write_to_file(&path, doc).unwrap();
+            let back = DwgReader::from_file(&path).unwrap().read().unwrap();
+            std::fs::remove_file(&path).unwrap();
+            back
+        };
+        let arch = |doc: &CadDocument, handle: Handle| match doc.get_entity(handle) {
+            Some(crate::entities::EntityType::Extended(x)) => match &x.data {
+                crate::entities::ExtendedEntityData::Arch(a) => a.clone(),
+                _ => panic!(),
+            },
+            _ => panic!(),
+        };
+        let v = |x: f64, y: f64| Vector2::new(x, y);
+        let vertices = [v(0.0, 0.0), v(100.0, 0.0), v(200.0, 50.0), v(300.0, 50.0)];
+        let mut doc = drawing();
+        let road = add_alignment_with_curves_at(&mut doc, "R1", 1234.5, &vertices, VertexCurve::FixedArc { mid: v(50.0, -10.0) }, &[VertexCurve::None, VertexCurve::Arc(80.0)], None).unwrap();
+        let single = add_alignment_with_curves_at(&mut doc, "R2", 10.0, &[v(0.0, 100.0), v(100.0, 100.0)], VertexCurve::FixedArc { mid: v(50.0, 120.0) }, &[], None).unwrap();
+        let back = back(&doc);
+        let a = arch(&back, road);
+        assert_eq!(a.alignment_start_station(), Some(1234.5));
+        let elements = a.alignment_elements().unwrap();
+        let first = elements.iter().find(|e| e.previous == 0).unwrap();
+        assert!(matches!(first.kind, AlignmentElementKind::FixedArc { start, end, .. } if start == vertices[0] && end == vertices[1]));
+        assert_eq!(a.alignment_reference().map(|r| r.element), Some(i32::from(first.id)));
+        let run = a.alignment_polylines().concat();
+        assert!(run.first().unwrap().distance(&vertices[0]) < 1e-9 && run.last().unwrap().distance(&vertices[3]) < 1e-9);
+        let a = arch(&back, single);
+        assert_eq!(a.alignment_start_station(), Some(10.0));
+        assert_eq!(a.alignment_elements().unwrap().len(), 1);
+        // A curve fitted at the second vertex needs a line before it.
+        let mut doc = drawing();
+        add_alignment_with_curves_at(
+            &mut doc,
+            "R3",
+            0.0,
+            &vertices,
+            VertexCurve::FixedArc { mid: v(50.0, -10.0) },
+            &[VertexCurve::Arc(30.0), VertexCurve::None],
+            None,
+        )
+        .unwrap_err();
+    }
+
+    #[test]
+    fn an_element_chain_past_255_ids_round_trips() {
+        // Element ids and links are BL: from 256 they take the 32-bit
+        // form, as the application writes them (#1417). The BS the writer
+        // used before misplaced every field after an id of 256.
         let zigzag = |n: usize| -> (Vec<Vector2>, Vec<VertexCurve>) {
             let vertices: Vec<Vector2> = (0..n).map(|i| Vector2::new(i as f64 * 10.0, if i % 2 == 0 { 0.0 } else { 1.0 })).collect();
             let curves = vec![VertexCurve::None; n - 2];
             (vertices, curves)
         };
-        // 257 vertices = 256 segments = ids 1..=256: refused.
-        let (vertices, curves) = zigzag(257);
-        let mut doc = drawing();
-        let error = add_alignment_with_curves(&mut doc, "AL1", &vertices, &curves, None).unwrap_err();
-        assert!(error.to_string().contains("1..=255"), "{error}");
-        // 256 vertices = 255 segments = ids 1..=255: the byte's ceiling
-        // stands and round trips.
-        let (vertices, curves) = zigzag(256);
+        // 301 vertices = 300 segments = ids 1..=300.
+        let (vertices, curves) = zigzag(301);
         let mut doc = drawing();
         let handle = add_alignment_with_curves(&mut doc, "AL1", &vertices, &curves, None).unwrap();
-        let path = std::env::temp_dir().join(format!("civil-alignment-byte-ids-{}.dwg", std::process::id()));
+        let path = std::env::temp_dir().join(format!("civil-alignment-long-ids-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
         std::fs::remove_file(&path).unwrap();
@@ -4235,8 +4388,8 @@ mod tests {
             _ => panic!(),
         };
         let elements = a.alignment_elements().unwrap();
-        assert_eq!(elements.len(), 255);
-        assert_eq!(elements.iter().map(|e| e.id).max(), Some(255));
+        assert_eq!(elements.len(), 300);
+        assert_eq!(elements.iter().map(|e| e.id).max(), Some(300));
         assert_eq!(elements.iter().map(|e| e.id).min(), Some(1));
     }
 }
