@@ -244,6 +244,7 @@ fn dimension_mtext(
 // Per-entity explode functions
 // ============================================================================
 
+mod dimension_block;
 mod dimensions;
 mod hatch;
 mod leaders;
@@ -254,6 +255,7 @@ mod text;
 
 #[cfg(feature = "render")]
 pub(crate) use dimensions::explode_dimension_measured;
+pub(crate) use dimension_block::{dimension_block_entities, DimensionArrow};
 pub(crate) use dimensions::explode_dimension_with_style;
 pub(crate) use leaders::{leader_common, leader_line_path, line_arrowhead_handle, line_arrowhead_size};
 use dimensions::*;
