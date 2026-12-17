@@ -1439,6 +1439,29 @@ impl AssocDimensionReference {
     }
 }
 
+/// The object snaps a dimension's point can follow, with the osnap type an
+/// `AcDbOsnapPointRef` stores for each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DimensionOsnap {
+    /// A line's start: osnap type 13, parameter 0.
+    Start,
+    /// A line's end: osnap type 1, parameter 1.
+    End,
+    /// An arc's or circle's centre: osnap type 3.
+    Center,
+}
+
+impl DimensionOsnap {
+    /// The osnap type stored for this snap.
+    pub fn osnap_type(self) -> u8 {
+        match self {
+            Self::Start => 13,
+            Self::End => 1,
+            Self::Center => 3,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AssocDimensionAssociation {
