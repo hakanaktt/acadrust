@@ -256,6 +256,10 @@ const LEADER_LINEWEIGHT: u32 = 0x2000_0000;
 const LEADER_ATTACHMENT: u32 = 0x2;
 const READABLE_BIAS: u32 = 0x8;
 const FLIP_ANCHORS: u32 = 0x10;
+/// Set on each label style a band style's duplicate copies (measured on
+/// the #1480 captures, Civil 3D 2026: every copy has it, also where the
+/// source has not).
+const BAND_COPY: u32 = 0x20;
 // Mask C bits (a collector's dragged state).
 const STACKED: u32 = 0x1;
 const D_TEXT_HEIGHT: u32 = 0x2;
@@ -882,6 +886,11 @@ impl LabelFields {
     /// (1, 2, ...; LC00 to LC05: a component added or removed changes only
     /// their count), so the first one is repeated (a constant one when there
     /// is none).
+    /// Marks a label style as a band style duplicate's copy ([`BAND_COPY`]).
+    pub(super) fn set_band_copy(&mut self) {
+        self.set_mask("mask_b", BAND_COPY, true);
+    }
+
     pub(super) fn set_entries(&mut self, n: usize) {
         let Some(at) = self.0.iter().position(|f| f.name == "entries") else { return };
         let old = self.0[at + 1..].iter().take_while(|f| f.name == "entry").count();

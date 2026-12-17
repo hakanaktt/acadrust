@@ -180,6 +180,12 @@ fn head(doc: &CadDocument, h: Handle, class: usize) -> Option<(u32, String)> {
 /// adds them (LC01 to LC03). Each setting `None` takes the label style
 /// defaults' value.
 pub fn add_label_style(doc: &mut CadDocument, source: Handle, name: &str, edit: impl FnOnce(&mut LabelStyle)) -> Result<Handle, DxfError> {
+    copy_label_style(doc, source, name, false, edit)
+}
+
+/// [`add_label_style`]; `band_copy` for a copy a band style's duplicate
+/// uses, which Civil 3D marks (see `BAND_COPY`).
+pub(super) fn copy_label_style(doc: &mut CadDocument, source: Handle, name: &str, band_copy: bool, edit: impl FnOnce(&mut LabelStyle)) -> Result<Handle, DxfError> {
     if name.trim().is_empty() {
         return Err(invalid("a label style needs a name"));
     }
@@ -298,6 +304,9 @@ pub fn add_label_style(doc: &mut CadDocument, source: Handle, name: &str, edit: 
     let handle = doc.allocate_handle();
     let new_comps: Vec<Handle> = plan.iter().map(|_| doc.allocate_handle()).collect();
     fields.set_entries(new_comps.len());
+    if band_copy {
+        fields.set_band_copy();
+    }
     let base = crate::classes::civil::label_style::BASE_REFS;
     let mut values: Vec<u64> = typed[own..own + base].iter().map(|r| r.0).collect();
     fields.set_settings(&style.settings, &mut values);
