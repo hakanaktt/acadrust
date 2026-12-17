@@ -508,3 +508,42 @@ fn text_matching_the_layout_stays_level_in_a_twisted_viewport() {
     let (low, high) = extent(&scene, turned);
     assert!(high.y - low.y > 4.0, "turned with the view: {low:?} {high:?}");
 }
+
+#[test]
+fn a_leaders_dimscale_override_does_not_size_its_arrow() {
+    let mut sheet = sheet();
+    annotative_dim_style(&mut sheet.doc);
+    let s500 = sheet.s500;
+    let path = vec![Vector3::new(100.0, 100.0, 0.0), Vector3::new(150.0, 100.0, 0.0)];
+    let mut leader = Leader::new();
+    leader.vertices = path.clone();
+    leader.dimension_style = "ANNO".to_string();
+    leader.arrow_enabled = true;
+    leader.hookline_enabled = false;
+    leader.arrow_size = 4.0;
+    // As an editor stores them: the arrow as a paper size, and a DIMSCALE of 1.
+    let mut record = crate::xdata::ExtendedDataRecord::new("ACAD");
+    for value in [
+        crate::xdata::XDataValue::String("DSTYLE".to_string()),
+        crate::xdata::XDataValue::ControlString("{".to_string()),
+        crate::xdata::XDataValue::Integer16(41),
+        crate::xdata::XDataValue::Real(4.0),
+        crate::xdata::XDataValue::Integer16(40),
+        crate::xdata::XDataValue::Real(1.0),
+        crate::xdata::XDataValue::ControlString("}".to_string()),
+    ] {
+        record.add_value(value);
+    }
+    leader.common.extended_data.add_record(record);
+    let context = ObjectContextKind::Leader(LeaderContext {
+        points: path,
+        x_direction: Vector3::UNIT_X,
+        annotation_enabled: true,
+        insertion_offset: Vector3::ZERO,
+        endpoint_projection: Vector3::ZERO,
+    });
+    let owner = sheet.annotative(EntityType::Leader(leader), vec![(s500, context)]);
+    let (low, high) = extent(&sheet.show_at(s500), owner);
+    let height = high.y - low.y;
+    assert!(height > 0.5 && height < 0.9, "arrow 4 x 0.5: {low:?} {high:?}");
+}
