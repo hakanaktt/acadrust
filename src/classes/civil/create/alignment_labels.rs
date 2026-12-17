@@ -69,6 +69,12 @@ pub enum AlignmentLabelGroupKind {
     /// and class run given raw) — the ln6 oracle, whose stage carries
     /// the drag of sub-entity 0 the update does not serve.
     VerticalGeomPoint,
+    /// Cant labels (`AECC_ALIGNMENT_CANT_LABEL_GROUP`). Same created
+    /// form as [`Self::StaEqu`]: EMPTY, the class run given raw. No
+    /// update is recorded for the kind (the ln8 oracle's application
+    /// restyle threw), so [`set_alignment_label_group`] refuses it by
+    /// name.
+    Cant,
 }
 
 impl AlignmentLabelGroupKind {
@@ -82,6 +88,7 @@ impl AlignmentLabelGroupKind {
             Self::DesignSpeed => "AECC_ALIGNMENT_DESIGNSPEED_LABEL_GROUP",
             Self::SuperElevation => "AECC_ALIGNMENT_SUPERELEVATION_LABEL_GROUP",
             Self::VerticalGeomPoint => "AECC_ALIGNMENT_VAGEOMPOINT_LABELING",
+            Self::Cant => "AECC_ALIGNMENT_CANT_LABEL_GROUP",
         }
     }
 
@@ -97,6 +104,7 @@ impl AlignmentLabelGroupKind {
             Self::DesignSpeed => "AeccImpAlignmentDesignSpeedLabeling",
             Self::SuperElevation => "AeccImpAlignmentSuperelevationLabeling",
             Self::VerticalGeomPoint => "AeccImpAlignmentVAGeomPointLabeling",
+            Self::Cant => "AeccImpAlignmentCantLabeling",
         }
     }
 
@@ -111,6 +119,7 @@ impl AlignmentLabelGroupKind {
             Self::DesignSpeed => 0x0F00_B405,
             Self::SuperElevation => 0x0F00_B40B,
             Self::VerticalGeomPoint => 0x0F00_B600,
+            Self::Cant => 0x0F00_B602,
         }
     }
 
@@ -123,7 +132,7 @@ impl AlignmentLabelGroupKind {
         match self {
             Self::Station | Self::MinorStation => 0x1000,
             Self::GeomPoint => 0x1003,
-            Self::StaEqu | Self::DesignSpeed | Self::SuperElevation | Self::VerticalGeomPoint => 0,
+            Self::StaEqu | Self::DesignSpeed | Self::SuperElevation | Self::VerticalGeomPoint | Self::Cant => 0,
         }
     }
 
@@ -138,7 +147,7 @@ impl AlignmentLabelGroupKind {
             Self::GeomPoint => &[0x0100_D068, 0x0100_D61E, 0x0100_D621, 0x0200_D61D],
             // No recorded label form (see `label_flag`): the guards
             // above refuse labels for the kind before this is reached.
-            Self::StaEqu | Self::DesignSpeed | Self::SuperElevation | Self::VerticalGeomPoint => &[],
+            Self::StaEqu | Self::DesignSpeed | Self::SuperElevation | Self::VerticalGeomPoint | Self::Cant => &[],
         }
     }
 }
@@ -341,6 +350,7 @@ pub fn add_alignment_label_group(
     if matches!(
         group.kind,
         AlignmentLabelGroupKind::StaEqu | AlignmentLabelGroupKind::DesignSpeed | AlignmentLabelGroupKind::SuperElevation
+            | AlignmentLabelGroupKind::Cant
     ) {
         return Err(invalid(
             "this label group kind's class run is not mapped — give the class run raw (add_alignment_label_group_with_raw_run)",
@@ -497,6 +507,7 @@ fn add_label_group(
             && matches!(
                 group.kind,
                 AlignmentLabelGroupKind::StaEqu | AlignmentLabelGroupKind::DesignSpeed | AlignmentLabelGroupKind::SuperElevation
+                    | AlignmentLabelGroupKind::Cant
             ) =>
         {
             return Err(invalid("this label group kind has no recorded label form"));
@@ -1169,6 +1180,9 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
             }
             "AECC_ALIGNMENT_SUPERELEVATION_LABEL_GROUP" => AlignmentLabelGroupKind::SuperElevation,
             "AECC_ALIGNMENT_VAGEOMPOINT_LABELING" => AlignmentLabelGroupKind::VerticalGeomPoint,
+            "AECC_ALIGNMENT_CANT_LABEL_GROUP" => {
+                return Err(invalid("the cant label group takes no update"))
+            }
             _ => return Err(invalid("the record is not an alignment label group")),
         };
         if update.kind != kind {

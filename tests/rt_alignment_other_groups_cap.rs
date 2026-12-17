@@ -30,8 +30,8 @@
 
 use acadrust::classes::civil::create::{
     add_alignment_label_group, add_alignment_label_group_with_raw_run, add_alignment_label_group_with_record,
-    remove_alignment_label_group, set_alignment_label_group, AlignmentLabelGroup, AlignmentLabelGroupKind,
-    AlignmentLabelGroupUpdate, AlignmentUpdateLabel, LabelKeyValue,
+    remove_alignment_label_group, set_alignment_label_group, AlignmentGroupLabel, AlignmentLabelGroup,
+    AlignmentLabelGroupKind, AlignmentLabelGroupUpdate, AlignmentUpdateLabel, LabelKeyValue,
 };
 use acadrust::classes::civil::{KeyValue, LabelGroupLabel, LabelGroupRecord};
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -1525,17 +1525,17 @@ fn ln6_the_crate_restyles_the_group_the_application_way() {
     );
     // The record through the reader: P1's own — the restyle serves the
     // style slot alone; the drag is the application's, named above.
-    let (rec_c, sc, ec_end) = rc
+    let (rec_c, sc, _ec_end) = rc
         .label_group_record_at()
         .unwrap_or_else(|| panic!("0xCF88: the crate's record does not decode"));
-    let (rec_1, s1, _) = ra1
+    let (rec_1, _s1, _) = ra1
         .label_group_record_at()
         .unwrap_or_else(|| panic!("0xCF88: P1's record does not decode"));
     let (_, s2, _) = ra2
         .label_group_record_at()
         .unwrap_or_else(|| panic!("0xCF88: P2's record does not decode"));
     assert_eq!(rec_c, rec_1, "ln6: the crate's record is not P1's own (the drag must not be served)");
-    let (raw_c, raw_1, raw_2) = (
+    let (raw_c, _raw_1, raw_2) = (
         rc.raw_dwg_data.clone().unwrap_or_default(),
         ra1.raw_dwg_data.clone().unwrap_or_default(),
         ra2.raw_dwg_data.clone().unwrap_or_default(),
@@ -1551,4 +1551,150 @@ fn ln6_the_crate_restyles_the_group_the_application_way() {
     assert_eq!(ra2.typed_handles()[283], (0xC1BF, 5), "ln6: P2's anchor pair's alignment pointer");
     assert_eq!(ra2.typed_handles()[284], (0xC1C0, 4), "ln6: P2's anchor pair's profile pointer");
     assert_eq!(rc.typed_handles().len(), 283, "ln6: the crate's reference count (P1's own)");
+}
+
+/// The crate creates the cant label group the application's way: from
+/// `LN_ln8_0.dwg` the create of the application's `202C332` (alignment
+/// `2029C80`, style `202B688`, layer 0) in the application's own
+/// recorded form — no labels, the one bare label-set key `0x0F00B602`,
+/// words `(69, 1)`, the four settings doubles `0/0/0.025/0.05` (stagger
+/// 0), the class run the record's own 255 raw bits and strings[0]
+/// `AeccImpAlignmentCantLabeling` with three empty strings — the ln3
+/// station-equation create's own shape, one class over. The raw bytes:
+/// the label-group record range bit-identical; the envelope difference
+/// NAMED with offset and class — the application's created record
+/// carries the enabler protocol block (the UTF-16 string
+/// `AeccDbAlignmentCantLabeling (AeccLand130)` at bytes 122..206, two
+/// bytes on from the other kinds') that the crate's writer does not
+/// reproduce, so the crate's envelope is its own 186-byte form (class
+/// AECC_ALIGNMENT_CANT_LABEL_GROUP). The mapped create refuses the kind
+/// by name; the kind refuses labels; and no update is recorded for the
+/// kind — the ln8 application stage's restyle threw — so
+/// `set_alignment_label_group` refuses it by name (asserted here on
+/// the record given raw).
+#[test]
+fn ln8_the_crate_creates_the_group_the_application_way() {
+    let Some(dir) = cap_dir() else { return };
+    check_manifest(&dir);
+    let p0 = open_stage(&dir, "LN_ln8_0.dwg");
+    let p1 = open_stage(&dir, "LN_ln8_1.dwg");
+    let record = record_at(&p1, 0x202C332).unwrap_or_else(|| panic!("0x202C332: the application's record does not decode"));
+    assert_eq!(record.residual_bits, 255, "ln8: the application's class run's bit count");
+    assert_eq!(record.labels.len(), 0, "ln8: the created group holds labels");
+    let group = AlignmentLabelGroup {
+        kind: AlignmentLabelGroupKind::Cant,
+        labels: Vec::new(),
+        words: (69, 1),
+        doubles: [0.0, 0.0, 0.0, 0.025, 0.05],
+        range: (0, 0.0, 0.0),
+        increment: None,
+        point_kinds: Vec::new(),
+        guid: [0; 16],
+    };
+
+    // The refusals: the mapped create does not serve the cant kind —
+    // its class run is not mapped, by name; the kind refuses labels;
+    // and it takes no update.
+    let mut refused = open_stage(&dir, "LN_ln8_0.dwg");
+    let err = add_alignment_label_group(&mut refused, Handle::new(0x2029C80), Handle::new(0x202B688), Some("0"), &group)
+        .err()
+        .unwrap_or_else(|| panic!("ln8: the mapped create ACCEPTED the cant kind"));
+    assert!(
+        format!("{err}").contains("class run is not mapped"),
+        "ln8: the refusal is not the named one: {err}"
+    );
+    let err = add_alignment_label_group_with_raw_run(
+        &mut refused,
+        Handle::new(0x2029C80),
+        Handle::new(0x202B688),
+        Some("0"),
+        &AlignmentLabelGroup { labels: vec![AlignmentGroupLabel::default()], ..group.clone() },
+        &record.residual,
+        record.residual_bits,
+    )
+    .err()
+    .unwrap_or_else(|| panic!("ln8: the raw-run create ACCEPTED labels for the cant kind"));
+    assert!(
+        format!("{err}").contains("no recorded label form"),
+        "ln8: the labels refusal is not the named one: {err}"
+    );
+    let mut refused2 = open_stage(&dir, "LN_ln8_1.dwg");
+    let err = set_alignment_label_group(
+        &mut refused2,
+        Handle::new(0x202C332),
+        &AlignmentLabelGroupUpdate {
+            kind: AlignmentLabelGroupKind::Cant,
+            labels: Vec::new(),
+            words: (69, 1),
+            doubles: [0.0; 5],
+            range: (0, 0.0, 0.0),
+            increment: None,
+            point_kinds: Vec::new(),
+            style: Some(Handle::new(0x202B688)),
+            raw_run: Some((record.residual.clone(), record.residual_bits)),
+        },
+    )
+    .err()
+    .unwrap_or_else(|| panic!("ln8: the update ACCEPTED the cant kind"));
+    assert!(
+        format!("{err}").contains("takes no update"),
+        "ln8: the update refusal is not the named one: {err}"
+    );
+
+    // The create, the class run given raw, on the application's own
+    // layer (the app record's layer, a named one — not 0).
+    let layer = layer_of(&p1, 0x202C332);
+    let mut doc = open_stage(&dir, "LN_ln8_0.dwg");
+    let h = add_alignment_label_group_with_raw_run(
+        &mut doc,
+        Handle::new(0x2029C80),
+        Handle::new(0x202B688),
+        Some(layer.as_str()),
+        &group,
+        &record.residual,
+        record.residual_bits,
+    )
+    .unwrap_or_else(|e| panic!("ln8: the cant create refused: {e}"));
+    let c = save_and_reopen(&doc, "aog_ln8_create");
+
+    // Rule 1 and the pair rules (the created counterpart paired).
+    assert_stage_pair(&c, &p1, &p0, &[(0x202C332, h.value())], &[], "the ln8 cant create");
+
+    // The raw bytes: the record range bit-identical, the envelope
+    // difference named (see the test's doc).
+    let (ea, ec) = (
+        arch(&p1, 0x202C332).unwrap_or_else(|| panic!("0x202C332: absent from P1")),
+        arch(&c, h.value()).unwrap_or_else(|| panic!("{:x}: absent from the crate's file", h.value())),
+    );
+    assert_eq!(
+        ec.decode().strings.first().map(String::as_str),
+        Some("AeccImpAlignmentCantLabeling"),
+        "ln8: the class text is not the implementation class's name"
+    );
+    let (ra, rc) = (
+        ea.raw_dwg_data.clone().unwrap_or_default(),
+        ec.raw_dwg_data.clone().unwrap_or_default(),
+    );
+    let (rec_a, sa, ea_end) =
+        ea.label_group_record_at().unwrap_or_else(|| panic!("ln8: the application's record does not decode"));
+    let (rec_c, sc, ec_end) =
+        ec.label_group_record_at().unwrap_or_else(|| panic!("ln8: the crate's record does not decode"));
+    assert_eq!(rec_a, rec_c, "ln8: the record range's typed form differs");
+    assert_eq!(
+        bits_in(&ra, sa, ea_end),
+        bits_in(&rc, sc, ec_end),
+        "ln8: the label-group record range is not bit-identical"
+    );
+    let needle: Vec<u8> = "AeccDbAlignmentCantLabeling (AeccLand130)"
+        .encode_utf16()
+        .flat_map(|u| u.to_le_bytes())
+        .collect();
+    let at = ra.windows(needle.len()).position(|w| w == needle);
+    assert_eq!(at, Some(122), "ln8: the application's enabler string is not at byte 122");
+    assert!(
+        !rc.windows(needle.len()).any(|w| w == needle),
+        "ln8: the crate's envelope unexpectedly carries the enabler string"
+    );
+    assert_eq!(ra.len(), 525, "ln8: the application's created record's length");
+    assert_eq!(rc.len(), 186, "ln8: the crate's created record's length (the writer's own envelope form)");
 }
