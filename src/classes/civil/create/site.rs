@@ -266,6 +266,8 @@ pub(super) struct NextIds {
     /// The outside face's entries read (node id, index, the node's number
     /// of half-edges then).
     outside_entries: Vec<(i32, i32, usize)>,
+    /// The faces' entries read (face id, entries by node id).
+    face_entries: Vec<(i32, Vec<(i32, i32)>)>,
     /// The gradings of faces no parcel covers, by face id: the second
     /// reference of the face's slot (acadrust#1012).
     gradings: Vec<(i32, u64)>,
@@ -345,6 +347,37 @@ pub(super) struct Drawn {
     nodes: i32,
     face_skip: i32,
     faces: i32,
+    /// The line whose point the drawn line starts or ends on (member,
+    /// whether at the drawn line's end), and the first of the ids its last
+    /// put gave its crossings and the faces it split (see [`met_line`]).
+    met: Option<(usize, bool)>,
+    met_crossings: i32,
+    met_faces: i32,
+}
+
+/// The feature line (member) whose own point the last member, being
+/// drawn, starts on, else ends on (whether at its end).
+fn met_line(members: &[Member]) -> Option<(usize, bool)> {
+    let k = members.len() - 1;
+    let line = &members[k];
+    let near = |p: Vector2, q: Vector2| (p - q).length() <= 1e-9 * (1.0 + p.x.abs().max(p.y.abs()));
+    let on = |p: Vector2| (0..k).find(|o| members[*o].kind == MemberKind::FeatureLine && members[*o].path.iter().any(|q| near(q.0, p)));
+    let first = line.path.first()?.0;
+    let last = line.path.last()?.0;
+    on(first).map(|o| (o, false)).or_else(|| on(last).filter(|_| !line.closed()).map(|o| (o, true)))
+}
+
+/// The crossing nodes on member `o`'s edge, along it: the nodes it holds
+/// as inserted that no edge holds as its own point.
+fn crossings_on(a: &Arrangement, o: usize) -> Vec<usize> {
+    let mut out: Vec<usize> = Vec::new();
+    for v in a.edges[o].vertices.iter().filter(|v| v.inserted) {
+        let i = v.node as usize - 1;
+        if !out.contains(&i) && !a.edges.iter().any(|e| e.vertices.iter().any(|u| u.node == v.node && !u.inserted)) {
+            out.push(i);
+        }
+    }
+    out
 }
 
 /// The ids DRAWFEATURELINE gives the last of `members`: each point takes
@@ -356,7 +389,13 @@ pub(super) struct Drawn {
 /// otherwise, and once more when the line is closed; the last time's ids
 /// stay (measured in the template's `Site` over two crossed lines: one
 /// to four segments, crossings on any of them, lines crossing themselves,
-/// closed lines, start elevations 0 and 10).
+/// closed lines, start elevations 0 and 10). A point on another line's
+/// node takes no id; a line started or ended on another feature line's
+/// point puts that line on the site again after the second put of the
+/// first segment (with new ids for its crossings and the faces it splits),
+/// and, ended on it, once more at the end (measured: lines from a line's
+/// end and from its inner point across others, the same lines drawn back,
+/// and a line ended on a line's end).
 // ponytail: the event counts are measured for straight segments typed in
 // order; an arc segment or a rise the command solves is taken alike.
 fn drawn_numbering(members: &[Member], outside: i32) -> Result<Drawn, DxfError> {
@@ -373,26 +412,56 @@ fn drawn_numbering(members: &[Member], outside: i32) -> Result<Drawn, DxfError> 
         own.dedup();
         Ok(((a.nodes.len() - before.nodes.len() - own.len()) as i32, a.next_face - before.next_face))
     };
-    let mut d = Drawn { own: vec![0, 1], nodes: 2, ..Drawn::default() };
+    let near = |p: Vector2, q: Vector2| (p - q).length() <= 1e-9 * (1.0 + p.x.abs().max(p.y.abs()));
+    let mut d = Drawn { met: met_line(members), ..Drawn::default() };
+    let place = |d: &mut Drawn, i: usize| {
+        d.own.push(d.nodes);
+        if !before.nodes.iter().any(|q| near(q.0, line.path[i].0)) {
+            d.nodes += 1;
+        }
+    };
+    place(&mut d, 0);
+    place(&mut d, 1);
     let event = |d: &mut Drawn, (crossings, faces): (i32, i32)| {
         d.crossings = d.nodes;
         d.nodes += crossings;
         d.face_skip = d.faces;
         d.faces += faces;
     };
+    // The met line put again: its crossings and the faces it splits.
+    let reput = |d: &mut Drawn, j: usize| -> Result<(), DxfError> {
+        let Some((o, _)) = d.met else { return Ok(()) };
+        let a = drawn_state(members, outside, j, false)?;
+        let others: Vec<Member> = members.iter().enumerate().filter(|(i, _)| *i != o).map(|(_, m)| m.clone()).collect();
+        let b = drawn_state(&others, outside, j, false)?;
+        d.met_crossings = d.nodes;
+        d.nodes += crossings_on(&a, o).len() as i32;
+        d.met_faces = d.faces;
+        d.faces += a.faces.len().saturating_sub(b.faces.len()) as i32;
+        Ok(())
+    };
+    // ponytail: the put of the met line inside the events is measured for
+    // lines of one segment; a longer line is taken to put it during its
+    // first segment's (from its start) or last segment's (to its end).
+    let at_end = d.met.map(|m| m.1);
     for j in 2..=n {
         if j > 2 {
-            d.own.push(d.nodes);
-            d.nodes += 1;
+            place(&mut d, j - 1);
         }
         let times = drawn_times(line, j);
         let made = state(j, false)?;
-        for _ in 0..times {
+        for t in 0..times {
             event(&mut d, made);
+            if t == 1 && ((j == 2 && at_end == Some(false)) || (j == n && at_end == Some(true))) {
+                reput(&mut d, j)?;
+            }
         }
     }
     if line.closed {
         event(&mut d, state(n, true)?);
+    }
+    if at_end == Some(true) {
+        reput(&mut d, n)?;
     }
     Ok(d)
 }
@@ -478,6 +547,23 @@ impl NextIds {
         };
         for id in &mut a.face_ids {
             *id = real(*id);
+        }
+        // A line ended on another's point: putting that line on the site
+        // again last renews the ids of the faces it splits that the drawn
+        // line's last put made (measured: 49 to 50 beside the met line).
+        if let Some(d) = self.drawn.as_ref().filter(|d| d.met.is_some_and(|m| m.1)) {
+            let (o, _) = d.met.unwrap_or_default();
+            let fresh = self.face_next.1 + d.face_skip;
+            let mut renewed = self.face_next.1 + d.met_faces;
+            let mut sides: Vec<i32> = a.edges.get(o).map(|e| e.vertices.iter().flat_map(|v| [v.faces.0, v.faces.1]).collect()).unwrap_or_default();
+            sides.dedup();
+            for f in sides.into_iter().filter(|f| *f >= 1) {
+                let Some(id) = a.face_ids.get_mut(f as usize - 1) else { continue };
+                if *id >= fresh && *id < self.face_next.1 + d.met_faces && renewed < self.face_next.1 + d.faces {
+                    *id = renewed;
+                    renewed += 1;
+                }
+            }
         }
         // Only an arrangement holding both parts swaps them.
         for &(x, y) in &self.face_swap {
@@ -670,7 +756,7 @@ fn face_cycles(a: &Arrangement, face: i32) -> Vec<Vec<(i32, i32)>> {
 /// rectangle split across and along, and through its corner, and a loose
 /// end in the face above). A line from objects goes by the old entry's
 /// half-edge instead (see the comment where it is named).
-fn reopened_entries(arrangement: &mut Arrangement, old: &Arrangement, k: usize, objects: bool) {
+fn reopened_entries(arrangement: &mut Arrangement, old: &Arrangement, k: usize, objects: bool, reput: Option<bool>) {
     let a: &Arrangement = arrangement;
     let mut updates: Vec<(usize, Vec<(i32, i32)>)> = Vec::new();
     let at = |x: &Arrangement, n: i32| x.nodes[n as usize - 1].0;
@@ -694,11 +780,19 @@ fn reopened_entries(arrangement: &mut Arrangement, old: &Arrangement, k: usize, 
     // line names every face it bounds by its own half-edge, the furthest
     // along it (measured: a line across a region and on over another
     // line's point, drawn either way; a line closing one by crossings
-    // alone leaves the faces as above).
+    // alone leaves the faces as above)...
     let over_node = line.iter().any(|n| old.nodes.iter().any(|o| near(o.0, at(a, *n))));
     if closes_outside && over_node {
         let along = |h: (i32, i32)| line.windows(2).position(|w| (w[0], w[1]) == h || (w[1], w[0]) == h);
-        for f in 2..=a.faces.len() as i32 {
+        // ... but for a face it splits across the old entry's half-edge:
+        // its parts are named as below (measured: a rectangle split along
+        // past the entry, by the furthest half-edge; split across its
+        // entry, as a split face).
+        let cut = |o: i32| {
+            old.faces[o as usize - 1].entries.first().and_then(|&(node, j)| Some((at(old, node), at(old, *old.outgoing[node as usize - 1].get(j as usize)?)))).is_some_and(|(p, q)| !a.halves.iter().any(|(h, _)| near(at(a, h.0), p) && near(at(a, h.1), q)))
+        };
+        let skip: Vec<i32> = parts.iter().filter(|p| parts.iter().filter(|q| q.1 == p.1).count() > 1 && cut(p.1)).map(|p| p.0).collect();
+        for f in (2..=a.faces.len() as i32).filter(|f| !skip.contains(f)) {
             let mut entries = a.faces[f as usize - 1].entries.clone();
             for round in face_cycles(a, f) {
                 let Some(h) = round.iter().copied().filter(|h| along(*h).is_some()).max_by_key(|h| along(*h)) else { continue };
@@ -708,7 +802,7 @@ fn reopened_entries(arrangement: &mut Arrangement, old: &Arrangement, k: usize, 
             }
             updates.push((f as usize - 1, entries));
         }
-        parts.clear();
+        parts.retain(|p| skip.contains(&p.0));
     }
     for &(f, o) in &parts {
         let split = parts.iter().filter(|p| p.1 == o).count() > 1;
@@ -751,7 +845,23 @@ fn reopened_entries(arrangement: &mut Arrangement, old: &Arrangement, k: usize, 
                     near(at(a, h.1), q) && !near(at(a, h.0), p) && (d.x * e.y - d.y * e.x).abs() <= 1e-9 * d.length() * e.length() && d.x * e.x + d.y * e.y > 0.0
                 })
             });
-            let h = if objects {
+            // A line put on the site again (see [`drawn_numbering`]): the
+            // part keeping the face's id takes the half-edge just after the
+            // line where it is whole, the others (and it, else) the first
+            // of the line's half-edges that no other line runs along and
+            // that bounds the part on one side only (measured: lines drawn
+            // to a line's inner point and end and along its last segment).
+            let own = |h: &(i32, i32)| on_line(*h) && !round.contains(&(h.1, h.0)) && !a.edges.iter().enumerate().any(|(e, edge)| e != k && edge.vertices.windows(2).any(|w| (w[0].node, w[1].node) == *h || (w[1].node, w[0].node) == *h));
+            let h = if let Some(at_end) = reput {
+                // ... put before the drawn line's last puts, it names only
+                // the part keeping the face's id (measured: lines drawn
+                // from a line's end and inner point).
+                if !at_end && !(split && id_keeper) {
+                    continue;
+                }
+                let next = round[(last + 1) % round.len()];
+                if split && id_keeper && whole(next) { Some(next) } else { round.iter().copied().find(own) }
+            } else if objects {
                 if !split {
                     let joined = face_cycles(old, o).len() > face_cycles(a, f).len();
                     match intact.and_then(|e| round.iter().position(|h| *h == e)) {
@@ -836,8 +946,21 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
             && members[..*k].iter().any(|m| m.read.is_some())
             && !doc.civil_session_edges.iter().any(|(c, _)| *c == handle.value())
     }) {
+        // A line drawn from or to another's point puts that line on the
+        // site again: before its own last puts, or after them when ended
+        // on it (see [`drawn_numbering`]).
+        let met = next.drawn.as_ref().and_then(|d| d.met);
+        let reput = |arrangement: &mut Arrangement, o: usize, at_end: bool| {
+            let others: Vec<Member> = members.iter().enumerate().filter(|(i, _)| *i != o).map(|(_, m)| m.clone()).collect();
+            if let Ok(old) = arrangement_of(&others, next.outside) {
+                reopened_entries(arrangement, &old, o, false, Some(at_end));
+            }
+        };
         if let Ok(old) = arrangement_of(&members[..k], next.outside) {
-            reopened_entries(&mut arrangement, &old, k, next.marks == Marks::FromObjects);
+            reopened_entries(&mut arrangement, &old, k, next.marks == Marks::FromObjects, None);
+        }
+        if let Some((o, at_end)) = met {
+            reput(&mut arrangement, o, at_end);
         }
     }
     // The ids of the arrangement's nodes and the keys of the members'
@@ -957,6 +1080,12 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
         let crossings = grouped;
         for (c, (_, i)) in crossings.iter().enumerate() {
             node_ids[*i] = base + d.crossings + c as i32;
+        }
+        // The met line's crossings take the ids its last put gave them.
+        if let Some((o, _)) = d.met {
+            for (c, i) in crossings_on(&arrangement, o).into_iter().enumerate() {
+                node_ids[i] = base + d.met_crossings + c as i32;
+            }
         }
         next_node = base + d.nodes;
     }
@@ -1078,7 +1207,26 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
         .zip(&edge_ids)
         .map(|(m, id)| joining && m.kind == MemberKind::FeatureLine && m.read.is_some() && !doc.civil_session_edges.contains(&(handle.value(), *id)))
         .collect();
+    // A face the change leaves alone keeps the entries read (measured: a
+    // line drawn far off in a drawing saved after a line that put another
+    // on the site again, opened again).
+    if next.actor.is_some() {
+        let met = next.drawn.as_ref().and_then(|d| d.met).map(|m| m.0);
+        let touched: Vec<i32> = [next.actor, met].into_iter().flatten().filter_map(|k| arrangement.edges.get(k)).flat_map(|e| e.vertices.iter().map(|v| v.node)).collect();
+        for f in 2..=arrangement.faces.len() {
+            let id = arrangement.face_ids[f - 1];
+            let Some((_, read)) = next.face_entries.iter().find(|(r, _)| *r == id) else { continue };
+            if read.is_empty() || face_cycles(&arrangement, f as i32).iter().flatten().any(|h| touched.contains(&h.0) || touched.contains(&h.1)) {
+                continue;
+            }
+            let entries: Option<Vec<(i32, i32)>> = read.iter().map(|&(id, k)| node_ids.iter().position(|n| *n == id).map(|n| (n as i32 + 1, k))).collect();
+            if let Some(entries) = entries.filter(|e| e.iter().all(|(n, k)| arrangement.outgoing.get(*n as usize - 1).is_some_and(|o| (*k as usize) < o.len()))) {
+                arrangement.faces[f - 1].entries = entries;
+            }
+        }
+    }
     let a = &arrangement;
+    let (met_member, met_at_end) = next.drawn.as_ref().and_then(|d| d.met).map_or((None, false), |m| (Some(m.0), m.1));
     // Opening a drawing whose lines an earlier opening marked 0x800 marks
     // 0x80 where an entry of the outside face starts on a line the last
     // session crossed (read 0x880): on the line leaving the entry's node
@@ -1270,6 +1418,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                         Marks::Moved => m.read.as_ref().map_or(edge.crossed, |r| r.flags & CROSSED_EDGE != 0),
                         Marks::Drawn | Marks::Reelevated => false,
                     },
+                    (MemberKind::FeatureLine, Some(r)) if met_member == Some(e) => r.flags & CROSSED_EDGE != 0 && (!from_file[e] || session_crossed[e]),
                     (MemberKind::FeatureLine, Some(r)) => (r.flags & CROSSED_EDGE != 0 && (!from_file[e] || session_crossed[e])) || edge.vertices.iter().any(|v| v.inserted && !r.inserted.iter().any(|(q, _, _)| crate::classes::civil::alignment::same_solved_point(*q, a.nodes[v.node as usize - 1].0))),
                     _ => edge.crossed,
                 };
@@ -1313,7 +1462,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                 // (1000, 300) past (1000, 260), (1000, 310) past (1000, 300);
                 // (1010, 200) and (1010, 210) 0x430 on lines without one,
                 // (1000, 205) before (1000, 340)).
-                let newest_crossing = if fresh && !actor && m.kind == MemberKind::FeatureLine {
+                let newest_crossing = if fresh && !actor && !(met_member == Some(e) && met_at_end) && m.kind == MemberKind::FeatureLine {
                     m.read.as_ref().and_then(|r| {
                         let read_at = |v: &super::arrangement::Vertex| r.inserted.iter().filter(|(q, _, _)| crate::classes::civil::alignment::same_solved_point(*q, a.nodes[v.node as usize - 1].0)).map(|x| x.2).next();
                         let k = edge.vertices.iter().enumerate().filter(|(_, v)| v.inserted && read_at(v).is_none()).max_by_key(|(_, v)| id_of(v.node)).map(|(k, _)| k);
@@ -1392,7 +1541,10 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                     // A node the newest line passes on another line's end is
                     // marked shared as well (measured: (1080, 40)).
                     let on_end = actor && v.inserted && a.edges.iter().enumerate().any(|(k, o)| k != e && !members[k].closed() && [o.vertices.first(), o.vertices.last()].iter().flatten().any(|u| u.node == v.node));
-                    let shared = if v.shared || on_end { SHARED_NODE } else { 0 };
+                    // ... and so is the met line's point the drawn line starts
+                    // or ends on.
+                    let on_met = met_member == Some(e) && !v.inserted && a.edges.get(next.actor.unwrap_or(usize::MAX)).is_some_and(|d| [d.vertices.first(), d.vertices.last()].iter().flatten().any(|u| u.node == v.node));
+                    let shared = if v.shared || on_end || on_met { SHARED_NODE } else { 0 };
                     let flags = if last {
                         (if opened[e] { 2 } else if m.read.as_ref().is_some_and(|r| r.flags & READ_EDGE != 0) { 2 | read.unwrap_or(10) & 8 } else { 10 }) | shared
                     } else if let Some(marks) = marks {
@@ -1471,7 +1623,20 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                     // both ways to a point inside a face, 0x82; from and to
                     // points inside a face it splits, 0xB2).
                     let reaches_unsplit = edge.vertices.iter().any(|u| u.faces.0 == u.faces.1 && u.faces.0 >= 2 && (next.marks == Marks::Drawn || !next.split_faces.contains(&a.face_id(u.faces.0))));
-                    let flags = if actor && i == 0 && matches!(next.marks, Marks::Drawn | Marks::FromObjects) && reaches_unsplit && !(next.marks == Marks::Drawn && closes_outside) { flags & !0x30 } else { flags };
+                    // A line drawn to another's point puts that line on the
+                    // site again last, as a drawn line (see [`drawn_numbering`]):
+                    // its first point without the follow marks unless it
+                    // closes a face off the outside, a point of its own starting a
+                    // segment between two faces loses 0x10, and the drawn
+                    // line's crossing before its end takes all four marks;
+                    // drawn from the point, the line marks it 0x80 (measured:
+                    // lines drawn to a line's inner point and end, and from
+                    // its inner point).
+                    let again = met_member == Some(e) && met_at_end;
+                    let flags = if ((actor && reaches_unsplit) || again) && i == 0 && matches!(next.marks, Marks::Drawn | Marks::FromObjects) && !(next.marks == Marks::Drawn && closes_outside) { flags & !0x30 } else { flags };
+                    let flags = if again && i > 0 && !last && !v.inserted && v.along == 0 && v.faces.0 != v.faces.1 && v.faces.0 >= 2 && v.faces.1 >= 2 { flags & !0x10 } else { flags };
+                    let flags = if on_met && !met_at_end && !last { flags | 0x80 } else { flags };
+                    let flags = if actor && met_at_end && i + 2 == n && v.inserted && !a.edges.iter().any(|o| o.vertices.iter().any(|u| u.node == v.node && !u.inserted)) { flags | 0xF0 } else { flags };
                     let flags = if (actor || next.actor.is_none()) && m.read.as_ref().is_some_and(|r| r.plain.contains(&own.wrapping_sub(1))) && !v.inserted { flags & !0x30 } else { flags };
                     let flags = if marked {
                         flags | if i == 0 { 0x80 } else { 0 } | if splits { 0x800 } else { 0 } | if v.inserted && on_feature_lines.contains(&v.node) { SHARED_NODE } else { 0 }
@@ -1531,10 +1696,11 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                     let new_line: Vec<i32> = next.actor.and_then(|k| a.edges.get(k)).map(|e| e.vertices.iter().map(|v| v.node).collect()).unwrap_or_default();
                     let from_outside = next.actor.and_then(|k| a.edges.get(k)).and_then(|e| e.vertices.first()).is_some_and(|v| v.faces == (1, 1));
                     let on_line = |h: &(i32, i32)| new_line.windows(2).any(|w| (w[0], w[1]) == *h || (w[1], w[0]) == *h);
-                    let fresh = |n: i32| new_line.contains(&n) && node_ids[n as usize - 1] >= next.node.max(1);
                     let met = |l: &Vec<(i32, i32)>| l.iter().any(on_line);
                     let objects = next.marks == Marks::FromObjects;
-                    let renamed = |l: &Vec<(i32, i32)>| -> Option<(i32, i32)> {
+                    let renamed_by = |new_line: &[i32], from_outside: bool, l: &Vec<(i32, i32)>| -> Option<(i32, i32)> {
+                        let on_line = |h: &(i32, i32)| new_line.windows(2).any(|w| (w[0], w[1]) == *h || (w[1], w[0]) == *h);
+                        let fresh = |n: i32| new_line.contains(&n) && node_ids[n as usize - 1] >= next.node.max(1);
                         // A loop of the new line alone is named, in the
                         // session that wrote the container, where the line
                         // first comes back to a point of its own, by the
@@ -1580,6 +1746,12 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                         };
                         Some((h.0, a.outgoing[h.0 as usize - 1].iter().position(|t| *t == h.1)? as i32))
                     };
+                    let renamed = |l: &Vec<(i32, i32)>| renamed_by(&new_line, from_outside, l);
+                    // A line drawn to another's point puts that line on the
+                    // site again last: a loop it meets is named after it.
+                    let reput: Vec<i32> = met_member.filter(|_| met_at_end).and_then(|o| a.edges.get(o)).map(|e| e.vertices.iter().map(|v| v.node).collect()).unwrap_or_default();
+                    let reput_from_outside = met_member.filter(|_| met_at_end).and_then(|o| a.edges.get(o)).and_then(|e| e.vertices.first()).is_some_and(|v| v.faces == (1, 1));
+                    let met_again = |l: &Vec<(i32, i32)>| l.iter().any(|h| reput.windows(2).any(|w| (w[0], w[1]) == *h || (w[1], w[0]) == *h));
                     let loop_of = |node: i32, to: i32| loops.iter().position(|l| l.contains(&(node, to)));
                     let mut out: Vec<(i32, i32)> = Vec::new();
                     let mut named: Vec<usize> = Vec::new();
@@ -1599,7 +1771,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                         let read_k = k;
                         let k = if written { k } else { around.iter().position(|t| outside(*t)).map_or(k, |j| j as i32) };
                         let Some(l) = loop_of(node, to) else { continue };
-                        if named.contains(&l) || (met(&loops[l]) && next.marks == Marks::Drawn) {
+                        if named.contains(&l) || ((met(&loops[l]) || met_again(&loops[l])) && next.marks == Marks::Drawn) {
                             continue;
                         }
                         named.push(l);
@@ -1622,7 +1794,8 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                         let to = a.outgoing.get(node as usize - 1).and_then(|o| o.get(k as usize)).copied().unwrap_or(0);
                         if let Some(l) = loop_of(node, to).filter(|l| !named.contains(l)) {
                             named.push(l);
-                            out.push(renamed(&loops[l]).filter(|_| met(&loops[l])).unwrap_or((node, k)));
+                            let again = renamed_by(&reput, reput_from_outside, &loops[l]).filter(|_| met_again(&loops[l]));
+                            out.push(again.or_else(|| renamed(&loops[l]).filter(|_| met(&loops[l]))).unwrap_or((node, k)));
                         }
                     }
                     out
@@ -1784,6 +1957,7 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
         // A node's half-edges: the segments of the runs it lies on.
         let degree = |id: i32| t.edges.iter().map(|e| e.windows(2).filter(|w| w[0].node != w[1].node && (w[0].node == id || w[1].node == id)).count()).sum::<usize>();
         let outside_entries = t.outside_entries.iter().map(|&(n, k)| (n, k, degree(n))).collect();
+        let face_entries: Vec<(i32, Vec<(i32, i32)>)> = t.face_ids.iter().copied().zip(t.face_entries.iter().cloned()).collect();
         let face_rank = if doc.civil_session_edges.iter().any(|(c, _)| *c == container.value()) {
             t.face_ids.clone()
         } else {
@@ -1795,7 +1969,7 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
             }
             seen
         };
-        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { companion: None, node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), unstyled: false, outside_entries, edge_ids: Vec::new(), next_edge: t.next_edge, attachments: t.attachments, attachment_next: t.attachment_next, counters: None, numbers: Vec::new(), head: 0, counter_words: Vec::new(), next_face: 0, actor: None, marks: Marks::Created, face_map: Vec::new(), face_next: (0, 0), face_swap: Vec::new(), face_rank, drawn: None, split_faces: Vec::new(), split_kept: Vec::new() })
+        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { companion: None, node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), unstyled: false, outside_entries, face_entries, edge_ids: Vec::new(), next_edge: t.next_edge, attachments: t.attachments, attachment_next: t.attachment_next, counters: None, numbers: Vec::new(), head: 0, counter_words: Vec::new(), next_face: 0, actor: None, marks: Marks::Created, face_map: Vec::new(), face_next: (0, 0), face_swap: Vec::new(), face_rank, drawn: None, split_faces: Vec::new(), split_kept: Vec::new() })
     };
     // The table's entries each keep a reference (elevation points and
     // attached lot lines alike), and an attached line's record two more
@@ -2546,6 +2720,20 @@ fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices
             next.face_next = (from, from);
         }
         next.drawn = Some(drawn_numbering(&members, next.outside)?);
+        // The met line's crossings become new nodes (see [`drawn_numbering`]).
+        if let Some((o, _)) = next.drawn.as_ref().and_then(|d| d.met) {
+            let a = arrangement_of(&members, next.outside)?;
+            let at: Vec<Vector2> = crossings_on(&a, o).into_iter().map(|i| a.nodes[i].0).collect();
+            for m in members.iter_mut() {
+                if let Some(r) = m.read.as_mut() {
+                    let keep: Vec<bool> = r.inserted.iter().map(|x| !at.iter().any(|q| q.distance(&x.0) <= 1e-9)).collect();
+                    let mut k = keep.iter();
+                    r.inserted.retain(|_| *k.next().unwrap_or(&true));
+                    let mut k = keep.iter();
+                    r.inserted_z.retain(|_| *k.next().unwrap_or(&true));
+                }
+            }
+        }
     }
     let new_id = *member_edge_ids(&next, members.len()).last().unwrap_or(&1);
     // A feature line that splits a parcel's face leaves the parcel over
@@ -2620,12 +2808,30 @@ fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices
             let parts: Vec<usize> = graded.iter().copied().filter(|i| was[*i] == Some(f)).collect();
             let [p, q] = parts[..] else { continue };
             let mut puts = members[members.len() - 1].closed() as usize;
+            let parts_at = |members: &[Member], j: usize| -> Result<usize, DxfError> {
+                let a = drawn_state(members, next.outside, j, false)?;
+                Ok((2..=a.faces.len()).filter(|g| old.face_at(a.faces[g - 1].label, 0) == Some(f)).count())
+            };
+            // ... and so does the put of the line it was drawn from where
+            // that line closes the split from its loose end (measured: a
+            // line from a line's end on across another; from a line's inner
+            // point, no trade).
+            // ponytail: two samples tell the end from the inner point; a
+            // line drawn to a line's point puts it twice (no trade).
+            let start = members[members.len() - 1].path[0].0;
+            let met = next.drawn.as_ref().and_then(|d| d.met).filter(|(o, at_end)| {
+                let ends = [members[*o].path.first(), members[*o].path.last()];
+                !at_end && !members[*o].closed() && ends.iter().flatten().any(|e| (e.0 - start).length() <= 1e-9 * (1.0 + start.x.abs().max(start.y.abs())))
+            });
+            let others: Vec<Member> = met.map(|(o, _)| members.iter().enumerate().filter(|(i, _)| *i != o).map(|(_, m)| m.clone()).collect()).unwrap_or_default();
             for j in (2..=n).rev() {
-                let a = drawn_state(&members, next.outside, j, false)?;
-                if (2..=a.faces.len()).filter(|g| old.face_at(a.faces[g - 1].label, 0) == Some(f)).count() < 2 {
+                if parts_at(&members, j)? < 2 {
                     break;
                 }
                 puts += drawn_times(&members[members.len() - 1], j);
+                if met.is_some() && j == 2 && parts_at(&others, j)? < 2 {
+                    puts += 1;
+                }
             }
             if puts % 2 == 1 {
                 *h = if *h == p { q } else { p };
