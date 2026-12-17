@@ -1116,6 +1116,26 @@ pub fn set_cogo_point_label_style(doc: &mut CadDocument, point: Handle, style: H
     store(doc, &s, &points)
 }
 
+/// Removes the point's own label style, the application's `LabelStyleId
+/// = ObjectId.Null` (the appcheck3 `LN_cogopoint_labeloff_1.dwg` stage,
+/// md5 `db588c8356266ed764cb80eefa22bc0f`): the point leaves the
+/// database's labelled list and reads back the point group's label
+/// style. The application's saved label-off is the `AECC_POINT_NODE`
+/// record's alone — 56 -> 51 bytes, md5 `60b9570a…` -> `c916896a…`,
+/// while the `AECC_COGO_POINT` entity record stays byte-identical and
+/// the `_All Points` group record is left as the stage has it — so this
+/// rewrites the point database record only.
+pub fn remove_cogo_point_label(doc: &mut CadDocument, point: Handle) -> Result<(), DxfError> {
+    let number = point_number(doc, point)?;
+    let mut points = cogo_points(doc);
+    let p = points.iter_mut().find(|p| p.number == number).ok_or_else(|| invalid("point is not in the database"))?;
+    p.label_style = 0;
+    let s = support(doc)?;
+    let root = root(doc).ok_or_else(|| invalid("drawing has no root tree node"))?;
+    let keys = super::user_properties::property_keys(doc, s.class_node);
+    write_database(doc, s.database, root, &points, s.class_node, &keys)
+}
+
 /// Removes a point from the drawing and from the database.
 pub fn remove_cogo_point(doc: &mut CadDocument, point: Handle) -> Result<(), DxfError> {
     let number = point_number(doc, point)?;
