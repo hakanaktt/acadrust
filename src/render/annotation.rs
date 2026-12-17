@@ -170,6 +170,12 @@ pub(crate) fn resolve(doc: &CadDocument, view: &AnnotationView, entity: &EntityT
                 let style = style.with_overrides(&l.common.extended_data).unwrap_or_else(|| style.clone());
                 l.arrow_size = style.dimasz * at;
             }
+            // No arrowhead where the first segment is shorter than two of them.
+            if let [tip, next, ..] = l.vertices[..] {
+                if (next - tip).length() < 2.0 * l.arrow_size {
+                    l.arrow_enabled = false;
+                }
+            }
             EntityType::Leader(l)
         }
         (EntityType::Tolerance(t), ObjectContextKind::Fcf { location, horizontal_direction }) => {
