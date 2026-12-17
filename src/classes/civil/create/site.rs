@@ -2777,7 +2777,10 @@ fn split_holders(old: &Arrangement, new: &Arrangement, was: &[Option<i32>], grad
             let round: Vec<(i32, i32)> = old.halves.iter().filter(|h| h.1 == f).map(|h| h.0).collect();
             let parts: Vec<usize> = graded.iter().copied().filter(|i| was[*i] == Some(f)).collect();
             let entry = old.faces.get(f as usize - 1).and_then(|x| x.entries.first()).and_then(|&(node, k)| Some((node, *old.outgoing.get(node as usize - 1)?.get(k as usize)?)));
-            let before = entry.and_then(|e| face_cycles(old, f).into_iter().find(|l| l.contains(&e)).and_then(|l| Some(l[(l.iter().position(|h| *h == e)? + l.len() - 1) % l.len()])));
+            let before = entry.and_then(|e| {
+                let l = face_cycles(old, f).into_iter().find(|l| l.contains(&e))?;
+                Some(l[(l.iter().position(|h| *h == e)? + l.len() - 1) % l.len()])
+            });
             if let (Some(a), Some(b), [p, q]) = (entry.and_then(part_of), before.and_then(part_of), &parts[..]) {
                 if a == b && (a == *p || a == *q) {
                     return Some(if a == *p { *q } else { *p });
