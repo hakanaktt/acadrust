@@ -353,7 +353,6 @@ impl CadDocument {
             || record.flags.is_xref
             || record.flags.is_xref_overlay
             || record.flags.is_external
-            || !record.xref_path.is_empty()
         {
             return Vec::new();
         }
@@ -460,7 +459,6 @@ impl CadDocument {
             || record.flags.is_xref
             || record.flags.is_xref_overlay
             || record.flags.is_external
-            || !record.xref_path.is_empty()
         {
             return None;
         }

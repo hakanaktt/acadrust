@@ -741,7 +741,6 @@ impl Insert {
             || br.flags.is_xref
             || br.flags.is_xref_overlay
             || br.flags.is_external
-            || !br.xref_path.is_empty()
         {
             return None;
         }
@@ -1106,6 +1105,15 @@ mod tests {
             actual.insertion_point,
             Vector3::new(184.0, 44.0, 0.0)
         ));
+        // A local block may carry a path (its own name, in drawings other
+        // programs wrote). Only the flags make it an external reference.
+        document.block_records.get_mut("B").unwrap().xref_path = "B".into();
+        assert_eq!(insert.explode_from_document(&document).len(), 1);
+        assert_eq!(document.explode_insert_with_context(&insert).len(), 1);
+        document.block_records.get_mut("B").unwrap().flags.is_xref = true;
+        assert!(insert.explode_from_document(&document).is_empty());
+        assert!(document.explode_insert_with_context(&insert).is_empty());
+        document.block_records.get_mut("B").unwrap().flags.is_xref = false;
         document.block_records.get_mut("B").unwrap().explodable = false;
         assert!(insert.explode_from_document(&document).is_empty());
         assert!(Insert::new("missing", Vector3::ZERO)
