@@ -1428,21 +1428,57 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                 for v in [a.face_ids[i], a.face_ids[i], flags, f.entries.len() as i32] {
                     w.write_bit_long(v);
                 }
-                // The outside face keeps the entries read while they still
-                // name a half-edge of it (the application moves them by
-                // rules not known: PD01, PD05).
                 // The outside face keeps the entries read of the loops the
-                // change left alone; a loop a drawn line meets, and a new
-                // one, are named after them (measured: a line meeting the
-                // outside loop of lines it crosses, in a session and after
-                // the drawing is opened; a far line making a loop of its
-                // own; a line from objects leaves the loop's entry).
-                // ponytail: the half-edge naming a loop a drawn line met
-                // is the arrangement's, not yet the application's.
+                // change left alone. A loop the new line meets is named by
+                // the first whole half-edge after the line's run from its
+                // last numbered crossing toward its start; a drawn line
+                // puts it after the others, a line from objects in its
+                // place, but leaves it in the session that wrote the
+                // container (measured: lines across and into the network,
+                // in a session and after the drawing is opened, drawn
+                // either way). A new loop takes the arrangement's.
                 let kept: Option<Vec<(i32, i32)>> = (i == 0 && !next.outside_entries.is_empty()).then(|| {
                     let loops = face_cycles(a, 1);
-                    let new_line: Vec<i32> = next.actor.filter(|_| next.marks == Marks::Drawn).and_then(|k| a.edges.get(k)).map(|e| e.vertices.iter().map(|v| v.node).collect()).unwrap_or_default();
-                    let met = |l: &Vec<(i32, i32)>| l.iter().any(|h| new_line.windows(2).any(|w| (w[0], w[1]) == *h || (w[1], w[0]) == *h));
+                    let new_line: Vec<i32> = next.actor.and_then(|k| a.edges.get(k)).map(|e| e.vertices.iter().map(|v| v.node).collect()).unwrap_or_default();
+                    let on_line = |h: &(i32, i32)| new_line.windows(2).any(|w| (w[0], w[1]) == *h || (w[1], w[0]) == *h);
+                    let fresh = |n: i32| new_line.contains(&n) && node_ids[n as usize - 1] >= next.node.max(1);
+                    let met = |l: &Vec<(i32, i32)>| l.iter().any(on_line);
+                    let renamed = |l: &Vec<(i32, i32)>| -> Option<(i32, i32)> {
+                        // A loop of the new line alone is named, in the
+                        // session that wrote the container, where the line
+                        // first comes back to a point of its own, by the
+                        // half-edge back along it (measured: lines crossing
+                        // themselves once and twice); after the drawing is
+                        // opened it takes the arrangement's.
+                        if l.iter().all(on_line) {
+                            if !written {
+                                return None;
+                            }
+                            let j = (1..new_line.len()).find(|j| new_line[..*j].contains(&new_line[*j]))?;
+                            let h = (new_line[j], new_line[j - 1]);
+                            return l.contains(&h).then(|| (h.0, a.outgoing[h.0 as usize - 1].iter().position(|t| *t == h.1).unwrap_or(0) as i32));
+                        }
+                        let c = l.iter().map(|h| h.0).filter(|n| fresh(*n) && a.outgoing[*n as usize - 1].len() > 2).max_by_key(|n| node_ids[*n as usize - 1])?;
+                        let at = new_line.iter().position(|n| *n == c)?;
+                        let n = l.len();
+                        let toward_start = |i: &usize| l[*i].0 == c && on_line(&l[*i]) && new_line.iter().position(|x| *x == l[*i].1).is_some_and(|j| j < at);
+                        let h = match (0..n).find(toward_start) {
+                            // A loose end back to `c` is passed, and a run
+                            // on to another crossing, with the pieces after
+                            // them.
+                            // ponytail: a run between two crossings named
+                            // the loop itself once (a line from the outside
+                            // across a face's corner, its crossings in the
+                            // line's order), by a rule not known.
+                            Some(i) if (i..i + n).map(|j| l[j % n]).take_while(on_line).any(|h| h.1 == c) => (i..i + n).map(|j| l[j % n]).skip_while(|h| h.1 != c).skip(1).find(|h| !on_line(h) && !fresh(h.0) && !fresh(h.1))?,
+                            Some(i) => (i..i + n).map(|j| l[j % n]).skip_while(on_line).find(|h| !fresh(h.0) && !fresh(h.1))?,
+                            None => {
+                                let i = (0..n).find(|i| on_line(&l[*i]) && (l[*i].0 == c || l[*i].1 == c))?;
+                                (i..i + n).map(|j| l[j % n]).skip_while(on_line).find(|h| !fresh(h.0) && !fresh(h.1))?
+                            }
+                        };
+                        Some((h.0, a.outgoing[h.0 as usize - 1].iter().position(|t| *t == h.1)? as i32))
+                    };
                     let loop_of = |node: i32, to: i32| loops.iter().position(|l| l.contains(&(node, to)));
                     let mut out: Vec<(i32, i32)> = Vec::new();
                     let mut named: Vec<usize> = Vec::new();
@@ -1461,17 +1497,19 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                         // (1000, 220), 2 to 0, opened and a line added).
                         let k = if written { k } else { around.iter().position(|t| outside(*t)).map_or(k, |j| j as i32) };
                         let Some(l) = loop_of(node, to) else { continue };
-                        if met(&loops[l]) || named.contains(&l) {
+                        if named.contains(&l) || (met(&loops[l]) && next.marks == Marks::Drawn) {
                             continue;
                         }
                         named.push(l);
-                        out.push((node, k));
+                        // A line from objects in the session that wrote
+                        // the container leaves the loop's entry.
+                        out.push(if met(&loops[l]) && !written { renamed(&loops[l]).unwrap_or((node, k)) } else { (node, k) });
                     }
                     for &(node, k) in &f.entries {
                         let to = a.outgoing.get(node as usize - 1).and_then(|o| o.get(k as usize)).copied().unwrap_or(0);
                         if let Some(l) = loop_of(node, to).filter(|l| !named.contains(l)) {
                             named.push(l);
-                            out.push((node, k));
+                            out.push(renamed(&loops[l]).filter(|_| met(&loops[l])).unwrap_or((node, k)));
                         }
                     }
                     out
