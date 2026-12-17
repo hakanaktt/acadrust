@@ -354,11 +354,14 @@ impl<'a> DwgObjectWriter<'a> {
     }
 
     fn block_insert_handles(&self, record: &BlockRecord) -> Vec<Handle> {
+        // The insert list holds INSERT entities, and also block records when
+        // one xref is nested in another. Keeping only entities dropped the
+        // nested xref references, and AutoCAD then purges those xrefs.
         let mut out: Vec<Handle> = record
             .insert_handles
             .iter()
             .copied()
-            .filter(|h| self.document.get_entity(*h).is_some())
+            .filter(|h| self.live_handles.contains(&h.value()))
             .collect();
         for h in self.block_users.get(&record.handle).into_iter().flatten() {
             if !out.contains(h) {
