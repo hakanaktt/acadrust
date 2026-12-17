@@ -575,3 +575,25 @@ fn a_leader_too_short_for_its_arrow_at_the_viewports_scale_is_drawn_without_one(
     let (low, high) = extent(&sheet.show_at(s2000), owner);
     assert!(high.y - low.y < 0.05, "without: {low:?} {high:?}");
 }
+
+#[test]
+fn a_label_inside_a_reference_is_drawn_where_its_scale_puts_it() {
+    let mut sheet = sheet();
+    let (s500, s2000) = (sheet.s500, sheet.s2000);
+    let mut record = BlockRecord::new("XR");
+    let block = sheet.doc.allocate_handle();
+    record.set_handle(block);
+    sheet.doc.block_records.add(record).unwrap();
+    let mut label = text(100.0, 100.0);
+    label.common_mut().owner_handle = block;
+    let label = sheet.annotative(label, vec![(s500, text_kind(100.0, 100.0, 0.0)), (s2000, text_kind(9000.0, 9000.0, 0.0))]);
+    let insert = crate::entities::Insert::new("XR", Vector3::ZERO);
+    sheet.doc.add_entity(EntityType::Insert(insert)).unwrap();
+    // The window is on the 1:2000 copy; the stored one is far outside it.
+    let viewport = sheet.viewport;
+    let Some(EntityType::Viewport(v)) = sheet.doc.get_entity_mut(viewport) else {
+        panic!("viewport");
+    };
+    v.view_center = Vector3::new(9000.0, 9000.0, 0.0);
+    assert!(!points(&sheet.show_at(s2000), label).is_empty());
+}
