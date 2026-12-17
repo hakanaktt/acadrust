@@ -653,9 +653,9 @@ mod tests {
             }
         }
         // Refusals: the name taken, another kind.
-        assert!(duplicate_style(&mut doc, source, "basic 2", "me", 1.8e9).is_err());
+        duplicate_style(&mut doc, source, "basic 2", "me", 1.8e9).expect_err("a name the collection has");
         let marker = Handle::new(c.refs.iter().find(|r| r.1 != 0).unwrap().1);
-        assert!(duplicate_style(&mut doc, marker, "M", "me", 1.8e9).is_err());
+        duplicate_style(&mut doc, marker, "M", "me", 1.8e9).expect_err("not a kind duplicated");
         // It reads back.
         let doc = back(&doc);
         assert_eq!(name_in(&doc, record(&doc, copy).unwrap().owner, copy).unwrap().0, "Basic 2");
@@ -856,7 +856,7 @@ mod tests {
         // Nothing but the three styles came in.
         assert_eq!(doc.objects.len(), target.objects.len() + 3);
         assert_eq!(doc.layers.len(), target.layers.len());
-        assert!(copy_style_from(&mut doc, &one, Handle::new(0x200A)).is_err());
+        copy_style_from(&mut doc, &one, Handle::new(0x200A)).expect_err("the target has it");
 
         let clash = read(&dir, "export-clash-1.dwg");
         let mut doc = clash.clone();
