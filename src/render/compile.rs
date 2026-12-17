@@ -51,8 +51,12 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
     };
     let scene = blank_scene(doc, options, visual, sheet);
     let visual = scene.visual_style.clone();
+    let xrefs = super::xref::load(doc, &options.xref_files);
     let mut compiler = Compiler {
         doc,
+        doc_id: 0,
+        xrefs: &xrefs,
+        other_docs: HashMap::new(),
         scene,
         visual,
         stack: HashSet::new(),
@@ -213,7 +217,7 @@ fn translate_boundary(path: &mut crate::entities::BoundaryPath, offset: Vector2)
 /// An external reference whose content is not in this drawing. A block that
 /// still names an xref file (a bound or detached reference keeps its path)
 /// but holds its own entities is ordinary content and is drawn.
-fn is_unresolved_xref(record: &crate::tables::BlockRecord) -> bool {
+pub(crate) fn is_unresolved_xref(record: &crate::tables::BlockRecord) -> bool {
     (record.flags.is_xref
         || record.flags.is_xref_overlay
         || record.flags.is_external
@@ -249,7 +253,14 @@ fn blank_scene(
 }
 
 struct Compiler<'a> {
+    /// Drawing being walked: the host, or a loaded xref while its insert is drawn.
     doc: &'a CadDocument,
+    /// Id of `doc` in `xrefs`, 0 for the host.
+    doc_id: usize,
+    /// Drawings of [`CompileOptions::xref_files`](super::CompileOptions::xref_files).
+    xrefs: &'a super::xref::XrefSet,
+    /// Per-drawing caches of the drawings not being walked, by id.
+    other_docs: HashMap<usize, DocCaches<'a>>,
     /// Draw order tables by the block that owns them, for blocks without an
     /// extension dictionary: asked for every insert.
     sort_tables: HashMap<Handle, &'a crate::objects::SortEntitiesTable>,
@@ -500,6 +511,18 @@ impl TtfRef {
     }
 }
 
+/// What the compiler keeps per drawing, swapped out while another drawing
+/// (a loaded xref) is walked.
+#[derive(Default)]
+struct DocCaches<'a> {
+    /// `None` until the drawing is first walked.
+    sort_tables: Option<HashMap<Handle, &'a crate::objects::SortEntitiesTable>>,
+    /// Keyed by text style name, which only means something in its drawing.
+    fonts: HashMap<String, Option<FaceFont>>,
+    /// Block names, of this drawing, being drawn.
+    stack: HashSet<String>,
+}
+
 enum FaceFont {
     Shape(super::shx::ShapeFont),
     TrueType(TtfRef),
@@ -522,6 +545,56 @@ fn lower_file_name(name: &str) -> String {
         .file_name()
         .map(|file| file.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_else(|| name.to_ascii_lowercase())
+}
+
+impl<'a> Compiler<'a> {
+    /// Walk drawing `id` of `xrefs` from now on, until [`Self::leave_doc`]
+    /// gets back the caches this returns.
+    fn enter_doc(&mut self, id: usize) -> (&'a CadDocument, usize, DocCaches<'a>) {
+        let doc = self.xrefs.doc(id);
+        let caches = self.other_docs.remove(&id).unwrap_or_default();
+        let sort_tables = caches.sort_tables.unwrap_or_else(|| sort_tables_by_owner(doc));
+        let saved = DocCaches {
+            sort_tables: Some(std::mem::replace(&mut self.sort_tables, sort_tables)),
+            fonts: std::mem::replace(&mut self.fonts, caches.fonts),
+            stack: std::mem::replace(&mut self.stack, caches.stack),
+        };
+        let previous = (std::mem::replace(&mut self.doc, doc), std::mem::replace(&mut self.doc_id, id));
+        (previous.0, previous.1, saved)
+    }
+
+    fn leave_doc(&mut self, (doc, id, saved): (&'a CadDocument, usize, DocCaches<'a>)) {
+        let caches = DocCaches {
+            sort_tables: Some(std::mem::replace(&mut self.sort_tables, saved.sort_tables.unwrap_or_default())),
+            fonts: std::mem::replace(&mut self.fonts, saved.fonts),
+            stack: std::mem::replace(&mut self.stack, saved.stack),
+        };
+        self.other_docs.insert(self.doc_id, caches);
+        self.doc = doc;
+        self.doc_id = id;
+    }
+
+    /// The nested inserts of the block of `entity`, a top-level insert, that
+    /// own each attribute handle, and those whose attributes cannot be told
+    /// apart (see [`attribute_owners`]). The block of a loaded xref is the
+    /// model space of its drawing.
+    fn attribute_owners(&self, entity: &EntityType) -> (HashMap<Handle, Handle>, Vec<Handle>) {
+        let EntityType::Insert(insert) = entity else {
+            return (HashMap::new(), Vec::new());
+        };
+        let Some(record) = self.doc.block_records.get(&insert.block_name) else {
+            return (HashMap::new(), Vec::new());
+        };
+        if is_unresolved_xref(record) {
+            if let Some(super::xref::XrefLink::Loaded(id)) = self.xrefs.link(self.doc_id, &insert.block_name) {
+                let doc = self.xrefs.doc(*id);
+                if let Some(model) = doc.block_records.get("*Model_Space") {
+                    return attribute_owners(doc, model);
+                }
+            }
+        }
+        attribute_owners(self.doc, record)
+    }
 }
 
 impl Compiler<'_> {
@@ -731,6 +804,13 @@ impl Compiler<'_> {
         let saved_budget = self.budget.take();
         let measure_max = saved_budget.as_ref().map(|budget| budget.max);
         let known_fonts: HashSet<String> = self.fonts.keys().cloned().collect();
+        // Fonts looked up inside xrefs while measuring, like the drawing's own,
+        // are looked up again when drawn, so their misses reach the scene.
+        let known_xref_fonts: HashMap<usize, HashSet<String>> = self
+            .other_docs
+            .iter()
+            .map(|(id, caches)| (*id, caches.fonts.keys().cloned().collect()))
+            .collect();
         // Measured with every layer thawed: an entity frozen in the viewport
         // that triggers the measure may show in the next one.
         let saved_frozen = std::mem::take(&mut self.viewport_frozen);
@@ -759,7 +839,7 @@ impl Compiler<'_> {
             if let Some(extent) = scene_extent(&self.scene) {
                 bounds.insert((handle, handle), extent);
             }
-            let (owners, ambiguous) = attribute_owners(self.doc, entity);
+            let (owners, ambiguous) = self.attribute_owners(entity);
             child_extents(&self.scene, handle, &owners, &mut bounds);
             for child in ambiguous {
                 bounds.insert((handle, child), UNBOUNDED);
@@ -787,6 +867,11 @@ impl Compiler<'_> {
         self.decorated_sources.clear();
         self.viewport_frozen = saved_frozen;
         self.fonts.retain(|name, _| known_fonts.contains(name));
+        // Each cache is trimmed on its own: the order reaches nothing.
+        self.other_docs.iter_mut().for_each(|(id, caches)| match known_xref_fonts.get(id) {
+            Some(known) => caches.fonts.retain(|name, _| known.contains(name)),
+            None => caches.fonts.clear(),
+        });
         self.scene = saved_scene;
         self.budget = saved_budget;
         self.model_bounds.push(MeasuredBounds {
@@ -1960,7 +2045,8 @@ impl Compiler<'_> {
         transform: &Transform,
         path: &[crate::types::Handle],
     ) {
-        let Some(record) = self.doc.block_records.get(&insert.block_name) else {
+        let insert_doc = self.doc;
+        let Some(record) = insert_doc.block_records.get(&insert.block_name) else {
             self.scene.skipped.push(SkippedEntity {
                 kind: "Insert".to_string(),
                 reason: format!("block {} is missing", insert.block_name),
@@ -1972,9 +2058,17 @@ impl Compiler<'_> {
             return;
         };
         if is_unresolved_xref(record) {
+            let reason = match self.xrefs.link(self.doc_id, &insert.block_name) {
+                Some(super::xref::XrefLink::Loaded(id)) => {
+                    self.draw_xref(insert, *id, frame, transform, path);
+                    return;
+                }
+                Some(super::xref::XrefLink::Failed(reason)) => reason.clone(),
+                None => "unresolved xref".to_string(),
+            };
             self.scene.skipped.push(SkippedEntity {
                 kind: "Insert".to_string(),
-                reason: "unresolved xref".to_string(),
+                reason,
                 source: EntityRef {
                     handle: insert.common.handle,
                     insert_path: path.into(),
@@ -1982,7 +2076,64 @@ impl Compiler<'_> {
             });
             return;
         }
-        let key = insert.block_name.to_ascii_lowercase();
+        let base = Transform::from_translation(record.base_point * -1.0);
+        if !self.draw_block_cells(insert_doc, insert, record, &base, frame, transform, path) {
+            return;
+        }
+        for attribute in &insert.attributes {
+            if attribute.flags.invisible {
+                continue;
+            }
+            let attribute = EntityType::AttributeEntity(attribute.clone());
+            self.draw(&attribute, frame, transform, path);
+        }
+    }
+
+    /// An insert of an xref drawn with the model space of drawing `id` of
+    /// [`Self::xrefs`], whose insertion base (`INSBASE`) sits at the insert.
+    fn draw_xref(
+        &mut self,
+        insert: &Insert,
+        id: usize,
+        frame: &Frame,
+        transform: &Transform,
+        path: &[crate::types::Handle],
+    ) {
+        let insert_doc = self.doc;
+        let saved = self.enter_doc(id);
+        let doc = self.doc;
+        if let Some(record) = doc.block_records.get("*Model_Space") {
+            let base = Transform::from_translation(doc.header.model_space_insertion_base * -1.0);
+            self.draw_block_cells(insert_doc, insert, record, &base, frame, transform, path);
+        } else {
+            self.scene.skipped.push(SkippedEntity {
+                kind: "Insert".to_string(),
+                reason: "xref drawing has no model space".to_string(),
+                source: EntityRef {
+                    handle: insert.common.handle,
+                    insert_path: path.into(),
+                },
+            });
+        }
+        self.leave_doc(saved);
+    }
+
+    /// The block of `insert`, `record`, drawn at each cell of the insert's
+    /// array and clipped by the insert's clip boundary. The insert is in
+    /// `insert_doc`, the block in [`Self::doc`]: they differ for an xref.
+    /// `false` when the block is not drawn (a cycle, or too many cells).
+    #[expect(clippy::too_many_arguments, reason = "the insert, its block and the walk state it is drawn in")]
+    fn draw_block_cells(
+        &mut self,
+        insert_doc: &CadDocument,
+        insert: &Insert,
+        record: &crate::tables::BlockRecord,
+        base: &Transform,
+        frame: &Frame,
+        transform: &Transform,
+        path: &[crate::types::Handle],
+    ) -> bool {
+        let key = record.name.to_ascii_lowercase();
         if self.stack.contains(&key) {
             self.scene.skipped.push(SkippedEntity {
                 kind: "Insert".to_string(),
@@ -1992,7 +2143,7 @@ impl Compiler<'_> {
                     insert_path: path.into(),
                 },
             });
-            return;
+            return false;
         }
         let cells = cell_transforms(insert);
         if cells.is_empty() {
@@ -2004,12 +2155,11 @@ impl Compiler<'_> {
                     insert_path: path.into(),
                 },
             });
-            return;
+            return false;
         }
         let child = Frame::from_insert(frame, &insert.common);
         let mut child_path = path.to_vec();
         child_path.push(insert.common.handle);
-        let base = Transform::from_translation(record.base_point * -1.0);
         self.stack.insert(key.clone());
         let handles = self.ordered_handles(record);
         let saved_block_scale = self.block_scale;
@@ -2029,7 +2179,7 @@ impl Compiler<'_> {
                 };
                 self.draw(entity, &child, &to_world, &child_path);
             }
-            if let Some(polygon) = clip_polygon_world(self.doc, insert, &to_world) {
+            if let Some(polygon) = clip_polygon_world(insert_doc, insert, &to_world) {
                 clip_recent_geometry(
                     &mut self.scene,
                     &self.patterns.elements,
@@ -2043,14 +2193,8 @@ impl Compiler<'_> {
             }
         }
         self.block_scale = saved_block_scale;
-        for attribute in &insert.attributes {
-            if attribute.flags.invisible {
-                continue;
-            }
-            let attribute = EntityType::AttributeEntity(attribute.clone());
-            self.draw(&attribute, frame, transform, path);
-        }
         self.stack.remove(&key);
+        true
     }
 
     fn draw_label(
@@ -5959,16 +6103,10 @@ fn project_extent(min: Vector3, max: Vector3, axis: Vector3) -> f64 {
 /// returned apart: they are never culled.
 fn attribute_owners(
     doc: &CadDocument,
-    entity: &EntityType,
+    record: &crate::tables::BlockRecord,
 ) -> (HashMap<Handle, Handle>, Vec<Handle>) {
     let mut owners = HashMap::new();
     let mut ambiguous = Vec::new();
-    let EntityType::Insert(insert) = entity else {
-        return (owners, ambiguous);
-    };
-    let Some(record) = doc.block_records.get(&insert.block_name) else {
-        return (owners, ambiguous);
-    };
     for child in &record.entity_handles {
         if let Some(EntityType::Insert(nested)) = doc.get_entity(*child) {
             for attribute in &nested.attributes {
