@@ -142,6 +142,20 @@ fn bridge(points: &[Vector3], mut outer: Vec<usize>, mut holes: Vec<Vec<usize>>)
                 }
             }
         }
+        // A point an earlier bridge already passes appears more than once
+        // in the ring: the bridge leaves from the occurrence whose corner
+        // opens towards `m`, or it would cross the earlier one.
+        let opens = |k: usize| {
+            let (a, q, b) = (points[outer[(k + n - 1) % n]], points[outer[k]], points[outer[(k + 1) % n]]);
+            if orient(a, q, b) > 0.0 {
+                orient(a, q, m) >= 0.0 && orient(q, b, m) >= 0.0
+            } else {
+                orient(a, q, m) >= 0.0 || orient(q, b, m) >= 0.0
+            }
+        };
+        if !opens(p) {
+            p = (0..n).find(|k| outer[*k] == outer[p] && opens(*k))?;
+        }
         // ring .. P, M, hole .., M, P ..
         let mut joined = Vec::with_capacity(n + hole.len() + 2);
         joined.extend_from_slice(&outer[..=p]);
