@@ -52,6 +52,13 @@ pub enum AlignmentLabelGroupKind {
     /// Same created form as [`Self::StaEqu`]: EMPTY, the class run
     /// given raw.
     DesignSpeed,
+    /// Superelevation labels (`AECC_ALIGNMENT_SUPERELEVATION_LABEL_GROUP`).
+    /// Same created form as [`Self::StaEqu`]: EMPTY, the class run
+    /// (the critical-point table) given raw. The kind takes the style
+    /// restyle (`set_alignment_label_group` with the record's own
+    /// labels and the class run given raw) — the ln7 oracle's isolated
+    /// restyle pair.
+    SuperElevation,
 }
 
 impl AlignmentLabelGroupKind {
@@ -63,6 +70,7 @@ impl AlignmentLabelGroupKind {
             Self::GeomPoint => "AECC_ALIGNMENT_GEOMPOINT_LABEL_GROUP",
             Self::StaEqu => "AECC_ALIGNMENT_STAEQU_LABEL_GROUP",
             Self::DesignSpeed => "AECC_ALIGNMENT_DESIGNSPEED_LABEL_GROUP",
+            Self::SuperElevation => "AECC_ALIGNMENT_SUPERELEVATION_LABEL_GROUP",
         }
     }
 
@@ -76,6 +84,7 @@ impl AlignmentLabelGroupKind {
             Self::GeomPoint => "AeccImpAlignmentGeomPointLabeling",
             Self::StaEqu => "AeccImpAlignmentStaEquLabeling",
             Self::DesignSpeed => "AeccImpAlignmentDesignSpeedLabeling",
+            Self::SuperElevation => "AeccImpAlignmentSuperelevationLabeling",
         }
     }
 
@@ -88,6 +97,7 @@ impl AlignmentLabelGroupKind {
             Self::GeomPoint => 0x0F00_B403,
             Self::StaEqu => 0x0F00_B404,
             Self::DesignSpeed => 0x0F00_B405,
+            Self::SuperElevation => 0x0F00_B40B,
         }
     }
 
@@ -100,7 +110,7 @@ impl AlignmentLabelGroupKind {
         match self {
             Self::Station | Self::MinorStation => 0x1000,
             Self::GeomPoint => 0x1003,
-            Self::StaEqu | Self::DesignSpeed => 0,
+            Self::StaEqu | Self::DesignSpeed | Self::SuperElevation => 0,
         }
     }
 
@@ -115,7 +125,7 @@ impl AlignmentLabelGroupKind {
             Self::GeomPoint => &[0x0100_D068, 0x0100_D61E, 0x0100_D621, 0x0200_D61D],
             // No recorded label form (see `label_flag`): the guards
             // above refuse labels for the kind before this is reached.
-            Self::StaEqu | Self::DesignSpeed => &[],
+            Self::StaEqu | Self::DesignSpeed | Self::SuperElevation => &[],
         }
     }
 }
@@ -315,7 +325,10 @@ pub fn add_alignment_label_group(
     layer: Option<&str>,
     group: &AlignmentLabelGroup,
 ) -> Result<Handle, DxfError> {
-    if matches!(group.kind, AlignmentLabelGroupKind::StaEqu | AlignmentLabelGroupKind::DesignSpeed) {
+    if matches!(
+        group.kind,
+        AlignmentLabelGroupKind::StaEqu | AlignmentLabelGroupKind::DesignSpeed | AlignmentLabelGroupKind::SuperElevation
+    ) {
         return Err(invalid(
             "this label group kind's class run is not mapped — give the class run raw (add_alignment_label_group_with_raw_run)",
         ));
@@ -395,7 +408,10 @@ fn add_label_group(
         // and their class run raw; the station-equation and design-speed
         // kinds have no recorded label form and refuse labels by name.
         Some(_) if !group.labels.is_empty()
-            && matches!(group.kind, AlignmentLabelGroupKind::StaEqu | AlignmentLabelGroupKind::DesignSpeed) =>
+            && matches!(
+                group.kind,
+                AlignmentLabelGroupKind::StaEqu | AlignmentLabelGroupKind::DesignSpeed | AlignmentLabelGroupKind::SuperElevation
+            ) =>
         {
             return Err(invalid("this label group kind has no recorded label form"));
         }
@@ -873,6 +889,14 @@ pub struct AlignmentLabelGroupUpdate {
     /// it; nothing else of the record changes. The handle must name an
     /// existing style object.
     pub style: Option<Handle>,
+    /// The class run's raw bits, given verbatim by the caller and
+    /// written verbatim as the record's residual (the unmapped-tail
+    /// forms — the superelevation critical-point table and its like):
+    /// `None` writes the mapped run from `range`, `increment` and
+    /// `point_kinds`. With the raw run the update serves the kinds
+    /// whose created form holds no labels (the labels stay the
+    /// record's own, empty) and the settings are carried verbatim.
+    pub raw_run: Option<(Vec<u8>, usize)>,
 }
 
 /// The update's label set as the record's own lossless labels (the
@@ -984,19 +1008,34 @@ fn reencodes(data: &[u8], record: &crate::classes::civil::LabelGroupRecord, star
 pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &AlignmentLabelGroupUpdate) -> Result<(), DxfError> {
     // The typed input's form (the create writer's checks, plus the one
     // field the shared settings grammar carries where the create form
-    // writes a double).
-    if update.labels.is_empty() {
-        return Err(invalid("the update carries no labels"));
-    }
-    if update.range.0 > 7 {
-        return Err(invalid("alignment label group out of the recorded form"));
-    }
-    let tailed = match update.kind {
-        AlignmentLabelGroupKind::GeomPoint => update.increment.is_none(),
-        _ => update.increment.is_some() && update.point_kinds.is_empty(),
-    };
-    if !tailed {
-        return Err(invalid("the label group's kind does not match its tail"));
+    // writes a double). The raw-run form serves the kinds whose class
+    // run the crate does not map: the labels stay the record's own
+    // (empty) and the settings are carried verbatim, so the labels and
+    // tail guards do not apply.
+    match &update.raw_run {
+        Some((bytes, bits)) => {
+            if *bits > bytes.len() * 8 {
+                return Err(invalid("the raw class run's bit count exceeds its bytes"));
+            }
+            if !update.labels.is_empty() {
+                return Err(invalid("this label group kind has no recorded label form — the raw-run update keeps the record's own labels"));
+            }
+        }
+        None => {
+            if update.labels.is_empty() {
+                return Err(invalid("the update carries no labels"));
+            }
+            if update.range.0 > 7 {
+                return Err(invalid("alignment label group out of the recorded form"));
+            }
+            let tailed = match update.kind {
+                AlignmentLabelGroupKind::GeomPoint => update.increment.is_none(),
+                _ => update.increment.is_some() && update.point_kinds.is_empty(),
+            };
+            if !tailed {
+                return Err(invalid("the label group's kind does not match its tail"));
+            }
+        }
     }
     if update.doubles[2] != 0.0 {
         return Err(invalid("the settings' third double sits where the recorded settings' stagger reads (only 0.0 is the recorded form)"));
@@ -1024,6 +1063,7 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
             "AECC_ALIGNMENT_DESIGNSPEED_LABEL_GROUP" => {
                 return Err(invalid("the design-speed label group takes no update"))
             }
+            "AECC_ALIGNMENT_SUPERELEVATION_LABEL_GROUP" => AlignmentLabelGroupKind::SuperElevation,
             _ => return Err(invalid("the record is not an alignment label group")),
         };
         if update.kind != kind {
@@ -1036,12 +1076,19 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
         if !reencodes(&data, &record, start, end) {
             return Err(invalid("the record does not re-encode bit for bit"));
         }
-        let ok_run = match kind {
-            AlignmentLabelGroupKind::GeomPoint => super::super::labels::group_point_kinds(&data, start, end).is_some(),
-            _ => super::super::labels::group_stations(&data, start, end).is_some(),
-        };
-        if !ok_run {
-            return Err(invalid("the record's class run is not the kind's form"));
+        // The class run must be the kind's mapped form — the raw-run
+        // update writes the record's own bits back verbatim, so the
+        // mapped forms do not apply there.
+        if update.raw_run.is_none() {
+            let ok_run = match kind {
+                AlignmentLabelGroupKind::GeomPoint => {
+                    super::super::labels::group_point_kinds(&data, start, end).is_some()
+                }
+                _ => super::super::labels::group_stations(&data, start, end).is_some(),
+            };
+            if !ok_run {
+                return Err(invalid("the record's class run is not the kind's form"));
+            }
         }
         if record.settings.keys.len() != 1 || record.settings.keys[0] != (kind.set_key(), super::super::alignment::KeyValue::None) {
             return Err(invalid("the record's settings do not name the kind's label set"));
@@ -1088,7 +1135,10 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
     record.labels = labels_in(update.kind, &update.labels);
     record.settings.words = (update.words.0, update.words.1);
     record.settings.doubles = [update.doubles[0], update.doubles[1], update.doubles[3], update.doubles[4]];
-    let (residual, residual_bits) = run_bits(update.range, update.increment, &update.point_kinds);
+    let (residual, residual_bits) = match &update.raw_run {
+        Some((bytes, bits)) => (bytes.clone(), *bits),
+        None => run_bits(update.range, update.increment, &update.point_kinds),
+    };
     record.residual = residual;
     record.residual_bits = residual_bits;
     put_entity(doc, update.kind.dxf(), common, |w| {
@@ -1475,6 +1525,7 @@ mod tests {
             increment,
             point_kinds: point_kinds.to_vec(),
             style: None,
+            raw_run: None,
         }
     }
 
@@ -1611,6 +1662,7 @@ mod tests {
             increment: Some(200.0),
             point_kinds: Vec::new(),
             style: None,
+            raw_run: None,
         };
         set_alignment_label_group(&mut doc, h, &update).unwrap();
         let e = entity(&doc, h);

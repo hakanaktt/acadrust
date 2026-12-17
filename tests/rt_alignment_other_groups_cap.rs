@@ -830,6 +830,7 @@ fn geompoint_update(record: &LabelGroupRecord, app: u64, style: Option<Handle>) 
         increment: None,
         point_kinds: kinds,
         style,
+        raw_run: None,
     }
 }
 
@@ -1155,4 +1156,164 @@ fn ln4_the_crate_creates_the_group_the_application_way() {
     );
     assert_eq!(ra.len(), 515, "ln4: the application's created record's length");
     assert_eq!(rc.len(), 160, "ln4: the crate's created record's length (the writer's own envelope form)");
+}
+
+/// The crate creates the superelevation label group the application's
+/// way: from `LN_ln7_0.dwg` the create of the application's `59FD`
+/// (alignment `50F5`, style `4183`, layer 0) in the application's own
+/// recorded form — no labels, the one bare label-set key `0x0F00B40B`,
+/// words `(69, 1)`, the four settings doubles `0/0/0.025/0.05` (stagger
+/// 0), the class run the record's own 527 raw bits (the critical-point
+/// table, taken verbatim from the application's record) and strings[0]
+/// `AeccImpAlignmentSuperelevationLabeling`. The raw bytes: the
+/// label-group record range bit-identical; the envelope difference
+/// NAMED with offset and class — the application's created record
+/// carries the enabler protocol block (the UTF-16 string
+/// `AeccDbAlignmentSuperelevationLabeling (AeccLand130)` at bytes
+/// 120..204) that the crate's writer does not reproduce, so the
+/// crate's envelope is its own 231-byte form (class
+/// AECC_ALIGNMENT_SUPERELEVATION_LABEL_GROUP).
+#[test]
+fn ln7_the_crate_creates_the_group_the_application_way() {
+    let Some(dir) = cap_dir() else { return };
+    check_manifest(&dir);
+    let p0 = open_stage(&dir, "LN_ln7_0.dwg");
+    let p1 = open_stage(&dir, "LN_ln7_1.dwg");
+    // The class run as the application's own record holds it: the 527
+    // raw bits carried verbatim.
+    let rec = arch(&p1, 0x59FD)
+        .unwrap_or_else(|| panic!("0x59FD: absent from P1"))
+        .label_group_record_at()
+        .unwrap_or_else(|| panic!("0x59FD: the application's record does not decode"))
+        .0;
+    assert_eq!(rec.residual_bits, 527, "ln7: the application's class run's bit count");
+    assert_eq!(rec.labels.len(), 0, "ln7: the created group holds labels");
+    let group = AlignmentLabelGroup {
+        kind: AlignmentLabelGroupKind::SuperElevation,
+        labels: Vec::new(),
+        words: (69, 1),
+        doubles: [0.0, 0.0, 0.0, 0.025, 0.05],
+        range: (0, 0.0, 0.0),
+        increment: None,
+        point_kinds: Vec::new(),
+        guid: [0; 16],
+    };
+
+    // The create, the class run given raw (the mapped create refuses
+    // the kind — asserted by name in the ln3 test's shape; the refusal
+    // arm is the kind-wide one).
+    let mut doc = open_stage(&dir, "LN_ln7_0.dwg");
+    let h = add_alignment_label_group_with_raw_run(
+        &mut doc,
+        Handle::new(0x50F5),
+        Handle::new(0x4183),
+        Some("0"),
+        &group,
+        &rec.residual,
+        rec.residual_bits,
+    )
+    .unwrap_or_else(|e| panic!("ln7: the superelevation create refused: {e}"));
+    let c = save_and_reopen(&doc, "aog_ln7_create");
+
+    // Rule 1 and the pair rules (the created counterpart paired).
+    assert_stage_pair(&c, &p1, &p0, &[(0x59FD, h.value())], &[], "the ln7 superelevation create");
+
+    // The raw bytes: the record range bit-identical, the envelope
+    // difference named (see the test's doc).
+    let (ea, ec) = (
+        arch(&p1, 0x59FD).unwrap_or_else(|| panic!("0x59FD: absent from P1")),
+        arch(&c, h.value()).unwrap_or_else(|| panic!("{:x}: absent from the crate's file", h.value())),
+    );
+    assert_eq!(
+        ec.decode().strings.first().map(String::as_str),
+        Some("AeccImpAlignmentSuperelevationLabeling"),
+        "ln7: the class text is not the implementation class's name"
+    );
+    let (ra, rc) = (
+        ea.raw_dwg_data.clone().unwrap_or_default(),
+        ec.raw_dwg_data.clone().unwrap_or_default(),
+    );
+    let (rec_a, sa, ea_end) =
+        ea.label_group_record_at().unwrap_or_else(|| panic!("ln7: the application's record does not decode"));
+    let (rec_c, sc, ec_end) =
+        ec.label_group_record_at().unwrap_or_else(|| panic!("ln7: the crate's record does not decode"));
+    assert_eq!(rec_a, rec_c, "ln7: the record range's typed form differs");
+    assert_eq!(
+        bits_in(&ra, sa, ea_end),
+        bits_in(&rc, sc, ec_end),
+        "ln7: the label-group record range is not bit-identical"
+    );
+    let needle: Vec<u8> = "AeccDbAlignmentSuperelevationLabeling (AeccLand130)"
+        .encode_utf16()
+        .flat_map(|u| u.to_le_bytes())
+        .collect();
+    let at = ra.windows(needle.len()).position(|w| w == needle);
+    assert_eq!(at, Some(120), "ln7: the application's enabler string is not at byte 120");
+    assert!(
+        !rc.windows(needle.len()).any(|w| w == needle),
+        "ln7: the crate's envelope unexpectedly carries the enabler string"
+    );
+    assert_eq!(ra.len(), 590, "ln7: the application's created record's length");
+    assert_eq!(rc.len(), 231, "ln7: the crate's created record's length (the writer's own envelope form)");
+}
+
+/// The crate restyles the superelevation group the application's way:
+/// the ln7 pair is THE isolated restyle (the target style `4134`
+/// pre-exists in P1 — group `5118` already carries it — and the body
+/// difference is the style word alone, bytes 588..590). From
+/// `LN_ln7_1.dwg` the update carries the record's own settings, its
+/// own (empty) labels and its own 527-bit class run raw, the style
+/// slot set to `4134`; the crate's file gives P2 under the FULL rules
+/// — the operated record equal through the reader AND byte for byte
+/// (all 590), the pair rules for every other object (the application's
+/// save churns two AECC streams, same lengths — C keeps T's bytes
+/// there).
+#[test]
+fn ln7_the_crate_restyles_the_group_the_application_way() {
+    let Some(dir) = cap_dir() else { return };
+    check_manifest(&dir);
+    let p1 = open_stage(&dir, "LN_ln7_1.dwg");
+    let p2 = open_stage(&dir, "LN_ln7_2.dwg");
+    // The style target pre-exists in P1 and the before-style differs.
+    assert_eq!(
+        arch(&p1, 0x59FD).unwrap_or_else(|| panic!("0x59FD: absent from P1")).typed_handles()[3].0,
+        0x4183,
+        "ln7: P1's style slot is not the create's 4183"
+    );
+    let record = record_at(&p1, 0x59FD).unwrap_or_else(|| panic!("0x59FD: no record"));
+    let update = AlignmentLabelGroupUpdate {
+        kind: AlignmentLabelGroupKind::SuperElevation,
+        labels: Vec::new(),
+        words: record.settings.words,
+        doubles: [
+            record.settings.doubles[0],
+            record.settings.doubles[1],
+            0.0,
+            record.settings.doubles[2],
+            record.settings.doubles[3],
+        ],
+        range: (0, 0.0, 0.0),
+        increment: None,
+        point_kinds: Vec::new(),
+        style: Some(Handle::new(0x4134)),
+        raw_run: Some((record.residual.clone(), record.residual_bits)),
+    };
+    let mut doc = open_stage(&dir, "LN_ln7_1.dwg");
+    set_alignment_label_group(&mut doc, Handle::new(0x59FD), &update)
+        .unwrap_or_else(|e| panic!("0x59FD: the restyle refused: {e}"));
+    let c = save_and_reopen(&doc, "aog_ln7_restyle");
+
+    // The FULL rules.
+    assert_stage_pair(&c, &p2, &p1, &[(0x59FD, 0x59FD)], &[], "the ln7 superelevation restyle");
+    assert_eq!(
+        arch(&c, 0x59FD).unwrap_or_else(|| panic!("0x59FD: absent from the crate's file")).typed_handles()[3].0,
+        0x4134,
+        "ln7: the crate's style slot is not 4134"
+    );
+    // And byte for byte: the operated record's whole body.
+    assert_eq!(
+        arch(&c, 0x59FD).unwrap_or_else(|| panic!("0x59FD: absent from the crate's file")).raw_dwg_data,
+        arch(&p2, 0x59FD).unwrap_or_else(|| panic!("0x59FD: absent from P2")).raw_dwg_data,
+        "ln7: the operated record's bytes differ from P2's"
+    );
 }
