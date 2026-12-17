@@ -1,6 +1,6 @@
 //! DXF ASCII text reader
 
-use super::stream_reader::{CodePairValue, DxfCodePair, DxfStreamContext, DxfStreamReader};
+use super::stream_reader::{DxfCodePair, DxfStreamContext, DxfStreamReader};
 use crate::error::{DxfError, Result};
 use crate::io::dxf::code_page::LegacyEncoding;
 use crate::io::dxf::GroupCodeValueType;
@@ -42,30 +42,6 @@ fn parse_i32_ascii(bytes: &[u8]) -> Option<i32> {
     }
     let signed = if neg { acc.checked_neg()? } else { acc };
     i32::try_from(signed).ok()
-}
-
-/// Same typed parse as [`DxfCodePair::new`]. Used so a plain ASCII value can
-/// skip parsing the string a second time.
-fn typed_value_from_text(value_type: GroupCodeValueType, text: &str) -> CodePairValue {
-    let trimmed = text.trim();
-    match value_type {
-        GroupCodeValueType::Double => trimmed
-            .parse::<f64>()
-            .map(CodePairValue::Double)
-            .unwrap_or(CodePairValue::None),
-        GroupCodeValueType::Int16
-        | GroupCodeValueType::Int32
-        | GroupCodeValueType::Int64
-        | GroupCodeValueType::Byte => trimmed
-            .parse::<i64>()
-            .map(CodePairValue::Int)
-            .unwrap_or(CodePairValue::None),
-        GroupCodeValueType::Bool => trimmed
-            .parse::<i32>()
-            .map(|v| CodePairValue::Bool(v != 0))
-            .unwrap_or(CodePairValue::None),
-        _ => CodePairValue::None,
-    }
 }
 
 /// Plain ASCII with no DXF caret control and no `\` escape. Those two bytes
@@ -212,7 +188,7 @@ impl<R: Read + Seek> DxfTextReader<R> {
             | GroupCodeValueType::Int32
             | GroupCodeValueType::Int64
             | GroupCodeValueType::Byte
-            | GroupCodeValueType::Bool => self.read_plain_or_decoded_value(code, value_type)?,
+            | GroupCodeValueType::Bool => self.read_plain_or_decoded_value(code)?,
             _ => {
                 let value_line = match self.read_line()? {
                     Some(line) => line,
@@ -255,11 +231,7 @@ impl<R: Read + Seek> DxfTextReader<R> {
     /// Read a numeric value. Plain ASCII skips the escape decode and keeps one
     /// string; the original text stays on the pair because true-color groups
     /// and raw DXF codes read `value_string`.
-    fn read_plain_or_decoded_value(
-        &mut self,
-        code: i32,
-        value_type: GroupCodeValueType,
-    ) -> Result<DxfCodePair> {
+    fn read_plain_or_decoded_value(&mut self, code: i32) -> Result<DxfCodePair> {
         if !self.read_line_raw()? {
             return Err(DxfError::Parse(format!(
                 "Unexpected EOF after code {} at line {}",
@@ -274,8 +246,7 @@ impl<R: Read + Seek> DxfTextReader<R> {
                     self.line_number
                 ))
             })?;
-            let typed_value = typed_value_from_text(value_type, text);
-            return Ok(DxfCodePair::new_typed(code, text.to_owned(), typed_value));
+            return Ok(DxfCodePair::new(code, text.to_owned()));
         }
         let decoded = self.decode_line_buf_to_string();
         let value = self.process_string_value(decoded);
