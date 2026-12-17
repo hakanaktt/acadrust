@@ -712,22 +712,14 @@ fn reopened_entries(arrangement: &mut Arrangement, old: &Arrangement, k: usize, 
     }
     for &(f, o) in &parts {
         let split = parts.iter().filter(|p| p.1 == o).count() > 1;
-        // The half-edge after the old face's entry, and its first piece now.
-        let keeper = split
-            .then(|| {
-                let &(node, j) = old.faces[o as usize - 1].entries.first()?;
-                let to = *old.outgoing[node as usize - 1].get(j as usize)?;
-                let round = face_cycles(old, o).into_iter().find(|l| l.contains(&(node, to)))?;
-                let i = round.iter().position(|h| *h == (node, to))?;
-                let (q, r) = round[(i + 1) % round.len()];
-                let (pq, pr) = (at(old, q), at(old, r));
-                let d = pr - pq;
-                a.halves.iter().find(|((u, w), _)| {
-                    let e = at(a, *w) - at(a, *u);
-                    near(at(a, *u), pq) && (d.x * e.y - d.y * e.x).abs() <= 1e-9 * d.length() * e.length() && d.x * e.x + d.y * e.y > 0.0
-                }).map(|h| h.1)
-            })
-            .flatten();
+        // The part keeping the face's id (see `split_keepers`): the one at
+        // the face's lowest corner where lines meet or end.
+        let corner = face_nodes(old, o).into_iter().filter(|n| old.outgoing.get(*n as usize - 1).is_some_and(|x| x.len() != 2)).map(|n| at(old, n)).min_by(|p, q| p.y.total_cmp(&q.y).then(p.x.total_cmp(&q.x)));
+        let holds = |g: i32| corner.is_some_and(|c| face_nodes(a, g).into_iter().any(|n| near(at(a, n), c)));
+        let id_keeper = match parts.iter().filter(|p| p.1 == o && holds(p.0)).count() {
+            1 => holds(f),
+            _ => a.face_id(f) == old.face_id(o),
+        };
         let mut entries = a.faces[f as usize - 1].entries.clone();
         for round in face_cycles(a, f) {
             let Some(last) = (0..round.len()).find(|i| on_line(round[*i]) && !on_line(round[(i + 1) % round.len()])) else { continue };
@@ -774,10 +766,18 @@ fn reopened_entries(arrangement: &mut Arrangement, old: &Arrangement, k: usize, 
                 } else {
                     round.iter().copied().find(|h| on_line(*h))
                 }
-            } else if keeper == Some(f) {
-                round.iter().copied().find(|h| on_line(*h))
-            } else {
+            } else if !split {
                 after()
+            } else if id_keeper && intact.is_none() {
+                // A drawn line: the part keeping the face's id takes the
+                // first whole half-edge after the line where the old entry's
+                // is not whole round it, else, as the other parts, the
+                // line's own (measured: rectangles split across, along and
+                // at a corner, a loop of one line split both ways, a face
+                // split beside a group of lines joined to its side).
+                after().or_else(|| round.iter().copied().find(|h| on_line(*h)))
+            } else {
+                round.iter().copied().find(|h| on_line(*h))
             };
             let Some(h) = h else { continue };
             if let Some(e) = entries.iter_mut().find(|e| round.iter().any(|x| *x == (e.0, *a.outgoing[e.0 as usize - 1].get(e.1 as usize).unwrap_or(&0)))) {
@@ -926,13 +926,19 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
             // Where the line closes a region off the outside past its first
             // crossing there, the crossing on the outside splitting the
             // segment of another line starting at the lowest id goes first;
-            // else the lowest in plan, by x then y.
+            // else the lowest in plan, by x then y; but where the line meets
+            // a node on the outside's side on the way, the crossing next to
+            // it (measured: a line through a loose end and four lines, each
+            // way).
             let closes = group.iter().find(|x| outer(x.1)).is_some_and(|x| line.get(x.0).is_some_and(|v| (v.faces.0 == 1) != (v.faces.1 == 1)));
             let lowest = |x: &(usize, usize)| {
                 let p = arrangement.nodes[x.1].0;
                 (p.x, p.y)
             };
-            let first = if closes {
+            let touch = (0..line.len()).find(|j| line[*j].inserted && segment(*j) == s && !mine.contains(&(line[*j].node as usize - 1)) && outer(line[*j].node as usize - 1));
+            let first = if let Some(t) = touch {
+                group.iter().copied().min_by_key(|x| x.0.abs_diff(t))
+            } else if closes {
                 group.iter().copied().filter(|x| outer(x.1)).min_by_key(|x| split(x.1))
             } else {
                 group.iter().copied().filter(|x| outer(x.1)).min_by(|x, y| lowest(x).partial_cmp(&lowest(y)).unwrap_or(std::cmp::Ordering::Equal))
@@ -1370,7 +1376,11 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                     // The newest member's points and the nodes crossings
                     // added keep the marks read (WP05: an inserted node of
                     // the member before the newest keeps 0x10).
-                    let marks = read.filter(|_| last_member || v.inserted).map(|f| f & READ_POINT);
+                    // ... but a line a drawn line crosses again takes both
+                    // side marks back at a crossing that held one (measured:
+                    // a line from objects across a face, 0x420 at its
+                    // crossings, crossed after the drawing is opened: 0x430).
+                    let marks = read.filter(|_| last_member || v.inserted).map(|f| f & READ_POINT).map(|f| if v.inserted && !actor && next.marks == Marks::Drawn && last_new.is_some() && matches!(f, 0x10 | 0x20) { READ_POINT } else { f });
                     let elevation_point = !v.inserted && m.elevation_points[own];
                     own += !v.inserted as usize;
                     let last = i + 1 == n && !closed;
@@ -1441,10 +1451,12 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                     // the first crossing where it also meets a face it did
                     // not close (measured: lines past two lines' loose ends
                     // reaching into a face or splitting one, 0x420; one
-                    // ending outside, and a line's own loops, 0x430).
+                    // ending outside, also past a loose end across four
+                    // lines, and a line's own loops, 0x430).
                     let on_other = |node: i32| a.edges.iter().enumerate().any(|(k, o)| k != e && o.vertices.iter().any(|u| u.node == node));
                     let closes = v.inserted && on_other(v.node) && edge.vertices.get(i + 1).is_some_and(|u| u.inserted && on_other(u.node));
-                    let flags = if actor && closes && next.marks != Marks::FromObjects && v.faces.1 == 1 && v.faces.0 >= 2 && edge.vertices.iter().any(|u| [u.faces.0, u.faces.1].iter().any(|f| *f >= 2 && *f != v.faces.0)) { flags & !0x10 } else { flags };
+                    let ends_outside = n >= 2 && edge.vertices[n - 2].faces == (1, 1) && !closed;
+                    let flags = if actor && closes && !ends_outside && next.marks != Marks::FromObjects && v.faces.1 == 1 && v.faces.0 >= 2 && edge.vertices.iter().any(|u| [u.faces.0, u.faces.1].iter().any(|f| *f >= 2 && *f != v.faces.0)) { flags & !0x10 } else { flags };
                     // A drawn line reaching into a face it does not split (a
                     // segment with the face on both sides) starts without the
                     // follow marks (measured: lines from the outside or from
@@ -2691,7 +2703,9 @@ fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices
 /// For each face of `old` no parcel covers that the new line splits
 /// (`was`: the face of `old` each part of `new` lies in; `graded`: the
 /// parts no parcel covers): the face id pairs to swap so that the part at
-/// the face's lowest corner (least y, then x) keeps the face's id, and the
+/// the face's lowest corner (least y, then x; a node where lines meet or
+/// end, not a bend of one line: measured on a loop of one line split
+/// across both ways) keeps the face's id, and the
 /// face id the face's grading moves to: the part holding the face's old
 /// label, the one keeping the id where the label is on the line
 /// (measured: a rectangle split across, along and through its corners).
@@ -2709,7 +2723,7 @@ fn split_keepers(old: &Arrangement, new: &Arrangement, was: &[Option<i32>], grad
             continue;
         }
         let id = old.face_id(f);
-        let Some(corner) = face_nodes(old, f).into_iter().map(|n| at(old, n)).min_by(|p, q| p.y.total_cmp(&q.y).then(p.x.total_cmp(&q.x))) else { continue };
+        let Some(corner) = face_nodes(old, f).into_iter().filter(|n| old.outgoing.get(*n as usize - 1).is_some_and(|o| o.len() != 2)).map(|n| at(old, n)).min_by(|p, q| p.y.total_cmp(&q.y).then(p.x.total_cmp(&q.x))) else { continue };
         let holds = |i: usize| face_nodes(new, i as i32 + 2).into_iter().any(|n| (at(new, n) - corner).length() < 1e-9);
         let corner_parts: Vec<usize> = parts.iter().copied().filter(|i| holds(*i)).collect();
         let Some(holder) = parts.iter().copied().find(|i| new.face_ids[i + 1] == id) else { continue };
@@ -2750,12 +2764,26 @@ fn split_holders(old: &Arrangement, new: &Arrangement, was: &[Option<i32>], grad
         .filter(|f| graded.iter().filter(|i| was[**i] == Some(*f)).count() > 1)
         .filter_map(|f| {
             // The face's half-edges run from its entry the other way round
-            // from the arrangement's: the last one first.
-            let round: Vec<(i32, i32)> = old.halves.iter().filter(|h| h.1 == f).map(|h| h.0).collect();
-            round.into_iter().rev().find_map(|(p, q)| {
+            // from the arrangement's: the last one first; but where the
+            // line leaves the entry's half-edge and the one before it
+            // whole, the other part holds it (measured: a rectangle split
+            // across, at a corner and through the entry's half-edge, and
+            // lines from the outside across a face to a group of lines
+            // joined to its side).
+            let part_of = |(p, q): (i32, i32)| {
                 let (p, q) = (at(old, p), at(old, q));
                 new.halves.iter().find(|((x, y), _)| (at(new, *x) - p).length() < 1e-9 && (at(new, *y) - q).length() < 1e-9).map(|h| h.1 as usize - 2)
-            })
+            };
+            let round: Vec<(i32, i32)> = old.halves.iter().filter(|h| h.1 == f).map(|h| h.0).collect();
+            let parts: Vec<usize> = graded.iter().copied().filter(|i| was[*i] == Some(f)).collect();
+            let entry = old.faces.get(f as usize - 1).and_then(|x| x.entries.first()).and_then(|&(node, k)| Some((node, *old.outgoing.get(node as usize - 1)?.get(k as usize)?)));
+            let before = entry.and_then(|e| face_cycles(old, f).into_iter().find(|l| l.contains(&e)).and_then(|l| Some(l[(l.iter().position(|h| *h == e)? + l.len() - 1) % l.len()])));
+            if let (Some(a), Some(b), [p, q]) = (entry.and_then(part_of), before.and_then(part_of), &parts[..]) {
+                if a == b && (a == *p || a == *q) {
+                    return Some(if a == *p { *q } else { *p });
+                }
+            }
+            round.into_iter().rev().find_map(part_of)
         })
         .filter(|i| graded.contains(i))
         .collect()
