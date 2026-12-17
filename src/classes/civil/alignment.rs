@@ -4095,11 +4095,29 @@ pub struct OffsetRegion {
     /// The stretch's own station range.
     pub start: f64,
     pub end: f64,
-    /// 2 at the nominal offset, 1 for a widening.
+    /// 2 at the nominal offset, 1 for a widening, 8 for a widening made
+    /// automatically around a curve of the parent.
     pub kind: i32,
     /// Element ids as made (not renumbered later).
     pub first_element: i32,
     pub last_element: i32,
+    /// The settings of an automatic curve widening (kind 8).
+    pub curve_widening: Option<CurveWidening>,
+}
+
+/// An automatic widening around one curve of the parent.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct CurveWidening {
+    /// The width added to the nominal offset.
+    pub width: f64,
+    /// Entry and exit transition lengths.
+    pub entry: f64,
+    pub exit: f64,
+    /// Element id of the parent's curve.
+    pub curve: i32,
+    /// Where curves are widened: 1 inside only, 2 outside only, 3 both.
+    pub sides: i32,
 }
 
 /// A widening transition: `kind` 1 linear, 2 curve-line-curve,
@@ -4142,16 +4160,32 @@ pub struct OffsetParameters {
 }
 
 /// `BD offset, BD parent from, BD parent to, BD from, BD to, BL kind,
-/// BL first element, BL last element, BL 0 x 5, BL 3`.
+/// BL first element, BL last element`, then `BL 0 x 5, BL 3`, or for an
+/// automatic curve widening (kind 8) `BD width, BD entry length, BD exit
+/// length, BL parent curve element, BL 0, BL sides (1 inside, 2 outside,
+/// 3 both)`. Proved on Civil 3D 2026's `AddAutoWidenings` with
+/// differing widths, lengths, sides and per-curve values (#1417).
 fn offset_region(bits: &mut Bits) -> Option<OffsetRegion> {
     let mut v = [0.0; 5];
     for x in &mut v {
         *x = bits.bit_double().filter(|v| v.is_finite())?;
     }
     let (kind, first_element, last_element) = (bits.bit_long()?, bits.bit_long()?, bits.bit_long()?);
-    for want in [0, 0, 0, 0, 0, 3] {
-        (bits.bit_long()? == want).then_some(())?;
-    }
+    let curve_widening = if kind == 8 {
+        let mut d = [0.0; 3];
+        for x in &mut d {
+            *x = bits.bit_double().filter(|v| v.is_finite())?;
+        }
+        let curve = bits.bit_long()?;
+        (bits.bit_long()? == 0).then_some(())?;
+        let sides = bits.bit_long().filter(|s| (1..=3).contains(s))?;
+        Some(CurveWidening { width: d[0], entry: d[1], exit: d[2], curve, sides })
+    } else {
+        for want in [0, 0, 0, 0, 0, 3] {
+            (bits.bit_long()? == want).then_some(())?;
+        }
+        None
+    };
     Some(OffsetRegion {
         offset: v[0],
         parent_start: v[1],
@@ -4161,6 +4195,7 @@ fn offset_region(bits: &mut Bits) -> Option<OffsetRegion> {
         kind,
         first_element,
         last_element,
+        curve_widening,
     })
 }
 
@@ -5055,6 +5090,40 @@ mod tests {
         let data: Vec<u8> = s.chunks(8).map(|c| c.iter().enumerate().fold(0u8, |a, (i, b)| a | ((b - b'0') << (7 - i)))).collect();
         let mut bits = Bits::new(&data, 0, s.len());
         assert_eq!(superelevation(&mut bits), Some(1));
+        assert_eq!(bits.pos, s.len());
+    }
+
+    #[test]
+    fn reads_an_automatic_curve_widening_region() {
+        // Civil 3D 2026's AddAutoWidenings, curve 9 widened on its inside
+        // only by 1.2 m with 12 m in and 21 m out, then the nominal region
+        // after it (#1417).
+        let bl = |v: i32| match v {
+            0 => "10".to_string(),
+            _ => format!("01{:08b}", v),
+        };
+        let bd = |v: f64| format!("00{}", v.to_le_bytes().iter().map(|b| format!("{b:08b}")).collect::<String>());
+        let head = |values: [f64; 5], kind: i32, element: i32| {
+            format!("{}{}{}{}", values.map(bd).concat(), bl(kind), bl(element), bl(element))
+        };
+        let s = [
+            head([-4.7, 339.85, 385.51, 342.54, 384.62], 8, 30),
+            [bd(1.2), bd(12.0), bd(21.0), bl(9), bl(0), bl(1)].concat(),
+            head([-3.5, 415.51, 735.99, 414.62, 735.99], 2, 31),
+            [0, 0, 0, 0, 0, 3].map(bl).concat(),
+        ]
+        .concat();
+        let s: Vec<u8> = s.bytes().collect();
+        let data: Vec<u8> = s.chunks(8).map(|c| c.iter().enumerate().fold(0u8, |a, (i, b)| a | ((b - b'0') << (7 - i)))).collect();
+        let mut bits = Bits::new(&data, 0, s.len());
+        let widened = offset_region(&mut bits).expect("the widening reads");
+        assert_eq!((widened.kind, widened.offset, widened.parent_start), (8, -4.7, 339.85));
+        assert_eq!(
+            widened.curve_widening,
+            Some(CurveWidening { width: 1.2, entry: 12.0, exit: 21.0, curve: 9, sides: 1 })
+        );
+        let nominal = offset_region(&mut bits).expect("the region after it reads");
+        assert_eq!((nominal.kind, nominal.offset, nominal.curve_widening), (2, -3.5, None));
         assert_eq!(bits.pos, s.len());
     }
 
