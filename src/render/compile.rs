@@ -2800,6 +2800,58 @@ impl Compiler<'_> {
     /// flag 2) under an MTEXT's laid-out lines and its text frame (flag 16)
     /// around them (#1080): the lines' extents, at least the defined width,
     /// grown on every side by `background_scale` - 1 times the text height.
+    /// Where the ink of `text` lies: left, bottom, right and top from the start
+    /// of its baseline, along and across the text. `None` when nothing in it
+    /// has ink.
+    fn ink_box(&mut self, text: &Text) -> Option<[f64; 4]> {
+        let height = text.height.abs();
+        let width_factor = self.width_factor_of(text);
+        let mut ink = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
+        let mut add = |left: f64, bottom: f64, right: f64, top: f64| {
+            ink = [ink[0].min(left), ink[1].min(bottom), ink[2].max(right), ink[3].max(top)];
+        };
+        let mut pen = 0.0;
+        let cap = self.cap_ratio(&text.style);
+        let ttf = match self.font_for(&text.style)? {
+            FaceFont::TrueType(font) => Some(font.clone()),
+            FaceFont::Shape(_) => None,
+        };
+        let Some(font) = ttf else {
+            let Some(FaceFont::Shape(font)) = self.font_for(&text.style) else {
+                return None;
+            };
+            let y = height / font.above();
+            let x = y * width_factor;
+            for ch in text.value.chars() {
+                let (chains, advance) = font.glyph_for_char(ch);
+                for p in chains.iter().flatten() {
+                    add((pen + p.x) * x, p.y * y, (pen + p.x) * x, p.y * y);
+                }
+                pen += advance;
+            }
+            return (ink[0] <= ink[2]).then_some(ink);
+        };
+        // A TEXT height is a cap height; the font measures in ems.
+        let y = height / cap;
+        let x = y * width_factor;
+        let font = self.ttf_font(&font)?;
+        for ch in text.value.chars() {
+            let glyph = font.metrics(ch, 1000.0);
+            let b = glyph.bounds;
+            if b.width > 0.0 && b.height > 0.0 {
+                let left = pen + f64::from(b.xmin) / 1000.0;
+                add(
+                    left * x,
+                    f64::from(b.ymin) / 1000.0 * y,
+                    (left + f64::from(b.width) / 1000.0) * x,
+                    f64::from(b.ymin + b.height) / 1000.0 * y,
+                );
+            }
+            pen += f64::from(glyph.advance_width) / 1000.0;
+        }
+        (ink[0] <= ink[2]).then_some(ink)
+    }
+
     fn draw_mtext_background(
         &mut self,
         mtext: &crate::entities::MText,
@@ -2816,21 +2868,43 @@ impl Compiler<'_> {
         }
         let (x_axis, y_axis) = mtext_text_axes(mtext);
         let (mut min, mut max) = ([f64::MAX; 2], [f64::MIN; 2]);
+        // Sideways the box goes round the ink: not round a letter's side
+        // bearings, nor a space at the end of a line.
+        let mut sides = [f64::MAX, f64::MIN];
         for part in parts {
             let EntityType::Text(text) = part else {
                 continue;
             };
             let relative = text.insertion_point - mtext.insertion_point;
             let (x, y) = (relative.dot(&x_axis), relative.dot(&y_axis));
-            let advance = self.text_advance(text);
+            let advance = self.text_advance(text) / self.cap_ratio(&text.style);
+            // A centred or right line hangs from its point, not right of it.
+            let x = x - match text.horizontal_alignment {
+                crate::entities::TextHorizontalAlignment::Center => advance / 2.0,
+                crate::entities::TextHorizontalAlignment::Right => advance,
+                _ => 0.0,
+            };
             min = [min[0].min(x), min[1].min(y)];
             max = [max[0].max(x + advance), max[1].max(y + text.height.abs())];
+            if let Some(ink) = self.ink_box(text) {
+                sides = [sides[0].min(x + ink[0]), sides[1].max(x + ink[2])];
+            }
         }
         if min[0] > max[0] {
             return;
         }
+        if sides[0] <= sides[1] {
+            (min[0], max[0]) = (sides[0], sides[1]);
+        }
         if mtext.rectangle_width > 0.0 {
-            max[0] = max[0].max(min[0] + mtext.rectangle_width);
+            use crate::entities::AttachmentPoint as At;
+            let width = mtext.rectangle_width;
+            let left = match mtext.attachment_point {
+                At::TopLeft | At::MiddleLeft | At::BottomLeft => 0.0,
+                At::TopCenter | At::MiddleCenter | At::BottomCenter => -width / 2.0,
+                At::TopRight | At::MiddleRight | At::BottomRight => -width,
+            };
+            (min[0], max[0]) = (min[0].min(left), max[0].max(left + width));
         }
         let margin = (mtext.background_scale - 1.0).max(0.0) * mtext.height.abs();
         let corner = |x: f64, y: f64| {
@@ -2872,11 +2946,8 @@ impl Compiler<'_> {
         }
     }
 
-    fn text_advance(&mut self, text: &Text) -> f64 {
-        let height = text.height.abs();
-        if height <= 1e-12 {
-            return 0.0;
-        }
+    /// The entity's width factor times its style's.
+    fn width_factor_of(&self, text: &Text) -> f64 {
         let entity_width = if text.width_factor == 0.0 {
             1.0
         } else {
@@ -2894,7 +2965,15 @@ impl Compiler<'_> {
                 }
             })
             .unwrap_or(1.0);
-        let width_factor = entity_width * style_width;
+        entity_width * style_width
+    }
+
+    fn text_advance(&mut self, text: &Text) -> f64 {
+        let height = text.height.abs();
+        if height <= 1e-12 {
+            return 0.0;
+        }
+        let width_factor = self.width_factor_of(text);
         let fallback =
             crate::entities::text::estimated_width_in_heights(&text.value) * height * width_factor;
         let Some(face) = self.font_for(&text.style) else {
