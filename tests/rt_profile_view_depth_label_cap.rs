@@ -39,7 +39,7 @@
 //! `MANIFEST.md5` digest) every test fails. No captured byte ships in
 //! the tree.
 
-use acadrust::classes::civil::create::{add_profile_view_depth_label, remove_profile_view_depth_label};
+use acadrust::classes::civil::create::{add_profile_view_depth_label, remove_profile_view_depth_label, set_profile_view_depth_label};
 use acadrust::classes::civil::KeyValue;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::{DwgReader, DwgWriter};
@@ -499,4 +499,61 @@ fn the_crate_erases_the_profile_view_depth_label_the_application_way() {
         .expect("the erase of the profile view depth label");
     let c = save_and_reopen(&base, "p2p3");
     assert_stage_pair(&c, &p3, &parent, &[(0x5688, 0x5688)], &[], "the profile view depth label's erase");
+}
+
+/// P1 → P2: the crate restyles the application's own created label the
+/// application's way — the one-save restyle form (`set_profile_view_depth_label`,
+/// style `0x3135`, text style `0x3136`, "LN OVER", the +1,+1 drag), the
+/// operated record at the same handle `0x5688` every field: the style
+/// slot and the text style slot, the override blocks (the drag property
+/// joined to the base block, the text override the second block, the
+/// text the application's trailing-NUL form), the four depth keys and
+/// the settings carried, and the saved drawing equals the application's
+/// stage (the save's churn excepted, the same difference in the
+/// application's own pair).
+#[test]
+fn the_crate_restyles_the_profile_view_depth_label_the_application_way() {
+    let Some(dir) = cap_dir() else { return };
+    check_manifest(&dir);
+    let mut base = open_stage(&dir, "LN_pv25_1.dwg");
+    let parent = open_stage(&dir, "LN_pv25_1.dwg");
+    let p2 = open_stage(&dir, "LN_pv25_2.dwg");
+    set_profile_view_depth_label(
+        &mut base,
+        Handle::new(0x5688),
+        Handle::new(0x3135),
+        Handle::new(0x3136),
+        "LN OVER",
+        [1.0, 1.0, 0.0],
+    )
+    .expect("the restyle of the profile view depth label");
+    let c = save_and_reopen(&base, "p1p2");
+    assert_stage_pair(&c, &p2, &parent, &[(0x5688, 0x5688)], &[], "the profile view depth label's restyle");
+    let (mine, apps) = (
+        arch(&c, 0x5688).unwrap_or_else(|| panic!("0x5688 missing from C")),
+        arch(&p2, 0x5688).unwrap_or_else(|| panic!("0x5688 missing from P2")),
+    );
+    let (rc, ra) = (
+        mine.label_group_record_at().map(|(r, _, _)| r).unwrap_or_else(|| panic!("C: no record")),
+        apps.label_group_record_at().map(|(r, _, _)| r).unwrap_or_else(|| panic!("P2: no record")),
+    );
+    // The style slot and the text style slot (the reference lists,
+    // position by position, were asserted under the pair rules; the
+    // slots' values named here at their offsets).
+    assert_eq!(mine.typed_handles(), apps.typed_handles(), "the reference lists differ");
+    // The override blocks: the drag property joined to the base block,
+    // the text override the second block, the text the trailing-NUL form.
+    assert_eq!(rc.labels[0].overrides, ra.labels[0].overrides, "the override blocks differ");
+    assert_eq!(rc.labels[0].overrides[0].blocks.len(), 2, "the base block plus the text block");
+    assert_eq!(rc.labels[0].overrides[0].blocks[0].rc, 24, "three properties after the drag joins");
+    assert_eq!(rc.labels[0].overrides[0].blocks[1].rc, 16, "the text block's two properties");
+    // The carried fields: the four depth keys, the settings, the class run.
+    assert_eq!(rc.labels[0].node.keys, ra.labels[0].node.keys, "the depth keys carry");
+    assert_eq!(rc.settings, ra.settings, "the settings carry");
+    assert_eq!(rc.residual, ra.residual, "the class run carries");
+    assert_eq!(
+        mine.label_group_range(),
+        apps.label_group_range(),
+        "the range the shared reader reads from the carried run carries"
+    );
 }

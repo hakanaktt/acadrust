@@ -292,7 +292,15 @@ fn depth_base_override() -> LabelOverride {
 
 /// Qualifies `label` as a profile view depth label the crate reads and
 /// can re-encode bit for bit (the erase's all-or-nothing gate).
-fn qualify_depth(doc: &CadDocument, label: Handle) -> Result<(), DxfError> {
+/// The fields an update writer carries or rewrites over a qualified
+/// depth label: the entity's common part, the decoded record, the
+/// reference list as `(handle, flag)` pairs and the class texts.
+type DepthQualified = (EntityCommon, LabelGroupRecord, Vec<(u64, u8)>, Vec<String>);
+
+/// Qualifies `label` as a profile view depth label the crate reads and
+/// can re-encode bit for bit (the writers' all-or-nothing gate), and
+/// returns the fields the writers carry or rewrite.
+fn qualify_depth(doc: &CadDocument, label: Handle) -> Result<DepthQualified, DxfError> {
     let Some(EntityType::Extended(x)) = doc.get_entity(label) else {
         return Err(invalid("the depth label was not found"));
     };
@@ -309,7 +317,7 @@ fn qualify_depth(doc: &CadDocument, label: Handle) -> Result<(), DxfError> {
     if !reencodes(&data, &record, start, end) {
         return Err(invalid("the depth label's record does not re-encode bit for bit"));
     }
-    Ok(())
+    Ok((x.common.clone(), record, a.typed_handles(), a.decode().strings))
 }
 
 /// Writes a profile view depth label on the profile view `view` with
@@ -450,5 +458,100 @@ pub fn remove_profile_view_depth_label(doc: &mut CadDocument, label: Handle) -> 
     if doc.remove_entity(label).is_none() {
         return Err(invalid("the depth label was not found"));
     }
+    Ok(())
+}
+
+/// Restyles an existing profile view depth label (`label`) the
+/// application's one-save restyle form writes it: the new label
+/// `style`, the text override (`text` on the component whose style is
+/// `text_style`) and the drag to `position` — the captured restyle
+/// stage (`LN_pv25_1` → `LN_pv25_2`) does all three in one save and no
+/// stage isolates one of them, so the writer serves that whole form.
+/// The text is stored the application's way, with the trailing NUL
+/// ([`LabelValue::Text`] carries it; the corpus's other strings do not
+/// carry one). Everything else carries: the label's four depth keys,
+/// the settings, the class run, the texts, the handle, the owner and
+/// the layer.
+///
+/// The record is qualified first (all-or-nothing, as in
+/// [`qualify_depth`]). The captured form, written: the style slot (the
+/// reference list's slot 3) becomes the new style; the text style
+/// fills the create's null marker slot (slot 7, hard); the label's
+/// override block gains the drag property (id 2, set `0x0CC0`, the
+/// offset point) after its carried properties, and the text override
+/// is the second block (id 44 the text, id 42 the flag byte, both set
+/// `0x0CC0`).
+///
+/// Refused, by name: a record that is not a profile view depth label,
+/// not one this crate reads, or does not re-encode bit for bit; a
+/// reference list that is not the create's base seven-slot form (a
+/// saved text override already sits beside it — the application's
+/// re-edit form is not captured); a style slot that is not the class's
+/// hard style reference; override blocks that are not the create's
+/// base form; a `text` that carries its own trailing NUL; a
+/// non-finite drag position double; a `style` or `text_style` that is
+/// not a civil object this crate reads.
+pub fn set_profile_view_depth_label(
+    doc: &mut CadDocument,
+    label: Handle,
+    style: Handle,
+    text_style: Handle,
+    text: &str,
+    position: [f64; 3],
+) -> Result<(), DxfError> {
+    if !position.iter().all(|d| d.is_finite()) {
+        return Err(invalid("a drag position double is not finite"));
+    }
+    if text.ends_with('\0') {
+        return Err(invalid(
+            "the text carries its own trailing NUL; the writer stores the application's trailing-NUL form itself — pass the text without it",
+        ));
+    }
+    if object(doc, style).is_none() {
+        return Err(invalid("the label's style is not a civil object this crate reads"));
+    }
+    if object(doc, text_style).is_none() {
+        return Err(invalid("the label's text style is not a civil object this crate reads"));
+    }
+    let (common, mut record, refs, strings) = qualify_depth(doc, label)?;
+    if refs.len() != 7 {
+        return Err(invalid(
+            "the label's reference list is not the create's base seven-slot form (a saved text override already sits beside it; the application's re-edit form is not captured)",
+        ));
+    }
+    if refs[3].1 != 5 {
+        return Err(invalid("the label's style slot is not the class's hard style reference"));
+    }
+    if record.labels.len() != 1
+        || record.labels[0].overrides.len() != 1
+        || record.labels[0].overrides[0].blocks.len() != 1
+    {
+        return Err(invalid(
+            "the label's override blocks are not the create's base form (a saved text override already sits beside it; the application's re-edit form is not captured)",
+        ));
+    }
+    let mut new_refs: Vec<_> = refs
+        .iter()
+        .map(|r| if r.1 == 5 { hard_pointer(r.0) } else { soft_pointer(r.0) })
+        .collect();
+    new_refs[3] = hard_pointer(style.value());
+    new_refs.push(hard_pointer(text_style.value()));
+    let mut props = record.labels[0].overrides[0].blocks[0].properties.clone();
+    props.push(LabelProperty { id: 2, set: 0x0CC0, value: LabelValue::Offset(position) });
+    record.labels[0].overrides[0].blocks = vec![
+        LabelOverrideBlock { words: (0, 0), bits: 0, rc: 24, properties: props },
+        LabelOverrideBlock {
+            words: (0, 0),
+            bits: 0,
+            rc: 16,
+            properties: vec![
+                LabelProperty { id: 44, set: 0x0CC0, value: LabelValue::Text(format!("{text}\0")) },
+                LabelProperty { id: 42, set: 0x0CC0, value: LabelValue::Byte(1) },
+            ],
+        },
+    ];
+    put_entity(doc, DEPTH_CLASS_DXF, common, |w| {
+        crate::classes::civil::labels::write_record(w, &record)
+    }, Body { refs: new_refs, strings })?;
     Ok(())
 }
