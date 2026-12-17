@@ -284,6 +284,7 @@ const PSL_SCALAR_KEY: u32 = 0x0200_1026;
 /// that carries its own trailing NUL; a non-finite drag position,
 /// vector or scalar double; a `style` or `text_style` that is not a
 /// civil object this crate reads.
+#[expect(clippy::too_many_arguments, reason = "public API: one argument per value the application's restyle writes; grouping them would break callers")]
 pub fn set_pipe_section_label(
     doc: &mut CadDocument,
     label: Handle,
