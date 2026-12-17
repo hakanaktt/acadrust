@@ -1090,11 +1090,14 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
         next_node = base + d.nodes;
     }
     // A line from objects added in a session that wrote the container
-    // already numbers its new crossings the same way, by the segments of
-    // the other lines they split (measured: lines from objects across two
-    // lines one after another; a drawing opened before it keeps the order
-    // the nodes come in).
-    if let Some(k) = next.actor.filter(|_| next.marks == Marks::FromObjects && doc.civil_session_edges.iter().any(|(c, _)| *c == handle.value())) {
+    // numbers its new crossings by the segments of the other lines they
+    // split (measured: lines from objects across two lines one after
+    // another); added to a drawing opened, along it, but a line starting
+    // outside first takes its crossing on the outside lowest in plan, by x
+    // then y (measured: lines from objects across one to seven lines each
+    // way, from and to the outside or inside a face, through another
+    // line's node).
+    if let Some(k) = next.actor.filter(|_| next.marks == Marks::FromObjects) {
         let base = next.node.max(1);
         let mut new: Vec<usize> = Vec::new();
         for v in arrangement.edges[k].vertices.iter().filter(|v| v.inserted) {
@@ -1105,8 +1108,17 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
         }
         let mut ids: Vec<i32> = new.iter().map(|i| node_ids[*i]).collect();
         ids.sort_unstable();
-        let mine = new.clone();
-        new.sort_by_key(|i| split_key(&arrangement, k, &mine, &node_ids, *i));
+        if doc.civil_session_edges.iter().any(|(c, _)| *c == handle.value()) {
+            let mine = new.clone();
+            new.sort_by_key(|i| split_key(&arrangement, k, &mine, &node_ids, *i));
+        } else if arrangement.edges[k].vertices.first().is_some_and(|v| v.faces == (1, 1)) {
+            let outer = |i: usize| arrangement.halves.iter().any(|h| h.0 .0 == i as i32 + 1 && h.1 == 1);
+            let lowest = |i: &usize| (arrangement.nodes[*i].0.x, arrangement.nodes[*i].0.y);
+            if let Some(first) = new.iter().copied().filter(|i| outer(*i)).min_by(|x, y| lowest(x).partial_cmp(&lowest(y)).unwrap_or(std::cmp::Ordering::Equal)) {
+                new.retain(|i| *i != first);
+                new.insert(0, first);
+            }
+        }
         for (i, id) in new.iter().zip(ids) {
             node_ids[*i] = id;
         }
@@ -1227,6 +1239,18 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
     }
     let a = &arrangement;
     let (met_member, met_at_end) = next.drawn.as_ref().and_then(|d| d.met).map_or((None, false), |m| (Some(m.0), m.1));
+    // A segment of edge `e` that edge `o` runs along too.
+    let runs_along = |e: usize, o: usize, i: usize| {
+        let (Some(x), Some(y)) = (arrangement.edges.get(e), arrangement.edges.get(o)) else { return false };
+        x.vertices.get(i + 1).is_some_and(|w| y.vertices.windows(2).any(|u| (u[0].node, u[1].node) == (x.vertices[i].node, w.node) || (u[1].node, u[0].node) == (x.vertices[i].node, w.node)))
+    };
+    // ... the met line put again last running along the drawn line splits
+    // it as an earlier line's (measured: a line ended on a line's inner
+    // point along its last segment).
+    let met_along = match (met_member, next.actor) {
+        (Some(o), Some(k)) if met_at_end => (0..arrangement.edges[k].vertices.len()).any(|i| runs_along(k, o, i)),
+        _ => false,
+    };
     // Opening a drawing whose lines an earlier opening marked 0x800 marks
     // 0x80 where an entry of the outside face starts on a line the last
     // session crossed (read 0x880): on the line leaving the entry's node
@@ -1416,7 +1440,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                     (MemberKind::FeatureLine, _) if actor => match next.marks {
                         Marks::Created | Marks::FromObjects => edge.crossed,
                         Marks::Moved => m.read.as_ref().map_or(edge.crossed, |r| r.flags & CROSSED_EDGE != 0),
-                        Marks::Drawn | Marks::Reelevated => false,
+                        Marks::Drawn | Marks::Reelevated => met_along,
                     },
                     (MemberKind::FeatureLine, Some(r)) if met_member == Some(e) => r.flags & CROSSED_EDGE != 0 && (!from_file[e] || session_crossed[e]),
                     (MemberKind::FeatureLine, Some(r)) => (r.flags & CROSSED_EDGE != 0 && (!from_file[e] || session_crossed[e])) || edge.vertices.iter().any(|v| v.inserted && !r.inserted.iter().any(|(q, _, _)| crate::classes::civil::alignment::same_solved_point(*q, a.nodes[v.node as usize - 1].0))),
@@ -1540,11 +1564,15 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                     let follows = i + 2 < n || (closed && i + 1 < n) || !last_member || (meets && !(closed && i + 1 == n) && last_crossing.is_some_and(|k| i <= k));
                     // A node the newest line passes on another line's end is
                     // marked shared as well (measured: (1080, 40)).
-                    let on_end = actor && v.inserted && a.edges.iter().enumerate().any(|(k, o)| k != e && !members[k].closed() && [o.vertices.first(), o.vertices.last()].iter().flatten().any(|u| u.node == v.node));
+                    let on_end = actor && v.inserted && a.edges.iter().enumerate().any(|(k, o)| k != e && !(met_at_end && met_member == Some(k)) && !members[k].closed() && [o.vertices.first(), o.vertices.last()].iter().flatten().any(|u| u.node == v.node));
                     // ... and so is the met line's point the drawn line starts
                     // or ends on.
                     let on_met = met_member == Some(e) && !v.inserted && a.edges.get(next.actor.unwrap_or(usize::MAX)).is_some_and(|d| [d.vertices.first(), d.vertices.last()].iter().flatten().any(|u| u.node == v.node));
-                    let shared = if v.shared || on_end || on_met { SHARED_NODE } else { 0 };
+                    // ... and, under the met line put again along it, every
+                    // other line's own point the drawn line passes but the met one's (see
+                    // `met_along`).
+                    let passed = actor && met_along && v.inserted && a.edges.iter().enumerate().any(|(k, o)| k != e && met_member != Some(k) && o.vertices.iter().any(|u| u.node == v.node && !u.inserted));
+                    let shared = if v.shared || on_end || on_met || passed { SHARED_NODE } else { 0 };
                     let flags = if last {
                         (if opened[e] { 2 } else if m.read.as_ref().is_some_and(|r| r.flags & READ_EDGE != 0) { 2 | read.unwrap_or(10) & 8 } else { 10 }) | shared
                     } else if let Some(marks) = marks {
@@ -1563,7 +1591,14 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                     };
                     // A stretch along an earlier member's line starts at a
                     // point without the follow marks (WC64).
-                    let flags = if v.along & 0x1000 != 0 { (flags & !0x30) | v.along } else { flags | v.along };
+                    // ... the met line put again last counting as the later
+                    // one (see `met_along`).
+                    let pair = if actor { met_member } else if met_member == Some(e) { next.actor } else { None };
+                    let along = match pair {
+                        Some(o) if met_along && runs_along(e, o, i) && matches!(v.along, 0x1000 | 0x2000) => v.along ^ 0x3000,
+                        _ => v.along,
+                    };
+                    let flags = if along & 0x1000 != 0 || along != v.along { (flags & !0x30) | along } else { flags | along };
                     // The marks a feature line meeting lot lines set keep as
                     // read (PD01: 0x800 on the lot line's points, 0x80 on its
                     // first, 0x800000 on the crossings, 0x40 on the line's
@@ -1593,7 +1628,13 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                     let objects = next.marks == Marks::FromObjects;
                     let reaches = |f: i32| edge.vertices.iter().any(|u| u.faces == (f, f));
                     let splits_here = !objects || (v.faces.0 != v.faces.1 && !reaches(v.faces.0) && !reaches(v.faces.1));
-                    let flags = if actor && !last && splits_here && next.split_faces.contains(&a.face_id(v.faces.0)) && next.split_faces.contains(&a.face_id(v.faces.1)) {
+                    // ... but under the met line put again along it, only
+                    // where the part on its second side keeps an id read,
+                    // the one on its first side a new one (measured: one
+                    // such segment of six).
+                    let old_id = |f: i32| a.face_id(f) < next.face_next.1;
+                    let flags = if actor && met_along && !last && v.faces.0 >= 2 && old_id(v.faces.1) && !old_id(v.faces.0) && next.split_faces.contains(&a.face_id(v.faces.1)) { flags & !0x10 } else { flags };
+                    let flags = if actor && !met_along && !last && splits_here && next.split_faces.contains(&a.face_id(v.faces.0)) && next.split_faces.contains(&a.face_id(v.faces.1)) {
                         flags & if next.split_kept.contains(&a.face_id(v.faces.0)) { !0x20 } else { !0x10 }
                     } else {
                         flags
@@ -1628,15 +1669,24 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                     // its first point without the follow marks unless it
                     // closes a face off the outside, a point of its own starting a
                     // segment between two faces loses 0x10, and the drawn
-                    // line's crossing before its end takes all four marks;
-                    // drawn from the point, the line marks it 0x80 (measured:
-                    // lines drawn to a line's inner point and end, and from
-                    // its inner point).
+                    // line's node met before that line takes 0xB0, 0x40 too
+                    // where it is a crossing alone; drawn from the point, the
+                    // line marks it 0x80 (measured: lines drawn to a line's
+                    // inner point and end, also along its last segment, and
+                    // from its inner point).
                     let again = met_member == Some(e) && met_at_end;
                     let flags = if ((actor && reaches_unsplit) || again) && i == 0 && matches!(next.marks, Marks::Drawn | Marks::FromObjects) && !(next.marks == Marks::Drawn && closes_outside) { flags & !0x30 } else { flags };
                     let flags = if again && i > 0 && !last && !v.inserted && v.along == 0 && v.faces.0 != v.faces.1 && v.faces.0 >= 2 && v.faces.1 >= 2 { flags & !0x10 } else { flags };
                     let flags = if on_met && !met_at_end && !last { flags | 0x80 } else { flags };
-                    let flags = if actor && met_at_end && i + 2 == n && v.inserted && !a.edges.iter().any(|o| o.vertices.iter().any(|u| u.node == v.node && !u.inserted)) { flags | 0xF0 } else { flags };
+                    // ... as does, under the met line put again along it,
+                    // another line's point where the drawn line runs along
+                    // its segment (measured: (1030, 120), 0x20F2).
+                    // ponytail: one sample; a stretch along a line's middle
+                    // segment is taken to mark its start alike.
+                    let flags = if met_along && !actor && met_member != Some(e) && next.actor.is_some_and(|k| runs_along(e, k, i)) { flags | 0x80 } else { flags };
+                    let met_from = met_member.filter(|_| actor && met_at_end).and_then(|o| edge.vertices.iter().position(|u| a.edges[o].vertices.iter().any(|w| w.node == u.node)));
+                    let pure = !a.edges.iter().any(|o| o.vertices.iter().any(|u| u.node == v.node && !u.inserted));
+                    let flags = if met_from == Some(i + 1) && v.inserted { flags | 0xB0 | if pure { 0x40 } else { 0 } } else { flags };
                     let flags = if (actor || next.actor.is_none()) && m.read.as_ref().is_some_and(|r| r.plain.contains(&own.wrapping_sub(1))) && !v.inserted { flags & !0x30 } else { flags };
                     let flags = if marked {
                         flags | if i == 0 { 0x80 } else { 0 } | if splits { 0x800 } else { 0 } | if v.inserted && on_feature_lines.contains(&v.node) { SHARED_NODE } else { 0 }
