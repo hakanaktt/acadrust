@@ -5104,7 +5104,7 @@ mod tests {
         };
         let bd = |v: f64| format!("00{}", v.to_le_bytes().iter().map(|b| format!("{b:08b}")).collect::<String>());
         let head = |values: [f64; 5], kind: i32, element: i32| {
-            values.iter().map(|v| bd(*v)).collect::<String>() + &bl(kind) + &bl(element) + &bl(element)
+            format!("{}{}{}{}", values.map(bd).concat(), bl(kind), bl(element), bl(element))
         };
         let s = [
             head([-4.7, 339.85, 385.51, 342.54, 384.62], 8, 30),
