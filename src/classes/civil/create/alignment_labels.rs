@@ -48,6 +48,10 @@ pub enum AlignmentLabelGroupKind {
     /// through [`add_alignment_label_group_with_raw_run`], with the
     /// class run's bits given raw.
     StaEqu,
+    /// Design speed labels (`AECC_ALIGNMENT_DESIGNSPEED_LABEL_GROUP`).
+    /// Same created form as [`Self::StaEqu`]: EMPTY, the class run
+    /// given raw.
+    DesignSpeed,
 }
 
 impl AlignmentLabelGroupKind {
@@ -58,6 +62,7 @@ impl AlignmentLabelGroupKind {
             Self::MinorStation => "AECC_ALIGNMENT_MINOR_STATION_LABEL_GROUP",
             Self::GeomPoint => "AECC_ALIGNMENT_GEOMPOINT_LABEL_GROUP",
             Self::StaEqu => "AECC_ALIGNMENT_STAEQU_LABEL_GROUP",
+            Self::DesignSpeed => "AECC_ALIGNMENT_DESIGNSPEED_LABEL_GROUP",
         }
     }
 
@@ -70,6 +75,7 @@ impl AlignmentLabelGroupKind {
             Self::MinorStation => "AeccImpAlignmentMinorStationLabeling",
             Self::GeomPoint => "AeccImpAlignmentGeomPointLabeling",
             Self::StaEqu => "AeccImpAlignmentStaEquLabeling",
+            Self::DesignSpeed => "AeccImpAlignmentDesignSpeedLabeling",
         }
     }
 
@@ -81,6 +87,7 @@ impl AlignmentLabelGroupKind {
             Self::MinorStation => 0x0F00_B402,
             Self::GeomPoint => 0x0F00_B403,
             Self::StaEqu => 0x0F00_B404,
+            Self::DesignSpeed => 0x0F00_B405,
         }
     }
 
@@ -93,7 +100,7 @@ impl AlignmentLabelGroupKind {
         match self {
             Self::Station | Self::MinorStation => 0x1000,
             Self::GeomPoint => 0x1003,
-            Self::StaEqu => 0,
+            Self::StaEqu | Self::DesignSpeed => 0,
         }
     }
 
@@ -108,7 +115,7 @@ impl AlignmentLabelGroupKind {
             Self::GeomPoint => &[0x0100_D068, 0x0100_D61E, 0x0100_D621, 0x0200_D61D],
             // No recorded label form (see `label_flag`): the guards
             // above refuse labels for the kind before this is reached.
-            Self::StaEqu => &[],
+            Self::StaEqu | Self::DesignSpeed => &[],
         }
     }
 }
@@ -308,9 +315,9 @@ pub fn add_alignment_label_group(
     layer: Option<&str>,
     group: &AlignmentLabelGroup,
 ) -> Result<Handle, DxfError> {
-    if group.kind == AlignmentLabelGroupKind::StaEqu {
+    if matches!(group.kind, AlignmentLabelGroupKind::StaEqu | AlignmentLabelGroupKind::DesignSpeed) {
         return Err(invalid(
-            "the station-equation label group's class run is not mapped — give the class run raw (add_alignment_label_group_with_raw_run)",
+            "this label group kind's class run is not mapped — give the class run raw (add_alignment_label_group_with_raw_run)",
         ));
     }
     add_label_group(doc, alignment, style, layer, group, None)
@@ -385,10 +392,12 @@ fn add_label_group(
         // The raw-run form: the tail is the caller's bits, so the range
         // and tail guards do not apply. The recorded forms (the ln3–ln8
         // oracles) carry their labels through the mapped label grammar
-        // and their class run raw; the station-equation kind has no
-        // recorded label form and refuses labels by name.
-        Some(_) if group.kind == AlignmentLabelGroupKind::StaEqu && !group.labels.is_empty() => {
-            return Err(invalid("the station-equation label group has no recorded label form"));
+        // and their class run raw; the station-equation and design-speed
+        // kinds have no recorded label form and refuse labels by name.
+        Some(_) if !group.labels.is_empty()
+            && matches!(group.kind, AlignmentLabelGroupKind::StaEqu | AlignmentLabelGroupKind::DesignSpeed) =>
+        {
+            return Err(invalid("this label group kind has no recorded label form"));
         }
         Some(_) => {}
     }
@@ -1011,6 +1020,9 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
             "AECC_ALIGNMENT_GEOMPOINT_LABEL_GROUP" => AlignmentLabelGroupKind::GeomPoint,
             "AECC_ALIGNMENT_STAEQU_LABEL_GROUP" => {
                 return Err(invalid("the station-equation label group takes no update"))
+            }
+            "AECC_ALIGNMENT_DESIGNSPEED_LABEL_GROUP" => {
+                return Err(invalid("the design-speed label group takes no update"))
             }
             _ => return Err(invalid("the record is not an alignment label group")),
         };

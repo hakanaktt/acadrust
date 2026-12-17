@@ -1056,3 +1056,103 @@ fn ln3_the_crate_creates_the_group_the_application_way() {
 fn bits_in(raw: &[u8], start: usize, end: usize) -> Vec<u8> {
     (start..end).map(|i| (raw[i / 8] >> (7 - i % 8)) & 1).collect()
 }
+
+/// The crate creates the design-speed label group the application's
+/// way: from `LN_ln4_0.dwg` the create of the application's `5688`
+/// (alignment `4B7E`, style `2C4B`, layer 0) in the application's own
+/// recorded form — no labels, the one bare label-set key `0x0F00B405`,
+/// words `(69, 1)`, the four settings doubles `0/0/0.025/0.05` (stagger
+/// 0), the class run the 7 raw bits `0xF4` and strings[0]
+/// `AeccImpAlignmentDesignSpeedLabeling` with three empty strings —
+/// the ln3 station-equation create's own shape, one class over. The
+/// raw bytes: the label-group record range bit-identical; the envelope
+/// difference NAMED with offset and class — the application's created
+/// record carries the enabler protocol block (the UTF-16 string
+/// `AeccDbAlignmentDesignSpeedLabeling (AeccLand130)` at bytes
+/// 120..204) that the crate's writer does not reproduce, so the
+/// crate's envelope is its own 160-byte form (class
+/// AECC_ALIGNMENT_DESIGNSPEED_LABEL_GROUP). The mapped create refuses
+/// the kind by name; the kind refuses labels.
+#[test]
+fn ln4_the_crate_creates_the_group_the_application_way() {
+    let Some(dir) = cap_dir() else { return };
+    check_manifest(&dir);
+    let p0 = open_stage(&dir, "LN_ln4_0.dwg");
+    let p1 = open_stage(&dir, "LN_ln4_1.dwg");
+    let group = AlignmentLabelGroup {
+        kind: AlignmentLabelGroupKind::DesignSpeed,
+        labels: Vec::new(),
+        words: (69, 1),
+        doubles: [0.0, 0.0, 0.0, 0.025, 0.05],
+        range: (0, 0.0, 0.0),
+        increment: None,
+        point_kinds: Vec::new(),
+        guid: [0; 16],
+    };
+
+    // The refusal: the mapped create does not serve the design-speed
+    // kind — its class run is not mapped, by name.
+    let mut refused = open_stage(&dir, "LN_ln4_0.dwg");
+    let err = add_alignment_label_group(&mut refused, Handle::new(0x4B7E), Handle::new(0x2C4B), Some("0"), &group)
+        .err()
+        .unwrap_or_else(|| panic!("ln4: the mapped create ACCEPTED the design-speed kind"));
+    assert!(
+        format!("{err}").contains("class run is not mapped"),
+        "ln4: the refusal is not the named one: {err}"
+    );
+
+    // The create, the class run given raw.
+    let mut doc = open_stage(&dir, "LN_ln4_0.dwg");
+    let h = add_alignment_label_group_with_raw_run(
+        &mut doc,
+        Handle::new(0x4B7E),
+        Handle::new(0x2C4B),
+        Some("0"),
+        &group,
+        &[244],
+        7,
+    )
+    .unwrap_or_else(|e| panic!("ln4: the design-speed create refused: {e}"));
+    let c = save_and_reopen(&doc, "aog_ln4_create");
+
+    // Rule 1 and the pair rules (the created counterpart paired).
+    assert_stage_pair(&c, &p1, &p0, &[(0x5688, h.value())], &[], "the ln4 design-speed create");
+
+    // The raw bytes: the record range bit-identical, the envelope
+    // difference named (see the test's doc).
+    let (ea, ec) = (
+        arch(&p1, 0x5688).unwrap_or_else(|| panic!("0x5688: absent from P1")),
+        arch(&c, h.value()).unwrap_or_else(|| panic!("{:x}: absent from the crate's file", h.value())),
+    );
+    assert_eq!(
+        ec.decode().strings.first().map(String::as_str),
+        Some("AeccImpAlignmentDesignSpeedLabeling"),
+        "ln4: the class text is not the implementation class's name"
+    );
+    let (ra, rc) = (
+        ea.raw_dwg_data.clone().unwrap_or_default(),
+        ec.raw_dwg_data.clone().unwrap_or_default(),
+    );
+    let (rec_a, sa, ea_end) =
+        ea.label_group_record_at().unwrap_or_else(|| panic!("ln4: the application's record does not decode"));
+    let (rec_c, sc, ec_end) =
+        ec.label_group_record_at().unwrap_or_else(|| panic!("ln4: the crate's record does not decode"));
+    assert_eq!(rec_a, rec_c, "ln4: the record range's typed form differs");
+    assert_eq!(
+        bits_in(&ra, sa, ea_end),
+        bits_in(&rc, sc, ec_end),
+        "ln4: the label-group record range is not bit-identical"
+    );
+    let needle: Vec<u8> = "AeccDbAlignmentDesignSpeedLabeling (AeccLand130)"
+        .encode_utf16()
+        .flat_map(|u| u.to_le_bytes())
+        .collect();
+    let at = ra.windows(needle.len()).position(|w| w == needle);
+    assert_eq!(at, Some(120), "ln4: the application's enabler string is not at byte 120");
+    assert!(
+        !rc.windows(needle.len()).any(|w| w == needle),
+        "ln4: the crate's envelope unexpectedly carries the enabler string"
+    );
+    assert_eq!(ra.len(), 515, "ln4: the application's created record's length");
+    assert_eq!(rc.len(), 160, "ln4: the crate's created record's length (the writer's own envelope form)");
+}
