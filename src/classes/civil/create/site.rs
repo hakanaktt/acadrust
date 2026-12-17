@@ -900,15 +900,15 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
         }
         // A crossing is found where the line reaches it the last time. The
         // crossings go by the segment of the line finding them, in its
-        // order; a line starting outside first takes the crossing on the
-        // outside that splits the segment of another line starting at the
-        // lowest id, then by the line holding it (measured: lines from the
-        // outside across one to four lines and on out, each way). A segment's crossings turn over for each put
-        // of the line at a segment starting at elevation 0 from that one
-        // on but the first (measured: two to five crossings, lines from
-        // the outside both ways and from inside a face, crossed by a
-        // line's first or second segment, at elevation 0 and 10; segments
-        // split before by other lines).
+        // order; a line starting outside first takes one of its crossings
+        // on the outside (measured: lines from the outside across one to
+        // five lines and on out, each way, and closing regions off the
+        // outside). A segment's crossings turn over for each put of the
+        // line at a segment starting at elevation 0 from that one on but
+        // the first (measured: two to five crossings, lines from the
+        // outside both ways and from inside a face, crossed by a line's
+        // first or second segment, at elevation 0 and 10; segments split
+        // before by other lines).
         crossings.sort_unstable();
         let line = &arrangement.edges[k].vertices;
         let segment = |at: usize| line[..at].iter().filter(|v| !v.inserted).count().saturating_sub(1);
@@ -923,8 +923,22 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
             let s = segment(crossings[c].0);
             let mut group: Vec<(usize, usize)> = crossings[c..].iter().take_while(|x| segment(x.0) == s).copied().collect();
             c += group.len();
+            // Where the line closes a region off the outside past its first
+            // crossing there, the crossing on the outside splitting the
+            // segment of another line starting at the lowest id goes first;
+            // else the lowest in plan, by x then y.
+            let closes = group.iter().find(|x| outer(x.1)).is_some_and(|x| line.get(x.0).is_some_and(|v| (v.faces.0 == 1) != (v.faces.1 == 1)));
+            let lowest = |x: &(usize, usize)| {
+                let p = arrangement.nodes[x.1].0;
+                (p.x, p.y)
+            };
+            let first = if closes {
+                group.iter().copied().filter(|x| outer(x.1)).min_by_key(|x| split(x.1))
+            } else {
+                group.iter().copied().filter(|x| outer(x.1)).min_by(|x, y| lowest(x).partial_cmp(&lowest(y)).unwrap_or(std::cmp::Ordering::Equal))
+            };
             if outside {
-                if let Some(first) = group.iter().copied().filter(|x| outer(x.1)).min_by_key(|x| split(x.1)) {
+                if let Some(first) = first {
                     group.retain(|x| *x != first);
                     group.insert(0, first);
                 }
