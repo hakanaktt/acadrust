@@ -42,6 +42,39 @@ pub enum AlignmentLabelGroupKind {
     MinorStation,
     /// Geometry point labels (`AECC_ALIGNMENT_GEOMPOINT_LABEL_GROUP`).
     GeomPoint,
+    /// Station equation labels (`AECC_ALIGNMENT_STAEQU_LABEL_GROUP`).
+    /// The recorded created form is an EMPTY group whose class run is
+    /// not the mapped range/increment run — the create serves it
+    /// through [`add_alignment_label_group_with_raw_run`], with the
+    /// class run's bits given raw.
+    StaEqu,
+    /// Design speed labels (`AECC_ALIGNMENT_DESIGNSPEED_LABEL_GROUP`).
+    /// Same created form as [`Self::StaEqu`]: EMPTY, the class run
+    /// given raw.
+    DesignSpeed,
+    /// Superelevation labels (`AECC_ALIGNMENT_SUPERELEVATION_LABEL_GROUP`).
+    /// Same created form as [`Self::StaEqu`]: EMPTY, the class run
+    /// (the critical-point table) given raw. The kind takes the style
+    /// restyle (`set_alignment_label_group` with the record's own
+    /// labels and the class run given raw) — the ln7 oracle's isolated
+    /// restyle pair.
+    SuperElevation,
+    /// Vertical geometry point labels
+    /// (`AECC_ALIGNMENT_VAGEOMPOINT_LABELING`). The created form is a
+    /// 139-label record whose per-label head and per-label reference
+    /// pair the create's label grammar does not serve: the create is
+    /// [`add_alignment_label_group_with_record`], the application's own
+    /// record and references given verbatim. The kind takes the style
+    /// restyle (`set_alignment_label_group`, the record's own labels
+    /// and class run given raw) — the ln6 oracle, whose stage carries
+    /// the drag of sub-entity 0 the update does not serve.
+    VerticalGeomPoint,
+    /// Cant labels (`AECC_ALIGNMENT_CANT_LABEL_GROUP`). Same created
+    /// form as [`Self::StaEqu`]: EMPTY, the class run given raw. No
+    /// update is recorded for the kind (the ln8 oracle's application
+    /// restyle threw), so [`set_alignment_label_group`] refuses it by
+    /// name.
+    Cant,
 }
 
 impl AlignmentLabelGroupKind {
@@ -51,6 +84,11 @@ impl AlignmentLabelGroupKind {
             Self::Station => "AECC_ALIGNMENT_STATION_LABEL_GROUP",
             Self::MinorStation => "AECC_ALIGNMENT_MINOR_STATION_LABEL_GROUP",
             Self::GeomPoint => "AECC_ALIGNMENT_GEOMPOINT_LABEL_GROUP",
+            Self::StaEqu => "AECC_ALIGNMENT_STAEQU_LABEL_GROUP",
+            Self::DesignSpeed => "AECC_ALIGNMENT_DESIGNSPEED_LABEL_GROUP",
+            Self::SuperElevation => "AECC_ALIGNMENT_SUPERELEVATION_LABEL_GROUP",
+            Self::VerticalGeomPoint => "AECC_ALIGNMENT_VAGEOMPOINT_LABELING",
+            Self::Cant => "AECC_ALIGNMENT_CANT_LABEL_GROUP",
         }
     }
 
@@ -62,6 +100,11 @@ impl AlignmentLabelGroupKind {
             Self::Station => "AeccImpAlignmentStationLabeling",
             Self::MinorStation => "AeccImpAlignmentMinorStationLabeling",
             Self::GeomPoint => "AeccImpAlignmentGeomPointLabeling",
+            Self::StaEqu => "AeccImpAlignmentStaEquLabeling",
+            Self::DesignSpeed => "AeccImpAlignmentDesignSpeedLabeling",
+            Self::SuperElevation => "AeccImpAlignmentSuperelevationLabeling",
+            Self::VerticalGeomPoint => "AeccImpAlignmentVAGeomPointLabeling",
+            Self::Cant => "AeccImpAlignmentCantLabeling",
         }
     }
 
@@ -72,15 +115,24 @@ impl AlignmentLabelGroupKind {
             Self::Station => 0x0F00_B401,
             Self::MinorStation => 0x0F00_B402,
             Self::GeomPoint => 0x0F00_B403,
+            Self::StaEqu => 0x0F00_B404,
+            Self::DesignSpeed => 0x0F00_B405,
+            Self::SuperElevation => 0x0F00_B40B,
+            Self::VerticalGeomPoint => 0x0F00_B600,
+            Self::Cant => 0x0F00_B602,
         }
     }
 
     /// The BL every label carries after its keys (station and minor
-    /// station labels 0x1000, geometry point labels 0x1003).
+    /// station labels 0x1000, geometry point labels 0x1003). The
+    /// station-equation kind has no recorded label form and never
+    /// reaches this value: the create refuses labels for it, and the
+    /// update refuses the class.
     fn label_flag(self) -> u32 {
         match self {
             Self::Station | Self::MinorStation => 0x1000,
             Self::GeomPoint => 0x1003,
+            Self::StaEqu | Self::DesignSpeed | Self::SuperElevation | Self::VerticalGeomPoint | Self::Cant => 0,
         }
     }
 
@@ -93,6 +145,9 @@ impl AlignmentLabelGroupKind {
             Self::Station => &[0x0200_D020, 0x0300_D622, 0x0300_D623],
             Self::MinorStation => &[0x0200_D020],
             Self::GeomPoint => &[0x0100_D068, 0x0100_D61E, 0x0100_D621, 0x0200_D61D],
+            // No recorded label form (see `label_flag`): the guards
+            // above refuse labels for the kind before this is reached.
+            Self::StaEqu | Self::DesignSpeed | Self::SuperElevation | Self::VerticalGeomPoint | Self::Cant => &[],
         }
     }
 }
@@ -209,10 +264,16 @@ pub struct AlignmentLabelGroup {
 impl AlignmentLabelGroup {
     /// The labels with the group kind's flag and key ids applied to
     /// labels that leave the ids unset (a decoded group carries its ids
-    /// on every label; a hand-built one may rely on the kind).
+    /// on every label; a hand-built one may rely on the kind). The
+    /// kind's flag and ids are read only when there are labels — the
+    /// kinds with no recorded label form refuse in `label_flag`.
     fn resolved_labels(&self) -> impl Iterator<Item = (&AlignmentGroupLabel, u32, &[u32])> {
-        let flag = self.kind.label_flag();
-        let ids: &[u32] = self.kind.label_ids();
+        const NO_IDS: &[u32] = &[];
+        let (flag, ids): (u32, &[u32]) = if self.labels.is_empty() {
+            (0, NO_IDS)
+        } else {
+            (self.kind.label_flag(), self.kind.label_ids())
+        };
         self.labels.iter().map(move |l| (l, flag, if l.ids.is_empty() { ids } else { &l.ids }))
     }
 }
@@ -286,31 +347,180 @@ pub fn add_alignment_label_group(
     layer: Option<&str>,
     group: &AlignmentLabelGroup,
 ) -> Result<Handle, DxfError> {
+    if matches!(
+        group.kind,
+        AlignmentLabelGroupKind::StaEqu | AlignmentLabelGroupKind::DesignSpeed | AlignmentLabelGroupKind::SuperElevation
+            | AlignmentLabelGroupKind::Cant
+    ) {
+        return Err(invalid(
+            "this label group kind's class run is not mapped — give the class run raw (add_alignment_label_group_with_raw_run)",
+        ));
+    }
+    if group.kind == AlignmentLabelGroupKind::VerticalGeomPoint {
+        return Err(invalid(
+            "the vertical-geometry-point label group's labels and class run are not mapped — give the record verbatim (add_alignment_label_group_with_record)",
+        ));
+    }
+    add_label_group(doc, alignment, style, layer, group, None)
+}
+
+/// [`add_alignment_label_group`] for the kinds whose created class run
+/// the crate does not map: `run`/`run_bits` are the class run's raw
+/// bits, given verbatim by the caller and written verbatim after the
+/// settings — the struct's `range`, `increment` and `point_kinds` are
+/// NOT written by this form. The recorded forms it serves: the created
+/// EMPTY groups whose run is the 7 bits `0xF4` (the station-equation
+/// and design-speed oracles' 493- and 515-byte records — no range the
+/// reader maps), and the created groups with unmapped tails (the
+/// superelevation critical-point table, the cant table, the
+/// vertical-geometry-point's range-and-tail), labels included.
+pub fn add_alignment_label_group_with_raw_run(
+    doc: &mut CadDocument,
+    alignment: Handle,
+    style: Handle,
+    layer: Option<&str>,
+    group: &AlignmentLabelGroup,
+    run: &[u8],
+    run_bits: usize,
+) -> Result<Handle, DxfError> {
+    if run_bits > run.len() * 8 {
+        return Err(invalid("the raw class run's bit count exceeds its bytes"));
+    }
+    add_label_group(doc, alignment, style, layer, group, Some((run, run_bits)))
+}
+
+/// Creates an alignment label group from the application's own record,
+/// verbatim — the form for the kinds whose labels and class run the
+/// create's label grammar does not serve ([`AlignmentLabelGroupKind::
+/// VerticalGeomPoint`]): the vertical-geometry-point group's created
+/// record carries 139 labels, each with its own per-label head and a
+/// two-reference pair of its own (profile, alignment), and a class run
+/// the crate does not map. The record, the references and the class
+/// texts are given exactly as the application's own record holds them
+/// (the decoded [`crate::classes::civil::LabelGroupRecord`], its
+/// reference list as `(handle, kind)` pairs — 4 soft pointer, 5 hard
+/// pointer — and the class text strings), and the crate writes them
+/// verbatim through the reader's own lossless record writer.
+///
+/// The record is qualified before anything is created: it must name the
+/// kind's label set (the one bare settings key), the references must be
+/// a label group's (at least the header four, the third the alignment,
+/// the fourth the style, every kind a recorded pointer), the alignment
+/// must be an `AECC_ALIGNMENT` and the layer must exist.
+///
+/// Refused, by name: an `alignment` that is not an `AECC_ALIGNMENT`; a
+/// `layer` that does not exist; a record whose settings do not name the
+/// kind's label set; a reference list that is not a label group's.
+#[expect(clippy::too_many_arguments, reason = "public API: grouping the arguments into a struct would break callers")]
+pub fn add_alignment_label_group_with_record(
+    doc: &mut CadDocument,
+    alignment: Handle,
+    style: Handle,
+    layer: Option<&str>,
+    kind: AlignmentLabelGroupKind,
+    record: &crate::classes::civil::LabelGroupRecord,
+    refs: &[(u64, u8)],
+    strings: Vec<String>,
+) -> Result<Handle, DxfError> {
     let is_alignment = arch_of(doc, alignment).is_some_and(|name| crate::classes::civil::kind_of(&name) == Some(crate::classes::civil::CivilKind::Alignment));
     if !is_alignment {
         return Err(invalid("the label group's alignment is not an AECC_ALIGNMENT"));
     }
     let layer = layer.unwrap_or("0");
     let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
-    let (range_bits, _, _) = group.range;
-    // The empty list is the minor-station kind's own recorded form: the
-    // application's almingeo capture (Civil 3D 2027) holds a zero-label
-    // minor-station group at `5E57` — reference list [soft 0, soft 0,
-    // the alignment, the style, the sibling], body header + BL(0) + the
-    // class run, range (0, 0) and its own increment. Every other kind
-    // refuses (a label group of no labels is otherwise out of the
-    // recorded form).
-    if range_bits > 7 || (group.labels.is_empty() && group.kind != AlignmentLabelGroupKind::MinorStation) {
-        return Err(invalid("alignment label group out of the recorded form"));
+    if record.settings.keys.len() != 1 || record.settings.keys[0] != (kind.set_key(), super::super::alignment::KeyValue::None) {
+        return Err(invalid("the record's settings do not name the kind's label set"));
     }
-    let tailed = match group.kind {
-        AlignmentLabelGroupKind::GeomPoint => group.increment.is_none(),
-        _ => group.increment.is_some() && group.point_kinds.is_empty(),
+    if refs.len() < 4 || refs[2].0 != alignment.value() || refs[3].0 != style.value() {
+        return Err(invalid("the record's reference list is not a label group's (the third the alignment, the fourth the style)"));
+    }
+    let mut body_refs = refs
+        .iter()
+        .map(|&(v, c)| typed_pointer(v, c))
+        .collect::<Result<Vec<_>, _>>()?;
+    body_refs[3] = hard_pointer(style.value());
+    let owner = doc.header.model_space_block_handle;
+    let handle = doc.allocate_handle();
+    let common = EntityCommon {
+        handle,
+        owner_handle: owner,
+        layer: layer.into(),
+        layer_handle: Some(layer_handle),
+        ..EntityCommon::default()
     };
-    if !tailed {
-        // A geometry point group lists kinds; a station group has an
-        // increment and no kinds. Exactly one of the two.
-        return Err(invalid("the label group's kind does not match its tail"));
+    put_entity(
+        doc,
+        kind.dxf(),
+        common,
+        |w| super::super::labels::write_record(w, record),
+        Body { refs: body_refs, strings },
+    )?;
+    Ok(handle)
+}
+
+/// The create's one body: the qualification, the references, the record.
+/// `run` is the raw class run for the unmapped-tail forms ([Self::
+/// add_alignment_label_group_with_raw_run]); `None` writes the mapped
+/// run from the struct's own fields.
+fn add_label_group(
+    doc: &mut CadDocument,
+    alignment: Handle,
+    style: Handle,
+    layer: Option<&str>,
+    group: &AlignmentLabelGroup,
+    run: Option<(&[u8], usize)>,
+) -> Result<Handle, DxfError> {
+    let is_alignment = arch_of(doc, alignment).is_some_and(|name| crate::classes::civil::kind_of(&name) == Some(crate::classes::civil::CivilKind::Alignment));
+    if !is_alignment {
+        return Err(invalid("the label group's alignment is not an AECC_ALIGNMENT"));
+    }
+    let layer = layer.unwrap_or("0");
+    let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
+    match run {
+        None => {
+            let (range_bits, _, _) = group.range;
+            // The empty list is the minor-station kind's own recorded form: the
+            // application's almingeo capture (Civil 3D 2027) holds a zero-label
+            // minor-station group at `5E57` — reference list [soft 0, soft 0,
+            // the alignment, the style, the sibling], body header + BL(0) + the
+            // class run, range (0, 0) and its own increment. Every other kind
+            // refuses (a label group of no labels is otherwise out of the
+            // recorded form).
+            if range_bits > 7 || (group.labels.is_empty() && group.kind != AlignmentLabelGroupKind::MinorStation) {
+                return Err(invalid("alignment label group out of the recorded form"));
+            }
+            let tailed = match group.kind {
+                AlignmentLabelGroupKind::GeomPoint => group.increment.is_none(),
+                _ => group.increment.is_some() && group.point_kinds.is_empty(),
+            };
+            if !tailed {
+                // A geometry point group lists kinds; a station group has an
+                // increment and no kinds. Exactly one of the two.
+                return Err(invalid("the label group's kind does not match its tail"));
+            }
+        }
+        // The raw-run form: the tail is the caller's bits, so the range
+        // and tail guards do not apply. The recorded forms (the ln3–ln8
+        // oracles) carry their labels through the mapped label grammar
+        // and their class run raw; the station-equation and design-speed
+        // kinds have no recorded label form and refuse labels by name.
+        Some(_) if !group.labels.is_empty()
+            && matches!(
+                group.kind,
+                AlignmentLabelGroupKind::StaEqu | AlignmentLabelGroupKind::DesignSpeed | AlignmentLabelGroupKind::SuperElevation
+                    | AlignmentLabelGroupKind::Cant
+            ) =>
+        {
+            return Err(invalid("this label group kind has no recorded label form"));
+        }
+        // The vertical-geometry-point kind's labels and class run are
+        // both unmapped: the kind is the verbatim-record create's.
+        Some(_) if group.kind == AlignmentLabelGroupKind::VerticalGeomPoint => {
+            return Err(invalid(
+                "the vertical-geometry-point label group's labels and class run are not mapped — give the record verbatim (add_alignment_label_group_with_record)",
+            ));
+        }
+        Some(_) => {}
     }
     let owner = doc.header.model_space_block_handle;
     let handle = doc.allocate_handle();
@@ -391,7 +601,16 @@ pub fn add_alignment_label_group(
             for d in &group.doubles {
                 w.write_bit_double(*d);
             }
-            write_class_run(w, group.range, group.increment, &group.point_kinds);
+            // The class run: the mapped run from the struct's fields, or
+            // the caller's raw bits verbatim (the unmapped-tail forms).
+            match run {
+                Some((bytes, bits)) => {
+                    for i in 0..bits {
+                        w.write_bit((bytes[i / 8] >> (7 - i % 8)) & 1 != 0);
+                    }
+                }
+                None => write_class_run(w, group.range, group.increment, &group.point_kinds),
+            }
             // Close: B, BS 0x04BE.
             w.write_bit(false);
             w.write_bit_short(0x04BE);
@@ -769,6 +988,31 @@ pub struct AlignmentLabelGroupUpdate {
     /// The geometry point kinds (geometry point groups only), each a full
     /// word as the samples write them (`0x0100 | kind`).
     pub point_kinds: Vec<u32>,
+    /// The label style to restyle the group to (`None` keeps the
+    /// record's own): written into the record's style slot — reference
+    /// 3, a hard pointer — exactly as the application's restyle writes
+    /// it; nothing else of the record changes. The handle must name an
+    /// existing style object.
+    pub style: Option<Handle>,
+    /// The class run's raw bits, given verbatim by the caller and
+    /// written verbatim as the record's residual (the unmapped-tail
+    /// forms — the superelevation critical-point table and its like):
+    /// `None` writes the mapped run from `range`, `increment` and
+    /// `point_kinds`. With the raw run the update serves the kinds
+    /// whose created form holds no labels (the labels stay the
+    /// record's own, empty) and the settings are carried verbatim.
+    pub raw_run: Option<(Vec<u8>, usize)>,
+}
+
+/// The record's own reference, verbatim: the kind the reader gives
+/// (4 soft pointer, 5 hard pointer — the label groups' recorded kinds).
+fn typed_pointer(value: u64, code: u8) -> Result<Ref, DxfError> {
+    let kind = match code {
+        4 => crate::io::dwg::dwg_reference_type::DwgReferenceType::SoftPointer,
+        5 => crate::io::dwg::dwg_reference_type::DwgReferenceType::HardPointer,
+        _ => return Err(invalid("the record's reference kind is not a recorded pointer")),
+    };
+    Ok(Ref(kind, value))
 }
 
 /// The update's label set as the record's own lossless labels (the
@@ -776,8 +1020,12 @@ pub struct AlignmentLabelGroupUpdate {
 /// create form's constant block shape `words (0, 0), 2 bits 00,
 /// RC 8 x property count` — the shape the application records).
 fn labels_in(kind: AlignmentLabelGroupKind, labels: &[AlignmentUpdateLabel]) -> Vec<crate::classes::civil::LabelGroupLabel> {
-    let flag = kind.label_flag();
-    let default_ids = kind.label_ids();
+    const NO_IDS: &[u32] = &[];
+    let (flag, default_ids): (u32, &[u32]) = if labels.is_empty() {
+        (0, NO_IDS)
+    } else {
+        (kind.label_flag(), kind.label_ids())
+    };
     labels
         .iter()
         .map(|label| crate::classes::civil::LabelGroupLabel {
@@ -876,22 +1124,42 @@ fn reencodes(data: &[u8], record: &crate::classes::civil::LabelGroupRecord, star
 pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &AlignmentLabelGroupUpdate) -> Result<(), DxfError> {
     // The typed input's form (the create writer's checks, plus the one
     // field the shared settings grammar carries where the create form
-    // writes a double).
-    if update.labels.is_empty() {
-        return Err(invalid("the update carries no labels"));
-    }
-    if update.range.0 > 7 {
-        return Err(invalid("alignment label group out of the recorded form"));
-    }
-    let tailed = match update.kind {
-        AlignmentLabelGroupKind::GeomPoint => update.increment.is_none(),
-        _ => update.increment.is_some() && update.point_kinds.is_empty(),
-    };
-    if !tailed {
-        return Err(invalid("the label group's kind does not match its tail"));
+    // writes a double). The raw-run form serves the kinds whose class
+    // run the crate does not map: the labels stay the record's own
+    // (empty) and the settings are carried verbatim, so the labels and
+    // tail guards do not apply.
+    match &update.raw_run {
+        Some((bytes, bits)) => {
+            if *bits > bytes.len() * 8 {
+                return Err(invalid("the raw class run's bit count exceeds its bytes"));
+            }
+            if !update.labels.is_empty() {
+                return Err(invalid("this label group kind has no recorded label form — the raw-run update keeps the record's own labels"));
+            }
+        }
+        None => {
+            if update.labels.is_empty() {
+                return Err(invalid("the update carries no labels"));
+            }
+            if update.range.0 > 7 {
+                return Err(invalid("alignment label group out of the recorded form"));
+            }
+            let tailed = match update.kind {
+                AlignmentLabelGroupKind::GeomPoint => update.increment.is_none(),
+                _ => update.increment.is_some() && update.point_kinds.is_empty(),
+            };
+            if !tailed {
+                return Err(invalid("the label group's kind does not match its tail"));
+            }
+        }
     }
     if update.doubles[2] != 0.0 {
         return Err(invalid("the settings' third double sits where the recorded settings' stagger reads (only 0.0 is the recorded form)"));
+    }
+    if let Some(style) = update.style {
+        if !matches!(doc.objects.get(&style), Some(crate::objects::ObjectType::Arch(_))) {
+            return Err(invalid("the update's style handle names no label style object"));
+        }
     }
     // The record as it is.
     let (common, refs, strings, mut record) = {
@@ -905,6 +1173,17 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
             "AECC_ALIGNMENT_STATION_LABEL_GROUP" => AlignmentLabelGroupKind::Station,
             "AECC_ALIGNMENT_MINOR_STATION_LABEL_GROUP" => AlignmentLabelGroupKind::MinorStation,
             "AECC_ALIGNMENT_GEOMPOINT_LABEL_GROUP" => AlignmentLabelGroupKind::GeomPoint,
+            "AECC_ALIGNMENT_STAEQU_LABEL_GROUP" => {
+                return Err(invalid("the station-equation label group takes no update"))
+            }
+            "AECC_ALIGNMENT_DESIGNSPEED_LABEL_GROUP" => {
+                return Err(invalid("the design-speed label group takes no update"))
+            }
+            "AECC_ALIGNMENT_SUPERELEVATION_LABEL_GROUP" => AlignmentLabelGroupKind::SuperElevation,
+            "AECC_ALIGNMENT_VAGEOMPOINT_LABELING" => AlignmentLabelGroupKind::VerticalGeomPoint,
+            "AECC_ALIGNMENT_CANT_LABEL_GROUP" => {
+                return Err(invalid("the cant label group takes no update"))
+            }
             _ => return Err(invalid("the record is not an alignment label group")),
         };
         if update.kind != kind {
@@ -917,12 +1196,19 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
         if !reencodes(&data, &record, start, end) {
             return Err(invalid("the record does not re-encode bit for bit"));
         }
-        let ok_run = match kind {
-            AlignmentLabelGroupKind::GeomPoint => super::super::labels::group_point_kinds(&data, start, end).is_some(),
-            _ => super::super::labels::group_stations(&data, start, end).is_some(),
-        };
-        if !ok_run {
-            return Err(invalid("the record's class run is not the kind's form"));
+        // The class run must be the kind's mapped form — the raw-run
+        // update writes the record's own bits back verbatim, so the
+        // mapped forms do not apply there.
+        if update.raw_run.is_none() {
+            let ok_run = match kind {
+                AlignmentLabelGroupKind::GeomPoint => {
+                    super::super::labels::group_point_kinds(&data, start, end).is_some()
+                }
+                _ => super::super::labels::group_stations(&data, start, end).is_some(),
+            };
+            if !ok_run {
+                return Err(invalid("the record's class run is not the kind's form"));
+            }
         }
         if record.settings.keys.len() != 1 || record.settings.keys[0] != (kind.set_key(), super::super::alignment::KeyValue::None) {
             return Err(invalid("the record's settings do not name the kind's label set"));
@@ -930,15 +1216,22 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
         // The reference list: soft 0, soft 0, the alignment (soft), the
         // label style (hard), one alignment pointer per label (hard), and
         // a minor station group's sibling tail (hard) when the record
-        // holds one.
+        // holds one. The raw-run update takes the record's own
+        // references whatever their shape — the kinds whose labels carry
+        // their own reference pairs (the vertical-geometry-point
+        // group's 283: the header four, 139 labels' own pairs, the one
+        // profile tail pointer) — the header slots are still checked.
         let refs = a.typed_handles();
         let n = record.labels.len();
         let tail = match kind {
             AlignmentLabelGroupKind::MinorStation if refs.len() == 5 + n => 1,
             _ if refs.len() == 4 + n => 0,
+            _ if update.raw_run.is_some() && refs.len() >= 4 => 0,
             _ => return Err(invalid("the record's reference list is not a label group's")),
         };
-        if refs[0].1 != 4 || refs[1].1 != 4 || refs[2].1 != 4 || refs[3].1 != 5 || !refs[4..4 + n].iter().all(|r| r.1 == 5) {
+        if refs[0].1 != 4 || refs[1].1 != 4 || refs[2].1 != 4 || refs[3].1 != 5
+            || (update.raw_run.is_none() && !refs[4..4 + n].iter().all(|r| r.1 == 5))
+        {
             return Err(invalid("the record's reference list is not a label group's"));
         }
         if tail == 1 && refs[4 + n].1 != 5 {
@@ -955,21 +1248,39 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
     // application's own save form, not a typed form this writer claims
     // — the 2026-12-07 ladder and the 2026-12-12 A stages record it.)
     let alignment = refs[2].0;
-    let style = refs[3].0;
-    let mut new_refs = vec![soft_pointer(0), soft_pointer(0), soft_pointer(alignment), hard_pointer(style)];
-    for _ in &update.labels {
-        new_refs.push(hard_pointer(alignment));
-    }
-    let n_old = record.labels.len();
-    if update.kind == AlignmentLabelGroupKind::MinorStation && refs.len() == 5 + n_old {
-        new_refs.push(hard_pointer(refs[4 + n_old].0));
-    }
+    let style = update.style.map_or(refs[3].0, |h| h.value());
+    let new_refs = if update.raw_run.is_some() {
+        // The raw-run restyle keeps the record's own references and
+        // changes the style slot only (the ln6/ln7 oracles: a per-label
+        // pointer pair the mapped rebuild would flatten).
+        let mut r = refs.iter().map(|&(v, c)| typed_pointer(v, c)).collect::<Result<Vec<_>, _>>()?;
+        r[3] = hard_pointer(style);
+        r
+    } else {
+        let mut r = vec![soft_pointer(0), soft_pointer(0), soft_pointer(alignment), hard_pointer(style)];
+        for _ in &update.labels {
+            r.push(hard_pointer(alignment));
+        }
+        let n_old = record.labels.len();
+        if update.kind == AlignmentLabelGroupKind::MinorStation && refs.len() == 5 + n_old {
+            r.push(hard_pointer(refs[4 + n_old].0));
+        }
+        r
+    };
     // The mapped parts from the typed input; the record's own header
-    // words, keys and stagger carry.
-    record.labels = labels_in(update.kind, &update.labels);
-    record.settings.words = (update.words.0, update.words.1);
-    record.settings.doubles = [update.doubles[0], update.doubles[1], update.doubles[3], update.doubles[4]];
-    let (residual, residual_bits) = run_bits(update.range, update.increment, &update.point_kinds);
+    // words, keys and stagger carry. The raw-run update changes the
+    // style slot alone — the record's own labels, settings words and
+    // doubles stay (the kinds whose labels and class run are the
+    // record's own unmapped forms).
+    if update.raw_run.is_none() {
+        record.labels = labels_in(update.kind, &update.labels);
+        record.settings.words = (update.words.0, update.words.1);
+        record.settings.doubles = [update.doubles[0], update.doubles[1], update.doubles[3], update.doubles[4]];
+    }
+    let (residual, residual_bits) = match &update.raw_run {
+        Some((bytes, bits)) => (bytes.clone(), *bits),
+        None => run_bits(update.range, update.increment, &update.point_kinds),
+    };
     record.residual = residual;
     record.residual_bits = residual_bits;
     put_entity(doc, update.kind.dxf(), common, |w| {
@@ -979,8 +1290,10 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
 }
 
 /// Removes an existing alignment label group (`group` — a station, minor
-/// station or geometry point group) from the drawing — the application's
-/// deletion of such a group (the group's own `Erase`). The capture (the
+/// station, geometry point, station-equation, design-speed,
+/// superelevation, vertical-geometry-point or cant group) from the
+/// drawing — the application's deletion of such a group (the group's
+/// own `Erase`). The capture (the
 /// labelcrud2 lane's stage A1, 2026-12-12) shows what that leaves in the
 /// file: the group's record disappears — and a minor station group whose
 /// sibling slot names the removed group disappears with it (a minor
@@ -1006,7 +1319,14 @@ pub fn remove_alignment_label_group(doc: &mut CadDocument, group: Handle) -> Res
             return Err(invalid("the record is not an alignment label group"));
         };
         match a.dxf_name.as_str() {
-            "AECC_ALIGNMENT_STATION_LABEL_GROUP" | "AECC_ALIGNMENT_MINOR_STATION_LABEL_GROUP" | "AECC_ALIGNMENT_GEOMPOINT_LABEL_GROUP" => {}
+            "AECC_ALIGNMENT_STATION_LABEL_GROUP"
+            | "AECC_ALIGNMENT_MINOR_STATION_LABEL_GROUP"
+            | "AECC_ALIGNMENT_GEOMPOINT_LABEL_GROUP"
+            | "AECC_ALIGNMENT_STAEQU_LABEL_GROUP"
+            | "AECC_ALIGNMENT_DESIGNSPEED_LABEL_GROUP"
+            | "AECC_ALIGNMENT_SUPERELEVATION_LABEL_GROUP"
+            | "AECC_ALIGNMENT_VAGEOMPOINT_LABELING"
+            | "AECC_ALIGNMENT_CANT_LABEL_GROUP" => {}
             _ => return Err(invalid("the record is not an alignment label group")),
         }
         let Some((record, start, end)) = a.label_group_record_at() else {
@@ -1346,6 +1666,8 @@ mod tests {
             range,
             increment,
             point_kinds: point_kinds.to_vec(),
+            style: None,
+            raw_run: None,
         }
     }
 
@@ -1481,6 +1803,8 @@ mod tests {
             range: (7, 0.0, 0.0),
             increment: Some(200.0),
             point_kinds: Vec::new(),
+            style: None,
+            raw_run: None,
         };
         set_alignment_label_group(&mut doc, h, &update).unwrap();
         let e = entity(&doc, h);

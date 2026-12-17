@@ -42,9 +42,11 @@
 //! #838-pondnat bisection pattern); the table ships.
 
 use super::support::*;
-use crate::entities::EntityCommon;
+use super::label_group_edit::same_record_bits;
+use crate::classes::arch::ArchEntityData;
+use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
-use crate::io::dwg::dwg_reference_type::DwgReferenceType::{HardPointer, SoftPointer};
+use crate::io::dwg::dwg_stream_writers::object_writer::DwgObjectWriter;
 use crate::types::Handle;
 use crate::CadDocument;
 
@@ -131,6 +133,138 @@ pub fn add_segment_table(doc: &mut CadDocument, table_style: Option<Handle>, sib
             strings: vec!["AeccImpParcelSegmentTable".to_string(), String::new(), String::new()],
         },
     )
+}
+
+/// Erases a parcel segment table from the drawing — the application's
+/// deletion of such a table (the row-69 capture, Civil 3D 2027: one
+/// typed `AeccDbParcelSegmentTable.Erase()` per save on a two-table
+/// pair, stages P2 → P3 erasing `0x565B`, P3 → P4 erasing the last
+/// table `0x5658`). The capture shows what the deletion leaves in the
+/// file: the erased record disappears, and the surviving table of the
+/// pair drops its own pair link — the sibling reference naming the
+/// erased record becomes a null hard pointer (the survivor's record
+/// two bytes shorter, its slot 3 `0x565B` → 0) — while nothing else
+/// changes: no other class names the table back, the erased table's
+/// own outgoing references vanish with the record, and the entity
+/// count follows the model space list one down.
+///
+/// The writer reproduces that: the erased table qualifies first — it
+/// must be an `AECC_PARCEL_SEGMENT_TABLE` that decodes through the
+/// typed reader and re-encodes bit for bit — then every surviving
+/// table qualifies the same way, and each table whose pair link names
+/// the erased one is re-encoded with that reference nulled (the
+/// application's form, the survivor's bytes equal to the capture's
+/// next stage byte for byte). Nothing is written until every record
+/// qualifies (all-or-nothing), then the entity is removed and the
+/// repaired records are stored.
+///
+/// Refused, by name: a `table` that is not a civil record, a record of
+/// another class, a record that is not one this crate reads or does
+/// not re-encode bit for bit; a surviving table that is not one this
+/// crate reads, does not re-encode bit for bit, or names the erased
+/// table outside its pair link (in its style slot or its member rows —
+/// unattested), or whose pair link is not in its reference stream.
+pub fn remove_segment_table(doc: &mut CadDocument, table: Handle) -> Result<(), DxfError> {
+    let version = doc.version;
+    let erased = table.value();
+    qualify_table(doc, table, "the parcel segment table")?;
+    // The surviving tables and their repairs, all-or-nothing: nothing
+    // is removed or written until every record qualifies.
+    let mut repairs: Vec<(Handle, ArchEntityData, Vec<u8>, i64)> = Vec::new();
+    let survivors: Vec<(Handle, EntityCommon, ArchEntityData)> = doc
+        .entities()
+        .filter_map(|e| match e {
+            EntityType::Extended(x) if x.common.handle.value() != erased => match &x.data {
+                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PARCEL_SEGMENT_TABLE" => {
+                    Some((x.common.handle, x.common.clone(), a.clone()))
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    for (handle, common, data) in survivors {
+        let decoded = data.segment_table().ok_or_else(|| {
+            invalid("a surviving parcel segment table is not one this crate reads")
+        })?;
+        let names_erased_outside_pair = decoded.table_style == Some(erased) || decoded.members.contains(&erased);
+        if names_erased_outside_pair {
+            return Err(invalid(
+                "a surviving parcel segment table names the erased table outside its pair link",
+            ));
+        }
+        if decoded.sibling != Some(erased) {
+            continue; // the survivor does not pair with the erased table
+        }
+        let mut writer = DwgObjectWriter::new(doc)?;
+        let (raw0, _) =
+            writer.encode_architecture_entity_with_references(&common, &data, |_| {})?;
+        if !same_record_bits(&raw0, data.raw_dwg_data.as_deref().unwrap_or(&Vec::new())) {
+            return Err(invalid(
+                "a surviving parcel segment table does not re-encode bit for bit",
+            ));
+        }
+        let mut matched = 0usize;
+        let (raw, handle_bits) = writer.encode_architecture_entity_with_references(&common, &data, |refs| {
+            for r in refs.iter_mut() {
+                if r.handle == Handle::new(erased) {
+                    r.handle = Handle::NULL;
+                    matched += 1;
+                }
+            }
+        })?;
+        if matched != 1 {
+            return Err(invalid(
+                "a surviving parcel segment table's pair link is not in its reference stream",
+            ));
+        }
+        repairs.push((handle, data, raw, handle_bits));
+    }
+    if doc.remove_entity(table).is_none() {
+        return Err(invalid("the parcel segment table was not found"));
+    }
+    for (handle, mut data, raw, handle_bits) in repairs {
+        let Some(EntityType::Extended(x)) = doc.get_entity_mut(handle) else {
+            continue;
+        };
+        let ExtendedEntityData::Arch(a) = &mut x.data else {
+            continue;
+        };
+        data.raw_dwg_data = Some(raw);
+        data.dwg_handle_bits = handle_bits;
+        data.dwg_source_version = Some(version);
+        *a = data;
+    }
+    Ok(())
+}
+
+/// Qualifies one parcel segment table: a present civil record of the
+/// class that decodes through the typed reader and re-encodes bit for
+/// bit (the whole record, references included — the erase writers'
+/// all-or-nothing rule).
+fn qualify_table(
+    doc: &CadDocument,
+    handle: Handle,
+    what: &str,
+) -> Result<(), DxfError> {
+    let Some(EntityType::Extended(x)) = doc.get_entity(handle) else {
+        return Err(invalid(&format!("{what} was not found")));
+    };
+    let ExtendedEntityData::Arch(a) = &x.data else {
+        return Err(invalid("the record is not a parcel segment table"));
+    };
+    if a.dxf_name != "AECC_PARCEL_SEGMENT_TABLE" {
+        return Err(invalid("the record is not a parcel segment table"));
+    }
+    if a.segment_table().is_none() {
+        return Err(invalid("the parcel segment table is not one this crate reads"));
+    }
+    let mut writer = DwgObjectWriter::new(doc)?;
+    let (raw0, _) = writer.encode_architecture_entity_with_references(&x.common, a, |_| {})?;
+    if !same_record_bits(&raw0, a.raw_dwg_data.as_deref().unwrap_or(&Vec::new())) {
+        return Err(invalid("the parcel segment table does not re-encode bit for bit"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
