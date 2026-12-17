@@ -1125,7 +1125,7 @@ pub(super) fn triangulation_within(vertices: &[Vector3], triangles: &[[usize; 3]
     // precision in the orientation tests.
     let origin = corners_and_points[0];
     let local: Vec<Vector3> = corners_and_points.iter().map(|p| Vector3::new(p.x - origin.x, p.y - origin.y, 0.0)).collect();
-    let fill = super::tin_fill::fill(&local, &boundary).ok_or_else(|| invalid("the triangles overlap: their boundary cannot be filled"))?;
+    let fill = super::tin_fill::fill(&local, &boundary).ok_or_else(|| invalid("the triangles' boundary edges cross or touch: the area around them cannot be filled"))?;
     let mut all = given;
     let mut flags = hidden.to_vec();
     all.extend(fill);
@@ -1819,6 +1819,24 @@ pub(super) mod tests {
             let (tin, _) = read_back(&doc, h, "island");
             assert_eq!(drawn_set(&tin), given_set(&rv, &rt, &hidden), "rotation {k}");
             assert_eq!(tin.triangles.len(), 2 * tin.vertices.len() - 6, "rotation {k}");
+        }
+    }
+
+    /// Two separate triangles whose rightmost points line up: the second
+    /// bridge must leave the corner the first bridge already uses from the
+    /// side that faces it (#1456).
+    #[test]
+    fn separate_triangles_lined_up_on_a_map_grid_are_filled_around() {
+        let p = |e: f64, n: f64| Vector3::new(500_000.0 + e, 6_900_000.0 + n, 10.0);
+        for shift in [-1.0, 0.0, 1.0, 50.0] {
+            let v = [p(20.0, 0.0), p(20.0, 10.0), p(30.0, 10.0), p(20.0 + shift, 20.0), p(30.0 + shift, 20.0), p(30.0 + shift, 30.0)];
+            let t = [[0, 2, 1], [3, 4, 5]];
+            let hidden = [false, false];
+            let mut doc = drawing();
+            let h = add_tin_surface_from_triangles(&mut doc, "S", &v, &t, &hidden, None).unwrap_or_else(|e| panic!("shift {shift}: {e:?}"));
+            let (tin, _) = read_back(&doc, h, "separate");
+            assert_eq!(drawn_set(&tin), given_set(&v, &t, &hidden), "shift {shift}");
+            assert_eq!(tin.triangles.len(), 2 * tin.vertices.len() - 6, "shift {shift}");
         }
     }
 
