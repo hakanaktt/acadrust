@@ -11,7 +11,10 @@
 
 use super::label_group_edit::reencodes;
 use super::support::*;
-use crate::classes::civil::{KeyValue, LabelGroupLabel, LabelGroupRecord, LabelGroupSettings, LabelNode};
+use crate::classes::civil::{
+    KeyValue, LabelGroupLabel, LabelGroupRecord, LabelGroupSettings, LabelNode, LabelOverride,
+    LabelOverrideBlock, LabelProperty, LabelValue,
+};
 use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
 use crate::types::Handle;
@@ -46,9 +49,15 @@ const SLL_SETTINGS_KEY: u32 = 0x1002_A00F;
 /// The label node head shared by every label (the capture's).
 const SLL_NODE_HEAD: (u8, u8, u32) = (0, 1, 45056);
 
+/// The fields an update writer carries or rewrites over a qualified
+/// sample line labeling: the entity's common part, the decoded record,
+/// the reference list as `(handle, flag)` pairs and the class texts.
+type SampleLineQualified = (EntityCommon, LabelGroupRecord, Vec<(u64, u8)>, Vec<String>);
+
 /// Qualifies `label` as a sample line labeling the crate reads and can
-/// re-encode bit for bit (the erase's all-or-nothing gate).
-fn qualify_sample_line_labeling(doc: &CadDocument, label: Handle) -> Result<(), DxfError> {
+/// re-encode bit for bit (the writers' all-or-nothing gate), and
+/// returns the fields the writers carry or rewrite.
+fn qualify_sample_line_labeling(doc: &CadDocument, label: Handle) -> Result<SampleLineQualified, DxfError> {
     let Some(EntityType::Extended(x)) = doc.get_entity(label) else {
         return Err(invalid("the sample line labeling was not found"));
     };
@@ -65,7 +74,7 @@ fn qualify_sample_line_labeling(doc: &CadDocument, label: Handle) -> Result<(), 
     if !reencodes(&data, &record, start, end) {
         return Err(invalid("the sample line labeling's record does not re-encode bit for bit"));
     }
-    Ok(())
+    Ok((x.common.clone(), record, a.typed_handles(), a.decode().strings))
 }
 
 /// Writes a sample line labeling for the sample line group `group`
@@ -210,5 +219,88 @@ pub fn remove_sample_line_labeling(doc: &mut CadDocument, label: Handle) -> Resu
     if doc.remove_entity(label).is_none() {
         return Err(invalid("the sample line labeling was not found"));
     }
+    Ok(())
+}
+
+/// Restyles an existing sample line labeling (`labeling`) the
+/// application's one-save restyle form writes it: the new label
+/// `style` and the drag of its label at `label` (0-based, the record's
+/// stored order) to `position`. The captured restyle stage
+/// (`LN_sl65_1` → `LN_sl65_2`) does both in one save and no stage
+/// isolates one of them, so the writer serves that whole form. The
+/// captured drag form: the label's override block is the drag block
+/// alone — the offset point as the property id 2, set `0x0CC0` — and
+/// the application's null anchor pair (soft 0, hard 0) is inserted
+/// beside the dragged label's own references (after the label's
+/// `(sample line soft, group hard)` pair). No text override: the
+/// class's own label offers the capture no text component ids — the
+/// capture's restyle carries no text block and no text style
+/// reference, and the writer refuses nothing for their absence (the
+/// form itself has no text slot). Everything else carries: every
+/// label's stamped key, the settings, the class run, the texts, the
+/// handle, the owner and the layer.
+///
+/// The record is qualified first (all-or-nothing, as in
+/// [`qualify_sample_line_labeling`]).
+///
+/// Refused, by name: a record that is not a sample line labeling, not
+/// one this crate reads, or does not re-encode bit for bit; a
+/// reference list that is not the base form (two leading nulls, the
+/// group soft, the style hard, then one pair per label — a saved
+/// anchor pair already sits beside a label's slot; the application's
+/// re-edit form is not captured); a `label` past the record's stored
+/// labels; a label that already carries an override block; a style
+/// slot that is not the class's hard style reference; a non-finite
+/// drag position double; a `style` that is not a civil object this
+/// crate reads.
+pub fn set_sample_line_labeling(
+    doc: &mut CadDocument,
+    labeling: Handle,
+    label: usize,
+    style: Handle,
+    position: [f64; 3],
+) -> Result<(), DxfError> {
+    if !position.iter().all(|d| d.is_finite()) {
+        return Err(invalid("a drag position double is not finite"));
+    }
+    if object(doc, style).is_none() {
+        return Err(invalid("the labeling's style is not a civil object this crate reads"));
+    }
+    let (common, mut record, refs, strings) = qualify_sample_line_labeling(doc, labeling)?;
+    if refs.len() != 4 + 2 * record.labels.len() {
+        return Err(invalid(
+            "the labeling's reference list is not the base form (a saved anchor pair already sits beside a label's slot; the application's re-edit form is not captured)",
+        ));
+    }
+    if refs[3].1 != 5 {
+        return Err(invalid("the labeling's style slot is not the class's hard style reference"));
+    }
+    if label >= record.labels.len() {
+        return Err(invalid("the label index is past the record's stored labels"));
+    }
+    if !record.labels[label].overrides.is_empty() {
+        return Err(invalid(
+            "the label already carries an override block; the application's re-edit form is not captured (the capture that would settle it: an application save of a twice-dragged label)",
+        ));
+    }
+    let mut new_refs: Vec<_> = refs
+        .iter()
+        .map(|r| if r.1 == 5 { hard_pointer(r.0) } else { soft_pointer(r.0) })
+        .collect();
+    new_refs[3] = hard_pointer(style.value());
+    let at = 4 + 2 * (label + 1);
+    new_refs.insert(at, hard_pointer(0));
+    new_refs.insert(at, soft_pointer(0));
+    record.labels[label].overrides = vec![LabelOverride {
+        blocks: vec![LabelOverrideBlock {
+            words: (0, 0),
+            bits: 0,
+            rc: 8,
+            properties: vec![LabelProperty { id: 2, set: 0x0CC0, value: LabelValue::Offset(position) }],
+        }],
+    }];
+    put_entity(doc, SLL_CLASS_DXF, common, |w| {
+        crate::classes::civil::labels::write_record(w, &record)
+    }, Body { refs: new_refs, strings })?;
     Ok(())
 }

@@ -140,7 +140,7 @@ pub use profile_view::{add_profile_view, add_profile_view_with_bands, add_profil
 pub use bands::{BandKind, BandStagger, ProfileViewBand};
 pub use sample_lines::{add_sample_line, add_sample_line_through, add_sample_line_group, add_sections, set_sample_line_stations, SampleLineUpdate};
 pub use parcel_segment_label::{add_parcel_area_label, add_parcel_segment_label};
-pub use sample_line_labels::{add_sample_line_labeling, remove_sample_line_labeling};
+pub use sample_line_labels::{add_sample_line_labeling, remove_sample_line_labeling, set_sample_line_labeling};
 pub use mass_haul::{
     add_mass_haul_line, balance_display_curve, curve_interpolation, free_haul_shifted, mass_haul_balance_points,
     min_line_crossing, set_mass_haul_balance_points, zero_crossing, INTERNAL_VOLUME_STEP,

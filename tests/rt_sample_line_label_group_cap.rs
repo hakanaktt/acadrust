@@ -42,7 +42,7 @@
 //! `MANIFEST.md5` digest) every test fails. No captured byte ships in
 //! the tree.
 
-use acadrust::classes::civil::create::{add_sample_line_labeling, remove_sample_line_labeling};
+use acadrust::classes::civil::create::{add_sample_line_labeling, remove_sample_line_labeling, set_sample_line_labeling};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::{DwgReader, DwgWriter};
 use acadrust::types::Handle;
@@ -496,4 +496,56 @@ fn the_crate_erases_the_sample_line_labeling_the_application_way() {
         .expect("the erase of the sample line labeling");
     let c = save_and_reopen(&base, "p2p3");
     assert_stage_pair(&c, &p3, &parent, &[(0x6673, 0x6673)], &[], "the sample line labeling's erase");
+}
+
+/// P1 → P2: the crate restyles the application's own created labeling
+/// the application's way — the one-save restyle form
+/// (`set_sample_line_labeling`, style `0x7AD`, the drag of sub-entity 0
+/// to `[1.0, 1.0, 0.0]`), the operated record at the same handle
+/// `0x6673` every field: the style slot, the inserted null anchor pair
+/// beside label 0's references, label 0's drag block (the offset point
+/// alone — the class's capture carries no text override), the other 31
+/// labels' stamped keys carried, and the saved drawing equals the
+/// application's stage (the save's churn excepted, the same difference
+/// in the application's own pair).
+#[test]
+fn the_crate_restyles_the_sample_line_labeling_the_application_way() {
+    let Some(dir) = cap_dir() else { return };
+    check_manifest(&dir);
+    let mut base = open_stage(&dir, "LN_sl65_1.dwg");
+    let parent = open_stage(&dir, "LN_sl65_1.dwg");
+    let p2 = open_stage(&dir, "LN_sl65_2.dwg");
+    set_sample_line_labeling(&mut base, Handle::new(0x6673), 0, Handle::new(0x7AD), [1.0, 1.0, 0.0])
+        .expect("the restyle of the sample line labeling");
+    let c = save_and_reopen(&base, "p1p2");
+    assert_stage_pair(&c, &p2, &parent, &[(0x6673, 0x6673)], &[], "the sample line labeling's restyle");
+    let (mine, apps) = (
+        arch(&c, 0x6673).unwrap_or_else(|| panic!("0x6673 missing from C")),
+        arch(&p2, 0x6673).unwrap_or_else(|| panic!("0x6673 missing from P2")),
+    );
+    let (rc, ra) = (
+        mine.label_group_record_at().map(|(r, _, _)| r).unwrap_or_else(|| panic!("C: no record")),
+        apps.label_group_record_at().map(|(r, _, _)| r).unwrap_or_else(|| panic!("P2: no record")),
+    );
+    // The reference lists, position by position (the style slot 3 and
+    // the null anchor pair at slots 6 and 7 among them).
+    assert_eq!(mine.typed_handles(), apps.typed_handles(), "the reference lists differ");
+    // Label 0's drag block: the offset point alone, no text block —
+    // the class's own label offers the capture no text component ids.
+    assert_eq!(rc.labels[0].overrides, ra.labels[0].overrides, "label 0's override differs");
+    assert_eq!(rc.labels[0].overrides[0].blocks.len(), 1, "the drag block alone");
+    assert_eq!(rc.labels[0].overrides[0].blocks[0].rc, 8, "one property: the offset point");
+    // The other 31 labels carry (no override blocks).
+    for (i, (m, a)) in rc.labels.iter().zip(ra.labels.iter()).enumerate().skip(1) {
+        assert_eq!(m, a, "label {i} differs from the application's");
+        assert!(m.overrides.is_empty(), "label {i} gained an override the capture does not carry");
+    }
+    // The carried fields: the settings, the class run.
+    assert_eq!(rc.settings, ra.settings, "the settings carry");
+    assert_eq!(rc.residual, ra.residual, "the class run carries");
+    assert_eq!(
+        mine.label_group_range(),
+        apps.label_group_range(),
+        "the range the shared reader reads from the carried run carries"
+    );
 }
