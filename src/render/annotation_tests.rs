@@ -597,3 +597,23 @@ fn a_label_inside_a_reference_is_drawn_where_its_scale_puts_it() {
     v.view_center = Vector3::new(9000.0, 9000.0, 0.0);
     assert!(!points(&sheet.show_at(s2000), label).is_empty());
 }
+
+#[test]
+fn text_matching_the_layout_stays_level_in_a_reference_placed_turned() {
+    let mut sheet = sheet();
+    let s500 = sheet.s500;
+    let mut record = BlockRecord::new("XR");
+    let block = sheet.doc.allocate_handle();
+    record.set_handle(block);
+    sheet.doc.block_records.add(record).unwrap();
+    let mut label = text(100.0, 100.0);
+    label.common_mut().owner_handle = block;
+    let mut orientation = ExtendedDataRecord::new("AcadAnnoPO");
+    orientation.add_value(XDataValue::Integer16(1));
+    label.common_mut().extended_data.add_record(orientation);
+    let label = sheet.annotative(label, vec![(s500, text_kind(100.0, 100.0, 0.0))]);
+    let insert = crate::entities::Insert::new("XR", Vector3::ZERO).with_rotation(0.7);
+    sheet.doc.add_entity(EntityType::Insert(insert)).unwrap();
+    let (low, high) = extent(&sheet.show_at(s500), label);
+    assert!(high.y - low.y < 2.6, "level: {low:?} {high:?}");
+}
