@@ -14,7 +14,7 @@ use crate::CadDocument;
 /// Root keys of the style tree, the class nodes and the settings.
 pub(super) const KEY_STYLES: i32 = 31;
 const KEY_CLASSES: i32 = 5;
-const KEY_SETTINGS: i32 = 45;
+pub(super) const KEY_SETTINGS: i32 = 45;
 /// Style tree key of the point style collection.
 const KEY_POINT_STYLES: i32 = 35;
 /// Id of a collection's unnamed default style.

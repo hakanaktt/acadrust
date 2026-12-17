@@ -260,9 +260,10 @@ fn oblique_ticks_are_inserted_at_the_tips() {
     let dimension = add(&mut doc, EntityType::Dimension(Box::new(Dimension::Linear(dim))));
     let doc = round_trip(doc, dimension, &[]);
     let name = match doc.get_entity(dimension) {
-        Some(EntityType::Dimension(d)) => d.base().block_name.clone(),
-        _ => unreachable!(),
-    };
+        Some(EntityType::Dimension(d)) => Some(d.base().block_name.clone()),
+        _ => None,
+    }
+    .expect("the dimension is read back");
     let ticks: Vec<_> = doc
         .entities_in_block(&name)
         .filter_map(|e| match e {
