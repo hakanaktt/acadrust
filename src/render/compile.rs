@@ -69,6 +69,7 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         viewports_first,
         pattern_scale: 1.0,
         annotation: None,
+        annotative_blocks: HashMap::new(),
         dim_scale: 1.0,
         block_scale: 1.0,
         viewport_frozen: HashSet::new(),
@@ -288,6 +289,8 @@ struct Compiler<'a> {
     pattern_scale: f64,
     /// Annotation scale of the viewport being drawn.
     annotation: Option<super::annotation::AnnotationView>,
+    /// Whether a block holds an annotative object, at any depth, by upper-case name.
+    annotative_blocks: HashMap<String, bool>,
     /// What DIMSCALE 0 stands for while an annotative object is drawn.
     dim_scale: f64,
     /// Scale of the inserts around the entity being drawn, for its linetype:
@@ -630,7 +633,7 @@ impl Compiler<'_> {
         let cull = path.is_empty() && key == "*model_space";
         let top_model = path.is_empty() && key == "*model_space";
         for handle in handles {
-            if cull && self.outside_viewport(handle) && !(self.annotation.is_some() && self.is_annotative(handle)) {
+            if cull && self.outside_viewport(handle) && !(self.annotation.is_some() && self.holds_annotative(handle)) {
                 continue;
             }
             let Some(entity) = self.doc.get_entity(handle) else {
@@ -694,10 +697,30 @@ impl Compiler<'_> {
     /// `true` when the viewport being drawn cannot show `handle`, a top-level
     /// model entity: its measured extents, mapped to paper, miss the paper box
     /// of the viewport's clip boundary.
-    fn is_annotative(&self, handle: Handle) -> bool {
-        self.doc
-            .get_entity(handle)
-            .is_some_and(|entity| !super::annotation::representations(self.doc, entity).is_empty())
+    /// Whether `handle` is an annotative object, or an insert of a block that
+    /// holds one: its measured extents are those of the stored representations.
+    fn holds_annotative(&mut self, handle: Handle) -> bool {
+        let doc = self.doc;
+        match doc.get_entity(handle) {
+            Some(EntityType::Insert(insert)) => self.block_holds_annotative(&insert.block_name),
+            Some(entity) => !super::annotation::representations(doc, entity).is_empty(),
+            None => false,
+        }
+    }
+
+    fn block_holds_annotative(&mut self, name: &str) -> bool {
+        let key = name.to_uppercase();
+        if let Some(known) = self.annotative_blocks.get(&key) {
+            return *known;
+        }
+        // In place first, so a block that inserts itself ends the walk.
+        self.annotative_blocks.insert(key.clone(), false);
+        let doc = self.doc;
+        let held = doc.block_records.get(name).is_some_and(|record| {
+            record.entity_handles.iter().any(|h| self.holds_annotative(*h))
+        });
+        self.annotative_blocks.insert(key, held);
+        held
     }
 
     fn outside_viewport(&self, handle: Handle) -> bool {
@@ -2210,7 +2233,7 @@ impl Compiler<'_> {
             let glyph_from = self.scene.glyphs.len();
             let picture_from = self.scene.pictures.len();
             for handle in &handles {
-                if path.is_empty() && self.child_outside_viewport(insert.common.handle, *handle) && !(self.annotation.is_some() && self.is_annotative(*handle)) {
+                if path.is_empty() && self.child_outside_viewport(insert.common.handle, *handle) && !(self.annotation.is_some() && self.holds_annotative(*handle)) {
                     continue;
                 }
                 let Some(entity) = self.doc.get_entity(*handle) else {
