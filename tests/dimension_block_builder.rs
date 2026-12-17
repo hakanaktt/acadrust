@@ -294,3 +294,152 @@ fn oblique_ticks_are_inserted_at_the_tips() {
     assert!(ends.iter().any(|x| (x + 1.25).abs() < 1e-9), "{ends:?}");
     assert!(ends.iter().any(|x| (x - 101.25).abs() < 1e-9), "{ends:?}");
 }
+
+/// The block's MTEXT, after building without a round trip.
+fn built_text(doc: &mut CadDocument, dimension: Handle) -> acadrust::entities::MText {
+    let name = doc.build_dimension_block(dimension).unwrap();
+    doc.entities_in_block(&name)
+        .find_map(|e| match e {
+            EntityType::MText(t) => Some((**t).clone()),
+            _ => None,
+        })
+        .expect("dimension text")
+}
+
+fn radius_dimension(doc: &mut CadDocument, positioned: Option<Vector3>) -> Handle {
+    let mut dim = DimensionRadius::new(point(0.0, 0.0), point(30.0, 40.0));
+    dim.base.text_middle_point = point(60.0, 80.0);
+    if let Some(at) = positioned {
+        dim.base.text_middle_point = at;
+        dim.base.text_user_positioned = true;
+    }
+    add(doc, EntityType::Dimension(Box::new(Dimension::Radius(dim))))
+}
+
+/// #1496: the type's child style, a text style's fixed height, no `\A1;`
+/// above the line, the arrow's base corners first, and ACAD's default place
+/// for radial text along its leader.
+#[test]
+fn radial_text_as_acad_places_it() {
+    let mut doc = drawing();
+    let mut child = doc.dim_styles.get("Standard").unwrap().clone();
+    child.name = "Standard$4".into();
+    child.handle = doc.allocate_handle();
+    child.dimtad = 1;
+    child.dimtoh = false;
+    child.dimgap = 0.5;
+    doc.dim_styles.add(child).unwrap();
+    doc.text_styles.get_mut("Standard").unwrap().height = 3.0;
+    let dimension = radius_dimension(&mut doc, None);
+
+    let text = built_text(&mut doc, dimension);
+    assert_eq!(text.height, 3.0, "the fixed height wins over DIMTXT");
+    assert!(!text.value.starts_with("\\A1;"), "{}", text.value);
+    // Two arrows and DIMGAP past the tip, half the text on, and DIMGAP and
+    // half the height above the leader.
+    let unit = point(0.6, 0.8);
+    let up = point(-0.8, 0.6);
+    let along = (text.insertion_point - point(30.0, 40.0)).dot(&unit);
+    let width = along - (2.0 * 2.5 + 0.5);
+    assert!(width > 0.0, "{along}");
+    let off = (text.insertion_point - point(30.0, 40.0)).dot(&up);
+    assert!((off - (0.5 + 1.5)).abs() < 1e-9, "{off}");
+    let Some(EntityType::Dimension(dim)) = doc.get_entity(dimension) else {
+        panic!()
+    };
+    assert_eq!(dim.base().text_middle_point, text.insertion_point);
+
+    let name = dim.base().block_name.clone();
+    let arrow = doc
+        .entities_in_block(&name)
+        .find_map(|e| match e {
+            EntityType::Solid(s) => Some(s.clone()),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(arrow.third_corner, point(30.0, 40.0), "the tip is last");
+    assert_eq!(arrow.fourth_corner, arrow.third_corner);
+}
+
+/// #1496: aligned radial text centred on its leader (DIMTAD 0) is drawn, the
+/// leader stopping DIMGAP short of it; a measure of the font sets the width.
+#[test]
+fn radial_text_on_its_leader() {
+    let mut doc = drawing();
+    let style = doc.dim_styles.get_mut("Standard").unwrap();
+    style.dimtoh = false;
+    style.dimgap = 0.5;
+    let dimension = radius_dimension(&mut doc, None);
+    let name = doc
+        .build_dimension_block_measured(dimension, &mut |_| Some((10.0, 2.5)))
+        .unwrap();
+    let text = doc
+        .entities_in_block(&name)
+        .find_map(|e| match e {
+            EntityType::MText(t) => Some(t.insertion_point),
+            _ => None,
+        })
+        .unwrap();
+    // Measured 10 wide: its middle is 2 arrows, DIMGAP and 5 past the tip.
+    let tip = point(30.0, 40.0);
+    assert!((text - (tip + point(0.6, 0.8) * 10.5)).length() < 1e-9, "{text:?}");
+    let reach = doc
+        .entities_in_block(&name)
+        .filter_map(|e| match e {
+            // The leader, not the centre mark.
+            EntityType::Line(l) if (l.start - tip).dot(&point(0.6, 0.8)) > 0.0 => {
+                Some((l.end - tip).length().max((l.start - tip).length()))
+            }
+            _ => None,
+        })
+        .fold(0.0, f64::max);
+    assert!((reach - 5.0).abs() < 1e-9, "the leader ends DIMGAP before the text: {reach}");
+}
+
+/// #1496: an arc's start and end are associated by their angles (the end
+/// unwrapped past the start), its centre with the start angle, and a
+/// polyline's vertex by its segment's GS marker, as ACAD stores them.
+#[test]
+fn arcs_and_polyline_vertices_associate() {
+    use acadrust::entities::LwPolyline;
+    use acadrust::types::Vector2;
+    let mut doc = drawing();
+    let arc = Arc::from_center_radius_angles(point(0.0, 0.0), 50.0, 4.0, 1.0);
+    let arc = add(&mut doc, EntityType::Arc(arc));
+    let mut outline = LwPolyline::from_points(vec![
+        Vector2::new(0.0, 0.0),
+        Vector2::new(10.0, 0.0),
+        Vector2::new(10.0, 10.0),
+    ]);
+    outline.is_closed = false;
+    let outline = add(&mut doc, EntityType::LwPolyline(outline));
+    let dimension = radius_dimension(&mut doc, Some(point(60.0, 80.0)));
+    doc.associate_dimension_point(dimension, 0, arc, DimensionOsnap::Start)
+        .unwrap();
+    doc.associate_dimension_point(dimension, 1, arc, DimensionOsnap::End)
+        .unwrap();
+    doc.associate_dimension_point(dimension, 2, arc, DimensionOsnap::Center)
+        .unwrap();
+    doc.associate_dimension_vertex(dimension, 3, outline, 2).unwrap();
+    doc.associate_dimension_vertex(dimension, 3, outline, 3)
+        .unwrap_err();
+
+    let dictionary = doc.extension_dictionary_handle(dimension).unwrap();
+    let Some(ObjectType::Dictionary(d)) = doc.objects.get(&dictionary) else {
+        panic!()
+    };
+    let Some(ObjectType::Associative(object)) = doc.objects.get(&d.get("ACAD_DIMASSOC").unwrap())
+    else {
+        panic!()
+    };
+    let AssociativeData::DimensionAssociation(value) = &object.data else {
+        panic!()
+    };
+    let got: Vec<(u8, i32, f64)> = value
+        .references
+        .iter()
+        .map(|r| (r[0].osnap_type, r[0].main_gs_marker, r[0].osnap_distance))
+        .collect();
+    let turn = 2.0 * std::f64::consts::PI;
+    assert_eq!(got, vec![(13, 0, 4.0), (1, 0, 1.0 + turn), (3, 0, 4.0), (1, 2, 1.0)]);
+}

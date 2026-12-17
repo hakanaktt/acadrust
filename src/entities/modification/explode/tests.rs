@@ -842,8 +842,10 @@ fn test_explode_dimension_uses_dimstyle_geometry_and_formatting() {
 
     let arrows = solids(&parts);
     assert_eq!(arrows.len(), 2);
-    let arrow_base = (arrows[0].second_corner + arrows[0].third_corner) * 0.5;
-    assert!((arrows[0].first_corner.distance(&arrow_base) - 1.0).abs() < 1e-12);
+    // The base corners first, the tip third and fourth, as ACAD lists them.
+    let arrow_base = (arrows[0].first_corner + arrows[0].second_corner) * 0.5;
+    assert_eq!(arrows[0].third_corner, arrows[0].fourth_corner);
+    assert!((arrows[0].third_corner.distance(&arrow_base) - 1.0).abs() < 1e-12);
     let text = parts
         .iter()
         .find_map(|part| match part {

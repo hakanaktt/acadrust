@@ -173,8 +173,19 @@ fn dimension_style_arrow(
     common: &EntityCommon,
     normal: Vector3,
 ) -> EntityType {
-    // ACAD's default closed arrow is one third of its length wide.
-    arrow_solid(tip, toward, size, size / 6.0, common, normal)
+    // ACAD's default closed arrow is one third of its length wide, and its
+    // SOLID lists the base corners first, the tip last.
+    match arrow_solid(tip, toward, size, size / 6.0, common, normal) {
+        EntityType::Solid(mut solid) => {
+            let tip = solid.first_corner;
+            solid.first_corner = solid.second_corner;
+            solid.second_corner = solid.third_corner;
+            solid.third_corner = tip;
+            solid.fourth_corner = tip;
+            EntityType::Solid(solid)
+        }
+        other => other,
+    }
 }
 
 fn dimension_attachment(attachment: AttachmentPointType) -> AttachmentPoint {
@@ -201,12 +212,16 @@ fn dimension_mtext(
         .map(|style| (style.dimtxt * dimensions::dimension_scale(style)).abs())
         .filter(|height| height.is_finite() && *height > 0.0)
         .unwrap_or(2.5);
-    let value = if value.starts_with("\\A") {
+    // ACAD writes the degree sign as its code in dimension text.
+    let value = value.replace('\u{b0}', "\\U+00B0");
+    let on_line = style.map_or(true, |style| style.dimtad == 0);
+    let value = if value.starts_with("\\A") || !on_line {
         value
     } else {
-        // DIMENSION EXPLODE writes dimension text as MTEXT with the standard
-        // vertical alignment control code.  Keeping it in the value also
-        // preserves the behavior when this detached entity is written to DXF.
+        // Text centred on the dimension line carries the centred vertical
+        // alignment code, as in ACAD's blocks; text above the line has none.
+        // Keeping it in the value also preserves the behavior when this
+        // detached entity is written to DXF.
         format!("\\A1;{value}")
     };
     let mut text = MText::with_value(value, insertion_point)
@@ -256,6 +271,7 @@ mod text;
 #[cfg(feature = "render")]
 pub(crate) use dimensions::explode_dimension_measured;
 pub(crate) use dimension_block::{dimension_block_entities, DimensionArrow};
+pub(crate) use dimensions::dimension_scale;
 pub(crate) use dimensions::explode_dimension_with_style;
 pub(crate) use leaders::{leader_common, leader_line_path, line_arrowhead_handle, line_arrowhead_size};
 use dimensions::*;

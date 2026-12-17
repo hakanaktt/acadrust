@@ -2,7 +2,9 @@
 //! parts on the dimension's layer in the style's colours, ByBlock where the
 //! style says ByBlock, and the definition points on `Defpoints`.
 
-use super::dimensions::{dimension_scale, dimension_text_value, explode_dimension_measured};
+use super::dimensions::{
+    dimension_scale, dimension_text_value, explode_dimension_measured, TextInk,
+};
 use super::*;
 use crate::tables::DimStyle;
 use crate::types::{Color, LineWeight, Transparency};
@@ -22,10 +24,12 @@ type Built = std::result::Result<Vec<EntityType>, &'static str>;
 
 /// The entities of `dim`'s block, `style` being its style with the
 /// dimension's overrides applied and `arrows` its first and second arrows.
+/// `ink` measures the text; `None` from it falls back to nominal widths.
 pub(crate) fn dimension_block_entities(
     dim: &Dimension,
     style: &DimStyle,
     arrows: &[DimensionArrow; 2],
+    ink: TextInk<'_>,
 ) -> Built {
     if style.dimtsz > 0.0 {
         return Err("tick marks drawn by DIMTSZ are not built");
@@ -46,15 +50,15 @@ pub(crate) fn dimension_block_entities(
             if ticks && !flat {
                 return Err("tick arrows off the XY plane are not built");
             }
-            linear(&dim, style, arrows)
+            linear(&dim, style, arrows, ink)
         }
         Dimension::Angular2Ln(_) | Dimension::Radius(_) | Dimension::Diameter(_) if !flat => {
             Err("a dimension off the XY plane is not built")
         }
         _ if ticks => Err("tick arrows are built for linear and aligned dimensions only"),
-        Dimension::Angular2Ln(d) => angular(d, &dim, style, arrows),
+        Dimension::Angular2Ln(d) => angular(d, &dim, style, arrows, ink),
         Dimension::Radius(d) => {
-            radial(&dim, style, d.angle_vertex, d.definition_point, None, arrows)
+            radial(&dim, style, d.angle_vertex, d.definition_point, None, arrows, ink)
         }
         Dimension::Diameter(d) => radial(
             &dim,
@@ -63,6 +67,7 @@ pub(crate) fn dimension_block_entities(
             d.angle_vertex,
             Some(d.definition_point),
             arrows,
+            ink,
         ),
         _ => Err("only linear, aligned, angular two-line, radius and diameter blocks are built"),
     }?;
@@ -76,8 +81,9 @@ pub(crate) fn dimension_block_entities(
     let points: Vec<Vector3> = match &dim {
         Dimension::Linear(d) => vec![d.first_point, d.second_point, d.definition_point],
         Dimension::Aligned(d) => vec![d.first_point, d.second_point, d.definition_point],
+        // ACAD keeps its own arc point, on the arc halfway between the lines.
         Dimension::Angular2Ln(d) => vec![
-            d.dimension_arc,
+            AngularFrame::of(d).map_or(d.dimension_arc, |frame| frame.at(frame.start + frame.sweep * 0.5)),
             d.first_point,
             d.angle_vertex,
             d.second_point,
@@ -120,10 +126,15 @@ fn extension_part(common: &EntityCommon, style: &DimStyle) -> EntityCommon {
 }
 
 /// The dimension's text, coloured DIMCLRT; `None` when it is suppressed.
-fn text_part(dim: &Dimension, style: &DimStyle, rotation: Option<f64>) -> Option<EntityType> {
+fn text_part(
+    dim: &Dimension,
+    style: &DimStyle,
+    rotation: Option<f64>,
+    at: Vector3,
+) -> Option<EntityType> {
     let base = dim.base();
     let value = dimension_text_value(dim, Some(style))?;
-    let mut text = dimension_mtext(base, value, Some(style), base.text_middle_point);
+    let mut text = dimension_mtext(base, value, Some(style), at);
     let colour = style
         .dimclrt_true_color
         .unwrap_or_else(|| Color::from_index(style.dimclrt));
@@ -138,12 +149,29 @@ fn text_part(dim: &Dimension, style: &DimStyle, rotation: Option<f64>) -> Option
 /// no fonts here to measure it with.
 fn text_size(value: &str, height: f64) -> (f64, f64) {
     let value = value.strip_prefix("\\A1;").unwrap_or(value);
+    let value = value.replace("\\U+00B0", "\u{b0}");
+    let value = value.as_str();
     let lines = value.split("\\P");
     let count = lines.clone().count() as f64;
     let widest = lines
         .map(crate::entities::text::estimated_width_in_heights)
         .fold(0.0, f64::max);
     (widest * height, height * count)
+}
+
+/// Width and height of the dimension's `value` at `height`, as `ink`
+/// measures it in the style's text style, else from character counts.
+fn measured(ink: TextInk<'_>, value: &str, height: f64, style: &DimStyle) -> (f64, f64) {
+    let mut probe = MText::with_value(value.to_owned(), Vector3::ZERO)
+        .with_height(height)
+        .with_width(0.0);
+    probe.style = style.dimtxsty.clone();
+    ink(&probe).unwrap_or_else(|| text_size(value, height))
+}
+
+/// The unit vector a text turned `rotation` reads up along.
+fn up(rotation: f64) -> Vector3 {
+    Vector3::new(-rotation.sin(), rotation.cos(), 0.0)
 }
 
 fn arrow_part(
@@ -174,7 +202,12 @@ fn arrow_part(
 /// Linear and aligned: the exploded dimension, with the arrows as the style
 /// names them. A tick leaves the dimension line whole to its tip and DIMDLE
 /// past it; no arrow leaves it whole to the tip.
-fn linear(dim: &Dimension, style: &DimStyle, arrows: &[DimensionArrow; 2]) -> Built {
+fn linear(
+    dim: &Dimension,
+    style: &DimStyle,
+    arrows: &[DimensionArrow; 2],
+    ink: TextInk<'_>,
+) -> Built {
     let base = dim.base();
     let (first, second, on_line, direction) = match dim {
         Dimension::Linear(d) => (
@@ -201,7 +234,7 @@ fn linear(dim: &Dimension, style: &DimStyle, arrows: &[DimensionArrow; 2]) -> Bu
     let scale = dimension_scale(style);
     let size = (style.dimasz * scale).abs();
     let reach = size.min(tips[0].distance(&tips[1]) * 0.5);
-    let mut ink = |text: &MText| Some(text_size(&text.value, text.height));
+    let mut ink = |text: &MText| ink(text).or_else(|| Some(text_size(&text.value, text.height)));
     let mut parts: Vec<EntityType> = explode_dimension_measured(dim, Some(style), &mut ink)
         .into_iter()
         .filter(|part| !matches!(part, EntityType::Solid(_)))
@@ -273,48 +306,89 @@ fn reading(angle: f64) -> f64 {
 /// Angular between two lines: the arc through the arc point between the two
 /// lines, broken at text standing on it (DIMTAD 0), extension lines where
 /// the arc misses a line.
+/// Where an angular two-line dimension's arc lies: its centre at the lines'
+/// vertex, the rays from it whose sector holds the arc point, and the arc's
+/// radius, start angle and sweep.
+struct AngularFrame {
+    vertex: Vector3,
+    rays: [Vector3; 2],
+    radius: f64,
+    start: f64,
+    sweep: f64,
+    /// Which ray the arc starts on (the first or the second line's).
+    arrow_order: [usize; 2],
+}
+
+impl AngularFrame {
+    fn of(d: &DimensionAngular2Ln) -> std::result::Result<Self, &'static str> {
+        let first = d.second_point - d.first_point;
+        let second = d.definition_point - d.angle_vertex;
+        let det = cross(first, second);
+        if det.abs() <= 1.0e-12 * first.length() * second.length() {
+            return Err("the dimension's lines are parallel");
+        }
+        let vertex = d.first_point + first * (cross(d.angle_vertex - d.first_point, second) / det);
+        let vertex = Vector3::new(vertex.x, vertex.y, d.angle_vertex.z);
+        let arc = d.dimension_arc - vertex;
+        let radius = arc.x.hypot(arc.y);
+        if radius <= 1.0e-12 {
+            return Err("the arc point is the lines' vertex");
+        }
+        let toward = |line: Vector3, along: f64| {
+            let unit = Vector3::new(line.x, line.y, 0.0).normalize();
+            if along < 0.0 {
+                unit * -1.0
+            } else {
+                unit
+            }
+        };
+        let rays = [
+            toward(first, cross(arc, second) / det),
+            toward(second, cross(first, arc) / det),
+        ];
+        let sweep = rays[0].dot(&rays[1]).clamp(-1.0, 1.0).acos();
+        let (start_ray, arrow_order) = if cross(rays[0], rays[1]) >= 0.0 {
+            (rays[0], [0, 1])
+        } else {
+            (rays[1], [1, 0])
+        };
+        Ok(Self {
+            vertex,
+            rays,
+            radius,
+            start: start_ray.y.atan2(start_ray.x),
+            sweep,
+            arrow_order,
+        })
+    }
+
+    fn at(&self, angle: f64) -> Vector3 {
+        self.vertex + Vector3::new(angle.cos(), angle.sin(), 0.0) * self.radius
+    }
+}
+
+/// Angular between two lines: the arc through the arc point between the two
+/// lines, broken at text standing on it (DIMTAD 0), extension lines where
+/// the arc misses a line.
 fn angular(
     d: &DimensionAngular2Ln,
     dim: &Dimension,
     style: &DimStyle,
     arrows: &[DimensionArrow; 2],
+    ink: TextInk<'_>,
 ) -> Built {
     let base = dim.base();
-    let first = d.second_point - d.first_point;
-    let second = d.definition_point - d.angle_vertex;
-    let det = cross(first, second);
-    if det.abs() <= 1.0e-12 * first.length() * second.length() {
-        return Err("the dimension's lines are parallel");
-    }
-    let vertex = d.first_point + first * (cross(d.angle_vertex - d.first_point, second) / det);
-    let vertex = Vector3::new(vertex.x, vertex.y, d.angle_vertex.z);
-    let arc = d.dimension_arc - vertex;
-    let radius = arc.x.hypot(arc.y);
-    if radius <= 1.0e-12 {
-        return Err("the arc point is the lines' vertex");
-    }
-    // The rays from the vertex whose sector holds the arc point.
-    let toward = |line: Vector3, along: f64| {
-        let unit = Vector3::new(line.x, line.y, 0.0).normalize();
-        if along < 0.0 {
-            unit * -1.0
-        } else {
-            unit
-        }
-    };
-    let rays = [
-        toward(first, cross(arc, second) / det),
-        toward(second, cross(first, arc) / det),
-    ];
-    let sweep = rays[0].dot(&rays[1]).clamp(-1.0, 1.0).acos();
-    let (start_ray, arrow_order) = if cross(rays[0], rays[1]) >= 0.0 {
-        (rays[0], [0, 1])
-    } else {
-        (rays[1], [1, 0])
-    };
-    let start = start_ray.y.atan2(start_ray.x);
+    let frame = AngularFrame::of(d)?;
+    let AngularFrame {
+        vertex,
+        rays,
+        radius,
+        start,
+        sweep,
+        arrow_order,
+    } = frame;
     let end = start + sweep;
-    let at = |angle: f64| vertex + Vector3::new(angle.cos(), angle.sin(), 0.0) * radius;
+    let at = |angle: f64| frame.at(angle);
 
     let scale = dimension_scale(style);
     let size = (style.dimasz * scale).abs();
@@ -376,12 +450,29 @@ fn angular(
             Some(reading(angle + PI * 0.5))
         }
     };
-    let mid = base.text_middle_point - vertex;
-    let text_angle = start + (mid.y.atan2(mid.x) - start).rem_euclid(2.0 * PI);
+    let size_of = |ink: TextInk<'_>, text: &str| measured(ink, text, height, style);
+    // Text nobody placed stands halfway along the arc: on it, or with
+    // DIMTAD clear of it by DIMGAP on the side the text reads up to.
+    let (text_angle, text_at) = if base.text_user_positioned {
+        let mid = base.text_middle_point - vertex;
+        (start + (mid.y.atan2(mid.x) - start).rem_euclid(2.0 * PI), base.text_middle_point)
+    } else {
+        let angle = start + sweep * 0.5;
+        let on_arc = at(angle);
+        let place = match &text {
+            Some(text) if style.dimtad != 0 => {
+                let rotation = turn(angle).unwrap_or(base.text_rotation);
+                let (_, tall) = size_of(&mut *ink, text);
+                on_arc + up(rotation) * (gap + tall * 0.5)
+            }
+            _ => on_arc,
+        };
+        (angle, place)
+    };
     let mut pieces = vec![(low, high)];
     if let Some(text) = &text {
         if style.dimtad == 0 && text_angle > low && text_angle < high {
-            let (width, ink) = text_size(text, height);
+            let (width, ink) = size_of(&mut *ink, text);
             let rotation = turn(text_angle).unwrap_or(base.text_rotation);
             let along = (text_angle + PI * 0.5 - rotation).cos().abs();
             let across = (text_angle + PI * 0.5 - rotation).sin().abs();
@@ -414,7 +505,7 @@ fn angular(
             base.normal,
         ));
     }
-    parts.extend(text_part(dim, style, turn(text_angle)));
+    parts.extend(text_part(dim, style, turn(text_angle), text_at));
     Ok(parts)
 }
 
@@ -428,6 +519,7 @@ fn radial(
     tip: Vector3,
     far: Option<Vector3>,
     arrows: &[DimensionArrow; 2],
+    ink: TextInk<'_>,
 ) -> Built {
     let base = dim.base();
     // Which of the two arrows a radial dimension draws is not settled here.
@@ -439,7 +531,7 @@ fn radial(
         return Err("the dimension has no radius");
     }
     let unit = radius.normalize();
-    let text_at = base.text_middle_point;
+    let mut text_at = base.text_middle_point;
     let outside = (text_at - center).length() > radius.length();
     let horizontal = if outside { style.dimtoh } else { style.dimtih };
     let scale = dimension_scale(style);
@@ -450,7 +542,7 @@ fn radial(
     let arrow_base = tip + outward * size;
     let line_common = line_part(&base.common, style);
     let value = dimension_text_value(dim, Some(style)).unwrap_or_default();
-    let (width, _) = text_size(&value, height);
+    let (width, tall) = measured(ink, &value, height, style);
     let mut parts = Vec::new();
     let mut rotation = None;
     if horizontal {
@@ -463,17 +555,35 @@ fn radial(
         parts.push(line_entity(landing, elbow, 0.0, base.normal, &line_common));
         parts.push(line_entity(elbow, arrow_base, 0.0, base.normal, &line_common));
     } else {
-        if !outside || style.dimtad == 0 {
-            return Err("radial text along its leader is built only outside, above the leader");
+        if !outside {
+            return Err("radial text along its leader is built only outside the curve");
         }
-        let reach = (text_at - tip).dot(&outward) + width * 0.5 + gap;
-        parts.push(line_entity(arrow_base, tip + outward * reach, 0.0, base.normal, &line_common));
-        rotation = Some(reading(unit.y.atan2(unit.x)));
+        let turned = reading(unit.y.atan2(unit.x));
+        if !base.text_user_positioned {
+            // ACAD starts the text two arrows and DIMGAP past the tip, and
+            // with DIMTAD sets it clear of the leader on its upper side.
+            text_at = tip + outward * (2.0 * size + gap + width * 0.5);
+            if style.dimtad != 0 {
+                text_at = text_at + up(turned) * (gap + tall * 0.5);
+            }
+        }
+        let along = (text_at - tip).dot(&outward);
+        // Text on the leader (DIMTAD 0) ends it DIMGAP short of the text;
+        // text above it has the leader run on under it.
+        let reach = if style.dimtad == 0 {
+            along - width * 0.5 - gap
+        } else {
+            along + width * 0.5 + gap
+        };
+        if reach > size {
+            parts.push(line_entity(arrow_base, tip + outward * reach, 0.0, base.normal, &line_common));
+        }
+        rotation = Some(turned);
     }
     if base.text_rotation.abs() > 1.0e-12 {
         rotation = None;
     }
-    parts.extend(text_part(dim, style, rotation));
+    parts.extend(text_part(dim, style, rotation, text_at));
     if outside && style.dimtofl {
         if far.is_some() {
             return Err("a diameter's line inside the circle (DIMTOFL) is not built");

@@ -1443,9 +1443,11 @@ impl AssocDimensionReference {
 /// `AcDbOsnapPointRef` stores for each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DimensionOsnap {
-    /// A line's start: osnap type 13, parameter 0.
+    /// A line's start (parameter 0), an arc's (its start angle) or a
+    /// polyline segment's: osnap type 13.
     Start,
-    /// A line's end: osnap type 1, parameter 1.
+    /// A line's end (parameter 1), an arc's (its end angle) or a polyline
+    /// segment's: osnap type 1.
     End,
     /// An arc's or circle's centre: osnap type 3.
     Center,
