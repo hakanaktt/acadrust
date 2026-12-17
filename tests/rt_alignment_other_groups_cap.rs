@@ -530,6 +530,121 @@ fn ln8_the_crate_erases_the_group_the_application_way() {
     erase_one(&dir, "ln8", 0x202C332, "LN_ln8_2.dwg", "LN_ln8_3.dwg");
 }
 
+/// The non-graphical OBJECTS of one drawing: handle → (class, owner).
+/// Arch objects give their dxf_name, unknown objects their type_name;
+/// the recognized rest give their variant name and owner 0. The second
+/// leg of the minor-station erases walks this store: it is where an
+/// owned label child would live if the file held one.
+fn obj_kind_owner(doc: &CadDocument) -> BTreeMap<u64, (String, u64)> {
+    use acadrust::objects::ObjectType;
+    doc.objects
+        .iter()
+        .map(|(h, o)| {
+            let (kind, owner) = match o {
+                ObjectType::Arch(a) => (a.dxf_name.clone(), a.owner.value()),
+                ObjectType::Unknown { type_name, owner, .. } => (type_name.clone(), owner.value()),
+                other => (
+                    format!("{other:?}").split(['(', ' ', '{']).next().unwrap_or("?").to_string(),
+                    0,
+                ),
+            };
+            (h.value(), (kind, owner))
+        })
+        .collect()
+}
+
+/// The almingeo minor-station erases (row 2 D, the new stages): from
+/// `P2_almingeo_2.dwg` the crate's `remove_alignment_label_group` of the
+/// zero-label form `5E57` (P2 → `LN_almingeo_erase_minor57_1.dwg`) and
+/// of the twelve-label form `5E56` (P2 → `LN_almingeo_erase_minor56_1.dwg`)
+/// against the application's own stages under the pair rules — the
+/// erased handle gone on both sides, rules 2–4 (the application's save
+/// churns the five geometry-point groups' bytes and re-creates the
+/// class node family in the objects store; C keeps T's bytes there —
+/// rule 2's own shape, as in the ln3–ln8 erases).
+///
+/// The second leg, on the twelve-label erase: what the application's
+/// stage lost BESIDE `5E56`. NAMED DIFFERENCE: the brief expected the
+/// group's twelve label sub-entities, each owned by `5E56`, to go WITH
+/// the group as separate objects the crate would have to erase too; the
+/// file holds NO object owned by `5E56` — the twelve per-label
+/// references (slots 4–15) all name the shared `55F1`, and the twelve
+/// labels are the record's OWN bytes, which go with the erased record.
+/// What the application's stage actually lost beside the group is the
+/// per-save churn only (the class node `5E69`, its classification
+/// `5E6A` and the XRecords `5E82`, `5E83` — none owned by `5E56`,
+/// re-created as `5E91`, `5E92`, `5EA7`–`5EA9` in the stage), and the
+/// crate's file loses exactly the same nothing: its entities and
+/// objects equal T's beside the pair.
+#[test]
+fn alm_the_minor_station_erases_are_the_applications_way() {
+    let Some(dir) = cap_dir() else { return };
+    check_manifest(&dir);
+
+    // The zero-label form.
+    erase_one(&dir, "alm57", 0x5E57, "P2_almingeo_2.dwg", "LN_almingeo_erase_minor57_1.dwg");
+
+    // The twelve-label form, under the pair rules ...
+    let p2 = open_stage(&dir, "P2_almingeo_2.dwg");
+    let a = open_stage(&dir, "LN_almingeo_erase_minor56_1.dwg");
+    let mut doc = open_stage(&dir, "P2_almingeo_2.dwg");
+    remove_alignment_label_group(&mut doc, Handle::new(0x5E56))
+        .unwrap_or_else(|e| panic!("alm56: the erase of 0x5E56 refused: {e}"));
+    let c = save_and_reopen(&doc, "aog_erase_alm56");
+    assert_stage_pair(
+        &c,
+        &a,
+        &p2,
+        &[(0x5E56, 0x5E56)],
+        &[],
+        "the almingeo minor-station erase of 0x5E56",
+    );
+
+    // ... and the second leg: what the application's stage lost beside
+    // the group, and the crate's file beside it.
+    let (e_p2, e_a) = (aecc_handles(&p2), aecc_handles(&a));
+    let lost_entities: Vec<u64> = e_p2.keys().copied().filter(|h| !e_a.contains_key(h)).collect();
+    assert_eq!(
+        lost_entities,
+        vec![0x5E56],
+        "the application's stage lost more than the group among the AECC entities"
+    );
+    let (o_p2, o_a) = (obj_kind_owner(&p2), obj_kind_owner(&a));
+    let mut lost_objects: Vec<u64> = o_p2.keys().copied().filter(|h| !o_a.contains_key(h)).collect();
+    lost_objects.sort_unstable();
+    assert_eq!(
+        lost_objects,
+        vec![0x5E69, 0x5E6A, 0x5E82, 0x5E83],
+        "NAMED DIFFERENCE: the application's stage lost objects beside the group that are not the per-save churn — \
+         the twelve label sub-entities the brief names are NOT separate objects in the file"
+    );
+    for (h, class, owner) in
+        [(0x5E69, "AECC_CLASS_NODE", 0xBD9), (0x5E6A, "AECC_USER_DEFINED_ATTRIBUTE_CLASSIFICATION", 0x5E69)]
+    {
+        assert_eq!(o_p2[&h].0, class, "{h:#x}: the churn object's class differs");
+        assert_eq!(o_p2[&h].1, owner, "{h:#x}: the churn object's owner differs");
+        assert_ne!(owner, 0x5E56, "{h:#x}: the churn object is owned by the erased group");
+    }
+    let mut added_objects: Vec<u64> = o_a.keys().copied().filter(|h| !o_p2.contains_key(h)).collect();
+    added_objects.sort_unstable();
+    assert_eq!(added_objects, vec![0x5E91, 0x5E92, 0x5EA7, 0x5EA8, 0x5EA9], "the stage's added objects differ");
+    for h in &added_objects {
+        assert_ne!(o_a[h].1, 0x5E56, "{h:#x}: the stage added an object owned by the erased group");
+    }
+
+    // The crate's file loses exactly the same nothing beside the pair:
+    // its entities and objects equal T's beside the pair.
+    let (e_c, o_c) = (aecc_handles(&c), obj_kind_owner(&c));
+    let lost_c: Vec<u64> = e_p2.keys().copied().filter(|h| !e_c.contains_key(h)).collect();
+    assert_eq!(lost_c, vec![0x5E56], "the crate's file lost more than the group among the AECC entities");
+    let mut lost_co: Vec<u64> = o_p2.keys().copied().filter(|h| !o_c.contains_key(h)).collect();
+    lost_co.sort_unstable();
+    assert_eq!(lost_co, Vec::<u64>::new(), "the crate's file lost objects the application's stage kept");
+    let mut added_co: Vec<u64> = o_c.keys().copied().filter(|h| !o_p2.contains_key(h)).collect();
+    added_co.sort_unstable();
+    assert_eq!(added_co, Vec::<u64>::new(), "the crate's file added objects the application's stage lacks");
+}
+
 // ---- the restyle (rows 2 and 5 U; the almingeo pair) ----
 
 struct RunBits<'a> {
