@@ -1560,8 +1560,11 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                     // ... but a line a drawn line crosses again takes both
                     // side marks back at a crossing that held one (measured:
                     // a line from objects across a face, 0x420 at its
-                    // crossings, crossed after the drawing is opened: 0x430).
-                    let marks = read.filter(|_| last_member || v.inserted).map(|f| f & READ_POINT).map(|f| if v.inserted && !actor && next.marks == Marks::Drawn && last_new.is_some() && matches!(f, 0x10 | 0x20) { READ_POINT } else { f });
+                    // crossings, crossed after the drawing is opened: 0x430),
+                    // as does a line the session put on the site just before
+                    // a line from objects (measured: lines from objects one
+                    // after another, crossed or not: 0x420 and 0x410 to 0x430).
+                    let marks = read.filter(|_| last_member || v.inserted).map(|f| f & READ_POINT).map(|f| if v.inserted && !actor && ((next.marks == Marks::Drawn && last_new.is_some()) || (next.marks == Marks::FromObjects && next.actor == Some(e + 1) && !from_file[e])) && matches!(f, 0x10 | 0x20) { READ_POINT } else { f });
                     let elevation_point = !v.inserted && m.elevation_points[own];
                     own += !v.inserted as usize;
                     let last = i + 1 == n && !closed;
