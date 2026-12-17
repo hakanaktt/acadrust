@@ -42,6 +42,12 @@ pub enum AlignmentLabelGroupKind {
     MinorStation,
     /// Geometry point labels (`AECC_ALIGNMENT_GEOMPOINT_LABEL_GROUP`).
     GeomPoint,
+    /// Station equation labels (`AECC_ALIGNMENT_STAEQU_LABEL_GROUP`).
+    /// The recorded created form is an EMPTY group whose class run is
+    /// not the mapped range/increment run — the create serves it
+    /// through [`add_alignment_label_group_with_raw_run`], with the
+    /// class run's bits given raw.
+    StaEqu,
 }
 
 impl AlignmentLabelGroupKind {
@@ -51,6 +57,7 @@ impl AlignmentLabelGroupKind {
             Self::Station => "AECC_ALIGNMENT_STATION_LABEL_GROUP",
             Self::MinorStation => "AECC_ALIGNMENT_MINOR_STATION_LABEL_GROUP",
             Self::GeomPoint => "AECC_ALIGNMENT_GEOMPOINT_LABEL_GROUP",
+            Self::StaEqu => "AECC_ALIGNMENT_STAEQU_LABEL_GROUP",
         }
     }
 
@@ -62,6 +69,7 @@ impl AlignmentLabelGroupKind {
             Self::Station => "AeccImpAlignmentStationLabeling",
             Self::MinorStation => "AeccImpAlignmentMinorStationLabeling",
             Self::GeomPoint => "AeccImpAlignmentGeomPointLabeling",
+            Self::StaEqu => "AeccImpAlignmentStaEquLabeling",
         }
     }
 
@@ -72,15 +80,20 @@ impl AlignmentLabelGroupKind {
             Self::Station => 0x0F00_B401,
             Self::MinorStation => 0x0F00_B402,
             Self::GeomPoint => 0x0F00_B403,
+            Self::StaEqu => 0x0F00_B404,
         }
     }
 
     /// The BL every label carries after its keys (station and minor
-    /// station labels 0x1000, geometry point labels 0x1003).
+    /// station labels 0x1000, geometry point labels 0x1003). The
+    /// station-equation kind has no recorded label form and never
+    /// reaches this value: the create refuses labels for it, and the
+    /// update refuses the class.
     fn label_flag(self) -> u32 {
         match self {
             Self::Station | Self::MinorStation => 0x1000,
             Self::GeomPoint => 0x1003,
+            Self::StaEqu => 0,
         }
     }
 
@@ -93,6 +106,9 @@ impl AlignmentLabelGroupKind {
             Self::Station => &[0x0200_D020, 0x0300_D622, 0x0300_D623],
             Self::MinorStation => &[0x0200_D020],
             Self::GeomPoint => &[0x0100_D068, 0x0100_D61E, 0x0100_D621, 0x0200_D61D],
+            // No recorded label form (see `label_flag`): the guards
+            // above refuse labels for the kind before this is reached.
+            Self::StaEqu => &[],
         }
     }
 }
@@ -209,10 +225,16 @@ pub struct AlignmentLabelGroup {
 impl AlignmentLabelGroup {
     /// The labels with the group kind's flag and key ids applied to
     /// labels that leave the ids unset (a decoded group carries its ids
-    /// on every label; a hand-built one may rely on the kind).
+    /// on every label; a hand-built one may rely on the kind). The
+    /// kind's flag and ids are read only when there are labels — the
+    /// kinds with no recorded label form refuse in `label_flag`.
     fn resolved_labels(&self) -> impl Iterator<Item = (&AlignmentGroupLabel, u32, &[u32])> {
-        let flag = self.kind.label_flag();
-        let ids: &[u32] = self.kind.label_ids();
+        const NO_IDS: &[u32] = &[];
+        let (flag, ids): (u32, &[u32]) = if self.labels.is_empty() {
+            (0, NO_IDS)
+        } else {
+            (self.kind.label_flag(), self.kind.label_ids())
+        };
         self.labels.iter().map(move |l| (l, flag, if l.ids.is_empty() { ids } else { &l.ids }))
     }
 }
@@ -286,31 +308,89 @@ pub fn add_alignment_label_group(
     layer: Option<&str>,
     group: &AlignmentLabelGroup,
 ) -> Result<Handle, DxfError> {
+    if group.kind == AlignmentLabelGroupKind::StaEqu {
+        return Err(invalid(
+            "the station-equation label group's class run is not mapped — give the class run raw (add_alignment_label_group_with_raw_run)",
+        ));
+    }
+    add_label_group(doc, alignment, style, layer, group, None)
+}
+
+/// [`add_alignment_label_group`] for the kinds whose created class run
+/// the crate does not map: `run`/`run_bits` are the class run's raw
+/// bits, given verbatim by the caller and written verbatim after the
+/// settings — the struct's `range`, `increment` and `point_kinds` are
+/// NOT written by this form. The recorded forms it serves: the created
+/// EMPTY groups whose run is the 7 bits `0xF4` (the station-equation
+/// and design-speed oracles' 493- and 515-byte records — no range the
+/// reader maps), and the created groups with unmapped tails (the
+/// superelevation critical-point table, the cant table, the
+/// vertical-geometry-point's range-and-tail), labels included.
+pub fn add_alignment_label_group_with_raw_run(
+    doc: &mut CadDocument,
+    alignment: Handle,
+    style: Handle,
+    layer: Option<&str>,
+    group: &AlignmentLabelGroup,
+    run: &[u8],
+    run_bits: usize,
+) -> Result<Handle, DxfError> {
+    if run_bits > run.len() * 8 {
+        return Err(invalid("the raw class run's bit count exceeds its bytes"));
+    }
+    add_label_group(doc, alignment, style, layer, group, Some((run, run_bits)))
+}
+
+/// The create's one body: the qualification, the references, the record.
+/// `run` is the raw class run for the unmapped-tail forms ([Self::
+/// add_alignment_label_group_with_raw_run]); `None` writes the mapped
+/// run from the struct's own fields.
+fn add_label_group(
+    doc: &mut CadDocument,
+    alignment: Handle,
+    style: Handle,
+    layer: Option<&str>,
+    group: &AlignmentLabelGroup,
+    run: Option<(&[u8], usize)>,
+) -> Result<Handle, DxfError> {
     let is_alignment = arch_of(doc, alignment).is_some_and(|name| crate::classes::civil::kind_of(&name) == Some(crate::classes::civil::CivilKind::Alignment));
     if !is_alignment {
         return Err(invalid("the label group's alignment is not an AECC_ALIGNMENT"));
     }
     let layer = layer.unwrap_or("0");
     let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
-    let (range_bits, _, _) = group.range;
-    // The empty list is the minor-station kind's own recorded form: the
-    // application's almingeo capture (Civil 3D 2027) holds a zero-label
-    // minor-station group at `5E57` — reference list [soft 0, soft 0,
-    // the alignment, the style, the sibling], body header + BL(0) + the
-    // class run, range (0, 0) and its own increment. Every other kind
-    // refuses (a label group of no labels is otherwise out of the
-    // recorded form).
-    if range_bits > 7 || (group.labels.is_empty() && group.kind != AlignmentLabelGroupKind::MinorStation) {
-        return Err(invalid("alignment label group out of the recorded form"));
-    }
-    let tailed = match group.kind {
-        AlignmentLabelGroupKind::GeomPoint => group.increment.is_none(),
-        _ => group.increment.is_some() && group.point_kinds.is_empty(),
-    };
-    if !tailed {
-        // A geometry point group lists kinds; a station group has an
-        // increment and no kinds. Exactly one of the two.
-        return Err(invalid("the label group's kind does not match its tail"));
+    match run {
+        None => {
+            let (range_bits, _, _) = group.range;
+            // The empty list is the minor-station kind's own recorded form: the
+            // application's almingeo capture (Civil 3D 2027) holds a zero-label
+            // minor-station group at `5E57` — reference list [soft 0, soft 0,
+            // the alignment, the style, the sibling], body header + BL(0) + the
+            // class run, range (0, 0) and its own increment. Every other kind
+            // refuses (a label group of no labels is otherwise out of the
+            // recorded form).
+            if range_bits > 7 || (group.labels.is_empty() && group.kind != AlignmentLabelGroupKind::MinorStation) {
+                return Err(invalid("alignment label group out of the recorded form"));
+            }
+            let tailed = match group.kind {
+                AlignmentLabelGroupKind::GeomPoint => group.increment.is_none(),
+                _ => group.increment.is_some() && group.point_kinds.is_empty(),
+            };
+            if !tailed {
+                // A geometry point group lists kinds; a station group has an
+                // increment and no kinds. Exactly one of the two.
+                return Err(invalid("the label group's kind does not match its tail"));
+            }
+        }
+        // The raw-run form: the tail is the caller's bits, so the range
+        // and tail guards do not apply. The recorded forms (the ln3–ln8
+        // oracles) carry their labels through the mapped label grammar
+        // and their class run raw; the station-equation kind has no
+        // recorded label form and refuses labels by name.
+        Some(_) if group.kind == AlignmentLabelGroupKind::StaEqu && !group.labels.is_empty() => {
+            return Err(invalid("the station-equation label group has no recorded label form"));
+        }
+        Some(_) => {}
     }
     let owner = doc.header.model_space_block_handle;
     let handle = doc.allocate_handle();
@@ -391,7 +471,16 @@ pub fn add_alignment_label_group(
             for d in &group.doubles {
                 w.write_bit_double(*d);
             }
-            write_class_run(w, group.range, group.increment, &group.point_kinds);
+            // The class run: the mapped run from the struct's fields, or
+            // the caller's raw bits verbatim (the unmapped-tail forms).
+            match run {
+                Some((bytes, bits)) => {
+                    for i in 0..bits {
+                        w.write_bit((bytes[i / 8] >> (7 - i % 8)) & 1 != 0);
+                    }
+                }
+                None => write_class_run(w, group.range, group.increment, &group.point_kinds),
+            }
             // Close: B, BS 0x04BE.
             w.write_bit(false);
             w.write_bit_short(0x04BE);
@@ -782,8 +871,12 @@ pub struct AlignmentLabelGroupUpdate {
 /// create form's constant block shape `words (0, 0), 2 bits 00,
 /// RC 8 x property count` — the shape the application records).
 fn labels_in(kind: AlignmentLabelGroupKind, labels: &[AlignmentUpdateLabel]) -> Vec<crate::classes::civil::LabelGroupLabel> {
-    let flag = kind.label_flag();
-    let default_ids = kind.label_ids();
+    const NO_IDS: &[u32] = &[];
+    let (flag, default_ids): (u32, &[u32]) = if labels.is_empty() {
+        (0, NO_IDS)
+    } else {
+        (kind.label_flag(), kind.label_ids())
+    };
     labels
         .iter()
         .map(|label| crate::classes::civil::LabelGroupLabel {
@@ -916,6 +1009,9 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
             "AECC_ALIGNMENT_STATION_LABEL_GROUP" => AlignmentLabelGroupKind::Station,
             "AECC_ALIGNMENT_MINOR_STATION_LABEL_GROUP" => AlignmentLabelGroupKind::MinorStation,
             "AECC_ALIGNMENT_GEOMPOINT_LABEL_GROUP" => AlignmentLabelGroupKind::GeomPoint,
+            "AECC_ALIGNMENT_STAEQU_LABEL_GROUP" => {
+                return Err(invalid("the station-equation label group takes no update"))
+            }
             _ => return Err(invalid("the record is not an alignment label group")),
         };
         if update.kind != kind {

@@ -29,8 +29,9 @@
 //! empty folder, every test fails.
 
 use acadrust::classes::civil::create::{
-    remove_alignment_label_group, set_alignment_label_group, AlignmentLabelGroupKind,
-    AlignmentLabelGroupUpdate, AlignmentUpdateLabel, LabelKeyValue,
+    add_alignment_label_group, add_alignment_label_group_with_raw_run, remove_alignment_label_group,
+    set_alignment_label_group, AlignmentLabelGroup, AlignmentLabelGroupKind, AlignmentLabelGroupUpdate,
+    AlignmentUpdateLabel, LabelKeyValue,
 };
 use acadrust::classes::civil::{KeyValue, LabelGroupLabel, LabelGroupRecord};
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -930,3 +931,128 @@ fn the_crate_restyles_the_geompoint_groups_the_application_way() {
     );
 }
 
+
+// ---- the creates (rows 3-8; one commit per class) ----
+
+/// The crate creates the station-equation label group the application's
+/// way: from `LN_ln3_0.dwg` the create of the application's `5688`
+/// (alignment `4B7E`, style `2BEA`, layer 0) in the application's own
+/// recorded form — no labels, the one bare label-set key `0x0F00B404`,
+/// words `(69, 1)`, the four settings doubles `0/0/0.025/0.05` (stagger
+/// 0), the class run the 7 raw bits `0xF4` (no mapped range: the run is
+/// given raw, the recorded form the walk holds) and strings[0]
+/// `AeccImpAlignmentStaEquLabeling` with three empty strings. Rule 1
+/// through the reader (the typed record every field, the layer, the
+/// stations, the references [soft 0, soft 0, the alignment, the style]),
+/// rules 2–4 for every other object (the application's own save churns
+/// fourteen AECC streams of the stage, same lengths — C keeps T's bytes
+/// there). The raw bytes: the label-group record range is bit-identical;
+/// the envelope difference is NAMED — the application's created record
+/// carries the enabler protocol block (the UTF-16 string
+/// `AeccDbAlignmentStaEquLabeling (AeccLand130)` at bytes 120..204 with
+/// the protocol ints and doubles around it) that the crate's writer does
+/// not reproduce, so the crate's envelope is its own 150-byte form
+/// (class AECC_ALIGNMENT_STAEQU_LABEL_GROUP; both envelopes' class text
+/// streams and record ranges read identical). The mapped create refuses
+/// the kind by name: its class run is not served mapped.
+#[test]
+fn ln3_the_crate_creates_the_group_the_application_way() {
+    let Some(dir) = cap_dir() else { return };
+    check_manifest(&dir);
+    let p0 = open_stage(&dir, "LN_ln3_0.dwg");
+    let p1 = open_stage(&dir, "LN_ln3_1.dwg");
+    let group = AlignmentLabelGroup {
+        kind: AlignmentLabelGroupKind::StaEqu,
+        labels: Vec::new(),
+        words: (69, 1),
+        doubles: [0.0, 0.0, 0.0, 0.025, 0.05],
+        range: (0, 0.0, 0.0),
+        increment: None,
+        point_kinds: Vec::new(),
+        guid: [0; 16],
+    };
+
+    // The refusal: the mapped create does not serve the station-equation
+    // kind — its class run is not mapped, by name.
+    let mut refused = open_stage(&dir, "LN_ln3_0.dwg");
+    let err = add_alignment_label_group(&mut refused, Handle::new(0x4B7E), Handle::new(0x2BEA), Some("0"), &group)
+        .err()
+        .unwrap_or_else(|| panic!("ln3: the mapped create ACCEPTED the station-equation kind"));
+    assert!(
+        format!("{err}").contains("class run is not mapped"),
+        "ln3: the refusal is not the named one: {err}"
+    );
+
+    // The create, the class run given raw.
+    let mut doc = open_stage(&dir, "LN_ln3_0.dwg");
+    let h = add_alignment_label_group_with_raw_run(
+        &mut doc,
+        Handle::new(0x4B7E),
+        Handle::new(0x2BEA),
+        Some("0"),
+        &group,
+        &[244],
+        7,
+    )
+    .unwrap_or_else(|e| panic!("ln3: the station-equation create refused: {e}"));
+    let c = save_and_reopen(&doc, "aog_ln3_create");
+
+    // Rule 1 and the pair rules (the created counterpart paired).
+    assert_stage_pair(&c, &p1, &p0, &[(0x5688, h.value())], &[], "the ln3 station-equation create");
+
+    // The raw bytes: equal, or the difference named at its offset.
+    let (ea, ec) = (
+        arch(&p1, 0x5688).unwrap_or_else(|| panic!("0x5688: absent from P1")),
+        arch(&c, h.value()).unwrap_or_else(|| panic!("{:x}: absent from the crate's file", h.value())),
+    );
+    assert_eq!(
+        ec.decode().strings,
+        ea.decode().strings,
+        "ln3: the created record's class text strings differ"
+    );
+    assert_eq!(
+        ec.decode().strings.first().map(String::as_str),
+        Some("AeccImpAlignmentStaEquLabeling"),
+        "ln3: the class text is not the implementation class's name"
+    );
+    // The raw bytes: the label-group record range bit-identical; the
+    // envelope difference NAMED with offset and class — the
+    // application's created record carries the enabler protocol block
+    // (the UTF-16 string "AeccDbAlignmentStaEquLabeling (AeccLand130)"
+    // at bytes 120..204, null-terminated, with the protocol ints and
+    // doubles around it) that the crate's writer does not reproduce:
+    // the crate's envelope is its own 150-byte form whose class text
+    // stream strings and record range the reader serves identical.
+    let (ra, rc) = (
+        ea.raw_dwg_data.clone().unwrap_or_default(),
+        ec.raw_dwg_data.clone().unwrap_or_default(),
+    );
+    let (rec_a, sa, ea_end) =
+        ea.label_group_record_at().unwrap_or_else(|| panic!("ln3: the application's record does not decode"));
+    let (rec_c, sc, ec_end) =
+        ec.label_group_record_at().unwrap_or_else(|| panic!("ln3: the crate's record does not decode"));
+    assert_eq!(rec_a, rec_c, "ln3: the record range's typed form differs");
+    assert_eq!(
+        bits_in(&ra, sa, ea_end),
+        bits_in(&rc, sc, ec_end),
+        "ln3: the label-group record range is not bit-identical (app bits {sa}..{ea_end}, crate bits {sc}..{ec_end})"
+    );
+    let needle: Vec<u8> = "AeccDbAlignmentStaEquLabeling (AeccLand130)"
+        .encode_utf16()
+        .flat_map(|u| u.to_le_bytes())
+        .collect();
+    let at = ra.windows(needle.len()).position(|w| w == needle);
+    assert_eq!(at, Some(120), "ln3: the application's enabler string is not at byte 120");
+    assert!(
+        !rc.windows(needle.len()).any(|w| w == needle),
+        "ln3: the crate's envelope unexpectedly carries the enabler string"
+    );
+    assert_eq!(ra.len(), 493, "ln3: the application's created record's length");
+    assert_eq!(rc.len(), 150, "ln3: the crate's created record's length (the writer's own envelope form)");
+}
+
+/// The record range's bits, one `u8` 0/1 per bit (offsets as
+/// [`ArchEntityData::label_group_record_at`] gives them).
+fn bits_in(raw: &[u8], start: usize, end: usize) -> Vec<u8> {
+    (start..end).map(|i| (raw[i / 8] >> (7 - i % 8)) & 1).collect()
+}
