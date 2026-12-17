@@ -2,8 +2,10 @@
 //! the geometry they measure.
 
 use super::CadDocument;
-use crate::entities::modification::explode::{dimension_block_entities, DimensionArrow};
-use crate::entities::EntityType;
+use crate::entities::modification::explode::{
+    dimension_block_entities, dimension_scale, DimensionArrow,
+};
+use crate::entities::{Dimension, EntityType, MText};
 use crate::error::Result;
 use crate::objects::{
     AssocDimensionAssociation, AssocDimensionReference, AssociativeData, AssociativeObject,
@@ -20,21 +22,58 @@ impl CadDocument {
     /// Linear, aligned, angular two-line, radius and diameter dimensions,
     /// with closed filled or `_None` arrows, or for linear and aligned the
     /// tick blocks `_Oblique` and `_ArchTick` when the drawing defines them.
-    /// Angular, radius and diameter text stands at the dimension's text
-    /// middle point. What this cannot build as ACAD does is refused.
+    /// The values come from the style's child for the dimension's type
+    /// (`<style>$0` linear and aligned, `$2` angular, `$3` diameter, `$4`
+    /// radius) when the drawing has one, as ACAD's dimension commands name
+    /// that child; a text style with a fixed height sets the text height.
+    /// Text the dimension does not mark user-positioned is placed where ACAD
+    /// puts it by default, and its middle point is written back. Text is
+    /// measured by the font's nominal widths; [`Self::build_dimension_block_measured`]
+    /// takes a measure of the real font. What this cannot build as ACAD does
+    /// is refused.
     pub fn build_dimension_block(&mut self, dimension: Handle) -> Result<String> {
+        self.build_dimension_block_measured(dimension, &mut |_| None)
+    }
+
+    /// [`Self::build_dimension_block`], with `measure` giving the width and
+    /// height of the dimension's text, an MTEXT at the origin, unrotated, in
+    /// its style and height. `None` falls back to the nominal widths.
+    pub fn build_dimension_block_measured(
+        &mut self,
+        dimension: Handle,
+        measure: &mut dyn FnMut(&MText) -> Option<(f64, f64)>,
+    ) -> Result<String> {
         let Some(EntityType::Dimension(dim)) = self.get_entity(dimension) else {
             return Err("no dimension with that handle".into());
         };
         let dim = dim.clone();
         let base = dim.base();
-        let style = self
-            .dim_styles
-            .get(&base.style_name)
+        let family = match dim.as_ref() {
+            Dimension::Linear(_) | Dimension::Aligned(_) => Some(0),
+            Dimension::Angular2Ln(_) | Dimension::Angular3Pt(_) => Some(2),
+            Dimension::Diameter(_) => Some(3),
+            Dimension::Radius(_) => Some(4),
+            _ => None,
+        };
+        let style = family
+            .filter(|_| !base.style_name.contains('$'))
+            .and_then(|k| self.dim_styles.get(&format!("{}${k}", base.style_name)))
+            .or_else(|| self.dim_styles.get(&base.style_name))
             .ok_or("the dimension's style is not in the drawing")?;
-        let style = style
+        let mut style = style
             .with_overrides(&base.common.extended_data)
             .unwrap_or_else(|| style.clone());
+        let fixed = self
+            .text_styles
+            .iter()
+            .find(|text| !style.dimtxsty_handle.is_null() && text.handle == style.dimtxsty_handle)
+            .or_else(|| self.text_styles.get(&style.dimtxsty))
+            .map(|text| text.height)
+            .filter(|height| *height > 0.0);
+        if let Some(height) = fixed {
+            // A fixed height is the text's size as it stands, not scaled.
+            style.dimtxt = height / dimension_scale(&style);
+        }
         let arrows = if style.dimsah {
             [
                 self.dimension_arrow(style.dimblk1, &style.dimblk1_name)?,
@@ -44,7 +83,7 @@ impl CadDocument {
             let arrow = self.dimension_arrow(style.dimblk, &style.dimblk_name)?;
             [arrow.clone(), arrow]
         };
-        let parts = dimension_block_entities(&dim, &style, &arrows)?;
+        let parts = dimension_block_entities(&dim, &style, &arrows, measure)?;
 
         if !self.layers.contains("Defpoints") {
             let mut layer = Layer::new("Defpoints");
@@ -129,8 +168,9 @@ impl CadDocument {
     /// the DIMASSOC under `ACAD_DIMASSOC` in the dimension's extension
     /// dictionary (made when missing), owned by that dictionary and its
     /// reactor, holds an `AcDbOsnapPointRef` in the slot, and is added to
-    /// the entity's reactors. `Start` and `End` take a line, `Center` an arc
-    /// or a circle. Returns the DIMASSOC's handle.
+    /// the entity's reactors. `Start` and `End` take a line or an arc,
+    /// `Center` an arc or a circle; a polyline's vertex is
+    /// [`Self::associate_dimension_vertex`]. Returns the DIMASSOC's handle.
     pub fn associate_dimension_point(
         &mut self,
         dimension: Handle,
@@ -138,33 +178,96 @@ impl CadDocument {
         entity: Handle,
         osnap: DimensionOsnap,
     ) -> Result<Handle> {
+        // A curve's point is its parameter alone; z 2e50 says no point is
+        // stored. An arc's parameter is its angle, the end's unwrapped past
+        // the start, and its centre carries the start angle.
+        let unstored = Vector3::new(0.0, 0.0, 2.0e50);
+        let (parameter, point) = match (osnap, self.get_entity(entity)) {
+            (DimensionOsnap::Start, Some(EntityType::Line(_))) => (0.0, unstored),
+            (DimensionOsnap::End, Some(EntityType::Line(_))) => (1.0, unstored),
+            (DimensionOsnap::Start, Some(EntityType::Arc(arc))) => (arc.start_angle, unstored),
+            (DimensionOsnap::End, Some(EntityType::Arc(arc))) => {
+                let turn = 2.0 * std::f64::consts::PI;
+                let mut end = arc.end_angle;
+                while end <= arc.start_angle {
+                    end += turn;
+                }
+                (end, unstored)
+            }
+            (DimensionOsnap::Center, Some(EntityType::Arc(arc))) => (arc.start_angle, Vector3::ZERO),
+            (DimensionOsnap::Center, Some(EntityType::Circle(_))) => (0.0, Vector3::ZERO),
+            _ => {
+                return Err(
+                    "start and end snap to a line or an arc, centre to an arc or a circle".into(),
+                )
+            }
+        };
+        self.associate_dimension_reference(dimension, slot, entity, osnap, 0, parameter, point)
+    }
+
+    /// Associate point `slot` (0 to 3) of `dimension` with vertex `vertex` of
+    /// the LWPOLYLINE `polyline`, as ACAD does: the start of the segment
+    /// leaving the vertex, or for an open polyline's last vertex the end of
+    /// the segment reaching it, named by the segment's GS marker (its
+    /// number, from 1). Returns the DIMASSOC's handle.
+    pub fn associate_dimension_vertex(
+        &mut self,
+        dimension: Handle,
+        slot: usize,
+        polyline: Handle,
+        vertex: usize,
+    ) -> Result<Handle> {
+        let Some(EntityType::LwPolyline(line)) = self.get_entity(polyline) else {
+            return Err("no lightweight polyline with that handle".into());
+        };
+        let count = line.vertices.len();
+        let segments = if line.is_closed { count } else { count.saturating_sub(1) };
+        if vertex >= count || segments == 0 {
+            return Err("the polyline has no such vertex".into());
+        }
+        let (osnap, segment, parameter) = if vertex < segments {
+            (DimensionOsnap::Start, vertex + 1, 0.0)
+        } else {
+            (DimensionOsnap::End, vertex, 1.0)
+        };
+        let unstored = Vector3::new(0.0, 0.0, 2.0e50);
+        self.associate_dimension_reference(
+            dimension,
+            slot,
+            polyline,
+            osnap,
+            segment as i32,
+            parameter,
+            unstored,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one reference's fields, each set by its caller"
+    )]
+    fn associate_dimension_reference(
+        &mut self,
+        dimension: Handle,
+        slot: usize,
+        entity: Handle,
+        osnap: DimensionOsnap,
+        gs_marker: i32,
+        parameter: f64,
+        point: Vector3,
+    ) -> Result<Handle> {
         if !matches!(self.get_entity(dimension), Some(EntityType::Dimension(_))) {
             return Err("no dimension with that handle".into());
         }
         if slot >= 4 {
             return Err("a dimension has point slots 0 to 3".into());
         }
-        let fits = matches!(
-            (osnap, self.get_entity(entity)),
-            (DimensionOsnap::Start | DimensionOsnap::End, Some(EntityType::Line(_)))
-                | (DimensionOsnap::Center, Some(EntityType::Arc(_) | EntityType::Circle(_)))
-        );
-        if !fits {
-            return Err("start and end snap to a line, centre to an arc or a circle".into());
-        }
-        // A line's point is its parameter alone; z 2e50 says no point is stored.
-        let unstored = Vector3::new(0.0, 0.0, 2.0e50);
-        let (parameter, point) = match osnap {
-            DimensionOsnap::Start => (0.0, unstored),
-            DimensionOsnap::End => (1.0, unstored),
-            DimensionOsnap::Center => (0.0, Vector3::ZERO),
-        };
         let reference = AssocDimensionReference {
             class_name: "AcDbOsnapPointRef".to_owned(),
             osnap_type: osnap.osnap_type(),
             xrefs: vec![entity],
             main_subent_type: 2,
-            main_gs_marker: 0,
+            main_gs_marker: gs_marker,
             osnap_distance: parameter,
             osnap_point: point,
             ..Default::default()

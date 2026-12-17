@@ -54,8 +54,9 @@ fn arrow_length(parts: &[EntityType]) -> f64 {
         .iter()
         .find_map(|p| match p {
             EntityType::Solid(s) => {
-                let base = (s.second_corner + s.third_corner) * 0.5;
-                Some(s.first_corner.distance(&base))
+                // The base corners first, the tip last.
+                let base = (s.first_corner + s.second_corner) * 0.5;
+                Some(s.third_corner.distance(&base))
             }
             _ => None,
         })

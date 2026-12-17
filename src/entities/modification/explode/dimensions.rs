@@ -4,7 +4,7 @@ use crate::types::{Color, LineWeight};
 
 /// The factor DIMSCALE puts on a style's sizes. 0 asks for the scale to be
 /// worked out, which in model space is 1.
-pub(super) fn dimension_scale(style: &DimStyle) -> f64 {
+pub(crate) fn dimension_scale(style: &DimStyle) -> f64 {
     if style.dimscale.is_finite() && style.dimscale != 0.0 {
         style.dimscale.abs()
     } else {

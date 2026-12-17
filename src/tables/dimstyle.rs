@@ -232,7 +232,8 @@ pub struct DimStyle {
 }
 
 impl DimStyle {
-    /// Create a new dimension style
+    /// Create a new dimension style with the values of the imperial
+    /// `Standard` style ACAD starts a drawing with.
     pub fn new(name: impl Into<String>) -> Self {
         DimStyle {
             handle: Handle::NULL,
@@ -245,16 +246,16 @@ impl DimStyle {
             dimclrd: 0,
             dimclrd_true_color: None,
             dimdle: 0.0,
-            dimdli: 3.75,
-            dimgap: 0.625,
+            dimdli: 0.38,
+            dimgap: 0.09,
             dimlwd: -2, // ByBlock
             dimsd1: false,
             dimsd2: false,
             // Extension line
             dimclre: 0,
             dimclre_true_color: None,
-            dimexe: 1.25,
-            dimexo: 0.625,
+            dimexe: 0.18,
+            dimexo: 0.0625,
             dimlwe: -2, // ByBlock
             dimse1: false,
             dimse2: false,
@@ -269,7 +270,7 @@ impl DimStyle {
             dimblk_name: String::new(),
             dimblk1_name: String::new(),
             dimblk2_name: String::new(),
-            dimsah: true,
+            dimsah: false,
             dimcen: 0.09,
             dimtsz: 0.0,
             // Text
@@ -277,10 +278,10 @@ impl DimStyle {
             dimclrt_true_color: None,
             dimtxt: 0.18,
             dimjust: 0,
-            dimtad: 1, // Above
+            dimtad: 0, // Centred on the line
             dimtvp: 0.0,
-            dimtih: false,
-            dimtoh: false,
+            dimtih: true,
+            dimtoh: true,
             dimtix: false,
             dimsoxd: false,
             dimtfill: 0,
@@ -298,10 +299,10 @@ impl DimStyle {
             dimscale: 1.0,
             dimlfac: 1.0,
             dimlunit: 2,
-            dimdec: 2,
+            dimdec: 4,
             dimrnd: 0.0,
             dimdsep: 46, // '.'
-            dimzin: 8,
+            dimzin: 0,
             // Angular
             dimaunit: 0,
             dimadec: 0,
@@ -309,9 +310,9 @@ impl DimStyle {
             // Alternate units
             dimalt: false,
             dimaltf: 25.4,
-            dimaltd: 3,
+            dimaltd: 2,
             dimaltu: 2,
-            dimalttd: 3,
+            dimalttd: 2,
             dimaltrnd: 0.0,
             dimapost: String::new(),
             dimaltz: 0,
@@ -321,10 +322,10 @@ impl DimStyle {
             dimlim: false,
             dimtp: 0.0,
             dimtm: 0.0,
-            dimtdec: 2,
+            dimtdec: 4,
             dimtfac: 1.0,
-            dimtolj: 0,
-            dimtzin: 8,
+            dimtolj: 1,
+            dimtzin: 0,
             // Fit
             dimatfit: 3,
             dimtofl: false,
@@ -496,31 +497,10 @@ impl DimStyle {
         Self::new("Standard")
     }
 
-    /// The built-in values used for DIMSTYLE groups that a DXF leaves out.
-    ///
-    /// Writers may omit groups equal to the format's imperial defaults, so a
-    /// reader must start from those, not from the metric values [`Self::new`]
-    /// uses for freshly created styles. The differences affect zero
-    /// suppression, text orientation, precision, placement and line offsets.
+    /// The built-in values used for DIMSTYLE groups that a DXF leaves out:
+    /// the format's imperial defaults, which [`Self::new`] uses too.
     pub fn dxf_defaults(name: impl Into<String>) -> Self {
-        DimStyle {
-            dimdli: 0.38,
-            dimgap: 0.09,
-            dimexe: 0.18,
-            dimexo: 0.0625,
-            dimsah: false,
-            dimtad: 0,
-            dimtih: true,
-            dimtoh: true,
-            dimdec: 4,
-            dimtdec: 4,
-            dimzin: 0,
-            dimtzin: 0,
-            dimaltd: 2,
-            dimalttd: 2,
-            dimtolj: 1,
-            ..Self::new(name)
-        }
+        Self::new(name)
     }
 }
 
