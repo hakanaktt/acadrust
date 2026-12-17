@@ -547,3 +547,31 @@ fn a_leaders_dimscale_override_does_not_size_its_arrow() {
     let height = high.y - low.y;
     assert!(height > 0.9 && height < 1.4, "arrow 4 x 0.5: {low:?} {high:?}");
 }
+
+#[test]
+fn a_leader_too_short_for_its_arrow_at_the_viewports_scale_is_drawn_without_one() {
+    let mut sheet = sheet();
+    annotative_dim_style(&mut sheet.doc);
+    let (s500, s2000) = (sheet.s500, sheet.s2000);
+    // DIMASZ 2: an arrow of 1 at 1:500 and of 4 at 1:2000, on a first segment of 7.
+    let path = vec![Vector3::new(100.0, 100.0, 0.0), Vector3::new(107.0, 100.0, 0.0)];
+    let mut leader = Leader::new();
+    leader.vertices = path.clone();
+    leader.dimension_style = "ANNO".to_string();
+    leader.arrow_enabled = true;
+    leader.hookline_enabled = false;
+    let context = || {
+        ObjectContextKind::Leader(LeaderContext {
+            points: path.clone(),
+            x_direction: Vector3::UNIT_X,
+            annotation_enabled: true,
+            insertion_offset: Vector3::ZERO,
+            endpoint_projection: Vector3::ZERO,
+        })
+    };
+    let owner = sheet.annotative(EntityType::Leader(leader), vec![(s500, context()), (s2000, context())]);
+    let (low, high) = extent(&sheet.show_at(s500), owner);
+    assert!(high.y - low.y > 0.3, "with its arrow: {low:?} {high:?}");
+    let (low, high) = extent(&sheet.show_at(s2000), owner);
+    assert!(high.y - low.y < 0.05, "without: {low:?} {high:?}");
+}
