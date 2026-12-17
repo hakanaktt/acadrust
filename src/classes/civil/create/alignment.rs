@@ -3952,7 +3952,7 @@ mod tests {
         let vertices: Vec<Vector2> = shape.iter().map(|p| *p + origin).collect();
         let on_chord = (vertices[1] + vertices[2]) * 0.5;
         let mut doc = drawing();
-        assert!(add_alignment_with_curves(&mut doc, "A", &vertices, &[VertexCurve::FixedArc { mid: on_chord }, VertexCurve::None], None).is_err());
+        add_alignment_with_curves(&mut doc, "A", &vertices, &[VertexCurve::FixedArc { mid: on_chord }, VertexCurve::None], None).unwrap_err();
     }
 
     #[test]
