@@ -106,6 +106,8 @@ pub struct Topology {
     /// The outside face's entries (node id, index of the half-edge among
     /// the node's).
     pub outside_entries: Vec<(i32, i32)>,
+    /// Each face's entries, in the order of `face_ids`.
+    pub face_entries: Vec<Vec<(i32, i32)>>,
     /// The next free edge id and face id the container records (the
     /// application does not reuse the ids of removed members and faces).
     pub next_edge: i32,
@@ -414,31 +416,34 @@ fn face_list(
     data: &[u8],
     pos: usize,
     end: usize,
-) -> Option<(Vec<i32>, Vec<i32>, i32, Vec<(i32, i32)>, usize)> {
+) -> Option<(Vec<i32>, Vec<i32>, i32, Vec<(i32, i32)>, usize, Vec<Vec<(i32, i32)>>)> {
     let mut bits = Bits::new(data, pos, end);
     bits.bit_long()?;
     let count = bits.bit_long()?;
     (0..=100_000).contains(&count).then_some(())?;
-    let (mut ids, mut flags, mut outside, mut entries) = (Vec::new(), Vec::new(), 0, Vec::new());
+    let (mut ids, mut flags, mut outside, mut entries, mut all) = (Vec::new(), Vec::new(), 0, Vec::new(), Vec::new());
     for _ in 0..count {
         let id = bits.bit_long()?;
         bits.bit_long()?;
         let face_flags = bits.bit_long()?;
         let loops = bits.bit_long()?;
         (0..=100_000).contains(&loops).then_some(())?;
+        let mut these = Vec::new();
         for _ in 0..loops {
             let entry = (bits.bit_long()?, bits.bit_long()?);
             if id == 1 {
                 entries.push(entry);
             }
+            these.push(entry);
         }
+        all.push(these);
         if id == 1 {
             outside = face_flags;
         }
         ids.push(id);
         flags.push(face_flags);
     }
-    Some((ids, flags, outside, entries, bits.pos))
+    Some((ids, flags, outside, entries, bits.pos, all))
 }
 
 /// A graph's nodes, edges and faces at `pos`; the position after the
@@ -838,7 +843,7 @@ pub(super) fn style_root(data: &[u8], start: usize, end: usize) -> Option<Vec<i3
     nodes.is_empty().then_some(())?;
     let (edges, _, _, faces_at, _) = edges(data, after, end, &nodes)?;
     edges.is_empty().then_some(())?;
-    let (faces, _, _, _, after) = face_list(data, faces_at, end)?;
+    let (faces, _, _, _, after, _) = face_list(data, faces_at, end)?;
     faces.is_empty().then_some(())?;
     // The closing section in the empty-collection form, then the main
     // stream's end.
@@ -872,9 +877,9 @@ pub(super) fn topology(data: &[u8], start: usize, end: usize) -> Option<Topology
         (!edges.is_empty()).then_some(())?;
         let next_edge = Bits::new(data, after, end).bit_long()?;
         let next_face = Bits::new(data, faces, end).bit_long().unwrap_or(0);
-        let (face_ids, face_flags, outside_face_flags, outside_entries) =
-            face_list(data, faces, end).map(|f| (f.0, f.1, f.2, f.3)).unwrap_or_default();
-        Some(Topology { edges, edge_flags, edge_ids, face_ids, face_flags, next_node, next_key, outside_face_flags, outside_entries, next_edge, next_face, vacant_slots, attachments: Vec::new(), attachment_next: 0 })
+        let (face_ids, face_flags, outside_face_flags, outside_entries, face_entries) =
+            face_list(data, faces, end).map(|f| (f.0, f.1, f.2, f.3, f.5)).unwrap_or_default();
+        Some(Topology { edges, edge_flags, edge_ids, face_ids, face_flags, next_node, next_key, outside_face_flags, outside_entries, face_entries, next_edge, next_face, vacant_slots, attachments: Vec::new(), attachment_next: 0 })
     };
     let t = elevation_keys(data, start, end)?;
     let mut bits = Bits::new(data, elements(data, t.after, end)?, end);
