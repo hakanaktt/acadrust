@@ -1092,7 +1092,9 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
     // A line from objects added in a session that wrote the container
     // numbers its new crossings by the segments of the other lines they
     // split (measured: lines from objects across two lines one after
-    // another); added to a drawing opened, along it, but a line starting
+    // another); added to a drawing opened, or across a line the session
+    // put on the site after opening it (measured: lines across lines from
+    // objects of the session, each way), along it, but a line starting
     // outside first takes its crossing on the outside lowest in plan, by x
     // then y (measured: lines from objects across one to seven lines each
     // way, from and to the outside or inside a face, through another
@@ -1108,7 +1110,13 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
         }
         let mut ids: Vec<i32> = new.iter().map(|i| node_ids[*i]).collect();
         ids.sort_unstable();
-        if doc.civil_session_edges.iter().any(|(c, _)| *c == handle.value()) {
+        // The lines the session put on the site after the drawing was
+        // opened the new line crosses.
+        let ids_now = member_edge_ids(&next, members.len());
+        let session = |o: usize| doc.civil_session_edges.contains(&(handle.value(), ids_now[o]));
+        let opened = (0..members.len()).any(|o| o != k && members[o].read.is_some() && !session(o));
+        let crosses_session = opened && arrangement.edges.iter().enumerate().any(|(o, e)| o != k && session(o) && e.vertices.iter().any(|v| new.contains(&(v.node as usize - 1))));
+        if doc.civil_session_edges.iter().any(|(c, _)| *c == handle.value()) && !crosses_session {
             let mine = new.clone();
             new.sort_by_key(|i| split_key(&arrangement, k, &mine, &node_ids, *i));
         } else if arrangement.edges[k].vertices.first().is_some_and(|v| v.faces == (1, 1)) {
@@ -1552,8 +1560,11 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                     // ... but a line a drawn line crosses again takes both
                     // side marks back at a crossing that held one (measured:
                     // a line from objects across a face, 0x420 at its
-                    // crossings, crossed after the drawing is opened: 0x430).
-                    let marks = read.filter(|_| last_member || v.inserted).map(|f| f & READ_POINT).map(|f| if v.inserted && !actor && next.marks == Marks::Drawn && last_new.is_some() && matches!(f, 0x10 | 0x20) { READ_POINT } else { f });
+                    // crossings, crossed after the drawing is opened: 0x430),
+                    // as does a line the session put on the site just before
+                    // a line from objects (measured: lines from objects one
+                    // after another, crossed or not: 0x420 and 0x410 to 0x430).
+                    let marks = read.filter(|_| last_member || v.inserted).map(|f| f & READ_POINT).map(|f| if v.inserted && !actor && ((next.marks == Marks::Drawn && last_new.is_some()) || (next.marks == Marks::FromObjects && next.actor == Some(e + 1) && !from_file[e])) && matches!(f, 0x10 | 0x20) { READ_POINT } else { f });
                     let elevation_point = !v.inserted && m.elevation_points[own];
                     own += !v.inserted as usize;
                     let last = i + 1 == n && !closed;
