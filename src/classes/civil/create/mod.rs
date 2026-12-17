@@ -27,6 +27,7 @@ mod mass_haul;
 mod general_segment_labels;
 mod network;
 mod network_content;
+mod pipe_section_labels;
 mod network_families;
 mod network_sizes;
 mod network_structure_sizes;
@@ -149,6 +150,7 @@ pub use survey_figure::{
 pub use section_view::{add_section_view, add_section_view_group};
 pub use section_view_labels::{add_offset_elevation_label, add_section_view_depth_label};
 pub use segment_tables::{add_segment_table, remove_segment_table};
+pub use pipe_section_labels::{add_pipe_section_label, remove_pipe_section_label};
 pub use station_elevation_labels::{add_profile_view_depth_label, add_station_elevation_label, remove_profile_view_depth_label};
 pub use site::{site_geometry, SiteGeometry};
 pub use parcel_style::{add_new_parcel_style, parcel_style_settings, set_parcel_style_settings, marker_style_settings, set_marker_style_settings, add_new_marker_style, MarkerShape, MarkerStyleSettings, ParcelStyleComponent, ParcelStyleHatch, ParcelStyleSettings, NEW_PARCEL_NAME_TEMPLATE};
