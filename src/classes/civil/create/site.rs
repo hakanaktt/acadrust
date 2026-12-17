@@ -4190,7 +4190,7 @@ const FILETIME_UNIX: f64 = 11_644_473_600.0;
 /// them) of a style's two FILETIMEs: last modified, then created. They
 /// are the style's keyed values 0x1600101F and 0x1600101E, found in its
 /// key list; both or neither.
-fn style_times(o: &ArchObject) -> Vec<usize> {
+pub(super) fn style_times(o: &ArchObject) -> Vec<usize> {
     let (Some((data, start, end)), Some((_, first, _))) = (o.main_stream(), fields_of(o)) else {
         return Vec::new();
     };
@@ -4241,7 +4241,7 @@ pub fn parcel_style_info(doc: &CadDocument, style: Handle) -> Option<StyleInfo> 
     })
 }
 
-fn set_time(bits: &mut [bool], k: usize, secs: f64) {
+pub(super) fn set_time(bits: &mut [bool], k: usize, secs: f64) {
     let v = ((secs + FILETIME_UNIX) * 1e7).round() as u64;
     for i in 0..64 {
         bits[k + i] = v >> ((7 - i % 8) + 8 * (i / 8)) & 1 == 1;
