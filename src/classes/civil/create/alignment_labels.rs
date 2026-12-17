@@ -411,6 +411,7 @@ pub fn add_alignment_label_group_with_raw_run(
 /// Refused, by name: an `alignment` that is not an `AECC_ALIGNMENT`; a
 /// `layer` that does not exist; a record whose settings do not name the
 /// kind's label set; a reference list that is not a label group's.
+#[expect(clippy::too_many_arguments, reason = "public API: grouping the arguments into a struct would break callers")]
 pub fn add_alignment_label_group_with_record(
     doc: &mut CadDocument,
     alignment: Handle,
@@ -1248,7 +1249,7 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
     // — the 2026-12-07 ladder and the 2026-12-12 A stages record it.)
     let alignment = refs[2].0;
     let style = update.style.map_or(refs[3].0, |h| h.value());
-    let mut new_refs = if update.raw_run.is_some() {
+    let new_refs = if update.raw_run.is_some() {
         // The raw-run restyle keeps the record's own references and
         // changes the style slot only (the ln6/ln7 oracles: a per-label
         // pointer pair the mapped rebuild would flatten).
