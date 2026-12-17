@@ -41,7 +41,7 @@
 //! `MANIFEST.md5` digest) every test fails. No captured byte ships in
 //! the tree.
 
-use acadrust::classes::civil::create::{add_pipe_section_label, remove_pipe_section_label};
+use acadrust::classes::civil::create::{add_pipe_section_label, remove_pipe_section_label, set_pipe_section_label};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::{DwgReader, DwgWriter};
 use acadrust::types::Handle;
@@ -491,4 +491,65 @@ fn the_crate_erases_the_pipe_section_label_the_application_way() {
         .expect("the erase of the pipe section label");
     let c = save_and_reopen(&base, "p2p3");
     assert_stage_pair(&c, &p3, &parent, &[(0x20250F1, 0x20250F1)], &[], "the pipe section label's erase");
+}
+
+/// P1 → P2: the crate restyles the application's own created label the
+/// application's way — the one-save restyle form (`set_pipe_section_label`,
+/// style `0x21939`, text style `0x2193B`, "LN OVER", the drag to
+/// `[0.8444365081386422, 0.844436508139097, 0.0]`, the drag's two key
+/// values: the position vector `[0.7071067811865476, 0.7071067811865476, 0.0]`
+/// and the elevation offset `1.0`), the operated record at the same
+/// handle `0x20250F1` every field: the style slot and the inserted text
+/// style slot, the override blocks, the five keys (the two the drag
+/// writes among them), the settings and the class run carried, and the
+/// saved drawing equals the application's stage (the save's churn
+/// excepted, the same difference in the application's own pair).
+#[test]
+fn the_crate_restyles_the_pipe_section_label_the_application_way() {
+    let Some(dir) = cap_dir() else { return };
+    check_manifest(&dir);
+    let mut base = open_stage(&dir, "LN_sv51_1.dwg");
+    let parent = open_stage(&dir, "LN_sv51_1.dwg");
+    let p2 = open_stage(&dir, "LN_sv51_2.dwg");
+    set_pipe_section_label(
+        &mut base,
+        Handle::new(0x20250F1),
+        Handle::new(0x21939),
+        Handle::new(0x2193B),
+        "LN OVER",
+        [0.8444365081386422, 0.844436508139097, 0.0],
+        // The capture's unit direction: the f64 nearest 1/√2 (the
+        // application's save prints it 0.7071067811865476).
+        [std::f64::consts::FRAC_1_SQRT_2, std::f64::consts::FRAC_1_SQRT_2, 0.0],
+        1.0,
+    )
+    .expect("the restyle of the pipe section label");
+    let c = save_and_reopen(&base, "p1p2");
+    assert_stage_pair(&c, &p2, &parent, &[(0x20250F1, 0x20250F1)], &[], "the pipe section label's restyle");
+    let (mine, apps) = (
+        arch(&c, 0x20250F1).unwrap_or_else(|| panic!("0x20250F1 missing from C")),
+        arch(&p2, 0x20250F1).unwrap_or_else(|| panic!("0x20250F1 missing from P2")),
+    );
+    let (rc, ra) = (
+        mine.label_group_record_at().map(|(r, _, _)| r).unwrap_or_else(|| panic!("C: no record")),
+        apps.label_group_record_at().map(|(r, _, _)| r).unwrap_or_else(|| panic!("P2: no record")),
+    );
+    // The reference lists, position by position (the style slot 3 and
+    // the text style inserted at slot 9 among them).
+    assert_eq!(mine.typed_handles(), apps.typed_handles(), "the reference lists differ");
+    // The override blocks and the five keys (the two the drag writes
+    // among them).
+    assert_eq!(rc.labels[0].overrides, ra.labels[0].overrides, "the override blocks differ");
+    assert_eq!(rc.labels[0].overrides[0].blocks.len(), 2, "the base block plus the text block");
+    assert_eq!(rc.labels[0].overrides[0].blocks[0].rc, 24, "three properties after the drag joins");
+    assert_eq!(rc.labels[0].overrides[0].blocks[1].rc, 16, "the text block's two properties");
+    assert_eq!(rc.labels[0].node.keys, ra.labels[0].node.keys, "the five keys differ");
+    // The carried fields: the settings, the class run.
+    assert_eq!(rc.settings, ra.settings, "the settings carry");
+    assert_eq!(rc.residual, ra.residual, "the class run carries");
+    assert_eq!(
+        mine.label_group_range(),
+        apps.label_group_range(),
+        "the range the shared reader reads from the carried run carries"
+    );
 }

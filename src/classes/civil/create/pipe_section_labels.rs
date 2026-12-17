@@ -81,9 +81,15 @@ fn psl_base_override() -> LabelOverride {
     }
 }
 
+/// The fields an update writer carries or rewrites over a qualified
+/// pipe section label: the entity's common part, the decoded record,
+/// the reference list as `(handle, flag)` pairs and the class texts.
+type PipeSectionQualified = (EntityCommon, LabelGroupRecord, Vec<(u64, u8)>, Vec<String>);
+
 /// Qualifies `label` as a pipe section label the crate reads and can
-/// re-encode bit for bit (the erase's all-or-nothing gate).
-fn qualify_pipe_section(doc: &CadDocument, label: Handle) -> Result<(), DxfError> {
+/// re-encode bit for bit (the writers' all-or-nothing gate), and
+/// returns the fields the writers carry or rewrite.
+fn qualify_pipe_section(doc: &CadDocument, label: Handle) -> Result<PipeSectionQualified, DxfError> {
     let Some(EntityType::Extended(x)) = doc.get_entity(label) else {
         return Err(invalid("the pipe section label was not found"));
     };
@@ -100,7 +106,7 @@ fn qualify_pipe_section(doc: &CadDocument, label: Handle) -> Result<(), DxfError
     if !reencodes(&data, &record, start, end) {
         return Err(invalid("the pipe section label's record does not re-encode bit for bit"));
     }
-    Ok(())
+    Ok((x.common.clone(), record, a.typed_handles(), a.decode().strings))
 }
 
 /// Writes a pipe section label on the section view `view` over the
@@ -233,5 +239,125 @@ pub fn remove_pipe_section_label(doc: &mut CadDocument, label: Handle) -> Result
     if doc.remove_entity(label).is_none() {
         return Err(invalid("the pipe section label was not found"));
     }
+    Ok(())
+}
+
+/// The label's position vector key and elevation-offset key — the two
+/// of the five stamped keys the application's drag writes (the
+/// capture's restyle: the vector `[0, 0, 0]` → `[0.707…, 0.707…, 0]`,
+/// the double `0` → `1`). No semantics are attested beyond the capture
+/// (the corpus stamps identity zeros; the field map names none), so
+/// the update takes their values named.
+const PSL_VECTOR_KEY: u32 = 0x0900_1055;
+const PSL_SCALAR_KEY: u32 = 0x0200_1026;
+
+/// Restyles an existing pipe section label (`label`) the application's
+/// one-save restyle form writes it: the new label `style`, the text
+/// override (`text` on the component whose style is `text_style`), the
+/// drag to `position`, and the two key values the drag writes on the
+/// label's own record — `vector` on the position-vector key
+/// [`PSL_VECTOR_KEY`] and `scalar` on the elevation key
+/// [`PSL_SCALAR_KEY`] (no semantics attested beyond the capture; the
+/// caller names them). The captured restyle stage (`LN_sv51_1` →
+/// `LN_sv51_2`) does all of that in one save and no stage isolates one
+/// of it, so the writer serves that whole form. The text is stored the
+/// application's way, with the trailing NUL. Everything else carries:
+/// the other three keys, the settings, the class run, the texts, the
+/// handle, the owner and the layer.
+///
+/// The record is qualified first (all-or-nothing, as in
+/// [`qualify_pipe_section`]). The captured form, written: the style
+/// slot (slot 3) becomes the new style; the text style is inserted at
+/// slot 9 — after the closing null pair, before the trailing view and
+/// pipe pair; the label's override block gains the drag property (id
+/// 2, set `0x0CC0`, the offset point) after its carried properties,
+/// and the text override is the second block (id 44 the text, id 42
+/// the flag byte, both set `0x0CC0`).
+///
+/// Refused, by name: a record that is not a pipe section label, not
+/// one this crate reads, or does not re-encode bit for bit; a
+/// reference list that is not the create's base eleven-slot form (a
+/// saved text override already sits in it — the application's re-edit
+/// form is not captured); a style slot that is not the class's hard
+/// style reference; override blocks that are not the create's base
+/// form; a record whose keys are not the five stamped keys; a `text`
+/// that carries its own trailing NUL; a non-finite drag position,
+/// vector or scalar double; a `style` or `text_style` that is not a
+/// civil object this crate reads.
+pub fn set_pipe_section_label(
+    doc: &mut CadDocument,
+    label: Handle,
+    style: Handle,
+    text_style: Handle,
+    text: &str,
+    position: [f64; 3],
+    vector: [f64; 3],
+    scalar: f64,
+) -> Result<(), DxfError> {
+    if !position.iter().all(|d| d.is_finite()) || !vector.iter().all(|d| d.is_finite()) || !scalar.is_finite() {
+        return Err(invalid("a drag double is not finite"));
+    }
+    if text.ends_with('\0') {
+        return Err(invalid(
+            "the text carries its own trailing NUL; the writer stores the application's trailing-NUL form itself — pass the text without it",
+        ));
+    }
+    if object(doc, style).is_none() {
+        return Err(invalid("the label's style is not a civil object this crate reads"));
+    }
+    if object(doc, text_style).is_none() {
+        return Err(invalid("the label's text style is not a civil object this crate reads"));
+    }
+    let (common, mut record, refs, strings) = qualify_pipe_section(doc, label)?;
+    if refs.len() != 11 {
+        return Err(invalid(
+            "the label's reference list is not the create's base eleven-slot form (a saved text override already sits in it; the application's re-edit form is not captured)",
+        ));
+    }
+    if refs[3].1 != 5 {
+        return Err(invalid("the label's style slot is not the class's hard style reference"));
+    }
+    if record.labels.len() != 1
+        || record.labels[0].overrides.len() != 1
+        || record.labels[0].overrides[0].blocks.len() != 1
+    {
+        return Err(invalid(
+            "the label's override blocks are not the create's base form (a saved text override already sits beside it; the application's re-edit form is not captured)",
+        ));
+    }
+    let keys = &record.labels[0].node.keys;
+    if keys.len() != 5 || !keys.iter().any(|(id, _)| *id == PSL_VECTOR_KEY) || !keys.iter().any(|(id, _)| *id == PSL_SCALAR_KEY) {
+        return Err(invalid("the label's keys are not the five stamped keys the class's records carry"));
+    }
+    let mut new_refs: Vec<_> = refs
+        .iter()
+        .map(|r| if r.1 == 5 { hard_pointer(r.0) } else { soft_pointer(r.0) })
+        .collect();
+    new_refs[3] = hard_pointer(style.value());
+    new_refs.insert(9, hard_pointer(text_style.value()));
+    let mut props = record.labels[0].overrides[0].blocks[0].properties.clone();
+    props.push(LabelProperty { id: 2, set: 0x0CC0, value: LabelValue::Offset(position) });
+    for (id, value) in record.labels[0].node.keys.iter_mut() {
+        match *id {
+            PSL_VECTOR_KEY => *value = KeyValue::Vector(vector),
+            PSL_SCALAR_KEY => *value = KeyValue::Double(scalar),
+            _ => {}
+        }
+    }
+    record.labels[0].overrides[0].blocks = vec![
+        LabelOverrideBlock { words: (0, 0), bits: 0, rc: 24, properties: props },
+        LabelOverrideBlock {
+            words: (0, 0),
+            bits: 0,
+            rc: 16,
+            properties: vec![
+                LabelProperty { id: 44, set: 0x0CC0, value: LabelValue::Text(format!("{text}\0")) },
+                LabelProperty { id: 42, set: 0x0CC0, value: LabelValue::Byte(1) },
+            ],
+        },
+    ];
+    put_entity(doc, PSL_CLASS_DXF, common, |w| {
+        crate::classes::civil::labels::write_record(w, &record)
+    }, Body { refs: new_refs, strings })?;
     Ok(())
 }
