@@ -21,8 +21,6 @@ pub(crate) struct AnnotationView {
     ratio: f64,
     /// The layout's ANNOALLVISIBLE.
     show_all: bool,
-    /// Angle of the model X axis on the sheet, for objects that match the layout.
-    turn: f64,
 }
 
 /// What a viewport draws for an entity.
@@ -33,7 +31,7 @@ pub(crate) enum Shown {
     Hidden(String),
     /// The entity as its representation at the viewport's scale has it.
     As {
-        entity: EntityType,
+        entity: Box<EntityType>,
         /// What DIMSCALE 0 stands for here: sizes taken from an annotative
         /// dimension style are paper sizes.
         dim_scale: f64,
@@ -55,7 +53,7 @@ fn flag(record: Option<&crate::xdata::ExtendedDataRecord>) -> bool {
 impl AnnotationView {
     /// `None` when the viewport names no annotation scale: everything is then
     /// drawn as stored.
-    pub(crate) fn of(doc: &CadDocument, viewport: &Viewport, turn: f64) -> Option<Self> {
+    pub(crate) fn of(doc: &CadDocument, viewport: &Viewport) -> Option<Self> {
         let (name, ratio) = ratio(doc, doc.viewport_annotation_scale(viewport.common.handle)?)?;
         let show_all = doc.objects.values().any(|object| match object {
             ObjectType::Layout(layout) if layout.block_record == viewport.common.owner_handle => {
@@ -63,7 +61,7 @@ impl AnnotationView {
             }
             _ => false,
         });
-        Some(Self { name: name.to_string(), ratio, show_all, turn })
+        Some(Self { name: name.to_string(), ratio, show_all })
     }
 }
 
@@ -96,7 +94,9 @@ pub(crate) fn representations<'a>(doc: &'a CadDocument, entity: &EntityType) -> 
         .collect()
 }
 
-pub(crate) fn resolve(doc: &CadDocument, view: &AnnotationView, entity: &EntityType) -> Shown {
+/// `placed` is the angle of the entity's X axis on the sheet: the viewport's twist and the turn of every reference it is
+/// drawn through.
+pub(crate) fn resolve(doc: &CadDocument, view: &AnnotationView, entity: &EntityType, placed: f64) -> Shown {
     let all = representations(doc, entity);
     let Some(default) = all.iter().find(|leaf| leaf.is_default).or_else(|| all.first()) else {
         return Shown::AsStored;
@@ -115,7 +115,7 @@ pub(crate) fn resolve(doc: &CadDocument, view: &AnnotationView, entity: &EntityT
         None => return Shown::Hidden(view.name.clone()),
     };
     let factor = at / stored;
-    let level = flag(entity.common().extended_data.get_record("AcadAnnoPO")).then_some(-view.turn);
+    let level = flag(entity.common().extended_data.get_record("AcadAnnoPO")).then_some(-placed);
     let own_fields = leaf.is_default && level.is_none();
     let mut drawn = match (entity, &leaf.kind) {
         (EntityType::Text(t), ObjectContextKind::Text { rotation, insertion, alignment, .. }) if !own_fields => {
@@ -196,7 +196,7 @@ pub(crate) fn resolve(doc: &CadDocument, view: &AnnotationView, entity: &EntityT
         _ => return Shown::AsStored,
     };
     drawn.common_mut().xdictionary_handle = None;
-    Shown::As { entity: drawn, dim_scale: at }
+    Shown::As { entity: Box::new(drawn), dim_scale: at }
 }
 
 fn text(t: &Text, factor: f64, rotation: f64, is_default: bool, insertion: crate::types::Vector2, alignment: crate::types::Vector2) -> Text {

@@ -1048,7 +1048,10 @@ impl Compiler<'_> {
         });
         let from = self.order_mark();
         let shown = match &self.annotation {
-            Some(view) => super::annotation::resolve(self.doc, view, entity),
+            Some(view) => {
+                let x = transform.apply_rotation(Vector3::UNIT_X);
+                super::annotation::resolve(self.doc, view, entity, x.y.atan2(x.x))
+            }
             None => super::annotation::Shown::AsStored,
         };
         match shown {
@@ -1822,7 +1825,7 @@ impl Compiler<'_> {
         }
         let saved_annotation = std::mem::replace(
             &mut self.annotation,
-            super::annotation::AnnotationView::of(self.doc, viewport, self.view_turn),
+            super::annotation::AnnotationView::of(self.doc, viewport),
         );
         let saved_viewport = self.current_viewport.replace(viewport.common.handle);
         // Model space starts outside any insert, whatever holds the viewport.
