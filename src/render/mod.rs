@@ -18,6 +18,7 @@
 
 #![doc = include_str!("stroke_advances.md")]
 
+mod annotation;
 mod bitmap;
 mod clip;
 mod compile;

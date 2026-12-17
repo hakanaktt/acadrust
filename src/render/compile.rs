@@ -68,6 +68,8 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         sheet,
         viewports_first,
         pattern_scale: 1.0,
+        annotation: None,
+        dim_scale: 1.0,
         block_scale: 1.0,
         viewport_frozen: HashSet::new(),
         sort_tables: sort_tables_by_owner(doc),
@@ -284,6 +286,10 @@ struct Compiler<'a> {
     /// viewport scale when `PSLTSCALE` is off, because the picture is already
     /// in paper units.
     pattern_scale: f64,
+    /// Annotation scale of the viewport being drawn.
+    annotation: Option<super::annotation::AnnotationView>,
+    /// What DIMSCALE 0 stands for while an annotative object is drawn.
+    dim_scale: f64,
     /// Scale of the inserts around the entity being drawn, for its linetype:
     /// a block's linetype is generated in block space, so its dashes, gaps
     /// and mark offsets grow with the insert like the marks themselves (which
@@ -624,7 +630,7 @@ impl Compiler<'_> {
         let cull = path.is_empty() && key == "*model_space";
         let top_model = path.is_empty() && key == "*model_space";
         for handle in handles {
-            if cull && self.outside_viewport(handle) {
+            if cull && self.outside_viewport(handle) && !(self.annotation.is_some() && self.is_annotative(handle)) {
                 continue;
             }
             let Some(entity) = self.doc.get_entity(handle) else {
@@ -688,6 +694,12 @@ impl Compiler<'_> {
     /// `true` when the viewport being drawn cannot show `handle`, a top-level
     /// model entity: its measured extents, mapped to paper, miss the paper box
     /// of the viewport's clip boundary.
+    fn is_annotative(&self, handle: Handle) -> bool {
+        self.doc
+            .get_entity(handle)
+            .is_some_and(|entity| !super::annotation::representations(self.doc, entity).is_empty())
+    }
+
     fn outside_viewport(&self, handle: Handle) -> bool {
         self.measured_outside_viewport((handle, handle))
     }
@@ -1012,7 +1024,29 @@ impl Compiler<'_> {
             self.order
         });
         let from = self.order_mark();
-        self.draw_inner(entity, frame, transform, path);
+        let shown = match &self.annotation {
+            Some(view) => super::annotation::resolve(self.doc, view, entity),
+            None => super::annotation::Shown::AsStored,
+        };
+        match shown {
+            super::annotation::Shown::AsStored => self.draw_inner(entity, frame, transform, path),
+            super::annotation::Shown::Hidden(scale) => self.scene.skipped.push(SkippedEntity {
+                kind: kind_of(entity).to_string(),
+                reason: format!("annotative, with no representation at {scale}"),
+                source: EntityRef {
+                    handle: entity.common().handle,
+                    insert_path: path.into(),
+                },
+            }),
+            super::annotation::Shown::As { entity: drawn, dim_scale } => {
+                // Its parts are already at this scale.
+                let view = self.annotation.take();
+                let outer = std::mem::replace(&mut self.dim_scale, dim_scale);
+                self.draw_inner(&drawn, frame, transform, path);
+                self.dim_scale = outer;
+                self.annotation = view;
+            }
+        }
         if let Some(rank) = rank {
             self.stamp_order(rank, from);
         }
@@ -1763,12 +1797,17 @@ impl Compiler<'_> {
                 });
             }
         }
+        let saved_annotation = std::mem::replace(
+            &mut self.annotation,
+            super::annotation::AnnotationView::of(self.doc, viewport, self.view_turn),
+        );
         let saved_viewport = self.current_viewport.replace(viewport.common.handle);
         // Model space starts outside any insert, whatever holds the viewport.
         let saved_block_scale = std::mem::replace(&mut self.block_scale, 1.0);
         self.walk_block("*Model_Space", &Frame::model(), &to_paper, &[]);
         self.block_scale = saved_block_scale;
         self.current_viewport = saved_viewport;
+        self.annotation = saved_annotation;
         self.model_viewports += 1;
         self.viewport_cull = saved_cull;
         self.pattern_scale = saved_scale;
@@ -2171,7 +2210,7 @@ impl Compiler<'_> {
             let glyph_from = self.scene.glyphs.len();
             let picture_from = self.scene.pictures.len();
             for handle in &handles {
-                if path.is_empty() && self.child_outside_viewport(insert.common.handle, *handle) {
+                if path.is_empty() && self.child_outside_viewport(insert.common.handle, *handle) && !(self.annotation.is_some() && self.is_annotative(*handle)) {
                     continue;
                 }
                 let Some(entity) = self.doc.get_entity(*handle) else {
