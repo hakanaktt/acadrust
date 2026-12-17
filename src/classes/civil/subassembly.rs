@@ -158,6 +158,15 @@ fn indices(bits: &mut Bits, limit: usize) -> Option<Vec<u32>> {
 // ponytail: the 120/121/128, 20 and 62-bit runs are skipped by length
 // (zero or constant in every sample; the 20 bits vary between drawings).
 pub(super) fn shape_at(data: &[u8], start: usize, end: usize) -> Option<usize> {
+    let mut bits = Bits::new(data, origin_at(data, start, end)?, end);
+    for _ in 0..13 {
+        bits.bit_double()?;
+    }
+    Some(bits.pos + 62)
+}
+
+/// Where a subassembly's 3BD origin starts (the header [`shape_at`] walks).
+pub(super) fn origin_at(data: &[u8], start: usize, end: usize) -> Option<usize> {
     let mut bits = Bits::new(data, start, end);
     let tag = super::alignment::class_header(&mut bits)?;
     if tag == super::alignment::KEYED {
@@ -187,10 +196,7 @@ pub(super) fn shape_at(data: &[u8], start: usize, end: usize) -> Option<usize> {
         (bits.bits_value(8)? == 0).then_some(())?;
         bits.pos += 120;
     }
-    for _ in 0..13 {
-        bits.bit_double()?;
-    }
-    Some(bits.pos + 62)
+    Some(bits.pos)
 }
 
 /// Where the codes start in a subassembly's texts: six texts after the
