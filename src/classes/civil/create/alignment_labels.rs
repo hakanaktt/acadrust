@@ -1092,10 +1092,26 @@ fn typed_pointer(value: u64, code: u8) -> Result<Ref, DxfError> {
     Ok(Ref(kind, value))
 }
 
+/// The application's saved bag order — the record's own form on every
+/// restyle save the capture holds, verified bag by bag on the 34 bags of
+/// the `almingeo` stage pair (`UPDATE_ALGUPD14.md`): the double keys
+/// lead in read order, the remaining keys follow reversed; an
+/// all-double bag is unchanged.
+fn application_bag_order(keys: &mut [(u32, super::super::alignment::KeyValue)]) {
+    keys.sort_by_key(|(_, v)| !matches!(v, super::super::alignment::KeyValue::Double(_)));
+    let split = keys.partition_point(|(_, v)| matches!(v, super::super::alignment::KeyValue::Double(_)));
+    keys[split..].reverse();
+}
+
 /// The update's label set as the record's own lossless labels (the
 /// create form's constant node head; one block per input block, in the
 /// create form's constant block shape `words (0, 0), 2 bits 00,
-/// RC 8 x property count` — the shape the application records).
+/// RC 8 x property count` — the shape the application records). Each
+/// bag's keys are written in the application's saved order
+/// ([`application_bag_order`]): on a restyle save the application
+/// rewrites every bag to that order, and the crate's restyled records
+/// reproduce it — the geometry-point records come out byte for byte the
+/// application's P2 records' (the lane's proof test).
 fn labels_in(kind: AlignmentLabelGroupKind, labels: &[AlignmentUpdateLabel]) -> Vec<crate::classes::civil::LabelGroupLabel> {
     const NO_IDS: &[u32] = &[];
     let (flag, default_ids): (u32, &[u32]) = if labels.is_empty() {
@@ -1107,20 +1123,24 @@ fn labels_in(kind: AlignmentLabelGroupKind, labels: &[AlignmentUpdateLabel]) -> 
         .iter()
         .map(|label| crate::classes::civil::LabelGroupLabel {
             node: crate::classes::civil::LabelNode {
-                keys: label
-                    .keys
-                    .iter()
-                    .map(|(k, v)| {
-                        (
-                            *k,
-                            match v {
-                                LabelKeyValue::Double(v) => super::super::alignment::KeyValue::Double(*v),
-                                LabelKeyValue::Long(v) => super::super::alignment::KeyValue::Long(*v as i32),
-                                LabelKeyValue::Byte(v) => super::super::alignment::KeyValue::Byte(*v),
-                            },
-                        )
-                    })
-                    .collect(),
+                keys: {
+                    let mut keys: Vec<(u32, super::super::alignment::KeyValue)> = label
+                        .keys
+                        .iter()
+                        .map(|(k, v)| {
+                            (
+                                *k,
+                                match v {
+                                    LabelKeyValue::Double(v) => super::super::alignment::KeyValue::Double(*v),
+                                    LabelKeyValue::Long(v) => super::super::alignment::KeyValue::Long(*v as i32),
+                                    LabelKeyValue::Byte(v) => super::super::alignment::KeyValue::Byte(*v),
+                                },
+                            )
+                        })
+                        .collect();
+                    application_bag_order(&mut keys);
+                    keys
+                },
                 head: (0b00, 1, flag),
                 ids: if label.ids.is_empty() { default_ids.to_vec() } else { label.ids.clone() },
                 nested: Vec::new(),
