@@ -2103,7 +2103,11 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
                 },
                 _ => None,
             })
-            .ok_or_else(refused)?
+            // Lines made without a style name none (a site and its lines
+            // made through the application's object model): new lines
+            // take the drawing's default.
+            .or_else(|| default_style_of(doc, KEY_FEATURE_LINE_STYLES))
+            .unwrap_or(0)
     } else {
         style
     };
