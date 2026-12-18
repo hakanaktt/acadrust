@@ -314,7 +314,7 @@ fn label_group_graphic(kind: AlignmentLabelGroupKind) -> Option<Vec<u8>> {
     fn payload(word: &str, head: &[f64; 12], tail: &[f64; 15]) -> Vec<u8> {
         let mut units: Vec<u16> = word.encode_utf16().collect();
         units.push(0);
-        units.resize((units.len() * 2 + 3) / 4 * 4 / 2, 0);
+        units.resize((units.len() * 2).div_ceil(4) * 4 / 2, 0);
         let tail_start = 112 + units.len() * 2;
         let mut v = Vec::with_capacity(tail_start + 140);
         for x in [(tail_start + 140) as u32, 3, (tail_start - 8) as u32, 36] {
