@@ -1286,6 +1286,17 @@ fn object_property(doc: &CadDocument, e: &EntityType, prop: &str) -> Option<Prop
             EntityType::Insert(i) => PropVal::Num(insert_unit_factor(doc, i)),
             _ => return None,
         },
+        // A layout viewport's annotation scale, by its name (`1:100`).
+        "AnnotationScale" => match e {
+            EntityType::Viewport(_) => {
+                let scale = doc.viewport_annotation_scale(c.handle)?;
+                match doc.objects.get(&scale)? {
+                    ObjectType::Scale(scale) => PropVal::Text(scale.name.clone()),
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        },
         // View/section-specific properties (StartIdentifier, EndIdentifier,
         // StandardScaleViewLabel, …) live on objects the reader keeps as raw
         // bytes — not evaluable, so the cache is kept.

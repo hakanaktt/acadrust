@@ -38,6 +38,7 @@ mod tess;
 mod text_draw;
 mod ttf_atlas;
 mod visual_style;
+mod xref;
 
 /// Triangulates a polygon with holes. `flat` holds x, y pairs and `holes` the vertex
 /// index where each hole starts. Returns triangle vertex indices, empty on failure.
@@ -135,6 +136,32 @@ pub struct CompileOptions {
     /// against a text style's font filename, which lets browser callers use
     /// uploaded SHX/SHP data without a filesystem.
     pub font_files: Vec<(String, Vec<u8>)>,
+    /// Drawings of external references supplied directly by the caller, as
+    /// DWG or DXF bytes, the way [`Self::font_files`] supplies fonts.
+    ///
+    /// An xref whose block holds no entities (its content is in the external
+    /// file) is drawn from the file that matches its saved path: the name
+    /// that equals the whole path, else the one with the same file name, both
+    /// case-insensitive with `\` and `/` alike. The xref's model space is
+    /// drawn with its insertion base (`INSBASE`) at the insert point, through
+    /// the insert's array cells and clip boundary. Its own nested attachments
+    /// are resolved from the same list, up to 16 deep and 256 drawings in
+    /// all; a nested overlay is not shown.
+    ///
+    /// The xref's layers and linetypes are named `<block name>|<name>`, as in
+    /// [`Style::layer`], like the rows the host's tables hold for them; its
+    /// layers `0` and `Defpoints` are the host's, and layer-0 content takes the
+    /// insert's layer. When the host retains xref layer settings (`VISRETAIN`,
+    /// [`retain_xref_visibility`](crate::document::HeaderVariables::retain_xref_visibility)),
+    /// the host's `<block name>|<layer>` rows' on/off, freeze, color,
+    /// lineweight, transparency and plot state override the xref's. Display
+    /// variables such as `LTSCALE` and `FILLMODE` come from the host.
+    ///
+    /// An xref with no matching file is skipped with reason
+    /// `unresolved xref`. One whose file cannot be read, that refers back to
+    /// itself, that is nested too deep or past the drawing limit, or a nested
+    /// overlay, is skipped with a reason that says so.
+    pub xref_files: Vec<(String, Vec<u8>)>,
     pub resource_dirs: Vec<std::path::PathBuf>,
     pub model_lineweight_px_per_mm: f64,
     pub visual_style: VisualStyleRequest,
@@ -216,6 +243,7 @@ impl Default for CompileOptions {
         Self {
             font_dirs: Vec::new(),
             font_files: Vec::new(),
+            xref_files: Vec::new(),
             resource_dirs: Vec::new(),
             model_lineweight_px_per_mm: DEFAULT_MODEL_LINEWEIGHT_PX_PER_MM,
             visual_style: VisualStyleRequest::ActiveViewport,

@@ -57,6 +57,9 @@ struct Node {
 
 /// What a written assembly holds.
 struct Assembly {
+    /// The header's seventh word (`0x40000353` in a new assembly; the
+    /// application writes other values, kept as read).
+    word: i32,
     location: Vector3,
     id: [u8; 16],
     style: u64,
@@ -69,7 +72,7 @@ struct Assembly {
 /// The assembly record (`AECC_ASSEMBLY`, an entity in model space):
 ///
 /// ```text
-/// BL 80, 0, 80, 80, 0, BL 0x10025F04, BL 0x40000353, 4 bits 0010, RC 0
+/// BL 80, 0, 80, 80, 0, BL 0x10025F04, BL word (0x40000353 new), 4 bits 0010, RC 0
 /// (no keys), 120 zero bits, 3BD location, 18 bits, 16-byte identifier,
 /// BL 0, BL 0, BL n groups, n x {BL k nodes, k x node}, BL 0, 36 bits
 /// ending with the version word
@@ -97,7 +100,7 @@ fn write_assembly(doc: &mut CadDocument, common: EntityCommon, name: &str, a: &A
         "AECC_ASSEMBLY",
         common,
         |w| {
-            for v in [80, 0, 80, 80, 0, 0x1002_5F04, 0x4000_0353] {
+            for v in [80, 0, 80, 80, 0, 0x1002_5F04, a.word] {
                 w.write_bit_long(v);
             }
             bits(w, "0010");
@@ -147,7 +150,11 @@ fn read_assembly(doc: &mut CadDocument, handle: Handle) -> Result<(EntityCommon,
     let common = x.common.clone();
     let (data, start, end) = a.main_stream().ok_or_else(refused)?;
     let mut b = Bits::new(data, start, end);
-    b.skip(114 + 120).ok_or_else(refused)?;
+    let mut word = 0;
+    for _ in 0..7 {
+        word = b.bit_long().ok_or_else(refused)?;
+    }
+    b.skip(4 + 8 + 120).ok_or_else(refused)?;
     let mut p = [0.0; 3];
     for v in &mut p {
         *v = b.bit_double().ok_or_else(refused)?;
@@ -176,7 +183,7 @@ fn read_assembly(doc: &mut CadDocument, handle: Handle) -> Result<(EntityCommon,
         let k = b.bit_long().ok_or_else(refused)?;
         groups.push((0..k).map(|_| node(&mut b)).collect::<Option<Vec<_>>>().ok_or_else(refused)?);
     }
-    let asm = Assembly { location: Vector3::new(p[0], p[1], p[2]), id, style: refs[2].0, code_set: refs[refs.len() - 1].0, groups };
+    let asm = Assembly { word, location: Vector3::new(p[0], p[1], p[2]), id, style: refs[2].0, code_set: refs[refs.len() - 1].0, groups };
     let original = doc.get_entity(handle).cloned();
     let before = main_bits(doc, handle);
     write_assembly(doc, common.clone(), &name, &asm)?;
@@ -223,7 +230,7 @@ fn empty_assembly(doc: &mut CadDocument, name: &str, location: Vector3, style: O
     let code_set = default_style_of(doc, KEY_CODE_SET_STYLES).ok_or_else(|| invalid("drawing has no code set styles"))?;
     let common = entity_common(doc, layer)?;
     let id = new_identifier(common.handle.value());
-    write_assembly(doc, common, name, &Assembly { location, id, style, code_set, groups: Vec::new() })
+    write_assembly(doc, common, name, &Assembly { word: 0x4000_0353, location, id, style, code_set, groups: Vec::new() })
 }
 
 /// Name template id of an assembly's groups.
@@ -672,6 +679,8 @@ struct SubassemblyCells {
     /// Where the point, link and shape codes sit in the texts.
     codes_at: usize,
     code_slots: usize,
+    /// Where the 3BD origin starts in `header`.
+    origin_at: usize,
 }
 
 /// `BL n, n x RL point index`, every index below `limit` (the shape
@@ -718,6 +727,7 @@ fn read_cells(doc: &mut CadDocument, handle: Handle) -> Result<SubassemblyCells,
             .collect()
     };
     let header = bit_run(start, list_at);
+    let origin_at = super::super::subassembly::origin_at(data, start, end).ok_or_else(refused)? - start;
     let mut b = Bits::new(data, list_at, end);
     let count = |b: &mut Bits| -> Option<usize> {
         let n = b.bit_long()?;
@@ -914,6 +924,7 @@ fn read_cells(doc: &mut CadDocument, handle: Handle) -> Result<SubassemblyCells,
         name_slot,
         codes_at,
         code_slots,
+        origin_at,
     };
     // Qualify: writing the record again unchanged must give back its own
     // bits (the byte check, not a form guess).
@@ -1029,6 +1040,126 @@ pub struct SubassemblyUpdate {
     /// Code renames: every point, link or shape code named `0` becomes
     /// `1`. The shape's code counts do not change.
     pub codes: Vec<(String, String)>,
+}
+
+/// `v` as a BD in bits (`10` 0.0, `01` 1.0, else `00` and the double).
+fn bit_double_bits(v: f64) -> String {
+    if v == 0.0 && v.is_sign_positive() {
+        return "10".into();
+    }
+    if v == 1.0 {
+        return "01".into();
+    }
+    let mut s = String::from("00");
+    for byte in v.to_le_bytes() {
+        s.extend((0..8).rev().map(|k| if byte >> k & 1 == 1 { '1' } else { '0' }));
+    }
+    s
+}
+
+/// The BD starting at bit `at` of a bit run (`b'0'`/`b'1'` per bit) and
+/// its width in bits.
+fn header_bit_double(bits: &[u8], at: usize) -> Option<(f64, usize)> {
+    match bits.get(at..at + 2)? {
+        b"10" => Some((0.0, 2)),
+        b"01" => Some((1.0, 2)),
+        b"00" => {
+            let raw = bits.get(at + 2..at + 66)?;
+            let mut bytes = [0u8; 8];
+            for (byte, chunk) in bytes.iter_mut().zip(raw.chunks(8)) {
+                *byte = chunk.iter().fold(0, |v, b| v << 1 | u8::from(*b == b'1'));
+            }
+            Some((f64::from_le_bytes(bytes), 66))
+        }
+        _ => None,
+    }
+}
+
+/// Copies `assembly`, with its subassemblies, their sides, hook-ups and
+/// parameter values, as a new assembly named `name` at `location`; returns
+/// the new assembly. This is the application's own copy of an assembly
+/// (its `COPY`, captured on Civil 3D 2026): every record is the source's,
+/// with new handles and the references between them (the assembly's
+/// subassembly and parent pairs, each subassembly's assembly and itself)
+/// pointing at the copies; the subassemblies keep their names, the
+/// assembly its identifier and header word, and both their styles, layer
+/// and code set. A copy at another location moves the assembly's location
+/// and every subassembly's origin by the same distance and carries no
+/// stored graphics (the application draws it anew); one at the source's
+/// location keeps them. [`set_subassembly_cells`] can then give each copy
+/// its own values.
+///
+/// Refused, with nothing written: an empty name or one another assembly
+/// has, a location that is not finite, and an assembly or subassembly
+/// this crate does not write back bit for bit.
+pub fn copy_assembly(doc: &mut CadDocument, assembly: Handle, name: &str, location: Vector3) -> Result<Handle, DxfError> {
+    if name.is_empty() {
+        return Err(invalid("an assembly needs a name"));
+    }
+    if !(location.x.is_finite() && location.y.is_finite() && location.z.is_finite()) {
+        return Err(invalid("an assembly needs a finite location"));
+    }
+    let taken = doc.entities().any(|e| match e {
+        EntityType::Extended(x) => match &x.data {
+            ExtendedEntityData::Arch(a) => a.dxf_name == "AECC_ASSEMBLY" && a.decode().strings.get(2).is_some_and(|n| n.eq_ignore_ascii_case(name)),
+            _ => false,
+        },
+        _ => false,
+    });
+    if taken {
+        return Err(invalid("an assembly of that name exists"));
+    }
+    let (common, _, source) = read_assembly(doc, assembly)?;
+    let delta = location - source.location;
+    let moved = delta != Vector3::ZERO;
+    // Every subassembly is read (and qualified) before anything is written.
+    let mut subs = Vec::new();
+    for n in source.groups.iter().flatten() {
+        subs.push(read_cells(doc, Handle::new(n.subassembly))?);
+    }
+    let mut new_common = common;
+    new_common.handle = doc.allocate_handle();
+    new_common.xdictionary_handle = None;
+    new_common.reactors.clear();
+    if moved {
+        new_common.graphic_data = None;
+    }
+    let new_assembly = new_common.handle.value();
+    let mut map: Vec<(u64, u64)> = Vec::new();
+    for cells in &mut subs {
+        let old = cells.common.handle.value();
+        let new = doc.allocate_handle();
+        map.push((old, new.value()));
+        cells.common.handle = new;
+        cells.common.xdictionary_handle = None;
+        cells.common.reactors.clear();
+        cells.refs[2] = soft_pointer(new_assembly);
+        cells.refs[4] = soft_pointer(new.value());
+        if moved {
+            cells.common.graphic_data = None;
+            let at = cells.origin_at;
+            let mut pos = at;
+            let mut origin = Vec::new();
+            for _ in 0..3 {
+                let (v, w) = header_bit_double(cells.header.as_bytes(), pos).ok_or_else(|| invalid("the subassembly's origin cannot be read"))?;
+                origin.push(v);
+                pos += w;
+            }
+            let moved_origin = [origin[0] + delta.x, origin[1] + delta.y, origin[2] + delta.z];
+            let encoded: String = moved_origin.iter().map(|v| bit_double_bits(*v)).collect();
+            cells.header.replace_range(at..pos, &encoded);
+        }
+    }
+    let remap = |h: u64| map.iter().find(|(o, _)| *o == h).map_or(h, |(_, n)| *n);
+    let groups = source
+        .groups
+        .iter()
+        .map(|g| g.iter().map(|n| Node { subassembly: remap(n.subassembly), parent: if n.parent == 0 { 0 } else { remap(n.parent) }, point: n.point }).collect())
+        .collect();
+    for cells in &subs {
+        cells_write(doc, cells)?;
+    }
+    write_assembly(doc, new_common, name, &Assembly { location, groups, ..source })
 }
 
 /// Edits the cells of an EXISTING subassembly the way the application's
@@ -1322,6 +1453,54 @@ mod tests {
         let v: Vec<(String, crate::classes::civil::ParameterValue, i32)> = params.into_iter().map(|p| (p.name, p.value, p.index)).collect();
         use crate::classes::civil::ParameterValue::{Double, Integer};
         assert_eq!(v, [("Side".into(), Integer(0), 0), ("Depth".into(), Double(0.25), 2), ("Slope".into(), Double(-0.03), 3), ("Width".into(), Double(4.0), 1)]);
+    }
+
+    #[test]
+    fn an_assembly_is_copied_with_its_subassemblies_under_a_new_name() {
+        let pkg = crate::classes::civil::pkt::tests::lane();
+        let source = PktSource { library: "[ \"lane.pkt\" ]".into(), path: "lane.pkt".into() };
+        let mut doc = drawing();
+        let a = add_assembly(&mut doc, "ASM1", Vector3::new(20.0, -60.0, 0.0), None).unwrap();
+        let r = add_pkt_subassembly(&mut doc, a, "LaneR", &source, &pkg, PktSide::Right, &[], None).unwrap();
+        let out = add_pkt_subassembly_on(&mut doc, r, 1, "LaneR-Out", &source, &pkg, PktSide::Right, &[], None).unwrap();
+        let before = doc.entities().count();
+        for (name, at) in [("", Vector3::new(0.0, 0.0, 0.0)), ("asm1", Vector3::new(0.0, 0.0, 0.0)), ("B", Vector3::new(f64::NAN, 0.0, 0.0))] {
+            copy_assembly(&mut doc, a, name, at).unwrap_err();
+        }
+        assert_eq!(doc.entities().count(), before);
+        let b = copy_assembly(&mut doc, a, "ASM2", Vector3::new(20.0, -160.0, 0.0)).unwrap();
+        assert_eq!(doc.entities().count(), before + 3);
+        let path = std::env::temp_dir().join(format!("civil-assembly-copy-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let (_, name, copy) = read_assembly(&mut back, b).unwrap();
+        let (_, _, first) = read_assembly(&mut back, a).unwrap();
+        assert_eq!((name.as_str(), copy.location, copy.id), ("ASM2", Vector3::new(20.0, -160.0, 0.0), first.id));
+        let nodes: Vec<Node> = copy.groups.iter().flatten().copied().collect();
+        assert_eq!(nodes.len(), 2);
+        assert!(nodes.iter().all(|n| n.subassembly != r.value() && n.subassembly != out.value()));
+        assert_eq!((nodes[0].parent, nodes[1].parent, nodes[1].point), (0, nodes[0].subassembly, 1));
+        for (n, own) in nodes.iter().zip([r, out]) {
+            let cells = read_cells(&mut back, Handle::new(n.subassembly)).unwrap();
+            let source = read_cells(&mut back, own).unwrap();
+            assert_eq!(cells.strings, source.strings);
+            assert_eq!(cells.refs[2].1, b.value());
+            assert_eq!(cells.refs[4].1, n.subassembly);
+            // Moved by the copy's distance; the rest of the record is the source's.
+            let at = |c: &SubassemblyCells| {
+                let mut p = c.origin_at;
+                (0..3).map(|_| { let (v, w) = header_bit_double(c.header.as_bytes(), p).unwrap(); p += w; v }).collect::<Vec<_>>()
+            };
+            let moved: Vec<f64> = at(&source).iter().zip([0.0, -100.0, 0.0]).map(|(v, d)| v + d).collect();
+            assert_eq!(at(&cells), moved);
+            assert_eq!(cells.tail, source.tail);
+        }
+        // Each copy takes its own values.
+        let update = SubassemblyUpdate { name: Some("LaneR-2".into()), ..Default::default() };
+        set_subassembly_cells(&mut back, Handle::new(nodes[0].subassembly), &update).unwrap();
+        let first = read_cells(&mut back, r).unwrap();
+        assert_eq!(first.strings.get(first.name_slot).map(String::as_str), Some("LaneR"));
     }
 
     #[test]

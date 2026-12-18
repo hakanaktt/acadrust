@@ -4,7 +4,7 @@ use crate::types::{Color, LineWeight};
 
 /// The factor DIMSCALE puts on a style's sizes. 0 asks for the scale to be
 /// worked out, which in model space is 1.
-pub(super) fn dimension_scale(style: &DimStyle) -> f64 {
+pub(crate) fn dimension_scale(style: &DimStyle) -> f64 {
     if style.dimscale.is_finite() && style.dimscale != 0.0 {
         style.dimscale.abs()
     } else {
@@ -154,10 +154,11 @@ pub(super) fn styled_dimension_line_segments(
         let half_gap = gap.max(0.0);
         let left = center - direction * half_gap;
         let right = center + direction * half_gap;
-        if first_limit.distance(&left) > 1.0e-12 {
+        // Text wider than what is left of the line hides that side of it.
+        if (left - first_limit).dot(&direction) > 1.0e-12 {
             result.push((first_limit, left));
         }
-        if right.distance(&second_limit) > 1.0e-12 {
+        if (second_limit - right).dot(&direction) > 1.0e-12 {
             result.push((right, second_limit));
         }
     } else if projection >= length {
@@ -261,6 +262,20 @@ pub(crate) fn explode_dimension_with_style(
     dim: &Dimension,
     style: Option<&DimStyle>,
 ) -> Vec<EntityType> {
+    explode_dimension_measured(dim, style, &mut |_| None)
+}
+
+/// Measures the ink of a dimension's text, laid out unturned: its width and
+/// height. `None` when the caller has no fonts to measure with.
+pub(crate) type TextInk<'a> = &'a mut dyn FnMut(&crate::entities::MText) -> Option<(f64, f64)>;
+
+/// [`explode_dimension_with_style`], with the dimension line broken for the
+/// text as `ink` measures it.
+pub(crate) fn explode_dimension_measured(
+    dim: &Dimension,
+    style: Option<&DimStyle>,
+    ink: TextInk<'_>,
+) -> Vec<EntityType> {
     // Simplified decomposition: produce extension lines, dimension line,
     // and a text entity with the measurement value.
     let base = dim.base();
@@ -323,16 +338,24 @@ pub(crate) fn explode_dimension_with_style(
     }
 
     // DIMTAD: text nobody has placed sits clear of the dimension line, and the
-    // line runs unbroken under it. Text split by `\X` straddles the line,
-    // which runs through unbroken too.
+    // line runs unbroken under it, and between the two halves of text split
+    // by `\X`.
     let placement = style
         .filter(|_| !base.text_user_positioned)
         .and_then(|style| text_beside_line(dim, style, text_value.as_deref()));
     let straddles = !base.text_user_positioned
         && base.text_override().is_some_and(|t| t.contains("\\X"));
-    let line_gap = if placement.is_some() || straddles {
+    let split_beside = straddles && style.is_some_and(|style| style.dimtad != 0);
+    let measured = style
+        .filter(|_| placement.is_none() && !split_beside)
+        .and_then(|style| text_break(dim, style, text_value.as_deref()?, text_middle_point, ink));
+    let line_gap = if let Some(measured) = measured {
+        measured
+    } else if placement.is_some() || straddles {
         0.0
     } else {
+        // No fonts to measure with: DIMGAP, and on a slope an estimate of how
+        // far horizontal text reaches.
         let reach = style
             .filter(|_| !base.text_user_positioned)
             .and_then(|style| horizontal_text_reach(dim, style, text_value.as_deref()));
@@ -680,6 +703,58 @@ fn horizontal_text_reach(dim: &Dimension, style: &DimStyle, text: Option<&str>) 
         .fold(0.0, f64::max);
     let reach = (height * (0.5 + lines * 5.0 / 6.0) / d.y.abs())
         .min(height * widest * 0.5 / d.x.abs());
+    reach.is_finite().then_some(reach)
+}
+
+/// How far the dimension line is broken either side of text standing at
+/// `middle`: to where it leaves the box of the text's ink, DIMGAP off it.
+fn text_break(
+    dim: &Dimension,
+    style: &DimStyle,
+    text: &str,
+    middle: Vector3,
+    ink: TextInk<'_>,
+) -> Option<f64> {
+    let base = dim.base();
+    let d = reading_direction(dim)?;
+    let scale = dimension_scale(style);
+    let gap = style.dimgap.abs() * scale;
+    let mut size = |value: &str| {
+        let EntityType::MText(mut probe) =
+            dimension_mtext(base, value.to_owned(), Some(style), Vector3::ZERO)
+        else {
+            return None;
+        };
+        probe.rotation = 0.0;
+        probe.normal = Vector3::UNIT_Z;
+        ink(&probe)
+    };
+    let (width, mut height) = size(text)?;
+    // Split text is as wide as its wider half, but only as tall as its first.
+    if base.text_override().is_some_and(|t| t.contains("\\X")) {
+        height = size(text.split("\\P").next().unwrap_or(text))?.1;
+    }
+    let turn = if base.text_rotation.abs() > 1.0e-12 {
+        base.text_rotation
+    } else {
+        aligned_text_rotation(dim, style).unwrap_or(0.0)
+    };
+    let (sin, cos) = turn.sin_cos();
+    let along = (d.x * cos + d.y * sin).abs();
+    let across = (d.y * cos - d.x * sin).abs();
+    if base.text_user_positioned {
+        // Text moved off the line leaves it whole, from about half the gap on.
+        let on = match dim {
+            Dimension::Linear(l) => l.definition_point,
+            Dimension::Aligned(a) => a.definition_point,
+            _ => return None,
+        };
+        let off = ((middle.x - on.x) * -d.y + (middle.y - on.y) * d.x).abs();
+        if off >= (height + gap) * 0.5 * along + (width + gap) * 0.5 * across {
+            return Some(0.0);
+        }
+    }
+    let reach = ((height * 0.5 + gap) / across).min((width * 0.5 + gap) / along);
     reach.is_finite().then_some(reach)
 }
 

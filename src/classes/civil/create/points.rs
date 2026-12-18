@@ -459,13 +459,13 @@ const KEY_POINT_LAYER: u32 = 0x0F00_5416;
 
 /// One key of a settings list: its key, value, the bit span of the value
 /// and, for a key that takes a reference, its index among those.
-struct SettingKey {
+pub(super) struct SettingKey {
     key: u32,
     value: crate::classes::civil::alignment::KeyValue,
     span: std::ops::Range<usize>,
     /// The key and its value.
-    whole: std::ops::Range<usize>,
-    reference: Option<usize>,
+    pub(super) whole: std::ops::Range<usize>,
+    pub(super) reference: Option<usize>,
 }
 
 /// The create-points settings node, its record and its settings list.
@@ -477,7 +477,7 @@ fn create_settings(doc: &CadDocument) -> Option<(Handle, NodeTail, Vec<SettingKe
 
 /// A settings node's record and its settings list: after the node's
 /// children, `BL 0, B 1, BL n, n x key` (keys as class keys).
-fn settings_keys(doc: &CadDocument, node: Handle) -> Option<(NodeTail, Vec<SettingKey>)> {
+pub(super) fn settings_keys(doc: &CadDocument, node: Handle) -> Option<(NodeTail, Vec<SettingKey>)> {
     use crate::classes::civil::alignment::{read_key, KeyValue};
     use crate::classes::civil::bits::Bits;
     let tail = read_node(doc, node)?;
@@ -987,7 +987,7 @@ pub fn point_creation_layer(doc: &CadDocument) -> Option<String> {
 }
 
 /// `bits` ("0"/"1" text, first bit first) packed into bytes.
-fn bit_bytes(bits: &str) -> Vec<u8> {
+pub(super) fn bit_bytes(bits: &str) -> Vec<u8> {
     bits.as_bytes().chunks(8).map(|c| c.iter().enumerate().fold(0u8, |b, (i, d)| b | (u8::from(*d == b'1') << (7 - i)))).collect()
 }
 
@@ -1114,6 +1114,26 @@ pub fn set_cogo_point_label_style(doc: &mut CadDocument, point: Handle, style: H
     p.label_style = style.value();
     let s = support(doc)?;
     store(doc, &s, &points)
+}
+
+/// Removes the point's own label style, the application's `LabelStyleId
+/// = ObjectId.Null` (the appcheck3 `LN_cogopoint_labeloff_1.dwg` stage,
+/// md5 `db588c8356266ed764cb80eefa22bc0f`): the point leaves the
+/// database's labelled list and reads back the point group's label
+/// style. The application's saved label-off is the `AECC_POINT_NODE`
+/// record's alone — 56 -> 51 bytes, md5 `60b9570a…` -> `c916896a…`,
+/// while the `AECC_COGO_POINT` entity record stays byte-identical and
+/// the `_All Points` group record is left as the stage has it — so this
+/// rewrites the point database record only.
+pub fn remove_cogo_point_label(doc: &mut CadDocument, point: Handle) -> Result<(), DxfError> {
+    let number = point_number(doc, point)?;
+    let mut points = cogo_points(doc);
+    let p = points.iter_mut().find(|p| p.number == number).ok_or_else(|| invalid("point is not in the database"))?;
+    p.label_style = 0;
+    let s = support(doc)?;
+    let root = root(doc).ok_or_else(|| invalid("drawing has no root tree node"))?;
+    let keys = super::user_properties::property_keys(doc, s.class_node);
+    write_database(doc, s.database, root, &points, s.class_node, &keys)
 }
 
 /// Removes a point from the drawing and from the database.

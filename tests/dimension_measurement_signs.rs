@@ -81,11 +81,12 @@ fn a_dimpost_prefix_takes_the_place_of_the_sign() {
 #[test]
 fn an_angle_carries_the_degree_sign() {
     let whole = DimStyle { dimadec: 0, ..style() };
-    assert_eq!(said(right_angle(), whole, &[]), "90\u{b0}");
+    // ACAD's blocks write the sign by its code.
+    assert_eq!(said(right_angle(), whole, &[]), "90\\U+00B0");
 }
 
 #[test]
 fn an_angle_does_not_take_the_length_suffix() {
     let metres = DimStyle { dimadec: 0, dimpost: "<> m".into(), ..style() };
-    assert_eq!(said(right_angle(), metres, &[]), "90\u{b0}");
+    assert_eq!(said(right_angle(), metres, &[]), "90\\U+00B0");
 }

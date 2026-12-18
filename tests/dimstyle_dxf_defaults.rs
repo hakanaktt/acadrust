@@ -101,14 +101,19 @@ fn explicit_dimstyle_groups_still_win() {
     assert_eq!(style.dimdec, 3);
 }
 
+/// A new style is ACAD's imperial Standard throughout, as the header of a
+/// new drawing is (#1496): no metric DIMGAP or DIMTAD among imperial sizes.
 #[test]
-fn new_styles_keep_their_metric_defaults() {
+fn new_styles_are_the_imperial_standard() {
     let fresh = DimStyle::new("Fresh");
-    assert_eq!(fresh.dimzin, 8);
-    assert!(!fresh.dimtih);
+    assert_eq!((fresh.dimtxt, fresh.dimasz, fresh.dimcen), (0.18, 0.18, 0.09));
+    assert_eq!((fresh.dimgap, fresh.dimexo, fresh.dimexe, fresh.dimdli), (0.09, 0.0625, 0.18, 0.38));
+    assert_eq!(fresh.dimtad, 0);
+    assert!(fresh.dimtih && fresh.dimtoh && !fresh.dimsah);
+    assert_eq!((fresh.dimdec, fresh.dimzin), (4, 0));
     let defaults = DimStyle::dxf_defaults("Fresh");
     assert_eq!(defaults.name, "Fresh");
-    assert_eq!(defaults.dimtxt, fresh.dimtxt, "shared values stay shared");
+    assert_eq!(defaults.dimgap, fresh.dimgap);
 }
 
 /// A DIMSTYLE without group 340 keeps DIMTXSTY's default, Standard, by handle
