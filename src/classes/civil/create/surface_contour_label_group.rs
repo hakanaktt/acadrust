@@ -129,7 +129,9 @@ pub struct SurfaceContourLabelGroup {
 /// `residual` and `residual_bits`.
 fn run_bits(group: &SurfaceContourLabelGroup) -> Result<(Vec<u8>, usize), DxfError> {
     if group.run_points.is_empty() {
-        return Err(invalid("the surface contour label group's run has no points"));
+        return Err(invalid(
+            "the surface contour label group's run has no points",
+        ));
     }
     if group.run_points.len() > 255 {
         return Err(invalid(
@@ -160,10 +162,16 @@ fn run_bits(group: &SurfaceContourLabelGroup) -> Result<(Vec<u8>, usize), DxfErr
 fn surface_of(doc: &CadDocument, surface: Handle) -> Result<(String, Handle), DxfError> {
     match doc.get_entity(surface) {
         Some(crate::entities::EntityType::Extended(e)) => match &e.data {
-            crate::entities::ExtendedEntityData::Arch(a) => Ok((a.dxf_name.clone(), e.common.owner_handle)),
-            _ => Err(invalid("the surface contour label group's surface is not a civil entity")),
+            crate::entities::ExtendedEntityData::Arch(a) => {
+                Ok((a.dxf_name.clone(), e.common.owner_handle))
+            }
+            _ => Err(invalid(
+                "the surface contour label group's surface is not a civil entity",
+            )),
         },
-        _ => Err(invalid("the surface contour label group's surface does not exist")),
+        _ => Err(invalid(
+            "the surface contour label group's surface does not exist",
+        )),
     }
 }
 
@@ -176,10 +184,14 @@ pub fn add_surface_contour_label_group(
     group: &SurfaceContourLabelGroup,
 ) -> Result<Handle, DxfError> {
     if group.run_flags > 0b111 {
-        return Err(invalid("the surface contour label group's run flags are out of the three-bit form"));
+        return Err(invalid(
+            "the surface contour label group's run flags are out of the three-bit form",
+        ));
     }
     if group.bits > 0b111 {
-        return Err(invalid("the surface contour label group's header form is out of the three-bit form"));
+        return Err(invalid(
+            "the surface contour label group's header form is out of the three-bit form",
+        ));
     }
     if group.label_self_refs.len() != group.labels.len() {
         return Err(invalid(

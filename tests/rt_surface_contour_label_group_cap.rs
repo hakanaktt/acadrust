@@ -140,9 +140,16 @@ fn a_group(a: &LabelGroupRecord) -> SurfaceContourLabelGroup {
 /// application's self slots name (its own record's handle).
 fn assert_created_equals(a: &Record, c: &Record, created: Handle, self_handle: u64, name: &str) {
     // (1) the typed read equal — every field, the class run included.
-    assert_eq!(c.record, a.record, "{name}: the created record's typed read");
+    assert_eq!(
+        c.record, a.record,
+        "{name}: the created record's typed read"
+    );
     // (2) the class body equal first bit to close, in the raw bytes.
-    assert_eq!(c.end - c.start, a.end - a.start, "{name}: the class body's bit length");
+    assert_eq!(
+        c.end - c.start,
+        a.end - a.start,
+        "{name}: the class body's bit length"
+    );
     assert!(
         bits_eq(&c.raw, c.start, &a.raw, a.start, a.end - a.start),
         "{name}: the class body differs from the application's own"
@@ -162,8 +169,16 @@ fn assert_created_equals(a: &Record, c: &Record, created: Handle, self_handle: u
     // record's own handle.
     let labels = a.record.labels.len();
     let count = 4 + labels + 3;
-    assert_eq!(a.refs.len(), count, "{name}: the application's reference count");
-    assert_eq!(c.refs.len(), count, "{name}: the created record's reference count");
+    assert_eq!(
+        a.refs.len(),
+        count,
+        "{name}: the application's reference count"
+    );
+    assert_eq!(
+        c.refs.len(),
+        count,
+        "{name}: the created record's reference count"
+    );
     for i in 0..count {
         let (a_value, a_kind) = a.refs[i];
         let (c_value, c_kind) = c.refs[i];
@@ -207,7 +222,13 @@ fn create_matches_the_p1_record() {
     let mut doc = open(&dir, "P0_contour_0.dwg");
     let created = add_surface_contour_label_group(&mut doc, &group).expect("the create");
     let c = arch(&doc, created.value());
-    assert_created_equals(&a, &c, created, A_HANDLE, "P0 + the crate's create vs P1's 0x742D");
+    assert_created_equals(
+        &a,
+        &c,
+        created,
+        A_HANDLE,
+        "P0 + the crate's create vs P1's 0x742D",
+    );
 }
 
 /// The class run's values, read from a record's residual with the decode's
@@ -363,7 +384,13 @@ fn create_matches_the_p1_later_records() {
         let created = add_surface_contour_label_group(&mut doc, &group)
             .unwrap_or_else(|e| panic!("{handle:#x}: the create refused: {e}"));
         let c = arch(&doc, created.value());
-        assert_created_equals(app, &c, created, *handle, &format!("P0 + the crate's create vs P1's {handle:#x}"));
+        assert_created_equals(
+            app,
+            &c,
+            created,
+            *handle,
+            &format!("P0 + the crate's create vs P1's {handle:#x}"),
+        );
         proven += 1;
     }
     assert_eq!(proven, 39, "the thirty-nine later records proven");
@@ -390,5 +417,11 @@ fn create_matches_the_p2_restyled_record() {
     let mut doc = open(&dir, "P0_contour_0.dwg");
     let created = add_surface_contour_label_group(&mut doc, &group).expect("the create");
     let c = arch(&doc, created.value());
-    assert_created_equals(&a, &c, created, A_HANDLE, "P0 + the crate's create vs P2's 0x742D");
+    assert_created_equals(
+        &a,
+        &c,
+        created,
+        A_HANDLE,
+        "P0 + the crate's create vs P2's 0x742D",
+    );
 }
