@@ -1189,12 +1189,19 @@ fn reencodes(data: &[u8], record: &crate::classes::civil::LabelGroupRecord, star
 }
 
 /// Rewrites the labels of an existing alignment label group (`group`, a
-/// station, minor station or geometry point group) with `update` — the
-/// application's edits of such a group: which labels the group places
-/// (the rows), each label's overrides (a visibility toggle, a text
-/// override, a drag — the properties the 2026-12-07 captures record),
+/// station, minor station, geometry point or station equation group) with
+/// `update` — the application's edits of such a group: which labels the
+/// group places (the rows), each label's overrides (a visibility toggle, a
+/// text override, a drag — the properties the 2026-12-07 captures record),
 /// the settings' words and doubles, the band range and the kind's tail
 /// (the increment, or the geometry point kinds).
+///
+/// The station equation group's recorded form is an EMPTY group — the
+/// mapped path does not apply, and its updates are served through the
+/// raw-run form: the labels stay the record's own (empty) and the class
+/// run's bits are carried verbatim, the style slot alone changes (the
+/// lane's inverse-restyle oracle: the application's own `_2` → `_1`
+/// restyle of the `LN_ln3` stage pair, proven byte for byte).
 ///
 /// The record is qualified first: it must decode losslessly and re-encode
 /// bit for bit, its class run must be the kind's own (a station group's
@@ -1270,9 +1277,7 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
             "AECC_ALIGNMENT_STATION_LABEL_GROUP" => AlignmentLabelGroupKind::Station,
             "AECC_ALIGNMENT_MINOR_STATION_LABEL_GROUP" => AlignmentLabelGroupKind::MinorStation,
             "AECC_ALIGNMENT_GEOMPOINT_LABEL_GROUP" => AlignmentLabelGroupKind::GeomPoint,
-            "AECC_ALIGNMENT_STAEQU_LABEL_GROUP" => {
-                return Err(invalid("the station-equation label group takes no update"))
-            }
+            "AECC_ALIGNMENT_STAEQU_LABEL_GROUP" => AlignmentLabelGroupKind::StaEqu,
             "AECC_ALIGNMENT_DESIGNSPEED_LABEL_GROUP" => {
                 return Err(invalid("the design-speed label group takes no update"))
             }
