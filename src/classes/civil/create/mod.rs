@@ -139,7 +139,12 @@ pub use profile::{add_profile, add_profile_entities, add_profile_with_curves, ad
 pub use profile_view::{add_profile_view, add_profile_view_with_bands, add_profile_view_with_range, add_profile_view_style, add_profile_view_with_style, add_profile_view_style_with, set_profile_view_band, set_profile_view_name, set_profile_view_style, set_profile_view_style_vertical_exaggeration, ProfileViewBandUpdate};
 pub use bands::{BandKind, BandStagger, ProfileViewBand};
 pub use sample_lines::{add_sample_line, add_sample_line_through, add_sample_line_group, add_sections, set_sample_line_stations, SampleLineUpdate};
-pub use parcel_segment_label::{add_parcel_area_label, add_parcel_segment_label};
+pub use parcel_segment_label::{
+    add_parcel_area_label,
+    add_parcel_segment_label,
+    remove_parcel_area_label,
+    set_parcel_area_label_position,
+};
 pub use sample_line_labels::{add_sample_line_labeling, remove_sample_line_labeling, set_sample_line_labeling};
 pub use mass_haul::{
     add_mass_haul_line, balance_display_curve, curve_interpolation, free_haul_shifted, mass_haul_balance_points,
