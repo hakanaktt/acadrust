@@ -303,8 +303,8 @@ pub(super) fn setting(data: &[u8], start: usize, end: usize, key: u32) -> Option
 /// Data band style height.
 pub(super) const BAND_HEIGHT: u32 = 0x0201_7001;
 /// Surface style contour intervals.
-const MINOR_INTERVAL: u32 = 0x0201_460C;
-const MAJOR_INTERVAL: u32 = 0x0201_4621;
+pub(super) const MINOR_INTERVAL: u32 = 0x0201_460C;
+pub(super) const MAJOR_INTERVAL: u32 = 0x0201_4621;
 
 /// `(minor, major)` contour intervals of a surface style.
 pub(super) fn contour_intervals(data: &[u8], start: usize, end: usize) -> Option<(f64, f64)> {

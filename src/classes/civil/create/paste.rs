@@ -8,6 +8,7 @@
 //! 1 mm wide outside it. These tests check it through
 //! `add_tin_surface_with`.
 
+use super::elevation_ranges::{kept_ranges, put_ranges};
 use super::merge::source_triangles;
 use super::support::invalid;
 use super::tin::{add_tin_surface_with, default_style, rebuild, write_surface};
@@ -151,7 +152,7 @@ pub(super) fn rebuildable(o: &TinOperation) -> bool {
 /// style, with the triangulation the new definitions build from the
 /// drawing as it is now (as [`add_tin_surface_with`]). The record is
 /// written in this crate's form, so other surface settings the
-/// application stored (elevation analysis ranges ...) are not kept.
+/// application stored are not kept; the elevation analysis ranges are.
 /// Surfaces that paste this one are not rebuilt: call
 /// [`rebuild_surfaces_pasting`] for them.
 ///
@@ -182,7 +183,11 @@ pub fn set_tin_surface_definitions(doc: &mut CadDocument, surface: Handle, defin
         _ => default_style(doc).ok_or_else(|| invalid("drawing has no surface styles"))?,
     };
     let (tin, hidden, _) = rebuild(doc, definitions, TinCrossingElevation::UseNone)?;
+    let ranges = kept_ranges(doc, surface);
     write_surface(doc, common, &name, &description, definitions, auto_rebuild, &tin, &hidden, None, style, true)?;
+    if !ranges.is_empty() {
+        put_ranges(doc, surface, &ranges)?;
+    }
     Ok(())
 }
 

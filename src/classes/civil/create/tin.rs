@@ -721,8 +721,7 @@ pub fn add_tin_surface_with_crossing(doc: &mut CadDocument, props: &SurfacePrope
 /// Refused, with nothing changed: the surface is not a TIN surface; its
 /// definitions do not read (a surface without a definitions block, the
 /// application's shell, is not updated); its definitions head is one of
-/// the two alternate counts (a rewrite would re-lay the record); it keeps
-/// elevation analysis ranges; it holds 31 definitions already; a `lines`
+/// the two alternate counts (a rewrite would re-lay the record); it holds 31 definitions already; a `lines`
 /// entity is not a line, polyline, 3D polyline or feature line; another
 /// definition's sources no longer resolve; or the resulting surface
 /// cannot be built (fewer than three points, or a boundary that leaves
@@ -848,7 +847,7 @@ pub fn add_tin_surface_edit(doc: &mut CadDocument, surface: Handle, operation: T
 /// the record in place, keeping its handle, common fields, name,
 /// description, style, identifier and the definitions before it.
 fn update_tin_surface(doc: &mut CadDocument, surface: Handle, operation: TinOperation, texts: Vec<String>, sources: Vec<u64>, build_points: &[Vector3]) -> Result<(), DxfError> {
-    let (common, style, name, description, auto_rebuild, form, ranges, mut definitions) = {
+    let (common, style, name, description, auto_rebuild, form, mut definitions) = {
         let Some(EntityType::Extended(entity)) = doc.get_entity(surface) else {
             return Err(invalid("surface not found"));
         };
@@ -858,7 +857,7 @@ fn update_tin_surface(doc: &mut CadDocument, surface: Handle, operation: TinOper
         if a.dxf_name != "AECC_TIN_SURFACE" {
             return Err(invalid("not a TIN surface"));
         }
-        let Some((form, ranges, auto_rebuild, definitions)) = a.tin_definitions_of() else {
+        let Some((form, _, auto_rebuild, definitions)) = a.tin_definitions_of() else {
             return Err(invalid("the surface's definitions do not read; a surface without a definitions block is not updated"));
         };
         let refs = a.typed_handles();
@@ -869,14 +868,12 @@ fn update_tin_surface(doc: &mut CadDocument, surface: Handle, operation: TinOper
         let (Some(name), Some(description)) = (strings.get(strings.len().wrapping_sub(3)), strings.get(strings.len().wrapping_sub(2))) else {
             return Err(invalid("the surface's name does not read"));
         };
-        (entity.common.clone(), style, name.clone(), description.clone(), auto_rebuild, form, ranges, definitions)
+        (entity.common.clone(), style, name.clone(), description.clone(), auto_rebuild, form, definitions)
     };
     if form != super::super::tin::DefinitionsForm::Counted {
         return Err(invalid("only a surface whose definitions head is in the counted form is updated; the alternate counts would re-lay the record"));
     }
-    if ranges > 0 {
-        return Err(invalid("the surface keeps elevation analysis ranges; they are not rewritten by an edit"));
-    }
+    let ranges = super::elevation_ranges::kept_ranges(doc, surface);
     definitions.push(TinDefinition { operation, id: [0; 16], texts, sources });
     // A point file's points build but stay out of the recorded operation.
     let built = if build_points.is_empty() {
@@ -891,7 +888,11 @@ fn update_tin_surface(doc: &mut CadDocument, surface: Handle, operation: TinOper
         with_points
     };
     let (tin, hidden, snapshot) = rebuild(doc, &built, TinCrossingElevation::UseNone)?;
-    write_surface(doc, common, &name, &description, &definitions, auto_rebuild, &tin, &hidden, snapshot.as_ref().map(|(t, h)| (t, h.as_slice())), style, true).map(|_| ())
+    write_surface(doc, common, &name, &description, &definitions, auto_rebuild, &tin, &hidden, snapshot.as_ref().map(|(t, h)| (t, h.as_slice())), style, true)?;
+    if !ranges.is_empty() {
+        super::elevation_ranges::put_ranges(doc, surface, &ranges)?;
+    }
+    Ok(())
 }
 
 /// Adds a static TIN surface that keeps a copy of `source`'s

@@ -409,6 +409,8 @@ pub(super) struct Definitions {
     /// The elevation analysis ranges (see [`elevation_ranges`]); each keeps
     /// two texts after the definitions' texts.
     pub ranges: Vec<TinElevationRange>,
+    /// The bits the ranges block takes; `None` without a definitions block.
+    pub ranges_at: Option<(usize, usize)>,
     pub form: DefinitionsForm,
 }
 
@@ -531,10 +533,12 @@ fn read_wide_definitions(bits: &mut Bits<'_>) -> Option<Definitions> {
 
 fn read_definition_records(bits: &mut Bits<'_>, count: usize) -> Option<Definitions> {
     let list = (0..count).map(|_| read_operation(bits)).collect::<Option<_>>()?;
+    let from = bits.pos;
     let ranges = elevation_ranges(bits)?;
+    let ranges_at = Some((from, bits.pos));
     let options = bits.bit_long()?;
     bits.skip(2)?;
-    Some(Definitions { list, auto_rebuild: options & AUTO_REBUILD != 0, ranges, form: DefinitionsForm::Counted })
+    Some(Definitions { list, auto_rebuild: options & AUTO_REBUILD != 0, ranges, ranges_at, form: DefinitionsForm::Counted })
 }
 
 /// The surface's elevation analysis ranges, after the definitions:
@@ -568,10 +572,10 @@ pub(super) fn elevation_ranges(bits: &mut Bits<'_>) -> Option<Vec<TinElevationRa
         let max_elevation = bits.bit_double()?;
         let area_2d = bits.bit_double()?;
         let area_3d = bits.bit_double()?;
-        bits.skip(4 * 64)?;
+        let extents = [bits.raw_double()?, bits.raw_double()?, bits.raw_double()?, bits.raw_double()?];
         let triangles = bits.bit_long()?;
         bits.bit_double()?;
-        bits.bit_double()?;
+        let volume = bits.bit_double()?;
         for _ in 0..2 {
             bits.bit_short()?;
             bits.bit_long()?;
@@ -583,7 +587,7 @@ pub(super) fn elevation_ranges(bits: &mut Bits<'_>) -> Option<Vec<TinElevationRa
         for _ in 0..2 {
             (bits.bit_long()? == 0).then_some(())?;
         }
-        ranges.push(TinElevationRange { color_word: color, min_elevation, max_elevation, area_2d, area_3d, triangles });
+        ranges.push(TinElevationRange { color_word: color, min_elevation, max_elevation, area_2d, area_3d, extents, triangles, volume });
     }
     (bits.bits_value(2)? == 0).then_some(())?;
     for _ in 0..3 {
@@ -605,14 +609,31 @@ pub struct TinElevationRange {
     /// The range's area in plan and on the surface.
     pub area_2d: f64,
     pub area_3d: f64,
+    /// The range's extents in plan: minimum x, y, maximum x, y (`f64::MAX`
+    /// and `f64::MIN` when the surface has nothing in the range).
+    pub extents: [f64; 4],
     /// The triangles the analysis counted in the range.
     pub triangles: i32,
+    /// The surface's volume between the range's elevations.
+    pub volume: f64,
 }
 
 impl TinElevationRange {
     /// The range's colour; `None` for a colour method not known here.
     pub fn color(&self) -> Option<crate::types::Color> {
         super::label_style::color_of(self.color_word)
+    }
+
+    /// `color` as [`Self::color_word`] stores it; `None` unless it is an
+    /// index or a true color.
+    pub fn word_of(color: crate::types::Color) -> Option<u32> {
+        use crate::types::Color;
+        let bytes = match color {
+            Color::Index(i) => [i, 0, 0, 0xC3],
+            Color::Rgb { r, g, b } => [b, g, r, 0xC2],
+            _ => return None,
+        };
+        Some(u32::from_le_bytes(bytes))
     }
 }
 
@@ -929,7 +950,7 @@ pub(super) fn definitions(data: &[u8], start: usize, end: usize) -> Option<Defin
     let mut bits = Bits::new(data, at, end);
     bits.skip(111)?;
     marker(&mut bits)?;
-    Some(Definitions { list: Vec::new(), auto_rebuild: false, ranges: Vec::new(), form: DefinitionsForm::Empty })
+    Some(Definitions { list: Vec::new(), auto_rebuild: false, ranges: Vec::new(), ranges_at: None, form: DefinitionsForm::Empty })
 }
 
 /// Where the triangulation starts: after the definitions, or (a surface
