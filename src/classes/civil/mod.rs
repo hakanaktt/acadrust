@@ -132,12 +132,12 @@ pub enum CivilObjectKind {
     Other,
 }
 
-/// DXF names of the Civil 3D entities with the C++ class registered for each.
 /// The surface style settings key that carries the watershed label-style
 /// reference (`AECC_SURFACE_STYLE`, the application's
 /// `SurfaceWatershedStyle.LabelStyleId`; a reference key, type `0x0F`).
 pub const WATERSHED_LABEL_STYLE_KEY: u32 = 0x0F00_B44D;
 
+/// DXF names of the Civil 3D entities with the C++ class registered for each.
 pub const ENTITY_CLASSES: &[(&str, &str, CivilKind)] = &[
     ("AECC_ALIGNMENT", "AeccDbAlignment", CivilKind::Alignment),
     ("AECC_PROFILE", "AeccDbVAlignment", CivilKind::Profile),
