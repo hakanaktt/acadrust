@@ -1094,13 +1094,26 @@ fn typed_pointer(value: u64, code: u8) -> Result<Ref, DxfError> {
 
 /// The application's saved bag order — the record's own form on every
 /// restyle save the capture holds, verified bag by bag on the 34 bags of
-/// the `almingeo` stage pair (`UPDATE_ALGUPD14.md`): the double keys
-/// lead in read order, the remaining keys follow reversed; an
-/// all-double bag is unchanged.
+/// the `almingeo` stage pair (`UPDATE_ALGUPD14.md`): from the first
+/// double key on, the double keys lead in read order and the remaining
+/// keys follow reversed; keys BEFORE the first double stay in place —
+/// the station groups' begin/end marks (`0x0300D622/23`, byte 1) sit
+/// before the label's station double in the application's own records
+/// (the ln3 series' station group `4B9D`, 42 labels, byte-identical
+/// across the `_0`→`_3` saves; the tutorial records the create writer
+/// rebuilds bit for bit) and an all-double bag is unchanged.
 fn application_bag_order(keys: &mut [(u32, super::super::alignment::KeyValue)]) {
-    keys.sort_by_key(|(_, v)| !matches!(v, super::super::alignment::KeyValue::Double(_)));
-    let split = keys.partition_point(|(_, v)| matches!(v, super::super::alignment::KeyValue::Double(_)));
-    keys[split..].reverse();
+    let Some(lead) = keys
+        .iter()
+        .position(|(_, v)| matches!(v, super::super::alignment::KeyValue::Double(_)))
+    else {
+        return; // no double key: no recorded rewrite form — the keys stay.
+    };
+    let rest = &mut keys[lead..];
+    rest.sort_by_key(|(_, v)| !matches!(v, super::super::alignment::KeyValue::Double(_)));
+    let split =
+        rest.partition_point(|(_, v)| matches!(v, super::super::alignment::KeyValue::Double(_)));
+    rest[split..].reverse();
 }
 
 /// The update's label set as the record's own lossless labels (the
@@ -1109,10 +1122,15 @@ fn application_bag_order(keys: &mut [(u32, super::super::alignment::KeyValue)]) 
 /// RC 8 x property count` — the shape the application records). Each
 /// bag's keys are written in the application's saved order
 /// ([`application_bag_order`]): on a restyle save the application
-/// rewrites every bag to that order, and the crate's restyled records
+/// rewrites the bag from its first double key on (the double keys lead
+/// in read order, the remaining keys follow reversed; keys before the
+/// first double — the station groups' begin/end marks — stay), and the crate's restyled records
 /// reproduce it — the geometry-point records come out byte for byte the
 /// application's P2 records' (the lane's proof test).
-fn labels_in(kind: AlignmentLabelGroupKind, labels: &[AlignmentUpdateLabel]) -> Vec<crate::classes::civil::LabelGroupLabel> {
+fn labels_in(
+    kind: AlignmentLabelGroupKind,
+    labels: &[AlignmentUpdateLabel],
+) -> Vec<crate::classes::civil::LabelGroupLabel> {
     const NO_IDS: &[u32] = &[];
     let (flag, default_ids): (u32, &[u32]) = if labels.is_empty() {
         (0, NO_IDS)
@@ -1131,9 +1149,15 @@ fn labels_in(kind: AlignmentLabelGroupKind, labels: &[AlignmentUpdateLabel]) -> 
                             (
                                 *k,
                                 match v {
-                                    LabelKeyValue::Double(v) => super::super::alignment::KeyValue::Double(*v),
-                                    LabelKeyValue::Long(v) => super::super::alignment::KeyValue::Long(*v as i32),
-                                    LabelKeyValue::Byte(v) => super::super::alignment::KeyValue::Byte(*v),
+                                    LabelKeyValue::Double(v) => {
+                                        super::super::alignment::KeyValue::Double(*v)
+                                    }
+                                    LabelKeyValue::Long(v) => {
+                                        super::super::alignment::KeyValue::Long(*v as i32)
+                                    }
+                                    LabelKeyValue::Byte(v) => {
+                                        super::super::alignment::KeyValue::Byte(*v)
+                                    }
                                 },
                             )
                         })
@@ -1142,7 +1166,11 @@ fn labels_in(kind: AlignmentLabelGroupKind, labels: &[AlignmentUpdateLabel]) -> 
                     keys
                 },
                 head: (0b00, 1, flag),
-                ids: if label.ids.is_empty() { default_ids.to_vec() } else { label.ids.clone() },
+                ids: if label.ids.is_empty() {
+                    default_ids.to_vec()
+                } else {
+                    label.ids.clone()
+                },
                 nested: Vec::new(),
             },
             overrides: label

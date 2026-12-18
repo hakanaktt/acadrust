@@ -24,8 +24,8 @@
 //! `algupd14_u_*.dwg` names.
 
 use acadrust::classes::civil::create::{
-    set_alignment_label_group, AlignmentLabelGroupKind, AlignmentLabelGroupUpdate, AlignmentUpdateLabel,
-    LabelKeyValue,
+    set_alignment_label_group, AlignmentLabelGroupKind, AlignmentLabelGroupUpdate,
+    AlignmentUpdateLabel, LabelKeyValue,
 };
 use acadrust::classes::civil::{KeyValue, LabelGroupRecord};
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -65,19 +65,75 @@ const FAMILY: [&str; 18] = [
 /// file adds none. Verified against `md5sum`'s digests at first use.
 fn md5(bytes: &[u8]) -> [u8; 16] {
     const S: [u32; 64] = [
-        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14,
-        20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
-        6, 10, 15, 21,
+        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5,
+        9, 14, 20, 5, 9, 14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10,
+        15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
     ];
     const K: [u32; 64] = [
-        0xd76a_a478, 0xe8c7_b756, 0x2420_70db, 0xc1bd_ceee, 0xf57c_0faf, 0x4787_c62a, 0xa830_4613, 0xfd46_9501,
-        0x6980_98d8, 0x8b44_f7af, 0xffff_5bb1, 0x895c_d7be, 0x6b90_1122, 0xfd98_7193, 0xa679_438e, 0x49b4_0821,
-        0xf61e_2562, 0xc040_b340, 0x265e_5a51, 0xe9b6_c7aa, 0xd62f_105d, 0x0244_1453, 0xd8a1_e681, 0xe7d3_fbc8,
-        0x21e1_cde6, 0xc337_07d6, 0xf4d5_0d87, 0x455a_14ed, 0xa9e3_e905, 0xfcef_a3f8, 0x676f_02d9, 0x8d2a_4c8a,
-        0xfffa_3942, 0x8771_f681, 0x6d9d_6122, 0xfde5_380c, 0xa4be_ea44, 0x4bde_cfa9, 0xf6bb_4b60, 0xbebf_bc70,
-        0x289b_7ec6, 0xeaa1_27fa, 0xd4ef_3085, 0x0488_1d05, 0xd9d4_d039, 0xe6db_99e5, 0x1fa2_7cf8, 0xc4ac_5665,
-        0xf429_2244, 0x432a_ff97, 0xab94_23a7, 0xfc93_a039, 0x655b_59c3, 0x8f0c_cc92, 0xffef_f47d, 0x8584_5dd1,
-        0x6fa8_7e4f, 0xfe2c_e6e0, 0xa301_4314, 0x4e08_11a1, 0xf753_7e82, 0xbd3a_f235, 0x2ad7_d2bb, 0xeb86_d391,
+        0xd76a_a478,
+        0xe8c7_b756,
+        0x2420_70db,
+        0xc1bd_ceee,
+        0xf57c_0faf,
+        0x4787_c62a,
+        0xa830_4613,
+        0xfd46_9501,
+        0x6980_98d8,
+        0x8b44_f7af,
+        0xffff_5bb1,
+        0x895c_d7be,
+        0x6b90_1122,
+        0xfd98_7193,
+        0xa679_438e,
+        0x49b4_0821,
+        0xf61e_2562,
+        0xc040_b340,
+        0x265e_5a51,
+        0xe9b6_c7aa,
+        0xd62f_105d,
+        0x0244_1453,
+        0xd8a1_e681,
+        0xe7d3_fbc8,
+        0x21e1_cde6,
+        0xc337_07d6,
+        0xf4d5_0d87,
+        0x455a_14ed,
+        0xa9e3_e905,
+        0xfcef_a3f8,
+        0x676f_02d9,
+        0x8d2a_4c8a,
+        0xfffa_3942,
+        0x8771_f681,
+        0x6d9d_6122,
+        0xfde5_380c,
+        0xa4be_ea44,
+        0x4bde_cfa9,
+        0xf6bb_4b60,
+        0xbebf_bc70,
+        0x289b_7ec6,
+        0xeaa1_27fa,
+        0xd4ef_3085,
+        0x0488_1d05,
+        0xd9d4_d039,
+        0xe6db_99e5,
+        0x1fa2_7cf8,
+        0xc4ac_5665,
+        0xf429_2244,
+        0x432a_ff97,
+        0xab94_23a7,
+        0xfc93_a039,
+        0x655b_59c3,
+        0x8f0c_cc92,
+        0xffef_f47d,
+        0x8584_5dd1,
+        0x6fa8_7e4f,
+        0xfe2c_e6e0,
+        0xa301_4314,
+        0x4e08_11a1,
+        0xf753_7e82,
+        0xbd3a_f235,
+        0x2ad7_d2bb,
+        0xeb86_d391,
     ];
     let bit_len = (bytes.len() as u64).wrapping_mul(8);
     let mut msg = Vec::with_capacity(bytes.len() + 72);
@@ -91,7 +147,12 @@ fn md5(bytes: &[u8]) -> [u8; 16] {
     for chunk in msg.as_chunks::<64>().0 {
         let mut m = [0u32; 16];
         for (i, w) in m.iter_mut().enumerate() {
-            *w = u32::from_le_bytes([chunk[4 * i], chunk[4 * i + 1], chunk[4 * i + 2], chunk[4 * i + 3]]);
+            *w = u32::from_le_bytes([
+                chunk[4 * i],
+                chunk[4 * i + 1],
+                chunk[4 * i + 2],
+                chunk[4 * i + 3],
+            ]);
         }
         let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
         for i in 0..64 {
@@ -133,7 +194,9 @@ fn cap_dir() -> Option<PathBuf> {
 /// The writable folder (`ALGU_WORK_DIR` — the crate-made files the
 /// report lists); the system temporary folder without it.
 fn work_dir() -> PathBuf {
-    std::env::var_os("ALGU_WORK_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
+    std::env::var_os("ALGU_WORK_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
 }
 
 /// Verifies EVERY entry of the folder's `MANIFEST.md5` before anything
@@ -142,13 +205,20 @@ fn work_dir() -> PathBuf {
 /// other bytes proves nothing).
 fn check_manifest(dir: &std::path::Path) {
     let manifest_path = dir.join("MANIFEST.md5");
-    let manifest = std::fs::read_to_string(&manifest_path)
-        .unwrap_or_else(|e| panic!("{}: no MANIFEST.md5 to verify the stages against: {e}", manifest_path.display()));
+    let manifest = std::fs::read_to_string(&manifest_path).unwrap_or_else(|e| {
+        panic!(
+            "{}: no MANIFEST.md5 to verify the stages against: {e}",
+            manifest_path.display()
+        )
+    });
     let mut checked = 0usize;
     for line in manifest.lines() {
         let mut it = line.split_whitespace();
-        let (Some(digest), Some(file)) = (it.next(), it.next()) else { continue };
-        let bytes = std::fs::read(dir.join(file)).unwrap_or_else(|e| panic!("{file}: unreadable: {e}"));
+        let (Some(digest), Some(file)) = (it.next(), it.next()) else {
+            continue;
+        };
+        let bytes =
+            std::fs::read(dir.join(file)).unwrap_or_else(|e| panic!("{file}: unreadable: {e}"));
         assert_eq!(
             md5_hex(&bytes),
             digest,
@@ -156,7 +226,11 @@ fn check_manifest(dir: &std::path::Path) {
         );
         checked += 1;
     }
-    assert!(checked > 0, "{}: the manifest holds no entries", manifest_path.display());
+    assert!(
+        checked > 0,
+        "{}: the manifest holds no entries",
+        manifest_path.display()
+    );
 }
 
 /// Opens one manifest-verified stage.
@@ -240,12 +314,23 @@ fn family_map(doc: &CadDocument) -> BTreeMap<u64, FamilyRec> {
     let mut map = BTreeMap::new();
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let ExtendedEntityData::Arch(a) = &x.data else {
+            continue;
+        };
         if !FAMILY.contains(&a.dxf_name.as_str()) {
             continue;
         }
-        let raw = a.raw_dwg_data.clone().unwrap_or_else(|| panic!("{:#x}: no raw stream", x.common.handle.value()));
-        map.insert(x.common.handle.value(), FamilyRec { dxf: a.dxf_name.clone(), raw });
+        let raw = a
+            .raw_dwg_data
+            .clone()
+            .unwrap_or_else(|| panic!("{:#x}: no raw stream", x.common.handle.value()));
+        map.insert(
+            x.common.handle.value(),
+            FamilyRec {
+                dxf: a.dxf_name.clone(),
+                raw,
+            },
+        );
     }
     map
 }
@@ -268,7 +353,10 @@ fn first_diff_bit(x: &[u8], y: &[u8]) -> String {
 /// record sits at its own block offset, the application's at its own.
 fn record_raw(doc: &CadDocument, app: u64) -> (Vec<u8>, usize) {
     let a = arch(doc, app).unwrap_or_else(|| panic!("{app:#x}: no entity"));
-    let raw = a.raw_dwg_data.clone().unwrap_or_else(|| panic!("{app:#x}: no raw stream"));
+    let raw = a
+        .raw_dwg_data
+        .clone()
+        .unwrap_or_else(|| panic!("{app:#x}: no raw stream"));
     let (_, start, end) = a
         .label_group_record_at()
         .unwrap_or_else(|| panic!("{app:#x}: the record does not decode"));
@@ -302,21 +390,42 @@ fn assert_stage_others(
         }
     }
     let mut diff = String::new();
-    for k in cen_a.keys().chain(cen_c.keys()).collect::<std::collections::BTreeSet<_>>() {
-        let expected_a = cen_a.get(k).map(|n| n - gap_classes.get(k).copied().unwrap_or(0));
+    for k in cen_a
+        .keys()
+        .chain(cen_c.keys())
+        .collect::<std::collections::BTreeSet<_>>()
+    {
+        let expected_a = cen_a
+            .get(k)
+            .map(|n| n - gap_classes.get(k).copied().unwrap_or(0));
         if expected_a != cen_c.get(k).copied() {
-            #[expect(clippy::let_underscore_must_use, reason = "writing to a `String` cannot fail")]
-            let _ = write!(diff, " {}={:?} vs {:?}", k.trim_start_matches("AECC_"), cen_c.get(k), expected_a);
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "writing to a `String` cannot fail"
+            )]
+            let _ = write!(
+                diff,
+                " {}={:?} vs {:?}",
+                k.trim_start_matches("AECC_"),
+                cen_c.get(k),
+                expected_a
+            );
         }
     }
-    assert!(diff.is_empty(), "{what}: the AECC census differs (C vs A):{diff}");
+    assert!(
+        diff.is_empty(),
+        "{what}: the AECC census differs (C vs A):{diff}"
+    );
 
     // Rule 3 — the AECC handle sets differ by the application's own save
     // churn only.
     let (ha, hc, ht) = (aecc_handles(a), aecc_handles(c), aecc_handles(t));
     let pruned_a: Vec<u64> = ht.keys().copied().filter(|h| !ha.contains_key(h)).collect();
     let pruned_c: Vec<u64> = ht.keys().copied().filter(|h| !hc.contains_key(h)).collect();
-    assert_eq!(pruned_a, pruned_c, "{what}: the pruned handles differ (C vs A)");
+    assert_eq!(
+        pruned_a, pruned_c,
+        "{what}: the pruned handles differ (C vs A)"
+    );
     let added_a: Vec<u64> = ha.keys().copied().filter(|h| !ht.contains_key(h)).collect();
     let added_c: Vec<u64> = hc.keys().copied().filter(|h| !ht.contains_key(h)).collect();
     for &uh in unpaired_added {
@@ -324,15 +433,26 @@ fn assert_stage_others(
             added_a.contains(&uh),
             "{what}: named gap handle {uh:#x} is not among the application's additions"
         );
-        assert!(!added_c.contains(&uh) && !hc.contains_key(&uh), "{what}: {uh:#x} must have no crate counterpart");
+        assert!(
+            !added_c.contains(&uh) && !hc.contains_key(&uh),
+            "{what}: {uh:#x} must have no crate counterpart"
+        );
     }
     let paired_added = added_a.len() - unpaired_added.len();
     assert_eq!(
         paired_added,
         added_c.len(),
         "{what}: the additions' counts differ (C has [{}], A has [{}])",
-        added_c.iter().map(|h| format!("{h:#x}")).collect::<Vec<_>>().join(","),
-        added_a.iter().map(|h| format!("{h:#x}")).collect::<Vec<_>>().join(",")
+        added_c
+            .iter()
+            .map(|h| format!("{h:#x}"))
+            .collect::<Vec<_>>()
+            .join(","),
+        added_a
+            .iter()
+            .map(|h| format!("{h:#x}"))
+            .collect::<Vec<_>>()
+            .join(",")
     );
     for &ah in &added_a {
         if unpaired_added.contains(&ah) {
@@ -361,7 +481,10 @@ fn assert_stage_others(
             continue; // the operated records: the test body's own asserts
         }
         let Some(rc) = fc.get(h) else { continue }; // pruned: rule 3 above
-        assert_eq!(ra.dxf, rc.dxf, "{what}: {h:#x}: the class differs between C and A");
+        assert_eq!(
+            ra.dxf, rc.dxf,
+            "{what}: {h:#x}: the class differs between C and A"
+        );
         if ra.raw == rc.raw {
             continue;
         }
@@ -377,7 +500,8 @@ fn assert_stage_others(
             first_diff_bit(&rc.raw, &ra.raw)
         );
         assert_eq!(
-            rc.raw, rt.raw,
+            rc.raw,
+            rt.raw,
             "{what}: {h:#x}: C's bytes match neither A's nor T's ({}) — an unnamed difference",
             first_diff_bit(&rc.raw, &rt.raw)
         );
@@ -394,7 +518,11 @@ struct RunBits<'a> {
 
 impl<'a> RunBits<'a> {
     fn new(data: &'a [u8], end_bits: usize) -> Self {
-        Self { data, pos: 0, end: end_bits.min(data.len() * 8) }
+        Self {
+            data,
+            pos: 0,
+            end: end_bits.min(data.len() * 8),
+        }
     }
     fn bits(&mut self, n: usize) -> Option<u32> {
         if self.end - self.pos < n {
@@ -451,20 +579,39 @@ impl<'a> RunBits<'a> {
 /// The geometry-point group's class run out of the application's own
 /// record residual: 3 flag bits, BD start, BD end, then BL count +
 /// count × (2 mode bits + raw 32-bit kind). Nothing may remain after it.
-fn parse_run(residual: &[u8], residual_bits: usize, app: u64) -> ((u32, f64, f64), Option<f64>, Vec<u32>) {
+fn parse_run(
+    residual: &[u8],
+    residual_bits: usize,
+    app: u64,
+) -> ((u32, f64, f64), Option<f64>, Vec<u32>) {
     let mut p = RunBits::new(residual, residual_bits);
-    let flags = p.bits(3).unwrap_or_else(|| panic!("{app:#x}: run flags past the residual"));
-    let start = p.bit_double().unwrap_or_else(|| panic!("{app:#x}: run start past the residual"));
-    let end = p.bit_double().unwrap_or_else(|| panic!("{app:#x}: run end past the residual"));
+    let flags = p
+        .bits(3)
+        .unwrap_or_else(|| panic!("{app:#x}: run flags past the residual"));
+    let start = p
+        .bit_double()
+        .unwrap_or_else(|| panic!("{app:#x}: run start past the residual"));
+    let end = p
+        .bit_double()
+        .unwrap_or_else(|| panic!("{app:#x}: run end past the residual"));
     let mut kinds = Vec::new();
-    let n = p.bit_long().unwrap_or_else(|| panic!("{app:#x}: run kind count past the residual"));
+    let n = p
+        .bit_long()
+        .unwrap_or_else(|| panic!("{app:#x}: run kind count past the residual"));
     for _ in 0..n {
         if p.bits(2) != Some(0) {
             panic!("{app:#x}: a point kind is not in the raw-32 form the writer serves");
         }
-        kinds.push(p.raw_long().unwrap_or_else(|| panic!("{app:#x}: a point kind past the residual")) as u32);
+        kinds.push(
+            p.raw_long()
+                .unwrap_or_else(|| panic!("{app:#x}: a point kind past the residual"))
+                as u32,
+        );
     }
-    assert_eq!(residual_bits, p.pos, "{app:#x}: the residual holds bits after the run");
+    assert_eq!(
+        residual_bits, p.pos,
+        "{app:#x}: the residual holds bits after the run"
+    );
     ((flags, start, end), None, kinds)
 }
 
@@ -476,7 +623,10 @@ fn update_labels(record: &LabelGroupRecord, app: u64) -> Vec<AlignmentUpdateLabe
         .labels
         .iter()
         .map(|l| {
-            assert!(l.overrides.is_empty(), "{app:#x}: the label carries overrides — not the P1 form");
+            assert!(
+                l.overrides.is_empty(),
+                "{app:#x}: the label carries overrides — not the P1 form"
+            );
             AlignmentUpdateLabel {
                 keys: l
                     .node
@@ -503,9 +653,17 @@ fn update_labels(record: &LabelGroupRecord, app: u64) -> Vec<AlignmentUpdateLabe
 
 /// The geometry-point group's update as the record's own decoded
 /// fields, with the given style slot.
-fn geompoint_update(record: &LabelGroupRecord, app: u64, style: Option<Handle>) -> AlignmentLabelGroupUpdate {
-    let ((flags, rs, re), increment, kinds) = parse_run(&record.residual, record.residual_bits, app);
-    assert!(increment.is_none(), "{app:#x}: a geometry-point group carries no increment");
+fn geompoint_update(
+    record: &LabelGroupRecord,
+    app: u64,
+    style: Option<Handle>,
+) -> AlignmentLabelGroupUpdate {
+    let ((flags, rs, re), increment, kinds) =
+        parse_run(&record.residual, record.residual_bits, app);
+    assert!(
+        increment.is_none(),
+        "{app:#x}: a geometry-point group carries no increment"
+    );
     AlignmentLabelGroupUpdate {
         kind: AlignmentLabelGroupKind::GeomPoint,
         labels: update_labels(record, app),
@@ -541,9 +699,11 @@ fn the_stages_verify_against_the_manifest() {
 /// the crate's two records' COMPLETE raw data equal the application's P2
 /// records' (`assert_eq!` on the raw bytes; the message names both
 /// lengths and the first differing bit) — the application's save
-/// rewrites every label bag to the order the observation record
-/// derives (the double keys lead in read order, the remaining keys
-/// follow reversed; verified on all 34 bags of the pair), and
+/// rewrites each label bag from its first double key on, the order the
+/// observation record derives (from the first double key: the double
+/// keys lead in read order, the remaining keys follow reversed; keys
+/// before the first double stay; verified on all 34 bags of the pair),
+/// and
 /// `labels_in` writes it, so the restyled record is byte for byte the
 /// application's. The reference lists equal position by position (the
 /// style slot is reference 3, a hard pointer). No object outside the
@@ -608,17 +768,32 @@ fn the_crate_restyles_the_geompoint_groups_in_the_key_order_the_application_save
 /// remain after it.
 fn parse_station_run(residual: &[u8], residual_bits: usize, app: u64) -> (u32, f64, f64, f64) {
     let mut p = RunBits::new(residual, residual_bits);
-    let flags = p.bits(3).unwrap_or_else(|| panic!("{app:#x}: run flags past the residual"));
-    let start = p.bit_double().unwrap_or_else(|| panic!("{app:#x}: run start past the residual"));
-    let end = p.bit_double().unwrap_or_else(|| panic!("{app:#x}: run end past the residual"));
-    let increment = p.bit_double().unwrap_or_else(|| panic!("{app:#x}: run increment past the residual"));
-    assert_eq!(residual_bits, p.pos, "{app:#x}: the residual holds bits after the run");
+    let flags = p
+        .bits(3)
+        .unwrap_or_else(|| panic!("{app:#x}: run flags past the residual"));
+    let start = p
+        .bit_double()
+        .unwrap_or_else(|| panic!("{app:#x}: run start past the residual"));
+    let end = p
+        .bit_double()
+        .unwrap_or_else(|| panic!("{app:#x}: run end past the residual"));
+    let increment = p
+        .bit_double()
+        .unwrap_or_else(|| panic!("{app:#x}: run increment past the residual"));
+    assert_eq!(
+        residual_bits, p.pos,
+        "{app:#x}: the residual holds bits after the run"
+    );
     (flags, start, end, increment)
 }
 
 /// The minor-station group's update as the record's own decoded fields,
 /// with the given style slot (the mapped form — the labels carried).
-fn minorstation_update(record: &LabelGroupRecord, app: u64, style: Option<Handle>) -> AlignmentLabelGroupUpdate {
+fn minorstation_update(
+    record: &LabelGroupRecord,
+    app: u64,
+    style: Option<Handle>,
+) -> AlignmentLabelGroupUpdate {
     let (flags, rs, re, increment) = parse_station_run(&record.residual, record.residual_bits, app);
     AlignmentLabelGroupUpdate {
         kind: AlignmentLabelGroupKind::MinorStation,
@@ -642,7 +817,10 @@ fn minorstation_update(record: &LabelGroupRecord, app: u64, style: Option<Handle
 /// The minor-station group's update in the raw-run form: the labels
 /// stay the record's own (the group holds none) and the class run is
 /// carried verbatim — the style slot alone changes.
-fn minorstation_raw_update(record: &LabelGroupRecord, style: Option<Handle>) -> AlignmentLabelGroupUpdate {
+fn minorstation_raw_update(
+    record: &LabelGroupRecord,
+    style: Option<Handle>,
+) -> AlignmentLabelGroupUpdate {
     AlignmentLabelGroupUpdate {
         kind: AlignmentLabelGroupKind::MinorStation,
         labels: Vec::new(),
@@ -767,7 +945,8 @@ fn the_crate_restyles_the_station_equation_group_the_inverse_way_the_application
 
     // The inverse restyle of the group, from `_2` back to `_1`'s style.
     let mut doc = open_stage(&dir, "LN_ln3_2.dwg");
-    let record = record_at(&t, 0x5688).unwrap_or_else(|| panic!("0x5688: no record in the `_2` stage"));
+    let record =
+        record_at(&t, 0x5688).unwrap_or_else(|| panic!("0x5688: no record in the `_2` stage"));
     let update = AlignmentLabelGroupUpdate {
         kind: AlignmentLabelGroupKind::StaEqu,
         labels: Vec::new(),
@@ -818,7 +997,14 @@ fn the_crate_restyles_the_station_equation_group_the_inverse_way_the_application
     );
 
     // No entity outside the record differs.
-    assert_stage_others(&c, &a, &t, &[(0x5688, 0x5688)], &[], "the ln3 station-equation inverse restyle");
+    assert_stage_others(
+        &c,
+        &a,
+        &t,
+        &[(0x5688, 0x5688)],
+        &[],
+        "the ln3 station-equation inverse restyle",
+    );
 }
 
 /// Row 4, the design speeds. The oracle is the application's own
@@ -845,7 +1031,8 @@ fn the_crate_restyles_the_design_speed_group_the_inverse_way_the_application_rec
 
     // The inverse restyle of the group, from `_2` back to `_1`'s style.
     let mut doc = open_stage(&dir, "LN_ln4_2.dwg");
-    let record = record_at(&t, 0x5688).unwrap_or_else(|| panic!("0x5688: no record in the `_2` stage"));
+    let record =
+        record_at(&t, 0x5688).unwrap_or_else(|| panic!("0x5688: no record in the `_2` stage"));
     let update = AlignmentLabelGroupUpdate {
         kind: AlignmentLabelGroupKind::DesignSpeed,
         labels: Vec::new(),
@@ -896,5 +1083,12 @@ fn the_crate_restyles_the_design_speed_group_the_inverse_way_the_application_rec
     );
 
     // No entity outside the record differs.
-    assert_stage_others(&c, &a, &t, &[(0x5688, 0x5688)], &[], "the ln4 design-speed inverse restyle");
+    assert_stage_others(
+        &c,
+        &a,
+        &t,
+        &[(0x5688, 0x5688)],
+        &[],
+        "the ln4 design-speed inverse restyle",
+    );
 }
