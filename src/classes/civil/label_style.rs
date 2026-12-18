@@ -500,7 +500,7 @@ impl LabelFields {
     }
 }
 
-fn color_of(word: u32) -> Option<Color> {
+pub(super) fn color_of(word: u32) -> Option<Color> {
     let [b, g, r, method] = word.to_le_bytes();
     Some(match method {
         0xC0 => Color::ByLayer,
