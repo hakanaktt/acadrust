@@ -109,9 +109,12 @@ pub(super) struct Arrangement {
     pub faces: Vec<Face>,
     pub face_ids: Vec<i32>,
     pub next_face: i32,
-    /// Each node's half-edges in angle order (the nodes they lead to), and
-    /// each half-edge's face (on its right).
+    /// Each node's half-edges in angle order (the nodes they lead to, a
+    /// stretch two members share once for each), and each half-edge's
+    /// face (on its right).
     pub outgoing: Vec<Vec<i32>>,
+    /// Each node's segments, a shared stretch once.
+    pub degree: Vec<usize>,
     pub halves: Vec<((i32, i32), i32)>,
 }
 
@@ -469,8 +472,32 @@ fn param(a: Vector2, b: Vector2, x: Vector2) -> f64 {
 /// Builds the arrangement of `members` in order; a member must not cross
 /// itself or run along another.
 pub(super) fn build(members: &[Input]) -> Result<Arrangement, &'static str> {
+    build_keeping(members, &[], &[])
+}
+
+/// [`build`], the last member's splits of the faces `keep` names (index,
+/// point) leaving each face's id with the part through the point, the
+/// other part taking the next id each time (measured: a face split four
+/// times by a line drawn down past its lowest corner's part: the parts
+/// cut off before take 60 to 62, the last 63).
+///
+/// `read`: the faces' entries as the record holds them before the last
+/// member (index, entries as (node index, half-edge index)), which it
+/// splits by in place of those the earlier members' replay gives.
+pub(super) fn build_keeping(members: &[Input], keep: &[(usize, Vector2)], read: &[(usize, Vec<(usize, usize)>)]) -> Result<Arrangement, &'static str> {
     let mut s = State { nodes: Vec::new(), edges: Vec::new(), faces: Vec::new(), next_face: 1 };
-    for m in members {
+    for (mi, m) in members.iter().enumerate() {
+        if mi + 1 == members.len() && !read.is_empty() {
+            let runs: Vec<(usize, usize, f64)> = s.member_segments().iter().map(|x| x.1).collect();
+            for (f, entries) in read {
+                let halves: Option<Vec<Half>> = entries.iter().map(|&(n, k)| s.outgoing(&runs, n).get(k).map(|o| o.0)).collect();
+                if let (Some(face), Some(halves)) = (s.faces.get_mut(*f), halves) {
+                    if face.entries.len() == halves.len() {
+                        face.entries = halves.into_iter().map(Entry::Live).collect();
+                    }
+                }
+            }
+        }
         let old_faces = s.faces.len();
         let old_nodes = s.nodes.len();
         let crossed_segments = s.member_segments();
@@ -527,14 +554,27 @@ pub(super) fn build(members: &[Input]) -> Result<Arrangement, &'static str> {
         // the new member's order (FX04: a feature line crossing a later
         // one first gives the earlier one's crossing the lower id).
         crossings.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.total_cmp(&b.2)));
+        // Earlier nodes the segment passes are points of the new member at
+        // their own elevations (measured: a line drawn from (1030, 185) at 0
+        // along an earlier line from its point (1030, 130) at 10 takes 2.740
+        // where it crosses another at (1030, 169.928)).
+        let passed = on_new.clone();
         let mut placed: Vec<(Vector2, usize)> = Vec::new();
         for &(_, i, t, x) in &crossings {
             let node = match placed.iter().find(|p| near(p.0, x)) {
                 Some(p) => p.1,
                 None => {
                     // A crossing takes the new member's elevation there.
-                    let (z0, z1) = (m.elevations[i], m.elevations[(i + 1) % n]);
-                    s.nodes.push((x, z0 + (z1 - z0) * t));
+                    let mut lo = (0.0, m.elevations[i]);
+                    let mut hi = (1.0, m.elevations[(i + 1) % n]);
+                    for &(u, k) in &passed[i] {
+                        if u < t && u > lo.0 {
+                            lo = (u, s.nodes[k].1);
+                        } else if u > t && u < hi.0 {
+                            hi = (u, s.nodes[k].1);
+                        }
+                    }
+                    s.nodes.push((x, lo.1 + (hi.1 - lo.1) * (t - lo.0) / (hi.0 - lo.0)));
                     placed.push((x, s.nodes.len() - 1));
                     s.nodes.len() - 1
                 }
@@ -755,7 +795,25 @@ pub(super) fn build(members: &[Input]) -> Result<Arrangement, &'static str> {
             let left = s.cycle(&segments, ab.twin());
             let (ar, al) = (s.area(&right), s.area(&left));
             let new_entry;
-            if ar < 0.0 && al < 0.0 {
+            let through = |c: &[Half], p: Vector2| c.iter().any(|h| near(s.nodes[h.0].0, p));
+            let kept_left = keep
+                .iter()
+                .find(|x| x.0 == face && mi + 1 == members.len())
+                .and_then(|x| match (through(&left, x.1), through(&right, x.1)) {
+                    (true, false) => Some(true),
+                    (false, true) => Some(false),
+                    _ => None,
+                });
+            if let (true, Some(keeper_left)) = (ar < 0.0 && al < 0.0, kept_left) {
+                // The part through the point keeps the face: its entry, or
+                // the segment where the entry is on the other part.
+                let k = s.faces[face].entries.iter().position(|e| right.contains(&e.half()) || left.contains(&e.half()));
+                // A split entry goes on by the half-edge after it there.
+                if let Some(k) = k.filter(|k| left.contains(&s.faces[face].entries[*k].half()) != keeper_left) {
+                    s.faces[face].entries[k] = Entry::Live(if keeper_left { ab.twin() } else { ab });
+                }
+                new_entry = if keeper_left { ab } else { ab.twin() };
+            } else if ar < 0.0 && al < 0.0 {
                 let k = s.faces[face].entries.iter().position(|e| right.contains(&e.half()) || left.contains(&e.half()));
                 // Where the face's first segment in member order is an
                 // alignment's, the part along it keeps the face (PC12,
@@ -912,6 +970,10 @@ fn finish(s: &State) -> Result<Arrangement, &'static str> {
     }
     let lookup = |h: Half| face_of.iter().find(|x| x.0 == h).map(|x| x.1);
     let all = s.member_segments();
+    // The record counts a stretch two members share once for each: a
+    // node's half-edges are its members' segments (measured: a line drawn
+    // along another's segment, the faces beside it entered past both).
+    let runs: Vec<(usize, usize, f64)> = all.iter().map(|x| x.1).collect();
     let mut edges = Vec::new();
     for (k, e) in s.edges.iter().enumerate() {
         let len = e.vertices.len();
@@ -943,7 +1005,7 @@ fn finish(s: &State) -> Result<Arrangement, &'static str> {
                 .iter()
                 .map(|e| {
                     let h = e.half();
-                    let k = s.outgoing(&segments, h.0).iter().position(|o| o.0 == h).unwrap_or(0);
+                    let k = s.outgoing(&runs, h.0).iter().position(|o| o.0 == h).unwrap_or(0);
                     (h.0 as i32 + 1, k as i32)
                 })
                 .collect();
@@ -951,9 +1013,10 @@ fn finish(s: &State) -> Result<Arrangement, &'static str> {
             Face { flags: if f.dirty { 6 } else { 14 }, entries, label: label_point(s, &loops), loops: face_loops(s, &loops) }
         })
         .collect();
-    let outgoing = (0..s.nodes.len()).map(|n| s.outgoing(&segments, n).iter().map(|o| o.0 .1 as i32 + 1).collect()).collect();
+    let outgoing = (0..s.nodes.len()).map(|n| s.outgoing(&runs, n).iter().map(|o| o.0 .1 as i32 + 1).collect()).collect();
     let halves = face_of.iter().map(|(h, f)| ((h.0 as i32 + 1, h.1 as i32 + 1), *f)).collect();
-    Ok(Arrangement { nodes: s.nodes.clone(), edges, faces, face_ids: s.faces.iter().map(|f| f.id).collect(), next_face: s.next_face, outgoing, halves })
+    let degree = (0..s.nodes.len()).map(|n| s.outgoing(&segments, n).len()).collect();
+    Ok(Arrangement { nodes: s.nodes.clone(), edges, faces, face_ids: s.faces.iter().map(|f| f.id).collect(), next_face: s.next_face, outgoing, degree, halves })
 }
 
 /// The arrangement of members that have no points (a container whose
@@ -965,7 +1028,7 @@ pub(super) fn without_points(outside: i32) -> Arrangement {
     let faces = (outside != 0).then(|| Face { flags: outside, entries: Vec::new(), label: Vector2::new(0.0, 0.0), loops: Vec::new() });
     let faces: Vec<Face> = faces.into_iter().collect();
     let face_ids: Vec<i32> = (1..=faces.len() as i32).collect();
-    Arrangement { nodes: Vec::new(), edges: Vec::new(), next_face: faces.len() as i32 + 1, faces, face_ids, outgoing: Vec::new(), halves: Vec::new() }
+    Arrangement { nodes: Vec::new(), edges: Vec::new(), next_face: faces.len() as i32 + 1, faces, face_ids, outgoing: Vec::new(), degree: Vec::new(), halves: Vec::new() }
 }
 
 impl Edge {
@@ -988,7 +1051,7 @@ impl Edge {
 /// renumbered `r + 2` (the outside face stays 1 and keeps every ring's
 /// outer entries); each ring's edge vertex faces follow (`2` → `r + 2`).
 pub(super) fn drawn_rings(inputs: &[Input<'_>]) -> Result<Arrangement, &'static str> {
-    let mut out = Arrangement { nodes: Vec::new(), edges: Vec::new(), faces: Vec::new(), face_ids: vec![1], next_face: 2, outgoing: Vec::new(), halves: Vec::new() };
+    let mut out = Arrangement { nodes: Vec::new(), edges: Vec::new(), faces: Vec::new(), face_ids: vec![1], next_face: 2, outgoing: Vec::new(), degree: Vec::new(), halves: Vec::new() };
     for (r, input) in inputs.iter().enumerate() {
         let face = r as i32 + 2;
         let a = build(std::slice::from_ref(input))?;
@@ -1012,6 +1075,7 @@ pub(super) fn drawn_rings(inputs: &[Input<'_>]) -> Result<Arrangement, &'static 
         out.faces.push(Face { flags: a.faces[1].flags, entries: a.faces[1].entries.iter().map(|&(n, k)| (node(n), k)).collect(), label: a.faces[1].label, loops: a.faces[1].loops.clone() });
         out.face_ids.push(face);
         out.outgoing.extend(a.outgoing.iter().map(|list| list.iter().map(|t| t + o).collect()));
+        out.degree.extend(a.degree.iter().copied());
         out.halves.extend(a.halves.iter().map(|((x, y), f)| ((x + o, y + o), ring(*f))));
         out.next_face = face + 1;
     }
