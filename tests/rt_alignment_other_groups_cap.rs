@@ -1077,7 +1077,7 @@ fn bits_in(raw: &[u8], start: usize, end: usize) -> Vec<u8> {
 /// the position after it (the reader's own walk — the offset the
 /// created record's block sits at).
 fn block_start(raw: &[u8], handle_bits: i64) -> usize {
-    use acadrust::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader;
+    use acadrust::io::dwg::dwg_stream_readers::object_reader::{DwgObjectReader, ObjectCommonData};
     let objects = DwgObjectReader::new(
         Vec::new(),
         acadrust::types::DxfVersion::AC1032,
@@ -1087,7 +1087,7 @@ fn block_start(raw: &[u8], handle_bits: i64) -> usize {
     let (type_code, mut reader) = objects
         .read_raw_record(raw, handle_bits)
         .expect("the raw record");
-    let _ = objects.read_common_data(&mut reader, type_code);
+    let _: ObjectCommonData = objects.read_common_data(&mut reader, type_code);
     assert!(
         reader.read_bit(),
         "the record carries no graphic-image section"
