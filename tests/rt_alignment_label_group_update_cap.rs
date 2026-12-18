@@ -820,3 +820,81 @@ fn the_crate_restyles_the_station_equation_group_the_inverse_way_the_application
     // No entity outside the record differs.
     assert_stage_others(&c, &a, &t, &[(0x5688, 0x5688)], &[], "the ln3 station-equation inverse restyle");
 }
+
+/// Row 4, the design speeds. The oracle is the application's own
+/// INVERSE restyle, the station equation's form: the capture records the
+/// forward transition `LN_ln4_1` → `LN_ln4_2` (the group `5688`'s style
+/// slot `2C4B` → `56AA`) and the forward is NOT replayed — its target
+/// style `56AA` is absent in `_1`, while both styles exist in `_2`. So
+/// from `LN_ln4_2` the crate restyles `5688` back to the `_1` style
+/// `2C4B` through the raw-run form (the group is EMPTY — the labels and
+/// the class run stay the record's own verbatim, the style slot alone
+/// changes), and the crate's record's COMPLETE raw data must equal the
+/// application's `_1` record's (`assert_eq!` on the raw bytes; the
+/// message names both lengths and the first differing bit). The
+/// reference lists equal position by position, the whole entity's raw
+/// stream equals `_1`'s byte for byte (the pair's only difference is the
+/// style word, inside the rewritten slots), and no entity outside the
+/// record differs ([`assert_stage_others`]).
+#[test]
+fn the_crate_restyles_the_design_speed_group_the_inverse_way_the_application_records() {
+    let Some(dir) = cap_dir() else { return };
+    check_manifest(&dir);
+    let t = open_stage(&dir, "LN_ln4_2.dwg");
+    let a = open_stage(&dir, "LN_ln4_1.dwg");
+
+    // The inverse restyle of the group, from `_2` back to `_1`'s style.
+    let mut doc = open_stage(&dir, "LN_ln4_2.dwg");
+    let record = record_at(&t, 0x5688).unwrap_or_else(|| panic!("0x5688: no record in the `_2` stage"));
+    let update = AlignmentLabelGroupUpdate {
+        kind: AlignmentLabelGroupKind::DesignSpeed,
+        labels: Vec::new(),
+        words: record.settings.words,
+        doubles: [0.0; 5],
+        range: (0, 0.0, 0.0),
+        increment: None,
+        point_kinds: Vec::new(),
+        style: Some(Handle::new(0x2C4B)),
+        raw_run: Some((record.residual.clone(), record.residual_bits)),
+    };
+    set_alignment_label_group(&mut doc, Handle::new(0x5688), &update)
+        .unwrap_or_else(|e| panic!("0x5688: the inverse restyle refused: {e}"));
+    let c = save_and_reopen(&doc, "algupd14_u_designspeed.dwg");
+
+    // The operated record: the reference lists (the style slot is
+    // reference 3, a hard pointer) and the record's COMPLETE raw data
+    // equal to the application's `_1` record's.
+    let (ea, ec) = (
+        arch(&a, 0x5688).unwrap_or_else(|| panic!("0x5688: absent from `_1`")),
+        arch(&c, 0x5688).unwrap_or_else(|| panic!("0x5688: absent from the crate's file")),
+    );
+    assert_eq!(
+        ec.typed_handles(),
+        ea.typed_handles(),
+        "0x5688: the reference lists differ (the style slot is reference 3, a hard pointer)"
+    );
+    let ((raw_a, bits_a), (raw_c, bits_c)) = (record_raw(&a, 0x5688), record_raw(&c, 0x5688));
+    assert_eq!(
+        bits_c, bits_a,
+        "0x5688: the record's bit count differs: the crate's {bits_c} vs the application's `_1` {bits_a}"
+    );
+    assert_eq!(
+        raw_c, raw_a,
+        "0x5688: the crate's record's complete raw data differs from the application's `_1` record's ({} B vs {} B; first differing bit {})",
+        raw_c.len(),
+        raw_a.len(),
+        first_diff_bit(&raw_c, &raw_a)
+    );
+    // The whole entity's raw stream: the pair's only difference is the
+    // style word (the observation record, section 2), and both the
+    // record and the style slot are rewritten — the rest of the entity
+    // (header, graphic, handles) must carry byte for byte.
+    assert_eq!(
+        ec.raw_dwg_data.clone().unwrap_or_default(),
+        ea.raw_dwg_data.clone().unwrap_or_default(),
+        "0x5688: the crate's entity's raw stream differs from `_1`'s beyond the rewritten slots"
+    );
+
+    // No entity outside the record differs.
+    assert_stage_others(&c, &a, &t, &[(0x5688, 0x5688)], &[], "the ln4 design-speed inverse restyle");
+}
