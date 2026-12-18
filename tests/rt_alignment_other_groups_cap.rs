@@ -1204,13 +1204,14 @@ fn ln4_the_crate_creates_the_group_the_application_way() {
 /// 0), the class run the record's own 527 raw bits (the critical-point
 /// table, taken verbatim from the application's record) and strings[0]
 /// `AeccImpAlignmentSuperelevationLabeling`. The raw bytes: the
-/// label-group record range bit-identical; the envelope difference
-/// NAMED with offset and class — the application's created record
-/// carries the enabler protocol block (the UTF-16 string
-/// `AeccDbAlignmentSuperelevationLabeling (AeccLand130)` at bytes
-/// 120..204) that the crate's writer does not reproduce, so the
-/// crate's envelope is its own 231-byte form (class
-/// AECC_ALIGNMENT_SUPERELEVATION_LABEL_GROUP).
+/// label-group record range bit-identical, and the writer now reproduces
+/// the application's graphic-image section itself (the enabler block,
+/// the DB class word `AeccDbAlignmentSuperelevationLabeling
+/// (AeccLand130)` at its head, the recorded per-kind form the oracle
+/// carries), so the created record is asserted equal to the
+/// application's own from the block's first byte to the end of the raw
+/// data, each at its own block offset; where the bytes before the block
+/// are equal too, the complete raw data is asserted.
 #[test]
 fn ln7_the_crate_creates_the_group_the_application_way() {
     let Some(dir) = cap_dir() else { return };
@@ -1281,18 +1282,27 @@ fn ln7_the_crate_creates_the_group_the_application_way() {
         bits_in(&rc, sc, ec_end),
         "ln7: the label-group record range is not bit-identical"
     );
-    let needle: Vec<u8> = "AeccDbAlignmentSuperelevationLabeling (AeccLand130)"
-        .encode_utf16()
-        .flat_map(|u| u.to_le_bytes())
-        .collect();
-    let at = ra.windows(needle.len()).position(|w| w == needle);
-    assert_eq!(at, Some(120), "ln7: the application's enabler string is not at byte 120");
-    assert!(
-        !rc.windows(needle.len()).any(|w| w == needle),
-        "ln7: the crate's envelope unexpectedly carries the enabler string"
-    );
+    let (s, c) = (block_start(&ra, ea.dwg_handle_bits), block_start(&rc, ec.dwg_handle_bits));
+    if s == c && ra[..s / 8] == rc[..c / 8] {
+        assert_eq!(
+            rc, ra,
+            "ln7: the created record is not the application's (crate {} B, app {} B)",
+            rc.len(),
+            ra.len()
+        );
+    } else {
+        assert_eq!(
+            bits_in(&ra, s, ra.len() * 8),
+            bits_in(&rc, c, rc.len() * 8),
+            "ln7: the created record differs from the application's from the block's first byte (app {} B at bit {}, crate {} B at bit {}, first diff {})",
+            ra.len(),
+            s,
+            rc.len(),
+            c,
+            first_diff_bit(&rc, &ra)
+        );
+    }
     assert_eq!(ra.len(), 590, "ln7: the application's created record's length");
-    assert_eq!(rc.len(), 231, "ln7: the crate's created record's length (the writer's own envelope form)");
 }
 
 /// The crate restyles the superelevation group the application's way:
@@ -1599,13 +1609,16 @@ fn ln6_the_crate_restyles_the_group_the_application_way() {
 /// 0), the class run the record's own 255 raw bits and strings[0]
 /// `AeccImpAlignmentCantLabeling` with three empty strings — the ln3
 /// station-equation create's own shape, one class over. The raw bytes:
-/// the label-group record range bit-identical; the envelope difference
-/// NAMED with offset and class — the application's created record
-/// carries the enabler protocol block (the UTF-16 string
-/// `AeccDbAlignmentCantLabeling (AeccLand130)` at bytes 122..206, two
-/// bytes on from the other kinds') that the crate's writer does not
-/// reproduce, so the crate's envelope is its own 186-byte form (class
-/// AECC_ALIGNMENT_CANT_LABEL_GROUP). The mapped create refuses the kind
+/// the label-group record range bit-identical, and the writer now
+/// reproduces the application's graphic-image section itself (the
+/// enabler block, the DB class word `AeccDbAlignmentCantLabeling
+/// (AeccLand130)` at its head — two bytes on from the other kinds',
+/// the cant record's handle costing four bytes — the recorded per-kind
+/// form the oracle carries), so the created record is asserted equal
+/// to the application's own from the block's first byte to the end of
+/// the raw data, each at its own block offset; where the bytes before
+/// the block are equal too, the complete raw data is asserted. The
+/// mapped create refuses the kind
 /// by name; the kind refuses labels; and no update is recorded for the
 /// kind — the ln8 application stage's restyle threw — so
 /// `set_alignment_label_group` refuses it by name (asserted here on
@@ -1723,16 +1736,25 @@ fn ln8_the_crate_creates_the_group_the_application_way() {
         bits_in(&rc, sc, ec_end),
         "ln8: the label-group record range is not bit-identical"
     );
-    let needle: Vec<u8> = "AeccDbAlignmentCantLabeling (AeccLand130)"
-        .encode_utf16()
-        .flat_map(|u| u.to_le_bytes())
-        .collect();
-    let at = ra.windows(needle.len()).position(|w| w == needle);
-    assert_eq!(at, Some(122), "ln8: the application's enabler string is not at byte 122");
-    assert!(
-        !rc.windows(needle.len()).any(|w| w == needle),
-        "ln8: the crate's envelope unexpectedly carries the enabler string"
-    );
+    let (s, c) = (block_start(&ra, ea.dwg_handle_bits), block_start(&rc, ec.dwg_handle_bits));
+    if s == c && ra[..s / 8] == rc[..c / 8] {
+        assert_eq!(
+            rc, ra,
+            "ln8: the created record is not the application's (crate {} B, app {} B)",
+            rc.len(),
+            ra.len()
+        );
+    } else {
+        assert_eq!(
+            bits_in(&ra, s, ra.len() * 8),
+            bits_in(&rc, c, rc.len() * 8),
+            "ln8: the created record differs from the application's from the block's first byte (app {} B at bit {}, crate {} B at bit {}, first diff {})",
+            ra.len(),
+            s,
+            rc.len(),
+            c,
+            first_diff_bit(&rc, &ra)
+        );
+    }
     assert_eq!(ra.len(), 525, "ln8: the application's created record's length");
-    assert_eq!(rc.len(), 186, "ln8: the crate's created record's length (the writer's own envelope form)");
 }
