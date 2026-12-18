@@ -1366,6 +1366,34 @@ impl ArchEntityData {
         self.label_group_record()
     }
 
+    /// The typed read of a standalone profile grade-break (PVI) label
+    /// group (`AECC_VALIGNMENT_PVI_LABEL_GROUP`,
+    /// `AeccDbVAlignmentPVILabeling`); `None` on every other class or a
+    /// record the grammar does not map. The decode mirrors the writer's
+    /// [`PviLabelGroup`] field for field — the keyed labels with their
+    /// overrides, the settings' keys, words, doubles and stagger, and
+    /// the class run — so a decoded group rebuilds through
+    /// [`add_valignment_pvi_label_group`] into the record it was read
+    /// from. Each label's keys ride the record's own order: the
+    /// application rewrites each loaded record's label keys into its
+    /// internal order on save (keys `0x100FC32` / `0x100FC33` /
+    /// `0x1A00FF1A` — their meaning is carried, not named; either order
+    /// reopens), and the decode accepts both.
+    pub fn pvi_label_group(&self) -> Option<PviLabelGroup> {
+        if self.dxf_name != "AECC_VALIGNMENT_PVI_LABEL_GROUP" {
+            return None;
+        }
+        let record = self.label_group_record()?;
+        Some(PviLabelGroup {
+            labels: record.labels,
+            keys: record.settings.keys,
+            words: record.settings.words,
+            doubles: record.settings.doubles,
+            stagger: record.settings.stagger,
+            class_run: ClassRun { bytes: record.residual, bits: record.residual_bits },
+        })
+    }
+
     /// A label record's class run, as far as the grammar maps it: the
     /// range the run opens with ([`LabelGroupRange`]); `None` when the
     /// record does not decode. The superelevation and vertical geometry
@@ -3598,5 +3626,118 @@ mod parcel_word_tests {
         let last = data.len() - 1;
         data[last] ^= 0x10;
         assert_eq!(parcel_fields_offset(&data, 0, bits), None);
+    }
+}
+
+#[cfg(test)]
+mod pvi_reader_tests {
+    use super::*;
+    use crate::entities::{EntityType, ExtendedEntityData};
+    use crate::io::dwg::DwgReader;
+    use crate::types::Handle;
+    use crate::CadDocument;
+
+    fn entity(doc: &CadDocument, h: Handle) -> ArchEntityData {
+        match doc.get_entity(h) {
+            Some(EntityType::Extended(e)) => match &e.data {
+                ExtendedEntityData::Arch(a) => a.clone(),
+                _ => panic!("not arch"),
+            },
+            _ => panic!("missing"),
+        }
+    }
+
+    /// One label's (key, typed value) pairs as an order-free multiset
+    /// (the application's per-save key rewrite compares without their
+    /// order; the alignment capture tests' helper of the same name).
+    fn keys_order_free(l: &LabelGroupLabel) -> Vec<(u32, String)> {
+        let mut pairs: Vec<(u32, String)> = l.node.keys.iter().map(|(k, v)| (*k, format!("{v:?}"))).collect();
+        pairs.sort();
+        pairs
+    }
+
+    /// The pfgrade captures (the `userclicks5` stages, gated by
+    /// `PFGRADE_CAP_DIR`): every stage's surviving PVI group decodes
+    /// through the typed reader field for field against the generic
+    /// `label_group_record`, and the decode rebuilds through
+    /// `add_valignment_pvi_label_group` in a fresh copy of the same
+    /// stage into the record it was read from, bit for bit over the
+    /// class body. The reader accepts both key orders it meets — P1's
+    /// created groups equal the writer's captured form verbatim, and
+    /// P2's re-saved groups equal it with each label's (key, value)
+    /// pairs compared order-free: the application rewrites each loaded
+    /// record's label keys into its internal order on save (keys
+    /// `0x100FC32` / `0x100FC33` / `0x1A00FF1A` — their meaning is
+    /// carried, not named; either order reopens).
+    #[test]
+    fn the_pfgrade_stages_read_through_the_typed_pvi_reader() {
+        let Some(dir) = std::env::var_os("PFGRADE_CAP_DIR").map(std::path::PathBuf::from) else { return };
+        let open = |name: &str| DwgReader::from_file(dir.join(name)).unwrap().read().unwrap();
+        // (1) every stage's records (P4 holds none).
+        for (name, count) in
+            [("P0_pfgrade_0.dwg", 1), ("P1_pfgrade_1.dwg", 4), ("P2_pfgrade_2.dwg", 4), ("P3_pfgrade_3.dwg", 3)]
+        {
+            let doc = open(name);
+            let mut fresh = open(name);
+            let mut n = 0;
+            for e in doc.entities() {
+                let EntityType::Extended(x) = e else { continue };
+                let ExtendedEntityData::Arch(a) = &x.data else { continue };
+                if a.dxf_name != "AECC_VALIGNMENT_PVI_LABEL_GROUP" {
+                    continue;
+                }
+                let handle = x.common.handle.value();
+                let (record, start, end) = a.label_group_record_at().unwrap();
+                // (2) the typed decode, field for field against the
+                // generic record.
+                let g = a.pvi_label_group().unwrap_or_else(|| panic!("{name} {handle:#x}: the typed reader decodes"));
+                assert_eq!(g.labels, record.labels, "{name} {handle:#x}: the typed labels");
+                assert_eq!(g.keys, record.settings.keys, "{name} {handle:#x}: the typed settings' keys");
+                assert_eq!(g.words, record.settings.words, "{name} {handle:#x}: the typed words");
+                assert_eq!(g.doubles, record.settings.doubles, "{name} {handle:#x}: the typed doubles");
+                assert_eq!(g.stagger, record.settings.stagger, "{name} {handle:#x}: the typed stagger");
+                assert_eq!(g.class_run.bytes, record.residual, "{name} {handle:#x}: the typed class run");
+                assert_eq!(g.class_run.bits, record.residual_bits, "{name} {handle:#x}: the typed class run's bit count");
+                // (3) both key orders: P1's created groups are the
+                // captured storage order verbatim; P2's re-saved
+                // groups carry the application's internal order — the
+                // same pairs, order-free.
+                if name == "P1_pfgrade_1.dwg" && [0x2982_u64, 0x2983, 0x2984].contains(&handle) {
+                    assert_eq!(g, PviLabelGroup::new(), "{handle:#x}: P1's created group is the captured form");
+                }
+                if name == "P2_pfgrade_2.dwg" && handle == 0x2983 {
+                    let f = PviLabelGroup::new();
+                    assert_eq!(g.labels.len(), f.labels.len(), "P2 0x2983: the labels' count");
+                    for (i, (lg, lf)) in g.labels.iter().zip(f.labels.iter()).enumerate() {
+                        assert_eq!(lg.node.head, lf.node.head, "P2 0x2983: label {i}'s node head");
+                        assert_eq!(lg.node.ids, lf.node.ids, "P2 0x2983: label {i}'s key ids");
+                        assert_eq!(lg.overrides, lf.overrides, "P2 0x2983: label {i}'s overrides");
+                        assert_eq!(keys_order_free(lg), keys_order_free(lf), "P2 0x2983: label {i}'s keys, order-free");
+                    }
+                    assert_eq!(g.keys, f.keys, "P2 0x2983: the settings' keys");
+                    assert_eq!(g.words, f.words, "P2 0x2983: the words");
+                    assert_eq!(g.doubles, f.doubles, "P2 0x2983: the doubles");
+                    assert_eq!(g.stagger, f.stagger, "P2 0x2983: the stagger");
+                    assert_eq!(g.class_run, f.class_run, "P2 0x2983: the class run");
+                }
+                // (4) the rebuild through the writer: the rebuilt
+                // record equals the decoded record and re-encodes bit
+                // for bit over the source's class body.
+                let h = add_valignment_pvi_label_group(&mut fresh, Handle::new(0x1DED), Handle::new(0x14FC), Handle::new(0x1F84), None, &g).unwrap();
+                let rebuilt = entity(&fresh, h).label_group_record_at().unwrap().0;
+                assert_eq!(rebuilt, record, "{name} {handle:#x}: the rebuilt record");
+                let out = rebuilt.encoded();
+                let raw = a.raw_dwg_data.as_deref().unwrap_or(&[]);
+                for i in 0..(end - start) {
+                    assert_eq!(
+                        (out[i / 8] >> (7 - (i % 8))) & 1,
+                        (raw[(start + i) / 8] >> (7 - ((start + i) % 8))) & 1,
+                        "{name} {handle:#x}: the decode rebuilds bit for bit"
+                    );
+                }
+                n += 1;
+            }
+            assert_eq!(n, count, "{name}: the stage's PVI record count");
+        }
     }
 }
