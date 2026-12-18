@@ -71,12 +71,12 @@ pub(super) fn format_dimension_value(dim: &Dimension, style: &DimStyle) -> Strin
         return text;
     }
     let postfix = &style.dimpost;
-    // A prefix given in DIMPOST takes the place of the radius or diameter sign.
-    let prefixed = postfix.find("<>").is_some_and(|at| at > 0);
-    if !prefixed {
+    // ACAD signs a radius or diameter only when DIMPOST holds no `<>`: an
+    // empty DIMPOST gives `R5`, a DIMPOST of `<>` gives `5`.
+    if !postfix.contains("<>") {
         match dim {
             Dimension::Radius(_) | Dimension::LargeRadial(_) => text.insert(0, 'R'),
-            Dimension::Diameter(_) => text.insert(0, '\u{d8}'),
+            Dimension::Diameter(_) => text.insert(0, '\u{2205}'),
             _ => {}
         }
     }

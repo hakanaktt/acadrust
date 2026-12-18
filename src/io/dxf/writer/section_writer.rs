@@ -1946,7 +1946,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.writer.write_i16(70, flags)?;
 
         // Postfix / suffix
-        if !dimstyle.dimpost.is_empty() && dimstyle.dimpost != "<>" {
+        if !dimstyle.dimpost.is_empty() {
             self.writer.write_string(3, &dimstyle.dimpost)?;
         }
         if !dimstyle.dimapost.is_empty() {

@@ -69,7 +69,7 @@ fn a_radius_is_marked_r() {
 #[test]
 fn a_diameter_carries_the_diameter_sign() {
     let d = Dimension::Diameter(DimensionDiameter::new(Vector3::new(-5.0, 0.0, 0.0), Vector3::new(5.0, 0.0, 0.0)));
-    assert_eq!(said(d, style(), &[]), "\u{d8}10.00");
+    assert_eq!(said(d, style(), &[]), "\\U+220510.00");
 }
 
 #[test]
