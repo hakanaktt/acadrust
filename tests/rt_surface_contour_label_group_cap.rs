@@ -136,8 +136,9 @@ fn a_group(a: &LabelGroupRecord) -> SurfaceContourLabelGroup {
 
 /// The proof's one comparison: `C`'s created record against `A`'s own —
 /// the typed read, the raw class body bit for bit, the common data and the
-/// reference list field by field.
-fn assert_created_equals(a: &Record, c: &Record, created: Handle, name: &str) {
+/// reference list field by field. `self_handle` is the handle the
+/// application's self slots name (its own record's handle).
+fn assert_created_equals(a: &Record, c: &Record, created: Handle, self_handle: u64, name: &str) {
     // (1) the typed read equal — every field, the class run included.
     assert_eq!(c.record, a.record, "{name}: the created record's typed read");
     // (2) the class body equal first bit to close, in the raw bytes.
@@ -172,10 +173,10 @@ fn assert_created_equals(a: &Record, c: &Record, created: Handle, name: &str) {
             2 => SURFACE,
             _ if i < 4 + labels => {
                 assert!(
-                    a_value == 0 || a_value == A_HANDLE,
+                    a_value == 0 || a_value == self_handle,
                     "{name}: the application's slot {i} is neither null nor self"
                 );
-                if a_value == A_HANDLE {
+                if a_value == self_handle {
                     created.value()
                 } else {
                     a_value
@@ -206,5 +207,135 @@ fn create_matches_the_p1_record() {
     let mut doc = open(&dir, "P0_contour_0.dwg");
     let created = add_surface_contour_label_group(&mut doc, &group).expect("the create");
     let c = arch(&doc, created.value());
-    assert_created_equals(&a, &c, created, "P0 + the crate's create vs P1's 0x742D");
+    assert_created_equals(&a, &c, created, A_HANDLE, "P0 + the crate's create vs P1's 0x742D");
+}
+
+/// The class run's values, read from a record's residual with the decode's
+/// grammar: three flag bits, the start and end doubles, the one-byte-form
+/// point count, the points `(x, y, z)`, the `11` terminator and the two
+/// tail bits (the first the minor labels' visibility, the second the
+/// recorded `1`).
+fn run_of(record: &LabelGroupRecord) -> (u8, f64, f64, Vec<[f64; 3]>, bool) {
+    let data = &record.residual;
+    let total = record.residual_bits;
+    let at = std::cell::Cell::new(0usize);
+    let bit = |i: usize| -> u8 {
+        assert!(i < total, "the run reads past the residual's {total} bits");
+        (data[i / 8] >> (7 - i % 8)) & 1
+    };
+    let next_bit = || {
+        let b = bit(at.get());
+        at.set(at.get() + 1);
+        b
+    };
+    let bits_value = |count: usize| -> u64 {
+        let mut v = 0u64;
+        for _ in 0..count {
+            v = (v << 1) | u64::from(next_bit());
+        }
+        v
+    };
+    let bd = || -> f64 {
+        match bits_value(2) {
+            2 => 0.0,
+            1 => 1.0,
+            _ => {
+                // The 64 bits are the double's little-endian bytes, in
+                // stream order.
+                let bytes: [u8; 8] = core::array::from_fn(|_| bits_value(8) as u8);
+                f64::from_le_bytes(bytes)
+            }
+        }
+    };
+    let bl = || -> usize {
+        match bits_value(2) {
+            2 => 0,
+            1 => bits_value(8) as usize,
+            _ => {
+                let bytes: [u8; 4] = core::array::from_fn(|_| bits_value(8) as u8);
+                u32::from_le_bytes(bytes) as usize
+            }
+        }
+    };
+    let flags = bits_value(3) as u8;
+    let start = bd();
+    let end = bd();
+    let count = bl();
+    let mut points = Vec::with_capacity(count);
+    for _ in 0..count {
+        let x = bd();
+        let y = bd();
+        let z = bd();
+        points.push([x, y, z]);
+    }
+    assert_eq!(next_bit(), 1, "the run's terminator");
+    assert_eq!(next_bit(), 1, "the run's terminator");
+    let minor = next_bit() == 1;
+    assert_eq!(next_bit(), 1, "the run tail's second bit");
+    assert_eq!(at.get(), total, "the run consumes the residual's every bit");
+    (flags, start, end, points, minor)
+}
+
+/// The create's inputs for one of the application's later records: its own
+/// labels and settings, its own decoded run, its own style slots, and the
+/// null per-label slots (every later record's form).
+fn later_group(app: &Record) -> SurfaceContourLabelGroup {
+    let labels = app.record.labels.len();
+    let (flags, start, end, points, minor) = run_of(&app.record);
+    let styles: [Handle; 3] = app.refs[4 + labels..4 + labels + 3]
+        .iter()
+        .map(|&(v, _)| Handle::new(v))
+        .collect::<Vec<_>>()
+        .try_into()
+        .expect("the three style slots");
+    SurfaceContourLabelGroup {
+        surface: Handle::new(SURFACE),
+        labels: app.record.labels.clone(),
+        settings: app.record.settings.clone(),
+        run_flags: flags,
+        run_start: start,
+        run_end: end,
+        run_points: points,
+        minor_labels_visible: minor,
+        styles,
+        label_self_refs: vec![false; labels],
+        bits: 0b010,
+        form_byte: None,
+        layer: LAYER.to_owned(),
+    }
+}
+
+/// The create against the application's own thirty-nine later records —
+/// the `0x742E` sibling (fourteen labels) and the thirty-eight interval
+/// groups `0x742F`..`0x7454` (one label each), every one created in its
+/// own copy of `P0` against `P1`'s record: null per-label slots, two-point
+/// runs, the same layer and styles.
+#[test]
+fn create_matches_the_p1_later_records() {
+    let Some(dir) = std::env::var_os("CTR41_CAP_DIR") else {
+        println!("CTR41_CAP_DIR not set — nothing to prove");
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    let p1 = open(&dir, "P1_contour_1.dwg");
+    let mut apps = Vec::new();
+    for handle in 0x742Eu64..=0x7454 {
+        apps.push((handle, arch(&p1, handle)));
+    }
+    assert_eq!(apps.len(), 39, "the thirty-nine later records");
+    let mut proven = 0usize;
+    for (handle, app) in &apps {
+        let group = later_group(app);
+        assert!(
+            app.refs[4..4 + group.labels.len()].iter().all(|&(v, _)| v == 0),
+            "{handle:#x}: the application's per-label slots are not the null form — the record is named in the report, not proven"
+        );
+        let mut doc = open(&dir, "P0_contour_0.dwg");
+        let created = add_surface_contour_label_group(&mut doc, &group)
+            .unwrap_or_else(|e| panic!("{handle:#x}: the create refused: {e}"));
+        let c = arch(&doc, created.value());
+        assert_created_equals(app, &c, created, *handle, &format!("P0 + the crate's create vs P1's {handle:#x}"));
+        proven += 1;
+    }
+    assert_eq!(proven, 39, "the thirty-nine later records proven");
 }
