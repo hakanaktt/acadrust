@@ -341,22 +341,30 @@ fn label_group_graphic(kind: AlignmentLabelGroupKind) -> Option<Vec<u8>> {
         AlignmentLabelGroupKind::StaEqu => Some(payload(
             "AeccDbAlignmentStaEquLabeling (AeccLand130)",
             &[0.1, 0.1, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.2, 1.0, 0.0],
-            &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.4, 0.0, 0.0, 0.4, 0.0, 0.0, 0.0, 0.0],
+            &[
+                0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.4, 0.0, 0.0, 0.4, 0.0, 0.0, 0.0, 0.0,
+            ],
         )),
         AlignmentLabelGroupKind::DesignSpeed => Some(payload(
             "AeccDbAlignmentDesignSpeedLabeling (AeccLand130)",
             &[0.1, 0.1, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.2, 1.0, 0.0],
-            &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.4, 0.0, 0.0, 0.4, 0.0, 0.0, 0.0, 0.0],
+            &[
+                0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.4, 0.0, 0.0, 0.4, 0.0, 0.0, 0.0, 0.0,
+            ],
         )),
         AlignmentLabelGroupKind::SuperElevation => Some(payload(
             "AeccDbAlignmentSuperelevationLabeling (AeccLand130)",
             &[0.1, 0.1, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.2, 1.0, 0.0],
-            &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.4, 0.0, 0.0, 0.4, 0.0, 0.0, 0.0, 0.0],
+            &[
+                0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.4, 0.0, 0.0, 0.4, 0.0, 0.0, 0.0, 0.0,
+            ],
         )),
         AlignmentLabelGroupKind::Cant => Some(payload(
             "AeccDbAlignmentCantLabeling (AeccLand130)",
             &[1.25, 1.25, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 2.5, 1.0, 0.0],
-            &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 5.0, 0.0, 0.0, 5.0, 0.0, 0.0, 0.0, 0.0],
+            &[
+                0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 5.0, 0.0, 0.0, 5.0, 0.0, 0.0, 0.0, 0.0,
+            ],
         )),
         _ => None,
     }

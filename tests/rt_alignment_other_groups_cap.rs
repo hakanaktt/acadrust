@@ -1039,10 +1039,14 @@ fn ln3_the_crate_creates_the_group_the_application_way() {
         bits_in(&rc, sc, ec_end),
         "ln3: the label-group record range is not bit-identical (app bits {sa}..{ea_end}, crate bits {sc}..{ec_end})"
     );
-    let (s, c) = (block_start(&ra, ea.dwg_handle_bits), block_start(&rc, ec.dwg_handle_bits));
+    let (s, c) = (
+        block_start(&ra, ea.dwg_handle_bits),
+        block_start(&rc, ec.dwg_handle_bits),
+    );
     if s == c && ra[..s / 8] == rc[..c / 8] {
         assert_eq!(
-            rc, ra,
+            rc,
+            ra,
             "ln3: the created record is not the application's (crate {} B, app {} B)",
             rc.len(),
             ra.len()
@@ -1074,11 +1078,20 @@ fn bits_in(raw: &[u8], start: usize, end: usize) -> Vec<u8> {
 /// created record's block sits at).
 fn block_start(raw: &[u8], handle_bits: i64) -> usize {
     use acadrust::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader;
-    let objects = DwgObjectReader::new(Vec::new(), acadrust::types::DxfVersion::AC1032, Default::default())
-        .expect("the object reader");
-    let (type_code, mut reader) = objects.read_raw_record(raw, handle_bits).expect("the raw record");
+    let objects = DwgObjectReader::new(
+        Vec::new(),
+        acadrust::types::DxfVersion::AC1032,
+        Default::default(),
+    )
+    .expect("the object reader");
+    let (type_code, mut reader) = objects
+        .read_raw_record(raw, handle_bits)
+        .expect("the raw record");
     let _ = objects.read_common_data(&mut reader, type_code);
-    assert!(reader.read_bit(), "the record carries no graphic-image section");
+    assert!(
+        reader.read_bit(),
+        "the record carries no graphic-image section"
+    );
     let _size = reader.read_bit_long_long();
     let start = reader.position_in_bits() as usize;
     assert_eq!(start % 8, 0, "the graphic payload is not byte-aligned");
@@ -1173,10 +1186,14 @@ fn ln4_the_crate_creates_the_group_the_application_way() {
         bits_in(&rc, sc, ec_end),
         "ln4: the label-group record range is not bit-identical"
     );
-    let (s, c) = (block_start(&ra, ea.dwg_handle_bits), block_start(&rc, ec.dwg_handle_bits));
+    let (s, c) = (
+        block_start(&ra, ea.dwg_handle_bits),
+        block_start(&rc, ec.dwg_handle_bits),
+    );
     if s == c && ra[..s / 8] == rc[..c / 8] {
         assert_eq!(
-            rc, ra,
+            rc,
+            ra,
             "ln4: the created record is not the application's (crate {} B, app {} B)",
             rc.len(),
             ra.len()
@@ -1282,10 +1299,14 @@ fn ln7_the_crate_creates_the_group_the_application_way() {
         bits_in(&rc, sc, ec_end),
         "ln7: the label-group record range is not bit-identical"
     );
-    let (s, c) = (block_start(&ra, ea.dwg_handle_bits), block_start(&rc, ec.dwg_handle_bits));
+    let (s, c) = (
+        block_start(&ra, ea.dwg_handle_bits),
+        block_start(&rc, ec.dwg_handle_bits),
+    );
     if s == c && ra[..s / 8] == rc[..c / 8] {
         assert_eq!(
-            rc, ra,
+            rc,
+            ra,
             "ln7: the created record is not the application's (crate {} B, app {} B)",
             rc.len(),
             ra.len()
@@ -1736,10 +1757,14 @@ fn ln8_the_crate_creates_the_group_the_application_way() {
         bits_in(&rc, sc, ec_end),
         "ln8: the label-group record range is not bit-identical"
     );
-    let (s, c) = (block_start(&ra, ea.dwg_handle_bits), block_start(&rc, ec.dwg_handle_bits));
+    let (s, c) = (
+        block_start(&ra, ea.dwg_handle_bits),
+        block_start(&rc, ec.dwg_handle_bits),
+    );
     if s == c && ra[..s / 8] == rc[..c / 8] {
         assert_eq!(
-            rc, ra,
+            rc,
+            ra,
             "ln8: the created record is not the application's (crate {} B, app {} B)",
             rc.len(),
             ra.len()
