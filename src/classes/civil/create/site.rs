@@ -18,7 +18,7 @@
 //! and the two lot-line bits are not derived from any typed input.
 
 use super::stormwater::graphic_image;
-use super::arrangement::{build, Arrangement, Input};
+use super::arrangement::{build, build_keeping, Arrangement, Input};
 use super::alignment::{default_style as alignment_style, elements, solve, write_alignment, PathPoint, VertexCurve, ARC_EDGE};
 use super::groups::bucket_insert;
 use super::support::*;
@@ -313,9 +313,11 @@ pub(super) struct NextIds {
     /// them (a drawn feature line skips ids: see [`drawn_numbering`]).
     face_map: Vec<(i32, i32)>,
     face_next: (i32, i32),
-    /// Pairs of face ids the parts of a split face exchange (see
-    /// [`split_keepers`]), applied after `face_map`.
-    face_swap: Vec<(i32, i32)>,
+    /// The faces (index) whose id the new line's splits leave with the
+    /// part through a point (see [`split_keepers`]), and the faces'
+    /// entries read it splits by (see [`build_keeping`]).
+    face_keep: Vec<(usize, Vector2)>,
+    face_read: Vec<(usize, Vec<(usize, usize)>)>,
     /// The face ids in the order the application holds the container's
     /// faces before the change: as listed when this session wrote the
     /// container, else as opening the drawing rebuilt the table — in the
@@ -536,7 +538,7 @@ pub(super) enum Marks {
 impl NextIds {
     /// The face ids an arrangement replays, as the record numbers them.
     fn number_faces(&self, a: &mut Arrangement) {
-        if self.face_map.is_empty() && self.drawn.is_none() && self.face_swap.is_empty() {
+        if self.face_map.is_empty() && self.drawn.is_none() {
             return;
         }
         let skip = self.drawn.as_ref().map_or(0, |d| d.face_skip);
@@ -562,14 +564,6 @@ impl NextIds {
                 if *id >= fresh && *id < self.face_next.1 + d.met_faces && renewed < self.face_next.1 + d.faces {
                     *id = renewed;
                     renewed += 1;
-                }
-            }
-        }
-        // Only an arrangement holding both parts swaps them.
-        for &(x, y) in &self.face_swap {
-            if a.face_ids.contains(&x) && a.face_ids.contains(&y) {
-                for id in &mut a.face_ids {
-                    *id = if *id == x { y } else if *id == y { x } else { *id };
                 }
             }
         }
@@ -808,7 +802,7 @@ fn reopened_entries(arrangement: &mut Arrangement, old: &Arrangement, k: usize, 
         let split = parts.iter().filter(|p| p.1 == o).count() > 1;
         // The part keeping the face's id (see `split_keepers`): the one at
         // the face's lowest corner where lines meet or end.
-        let corner = face_nodes(old, o).into_iter().filter(|n| old.outgoing.get(*n as usize - 1).is_some_and(|x| x.len() != 2)).map(|n| at(old, n)).min_by(|p, q| p.y.total_cmp(&q.y).then(p.x.total_cmp(&q.x)));
+        let corner = face_nodes(old, o).into_iter().filter(|n| old.degree.get(*n as usize - 1).is_some_and(|x| *x != 2)).map(|n| at(old, n)).min_by(|p, q| p.y.total_cmp(&q.y).then(p.x.total_cmp(&q.x)));
         let holds = |g: i32| corner.is_some_and(|c| face_nodes(a, g).into_iter().any(|n| near(at(a, n), c)));
         let id_keeper = match parts.iter().filter(|p| p.1 == o && holds(p.0)).count() {
             1 => holds(f),
@@ -901,12 +895,39 @@ fn reopened_entries(arrangement: &mut Arrangement, old: &Arrangement, k: usize, 
     }
 }
 
+/// The ids read of the arrangement's nodes (0 for the others): the
+/// members' points', and the crossings' the members hold.
+fn read_node_ids(members: &[Member], a: &Arrangement) -> Vec<i32> {
+    let mut ids = vec![0; a.nodes.len()];
+    for (m, edge) in members.iter().zip(&a.edges) {
+        for (i, v) in edge.vertices.iter().filter(|v| !v.inserted).enumerate() {
+            if let Some(&(id, _)) = m.ids.get(i).filter(|x| x.0 > 0) {
+                ids[v.node as usize - 1] = id;
+            }
+        }
+        let Some(r) = &m.read else { continue };
+        for v in edge.vertices.iter().filter(|v| v.inserted) {
+            let p = a.nodes[v.node as usize - 1].0;
+            if let Some(x) = r.inserted.iter().find(|(q, _, _)| crate::classes::civil::alignment::same_solved_point(*q, p)) {
+                ids[v.node as usize - 1] = x.1;
+            }
+        }
+    }
+    ids
+}
+
 /// The arrangement of `members`, with an empty edge for each member
 /// without points (the outside face's `outside` flags without members
 /// with points).
 fn arrangement_of(members: &[Member], outside: i32) -> Result<Arrangement, DxfError> {
+    arrangement_keeping(members, outside, &[], &[])
+}
+
+/// [`arrangement_of`], the last member's splits keeping faces' ids as
+/// `keep` names (see [`build_keeping`]).
+fn arrangement_keeping(members: &[Member], outside: i32, keep: &[(usize, Vector2)], read: &[(usize, Vec<(usize, usize)>)]) -> Result<Arrangement, DxfError> {
     let inputs = member_inputs(members);
-    let mut arrangement = if inputs.is_empty() { super::arrangement::without_points(outside) } else { build(&inputs).map_err(invalid)? };
+    let mut arrangement = if inputs.is_empty() { super::arrangement::without_points(outside) } else { build_keeping(&inputs, keep, read).map_err(invalid)? };
     for (i, m) in members.iter().enumerate() {
         if m.path.is_empty() {
             arrangement.edges.insert(i, super::arrangement::Edge::without_points());
@@ -928,7 +949,7 @@ pub(super) fn write_container(doc: &mut CadDocument, handle: Handle, site: Handl
     // Members moved onto the site have no points (their edges are empty)
     // until the application builds the container again; the arrangement is
     // that of the others (WT04F: a feature line added to WT04).
-    let arrangement = arrangement_of(members, next.outside)?;
+    let arrangement = arrangement_keeping(members, next.outside, &next.face_keep, &next.face_read)?;
     write_container_arranged(doc, handle, site, members, parcels, style, next, arrangement)
 }
 
@@ -1563,8 +1584,11 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                     // crossings, crossed after the drawing is opened: 0x430),
                     // as does a line the session put on the site just before
                     // a line from objects (measured: lines from objects one
-                    // after another, crossed or not: 0x420 and 0x410 to 0x430).
-                    let marks = read.filter(|_| last_member || v.inserted).map(|f| f & READ_POINT).map(|f| if v.inserted && !actor && ((next.marks == Marks::Drawn && last_new.is_some()) || (next.marks == Marks::FromObjects && next.actor == Some(e + 1) && !from_file[e])) && matches!(f, 0x10 | 0x20) { READ_POINT } else { f });
+                    // after another, crossed or not: 0x420 and 0x410 to 0x430)
+                    // where the segment on borders a face the new line split
+                    // (measured: 0x420 kept beside a face it leaves whole).
+                    let beside_split = [v.faces.0, v.faces.1].iter().any(|f| *f >= 2 && next.split_faces.contains(&a.face_id(*f)));
+                    let marks = read.filter(|_| last_member || v.inserted).map(|f| f & READ_POINT).map(|f| if v.inserted && !actor && ((next.marks == Marks::Drawn && last_new.is_some()) || (next.marks == Marks::FromObjects && next.actor == Some(e + 1) && !from_file[e] && beside_split)) && matches!(f, 0x10 | 0x20) { READ_POINT } else { f });
                     let elevation_point = !v.inserted && m.elevation_points[own];
                     own += !v.inserted as usize;
                     let last = i + 1 == n && !closed;
@@ -1776,7 +1800,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                             let h = (new_line[j], new_line[j - 1]);
                             return l.contains(&h).then(|| (h.0, a.outgoing[h.0 as usize - 1].iter().position(|t| *t == h.1).unwrap_or(0) as i32));
                         }
-                        let c = l.iter().map(|h| h.0).filter(|n| fresh(*n) && a.outgoing[*n as usize - 1].len() > 2).max_by_key(|n| node_ids[*n as usize - 1])?;
+                        let c = l.iter().map(|h| h.0).filter(|n| fresh(*n) && a.degree[*n as usize - 1] > 2).max_by_key(|n| node_ids[*n as usize - 1])?;
                         let at = new_line.iter().position(|n| *n == c)?;
                         let n = l.len();
                         let toward_start = |i: &usize| l[*i].0 == c && on_line(&l[*i]) && new_line.iter().position(|x| *x == l[*i].1).is_some_and(|j| j < at);
@@ -1785,7 +1809,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                         // another line (measured: lines closing a region
                         // off the outside both ways, after the drawing is
                         // opened).
-                        let on_from = |i: &usize| l[*i].0 == c && on_line(&l[*i]) && a.outgoing[l[*i].1 as usize - 1].len() > 2;
+                        let on_from = |i: &usize| l[*i].0 == c && on_line(&l[*i]) && a.degree[l[*i].1 as usize - 1] > 2;
                         if let Some(i) = (0..n).find(on_from).filter(|_| from_outside && objects) {
                             return Some((c, a.outgoing[c as usize - 1].iter().position(|t| *t == l[i].1)? as i32));
                         }
@@ -2030,7 +2054,7 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
             }
             seen
         };
-        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { companion: None, node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), unstyled: false, outside_entries, face_entries, edge_ids: Vec::new(), next_edge: t.next_edge, attachments: t.attachments, attachment_next: t.attachment_next, counters: None, numbers: Vec::new(), head: 0, counter_words: Vec::new(), next_face: 0, actor: None, marks: Marks::Created, face_map: Vec::new(), face_next: (0, 0), face_swap: Vec::new(), face_rank, drawn: None, split_faces: Vec::new(), split_kept: Vec::new() })
+        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { companion: None, node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), unstyled: false, outside_entries, face_entries, edge_ids: Vec::new(), next_edge: t.next_edge, attachments: t.attachments, attachment_next: t.attachment_next, counters: None, numbers: Vec::new(), head: 0, counter_words: Vec::new(), next_face: 0, actor: None, marks: Marks::Created, face_map: Vec::new(), face_next: (0, 0), face_keep: Vec::new(), face_read: Vec::new(), face_rank, drawn: None, split_faces: Vec::new(), split_kept: Vec::new() })
     };
     // The table's entries each keep a reference (elevation points and
     // attached lot lines alike), and an attached line's record two more
@@ -2750,7 +2774,7 @@ fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices
         if inputs.is_empty() {
             Ok(None)
         } else {
-            build(&inputs).map(|mut a| {
+            build_keeping(&inputs, &next.face_keep, &next.face_read).map(|mut a| {
                 next.number_faces(&mut a);
                 Some(a)
             }).map_err(invalid)
@@ -2805,6 +2829,18 @@ fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices
     // (5, -2, 1) inside it), and so does each new part of a face no parcel
     // covers that the line splits, the face's grading staying with the part
     // that holds its label (see [`split_keepers`]).
+    // The new line splits faces by their entries as read.
+    if let Some(old) = &before {
+        let ids = read_node_ids(&members[..members.len() - 1], old);
+        let read: Vec<(usize, Vec<(usize, usize)>)> = (1..=old.faces.len())
+            .filter_map(|f| {
+                let (_, read) = next.face_entries.iter().find(|(r, _)| *r == old.face_ids[f - 1])?;
+                let entries = read.iter().map(|&(id, k)| Some((ids.iter().position(|n| *n == id)?, usize::try_from(k).ok()?))).collect::<Option<Vec<_>>>()?;
+                (!entries.is_empty()).then_some((f - 1, entries))
+            })
+            .collect();
+        next.face_read = read;
+    }
     let after = arrange(&members, &next)?;
     let Some(new) = &after else {
         write_container(doc, container, site, &members, &parcels, line_style, next)?;
@@ -2854,8 +2890,17 @@ fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices
     // The part that keeps a split face's id, and the one its grading
     // stays with (measured: split across, along and through corners).
     let old = before.as_ref().ok_or_else(|| invalid("a split face has no arrangement"))?;
-    let (swaps, moves) = split_keepers(old, new, &was, &graded);
-    let mut holders = if next.marks == Marks::FromObjects { entry_end_holders(old, new, &was, &graded) } else { split_holders(old, new, &was, &graded) };
+    let (keeps, moves) = split_keepers(old, new, &was, &graded);
+    // The faces' entries as read: a drawing opened or written in the
+    // session keeps them where the arrangement replays others (measured:
+    // (1010, 210) to (1000, 210) read, the line from objects past it).
+    let read_entries: Vec<Option<(i32, i32)>> = (1..=old.faces.len())
+        .map(|f| {
+            let &(n, k) = next.face_read.iter().find(|x| x.0 == f - 1)?.1.first()?;
+            old.outgoing.get(n).is_some_and(|o| k < o.len()).then_some((n as i32 + 1, k as i32))
+        })
+        .collect();
+    let mut holders = if next.marks == Marks::FromObjects { entry_end_holders(old, new, &was, &graded, &read_entries) } else { split_holders(old, new, &was, &graded) };
     // Each time a drawn line is put on the site again the parts of a face
     // it splits trade the face's object: after an odd count of puts since
     // the line first split the face, the other part holds it (measured: a
@@ -2900,16 +2945,25 @@ fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices
         }
     }
     let renumbered;
-    let new = if swaps.is_empty() {
+    let first = new;
+    let new = if keeps.is_empty() {
         new
     } else {
-        next.face_swap = swaps;
+        next.face_keep = keeps;
         renumbered = arrange(&members, &next)?;
         renumbered.as_ref().ok_or_else(|| invalid("a split face has no arrangement"))?
     };
-    for (from, to) in moves {
-        if let Some(g) = next.gradings.iter_mut().find(|g| g.0 == from) {
-            g.0 = to;
+    // The parts keep their places; a kept id moves the faces' records.
+    let place = |i: usize| new.faces.iter().skip(1).position(|f| (f.label - first.faces[i + 1].label).length() < 1e-9).unwrap_or(i);
+    let holders: Vec<usize> = holders.iter().map(|i| place(*i)).collect();
+    for (from, label, f) in moves {
+        let Some(kept) = new.face_number(from) else { continue };
+        let Some(part) = new.face_at(label, kept) else { continue };
+        if part != kept && old.face_at(new.faces[part as usize - 1].label, 0) == Some(f) {
+            let to = new.face_id(part);
+            if let Some(g) = next.gradings.iter_mut().find(|g| g.0 == from) {
+                g.0 = to;
+            }
         }
     }
     next.split_faces = graded.iter().filter(|i| was[**i].is_some()).map(|i| new.face_ids[i + 1]).collect();
@@ -2969,17 +3023,18 @@ fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices
 
 /// For each face of `old` no parcel covers that the new line splits
 /// (`was`: the face of `old` each part of `new` lies in; `graded`: the
-/// parts no parcel covers): the face id pairs to swap so that the part at
-/// the face's lowest corner (least y, then x; a node where lines meet or
-/// end, not a bend of one line: measured on a loop of one line split
-/// across both ways) keeps the face's id, and the
-/// face id the face's grading moves to: the part holding the face's old
-/// label, the one keeping the id where the label is on the line
-/// (measured: a rectangle split across, along and through its corners).
+/// parts no parcel covers): the faces (index, point) whose id goes with
+/// the part at the face's lowest corner (least y, then x; a node where
+/// lines meet or end, not a bend of one line: measured on a loop of one
+/// line split across both ways) where the arrangement leaves it with
+/// another (see [`build_keeping`]), and the faces whose grading goes to
+/// the part holding the face's old label, the one keeping the id where
+/// the label is on the line (measured: a rectangle split across, along
+/// and through its corners): (id, label, face).
 // ponytail: a lowest corner on the new line itself leaves the id where
 // the arrangement put it.
-fn split_keepers(old: &Arrangement, new: &Arrangement, was: &[Option<i32>], graded: &[usize]) -> (Vec<(i32, i32)>, Vec<(i32, i32)>) {
-    let (mut swaps, mut moves) = (Vec::new(), Vec::new());
+fn split_keepers(old: &Arrangement, new: &Arrangement, was: &[Option<i32>], graded: &[usize]) -> (Vec<(usize, Vector2)>, Vec<(i32, Vector2, i32)>) {
+    let (mut keeps, mut moves) = (Vec::new(), Vec::new());
     let mut faces: Vec<i32> = graded.iter().filter_map(|i| was[*i]).collect();
     faces.sort_unstable();
     faces.dedup();
@@ -2990,7 +3045,7 @@ fn split_keepers(old: &Arrangement, new: &Arrangement, was: &[Option<i32>], grad
             continue;
         }
         let id = old.face_id(f);
-        let Some(corner) = face_nodes(old, f).into_iter().filter(|n| old.outgoing.get(*n as usize - 1).is_some_and(|o| o.len() != 2)).map(|n| at(old, n)).min_by(|p, q| p.y.total_cmp(&q.y).then(p.x.total_cmp(&q.x))) else { continue };
+        let Some(corner) = face_nodes(old, f).into_iter().filter(|n| old.degree.get(*n as usize - 1).is_some_and(|x| *x != 2)).map(|n| at(old, n)).min_by(|p, q| p.y.total_cmp(&q.y).then(p.x.total_cmp(&q.x))) else { continue };
         let holds = |i: usize| face_nodes(new, i as i32 + 2).into_iter().any(|n| (at(new, n) - corner).length() < 1e-9);
         let corner_parts: Vec<usize> = parts.iter().copied().filter(|i| holds(*i)).collect();
         let Some(holder) = parts.iter().copied().find(|i| new.face_ids[i + 1] == id) else { continue };
@@ -2999,19 +3054,11 @@ fn split_keepers(old: &Arrangement, new: &Arrangement, was: &[Option<i32>], grad
             _ => holder,
         };
         if keeper != holder {
-            swaps.push((id, new.face_ids[keeper + 1]));
+            keeps.push((f as usize - 1, corner));
         }
-        // The ids after the swap: the keeper takes `id`, the holder the
-        // keeper's.
-        let id_of = |i: usize| if i == keeper { id } else if i == holder { new.face_ids[keeper + 1] } else { new.face_ids[i + 1] };
-        let label = old.faces[f as usize - 1].label;
-        if let Some(part) = new.face_at(label, keeper as i32 + 2).map(|n| n as usize - 2) {
-            if parts.contains(&part) && part != keeper {
-                moves.push((id, id_of(part)));
-            }
-        }
+        moves.push((id, old.faces[f as usize - 1].label, f));
     }
-    (swaps, moves)
+    (keeps, moves)
 }
 
 /// For each face of `old` no parcel covers that the new line splits (as
@@ -3064,7 +3111,7 @@ fn split_holders(old: &Arrangement, new: &Arrangement, was: &[Option<i32>], grad
 /// ends at, or the next one round the face the line does not pass
 /// (measured: lines from objects across faces from either side, opened
 /// again and in a session, 0x420 where the part on the right holds it).
-fn entry_end_holders(old: &Arrangement, new: &Arrangement, was: &[Option<i32>], graded: &[usize]) -> Vec<usize> {
+fn entry_end_holders(old: &Arrangement, new: &Arrangement, was: &[Option<i32>], graded: &[usize], read: &[Option<(i32, i32)>]) -> Vec<usize> {
     let mut faces: Vec<i32> = graded.iter().filter_map(|i| was[*i]).collect();
     faces.sort_unstable();
     faces.dedup();
@@ -3075,7 +3122,7 @@ fn entry_end_holders(old: &Arrangement, new: &Arrangement, was: &[Option<i32>], 
             if parts.len() < 2 {
                 return None;
             }
-            let &(node, k) = old.faces.get(f as usize - 1)?.entries.first()?;
+            let (node, k) = read.get(f as usize - 1).copied().flatten().or_else(|| old.faces.get(f as usize - 1)?.entries.first().copied())?;
             let to = *old.outgoing.get(node as usize - 1)?.get(k as usize)?;
             let round = face_cycles(old, f).into_iter().find(|l| l.contains(&(node, to)))?;
             let start = round.iter().position(|h| *h == (node, to))?;
