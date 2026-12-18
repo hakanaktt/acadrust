@@ -258,7 +258,7 @@ fn reflected_rotation_keeps_its_parameter_orientation_and_rejects_broken_caches(
             _ => None,
         })
         .unwrap();
-    let dict = |doc: &acadrust::CadDocument, h, key| match &doc.objects[&h] {
+    let dict = |doc: &CadDocument, h, key| match &doc.objects[&h] {
         ObjectType::Dictionary(d) => d.get(key).unwrap(),
         _ => panic!(),
     };

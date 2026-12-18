@@ -275,7 +275,7 @@ mod tests {
     #[test]
     fn rotate3d_preserves_mtext_direction_out_of_xy_plane() {
         let mut mtext = MText::with_value("tilted", Vector3::ZERO);
-        mtext.rotation = std::f64::consts::FRAC_PI_2;
+        mtext.rotation = FRAC_PI_2;
         let mut entity = EntityType::MText(Box::new(mtext));
         entity.rotate3d(
             RotationAxis::XAxis {

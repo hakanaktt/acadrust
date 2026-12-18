@@ -788,11 +788,11 @@ impl Insert {
 }
 
 impl Entity for Insert {
-    fn common(&self) -> &super::EntityCommon {
+    fn common(&self) -> &EntityCommon {
         &self.common
     }
 
-    fn common_mut(&mut self) -> &mut super::EntityCommon {
+    fn common_mut(&mut self) -> &mut EntityCommon {
         &mut self.common
     }
 
@@ -993,7 +993,7 @@ mod tests {
         let mut insert = Insert::new("TestBlock", Vector3::ZERO);
         insert
             .attributes
-            .push(crate::entities::AttributeEntity::new(
+            .push(AttributeEntity::new(
                 "TAG".into(),
                 "instance value".into(),
             ));

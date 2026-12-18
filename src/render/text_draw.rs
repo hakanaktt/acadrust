@@ -96,7 +96,7 @@ fn push_lines(out: &mut Vec<Vec<Vector2>>, lines: &[TextLine], stops: &[f64], ab
 
 /// The point a label is laid out from. Aligned and fit text (3 and 5) runs
 /// from its insertion point to the alignment point, so it starts at the former.
-fn anchor_of(label: &GlyphLabel) -> Vector3 {
+fn anchor_of(label: &GlyphLabel<'_>) -> Vector3 {
     if label.use_alignment && !matches!(label.horizontal, 3 | 5) {
         label.alignment
     } else {

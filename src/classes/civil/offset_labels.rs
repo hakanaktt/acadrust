@@ -120,7 +120,7 @@ fn of_record(record: &labels::LabelGroupRecord) -> Option<OffsetElevationLabel> 
         }
     }
     let [key] = record.settings.keys.as_slice() else { return None };
-    if key.0 >> 24 != 0x0F || !matches!(key.1, super::alignment::KeyValue::None) {
+    if key.0 >> 24 != 0x0F || !matches!(key.1, KeyValue::None) {
         return None;
     }
     Some(OffsetElevationLabel {

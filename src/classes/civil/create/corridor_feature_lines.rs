@@ -271,7 +271,7 @@ pub fn add_corridor_feature_lines_in_site(
     doc: &mut crate::CadDocument,
     corridor: Handle,
     root: Handle,
-    entries: &[CorridorFeatureLineEntry],
+    entries: &[CorridorFeatureLineEntry<'_>],
     layer: Option<&str>,
 ) -> Result<Vec<(Handle, Handle)>, DxfError> {
     let bad = || invalid("not a feature-style root this crate reads");
@@ -453,7 +453,7 @@ mod tests {
             items.push((name, code, style, edge, carry, site));
         }
         assert_eq!(items.len(), 2, "the capture holds two corridor feature lines");
-        let entries: Vec<CorridorFeatureLineEntry> = items.iter().map(|(name, code, style, edge, carry, site)| CorridorFeatureLineEntry {
+        let entries: Vec<CorridorFeatureLineEntry<'_>> = items.iter().map(|(name, code, style, edge, carry, site)| CorridorFeatureLineEntry {
             name: name.as_str(),
             code: code.as_str(),
             style: *style,
@@ -518,7 +518,7 @@ mod tests {
         let root = Handle::new(0x1007);
         let before_root = object(&doc, root).unwrap().feature_style_root().unwrap();
         let before_lines = captured_lines(&doc).len();
-        let entries: Vec<CorridorFeatureLineEntry> = items.iter().take(1).map(|(name, code, style, edge, carry, site)| CorridorFeatureLineEntry {
+        let entries: Vec<CorridorFeatureLineEntry<'_>> = items.iter().take(1).map(|(name, code, style, edge, carry, site)| CorridorFeatureLineEntry {
             name: name.as_str(),
             code: code.as_str(),
             style: *style,

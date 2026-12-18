@@ -522,7 +522,7 @@ impl ArchEntityData {
     pub fn surface_less_detail(&self) -> Option<bool> {
         let at = self.less_detail_bit()?;
         let data = self.raw_dwg_data.as_deref()?;
-        Some(bits::Bits::new(data, at, at + 8).bits_value(8)? != 0)
+        Some(Bits::new(data, at, at + 8).bits_value(8)? != 0)
     }
 
     /// Sets the less detail choice in place; `false` when the record has
@@ -551,7 +551,7 @@ impl ArchEntityData {
             return None;
         }
         let (data, start, end) = self.main_stream()?;
-        let mut b = bits::Bits::new(data, start, end);
+        let mut b = Bits::new(data, start, end);
         (b.bit_long()? == 80).then_some(())?;
         b.skip(2)?;
         for want in [0x1554_C73D, 0x087C_1120, 5] {
@@ -606,7 +606,7 @@ impl ArchEntityData {
             }
         }
         let found = if grid {
-            let mut bits = bits::Bits::new(data, tin::definitions_at(data, start, end)?, end);
+            let mut bits = Bits::new(data, tin::definitions_at(data, start, end)?, end);
             Some(grid::definitions(&mut bits)?)
         } else {
             tin::definitions(data, start, end)
@@ -664,7 +664,7 @@ impl ArchEntityData {
         let (data, start, end) = self.main_stream()?;
         let found = match self.civil_kind() {
             Some(CivilKind::TinSurface) => tin::definitions(data, start, end)?,
-            Some(CivilKind::GridSurface) => grid::definitions(&mut bits::Bits::new(data, tin::definitions_at(data, start, end)?, end))?,
+            Some(CivilKind::GridSurface) => grid::definitions(&mut Bits::new(data, tin::definitions_at(data, start, end)?, end))?,
             _ => return None,
         };
         let strings = self.decode().strings;
@@ -1189,7 +1189,7 @@ impl ArchEntityData {
     /// a class tag or header of another form). The corpus's 52 records
     /// (Pipe Networks-3B and -3C) all read.
     pub fn network_part_label(&self) -> Option<NetworkPartLabel> {
-        let kind = net_labels::NetworkLabelKind::of_dxf_name(&self.dxf_name)?;
+        let kind = NetworkLabelKind::of_dxf_name(&self.dxf_name)?;
         let (data, start, end) = self.main_stream()?;
         net_labels::group(kind, data, start, end)
     }
@@ -1604,8 +1604,8 @@ impl ArchEntityData {
     /// entities are not that form: another kind, or a curve the free
     /// forms cannot name (a fixed or floating curve of an
     /// entity-by-entity profile, a floating or free tangent).
-    pub fn profile_vertical_curves(&self) -> Option<Vec<crate::classes::civil::VerticalCurve>> {
-        use crate::classes::civil::{StoredProfileDefinition as D, VerticalCurve};
+    pub fn profile_vertical_curves(&self) -> Option<Vec<VerticalCurve>> {
+        use crate::classes::civil::StoredProfileDefinition as D;
         let stored = self.profile_stored_entities()?;
         // The record lists the tangents first, then a curve per inner PVI
         // that has one (its links name the tangents it joins).
@@ -1735,7 +1735,7 @@ impl ArchEntityData {
     /// [`profile::ProfileViewBandRow`]). `None` outside the record
     /// grammar or where the view's references are not the layout this
     /// crate writes.
-    pub fn profile_view_bands(&self) -> Option<Vec<profile::ProfileViewBandRow>> {
+    pub fn profile_view_bands(&self) -> Option<Vec<ProfileViewBandRow>> {
         if self.civil_kind() != Some(CivilKind::ProfileView) {
             return None;
         }
@@ -1901,7 +1901,7 @@ impl ArchEntityData {
     /// Feature-line site-edge header shared by the regular and auto classes.
     fn site_feature_line_edge(&self) -> Option<(i32, i32)> {
         let (data, start, end) = self.main_stream()?;
-        let mut b = bits::Bits::new(data, start, end);
+        let mut b = Bits::new(data, start, end);
         for _ in 0..6 {
             b.bit_long()?;
         }
@@ -2027,7 +2027,7 @@ impl ArchEntityData {
     /// Whether a parcel's keys hold its address (its last text then).
     pub fn parcel_has_address(&self) -> bool {
         let Some((data, start, end)) = self.main_stream() else { return false };
-        let mut b = bits::Bits::new(data, start, end);
+        let mut b = Bits::new(data, start, end);
         let mut keys = || -> Option<bool> {
             for _ in 0..6 {
                 b.bit_long()?;
@@ -2138,10 +2138,10 @@ impl ArchEntityData {
     ///   same 121 bits the keyed word carries. A record of an older word
     ///   is admitted only with its whole body validated (label echo,
     ///   faces, tail, exact end); anything else reads `None`.
-    fn parcel_fields(&self) -> Option<bits::Bits<'_>> {
+    fn parcel_fields(&self) -> Option<Bits<'_>> {
         let (data, start, end) = self.main_stream()?;
         let at = parcel_fields_offset(data, start, end)?;
-        let mut b = bits::Bits::new(data, start, end);
+        let mut b = Bits::new(data, start, end);
         b.pos = at;
         Some(b)
     }
@@ -2226,7 +2226,7 @@ impl ArchEntityData {
     /// Balance curve of a Civil 3D mass haul line (`AECC_MASSHAULLINE`):
     /// (station, cumulative volume) pairs; place them with the frame of the
     /// mass haul view that shows the line.
-    pub fn mass_haul_points(&self) -> Vec<crate::types::Vector2> {
+    pub fn mass_haul_points(&self) -> Vec<Vector2> {
         if self.dxf_name != "AECC_MASSHAULLINE" {
             return Vec::new();
         }
@@ -2339,7 +2339,7 @@ impl ArchEntityData {
 
     /// A survey figure (`AECC_SVFIGURE`): its name and the name of the
     /// survey site it belongs to.
-    pub fn survey_figure(&self) -> Option<survey::SurveyFigure> {
+    pub fn survey_figure(&self) -> Option<SurveyFigure> {
         if self.dxf_name != "AECC_SVFIGURE" {
             return None;
         }
@@ -2351,7 +2351,7 @@ impl ArchEntityData {
     /// live application's; see [`survey::SurveyFigureGeometry`]) and the
     /// elevation range its bbox solid stores (the live application's
     /// `MinElevation`/`MaxElevation`, bit for bit).
-    pub fn survey_figure_geometry(&self) -> Option<survey::SurveyFigureGeometry> {
+    pub fn survey_figure_geometry(&self) -> Option<SurveyFigureGeometry> {
         if self.dxf_name != "AECC_SVFIGURE" {
             return None;
         }
@@ -2380,7 +2380,7 @@ impl ArchEntityData {
 
     /// A superelevation diagram view (`AECC_SUPERELEVATION_DIAGRAM_VIEW`)
     /// of an alignment: its name and the alignment it shows.
-    pub fn superelevation_view(&self) -> Option<alignment::SuperelevationView> {
+    pub fn superelevation_view(&self) -> Option<SuperelevationView> {
         if self.dxf_name != "AECC_SUPERELEVATION_DIAGRAM_VIEW" {
             return None;
         }
@@ -2399,7 +2399,7 @@ impl ArchEntityData {
 
     /// A view frame (`AECC_VIEWFRAME`) of a plan production run: its name,
     /// its view frame group and the match lines on its sides.
-    pub fn view_frame(&self) -> Option<view_frames::ViewFrame> {
+    pub fn view_frame(&self) -> Option<ViewFrame> {
         if self.dxf_name != "AECC_VIEWFRAME" {
             return None;
         }
@@ -2410,7 +2410,7 @@ impl ArchEntityData {
     /// The frame rectangle a view frame (`AECC_VIEWFRAME`) record keeps in
     /// its graphic-image section: the four corners of the frame rotated to
     /// the alignment; see [`view_frames::ViewFrameGeometry`].
-    pub fn view_frame_geometry(&self) -> Option<view_frames::ViewFrameGeometry> {
+    pub fn view_frame_geometry(&self) -> Option<ViewFrameGeometry> {
         if self.dxf_name != "AECC_VIEWFRAME" {
             return None;
         }
@@ -2421,7 +2421,7 @@ impl ArchEntityData {
 
     /// The rectangles a sheet (`AECC_SHEET`) record keeps in its
     /// graphic-image section; see [`view_frames::SheetGeometry`].
-    pub fn sheet_geometry(&self) -> Option<view_frames::SheetGeometry> {
+    pub fn sheet_geometry(&self) -> Option<SheetGeometry> {
         if self.dxf_name != "AECC_SHEET" {
             return None;
         }
@@ -2436,7 +2436,7 @@ impl ArchEntityData {
     /// [`view_frames::SectionSheetFrame`]. Reads both known sheet forms:
     /// the one-chain closed walk of a section-view run's sheets, and the
     /// two-chain plan-production form [`Self::sheet_geometry`] reads.
-    pub fn section_sheet_frame(&self) -> Option<view_frames::SectionSheetFrame> {
+    pub fn section_sheet_frame(&self) -> Option<SectionSheetFrame> {
         if self.dxf_name != "AECC_SHEET" {
             return None;
         }
@@ -2447,7 +2447,7 @@ impl ArchEntityData {
 
     /// A match line (`AECC_MATCHLINE`) between two view frames: its name,
     /// its view frame group and the frames on its sides.
-    pub fn match_line(&self) -> Option<view_frames::MatchLine> {
+    pub fn match_line(&self) -> Option<MatchLine> {
         if self.dxf_name != "AECC_MATCHLINE" {
             return None;
         }
@@ -2459,7 +2459,7 @@ impl ArchEntityData {
     /// graphic-image section: the closed four-corner walk whose bounds are
     /// the live API's `GeometricExtents`; see
     /// [`view_frames::MatchLineGeometry`].
-    pub fn match_line_geometry(&self) -> Option<view_frames::MatchLineGeometry> {
+    pub fn match_line_geometry(&self) -> Option<MatchLineGeometry> {
         if self.dxf_name != "AECC_MATCHLINE" {
             return None;
         }
@@ -2574,7 +2574,7 @@ impl ArchEntityData {
     /// their points, links and shapes with their codes, points as station,
     /// offset and elevation from the baseline. Empty for an unbuilt record
     /// or one that cannot be read whole.
-    pub fn corridor_sections(&self) -> Vec<corridor::CorridorSection> {
+    pub fn corridor_sections(&self) -> Vec<CorridorSection> {
         if self.civil_kind() != Some(CivilKind::Corridor) {
             return Vec::new();
         }
@@ -2798,7 +2798,7 @@ impl ArchEntityData {
             return None;
         }
         let (data, start, end) = self.main_stream()?;
-        let mut b = bits::Bits::new(data, start, end);
+        let mut b = Bits::new(data, start, end);
         for want in [80, 0, 80, 80, 0] {
             (b.bit_long()? == want).then_some(())?;
         }
@@ -2898,7 +2898,7 @@ impl ArchObject {
 
     /// The words of a site container the writer carries (see
     /// `topology::container_frame`).
-    pub fn container_frame(&self) -> Option<topology::ContainerFrame> {
+    pub fn container_frame(&self) -> Option<ContainerFrame> {
         if !self.dxf_name.eq_ignore_ascii_case("AECC_FEATURE_STYLE") {
             return None;
         }
@@ -3291,7 +3291,7 @@ impl ArchObject {
     /// Id and name (under a text id) of a label style component.
     fn label_component_head(&self) -> Option<(u32, Option<String>)> {
         let (data, start, end) = self.main_stream()?;
-        let mut b = bits::Bits::new(data, start, end);
+        let mut b = Bits::new(data, start, end);
         b.bit_short()?;
         let id = b.bit_long()? as u32;
         Some((id, (id & 0x8000_0000 != 0).then(|| self.decode().strings.first().cloned()).flatten()))
@@ -3352,7 +3352,7 @@ impl ArchObject {
         let (fields, own, text_keys) = self.label_fields(false)?;
         let refs: Vec<u64> = self.typed_handles().into_iter().skip(own).map(|r| r.0).collect();
         let (data, start, end) = self.main_stream()?;
-        let mut b = bits::Bits::new(data, start, end);
+        let mut b = Bits::new(data, start, end);
         b.bit_short()?;
         let id = b.bit_long()? as u32;
         let strings = self.decode().strings;
@@ -3391,7 +3391,7 @@ impl ArchObject {
         let (preceding, keys) = style::style_keys(data, start, end)?;
         let position = keys
             .iter()
-            .filter(|(key, _)| alignment::KeyValue::has_reference(*key))
+            .filter(|(key, _)| KeyValue::has_reference(*key))
             .position(|(key, _)| *key == WATERSHED_LABEL_STYLE_KEY)?;
         let refs = self.typed_handles();
         let (handle, _) = refs.get(preceding + position)?;
@@ -3456,7 +3456,7 @@ impl ArchObject {
 /// [`ArchEntityData::parcel_fields`]): the schema word after the class
 /// header gates the prefix.
 pub(crate) fn parcel_fields_offset(data: &[u8], start: usize, end: usize) -> Option<usize> {
-    let mut b = bits::Bits::new(data, start, end);
+    let mut b = Bits::new(data, start, end);
     match alignment::class_header(&mut b)? {
         alignment::KEYED => {
             for _ in 0..b.bits_value(8)? {
@@ -3503,7 +3503,7 @@ fn parcel_word(word: i32) -> bool {
 /// [`ArchEntityData::parcel_fields`] for the grammar): the label location
 /// twice over, a face list, and the closing word to the record's exact end.
 fn parcel_body_ok(data: &[u8], at: usize, end: usize) -> Option<()> {
-    let mut b = bits::Bits::new(data, at, end);
+    let mut b = Bits::new(data, at, end);
     b.bit_long()?;
     for _ in 0..3 {
         b.bit_double()?.is_finite().then_some(())?;

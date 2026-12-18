@@ -344,7 +344,7 @@ fn edges(data: &[u8], pos: usize, end: usize, nodes: &[(i32, Vector2, f64)]) -> 
 /// An edge's body after its slot tag and id: flags, the vertex run (a
 /// closed edge ends with a copy of its first vertex), the edge's
 /// elevation-point keys and the three closing lists.
-fn edge_body(bits: &mut Bits, nodes: &[(i32, Vector2, f64)]) -> Option<(Vec<TopologyVertex>, i32)> {
+fn edge_body(bits: &mut Bits<'_>, nodes: &[(i32, Vector2, f64)]) -> Option<(Vec<TopologyVertex>, i32)> {
     // Edge flags: bit 1 marks a closed edge (a lot line around a
     // parcel), whose last vertex starts the segment back to the first.
     let edge_flags = bits.bit_long()?;
@@ -553,7 +553,7 @@ fn element_inner(data: &[u8], pos: usize, end: usize) -> Option<(usize, Option<(
         (0..copy.remaining() / 8).map(|_| copy.raw_short_byte()).collect::<Option<_>>()?
     };
     let body_at = bits.pos;
-    let (_, used) = crate::entities::acis::SabReader::read_with_consumed(&body).ok()?;
+    let (_, used) = SabReader::read_with_consumed(&body).ok()?;
     bits.skip(used.checked_mul(8)?)?;
     for want in [3, 0, 0, 1, 0] {
         (bits.bit_long()? == want).then_some(())?;

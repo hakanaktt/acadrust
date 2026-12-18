@@ -124,7 +124,7 @@ fn context(v: &ObjectContextData, u: &mut HandleUsage) -> Result<()> {
                 } => {}
             }
         }
-        ObjectContextKind::HatchScale(h) => super::entities::hatch_context(h, u),
+        ObjectContextKind::HatchScale(h) => entities::hatch_context(h, u),
         ObjectContextKind::HatchView(h) => {
             let HatchViewContext {
                 hatch: _,
@@ -134,7 +134,7 @@ fn context(v: &ObjectContextData, u: &mut HandleUsage) -> Result<()> {
                 evaluate_hatch: _,
             } = h;
             u.protect(h.view);
-            super::entities::hatch_context(&h.hatch, u);
+            entities::hatch_context(&h.hatch, u);
         }
         ObjectContextKind::Opaque
         | ObjectContextKind::MLeader(_)

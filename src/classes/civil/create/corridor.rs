@@ -867,7 +867,7 @@ pub fn set_corridor_region_targets(doc: &mut CadDocument, corridor: Handle, regi
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::classes::civil::{CorridorBoundary, CorridorSurfaceDefinition, RegionTarget, TargetKind};
+    use crate::classes::civil::{CorridorSurfaceDefinition, RegionTarget};
     use crate::io::dwg::{DwgReader, DwgWriter};
     use crate::types::{DxfVersion, Vector2};
 

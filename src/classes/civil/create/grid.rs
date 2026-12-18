@@ -328,7 +328,6 @@ fn write_grid(doc: &mut CadDocument, props: &SurfaceProperties, definitions: &[T
 mod tests {
     use super::super::tree::KEY_SURFACE_STYLES;
     use super::*;
-    use crate::entities::ExtendedEntityData;
     use crate::io::dwg::{DwgReader, DwgWriter};
     use crate::types::DxfVersion;
 

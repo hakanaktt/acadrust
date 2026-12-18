@@ -395,7 +395,7 @@ mod tests {
     use super::*;
     use crate::classes::civil::bits::Bits;
     use crate::classes::civil::{
-        add_alignment, add_pipe, add_pipe_network, add_structure, ensure_civil,
+        add_alignment, add_pipe, add_pipe_network, add_structure,
     };
     use crate::io::dwg::{DwgReader, DwgWriter};
     use crate::types::{DxfVersion, Vector3};
@@ -542,10 +542,10 @@ mod tests {
         let alignment = add_alignment(&mut doc, "AL", &[crate::types::Vector2::new(0.0, 0.0), crate::types::Vector2::new(100.0, 0.0)], None).unwrap();
         super::super::profile::add_profile(&mut doc, alignment, "PF", &[crate::types::Vector2::new(0.0, 100.0), crate::types::Vector2::new(100.0, 100.0)], &[], None).unwrap();
         let view = super::super::profile_view::add_profile_view(&mut doc, alignment, "PV", crate::types::Vector2::new(500.0, 0.0), None).unwrap();
-        let part_common = crate::entities::EntityCommon {
+        let part_common = EntityCommon {
             handle: doc.allocate_handle(),
             owner_handle: doc.header.model_space_block_handle,
-            ..crate::entities::EntityCommon::default()
+            ..EntityCommon::default()
         };
         let drawn = super::super::profile_view::write_drawn_part(&mut doc, part_common, pipe1.value()).unwrap();
         let style = Handle::new(0x1999);

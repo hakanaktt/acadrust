@@ -172,7 +172,7 @@ pub(super) struct Style<'a> {
     pub class_refs: Vec<Ref>,
 }
 
-pub(super) fn style(doc: &mut CadDocument, handle: Handle, owner: Handle, st: Style, layer: u64, class: impl FnOnce(&mut DwgMergedWriter)) -> Result<(), DxfError> {
+pub(super) fn style(doc: &mut CadDocument, handle: Handle, owner: Handle, st: Style<'_>, layer: u64, class: impl FnOnce(&mut DwgMergedWriter)) -> Result<(), DxfError> {
     let count: usize = st.lists.iter().map(Vec::len).sum();
     let table = |s: Shared| -> u64 {
         match s {

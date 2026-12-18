@@ -645,7 +645,6 @@ pub(crate) fn merge(doc: &mut CadDocument) {
 #[cfg(test)]
 mod dwg_tests {
     use super::*;
-    use crate::entities::MText;
     use crate::io::dwg::{DwgReader, DwgWriter};
     use crate::tables::BlockRecord;
     use crate::types::DxfVersion;

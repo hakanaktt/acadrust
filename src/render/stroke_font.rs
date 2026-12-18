@@ -1792,7 +1792,7 @@ mod tests {
     }
 
     fn parse_shp_for_test(text: &str) -> ShapeFont {
-        super::super::shx::ShapeFont::load_bytes(text.as_bytes()).expect("shp")
+        ShapeFont::load_bytes(text.as_bytes()).expect("shp")
     }
 
     #[test]

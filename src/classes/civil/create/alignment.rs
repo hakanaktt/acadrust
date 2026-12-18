@@ -4628,7 +4628,7 @@ mod subrow_update {
     /// The update-writer refusals, in-tree.
     #[test]
     fn refusals() {
-        let mut doc = super::tests::drawing();
+        let mut doc = tests::drawing();
         let v = [Vector2::new(0.0, 0.0), Vector2::new(600.0, 0.0)];
         let al = add_alignment(&mut doc, "AL1", &v, None).unwrap();
         // A speed row needs a finite station on the alignment and a
@@ -4649,7 +4649,7 @@ mod subrow_update {
     /// back they store (the application's own behaviour, 2026-12-07).
     #[test]
     fn an_equation_inserted_before_recomputes_the_later_backs() {
-        let mut doc = super::tests::drawing();
+        let mut doc = tests::drawing();
         let v = [Vector2::new(0.0, 0.0), Vector2::new(600.0, 0.0)];
         let al = add_alignment(&mut doc, "AL1", &v, None).unwrap();
         add_alignment_station_equation(&mut doc, al, 400.0, 500.0, true).unwrap();
@@ -4671,7 +4671,7 @@ mod subrow_update {
     /// on the record with the row keeps every bit.
     #[test]
     fn a_speed_row_reencodes_with_governed_element_heads() {
-        let mut doc = super::tests::drawing();
+        let mut doc = tests::drawing();
         let v = [Vector2::new(0.0, 0.0), Vector2::new(200.0, 0.0), Vector2::new(300.0, 100.0)];
         let al = add_alignment_with_curves(&mut doc, "AL1", &v, &[VertexCurve::Arc(100.0)], None).unwrap();
         add_alignment_design_speed_row(&mut doc, al, 300.0, 60.0).unwrap();

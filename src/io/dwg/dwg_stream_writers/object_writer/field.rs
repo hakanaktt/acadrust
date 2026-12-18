@@ -3,7 +3,7 @@ use crate::objects::{Field, FieldList};
 
 use super::DwgObjectWriter;
 
-impl<'a> DwgObjectWriter<'a> {
+impl DwgObjectWriter<'_> {
     pub(super) fn write_field_object(&mut self, value: &Field) {
         let type_code = self.class_type_code("FIELD", 500);
         let eed = value

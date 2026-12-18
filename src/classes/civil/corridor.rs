@@ -408,7 +408,7 @@ fn align_built_groups(found: Walked, reader: &mut DwgMergedReader) -> Option<Vec
 /// ```
 ///
 /// Older files write the link count in its one-byte form (`01 00000nnn`).
-fn surface(bits: &mut Bits) -> Option<CorridorSurfaceDefinition> {
+fn surface(bits: &mut Bits<'_>) -> Option<CorridorSurfaceDefinition> {
     bits.bit()?;
     let build = bits.bit()?;
     bits.bit()?;
@@ -437,7 +437,7 @@ fn surface(bits: &mut Bits) -> Option<CorridorSurfaceDefinition> {
 /// ```
 ///
 /// Returns the boundaries of each list.
-fn outlines(bits: &mut Bits) -> Option<Vec<Vec<CorridorBoundary>>> {
+fn outlines(bits: &mut Bits<'_>) -> Option<Vec<Vec<CorridorBoundary>>> {
     let mut lists = Vec::new();
     for _ in 0..bits.bit_long()? {
         let mut list = Vec::new();
@@ -592,7 +592,7 @@ struct RawBody {
 // it, 01 or 11 after it), the bit after the rebuild flag, the 2 bits
 // opening each later built baseline (00, 01, 10 or 11), the low 3 bits of
 // the second RC and the bit after it are skipped by length.
-fn walk(bits: &mut Bits) -> Option<Walked> {
+fn walk(bits: &mut Bits<'_>) -> Option<Walked> {
     let mut w = Walked::default();
     for want in [80, 0, 80, 80, 0] {
         (bits.bit_long()? == want).then_some(())?;
@@ -740,7 +740,7 @@ fn walk(bits: &mut Bits) -> Option<Walked> {
 /// tail begins with B 1, the one-byte BL 2, a bit and an identifier. Its
 /// transition is BL 0, or BL 2 followed by three identifiers separated by
 /// the bit pairs 00 and 10.
-fn built_baseline_tail(bits: &mut Bits, has_next: bool) -> Option<(Vec<(f64, String)>, usize)> {
+fn built_baseline_tail(bits: &mut Bits<'_>, has_next: bool) -> Option<(Vec<(f64, String)>, usize)> {
     let start = bits.pos;
     let mut extra_texts = 0;
     if bits.bit()? && bits.bits_value(2)? == 1 && bits.raw_short_byte()? == 2 {
@@ -772,18 +772,18 @@ fn built_baseline_tail(bits: &mut Bits, has_next: bool) -> Option<(Vec<(f64, Str
 }
 
 /// `BL n, n x BD`: a baseline's added stations (descriptions are texts).
-fn added_stations(bits: &mut Bits) -> Option<Vec<(f64, String)>> {
+fn added_stations(bits: &mut Bits<'_>) -> Option<Vec<(f64, String)>> {
     let n = usize::try_from(bits.bit_long()?).ok().filter(|n| n * 2 <= bits.remaining())?;
     (0..n).map(|_| Some((bits.bit_double()?, String::new()))).collect()
 }
 
 /// `BL 80, BL 80, BL 0x04BE0000`, the head of each nested object.
-fn object(bits: &mut Bits) -> Option<()> {
+fn object(bits: &mut Bits<'_>) -> Option<()> {
     (bits.bit_long()? == 80).then_some(())?;
     object_rest(bits)
 }
 
-fn object_rest(bits: &mut Bits) -> Option<()> {
+fn object_rest(bits: &mut Bits<'_>) -> Option<()> {
     (bits.bit_long()? == 80 && bits.bit_long()? == 0x04BE_0000).then_some(())
 }
 
@@ -795,7 +795,7 @@ fn object_rest(bits: &mut Bits) -> Option<()> {
 /// two objects are references in the handle stream: the subassembly and the
 /// one it hangs from (null for the baseline), and the node's `BL` is the
 /// index of the parent's point it hangs from.
-fn station(bits: &mut Bits, after_first: bool, text_slots: &mut usize, section: &mut RawSection) -> Option<Option<u32>> {
+fn station(bits: &mut Bits<'_>, after_first: bool, text_slots: &mut usize, section: &mut RawSection) -> Option<Option<u32>> {
     if after_first {
         bits.bit()?;
     }
@@ -825,7 +825,7 @@ fn station(bits: &mut Bits, after_first: bool, text_slots: &mut usize, section: 
 /// node's point index returned; after a node `BL 80` opens the group's next
 /// node (the rest of its first object head follows), `BL 0` ends, any other
 /// value up to 79 opens the next group (1, 2 and 3 in the samples).
-fn assembly(bits: &mut Bits) -> Option<Vec<Vec<i32>>> {
+fn assembly(bits: &mut Bits<'_>) -> Option<Vec<Vec<i32>>> {
     let mut groups = Vec::new();
     loop {
         object(bits)?;
@@ -858,7 +858,7 @@ fn node_counts(groups: &[Vec<i32>]) -> Vec<usize> {
 }
 
 /// `BL n` codes, `n` texts: returns their slots.
-fn count_shape_codes(bits: &mut Bits, text_slots: &mut usize) -> Option<Range<usize>> {
+fn count_shape_codes(bits: &mut Bits<'_>, text_slots: &mut usize) -> Option<Range<usize>> {
     let codes = usize::try_from(bits.bit_long()?).ok()?;
     let from = *text_slots;
     *text_slots = text_slots.checked_add(codes)?;
@@ -889,7 +889,7 @@ const WORDS: u32 = 18;
 // ponytail: the word list is read as 18 words and its end; every sample
 // (all versions, 39084 lists) has 18. A list ending earlier with -1 is still
 // read.
-fn body(bits: &mut Bits, has_next_body: bool, text_slots: &mut usize, found: &mut RawBody) -> Option<u32> {
+fn body(bits: &mut Bits<'_>, has_next_body: bool, text_slots: &mut usize, found: &mut RawBody) -> Option<u32> {
     *text_slots = text_slots.checked_add(2)?;
     found.refs = 2;
     object(bits)?;
@@ -960,7 +960,7 @@ fn body(bits: &mut Bits, has_next_body: bool, text_slots: &mut usize, found: &mu
 /// Returns, for an item holding objects, their count and whether the
 /// farthest is used. Its texts: the parameter's name twice, two empty
 /// texts and one per object.
-fn target(bits: &mut Bits) -> Option<Option<(usize, bool)>> {
+fn target(bits: &mut Bits<'_>) -> Option<Option<(usize, bool)>> {
     let kind = bits.bit_long()? & 0xDF;
     (bits.bit_long()? == 0).then_some(())?;
     let mut objects = None;
@@ -1230,7 +1230,7 @@ pub(super) fn point_codes(data: &[u8], start: usize, end: usize, strings: &[Stri
 /// along target curves. A target entry's list 5 holds its surface targets,
 /// 8 its offset and 9 its elevation targets.
 // ponytail: the 2-bit run is skipped by length (00 in every sample).
-fn region(bits: &mut Bits, guids: bool, words: Option<u32>, lead: bool, w: &mut Walked, text_slots: &mut usize) -> Option<(u32, CorridorRegion)> {
+fn region(bits: &mut Bits<'_>, guids: bool, words: Option<u32>, lead: bool, w: &mut Walked, text_slots: &mut usize) -> Option<(u32, CorridorRegion)> {
     if lead {
         bits.bit()?;
     }
@@ -1324,7 +1324,7 @@ fn region(bits: &mut Bits, guids: bool, words: Option<u32>, lead: bool, w: &mut 
 /// three lines, 0 to 825, 1175 to 1350 and 1575 to 1625), so a run is
 /// returned as its pieces. A piece of one point is a station the code
 /// appears at alone; it draws no line.
-fn fields_group(bits: &mut Bits) -> Option<Vec<Vec<(f64, Vector3)>>> {
+fn fields_group(bits: &mut Bits<'_>) -> Option<Vec<Vec<(f64, Vector3)>>> {
     let n = bits.bit_long()?;
     let mut pieces = Vec::new();
     for _ in 0..n {

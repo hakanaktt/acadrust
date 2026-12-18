@@ -223,7 +223,7 @@ impl ShxFont {
         Ok(font)
     }
 
-    fn parse_shapes(&mut self, cur: &mut Cursor) -> Result<(), ShxError> {
+    fn parse_shapes(&mut self, cur: &mut Cursor<'_>) -> Result<(), ShxError> {
         let _first = cur.u16()?;
         let _last = cur.u16()?;
         let count = cur.u16()? as usize;
@@ -252,7 +252,7 @@ impl ShxFont {
         Ok(())
     }
 
-    fn parse_unifont(&mut self, cur: &mut Cursor) -> Result<(), ShxError> {
+    fn parse_unifont(&mut self, cur: &mut Cursor<'_>) -> Result<(), ShxError> {
         let count = cur.u32()? as usize;
         if count > MAX_GLYPHS {
             return Err(fail(ShxErrorReason::TooManyGlyphs, cur.pos));
@@ -281,7 +281,7 @@ impl ShxFont {
         Ok(())
     }
 
-    fn parse_bigfont(&mut self, cur: &mut Cursor) -> Result<(), ShxError> {
+    fn parse_bigfont(&mut self, cur: &mut Cursor<'_>) -> Result<(), ShxError> {
         let count = cur.u16()? as usize;
         let ranges = cur.u16()? as usize;
         if count > MAX_GLYPHS {

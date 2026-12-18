@@ -223,7 +223,7 @@ impl SectionSheetFrame {
 /// The plan-production class bodies' shared opening — the parcel
 /// segments' head (upstream PR #591) with the plan-production schema
 /// word (see the [module](self) documentation).
-fn plan_production_head(bits: &mut Bits) -> Option<()> {
+fn plan_production_head(bits: &mut Bits<'_>) -> Option<()> {
     for want in [80, 0, 80, 80, 0] {
         (bits.bit_long()? == want).then_some(())?;
     }

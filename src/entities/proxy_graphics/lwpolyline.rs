@@ -215,7 +215,7 @@ pub(super) fn decode(payload: &[u8]) -> Option<ProxyLwPolyline> {
         None
     };
     let count = usize::try_from(bits.bit_long()?).ok()?;
-    let count_of = |bits: &mut Bits, present: bool| -> Option<usize> {
+    let count_of = |bits: &mut Bits<'_>, present: bool| -> Option<usize> {
         if !present {
             return Some(0);
         }

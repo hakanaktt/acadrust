@@ -578,7 +578,7 @@ struct ExprParser<'a> {
     host: Handle,
 }
 
-impl<'a> ExprParser<'a> {
+impl ExprParser<'_> {
     fn parse_all(&mut self) -> ExprResult {
         let v = self.parse_expr()?;
         self.skip_ws();
@@ -2965,7 +2965,7 @@ impl CadDocument {
                 match named {
                     Some((_, n)) if n.cell_style.content_format.text_height > 0.0 => (
                         n.cell_style.content_format.text_height,
-                        n.cell_style.content_format.cell_alignment as i32,
+                        n.cell_style.content_format.cell_alignment,
                     ),
                     _ => {
                         let rs = [&s.title_row_style, &s.header_row_style, &s.data_row_style][kind];

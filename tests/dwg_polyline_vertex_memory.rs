@@ -6,7 +6,6 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::io::Cursor;
-use std::mem::size_of;
 use std::sync::atomic::{AtomicIsize, Ordering};
 
 use acadrust::entities::{EntityCommon, EntityType, Polyline2D, Polyline3D, Vertex2D};

@@ -250,7 +250,7 @@ pub fn reed_solomon_encode(
         let chunk = if src_start < data.len() {
             &data[src_start..src_end]
         } else {
-            &[] as &[u8]
+            &[]
         };
 
         // RS-encode the sub-stream → 255-byte codeword.

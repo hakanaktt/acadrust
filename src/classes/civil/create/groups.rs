@@ -1136,7 +1136,7 @@ pub fn set_point_group_styles(doc: &mut CadDocument, group: Handle, point_style:
 /// `BL id, BL 0, BL 0` (no override lists or keys), `a` = 0 in its byte
 /// form, 5 + 6 constant bits, `BL serial`, the numbers as `RL`, then two
 /// constant bits, `BD 0`, the extents (min, max) and [`GROUP_TAIL`].
-pub(super) fn write_group(doc: &mut CadDocument, handle: Handle, owner: Handle, g: &Group) -> Result<(), DxfError> {
+pub(super) fn write_group(doc: &mut CadDocument, handle: Handle, owner: Handle, g: &Group<'_>) -> Result<(), DxfError> {
     let (min, max) = g.extents.unwrap_or((Vector3::new(1e20, 1e20, 1e20), Vector3::new(-1e20, -1e20, -1e20)));
     let mut strings = match g.name {
         Some(name) => vec![name.to_string(), g.description.to_string(), "AeccImpPG".into()],
@@ -1688,8 +1688,8 @@ fn write_custom_query(doc: &mut CadDocument, handle: Handle, outer: Handle, tag:
 /// sentinel records (value type 7, flags 0xff, no comparison code and no
 /// leaf; the record or head before one carries the 0011111 marker —
 /// byte-verified against an application save, 2026-11-29).
-fn read_custom_query(b: &mut Bits, texts: &[String], k: usize) -> Option<QueryExpression> {
-    let header = |b: &mut Bits| -> Option<(Option<PointAttribute>, bool)> {
+fn read_custom_query(b: &mut Bits<'_>, texts: &[String], k: usize) -> Option<QueryExpression> {
+    let header = |b: &mut Bits<'_>| -> Option<(Option<PointAttribute>, bool)> {
         let (value_type, flags) = (b.bits_value(3)?, b.bits_value(8)?);
         let z8 = b.bits_value(8)?;
         let z4 = b.bits_value(4)?;
@@ -1762,7 +1762,7 @@ mod tests {
         let q = PointQuery::RawDescription(vec!["TR*".into()]);
         set_point_group_query(&mut doc, g, "B", Some("d"), &q).unwrap();
         assert_eq!(point_group_query(&doc, g), Some(q));
-        let all = super::super::points::support(&mut doc).unwrap().all_points;
+        let all = support(&mut doc).unwrap().all_points;
         assert_eq!(point_group_query(&doc, all), None);
     }
 
@@ -1800,7 +1800,7 @@ mod tests {
         crate::classes::civil::add_cogo_point(&mut doc, Some(1), Vector3::new(1.0, 2.0, 3.0), None, None, None).unwrap();
         let a = add_point_group(&mut doc, "A", None, &[1]).unwrap();
         let b = add_point_group(&mut doc, "B", Some("second"), &[1]).unwrap();
-        let all = super::super::points::support(&mut doc).unwrap().all_points;
+        let all = support(&mut doc).unwrap().all_points;
         let order = |doc: &CadDocument, h: Handle| match doc.objects.get(&h) {
             Some(crate::objects::ObjectType::Arch(o)) => o.point_group_draw_order(),
             _ => None,
@@ -1889,7 +1889,7 @@ mod tests {
         ];
         let mut doc = CadDocument::new();
         doc.version = crate::types::DxfVersion::AC1032;
-        crate::classes::civil::add_cogo_point(&mut doc, Some(1), crate::types::Vector3::new(0.0, 0.0, 0.0), None, None, None).unwrap();
+        crate::classes::civil::add_cogo_point(&mut doc, Some(1), Vector3::new(0.0, 0.0, 0.0), None, None, None).unwrap();
         for (i, (e, _, _, _)) in cases.iter().enumerate() {
             add_point_group_query(&mut doc, &format!("Q{i}"), None, &PointQuery::Custom(e.clone())).unwrap();
         }

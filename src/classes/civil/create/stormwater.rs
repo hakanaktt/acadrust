@@ -160,7 +160,7 @@ const CHANNEL_BODY_TAIL: &str = "01000000000000000000000000000000000000000000000
 /// writers beside it); the bisection showed they are payload, not gate.
 ///
 /// [`attach_extension_dictionary`]: super::stormwater_context::attach_extension_dictionary
-pub fn add_pond(doc: &mut CadDocument, origin: Vector3, outline: &[Vector3], style: Option<crate::types::Handle>, layer: Option<&str>) -> Result<crate::types::Handle, DxfError> {
+pub fn add_pond(doc: &mut CadDocument, origin: Vector3, outline: &[Vector3], style: Option<Handle>, layer: Option<&str>) -> Result<Handle, DxfError> {
     add_stormwater(
         doc,
         "AECC_POND",
@@ -182,7 +182,7 @@ pub fn add_pond(doc: &mut CadDocument, origin: Vector3, outline: &[Vector3], sty
 /// storage's recorded body is the pond's minus the pond's extra
 /// key-list block, tail included (see [`STORAGE_BODY_TAIL`]); the
 /// host-side construction legs are pending for this family.
-pub fn add_underground_storage(doc: &mut CadDocument, origin: Vector3, outline: &[Vector3], style: Option<crate::types::Handle>, layer: Option<&str>) -> Result<crate::types::Handle, DxfError> {
+pub fn add_underground_storage(doc: &mut CadDocument, origin: Vector3, outline: &[Vector3], style: Option<Handle>, layer: Option<&str>) -> Result<Handle, DxfError> {
     add_stormwater(
         doc,
         "AECC_UNDERGROUNDSTORAGE",
@@ -206,7 +206,7 @@ pub fn add_underground_storage(doc: &mut CadDocument, origin: Vector3, outline: 
 /// The body ends in the channel family's own recorded 150-bit tail
 /// (see [`CHANNEL_BODY_TAIL`]); the host-side construction legs are
 /// pending for this family.
-pub fn add_channel(doc: &mut CadDocument, origin: Vector3, outline: &[Vector3], style: Option<crate::types::Handle>, layer: Option<&str>) -> Result<crate::types::Handle, DxfError> {
+pub fn add_channel(doc: &mut CadDocument, origin: Vector3, outline: &[Vector3], style: Option<Handle>, layer: Option<&str>) -> Result<Handle, DxfError> {
     add_stormwater(
         doc,
         "AECC_CHANNEL",
@@ -234,10 +234,10 @@ fn add_stormwater(
     keys: &[(u32, &[i32])],
     origin: Vector3,
     outline: &[Vector3],
-    style: Option<crate::types::Handle>,
+    style: Option<Handle>,
     layer: Option<&str>,
     tail: &'static str,
-) -> Result<crate::types::Handle, DxfError> {
+) -> Result<Handle, DxfError> {
     if outline.len() < 3
         || outline
             .iter()
@@ -475,7 +475,7 @@ pub struct StormWaterComponentContext {
     /// (`IdentityComponent`, `ConnectionComponent`, ...).
     pub family: String,
     /// The record's handle.
-    pub handle: crate::types::Handle,
+    pub handle: Handle,
     /// The object's name — only the identity component writes one (as the
     /// third of its three texts, after the empty prefix and the version).
     pub name: Option<String>,
@@ -491,14 +491,14 @@ pub struct StormWaterComponentContext {
 pub struct StormWaterModelContext {
     /// The extension dictionary (recorded at the handle after the entity's
     /// own); its owner is the entity, its entries are hard owners.
-    pub extension_dictionary: crate::types::Handle,
+    pub extension_dictionary: Handle,
     /// The `AECC_COMPONENT` and `AECC_SCHEMA_BASED_OBJECT` records the
     /// dictionary names (a pond's: eight, a storage's: seven, a channel's:
     /// seven). Only the `AECC_COMPONENT` records write name/version texts.
     pub components: Vec<StormWaterComponentContext>,
     /// The drainage connector the dictionary names, when the entity has one
     /// (the recorded pond and storage do, the channel does not).
-    pub connector: Option<crate::types::Handle>,
+    pub connector: Option<Handle>,
 }
 
 /// One class's entry of the drawing-level component-versions table.
@@ -508,7 +508,7 @@ pub struct StormWaterComponentVersions {
     /// The entity class the entry versions (`AeccDbPond`, ...).
     pub class: String,
     /// The `AECC_ENTITY_COMPONENT_VERSIONS` record's handle.
-    pub record: crate::types::Handle,
+    pub record: Handle,
     /// The application-version text the 2027-form record writes between the
     /// two empty strings and the component groups (recorded: `2027.2.0`);
     /// the 2026 form writes nothing there.
@@ -522,7 +522,7 @@ pub struct StormWaterComponentVersions {
 /// The model context around a stormwater control entity: `None` when the
 /// entity is not one of the three families or carries no extension
 /// dictionary (a bare, context-less drawing).
-pub fn stormwater_model_context(doc: &CadDocument, entity: crate::types::Handle) -> Option<StormWaterModelContext> {
+pub fn stormwater_model_context(doc: &CadDocument, entity: Handle) -> Option<StormWaterModelContext> {
     let xdict = match doc.get_entity(entity) {
         Some(EntityType::Extended(x)) => x.common.xdictionary_handle,
         _ => None,
@@ -600,7 +600,7 @@ pub fn stormwater_component_versions(doc: &CadDocument) -> Vec<StormWaterCompone
 /// The drawing-level schema root (the named-objects entry
 /// `AECC_SCHEMA_ROOT`): the schema records the application's stormwater
 /// model data refers to, keyed by schema name. Empty without the entry.
-pub fn stormwater_schema_root(doc: &CadDocument) -> Vec<(String, crate::types::Handle)> {
+pub fn stormwater_schema_root(doc: &CadDocument) -> Vec<(String, Handle)> {
     named_entry(doc, SCHEMA_ROOT_ENTRY)
         .and_then(|h| match doc.objects.get(&h) {
             Some(crate::objects::ObjectType::Dictionary(d)) => Some(d.entries.clone()),
@@ -610,7 +610,7 @@ pub fn stormwater_schema_root(doc: &CadDocument) -> Vec<(String, crate::types::H
 }
 
 /// The named-objects dictionary entry `key`, `None` without one.
-fn named_entry(doc: &CadDocument, key: &str) -> Option<crate::types::Handle> {
+fn named_entry(doc: &CadDocument, key: &str) -> Option<Handle> {
     let d = doc.named_objects_dictionary()?;
     d.get(key)
 }
@@ -643,7 +643,6 @@ fn versions_of(a: &crate::classes::arch::ArchObject) -> (Option<String>, Vec<(St
 mod tests {
     use super::*;
     use crate::classes::civil::create::support::register;
-    use crate::entities::{EntityType, ExtendedEntityData};
     use crate::io::dwg::{DwgReader, DwgWriter};
     use crate::types::DxfVersion;
 
@@ -662,7 +661,7 @@ mod tests {
         ]
     }
 
-    fn arch_of(doc: &CadDocument, handle: crate::types::Handle) -> crate::classes::arch::ArchEntityData {
+    fn arch_of(doc: &CadDocument, handle: Handle) -> crate::classes::arch::ArchEntityData {
         match doc.get_entity(handle) {
             Some(EntityType::Extended(x)) => match &x.data {
                 ExtendedEntityData::Arch(a) => a.clone(),
@@ -856,9 +855,8 @@ mod tests {
 
     // -- the adoption-context readers -------------------------------------
 
-    use crate::classes::civil::create::support::{put_object, put_plain_object, soft_pointer};
+    use crate::classes::civil::create::support::{put_object, put_plain_object};
     use crate::objects::{Dictionary, ObjectType};
-    use crate::types::Handle;
 
     /// Writes one `AECC_COMPONENT` record of the recorded layout: the
     /// version word, the recorded `BD 1.0` word, and the recorded texts.

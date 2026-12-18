@@ -2181,7 +2181,7 @@ pub struct HatchData {
     pub gradient_shift: f64,
     pub gradient_single_color: bool,
     pub gradient_tint: f64,
-    pub gradient_colors: Vec<(f64, crate::types::Color, Option<String>, Option<String>)>,
+    pub gradient_colors: Vec<(f64, Color, Option<String>, Option<String>)>,
     pub gradient_name: String,
     pub elevation: f64,
     pub normal: Vector3,
@@ -2238,7 +2238,7 @@ pub struct ViewportData {
     pub default_lighting_type: u8,
     pub brightness: f64,
     pub contrast: f64,
-    pub ambient_color: crate::types::Color,
+    pub ambient_color: Color,
 }
 
 #[derive(Debug, Clone)]
@@ -2257,7 +2257,7 @@ pub struct Polyline2DData {
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Vertex2DData {
-    pub handle: crate::types::Handle,
+    pub handle: Handle,
     pub flags: u8,
     pub x: f64,
     pub y: f64,
@@ -2280,7 +2280,7 @@ pub struct Polyline3DData {
 #[derive(Debug, Clone)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Vertex3DData {
-    pub handle: crate::types::Handle,
+    pub handle: Handle,
     pub flags: u8,
     pub position: Vector3,
 }
@@ -3041,7 +3041,7 @@ pub fn read_viewport(
             let ambient = reader.read_cm_color();
             (dl, dlt, br, co, ambient)
         } else {
-            (false, 0, 0.0, 0.0, crate::types::Color::from_index(0))
+            (false, 0, 0.0, 0.0, Color::from_index(0))
         };
 
     ViewportData {
@@ -3127,7 +3127,7 @@ pub fn read_vertex2d(reader: &mut DwgMergedReader, version: DwgVersion) -> Verte
     };
     let tangent_dir = reader.read_bit_double();
     Vertex2DData {
-        handle: crate::types::Handle::NULL,
+        handle: Handle::NULL,
         flags,
         x,
         y,
@@ -3159,7 +3159,7 @@ pub fn read_vertex3d(reader: &mut DwgMergedReader) -> Vertex3DData {
     let flags = reader.read_byte();
     let position = reader.read_3bit_double();
     Vertex3DData {
-        handle: crate::types::Handle::NULL,
+        handle: Handle::NULL,
         flags,
         position,
     }
@@ -3178,7 +3178,7 @@ pub fn read_polyface_mesh(reader: &mut DwgMergedReader, version: DwgVersion) -> 
 
 /// Face record data from OBJ_VERTEX_PFACE_FACE (type 14).
 pub struct PfaceFaceData {
-    pub handle: crate::types::Handle,
+    pub handle: Handle,
     pub index1: i16,
     pub index2: i16,
     pub index3: i16,
@@ -3193,7 +3193,7 @@ pub fn read_pface_face(reader: &mut DwgMergedReader) -> PfaceFaceData {
     let index3 = reader.read_bit_short();
     let index4 = reader.read_bit_short();
     PfaceFaceData {
-        handle: crate::types::Handle::NULL,
+        handle: Handle::NULL,
         index1,
         index2,
         index3,
@@ -3610,7 +3610,7 @@ fn read_border(reader: &mut DwgMergedReader) -> CellBorder {
     // Linked/formatted table data always carries the full CMTC payload,
     // including when the object is down-saved into an AC1014/AC1015 file.
     border.color = reader.read_cm_true_color();
-    border.line_weight = crate::types::LineWeight::from_value(reader.read_bit_long() as i16);
+    border.line_weight = LineWeight::from_value(reader.read_bit_long() as i16);
     let line_type = reader.read_handle();
     border.line_type_handle = (line_type != 0).then(|| Handle::from(line_type));
     border.invisible = reader.read_bit_long() != 0;
@@ -4035,7 +4035,7 @@ fn read_table_cell_data(
                 border.color = reader.read_cm_true_color();
             }
             if flags & (0x400 << edge) != 0 {
-                border.line_weight = crate::types::LineWeight::from_value(reader.read_bit_short());
+                border.line_weight = LineWeight::from_value(reader.read_bit_short());
             }
             if flags & (0x4000 << edge) != 0 {
                 border.invisible = reader.read_bit_short() != 0;
@@ -4810,7 +4810,7 @@ pub fn read_multileader(
     // value instead of acquiring unrelated synthetic defaults.
     if !version.r2010_plus() {
         let inherited_path_type = MultiLeaderPathType::from(path_type);
-        let inherited_line_weight = crate::types::LineWeight::from_value(line_weight as i16);
+        let inherited_line_weight = LineWeight::from_value(line_weight as i16);
         let inherited_line_type_handle =
             (line_type_handle != 0).then(|| Handle::from(line_type_handle));
         let inherited_arrowhead_handle =
@@ -4836,7 +4836,7 @@ pub fn read_multileader(
             let is_default = reader.read_bit();
             let handle = reader.read_handle();
             arrowhead_overrides.push(MultiLeaderArrowheadOverride {
-                index: index as i32,
+                index,
                 is_default,
                 arrowhead_handle: (handle != 0).then(|| Handle::from(handle)),
             });
@@ -5387,7 +5387,7 @@ fn read_leader_line(reader: &mut DwgMergedReader, version: DwgVersion) -> Leader
     // BD-zero code, not a 66-bit double, so the annotation context stays the
     // length ACAD's R2018 reader expects (a non-zero default over-runs it →
     // eDwgObjectImproperlyRead).
-    let mut line_weight = crate::types::LineWeight::ByBlock;
+    let mut line_weight = LineWeight::ByBlock;
     let mut arrowhead_size = 0.0;
     let mut arrowhead_handle: Option<Handle> = None;
     let mut override_flags = LeaderLinePropertyOverrideFlags::NONE;
@@ -5406,7 +5406,7 @@ fn read_leader_line(reader: &mut DwgMergedReader, version: DwgVersion) -> Leader
         let lt_handle = reader.read_handle();
         line_type_handle = (lt_handle != 0).then(|| Handle::from(lt_handle));
         let lw = reader.read_bit_long();
-        line_weight = crate::types::LineWeight::from_value(lw as i16);
+        line_weight = LineWeight::from_value(lw as i16);
         arrowhead_size = reader.read_bit_double();
         let ah_handle = reader.read_handle();
         arrowhead_handle = (ah_handle != 0).then(|| Handle::from(ah_handle));
@@ -5774,7 +5774,7 @@ fn read_acis_entity_impl(
                     sab_data,
                     is_binary,
                     version: acis_version,
-                    point: crate::types::Vector3::ZERO,
+                    point: Vector3::ZERO,
                     has_history: false,
                     isolines: 0,
                     wireframe_data_present: false,
@@ -6388,8 +6388,6 @@ fn read_wire(reader: &mut DwgMergedReader, wide_color: bool) -> Wire {
 mod tests {
     use super::*;
     use crate::io::dwg::dwg_stream_writers::merged_writer::DwgMergedWriter;
-    use crate::io::dwg::dwg_version::DwgVersion;
-    use crate::types::DxfVersion;
 
     /// The round-trip data of a network surface as a drawing saved before
     /// AC1027 keeps it: BS u, BS v, RC 0, then the lofted class data (here
@@ -7372,8 +7370,6 @@ mod tests {
 mod wire_transform_tests {
     use super::*;
     use crate::io::dwg::dwg_stream_writers::merged_writer::DwgMergedWriter;
-    use crate::io::dwg::dwg_version::DwgVersion;
-    use crate::types::DxfVersion;
 
     /// A 3DSOLID wire with a transform stores its scale as one BD, as
     /// AutoCAD writes it. Reading three BDs there ate the next wire's bits;

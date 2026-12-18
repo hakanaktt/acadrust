@@ -3,7 +3,7 @@ use crate::io::dwg::dwg_reference_type::DwgReferenceType;
 use crate::objects::*;
 use crate::types::Handle;
 
-impl<'a> DwgObjectWriter<'a> {
+impl DwgObjectWriter<'_> {
     fn write_dynamic_eval_value(&mut self, value: &BlockEvalValue) {
         match value {
             BlockEvalValue::Real(value) => self.writer.write_bit_double(*value),
@@ -728,7 +728,7 @@ impl<'a> DwgObjectWriter<'a> {
                 // The root hard-owns its evaluation graph. Histories from
                 // older releases of this crate name the solid here instead.
                 let reference = match self.document.objects.get(&value.owner) {
-                    Some(crate::objects::ObjectType::DynamicBlock(graph))
+                    Some(ObjectType::DynamicBlock(graph))
                         if matches!(graph.data, DynamicBlockData::EvaluationGraph(_)) =>
                     {
                         DwgReferenceType::HardOwnership
@@ -753,8 +753,7 @@ mod ownership_tests {
     use super::*;
     use crate::io::dwg::dwg_stream_readers::bit_reader::DwgBitReader;
     use crate::{
-        objects::{BlockEvaluationGraph, BlockEvaluationNode},
-        types::{DxfVersion, Handle},
+        types::DxfVersion,
         CadDocument,
     };
 

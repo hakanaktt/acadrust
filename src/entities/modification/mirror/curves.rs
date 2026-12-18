@@ -1,4 +1,3 @@
-use super::super::transform;
 use super::*;
 
 pub(crate) fn mirror_spline(e: &mut Spline, transform: &Transform) {

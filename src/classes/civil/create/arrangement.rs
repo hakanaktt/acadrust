@@ -471,7 +471,7 @@ fn param(a: Vector2, b: Vector2, x: Vector2) -> f64 {
 
 /// Builds the arrangement of `members` in order; a member must not cross
 /// itself or run along another.
-pub(super) fn build(members: &[Input]) -> Result<Arrangement, &'static str> {
+pub(super) fn build(members: &[Input<'_>]) -> Result<Arrangement, &'static str> {
     build_keeping(members, &[], &[])
 }
 
@@ -484,7 +484,7 @@ pub(super) fn build(members: &[Input]) -> Result<Arrangement, &'static str> {
 /// `read`: the faces' entries as the record holds them before the last
 /// member (index, entries as (node index, half-edge index)), which it
 /// splits by in place of those the earlier members' replay gives.
-pub(super) fn build_keeping(members: &[Input], keep: &[(usize, Vector2)], read: &[(usize, Vec<(usize, usize)>)]) -> Result<Arrangement, &'static str> {
+pub(super) fn build_keeping(members: &[Input<'_>], keep: &[(usize, Vector2)], read: &[(usize, Vec<(usize, usize)>)]) -> Result<Arrangement, &'static str> {
     let mut s = State { nodes: Vec::new(), edges: Vec::new(), faces: Vec::new(), next_face: 1 };
     for (mi, m) in members.iter().enumerate() {
         if mi + 1 == members.len() && !read.is_empty() {

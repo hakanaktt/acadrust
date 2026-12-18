@@ -866,7 +866,7 @@ pub fn read_block_visibility_parameter(
         1 => crate::objects::BlockEvalValue::Text(reader.read_variable_text()),
         90 => crate::objects::BlockEvalValue::Long(reader.read_bit_long()),
         91 => {
-            crate::objects::BlockEvalValue::Handle(crate::types::Handle::from(reader.read_handle()))
+            crate::objects::BlockEvalValue::Handle(Handle::from(reader.read_handle()))
         }
         70 => crate::objects::BlockEvalValue::Short(reader.read_bit_short()),
         _ => crate::objects::BlockEvalValue::None,
@@ -908,7 +908,7 @@ pub fn read_block_visibility_parameter(
     let num_blocks = safe_count(reader.read_bit_long(), reader); // BL num_blocks (93)
     for _ in 0..num_blocks {
         p.all_blocks
-            .push(crate::types::Handle::from(reader.read_handle()));
+            .push(Handle::from(reader.read_handle()));
     }
 
     let num_states = safe_count(reader.read_bit_long(), reader); // BL num_states (92)
@@ -920,12 +920,12 @@ pub fn read_block_visibility_parameter(
         let nb = safe_count(reader.read_bit_long(), reader); // BL (94)
         for _ in 0..nb {
             st.visible_blocks
-                .push(crate::types::Handle::from(reader.read_handle()));
+                .push(Handle::from(reader.read_handle()));
         }
         let np = safe_count(reader.read_bit_long(), reader); // BL (95)
         for _ in 0..np {
             st.visible_params
-                .push(crate::types::Handle::from(reader.read_handle()));
+                .push(Handle::from(reader.read_handle()));
         }
         p.states.push(st);
     }
@@ -939,9 +939,9 @@ pub fn read_block_visibility_parameter(
 /// anonymous evaluated block back to its dynamic block definition.
 ///
 /// Layout: BS flag (70), then the block handle from the handle stream.
-pub fn read_block_representation_data(reader: &mut DwgMergedReader) -> crate::types::Handle {
+pub fn read_block_representation_data(reader: &mut DwgMergedReader) -> Handle {
     let _flag = reader.read_bit_short(); // BS (70)
-    crate::types::Handle::from(reader.read_handle()) // H block (3, 340)
+    Handle::from(reader.read_handle()) // H block (3, 340)
 }
 
 /// Decoded leading portion of an `AcDbField`.
@@ -1209,7 +1209,7 @@ pub fn read_mlinestyle(
 pub fn read_multileader_style(
     reader: &mut DwgMergedReader,
     version: DwgVersion,
-    dxf_version: crate::types::DxfVersion,
+    dxf_version: DxfVersion,
 ) -> MultiLeaderStyleData {
     // R2010+: Version (BS, expected 2)
     if version.r2010_plus() {
@@ -1341,7 +1341,7 @@ pub fn read_multileader_style(
     }
 
     let mut unknown_flag_298 = false;
-    if dxf_version >= crate::types::DxfVersion::AC1027 {
+    if dxf_version >= DxfVersion::AC1027 {
         unknown_flag_298 = reader.read_bit();
     }
 
@@ -1928,8 +1928,6 @@ mod tests {
     use super::*;
     use crate::io::dwg::dwg_reference_type::DwgReferenceType;
     use crate::io::dwg::dwg_stream_writers::merged_writer::DwgMergedWriter;
-    use crate::io::dwg::dwg_version::DwgVersion;
-    use crate::types::DxfVersion;
 
     fn make_reader(
         dwg: DwgVersion,

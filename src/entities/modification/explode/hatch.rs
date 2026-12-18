@@ -808,8 +808,8 @@ fn intersect_sampled_spline(p: Vector2, d: Vector2, spline: &SampledSpline, out:
 }
 
 fn bulge_arc(
-    a: crate::types::Vector3,
-    b: crate::types::Vector3,
+    a: Vector3,
+    b: Vector3,
     bulge: f64,
 ) -> (Vector2, f64, f64, f64, bool) {
     let p1 = Vector2::new(a.x, a.y);

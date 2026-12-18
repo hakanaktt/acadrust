@@ -96,7 +96,7 @@ pub(super) fn criteria(data: &[u8], start: usize, end: usize, handles: &[u64]) -
     let mut bits = Bits::new(data, start, end);
     (bits.bit_short()? == 0x04BE).then_some(())?;
     bits.bit_long()?;
-    let list = |bits: &mut Bits| {
+    let list = |bits: &mut Bits<'_>| {
         let n = usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining() / 2)?;
         (0..n).map(|_| bits.bit_long()).collect::<Option<Vec<_>>>()
     };
@@ -286,7 +286,7 @@ pub(super) fn group_record(data: &[u8], start: usize, end: usize, strings: &[Str
     }
 }
 
-fn tree(bits: &mut Bits, strings: &[String], handles: &[u64]) -> Option<GradingGroupTree> {
+fn tree(bits: &mut Bits<'_>, strings: &[String], handles: &[u64]) -> Option<GradingGroupTree> {
     let n = usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining() / 2)?;
     for _ in 0..n {
         (bits.bit_long()? as u32 & 0x8000_0000 != 0).then_some(())?;

@@ -528,7 +528,7 @@ fn write_profile_of(doc: &mut CadDocument, common: EntityCommon, name: &str, par
     // The class keys in write order: the record's stored order (values
     // carried) under an update, [`KEYS`] otherwise. The handle stream
     // names the keys' helpers in the same order.
-    let plan: Vec<(u32, PlanKey)> = match &carry.keys {
+    let plan: Vec<(u32, PlanKey<'_>)> = match &carry.keys {
         Some(pairs) => pairs.iter().map(|(k, v)| (*k, PlanKey::Value(v.clone()))).collect(),
         None => KEYS.iter().map(|(k, v)| (*k, PlanKey::Known(v))).collect(),
     };
@@ -1778,8 +1778,8 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         for (h, (_, (from, to))) in handles.iter().zip(&curves) {
             let pieces = match back.get_entity(*h) {
-                Some(crate::entities::EntityType::Extended(x)) => match &x.data {
-                    crate::entities::ExtendedEntityData::Arch(a) => a.profile_pieces(),
+                Some(EntityType::Extended(x)) => match &x.data {
+                    ExtendedEntityData::Arch(a) => a.profile_pieces(),
                     _ => panic!(),
                 },
                 _ => panic!(),
@@ -2227,8 +2227,8 @@ fn the_captured_surface_profile_chain_section_writes_bit_exact() {
     let arch = doc
         .entities()
         .find_map(|e| match e {
-            crate::entities::EntityType::Extended(x) if x.common.handle.value() == 0xd13 => match &x.data {
-                crate::entities::ExtendedEntityData::Arch(a) => Some(a.clone()),
+            EntityType::Extended(x) if x.common.handle.value() == 0xd13 => match &x.data {
+                ExtendedEntityData::Arch(a) => Some(a.clone()),
                 _ => None,
             },
             _ => None,
@@ -2294,8 +2294,8 @@ fn the_captured_offset_sampled_chain_section_writes_bit_exact() {
     let arch = doc
         .entities()
         .find_map(|e| match e {
-            crate::entities::EntityType::Extended(x) if x.common.handle.value() == 0x1dc1 => match &x.data {
-                crate::entities::ExtendedEntityData::Arch(a) => Some(a.clone()),
+            EntityType::Extended(x) if x.common.handle.value() == 0x1dc1 => match &x.data {
+                ExtendedEntityData::Arch(a) => Some(a.clone()),
                 _ => None,
             },
             _ => None,
@@ -2408,8 +2408,8 @@ fn the_offset_form_is_keyed_on_the_kind_word() {
     let arch = doc
         .entities()
         .find_map(|e| match e {
-            crate::entities::EntityType::Extended(x) if x.common.handle.value() == 0x1dc1 => match &x.data {
-                crate::entities::ExtendedEntityData::Arch(a) => Some(a.clone()),
+            EntityType::Extended(x) if x.common.handle.value() == 0x1dc1 => match &x.data {
+                ExtendedEntityData::Arch(a) => Some(a.clone()),
                 _ => None,
             },
             _ => None,

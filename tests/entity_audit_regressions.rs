@@ -76,7 +76,7 @@ fn shape_file_style_has_no_dxf_name() {
 fn underlay_definitions_keep_reactor_back_references() {
     use acadrust::objects::ObjectType;
     let mut doc = CadDocument::with_version(DxfVersion::AC1021);
-    let mut definition = acadrust::objects::UnderlayDefinition::dwf("test.dwf", "Model");
+    let mut definition = UnderlayDefinition::dwf("test.dwf", "Model");
     definition.handle = doc.allocate_handle();
     definition.owner_handle = doc.header.named_objects_dict_handle;
     let def_handle = definition.handle;
@@ -87,7 +87,7 @@ fn underlay_definitions_keep_reactor_back_references() {
     {
         root.add_entry("UNDERLAY_TEST", def_handle);
     }
-    let mut underlay = Underlay::new(acadrust::entities::underlay::UnderlayType::Dwf);
+    let mut underlay = Underlay::new(UnderlayType::Dwf);
     underlay.definition_handle = def_handle;
     let handle = doc.add_entity(EntityType::Underlay(underlay)).unwrap();
     let loaded = DxfReader::from_reader(Cursor::new(DxfWriter::new(&doc).write_to_vec().unwrap()))
@@ -423,11 +423,11 @@ fn old_dwg_modelers_select_compatible_sat_or_sab() {
                 assert_eq!(record.tokens.len(), 8);
                 assert!(matches!(
                     record.tokens[1],
-                    acadrust::entities::acis::SatToken::Pointer(_)
+                    acis::SatToken::Pointer(_)
                 ));
                 assert!(matches!(
                     record.tokens[3],
-                    acadrust::entities::acis::SatToken::Pointer(_)
+                    acis::SatToken::Pointer(_)
                 ));
             }
         }

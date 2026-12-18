@@ -97,7 +97,7 @@ impl CheckedProxyGraphics {
                 return Err(error);
             }
             let payload = &data[offset + RECORD_HEADER_SIZE..end];
-            let command = super::records::decode(kind, payload).map_err(|reason| {
+            let command = records::decode(kind, payload).map_err(|reason| {
                 error.reason = reason;
                 error.clone()
             })?;
@@ -177,7 +177,7 @@ impl CheckedProxyGraphics {
                 CheckedProxyGraphicRecord::FillOff => (21, Vec::new()),
                 CheckedProxyGraphicRecord::UnicodeText(text) => (36, encode_unicode_text(text)),
                 CheckedProxyGraphicRecord::Command(command) => {
-                    super::records::encode(command).ok_or_else(|| error.clone())?
+                    records::encode(command).ok_or_else(|| error.clone())?
                 }
                 CheckedProxyGraphicRecord::Unknown { record_type, data } => {
                     (*record_type, data.clone())
@@ -228,7 +228,7 @@ impl CheckedProxyGraphics {
 
 fn validate_payload(kind: u32, data: &[u8]) -> Result<(), ProxyGraphicErrorReason> {
     use ProxyGraphicErrorReason as R;
-    if super::records::decode(kind, data)?.is_some() {
+    if records::decode(kind, data)?.is_some() {
         return Ok(());
     }
     match kind {

@@ -19,7 +19,7 @@ use acadrust::{CadDocument, DwgReader};
 use std::path::Path;
 
 /// The corpus drawings, sorted by name.
-fn corpus() -> Vec<(String, acadrust::CadDocument)> {
+fn corpus() -> Vec<(String, CadDocument)> {
     let Some(dir) = std::env::var_os("ACADRUST_CIVIL_TUTORIALS_DIR") else { return Vec::new() };
     let mut files: Vec<String> = std::fs::read_dir(&dir)
         .expect("corpus dir")
@@ -33,7 +33,7 @@ fn corpus() -> Vec<(String, acadrust::CadDocument)> {
     files
         .into_iter()
         .map(|f| {
-            let name = std::path::Path::new(&f).file_name().unwrap().to_string_lossy().to_string();
+            let name = Path::new(&f).file_name().unwrap().to_string_lossy().to_string();
             let doc = DwgReader::from_file(Path::new(&f)).unwrap().read().unwrap();
             (name, doc)
         })
@@ -57,7 +57,7 @@ fn main_stream(a: &ArchObject) -> (Vec<u8>, usize, usize) {
 /// Writes `root` into a fresh drawing and returns the written record.
 fn reencoded(root: &FeatureStyleRoot) -> ArchObject {
     let mut doc = CadDocument::new();
-    doc.version = acadrust::types::DxfVersion::AC1032;
+    doc.version = DxfVersion::AC1032;
     let owner = doc.allocate_handle();
     let handle = doc.allocate_handle();
     write_feature_style_root(&mut doc, handle, owner, root).expect("the root writes");

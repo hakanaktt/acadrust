@@ -5,7 +5,7 @@ use crate::objects::*;
 
 use super::DwgObjectWriter;
 
-impl<'a> DwgObjectWriter<'a> {
+impl DwgObjectWriter<'_> {
     pub(super) fn write_class_object(&mut self, object: &ClassObject) {
         if matches!(&object.data, ClassObjectData::VbaProject(_)) && !self.version.r2000_plus() {
             return;

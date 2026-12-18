@@ -862,7 +862,7 @@ fn exaggeration_of(doc: &CadDocument, style: u64) -> Option<f64> {
     }
     (b.bit_long()? == 0 && b.bit_long()? == 0 && b.bit()?).then_some(())?;
     for _ in 0..b.bits_value(8)? {
-        if let (KEY_EXAGGERATION, crate::classes::civil::alignment::KeyValue::Double(v)) = crate::classes::civil::alignment::read_key(&mut b)? {
+        if let (KEY_EXAGGERATION, KeyValue::Double(v)) = crate::classes::civil::alignment::read_key(&mut b)? {
             return (v.is_finite() && v > 0.0).then_some(v);
         }
     }
@@ -1720,7 +1720,6 @@ pub fn set_profile_view_style(doc: &mut CadDocument, view: Handle, style: Handle
 mod tests {
     use super::*;
     use crate::io::dwg::{DwgReader, DwgWriter};
-    use crate::types::DxfVersion;
 
     fn entity(doc: &CadDocument, h: Handle) -> ArchEntityData {
         arch(doc, h.value()).cloned().unwrap()
@@ -1806,8 +1805,8 @@ mod tests {
         let back = round_trip(&doc, "kinds");
         assert!(entity(&back, view).profile_view_frame().is_some());
         let groups: Vec<String> = back.entities().filter_map(|e| match e {
-            crate::entities::EntityType::Extended(x) => match &x.data {
-                crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name.ends_with("BAND_LABELGROUP") => Some(a.dxf_name.clone()),
+            EntityType::Extended(x) => match &x.data {
+                ExtendedEntityData::Arch(a) if a.dxf_name.ends_with("BAND_LABELGROUP") => Some(a.dxf_name.clone()),
                 _ => None,
             },
             _ => None,
@@ -1834,7 +1833,7 @@ mod tests {
         let view = add_profile_view_with_bands(&mut doc, al, "PV", v(0.0, -100.0), None, &[shown, hidden], None).unwrap();
         let back = round_trip(&doc, "hidden");
         assert!(entity(&back, view).profile_view_frame().is_some());
-        let groups = back.entities().filter(|e| matches!(e, crate::entities::EntityType::Extended(x) if matches!(&x.data, crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name.ends_with("BAND_LABELGROUP")))).count();
+        let groups = back.entities().filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name.ends_with("BAND_LABELGROUP")))).count();
         assert_eq!(groups, 1);
         let mut bad = ProfileViewBand::new(BandKind::ProfileData);
         bad.weeding = -1.0;

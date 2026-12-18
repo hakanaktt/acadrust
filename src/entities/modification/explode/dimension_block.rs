@@ -2,12 +2,7 @@
 //! parts on the dimension's layer in the style's colours, ByBlock where the
 //! style says ByBlock, and the definition points on `Defpoints`.
 
-use super::dimensions::{
-    dimension_scale, dimension_text_value, explode_dimension_measured, TextInk,
-};
 use super::*;
-use crate::tables::DimStyle;
-use crate::types::{Color, LineWeight, Transparency};
 
 /// An arrowhead of a dimension block.
 #[derive(Debug, Clone, PartialEq)]
@@ -20,7 +15,7 @@ pub(crate) enum DimensionArrow {
     Tick(String),
 }
 
-type Built = std::result::Result<Vec<EntityType>, &'static str>;
+type Built = Result<Vec<EntityType>, &'static str>;
 
 /// The entities of `dim`'s block, `style` being its style with the
 /// dimension's overrides applied and `arrows` its first and second arrows.
@@ -340,7 +335,7 @@ struct AngularFrame {
 }
 
 impl AngularFrame {
-    fn of(d: &DimensionAngular2Ln) -> std::result::Result<Self, &'static str> {
+    fn of(d: &DimensionAngular2Ln) -> Result<Self, &'static str> {
         let first = d.second_point - d.first_point;
         let second = d.definition_point - d.angle_vertex;
         let det = cross(first, second);

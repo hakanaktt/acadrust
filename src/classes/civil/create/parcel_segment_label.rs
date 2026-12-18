@@ -374,7 +374,7 @@ struct FaceRun {
 }
 
 impl FaceRun {
-    fn read(r: &mut Bits, bits: usize) -> Option<Self> {
+    fn read(r: &mut Bits<'_>, bits: usize) -> Option<Self> {
         let mut bytes = vec![0u8; bits.div_ceil(8)];
         for i in 0..bits {
             if r.bits(1)? == 1 {
@@ -435,7 +435,7 @@ impl FaceBody {
             return None;
         }
         let suffix = end - r.pos;
-        let bd = |r: &mut Bits| match r.bits(2) {
+        let bd = |r: &mut Bits<'_>| match r.bits(2) {
             Some(0) => r.raw_double(),
             _ => None,
         };
@@ -505,7 +505,7 @@ impl FaceBody {
 /// The qualified record: everything the edit writers need, read back
 /// and proven re-encodable.
 struct QualifiedFaceLabel {
-    common: crate::entities::EntityCommon,
+    common: EntityCommon,
     body: FaceBody,
     form: FaceForm,
     refs: Vec<(u64, u8)>,

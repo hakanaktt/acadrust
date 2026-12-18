@@ -52,7 +52,7 @@ pub(super) fn chosen(doc: &CadDocument, kind: CivilStyleKind, style: Handle) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::classes::civil::{add_alignment, add_alignment_with_style, add_profile, add_profile_with_style, ensure_civil, AlignmentKind};
+    use crate::classes::civil::{add_alignment, add_alignment_with_style, add_profile, add_profile_with_style, AlignmentKind};
     use crate::entities::{EntityType, ExtendedEntityData};
     use crate::types::Vector2;
 

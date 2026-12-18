@@ -180,7 +180,7 @@ const IDENTITIES: &[Identity] = &[
 /// table's choices column) falls back to the column's choices; a
 /// cross-product row's pick is its value, so rows differing only in a
 /// pick the size name does not show stay apart.
-fn agrees(r: &Row, column: &str, value: f64) -> bool {
+fn agrees(r: &Row<'_>, column: &str, value: f64) -> bool {
     match r.value(column) {
         Ok(v) => v.number() == Some(value),
         Err(_) => r.choices(column).is_some_and(|ch| ch.iter().any(|v| v.number() == Some(value))),

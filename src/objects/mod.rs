@@ -971,7 +971,7 @@ mod size_tests {
     /// payloads above a couple of hundred bytes live behind a `Box`.
     #[test]
     fn object_type_stays_small() {
-        let size = std::mem::size_of::<super::ObjectType>();
+        let size = size_of::<super::ObjectType>();
         println!("ObjectType = {size} bytes");
         assert!(size <= 256, "ObjectType grew to {size} bytes");
     }

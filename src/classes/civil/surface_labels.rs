@@ -157,7 +157,7 @@ fn of_record(kind: SurfaceLabelKind, record: &labels::LabelGroupRecord) -> Optio
     }
     // The settings' one reference key: the kind's own.
     let [setting] = record.settings.keys.as_slice() else { return None };
-    if setting.0 != kind.style_key() || !matches!(setting.1, super::alignment::KeyValue::None) {
+    if setting.0 != kind.style_key() || !matches!(setting.1, KeyValue::None) {
         return None;
     }
     Some(SurfaceLabel {

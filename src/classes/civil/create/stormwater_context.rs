@@ -856,7 +856,7 @@ pub fn attach_pond_style_chain(doc: &mut CadDocument, entity: Handle) -> Result<
     }
     let root = super::support::ensure_civil(doc)?;
     let styles = doc.allocate_handle();
-    super::support::put_object(doc, "AECC_TREE_NODE", styles, root, vec![], |w| {
+    put_object(doc, "AECC_TREE_NODE", styles, root, vec![], |w| {
         w.write_bit_long(super::tree::KEY_STYLES);
         w.write_bit_long(0);
         w.write_bit_long(0);
@@ -904,7 +904,7 @@ pub fn attach_pond_style_families(doc: &mut CadDocument, entity: Handle) -> Resu
             continue;
         }
         let handle = doc.allocate_handle();
-        super::support::put_object(doc, "AECC_DISP_REP_POND", handle, dict, vec![], |w| {
+        put_object(doc, "AECC_DISP_REP_POND", handle, dict, vec![], |w| {
             run(w, 82, DISP_REP_POND_BODY);
         }, Body {
             refs: vec![Ref(HardPointer, 0)],
@@ -1502,10 +1502,10 @@ mod tests {
         // The typed stormwater decode still reads the record.
         {
             let entity = match doc.get_entity(pond) {
-                Some(crate::entities::EntityType::Extended(x)) => x.clone(),
+                Some(EntityType::Extended(x)) => x.clone(),
                 _ => panic!("pond entity missing"),
             };
-            if let crate::entities::ExtendedEntityData::Arch(data) = &entity.data {
+            if let ExtendedEntityData::Arch(data) = &entity.data {
                 let sw = data.stormwater().expect("pond decodes");
                 assert_eq!(sw.outlines.len(), 1, "outline sections");
             }

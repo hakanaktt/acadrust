@@ -147,7 +147,6 @@ fn dxf_name(block_name: &str) -> String {
 mod tests {
     use super::*;
     use crate::document::CadDocument;
-    use crate::tables::BlockRecord;
 
     fn block(doc: &mut CadDocument, name: &str) -> Handle {
         let mut record = BlockRecord::new(name);
