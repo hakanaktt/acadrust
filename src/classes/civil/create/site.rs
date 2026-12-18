@@ -949,13 +949,16 @@ fn reopened_entries(arrangement: &mut Arrangement, old: &Arrangement, k: usize, 
                 }
             } else if !split {
                 after()
-            } else if id_keeper && intact.is_none() {
+            } else if id_keeper && (intact.is_none() || parts.iter().all(|p| p.1 == o)) {
                 // A drawn line: the part keeping the face's id takes the
                 // first whole half-edge after the line where the old entry's
-                // is not whole round it, else, as the other parts, the
-                // line's own (measured: rectangles split across, along and
-                // at a corner, a loop of one line split both ways, a face
-                // split beside a group of lines joined to its side).
+                // is not whole round it or the line splits no other face,
+                // else, as the other parts, the line's own (measured:
+                // rectangles split across, along and at a corner, a loop of
+                // one line split both ways and cut at each corner, a face
+                // split beside a group of lines joined to its side, a square's
+                // corner away from its entry cut off; a line on across four
+                // faces, the last kept whole round its entry).
                 after().or_else(|| round.iter().copied().find(|h| on_line(*h)))
             } else {
                 round.iter().copied().find(|h| on_line(*h))
@@ -1160,14 +1163,51 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
             // Where the line closes a region off the outside past its first
             // crossing there, the crossing on the outside splitting the
             // segment of another line starting at the lowest id goes first;
-            // else the lowest in plan, by x then y; but where the line meets
-            // a node on the outside's side on the way, the crossing next to
-            // it (measured: a line through a loose end and four lines, each
-            // way).
+            // else the one whose split segment ends lowest in plan (by x,
+            // then y) on the side of the face part the line makes new;
+            // but where the line meets a node on the outside's side on the
+            // way, the crossing next to it (measured: a line through a loose
+            // end and four lines, each way; lines across a loop of a line
+            // cutting each of its corners off, and across a square cutting
+            // two of its corners off and through two sides, each way).
             let closes = group.iter().find(|x| outer(x.1)).is_some_and(|x| line.get(x.0).is_some_and(|v| (v.faces.0 == 1) != (v.faces.1 == 1)));
-            let lowest = |x: &(usize, usize)| {
+            // A crossing's split segment: the ends it reaches on the side of
+            // the face part the line makes new (the part without the face's
+            // westmost corner) and on the other, and the line it is of; a
+            // segment with the outside on both sides is taken at the
+            // crossing itself.
+            let corner = |x: &(usize, usize)| -> (Vector2, Vector2, usize) {
+                let at_node = |n: i32| arrangement.nodes[n as usize - 1].0;
+                let westmost = |f: i32| arrangement.halves.iter().filter(|h| h.1 == f).map(|h| at_node(h.0 .0)).min_by(|p, q| p.x.total_cmp(&q.x).then(p.y.total_cmp(&q.y)));
+                let bounded = |f: (i32, i32)| if f.0 == 1 { f.1 } else { f.0 };
                 let p = arrangement.nodes[x.1].0;
-                (p.x, p.y)
+                arrangement
+                    .edges
+                    .iter()
+                    .enumerate()
+                    .filter(|(o, _)| *o != k)
+                    .find_map(|(o, e)| {
+                        let at = e.vertices.iter().position(|v| v.node as usize - 1 == x.1)?;
+                        let before = bounded(e.vertices[at.checked_sub(1)?].faces);
+                        let after = bounded(e.vertices.get(at + 1).map(|_| e.vertices[at].faces)?);
+                        if before == after || before == 1 || after == 1 {
+                            return None;
+                        }
+                        let (b, a) = (westmost(before)?, westmost(after)?);
+                        let other = |v: &&super::arrangement::Vertex| !mine.contains(&(v.node as usize - 1));
+                        let ahead = e.vertices[at + 1..].iter().find(other).map(|v| at_node(v.node))?;
+                        let back = e.vertices[..at].iter().rev().find(other).map(|v| at_node(v.node))?;
+                        Some(if a.x.total_cmp(&b.x).then(a.y.total_cmp(&b.y)).is_gt() { (ahead, back, o) } else { (back, ahead, o) })
+                    })
+                    .unwrap_or((p, p, usize::MAX))
+            };
+            let plan = |p: Vector2, q: Vector2| p.x.total_cmp(&q.x).then(p.y.total_cmp(&q.y));
+            // Of two ending at one corner (a corner cut off), the first along
+            // the line where both split one line, else the one whose other
+            // end is lower.
+            let by_corner = |x: &(usize, usize), y: &(usize, usize)| {
+                let (c, d) = (corner(x), corner(y));
+                plan(c.0, d.0).then(if c.2 == d.2 { std::cmp::Ordering::Equal } else { plan(c.1, d.1) })
             };
             let touch = (0..line.len()).find(|j| line[*j].inserted && segment(*j) == s && !mine.contains(&(line[*j].node as usize - 1)) && outer(line[*j].node as usize - 1));
             let first = if let Some(t) = touch {
@@ -1175,7 +1215,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
             } else if closes {
                 group.iter().copied().filter(|x| outer(x.1)).min_by_key(|x| split(x.1))
             } else {
-                group.iter().copied().filter(|x| outer(x.1)).min_by(|x, y| lowest(x).partial_cmp(&lowest(y)).unwrap_or(std::cmp::Ordering::Equal))
+                group.iter().copied().filter(|x| outer(x.1)).min_by(|x, y| by_corner(x, y))
             };
             if outside {
                 if let Some(first) = first {
@@ -2926,8 +2966,18 @@ fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices
             next.face_next = (from, from);
         }
         next.drawn = Some(drawn_numbering(&members, next.outside)?);
-        // The met line's crossings become new nodes (see [`drawn_numbering`]).
-        if let Some((o, _)) = next.drawn.as_ref().and_then(|d| d.met) {
+        // The met line's crossings become new nodes (see [`drawn_numbering`]),
+        // and its point the line starts or ends on takes the line's elevation
+        // there (measured: a line from a line's end at 7 drawn at 0 both
+        // ways, the end and the crossing before it at 0).
+        if let Some((o, at_end)) = next.drawn.as_ref().and_then(|d| d.met) {
+            let k = members.len() - 1;
+            let at = if at_end { members[k].path.len() - 1 } else { 0 };
+            let (p, z) = (members[k].path[at].0, members[k].elevations[at]);
+            let near = |q: Vector2| (q - p).length() <= 1e-9 * (1.0 + p.x.abs().max(p.y.abs()));
+            if let Some(i) = members[o].path.iter().position(|q| near(q.0)) {
+                members[o].elevations[i] = z;
+            }
             let a = arrangement_of(&members, next.outside)?;
             let at: Vec<Vector2> = crossings_on(&a, o).into_iter().map(|i| a.nodes[i].0).collect();
             for m in members.iter_mut() {
@@ -3209,10 +3259,11 @@ fn split_holders(old: &Arrangement, new: &Arrangement, was: &[Option<i32>], grad
             // The face's half-edges run from its entry the other way round
             // from the arrangement's: the last one first; but where the
             // line leaves the entry's half-edge and the one before it
-            // whole, the other part holds it (measured: a rectangle split
-            // across, at a corner and through the entry's half-edge, and
-            // lines from the outside across a face to a group of lines
-            // joined to its side).
+            // whole, the other part holds it where it holds a whole one
+            // (measured: a rectangle split across, at a corner and through
+            // the entry's half-edge, and lines from the outside across a
+            // face to a group of lines joined to its side; a square's corner
+            // away from its entry cut off, each way).
             let part_of = |(p, q): (i32, i32)| {
                 let (p, q) = (at(old, p), at(old, q));
                 new.halves.iter().find(|((x, y), _)| (at(new, *x) - p).length() < 1e-9 && (at(new, *y) - q).length() < 1e-9).map(|h| h.1 as usize - 2)
@@ -3225,8 +3276,9 @@ fn split_holders(old: &Arrangement, new: &Arrangement, was: &[Option<i32>], grad
                 Some(l[(l.iter().position(|h| *h == e)? + l.len() - 1) % l.len()])
             });
             if let (Some(a), Some(b), [p, q]) = (entry.and_then(part_of), before.and_then(part_of), &parts[..]) {
-                if a == b && (a == *p || a == *q) {
-                    return Some(if a == *p { *q } else { *p });
+                let other = if a == *p { *q } else { *p };
+                if a == b && (a == *p || a == *q) && round.iter().any(|h| part_of(*h) == Some(other)) {
+                    return Some(other);
                 }
             }
             round.into_iter().rev().find_map(part_of)
