@@ -710,10 +710,10 @@ mod tests {
     fn the_flip_refuses_by_name() {
         let mut doc = drawing();
         let label = add_label(&mut doc, 0x9005);
-        assert!(matches!(flip_catchment_area_label(&mut doc, label, false), Err(_)));
-        assert!(matches!(flip_catchment_area_label(&mut doc, Handle::new(0xDEAD), true), Err(_)));
+        assert!(matches!(flip_catchment_area_label(&mut doc, label, false), Err(DxfError::Parse(_))));
+        assert!(matches!(flip_catchment_area_label(&mut doc, Handle::new(0xDEAD), true), Err(DxfError::Parse(_))));
         flip_catchment_area_label(&mut doc, label, true).unwrap();
-        assert!(matches!(flip_catchment_area_label(&mut doc, label, true), Err(_)), "a second flip");
+        assert!(matches!(flip_catchment_area_label(&mut doc, label, true), Err(DxfError::Parse(_))), "a second flip");
         // A corrupted record fails the bit-exact qualification.
         let mut doc2 = drawing();
         let label2 = add_label(&mut doc2, 0x9006);
@@ -740,7 +740,7 @@ mod tests {
             },
             _ => panic!("missing"),
         }
-        assert!(matches!(flip_catchment_area_label(&mut doc2, label2, true), Err(_)));
+        assert!(matches!(flip_catchment_area_label(&mut doc2, label2, true), Err(DxfError::Parse(_))));
     }
 
     /// A drag of a created label stores the derived offset triple (the
@@ -790,11 +790,11 @@ mod tests {
     fn the_drag_refuses_by_name() {
         let mut doc = drawing();
         let label = add_label(&mut doc, 0x9008);
-        assert!(matches!(drag_catchment_area_label(&mut doc, Handle::new(0xDEAD), [0.0; 3]), Err(_)));
-        assert!(matches!(drag_catchment_area_label(&mut doc, label, [f64::NAN, 0.0, 0.0]), Err(_)));
+        assert!(matches!(drag_catchment_area_label(&mut doc, Handle::new(0xDEAD), [0.0; 3]), Err(DxfError::Parse(_))));
+        assert!(matches!(drag_catchment_area_label(&mut doc, label, [f64::NAN, 0.0, 0.0]), Err(DxfError::Parse(_))));
         drag_catchment_area_label(&mut doc, label, [10.0, 0.0, 0.0]).unwrap();
         assert!(
-            matches!(drag_catchment_area_label(&mut doc, label, [20.0, 0.0, 0.0]), Err(_)),
+            matches!(drag_catchment_area_label(&mut doc, label, [20.0, 0.0, 0.0]), Err(DxfError::Parse(_))),
             "a second drag"
         );
     }
@@ -878,17 +878,17 @@ mod tests {
         let mut doc = drawing();
         add_style_chain(&mut doc);
         let label = add_label(&mut doc, 0x900A);
-        assert!(matches!(set_catchment_area_label_text_override(&mut doc, label, ""), Err(_)));
-        assert!(matches!(set_catchment_area_label_text_override(&mut doc, Handle::new(0xDEAD), "X"), Err(_)));
+        assert!(matches!(set_catchment_area_label_text_override(&mut doc, label, ""), Err(DxfError::Parse(_))));
+        assert!(matches!(set_catchment_area_label_text_override(&mut doc, Handle::new(0xDEAD), "X"), Err(DxfError::Parse(_))));
         set_catchment_area_label_text_override(&mut doc, label, "AREA-X").unwrap();
         assert!(
-            matches!(set_catchment_area_label_text_override(&mut doc, label, "AREA-Y"), Err(_)),
+            matches!(set_catchment_area_label_text_override(&mut doc, label, "AREA-Y"), Err(DxfError::Parse(_))),
             "a second override"
         );
         // A drawing without the style chain: the writer refuses before
         // anything is written.
         let mut doc2 = drawing();
         let label2 = add_label(&mut doc2, 0x900B);
-        assert!(matches!(set_catchment_area_label_text_override(&mut doc2, label2, "AREA-X"), Err(_)));
+        assert!(matches!(set_catchment_area_label_text_override(&mut doc2, label2, "AREA-X"), Err(DxfError::Parse(_))));
     }
 }
