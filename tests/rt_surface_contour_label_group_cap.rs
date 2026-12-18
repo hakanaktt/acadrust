@@ -305,6 +305,35 @@ fn later_group(app: &Record) -> SurfaceContourLabelGroup {
     }
 }
 
+/// The create's inputs for the restyled record: its own labels, settings,
+/// run and style slots, and the self per-label slots (the application's
+/// `0x742D` carries self in both stages).
+fn restyled_group(app: &Record) -> SurfaceContourLabelGroup {
+    let labels = app.record.labels.len();
+    let (flags, start, end, points, minor) = run_of(&app.record);
+    let styles: [Handle; 3] = app.refs[4 + labels..4 + labels + 3]
+        .iter()
+        .map(|&(v, _)| Handle::new(v))
+        .collect::<Vec<_>>()
+        .try_into()
+        .expect("the three style slots");
+    SurfaceContourLabelGroup {
+        surface: Handle::new(SURFACE),
+        labels: app.record.labels.clone(),
+        settings: app.record.settings.clone(),
+        run_flags: flags,
+        run_start: start,
+        run_end: end,
+        run_points: points,
+        minor_labels_visible: minor,
+        styles,
+        label_self_refs: vec![true; labels],
+        bits: 0b010,
+        form_byte: None,
+        layer: LAYER.to_owned(),
+    }
+}
+
 /// The create against the application's own thirty-nine later records —
 /// the `0x742E` sibling (fourteen labels) and the thirty-eight interval
 /// groups `0x742F`..`0x7454` (one label each), every one created in its
@@ -338,4 +367,28 @@ fn create_matches_the_p1_later_records() {
         proven += 1;
     }
     assert_eq!(proven, 39, "the thirty-nine later records proven");
+}
+
+/// The create against the application's own restyled record: `P2`'s
+/// `0x742D` — the first group after the application's restyle (the style
+/// slot `0x25C9`, the minor labels' visibility off) — created from its own
+/// inputs in a fresh copy of `P0` and compared field by field. The restyle
+/// itself is the update writer's work; this is the create serving the
+/// restyled form's inputs.
+#[test]
+fn create_matches_the_p2_restyled_record() {
+    let Some(dir) = std::env::var_os("CTR41_CAP_DIR") else {
+        println!("CTR41_CAP_DIR not set — nothing to prove");
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    let p2 = open(&dir, "P2_contour_2.dwg");
+    let a = arch(&p2, A_HANDLE);
+    assert_eq!(a.record.labels.len(), 14, "A's label count");
+    assert_eq!(a.refs[4 + 14], (0x25C9, 5), "the restyled style slot");
+    let group = restyled_group(&a);
+    let mut doc = open(&dir, "P0_contour_0.dwg");
+    let created = add_surface_contour_label_group(&mut doc, &group).expect("the create");
+    let c = arch(&doc, created.value());
+    assert_created_equals(&a, &c, created, A_HANDLE, "P0 + the crate's create vs P2's 0x742D");
 }
