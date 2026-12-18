@@ -83,6 +83,9 @@ mod plan_prod_label_group_edit;
 mod depth_label_edit;
 mod single_label_edit;
 mod surface_style_edit;
+mod surface_contour_label_group;
+
+pub use surface_contour_label_group::{add_surface_contour_label_group, SurfaceContourLabelGroup};
 
 pub use single_label_edit::{
     add_station_offset_label, add_anchored_station_offset_label, add_alignment_single_label, set_station_offset_label,
