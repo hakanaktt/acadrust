@@ -350,7 +350,7 @@ mod tests {
             "00010000000000000000000000000000000000000000000000000000000000000000010001100000000000000000000000000001001001000110100111100011110001010",
             1, &[139], None, [1, 1, 12],
         );
-        let made = add_grading_minimal(&mut doc, crate::types::Handle::new(0x78), crate::types::Handle::NULL, &skel, [0.0; 3], None);
+        let made = add_grading_minimal(&mut doc, Handle::new(0x78), Handle::NULL, &skel, [0.0; 3], None);
         made.unwrap_err();
     }
 
@@ -402,7 +402,7 @@ mod tests {
     fn pool_head_emission_round_trips_bit_exact() {
         let mut doc = CadDocument::new();
         doc.version = crate::types::DxfVersion::AC1032;
-        super::super::support::ensure_civil(&mut doc).unwrap();
+        ensure_civil(&mut doc).unwrap();
         let anchor = [4233.012378452553, 3646.866181775694, 650.6339697023699];
         let made = add_grading_pool_head(&mut doc, anchor, None).unwrap();
         let path = std::env::temp_dir().join(format!("civil-grading-pool-{}.dwg", std::process::id()));
@@ -439,7 +439,7 @@ mod tests {
     fn pool_writer_inherits_the_null_reference_gate() {
         let mut doc = CadDocument::new();
         doc.version = crate::types::DxfVersion::AC1032;
-        let made = add_grading_minimal(&mut doc, crate::types::Handle::new(0x78), crate::types::Handle::NULL, &GradingSkeleton::pool(), [0.0; 3], None);
+        let made = add_grading_minimal(&mut doc, Handle::new(0x78), Handle::NULL, &GradingSkeleton::pool(), [0.0; 3], None);
         made.unwrap_err();
     }
 
@@ -450,11 +450,11 @@ mod tests {
     fn written_grading_round_trips() {
         let mut doc = CadDocument::new();
         doc.version = crate::types::DxfVersion::AC1032;
-        super::super::support::ensure_civil(&mut doc).unwrap();
+        ensure_civil(&mut doc).unwrap();
         let head_bits = "00010000000000000000000000000000000000000000000000000000000000000000010001100000000000000000000000000001001001000110100111100011110001010";
         let skel = skeleton(head_bits, 1, &[139], None, [1, 1, 12]);
         let anchor = [4233.012378452553, 3646.866181775694, 650.6339697023699];
-        let made = add_grading_minimal(&mut doc, crate::types::Handle::NULL, crate::types::Handle::NULL, &skel, anchor, None).unwrap();
+        let made = add_grading_minimal(&mut doc, Handle::NULL, Handle::NULL, &skel, anchor, None).unwrap();
         let path = std::env::temp_dir().join(format!("civil-grading-min-{}.dwg", std::process::id()));
         crate::io::dwg::DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = crate::io::dwg::DwgReader::from_file(&path).unwrap().read().unwrap();
@@ -503,7 +503,7 @@ mod tests {
                 bs(v, &mut b);
             }
             b.push_str("00");
-            for x in crate::classes::civil::parcel_segments::SCHEMA.to_le_bytes() {
+            for x in SCHEMA.to_le_bytes() {
                 write!(b, "{x:08b}").unwrap();
             }
             for v in [80i16, 0x1540, 0xC1C0u16 as i16] {
@@ -540,7 +540,7 @@ mod tests {
             bs(v, &mut b);
         }
         b.push_str("00");
-        for x in crate::classes::civil::parcel_segments::SCHEMA.to_le_bytes() {
+        for x in SCHEMA.to_le_bytes() {
             write!(b, "{x:08b}").unwrap();
         }
         for v in [80i16, 0x1540, 0xC1C0u16 as i16] {

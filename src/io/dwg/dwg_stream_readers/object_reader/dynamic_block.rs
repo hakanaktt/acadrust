@@ -612,7 +612,7 @@ pub fn read_solid_history_data(
                 guides,
                 parameters: None,
                 path_entity,
-                options: crate::objects::SolidHistoryLoftOptions {
+                options: SolidHistoryLoftOptions {
                     surface_option,
                     start_draft_angle,
                     end_draft_angle,

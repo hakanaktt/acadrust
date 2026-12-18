@@ -277,7 +277,7 @@ impl DwgObjectWriter<'_> {
         owner: Handle,
         reactors: &[Handle],
         xdictionary: &Option<Handle>,
-        owner_form: Option<crate::io::dwg::dwg_reference_type::HandleRefForm>,
+        owner_form: Option<HandleRefForm>,
         body: impl FnOnce(&mut DwgMergedWriter),
     ) -> (Vec<u8>, i64) {
         self.write_common_non_entity_data_owner_formed(

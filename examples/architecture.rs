@@ -285,7 +285,7 @@ fn save(doc: &acadrust::CadDocument, out_dir: &Path, name: &str, wrote: bool) ->
 
 fn dwgs(samples: &Path) -> Result<Vec<PathBuf>> {
     let files = std::fs::read_dir(samples)?
-        .collect::<std::io::Result<Vec<_>>>()?
+        .collect::<io::Result<Vec<_>>>()?
         .into_iter()
         .map(|entry| entry.path())
         .filter(|path| {

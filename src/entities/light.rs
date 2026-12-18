@@ -137,11 +137,11 @@ impl Default for Light {
 }
 
 impl Entity for Light {
-    fn common(&self) -> &super::EntityCommon {
+    fn common(&self) -> &EntityCommon {
         &self.common
     }
 
-    fn common_mut(&mut self) -> &mut super::EntityCommon {
+    fn common_mut(&mut self) -> &mut EntityCommon {
         &mut self.common
     }
 

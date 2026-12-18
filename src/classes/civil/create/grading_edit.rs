@@ -113,7 +113,7 @@ impl CriteriaBody {
     fn parse(data: &[u8], start: usize, end: usize) -> Option<Self> {
         let mut b = Bits::new(data, start, end);
         let head = b.bit_long()?;
-        let list = |b: &mut Bits| {
+        let list = |b: &mut Bits<'_>| {
             let n = usize::try_from(b.bit_long()?).ok().filter(|n| *n <= b.remaining() / 2)?;
             (0..n).map(|_| b.bit_long()).collect::<Option<Vec<_>>>()
         };
@@ -532,9 +532,7 @@ fn is_grading_entity(doc: &CadDocument, value: u64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::classes::civil::ensure_civil;
     use crate::io::dwg::{DwgReader, DwgWriter};
-    use crate::objects::ObjectType;
     use crate::types::DxfVersion;
 
     /// The guarded application-saved captures (gradingpairs' GP_* stages

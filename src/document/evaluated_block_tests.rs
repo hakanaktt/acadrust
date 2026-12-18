@@ -1,6 +1,5 @@
 use super::*;
-use crate::objects::{Dictionary, ObjectType};
-use crate::xdata::XDataValue;
+use crate::objects::Dictionary;
 
 #[test]
 fn copying_evaluated_metadata_keeps_the_source_independent() {
@@ -50,7 +49,6 @@ fn copying_evaluated_metadata_keeps_the_source_independent() {
 
 /// A dynamic block (a definition with an ACAD_ENHANCEDBLOCK evaluation graph).
 fn dynamic_definition(doc: &mut CadDocument) -> Handle {
-    use crate::objects::{BlockEvaluationGraph, DynamicBlockData, DynamicBlockObject};
     let mut record = BlockRecord::new("Dynamic");
     record.handle = doc.allocate_handle();
     let definition = record.handle;

@@ -342,14 +342,14 @@ mod tests {
     use crate::io::dwg::{DwgReader, DwgWriter};
 
     /// The capture drawing under `SECTIONEDIT_CAP_DIR`, opened.
-    fn cap(name: &str) -> Option<crate::CadDocument> {
+    fn cap(name: &str) -> Option<CadDocument> {
         let dir = std::env::var_os("SECTIONEDIT_CAP_DIR").map(std::path::PathBuf::from)?;
-        Some(crate::io::dwg::DwgReader::from_file(dir.join(name)).unwrap().read().unwrap())
+        Some(DwgReader::from_file(dir.join(name)).unwrap().read().unwrap())
     }
 
     /// The handles of `doc`'s groups of one dxf name, with their label
     /// counts.
-    fn groups(doc: &crate::CadDocument, dxf: &str) -> Vec<(Handle, usize)> {
+    fn groups(doc: &CadDocument, dxf: &str) -> Vec<(Handle, usize)> {
         doc.entities()
             .filter_map(|e| match e {
                 EntityType::Extended(x) => match &x.data {
@@ -364,7 +364,7 @@ mod tests {
     }
 
     /// The entity at `handle` re-decoded from the document.
-    fn entity(doc: &crate::CadDocument, h: Handle) -> crate::classes::arch::ArchEntityData {
+    fn entity(doc: &CadDocument, h: Handle) -> crate::classes::arch::ArchEntityData {
         match doc.get_entity(h) {
             Some(EntityType::Extended(x)) => match &x.data {
                 ExtendedEntityData::Arch(a) => a.clone(),
@@ -549,7 +549,7 @@ mod tests {
     #[test]
     fn the_derived_corridor_point_drag_writes_over_the_triples() {
         let Some(dir) = std::env::var_os("SECTIONLABELS_CAP_DIR").map(std::path::PathBuf::from) else { return };
-        let mut doc = crate::io::dwg::DwgReader::from_file(dir.join("L3_section_labels_done2_1.dwg")).unwrap().read().unwrap();
+        let mut doc = DwgReader::from_file(dir.join("L3_section_labels_done2_1.dwg")).unwrap().read().unwrap();
         let corridor = groups(&doc, "AECC_SECTION_CORRIDOR_POINT_LABEL_GROUP").iter().find(|(_, n)| *n == 54).map(|(h, _)| *h).unwrap();
         set_section_label_override(&mut doc, corridor, 3, drag()).unwrap();
         let path = std::env::temp_dir().join(format!("secedit_corridor_drag_{}.dwg", std::process::id()));
@@ -569,15 +569,15 @@ mod tests {
     }
 
     /// The capture drawing under `MINOFFSET_CAP_DIR`, opened.
-    fn ocap(name: &str) -> Option<crate::CadDocument> {
+    fn ocap(name: &str) -> Option<CadDocument> {
         let dir = std::env::var_os("MINOFFSET_CAP_DIR").map(std::path::PathBuf::from)?;
-        Some(crate::io::dwg::DwgReader::from_file(dir.join(name)).unwrap().read().unwrap())
+        Some(DwgReader::from_file(dir.join(name)).unwrap().read().unwrap())
     }
 
     /// The dragged minor offset group of `doc`: the group whose record
     /// stores exactly one label override, with the overridden label's
     /// index and the drag position read from the stored block.
-    fn dragged_minor(doc: &crate::CadDocument) -> (Handle, usize, [f64; 3]) {
+    fn dragged_minor(doc: &CadDocument) -> (Handle, usize, [f64; 3]) {
         groups(doc, "AECC_SECTION_MINOR_OFFSET_LABEL_GROUP")
             .iter()
             .filter_map(|(h, _)| {

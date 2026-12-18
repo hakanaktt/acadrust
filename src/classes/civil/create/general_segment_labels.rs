@@ -799,8 +799,8 @@ fn resolve(segments: &[f64], position: GeneralSegmentPosition) -> Result<(f64, f
 /// The dxf name of the entity at `handle`, when it is an Arch entity.
 fn arch_of(doc: &CadDocument, handle: Handle) -> Option<String> {
     match doc.get_entity(handle) {
-        Some(crate::entities::EntityType::Extended(e)) => match &e.data {
-            crate::entities::ExtendedEntityData::Arch(a) => Some(a.dxf_name.clone()),
+        Some(EntityType::Extended(e)) => match &e.data {
+            ExtendedEntityData::Arch(a) => Some(a.dxf_name.clone()),
             _ => None,
         },
         _ => None,
@@ -815,7 +815,7 @@ fn object(doc: &CadDocument, handle: Handle) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::classes::civil::{add_feature_line, add_feature_line_vertices, add_site, ensure_civil, GeneralSegmentBody, FeatureLineVertex};
+    use crate::classes::civil::{add_feature_line, add_feature_line_vertices, add_site, FeatureLineVertex};
     use crate::io::dwg::{DwgReader, DwgWriter};
     use crate::types::{DxfVersion, Vector3};
 
@@ -1546,7 +1546,7 @@ mod tests {
 #[cfg(test)]
 mod corridor_capture_tests {
     use super::*;
-    use crate::classes::civil::{auto_corridor_feature_line_vertices, GeneralSegmentBody};
+    use crate::classes::civil::auto_corridor_feature_line_vertices;
 
     /// The capture's general label on a corridor feature line: its
     /// figure-attached anchor point is the crate's interpolation over
@@ -1632,6 +1632,6 @@ mod corridor_capture_tests {
         )
         .expect("the corridor feature line target writes");
         assert_ne!(written.value(), h.value(), "the rebuilt record is a new one");
-        assert_eq!(super::tests::class_stream(&doc, written), super::tests::class_stream(&doc, *h), "the rebuilt class body is the captured one, bit for bit");
+        assert_eq!(tests::class_stream(&doc, written), tests::class_stream(&doc, *h), "the rebuilt class body is the captured one, bit for bit");
     }
 }

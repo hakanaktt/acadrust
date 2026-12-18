@@ -110,7 +110,7 @@ pub(super) fn ensure_intersection_label_style(doc: &mut CadDocument) -> Result<u
         return Ok(h);
     }
     super::labels::ensure_label_styles(doc)?;
-    let styles = root_node(doc, super::tree::KEY_STYLES).ok_or_else(|| invalid("drawing has no style tree"))?;
+    let styles = root_node(doc, KEY_STYLES).ok_or_else(|| invalid("drawing has no style tree"))?;
     let tree = read_node(doc, styles).ok_or_else(|| invalid("style tree cannot be read"))?;
     let labels = tree.children.iter().find(|c| c.0 == super::labels::KEY_LABELS).map(|c| Handle::new(c.1)).ok_or_else(|| invalid("drawing has no label styles"))?;
     if read_node(doc, labels).ok_or_else(|| invalid("label node cannot be read"))?.children.iter().any(|c| c.0 == INTERSECTION_LABELS[0]) {
@@ -738,7 +738,7 @@ mod tests {
     use super::*;
     use crate::io::dwg::{DwgReader, DwgWriter};
     use crate::objects::ObjectType;
-    use crate::types::{DxfVersion, Handle};
+    use crate::types::DxfVersion;
 
     /// Handles and owners of a family's records, in object order.
     fn family(doc: &CadDocument, dxf: &str) -> Vec<(Handle, Handle)> {

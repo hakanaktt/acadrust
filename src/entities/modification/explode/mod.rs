@@ -209,7 +209,7 @@ fn dimension_mtext(
     insertion_point: Vector3,
 ) -> EntityType {
     let height = style
-        .map(|style| (style.dimtxt * dimensions::dimension_scale(style)).abs())
+        .map(|style| (style.dimtxt * dimension_scale(style)).abs())
         .filter(|height| height.is_finite() && *height > 0.0)
         .unwrap_or(2.5);
     // ACAD writes the degree and diameter signs as their codes in dimension
@@ -243,7 +243,7 @@ fn dimension_mtext(
                 text.background_fill_flags = 1;
                 text.background_color = style
                     .dimtfillclr_true_color
-                    .unwrap_or_else(|| crate::types::Color::from_index(style.dimtfillclr));
+                    .unwrap_or_else(|| Color::from_index(style.dimtfillclr));
             }
             _ => {}
         }

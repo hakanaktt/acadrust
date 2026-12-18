@@ -45,13 +45,13 @@ pub struct SubassemblyShape {
 
 const MAX_COUNT: i32 = 100_000;
 
-fn count(bits: &mut Bits) -> Option<usize> {
+fn count(bits: &mut Bits<'_>) -> Option<usize> {
     let n = bits.bit_long()?;
     (0..=MAX_COUNT).contains(&n).then_some(n as usize)
 }
 
 /// `BL code count, B, B`; returns the code count.
-fn header(bits: &mut Bits) -> Option<usize> {
+fn header(bits: &mut Bits<'_>) -> Option<usize> {
     let codes = bits.bit_long()?;
     bits.bit()?;
     bits.bit()?;
@@ -59,7 +59,7 @@ fn header(bits: &mut Bits) -> Option<usize> {
 }
 
 /// `BL code count, B, B`; returns the code count and the two flag bits.
-fn header_flags(bits: &mut Bits) -> Option<(usize, bool, bool)> {
+fn header_flags(bits: &mut Bits<'_>) -> Option<(usize, bool, bool)> {
     let codes = bits.bit_long()?;
     let first = bits.bit()?;
     let second = bits.bit()?;
@@ -131,7 +131,7 @@ fn read_at(data: &[u8], pos: usize, end: usize) -> Option<BodyProbe> {
 }
 
 /// `BL n, n x RL index`, every index below `limit`.
-fn indices(bits: &mut Bits, limit: usize) -> Option<Vec<u32>> {
+fn indices(bits: &mut Bits<'_>, limit: usize) -> Option<Vec<u32>> {
     let n = bits.bit_long()?;
     (1..=64).contains(&n).then_some(())?;
     let mut out = Vec::with_capacity(n as usize);
@@ -347,7 +347,7 @@ pub struct AssemblyLayout {
 
 /// An attachment record (`v` is 70 in Civil 3D 2013 drawings, 80 from
 /// 2018). Returns `v`.
-fn attachment_tag(bits: &mut Bits) -> Option<i16> {
+fn attachment_tag(bits: &mut Bits<'_>) -> Option<i16> {
     let v = bits.bit_short()?;
     (matches!(v, 70 | 80) && bits.bit_short()? == v && bits.bit_short()? == 0).then_some(())?;
     // `B 1, BL 240` from 2018; Civil 3D 2013 writes `B 0` and `00`

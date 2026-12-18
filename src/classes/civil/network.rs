@@ -73,7 +73,7 @@ pub struct PartField {
 /// One data field of a part record (see the module docs), read after the
 /// list's `BL 0`: its number (`None` for a flag, integer or text field)
 /// and, for a number, the bit range of its `BD`.
-fn data_field(bits: &mut Bits) -> Option<(Option<f64>, (usize, usize))> {
+fn data_field(bits: &mut Bits<'_>) -> Option<(Option<f64>, (usize, usize))> {
     (bits.bit_long()? == 80 && bits.bit_short()? == 0x04BE).then_some(())?;
     bits.bit_long()?;
     bits.bit_short()?;
@@ -101,7 +101,7 @@ fn data_field(bits: &mut Bits) -> Option<(Option<f64>, (usize, usize))> {
 }
 
 /// `BL n, n x { BL 0, field }`: each field's number and `BD` span.
-fn data_fields_of(bits: &mut Bits) -> Option<Vec<(Option<f64>, (usize, usize))>> {
+fn data_fields_of(bits: &mut Bits<'_>) -> Option<Vec<(Option<f64>, (usize, usize))>> {
     let n = usize::try_from(bits.bit_long()?).ok().filter(|n| n * 60 <= bits.remaining())?;
     (0..n)
         .map(|_| {
@@ -162,7 +162,7 @@ fn data_fields(strings: &[String]) -> Vec<(String, String, String, bool)> {
 
 /// Class header, keys, 3 bits and the GUID a pipe and a structure start
 /// with.
-fn part_head(bits: &mut Bits) -> Option<()> {
+fn part_head(bits: &mut Bits<'_>) -> Option<()> {
     (class_header(bits)? == KEYED).then_some(())?;
     for _ in 0..bits.bits_value(8)? {
         key(bits)?;
@@ -171,7 +171,7 @@ fn part_head(bits: &mut Bits) -> Option<()> {
     bits.skip(128)
 }
 
-fn point(bits: &mut Bits) -> Option<Vector3> {
+fn point(bits: &mut Bits<'_>) -> Option<Vector3> {
     let p = Vector3::new(bits.bit_double()?, bits.bit_double()?, bits.bit_double()?);
     [p.x, p.y, p.z].into_iter().all(f64::is_finite).then_some(p)
 }
@@ -318,7 +318,7 @@ pub(super) fn pressure_pipe(data: &[u8], start: usize, end: usize, handles: &[u6
 /// BL connectors (a pipe has none or two, one per end; a structure one per
 /// connected pipe)
 /// ```
-fn part_record(bits: &mut Bits, count_at: &mut (usize, usize)) -> Option<(Vec<Option<f64>>, i32)> {
+fn part_record(bits: &mut Bits<'_>, count_at: &mut (usize, usize)) -> Option<(Vec<Option<f64>>, i32)> {
     (bits.bit_long()? == 80 && bits.bit_short()? == 0x04BE).then_some(())?;
     (bits.bit_long()? == 80 && bits.bit_long()? == 80).then_some(())?;
     let numbers = data_fields_of(bits)?.into_iter().map(|(number, _)| number).collect();
@@ -424,7 +424,7 @@ pub(crate) fn connector_count(data: &[u8], start: usize, end: usize, structure: 
 /// `2 bits, BL key, BD, 4 bits`. Every key holds a `BD` (type 0x02).
 // ponytail: the 40-bit runs and the bits around each entry's key are read
 // past by their sizes (the same in every sample).
-fn cached_values(bits: &mut Bits) -> Option<()> {
+fn cached_values(bits: &mut Bits<'_>) -> Option<()> {
     bits.bit()?;
     let runs = usize::try_from(bits.bit_long()?).ok().filter(|k| k * 40 <= bits.remaining())?;
     bits.skip(40 * runs)?;
@@ -514,7 +514,7 @@ pub(crate) struct StructureSlots {
 pub(crate) fn structure_slots(data: &[u8], start: usize, end: usize) -> Option<StructureSlots> {
     let mut bits = Bits::new(data, start, end);
     part_head(&mut bits)?;
-    let span = |bits: &mut Bits| {
+    let span = |bits: &mut Bits<'_>| {
         let at = bits.pos;
         let v = bits.bit_double()?;
         v.is_finite().then_some((at, bits.pos))
@@ -561,7 +561,7 @@ pub(crate) fn pipe_slots(data: &[u8], start: usize, end: usize) -> Option<PipeSl
         bits.bit_double()?;
     }
     bits.skip(1)?;
-    let span = |bits: &mut Bits| {
+    let span = |bits: &mut Bits<'_>| {
         let at = bits.pos;
         let v = bits.bit_double()?;
         v.is_finite().then_some((at, bits.pos))

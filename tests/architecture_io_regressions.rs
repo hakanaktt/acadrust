@@ -276,7 +276,7 @@ fn cloned_aec_object_rewrites_its_handle_and_relative_class_references() {
 fn dxf_export_omits_an_arch_entity_without_graphics_and_keeps_the_rest() {
     let (mut doc, wall) = drawing();
     let line = doc
-        .add_entity(acadrust::entities::EntityType::Line(
+        .add_entity(EntityType::Line(
             acadrust::entities::Line::from_points(
                 acadrust::types::Vector3::ZERO,
                 acadrust::types::Vector3::new(10.0, 0.0, 0.0),

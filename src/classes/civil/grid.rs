@@ -198,7 +198,7 @@ impl GridSurface {
 }
 
 /// The definitions of a grid record: the TIN layout, or an empty grid's head.
-pub(super) fn definitions(bits: &mut Bits) -> Option<Definitions> {
+pub(super) fn definitions(bits: &mut Bits<'_>) -> Option<Definitions> {
     let at = bits.pos;
     if let Some(d) = tin::read_definitions(bits) {
         return Some(d);

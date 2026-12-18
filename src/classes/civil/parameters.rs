@@ -57,13 +57,13 @@ pub struct Parameter {
 
 /// The parameter set starting at `bits`, texts from `strings` (advanced past
 /// the ones it uses).
-pub(super) fn read(bits: &mut Bits, strings: &mut std::slice::Iter<String>) -> Option<Vec<Parameter>> {
+pub(super) fn read(bits: &mut Bits<'_>, strings: &mut std::slice::Iter<'_, String>) -> Option<Vec<Parameter>> {
     read_with(bits, &mut || strings.next().cloned())
 }
 
 /// The parameter set at `bits`, texts taken from `text` in order (a corridor
 /// record's texts are not followed, so it passes empty ones).
-pub(super) fn read_with(bits: &mut Bits, text: &mut dyn FnMut() -> Option<String>) -> Option<Vec<Parameter>> {
+pub(super) fn read_with(bits: &mut Bits<'_>, text: &mut dyn FnMut() -> Option<String>) -> Option<Vec<Parameter>> {
     (bits.bit_long()? == 0 && bits.bit_long()? == 0).then_some(())?;
     // ponytail: 6 bits, the same in every sample; name them once a record
     // varies them.
@@ -79,7 +79,7 @@ pub(super) fn read_with(bits: &mut Bits, text: &mut dyn FnMut() -> Option<String
     Some(out)
 }
 
-fn item(bits: &mut Bits, text: &mut dyn FnMut() -> Option<String>, kind: i32) -> Option<Parameter> {
+fn item(bits: &mut Bits<'_>, text: &mut dyn FnMut() -> Option<String>, kind: i32) -> Option<Parameter> {
     (bits.bit_long()? & TYPE == kind).then_some(())?;
     let field = bits.bit_long()?;
     let value = match kind {

@@ -552,7 +552,7 @@ mod tests {
             close: false,
         };
         let common = EntityCommon { handle: Handle::new(handle), ..EntityCommon::default() };
-        super::super::support::put_entity(
+        put_entity(
             doc,
             "AECC_CATCHMENTAREA_LABEL",
             common,

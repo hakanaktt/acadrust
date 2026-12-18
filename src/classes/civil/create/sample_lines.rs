@@ -666,10 +666,10 @@ struct Snapshot {
 
 /// A record's class body bits, references and texts.
 fn snapshot(doc: &CadDocument, handle: Handle) -> Option<Snapshot> {
-    let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(handle) else {
+    let Some(EntityType::Extended(x)) = doc.get_entity(handle) else {
         return None;
     };
-    let crate::entities::ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Arch(a) = &x.data else {
         return None;
     };
     Some(Snapshot { bits: body_bits(a)?, refs: a.typed_handles(), texts: a.decode().strings })
@@ -1296,7 +1296,7 @@ mod tests {
         let g2 = add_sample_line_group(&mut doc, al, "SLG2", None).unwrap();
         let s1 = add_sample_line(&mut doc, g2, "SL1", 30.0, 10.0, 10.0, None).unwrap();
         let s2 = add_sample_line(&mut doc, g2, "SL2", 60.0, 10.0, 10.0, None).unwrap();
-        let sections = crate::classes::civil::add_sections(&mut doc, g2, surface).unwrap();
+        let sections = add_sections(&mut doc, g2, surface).unwrap();
         let before = sections
             .iter()
             .map(|&h| arch(&doc, h).unwrap().raw_dwg_data.clone().unwrap())
@@ -1469,10 +1469,10 @@ mod tests {
             // The groups of the drawing: the application's save form.
             let mut groups = Vec::new();
             for e in doc.entities() {
-                let crate::entities::EntityType::Extended(x) = e else {
+                let EntityType::Extended(x) = e else {
                     continue;
                 };
-                let crate::entities::ExtendedEntityData::Arch(a) = &x.data else {
+                let ExtendedEntityData::Arch(a) = &x.data else {
                     continue;
                 };
                 if a.dxf_name != "AECC_SAMPLE_LINE_GROUP" {
@@ -1513,10 +1513,10 @@ mod tests {
                     .collect()
             };
             for e in doc.entities() {
-                let crate::entities::EntityType::Extended(x) = e else {
+                let EntityType::Extended(x) = e else {
                     continue;
                 };
-                let crate::entities::ExtendedEntityData::Arch(a) = &x.data else {
+                let ExtendedEntityData::Arch(a) = &x.data else {
                     continue;
                 };
                 if a.dxf_name != "AECC_SAMPLE_LINE" {

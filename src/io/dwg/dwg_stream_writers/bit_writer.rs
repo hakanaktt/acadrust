@@ -1308,7 +1308,7 @@ mod tests {
     #[test]
     fn test_handle_small() {
         let mut w = writer();
-        w.write_handle(DwgReferenceType::SoftPointer, 0x42);
+        w.write_handle(SoftPointer, 0x42);
         let bytes = w.into_bytes();
         assert_eq!(bytes, vec![0x41, 0x42]); // header: type=4, count=1
     }
@@ -1721,7 +1721,7 @@ mod tests {
                 SoftPointer,
                 0x0C04,
                 handle,
-                formed(0x4, crate::io::dwg::dwg_stream_writers::bit_writer::handle_byte_count(handle)),
+                formed(0x4, handle_byte_count(handle)),
             );
             assert_eq!(
                 carried.buffer, plain.buffer,

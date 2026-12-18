@@ -228,7 +228,7 @@ pub(crate) fn is_unresolved_xref(record: &crate::tables::BlockRecord) -> bool {
 fn blank_scene(
     doc: &CadDocument,
     options: &CompileOptions,
-    visual: super::visual_style::ResolvedVisualStyle,
+    visual: visual_style::ResolvedVisualStyle,
     sheet: bool,
 ) -> Scene {
     Scene {
@@ -267,7 +267,7 @@ struct Compiler<'a> {
     scene: Scene,
     /// Current visual style. Mirrors `scene.visual_style` so emitters can read
     /// it without cloning the resolved style for every primitive.
-    visual: super::visual_style::ResolvedVisualStyle,
+    visual: visual_style::ResolvedVisualStyle,
     stack: HashSet<String>,
     font_dirs: &'a [std::path::PathBuf],
     font_files: &'a [(String, Vec<u8>)],
@@ -467,7 +467,7 @@ type ModelBounds = HashMap<(Handle, Handle), (Vector3, Vector3)>;
 
 /// Extents measured under one visual style.
 struct MeasuredBounds {
-    visual: super::visual_style::ResolvedVisualStyle,
+    visual: visual_style::ResolvedVisualStyle,
     /// Linetype pattern scale while measuring. The text and shapes of a
     /// complex linetype grow with it.
     pattern_scale: f64,
@@ -603,7 +603,7 @@ impl Compiler<'_> {
         name: &str,
         frame: &Frame,
         transform: &Transform,
-        path: &[crate::types::Handle],
+        path: &[Handle],
     ) {
         let Some(record) = self.doc.block_records.get(name) else {
             return;
@@ -1003,7 +1003,7 @@ impl Compiler<'_> {
         entity: &EntityType,
         frame: &Frame,
         transform: &Transform,
-        path: &[crate::types::Handle],
+        path: &[Handle],
     ) {
         let saved = self.active_transform.clone();
         self.active_transform = transform.clone();
@@ -1054,7 +1054,7 @@ impl Compiler<'_> {
         entity: &EntityType,
         frame: &Frame,
         transform: &Transform,
-        path: &[crate::types::Handle],
+        path: &[Handle],
     ) {
         // An invisible viewport hides its frame only: a drawing view's
         // viewport is invisible and still shows its view.
@@ -1272,7 +1272,7 @@ impl Compiler<'_> {
                     face.invisible_edges.is_third_invisible(),
                     face.invisible_edges.is_fourth_invisible(),
                 ];
-                if self.visual.edges != super::visual_style::EdgeMode::None {
+                if self.visual.edges != visual_style::EdgeMode::None {
                     for index in 0..4 {
                         if hidden[index] {
                             continue;
@@ -1286,7 +1286,7 @@ impl Compiler<'_> {
                         self.emit_dedicated(&points, entity, frame, source.clone());
                     }
                 }
-                if self.visual.faces != super::visual_style::FaceShading::None
+                if self.visual.faces != visual_style::FaceShading::None
                     || self.visual.hidden_removal
                 {
                     let mut ring = corners
@@ -1830,8 +1830,8 @@ impl Compiler<'_> {
         let points = match entity {
             EntityType::LwPolyline(poly) => lwpolyline_points(poly),
             EntityType::Polyline2D(poly) => polyline2d_points(poly),
-            EntityType::Circle(circle) => super::curves::circle_points(circle),
-            EntityType::Ellipse(ellipse) => super::curves::ellipse_points(ellipse),
+            EntityType::Circle(circle) => circle_points(circle),
+            EntityType::Ellipse(ellipse) => ellipse_points(ellipse),
             EntityType::Polyline(poly) => {
                 poly.vertices.iter().map(|vertex| vertex.location).collect()
             }
@@ -2043,7 +2043,7 @@ impl Compiler<'_> {
         insert: &Insert,
         frame: &Frame,
         transform: &Transform,
-        path: &[crate::types::Handle],
+        path: &[Handle],
     ) {
         let insert_doc = self.doc;
         let Some(record) = insert_doc.block_records.get(&insert.block_name) else {
@@ -2097,7 +2097,7 @@ impl Compiler<'_> {
         id: usize,
         frame: &Frame,
         transform: &Transform,
-        path: &[crate::types::Handle],
+        path: &[Handle],
     ) {
         let insert_doc = self.doc;
         let saved = self.enter_doc(id);
@@ -2131,7 +2131,7 @@ impl Compiler<'_> {
         base: &Transform,
         frame: &Frame,
         transform: &Transform,
-        path: &[crate::types::Handle],
+        path: &[Handle],
     ) -> bool {
         let key = record.name.to_ascii_lowercase();
         if self.stack.contains(&key) {
@@ -2627,9 +2627,9 @@ impl Compiler<'_> {
                     continue;
                 };
                 let size = ex::line_arrowhead_size(leader, line);
-                let mut arrow = crate::entities::Insert::new(block.name.clone(), *tip);
+                let mut arrow = Insert::new(block.name.clone(), *tip);
                 arrow.common = ex::leader_common(leader, Some(line));
-                arrow.common.handle = crate::types::Handle::NULL;
+                arrow.common.handle = Handle::NULL;
                 arrow.set_x_scale(size);
                 arrow.set_y_scale(size);
                 arrow.set_z_scale(size);
@@ -2728,7 +2728,7 @@ impl Compiler<'_> {
         entity: &EntityType,
         frame: &Frame,
         transform: &Transform,
-        path: &[crate::types::Handle],
+        path: &[Handle],
         source: EntityRef,
     ) {
         if let EntityType::Dimension(dimension) = entity {
@@ -2821,7 +2821,7 @@ impl Compiler<'_> {
         table: &crate::entities::Table,
         frame: &Frame,
         transform: &Transform,
-        path: &[crate::types::Handle],
+        path: &[Handle],
     ) -> bool {
         let record = table
             .block_record_handle
@@ -2875,7 +2875,7 @@ impl Compiler<'_> {
         dimension: &crate::entities::Dimension,
         frame: &Frame,
         transform: &Transform,
-        path: &[crate::types::Handle],
+        path: &[Handle],
     ) -> bool {
         let base = dimension.base();
         let block_name = &base.block_name;
@@ -3183,7 +3183,7 @@ impl Compiler<'_> {
         }
     }
 
-    fn ordered_handles(&self, record: &crate::tables::BlockRecord) -> Vec<crate::types::Handle> {
+    fn ordered_handles(&self, record: &crate::tables::BlockRecord) -> Vec<Handle> {
         let handles = record.entity_handles.clone();
         if self.doc.header.sort_entities & (4 | 16) == 0 {
             return handles;
@@ -3191,7 +3191,7 @@ impl Compiler<'_> {
         let Some(table) = sort_table(self.doc, record, &self.sort_tables) else {
             return handles;
         };
-        let mut ordered: Vec<(u64, usize, crate::types::Handle)> = handles
+        let mut ordered: Vec<(u64, usize, Handle)> = handles
             .into_iter()
             .enumerate()
             .map(|(index, handle)| {
@@ -3291,7 +3291,7 @@ impl Compiler<'_> {
         if !marks.iter().any(is_complex_mark) {
             return;
         }
-        let length = super::dash::polyline_length(points);
+        let length = polyline_length(points);
         let period: f64 = marks.iter().map(|mark| mark.length.abs()).sum();
         if length <= 1e-9 || period <= 1e-12 {
             return;
@@ -3539,8 +3539,8 @@ impl Compiler<'_> {
         }
         let mut style = resolve_style(self.doc, entity.common(), frame, &self.visual, self.sheet);
         let background = background
-            || self.visual.face_color == super::visual_style::FaceColorMode::Background
-            || (self.visual.faces == super::visual_style::FaceShading::None
+            || self.visual.face_color == visual_style::FaceColorMode::Background
+            || (self.visual.faces == visual_style::FaceShading::None
                 && self.visual.hidden_removal);
         if !background {
             apply_face_color(&mut style.rgb, self.visual.face_color);
@@ -3555,7 +3555,7 @@ impl Compiler<'_> {
             vertex_rgb,
             normals: Vec::new(),
             lighting: if background {
-                super::visual_style::LightingModel::None
+                visual_style::LightingModel::None
             } else {
                 self.visual.lighting
             },
@@ -3588,9 +3588,9 @@ impl Compiler<'_> {
         // Hidden styles draw faces so they can mask edges behind them, even
         // when a custom style leaves the face model off.
         let occluder = self.visual.hidden_removal
-            && self.visual.faces == super::visual_style::FaceShading::None;
+            && self.visual.faces == visual_style::FaceShading::None;
         let draw_faces =
-            !wireframe && (self.visual.faces != super::visual_style::FaceShading::None || occluder);
+            !wireframe && (self.visual.faces != visual_style::FaceShading::None || occluder);
         let analytic_surface = draw_faces
             .then(|| tess.surface.as_ref())
             .flatten()
@@ -3603,7 +3603,7 @@ impl Compiler<'_> {
                     &triangles,
                     transform_normals(transform, &tess.normals),
                 );
-                if lighting == super::visual_style::LightingModel::None
+                if lighting == visual_style::LightingModel::None
                     && self.solid_style == super::SolidStyle::Wireframe
                 {
                     fill.normals.clear();
@@ -3619,7 +3619,7 @@ impl Compiler<'_> {
                 }
             }
         }
-        let draw_edges = wireframe || edges_mode != super::visual_style::EdgeMode::None;
+        let draw_edges = wireframe || edges_mode != visual_style::EdgeMode::None;
         if draw_edges {
             for edge in &tess.edges {
                 if edge.len() >= 2 {
@@ -3643,7 +3643,7 @@ impl Compiler<'_> {
                 );
             }
         }
-        if wireframe || edges_mode == super::visual_style::EdgeMode::Isolines {
+        if wireframe || edges_mode == visual_style::EdgeMode::Isolines {
             for curve in &tess.isoline_curves {
                 let curve = transform_curve(transform, curve.clone());
                 let samples = sample_curve(&curve, 16);
@@ -3801,9 +3801,9 @@ impl Compiler<'_> {
         let lighting = self.visual.lighting;
         let face_opacity = self.visual.face_opacity;
         let occluder = self.visual.hidden_removal
-            && self.visual.faces == super::visual_style::FaceShading::None;
+            && self.visual.faces == visual_style::FaceShading::None;
         let draw_faces = self.solid_style != super::SolidStyle::Wireframe
-            && (self.visual.faces != super::visual_style::FaceShading::None || occluder);
+            && (self.visual.faces != visual_style::FaceShading::None || occluder);
         if draw_faces && !tess.triangles.is_empty() {
             let triangles = world(transform, tess.triangles.clone());
             self.emit_fill(&triangles, entity, frame, source.clone(), occluder);
@@ -3812,7 +3812,7 @@ impl Compiler<'_> {
                     &triangles,
                     transform_normals(transform, &tess.normals),
                 );
-                if lighting == super::visual_style::LightingModel::None
+                if lighting == visual_style::LightingModel::None
                     && self.solid_style == super::SolidStyle::Wireframe
                 {
                     fill.normals.clear();
@@ -3823,7 +3823,7 @@ impl Compiler<'_> {
             }
         }
         let draw_edges = self.solid_style == super::SolidStyle::Wireframe
-            || self.visual.edges != super::visual_style::EdgeMode::None;
+            || self.visual.edges != visual_style::EdgeMode::None;
         if !draw_edges {
             return;
         }
@@ -3878,7 +3878,7 @@ impl Compiler<'_> {
 
     fn draw_camera(
         &mut self,
-        view_handle: crate::types::Handle,
+        view_handle: Handle,
         entity: &EntityType,
         frame: &Frame,
         transform: &Transform,
@@ -4254,7 +4254,6 @@ impl Compiler<'_> {
         source: &EntityRef,
     ) -> bool {
         use crate::objects::ObjectType;
-        use crate::types::Handle;
 
         let decoded = data.decode();
         let Some(placement) = decoded.placement else {
@@ -4545,7 +4544,7 @@ impl Compiler<'_> {
                 {
                     let boundary = world(transform, underlay.world_clip_boundary())
                         .into_iter()
-                        .map(|point| crate::types::Vector2::new(point.x, point.y))
+                        .map(|point| Vector2::new(point.x, point.y))
                         .collect::<Vec<_>>();
                     clip_recent_geometry(
                         &mut self.scene,
@@ -4759,7 +4758,7 @@ impl Compiler<'_> {
                 }
                 for fill in vectors.fills {
                     let ring: Vec<Vector3> = fill.into_iter().map(map).collect();
-                    let triangles = super::curves::fan_triangles(&world(transform, ring));
+                    let triangles = fan_triangles(&world(transform, ring));
                     self.emit_fill(&triangles, entity, frame, source.clone(), false);
                 }
                 let page_frame = [
@@ -4783,7 +4782,7 @@ impl Compiler<'_> {
                 {
                     let boundary = world(transform, underlay.world_clip_boundary())
                         .into_iter()
-                        .map(|point| crate::types::Vector2::new(point.x, point.y))
+                        .map(|point| Vector2::new(point.x, point.y))
                         .collect::<Vec<_>>();
                     clip_recent_geometry(
                         &mut self.scene,
@@ -5032,7 +5031,7 @@ impl Compiler<'_> {
         for fill in picture.fills {
             let ring: Vec<Vector3> = fill.into_iter().map(map).collect();
             self.emit_fill(
-                &super::curves::fan_triangles(&world(transform, ring)),
+                &fan_triangles(&world(transform, ring)),
                 entity,
                 frame,
                 source.clone(),
@@ -5824,20 +5823,20 @@ fn align_normals_to_triangles(triangles: &[Vector3], mut normals: Vec<Vector3>) 
     normals
 }
 
-fn apply_face_color(rgb: &mut [u8; 3], mode: super::visual_style::FaceColorMode) {
+fn apply_face_color(rgb: &mut [u8; 3], mode: visual_style::FaceColorMode) {
     match mode {
-        super::visual_style::FaceColorMode::Object => {}
-        super::visual_style::FaceColorMode::Mono => {
+        visual_style::FaceColorMode::Object => {}
+        visual_style::FaceColorMode::Mono => {
             let gray = (0.299 * rgb[0] as f64 + 0.587 * rgb[1] as f64 + 0.114 * rgb[2] as f64)
                 .round()
                 .clamp(0.0, 255.0) as u8;
             *rgb = [gray, gray, gray];
         }
-        super::visual_style::FaceColorMode::Tint => {
+        visual_style::FaceColorMode::Tint => {
             rgb[0] = ((rgb[0] as f64 * 0.7 + 255.0 * 0.3).round()).clamp(0.0, 255.0) as u8;
             rgb[1] = ((rgb[1] as f64 * 0.75 + 180.0 * 0.25).round()).clamp(0.0, 255.0) as u8;
         }
-        super::visual_style::FaceColorMode::Desaturate => {
+        visual_style::FaceColorMode::Desaturate => {
             let gray = (rgb[0] as u16 + rgb[1] as u16 + rgb[2] as u16) / 3;
             for channel in rgb.iter_mut() {
                 *channel = ((*channel as u16 + gray) / 2) as u8;
@@ -5845,9 +5844,9 @@ fn apply_face_color(rgb: &mut [u8; 3], mode: super::visual_style::FaceColorMode)
         }
         // The actual background is supplied by the GPU at render time; keep
         // the object color here rather than baking an arbitrary background.
-        super::visual_style::FaceColorMode::Background => {}
+        visual_style::FaceColorMode::Background => {}
         // Custom mono color is not exposed on the resolved style yet.
-        super::visual_style::FaceColorMode::Custom => {}
+        visual_style::FaceColorMode::Custom => {}
     }
 }
 
@@ -5913,15 +5912,15 @@ fn clip_triangles(image: &crate::entities::RasterImage) -> (Vec<Vector3>, Vec<[f
         let min = boundary.vertices[0];
         let max = boundary.vertices[1];
         vec![
-            crate::types::Vector2::new(min.x.min(max.x), min.y.min(max.y)),
-            crate::types::Vector2::new(max.x.max(min.x), min.y.min(max.y)),
-            crate::types::Vector2::new(max.x.max(min.x), max.y.max(min.y)),
-            crate::types::Vector2::new(min.x.min(max.x), max.y.max(min.y)),
+            Vector2::new(min.x.min(max.x), min.y.min(max.y)),
+            Vector2::new(max.x.max(min.x), min.y.min(max.y)),
+            Vector2::new(max.x.max(min.x), max.y.max(min.y)),
+            Vector2::new(min.x.min(max.x), max.y.max(min.y)),
         ]
     } else {
         boundary.vertices.clone()
     };
-    let map = |point: crate::types::Vector2| {
+    let map = |point: Vector2| {
         (
             image.insertion_point + image.u_vector * point.x + image.v_vector * point.y,
             [
@@ -5933,10 +5932,10 @@ fn clip_triangles(image: &crate::entities::RasterImage) -> (Vec<Vector3>, Vec<[f
     let inverted = boundary.clip_mode == crate::entities::ClipMode::Inside;
     let outer = if inverted {
         vec![
-            crate::types::Vector2::new(0.0, 0.0),
-            crate::types::Vector2::new(image.size.x, 0.0),
-            crate::types::Vector2::new(image.size.x, image.size.y),
-            crate::types::Vector2::new(0.0, image.size.y),
+            Vector2::new(0.0, 0.0),
+            Vector2::new(image.size.x, 0.0),
+            Vector2::new(image.size.x, image.size.y),
+            Vector2::new(0.0, image.size.y),
         ]
     } else {
         Vec::new()
@@ -5982,7 +5981,7 @@ fn meta_point(bounds: (f64, f64, f64, f64), corners: [Vector3; 4], point: (f64, 
 }
 
 fn underlay_page(
-    doc: &crate::document::CadDocument,
+    doc: &CadDocument,
     underlay: &crate::entities::Underlay,
 ) -> usize {
     let name = doc
@@ -6497,7 +6496,7 @@ fn grid_axis_positions(extent: f64, spacing: f64) -> Vec<f64> {
     positions
 }
 
-fn infinite_reach(doc: &crate::document::CadDocument) -> f64 {
+fn infinite_reach(doc: &CadDocument) -> f64 {
     let min = doc.header.model_space_extents_min;
     let max = doc.header.model_space_extents_max;
     if min.x < max.x && min.y < max.y {
@@ -6523,16 +6522,16 @@ fn wipeout_triangles(wipeout: &crate::entities::Wipeout) -> Vec<Vector3> {
         let min = wipeout.clip_boundary_vertices[0];
         let max = wipeout.clip_boundary_vertices[1];
         [
-            crate::types::Vector2::new(min.x.min(max.x), min.y.min(max.y)),
-            crate::types::Vector2::new(max.x.max(min.x), min.y.min(max.y)),
-            crate::types::Vector2::new(max.x.max(min.x), max.y.max(min.y)),
-            crate::types::Vector2::new(min.x.min(max.x), max.y.max(min.y)),
+            Vector2::new(min.x.min(max.x), min.y.min(max.y)),
+            Vector2::new(max.x.max(min.x), min.y.min(max.y)),
+            Vector2::new(max.x.max(min.x), max.y.max(min.y)),
+            Vector2::new(min.x.min(max.x), max.y.max(min.y)),
         ]
         .to_vec()
     } else {
         wipeout.clip_boundary_vertices.clone()
     };
-    let to_world = |point: crate::types::Vector2| {
+    let to_world = |point: Vector2| {
         wipeout.insertion_point
             + wipeout.u_vector * (point.x + wipeout.size.x * 0.5)
             + wipeout.v_vector * (wipeout.size.y * 0.5 - point.y)
@@ -6585,8 +6584,8 @@ fn extent_is_real(min: Vector3, max: Vector3) -> bool {
         && max.y.is_finite()
 }
 
-fn matrix_from_rows(values: &[f64; 16]) -> crate::types::Matrix4 {
-    let mut matrix = crate::types::Matrix4::zero();
+fn matrix_from_rows(values: &[f64; 16]) -> Matrix4 {
+    let mut matrix = Matrix4::zero();
     for row in 0..4 {
         matrix.m[row].copy_from_slice(&values[row * 4..row * 4 + 4]);
     }
@@ -6748,7 +6747,7 @@ fn clip_polygon_world(
     doc: &CadDocument,
     insert: &Insert,
     parent: &Transform,
-) -> Option<Vec<crate::types::Vector2>> {
+) -> Option<Vec<Vector2>> {
     let filter = spatial_filter(doc, insert)?;
     if !filter.display_enabled {
         return None;
@@ -6761,14 +6760,14 @@ fn clip_polygon_world(
     } else {
         filter.boundary_points.clone()
     };
-    let mut polygon: Vec<crate::types::Vector2> = local
+    let mut polygon: Vec<Vector2> = local
         .into_iter()
         .map(|point| {
             let placed = filter
                 .clip_bound_transform
                 .transform_point(Vector3::new(point.x, point.y, 0.0));
             let world = parent.apply(placed);
-            crate::types::Vector2::new(world.x, world.y)
+            Vector2::new(world.x, world.y)
         })
         .collect();
     if polygon.len() >= 3 {
@@ -6827,7 +6826,7 @@ fn clip_recent_geometry(
     fill_from: usize,
     glyph_from: usize,
     picture_from: usize,
-    polygon: &[crate::types::Vector2],
+    polygon: &[Vector2],
     curve_samples: bool,
 ) {
     let pieces = convex_pieces(polygon);
@@ -6909,8 +6908,8 @@ fn overlaps(a: [f64; 4], b: [f64; 4]) -> bool {
 
 /// Counter-clockwise convex pieces covering a simple polygon (ear clipping).
 /// A convex polygon comes back as it is.
-fn convex_pieces(polygon: &[crate::types::Vector2]) -> Vec<Vec<crate::types::Vector2>> {
-    let cross = |a: crate::types::Vector2, b: crate::types::Vector2, c: crate::types::Vector2| {
+fn convex_pieces(polygon: &[Vector2]) -> Vec<Vec<Vector2>> {
+    let cross = |a: Vector2, b: Vector2, c: Vector2| {
         (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
     };
     let mut ring: Vec<_> = polygon.to_vec();
@@ -6974,7 +6973,7 @@ fn clip_recent_convex(
     fill_from: usize,
     glyph_from: usize,
     picture_from: usize,
-    polygon: &[crate::types::Vector2],
+    polygon: &[Vector2],
     curve_samples: bool,
 ) {
     let fresh = scene
@@ -7131,7 +7130,7 @@ fn clip_patterned_stroke(
     stroke: &Stroke,
     pattern: StrokePattern,
     patterns: &[Vec<f64>],
-    polygon: &[crate::types::Vector2],
+    polygon: &[Vector2],
 ) {
     let period: f64 = patterns
         .get(pattern.pattern as usize)
@@ -7184,7 +7183,7 @@ fn clip_patterned_stroke(
 fn clip_picture_triangle(
     triangle: &[Vector3],
     uv: &[[f32; 2]],
-    polygon: &[crate::types::Vector2],
+    polygon: &[Vector2],
 ) -> Vec<(Vec<Vector3>, Vec<[f32; 2]>)> {
     if triangle.len() != 3 || uv.len() != 3 || polygon.len() < 3 {
         return Vec::new();
@@ -7222,18 +7221,18 @@ fn clip_picture_triangle(
     result
 }
 
-fn clip_inside(point: Vector3, start: crate::types::Vector2, end: crate::types::Vector2) -> bool {
+fn clip_inside(point: Vector3, start: Vector2, end: Vector2) -> bool {
     (end.x - start.x) * (point.y - start.y) - (end.y - start.y) * (point.x - start.x) >= -1e-8
 }
 
 fn clip_picture_intersection(
     start: (Vector3, [f32; 2]),
     end: (Vector3, [f32; 2]),
-    edge_start: crate::types::Vector2,
-    edge_end: crate::types::Vector2,
+    edge_start: Vector2,
+    edge_end: Vector2,
 ) -> (Vector3, [f32; 2]) {
     let segment = end.0 - start.0;
-    let edge = crate::types::Vector2::new(edge_end.x - edge_start.x, edge_end.y - edge_start.y);
+    let edge = Vector2::new(edge_end.x - edge_start.x, edge_end.y - edge_start.y);
     let denom = segment.x * edge.y - segment.y * edge.x;
     let t = if denom.abs() <= 1e-12 {
         0.0

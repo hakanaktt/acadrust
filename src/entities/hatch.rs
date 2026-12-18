@@ -632,11 +632,11 @@ impl Default for Hatch {
 }
 
 impl Entity for Hatch {
-    fn common(&self) -> &super::EntityCommon {
+    fn common(&self) -> &EntityCommon {
         &self.common
     }
 
-    fn common_mut(&mut self) -> &mut super::EntityCommon {
+    fn common_mut(&mut self) -> &mut EntityCommon {
         &mut self.common
     }
 
@@ -715,13 +715,13 @@ impl Entity for Hatch {
         super::transform::transform_hatch(self, transform);
     }
 
-    fn apply_mirror(&mut self, transform: &crate::types::Transform) {
+    fn apply_mirror(&mut self, transform: &Transform) {
         super::mirror::mirror_hatch(self, transform);
     }
 
     fn apply_mirror_with_options(
         &mut self,
-        transform: &crate::types::Transform,
+        transform: &Transform,
         options: super::MirrorOptions,
     ) {
         super::mirror::mirror_hatch_with_options(self, transform, options);

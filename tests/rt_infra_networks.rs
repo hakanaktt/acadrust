@@ -219,7 +219,7 @@ fn renamed_part_keeps_its_name_and_record() {
     assert_eq!(connector_part(&back, p_conn[0]), p.value());
     // A native entity is not a network part.
     let line = acadrust::entities::Line { common: Default::default(), start: v(0.0, 0.0, 0.0), end: v(1.0, 0.0, 0.0), thickness: 0.0, normal: v(0.0, 0.0, 1.0) };
-    let lh = doc.add_entity(acadrust::entities::EntityType::Line(line)).unwrap();
+    let lh = doc.add_entity(EntityType::Line(line)).unwrap();
     assert!(set_network_part_name(&mut doc, lh, "X").is_err());
 }
 

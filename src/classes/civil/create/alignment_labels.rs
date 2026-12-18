@@ -1373,7 +1373,7 @@ pub fn remove_alignment_label_group(doc: &mut CadDocument, group: Handle) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::classes::civil::{add_alignment, ensure_civil};
+    use crate::classes::civil::add_alignment;
     use crate::io::dwg::{DwgReader, DwgWriter};
     use crate::types::{DxfVersion, Vector2};
 
@@ -1905,7 +1905,7 @@ mod tests {
     fn captured_application_records_update_to_the_application_edited_records() {
         let Some(dir) = std::env::var_os("LABELTEXT_CAP_DIR").map(std::path::PathBuf::from) else { return };
         let open = |name: &str| {
-            crate::io::dwg::DwgReader::from_file(dir.join(name)).unwrap().read().unwrap()
+            DwgReader::from_file(dir.join(name)).unwrap().read().unwrap()
         };
         let group = |doc: &CadDocument, handle: u64| {
             doc.entities()
@@ -2209,7 +2209,7 @@ mod tests {
     #[test]
     fn captured_application_records_remove_and_edit_like_the_application() {
         let Some(dir) = std::env::var_os("LABELCRUD_CAP_DIR").map(std::path::PathBuf::from) else { return };
-        let open = |name: &str| crate::io::dwg::DwgReader::from_file(dir.join(name)).unwrap().read().unwrap();
+        let open = |name: &str| DwgReader::from_file(dir.join(name)).unwrap().read().unwrap();
         let group = |doc: &CadDocument, handle: u64| {
             doc.entities()
                 .find_map(|e| match e {

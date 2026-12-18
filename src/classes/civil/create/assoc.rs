@@ -221,7 +221,7 @@ fn model_space_network(doc: &mut CadDocument) -> Result<Handle, DxfError> {
 /// ```
 ///
 /// (OP01, OP02, OB01, WT41: the records equal the samples' bit for bit.)
-pub(super) fn add_action(doc: &mut CadDocument, body: ActionBody, dependencies: &[Dependency]) -> Result<(), DxfError> {
+pub(super) fn add_action(doc: &mut CadDocument, body: ActionBody<'_>, dependencies: &[Dependency]) -> Result<(), DxfError> {
     let net = model_space_network(doc)?;
     let action = doc.allocate_handle();
     let index = add_to(doc, net, action, true)?;

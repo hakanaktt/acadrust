@@ -1108,7 +1108,7 @@ impl CadDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entities::{EntityType, Line};
+    use crate::entities::Line;
 
     #[test]
     fn new_document_audits_clean() {

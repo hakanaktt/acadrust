@@ -76,7 +76,7 @@ fn add(
     if label.kind != kind {
         return Err(invalid("the label's kind is not the writer's class"));
     }
-    let is_surface = matches!(doc.get_entity(surface), Some(crate::entities::EntityType::Extended(e)) if matches!(&e.data, crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_TIN_SURFACE"));
+    let is_surface = matches!(doc.get_entity(surface), Some(EntityType::Extended(e)) if matches!(&e.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_TIN_SURFACE"));
     if !is_surface {
         return Err(invalid("the label's surface is not an AECC_TIN_SURFACE (the captured form; a grid surface's records are not captured)"));
     }

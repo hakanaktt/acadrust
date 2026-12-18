@@ -460,7 +460,7 @@ mod tests {
         g.extend(&chain);
         let len = g.len() as u32;
         g[0..4].copy_from_slice(&len.to_le_bytes());
-        let text_len = (start - 8) as u32;
+        let text_len = start - 8;
         g[8..12].copy_from_slice(&text_len.to_le_bytes());
         g
     }

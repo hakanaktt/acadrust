@@ -908,7 +908,7 @@ fn read_node_ids(members: &[Member], a: &Arrangement) -> Vec<i32> {
         let Some(r) = &m.read else { continue };
         for v in edge.vertices.iter().filter(|v| v.inserted) {
             let p = a.nodes[v.node as usize - 1].0;
-            if let Some(x) = r.inserted.iter().find(|(q, _, _)| crate::classes::civil::alignment::same_solved_point(*q, p)) {
+            if let Some(x) = r.inserted.iter().find(|(q, _, _)| same_solved_point(*q, p)) {
                 ids[v.node as usize - 1] = x.1;
             }
         }
@@ -1004,7 +1004,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
         for v in edge.vertices.iter().filter(|v| v.inserted) {
             let p = arrangement.nodes[v.node as usize - 1].0;
             let Some(r) = &m.read else { continue };
-            if let Some(k) = r.inserted.iter().position(|(q, _, _)| crate::classes::civil::alignment::same_solved_point(*q, p)) {
+            if let Some(k) = r.inserted.iter().position(|(q, _, _)| same_solved_point(*q, p)) {
                 node_ids[v.node as usize - 1] = r.inserted[k].1;
                 if let Some(z) = r.inserted_z.get(k) {
                     node_z[v.node as usize - 1] = Some(*z);
@@ -1472,7 +1472,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                         Marks::Drawn | Marks::Reelevated => met_along,
                     },
                     (MemberKind::FeatureLine, Some(r)) if met_member == Some(e) => r.flags & CROSSED_EDGE != 0 && (!from_file[e] || session_crossed[e]),
-                    (MemberKind::FeatureLine, Some(r)) => (r.flags & CROSSED_EDGE != 0 && (!from_file[e] || session_crossed[e])) || edge.vertices.iter().any(|v| v.inserted && !r.inserted.iter().any(|(q, _, _)| crate::classes::civil::alignment::same_solved_point(*q, a.nodes[v.node as usize - 1].0))),
+                    (MemberKind::FeatureLine, Some(r)) => (r.flags & CROSSED_EDGE != 0 && (!from_file[e] || session_crossed[e])) || edge.vertices.iter().any(|v| v.inserted && !r.inserted.iter().any(|(q, _, _)| same_solved_point(*q, a.nodes[v.node as usize - 1].0))),
                     _ => edge.crossed,
                 };
                 let flags = match m.kind {
@@ -1486,7 +1486,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                 // after a feature line crossed it: 0x831).
                 let as_read = m.read.as_ref().is_some_and(|r| {
                     let own = edge.vertices.iter().filter(|v| !v.inserted).count();
-                    own == r.points.len() && edge.vertices.iter().filter(|v| v.inserted).all(|v| r.inserted.iter().any(|(q, _, _)| crate::classes::civil::alignment::same_solved_point(*q, a.nodes[v.node as usize - 1].0)))
+                    own == r.points.len() && edge.vertices.iter().filter(|v| v.inserted).all(|v| r.inserted.iter().any(|(q, _, _)| same_solved_point(*q, a.nodes[v.node as usize - 1].0)))
                 });
                 let flags = if n == 0 || as_read { m.read.as_ref().map_or(flags, |r| r.flags) } else { flags };
                 // ... but for the 0x80 of a line the drawing was opened with,
@@ -1517,7 +1517,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                 // (1000, 205) before (1000, 340)).
                 let newest_crossing = if fresh && !actor && !(met_member == Some(e) && met_at_end) && m.kind == MemberKind::FeatureLine {
                     m.read.as_ref().and_then(|r| {
-                        let read_at = |v: &super::arrangement::Vertex| r.inserted.iter().filter(|(q, _, _)| crate::classes::civil::alignment::same_solved_point(*q, a.nodes[v.node as usize - 1].0)).map(|x| x.2).next();
+                        let read_at = |v: &super::arrangement::Vertex| r.inserted.iter().filter(|(q, _, _)| same_solved_point(*q, a.nodes[v.node as usize - 1].0)).map(|x| x.2).next();
                         let k = edge.vertices.iter().enumerate().filter(|(_, v)| v.inserted && read_at(v).is_none()).max_by_key(|(_, v)| id_of(v.node)).map(|(k, _)| k);
                         // A line the new one meets at its end alone marks its
                         // point nearest that end, a crossing or its own
@@ -1549,11 +1549,11 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                 let also: Vec<i32> = match (newest_crossing, &m.read) {
                     (Some(_), Some(r)) if next.marks == Marks::Drawn && next.actor.is_some_and(|k| !members[k].closed()) => {
                         let new = next.actor.map_or(&[][..], |k| &a.edges[k].vertices[..]);
-                        edge.vertices.iter().filter(|v| v.inserted && new.iter().any(|u| u.node == v.node) && !r.inserted.iter().any(|(q, _, _)| crate::classes::civil::alignment::same_solved_point(*q, a.nodes[v.node as usize - 1].0))).map(|v| v.node).collect()
+                        edge.vertices.iter().filter(|v| v.inserted && new.iter().any(|u| u.node == v.node) && !r.inserted.iter().any(|(q, _, _)| same_solved_point(*q, a.nodes[v.node as usize - 1].0))).map(|v| v.node).collect()
                     }
                     _ => Vec::new(),
                 };
-                let last_new = m.read.as_ref().and_then(|r| edge.vertices.iter().rposition(|v| v.inserted && !r.inserted.iter().any(|(q, _, _)| crate::classes::civil::alignment::same_solved_point(*q, a.nodes[v.node as usize - 1].0))));
+                let last_new = m.read.as_ref().and_then(|r| edge.vertices.iter().rposition(|v| v.inserted && !r.inserted.iter().any(|(q, _, _)| same_solved_point(*q, a.nodes[v.node as usize - 1].0))));
                 let mut own = 0;
                 // A newest feature line that crosses another member marks
                 // its points as the others' are (FX01, FX03).
@@ -1570,7 +1570,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                             // the second): the visits match in order.
                             let p = a.nodes[v.node as usize - 1].0;
                             let visit = edge.vertices[..i].iter().filter(|u| u.inserted && u.node == v.node).count();
-                            r.inserted.iter().filter(|(q, _, _)| crate::classes::civil::alignment::same_solved_point(*q, p)).nth(visit).map(|x| x.2)
+                            r.inserted.iter().filter(|(q, _, _)| same_solved_point(*q, p)).nth(visit).map(|x| x.2)
                         } else {
                             r.points.get(own).copied()
                         }
@@ -1869,7 +1869,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                         // drawings, one entry named so, one not).
                         let p = a.nodes[node as usize - 1].0;
                         let first_before = old.as_ref().and_then(|o| {
-                            let n = o.nodes.iter().position(|q| crate::classes::civil::alignment::same_solved_point(q.0, p))? + 1;
+                            let n = o.nodes.iter().position(|q| same_solved_point(q.0, p))? + 1;
                             o.outgoing[n - 1].iter().position(|t| o.halves.iter().any(|h| h.0 == (n as i32, *t) && h.1 == 1))
                         });
                         let moved = first_before.is_none_or(|j| j as i32 != read_k);
@@ -2439,7 +2439,7 @@ fn write_feature_line(doc: &mut CadDocument, common: EntityCommon, name: &str, e
 /// the tangent of a quarter of the arc's angle, as a polyline stores it).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FeatureLineVertex {
-    pub point: crate::types::Vector3,
+    pub point: Vector3,
     pub bulge: f64,
     pub elevation_point: bool,
 }
@@ -2453,7 +2453,7 @@ pub struct FeatureLineVertex {
 pub fn feature_line_vertices(doc: &CadDocument, feature_line: Handle) -> Option<Vec<FeatureLineVertex>> {
     let Some(EntityType::Extended(x)) = doc.get_entity(feature_line) else { return None };
     let ExtendedEntityData::Arch(a) = &x.data else { return None };
-    let container = crate::types::Handle::new(a.feature_line_container()?);
+    let container = Handle::new(a.feature_line_container()?);
     let o = match doc.objects.get(&container) {
         Some(crate::objects::ObjectType::Arch(o)) => o,
         _ => return None,
@@ -2462,7 +2462,7 @@ pub fn feature_line_vertices(doc: &CadDocument, feature_line: Handle) -> Option<
     let edge = a.feature_line_edge()?;
     let index = topology.edge_ids.iter().position(|id| *id == edge)?;
     Some(topology.edges[index].iter().map(|v| FeatureLineVertex {
-        point: crate::types::Vector3::new(v.point.x, v.point.y, v.z),
+        point: Vector3::new(v.point.x, v.point.y, v.z),
         bulge: v.bulge,
         elevation_point: v.is_elevation_point(),
     }).collect())
@@ -2481,14 +2481,14 @@ pub fn feature_line_vertices(doc: &CadDocument, feature_line: Handle) -> Option<
 pub fn auto_feature_line_vertices(doc: &CadDocument, feature_line: Handle) -> Option<Vec<FeatureLineVertex>> {
     let Some(EntityType::Extended(x)) = doc.get_entity(feature_line) else { return None };
     let ExtendedEntityData::Arch(a) = &x.data else { return None };
-    let container = crate::types::Handle::new(a.auto_feature_line_container()?);
+    let container = Handle::new(a.auto_feature_line_container()?);
     let edge = a.auto_feature_line_edge()?;
     let o = match doc.objects.get(&container) {
         Some(crate::objects::ObjectType::Arch(o)) => o,
         _ => return None,
     };
     Some(o.corridor_edge_vertices(edge)?.iter().map(|v| FeatureLineVertex {
-        point: crate::types::Vector3::new(v.point.x, v.point.y, v.z),
+        point: Vector3::new(v.point.x, v.point.y, v.z),
         bulge: v.bulge,
         elevation_point: v.is_elevation_point(),
     }).collect())
@@ -2502,14 +2502,14 @@ pub fn auto_feature_line_vertices(doc: &CadDocument, feature_line: Handle) -> Op
 pub fn auto_corridor_feature_line_vertices(doc: &CadDocument, feature_line: Handle) -> Option<Vec<FeatureLineVertex>> {
     let Some(EntityType::Extended(x)) = doc.get_entity(feature_line) else { return None };
     let ExtendedEntityData::Arch(a) = &x.data else { return None };
-    let container = crate::types::Handle::new(a.auto_corridor_feature_line_container()?);
+    let container = Handle::new(a.auto_corridor_feature_line_container()?);
     let edge = a.auto_corridor_feature_line_edge()?;
     let o = match doc.objects.get(&container) {
         Some(crate::objects::ObjectType::Arch(o)) => o,
         _ => return None,
     };
     Some(o.corridor_edge_vertices(edge)?.iter().map(|v| FeatureLineVertex {
-        point: crate::types::Vector3::new(v.point.x, v.point.y, v.z),
+        point: Vector3::new(v.point.x, v.point.y, v.z),
         bulge: v.bulge,
         elevation_point: v.is_elevation_point(),
     }).collect())
@@ -2545,7 +2545,7 @@ pub fn parcel_name(doc: &CadDocument, parcel: Handle) -> Option<String> {
     if !stored.is_empty() {
         return Some(stored);
     }
-    let style = crate::types::Handle::new(a.parcel_style()?);
+    let style = Handle::new(a.parcel_style()?);
     let o = match doc.objects.get(&style) {
         Some(crate::objects::ObjectType::Arch(o)) if o.dxf_name == "AECC_PARCEL_STYLE" => o,
         _ => return None,
@@ -2574,7 +2574,7 @@ pub fn parcel_name(doc: &CadDocument, parcel: Handle) -> Option<String> {
 
 /// Adds a feature line through `points` (x, y, elevation; straight
 /// segments, every point a PI) on `site`; see [`add_feature_line_vertices`].
-pub fn add_feature_line(doc: &mut CadDocument, site: Handle, name: &str, points: &[crate::types::Vector3], layer: Option<&str>) -> Result<Handle, DxfError> {
+pub fn add_feature_line(doc: &mut CadDocument, site: Handle, name: &str, points: &[Vector3], layer: Option<&str>) -> Result<Handle, DxfError> {
     let vertices: Vec<FeatureLineVertex> = points.iter().map(|&point| FeatureLineVertex { point, bulge: 0.0, elevation_point: false }).collect();
     add_feature_line_vertices(doc, site, name, &vertices, layer)
 }
@@ -5523,7 +5523,7 @@ mod tests {
 
     #[test]
     fn members_without_points_keep_their_empty_edges() {
-        let p = crate::types::Vector3::new;
+        let p = Vector3::new;
         let mut doc = drawing();
         let s = add_site(&mut doc, "Site 1", "").unwrap();
         let a = add_alignment_on_site(&mut doc, s, "AL1", &[Vector2::new(0.0, 0.0), Vector2::new(100.0, 0.0)], &[], None).unwrap();
@@ -5586,7 +5586,7 @@ mod tests {
     #[test]
     fn feature_lines_join_their_site() {
         let v = Vector2::new;
-        let p = crate::types::Vector3::new;
+        let p = Vector3::new;
         let mut doc = drawing();
         let s = add_site(&mut doc, "Site 1", "").unwrap();
         let f1 = add_feature_line(&mut doc, s, "FL1", &[p(0.0, 0.0, 10.0), p(50.0, 0.0, 12.0), p(100.0, 30.0, 11.0)], None).unwrap();
@@ -5611,7 +5611,7 @@ mod tests {
     #[test]
     fn a_feature_line_along_another_shares_its_stretch() {
         let v = Vector2::new;
-        let p = crate::types::Vector3::new;
+        let p = Vector3::new;
         let mut doc = drawing();
         let s = add_site(&mut doc, "Site 1", "").unwrap();
         let f2 = add_feature_line(&mut doc, s, "FL2", &[p(0.0, 50.0, 5.0), p(100.0, 50.0, 6.0)], None).unwrap();
@@ -5633,7 +5633,7 @@ mod tests {
 
     #[test]
     fn a_crossing_feature_line_splits_at_its_own_elevation() {
-        let p = crate::types::Vector3::new;
+        let p = Vector3::new;
         let mut doc = drawing();
         let s = add_site(&mut doc, "Site 1", "").unwrap();
         add_feature_line(&mut doc, s, "FL1", &[p(0.0, 0.0, 10.0), p(50.0, 0.0, 12.0), p(100.0, 30.0, 11.0)], None).unwrap();
@@ -5668,7 +5668,7 @@ mod tests {
     /// and the lens gets a grading at (5, -2, 1) listed in its slot.
     #[test]
     fn a_line_crossing_an_arc_twice_closes_a_graded_lens() {
-        let v = |x: f64, y: f64, bulge: f64| FeatureLineVertex { point: crate::types::Vector3::new(x, y, 1.0), bulge, elevation_point: false };
+        let v = |x: f64, y: f64, bulge: f64| FeatureLineVertex { point: Vector3::new(x, y, 1.0), bulge, elevation_point: false };
         let mut doc = drawing();
         let s = add_site(&mut doc, "Site 1", "").unwrap();
         add_feature_line_vertices(&mut doc, s, "A", &[v(0.0, 0.0, 0.5), v(10.0, 0.0, 0.0)], None).unwrap();
@@ -5698,7 +5698,7 @@ mod tests {
 
     #[test]
     fn feature_lines_keep_their_arcs_and_elevation_points() {
-        let v = |x: f64, y: f64, z: f64, bulge: f64, elevation_point: bool| FeatureLineVertex { point: crate::types::Vector3::new(x, y, z), bulge, elevation_point };
+        let v = |x: f64, y: f64, z: f64, bulge: f64, elevation_point: bool| FeatureLineVertex { point: Vector3::new(x, y, z), bulge, elevation_point };
         let mut doc = drawing();
         let s = add_site(&mut doc, "Site 1", "").unwrap();
         let bad = [v(0.0, 0.0, 10.0, 0.0, true), v(50.0, 0.0, 10.0, 0.0, false)];
@@ -5723,7 +5723,7 @@ mod tests {
 
     #[test]
     fn feature_lines_across_lot_lines_number_the_crossings_again() {
-        let p = crate::types::Vector3::new;
+        let p = Vector3::new;
         let w = Vector2::new;
         let mut doc = drawing();
         let s = add_site(&mut doc, "Site 1", "").unwrap();
@@ -5953,7 +5953,7 @@ mod tests {
 
     #[test]
     fn edited_feature_lines_keep_their_node_ids_and_keys() {
-        let v = |x: f64, z: f64, elevation_point: bool| FeatureLineVertex { point: crate::types::Vector3::new(x, 0.0, z), bulge: 0.0, elevation_point };
+        let v = |x: f64, z: f64, elevation_point: bool| FeatureLineVertex { point: Vector3::new(x, 0.0, z), bulge: 0.0, elevation_point };
         let mut doc = drawing();
         let s = add_site(&mut doc, "Site 1", "").unwrap();
         let fl = add_feature_line_vertices(&mut doc, s, "FLB", &[v(0.0, 10.0, false), v(100.0, 10.0, false)], None).unwrap();
@@ -6011,7 +6011,7 @@ mod tests {
             assert!((area(&loops[0]) - want).abs() < 1e-9);
         }
         // The site still takes members after its parcels.
-        let f = add_feature_line(&mut back, s, "FL1", &[crate::types::Vector3::new(0.0, 80.0, 5.0), crate::types::Vector3::new(100.0, 80.0, 6.0)], None).unwrap();
+        let f = add_feature_line(&mut back, s, "FL1", &[Vector3::new(0.0, 80.0, 5.0), Vector3::new(100.0, 80.0, 6.0)], None).unwrap();
         let refs: Vec<u64> = object(&back, Handle::new(container)).unwrap().typed_handles().iter().map(|r| r.0).collect();
         let lines: Vec<u64> = refs.iter().step_by(2).take(4).copied().collect();
         assert_eq!((lines[0], lines[3]), (a.value(), f.value()));
@@ -6020,7 +6020,7 @@ mod tests {
     #[test]
     fn feature_lines_split_a_parcel_into_faces() {
         let v = Vector2::new;
-        let p = crate::types::Vector3::new;
+        let p = Vector3::new;
         let mut doc = drawing();
         let s = add_site(&mut doc, "Site 1", "").unwrap();
         let parcel = add_parcel(&mut doc, s, &[v(0.0, 0.0), v(100.0, 0.0), v(100.0, 50.0), v(0.0, 50.0)], None).unwrap();
@@ -6088,7 +6088,7 @@ mod tests {
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
         std::fs::remove_file(&path).unwrap();
-        let records: Vec<(i32, i32, Vec<Vec<crate::types::Vector3>>)> = back
+        let records: Vec<(i32, i32, Vec<Vec<Vector3>>)> = back
             .entities()
             .filter_map(|e| match e {
                 EntityType::Extended(x) => match &x.data {
@@ -6163,20 +6163,20 @@ mod tests {
         let w = |x: f64, y: f64| (Vector2::new(x, y), 0.0);
         let mut doc = drawing();
         let s = add_site(&mut doc, "Site 1", "").unwrap();
-        let mut st = super::site_settings(&doc, s).unwrap();
+        let mut st = site_settings(&doc, s).unwrap();
         assert_eq!((st.flatten, st.elevation, st.tessellation, st.next_manual, st.next_auto), (false, 5.0, 0.1, 1, 1));
         st.flatten = true;
         st.elevation = 3.5;
         st.tessellation = 0.25;
         st.next_manual = 4;
         st.next_auto = 21;
-        super::set_site_settings(&mut doc, s, &st).unwrap();
+        set_site_settings(&mut doc, s, &st).unwrap();
         let (_, parcels) = add_lot_line(&mut doc, s, &[w(0.0, 0.0), w(100.0, 0.0), w(100.0, 100.0), w(0.0, 100.0)], true, None).unwrap();
         let path = std::env::temp_dir().join(format!("civil-site-settings-{}.dwg", std::process::id()));
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
         std::fs::remove_file(&path).unwrap();
-        let read = super::site_settings(&back, s).unwrap();
+        let read = site_settings(&back, s).unwrap();
         assert_eq!((read.flatten, read.elevation, read.tessellation, read.next_manual, read.next_auto), (true, 3.5, 0.25, 4, 22));
         let number = match back.get_entity(parcels[0]) {
             Some(EntityType::Extended(x)) => match &x.data {
@@ -6196,18 +6196,18 @@ mod tests {
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1032;
         let root = ensure_civil(&mut doc).unwrap();
-        crate::classes::civil::create::default_styles::ensure_site_styles(&mut doc).unwrap();
+        ensure_site_styles(&mut doc).unwrap();
         let sites = doc.allocate_handle();
         write_site_node(&mut doc, sites, root, &SiteNode { sites: Vec::new(), own: vec![hard_pointer(0); 3] }).unwrap();
         set_root_entry(&mut doc, KEY_SITES, sites).unwrap();
         let s = add_site(&mut doc, "Site 1", "").unwrap();
         let source = parcel_style_choices(&doc, "AeccCreateParcelFromObjects").parcel_styles[0].1;
-        let copy = super::add_parcel_style(&mut doc, source, "Copied", "d", "a", "b", 1_800_000_000.0).unwrap();
-        let info = super::parcel_style_info(&doc, copy).unwrap();
+        let copy = add_parcel_style(&mut doc, source, "Copied", "d", "a", "b", 1_800_000_000.0).unwrap();
+        let info = parcel_style_info(&doc, copy).unwrap();
         assert_eq!((info.name.as_str(), info.description.as_str(), info.created_by.as_str(), info.modified_by.as_str()), ("Copied", "d", "a", "b"));
         assert!(parcel_style_choices(&doc, "AeccCreateParcelFromObjects").parcel_styles.iter().any(|p| p.1 == copy));
-        super::set_parcel_style_info(&mut doc, copy, "Renamed", "e", "c", 1_800_000_100.0).unwrap();
-        assert_eq!(super::parcel_style_info(&doc, copy).unwrap().name, "Renamed");
+        set_parcel_style_info(&mut doc, copy, "Renamed", "e", "c", 1_800_000_100.0).unwrap();
+        assert_eq!(parcel_style_info(&doc, copy).unwrap().name, "Renamed");
         add_lot_line(&mut doc, s, &[w(0.0, 0.0), w(100.0, 0.0), w(100.0, 100.0), w(0.0, 100.0)], true, None).unwrap();
         let (_, made) = add_lot_line(&mut doc, s, &[w(50.0, 0.0), w(50.0, 100.0)], false, None).unwrap();
         let mut all: Vec<Handle> = doc.entities().filter_map(|e| match e {
@@ -6219,14 +6219,14 @@ mod tests {
         }).collect();
         all.retain(|h| !made.contains(h));
         all.extend(made);
-        super::renumber_parcels(&mut doc, s, &all, 50, 1).unwrap();
+        renumber_parcels(&mut doc, s, &all, 50, 1).unwrap();
         let mut numbers: Vec<i32> = all.iter().filter_map(|h| match doc.get_entity(*h) {
             Some(EntityType::Extended(x)) => match &x.data { ExtendedEntityData::Arch(a) => a.parcel_face().map(|f| f.0), _ => None },
             _ => None,
         }).collect();
         numbers.sort_unstable();
         assert_eq!(numbers, vec![50, 51]);
-        assert_eq!(super::site_settings(&doc, s).unwrap().next_manual, 1);
+        assert_eq!(site_settings(&doc, s).unwrap().next_manual, 1);
     }
 
     #[test]
@@ -6236,19 +6236,19 @@ mod tests {
         let s = add_site(&mut doc, "Site 1", "").unwrap();
         let (_, parcels) = add_lot_line(&mut doc, s, &[w(0.0, 0.0), w(100.0, 0.0), w(100.0, 100.0), w(0.0, 100.0)], true, None).unwrap();
         let p = parcels[0];
-        let mut props = super::parcel_properties(&doc, p).unwrap();
+        let mut props = parcel_properties(&doc, p).unwrap();
         assert!(props.name.is_none() && !props.pinned);
         props.description = "D".into();
         props.pinned = true;
-        super::set_parcel_properties(&mut doc, p, &props).unwrap();
-        let back = super::parcel_properties(&doc, p).unwrap();
+        set_parcel_properties(&mut doc, p, &props).unwrap();
+        let back = parcel_properties(&doc, p).unwrap();
         assert_eq!((back.name.clone(), back.description.as_str(), back.pinned), (None, "D", true));
         props.show_tooltips = !props.show_tooltips;
-        super::set_parcel_properties(&mut doc, p, &props).unwrap();
-        assert_eq!(super::parcel_properties(&doc, p).unwrap().show_tooltips, props.show_tooltips);
+        set_parcel_properties(&mut doc, p, &props).unwrap();
+        assert_eq!(parcel_properties(&doc, p).unwrap().show_tooltips, props.show_tooltips);
         assert!(arch(&doc, p).parcel_face().is_some());
         props.name = Some("N".into());
-        super::set_parcel_properties(&mut doc, p, &props).unwrap();
+        set_parcel_properties(&mut doc, p, &props).unwrap();
         assert_eq!(arch(&doc, p).face_name(), Some(("N".into(), "D".into())));
     }
 
@@ -6258,7 +6258,7 @@ mod tests {
         let mut doc = drawing();
         let s = add_site(&mut doc, "Site 1", "").unwrap();
         add_lot_line(&mut doc, s, &[w(0.0, 0.0), w(100.0, 0.0), w(100.0, 100.0), w(0.0, 100.0)], true, None).unwrap();
-        let empty = super::add_empty_lot_line(&mut doc, s, None).unwrap();
+        let empty = add_empty_lot_line(&mut doc, s, None).unwrap();
         let (_, parcels) = add_lot_line(&mut doc, s, &[w(50.0, 0.0), w(50.0, 100.0)], false, None).unwrap();
         assert_eq!(parcels.len(), 1);
         let (_, members, _, _, _) = members_of(&mut doc, s).unwrap();
@@ -6280,8 +6280,8 @@ mod tests {
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
         std::fs::remove_file(&path).unwrap();
-        let a = super::lot_line_attachment(&back, first).unwrap();
-        let b = super::lot_line_attachment(&back, second).unwrap();
+        let a = lot_line_attachment(&back, first).unwrap();
+        let b = lot_line_attachment(&back, second).unwrap();
         assert_eq!((a.key, a.index, a.angle), (1, 1.0, 0.0));
         assert_eq!((b.key, b.index, b.angle), (2, 4.0, -0.5));
         // The records' references to the container are not members.
@@ -6292,14 +6292,14 @@ mod tests {
         assert_eq!(members, vec![3]);
         // Moving the slide line keeps it attached at its new angle; a
         // fixed line added later leaves both records as they are.
-        super::set_lot_line(&mut back, first, &[(vec![w(100.0, 0.0), w(200.0, 300.0)], false)], Some(0.3)).unwrap();
+        set_lot_line(&mut back, first, &[(vec![w(100.0, 0.0), w(200.0, 300.0)], false)], Some(0.3)).unwrap();
         add_lot_line(&mut back, s, &[w(0.0, 150.0), w(50.0, 150.0)], false, None).unwrap();
-        let a = super::lot_line_attachment(&back, first).unwrap();
+        let a = lot_line_attachment(&back, first).unwrap();
         assert_eq!((a.key, a.angle), (1, 0.3));
-        assert_eq!(super::lot_line_attachment(&back, second).map(|b| b.key), Some(2));
+        assert_eq!(lot_line_attachment(&back, second).map(|b| b.key), Some(2));
         // Without an angle it turns fixed.
-        super::set_lot_line(&mut back, second, &[(vec![w(400.0, 0.0), w(400.0, 300.0)], false)], None).unwrap();
-        assert!(super::lot_line_attachment(&back, second).is_none());
+        set_lot_line(&mut back, second, &[(vec![w(400.0, 0.0), w(400.0, 300.0)], false)], None).unwrap();
+        assert!(lot_line_attachment(&back, second).is_none());
     }
 
     #[test]
@@ -6395,8 +6395,8 @@ mod tests {
         if !path.exists() {
             return;
         }
-        let doc = crate::io::dwg::DwgReader::from_file(&path).unwrap().read().unwrap();
-        let arch = match doc.objects.get(&crate::types::Handle::new(0x112f)) {
+        let doc = DwgReader::from_file(&path).unwrap().read().unwrap();
+        let arch = match doc.objects.get(&Handle::new(0x112f)) {
             Some(crate::objects::ObjectType::Arch(a)) => a.clone(),
             _ => panic!("Assembly-2a carries the feature-style root 0x112f"),
         };

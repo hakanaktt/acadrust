@@ -408,7 +408,7 @@ fn validate_unknown_records(document: &CadDocument) -> Result<()> {
                         data.dxf_name, entity.common.handle, document.version
                     )));
                 }
-                crate::io::dwg::dwg_stream_writers::DwgObjectWriter::validate_architecture_record(
+                DwgObjectWriter::validate_architecture_record(
                     data,
                     document.version,
                 )?;
@@ -2011,10 +2011,9 @@ fn prepare_header(
 /// If multiple candidates exist (e.g., from `initialize_defaults` and
 /// from file data), prefer the one with more entries (the file's root dict).
 fn find_root_dict_handle(
-    objects: &std::collections::HashMap<crate::types::Handle, crate::objects::ObjectType>,
-) -> crate::types::Handle {
+    objects: &std::collections::HashMap<Handle, crate::objects::ObjectType>,
+) -> Handle {
     use crate::objects::ObjectType;
-    use crate::types::Handle;
 
     let mut best_handle = Handle::NULL;
     let mut best_entry_count = 0usize;
@@ -2233,7 +2232,7 @@ fn write_ac18<W: Write + Seek>(
     // it). `add_section` aligns via `write_magic_number` (pads by `pos % 0x20`)
     // then writes a 0x20 page header; the header's preview seeker points at
     // `page + 0x20`, which is where the container lands.
-    let cur = output.seek(std::io::SeekFrom::Current(0))? as u64;
+    let cur = output.seek(std::io::SeekFrom::Current(0))?;
     let preview_base = (cur + cur % 0x20) + 0x20;
     let preview_data =
         crate::io::dwg::preview::build_preview(document.preview.as_ref(), preview_base);
@@ -2404,7 +2403,7 @@ fn write_ac21_impl<W: Write + Seek>(
     // AC21 encoding=1 stores contiguous data followed by RS parity. The preview
     // stays in one page, so its image offsets address the data at this position.
     // Compute them before encoding, since the page CRC covers the final bytes.
-    let preview_base = output.seek(std::io::SeekFrom::Current(0))? as u64;
+    let preview_base = output.seek(std::io::SeekFrom::Current(0))?;
     let preview_data =
         crate::io::dwg::preview::build_preview(document.preview.as_ref(), preview_base);
     fhw.add_section(output, section_names::PREVIEW, &preview_data)?;
@@ -3158,8 +3157,6 @@ const ACDS_SCHIDX_TEMPLATE: &[u8] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::CadDocument;
-    use crate::types::{DxfVersion, Handle};
 
     #[test]
     fn unchanged_history_keeps_source_bytes_without_hiding_edits() {
@@ -3588,7 +3585,7 @@ mod tests {
         document.raw_acds_data = Some(Arc::new(build_acds_prototype(&[])));
 
         let bytes = DwgWriter::write_to_vec(&document).expect("write drawing");
-        let mut reader = DwgReader::from_stream(std::io::Cursor::new(bytes));
+        let mut reader = DwgReader::from_stream(Cursor::new(bytes));
         let roundtripped = reader.read().expect("read drawing");
 
         assert!(roundtripped.raw_acds_data.is_some());
@@ -3800,7 +3797,7 @@ mod tests {
         doc.version = DxfVersion::AC1015;
 
         let bytes = DwgWriter::write_to_vec(&doc).unwrap();
-        let mut reader = crate::io::dwg::DwgReader::from_stream(std::io::Cursor::new(bytes));
+        let mut reader = crate::io::dwg::DwgReader::from_stream(Cursor::new(bytes));
         let decoded = reader.read().unwrap();
 
         // Mirrors the compact profile in validated R2000 fixtures.
@@ -4048,7 +4045,7 @@ mod tests {
         let bytes = DwgWriter::write_to_vec(&doc).expect("write R2000 should succeed");
         assert!(bytes.len() > 200);
 
-        let mut reader = DwgReader::from_stream(std::io::Cursor::new(bytes));
+        let mut reader = DwgReader::from_stream(Cursor::new(bytes));
         let doc2 = reader.read().expect("read R2000 should succeed");
 
         let solids: Vec<&Solid3D> = doc2
@@ -4088,7 +4085,7 @@ mod tests {
         let bytes = DwgWriter::write_to_vec(&doc).expect("write R2004 should succeed");
         assert!(bytes.len() > 200);
 
-        let mut reader = DwgReader::from_stream(std::io::Cursor::new(bytes));
+        let mut reader = DwgReader::from_stream(Cursor::new(bytes));
         let doc2 = reader.read().expect("read R2004 should succeed");
 
         let solids: Vec<&Solid3D> = doc2
@@ -4121,7 +4118,7 @@ mod tests {
         let bytes = DwgWriter::write_to_vec(&doc).expect("write R2007 should succeed");
         assert!(bytes.len() > 200);
 
-        let mut reader = DwgReader::from_stream(std::io::Cursor::new(bytes));
+        let mut reader = DwgReader::from_stream(Cursor::new(bytes));
         let doc2 = reader.read().expect("read R2007 should succeed");
 
         let solids: Vec<&Solid3D> = doc2
@@ -4154,7 +4151,7 @@ mod tests {
 
         let bytes = DwgWriter::write_to_vec(&doc).expect("write R2000 should succeed");
 
-        let mut reader = DwgReader::from_stream(std::io::Cursor::new(bytes));
+        let mut reader = DwgReader::from_stream(Cursor::new(bytes));
         let doc2 = reader.read().expect("read R2000 should succeed");
 
         let regions: Vec<&Region> = doc2
@@ -4185,7 +4182,7 @@ mod tests {
 
         let bytes = DwgWriter::write_to_vec(&doc).expect("write R2004 should succeed");
 
-        let mut reader = DwgReader::from_stream(std::io::Cursor::new(bytes));
+        let mut reader = DwgReader::from_stream(Cursor::new(bytes));
         let doc2 = reader.read().expect("read R2004 should succeed");
 
         let bodies: Vec<&Body> = doc2
@@ -4218,7 +4215,7 @@ mod tests {
 
         let bytes = DwgWriter::write_to_vec(&doc).expect("write R2010 should succeed");
 
-        let mut reader = DwgReader::from_stream(std::io::Cursor::new(bytes));
+        let mut reader = DwgReader::from_stream(Cursor::new(bytes));
         let doc2 = reader.read().expect("read R2010 should succeed");
 
         let n_solid = doc2

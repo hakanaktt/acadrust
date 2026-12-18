@@ -3,7 +3,7 @@ use acadrust::{
     types::Vector3,
     CadDocument, DwgReader, DwgWriter,
 };
-use std::{io::Cursor, mem::size_of};
+use std::io::Cursor;
 
 #[test]
 fn entity_heavy_drawings_keep_non_entity_storage_bounded() {

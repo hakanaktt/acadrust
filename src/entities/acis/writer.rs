@@ -635,9 +635,9 @@ impl SatDocument {
         &mut self,
         rev_v: bool,
         base_rev_v: bool,
-        base: &SplineNet,
+        base: &SplineNet<'_>,
         distance: f64,
-        approximation: &SplineNet,
+        approximation: &SplineNet<'_>,
     ) -> i32 {
         let index = self.records.len() as i32;
         let mut record = SatRecord::new(index, "spline-surface");
@@ -1207,7 +1207,7 @@ pub struct SplineNet<'a> {
 
 /// `full nubs|nurbs ...` through the fit tolerance and six empty
 /// discontinuity lists.
-fn bs3_tokens(net: &SplineNet) -> Vec<SatToken> {
+fn bs3_tokens(net: &SplineNet<'_>) -> Vec<SatToken> {
     let id = |s: &str| SatToken::Ident(s.to_string());
     let mut tokens = vec![
         SatToken::Enum("full".to_string()),

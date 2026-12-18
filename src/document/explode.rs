@@ -625,10 +625,7 @@ impl CadDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entities::{Block, Line, MLine};
     use crate::objects::{MLineStyle, MLineStyleElement, MLineStyleFlags, ObjectType};
-    use crate::tables::BlockRecord;
-    use crate::types::Vector3;
 
     fn document_with_line() -> (CadDocument, Insert, Handle, Handle) {
         let mut document = CadDocument::new();

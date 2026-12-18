@@ -153,7 +153,7 @@ struct Parser<'a> {
 /// `((((…` or `----…` must refuse, not overflow the stack.
 const DEPTH_LIMIT: u32 = 64;
 
-impl<'a> Parser<'a> {
+impl Parser<'_> {
     fn take(&mut self) -> Result<Tok, DxfError> {
         let t = self.toks.get(self.at).cloned().ok_or_else(|| fail("ends too soon"))?;
         self.at += 1;

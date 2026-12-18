@@ -1,6 +1,4 @@
 use super::*;
-use crate::tables::DimStyle;
-use crate::types::{Color, LineWeight};
 
 /// The factor DIMSCALE puts on a style's sizes. 0 asks for the scale to be
 /// worked out, which in model space is 1.
@@ -267,7 +265,7 @@ pub(crate) fn explode_dimension_with_style(
 
 /// Measures the ink of a dimension's text, laid out unturned: its width and
 /// height. `None` when the caller has no fonts to measure with.
-pub(crate) type TextInk<'a> = &'a mut dyn FnMut(&crate::entities::MText) -> Option<(f64, f64)>;
+pub(crate) type TextInk<'a> = &'a mut dyn FnMut(&MText) -> Option<(f64, f64)>;
 
 /// [`explode_dimension_with_style`], with the dimension line broken for the
 /// text as `ink` measures it.

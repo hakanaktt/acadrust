@@ -778,7 +778,7 @@ fn facet_procedural(
             (
                 parameters,
                 boundaries,
-                Box::new(interpolate) as Box<dyn Fn(f64, f64) -> Vector3>,
+                Box::new(interpolate),
             )
         };
 
@@ -913,7 +913,7 @@ fn revolution_mapping(
     // P-curve and edge samples pair by count, not by arc length, so allow a
     // few chords' worth of slack before giving up on the exact surface.
     (error <= (tolerance * 8.0).max(extent * 0.02))
-        .then(|| Box::new(make(swap, turn)) as Box<dyn Fn(f64, f64) -> Vector3>)
+        .then(|| -> Box<dyn Fn(f64, f64) -> Vector3> { Box::new(make(swap, turn)) })
 }
 
 fn face_loops(
@@ -956,7 +956,7 @@ fn loop_polyline(
         let Some(record) = document.resolve(cursor) else {
             break;
         };
-        let Some(coedge) = crate::entities::acis::SatCoedge::from_record(record) else {
+        let Some(coedge) = SatCoedge::from_record(record) else {
             break;
         };
         if let Some(index) = coedge.edge().index() {
@@ -1569,7 +1569,7 @@ fn triangulate_parameters(
             break;
         }
 
-        let mut midpoint_indices = std::collections::HashMap::new();
+        let mut midpoint_indices = HashMap::new();
         for &(first, second) in &split_edges {
             let (u0, h0) = parameters[first];
             let (u1, h1) = parameters[second];
@@ -4698,7 +4698,7 @@ mod tests {
                 "triangle in the hole"
             );
         }
-        let expected = TAU * (v1 - v0) - std::f64::consts::PI * hr * hr;
+        let expected = TAU * (v1 - v0) - PI * hr * hr;
         assert!(
             (parameter_area - expected).abs() < expected * 0.005,
             "covers {parameter_area}, expected {expected}"
@@ -5769,7 +5769,7 @@ mod tests {
             2.84706834231575,
             2.945243112740431,
             3.043417883165112,
-            std::f64::consts::PI,
+            PI,
         ];
         let mut ring: Vec<(f64, f64)> = angles
             .iter()
@@ -6349,7 +6349,7 @@ mod trimmed_cone_band_tests {
     fn ring(frame: &ConeFrame, height: f64, count: usize) -> Vec<Vector3> {
         (0..count)
             .map(|index| {
-                frame.point_at(std::f64::consts::TAU * index as f64 / count as f64, height)
+                frame.point_at(TAU * index as f64 / count as f64, height)
             })
             .collect()
     }
@@ -6390,7 +6390,7 @@ mod trimmed_cone_band_tests {
         // stays strictly between the two ends and never wraps around the axis.
         let hole = (0..48)
             .map(|index| {
-                let phase = std::f64::consts::TAU * index as f64 / 48.0;
+                let phase = TAU * index as f64 / 48.0;
                 frame.point_at(phase.cos(), 10.0 + 4.0 * phase.sin())
             })
             .collect::<Vec<_>>();
@@ -6403,7 +6403,7 @@ mod trimmed_cone_band_tests {
             0.05,
             &mut tess,
         );
-        let full_band = std::f64::consts::TAU * 5.0 * 20.0;
+        let full_band = TAU * 5.0 * 20.0;
         let area = triangle_area_sum(&tess.triangles);
         assert!(
             area < full_band * 0.97,

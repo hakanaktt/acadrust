@@ -270,7 +270,7 @@ impl PropertyValue {
     }
 
     /// Reads a value of kind `code`; a text value takes the next text.
-    pub(super) fn read(bits: &mut Bits, code: u32, texts: &mut dyn Iterator<Item = String>) -> Option<Self> {
+    pub(super) fn read(bits: &mut Bits<'_>, code: u32, texts: &mut dyn Iterator<Item = String>) -> Option<Self> {
         Some(match code {
             1 => Self::Integer(bits.bit_long()?),
             2 => Self::Double(bits.bit_double()?),
@@ -383,7 +383,7 @@ pub(super) fn entity_number(data: &[u8], start: usize, end: usize) -> Option<u32
 const RECORD_MARKER_BITS: u16 = 0x3E31;
 
 /// Number, position and marker flags of a point record.
-fn record(bits: &mut Bits) -> Option<(u32, Vector3, u16)> {
+fn record(bits: &mut Bits<'_>) -> Option<(u32, Vector3, u16)> {
     (bits.bit_long()? == 1).then_some(())?;
     let position = Vector3::new(bits.bit_double()?, bits.bit_double()?, bits.bit_double()?);
     let number = u32::try_from(bits.bit_long()?).ok().filter(|n| *n > 0)?;
@@ -392,7 +392,7 @@ fn record(bits: &mut Bits) -> Option<(u32, Vector3, u16)> {
     Some((number, position, word ^ RECORD_MARKER))
 }
 
-fn numbers(bits: &mut Bits) -> Option<Vec<u32>> {
+fn numbers(bits: &mut Bits<'_>) -> Option<Vec<u32>> {
     let n = usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining() / 2)?;
     (0..n).map(|_| u32::try_from(bits.bit_long()?).ok()).collect()
 }
@@ -422,7 +422,7 @@ struct PointDatabase {
 }
 
 /// `BL k, k × { BL number, BL text tag }`: the numbers and tags.
-fn tagged(bits: &mut Bits) -> Option<Vec<(u32, i32)>> {
+fn tagged(bits: &mut Bits<'_>) -> Option<Vec<(u32, i32)>> {
     let k = usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining() / 4)?;
     (0..k)
         .map(|_| {
@@ -451,7 +451,7 @@ fn text_of(list: &[(u32, i32)], number: u32) -> Option<usize> {
     own_text(list[i].1).then(|| texts_in(&list[..i]))
 }
 
-fn database(bits: &mut Bits) -> Option<PointDatabase> {
+fn database(bits: &mut Bits<'_>) -> Option<PointDatabase> {
     (bits.bit_short()? == 0x04BE).then_some(())?;
     (bits.bit_long()? == 34 && bits.bit_long()? == 0 && bits.bit_long()? == 0).then_some(())?;
     bits.skip(3)?;

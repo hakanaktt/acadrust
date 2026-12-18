@@ -472,9 +472,8 @@ fn classify_object(object: &ObjectType) -> SemanticObjectV1<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entities::{EntityType, Line};
-    use crate::objects::{Dictionary, ObjectType};
-    use crate::xdata::XDataValue;
+    use crate::entities::Line;
+    use crate::objects::Dictionary;
 
     #[test]
     fn inventory_exposes_private_relationships_without_raw_bytes() {

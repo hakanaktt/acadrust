@@ -144,7 +144,7 @@ pub const OBJ_DWFDEFINITION: i16 = 0x88; // 136 (class-based; sentinel fallback)
 pub const OBJ_DGNDEFINITION: i16 = 0x89; // 137 (class-based; sentinel fallback)
 
 // ── Methods on DwgObjectWriter ──────────────────────────────────────
-impl<'a> DwgObjectWriter<'a> {
+impl DwgObjectWriter<'_> {
     // ── register_object ─────────────────────────────────────────────
     /// Finalise the current object record in `self.writer` and append it
     /// to the output stream, recording the handle→offset mapping.
@@ -1232,7 +1232,7 @@ impl<'a> DwgObjectWriter<'a> {
             self.writer.write_bit_short(raw_bytes.len() as i16);
             // Application handle — always in main stream (HardPointer reference type)
             self.writer.main_mut().write_handle(
-                crate::io::dwg::dwg_reference_type::DwgReferenceType::HardPointer,
+                DwgReferenceType::HardPointer,
                 *app_handle,
             );
             // Raw xdata bytes — to main stream byte-for-byte

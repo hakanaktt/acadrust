@@ -110,8 +110,8 @@ fn own_reference_property() -> LabelProperty {
 /// The dxf name of the entity at `handle`, when it is an Arch entity.
 fn arch_of(doc: &CadDocument, handle: Handle) -> Option<String> {
     match doc.get_entity(handle) {
-        Some(crate::entities::EntityType::Extended(e)) => match &e.data {
-            crate::entities::ExtendedEntityData::Arch(a) => Some(a.dxf_name.clone()),
+        Some(EntityType::Extended(e)) => match &e.data {
+            ExtendedEntityData::Arch(a) => Some(a.dxf_name.clone()),
             _ => None,
         },
         _ => None,
@@ -544,8 +544,8 @@ pub fn add_alignment_single_label(
         let spiral = doc
             .get_entity(alignment)
             .and_then(|e| match e {
-                crate::entities::EntityType::Extended(x) => match &x.data {
-                    crate::entities::ExtendedEntityData::Arch(a) => a.alignment_elements(),
+                EntityType::Extended(x) => match &x.data {
+                    ExtendedEntityData::Arch(a) => a.alignment_elements(),
                     _ => None,
                 },
                 _ => None,
@@ -984,7 +984,7 @@ mod tests {
         );
         let record = a.label_group_record().expect("the record decodes");
         assert_eq!(record.settings.words, (77, 1));
-        assert_eq!(record.settings.keys, vec![(0x0F00_B406, crate::classes::civil::KeyValue::None)]);
+        assert_eq!(record.settings.keys, vec![(0x0F00_B406, KeyValue::None)]);
         assert_eq!(record.residual, staoff_default_run().bytes);
         assert_eq!(record.residual_bits, 135);
         let block = &record.labels[0].overrides[0].blocks[0];
@@ -1251,7 +1251,7 @@ mod tests {
         assert_eq!(a.label_spiral_labels(), vec![crate::classes::civil::AlignmentSpiralLabel { index: spiral_id, ratio: 0.5, anchor_long: 273 }]);
         let record = a.label_group_record().unwrap();
         assert_eq!(record.settings.words, (71, 1));
-        assert_eq!(record.settings.keys, vec![(0x0F00_B409, crate::classes::civil::KeyValue::None)]);
+        assert_eq!(record.settings.keys, vec![(0x0F00_B409, KeyValue::None)]);
         assert_eq!(record.residual, AlignmentSingleLabelKind::Spiral.default_run(0).unwrap().bytes);
         assert_eq!(record.labels[0].node.head, (0, 1, 0x1001));
         assert_eq!(record.labels[0].node.ids, vec![0x0100_D61E, 0x0100_D621, 0x0200_D61D]);
@@ -1262,7 +1262,7 @@ mod tests {
         assert_eq!(a.label_pi_labels(), vec![crate::classes::civil::AlignmentPiLabel { index: 4 }]);
         let record = a.label_group_record().unwrap();
         assert_eq!(record.settings.words, (69, 1));
-        assert_eq!(record.settings.keys, vec![(0x0F00_B407, crate::classes::civil::KeyValue::None)]);
+        assert_eq!(record.settings.keys, vec![(0x0F00_B407, KeyValue::None)]);
         assert_eq!(record.labels[0].node.head, (0, 1, 0x1002));
         assert_eq!(record.residual, AlignmentSingleLabelKind::TangentIntersection.default_run(4).unwrap().bytes);
         let a = entity(&doc, ipi);
@@ -1270,7 +1270,7 @@ mod tests {
         assert_eq!(a.decode().strings[0], "AeccImpAlignmentIndexedPILabel");
         assert_eq!(a.label_pi_labels(), vec![crate::classes::civil::AlignmentPiLabel { index: 5 }]);
         let record = a.label_group_record().unwrap();
-        assert_eq!(record.settings.keys, vec![(0x0F00_B601, crate::classes::civil::KeyValue::None)]);
+        assert_eq!(record.settings.keys, vec![(0x0F00_B601, KeyValue::None)]);
         assert_eq!(record.residual, AlignmentSingleLabelKind::IndexedPointOfIntersection.default_run(5).unwrap().bytes);
         let back = roundtrip(&doc, "single");
         assert_eq!(entity(&back, spiral).label_spiral_labels(), entity(&doc, spiral).label_spiral_labels());
@@ -1446,7 +1446,7 @@ mod tests {
         for p in record.labels[0].overrides.iter().flat_map(|o| &o.blocks).flat_map(|b| &b.properties) {
             if p.id == 0x02 {
                 match &p.value {
-                    crate::classes::civil::LabelValue::Offset(d) => return *d,
+                    LabelValue::Offset(d) => return *d,
                     _ => panic!("the captured drag's property is no offset"),
                 }
             }
@@ -1487,7 +1487,7 @@ mod tests {
         for app in &created {
             let (record, refs, strings, dxf, cpp, layer) = full(&p1, *app);
             let point = match &record.labels[0].node.keys[0].1 {
-                crate::classes::civil::KeyValue::Point(p) => *p,
+                KeyValue::Point(p) => *p,
                 v => panic!("the created label's key is {v:?}, not the fixed point"),
             };
             let h = add_station_offset_label(

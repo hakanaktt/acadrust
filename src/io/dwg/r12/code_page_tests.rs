@@ -1,6 +1,6 @@
 use super::import_handles_tests::{fixture, record};
 use super::*;
-use crate::{DwgReader, DwgWriter, EntityType};
+use crate::{DwgReader, DwgWriter};
 
 // ACAD 2025 on a Windows-1252 host interpreted these bytes as Windows-1252
 // across all eight declarations in Ottosson's checks. Keep that opt-in.

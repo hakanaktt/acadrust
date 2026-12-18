@@ -238,7 +238,7 @@ fn uppercase_hex(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
     use crate::io::dwg::dwg_stream_writers::bit_writer::DwgBitWriter;
-    use crate::objects::{ProxyObjectReference, ProxyReferenceKind};
+    use crate::objects::ProxyReferenceKind;
     use crate::types::Handle;
 
     fn payload(

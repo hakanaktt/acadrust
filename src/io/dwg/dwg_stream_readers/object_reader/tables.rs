@@ -1550,7 +1550,6 @@ mod tests {
     use super::*;
     use crate::io::dwg::dwg_reference_type::DwgReferenceType;
     use crate::io::dwg::dwg_stream_writers::merged_writer::DwgMergedWriter;
-    use crate::io::dwg::dwg_version::DwgVersion;
 
     /// Helper: write merged data with a writer, produce a reader.
     /// Uses the writer's handle_start_bits to properly set up the reader's

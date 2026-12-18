@@ -439,7 +439,7 @@ fn record_of(
 /// The leading five references (soft 0, soft 0, the section soft, the
 /// style hard, the view soft) plus a (section hard, view soft) pair
 /// per stored label.
-fn per_label_pairs(section: Handle, style: Handle, view: Handle, labels: usize) -> Vec<super::support::Ref> {
+fn per_label_pairs(section: Handle, style: Handle, view: Handle, labels: usize) -> Vec<Ref> {
     let mut refs = vec![
         soft_pointer(0),
         soft_pointer(0),
@@ -461,7 +461,7 @@ fn write_group(
     dxf: &str,
     class_text: &str,
     layer: Option<&str>,
-    refs: Vec<super::support::Ref>,
+    refs: Vec<Ref>,
     record: LabelGroupRecord,
 ) -> Result<Handle, DxfError> {
     let layer = layer.unwrap_or("0");
@@ -512,7 +512,7 @@ mod tests {
     use super::*;
     use crate::classes::civil::{
         add_alignment, add_assembly, add_pkt_subassembly, add_sample_line, add_sample_line_group, add_section_view,
-        add_sections, add_tin_surface, ensure_civil,
+        add_sections, add_tin_surface,
     };
     use crate::classes::civil::bits::Bits;
     use crate::classes::civil::pkt::{PktSide, PktValue};
@@ -521,13 +521,13 @@ mod tests {
     use crate::types::{DxfVersion, Vector2, Vector3};
 
     /// The capture drawing under `SECTIONLABELS_CAP_DIR`, opened.
-    fn cap(name: &str) -> Option<crate::CadDocument> {
+    fn cap(name: &str) -> Option<CadDocument> {
         let dir = std::env::var_os("SECTIONLABELS_CAP_DIR").map(std::path::PathBuf::from)?;
-        Some(crate::io::dwg::DwgReader::from_file(dir.join(name)).unwrap().read().unwrap())
+        Some(DwgReader::from_file(dir.join(name)).unwrap().read().unwrap())
     }
 
     /// The arch entities of `doc` of one dxf name.
-    fn arch_of<'a>(doc: &'a crate::CadDocument, dxf: &str) -> Vec<&'a crate::classes::arch::ArchEntityData> {
+    fn arch_of<'a>(doc: &'a CadDocument, dxf: &str) -> Vec<&'a crate::classes::arch::ArchEntityData> {
         doc.entities()
             .filter_map(|e| match e {
                 crate::entities::EntityType::Extended(x) => match &x.data {

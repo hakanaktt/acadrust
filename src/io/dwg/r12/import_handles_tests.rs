@@ -35,7 +35,7 @@ fn fixture_with_references(
     let mut locators = [TableLocator::default(); 10];
     let mut bytes = Vec::new();
     for (i, (size, payload)) in
-        tables::encode_tables(tables, &std::collections::HashMap::new(), "ANSI_1252")
+        tables::encode_tables(tables, &HashMap::new(), "ANSI_1252")
             .unwrap()
             .into_iter()
             .enumerate()
@@ -122,7 +122,7 @@ fn handleless_text_matches_independent_imports() {
     let doc = read_document(&fixture(0, &tables, &entities, &[]), None, None).unwrap();
     let handles = doc
         .entities()
-        .filter(|e| matches!(e, crate::EntityType::Text(_)))
+        .filter(|e| matches!(e, EntityType::Text(_)))
         .map(|e| e.common().handle.value())
         .collect::<Vec<_>>();
     assert_eq!(handles, [0x7c, 0x7e, 0x7f, 0x81, 0x82, 0x84]);
@@ -196,7 +196,7 @@ fn legacy_font_substitution_shares_the_transient_identity() {
     let doc = reader.read().unwrap();
     assert_eq!(
         doc.entities()
-            .filter(|e| matches!(e, crate::EntityType::Text(_)))
+            .filter(|e| matches!(e, EntityType::Text(_)))
             .map(|e| e.common().handle.value())
             .collect::<Vec<_>>(),
         [0x7c, 0x7e, 0x80, 0x81]
@@ -558,7 +558,7 @@ fn adopt_only_splits_duplicated_block_table_names() {
             .collect(),
         ..SectionRecords::default()
     };
-    super::adopt_distinct_block_names(&mut rows, &blocks, 0);
+    adopt_distinct_block_names(&mut rows, &blocks, 0);
     assert_eq!(rows[0].string(2), "KEEP");
     assert_eq!(rows[1].string(2), "*D0");
     assert_eq!(rows[2].string(2), "*D");
@@ -614,7 +614,7 @@ fn duplicate_r11_dimension_block_names_keep_entity_identity() {
         record("BLOCK", &[(2, "*D1"), (70, "1")]),
     ];
     let refs = ensure_table_defaults(tables::entity_tables(&tables));
-    let encoded = entities::encode_entities(&blocks, &refs, 0, "ANSI_1252").unwrap();
+    let encoded = encode_entities(&blocks, &refs, 0, "ANSI_1252").unwrap();
     let mut offsets = Vec::new();
     let mut position = 0;
     while position < encoded.len() {

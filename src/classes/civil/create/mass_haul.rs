@@ -786,14 +786,14 @@ mod tests {
         assert_eq!((b.bit_long().unwrap(), b.bit_long().unwrap()), (1, 0));
         let n = cv.len();
         assert_eq!(b.bit_long().unwrap(), n as i32);
-        let point = |b: &mut Bits| (b.bit_double().unwrap(), b.bit_double().unwrap());
+        let point = |b: &mut Bits<'_>| (b.bit_double().unwrap(), b.bit_double().unwrap());
         for p in &cv {
             assert_eq!(point(&mut b), *p);
             assert_eq!(b.bit_double().unwrap(), 0.0);
         }
         // Table 1, polyline #1 (the curve again), table 2 with the last
         // row pointing at 0.
-        let table = |b: &mut Bits| {
+        let table = |b: &mut Bits<'_>| {
             assert_eq!(b.bit_long().unwrap(), n as i32 - 1);
             assert_eq!(b.bit_double().unwrap(), 0.0);
             for j in 1..n as i32 - 1 {
@@ -1147,8 +1147,8 @@ mod tests {
         // reader is NOT claimed (the reader's framing stops at the
         // balance list); the record itself survives a file roundtrip.
         let path = std::env::temp_dir().join(format!("civil-mass-haul-balance-{}.dwg", std::process::id()));
-        crate::io::dwg::DwgWriter::write_to_file(&path, &doc).unwrap();
-        let back = crate::io::dwg::DwgReader::from_file(&path).unwrap().read().unwrap();
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
         std::fs::remove_file(&path).unwrap();
         assert_eq!(mass_haul_balance_points(&back, find_line(&back)), vec![(600.0, 12000.0)]);
     }
@@ -1207,8 +1207,8 @@ mod tests {
         let Some(dir) = std::env::var_os("MASSHAUL_REPEAT_CAP_DIR") else { return };
         let dir = std::path::PathBuf::from(dir);
         let mut before =
-            crate::io::dwg::DwgReader::from_file(dir.join("mhl_view1.dwg")).unwrap().read().unwrap();
-        let after = crate::io::dwg::DwgReader::from_file(dir.join("5_balance_repeat_done.dwg"))
+            DwgReader::from_file(dir.join("mhl_view1.dwg")).unwrap().read().unwrap();
+        let after = DwgReader::from_file(dir.join("5_balance_repeat_done.dwg"))
             .unwrap()
             .read()
             .unwrap();

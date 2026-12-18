@@ -370,7 +370,7 @@ impl SortEntitiesTable {
     pub(crate) fn reservation_inspect(
         &self,
         u: &mut crate::document::handle_usage::HandleUsage,
-    ) -> std::result::Result<(), crate::HandleReservationError> {
+    ) -> Result<(), crate::HandleReservationError> {
         let Self {
             handle: _,
             owner_handle: _,

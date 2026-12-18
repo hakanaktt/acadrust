@@ -1562,7 +1562,7 @@ pub struct CadDocument {
     /// include the view's `AcDbViewBorder` entity, its template viewport, its
     /// block reference, and — for the parent of a section — the section
     /// symbol).
-    pub view_rep_refs: std::collections::HashMap<Handle, Vec<Handle>>,
+    pub view_rep_refs: HashMap<Handle, Vec<Handle>>,
 
     /// `AcDbViewRep` handles that own an `AcDbViewRepSectionDefinition` —
     /// i.e. the section (result) views.
@@ -1574,7 +1574,7 @@ pub struct CadDocument {
 
 impl CadDocument {
     fn active_entity_change_recorder(&self) -> Option<Arc<EntityChangeRecorder>> {
-        let key = self as *const Self as usize;
+        let key = std::ptr::from_ref::<Self>(self) as usize;
         ENTITY_CHANGE_RECORDERS.with(|recorders| recorders.borrow().get(&key).cloned())
     }
 
@@ -1587,7 +1587,7 @@ impl CadDocument {
     /// Begin automatic first-touch recording for entity mutations performed
     /// through this document's public mutation APIs.
     pub fn begin_entity_change_recording(&mut self) -> Arc<EntityChangeRecorder> {
-        let key = self as *const Self as usize;
+        let key = std::ptr::from_ref::<Self>(self) as usize;
         let recorder = Arc::new(EntityChangeRecorder::default());
         ENTITY_CHANGE_RECORDERS.with(|recorders| {
             recorders.borrow_mut().insert(key, Arc::clone(&recorder));
@@ -1597,7 +1597,7 @@ impl CadDocument {
 
     /// End automatic entity recording for this document.
     pub fn end_entity_change_recording(&mut self) {
-        let key = self as *const Self as usize;
+        let key = std::ptr::from_ref::<Self>(self) as usize;
         ENTITY_CHANGE_RECORDERS.with(|recorders| {
             recorders.borrow_mut().remove(&key);
         });
@@ -1624,7 +1624,7 @@ impl CadDocument {
         if added_handles.is_empty() {
             return;
         }
-        let added: std::collections::HashSet<Handle> = added_handles.iter().copied().collect();
+        let added: HashSet<Handle> = added_handles.iter().copied().collect();
         before.next_handle = after.next_handle;
         before.header.handle_seed = after.header.handle_seed;
         for before_record in before.block_records.iter_mut() {
@@ -1733,7 +1733,7 @@ impl CadDocument {
             civil_session_edges: HashSet::new(),
             civil_session_crossed: HashSet::new(),
             section_view_style: None,
-            view_rep_refs: std::collections::HashMap::new(),
+            view_rep_refs: HashMap::new(),
             section_view_reps: Vec::new(),
             // Start handle allocation above reserved table handles (0x1-0xA)
             // Table handles are well-known fixed values used by ACAD
@@ -1767,7 +1767,7 @@ impl CadDocument {
         xref_name: &str,
         layer_name: &str,
         template: &Layer,
-    ) -> crate::error::Result<Handle> {
+    ) -> Result<Handle> {
         let Some(record) = self.block_records.get(xref_name) else {
             return Err(format!("Block '{xref_name}' does not exist").into());
         };
@@ -1803,7 +1803,7 @@ impl CadDocument {
         &mut self,
         xref_name: &str,
         line_type: &LineType,
-    ) -> crate::error::Result<Handle> {
+    ) -> Result<Handle> {
         let Some(record) = self.block_records.get(xref_name) else {
             return Err(format!("Block '{xref_name}' does not exist").into());
         };
@@ -1826,7 +1826,7 @@ impl CadDocument {
     }
 
     /// Rename a layer and every name-based reference to it.
-    pub fn rename_layer(&mut self, old_name: &str, new_name: &str) -> crate::error::Result<Handle> {
+    pub fn rename_layer(&mut self, old_name: &str, new_name: &str) -> Result<Handle> {
         let mut handles = self.rename_layers(&[(old_name, new_name)])?;
         handles.pop().ok_or_else(|| "Invalid layer rename".into())
     }
@@ -1839,7 +1839,7 @@ impl CadDocument {
     pub fn rename_layers<S: AsRef<str>>(
         &mut self,
         renames: &[(S, S)],
-    ) -> crate::error::Result<Vec<Handle>> {
+    ) -> Result<Vec<Handle>> {
         // What the table holds after each rename, and which original layer is
         // behind each current name.
         let mut present: HashMap<String, (String, String)> = self
@@ -2021,11 +2021,11 @@ impl CadDocument {
         }
         // Unsupported non-graphical objects preserved as raw bytes.
         let raw_objects = self.objects.values().any(|object| match object {
-            crate::objects::ObjectType::Unknown {
+            ObjectType::Unknown {
                 raw_dwg_data: Some(_),
                 ..
             } => true,
-            crate::objects::ObjectType::Arch(value) => value.raw_dwg_data.is_some(),
+            ObjectType::Arch(value) => value.raw_dwg_data.is_some(),
             _ => false,
         });
         if raw_objects {
@@ -2034,8 +2034,8 @@ impl CadDocument {
         // Unknown graphical records + per-entity EED.
         let raw_entities = self.entities.iter().any(|e| {
             let raw = match e.as_ref() {
-                crate::entities::EntityType::Unknown(u) => u.raw_dwg_data.is_some(),
-                crate::entities::EntityType::Extended(entity) => matches!(
+                EntityType::Unknown(u) => u.raw_dwg_data.is_some(),
+                EntityType::Extended(entity) => matches!(
                     &entity.data,
                     crate::entities::ExtendedEntityData::Arch(data)
                         if data.raw_dwg_data.is_some()
@@ -2160,7 +2160,7 @@ impl CadDocument {
         // ... and a layer description as AcAecLayerStandard XDATA/EED. On DWG
         // an EED block is keyed by the application's handle, so the entry has
         // to exist before a description can be written at all.
-        let mut layer_description = AppId::new(crate::tables::layer::LAYER_DESCRIPTION_APP);
+        let mut layer_description = AppId::new(layer::LAYER_DESCRIPTION_APP);
         layer_description.set_handle(self.allocate_handle());
         _ = self.app_ids.add(layer_description);
 
@@ -5121,7 +5121,7 @@ impl CadDocument {
     pub fn is_orphan_dimension_association(&self, object: &ObjectType) -> bool {
         match object {
             ObjectType::Associative(object) => match &object.data {
-                crate::objects::AssociativeData::DimensionAssociation(association) => {
+                AssociativeData::DimensionAssociation(association) => {
                     !association.dimension.is_null()
                         && self.get_entity(association.dimension).is_none()
                 }
@@ -5143,7 +5143,7 @@ impl CadDocument {
                 true
             }
             ObjectType::DataObject(object)
-                if matches!(object.data, crate::objects::DataObjectData::LayerIndex(_)) =>
+                if matches!(object.data, DataObjectData::LayerIndex(_)) =>
             {
                 true
             }
@@ -5351,7 +5351,7 @@ impl CadDocument {
         &mut self,
         name: &str,
         entities: &[Handle],
-    ) -> crate::error::Result<Handle> {
+    ) -> Result<Handle> {
         if name.is_empty() {
             return Err(crate::error::DxfError::Custom(
                 "group name cannot be empty".into(),
@@ -5394,7 +5394,7 @@ impl CadDocument {
 
     /// Create an unnamed group containing the given entity handles.
     /// Allocates an auto-incremented `*An` name according to AutoCAD conventions.
-    pub fn create_unnamed_group(&mut self, entities: &[Handle]) -> crate::error::Result<Handle> {
+    pub fn create_unnamed_group(&mut self, entities: &[Handle]) -> Result<Handle> {
         let mut group_dict_handle = self.header.acad_group_dict_handle;
         if group_dict_handle.is_null()
             || !matches!(
@@ -5450,7 +5450,7 @@ impl CadDocument {
         &mut self,
         group_name: &str,
         entity: Handle,
-    ) -> crate::error::Result<()> {
+    ) -> Result<()> {
         let group_dict_handle = self.header.acad_group_dict_handle;
         let group_handle = match self.objects.get(&group_dict_handle) {
             Some(ObjectType::Dictionary(dict)) => dict.get(group_name).ok_or_else(|| {
@@ -5485,7 +5485,7 @@ impl CadDocument {
         &mut self,
         group_name: &str,
         entity: Handle,
-    ) -> crate::error::Result<()> {
+    ) -> Result<()> {
         let group_dict_handle = self.header.acad_group_dict_handle;
         let group_handle = match self.objects.get(&group_dict_handle) {
             Some(ObjectType::Dictionary(dict)) => dict.get(group_name).ok_or_else(|| {
@@ -6564,7 +6564,7 @@ impl CadDocument {
         // --- 1b. Resolve table handle collisions ---
         // Collect ALL handles used by entries, entities, and objects so we can
         // detect when a table control handle collides with ANY of them.
-        let mut used_handles = std::collections::HashSet::new();
+        let mut used_handles = HashSet::new();
         for e in self.layers.iter() {
             if !e.handle().is_null() {
                 used_handles.insert(e.handle().value());
@@ -6784,7 +6784,7 @@ impl CadDocument {
         // CAD applications reject. The model refers to an application id by
         // name only (`ExtendedDataRecord::application_name`), so the APPID
         // entry takes a fresh handle and the other record keeps its own.
-        let mut taken: std::collections::HashSet<u64> = std::collections::HashSet::new();
+        let mut taken: HashSet<u64> = HashSet::new();
         macro_rules! take_table {
             ($tbl:expr) => {
                 for e in $tbl.iter() {
@@ -6851,7 +6851,7 @@ impl CadDocument {
         }
         // Update cross-references: dictionary entries and owner handles
         if !remap.is_empty() {
-            let remap_map: std::collections::HashMap<u64, Handle> =
+            let remap_map: HashMap<u64, Handle> =
                 remap.iter().map(|(o, n)| (o.value(), *n)).collect();
             let mut remap_object_handle = |handle: &mut Handle| {
                 if let Some(new_handle) = remap_map.get(&handle.value()) {
@@ -7552,7 +7552,7 @@ impl CadDocument {
         // on the AcDbRasterImageDef object (code 1), so copy it across by the
         // image's definition handle. Mirrors the DWG builder's post-pass; runs
         // after the object-handle remap so definition handles are current.
-        let def_paths: std::collections::HashMap<Handle, String> = self
+        let def_paths: HashMap<Handle, String> = self
             .objects
             .iter()
             .filter_map(|(h, o)| match o {

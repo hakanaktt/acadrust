@@ -918,10 +918,10 @@ fn connected_pipe_ends(doc: &CadDocument, structure: Handle) -> Option<Vec<(Hand
     let mine = connectors_of(doc, structure, true)?;
     let mut out = Vec::new();
     for e in doc.entities() {
-        let crate::entities::EntityType::Extended(x) = e else {
+        let EntityType::Extended(x) = e else {
             continue;
         };
-        let crate::entities::ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Arch(a) = &x.data else {
             continue;
         };
         if a.dxf_name != "AECC_PIPE" {
@@ -963,7 +963,7 @@ fn outline_slots(
     bits.skip(STRUCTURE_RECORD.0 - 4 + (count_after - count_at))?;
     bits.skip(130)?;
     bits.skip(OUTLINE.0)?;
-    let coord = |bits: &mut crate::classes::civil::Bits| {
+    let coord = |bits: &mut crate::classes::civil::Bits<'_>| {
         let at = bits.pos;
         bits.skip(2)?;
         bits.skip(64)?;
@@ -2529,7 +2529,7 @@ mod tests {
             return;
         };
         let open = |name: &str| {
-            crate::io::dwg::DwgReader::from_file(dir.join(name))
+            DwgReader::from_file(dir.join(name))
                 .unwrap()
                 .read()
                 .unwrap()
@@ -2537,11 +2537,11 @@ mod tests {
         let part = |doc: &CadDocument, handle: u64| {
             doc.entities()
                 .find_map(|e| match e {
-                    crate::entities::EntityType::Extended(x)
+                    EntityType::Extended(x)
                         if x.common.handle.value() == handle =>
                     {
                         match &x.data {
-                            crate::entities::ExtendedEntityData::Arch(a) => Some(a.clone()),
+                            ExtendedEntityData::Arch(a) => Some(a.clone()),
                             _ => None,
                         }
                     }
@@ -2565,10 +2565,10 @@ mod tests {
             let doc = open(name);
             let mut parts = 0;
             for e in doc.entities() {
-                let crate::entities::EntityType::Extended(x) = e else {
+                let EntityType::Extended(x) = e else {
                     continue;
                 };
-                let crate::entities::ExtendedEntityData::Arch(a) = &x.data else {
+                let ExtendedEntityData::Arch(a) = &x.data else {
                     continue;
                 };
                 let structure = match a.dxf_name.as_str() {
@@ -2592,7 +2592,7 @@ mod tests {
                 let record: Vec<bool> = (start..end)
                     .map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1)
                     .collect();
-                super::write_part_bits(&mut copy, h, &record).unwrap();
+                write_part_bits(&mut copy, h, &record).unwrap();
                 let back = part(&copy, h.value());
                 let (bdata, bstart, bend) = back.main_stream().unwrap();
                 assert_eq!(
@@ -2653,7 +2653,7 @@ mod tests {
         let h = doc
             .entities()
             .find_map(|e| match e {
-                crate::entities::EntityType::Extended(x) if x.common.handle.value() == 0xEEC => {
+                EntityType::Extended(x) if x.common.handle.value() == 0xEEC => {
                     Some(x.common.handle)
                 }
                 _ => None,
@@ -2861,7 +2861,7 @@ mod tests {
             return;
         };
         let open = |name: &str| {
-            crate::io::dwg::DwgReader::from_file(dir.join(name))
+            DwgReader::from_file(dir.join(name))
                 .unwrap()
                 .read()
                 .unwrap()
@@ -2869,8 +2869,8 @@ mod tests {
         let part = |doc: &CadDocument, handle: u64| {
             doc.entities()
                 .find_map(|e| match e {
-                    crate::entities::EntityType::Extended(x) if x.common.handle.value() == handle => match &x.data {
-                        crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_STRUCTURE" => Some(a.clone()),
+                    EntityType::Extended(x) if x.common.handle.value() == handle => match &x.data {
+                        ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_STRUCTURE" => Some(a.clone()),
                         _ => None,
                     },
                     _ => None,
@@ -2886,7 +2886,7 @@ mod tests {
             crate::classes::civil::structure_slots(data, start, end).unwrap();
             let mut copy = doc.clone();
             let record: Vec<bool> = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
-            super::write_part_bits(&mut copy, Handle::new(0x1007), &record).unwrap();
+            write_part_bits(&mut copy, Handle::new(0x1007), &record).unwrap();
             let back = part(&copy, 0x1007);
             let (bdata, bstart, bend) = back.main_stream().unwrap();
             assert_eq!(bend - bstart, end - start, "{name} re-encode length");

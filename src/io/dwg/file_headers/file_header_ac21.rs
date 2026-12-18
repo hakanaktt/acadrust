@@ -1351,7 +1351,6 @@ struct SystemPageResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
 
     // ─── CRC Random Encoder tests ───────────────────────────────────
 

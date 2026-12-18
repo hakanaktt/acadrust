@@ -445,7 +445,7 @@ mod tests {
             for ((k1, v1), (k2, v2)) in ck.iter().zip(gk.iter()) {
                 assert_eq!(k1, k2, "label {i} key");
                 if STATION_KEYS.contains(k1) {
-                    let (crate::classes::civil::alignment::KeyValue::Double(d1), crate::classes::civil::alignment::KeyValue::Double(d2)) = (v1, v2) else {
+                    let (KeyValue::Double(d1), KeyValue::Double(d2)) = (v1, v2) else {
                         panic!("label {i} key {k1:#x}: the station values");
                     };
                     assert!((d1 - d2).abs() < 1e-6, "label {i} key {k1:#x}: {d1} vs {d2}");
