@@ -1245,10 +1245,10 @@ mod tests {
         let cap_refs: Vec<(u64, u8)> = {
             let x = match moved_cap.get_entity(moved).unwrap() {
                 crate::entities::EntityType::Extended(x) => x,
-                _ => unreachable!("the moved label is an entity"),
+                _ => panic!("the moved label is an entity"),
             };
             let crate::entities::extended_entity::ExtendedEntityData::Arch(a) = &x.data else {
-                unreachable!("the moved label is an arch record")
+                panic!("the moved label is an arch record")
             };
             a.typed_handles().iter().map(|r| (r.0, r.1)).collect()
         };
