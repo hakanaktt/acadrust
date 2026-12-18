@@ -332,7 +332,7 @@ impl DimStyle {
             dimupt: false,
             dimfit: 0,
             // Formatting
-            dimpost: "<>".to_string(),
+            dimpost: String::new(),
             dimfrac: 0,
             dimarcsym: 0,
             dimjogang: std::f64::consts::FRAC_PI_4,

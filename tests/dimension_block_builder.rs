@@ -316,8 +316,8 @@ fn radius_dimension(doc: &mut CadDocument, positioned: Option<Vector3>) -> Handl
     add(doc, EntityType::Dimension(Box::new(Dimension::Radius(dim))))
 }
 
-/// #1496: the type's child style, a text style's fixed height, no `\A1;`
-/// above the line, the arrow's base corners first, and ACAD's default place
+/// #1496: the type's child style, a text style's fixed height, `\A1;`
+/// above the line too, the arrow's base corners first, and ACAD's default place
 /// for radial text along its leader.
 #[test]
 fn radial_text_as_acad_places_it() {
@@ -334,7 +334,7 @@ fn radial_text_as_acad_places_it() {
 
     let text = built_text(&mut doc, dimension);
     assert_eq!(text.height, 3.0, "the fixed height wins over DIMTXT");
-    assert!(!text.value.starts_with("\\A1;"), "{}", text.value);
+    assert!(text.value.starts_with("\\A1;"), "{}", text.value);
     // Two arrows and DIMGAP past the tip, half the text on, and DIMGAP and
     // half the height above the leader.
     let unit = point(0.6, 0.8);
@@ -397,8 +397,9 @@ fn radial_text_on_its_leader() {
 }
 
 /// #1496: an arc's start and end are associated by their angles (the end
-/// unwrapped past the start), its centre with the start angle, and a
-/// polyline's vertex by its segment's GS marker, as ACAD stores them.
+/// unwrapped past the start), its centre at parameter 0, and a polyline's
+/// vertex as the end of the segment reaching it, by its GS marker, as ACAD
+/// 2026 stores them.
 #[test]
 fn arcs_and_polyline_vertices_associate() {
     use acadrust::entities::LwPolyline;
@@ -420,7 +421,7 @@ fn arcs_and_polyline_vertices_associate() {
         .unwrap();
     doc.associate_dimension_point(dimension, 2, arc, DimensionOsnap::Center)
         .unwrap();
-    doc.associate_dimension_vertex(dimension, 3, outline, 2).unwrap();
+    doc.associate_dimension_vertex(dimension, 3, outline, 1).unwrap();
     doc.associate_dimension_vertex(dimension, 3, outline, 3)
         .unwrap_err();
 
@@ -441,5 +442,39 @@ fn arcs_and_polyline_vertices_associate() {
         .map(|r| (r[0].osnap_type, r[0].main_gs_marker, r[0].osnap_distance))
         .collect();
     let turn = 2.0 * std::f64::consts::PI;
-    assert_eq!(got, vec![(13, 0, 4.0), (1, 0, 1.0 + turn), (3, 0, 4.0), (1, 2, 1.0)]);
+    assert_eq!(got, vec![(13, 0, 4.0), (1, 0, 1.0 + turn), (3, 0, 0.0), (1, 1, 1.0)]);
+}
+
+/// #1496: a linear dimension's second arrow is its first mirrored (base
+/// corners the other way round), the text carries its extents, and a
+/// DIMPOST of `<>` takes the radius sign away where an empty one keeps it.
+#[test]
+fn mirrored_second_arrow_extents_and_dimpost() {
+    let mut doc = drawing();
+    let mut dim = DimensionLinear::horizontal(point(0.0, 0.0), point(100.0, 0.0));
+    dim.definition_point = point(100.0, 20.0);
+    let dimension = add_dimension(&mut doc, Dimension::Linear(dim), point(50.0, 20.0));
+    let name = doc.build_dimension_block(dimension).unwrap();
+    let windings: Vec<f64> = doc
+        .entities_in_block(&name)
+        .filter_map(|e| match e {
+            EntityType::Solid(s) => {
+                let (a, b, c) = (s.first_corner, s.second_corner, s.third_corner);
+                Some((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(windings.len(), 2);
+    assert!(windings[0] * windings[1] < 0.0, "{windings:?}");
+    let text = built_text(&mut doc, dimension);
+    assert!(text.extents_width > 0.0 && text.extents_height > 0.0, "{text:?}");
+
+    assert!(doc.dim_styles.get("Standard").unwrap().dimpost.is_empty());
+    let radius = radius_dimension(&mut doc, None);
+    assert!(built_text(&mut doc, radius).value.starts_with("\\A1;R"));
+    doc.dim_styles.get_mut("Standard").unwrap().dimpost = "<>".into();
+    let radius = radius_dimension(&mut doc, None);
+    let value = built_text(&mut doc, radius).value;
+    assert!(!value.contains('R'), "{value}");
 }
