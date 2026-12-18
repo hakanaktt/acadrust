@@ -602,3 +602,142 @@ fn the_crate_restyles_the_geompoint_groups_in_the_key_order_the_application_save
         "the almingeo geometry-point restyle in the application's saved key order",
     );
 }
+
+/// The station/minor-station group's class run out of the record
+/// residual: 3 flag bits, BD start, BD end, BD increment. Nothing may
+/// remain after it.
+fn parse_station_run(residual: &[u8], residual_bits: usize, app: u64) -> (u32, f64, f64, f64) {
+    let mut p = RunBits::new(residual, residual_bits);
+    let flags = p.bits(3).unwrap_or_else(|| panic!("{app:#x}: run flags past the residual"));
+    let start = p.bit_double().unwrap_or_else(|| panic!("{app:#x}: run start past the residual"));
+    let end = p.bit_double().unwrap_or_else(|| panic!("{app:#x}: run end past the residual"));
+    let increment = p.bit_double().unwrap_or_else(|| panic!("{app:#x}: run increment past the residual"));
+    assert_eq!(residual_bits, p.pos, "{app:#x}: the residual holds bits after the run");
+    (flags, start, end, increment)
+}
+
+/// The minor-station group's update as the record's own decoded fields,
+/// with the given style slot (the mapped form — the labels carried).
+fn minorstation_update(record: &LabelGroupRecord, app: u64, style: Option<Handle>) -> AlignmentLabelGroupUpdate {
+    let (flags, rs, re, increment) = parse_station_run(&record.residual, record.residual_bits, app);
+    AlignmentLabelGroupUpdate {
+        kind: AlignmentLabelGroupKind::MinorStation,
+        labels: update_labels(record, app),
+        words: record.settings.words,
+        doubles: [
+            record.settings.doubles[0],
+            record.settings.doubles[1],
+            0.0,
+            record.settings.doubles[2],
+            record.settings.doubles[3],
+        ],
+        range: (flags, rs, re),
+        increment: Some(increment),
+        point_kinds: Vec::new(),
+        style,
+        raw_run: None,
+    }
+}
+
+/// The minor-station group's update in the raw-run form: the labels
+/// stay the record's own (the group holds none) and the class run is
+/// carried verbatim — the style slot alone changes.
+fn minorstation_raw_update(record: &LabelGroupRecord, style: Option<Handle>) -> AlignmentLabelGroupUpdate {
+    AlignmentLabelGroupUpdate {
+        kind: AlignmentLabelGroupKind::MinorStation,
+        labels: Vec::new(),
+        words: record.settings.words,
+        doubles: [
+            record.settings.doubles[0],
+            record.settings.doubles[1],
+            0.0,
+            record.settings.doubles[2],
+            record.settings.doubles[3],
+        ],
+        range: (0, 0.0, 0.0),
+        increment: None,
+        point_kinds: Vec::new(),
+        style,
+        raw_run: Some((record.residual.clone(), record.residual_bits)),
+    }
+}
+
+/// Row 2, the minor stations. From P1 the crate restyles `5E56` (12
+/// labels, the mapped form) and `5E57` (no labels — the raw-run form,
+/// the record's own class run carried verbatim) to the style the
+/// application's P2 carries (`5E80`). The application creates `5E80`
+/// inside its own restyle edit (the base file's answer (a): the pair
+/// does not isolate the style's creation), so the crate's file carries
+/// the style object copied from P2 under its own handle, and the proof
+/// isolates the group records' bytes: the crate's two records' COMPLETE
+/// raw data equal the application's P2 records' (`assert_eq!` on the
+/// raw bytes; the message names both lengths and the first differing
+/// bit), the reference lists equal position by position, and no object
+/// outside the two records differs. The bags are all-double — the
+/// application's saved key order leaves them unchanged (the
+/// observation's rule, the step-2 `labels_in` order's no-op).
+#[test]
+fn the_crate_restyles_the_minor_station_groups_in_the_key_order_the_application_saves() {
+    let Some(dir) = cap_dir() else { return };
+    check_manifest(&dir);
+    let p1 = open_stage(&dir, "P1_almingeo_1.dwg");
+    let p2 = open_stage(&dir, "P2_almingeo_2.dwg");
+
+    // The restyle of both minor-station groups, from P1; the target
+    // style object is the application's own (created inside its edit).
+    let mut doc = open_stage(&dir, "P1_almingeo_1.dwg");
+    let style_obj = p2
+        .objects
+        .get(&Handle::new(0x5E80))
+        .cloned()
+        .unwrap_or_else(|| panic!("0x5E80: the application's P2 holds no style object"));
+    doc.objects.insert(Handle::new(0x5E80), style_obj);
+    for app in [0x5E56_u64, 0x5E57] {
+        let record = record_at(&p1, app).unwrap_or_else(|| panic!("{app:#x}: no record"));
+        let update = if record.labels.is_empty() {
+            minorstation_raw_update(&record, Some(Handle::new(0x5E80)))
+        } else {
+            minorstation_update(&record, app, Some(Handle::new(0x5E80)))
+        };
+        set_alignment_label_group(&mut doc, Handle::new(app), &update)
+            .unwrap_or_else(|e| panic!("{app:#x}: the restyle refused: {e}"));
+    }
+    let c = save_and_reopen(&doc, "algupd14_u_minorstation.dwg");
+
+    // The operated records: the reference lists (the style slot is
+    // reference 3, a hard pointer) and the records' COMPLETE raw data
+    // equal to P2's.
+    for app in [0x5E56_u64, 0x5E57] {
+        let (ea, ec) = (
+            arch(&p2, app).unwrap_or_else(|| panic!("{app:#x}: absent from P2")),
+            arch(&c, app).unwrap_or_else(|| panic!("{app:#x}: absent from the crate's file")),
+        );
+        assert_eq!(
+            ec.typed_handles(),
+            ea.typed_handles(),
+            "{app:#x}: the reference lists differ (the style slot is reference 3, a hard pointer)"
+        );
+        let ((raw_a, bits_a), (raw_c, bits_c)) = (record_raw(&p2, app), record_raw(&c, app));
+        assert_eq!(
+            bits_c, bits_a,
+            "{app:#x}: the record's bit count differs: the crate's {bits_c} vs P2's {bits_a}"
+        );
+        assert_eq!(
+            raw_c, raw_a,
+            "{app:#x}: the crate's record's complete raw data differs from P2's ({} B vs {} B; first differing bit {})",
+            raw_c.len(),
+            raw_a.len(),
+            first_diff_bit(&raw_c, &raw_a)
+        );
+    }
+
+    // No object outside the two records differs.
+    assert_stage_others(
+        &c,
+        &p2,
+        &p1,
+        &[(0x5E56, 0x5E56), (0x5E57, 0x5E57)],
+        &[],
+        "the almingeo minor-station restyle in the application's saved key order",
+    );
+}
