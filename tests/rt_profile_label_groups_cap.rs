@@ -2,8 +2,10 @@
 //! rows (17, 18, 19, 21, 22) of the ptalign lane — the five creates of
 //! the `proflabels` stages P0–P1, the restyle and erase of P1–P3, and
 //! the `pfgroups` stages P0–P7 (the two deltas-only restyles, the
-//! increment edit, the four single-group erases), replayed through this
-//! crate's own writers (`add_valignment_station_label_group`,
+//! increment edit, the four single-group erases), the application's own
+//! restyle with a change of the crest and sag groups (lane
+//! `series5groups`'s `LN_proflabels_restyle_crest_2_stage` /
+//! `_sag_2_stage`), replayed through this crate's own writers (`add_valignment_station_label_group`,
 //! `add_valignment_curve_label_group`, `set_valignment_label_group`,
 //! `remove_valignment_label_group`).
 //!
@@ -108,6 +110,17 @@ const STAGES_PFG: [&str; 8] = [
     "P5_pfgroups_5.dwg",
     "P6_pfgroups_6.dwg",
     "P7_pfgroups_7.dwg",
+];
+
+/// The curve groups' restyle-with-change stages (the same `PLG_CAP_DIR`
+/// folder's `MANIFEST.md5` spells their digests): lane `series5groups`'s
+/// application edits — from `P2_proflabels_2.dwg` the application added
+/// the curve style "LN PCurve B 2" and restyled the crest `23D2` and the
+/// sag `23D3` from their own `142` to it.
+const STAGES_PROF_CURVE_UPDATE: [&str; 3] = [
+    "P2_proflabels_2.dwg",
+    "LN_proflabels_restyle_crest_2_stage.dwg",
+    "LN_proflabels_restyle_sag_2_stage.dwg",
 ];
 
 // ---- the manifest gate ----
@@ -819,6 +832,57 @@ fn the_crate_erases_each_group_alone() {
                 "{t_name}: the erase of {app:#x} cascaded — {other:#x} must stay"
             );
         }
+    }
+}
+
+/// The crate restyles the curve groups the way the application's own
+/// second try did (the `proflabels` stages of lane `series5groups`):
+/// from a fresh copy of `P2_proflabels_2.dwg` the application added the
+/// curve style "LN PCurve B 2" (`ProfileCurve`, the same free handle in
+/// both stages — each leg starts from a fresh copy) and restyled the
+/// crest `23D2` and the sag `23D3` from their own `142` to it (the
+/// first try, through the collection's second style, was the recorded
+/// no-op `142` → `142` — the zero-change set is the P1 → P2 stage's own
+/// form, proven by `the_crate_restyles_and_erases_like_the_application`).
+/// Through `set_valignment_label_group` with the deltas-only update —
+/// the zero-label curve records carry no overrides, the anchor
+/// untouched — the added style paired with the application's by
+/// creation order; rule (1)–(4) each.
+#[test]
+fn the_crate_restyles_the_curve_groups_like_the_application() {
+    let Some(dir) = plg_dir() else { return };
+    check_manifest(&dir, &STAGES_PROF_CURVE_UPDATE);
+    for (a_name, app, tag) in [
+        ("LN_proflabels_restyle_crest_2_stage.dwg", 0x23D2_u64, "plg_curve_restyle_crest"),
+        ("LN_proflabels_restyle_sag_2_stage.dwg", 0x23D3, "plg_curve_restyle_sag"),
+    ] {
+        let a = open_stage(&dir, a_name);
+        // The application's own form, read from the stage: the group's
+        // hard style slot (3) left the group's own `142` for the added
+        // curve style.
+        let app_refs = refs_of(&a, app);
+        assert_eq!(app_refs[3].1, 5, "{a_name}: {app:#x}: slot 3 is not the hard style reference");
+        let app_style = app_refs[3].0;
+        assert_ne!(app_style, 0x142, "{a_name}: {app:#x}: the stage holds no style change — not the recorded restyle");
+        let mut doc = open_stage(&dir, "P2_proflabels_2.dwg");
+        assert_eq!(refs_of(&doc, app)[3].0, 0x142, "{app:#x}: P2's style is not the group's own 142");
+        let sty = add_new_label_style(&mut doc, NewLabelKind::ProfileCurve, "LN PCurve B 2", |_| {})
+            .unwrap_or_else(|e| panic!("the curve style add refused: {e}"));
+        let n = record_at(&doc, app).unwrap_or_else(|| panic!("{app:#x}: no record in P2")).labels.len();
+        let update = ValignmentLabelGroupUpdate { overrides: vec![Vec::new(); n], style: Some(sty), anchor: None };
+        set_valignment_label_group(&mut doc, Handle::new(app), &update)
+            .unwrap_or_else(|e| panic!("{app:#x}: the restyle to the added curve style refused: {e}"));
+        let c = save_and_reopen(&doc, tag);
+        let t = open_stage(&dir, "P2_proflabels_2.dwg");
+        assert_stage_pair(
+            &c,
+            &a,
+            &t,
+            &[(app, app)],
+            &[(app_style, sty.value())],
+            &[],
+            &format!("the curve restyle of {app:#x} (P2_proflabels_2.dwg -> {a_name})"),
+        );
     }
 }
 
