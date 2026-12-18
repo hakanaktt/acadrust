@@ -294,6 +294,64 @@ fn header(w: &mut crate::io::dwg::dwg_stream_writers::merged_writer::DwgMergedWr
     bits(w, "010");
 }
 
+/// The graphic-image section the application's created records of these
+/// kinds open with (the enabler block): B(1) + BLL + a payload the
+/// envelope encoder writes from [`EntityCommon::graphic_data`], where the
+/// application's own created records carry the same section (B(1) at
+/// record bit 44 — bit 60 for the cant kind's 4-byte record handle — the
+/// payload byte-aligned at bit 64, the rest of the common data 37 bits
+/// after it). The payload: u32 size, u32 3, u32 (string-region end − 8),
+/// u32 36, 12 head doubles, the label style's DB class word UTF-16LE
+/// NUL-terminated and zero-padded to a 4-byte boundary, u32 132, 6, 5,
+/// 15 tail doubles, u32 8, 21. The head/tail settings doubles are the
+/// recorded per-kind form (they vary by kind over the recorded captures
+/// and their derivation from the drawing's inputs is not mapped), written
+/// as the recorded constants; the kinds the recorded creates carry no
+/// block for return `None`.
+fn label_group_graphic(kind: AlignmentLabelGroupKind) -> Option<Vec<u8>> {
+    /// One payload: the head ints, the 12 head doubles, the DB class
+    /// word, the ints 132/6/5, the 15 tail doubles and 8/21.
+    fn payload(word: &str, head: &[f64; 12], tail: &[f64; 15]) -> Vec<u8> {
+        let mut units: Vec<u16> = word.encode_utf16().collect();
+        units.push(0);
+        units.resize((units.len() * 2 + 3) / 4 * 4 / 2, 0);
+        let tail_start = 112 + units.len() * 2;
+        let mut v = Vec::with_capacity(tail_start + 140);
+        for x in [(tail_start + 140) as u32, 3, (tail_start - 8) as u32, 36] {
+            v.extend_from_slice(&x.to_le_bytes());
+        }
+        for d in head {
+            v.extend_from_slice(&d.to_le_bytes());
+        }
+        for u in &units {
+            v.extend_from_slice(&u.to_le_bytes());
+        }
+        for x in [132u32, 6, 5] {
+            v.extend_from_slice(&x.to_le_bytes());
+        }
+        for d in tail {
+            v.extend_from_slice(&d.to_le_bytes());
+        }
+        for x in [8u32, 21] {
+            v.extend_from_slice(&x.to_le_bytes());
+        }
+        v
+    }
+    match kind {
+        AlignmentLabelGroupKind::StaEqu => Some(payload(
+            "AeccDbAlignmentStaEquLabeling (AeccLand130)",
+            &[0.1, 0.1, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.2, 1.0, 0.0],
+            &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.4, 0.0, 0.0, 0.4, 0.0, 0.0, 0.0, 0.0],
+        )),
+        AlignmentLabelGroupKind::DesignSpeed => Some(payload(
+            "AeccDbAlignmentDesignSpeedLabeling (AeccLand130)",
+            &[0.1, 0.1, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.2, 1.0, 0.0],
+            &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.4, 0.0, 0.0, 0.4, 0.0, 0.0, 0.0, 0.0],
+        )),
+        _ => None,
+    }
+}
+
 fn key_value(w: &mut crate::io::dwg::dwg_stream_writers::merged_writer::DwgMergedWriter, value: &LabelKeyValue) {
     match value {
         LabelKeyValue::Double(v) => w.write_bit_double(*v),
@@ -529,6 +587,7 @@ fn add_label_group(
         owner_handle: owner,
         layer: layer.into(),
         layer_handle: Some(layer_handle),
+        graphic_data: label_group_graphic(group.kind),
         ..EntityCommon::default()
     };
     let mut refs = vec![soft_pointer(0), soft_pointer(0), soft_pointer(alignment.value()), hard_pointer(style.value())];

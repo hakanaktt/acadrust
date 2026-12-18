@@ -947,15 +947,17 @@ fn the_crate_restyles_the_geompoint_groups_the_application_way() {
 /// stations, the references [soft 0, soft 0, the alignment, the style]),
 /// rules 2–4 for every other object (the application's own save churns
 /// fourteen AECC streams of the stage, same lengths — C keeps T's bytes
-/// there). The raw bytes: the label-group record range is bit-identical;
-/// the envelope difference is NAMED — the application's created record
-/// carries the enabler protocol block (the UTF-16 string
-/// `AeccDbAlignmentStaEquLabeling (AeccLand130)` at bytes 120..204 with
-/// the protocol ints and doubles around it) that the crate's writer does
-/// not reproduce, so the crate's envelope is its own 150-byte form
-/// (class AECC_ALIGNMENT_STAEQU_LABEL_GROUP; both envelopes' class text
-/// streams and record ranges read identical). The mapped create refuses
-/// the kind by name: its class run is not served mapped.
+/// there). The raw bytes: the label-group record range is bit-identical,
+/// and the writer now reproduces the application's graphic-image section
+/// itself (the enabler block: the head ints, the twelve head doubles,
+/// the DB class word `AeccDbAlignmentStaEquLabeling (AeccLand130)`, the
+/// ints 132/6/5, the fifteen tail doubles and 8/21 — the recorded
+/// per-kind form the oracle carries), so the created record is asserted
+/// equal to the application's own from the block's first byte to the
+/// end of the raw data, each at its own block offset; where the bytes
+/// before the block are equal too, the complete raw data is asserted.
+/// The mapped create refuses the kind by name: its class run is not
+/// served mapped.
 #[test]
 fn ln3_the_crate_creates_the_group_the_application_way() {
     let Some(dir) = cap_dir() else { return };
@@ -1017,13 +1019,12 @@ fn ln3_the_crate_creates_the_group_the_application_way() {
         "ln3: the class text is not the implementation class's name"
     );
     // The raw bytes: the label-group record range bit-identical; the
-    // envelope difference NAMED with offset and class — the
-    // application's created record carries the enabler protocol block
-    // (the UTF-16 string "AeccDbAlignmentStaEquLabeling (AeccLand130)"
-    // at bytes 120..204, null-terminated, with the protocol ints and
-    // doubles around it) that the crate's writer does not reproduce:
-    // the crate's envelope is its own 150-byte form whose class text
-    // stream strings and record range the reader serves identical.
+    // writer now reproduces the application's graphic-image section
+    // (the enabler block, the recorded per-kind form), so the created
+    // record is asserted equal to the application's own from the
+    // block's first byte to the end of the raw data, each at its own
+    // block offset — and where the bytes before the block are equal
+    // too, on the complete raw data.
     let (ra, rc) = (
         ea.raw_dwg_data.clone().unwrap_or_default(),
         ec.raw_dwg_data.clone().unwrap_or_default(),
@@ -1038,24 +1039,50 @@ fn ln3_the_crate_creates_the_group_the_application_way() {
         bits_in(&rc, sc, ec_end),
         "ln3: the label-group record range is not bit-identical (app bits {sa}..{ea_end}, crate bits {sc}..{ec_end})"
     );
-    let needle: Vec<u8> = "AeccDbAlignmentStaEquLabeling (AeccLand130)"
-        .encode_utf16()
-        .flat_map(|u| u.to_le_bytes())
-        .collect();
-    let at = ra.windows(needle.len()).position(|w| w == needle);
-    assert_eq!(at, Some(120), "ln3: the application's enabler string is not at byte 120");
-    assert!(
-        !rc.windows(needle.len()).any(|w| w == needle),
-        "ln3: the crate's envelope unexpectedly carries the enabler string"
-    );
+    let (s, c) = (block_start(&ra, ea.dwg_handle_bits), block_start(&rc, ec.dwg_handle_bits));
+    if s == c && ra[..s / 8] == rc[..c / 8] {
+        assert_eq!(
+            rc, ra,
+            "ln3: the created record is not the application's (crate {} B, app {} B)",
+            rc.len(),
+            ra.len()
+        );
+    } else {
+        assert_eq!(
+            bits_in(&ra, s, ra.len() * 8),
+            bits_in(&rc, c, rc.len() * 8),
+            "ln3: the created record differs from the application's from the block's first byte (app {} B at bit {}, crate {} B at bit {}, first diff {})",
+            ra.len(),
+            s,
+            rc.len(),
+            c,
+            first_diff_bit(&rc, &ra)
+        );
+    }
     assert_eq!(ra.len(), 493, "ln3: the application's created record's length");
-    assert_eq!(rc.len(), 150, "ln3: the crate's created record's length (the writer's own envelope form)");
 }
 
 /// The record range's bits, one `u8` 0/1 per bit (offsets as
 /// [`ArchEntityData::label_group_record_at`] gives them).
 fn bits_in(raw: &[u8], start: usize, end: usize) -> Vec<u8> {
     (start..end).map(|i| (raw[i / 8] >> (7 - i % 8)) & 1).collect()
+}
+
+/// The graphic-image section's payload start, in bits, in an entity's
+/// raw record: the common data walked to the B flag, the BLL size read,
+/// the position after it (the reader's own walk — the offset the
+/// created record's block sits at).
+fn block_start(raw: &[u8], handle_bits: i64) -> usize {
+    use acadrust::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader;
+    let objects = DwgObjectReader::new(Vec::new(), acadrust::types::DxfVersion::AC1032, Default::default())
+        .expect("the object reader");
+    let (type_code, mut reader) = objects.read_raw_record(raw, handle_bits).expect("the raw record");
+    let _ = objects.read_common_data(&mut reader, type_code);
+    assert!(reader.read_bit(), "the record carries no graphic-image section");
+    let _size = reader.read_bit_long_long();
+    let start = reader.position_in_bits() as usize;
+    assert_eq!(start % 8, 0, "the graphic payload is not byte-aligned");
+    start
 }
 
 /// The crate creates the design-speed label group the application's
@@ -1066,13 +1093,15 @@ fn bits_in(raw: &[u8], start: usize, end: usize) -> Vec<u8> {
 /// 0), the class run the 7 raw bits `0xF4` and strings[0]
 /// `AeccImpAlignmentDesignSpeedLabeling` with three empty strings —
 /// the ln3 station-equation create's own shape, one class over. The
-/// raw bytes: the label-group record range bit-identical; the envelope
-/// difference NAMED with offset and class — the application's created
-/// record carries the enabler protocol block (the UTF-16 string
-/// `AeccDbAlignmentDesignSpeedLabeling (AeccLand130)` at bytes
-/// 120..204) that the crate's writer does not reproduce, so the
-/// crate's envelope is its own 160-byte form (class
-/// AECC_ALIGNMENT_DESIGNSPEED_LABEL_GROUP). The mapped create refuses
+/// raw bytes: the label-group record range bit-identical, and the
+/// writer now reproduces the application's graphic-image section
+/// itself (the enabler block, the DB class word
+/// `AeccDbAlignmentDesignSpeedLabeling (AeccLand130)` at its head, the
+/// recorded per-kind form the oracle carries), so the created record
+/// is asserted equal to the application's own from the block's first
+/// byte to the end of the raw data, each at its own block offset;
+/// where the bytes before the block are equal too, the complete raw
+/// data is asserted. The mapped create refuses
 /// the kind by name; the kind refuses labels.
 #[test]
 fn ln4_the_crate_creates_the_group_the_application_way() {
@@ -1119,8 +1148,8 @@ fn ln4_the_crate_creates_the_group_the_application_way() {
     // Rule 1 and the pair rules (the created counterpart paired).
     assert_stage_pair(&c, &p1, &p0, &[(0x5688, h.value())], &[], "the ln4 design-speed create");
 
-    // The raw bytes: the record range bit-identical, the envelope
-    // difference named (see the test's doc).
+    // The raw bytes: the record range bit-identical; the created
+    // record equal to the application's own (see the test's doc).
     let (ea, ec) = (
         arch(&p1, 0x5688).unwrap_or_else(|| panic!("0x5688: absent from P1")),
         arch(&c, h.value()).unwrap_or_else(|| panic!("{:x}: absent from the crate's file", h.value())),
@@ -1144,18 +1173,27 @@ fn ln4_the_crate_creates_the_group_the_application_way() {
         bits_in(&rc, sc, ec_end),
         "ln4: the label-group record range is not bit-identical"
     );
-    let needle: Vec<u8> = "AeccDbAlignmentDesignSpeedLabeling (AeccLand130)"
-        .encode_utf16()
-        .flat_map(|u| u.to_le_bytes())
-        .collect();
-    let at = ra.windows(needle.len()).position(|w| w == needle);
-    assert_eq!(at, Some(120), "ln4: the application's enabler string is not at byte 120");
-    assert!(
-        !rc.windows(needle.len()).any(|w| w == needle),
-        "ln4: the crate's envelope unexpectedly carries the enabler string"
-    );
+    let (s, c) = (block_start(&ra, ea.dwg_handle_bits), block_start(&rc, ec.dwg_handle_bits));
+    if s == c && ra[..s / 8] == rc[..c / 8] {
+        assert_eq!(
+            rc, ra,
+            "ln4: the created record is not the application's (crate {} B, app {} B)",
+            rc.len(),
+            ra.len()
+        );
+    } else {
+        assert_eq!(
+            bits_in(&ra, s, ra.len() * 8),
+            bits_in(&rc, c, rc.len() * 8),
+            "ln4: the created record differs from the application's from the block's first byte (app {} B at bit {}, crate {} B at bit {}, first diff {})",
+            ra.len(),
+            s,
+            rc.len(),
+            c,
+            first_diff_bit(&rc, &ra)
+        );
+    }
     assert_eq!(ra.len(), 515, "ln4: the application's created record's length");
-    assert_eq!(rc.len(), 160, "ln4: the crate's created record's length (the writer's own envelope form)");
 }
 
 /// The crate creates the superelevation label group the application's
