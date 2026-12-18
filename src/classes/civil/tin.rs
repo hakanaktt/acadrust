@@ -492,12 +492,16 @@ fn read_counted_definitions(bits: &mut Bits<'_>, count_bias: usize) -> Option<De
 /// Below 256 both counts take the BL's one-byte form, which the counted
 /// form reads as the `RC 1, 5 bits` item `definitions_at` skips and the
 /// ten bits after it; from 256 definitions they take the 32-bit form
-/// (#1417: surfaces of 256 and 257 build operations). `bits` stands where
-/// `definitions_at` left it, five bits into the first count.
+/// (#1417: surfaces of 256 and 257 build operations). A surface whose
+/// definitions were all removed keeps a count of 0 in the BL's two-bit
+/// form, the highest count as before (a surface made through the
+/// application's object model, its one breakline removed: `BL 0, BL 1, BL 1,
+/// BL 1, BL 1, BL 1, BL 1`). `bits` stands where `definitions_at` left it,
+/// five bits into the first count.
 fn read_long_count_definitions(bits: &mut Bits<'_>) -> Option<Definitions> {
     bits.pos = bits.pos.checked_sub(13)?;
     (bits.raw_short_byte()? == 1).then_some(())?;
-    let n = usize::try_from(bits.bit_long()?).ok().filter(|n| *n >= 256 && *n <= bits.remaining() / 128)?;
+    let n = usize::try_from(bits.bit_long()?).ok().filter(|n| *n == 0 || (*n >= 256 && *n <= bits.remaining() / 128))?;
     let highest = usize::try_from(bits.bit_long()?).ok()?;
     (highest >= n).then_some(())?;
     for _ in 0..2 {
