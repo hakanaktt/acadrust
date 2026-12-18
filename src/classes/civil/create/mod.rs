@@ -82,6 +82,7 @@ mod valignment_label_group_edit;
 mod plan_prod_label_group_edit;
 mod depth_label_edit;
 mod single_label_edit;
+mod surface_style_edit;
 
 pub use single_label_edit::{
     add_station_offset_label, add_anchored_station_offset_label, add_alignment_single_label, set_station_offset_label,
@@ -100,6 +101,7 @@ pub use offset_label_edit::set_offset_elevation_label_style;
 pub use section_band::{add_section_data_band_label_group, add_vertical_geometry_band_label_group};
 pub use section_grade_break::add_section_grade_break_label_group;
 pub use net_labels_edit::{remove_network_label, set_network_label, set_network_label_style, NetworkLabelUpdate};
+pub use surface_style_edit::set_surface_watershed_label_style;
 pub use section_labels::{add_section_corridor_point_group, add_section_minor_offset_label_group, add_section_offset_label_group, add_section_segment_label_group};
 pub use section_label_edit::{remove_section_label, remove_section_label_group, set_section_label_override, SectionLabelGroupKind};
 pub use net_labels::{add_pipe_label, add_structure_label, add_spanning_pipe_label, add_pipe_profile_label, add_structure_profile_label};

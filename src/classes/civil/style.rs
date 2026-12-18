@@ -103,6 +103,16 @@ fn layout(data: &[u8], start: usize, end: usize) -> Option<Layout> {
     })
 }
 
+/// The keys of a style record in stored order, with the number of the
+/// record's references that precede the keys' own — the header's `n + m`
+/// (`None` when the record does not read as a style). A key that takes a
+/// reference keeps its reference at `preceding` + the key's position
+/// among the keys that take one.
+pub(super) fn style_keys(data: &[u8], start: usize, end: usize) -> Option<(usize, Vec<(u32, KeyValue)>)> {
+    let l = layout(data, start, end)?;
+    Some((l.header, l.keys))
+}
+
 /// The block some styles hold between their keys and the component lists
 /// (styles made new and their copies, not the ones a template brings):
 /// `B 1, B 1`, or `B 1, BL n, n x key, BL, B 1`. Returns the number of
