@@ -2966,8 +2966,18 @@ fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices
             next.face_next = (from, from);
         }
         next.drawn = Some(drawn_numbering(&members, next.outside)?);
-        // The met line's crossings become new nodes (see [`drawn_numbering`]).
-        if let Some((o, _)) = next.drawn.as_ref().and_then(|d| d.met) {
+        // The met line's crossings become new nodes (see [`drawn_numbering`]),
+        // and its point the line starts or ends on takes the line's elevation
+        // there (measured: a line from a line's end at 7 drawn at 0 both
+        // ways, the end and the crossing before it at 0).
+        if let Some((o, at_end)) = next.drawn.as_ref().and_then(|d| d.met) {
+            let k = members.len() - 1;
+            let at = if at_end { members[k].path.len() - 1 } else { 0 };
+            let (p, z) = (members[k].path[at].0, members[k].elevations[at]);
+            let near = |q: Vector2| (q - p).length() <= 1e-9 * (1.0 + p.x.abs().max(p.y.abs()));
+            if let Some(i) = members[o].path.iter().position(|q| near(q.0)) {
+                members[o].elevations[i] = z;
+            }
             let a = arrangement_of(&members, next.outside)?;
             let at: Vec<Vector2> = crossings_on(&a, o).into_iter().map(|i| a.nodes[i].0).collect();
             for m in members.iter_mut() {
