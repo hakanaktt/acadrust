@@ -124,10 +124,15 @@ fn r12_output_has_no_r13_structures() {
     let text = write_r12(&sample_document());
     let pairs = pairs(&text);
     assert_eq!(header_version(&pairs), "AC1009");
+    let mut record = "";
     for (code, value) in &pairs {
+        if *code == 0 {
+            record = value;
+        }
         // no handles, owners, subclass markers or application groups
+        // (in a DIMSTYLE record group 5 is DIMBLK)
         assert!(
-            ![5, 100, 102, 330, 360].contains(code),
+            (*code == 5 && record == "DIMSTYLE") || ![5, 100, 102, 330, 360].contains(code),
             "R13+ group {code} {value}"
         );
     }
