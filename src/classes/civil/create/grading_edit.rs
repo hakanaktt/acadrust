@@ -831,6 +831,42 @@ mod tests {
         assert!(format!("{err}").contains("rename is refused"), "{err}");
     }
 
+    /// A created group reads in the long layout at the default
+    /// tessellation; the rewrite sets the description, spacing and angle,
+    /// keeps the name and survives a DWG write and read.
+    #[test]
+    fn a_group_takes_a_description_and_tessellation() {
+        let group_of = |doc: &CadDocument, h: Handle| match object(doc, h).and_then(|a| a.grading_group()) {
+            Some(GradingGroupRecord::Group(g)) => g,
+            other => panic!("not a group: {other:?}"),
+        };
+        let mut doc = drawing();
+        let h = crate::classes::civil::create::add_grading_group_named(&mut doc, "Pad").unwrap();
+        let g = group_of(&doc, h);
+        assert_eq!(g.description, "");
+        let s = g.settings.expect("the created group's settings read");
+        assert_eq!((s.automatic_surface, s.volume_base), (None, None));
+        assert_eq!(s.spacing, 10.0);
+        assert!((s.angle - 3f64.to_radians()).abs() < 1e-12, "{}", s.angle);
+
+        set_grading_group_settings(&mut doc, h, "North pad", 2.5, 0.1).unwrap();
+        let bytes = DwgWriter::write_to_vec(&doc).unwrap();
+        let back = DwgReader::from_stream(std::io::Cursor::new(bytes)).read().unwrap();
+        for d in [&doc, &back] {
+            let g = group_of(d, h);
+            assert_eq!((g.name.as_str(), g.description.as_str()), ("Pad", "North pad"));
+            let s = g.settings.unwrap();
+            assert_eq!((s.spacing, s.angle), (2.5, 0.1));
+        }
+
+        // Refusals write nothing.
+        let before = record_raw(&doc, h.value());
+        assert!(set_grading_group_settings(&mut doc, h, "x", 0.0, 0.1).is_err());
+        assert!(set_grading_group_settings(&mut doc, h, "x", 1.0, f64::NAN).is_err());
+        assert!(set_grading_group_settings(&mut doc, Handle::from(0x999), "x", 1.0, 0.1).is_err());
+        assert_eq!(record_raw(&doc, h.value()), before);
+    }
+
     fn drawing() -> CadDocument {
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1032;
