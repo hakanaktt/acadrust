@@ -6,7 +6,7 @@
 use crate::entities::{BoundaryPathFlags, Hatch, HatchStyleType};
 use crate::types::{Color, Vector2, Vector3};
 
-use super::curves::{path_ring, to_world};
+use super::curves::{hatch_chord_tolerance, path_ring_with, to_world};
 
 #[derive(Clone, Copy)]
 struct V {
@@ -37,10 +37,16 @@ pub(crate) fn solid_hatch(
 ) -> (Vec<Vector3>, Vec<[u8; 3]>) {
     // A text box path (flag 8) only keeps a label clear inside the area:
     // it never fills on its own, and it holds no boundary ring.
+    let tolerance = hatch_chord_tolerance(hatch);
     let (rings, text_boxes): (Vec<Vec<V>>, Vec<bool>) = hatch
         .paths
         .iter()
-        .map(|path| (path_ring(hatch, path), path.flags.bits() & BoundaryPathFlags::TEXTBOX.bits() != 0))
+        .map(|path| {
+            (
+                path_ring_with(hatch, path, tolerance),
+                path.flags.bits() & BoundaryPathFlags::TEXTBOX.bits() != 0,
+            )
+        })
         .filter(|(ring, _)| ring.len() >= 3)
         .map(|(ring, text_box)| (ring.into_iter().map(V::from_point).collect(), text_box))
         .unzip();
@@ -88,15 +94,14 @@ pub(crate) fn solid_hatch(
             }
         }
     }
-    let points: Vec<Vector3> = triangles.iter().copied().map(V::to_point).collect();
-    let colors = if hatch.gradient_color.is_enabled() {
-        gradient_colors(hatch, &points, color_of)
+    let (triangles, colors) = if hatch.gradient_color.is_enabled() {
+        gradient_fill(hatch, triangles, color_of)
     } else {
-        Vec::new()
+        (triangles, Vec::new())
     };
-    let points = points
+    let points = triangles
         .into_iter()
-        .map(|point| to_world(hatch, point))
+        .map(|point| to_world(hatch, point.to_point()))
         .collect();
     (points, colors)
 }
@@ -213,98 +218,322 @@ fn parents_of(rings: &[Vec<V>], text_boxes: &[bool]) -> Vec<Option<usize>> {
     parents
 }
 
-fn gradient_colors(
-    hatch: &Hatch,
-    points: &[Vector3],
-    color_of: &dyn Fn(Color) -> [u8; 3],
-) -> Vec<[u8; 3]> {
-    let gradient = &hatch.gradient_color;
-    let mut min = Vector2::new(f64::MAX, f64::MAX);
-    let mut max = Vector2::new(f64::MIN, f64::MIN);
-    for point in points {
-        min.x = min.x.min(point.x);
-        min.y = min.y.min(point.y);
-        max.x = max.x.max(point.x);
-        max.y = max.y.max(point.y);
-    }
-    let span = Vector2::new((max.x - min.x).max(1e-9), (max.y - min.y).max(1e-9));
-    let center = Vector2::new((min.x + max.x) * 0.5, (min.y + max.y) * 0.5);
-    let angle = gradient.angle;
-    let direction = Vector2::new(angle.cos(), angle.sin());
-    let name = gradient.name.to_ascii_uppercase();
-    let radius = (span.x * span.x + span.y * span.y).sqrt() * 0.5;
-    points
-        .iter()
-        .map(|point| {
-            let place = Vector2::new(point.x, point.y);
-            let mut t = match name.as_str() {
-                "CYLINDER" | "INVCYLINDER" => {
-                    let along =
-                        (place.x - center.x) * direction.x + (place.y - center.y) * direction.y;
-                    let across_x = place.x - center.x - direction.x * along;
-                    let across_y = place.y - center.y - direction.y * along;
-                    (across_x * across_x + across_y * across_y).sqrt() / radius
-                }
-                "SPHERICAL" | "HEMISPHERICAL" | "CURVED" | "INVSPHERICAL" | "INVHEMISPHERICAL"
-                | "INVCURVED" => {
-                    let dx = place.x - center.x;
-                    let dy = place.y - center.y;
-                    (dx * dx + dy * dy).sqrt() / radius
-                }
-                _ => {
-                    let projected = (place.x - min.x) * direction.x.abs()
-                        + (place.y - min.y) * direction.y.abs();
-                    let extent = span.x * direction.x.abs() + span.y * direction.y.abs();
-                    projected / extent.max(1e-9)
-                }
-            };
-            if name.starts_with("INV") {
-                t = 1.0 - t;
-            }
-            t = (t + gradient.shift).clamp(0.0, 1.0);
-            sample_gradient(gradient, t, color_of)
-        })
-        .collect()
+/// Most triangles a gradient fill is cut into so that its shape shows.
+const GRADIENT_MAX_TRIANGLES: usize = 48_000;
+/// Cells along each side of the grid a gradient fill is cut by.
+const GRADIENT_GRID: usize = 24;
+
+/// One of AutoCAD's nine gradient definitions: five shapes, four of them
+/// with an inverted twin (the two colours swapped).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum GradientShape {
+    Linear,
+    Cylinder,
+    Spherical,
+    Hemispherical,
+    Curved,
 }
 
-fn sample_gradient(
-    gradient: &crate::entities::HatchGradientPattern,
-    t: f64,
-    color_of: &dyn Fn(Color) -> [u8; 3],
-) -> [u8; 3] {
-    if gradient.colors.is_empty() {
-        return [255, 255, 255];
+/// The shape a gradient name (DXF 470) stands for and whether it is the
+/// inverted one. An unknown name is a linear gradient, as AutoCAD shows it.
+pub(crate) fn gradient_shape(name: &str) -> (GradientShape, bool) {
+    let upper = name.trim().to_ascii_uppercase();
+    let (inverted, base) = match upper.strip_prefix("INV") {
+        Some(rest) => (true, rest),
+        None => (false, upper.as_str()),
+    };
+    let shape = match base {
+        "CYLINDER" => GradientShape::Cylinder,
+        "SPHERICAL" => GradientShape::Spherical,
+        "HEMISPHERICAL" => GradientShape::Hemispherical,
+        "CURVED" => GradientShape::Curved,
+        _ => GradientShape::Linear,
+    };
+    (shape, inverted)
+}
+
+/// The frame a gradient is shaded in: the boundary's extent along the
+/// gradient angle (`u`) and across it (`w`, to the left of `u`), about the
+/// middle of that extent.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct GradientFrame {
+    center: Vector2,
+    cos: f64,
+    sin: f64,
+    /// Half the extent along `u`.
+    pub(crate) half_u: f64,
+    /// Half the extent along `w`.
+    pub(crate) half_w: f64,
+}
+
+impl GradientFrame {
+    pub(crate) fn new(points: impl Iterator<Item = Vector2>, angle: f64) -> Option<Self> {
+        let angle = if angle.is_finite() { angle } else { 0.0 };
+        let (sin, cos) = angle.sin_cos();
+        let (mut low, mut high) = ([f64::MAX; 2], [f64::MIN; 2]);
+        for point in points {
+            if !(point.x.is_finite() && point.y.is_finite()) {
+                continue;
+            }
+            let at = [point.x * cos + point.y * sin, -point.x * sin + point.y * cos];
+            for axis in 0..2 {
+                low[axis] = low[axis].min(at[axis]);
+                high[axis] = high[axis].max(at[axis]);
+            }
+        }
+        if low[0] > high[0] {
+            return None;
+        }
+        let (mid_u, mid_w) = ((low[0] + high[0]) * 0.5, (low[1] + high[1]) * 0.5);
+        Some(Self {
+            center: Vector2::new(mid_u * cos - mid_w * sin, mid_u * sin + mid_w * cos),
+            cos,
+            sin,
+            half_u: ((high[0] - low[0]) * 0.5).max(1e-9),
+            half_w: ((high[1] - low[1]) * 0.5).max(1e-9),
+        })
     }
+
+    fn frame_point(&self, x: f64, y: f64) -> (f64, f64) {
+        let (dx, dy) = (x - self.center.x, y - self.center.y);
+        (dx * self.cos + dy * self.sin, -dx * self.sin + dy * self.cos)
+    }
+
+    fn plane_point(&self, u: f64, w: f64) -> (f64, f64) {
+        (
+            self.center.x + u * self.cos - w * self.sin,
+            self.center.y + u * self.sin + w * self.cos,
+        )
+    }
+
+    /// Where between the two colours the gradient is at (`u`, `w`): 0 is the
+    /// first colour, 1 the second.
+    ///
+    /// The shapes follow the swatches of AutoCAD's gradient dialog. With `a`
+    /// and `b` the half extents along and across the angle: a linear one
+    /// runs from the first colour at `-a` to the second at `a`; a cylinder
+    /// has the second colour as a band across the middle, falling to the
+    /// first at both ends; a spherical one has it in the middle, falling off
+    /// in a circle of radius
+    /// `max(a, b)`; a hemispherical one is lit from below, the light centred
+    /// under the lower side; a curved one is lit along the lower side with
+    /// contours that bend upwards towards the ends. The falloff is a quarter
+    /// cosine, the light of a round body. `shift` (0 "centered" … 1) moves
+    /// the light towards the upper left of the frame, as the dialog's
+    /// "Centered" option off does. Inverted shapes swap the colours.
+    pub(crate) fn mix(&self, shape: GradientShape, inverted: bool, shift: f64, u: f64, w: f64) -> f64 {
+        let (a, b) = (self.half_u, self.half_w);
+        let shift = if shift.is_finite() { shift.clamp(0.0, 1.0) } else { 0.0 };
+        let glow = |distance: f64| (std::f64::consts::FRAC_PI_2 * distance.clamp(0.0, 1.0)).cos();
+        let t = match shape {
+            GradientShape::Linear => {
+                // Shifted, the second colour is reached three quarters of
+                // the way along.
+                let reach = 2.0 * a * (1.0 - shift * 0.25);
+                ((u + a) / reach).clamp(0.0, 1.0)
+            }
+            GradientShape::Cylinder => {
+                let peak = -shift * a * 0.5;
+                let side = if u < peak { peak + a } else { a - peak };
+                glow((u - peak).abs() / side.max(1e-12))
+            }
+            GradientShape::Spherical => {
+                let radius = a.max(b);
+                let offset = shift * radius * 0.5;
+                glow((u + offset).hypot(w - offset) / radius)
+            }
+            GradientShape::Hemispherical => {
+                let diagonal = a.hypot(b);
+                let (cu, cw) = (-shift * diagonal * 0.5, -b - diagonal * 0.25);
+                glow((u - cu).hypot(w - cw) / (2.0 * b + diagonal * 0.75))
+            }
+            GradientShape::Curved => {
+                let along = (u + shift * a * 0.5) / a;
+                glow((w + b) / (2.0 * b) + 0.25 * along * along)
+            }
+        };
+        if inverted {
+            1.0 - t
+        } else {
+            t
+        }
+    }
+}
+
+/// The colour stops of a gradient: the stored ones for a two-colour
+/// gradient; for a one-colour gradient the colour and its shade or tint
+/// (DXF 462: 0 black, 0.5 the colour itself, 1 white).
+fn gradient_stops(
+    gradient: &crate::entities::HatchGradientPattern,
+    color_of: &dyn Fn(Color) -> [u8; 3],
+) -> Vec<(f64, [u8; 3])> {
+    let Some(first) = gradient.colors.first() else {
+        return vec![(0.0, [255, 255, 255])];
+    };
     if gradient.colors.len() == 1 || gradient.is_single_color {
-        let base = color_of(gradient.colors[0].color);
-        let tint = gradient.color_tint.clamp(0.0, 1.0);
-        return [
-            lerp_u8(base[0], 255, tint * (1.0 - t)),
-            lerp_u8(base[1], 255, tint * (1.0 - t)),
-            lerp_u8(base[2], 255, tint * (1.0 - t)),
-        ];
+        let base = color_of(first.color);
+        let tint = if gradient.color_tint.is_finite() {
+            gradient.color_tint.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let (toward, amount) = if tint < 0.5 {
+            (0, 1.0 - tint * 2.0)
+        } else {
+            (255, tint * 2.0 - 1.0)
+        };
+        let second = std::array::from_fn(|channel| lerp_u8(base[channel], toward, amount));
+        return vec![(0.0, base), (1.0, second)];
     }
     let mut stops: Vec<(f64, [u8; 3])> = gradient
         .colors
         .iter()
-        .map(|stop| (stop.value, color_of(stop.color)))
+        .map(|stop| (if stop.value.is_finite() { stop.value } else { 0.0 }, color_of(stop.color)))
         .collect();
-    stops.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-    if t <= stops[0].0 {
-        return stops[0].1;
+    stops.sort_by(|a, b| a.0.total_cmp(&b.0));
+    stops
+}
+
+fn sample_stops(stops: &[(f64, [u8; 3])], t: f64) -> [u8; 3] {
+    let (Some(first), Some(last)) = (stops.first(), stops.last()) else {
+        return [255, 255, 255];
+    };
+    if t <= first.0 {
+        return first.1;
     }
     for pair in stops.windows(2) {
         if t <= pair[1].0 {
-            let span = (pair[1].0 - pair[0].0).max(1e-9);
-            let local = ((t - pair[0].0) / span) as f32;
-            return [
-                lerp_u8(pair[0].1[0], pair[1].1[0], local as f64),
-                lerp_u8(pair[0].1[1], pair[1].1[1], local as f64),
-                lerp_u8(pair[0].1[2], pair[1].1[2], local as f64),
-            ];
+            let local = (t - pair[0].0) / (pair[1].0 - pair[0].0).max(1e-9);
+            return std::array::from_fn(|channel| lerp_u8(pair[0].1[channel], pair[1].1[channel], local));
         }
     }
-    stops.last().map(|stop| stop.1).unwrap_or([255, 255, 255])
+    last.1
+}
+
+/// Cut `triangles` by a grid in the gradient's frame and colour every
+/// vertex, so that a shape that is not linear between the corners of the
+/// boundary (a sphere's glow in the middle of a rectangle) shows.
+///
+/// A linear gradient needs no cut (the colour is linear over a triangle), a
+/// cylinder only cuts along its angle. The grid has at most
+/// [`GRADIENT_GRID`] cells a side and is halved until the fill stays under
+/// [`GRADIENT_MAX_TRIANGLES`].
+fn gradient_fill(
+    hatch: &Hatch,
+    triangles: Vec<V>,
+    color_of: &dyn Fn(Color) -> [u8; 3],
+) -> (Vec<V>, Vec<[u8; 3]>) {
+    let gradient = &hatch.gradient_color;
+    let stops = gradient_stops(gradient, color_of);
+    let Some(frame) = GradientFrame::new(triangles.iter().map(|p| Vector2::new(p.x, p.y)), gradient.angle)
+    else {
+        return (triangles, Vec::new());
+    };
+    let (shape, inverted) = gradient_shape(&gradient.name);
+    let shift = gradient.shift;
+    let shifted = shift.is_finite() && shift > 1e-9;
+    let (along, across) = match shape {
+        GradientShape::Linear if !shifted => (false, false),
+        GradientShape::Linear | GradientShape::Cylinder => (true, false),
+        _ => (true, true),
+    };
+    let z = triangles.first().map_or(0.0, |p| p.z);
+    let local: Vec<(f64, f64)> = triangles.iter().map(|p| frame.frame_point(p.x, p.y)).collect();
+    let cell_of = |value: f64, half: f64, cells: usize| -> usize {
+        let at = ((value + half) / (2.0 * half) * cells as f64).floor();
+        if at.is_finite() {
+            (at.max(0.0) as usize).min(cells - 1)
+        } else {
+            0
+        }
+    };
+    let span = |triangle: &[(f64, f64)], axis: usize, half: f64, cells: usize| -> (usize, usize) {
+        let pick = |p: &(f64, f64)| if axis == 0 { p.0 } else { p.1 };
+        let low = triangle.iter().map(pick).fold(f64::MAX, f64::min);
+        let high = triangle.iter().map(pick).fold(f64::MIN, f64::max);
+        (cell_of(low, half, cells), cell_of(high, half, cells))
+    };
+    let mut grid = GRADIENT_GRID;
+    let cells = loop {
+        let (nu, nw) = (if along { grid } else { 1 }, if across { grid } else { 1 });
+        let estimate: usize = local
+            .as_chunks::<3>().0.iter()
+            .map(|triangle| {
+                let (u0, u1) = span(triangle, 0, frame.half_u, nu);
+                let (w0, w1) = span(triangle, 1, frame.half_w, nw);
+                (u1 - u0 + 1) * (w1 - w0 + 1) * 2
+            })
+            .sum();
+        if estimate <= GRADIENT_MAX_TRIANGLES || grid == 1 {
+            break (nu, nw);
+        }
+        grid /= 2;
+    };
+    let mut cut: Vec<(f64, f64)> = Vec::with_capacity(local.len());
+    for triangle in local.as_chunks::<3>().0 {
+        let (u0, u1) = span(triangle, 0, frame.half_u, cells.0);
+        let (w0, w1) = span(triangle, 1, frame.half_w, cells.1);
+        if u0 == u1 && w0 == w1 {
+            cut.extend_from_slice(triangle);
+            continue;
+        }
+        let edge = |index: usize, half: f64, count: usize| -half + 2.0 * half * index as f64 / count as f64;
+        for iu in u0..=u1 {
+            // The outermost cells are open: a vertex a rounding beyond the
+            // frame stays in.
+            let mut strip = triangle.to_vec();
+            if iu > u0 {
+                strip = clip_half(&strip, 0, edge(iu, frame.half_u, cells.0), true);
+            }
+            if iu < u1 {
+                strip = clip_half(&strip, 0, edge(iu + 1, frame.half_u, cells.0), false);
+            }
+            for iw in w0..=w1 {
+                let mut piece = strip.clone();
+                if iw > w0 {
+                    piece = clip_half(&piece, 1, edge(iw, frame.half_w, cells.1), true);
+                }
+                if iw < w1 {
+                    piece = clip_half(&piece, 1, edge(iw + 1, frame.half_w, cells.1), false);
+                }
+                for index in 1..piece.len().saturating_sub(1) {
+                    cut.extend_from_slice(&[piece[0], piece[index], piece[index + 1]]);
+                }
+            }
+        }
+    }
+    let colors = cut
+        .iter()
+        .map(|&(u, w)| sample_stops(&stops, frame.mix(shape, inverted, shift, u, w)))
+        .collect();
+    let points = cut
+        .into_iter()
+        .map(|(u, w)| {
+            let (x, y) = frame.plane_point(u, w);
+            V { x, y, z }
+        })
+        .collect();
+    (points, colors)
+}
+
+/// The part of a convex polygon on one side of the line `axis = limit`:
+/// at or above it when `keep_above`, else at or below.
+fn clip_half(polygon: &[(f64, f64)], axis: usize, limit: f64, keep_above: bool) -> Vec<(f64, f64)> {
+    let value = |p: (f64, f64)| if axis == 0 { p.0 } else { p.1 };
+    let inside = |p: (f64, f64)| if keep_above { value(p) >= limit } else { value(p) <= limit };
+    let mut out = Vec::with_capacity(polygon.len() + 1);
+    for (index, &current) in polygon.iter().enumerate() {
+        let next = polygon[(index + 1) % polygon.len()];
+        let (here, there) = (inside(current), inside(next));
+        if here {
+            out.push(current);
+        }
+        if here != there {
+            let t = (limit - value(current)) / (value(next) - value(current));
+            out.push((current.0 + (next.0 - current.0) * t, current.1 + (next.1 - current.1) * t));
+        }
+    }
+    out
 }
 
 fn lerp_u8(from: u8, to: u8, t: f64) -> u8 {

@@ -11,13 +11,20 @@ use super::curves::{
     ellipse_curve, ellipse_points, extract_range, fan_triangles, map_curve, path_length,
     point_at_distance, point_chains, sample_curve, spline_curves, spline_points, transform_curve,
 };
-use super::dash::{fit_runs, fit_stretch, polyline_length, runs_on_segments, Run, SegmentPiece};
+use super::dash::{
+    fit, fit_runs, polyline_length, polyline_range, runs_on_segments, Fit, Run, SegmentPiece,
+};
 use super::scene::{
     Curve, DrawPath, EntityRef, FallbackEntry, Scene, SkippedEntity, Stroke, StrokePattern,
 };
-use super::style::{layer_is_hidden, layer_is_not_plotted, pattern_elements, resolve_style, Frame, StyleCache};
+use super::style::{
+    layer_is_frozen, layer_is_hidden, layer_is_not_plotted, pattern_elements, resolve_style,
+    viewport_overrides, Frame, StyleCache,
+};
 use super::visual_style;
 use super::CompileOptions;
+
+mod annotation;
 
 pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
     let mut visual = visual_style::resolve(doc, &options.visual_style);
@@ -49,9 +56,44 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         super::DisplaySpace::Layout(name) => sheet && super::sheet::draws_viewports_first(doc, name),
         super::DisplaySpace::Model => false,
     };
-    let scene = blank_scene(doc, options, visual, sheet);
+    let sheet_layout = match &options.space {
+        super::DisplaySpace::Layout(name) if sheet => super::paper::find_layout(doc, name),
+        _ => None,
+    };
+    let (rules, missing_table) = display_rules(options, sheet_layout);
+    let paper = sheet_layout
+        .and_then(|layout| super::paper::sheet_of(doc, layout, options.unopened_layout_sheet));
+    let default_viewport = options.unopened_layout_viewport
+        && options.unopened_layout_sheet
+        && sheet_layout.is_some_and(|layout| super::paper::is_unopened(doc, layout));
+    let mut scene = blank_scene(doc, options, visual, sheet);
+    if let Some(layout) = sheet_layout {
+        scene.sheet_units_per_mm =
+            super::sheet::lineweight_units_per_mm(layout, doc.header.measurement);
+    }
+    if let Some(reason) = missing_table {
+        scene.skipped.push(SkippedEntity {
+            kind: "PlotStyleTable".to_string(),
+            reason,
+            source: EntityRef {
+                handle: sheet_layout.map_or(Handle::NULL, |layout| layout.handle),
+                insert_path: std::sync::Arc::from([]),
+            },
+        });
+    }
     let visual = scene.visual_style.clone();
-    let xrefs = super::xref::load(doc, &options.xref_files);
+    let resources = super::resources::Lookup::new(
+        &options.resource_dirs,
+        options.follow_saved_paths,
+        options.max_resource_bytes,
+    );
+    let xrefs = super::xref::load(doc, &options.xref_files, &resources);
+    let library = super::fonts::FontLibrary::layered(
+        options.fonts.as_ref(),
+        &options.font_files,
+        &options.font_dirs,
+        options.follow_saved_paths,
+    );
     let mut compiler = Compiler {
         doc,
         doc_id: 0,
@@ -60,14 +102,26 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         scene,
         visual,
         stack: HashSet::new(),
-        font_dirs: &options.font_dirs,
-        font_files: &options.font_files,
-        resource_dirs: &options.resource_dirs,
+        library,
+        font_map: &options.font_map,
+        fallback_font: options.fallback_font.as_deref(),
+        resources,
         fonts: HashMap::new(),
         ttf_fonts: HashMap::new(),
+        gdt_font: None,
         sheet,
         viewports_first,
-        pattern_scale: 1.0,
+        // Model space dashes at the annotation scale (MSLTSCALE); a sheet in
+        // its own units.
+        pattern_scale: if sheet {
+            1.0
+        } else {
+            model_linetype_scale(doc)
+        },
+        psltscale: match sheet_layout {
+            Some(layout) if !block.eq_ignore_ascii_case("*Paper_Space") => layout.flags & 1 != 0,
+            _ => doc.header.paper_space_linetype_scaling,
+        },
         block_scale: 1.0,
         viewport_frozen: HashSet::new(),
         sort_tables: sort_tables_by_owner(doc),
@@ -80,22 +134,145 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         active_transform: Transform::identity(),
         budget: options.max_vertices.map(VertexBudget::new),
         max_hatch_pattern_lines: options.max_hatch_pattern_lines,
+        hatch_patterns: &options.hatch_patterns,
         model_bounds: Vec::new(),
         measuring: false,
         decorated_sources: Vec::new(),
         viewport_cull: None,
         model_viewports: 0,
         current_viewport: None,
-        template_viewports: if sheet { template_viewports(doc, &block) } else { HashSet::new() },
+        per_segment: false,
+        template_viewports: if sheet {
+            template_viewports(doc, &block)
+        } else {
+            HashSet::new()
+        },
         styles: StyleCache::default(),
         linetype_mode: options.linetype_mode,
         patterns: PatternTable::default(),
         order: 0,
+        point_view_height: space_view_height(doc, options, sheet),
+        // Objects drawn on the sheet itself show what they store: paper
+        // space has no annotation scale but 1:1.
+        annotation: (!sheet).then(|| super::annotative::model_scale(doc)),
+        representing: None,
+        layout_name: match &options.space {
+            super::DisplaySpace::Layout(name) if sheet => Some(name.clone()),
+            _ => None,
+        },
+        xref_opacity: fade_opacity(options.xref_fade),
+        locked_opacity: fade_opacity(options.locked_layer_fade),
     };
-    compiler.walk_block(&block, &Frame::model(), &Transform::identity(), &[]);
+    let root = Frame {
+        locked_opacity: compiler.locked_opacity,
+        rules: std::sync::Arc::new(rules),
+        ..Frame::model()
+    };
+    compiler.walk_block(&block, &root, &Transform::identity(), &[]);
+    if let (true, Some(paper)) = (default_viewport, paper) {
+        compiler.draw_default_viewport(&paper, &root);
+    }
+    compiler.cover_glyph_runs();
+    let point_view_height = compiler.point_view_height;
     let mut scene = compiler.scene;
     scene.patterns = compiler.patterns.elements;
+    if !sheet && options.geo_marker {
+        let view_height = options
+            .point_view_height
+            .filter(|height| height.is_finite() && *height > 1e-9);
+        super::geo_marker::draw(&mut scene, doc, view_height, point_view_height);
+    }
+    if sheet {
+        scene.paper = paper;
+        if let (Some(paper), Some(style)) = (scene.paper, options.paper) {
+            super::paper::draw(&mut scene, &paper, &style);
+        }
+    }
     scene
+}
+
+/// The rules every entity of the compile is drawn by: the caller's default
+/// lineweight and, for a layout, what its page setup says about plot styles
+/// and lineweights. The second value names a plot style table that was asked
+/// for and could not be used.
+fn display_rules(
+    options: &CompileOptions,
+    layout: Option<&crate::objects::Layout>,
+) -> (super::style::DisplayRules, Option<String>) {
+    let mut rules = super::style::DisplayRules {
+        default_lineweight_mm: options.default_lineweight_mm,
+        ..super::style::DisplayRules::default()
+    };
+    let Some(layout) = layout else {
+        return (rules, None);
+    };
+    let flags = &layout.plot_flags;
+    if options.plot_preview {
+        // A plot draws the lineweights of the objects, or those of the plot
+        // styles, when the page setup says so, and none otherwise.
+        rules.lineweights = Some(flags.print_lineweights || flags.plot_plot_styles);
+    }
+    let through_table = if options.plot_preview {
+        flags.plot_plot_styles
+    } else {
+        flags.show_plot_styles
+    };
+    let name = layout.plot_style_sheet.trim();
+    if !through_table || name.is_empty() {
+        return (rules, None);
+    }
+    let resources = super::resources::Lookup::new(
+        &options.resource_dirs,
+        options.follow_saved_paths,
+        options.max_resource_bytes,
+    );
+    match super::plot_style::load(name, &options.plot_style_tables, &resources) {
+        Ok(table) => {
+            // The styles of a named table are not found by colour.
+            let unused = (!table.color_dependent).then(|| {
+                format!("plot style table {name} is a named table, which is not applied")
+            });
+            rules.plot_styles = table.color_dependent.then_some(table);
+            (rules, unused)
+        }
+        Err(reason) => (rules, Some(format!("plot style table {name} {reason}"))),
+    }
+}
+
+/// The factor model-space linetypes take from the annotation scale.
+///
+/// `MSLTSCALE` 1 scales the linetypes shown on the Model tab by the
+/// annotation scale: at `CANNOSCALE` 1:50 a dash is 50 times as long, so
+/// that it plots at its pattern length through a 1:50 viewport. The variable
+/// lives in the drawing's variables dictionary and its initial value is 1.
+///
+/// A drawing that does not store it has the initial value when its format
+/// is AC1024 (AutoCAD 2010) or later, and 0 in an older one: AutoCAD sets
+/// the variable to 0 when it opens a drawing of AutoCAD 2007 and earlier,
+/// and the AC1021 format is that of AutoCAD 2007 as well as of 2008, which
+/// brought the variable. The drawings looked at agree: an AC1021 sample at
+/// 1/4" = 1'-0" gives its centre lines an entity scale of 5 to be read
+/// without the annotation scale, while AC1024 and AC1027 drawings at 1:50
+/// and 1:55 have patterns that only read with it.
+///
+/// 1 when the variable is off or the scale unknown.
+fn model_linetype_scale(doc: &CadDocument) -> f64 {
+    let stored = doc
+        .drawing_variable("MSLTSCALE")
+        .and_then(|value| value.trim().parse::<i32>().ok());
+    let on = match stored {
+        Some(value) => value != 0,
+        None => doc.version >= crate::types::DxfVersion::AC1024,
+    };
+    if !on {
+        return 1.0;
+    }
+    let usable = |factor: &f64| factor.is_finite() && *factor > 1e-12;
+    super::annotative::model_scale(doc)
+        .factor
+        .filter(usable)
+        .or(Some(doc.header.annotation_scale_value).filter(usable))
+        .map_or(1.0, |factor| 1.0 / factor)
 }
 
 /// Template viewports of the drawing views on sheet `block`. A drawing view
@@ -240,8 +417,10 @@ fn blank_scene(
         skipped: Vec::new(),
         fonts: Vec::new(),
         missing_fonts: Vec::new(),
+        font_substitutions: Vec::new(),
         dash_vertices: 0,
         patterns: Vec::new(),
+        paper: None,
         visual_style: visual,
         model_lineweight_px_per_mm: options.model_lineweight_px_per_mm,
         sheet_units_per_mm: if sheet {
@@ -269,13 +448,25 @@ struct Compiler<'a> {
     /// it without cloning the resolved style for every primitive.
     visual: visual_style::ResolvedVisualStyle,
     stack: HashSet<String>,
-    font_dirs: &'a [std::path::PathBuf],
-    font_files: &'a [(String, Vec<u8>)],
-    resource_dirs: &'a [std::path::PathBuf],
+    /// Where fonts are looked up: the compile's own files and folders, then
+    /// the caller's library.
+    library: super::fonts::FontLibrary,
+    /// [`CompileOptions::font_map`](super::CompileOptions::font_map).
+    font_map: &'a [(String, String)],
+    /// [`CompileOptions::fallback_font`](super::CompileOptions::fallback_font).
+    fallback_font: Option<&'a str>,
+    /// Where images and underlays are looked up
+    /// ([`CompileOptions::resource_dirs`](super::CompileOptions::resource_dirs)).
+    resources: super::resources::Lookup<'a>,
     fonts: HashMap<String, Option<FaceFont>>,
-    /// Parsed TrueType fonts, keyed by path. MText layout asks for advances
-    /// repeatedly, so parsing the file per call would dominate compile time.
-    ttf_fonts: HashMap<std::path::PathBuf, Option<fontdue::Font>>,
+    /// Parsed TrueType faces, keyed by [`TtfRef::name`]. MText layout asks
+    /// for advances repeatedly, so asking the library each time would lock
+    /// it for every character.
+    ttf_fonts: HashMap<String, Option<std::sync::Arc<fontdue::Font>>>,
+    /// `gdt.shx`, looked for among the caller's fonts when the first feature
+    /// control frame is drawn: `Some(None)` when it is not there and the
+    /// built-in symbols stand in.
+    gdt_font: Option<Option<super::shx::ShapeFont>>,
     /// Layout tab. Lineweights are paper millimetres, and viewports open model space.
     /// The layout plots its viewports before its own objects.
     viewports_first: bool,
@@ -284,6 +475,11 @@ struct Compiler<'a> {
     /// viewport scale when `PSLTSCALE` is off, because the picture is already
     /// in paper units.
     pattern_scale: f64,
+    /// `PSLTSCALE` of the layout being compiled: its viewports dash their
+    /// model in paper units. The header holds the variable of the active
+    /// layout (the one whose block is `*Paper_Space`); every other layout
+    /// stores its own in bit 1 of its flags.
+    psltscale: bool,
     /// Scale of the inserts around the entity being drawn, for its linetype:
     /// a block's linetype is generated in block space, so its dashes, gaps
     /// and mark offsets grow with the insert like the marks themselves (which
@@ -304,6 +500,8 @@ struct Compiler<'a> {
     budget: Option<VertexBudget>,
     /// From [`CompileOptions::max_hatch_pattern_lines`](super::CompileOptions::max_hatch_pattern_lines).
     max_hatch_pattern_lines: Option<usize>,
+    /// From [`CompileOptions::hatch_patterns`](super::CompileOptions::hatch_patterns).
+    hatch_patterns: &'a [super::HatchPatternDefinition],
     /// Model-space extents measured from what each top-level model entity
     /// draws, once per visual style a sheet's viewports use (a style decides
     /// what an entity draws: a face can be one edge in wireframe and a whole
@@ -328,6 +526,9 @@ struct Compiler<'a> {
     curve_samples: bool,
     /// Handle of the viewport whose model view is being drawn.
     current_viewport: Option<Handle>,
+    /// Set while a polyline without linetype generation (`PLINEGEN` off) is
+    /// emitted: its pattern is fitted on each segment, not on the whole.
+    per_segment: bool,
     /// Template viewports of the drawing views of the sheet: drawn by
     /// AutoCAD only through the active viewport their border names.
     template_viewports: HashSet<Handle>,
@@ -344,6 +545,62 @@ struct Compiler<'a> {
     /// scratch scene is thrown away, and ranks must not depend on how many
     /// viewports measured).
     order: u32,
+    /// Height of the view a relative `PDSIZE` refers to, in the coordinates
+    /// of the scene: of the space being compiled, or of the viewport being
+    /// drawn (its height on the sheet). See [`space_view_height`].
+    point_view_height: f64,
+    /// The annotation scale in effect for what is being drawn: `CANNOSCALE`
+    /// in model space, the viewport's inside a layout viewport. `None` on
+    /// the sheet itself and in a viewport without an annotation scale.
+    annotation: Option<super::annotative::ScaleInEffect>,
+    /// The annotative entity whose representation for the scale in effect is
+    /// being drawn in its place: it is not looked up a second time.
+    representing: Option<Handle>,
+    /// The layout tab being compiled, `None` for model space.
+    layout_name: Option<String>,
+    /// Opacity factor of xref content, from
+    /// [`CompileOptions::xref_fade`](super::CompileOptions::xref_fade).
+    xref_opacity: f32,
+    /// Opacity factor of locked layers, from
+    /// [`CompileOptions::locked_layer_fade`](super::CompileOptions::locked_layer_fade).
+    locked_opacity: f32,
+}
+
+/// The view height point figures are sized by outside a viewport
+/// ([`CompileOptions::point_view_height`](super::CompileOptions::point_view_height)):
+/// the caller's, else the height of the extents the drawing stores for the
+/// space, else 20 units, which draws the default figure one unit large.
+fn space_view_height(doc: &CadDocument, options: &CompileOptions, sheet: bool) -> f64 {
+    let usable = |height: f64| height.is_finite() && height > 1e-9;
+    if let Some(height) = options.point_view_height.filter(|height| usable(*height)) {
+        return height;
+    }
+    let stored = if sheet {
+        let layout = match &options.space {
+            super::DisplaySpace::Layout(name) => super::paper::find_layout(doc, name),
+            super::DisplaySpace::Model => None,
+        };
+        layout
+            .and_then(|layout| super::paper::sheet_of(doc, layout, options.unopened_layout_sheet))
+            .map(|paper| paper.max.y - paper.min.y)
+            .or(layout.map(|layout| layout.max_extents.1 - layout.min_extents.1))
+            .unwrap_or(0.0)
+    } else {
+        doc.header.model_space_extents_max.y - doc.header.model_space_extents_min.y
+    };
+    if usable(stored) && stored < 1e19 {
+        stored
+    } else {
+        20.0
+    }
+}
+
+/// The opacity factor of a fade given as a fraction (0 none, 1 invisible).
+fn fade_opacity(fade: Option<f32>) -> f32 {
+    match fade {
+        Some(fade) if fade.is_finite() => 1.0 - fade.clamp(0.0, 1.0),
+        _ => 1.0,
+    }
 }
 
 /// [`Scene::patterns`] being built, each element list stored once.
@@ -351,6 +608,172 @@ struct Compiler<'a> {
 struct PatternTable {
     elements: Vec<Vec<f64>>,
     index: HashMap<Vec<u64>, u32>,
+}
+
+/// First character of the style name of a TEXT that is one run of a laid-out
+/// MTEXT (see [`run_style`]): no text style has it in its name.
+const RUN_STYLE: char = '\u{1}';
+
+/// The style name of a run of an MTEXT of text style `style`: the key of the
+/// run's font in the compiler's fonts, the font `font` names or the style's.
+///
+/// Three parts, each after a [`RUN_STYLE`]: the text style, the name a `\f`
+/// or `\F` code gives, and letters for what else the run asks of its font:
+/// `b` bold, `i` italic, `t` a typeface (the code says bold, italic or pitch,
+/// as `\fArial|b1|i0|c238|p34;` does and `\Fromans|c0;` does not), and `v`
+/// for text that runs down the page.
+fn run_style(
+    style: &str,
+    font: Option<&crate::entities::mtext_format::MTextFont>,
+    down: bool,
+) -> String {
+    let name = font.map_or("", |font| font.name.trim());
+    let mut asks = String::new();
+    if let Some(font) = font {
+        let typeface = font.bold_explicit || font.italic_explicit || font.pitch.is_some();
+        for (letter, set) in [('b', font.bold), ('i', font.italic), ('t', typeface)] {
+            if set {
+                asks.push(letter);
+            }
+        }
+    }
+    if down {
+        asks.push('v');
+    }
+    format!("{RUN_STYLE}{style}{RUN_STYLE}{name}{RUN_STYLE}{asks}")
+}
+
+/// The text style, the font name and the letters of a [`run_style`] name.
+fn run_style_parts(key: &str) -> Option<(&str, &str, &str)> {
+    let mut parts = key.strip_prefix(RUN_STYLE)?.split(RUN_STYLE);
+    Some((parts.next()?, parts.next()?, parts.next().unwrap_or("")))
+}
+
+/// The advances of the characters of `text` in `face` and where its ink
+/// lies, in text heights: the em is `1 / cap_ratio` high.
+fn ttf_extent(face: &fontdue::Font, text: &str) -> (Vec<f64>, super::text_draw::Ink) {
+    let em = 1000.0 * super::ttf_metrics::cap_ratio(face);
+    let mut span: Option<(f64, f64)> = None;
+    let advances = text
+        .chars()
+        .map(|ch| {
+            let glyph = face.metrics(ch, 1000.0);
+            let bounds = glyph.bounds;
+            if bounds.width > 0.0 && bounds.height > 0.0 {
+                let (low, high) = (
+                    f64::from(bounds.ymin) / em,
+                    f64::from(bounds.ymin + bounds.height) / em,
+                );
+                span = Some(span.map_or((low, high), |(a, b)| (a.min(low), b.max(high))));
+            }
+            f64::from(glyph.advance_width) / em
+        })
+        .collect();
+    let below = face
+        .horizontal_line_metrics(1000.0)
+        .map_or(0.0, |line| f64::from(-line.descent).max(0.0) / em);
+    (advances, super::text_draw::Ink { span, below })
+}
+
+/// The MTEXT a multiline attribute shows: its embedded MTEXT, painted as the
+/// attribute. `None` for a single-line attribute.
+fn multiline_attribute_text(
+    attribute: &crate::entities::AttributeEntity,
+) -> Option<crate::entities::MText> {
+    if !attribute.is_multiline {
+        return None;
+    }
+    let mut mtext = attribute.embedded_mtext.as_deref()?.clone();
+    mtext.common = attribute.common.clone();
+    if mtext.height <= 0.0 {
+        mtext.height = attribute.height;
+    }
+    if mtext.style.is_empty() {
+        mtext.style = attribute.text_style.clone();
+    }
+    Some(mtext)
+}
+
+/// The MTEXT a multiline attribute definition shows: its embedded MTEXT,
+/// painted as the definition. In a block reference that is the value of a
+/// constant definition; on its own the definition shows its tag, where and
+/// how the MTEXT stands. `None` for a single-line definition.
+fn multiline_definition_text(
+    definition: &crate::entities::AttributeDefinition,
+    in_insert: bool,
+) -> Option<crate::entities::MText> {
+    if !definition.is_multiline {
+        return None;
+    }
+    let mut mtext = definition.embedded_mtext.as_deref()?.clone();
+    mtext.common = definition.common.clone();
+    if !in_insert {
+        // A tag is plain text: nothing in it is a format code.
+        mtext.value = definition
+            .tag
+            .chars()
+            .flat_map(|ch| matches!(ch, '\\' | '{' | '}').then_some('\\').into_iter().chain([ch]))
+            .collect();
+    }
+    if mtext.height <= 0.0 {
+        mtext.height = definition.height;
+    }
+    if mtext.style.is_empty() {
+        mtext.style = definition.text_style.clone();
+    }
+    Some(mtext)
+}
+
+/// The fonts of an MTEXT being laid out, each string measured once.
+struct RunMeasure<'c, 'a> {
+    compiler: &'c mut Compiler<'a>,
+    /// Text style of the MTEXT.
+    style: &'c str,
+    /// The text runs down the page.
+    down: bool,
+    /// Style names of the runs measured so far (see [`run_style`]).
+    fonts: Vec<String>,
+    /// What a string measures, by index into `fonts`.
+    known: HashMap<(usize, String), super::mtext_layout::Extent>,
+}
+
+impl RunMeasure<'_, '_> {
+    /// Where the style name of a run in `font` is in `fonts`.
+    fn font_index(&mut self, font: Option<&crate::entities::mtext_format::MTextFont>) -> usize {
+        let key = run_style(self.style, font, self.down);
+        match self.fonts.iter().position(|known| *known == key) {
+            Some(index) => index,
+            None => {
+                self.fonts.push(key);
+                self.fonts.len() - 1
+            }
+        }
+    }
+}
+
+impl super::mtext_layout::Measure for RunMeasure<'_, '_> {
+    fn extent(
+        &mut self,
+        font: Option<&crate::entities::mtext_format::MTextFont>,
+        text: &str,
+    ) -> super::mtext_layout::Extent {
+        let known = (self.font_index(font), text.to_string());
+        if let Some(extent) = self.known.get(&known) {
+            return extent.clone();
+        }
+        let extent = self.compiler.text_extent(&self.fonts[known.0], text);
+        self.known.insert(known, extent.clone());
+        extent
+    }
+
+    fn drops(
+        &mut self,
+        font: Option<&crate::entities::mtext_format::MTextFont>,
+        text: &str,
+    ) -> Vec<f64> {
+        let index = self.font_index(font);
+        self.compiler.text_drops(&self.fonts[index], text)
+    }
 }
 
 /// A TEXT justified to its middle or bottom also saves where its baseline
@@ -493,20 +916,27 @@ const UNBOUNDED: (Vector3, Vector3) = (
     },
 );
 
-/// A resolved TrueType font. `path` is empty when the bytes came from
-/// `CompileOptions::font_files`; `name` is the lower-case file name.
+/// A resolved TrueType face. `name` is what a glyph run calls it
+/// ([`GlyphRun::font`](super::scene::GlyphRun::font)): the lower-case file
+/// name, with `#<index>` after it for a later face of a collection. `path`
+/// is empty when the bytes were given in memory.
 #[derive(Clone)]
 struct TtfRef {
     name: String,
     path: std::path::PathBuf,
+    /// The file's name in the font library.
+    file: String,
+    /// The face's index in its file.
+    index: u32,
 }
 
 impl TtfRef {
-    fn cache_key(&self) -> std::path::PathBuf {
-        if self.path.as_os_str().is_empty() {
-            std::path::PathBuf::from(format!("memory:{}", self.name))
-        } else {
-            self.path.clone()
+    fn of(face: &super::fonts::FaceEntry) -> Self {
+        TtfRef {
+            name: face.key(),
+            path: face.path.clone(),
+            file: face.file.clone(),
+            index: face.index,
         }
     }
 }
@@ -533,18 +963,29 @@ enum PreparedLabel {
     TrueType(TtfRef),
 }
 
-fn is_ttf_name(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    [".ttf", ".ttc", ".otf"]
-        .iter()
-        .any(|ext| lower.ends_with(ext))
+/// The file name of a font as a style saved it, in lower case: `\` and `/`
+/// are alike and a drive and folders are dropped.
+fn lower_file_name(name: &str) -> String {
+    super::fonts::file_name_of(name)
 }
 
-fn lower_file_name(name: &str) -> String {
-    std::path::Path::new(name)
-        .file_name()
-        .map(|file| file.to_string_lossy().to_ascii_lowercase())
-        .unwrap_or_else(|| name.to_ascii_lowercase())
+/// The file and the face index a glyph run's font name stands for, see
+/// [`TtfRef::name`].
+fn split_face_key(key: &str) -> (&str, u32) {
+    match key.rsplit_once('#') {
+        Some((file, index)) => match index.parse() {
+            Ok(index) => (file, index),
+            Err(_) => (key, 0),
+        },
+        None => (key, 0),
+    }
+}
+
+/// The bold and italic bits of
+/// [`TextStyle::true_type_font_flags`](crate::tables::TextStyle::true_type_font_flags),
+/// as AutoCAD stores them beside the pitch-and-family byte.
+fn bold_italic(flags: i32) -> (bool, bool) {
+    (flags & 0x0200_0000 != 0, flags & 0x0100_0000 != 0)
 }
 
 impl<'a> Compiler<'a> {
@@ -794,8 +1235,10 @@ impl Compiler<'_> {
             skipped: Vec::new(),
             fonts: Vec::new(),
             missing_fonts: Vec::new(),
+            font_substitutions: Vec::new(),
             dash_vertices: 0,
             patterns: Vec::new(),
+            paper: None,
             visual_style: self.scene.visual_style.clone(),
             model_lineweight_px_per_mm: self.scene.model_lineweight_px_per_mm,
             sheet_units_per_mm: self.scene.sheet_units_per_mm,
@@ -1013,10 +1456,96 @@ impl Compiler<'_> {
         });
         let from = self.order_mark();
         self.draw_inner(entity, frame, transform, path);
+        self.extrude_thickness(entity, transform, from);
         if let Some(rank) = rank {
             self.stamp_order(rank, from);
         }
         self.active_transform = saved;
+    }
+
+    /// Extrude what `entity` drew since `from` by its thickness, along its
+    /// normal: see [`super::thickness`]. A no-op for an entity without one.
+    fn extrude_thickness(
+        &mut self,
+        entity: &EntityType,
+        transform: &Transform,
+        from: (usize, usize, usize, usize),
+    ) {
+        if self.measuring {
+            return;
+        }
+        let Some((thickness, normal)) = super::thickness::thickness_of(entity) else {
+            return;
+        };
+        let offset = transform.apply(normal * thickness) - transform.apply(Vector3::ZERO);
+        let source = EntityRef {
+            handle: entity.common().handle,
+            insert_path: Vec::new().into(),
+        };
+        self.extrude_since(&source, offset, from);
+    }
+
+    /// Extrude the strokes and fills pushed since `from` by `offset`.
+    fn extrude_since(
+        &mut self,
+        source: &EntityRef,
+        offset: Vector3,
+        from: (usize, usize, usize, usize),
+    ) {
+        let (strokes, fills, _, _) = from;
+        if self.scene.strokes.len() <= strokes && self.scene.fills.len() <= fills {
+            return;
+        }
+        let shaded = self.visual.faces != visual_style::FaceShading::None
+            || self.visual.hidden_removal;
+        let extrusion = super::thickness::extrude(
+            &self.scene.strokes[strokes..],
+            &self.scene.fills[fills..],
+            offset,
+            shaded,
+        );
+        // A dot that became a line: the line stands for it.
+        for index in extrusion.dots.iter().rev() {
+            self.scene.strokes.remove(strokes + index);
+        }
+        if extrusion.walls.len() >= 3 {
+            let source = EntityRef {
+                handle: source.handle,
+                insert_path: self
+                    .scene
+                    .strokes
+                    .get(strokes)
+                    .map(|stroke| std::sync::Arc::clone(&stroke.source.insert_path))
+                    .or_else(|| self.scene.fills.get(fills).map(|fill| std::sync::Arc::clone(&fill.source.insert_path)))
+                    .unwrap_or_default(),
+            };
+            let style = extrusion
+                .strokes
+                .first()
+                .map(|stroke| std::sync::Arc::clone(&stroke.style))
+                .or_else(|| extrusion.fills.first().map(|fill| std::sync::Arc::clone(&fill.style)));
+            if let Some(style) = style {
+                let background = self.visual.faces == visual_style::FaceShading::None;
+                self.scene.fills.push(super::scene::Fill {
+                    triangles: extrusion.walls,
+                    style,
+                    source,
+                    path: DrawPath::Dedicated,
+                    background,
+                    vertex_rgb: Vec::new(),
+                    normals: extrusion.wall_normals,
+                    lighting: if background {
+                        visual_style::LightingModel::None
+                    } else {
+                        self.visual.lighting
+                    },
+                    analytic: None,
+                    order: 0,
+                });
+            }
+        }
+        self.scene.strokes.extend(extrusion.strokes);
+        self.scene.fills.extend(extrusion.fills);
     }
 
     /// Current length of the four primitive lists, for [`Self::stamp_order`].
@@ -1069,7 +1598,19 @@ impl Compiler<'_> {
             return;
         }
         let layer = effective_layer_of(entity.common(), frame);
-        if !self.include_hidden_layers && layer_is_hidden(self.doc, &layer) {
+        // A viewport on a layer that is off or frozen still shows its view;
+        // `draw_viewport` leaves out its frame.
+        let sheet_viewport = self.sheet && matches!(entity, EntityType::Viewport(_));
+        // A block reference on a layer that is off still shows the entities
+        // of its block that sit on other layers: only those that take the
+        // reference's layer (layer 0) are hidden, by this same test when they
+        // are drawn. A frozen layer hides the whole reference.
+        let hidden = if matches!(entity, EntityType::Insert(_)) {
+            layer_is_frozen(self.doc, layer)
+        } else {
+            layer_is_hidden(self.doc, &layer)
+        };
+        if !self.include_hidden_layers && !sheet_viewport && hidden {
             self.scene.skipped.push(SkippedEntity {
                 kind: kind_of(entity).to_string(),
                 reason: format!("layer {layer} is off or frozen"),
@@ -1098,6 +1639,42 @@ impl Compiler<'_> {
             });
             return;
         }
+        // An annotative object is drawn as its representation for the
+        // annotation scale in effect, see `annotative`.
+        let handle = entity.common().handle;
+        if entity.common().xdictionary_handle.is_some() && self.representing != Some(handle) {
+            if self.measuring {
+                // The extents a viewport culls by cover every representation.
+                for other in super::annotative::others(self.doc, entity) {
+                    let saved = self.representing.replace(handle);
+                    self.draw_inner(&other, frame, transform, path);
+                    self.representing = saved;
+                }
+            } else if let Some(shown) = self
+                .annotation
+                .as_ref()
+                .map(|scale| super::annotative::shown(self.doc, entity, scale))
+            {
+                match shown {
+                    super::annotative::Shown::Stored => {}
+                    super::annotative::Shown::Hidden => {
+                        let scale = self.annotation.as_ref().map_or("", |scale| &scale.name);
+                        self.scene.skipped.push(SkippedEntity {
+                            kind: kind_of(entity).to_string(),
+                            reason: format!("annotation scale {scale} is not supported"),
+                            source,
+                        });
+                        return;
+                    }
+                    super::annotative::Shown::Other(other) => {
+                        let saved = self.representing.replace(handle);
+                        self.draw_inner(&other, frame, transform, path);
+                        self.representing = saved;
+                        return;
+                    }
+                }
+            }
+        }
 
         match entity {
             EntityType::Line(line) => {
@@ -1111,12 +1688,17 @@ impl Compiler<'_> {
             }
             EntityType::LwPolyline(poly) => {
                 if has_width(poly) {
-                    let triangles = world(transform, lwpolyline_wide_triangles(poly));
-                    if self.doc.header.fill_mode {
-                        self.emit_fill(&triangles, entity, frame, source, false);
-                    } else {
-                        self.emit_lwpolyline(poly, transform, entity, frame, source);
-                    }
+                    let ocs = Matrix3::arbitrary_axis(poly.normal);
+                    self.draw_wide(
+                        &lwpolyline_wide_vertices(poly),
+                        poly.is_closed,
+                        poly.plinegen,
+                        &|point| ocs * Vector3::new(point.x, point.y, poly.elevation),
+                        transform,
+                        entity,
+                        frame,
+                        source,
+                    );
                     return;
                 }
                 self.emit_lwpolyline(poly, transform, entity, frame, source);
@@ -1140,25 +1722,34 @@ impl Compiler<'_> {
                 self.emit_analytic(&[curve], &points, entity, frame, source);
             }
             EntityType::Spline(spline) => {
-                if self.doc.header.spline_frame && spline.control_points.len() >= 2 {
-                    let frame_points = world(transform, spline.control_points.clone());
+                // The control polygon shows with SPLFRAME on, or when the
+                // spline itself shows its control vertices (CVSHOW). Neither
+                // changes the curve.
+                if (self.doc.header.spline_frame || spline.cv_frame_visible)
+                    && spline.control_points.len() >= 2
+                {
+                    let mut frame_points = spline.control_points.clone();
+                    if spline.flags.closed && !spline.flags.periodic {
+                        frame_points.push(frame_points[0]);
+                    }
+                    let frame_points = world(transform, frame_points);
                     self.emit_dedicated(&frame_points, entity, frame, source.clone());
                 }
-                let mut points = world(transform, spline_points(spline));
-                let mut curves: Vec<Curve> = spline_curves(spline)
+                let curves: Vec<Curve> = spline_curves(spline)
                     .into_iter()
                     .map(|curve| transform_curve(transform, curve))
                     .collect();
-                if spline.flags.closed || spline.cv_frame_visible {
-                    if points.len() >= 2 {
+                if curves.is_empty() {
+                    // Nothing to evaluate (one control point, no knots a
+                    // curve could run over): the stored points as they are.
+                    let mut points = world(transform, spline_points(spline));
+                    if spline.flags.closed && points.len() >= 2 {
                         points.push(points[0]);
                     }
-                    close_curve_gap(&mut curves);
-                }
-                if curves.is_empty() {
                     self.emit_dedicated(&points, entity, frame, source);
                 } else {
-                    self.emit_analytic(&curves, &points, entity, frame, source);
+                    // The stroke's points are sampled from the curves.
+                    self.emit_analytic(&curves, &[], entity, frame, source);
                 }
             }
             EntityType::Helix(helix) => {
@@ -1181,11 +1772,39 @@ impl Compiler<'_> {
                 }
             }
             EntityType::Point(point) => {
-                let mut size = self.doc.header.point_display_size;
-                if size <= 1e-9 {
-                    size = 1.0;
-                }
-                let mode = self.doc.header.point_display_mode;
+                // `PDSIZE` above zero is the size in drawing units. Zero is
+                // 5 % of the height of the view and a negative value that
+                // percentage of it: of the viewport on the sheet, whatever
+                // the scale of the viewport and of the inserts around the
+                // point, so the scale of `transform` is taken out again.
+                let stored = self.doc.header.point_display_size;
+                let size = if stored > 1e-9 {
+                    stored
+                } else {
+                    let percent = if stored < -1e-9 { -stored } else { 5.0 };
+                    let x = transform.apply_rotation(Vector3::UNIT_X).length();
+                    let y = transform.apply_rotation(Vector3::UNIT_Y).length();
+                    let scale = (x * y).sqrt();
+                    let scale = if scale.is_finite() && scale > 1e-12 {
+                        scale
+                    } else {
+                        1.0
+                    };
+                    self.point_view_height * percent / 100.0 / scale
+                };
+                // The definition points of a dimension are POINT entities of
+                // its block. AutoCAD shows them as plain points whatever
+                // `PDMODE` says; a point the user draws, on layer Defpoints
+                // or any other, follows `PDMODE`.
+                let of_dimension = path
+                    .last()
+                    .and_then(|handle| self.doc.get_entity(*handle))
+                    .is_some_and(|parent| matches!(parent, EntityType::Dimension(_)));
+                let mode = if of_dimension {
+                    0
+                } else {
+                    self.doc.header.point_display_mode
+                };
                 for chain in point_chains(point, mode, size) {
                     let points = world(transform, chain);
                     if points.len() >= 2 && (points[1] - points[0]).length_squared() <= 1e-18 {
@@ -1216,13 +1835,44 @@ impl Compiler<'_> {
                 }
             }
             EntityType::Polyline2D(poly) => {
-                if polyline2d_has_width(poly) {
-                    let triangles = world(transform, polyline2d_wide_triangles(poly));
-                    if self.doc.header.fill_mode {
-                        self.emit_fill(&triangles, entity, frame, source, false);
-                    } else {
-                        self.emit_polyline2d(poly, transform, entity, frame, source);
+                // A curve-fit or spline-fit polyline stores the fitted
+                // vertices and the control points of its frame (vertex flag
+                // 16): the curve is drawn, the frame only with SPLFRAME on.
+                let control = crate::entities::VertexFlags::SPLINE_CONTROL.bits();
+                let fitted;
+                let poly = if poly.vertices.iter().any(|v| v.flags.bits() & control != 0) {
+                    if self.doc.header.spline_frame {
+                        let ocs = Matrix3::arbitrary_axis(poly.normal);
+                        let mut points: Vec<Vector3> = poly
+                            .vertices
+                            .iter()
+                            .filter(|v| v.flags.bits() & control != 0)
+                            .map(|v| ocs * Vector3::new(v.location.x, v.location.y, poly.elevation))
+                            .collect();
+                        if poly.is_closed() && points.len() >= 2 {
+                            points.push(points[0]);
+                        }
+                        self.emit_dedicated(&world(transform, points), entity, frame, source.clone());
                     }
+                    let mut shown = crate::entities::Polyline2D::clone(poly);
+                    shown.vertices.retain(|v| v.flags.bits() & control == 0);
+                    fitted = shown;
+                    &fitted
+                } else {
+                    poly
+                };
+                if polyline2d_has_width(poly) {
+                    let ocs = Matrix3::arbitrary_axis(poly.normal);
+                    self.draw_wide(
+                        &polyline2d_wide_vertices(poly),
+                        poly.is_closed(),
+                        poly.flags.bits() & PLINEGEN != 0,
+                        &|point| ocs * Vector3::new(point.x, point.y, poly.elevation),
+                        transform,
+                        entity,
+                        frame,
+                        source,
+                    );
                     return;
                 }
                 self.emit_polyline2d(poly, transform, entity, frame, source);
@@ -1233,15 +1883,32 @@ impl Compiler<'_> {
                 if poly.flags.is_closed() && points.len() >= 2 {
                     points.push(points[0]);
                 }
+                self.per_segment = poly.flags.bits() & PLINEGEN == 0;
                 self.emit_dedicated(&world(transform, points), entity, frame, source);
+                self.per_segment = false;
             }
             EntityType::Polyline3D(poly) => {
-                let mut points: Vec<Vector3> =
-                    poly.vertices.iter().map(|vertex| vertex.position).collect();
-                if poly.flags.closed && points.len() >= 2 {
-                    points.push(points[0]);
+                // As for a 2D polyline: the spline-fit curve, and its frame
+                // (vertex flag 16) only with SPLFRAME on.
+                let chain = |control: bool| {
+                    let mut points: Vec<Vector3> = poly
+                        .vertices
+                        .iter()
+                        .filter(|vertex| (vertex.flags & 16 != 0) == control)
+                        .map(|vertex| vertex.position)
+                        .collect();
+                    if poly.flags.closed && points.len() >= 2 {
+                        points.push(points[0]);
+                    }
+                    points
+                };
+                let frame_points = chain(true);
+                if self.doc.header.spline_frame && frame_points.len() >= 2 {
+                    self.emit_dedicated(&world(transform, frame_points), entity, frame, source.clone());
                 }
-                self.emit_dedicated(&world(transform, points), entity, frame, source);
+                self.per_segment = !poly.flags.linetype_continuous;
+                self.emit_dedicated(&world(transform, chain(false)), entity, frame, source);
+                self.per_segment = false;
             }
             EntityType::Solid(solid) => {
                 let basis = Matrix3::arbitrary_axis(solid.normal);
@@ -1307,7 +1974,12 @@ impl Compiler<'_> {
                     return;
                 }
                 let triangles = wipeout_triangles(wipeout);
-                self.emit_fill(&world(transform, triangles), entity, frame, source, true);
+                self.emit_fill(&world(transform, triangles), entity, frame, source.clone(), true);
+                // WIPEOUTFRAME: 0 hidden, 1 shown and plotted, 2 shown on
+                // screen only. The frame runs along the mask's own outline.
+                if self.frame_mode_shows(self.unified_frame().unwrap_or(self.doc.wipeout_frame())) {
+                    self.draw_outlines(&[wipeout_outline(wipeout)], entity, frame, transform, &source);
+                }
             }
             EntityType::Hatch(hatch) if hatch.is_mpolygon => {
                 self.draw_mpolygon(hatch, entity, frame, transform, source);
@@ -1333,6 +2005,11 @@ impl Compiler<'_> {
                             _ => style.rgb,
                         };
                     let (triangles, colors) = super::hatch_fill::solid_hatch(hatch, &color_of);
+                    if triangles.len() < 3 && !super::hatch_patterns::encloses_area(hatch) {
+                        // Loops that hold no area (a single line, a point):
+                        // AutoCAD draws nothing for such a hatch.
+                        return;
+                    }
                     let triangles = world(transform, triangles);
                     if self.doc.header.fill_mode {
                         self.emit_fill_colors(&triangles, colors, entity, frame, source, false);
@@ -1341,6 +2018,26 @@ impl Compiler<'_> {
                     }
                     return;
                 }
+                // A pattern stored without its definition lines is drawn
+                // from the standard definition of its name.
+                let defined;
+                let hatch = if hatch.pattern.lines.is_empty() {
+                    match super::hatch_patterns::standard_lines(
+                        hatch,
+                        self.doc.header.measurement != 0,
+                        self.hatch_patterns,
+                    ) {
+                        Some(lines) => {
+                            let mut with_lines = hatch.clone();
+                            with_lines.pattern.lines = lines;
+                            defined = with_lines;
+                            &defined
+                        }
+                        None => hatch,
+                    }
+                } else {
+                    hatch
+                };
                 let limit = crate::entities::modification::explode::MAX_HATCH_PATTERN_LINES;
                 let cap = self.max_hatch_pattern_lines.map_or(limit, |cap| cap.min(limit));
                 let Some(lines) =
@@ -1348,13 +2045,22 @@ impl Compiler<'_> {
                 else {
                     if cap < limit {
                         // Over the caller's density cap (#1081): a light fill
-                        // of the area stands in for the pattern.
-                        let (triangles, _) =
-                            super::hatch_fill::solid_hatch(hatch, &|_| [0, 0, 0]);
+                        // of the area stands in for the pattern, as dark as
+                        // the ink of its lines. Every line was dropped, so
+                        // the hatch is listed as approximated.
+                        let (triangles, _) = super::hatch_fill::solid_hatch(hatch, &|_| [0, 0, 0]);
                         if triangles.len() >= 3 {
-                            self.emit_fill(&world(transform, triangles), entity, frame, source.clone(), false);
+                            self.emit_fill(
+                                &world(transform, triangles),
+                                entity,
+                                frame,
+                                source.clone(),
+                                false,
+                            );
+                            let tone = super::hatch_patterns::dense_tone(hatch);
                             if let Some(fill) = self.scene.fills.last_mut() {
-                                fill.style = self.styles.edit(&fill.style, |style| style.opacity *= 0.35);
+                                fill.style =
+                                    self.styles.edit(&fill.style, |style| style.opacity *= tone);
                             }
                             self.scene.fallbacks.push(FallbackEntry {
                                 kind: kind_of(entity).to_string(),
@@ -1373,7 +2079,9 @@ impl Compiler<'_> {
                     return;
                 };
                 if lines.is_empty() {
-                    if !has_drawable_pattern_line(hatch) {
+                    if !has_drawable_pattern_line(hatch)
+                        && super::hatch_patterns::encloses_area(hatch)
+                    {
                         // No usable definition line: the boundary stands in
                         // for the pattern, reported as approximated.
                         self.emit_hatch_boundary(hatch, entity, frame, transform, &source);
@@ -1383,10 +2091,20 @@ impl Compiler<'_> {
                         });
                     }
                     // Otherwise no pattern line crosses the boundary (a
-                    // region smaller than the line spacing): AutoCAD draws
-                    // nothing there either.
+                    // region smaller than the line spacing, or loops that
+                    // hold no area): AutoCAD draws nothing there either.
                     return;
                 }
+                // The lines of a pattern are continuous whatever linetype
+                // the hatch has: the dashes come from the definition, and
+                // the explode has cut them already.
+                let style = self.styles.share(resolve_style(
+                    self.doc,
+                    entity.common(),
+                    frame,
+                    &self.visual,
+                    self.sheet,
+                ));
                 for (index, line) in lines.into_iter().enumerate() {
                     // A hatch can hold up to a million lines: keep the budget
                     // checked while they are emitted, not only before.
@@ -1396,7 +2114,12 @@ impl Compiler<'_> {
                     match line {
                         EntityType::Line(segment) => {
                             let points = world(transform, vec![segment.start, segment.end]);
-                            self.emit_dedicated(&points, entity, frame, source.clone());
+                            self.emit_plain(
+                                &points,
+                                &[],
+                                std::sync::Arc::clone(&style),
+                                source.clone(),
+                            );
                         }
                         // The zero-length dashes of a dotted pattern.
                         EntityType::Point(dot) => {
@@ -1408,8 +2131,14 @@ impl Compiler<'_> {
                 }
             }
             EntityType::Text(text) => {
-                let decoded = crate::entities::mtext_format::decode_single_line(&text.value);
-                self.draw_label(
+                if text.style.starts_with(RUN_STYLE) {
+                    // A run of a laid-out MTEXT: placed, sized and decoded.
+                    self.draw_run(text, entity, frame, transform, source);
+                    return;
+                }
+                let decoded =
+                    super::single_line::display_text(&text.value, &self.doc.header.code_page);
+                self.draw_ocs_label(
                     &super::text_draw::GlyphLabel {
                         text: &decoded.text,
                         shape_number: None,
@@ -1438,16 +2167,35 @@ impl Compiler<'_> {
                 );
             }
             EntityType::AttributeDefinition(attribute) => {
-                if frame.in_insert || attribute.flags.invisible {
+                // In a block reference only a constant definition draws, with
+                // its value: the others are stood in for by the reference's
+                // own attributes.
+                if (frame.in_insert && !attribute.flags.constant)
+                    || !self.attribute_shows(attribute.flags.invisible)
+                {
                     return;
                 }
-                self.draw_label(
-                    &super::text_draw::GlyphLabel {
+                if let Some(mtext) = multiline_definition_text(attribute, frame.in_insert) {
+                    // A multiline definition is an MTEXT in all but name.
+                    let mtext = EntityType::MText(Box::new(mtext));
+                    self.draw_exploded(&mtext, frame, transform, path, source);
+                    return;
+                }
+                let decoded = super::single_line::display_text(
+                    if frame.in_insert {
+                        &attribute.default_value
+                    } else {
                         // Standalone ATTDEFs are labels for the attribute tag.
                         // The default value is shown on an inserted ATTRIB,
                         // while AutoCAD displays the tag while editing the
                         // block definition itself.
-                        text: &attribute.tag,
+                        &attribute.tag
+                    },
+                    &self.doc.header.code_page,
+                );
+                self.draw_ocs_label(
+                    &super::text_draw::GlyphLabel {
+                        text: &decoded.text,
                         shape_number: None,
                         insertion: attribute.insertion_point,
                         alignment: attribute.alignment_point,
@@ -1462,7 +2210,7 @@ impl Compiler<'_> {
                         normal: attribute.normal,
                         backward: attribute.text_generation_flags & 2 != 0,
                         upside_down: attribute.text_generation_flags & 4 != 0,
-                        lines: &[],
+                        lines: if frame.in_insert { &decoded.lines } else { &[] },
                     },
                     &attribute.text_style,
                     entity,
@@ -1472,22 +2220,19 @@ impl Compiler<'_> {
                 );
             }
             EntityType::AttributeEntity(attribute) => {
-                if attribute.flags.invisible {
+                if !self.attribute_shows(attribute.flags.invisible) {
                     return;
                 }
-                let decoded;
-                let (text, lines) = if attribute.is_multiline {
-                    let text = attribute
-                        .embedded_mtext
-                        .as_ref()
-                        .map(|mtext| mtext.value.as_str())
-                        .unwrap_or(attribute.value.as_str());
-                    (text, &[][..])
-                } else {
-                    decoded = crate::entities::mtext_format::decode_single_line(&attribute.value);
-                    (decoded.text.as_str(), decoded.lines.as_slice())
-                };
-                self.draw_label(
+                if let Some(mtext) = multiline_attribute_text(attribute) {
+                    // A multiline attribute is an MTEXT in all but name.
+                    let mtext = EntityType::MText(Box::new(mtext));
+                    self.draw_exploded(&mtext, frame, transform, path, source);
+                    return;
+                }
+                let decoded =
+                    super::single_line::display_text(&attribute.value, &self.doc.header.code_page);
+                let (text, lines) = (decoded.text.as_str(), decoded.lines.as_slice());
+                self.draw_ocs_label(
                     &super::text_draw::GlyphLabel {
                         text,
                         shape_number: None,
@@ -1706,16 +2451,16 @@ impl Compiler<'_> {
             });
             return;
         }
-        let scale = super::sheet::viewport_scale(viewport);
         let frozen: HashSet<Handle> = viewport.frozen_layers.iter().copied().collect();
         let custom = self.boundary_polygon(viewport.clip_boundary_handle);
         let rect = super::sheet::viewport_rectangle(viewport);
         let clip = super::sheet::map_polygon(transform, custom.as_deref().unwrap_or(&rect));
-        let unplotted = self.skip_non_plot_layers
-            && layer_is_not_plotted(self.doc, &effective_layer_of(&viewport.common, frame));
-        let border = (custom.is_none() && !viewport.common.invisible && !unplotted).then_some(rect);
+        let layer = effective_layer_of(&viewport.common, frame);
+        let unplotted = self.skip_non_plot_layers && layer_is_not_plotted(self.doc, &layer);
+        let hidden = !self.include_hidden_layers && layer_is_hidden(self.doc, &layer);
+        let border = (custom.is_none() && !viewport.common.invisible && !unplotted && !hidden)
+            .then_some(rect);
         let center_z = viewport.center.z;
-        let to_paper = super::sheet::model_to_paper(viewport).then(transform);
         let saved_scale = self.pattern_scale;
         let saved_frozen = std::mem::replace(&mut self.viewport_frozen, frozen);
         let saved_visual = self.visual.clone();
@@ -1734,7 +2479,13 @@ impl Compiler<'_> {
             self.visual.linetypes = linetypes;
         }
         self.scene.visual_style = self.visual.clone();
-        self.pattern_scale = if self.doc.header.paper_space_linetype_scaling {
+        // The default view of a layout that was never opened is fitted to
+        // the model, as AutoCAD does when the layout is first activated.
+        let fitted = self.fitted_stale_view(viewport);
+        let viewport = fitted.as_ref().unwrap_or(viewport);
+        let scale = super::sheet::viewport_scale(viewport);
+        let to_paper = super::sheet::model_to_paper(viewport).then(transform);
+        self.pattern_scale = if self.psltscale {
             1.0
         } else {
             scale.abs()
@@ -1750,8 +2501,25 @@ impl Compiler<'_> {
             low = Vector2::new(low.x.min(point.x), low.y.min(point.y));
             high = Vector2::new(high.x.max(point.x), high.y.max(point.y));
         }
+        // A perspective viewport: the model is walked through the parallel
+        // projection, which is exact in the plane through the target, and
+        // the picture is then projected point by point.
+        let camera = viewport
+            .status
+            .perspective
+            .then(|| {
+                super::space_clip::Camera::new(
+                    &to_paper,
+                    viewport.view_target,
+                    viewport.view_direction,
+                    super::sheet::perspective_magnification(viewport),
+                )
+            })
+            .flatten();
         let saved_cull = self.viewport_cull.take();
-        if self.model_viewports > 0 && low.x <= high.x && low.y <= high.y {
+        // The extents of an entity say where its parallel picture lies, not
+        // its perspective one: a perspective viewport culls nothing.
+        if camera.is_none() && self.model_viewports > 0 && low.x <= high.x && low.y <= high.y {
             if let Some(bounds) = self.measure_model_bounds() {
                 self.viewport_cull = Some(ViewportCull {
                     bounds,
@@ -1764,10 +2532,31 @@ impl Compiler<'_> {
             }
         }
         let saved_viewport = self.current_viewport.replace(viewport.common.handle);
+        let saved_annotation = std::mem::replace(
+            &mut self.annotation,
+            super::annotative::viewport_scale(
+                self.doc,
+                viewport.common.handle,
+                self.layout_name.as_deref(),
+            ),
+        );
+        // Point figures are sized by the viewport, as it lies on the sheet.
+        let saved_point_height = std::mem::replace(
+            &mut self.point_view_height,
+            viewport.height.abs() * transform.apply_rotation(Vector3::UNIT_Y).length(),
+        );
         // Model space starts outside any insert, whatever holds the viewport.
         let saved_block_scale = std::mem::replace(&mut self.block_scale, 1.0);
-        self.walk_block("*Model_Space", &Frame::model(), &to_paper, &[]);
+        let model_frame = Frame {
+            overrides: viewport_overrides(self.doc, viewport.common.handle),
+            locked_opacity: self.locked_opacity,
+            rules: std::sync::Arc::clone(&frame.rules),
+            ..Frame::model()
+        };
+        self.walk_block("*Model_Space", &model_frame, &to_paper, &[]);
         self.block_scale = saved_block_scale;
+        self.point_view_height = saved_point_height;
+        self.annotation = saved_annotation;
         self.current_viewport = saved_viewport;
         self.model_viewports += 1;
         self.viewport_cull = saved_cull;
@@ -1775,16 +2564,27 @@ impl Compiler<'_> {
         self.viewport_frozen = saved_frozen;
         self.visual = saved_visual;
         self.scene.visual_style = self.visual.clone();
+        let marks = super::space_clip::Marks {
+            strokes: stroke_from,
+            fills: fill_from,
+            glyphs: glyph_from,
+            pictures: picture_from,
+        };
         clip_viewport_depth(
             &mut self.scene,
-            stroke_from,
-            fill_from,
-            glyph_from,
-            picture_from,
+            &self.patterns.elements,
+            marks,
             viewport,
             &to_paper,
-            self.curve_samples,
         );
+        if let Some(camera) = &camera {
+            super::space_clip::project_perspective(
+                &mut self.scene,
+                &self.patterns.elements,
+                marks,
+                camera,
+            );
+        }
         clip_recent_geometry(
             &mut self.scene,
             &self.patterns.elements,
@@ -1822,6 +2622,131 @@ impl Compiler<'_> {
         }
     }
 
+    /// Draws the viewport AutoCAD creates when a layout is first opened
+    /// ([`CompileOptions::unopened_layout_viewport`](super::CompileOptions::unopened_layout_viewport)):
+    /// 80 % of the printable area of `paper` and centred on it, as the
+    /// viewports of the layouts AutoCAD initialised are (8.4 by 6.4 on the
+    /// 10.5 by 8 of a Letter sheet), looking down at the extents of what
+    /// model space draws.
+    fn draw_default_viewport(&mut self, paper: &super::paper::Paper, frame: &Frame) {
+        let (low, high) = (paper.printable_min, paper.printable_max);
+        let mut viewport = crate::entities::Viewport::new();
+        viewport.id = 2;
+        viewport.center = Vector3::new((low.x + high.x) / 2.0, (low.y + high.y) / 2.0, 0.0);
+        viewport.width = (high.x - low.x) * 0.8;
+        viewport.height = (high.y - low.y) * 0.8;
+        viewport.view_direction = Vector3::UNIT_Z;
+        viewport.view_target = Vector3::ZERO;
+        viewport.view_center = Vector3::ZERO;
+        viewport.view_height = viewport.height;
+        if let Some((min, max)) = self.model_extents() {
+            if let Some(fitted) = super::sheet::fitted_to(
+                &viewport,
+                Vector2::new(min.x, min.y),
+                Vector2::new(max.x, max.y),
+            ) {
+                viewport = fitted;
+            }
+        }
+        let entity = EntityType::Viewport(Box::new(viewport));
+        self.draw(&entity, frame, &Transform::identity(), &[]);
+    }
+
+    /// The extents of what model space draws: measured from its entities,
+    /// else the ones the drawing stores (`EXTMIN`/`EXTMAX`). `None` for an
+    /// empty model.
+    fn model_extents(&mut self) -> Option<(Vector3, Vector3)> {
+        let measured = self.measure_model_bounds().and_then(|index| {
+            // The order of the map does not reach the union.
+            self.model_bounds[index]
+                .boxes
+                .iter()
+                .filter(|((top, child), (min, max))| {
+                    top == child && point_is_finite(*min) && point_is_finite(*max)
+                })
+                .fold(None, |extents: Option<(Vector3, Vector3)>, (_, (min, max))| {
+                    Some(match extents {
+                        Some((low, high)) => (component_min(low, *min), component_max(high, *max)),
+                        None => (*min, *max),
+                    })
+                })
+        });
+        measured.or_else(|| {
+            let (min, max) = (
+                self.doc.header.model_space_extents_min,
+                self.doc.header.model_space_extents_max,
+            );
+            (min.x <= max.x
+                && min.y <= max.y
+                && [min, max]
+                    .iter()
+                    .all(|corner| corner.x.abs() < 1e19 && corner.y.abs() < 1e19))
+            .then_some((min, max))
+        })
+    }
+
+    /// The viewport with its view fitted to the model, when it still holds
+    /// the default view of a layout that was never opened
+    /// ([`default_view_frame`](super::sheet::default_view_frame)) and that
+    /// view frames nothing of the model; `None` keeps the stored view.
+    ///
+    /// A frame that meets the extents the drawing stores (`EXTMIN`/`EXTMAX`)
+    /// is taken to show something and is kept without looking further. Else
+    /// the model is measured, which costs one walk of it (shared with the
+    /// culling of the other viewports): the view is kept when the frame
+    /// meets what any entity draws, when an entity has no extents to tell
+    /// (it may draw anywhere), and when the model is empty.
+    fn fitted_stale_view(
+        &mut self,
+        viewport: &crate::entities::Viewport,
+    ) -> Option<crate::entities::Viewport> {
+        let (limits_min, limits_max) = (
+            self.doc.header.model_space_limits_min,
+            self.doc.header.model_space_limits_max,
+        );
+        let limits = (limits_min.x < limits_max.x && limits_min.y < limits_max.y)
+            .then_some((limits_min, limits_max));
+        let (low, high) = super::sheet::default_view_frame(viewport, limits)?;
+        let meets = |min: Vector3, max: Vector3| {
+            min.x <= high.x && max.x >= low.x && min.y <= high.y && max.y >= low.y
+        };
+        let (stored_min, stored_max) = (
+            self.doc.header.model_space_extents_min,
+            self.doc.header.model_space_extents_max,
+        );
+        let stored = stored_min.x <= stored_max.x
+            && stored_min.y <= stored_max.y
+            && [stored_min, stored_max]
+                .iter()
+                .all(|corner| corner.x.abs() < 1e19 && corner.y.abs() < 1e19);
+        if stored && meets(stored_min, stored_max) {
+            return None;
+        }
+        let index = self.measure_model_bounds()?;
+        // The union of the entities' extents, unless one of them shows in
+        // the frame or cannot tell where it draws. The order of the map does
+        // not reach the result.
+        let extents = self.model_bounds[index]
+            .boxes
+            .iter()
+            .filter(|((top, child), _)| top == child)
+            .try_fold(None, |extents: Option<(Vector3, Vector3)>, (_, (min, max))| {
+                let finite = point_is_finite(*min) && point_is_finite(*max);
+                if !finite || meets(*min, *max) {
+                    return None;
+                }
+                Some(Some(match extents {
+                    Some((low, high)) => (component_min(low, *min), component_max(high, *max)),
+                    None => (*min, *max),
+                }))
+            })??;
+        super::sheet::fitted_to(
+            viewport,
+            Vector2::new(extents.0.x, extents.0.y),
+            Vector2::new(extents.1.x, extents.1.y),
+        )
+    }
+
     fn boundary_polygon(&self, handle: Handle) -> Option<Vec<Vector2>> {
         if handle.is_null() {
             return None;
@@ -1835,6 +2760,9 @@ impl Compiler<'_> {
             EntityType::Polyline(poly) => {
                 poly.vertices.iter().map(|vertex| vertex.location).collect()
             }
+            // A closed spline, as chords.
+            EntityType::Spline(spline) => spline_points(spline),
+            EntityType::Region(region) => return region_clip_polygon(region),
             _ => return None,
         };
         if points.len() < 3 {
@@ -2080,12 +3008,15 @@ impl Compiler<'_> {
         if !self.draw_block_cells(insert_doc, insert, record, &base, frame, transform, path) {
             return;
         }
+        // An attribute stands in the space of the insert, but takes ByBlock
+        // paint and the layer of a layer-0 attribute from it, like the block.
+        let painted = Frame::from_insert(frame, &insert.common);
         for attribute in &insert.attributes {
-            if attribute.flags.invisible {
+            if !self.attribute_shows(attribute.flags.invisible) {
                 continue;
             }
             let attribute = EntityType::AttributeEntity(attribute.clone());
-            self.draw(&attribute, frame, transform, path);
+            self.draw(&attribute, &painted, transform, path);
         }
     }
 
@@ -2102,6 +3033,12 @@ impl Compiler<'_> {
         let insert_doc = self.doc;
         let saved = self.enter_doc(id);
         let doc = self.doc;
+        // An xref nested in a faded one is not faded twice.
+        let faded = Frame {
+            opacity: frame.opacity.min(self.xref_opacity),
+            ..frame.clone()
+        };
+        let frame = &faded;
         if let Some(record) = doc.block_records.get("*Model_Space") {
             let base = Transform::from_translation(doc.header.model_space_insertion_base * -1.0);
             self.draw_block_cells(insert_doc, insert, record, &base, frame, transform, path);
@@ -2157,7 +3094,7 @@ impl Compiler<'_> {
             });
             return false;
         }
-        let child = Frame::from_insert(frame, &insert.common);
+        let child = Frame::from_insert_in(insert_doc, frame, &insert.common);
         let mut child_path = path.to_vec();
         child_path.push(insert.common.handle);
         self.stack.insert(key.clone());
@@ -2178,6 +3115,19 @@ impl Compiler<'_> {
                     continue;
                 };
                 self.draw(entity, &child, &to_world, &child_path);
+            }
+            for plane in clip_depth_planes(insert_doc, insert, &to_world) {
+                super::space_clip::clip_half_space(
+                    &mut self.scene,
+                    &self.patterns.elements,
+                    super::space_clip::Marks {
+                        strokes: stroke_from,
+                        fills: fill_from,
+                        glyphs: glyph_from,
+                        pictures: picture_from,
+                    },
+                    &plane,
+                );
             }
             if let Some(polygon) = clip_polygon_world(insert_doc, insert, &to_world) {
                 clip_recent_geometry(
@@ -2222,8 +3172,308 @@ impl Compiler<'_> {
         source: EntityRef,
     ) {
         let mut effective_label = self.effective_label(label, style_name);
-        use_saved_baseline(&mut effective_label);
-        let label = &effective_label;
+        // A column of text has no baseline to stand on.
+        if !self.runs_down(style_name, entity) {
+            use_saved_baseline(&mut effective_label);
+        }
+        self.draw_placed_label(
+            &effective_label,
+            style_name,
+            entity,
+            frame,
+            anchor_transform,
+            glyph_transform,
+            source,
+        );
+    }
+
+    /// A TEXT, ATTRIB or ATTDEF: its points are in the object coordinate
+    /// system of its normal, which goes into the transform.
+    fn draw_ocs_label(
+        &mut self,
+        label: &super::text_draw::GlyphLabel<'_>,
+        style_name: &str,
+        entity: &EntityType,
+        frame: &Frame,
+        transform: &Transform,
+        source: EntityRef,
+    ) {
+        let normal = label.normal;
+        if normal.length_squared() < 1e-18 || (normal.normalize() - Vector3::UNIT_Z).length() < 1e-9
+        {
+            self.draw_label(label, style_name, entity, frame, transform, source);
+            return;
+        }
+        let plane = Transform::from_matrix(Matrix4::from_matrix3(Matrix3::arbitrary_axis(normal)))
+            .then(transform);
+        let flat = super::text_draw::GlyphLabel {
+            normal: Vector3::UNIT_Z,
+            ..*label
+        };
+        self.draw_label(&flat, style_name, entity, frame, &plane, source);
+    }
+
+    /// Whether an attribute shows, by its invisible flag and `ATTMODE`:
+    /// 0 hides every attribute, 2 shows every one.
+    fn attribute_shows(&self, invisible: bool) -> bool {
+        match self.doc.header.attribute_visibility {
+            0 => false,
+            2 => true,
+            _ => !invisible,
+        }
+    }
+
+    /// One run of a laid-out MTEXT (see [`Self::layout_mtext_parts`]): a TEXT
+    /// whose point, size, width and slant are final and whose style names
+    /// the run's font.
+    fn draw_run(
+        &mut self,
+        text: &Text,
+        entity: &EntityType,
+        frame: &Frame,
+        transform: &Transform,
+        source: EntityRef,
+    ) {
+        self.ensure_run_font(&text.style);
+        let label = super::text_draw::GlyphLabel {
+            text: &text.value,
+            shape_number: None,
+            insertion: text.insertion_point,
+            alignment: text.insertion_point,
+            use_alignment: false,
+            height: text.height,
+            rotation: text.rotation,
+            width_factor: text.width_factor,
+            oblique: text.oblique_angle,
+            horizontal: 0,
+            vertical: 0,
+            normal: text.normal,
+            backward: false,
+            upside_down: false,
+            lines: &[],
+        };
+        self.draw_placed_label(
+            &label,
+            &text.style,
+            entity,
+            frame,
+            transform,
+            transform,
+            source,
+        );
+    }
+
+    /// The font of a run of a laid-out MTEXT, under the run's style name
+    /// (see [`run_style`]) in [`Self::fonts`]: the font a `\f` or `\F` code
+    /// names ([`Self::run_font`]), or the font of the MTEXT's text style when
+    /// the code names none that is found.
+    fn ensure_run_font(&mut self, key: &str) {
+        if self.fonts.contains_key(key) {
+            return;
+        }
+        let Some((style, name, asks)) = run_style_parts(key) else {
+            return;
+        };
+        let named = if name.is_empty() {
+            None
+        } else {
+            let (bold, italic) = (asks.contains('b'), asks.contains('i'));
+            self.run_font(name, bold, italic, asks.contains('t'))
+        };
+        let font = named.or_else(|| match self.font_for(style) {
+            Some(FaceFont::Shape(font)) => Some(FaceFont::Shape(font.clone())),
+            Some(FaceFont::TrueType(font)) => Some(FaceFont::TrueType(font.clone())),
+            None => None,
+        });
+        self.fonts.insert(key.to_string(), font);
+    }
+
+    /// The font an MTEXT `\f` or `\F` code names, as AutoCAD writes them:
+    /// `\fArial|b1|i0|c238|p34;` is a typeface with its bold and italic, and
+    /// `\Fromans|c0;` or `\Fromans.shx;` an SHX font by its file.
+    ///
+    /// A name with a font file's extension is that file. A code that says
+    /// bold, italic or pitch (`typeface`) is looked up as a family first, in
+    /// the style it asks for ([`Self::ttf_face`] says how), then as a file of
+    /// that name; any other code the other way round, so that `romans` is
+    /// `romans.shx` and `Arial` is `arial.ttf`. A family that lacks the style
+    /// asked for gives its nearest face: AutoCAD emboldens or slants the
+    /// regular one itself, which glyphs from an atlas are not, so such a run
+    /// is drawn regular. `None`, with the font listed as missing, when
+    /// nothing is found: the run keeps the font of its text style.
+    fn run_font(
+        &mut self,
+        name: &str,
+        bold: bool,
+        italic: bool,
+        typeface: bool,
+    ) -> Option<FaceFont> {
+        let lower = name.to_ascii_lowercase();
+        let is_file = super::fonts::is_ttf_name(&lower)
+            || lower.ends_with(".shx")
+            || lower.ends_with(".shp");
+        if is_file {
+            let found = self.named_font(name).map(|(_, font)| font);
+            if found.is_none() {
+                self.note_missing_font(name);
+            }
+            return found;
+        }
+        if typeface {
+            if let Some(face) = self.library.family_face(name, bold, italic) {
+                return Some(FaceFont::TrueType(TtfRef::of(&face)));
+            }
+        }
+        if let Some((_, font)) = self.named_font(name) {
+            return Some(font);
+        }
+        self.ttf_face(name, bold, italic).map(FaceFont::TrueType)
+    }
+
+    /// True when a label of the style called `style_name` runs down the
+    /// page: a TEXT, ATTRIB or ATTDEF of a text style flagged vertical, or a
+    /// run of an MTEXT laid out in columns, whose font is an SHX font with
+    /// vertical forms. A TrueType font is drawn along its baseline whatever
+    /// the style says: the `@` families that turn their glyphs are not read.
+    fn runs_down(&mut self, style_name: &str, entity: &EntityType) -> bool {
+        let asked = match run_style_parts(style_name) {
+            Some((_, _, asks)) => asks.contains('v'),
+            None => {
+                matches!(
+                    entity,
+                    EntityType::Text(_)
+                        | EntityType::AttributeEntity(_)
+                        | EntityType::AttributeDefinition(_)
+                ) && super::style::text_style(self.doc, style_name)
+                    .is_some_and(|style| style.is_vertical)
+            }
+        };
+        asked
+            && matches!(
+                self.font_for(style_name),
+                Some(FaceFont::Shape(font)) if font.has_vertical_forms()
+            )
+    }
+
+    /// What `text` measures in the font cached under `key`, in text heights
+    /// at width factor 1: the advance of each character, and the highest and
+    /// lowest ink. An SHX font draws the string with one pen, as the label
+    /// that shows it will.
+    fn text_extent(&mut self, key: &str, text: &str) -> super::mtext_layout::Extent {
+        self.ensure_run_font(key);
+        let mut extent = super::mtext_layout::Extent::default();
+        let ttf = match self.font_for(key) {
+            None => None,
+            Some(FaceFont::Shape(font)) => {
+                let above = font.above();
+                for glyph in font.run(text, false).glyphs {
+                    extent.advances.push(glyph.advance.x / above);
+                    for point in glyph.chains.iter().flatten() {
+                        extent.top = extent.top.max(point.y / above);
+                        extent.bottom = extent.bottom.min(point.y / above);
+                    }
+                }
+                return extent;
+            }
+            Some(FaceFont::TrueType(font)) => Some(font.clone()),
+        };
+        let Some(face) = ttf.and_then(|font| self.ttf_font(&font)) else {
+            let mut one = [0_u8; 4];
+            extent.advances = text
+                .chars()
+                .map(|ch| {
+                    crate::entities::text::estimated_width_in_heights(ch.encode_utf8(&mut one))
+                })
+                .collect();
+            return extent;
+        };
+        let em = 1000.0 * super::ttf_metrics::cap_ratio(face);
+        for ch in text.chars() {
+            let glyph = face.metrics(ch, 1000.0);
+            let bounds = glyph.bounds;
+            if bounds.width > 0.0 && bounds.height > 0.0 {
+                extent.top = extent.top.max(f64::from(bounds.ymin + bounds.height) / em);
+                extent.bottom = extent.bottom.min(f64::from(bounds.ymin) / em);
+            }
+            extent.advances.push(f64::from(glyph.advance_width) / em);
+        }
+        extent
+    }
+
+    /// How far each character of `text` moves the pen down the page in the
+    /// font cached under `key`, in text heights. A font without vertical
+    /// forms gives a line pitch a character.
+    fn text_drops(&mut self, key: &str, text: &str) -> Vec<f64> {
+        self.ensure_run_font(key);
+        match self.font_for(key) {
+            Some(FaceFont::Shape(font)) if font.has_vertical_forms() => {
+                let above = font.above();
+                let run = font.run(text, true);
+                run.glyphs
+                    .iter()
+                    .map(|glyph| -glyph.advance.y / above)
+                    .collect()
+            }
+            _ => text.chars().map(|_| 5.0 / 3.0).collect(),
+        }
+    }
+
+    /// True when `mtext` is laid out in columns of characters: its drawing
+    /// direction is top to bottom, or by a text style flagged vertical, and
+    /// the font of its style is an SHX font with vertical forms.
+    fn mtext_runs_down(&mut self, mtext: &crate::entities::MText) -> bool {
+        use crate::entities::DrawingDirection;
+        let asked = match mtext.drawing_direction {
+            DrawingDirection::TopToBottom => true,
+            DrawingDirection::ByStyle => super::style::text_style(self.doc, &mtext.style)
+                .is_some_and(|style| style.is_vertical),
+            DrawingDirection::LeftToRight => false,
+        };
+        asked
+            && matches!(
+                self.font_for(&mtext.style),
+                Some(FaceFont::Shape(font)) if font.has_vertical_forms()
+            )
+    }
+
+    /// `mtext` laid out with the fonts its runs are drawn in.
+    fn laid_out(&mut self, mtext: &crate::entities::MText) -> super::mtext_layout::Layout {
+        let style = super::style::text_style(self.doc, &mtext.style);
+        let defaults = super::mtext_layout::StyleDefaults {
+            width_factor: style
+                .map(|style| style.width_factor.abs())
+                .filter(|factor| *factor > 0.0)
+                .unwrap_or(1.0),
+            oblique: style.map_or(0.0, |style| style.oblique_angle),
+            down: self.mtext_runs_down(mtext),
+        };
+        let mut measure = RunMeasure {
+            compiler: self,
+            style: &mtext.style,
+            down: defaults.down,
+            fonts: Vec::new(),
+            known: HashMap::new(),
+        };
+        super::mtext_layout::layout(mtext, defaults, &mut measure)
+    }
+
+    /// The label as it stands, the style's defaults already in it.
+    /// `style_name` is the key of its font in [`Self::fonts`]: a text
+    /// style's name, or the style name of an MTEXT run.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the label, its font and the two transforms a linetype mark is placed with"
+    )]
+    fn draw_placed_label(
+        &mut self,
+        label: &super::text_draw::GlyphLabel<'_>,
+        style_name: &str,
+        entity: &EntityType,
+        frame: &Frame,
+        anchor_transform: &Transform,
+        glyph_transform: &Transform,
+        source: EntityRef,
+    ) {
         if self.doc.header.quick_text_mode {
             let points = world(anchor_transform, super::text_draw::quick_box(label));
             let style = self.styles.share(resolve_style(
@@ -2237,20 +3487,17 @@ impl Compiler<'_> {
             return;
         }
         let mut lacks_glyphs = false;
+        let down = self.runs_down(style_name, entity);
         let produced = match self.font_for(style_name) {
             None => None,
             Some(FaceFont::Shape(font)) => {
-                // A character the shape font has no shape for draws nothing
-                // (CJK text under the stroke font that stands in for a
-                // missing SHX/big font): reported below so a viewer can tell.
-                lacks_glyphs = label.shape_number.is_none()
-                    && label.text.chars().any(|ch| {
-                        !ch.is_whitespace()
-                            && u16::try_from(u32::from(ch))
-                                .map_or(true, |number| !font.contains_number(number))
-                    });
+                // A character no font of the style has a shape for draws the
+                // font's question mark, or nothing (CJK text under the
+                // stroke font that stands in for a missing SHX or big font):
+                // reported below so a viewer can tell.
+                lacks_glyphs = label.shape_number.is_none() && font.lacks_glyphs(label.text);
                 Some(PreparedLabel::Strokes(super::text_draw::place_label(
-                    font, label,
+                    font, label, down,
                 )))
             }
             Some(FaceFont::TrueType(font)) => Some(PreparedLabel::TrueType(font.clone())),
@@ -2294,20 +3541,18 @@ impl Compiler<'_> {
             PreparedLabel::TrueType(_) if label.text.is_empty() => {}
             PreparedLabel::TrueType(font) => {
                 self.note_memory_font(&font);
+                // The atlas sets the characters of a run from left to right.
+                let shown = super::text_draw::display_order(label.text);
+                // The run's glyphs are rasterised later, an em of
+                // `height / cap_ratio` high: measured the same way here.
+                let (advances, ink) = self
+                    .ttf_font(&font)
+                    .map(|face| ttf_extent(face, &shown))
+                    .unwrap_or_default();
                 if !label.lines.is_empty() {
-                    // The run's glyphs are rasterised later; its lines are
-                    // strokes, measured with the advances the atlas uses.
-                    let advances: Vec<f64> = self
-                        .ttf_font(&font)
-                        .map(|face| {
-                            label
-                                .text
-                                .chars()
-                                .map(|ch| face.metrics(ch, 1.0).advance_width as f64)
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    for chain in super::text_draw::place_lines(label, &advances) {
+                    // Its lines are strokes, measured with the advances the
+                    // atlas uses.
+                    for chain in super::text_draw::place_lines(label, &advances, ink) {
                         self.emit_plain(
                             &world(anchor_transform, chain),
                             &[],
@@ -2316,30 +3561,61 @@ impl Compiler<'_> {
                         );
                     }
                 }
+                let width_factor = if label.width_factor == 0.0 {
+                    1.0
+                } else {
+                    label.width_factor
+                };
+                let natural = advances.iter().sum::<f64>() * width_factor.abs();
+                // Aligned and fit text starts at its first point and is
+                // stretched to the second; the renderer of the run justifies
+                // centred, right and top text itself, from the fields below.
+                let fit = super::text_draw::fit_between(label, natural * label.height);
+                let (turn, stretch, grow) = fit.unwrap_or((label.rotation, 1.0, 1.0));
+                let mut horizontal = label.horizontal;
+                let mut vertical = label.vertical;
+                let mut rise = 0.0;
+                if matches!(horizontal, 3 | 5) {
+                    horizontal = 0;
+                } else if !label.backward && !label.upside_down {
+                    // Middle centres the ink and bottom stands on the
+                    // descenders: both need the font, so they are settled
+                    // here and the run is left on its baseline.
+                    let (_, shift) = super::text_draw::justify(label, natural, 1.0, ink);
+                    if horizontal == 4 {
+                        (horizontal, vertical, rise) = (1, 0, shift);
+                    } else if vertical == 1 {
+                        (vertical, rise) = (0, shift);
+                    }
+                }
+                let basis = Matrix3::arbitrary_axis(label.normal);
+                let local_x = basis * (Matrix3::rotation_z(turn) * Vector3::UNIT_X);
+                let local_y = basis * (Matrix3::rotation_z(turn) * Vector3::UNIT_Y);
                 let anchor = world(
                     anchor_transform,
-                    vec![if label.use_alignment {
-                        label.alignment
-                    } else {
-                        label.insertion
-                    }],
+                    vec![
+                        if label.use_alignment
+                            && fit.is_none()
+                            && !matches!(label.horizontal, 3 | 5)
+                        {
+                            label.alignment
+                        } else {
+                            label.insertion
+                        } + local_y * (rise * label.height),
+                    ],
                 );
-                let local_x = Matrix3::arbitrary_axis(label.normal)
-                    * (Matrix3::rotation_z(label.rotation) * Vector3::UNIT_X);
-                let local_y = Matrix3::arbitrary_axis(label.normal)
-                    * (Matrix3::rotation_z(label.rotation) * Vector3::UNIT_Y);
                 let axis_x = glyph_transform.apply_rotation(local_x);
                 let axis_y = glyph_transform.apply_rotation(local_y);
                 let scale_x = axis_x.length().max(1e-9);
                 let scale_y = axis_y.length().max(1e-9);
                 self.scene.glyphs.push(super::scene::GlyphRun {
-                    text: label.text.to_string(),
+                    text: shown.into_owned(),
                     anchor: anchor.first().copied().unwrap_or(label.insertion),
                     rotation: 0.0,
-                    height: label.height * scale_y,
-                    width_factor: label.width_factor * scale_x / scale_y,
-                    horizontal: label.horizontal,
-                    vertical: label.vertical,
+                    height: label.height * grow * scale_y,
+                    width_factor: label.width_factor * stretch / grow * scale_x / scale_y,
+                    horizontal,
+                    vertical,
                     normal: {
                         let normal = axis_x.cross(&axis_y);
                         if normal.length_squared() > 1e-18 {
@@ -2419,54 +3695,79 @@ impl Compiler<'_> {
     }
 
     fn ttf_font(&mut self, font: &TtfRef) -> Option<&fontdue::Font> {
-        let key = font.cache_key();
-        if !self.ttf_fonts.contains_key(&key) {
-            let bytes = if font.path.as_os_str().is_empty() {
-                self.memory_ttf(&font.name).map(|(_, bytes)| bytes.to_vec())
-            } else {
-                std::fs::read(&font.path).ok()
-            };
-            let parsed = bytes.and_then(|bytes| {
-                fontdue::Font::from_bytes(bytes, fontdue::FontSettings::default()).ok()
-            });
-            self.ttf_fonts.insert(key.clone(), parsed);
+        if !self.ttf_fonts.contains_key(&font.name) {
+            let parsed = self.library.ttf(&font.file, font.index);
+            self.ttf_fonts.insert(font.name.clone(), parsed);
         }
-        let font = self.ttf_fonts.get(&key)?;
-        font.as_ref()
+        self.ttf_fonts.get(&font.name)?.as_deref()
     }
 
-    /// A TrueType, collection or OpenType file from `font_files`, matched
-    /// case-insensitively on the file name, or on the stem when `requested`
-    /// has no extension (a typeface name such as `Arial`).
-    fn memory_ttf(&self, requested: &str) -> Option<(String, &[u8])> {
-        let wanted = lower_file_name(requested);
-        let has_extension = std::path::Path::new(&wanted).extension().is_some();
-        self.font_files.iter().find_map(|(name, bytes)| {
-            let file = lower_file_name(name);
-            if !is_ttf_name(&file) {
-                return None;
-            }
-            let matches = file == wanted
-                || (!has_extension
-                    && std::path::Path::new(&file)
-                        .file_stem()
-                        .is_some_and(|stem| stem.to_string_lossy() == wanted));
-            matches.then_some((file, bytes.as_slice()))
-        })
-    }
-
-    /// Record the bytes of an in-memory font that glyph runs rely on.
+    /// Record the bytes of a TrueType face that glyph runs rely on in
+    /// [`Scene::fonts`](super::Scene::fonts), whether they were given in
+    /// memory or read from a folder: the same shared bytes the face was
+    /// parsed from.
     fn note_memory_font(&mut self, font: &TtfRef) {
-        if !font.path.as_os_str().is_empty()
-            || self.scene.fonts.iter().any(|(name, _)| *name == font.name)
-        {
+        if self.scene.fonts.iter().any(|(name, _)| *name == font.name) {
             return;
         }
-        let shared = self
-            .memory_ttf(&font.name)
-            .map(|(name, bytes)| (name, std::sync::Arc::<[u8]>::from(bytes)));
-        if let Some(shared) = shared {
-            self.scene.fonts.push(shared);
+        if let Some(bytes) = self.library.bytes(&font.file) {
+            self.scene.fonts.push((font.name.clone(), bytes));
+        }
+    }
+
+    /// The TrueType face of `family` in the style asked for, for a run that
+    /// names its font itself, as an MTEXT `\fArial|b1|i0|c238|p34;` does.
+    ///
+    /// The family is looked up in the `name` tables of the TrueType, OpenType
+    /// and collection files of the font library: by family name, then by
+    /// typographic family name, the face nearest in weight and slant; a
+    /// legacy code page name (`Arial CE`) is its base family. A family that
+    /// is not there is listed in [`Scene::missing_fonts`](super::Scene) and
+    /// replaced by one with the same advances (Arial by Liberation Sans, and
+    /// so on), which [`Scene::font_substitutions`](super::Scene) then names.
+    /// `None` when neither is there: the caller keeps the style's font.
+    ///
+    /// The face is used like a style's: [`Self::ttf_font`] gives its metrics,
+    /// [`Self::note_memory_font`] records its bytes for the scene, and a
+    /// glyph run names it by `name` and `path`.
+    fn ttf_face(&mut self, family: &str, bold: bool, italic: bool) -> Option<TtfRef> {
+        if let Some(face) = self.library.family_face(family, bold, italic) {
+            return Some(TtfRef::of(&face));
+        }
+        self.family_stand_in(family, bold, italic, None, family)
+    }
+
+    /// What stands in for `family`, which the library does not hold: a family
+    /// with the same advances, then one of the generic kind `generic`. The
+    /// font is listed as missing, and as replaced, under the name `asked`.
+    fn family_stand_in(
+        &mut self,
+        family: &str,
+        bold: bool,
+        italic: bool,
+        generic: Option<super::fonts::Generic>,
+        asked: &str,
+    ) -> Option<TtfRef> {
+        self.note_missing_font(asked);
+        let face = match self.library.alike_face(family, bold, italic) {
+            Some(face) => face,
+            None => self.library.generic_face(generic?, bold, italic)?,
+        };
+        self.note_substitution(asked, &face.file);
+        Some(TtfRef::of(&face))
+    }
+
+    fn note_missing_font(&mut self, requested: &str) {
+        let name = lower_file_name(requested);
+        if !name.is_empty() && !self.scene.missing_fonts.contains(&name) {
+            self.scene.missing_fonts.push(name);
+        }
+    }
+
+    fn note_substitution(&mut self, requested: &str, used: &str) {
+        let pair = (lower_file_name(requested), used.to_string());
+        if !pair.0.is_empty() && !self.scene.font_substitutions.contains(&pair) {
+            self.scene.font_substitutions.push(pair);
         }
     }
 
@@ -2481,97 +3782,288 @@ impl Compiler<'_> {
 
     fn load_font(&mut self, style_name: &str) -> Option<FaceFont> {
         let doc = self.doc;
-        let style = super::style::text_style(doc, style_name);
-        let shape_file = style.is_some_and(|style| style.is_shape_file);
-        if let Some(style) = style {
-            if let Some(font) = self.load_style_font(style) {
-                return Some(font);
+        let Some(style) = super::style::text_style(doc, style_name) else {
+            // A missing shape style must not borrow the stroke font: its
+            // numbers mean something else there.
+            return (!style_name.starts_with('\u{0}'))
+                .then(|| FaceFont::Shape(super::stroke_font::font()));
+        };
+        if style.is_shape_file {
+            // Never replaced, for the same reason.
+            let font = self
+                .library
+                .locate(&style.font_file)
+                .and_then(|file| self.library.shx(&file.name));
+            if font.is_none() {
+                self.note_missing_font(&style.font_file);
             }
-            for name in [&style.font_file, &style.true_type_font] {
-                if name.is_empty() {
-                    continue;
-                }
-                let name = lower_file_name(name);
-                if !self.scene.missing_fonts.contains(&name) {
-                    self.scene.missing_fonts.push(name);
-                }
-            }
+            return font.map(|font| FaceFont::Shape(super::shx::ShapeFont::shapes(font)));
         }
-        // A missing shape style must not borrow the stroke font: its numbers
-        // mean something else there.
-        if shape_file || (style.is_none() && style_name.starts_with('\u{0}')) {
-            None
+        Some(self.text_style_font(style))
+    }
+
+    /// The font of a text style: the one it names, or what stands in for it.
+    ///
+    /// The style's file name goes through the font map first. A TrueType
+    /// style is found by its family and its bold and italic bits, in the file
+    /// it names when that file is the family, else in the library's index;
+    /// any other by its file name. What is not found is listed as missing
+    /// and replaced, in this order: a TrueType family by one with the same
+    /// advances, then by one of the generic kind its pitch-and-family byte
+    /// names; any font by the fallback font; and at last by the built-in
+    /// stroke font. An SHX font is paired with the style's big font.
+    fn text_style_font(&mut self, style: &crate::tables::TextStyle) -> FaceFont {
+        use super::fonts::{family_of_file, mapped, Generic};
+        let (bold, italic) = bold_italic(style.true_type_font_flags);
+        let family = style.true_type_font.trim();
+        let map = self.font_map;
+        let substitute = mapped(map, &style.font_file).or_else(|| mapped(map, family));
+        let file = substitute.unwrap_or(&style.font_file).trim();
+        let lower = lower_file_name(file);
+        let shx_named = lower.ends_with(".shx") || lower.ends_with(".shp");
+        // The family of a mapped font is the old font's, not the new one's.
+        let family = if substitute.is_some() { "" } else { family };
+        let truetype = |face: TtfRef| (face.file.clone(), FaceFont::TrueType(face));
+        let by_family = |this: &mut Self| {
+            (!family.is_empty())
+                .then(|| this.exact_family(file, family, bold, italic))
+                .flatten()
+                .map(truetype)
+        };
+        // The file that draws the style, and the font in it.
+        let mut found = None;
+        if !shx_named {
+            found = by_family(self);
+        }
+        if found.is_none() {
+            found = self.named_font(file);
+        }
+        if found.is_none() && shx_named {
+            found = by_family(self);
+        }
+        let asked = if style.font_file.trim().is_empty() {
+            style.true_type_font.as_str()
         } else {
-            Some(FaceFont::Shape(super::stroke_font::font()))
+            style.font_file.as_str()
+        };
+        if found.is_none() {
+            for name in [&style.font_file, &style.true_type_font] {
+                self.note_missing_font(name);
+            }
+            // A TrueType file named without its family is known by its name.
+            let known = family_of_file(&lower).filter(|_| family.is_empty());
+            let wanted = match known {
+                Some((family, bold, italic)) => Some((family, bold, italic)),
+                None => (!family.is_empty()).then_some((family, bold, italic)),
+            };
+            if let Some((family, bold, italic)) = wanted {
+                let generic = Generic::of_pitch_and_family(style.true_type_font_flags)
+                    .filter(|_| known.is_none());
+                found = self
+                    .family_stand_in(family, bold, italic, generic, asked)
+                    .map(truetype);
+            }
+            if found.is_none() {
+                found = self.fallback_font.and_then(|fallback| self.named_font(fallback));
+                if let Some((used, _)) = &found {
+                    self.note_substitution(asked, used);
+                }
+            }
+        } else if let (Some((used, _)), Some(_)) = (&found, substitute) {
+            self.note_substitution(asked, used);
+        }
+        let font = found.map_or_else(|| FaceFont::Shape(super::stroke_font::font()), |found| found.1);
+        match font {
+            FaceFont::Shape(font) => FaceFont::Shape(self.with_big_font(font, style)),
+            FaceFont::TrueType(_) => font,
         }
     }
 
-    fn load_style_font(&self, style: &crate::tables::TextStyle) -> Option<FaceFont> {
-        let mut names = Vec::new();
-        if !style.font_file.is_empty() {
-            names.push(style.font_file.clone());
-        }
-        if !style.true_type_font.is_empty() {
-            names.push(style.true_type_font.clone());
-        }
-        if !style.big_font_file.is_empty() {
-            names.push(style.big_font_file.clone());
-        }
-        let prefer_ttf = style.font_file.to_ascii_lowercase().ends_with(".ttf");
-        if !prefer_ttf {
-            for name in &names {
-                if let Some(bytes) = self.font_data(name) {
-                    if let Some(font) = super::shx::ShapeFont::load_bytes(bytes) {
-                        return Some(FaceFont::Shape(font));
-                    }
-                }
-                if let Some(path) = find_font_file(self.font_dirs, name, &["shp", "shx", ""]) {
-                    if let Some(font) = super::shx::ShapeFont::load(&path) {
-                        return Some(FaceFont::Shape(font));
-                    }
-                }
-            }
-        }
-        for name in &names {
-            if let Some((file, _)) = self.memory_ttf(name) {
-                return Some(FaceFont::TrueType(TtfRef {
-                    name: file,
-                    path: std::path::PathBuf::new(),
-                }));
-            }
-            if let Some(path) = find_font_file(self.font_dirs, name, &["ttf", ""]) {
-                if is_ttf_name(&path.to_string_lossy()) || is_ttf_name(name) {
-                    return Some(FaceFont::TrueType(TtfRef {
-                        name: lower_file_name(&path.to_string_lossy()),
-                        path,
-                    }));
-                }
-            }
-        }
-        None
+    /// The face of `family` in the style asked for, when the library has the
+    /// family itself: in the file the style names when one of its faces is
+    /// that family in that style, which spares reading the names of every
+    /// font, else in the index of all of them.
+    fn exact_family(
+        &mut self,
+        file: &str,
+        family: &str,
+        bold: bool,
+        italic: bool,
+    ) -> Option<TtfRef> {
+        let wanted = super::fonts::family_names(family);
+        let named = self.library.locate(file).and_then(|found| {
+            let faces = self.library.faces_of(&found.name);
+            faces
+                .iter()
+                .find(|face| {
+                    wanted.iter().any(|name| face.families.contains(name))
+                        && face.is_bold() == bold
+                        && face.italic == italic
+                })
+                .cloned()
+        });
+        named
+            .or_else(|| self.library.family_face(family, bold, italic))
+            .map(|face| TtfRef::of(&face))
     }
 
-    fn font_data(&self, requested: &str) -> Option<&[u8]> {
-        let requested = std::path::Path::new(requested);
-        let requested_file = requested
-            .file_name()
-            .map(|file| file.to_string_lossy().into_owned())
-            .unwrap_or_else(|| requested.to_string_lossy().into_owned());
-        let requested_stem = requested
-            .file_stem()
-            .map(|stem| stem.to_string_lossy().into_owned())
-            .unwrap_or_else(|| requested_file.clone());
-        self.font_files.iter().find_map(|(name, bytes)| {
-            let path = std::path::Path::new(name);
-            let file = path.file_name()?.to_string_lossy();
-            let stem = path
-                .file_stem()
-                .map(|stem| stem.to_string_lossy())
-                .unwrap_or_else(|| file.clone());
-            (file.eq_ignore_ascii_case(&requested_file)
-                || stem.eq_ignore_ascii_case(&requested_stem))
-            .then_some(bytes.as_slice())
-        })
+    /// The file a style calls `file`, by its name in the library, and the
+    /// font in it: the first face of a TrueType, OpenType or collection file,
+    /// or an SHX or SHP text font.
+    fn named_font(&mut self, file: &str) -> Option<(String, FaceFont)> {
+        let found = self.library.locate(file)?;
+        let font = match self.library.faces_of(&found.name).first() {
+            Some(face) => FaceFont::TrueType(TtfRef::of(face)),
+            None => FaceFont::Shape(super::shx::ShapeFont::text(
+                self.library.shx(&found.name)?,
+                &found.name,
+                &self.doc.header.code_page,
+            )),
+        };
+        Some((found.name, font))
+    }
+
+    /// `font` beside the big font the style names, when that file is there
+    /// and is one.
+    fn with_big_font(
+        &mut self,
+        font: super::shx::ShapeFont,
+        style: &crate::tables::TextStyle,
+    ) -> super::shx::ShapeFont {
+        if style.big_font_file.trim().is_empty() {
+            return font;
+        }
+        let found = self.library.locate(&style.big_font_file);
+        let big = found
+            .as_ref()
+            .and_then(|found| self.library.shx(&found.name));
+        match (found, big) {
+            (Some(found), Some(big)) => {
+                font.with_big(big, &found.name, &self.doc.header.code_page)
+            }
+            _ => {
+                self.note_missing_font(&style.big_font_file);
+                font
+            }
+        }
+    }
+
+    /// Splits each TrueType run whose face lacks some of its characters, so
+    /// that another face of the library that has them draws those: the
+    /// nearest one, a face of the same family before one with the same
+    /// advances, before one of the same generic kind, before any other
+    /// ([`FontLibrary::face_with_char`](super::FontLibrary)). The run stays
+    /// whole when no face has them, and is then listed in
+    /// [`Scene::fallbacks`](super::Scene::fallbacks).
+    ///
+    /// The pieces are placed with the advances the atlas uses, so the text
+    /// keeps its justification. Its width was laid out with the first face
+    /// alone, so a piece of another face may be wider or narrower than the
+    /// room the layout left for it.
+    fn cover_glyph_runs(&mut self) {
+        if self.scene.glyphs.is_empty() {
+            return;
+        }
+        let runs = std::mem::take(&mut self.scene.glyphs);
+        let mut out = Vec::with_capacity(runs.len());
+        let mut coverage: HashMap<String, std::sync::Arc<[(u32, u32)]>> = HashMap::new();
+        for run in runs {
+            let (file, index) = split_face_key(&run.font);
+            let own = std::sync::Arc::clone(
+                coverage
+                    .entry(run.font.clone())
+                    .or_insert_with(|| self.library.coverage(file, index)),
+            );
+            let lacking = |ch: char| {
+                !ch.is_whitespace() && !ch.is_control() && !super::fonts::covers(&own, ch)
+            };
+            // A face whose characters cannot be read says nothing.
+            if own.is_empty() || !run.text.chars().any(lacking) {
+                out.push(run);
+                continue;
+            }
+            let faces = self.library.faces_of(file);
+            let own_entry = faces.get(index as usize);
+            let own_face = TtfRef {
+                name: run.font.clone(),
+                path: run.font_path.clone(),
+                file: file.to_string(),
+                index,
+            };
+            let mut pieces: Vec<(TtfRef, String)> = Vec::new();
+            let mut uncovered = false;
+            for ch in run.text.chars() {
+                let face = if lacking(ch) {
+                    let other = self.library.face_with_char(ch, own_entry);
+                    uncovered |= other.is_none();
+                    other.map_or_else(|| own_face.clone(), |face| TtfRef::of(&face))
+                } else {
+                    // White space stays with what is before it.
+                    match pieces.last() {
+                        Some((last, _)) if ch.is_whitespace() => last.clone(),
+                        _ => own_face.clone(),
+                    }
+                };
+                match pieces.last_mut() {
+                    Some((last, text)) if last.name == face.name => text.push(ch),
+                    _ => pieces.push((face, ch.to_string())),
+                }
+            }
+            if uncovered && !self.scene.fallbacks.iter().any(|entry| entry.source == run.source) {
+                let kind = self
+                    .doc
+                    .get_entity(run.source.handle)
+                    .map_or("Text", kind_of);
+                self.scene.fallbacks.push(FallbackEntry {
+                    kind: kind.to_string(),
+                    source: run.source.clone(),
+                });
+            }
+            if pieces.len() < 2 && pieces.first().is_none_or(|(face, _)| face.name == run.font) {
+                out.push(run);
+                continue;
+            }
+            // Advances in ems, as the atlas adds them up.
+            let mut widths = Vec::with_capacity(pieces.len());
+            for (face, text) in &pieces {
+                self.note_memory_font(face);
+                if face.name != run.font {
+                    let from = run.font.clone();
+                    self.note_substitution(&from, &face.name);
+                }
+                let width = self.ttf_font(face).map_or(0.0, |font| {
+                    text.chars()
+                        .map(|ch| f64::from(font.metrics(ch, 1.0).advance_width))
+                        .sum::<f64>()
+                });
+                widths.push(width * run.width_factor.abs() * run.height);
+            }
+            let total: f64 = widths.iter().sum();
+            let mut along = match run.horizontal {
+                1 | 4 => -total * 0.5,
+                2 => -total,
+                _ => 0.0,
+            };
+            let axis_x = if run.axis_x.length_squared() > 1e-12 {
+                run.axis_x
+            } else {
+                Matrix3::arbitrary_axis(run.normal)
+                    * (Matrix3::rotation_z(run.rotation) * Vector3::UNIT_X)
+            };
+            for ((face, text), width) in pieces.into_iter().zip(widths) {
+                let shift = if run.backward { -along } else { along };
+                out.push(super::scene::GlyphRun {
+                    text,
+                    anchor: run.anchor + axis_x * shift,
+                    horizontal: 0,
+                    font: face.name,
+                    font_path: face.path,
+                    ..run.clone()
+                });
+                along += width;
+            }
+        }
+        self.scene.glyphs = out;
     }
 
     /// A copy of `table` that flows bottom to top, when its table style says
@@ -2600,48 +4092,6 @@ impl Compiler<'_> {
             }
             _ => None,
         }
-    }
-
-    /// A multileader as it is shown rather than as EXPLODE leaves it: filled arrowheads and the landing,
-    /// with an insert for each arrowhead that is a block.
-    fn multileader_parts(
-        &mut self,
-        entity: &EntityType,
-        leader: &crate::entities::MultiLeader,
-    ) -> Vec<EntityType> {
-        use crate::entities::modification::explode as ex;
-        let mut parts = entity.flatten();
-        if leader.path_type == crate::entities::MultiLeaderPathType::Invisible {
-            return parts;
-        }
-        for root in &leader.context.leader_roots {
-            for line in &root.lines {
-                let Some(handle) = ex::line_arrowhead_handle(leader, line) else {
-                    continue;
-                };
-                let Some(block) = self.doc.block_records.iter().find(|r| r.handle == handle) else {
-                    continue;
-                };
-                let path = ex::leader_line_path(root, line);
-                let (Some(tip), Some(next)) = (path.first(), path.get(1)) else {
-                    continue;
-                };
-                let size = ex::line_arrowhead_size(leader, line);
-                let mut arrow = Insert::new(block.name.clone(), *tip);
-                arrow.common = ex::leader_common(leader, Some(line));
-                arrow.common.handle = Handle::NULL;
-                arrow.set_x_scale(size);
-                arrow.set_y_scale(size);
-                arrow.set_z_scale(size);
-                arrow.rotation = (tip.y - next.y).atan2(tip.x - next.x);
-                parts.push(EntityType::Insert(arrow));
-            }
-        }
-        if leader.extend_leader_to_text {
-            let extensions = self.leader_extensions(leader, &parts);
-            parts.extend(extensions);
-        }
-        parts
     }
 
     /// "Extend leader to text": the landing runs on past its own length to the
@@ -2673,9 +4123,12 @@ impl Compiler<'_> {
             if ink.value.is_empty() {
                 continue;
             }
-            let face = self.cap_ratio(&ink.style);
             let start = ink.insertion_point.dot(&u);
-            runs.push((ink.insertion_point.dot(&v), start, start + self.text_advance(&ink) / face));
+            runs.push((
+                ink.insertion_point.dot(&v),
+                start,
+                start + self.text_advance(&ink),
+            ));
         }
         let top = runs.iter().map(|r| r.0).fold(f64::NEG_INFINITY, f64::max);
         let bottom = runs.iter().map(|r| r.0).fold(f64::INFINITY, f64::min);
@@ -2731,10 +4184,8 @@ impl Compiler<'_> {
         path: &[Handle],
         source: EntityRef,
     ) {
-        if let EntityType::Dimension(dimension) = entity {
-            if self.draw_dimension_block(dimension, frame, transform, path) {
-                return;
-            }
+        if self.draw_annotation(entity, frame, transform, path, &source) {
+            return;
         }
         let mut parts = match entity {
             EntityType::Dimension(dimension) => {
@@ -2753,13 +4204,7 @@ impl Compiler<'_> {
                 doc.name_linetypes(&mut parts);
                 parts
             }
-            EntityType::MultiLeader(leader) => self.multileader_parts(entity, leader),
-            // The hook line is one arrow of the leader's dimension style.
-            EntityType::Leader(leader) => {
-                use crate::entities::modification::explode as ex;
-                let style = self.doc.dim_styles.get(&leader.dimension_style);
-                ex::explode_leader_hooked(leader, ex::leader_hook_size(leader, style))
-            }
+            EntityType::MultiLeader(leader) => self.mleader_parts(leader),
             _ => entity.explode(),
         };
         // A multileader's text is written in the style the multileader names, not the "Standard" explode leaves.
@@ -2926,33 +4371,61 @@ impl Compiler<'_> {
         true
     }
 
-    fn layout_mtext_parts(&mut self, mtext: &crate::entities::MText, parts: &mut [EntityType]) {
+    /// Replaces the parts EXPLODE makes of `mtext` by the MTEXT as it is
+    /// displayed (see [`super::mtext_layout`]): a TEXT for each run, a LINE
+    /// for each underline, overline, strike-through and fraction bar. The
+    /// TEXTs are drawn by [`Self::draw_run`].
+    fn layout_mtext_parts(&mut self, mtext: &crate::entities::MText, parts: &mut Vec<EntityType>) {
+        let layout = self.laid_out(mtext);
         let (x_axis, y_axis) = mtext_text_axes(mtext);
-
-        // A run after a tab keeps its stop (or goes past it, when the
-        // measured text before it is longer than laid out).
-        let tabs = crate::entities::modification::explode::mtext_tab_starts(mtext);
-        let mut row_y: Option<f64> = None;
-        let mut row_start = Vector3::ZERO;
-        let mut advance = 0.0;
-        for (index, part) in parts.iter_mut().enumerate() {
-            let EntityType::Text(text) = part else {
-                continue;
-            };
-            let relative = text.insertion_point - mtext.insertion_point;
-            let y = relative.dot(&y_axis);
-            if row_y.is_none_or(|previous| (previous - y).abs() > 1e-7) {
-                row_y = Some(y);
-                row_start = text.insertion_point;
-                advance = 0.0;
-            } else if tabs.get(index).copied().unwrap_or(false) {
-                advance = f64::max(advance, (text.insertion_point - row_start).dot(&x_axis));
+        let basis = Matrix3::arbitrary_axis(mtext.normal);
+        // The direction of the text in the plane of its normal.
+        let rotation = x_axis
+            .dot(&(basis * Vector3::UNIT_Y))
+            .atan2(x_axis.dot(&(basis * Vector3::UNIT_X)));
+        let at = |x: f64, y: f64| mtext.insertion_point + x_axis * x + y_axis * y;
+        let common = crate::entities::modification::explode::inherit_common(&mtext.common);
+        let painted = |color: Option<crate::types::Color>| {
+            let mut common = common.clone();
+            if let Some(color) = color {
+                common.color = color;
             }
-            text.insertion_point = row_start + x_axis * advance;
-            if text.alignment_point.is_some() {
-                text.alignment_point = Some(text.insertion_point);
-            }
-            advance += self.text_advance(text);
+            common
+        };
+        parts.clear();
+        for run in layout.runs {
+            parts.push(EntityType::Text(Text {
+                common: painted(run.color),
+                value: run.text,
+                insertion_point: at(run.x, run.y),
+                alignment_point: None,
+                height: run.height,
+                // A column runs the way its rotation points: down the MTEXT.
+                rotation: if run.down {
+                    rotation - std::f64::consts::FRAC_PI_2
+                } else {
+                    rotation
+                },
+                width_factor: run.width_factor,
+                oblique_angle: run.oblique,
+                style: run_style(&mtext.style, run.font.as_ref(), run.down),
+                horizontal_alignment: crate::entities::TextHorizontalAlignment::Left,
+                vertical_alignment: crate::entities::TextVerticalAlignment::Baseline,
+                normal: mtext.normal,
+                thickness: 0.0,
+                generation_flags: 0,
+            }));
+        }
+        for rule in layout.rules {
+            let mut line = crate::entities::Line::from_points(
+                at(rule.from[0], rule.from[1]),
+                at(rule.to[0], rule.to[1]),
+            );
+            line.common = painted(rule.color);
+            // Text is drawn solid whatever the linetype of its entity.
+            line.common.linetype = "Continuous".to_string();
+            line.common.linetype_handle = None;
+            parts.push(EntityType::Line(line));
         }
     }
 
@@ -2964,6 +4437,11 @@ impl Compiler<'_> {
     /// of its baseline, along and across the text. `None` when nothing in it
     /// has ink.
     fn ink_box(&mut self, text: &Text) -> Option<[f64; 4]> {
+        self.ensure_run_font(&text.style);
+        // A column of a vertical MTEXT has no baseline to measure along.
+        if run_style_parts(&text.style).is_some_and(|(_, _, asks)| asks.contains('v')) {
+            return None;
+        }
         let height = text.height.abs();
         let width_factor = self.width_factor_of(text);
         let mut ink = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
@@ -2982,12 +4460,10 @@ impl Compiler<'_> {
             };
             let y = height / font.above();
             let x = y * width_factor;
-            for ch in text.value.chars() {
-                let (chains, advance) = font.glyph_for_char(ch);
-                for p in chains.iter().flatten() {
-                    add((pen + p.x) * x, p.y * y, (pen + p.x) * x, p.y * y);
+            for glyph in font.run(&text.value, false).glyphs {
+                for p in glyph.chains.iter().flatten() {
+                    add(p.x * x, p.y * y, p.x * x, p.y * y);
                 }
-                pen += advance;
             }
             return (ink[0] <= ink[2]).then_some(ink);
         };
@@ -3014,7 +4490,7 @@ impl Compiler<'_> {
 
     /// The width and height of the ink of `mtext`, laid out as it is drawn.
     fn mtext_ink_size(&mut self, mtext: &crate::entities::MText) -> Option<(f64, f64)> {
-        let mut parts = EntityType::MText(Box::new(mtext.clone())).explode();
+        let mut parts = Vec::new();
         self.layout_mtext_parts(mtext, &mut parts);
         let (x_axis, y_axis) = mtext_text_axes(mtext);
         let mut all = [f64::MAX, f64::MAX, f64::MIN, f64::MIN];
@@ -3026,13 +4502,7 @@ impl Compiler<'_> {
                 continue;
             };
             let relative = text.insertion_point - mtext.insertion_point;
-            let advance = self.text_advance(text) / self.cap_ratio(&text.style);
-            let x = relative.dot(&x_axis)
-                - match text.horizontal_alignment {
-                    crate::entities::TextHorizontalAlignment::Center => advance / 2.0,
-                    crate::entities::TextHorizontalAlignment::Right => advance,
-                    _ => 0.0,
-                };
+            let x = relative.dot(&x_axis);
             let y = relative.dot(&y_axis);
             all = [
                 all[0].min(x + ink[0]),
@@ -3059,44 +4529,30 @@ impl Compiler<'_> {
             return;
         }
         let (x_axis, y_axis) = mtext_text_axes(mtext);
-        let (mut min, mut max) = ([f64::MAX; 2], [f64::MIN; 2]);
-        // Sideways the box goes round the ink: not round a letter's side
-        // bearings, nor a space at the end of a line.
-        let mut sides = [f64::MAX, f64::MIN];
-        for part in parts {
-            let EntityType::Text(text) = part else {
-                continue;
-            };
-            let relative = text.insertion_point - mtext.insertion_point;
-            let (x, y) = (relative.dot(&x_axis), relative.dot(&y_axis));
-            let advance = self.text_advance(text) / self.cap_ratio(&text.style);
-            // A centred or right line hangs from its point, not right of it.
-            let x = x - match text.horizontal_alignment {
-                crate::entities::TextHorizontalAlignment::Center => advance / 2.0,
-                crate::entities::TextHorizontalAlignment::Right => advance,
-                _ => 0.0,
-            };
-            min = [min[0].min(x), min[1].min(y)];
-            max = [max[0].max(x + advance), max[1].max(y + text.height.abs())];
-            if let Some(ink) = self.ink_box(text) {
-                sides = [sides[0].min(x + ink[0]), sides[1].max(x + ink[2])];
-            }
-        }
-        if min[0] > max[0] {
+        let layout = self.laid_out(mtext);
+        if layout.runs.is_empty() {
             return;
         }
-        if sides[0] <= sides[1] {
-            (min[0], max[0]) = (sides[0], sides[1]);
-        }
-        if mtext.rectangle_width > 0.0 {
-            use crate::entities::AttachmentPoint as At;
-            let width = mtext.rectangle_width;
-            let left = match mtext.attachment_point {
-                At::TopLeft | At::MiddleLeft | At::BottomLeft => 0.0,
-                At::TopCenter | At::MiddleCenter | At::BottomCenter => -width / 2.0,
-                At::TopRight | At::MiddleRight | At::BottomRight => -width,
-            };
-            (min[0], max[0]) = (min[0].min(left), max[0].max(left + width));
+        // The box of the laid-out text: from the top of the first line to
+        // the lowest ink of the last, as wide as the defined width.
+        let [left, bottom, right, top] = layout.bounds;
+        let (mut min, mut max) = ([left, bottom], [right, top]);
+        if mtext.rectangle_width <= 0.0 {
+            // Without a defined width the box goes round the ink sideways:
+            // not round a letter's side bearings.
+            let mut sides = [f64::MAX, f64::MIN];
+            for part in parts {
+                let EntityType::Text(text) = part else {
+                    continue;
+                };
+                let x = (text.insertion_point - mtext.insertion_point).dot(&x_axis);
+                if let Some(ink) = self.ink_box(text) {
+                    sides = [sides[0].min(x + ink[0]), sides[1].max(x + ink[2])];
+                }
+            }
+            if sides[0] <= sides[1] {
+                (min[0], max[0]) = (sides[0], sides[1]);
+            }
         }
         let margin = (mtext.background_scale - 1.0).max(0.0) * mtext.height.abs();
         let corner = |x: f64, y: f64| {
@@ -3128,11 +4584,12 @@ impl Compiler<'_> {
     /// Cap height as a part of the em, to turn an advance measured at a TEXT
     /// height into the drawn width.
     fn cap_ratio(&mut self, style: &str) -> f64 {
+        self.ensure_run_font(style);
         match self.font_for(style) {
             Some(FaceFont::TrueType(font)) => {
                 let font = font.clone();
                 self.ttf_font(&font)
-                    .map_or(1.0, |f| f.metrics('H', 1000.0).height as f64 / 1000.0)
+                    .map_or(1.0, super::ttf_metrics::cap_ratio)
             }
             _ => 1.0,
         }
@@ -3160,11 +4617,14 @@ impl Compiler<'_> {
         entity_width * style_width
     }
 
+    /// The width `text` is drawn at: the advances of its font at the text
+    /// height, a TrueType em being `height / cap_ratio` high.
     fn text_advance(&mut self, text: &Text) -> f64 {
         let height = text.height.abs();
         if height <= 1e-12 {
             return 0.0;
         }
+        self.ensure_run_font(&text.style);
         let width_factor = self.width_factor_of(text);
         let fallback =
             crate::entities::text::estimated_width_in_heights(&text.value) * height * width_factor;
@@ -3173,13 +4633,7 @@ impl Compiler<'_> {
         };
         match face {
             FaceFont::Shape(font) => {
-                text.value
-                    .chars()
-                    .map(|ch| font.glyph_for_char(ch).1)
-                    .sum::<f64>()
-                    * height
-                    / font.above()
-                    * width_factor
+                font.advance(&text.value) * height / font.above() * width_factor
             }
             FaceFont::TrueType(font) => {
                 let font = font.clone();
@@ -3192,6 +4646,7 @@ impl Compiler<'_> {
                     .sum::<f64>()
                     * height
                     * width_factor
+                    / super::ttf_metrics::cap_ratio(font)
             }
         }
     }
@@ -3253,16 +4708,64 @@ impl Compiler<'_> {
         let marks = self.measured_marks(marks, || points.to_vec(), entity, frame, &source);
         let lengths: Vec<f64> = marks.iter().map(|mark| mark.length).collect();
         let whole = self.keeps_pattern(&marks);
-        self.scene.dash_vertices += emit_chain(
+        if !self.per_segment || lengths.is_empty() {
+            self.scene.dash_vertices += emit_chain(
+                &mut self.scene.strokes,
+                points,
+                &lengths,
+                style,
+                source.clone(),
+                path,
+                whole.then_some(&mut self.patterns),
+            );
+            let length = polyline_length(points);
+            self.place_complex(points, length, &marks, entity, frame, source);
+            return;
+        }
+        // Without linetype generation each segment of a polyline is a curve
+        // of its own for the pattern. Segments too short for it are
+        // continuous: those that follow each other stay one stroke, so that
+        // a polyline of many short segments does not become as many strokes.
+        let mut solid: Vec<Vector3> = Vec::new();
+        for piece in points.windows(2) {
+            if fit((piece[1] - piece[0]).length(), &lengths, false) == Fit::Continuous {
+                if solid.is_empty() {
+                    solid.push(piece[0]);
+                }
+                solid.push(piece[1]);
+                continue;
+            }
+            let strokes = &mut self.scene.strokes;
+            emit_chain(
+                strokes,
+                &std::mem::take(&mut solid),
+                &[],
+                std::sync::Arc::clone(&style),
+                source.clone(),
+                path,
+                None,
+            );
+            self.scene.dash_vertices += emit_chain(
+                strokes,
+                piece,
+                &lengths,
+                std::sync::Arc::clone(&style),
+                source.clone(),
+                path,
+                whole.then_some(&mut self.patterns),
+            );
+            let length = polyline_length(piece);
+            self.place_complex(piece, length, &marks, entity, frame, source.clone());
+        }
+        emit_chain(
             &mut self.scene.strokes,
-            points,
-            &lengths,
+            &solid,
+            &[],
             style,
-            source.clone(),
+            source,
             path,
-            whole.then_some(&mut self.patterns),
+            None,
         );
-        self.place_complex(points, &marks, entity, frame, source);
     }
 
     fn emit_plain(
@@ -3293,37 +4796,56 @@ impl Compiler<'_> {
             && !marks.iter().any(is_complex_mark)
     }
 
+    /// Draw the texts and shapes of `marks` along `points`, the curve itself
+    /// or its chords. `length` is the length the dashes are fitted on: that
+    /// of the curve, which its chords fall a little short of.
     fn place_complex(
         &mut self,
         points: &[Vector3],
+        length: f64,
         marks: &[super::style::PatternMark],
         entity: &EntityType,
         frame: &Frame,
         source: EntityRef,
     ) {
-        if !marks.iter().any(is_complex_mark) {
+        if !marks.iter().any(is_complex_mark) || points.len() < 2 || length <= 1e-12 {
             return;
         }
-        let length = polyline_length(points);
-        let period: f64 = marks.iter().map(|mark| mark.length.abs()).sum();
-        if length <= 1e-9 || period <= 1e-12 {
-            return;
-        }
-        // Too dense: `emit_chain` draws the curve continuous, without marks.
-        let Some(repeats) = super::dash::pattern_repeats(length, period) else {
-            return;
+        // An arc length on the curve is the same share of its chords: the
+        // marks stay with their dashes all along a long arc.
+        let on_chords = polyline_length(points) / length;
+        let elements: Vec<f64> = marks.iter().map(|mark| mark.length).collect();
+        let closed = points.len() > 2 && is_loop(points[0], points[points.len() - 1], length);
+        // Too dense or too short: `emit_chain` draws the curve continuous,
+        // without marks.
+        let (origin, stretch, repeats) = match fit(length, &elements, closed) {
+            Fit::Continuous => return,
+            Fit::Open { origin, repeats } => (origin, 1.0, repeats),
+            Fit::Closed { stretch, repeats } => (0.0, stretch, repeats),
         };
-        let stretch = length / (repeats * period);
-        let mut cursor = 0.0;
-        for _ in 0..repeats as usize {
+        // A mark stands where its element ends: the linetype file writes it
+        // after the dash or gap the pen has just passed, and its offsets
+        // count from there.
+        let mut cursor = origin;
+        let place = |compiler: &mut Self, mark: &super::style::PatternMark, at: f64| {
+            if !is_complex_mark(mark) || at < -1e-9 || at > length + 1e-9 {
+                return;
+            }
+            let along = at.clamp(0.0, length) * on_chords;
+            if let Some((position, tangent)) = point_along(points, along) {
+                compiler.place_mark(position, tangent, mark, entity, frame, source.clone());
+            }
+        };
+        for _ in 0..repeats {
             for mark in marks {
-                let span = mark.length.abs() * stretch;
-                if is_complex_mark(mark) {
-                    if let Some((position, tangent)) = point_along(points, cursor + span * 0.5) {
-                        self.place_mark(position, tangent, mark, entity, frame, source.clone());
-                    }
-                }
-                cursor += span;
+                cursor += mark.length.abs() * stretch;
+                place(self, mark, cursor);
+            }
+        }
+        // An open curve ends with the pattern's first element once more.
+        if let (false, Some(first)) = (closed, marks.first()) {
+            if first.length >= 0.0 {
+                place(self, first, cursor + first.length);
             }
         }
     }
@@ -3344,20 +4866,13 @@ impl Compiler<'_> {
         } else {
             tangent.y.atan2(tangent.x) + mark.rotation
         };
-        let glyph_transform = self.active_transform.clone();
-        let glyph_scale = glyph_transform
-            .apply_rotation(Vector3::UNIT_X)
-            .length()
-            .max(1e-9);
-        let shape_scale = if matches!(
-            self.font_for(mark.style_name.as_ref()),
-            Some(FaceFont::Shape(_))
-        ) {
-            glyph_scale
-        } else {
-            1.0
-        };
-        let height = mark.scale.abs().max(1e-6) * shape_scale;
+        // The curve is already where it is drawn, so the mark is laid out
+        // there too. Its size follows the dashes: `mark.scale` holds the
+        // linetype scales and, in a viewport, the viewport scale or none
+        // (PSLTSCALE); the inserts around the curve scale it as they scale
+        // the dashes. The entity's transform is not applied again: it would
+        // count the viewport scale twice.
+        let height = mark.scale.abs().max(1e-6) * self.block_scale.abs().max(1e-9);
         let mut turned = Vector3::ZERO;
         if mark.upright {
             let steep = angle.sin().abs();
@@ -3370,11 +4885,10 @@ impl Compiler<'_> {
                     measured.value = text.clone();
                     measured.height = height;
                     measured.style = style.to_string();
-                    let width = self.text_advance(&measured) / self.cap_ratio(style);
+                    let width = self.text_advance(&measured);
                     let (sin, cos) = angle.sin_cos();
-                    turned = (Vector3::new(cos, sin, 0.0) * width
-                        + Vector3::new(-sin, cos, 0.0) * height)
-                        * glyph_scale;
+                    turned =
+                        Vector3::new(cos, sin, 0.0) * width + Vector3::new(-sin, cos, 0.0) * height;
                 }
                 angle += std::f64::consts::PI;
             }
@@ -3404,7 +4918,7 @@ impl Compiler<'_> {
             entity,
             frame,
             &Transform::identity(),
-            &glyph_transform,
+            &Transform::identity(),
             source,
         );
     }
@@ -3469,6 +4983,59 @@ impl Compiler<'_> {
         );
         let lengths: Vec<f64> = marks.iter().map(|mark| mark.length).collect();
         let whole = self.keeps_pattern(&marks);
+        // Without linetype generation each segment of a polyline is a curve
+        // of its own for the pattern. Segments too short for it are
+        // continuous: those that follow each other stay one stroke.
+        if self.per_segment && !lengths.is_empty() && curves.len() > 1 {
+            let mut solid: Vec<Curve> = Vec::new();
+            for curve in curves {
+                let piece = std::slice::from_ref(curve);
+                if fit(path_length(piece), &lengths, false) == Fit::Continuous {
+                    solid.push(curve.clone());
+                    continue;
+                }
+                let strokes = &mut self.scene.strokes;
+                emit_curve_chain(
+                    strokes,
+                    &std::mem::take(&mut solid),
+                    &[],
+                    &[],
+                    std::sync::Arc::clone(&style),
+                    source.clone(),
+                    DrawPath::Dedicated,
+                    self.curve_samples,
+                    None,
+                );
+                self.scene.dash_vertices += emit_curve_chain(
+                    strokes,
+                    piece,
+                    &[],
+                    &lengths,
+                    std::sync::Arc::clone(&style),
+                    source.clone(),
+                    DrawPath::Dedicated,
+                    self.curve_samples,
+                    whole.then_some(&mut self.patterns),
+                );
+                if marks.iter().any(is_complex_mark) {
+                    let along = curve_polyline(piece, &[]);
+                    let length = path_length(piece);
+                    self.place_complex(&along, length, &marks, entity, frame, source.clone());
+                }
+            }
+            emit_curve_chain(
+                &mut self.scene.strokes,
+                &solid,
+                &[],
+                &[],
+                style,
+                source,
+                DrawPath::Dedicated,
+                self.curve_samples,
+                None,
+            );
+            return;
+        }
         self.scene.dash_vertices += emit_curve_chain(
             &mut self.scene.strokes,
             curves,
@@ -3482,7 +5049,13 @@ impl Compiler<'_> {
         );
         if marks.iter().any(is_complex_mark) {
             let along = curve_polyline(curves, samples);
-            self.place_complex(&along, &marks, entity, frame, source);
+            // As `emit_curve_chain` measures it.
+            let length = if curves.is_empty() {
+                polyline_length(&along)
+            } else {
+                path_length(curves)
+            };
+            self.place_complex(&along, length, &marks, entity, frame, source);
         }
     }
 
@@ -3495,6 +5068,7 @@ impl Compiler<'_> {
         source: EntityRef,
     ) {
         let points = world(transform, lwpolyline_points(poly));
+        self.per_segment = !poly.plinegen;
         if lw_has_bulge(poly) {
             let curves: Vec<Curve> = lwpolyline_curves(poly)
                 .into_iter()
@@ -3504,6 +5078,7 @@ impl Compiler<'_> {
         } else {
             self.emit_dedicated(&points, entity, frame, source);
         }
+        self.per_segment = false;
     }
 
     fn emit_polyline2d(
@@ -3515,6 +5090,7 @@ impl Compiler<'_> {
         source: EntityRef,
     ) {
         let points = world(transform, polyline2d_points(poly));
+        self.per_segment = poly.flags.bits() & PLINEGEN == 0;
         if polyline2d_has_bulge(poly) {
             let curves: Vec<Curve> = polyline2d_curves(poly)
                 .into_iter()
@@ -3523,6 +5099,101 @@ impl Compiler<'_> {
             self.emit_analytic(&curves, &points, entity, frame, source);
         } else {
             self.emit_dedicated(&points, entity, frame, source);
+        }
+        self.per_segment = false;
+    }
+
+    /// Draw a polyline with a width: the bands of its segments as one fill
+    /// (their outlines with `FILLMODE` off), cut into the dashes of its
+    /// linetype, and the segments without a width as lines.
+    #[expect(clippy::too_many_arguments, reason = "the polyline's geometry and the usual drawing context")]
+    fn draw_wide(
+        &mut self,
+        vertices: &[super::wide::WideVertex],
+        closed: bool,
+        plinegen: bool,
+        place: &dyn Fn(Vector2) -> Vector3,
+        transform: &Transform,
+        entity: &EntityType,
+        frame: &Frame,
+        source: EntityRef,
+    ) {
+        let marks = pattern_elements(
+            self.doc,
+            entity.common(),
+            frame,
+            &self.visual,
+            self.pattern_scale,
+            self.block_scale,
+        );
+        // The dashes are measured in the polyline's own units: the pattern
+        // lengths are those of the drawing, so the entity's scale is taken
+        // out of them.
+        let scale = {
+            let (a, b) = (transform.apply(place(Vector2::ZERO)), transform.apply(place(Vector2::new(1.0, 0.0))));
+            (b - a).length().max(1e-12)
+        };
+        let lengths: Vec<f64> = self
+            .drawable_marks(marks)
+            .iter()
+            .map(|mark| mark.length / scale)
+            .collect();
+        let patterned = lengths.iter().any(|length| length.abs() > 1e-12);
+        let runs = |length: f64, loops: bool| -> Option<Vec<(f64, f64)>> {
+            if fit(length, &lengths, loops) == Fit::Continuous {
+                return None;
+            }
+            Some(
+                fit_runs(length, &lengths, loops)
+                    .into_iter()
+                    .filter_map(|run| match run {
+                        Run::Dash { start, end } => Some((start, end)),
+                        // A dot has no length: a wide dot is nothing.
+                        Run::Dot { .. } => None,
+                    })
+                    .collect(),
+            )
+        };
+        let dashes = super::wide::Dashes {
+            whole: plinegen,
+            runs: &runs,
+        };
+        let geometry = super::wide::wide_geometry(vertices, closed, patterned.then_some(&dashes));
+        let to_world = |point: Vector2| transform.apply(place(point));
+        let finite = |points: &[Vector3]| points.iter().all(|point| point_is_finite(*point));
+        if self.doc.header.fill_mode {
+            let mut flat = Vec::new();
+            for band in &geometry.bands {
+                band.triangles(&mut flat);
+            }
+            let triangles: Vec<Vector3> = flat
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .map(|triangle| triangle.map(to_world))
+                .filter(|triangle| finite(triangle))
+                .flatten()
+                .collect();
+            if triangles.len() >= 3 {
+                self.emit_fill(&triangles, entity, frame, source.clone(), false);
+            }
+        }
+        let style = self.styles.share(resolve_style(
+            self.doc,
+            entity.common(),
+            frame,
+            &self.visual,
+            self.sheet,
+        ));
+        let mut lines: Vec<Vec<Vector2>> = geometry.hairlines;
+        if !self.doc.header.fill_mode {
+            lines.extend(geometry.bands.iter().map(super::wide::Band::outline));
+        }
+        for line in lines {
+            let points: Vec<Vector3> = line.into_iter().map(to_world).collect();
+            if finite(&points) {
+                self.emit_plain(&points, &[], std::sync::Arc::clone(&style), source.clone());
+            }
         }
     }
 
@@ -3556,6 +5227,23 @@ impl Compiler<'_> {
             || (self.visual.faces == visual_style::FaceShading::None
                 && self.visual.hidden_removal);
         if !background {
+            // A style that shows materials paints the faces it shades with
+            // the material of the object. Colours given per vertex (a
+            // gradient) are the object's own and stay.
+            if self.visual.materials
+                && self.visual.faces != visual_style::FaceShading::None
+                && vertex_rgb.is_empty()
+            {
+                if let Some(paint) =
+                    super::style::material_paint(self.doc, entity.common(), frame)
+                {
+                    if let Some(rgb) = paint.rgb {
+                        style.rgb = rgb;
+                        style.aci7 = false;
+                    }
+                    style.opacity *= paint.opacity;
+                }
+            }
             apply_face_color(&mut style.rgb, self.visual.face_color);
         }
         let style = self.styles.share(style);
@@ -3694,7 +5382,20 @@ impl Compiler<'_> {
             .iter()
             .map(|face| face.indices().to_vec())
             .collect::<Vec<_>>();
-        self.draw_faceted(&mesh.vertices, &faces, entity, frame, transform, source);
+        // The surface at the entity's smoothness level: the base cage is
+        // what is stored, not what AutoCAD shows.
+        let level = usize::try_from(mesh.subdivision_level).unwrap_or(0);
+        if level == 0 {
+            self.draw_faceted(&mesh.vertices, &faces, entity, frame, transform, source);
+            return;
+        }
+        let creases: Vec<(usize, usize, f64)> = mesh
+            .edges
+            .iter()
+            .filter_map(|edge| edge.crease.map(|crease| (edge.start, edge.end, crease)))
+            .collect();
+        let (vertices, faces) = super::subdivide::subdivide(&mesh.vertices, &faces, &creases, level);
+        self.draw_faceted(&vertices, &faces, entity, frame, transform, source);
     }
 
     fn draw_polyface(
@@ -3766,15 +5467,53 @@ impl Compiler<'_> {
         transform: &Transform,
         source: EntityRef,
     ) {
-        let vertices = mesh
-            .vertices
-            .iter()
-            .map(|vertex| vertex.location)
-            .collect::<Vec<_>>();
-        let tess = super::tess::facet_grid(
-            &vertices,
+        // A smoothed mesh stores the fitted M x N surface (its densities)
+        // and the control mesh (vertex flag 16, the vertex counts): the
+        // surface is drawn, the control mesh only with SPLFRAME on.
+        let grid = |control: bool| -> Vec<Vector3> {
+            mesh.vertices
+                .iter()
+                .filter(|vertex| (vertex.flags & 16 != 0) == control)
+                .map(|vertex| vertex.location)
+                .collect()
+        };
+        let counts = (
             mesh.m_vertex_count.max(0) as usize,
             mesh.n_vertex_count.max(0) as usize,
+        );
+        let densities = (
+            mesh.m_smooth_density.max(0) as usize,
+            mesh.n_smooth_density.max(0) as usize,
+        );
+        let control = grid(true);
+        let surface = grid(false);
+        let (vertices, (m, n)) = if control.is_empty() {
+            (surface, counts)
+        } else if surface.len() == densities.0 * densities.1 && !surface.is_empty() {
+            if self.doc.header.spline_frame && control.len() == counts.0 * counts.1 {
+                let cage = super::tess::facet_grid(
+                    &control,
+                    counts.0,
+                    counts.1,
+                    mesh.is_closed_m(),
+                    mesh.is_closed_n(),
+                );
+                for edge in cage.edges {
+                    let points = world(transform, edge);
+                    self.emit_dedicated(&points, entity, frame, source.clone());
+                }
+            }
+            (surface, densities)
+        } else if surface.len() == counts.0 * counts.1 {
+            (surface, counts)
+        } else {
+            // Counts that match neither: the control mesh is what is known.
+            (control, counts)
+        };
+        let tess = super::tess::facet_grid(
+            &vertices,
+            m,
+            n,
             mesh.is_closed_m(),
             mesh.is_closed_n(),
         );
@@ -4004,14 +5743,17 @@ impl Compiler<'_> {
         }
         let direction = direction.normalize();
         let reach = infinite_reach(self.doc);
-        let start = if both_ways {
-            origin - direction * reach
-        } else {
-            origin
-        };
         let end = origin + direction * reach;
+        // A construction line keeps its base point between its two far
+        // ends: `View::zoom_extents` frames a drawing of nothing but such
+        // lines on their base points.
+        let points = if both_ways {
+            vec![origin - direction * reach, origin, end]
+        } else {
+            vec![origin, end]
+        };
         self.emit_path(
-            &world(transform, vec![start, end]),
+            &world(transform, points),
             entity,
             frame,
             source,
@@ -4115,7 +5857,7 @@ impl Compiler<'_> {
         source: EntityRef,
     ) {
         let kind = kind_of(entity).to_string();
-        let Some(graphics) = entity.common().proxy_graphics() else {
+        let Some(bytes) = entity.proxy_graphics_bytes() else {
             self.scene.skipped.push(SkippedEntity {
                 kind,
                 reason: "proxy graphics were not stored".to_string(),
@@ -4123,12 +5865,53 @@ impl Compiler<'_> {
             });
             return;
         };
-        if !self.draw_proxy_records(&graphics, entity, frame, transform, source.clone()) {
+        // The checked decoder types every record it knows. A stream it
+        // refuses (a framing it does not accept, more than its size limit)
+        // is read by the lenient one, which keeps what it does not know as
+        // bytes.
+        let records = match crate::entities::CheckedProxyGraphics::decode_checked(&bytes) {
+            Ok(checked) => checked.records,
+            Err(_refused) => crate::entities::ProxyGraphics::decode(&bytes)
+                .map(|graphics| graphics.records)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|record| match record {
+                    crate::entities::ProxyGraphicRecord::FillOff => {
+                        crate::entities::CheckedProxyGraphicRecord::FillOff
+                    }
+                    crate::entities::ProxyGraphicRecord::UnicodeText(text) => {
+                        crate::entities::CheckedProxyGraphicRecord::UnicodeText(text)
+                    }
+                    crate::entities::ProxyGraphicRecord::Unknown { record_type: 6, data } => {
+                        match crate::classes::arch::polyline_from_type6(&data) {
+                            Some(points) => crate::entities::CheckedProxyGraphicRecord::Command(
+                                crate::entities::ProxyGraphicCommand::Polyline(points),
+                            ),
+                            None => crate::entities::CheckedProxyGraphicRecord::Unknown {
+                                record_type: 6,
+                                data,
+                            },
+                        }
+                    }
+                    crate::entities::ProxyGraphicRecord::Unknown { record_type, data } => {
+                        crate::entities::CheckedProxyGraphicRecord::Unknown { record_type, data }
+                    }
+                })
+                .collect(),
+        };
+        let drawing = super::proxy::proxy_items(&records, entity.common(), self.doc);
+        let drew = self.draw_proxy_records(&drawing, frame, transform, &source);
+        if !drew {
             self.scene.skipped.push(SkippedEntity {
                 kind,
                 reason: "proxy graphics had no supported records".to_string(),
                 source,
             });
+        } else if !drawing.undrawn.is_empty() {
+            // Records that are kept as bytes (a clip boundary, the face
+            // data of a shell, a type the decoder does not know): the
+            // picture is incomplete.
+            self.scene.fallbacks.push(FallbackEntry { kind, source });
         }
     }
 
@@ -4417,67 +6200,113 @@ impl Compiler<'_> {
         found.then_some((min, max))
     }
 
+    /// Draw the primitives of a played proxy-graphics stream
+    /// ([`super::proxy::proxy_items`]), each with the traits and the model
+    /// transform it was stored under. Returns whether anything was drawn.
     fn draw_proxy_records(
         &mut self,
-        graphics: &crate::entities::ProxyGraphics,
-        entity: &EntityType,
+        drawing: &super::proxy::ProxyDrawing,
         frame: &Frame,
         transform: &Transform,
-        source: EntityRef,
+        source: &EntityRef,
     ) -> bool {
-        let mut drew = false;
-        for record in &graphics.records {
-            match record {
-                crate::entities::ProxyGraphicRecord::UnicodeText(text) => {
+        let before = self.order_mark();
+        for placed in &drawing.items {
+            let placed_transform;
+            let transform = match placed.matrix {
+                Some(matrix) => {
+                    placed_transform = transform.compose(&Transform::from_matrix(matrix));
+                    &placed_transform
+                }
+                None => transform,
+            };
+            let from = self.order_mark();
+            // A carrier for the traits: the drawing code reads the style of
+            // what it draws from an entity's common data.
+            let mut carrier = crate::entities::Line::new();
+            carrier.common = placed.common.clone();
+            let carrier = EntityType::Line(carrier);
+            match &placed.item {
+                super::proxy::ProxyItem::Entity(entity) => {
+                    self.draw_inner(entity, frame, transform, &source.insert_path);
+                }
+                super::proxy::ProxyItem::Text(text) => {
+                    let Some(normal) = Some(text.normal).filter(|n| n.length() > 1e-12) else {
+                        continue;
+                    };
+                    // A label is placed in the plane of its normal.
+                    let to_plane = Matrix3::arbitrary_axis(normal.normalize()).transpose();
+                    let position = to_plane * text.position;
+                    let direction = to_plane * text.direction;
+                    let style = self.proxy_text_style(&text.font_file);
                     self.draw_label(
                         &super::text_draw::GlyphLabel {
                             text: &text.text,
                             shape_number: None,
-                            insertion: text.position,
-                            alignment: text.position,
+                            insertion: position,
+                            alignment: position,
                             use_alignment: false,
                             height: text.height.abs().max(1e-6),
-                            rotation: text.direction.y.atan2(text.direction.x),
-                            width_factor: if text.width_factor == 0.0 {
-                                1.0
-                            } else {
+                            rotation: direction.y.atan2(direction.x),
+                            width_factor: if text.width_factor.abs() > 1e-9 {
                                 text.width_factor
+                            } else {
+                                1.0
                             },
-                            oblique: text.oblique_angle,
+                            oblique: text.oblique,
                             horizontal: 0,
                             vertical: 0,
-                            normal: text.normal,
-                            backward: false,
-                            upside_down: false,
+                            normal,
+                            backward: text.backward,
+                            upside_down: text.upside_down,
                             lines: &[],
                         },
-                        "Standard",
-                        entity,
+                        &style,
+                        &carrier,
                         frame,
                         transform,
                         source.clone(),
                     );
-                    drew = true;
                 }
-                crate::entities::ProxyGraphicRecord::Unknown {
-                    record_type: 6,
-                    data,
-                } => {
-                    if let Some(points) = crate::classes::arch::polyline_from_type6(data) {
-                        self.emit_dedicated(
-                            &world(transform, points),
-                            entity,
-                            frame,
-                            source.clone(),
-                        );
-                        drew = true;
+                super::proxy::ProxyItem::Faces { rings, fill } => {
+                    if *fill && self.doc.header.fill_mode {
+                        let triangles: Vec<Vector3> = rings
+                            .iter()
+                            .flat_map(|ring| fan_triangles(&world(transform, ring.clone())))
+                            .collect();
+                        if triangles.len() >= 3 {
+                            self.emit_fill(&triangles, &carrier, frame, source.clone(), false);
+                        }
+                    } else {
+                        for ring in rings {
+                            let mut points = world(transform, ring.clone());
+                            points.push(points[0]);
+                            self.emit_dedicated(&points, &carrier, frame, source.clone());
+                        }
                     }
                 }
-                crate::entities::ProxyGraphicRecord::FillOff
-                | crate::entities::ProxyGraphicRecord::Unknown { .. } => {}
+            }
+            if let Some(extrude) = placed.extrude {
+                let offset = transform.apply(extrude) - transform.apply(Vector3::ZERO);
+                self.extrude_since(source, offset, from);
             }
         }
-        drew
+        before != self.order_mark()
+    }
+
+    /// The text style a proxy text is drawn with: the one whose font file
+    /// is the one the record names, else `Standard`.
+    fn proxy_text_style(&self, font_file: &str) -> String {
+        let wanted = lower_file_name(font_file);
+        let stem = |name: &str| name.rsplit_once('.').map_or(name, |(stem, _)| stem).to_string();
+        if !wanted.is_empty() {
+            for style in self.doc.text_styles.iter() {
+                if stem(&lower_file_name(&style.font_file)) == stem(&wanted) {
+                    return style.name.clone();
+                }
+            }
+        }
+        "Standard".to_string()
     }
 
     fn draw_placed_underlay(
@@ -4518,13 +6347,16 @@ impl Compiler<'_> {
             self.emit_dedicated(&world(transform, points), entity, frame, source.clone());
         }
         let path = self.underlay_path(underlay);
-        let Some(bytes) = self.read_resource(&path) else {
-            self.scene.skipped.push(SkippedEntity {
-                kind: "Underlay".to_string(),
-                reason: format!("{kind} file {path} was not found"),
-                source,
-            });
-            return;
+        let bytes = match self.read_resource(&path) {
+            Ok(bytes) => bytes,
+            Err(why) => {
+                self.scene.skipped.push(SkippedEntity {
+                    kind: "Underlay".to_string(),
+                    reason: format!("{kind} file {path} {why}"),
+                    source,
+                });
+                return;
+            }
         };
         if underlay.underlay_type == crate::entities::UnderlayType::Dgn {
             self.scene.skipped.push(SkippedEntity {
@@ -4616,10 +6448,17 @@ impl Compiler<'_> {
         transform: &Transform,
         source: EntityRef,
     ) {
+        let framed = self.image_frame_shows();
+        let outlines = image_outlines(image);
+        let path = self.image_file_path(image);
+        // "Show image" off hides the picture, not the frame.
         if !image
             .flags
             .contains(crate::entities::ImageDisplayFlags::SHOW_IMAGE)
         {
+            if framed {
+                self.draw_outlines(&outlines, entity, frame, transform, &source);
+            }
             self.scene.skipped.push(SkippedEntity {
                 kind: "RasterImage".to_string(),
                 reason: "image display is off".to_string(),
@@ -4627,19 +6466,33 @@ impl Compiler<'_> {
             });
             return;
         }
-        if self.image_frame_shows() {
-            self.draw_image_frame(image.corners(), entity, frame, transform, source.clone());
-        }
-        let path = self.image_file_path(image);
-        let Some(bytes) = self.read_resource(&path) else {
-            self.scene.skipped.push(SkippedEntity {
-                kind: "RasterImage".to_string(),
-                reason: format!("image file {path} was not found"),
-                source,
-            });
-            return;
+        let bytes = match self.read_resource(&path) {
+            Ok(bytes) => bytes,
+            Err(why) => {
+                // AutoCAD shows the frame of an image it cannot find, with the
+                // saved path in it. A sheet that does not plot frames (the
+                // setting is 0 or 2) plots neither.
+                if !self.sheet || self.image_frame_mode() == 1 {
+                    self.draw_outlines(&[image.corners().to_vec()], entity, frame, transform, &source);
+                    self.draw_missing_image_name(image, &path, entity, frame, transform, &source);
+                }
+                self.scene.skipped.push(SkippedEntity {
+                    kind: "RasterImage".to_string(),
+                    reason: format!("image file {path} {why}"),
+                    source,
+                });
+                return;
+            }
         };
-        match super::bitmap::decode(&bytes) {
+        if framed {
+            self.draw_outlines(&outlines, entity, frame, transform, &source);
+        }
+        let decoded = if path.to_ascii_lowercase().ends_with(".tga") {
+            super::bitmap::decode_tga(&bytes)
+        } else {
+            super::bitmap::decode(&bytes)
+        };
+        match decoded {
             Ok(mut decoded) => {
                 let opacity = super::bitmap::adjust(
                     &mut decoded,
@@ -4667,6 +6520,86 @@ impl Compiler<'_> {
         }
     }
 
+    /// Closed outlines, as frames of a picture or a mask.
+    fn draw_outlines(
+        &mut self,
+        outlines: &[Vec<Vector3>],
+        entity: &EntityType,
+        frame: &Frame,
+        transform: &Transform,
+        source: &EntityRef,
+    ) {
+        for outline in outlines {
+            if outline.len() < 2 {
+                continue;
+            }
+            let mut points = outline.clone();
+            points.push(outline[0]);
+            self.emit_dedicated(&world(transform, points), entity, frame, source.clone());
+        }
+    }
+
+    /// The saved path of an image that was not found, written across the
+    /// middle of its frame in the Standard text style.
+    fn draw_missing_image_name(
+        &mut self,
+        image: &crate::entities::RasterImage,
+        path: &str,
+        entity: &EntityType,
+        frame: &Frame,
+        transform: &Transform,
+        source: &EntityRef,
+    ) {
+        let (u, v) = (image.u_vector * image.size.x, image.v_vector * image.size.y);
+        let (width, height) = (u.length(), v.length());
+        let count = path.chars().count();
+        if !(width > 1e-9 && height > 1e-9) || count == 0 {
+            return;
+        }
+        // A character of a stroke font is about as wide as it is high: the
+        // name takes at most nine tenths of the width and a fifth of the
+        // height.
+        let size = (width * 0.9 / count as f64).min(height * 0.2);
+        let (along, up) = (u / width, v / height);
+        let normal = along.cross(&up);
+        if normal.length() < 1e-9 {
+            return;
+        }
+        // The frame's own plane: x along the image's width, y up its height.
+        let mut plane = Matrix4::identity();
+        for (column, axis) in [along, up, normal.normalize(), image.insertion_point].into_iter().enumerate() {
+            plane.m[0][column] = axis.x;
+            plane.m[1][column] = axis.y;
+            plane.m[2][column] = axis.z;
+        }
+        let placed = transform.compose(&Transform::from_matrix(plane));
+        let anchor = Vector3::new((width - size * count as f64) * 0.5, (height - size) * 0.5, 0.0);
+        self.draw_label(
+            &super::text_draw::GlyphLabel {
+                text: path,
+                shape_number: None,
+                insertion: anchor,
+                alignment: anchor,
+                use_alignment: false,
+                height: size,
+                rotation: 0.0,
+                width_factor: 1.0,
+                oblique: 0.0,
+                horizontal: 0,
+                vertical: 0,
+                normal: Vector3::UNIT_Z,
+                backward: false,
+                upside_down: false,
+                lines: &[],
+            },
+            "Standard",
+            entity,
+            frame,
+            &placed,
+            source.clone(),
+        );
+    }
+
     fn draw_ole(
         &mut self,
         ole: &crate::entities::Ole2Frame,
@@ -4676,7 +6609,11 @@ impl Compiler<'_> {
         source: EntityRef,
     ) {
         let corners = ole_corners(ole.upper_left_corner, ole.lower_right_corner);
-        self.draw_image_frame(corners, entity, frame, transform, source.clone());
+        // OLEFRAME: 0 no frame, 1 shown and plotted, 2 (AutoCAD's default)
+        // shown on screen only.
+        if self.frame_mode_shows(self.frame_mode("OLEFRAME", 2)) {
+            self.draw_image_frame(corners, entity, frame, transform, source.clone());
+        }
         let Some(presentation) = ole.presentation() else {
             self.scene.skipped.push(SkippedEntity {
                 kind: "Ole2Frame".to_string(),
@@ -4746,90 +6683,284 @@ impl Compiler<'_> {
             return;
         }
         let path = self.underlay_path(underlay);
-        let Some(bytes) = self.read_resource(&path) else {
-            self.scene.skipped.push(SkippedEntity {
-                kind: "Underlay".to_string(),
-                reason: format!("pdf file {path} was not found"),
-                source,
-            });
-            return;
+        let bytes = match self.read_resource(&path) {
+            Ok(bytes) => bytes,
+            Err(why) => {
+                self.scene.skipped.push(SkippedEntity {
+                    kind: "Underlay".to_string(),
+                    reason: format!("pdf file {path} {why}"),
+                    source,
+                });
+                return;
+            }
         };
         let page = underlay_page(self.doc, underlay);
-        match super::pdf_page::read_page(&bytes, page) {
-            Ok(vectors) => {
-                let empty = vectors.strokes.is_empty() && vectors.fills.is_empty();
-                let stroke_from = self.scene.strokes.len();
-                let fill_from = self.scene.fills.len();
-                let glyph_from = self.scene.glyphs.len();
-                let picture_from = self.scene.pictures.len();
-                let map = |point: (f64, f64)| {
-                    underlay_point(underlay, vectors.media_min, vectors.media_max, point)
-                };
-                for stroke in vectors.strokes {
-                    let points = world(transform, stroke.into_iter().map(map).collect());
-                    self.emit_dedicated(&points, entity, frame, source.clone());
-                }
-                for fill in vectors.fills {
-                    let ring: Vec<Vector3> = fill.into_iter().map(map).collect();
-                    let triangles = fan_triangles(&world(transform, ring));
-                    self.emit_fill(&triangles, entity, frame, source.clone(), false);
-                }
-                let page_frame = [
-                    map((vectors.media_min.0, vectors.media_min.1)),
-                    map((vectors.media_max.0, vectors.media_min.1)),
-                    map((vectors.media_max.0, vectors.media_max.1)),
-                    map((vectors.media_min.0, vectors.media_max.1)),
-                    map((vectors.media_min.0, vectors.media_min.1)),
-                ];
-                self.emit_dedicated(
-                    &world(transform, page_frame.to_vec()),
-                    entity,
-                    frame,
-                    source.clone(),
-                );
-                if underlay
-                    .flags
-                    .contains(crate::entities::UnderlayDisplayFlags::CLIPPING)
-                    && !underlay.clip_inverted
-                    && underlay.clip_boundary_vertices.len() >= 3
-                {
-                    let boundary = world(transform, underlay.world_clip_boundary())
-                        .into_iter()
-                        .map(|point| Vector2::new(point.x, point.y))
-                        .collect::<Vec<_>>();
-                    clip_recent_geometry(
-                        &mut self.scene,
-                        &self.patterns.elements,
-                        stroke_from,
-                        fill_from,
-                        glyph_from,
-                        picture_from,
-                        &boundary,
-                        self.curve_samples,
-                    );
-                }
-                apply_underlay_appearance(
-                    &mut self.scene,
-                    &mut self.styles,
-                    stroke_from,
-                    fill_from,
-                    underlay,
-                );
-                if empty {
-                    self.scene.skipped.push(SkippedEntity {
-                        kind: "Underlay".to_string(),
-                        reason: "pdf page had no supported path operators".to_string(),
-                        source,
-                    });
-                }
-            }
+        let read = super::pdf_page::read_page(&bytes, page);
+        // With the `pdf-underlay` feature the page is the interpreter's,
+        // text and all, unless the built-in reader ended it at a limit or
+        // the interpreter does not open it.
+        #[cfg(all(feature = "pdf-underlay", not(target_arch = "wasm32"), panic = "unwind"))]
+        let (read, note) = {
+            let improved = super::pdf_hayro::improve(read, bytes, page, &self.library);
+            (improved.page, improved.note)
+        };
+        #[cfg(not(all(feature = "pdf-underlay", not(target_arch = "wasm32"), panic = "unwind")))]
+        let note: Option<&'static str> = None;
+        let vectors = match read {
+            Ok(vectors) => vectors,
             Err(reason) => {
                 self.scene.skipped.push(SkippedEntity {
                     kind: "Underlay".to_string(),
                     reason: reason.to_string(),
                     source,
                 });
+                return;
             }
+        };
+        let empty =
+            vectors.strokes.is_empty() && vectors.fills.is_empty() && vectors.images.is_empty();
+        let incomplete = vectors.text_runs > 0
+            || vectors.unsupported_images > 0
+            || vectors.approximations > 0
+            || vectors.truncated
+            || note.is_some();
+        let from = self.order_mark();
+        let (media_min, media_max) = (vectors.media_min, vectors.media_max);
+        // A page is measured in points, 72 to the inch, and an underlay at
+        // scale 1 shows an inch of its page as one drawing unit: the unit
+        // chosen at attach is part of the stored scale.
+        let map = |point: (f64, f64)| {
+            let inches = (
+                (point.0 - media_min.0) / 72.0,
+                (point.1 - media_min.1) / 72.0,
+            );
+            underlay_point(underlay, (0.0, 0.0), media_max, inches)
+        };
+        // The colours and widths of the page, on the entity's layer.
+        let base = resolve_style(self.doc, entity.common(), frame, &self.visual, self.sheet);
+        let adjust = underlay
+            .flags
+            .contains(crate::entities::UnderlayDisplayFlags::ADJUST_FOR_BACKGROUND);
+        let styled = |styles: &mut StyleCache, rgb: [u8; 3], width: f64, opacity: f32| {
+            styles.edit(&base, |style| {
+                // The constant alpha of the page, on top of the entity's.
+                style.opacity *= opacity.clamp(0.0, 1.0);
+                // "Adjust colours for background": what is as good as black
+                // or white takes the colour that shows on the background.
+                let light = u16::from(rgb[0]) + u16::from(rgb[1]) + u16::from(rgb[2]);
+                style.aci7 = adjust && !(48..=717).contains(&light);
+                style.rgb = if style.aci7 { [255, 255, 255] } else { rgb };
+                // A width of the page in points, as a lineweight.
+                style.lineweight_mm = if width.is_finite() { width * 25.4 / 72.0 } else { 0.0 };
+                style.cosmetic = style.lineweight_mm <= 1e-9;
+            })
+        };
+        // The paint order of the page: a layer above the first ranks that
+        // much after the entity, as an entity drawn later would.
+        let (measuring, entity_rank) = (self.measuring, self.order);
+        let rank = |layer: u32| if layer == 0 || measuring { 0 } else { entity_rank + layer };
+        let layers = vectors
+            .strokes
+            .iter()
+            .map(|stroke| stroke.layer)
+            .chain(vectors.fills.iter().map(|fill| fill.layer))
+            .chain(vectors.images.iter().map(|image| image.layer))
+            .max()
+            .unwrap_or(0);
+        for stroke in &vectors.strokes {
+            let points = world(transform, stroke.points.iter().copied().map(map).collect());
+            let style = styled(&mut self.styles, stroke.rgb, stroke.width, stroke.opacity);
+            // The lines of a page are continuous whatever the linetype of
+            // the underlay entity.
+            let first = self.scene.strokes.len();
+            self.emit_plain(&points, &[], style, source.clone());
+            for pushed in &mut self.scene.strokes[first..] {
+                pushed.order = rank(stroke.layer);
+            }
+        }
+        for fill in &vectors.fills {
+            let triangles = world(transform, fill.triangles.iter().copied().map(map).collect());
+            if triangles.len() < 3 {
+                continue;
+            }
+            let style = styled(&mut self.styles, fill.rgb, 0.0, fill.opacity);
+            self.scene.fills.push(super::scene::Fill {
+                triangles,
+                style,
+                source: source.clone(),
+                path: DrawPath::Dedicated,
+                background: false,
+                vertex_rgb: Vec::new(),
+                normals: Vec::new(),
+                lighting: visual_style::LightingModel::None,
+                analytic: None,
+                order: rank(fill.layer),
+            });
+        }
+        let monochrome = underlay
+            .flags
+            .contains(crate::entities::UnderlayDisplayFlags::MONOCHROME);
+        let fade = (1.0 - f32::from(underlay.fade) / 100.0).clamp(0.0, 1.0);
+        // A picture the page places several times is decoded and adjusted
+        // once.
+        let mut adjusted: HashMap<*const super::pdf_page::PdfPicture, Option<super::bitmap::RgbaImage>> =
+            HashMap::new();
+        for image in &vectors.images {
+            let decoded = adjusted.entry(std::sync::Arc::as_ptr(&image.picture)).or_insert_with(|| {
+                let mut decoded = match &*image.picture {
+                    super::pdf_page::PdfPicture::Encoded(bytes) => super::bitmap::decode(bytes).ok()?,
+                    super::pdf_page::PdfPicture::Rgba { width, height, pixels } => {
+                        super::bitmap::RgbaImage { width: *width, height: *height, pixels: pixels.clone() }
+                    }
+                };
+                for pixel in decoded.pixels.as_chunks_mut::<4>().0 {
+                    let rgb = underlay_rgb([pixel[0], pixel[1], pixel[2]], underlay.contrast, monochrome);
+                    pixel[..3].copy_from_slice(&rgb);
+                }
+                Some(decoded)
+            });
+            let Some(decoded) = decoded else {
+                continue;
+            };
+            let corners = image.corners.map(map);
+            let opacity = fade * image.opacity.clamp(0.0, 1.0);
+            let Some(region) = &image.region else {
+                self.push_picture(decoded, corners, opacity, transform, source.clone());
+                if let Some(pushed) = self.scene.pictures.last_mut() {
+                    pushed.order = rank(image.layer);
+                }
+                continue;
+            };
+            // What a clip path of the page leaves of the picture: each
+            // point takes the texture coordinate it has on the whole one.
+            let [origin, right, _, up] = image.corners;
+            let (ax, ay) = (right.0 - origin.0, right.1 - origin.1);
+            let (bx, by) = (up.0 - origin.0, up.1 - origin.1);
+            let det = ax * by - ay * bx;
+            if det.abs() < 1e-18 {
+                continue;
+            }
+            let uvs = region
+                .iter()
+                .map(|point| {
+                    let (dx, dy) = (point.0 - origin.0, point.1 - origin.1);
+                    let along = (dx * by - dy * bx) / det;
+                    let across = (ax * dy - ay * dx) / det;
+                    [along as f32, (1.0 - across) as f32]
+                })
+                .collect();
+            self.scene.pictures.push(super::scene::Picture {
+                triangles: world(transform, region.iter().copied().map(map).collect()),
+                uvs,
+                rgba: decoded.pixels.clone(),
+                width: decoded.width,
+                height: decoded.height,
+                opacity,
+                source: source.clone(),
+                order: rank(image.layer),
+            });
+        }
+        // The clip boundary, in the plane it is drawn in.
+        let clipped = underlay
+            .flags
+            .contains(crate::entities::UnderlayDisplayFlags::CLIPPING)
+            && underlay.clip_boundary_vertices.len() >= 2;
+        let boundary: Vec<Vector3> = if clipped {
+            let ring = if underlay.clip_boundary_vertices.len() == 2 {
+                // Two vertices are the opposite corners of a rectangle.
+                let (a, b) = (underlay.clip_boundary_vertices[0], underlay.clip_boundary_vertices[1]);
+                let mut rectangle = underlay.clone();
+                rectangle.clip_boundary_vertices =
+                    vec![a, Vector2::new(b.x, a.y), b, Vector2::new(a.x, b.y)];
+                rectangle.world_clip_boundary()
+            } else {
+                underlay.world_clip_boundary()
+            };
+            world(transform, ring)
+        } else {
+            Vec::new()
+        };
+        let inverted = underlay.clip_inverted
+            || underlay
+                .flags
+                .contains(crate::entities::UnderlayDisplayFlags::CLIP_INSIDE);
+        if boundary.len() >= 3 {
+            let polygon: Vec<Vector2> =
+                boundary.iter().map(|point| Vector2::new(point.x, point.y)).collect();
+            if inverted {
+                clip_recent_outside(&mut self.scene, from, &polygon);
+            } else {
+                clip_recent_geometry(
+                    &mut self.scene,
+                    &self.patterns.elements,
+                    from.0,
+                    from.1,
+                    from.2,
+                    from.3,
+                    &polygon,
+                    self.curve_samples,
+                );
+            }
+        }
+        apply_underlay_appearance(&mut self.scene, &mut self.styles, from.0, from.1, underlay);
+        // PDFFRAME: 0 no frame, 1 shown and plotted, 2 shown on screen
+        // only. The frame runs round the page, or along the clip boundary
+        // (round both when the clip is inverted).
+        if self.frame_mode_shows(self.frame_mode("PDFFRAME", 1)) {
+            let page_frame = world(
+                transform,
+                vec![
+                    map((media_min.0, media_min.1)),
+                    map((media_max.0, media_min.1)),
+                    map((media_max.0, media_max.1)),
+                    map((media_min.0, media_max.1)),
+                ],
+            );
+            let mut outlines = Vec::new();
+            if boundary.len() < 3 || inverted {
+                outlines.push(page_frame);
+            }
+            if boundary.len() >= 3 {
+                outlines.push(boundary);
+            }
+            // The outlines are in drawing coordinates already.
+            let first = self.scene.strokes.len();
+            self.draw_outlines(&outlines, entity, frame, &Transform::identity(), &source);
+            // The frame lies over the whole page.
+            for pushed in &mut self.scene.strokes[first..] {
+                pushed.order = rank(layers);
+            }
+        }
+        if !self.measuring {
+            self.order += layers;
+        }
+        if empty {
+            self.scene.skipped.push(SkippedEntity {
+                kind: "Underlay".to_string(),
+                reason: if vectors.text_runs > 0 {
+                    "pdf page holds text only, which is not drawn".to_string()
+                } else {
+                    "pdf page had no supported path operators".to_string()
+                },
+                source: source.clone(),
+            });
+        } else if incomplete {
+            // Text, images in a format that is not read, a stand-in for a
+            // shading, or more than the point budget: the page is not all
+            // there.
+            self.scene.fallbacks.push(FallbackEntry {
+                kind: "Underlay".to_string(),
+                source: source.clone(),
+            });
+        }
+        if let Some(why) = note {
+            // The page is on the drawing, but not as the `pdf-underlay`
+            // feature would have drawn it.
+            self.scene.skipped.push(SkippedEntity {
+                kind: "Underlay".to_string(),
+                reason: format!("pdf page was drawn by the built-in reader: {why}"),
+                source,
+            });
         }
     }
 
@@ -4857,9 +6988,10 @@ impl Compiler<'_> {
             };
             match face {
                 FaceFont::Shape(font) => (
-                    data.text
-                        .chars()
-                        .map(|ch| font.glyph_for_char(ch).1)
+                    font.run(&data.text, false)
+                        .glyphs
+                        .iter()
+                        .map(|glyph| glyph.advance.x)
                         .collect::<Vec<_>>(),
                     font.above(),
                 ),
@@ -5056,11 +7188,47 @@ impl Compiler<'_> {
     /// A layout leaves a raster image's frame out when IMAGEFRAME hides it (0)
     /// or keeps it to the screen (2).
     fn image_frame_shows(&self) -> bool {
-        !self.sheet
-            || !self.doc.objects.values().any(|object| {
-                matches!(object, crate::objects::ObjectType::RasterVariables(settings)
-                    if matches!(settings.display_image_frame, 0 | 2))
-            })
+        self.frame_mode_shows(self.image_frame_mode())
+    }
+
+    /// IMAGEFRAME, from the drawing's raster variables: 1 without them.
+    fn image_frame_mode(&self) -> i16 {
+        let stored = self.doc.objects.values().find_map(|object| match object {
+            crate::objects::ObjectType::RasterVariables(settings) => {
+                Some(settings.display_image_frame)
+            }
+            _ => None,
+        });
+        self.unified_frame().or(stored).unwrap_or(1)
+    }
+
+    /// The unified `FRAME` variable when it sets all frames alike (0, 1 or
+    /// 2); 3 leaves each kind its own setting.
+    fn unified_frame(&self) -> Option<i16> {
+        self.doc
+            .drawing_variable("FRAME")
+            .and_then(|value| value.trim().parse::<i16>().ok())
+            .filter(|mode| (0..=2).contains(mode))
+    }
+
+    /// A frame setting kept among the drawing's variables (`OLEFRAME`,
+    /// `PDFFRAME`), `FRAME` overriding it.
+    fn frame_mode(&self, name: &str, default: i16) -> i16 {
+        let own = || self.doc.drawing_variable(name)?.trim().parse::<i16>().ok();
+        self.unified_frame()
+            .or_else(own)
+            .unwrap_or(default)
+    }
+
+    /// Whether a frame with setting `mode` is drawn: 0 never, 1 always, 2
+    /// on screen but not on a plotted sheet. A layout is compiled as it
+    /// plots.
+    fn frame_mode_shows(&self, mode: i16) -> bool {
+        match mode {
+            0 => false,
+            1 => true,
+            _ => !self.sheet,
+        }
     }
 
     fn draw_image_frame(
@@ -5156,27 +7324,16 @@ impl Compiler<'_> {
             .unwrap_or_default()
     }
 
-    fn read_resource(&self, path: &str) -> Option<Vec<u8>> {
-        if path.is_empty() {
-            return None;
-        }
-        let direct = std::path::Path::new(path);
-        if direct.is_file() {
-            return std::fs::read(direct).ok();
-        }
-        for dir in self.resource_dirs {
-            let candidate = dir.join(direct);
-            if candidate.is_file() {
-                return std::fs::read(candidate).ok();
-            }
-            if let Some(name) = direct.file_name() {
-                let candidate = dir.join(name);
-                if candidate.is_file() {
-                    return std::fs::read(candidate).ok();
-                }
-            }
-        }
-        None
+    /// The bytes of the image or underlay file saved as `path`, looked up as
+    /// [`Lookup::find`](super::resources::Lookup::find) does. The error says
+    /// why there are none, to follow the name of the file: `was not found`,
+    /// or what kept a file that was found from being read.
+    fn read_resource(&self, path: &str) -> Result<Vec<u8>, String> {
+        let found = self
+            .resources
+            .find(path)
+            .ok_or_else(|| "was not found".to_string())?;
+        self.resources.read(&found)
     }
 
     /// MPOLYGON: the loops translated by the offset vector, the fill in the
@@ -5338,7 +7495,8 @@ fn close_open_chains(hatch: &crate::entities::Hatch) -> std::borrow::Cow<'_, cra
     let ends = |edge: &BoundaryEdge| {
         let mut one = BoundaryPath::with_flags(crate::entities::BoundaryPathFlags::DEFAULT);
         one.edges.push(edge.clone());
-        let ring = super::curves::path_ring(hatch, &one);
+        // Only the ends are read: the coarsest flattening will do.
+        let ring = super::curves::path_ring_with(hatch, &one, f64::MAX);
         Some((*ring.first()?, *ring.last()?))
     };
     let mut paths = Vec::with_capacity(hatch.paths.len());
@@ -5391,107 +7549,149 @@ fn has_drawable_pattern_line(hatch: &crate::entities::Hatch) -> bool {
 
 fn clip_viewport_depth(
     scene: &mut Scene,
-    stroke_from: usize,
-    fill_from: usize,
-    glyph_from: usize,
-    picture_from: usize,
+    patterns: &[Vec<f64>],
+    from: super::space_clip::Marks,
     viewport: &crate::entities::Viewport,
     paper_transform: &Transform,
-    curve_samples: bool,
 ) {
-    if !viewport.status.front_clipping && !viewport.status.back_clipping {
+    use super::space_clip::{affine_inverse, clip_half_space, HalfSpace};
+    let (front, back) = (viewport.status.front_clipping, viewport.status.back_clipping);
+    if !front && !back {
         return;
     }
-    let linear = Matrix3::from_rows(
-        [
-            paper_transform.matrix.m[0][0],
-            paper_transform.matrix.m[0][1],
-            paper_transform.matrix.m[0][2],
-        ],
-        [
-            paper_transform.matrix.m[1][0],
-            paper_transform.matrix.m[1][1],
-            paper_transform.matrix.m[1][2],
-        ],
-        [
-            paper_transform.matrix.m[2][0],
-            paper_transform.matrix.m[2][1],
-            paper_transform.matrix.m[2][2],
-        ],
-    );
-    let inverse = linear.inverse();
-    let translation = Vector3::new(
-        paper_transform.matrix.m[0][3],
-        paper_transform.matrix.m[1][3],
-        paper_transform.matrix.m[2][3],
-    );
-    let depth = |point: Vector3| {
-        let model = inverse
-            .as_ref()
-            .map(|transform| *transform * (point - translation))
-            .unwrap_or(point);
-        (model - viewport.view_target).dot(&viewport.view_direction)
+    // Depth of a model point: its distance from the plane through the
+    // target toward the camera, in drawing units. The view direction is not
+    // a unit vector, its length is the distance of the camera.
+    let distance = viewport.view_direction.length();
+    let unit = if distance > 1e-9 {
+        viewport.view_direction * (1.0 / distance)
+    } else {
+        Vector3::UNIT_Z
     };
-    let visible = |point: Vector3| {
-        let value = depth(point);
-        (!viewport.status.front_clipping || value <= viewport.front_clip_z)
-            && (!viewport.status.back_clipping || value >= viewport.back_clip_z)
+    let Some(to_model) = affine_inverse(&paper_transform.matrix) else {
+        return;
     };
-    let strokes = scene
-        .strokes
-        .split_off(stroke_from.min(scene.strokes.len()));
-    // Without chord samples the points of a curved stroke are only the ends
-    // of its curves: test the curves between them too.
-    let kept = |stroke: &Stroke| {
-        stroke.points.iter().any(|point| visible(*point))
-            || (!curve_samples
-                && stroke
-                    .curves
-                    .iter()
-                    .any(|curve| sample_curve(curve, 12).into_iter().any(visible)))
+    let column = |index: usize| {
+        Vector3::new(
+            to_model.m[0][index],
+            to_model.m[1][index],
+            to_model.m[2][index],
+        )
     };
-    scene.strokes.extend(strokes.into_iter().filter(kept));
-    let fills = scene.fills.split_off(fill_from.min(scene.fills.len()));
-    scene.fills.extend(
-        fills
-            .into_iter()
-            .filter(|fill| fill.triangles.iter().any(|point| visible(*point))),
+    let normal = Vector3::new(
+        unit.dot(&column(0)),
+        unit.dot(&column(1)),
+        unit.dot(&column(2)),
     );
-    let pictures = scene
-        .pictures
-        .split_off(picture_from.min(scene.pictures.len()));
-    scene.pictures.extend(
-        pictures
-            .into_iter()
-            .filter(|picture| picture.triangles.iter().any(|point| visible(*point))),
-    );
-    let glyphs = scene.glyphs.split_off(glyph_from.min(scene.glyphs.len()));
-    scene
-        .glyphs
-        .extend(glyphs.into_iter().filter(|glyph| visible(glyph.anchor)));
+    let offset = unit.dot(&column(3)) - unit.dot(&viewport.view_target);
+    if front {
+        // "Front clip not at eye" off: `FRONTZ` is ignored and the plane
+        // passes through the camera (DXF reference, VIEWMODE bit 16).
+        let level = if viewport.status.front_clip_not_at_eye {
+            viewport.front_clip_z
+        } else {
+            distance
+        };
+        clip_half_space(
+            scene,
+            patterns,
+            from,
+            &HalfSpace {
+                normal: normal * -1.0,
+                offset: level - offset,
+            },
+        );
+    }
+    if back {
+        clip_half_space(
+            scene,
+            patterns,
+            from,
+            &HalfSpace {
+                normal,
+                offset: offset - viewport.back_clip_z,
+            },
+        );
+    }
 }
 
-/// Pattern of a curve of `length` kept whole, or `None` when `fit_runs`
-/// would not draw `elements` as dashes (too dense, no period, too short):
-/// such a curve is emitted as in `Cut` mode.
+/// Polyline flag 128: the linetype pattern runs on through the vertices
+/// (`PLINEGEN`), instead of starting anew on each segment.
+const PLINEGEN: u16 = 128;
+
+/// Whether a chain of `length` ends where it starts: a loop has no ends for
+/// its linetype to align with.
+fn is_loop(first: Vector3, last: Vector3, length: f64) -> bool {
+    (last - first).length() <= 1e-9 * length.max(1.0)
+}
+
+/// How a curve whose pattern is kept whole
+/// ([`LinetypeMode::Pattern`](super::LinetypeMode::Pattern)) is emitted: the
+/// stretch from its start to `body.0` and from `body.1` to its end is solid
+/// (the lengthened end dashes of an open curve), the part between carries
+/// `pattern`, and `dot` asks for a dot at `body.1` (a pattern that starts
+/// with a dot ends with one, which the pattern lookup leaves out there).
+struct WholePattern {
+    body: (f64, f64),
+    pattern: Box<StrokePattern>,
+    dot: bool,
+}
+
+/// The parts of a curve of `length` kept whole, or `None` when `elements`
+/// are not drawn as dashes on it (too dense, no period, too short): such a
+/// curve is one continuous stroke.
 fn whole_pattern(
-    patterns: Option<&mut PatternTable>,
+    patterns: &mut PatternTable,
     length: f64,
     elements: &[f64],
-) -> Option<Box<StrokePattern>> {
-    let patterns = patterns?;
-    let stretch = fit_stretch(length, elements)?;
-    Some(Box::new(StrokePattern {
-        pattern: patterns.intern(elements),
-        stretch,
-        phase: 0.0,
-    }))
+    closed: bool,
+) -> Option<WholePattern> {
+    let (body, stretch, phase, dot) = match fit(length, elements, closed) {
+        Fit::Continuous => return None,
+        Fit::Closed { stretch, .. } => ((0.0, length), stretch, 0.0, false),
+        Fit::Open { origin, .. } => {
+            let head = origin.max(0.0);
+            let dot = elements.first().is_some_and(|first| *first == 0.0);
+            ((head, length - head), 1.0, head - origin, dot)
+        }
+    };
+    Some(WholePattern {
+        body,
+        pattern: Box::new(StrokePattern {
+            pattern: patterns.intern(elements),
+            stretch,
+            phase,
+        }),
+        dot,
+    })
+}
+
+/// A stroke of `points` in `style`, without curves or pattern.
+fn plain_stroke(
+    points: Vec<Vector3>,
+    dot: bool,
+    style: &std::sync::Arc<super::scene::Style>,
+    source: &EntityRef,
+    path: DrawPath,
+) -> Stroke {
+    Stroke {
+        points,
+        closed: false,
+        dot,
+        style: std::sync::Arc::clone(style),
+        source: source.clone(),
+        path,
+        curves: Vec::new(),
+        pattern: None,
+        order: 0,
+    }
 }
 
 /// Returns the vertices of the dashes it emitted (0 for a continuous chain).
 ///
 /// With `patterns`, a curve whose pattern can be drawn stays one stroke that
-/// carries it ([`LinetypeMode::Pattern`](super::LinetypeMode::Pattern)).
+/// carries it ([`LinetypeMode::Pattern`](super::LinetypeMode::Pattern)), with
+/// a solid stroke before and after it where an end dash is lengthened.
 fn emit_chain(
     strokes: &mut Vec<Stroke>,
     points: &[Vector3],
@@ -5509,45 +7709,67 @@ fn emit_chain(
         return 0;
     }
     let patterned = elements.iter().any(|element| element.abs() > 1e-12);
-    let pattern = if patterned {
-        whole_pattern(patterns, length, elements)
-    } else {
-        None
-    };
-    if !patterned || pattern.is_some() {
-        strokes.push(Stroke {
-            points: points.to_vec(),
-            closed: false,
-            dot: false,
-            style,
-            source,
-            path,
-            curves: Vec::new(),
-            pattern,
-            order: 0,
-        });
+    let closed = points.len() > 2 && is_loop(points[0], points[points.len() - 1], length);
+    if !patterned || fit(length, elements, closed) == Fit::Continuous {
+        strokes.push(plain_stroke(points.to_vec(), false, &style, &source, path));
+        return 0;
+    }
+    if let Some(whole) = patterns.and_then(|table| whole_pattern(table, length, elements, closed)) {
+        let (from, to) = whole.body;
+        // A part too short to hold a segment is left out.
+        let solid = |strokes: &mut Vec<Stroke>, part: Vec<Vector3>| {
+            if part.len() >= 2 {
+                strokes.push(plain_stroke(part, false, &style, &source, path));
+            }
+        };
+        if from > 1e-9 {
+            solid(strokes, polyline_range(points, 0.0, from));
+        }
+        let body = if from > 1e-9 || length - to > 1e-9 {
+            polyline_range(points, from, to)
+        } else {
+            points.to_vec()
+        };
+        let mut stroke = plain_stroke(body, false, &style, &source, path);
+        stroke.pattern = Some(whole.pattern);
+        strokes.push(stroke);
+        if whole.dot {
+            if let Some((point, _)) = point_along(points, to) {
+                strokes.push(plain_stroke(
+                    vec![point, point],
+                    true,
+                    &style,
+                    &source,
+                    path,
+                ));
+            }
+        }
+        if length - to > 1e-9 {
+            solid(strokes, polyline_range(points, to, length));
+        }
         return 0;
     }
     let before = strokes.len();
-    let runs = fit_runs(length, elements);
+    let runs = fit_runs(length, elements, closed);
     for piece in runs_on_segments(points, &runs) {
         let (points, dot) = match piece {
             SegmentPiece::Dash { start, end } => (vec![start, end], false),
             SegmentPiece::Dot(point) => (vec![point, point], true),
         };
-        strokes.push(Stroke {
-            points,
-            closed: false,
-            dot,
-            style: std::sync::Arc::clone(&style),
-            source: source.clone(),
-            path,
-            curves: Vec::new(),
-            pattern: None,
-            order: 0,
-        });
+        strokes.push(plain_stroke(points, dot, &style, &source, path));
     }
     strokes[before..].iter().map(|stroke| stroke.points.len()).sum()
+}
+
+/// Chords a stroke samples `curve` with: eight, or one for each 10 degrees
+/// an arc turns, as the samples of a whole arc are spaced.
+fn chord_steps(curve: &Curve) -> usize {
+    match curve {
+        Curve::Elliptic { sweep, .. } => {
+            ((sweep.abs() / 10f64.to_radians()).ceil() as usize).clamp(8, 128)
+        }
+        Curve::Line { .. } | Curve::Cubic { .. } => 8,
+    }
 }
 
 /// Returns the vertices of the dashes it emitted (0 for a continuous chain).
@@ -5573,77 +7795,81 @@ fn emit_curve_chain(
     if length <= 1e-12 {
         return 0;
     }
-    let patterned = elements.iter().any(|element| element.abs() > 1e-12);
-    let pattern = if patterned {
-        whole_pattern(patterns, length, elements)
-    } else {
-        None
-    };
-    if !patterned || pattern.is_some() {
+    // A stroke of `pieces`, a part of the curves or all of them. `None` for
+    // a part too short to hold a curve.
+    let curved = |pieces: Vec<Curve>, whole: bool| -> Option<Stroke> {
+        if pieces.is_empty() {
+            return None;
+        }
         let points = if !curve_samples {
-            curve_ends(curves)
-        } else if samples.len() >= 2 {
+            curve_ends(&pieces)
+        } else if whole && samples.len() >= 2 {
             samples.to_vec()
         } else {
-            curves
+            pieces
                 .iter()
-                .flat_map(|curve| sample_curve(curve, 8))
+                .flat_map(|curve| sample_curve(curve, chord_steps(curve)))
                 .collect()
         };
-        strokes.push(Stroke {
-            points,
-            closed: false,
-            dot: false,
-            style,
-            source,
-            path,
-            curves: curves.to_vec(),
-            pattern,
-            order: 0,
-        });
+        let mut stroke = plain_stroke(points, false, &style, &source, path);
+        stroke.curves = pieces;
+        Some(stroke)
+    };
+    let patterned = elements.iter().any(|element| element.abs() > 1e-12);
+    let ends = curve_ends(curves);
+    let closed = match (ends.first(), ends.last()) {
+        (Some(first), Some(last)) => is_loop(*first, *last, length),
+        _ => false,
+    };
+    if !patterned || fit(length, elements, closed) == Fit::Continuous {
+        strokes.extend(curved(curves.to_vec(), true));
+        return 0;
+    }
+    if let Some(whole) = patterns.and_then(|table| whole_pattern(table, length, elements, closed)) {
+        let (from, to) = whole.body;
+        if from > 1e-9 {
+            strokes.extend(curved(extract_range(curves, 0.0, from), false));
+        }
+        let body = if from > 1e-9 || length - to > 1e-9 {
+            curved(extract_range(curves, from, to), false)
+        } else {
+            curved(curves.to_vec(), true)
+        };
+        if let Some(mut stroke) = body {
+            stroke.pattern = Some(whole.pattern);
+            strokes.push(stroke);
+        }
+        if whole.dot {
+            if let Some(point) = point_at_distance(curves, to) {
+                strokes.push(plain_stroke(
+                    vec![point, point],
+                    true,
+                    &style,
+                    &source,
+                    path,
+                ));
+            }
+        }
+        if length - to > 1e-9 {
+            strokes.extend(curved(extract_range(curves, to, length), false));
+        }
         return 0;
     }
     let before = strokes.len();
-    for run in &fit_runs(length, elements) {
+    for run in &fit_runs(length, elements, closed) {
         match *run {
             Run::Dash { start, end } => {
-                let pieces = extract_range(curves, start, end);
-                if pieces.is_empty() {
-                    continue;
-                }
-                let points = if curve_samples {
-                    pieces
-                        .iter()
-                        .flat_map(|curve| sample_curve(curve, 8))
-                        .collect()
-                } else {
-                    curve_ends(&pieces)
-                };
-                strokes.push(Stroke {
-                    points,
-                    closed: false,
-                    dot: false,
-                    style: std::sync::Arc::clone(&style),
-                    source: source.clone(),
-                    path,
-                    curves: pieces,
-                    pattern: None,
-                    order: 0,
-                });
+                strokes.extend(curved(extract_range(curves, start, end), false));
             }
             Run::Dot { at } => {
                 if let Some(point) = point_at_distance(curves, at) {
-                    strokes.push(Stroke {
-                        points: vec![point, point],
-                        closed: false,
-                        dot: true,
-                        style: std::sync::Arc::clone(&style),
-                        source: source.clone(),
+                    strokes.push(plain_stroke(
+                        vec![point, point],
+                        true,
+                        &style,
+                        &source,
                         path,
-                        curves: Vec::new(),
-                        pattern: None,
-                        order: 0,
-                    });
+                    ));
                 }
             }
         }
@@ -6040,14 +8266,7 @@ fn apply_underlay_appearance(
                 .or_insert_with(|| {
                     let changed = styles.edit(style, |style| {
                         style.opacity *= opacity;
-                        if monochrome {
-                            let gray = (0.299 * style.rgb[0] as f64
-                                + 0.587 * style.rgb[1] as f64
-                                + 0.114 * style.rgb[2] as f64)
-                                .round()
-                                .clamp(0.0, 255.0) as u8;
-                            style.rgb = [gray, gray, gray];
-                        }
+                        style.rgb = underlay_rgb(style.rgb, underlay.contrast, monochrome);
                     });
                     (std::sync::Arc::clone(style), changed)
                 })
@@ -6062,6 +8281,71 @@ fn apply_underlay_appearance(
     for fill in &mut scene.fills[fill_start..] {
         fill.style = fade(&fill.style);
     }
+}
+
+/// A colour of an underlay under its contrast (100 leaves it, 0 is middle
+/// gray: the channels move towards 128) and as a shade of gray when the
+/// underlay is monochrome.
+fn underlay_rgb(rgb: [u8; 3], contrast: u8, monochrome: bool) -> [u8; 3] {
+    let share = f64::from(contrast.min(100)) / 100.0;
+    let mut out = rgb.map(|channel| (128.0 + (f64::from(channel) - 128.0) * share).round() as u8);
+    if monochrome {
+        let gray = (0.299 * f64::from(out[0]) + 0.587 * f64::from(out[1]) + 0.114 * f64::from(out[2]))
+            .round()
+            .clamp(0.0, 255.0) as u8;
+        out = [gray, gray, gray];
+    }
+    out
+}
+
+/// Keeps what was drawn since `from` outside `polygon`: the inverted clip
+/// of an underlay. Strokes are polylines here (a page has no analytic
+/// curves), fills and pictures are cut triangle by triangle.
+fn clip_recent_outside(
+    scene: &mut Scene,
+    from: (usize, usize, usize, usize),
+    polygon: &[Vector2],
+) {
+    use super::outside_clip::{polyline_outside, triangles_outside, ClipVertex};
+    let pieces = convex_pieces(polygon);
+    let (strokes, fills, _, pictures) = from;
+    let recent: Vec<Stroke> = scene.strokes.drain(strokes.min(scene.strokes.len())..).collect();
+    for stroke in recent {
+        for points in polyline_outside(&stroke.points, polygon) {
+            let mut piece = stroke.clone();
+            piece.points = points;
+            piece.closed = false;
+            piece.curves = Vec::new();
+            scene.strokes.push(piece);
+        }
+    }
+    let plain = |points: &[Vector3]| -> Vec<ClipVertex> {
+        points.iter().map(|point| ClipVertex { point: *point, uv: [0.0, 0.0] }).collect()
+    };
+    let fill_start = fills.min(scene.fills.len());
+    for fill in &mut scene.fills[fill_start..] {
+        if !fill.vertex_rgb.is_empty() || !fill.normals.is_empty() {
+            continue;
+        }
+        fill.triangles = triangles_outside(&plain(&fill.triangles), &pieces)
+            .into_iter()
+            .map(|vertex| vertex.point)
+            .collect();
+    }
+    let picture_start = pictures.min(scene.pictures.len());
+    for picture in &mut scene.pictures[picture_start..] {
+        let corners: Vec<ClipVertex> = picture
+            .triangles
+            .iter()
+            .zip(&picture.uvs)
+            .map(|(point, uv)| ClipVertex { point: *point, uv: *uv })
+            .collect();
+        let kept = triangles_outside(&corners, &pieces);
+        picture.triangles = kept.iter().map(|vertex| vertex.point).collect();
+        picture.uvs = kept.iter().map(|vertex| vertex.uv).collect();
+    }
+    scene.fills.retain(|fill| !fill.triangles.is_empty());
+    scene.pictures.retain(|picture| !picture.triangles.is_empty());
 }
 
 fn profile_bounds(profiles: &[Vec<Vector3>]) -> Option<(Vector3, Vector3)> {
@@ -6519,6 +8803,52 @@ fn infinite_reach(doc: &CadDocument) -> f64 {
     }
 }
 
+/// The outlines a raster image's frame runs along: its clip boundary when
+/// it is clipped (and the image's own border too when the clip is
+/// inverted), else its four corners.
+fn image_outlines(image: &crate::entities::RasterImage) -> Vec<Vec<Vector3>> {
+    let boundary = &image.clip_boundary;
+    let clipped = image.clipping_enabled
+        && image
+            .flags
+            .contains(crate::entities::ImageDisplayFlags::USE_CLIPPING_BOUNDARY)
+        && boundary.vertices.len() >= 2;
+    if !clipped {
+        return vec![image.corners().to_vec()];
+    }
+    let place = |x: f64, y: f64| image.insertion_point + image.u_vector * x + image.v_vector * y;
+    let ring: Vec<Vector3> = if boundary.vertices.len() == 2 {
+        let (a, b) = (boundary.vertices[0], boundary.vertices[1]);
+        vec![place(a.x, a.y), place(b.x, a.y), place(b.x, b.y), place(a.x, b.y)]
+    } else {
+        boundary.vertices.iter().map(|point| place(point.x, point.y)).collect()
+    };
+    if boundary.clip_mode == crate::entities::ClipMode::Inside {
+        vec![image.corners().to_vec(), ring]
+    } else {
+        vec![ring]
+    }
+}
+
+/// The outline of a wipeout: its polygon, or its rectangle.
+fn wipeout_outline(wipeout: &crate::entities::Wipeout) -> Vec<Vector3> {
+    let vertices = &wipeout.clip_boundary_vertices;
+    if !wipeout.clipping_enabled || vertices.len() < 2 {
+        return wipeout.corners().to_vec();
+    }
+    let place = |x: f64, y: f64| {
+        wipeout.insertion_point
+            + wipeout.u_vector * (x + wipeout.size.x * 0.5)
+            + wipeout.v_vector * (wipeout.size.y * 0.5 - y)
+    };
+    if wipeout.clip_type == crate::entities::WipeoutClipType::Rectangular || vertices.len() == 2 {
+        let (a, b) = (vertices[0], vertices[1]);
+        vec![place(a.x, a.y), place(b.x, a.y), place(b.x, b.y), place(a.x, b.y)]
+    } else {
+        vertices.iter().map(|point| place(point.x, point.y)).collect()
+    }
+}
+
 fn wipeout_triangles(wipeout: &crate::entities::Wipeout) -> Vec<Vector3> {
     let outer = wipeout.corners().to_vec();
     if !wipeout.clipping_enabled
@@ -6630,89 +8960,6 @@ fn world(transform: &Transform, points: Vec<Vector3>) -> Vec<Vector3> {
         .collect()
 }
 
-fn find_font_file(
-    dirs: &[std::path::PathBuf],
-    name: &str,
-    extensions: &[&str],
-) -> Option<std::path::PathBuf> {
-    // Drawings often preserve the absolute path from the machine that wrote
-    // them. When that machine's path is unavailable, the configured font
-    // directories should still be able to resolve the same file by basename.
-    let basename = std::path::Path::new(name)
-        .file_name()
-        .and_then(|file| file.to_str())
-        .filter(|file| *file != name);
-    for dir in dirs {
-        for candidate in [Some(name), basename].into_iter().flatten() {
-            for extension in extensions {
-                let path = if extension.is_empty() {
-                    dir.join(candidate)
-                } else {
-                    dir.join(format!("{candidate}.{extension}"))
-                };
-                if path.is_file() {
-                    return Some(path);
-                }
-            }
-        }
-    }
-    None
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{align_normals_to_triangles, find_font_file, transform_normals};
-    use crate::types::{Transform, Vector3};
-
-    #[test]
-    fn normal_alignment_uses_all_three_vertex_normals() {
-        let triangle = [Vector3::ZERO, Vector3::UNIT_X, Vector3::UNIT_Y];
-        let normals = [
-            Vector3::new(-0.6, 0.0, -0.8),
-            Vector3::new(0.6, 0.0, 0.8),
-            Vector3::UNIT_Z,
-        ];
-        // A wide curved triangle can have one corner normal opposing its
-        // winding while the interpolated normal at its center agrees.
-        for offset in 0..3 {
-            let ordered: Vec<_> = (0..3).map(|i| normals[(i + offset) % 3]).collect();
-            assert_eq!(
-                align_normals_to_triangles(&triangle, ordered.clone()),
-                ordered,
-            );
-            let reversed: Vec<_> = ordered.iter().map(|normal| -*normal).collect();
-            assert_eq!(align_normals_to_triangles(&triangle, reversed), ordered);
-        }
-    }
-
-    #[test]
-    fn mirrored_transform_keeps_normals_aligned_with_face_winding() {
-        let transform = Transform::from_scaling(Vector3::new(-1.0, 1.0, 1.0));
-        let transformed = transform_normals(&transform, &[Vector3::UNIT_Z]);
-        assert_eq!(transformed, vec![-Vector3::UNIT_Z]);
-    }
-
-    #[test]
-    fn font_lookup_retries_an_absolute_path_by_basename() {
-        let root = std::env::temp_dir().join(format!(
-            "acadrust-render-font-lookup-{}",
-            std::process::id()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        let expected = root.join("mini.shx");
-        std::fs::write(&expected, b"font").unwrap();
-        let missing_path = root.join("other-machine").join("mini.shx");
-        let found = find_font_file(
-            std::slice::from_ref(&root),
-            &missing_path.to_string_lossy(),
-            &["shp", "shx", ""],
-        );
-        assert_eq!(found, Some(expected));
-        std::fs::remove_file(root.join("mini.shx")).unwrap();
-        std::fs::remove_dir(root).unwrap();
-    }
-}
-
 /// A linetype mark that draws text or a shape.
 fn is_complex_mark(mark: &super::style::PatternMark) -> bool {
     mark.text.is_some() || mark.shape_number.is_some()
@@ -6756,6 +9003,71 @@ fn point_along(points: &[Vector3], distance: f64) -> Option<(Vector3, Vector3)> 
     Some((*last, delta * (1.0 / length)))
 }
 
+/// The boundary a REGION gives a viewport clipped by it, read from the
+/// region's ACIS data: the outline of its largest island, in the region's
+/// own x and y (a clip boundary lies in the paper plane), with that island's
+/// holes joined to it at one repeated vertex each, the form [`slit_pieces`]
+/// takes apart again. Curved edges are chords. A region of several islands
+/// clips to the largest: the clip takes one polygon. `None` when the data
+/// has no loop to read, and the viewport then keeps its rectangle.
+fn region_clip_polygon(region: &crate::entities::Region) -> Option<Vec<Vector2>> {
+    let document = region.acis_data.parse()?;
+    let flat = |points: &[Vector3]| -> Vec<Vector2> {
+        points
+            .iter()
+            .map(|point| Vector2::new(point.x, point.y))
+            .collect()
+    };
+    let area = |ring: &[Vector2]| -> f64 {
+        (0..ring.len())
+            .map(|i| {
+                let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+                a.x * b.y - b.x * a.y
+            })
+            .sum::<f64>()
+            .abs()
+    };
+    // Each island with its loops, the largest loop (the outline) first.
+    let mut islands: Vec<Vec<Vec<Vector2>>> = super::tess::face_outlines(&document)
+        .iter()
+        .map(|loops| {
+            let mut rings: Vec<Vec<Vector2>> = loops.iter().map(|ring| flat(ring)).collect();
+            rings.sort_by(|a, b| area(b).total_cmp(&area(a)));
+            rings
+        })
+        .filter(|rings| area(&rings[0]) > 1e-12)
+        .collect();
+    islands.sort_by(|a, b| area(&b[0]).total_cmp(&area(&a[0])));
+    let mut rings = islands.into_iter().next()?.into_iter();
+    let outline = rings.next()?;
+    let anchor = outline[0];
+    let mut polygon = outline;
+    for hole in rings.filter(|hole| area(hole) > 1e-12) {
+        polygon.push(anchor);
+        polygon.extend(hole.iter().copied());
+        polygon.push(hole[0]);
+    }
+    Some(polygon)
+}
+
+/// The clip boundary (XCLIP) of `insert` in the coordinates its block is
+/// drawn in through `parent`, the transform of the block's own coordinates.
+///
+/// The filter stores the boundary in the coordinates of the clip plane, with
+/// two matrices: `clip_bound_transform` from the drawing the reference was in
+/// when it was clipped to the clip plane, and `inverse_block_transform` from
+/// that drawing back into the block. Brought into the block that way, the
+/// boundary follows the reference when it is moved, turned, scaled or
+/// mirrored afterwards, and through the references around it.
+///
+/// An inverted clip (XCLIP, Invert) is stored as what stays: one polygon,
+/// the frame around the block joined to the hole by a slit. When the filter
+/// names the boundary the clip was drawn with
+/// ([`CadDocument::inverted_clip`]), the polygon returned is that frame with
+/// exactly that hole, joined at one repeated vertex each, which
+/// [`slit_pieces`] takes apart again; the stored slit, a hair wide, would
+/// leave a gap in what crosses it. Without the record the stored polygon is
+/// cut into pieces as it is.
 fn clip_polygon_world(
     doc: &CadDocument,
     insert: &Insert,
@@ -6768,17 +9080,36 @@ fn clip_polygon_world(
     if filter.boundary_points.len() < 2 {
         return None;
     }
-    let local = if filter.boundary_points.len() == 2 {
-        super::clip::rectangle(filter.boundary_points[0], filter.boundary_points[1])
-    } else {
-        filter.boundary_points.clone()
+    let ring = |points: &[Vector2]| {
+        if points.len() == 2 {
+            super::clip::rectangle(points[0], points[1])
+        } else {
+            points.to_vec()
+        }
     };
+    let local = match doc.inverted_clip(filter.handle) {
+        Some(inverted) => {
+            // The frame is the extent of the stored polygon.
+            let (mut low, mut high) = (filter.boundary_points[0], filter.boundary_points[0]);
+            for point in &filter.boundary_points {
+                low = Vector2::new(low.x.min(point.x), low.y.min(point.y));
+                high = Vector2::new(high.x.max(point.x), high.y.max(point.y));
+            }
+            let frame = super::clip::rectangle(low, high);
+            let hole = ring(&inverted.boundary);
+            let mut joined = frame.clone();
+            joined.push(frame[0]);
+            joined.extend(hole.iter().copied());
+            joined.push(hole[0]);
+            joined
+        }
+        None => ring(&filter.boundary_points),
+    };
+    let to_block = clip_plane_to_block(filter);
     let mut polygon: Vec<Vector2> = local
         .into_iter()
         .map(|point| {
-            let placed = filter
-                .clip_bound_transform
-                .transform_point(Vector3::new(point.x, point.y, 0.0));
+            let placed = to_block.transform_point(Vector3::new(point.x, point.y, 0.0));
             let world = parent.apply(placed);
             Vector2::new(world.x, world.y)
         })
@@ -6798,6 +9129,46 @@ fn clip_polygon_world(
         }
     }
     Some(polygon)
+}
+
+/// From the clip plane of `filter` into the block's coordinates.
+fn clip_plane_to_block(filter: &crate::objects::SpatialFilter) -> Matrix4 {
+    let from_clip_plane = super::space_clip::affine_inverse(&filter.clip_bound_transform)
+        .unwrap_or_else(Matrix4::identity);
+    filter.inverse_block_transform * from_clip_plane
+}
+
+/// The front and back clip planes (XCLIP, Clipdepth) of `insert`, as the half
+/// spaces to keep in the coordinates its block is drawn in through `parent`.
+/// The distances are heights above the clip plane, along its normal: what
+/// lies above the front one or below the back one is cut off.
+fn clip_depth_planes(
+    doc: &CadDocument,
+    insert: &Insert,
+    parent: &Transform,
+) -> Vec<super::space_clip::HalfSpace> {
+    use super::space_clip::{affine_inverse, local_z_half_space};
+    let Some(filter) = spatial_filter(doc, insert).filter(|filter| filter.display_enabled) else {
+        return Vec::new();
+    };
+    if filter.front_clip.is_none() && filter.back_clip.is_none() {
+        return Vec::new();
+    }
+    let (Some(to_block), Some(block_to_plane)) = (
+        affine_inverse(&parent.matrix),
+        affine_inverse(&clip_plane_to_block(filter)),
+    ) else {
+        return Vec::new();
+    };
+    let to_plane = block_to_plane * to_block;
+    let mut planes = Vec::new();
+    if let Some(front) = filter.front_clip.filter(|level| level.is_finite()) {
+        planes.push(local_z_half_space(&to_plane, front, -1.0));
+    }
+    if let Some(back) = filter.back_clip.filter(|level| level.is_finite()) {
+        planes.push(local_z_half_space(&to_plane, back, 1.0));
+    }
+    planes
 }
 
 fn spatial_filter<'a>(
@@ -6933,6 +9304,9 @@ fn convex_pieces(polygon: &[Vector2]) -> Vec<Vec<Vector2>> {
     if ring.len() < 4 {
         return vec![polygon.to_vec()];
     }
+    if let Some(pieces) = slit_pieces(&ring) {
+        return pieces;
+    }
     let area: f64 = (0..ring.len())
         .map(|i| {
             let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
@@ -6975,6 +9349,86 @@ fn convex_pieces(polygon: &[Vector2]) -> Vec<Vec<Vector2>> {
     }
     pieces.push(ring);
     pieces
+}
+
+/// Triangles covering a ring that touches itself: a frame joined to a hole by
+/// a slit, which is how an inverted insert clip is stored. The ring is taken
+/// apart at its repeated vertices into simple loops; the largest is the
+/// outline and the others its holes, whichever way each runs. `None` for a
+/// ring without repeated vertices.
+fn slit_pieces(ring: &[Vector2]) -> Option<Vec<Vec<Vector2>>> {
+    let same = |a: Vector2, b: Vector2| (a.x - b.x).abs() < 1e-9 && (a.y - b.y).abs() < 1e-9;
+    let area = |ring: &[Vector2]| -> f64 {
+        (0..ring.len())
+            .map(|i| {
+                let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+                a.x * b.y - b.x * a.y
+            })
+            .sum::<f64>()
+            / 2.0
+    };
+    let mut pending = vec![ring.to_vec()];
+    let mut loops: Vec<Vec<Vector2>> = Vec::new();
+    let mut split = false;
+    while let Some(mut current) = pending.pop() {
+        current.dedup_by(|a, b| same(*a, *b));
+        while current.len() > 1 && same(current[0], current[current.len() - 1]) {
+            current.pop();
+        }
+        let n = current.len();
+        let repeated = (0..n)
+            .flat_map(|i| (i + 1..n).map(move |j| (i, j)))
+            .find(|&(i, j)| same(current[i], current[j]));
+        match repeated {
+            Some((i, j)) if pending.len() + loops.len() < 64 => {
+                split = true;
+                let inner = current[i..j].to_vec();
+                let mut outer = current[j..].to_vec();
+                outer.extend_from_slice(&current[..i]);
+                pending.push(inner);
+                pending.push(outer);
+            }
+            _ if n >= 3 && area(&current).abs() > 1e-12 => loops.push(current),
+            _ => {}
+        }
+    }
+    if !split || loops.is_empty() {
+        return None;
+    }
+    loops.sort_by(|a, b| area(b).abs().total_cmp(&area(a).abs()));
+    let mut flat = Vec::new();
+    let mut holes = Vec::new();
+    let mut points = Vec::new();
+    for (index, mut ring) in loops.into_iter().enumerate() {
+        // The outline counter-clockwise, the holes clockwise.
+        if (area(&ring) < 0.0) == (index == 0) {
+            ring.reverse();
+        }
+        if index > 0 {
+            holes.push(points.len());
+        }
+        for point in ring {
+            flat.extend([point.x, point.y]);
+            points.push(point);
+        }
+    }
+    let pieces: Vec<Vec<Vector2>> = super::earcut(&flat, &holes)
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .filter_map(|corner| {
+            let (a, b, c) = (points[corner[0]], points[corner[1]], points[corner[2]]);
+            let turn = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+            if turn.abs() <= 1e-12 {
+                None
+            } else if turn > 0.0 {
+                Some(vec![a, b, c])
+            } else {
+                Some(vec![a, c, b])
+            }
+        })
+        .collect();
+    (!pieces.is_empty()).then_some(pieces)
 }
 
 /// [`clip_recent_geometry`] for a convex `polygon`.
@@ -7428,82 +9882,27 @@ fn lwpolyline_points(poly: &LwPolyline) -> Vec<Vector3> {
     raw.into_iter().map(|point| ocs * point).collect()
 }
 
-fn segment_widths(start_width: f64, end_width: f64, constant: f64) -> (f64, f64) {
-    let start = if start_width.abs() > 1e-9 {
-        start_width
-    } else {
-        constant
-    };
-    let end = if end_width.abs() > 1e-9 {
-        end_width
-    } else if start_width.abs() > 1e-9 {
-        start_width
-    } else {
-        constant
-    };
-    (start.abs(), end.abs())
-}
-
-fn wide_triangles(
-    samples: &[Vector3],
-    start_width: f64,
-    end_width: f64,
-    normal: Vector3,
-) -> Vec<Vector3> {
-    if samples.len() < 2 || (start_width <= 1e-9 && end_width <= 1e-9) {
-        return Vec::new();
-    }
-    let mut triangles = Vec::new();
-    let steps = samples.len() - 1;
-    for index in 0..steps {
-        let t0 = index as f64 / steps as f64;
-        let t1 = (index + 1) as f64 / steps as f64;
-        let width0 = start_width + (end_width - start_width) * t0;
-        let width1 = start_width + (end_width - start_width) * t1;
-        let a = samples[index];
-        let b = samples[index + 1];
-        let direction = b - a;
-        let mut side = normal.cross(&direction);
-        if side.length_squared() <= 1e-18 {
-            side = Vector3::new(-direction.y, direction.x, 0.0);
-        }
-        if side.length_squared() <= 1e-18 {
-            continue;
-        }
-        side = side.normalize();
-        let a_left = a + side * (width0 * 0.5);
-        let a_right = a - side * (width0 * 0.5);
-        let b_left = b + side * (width1 * 0.5);
-        let b_right = b - side * (width1 * 0.5);
-        triangles.extend([a_left, b_left, b_right, a_left, b_right, a_right]);
-    }
-    triangles
-}
-
-fn lwpolyline_wide_triangles(poly: &LwPolyline) -> Vec<Vector3> {
-    let verts = &poly.vertices;
-    if verts.len() < 2 {
-        return Vec::new();
-    }
-    let ocs = Matrix3::arbitrary_axis(poly.normal);
-    let segments = if poly.is_closed {
-        verts.len()
-    } else {
-        verts.len() - 1
-    };
-    let mut triangles = Vec::new();
-    for index in 0..segments {
-        let from = &verts[index];
-        let to = &verts[(index + 1) % verts.len()];
-        let (start_width, end_width) =
-            segment_widths(from.start_width, from.end_width, poly.constant_width);
-        let start = Vector3::new(from.location.x, from.location.y, poly.elevation);
-        let end = Vector3::new(to.location.x, to.location.y, poly.elevation);
-        let samples = tessellate_bulge(start, end, from.bulge);
-        let local = wide_triangles(&samples, start_width, end_width, Vector3::UNIT_Z);
-        triangles.extend(local.into_iter().map(|point| ocs * point));
-    }
-    triangles
+/// The vertices of a wide LWPOLYLINE. Its constant width (DXF 43), when
+/// set, is the width of every segment; else each vertex has its own start
+/// and end width, zero included (a segment may taper to nothing).
+fn lwpolyline_wide_vertices(poly: &LwPolyline) -> Vec<super::wide::WideVertex> {
+    let constant = poly.constant_width.abs();
+    poly.vertices
+        .iter()
+        .map(|vertex| {
+            let (start_width, end_width) = if constant > 1e-9 {
+                (constant, constant)
+            } else {
+                (vertex.start_width, vertex.end_width)
+            };
+            super::wide::WideVertex {
+                point: vertex.location,
+                bulge: vertex.bulge,
+                start_width,
+                end_width,
+            }
+        })
+        .collect()
 }
 
 fn polyline2d_has_width(poly: &crate::entities::Polyline2D) -> bool {
@@ -7515,34 +9914,41 @@ fn polyline2d_has_width(poly: &crate::entities::Polyline2D) -> bool {
             .any(|vertex| vertex.start_width.abs() > 1e-9 || vertex.end_width.abs() > 1e-9)
 }
 
-fn polyline2d_wide_triangles(poly: &crate::entities::Polyline2D) -> Vec<Vector3> {
-    let verts = &poly.vertices;
-    if verts.len() < 2 {
-        return Vec::new();
-    }
-    let ocs = Matrix3::arbitrary_axis(poly.normal);
-    let segments = if poly.is_closed() {
-        verts.len()
-    } else {
-        verts.len() - 1
-    };
-    let mut triangles = Vec::new();
-    for index in 0..segments {
-        let from = &verts[index];
-        let to = &verts[(index + 1) % verts.len()];
-        let constant = if index == 0 {
-            poly.start_width
-        } else {
-            poly.end_width
-        };
-        let (start_width, end_width) = segment_widths(from.start_width, from.end_width, constant);
-        let start = Vector3::new(from.location.x, from.location.y, poly.elevation);
-        let end = Vector3::new(to.location.x, to.location.y, poly.elevation);
-        let samples = tessellate_bulge(start, end, from.bulge);
-        let local = wide_triangles(&samples, start_width, end_width, Vector3::UNIT_Z);
-        triangles.extend(local.into_iter().map(|point| ocs * point));
-    }
-    triangles
+/// The vertices of a wide 2D POLYLINE. The widths of its vertices are the
+/// widths (zero included) as soon as one vertex has one; a polyline whose
+/// vertices carry none (a DXF file may leave them out) has its default
+/// start and end width on every segment.
+fn polyline2d_wide_vertices(poly: &crate::entities::Polyline2D) -> Vec<super::wide::WideVertex> {
+    let own = poly
+        .vertices
+        .iter()
+        .any(|vertex| vertex.start_width.abs() > 1e-9 || vertex.end_width.abs() > 1e-9);
+    drawn_vertices(poly)
+        .map(|vertex| {
+            let (start_width, end_width) = if own {
+                (vertex.start_width, vertex.end_width)
+            } else {
+                (poly.start_width, poly.end_width)
+            };
+            super::wide::WideVertex {
+                point: Vector2::new(vertex.location.x, vertex.location.y),
+                bulge: vertex.bulge,
+                start_width,
+                end_width,
+            }
+        })
+        .collect()
+}
+
+/// The vertices of a 2D polyline that make the curve it shows: all of them
+/// for a plain one; for a curve-fit or spline-fit one the fitted vertices
+/// without the control points of the spline frame (vertex flag 16).
+fn drawn_vertices(
+    poly: &crate::entities::Polyline2D,
+) -> impl Iterator<Item = &crate::entities::Vertex2D> {
+    poly.vertices.iter().filter(|vertex| {
+        vertex.flags.bits() & crate::entities::VertexFlags::SPLINE_CONTROL.bits() == 0
+    })
 }
 
 fn polyline2d_points(poly: &crate::entities::Polyline2D) -> Vec<Vector3> {
@@ -7925,7 +10331,7 @@ pub fn glyph_run_strokes(run: &super::scene::GlyphRun) -> Vec<Stroke> {
         sheet: false,
     });
     let mut strokes = Vec::new();
-    for chain in super::text_draw::place_label(&super::stroke_font::font(), &label) {
+    for chain in super::text_draw::place_label(&super::stroke_font::font(), &label, false) {
         let points: Vec<Vector3> = chain
             .iter()
             .map(|point| run.anchor + run.axis_x * point.x + run.axis_y * point.y)
@@ -7960,4 +10366,38 @@ fn colour_at(point: Vector3, corner: &[Vector3], rgb: &[[u8; 3]]) -> [u8; 3] {
         let value: f64 = (0..3).map(|i| weight[i] * f64::from(rgb[i][channel])).sum();
         value.round().clamp(0.0, 255.0) as u8
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{align_normals_to_triangles, transform_normals};
+    use crate::types::{Transform, Vector3};
+
+    #[test]
+    fn normal_alignment_uses_all_three_vertex_normals() {
+        let triangle = [Vector3::ZERO, Vector3::UNIT_X, Vector3::UNIT_Y];
+        let normals = [
+            Vector3::new(-0.6, 0.0, -0.8),
+            Vector3::new(0.6, 0.0, 0.8),
+            Vector3::UNIT_Z,
+        ];
+        // A wide curved triangle can have one corner normal opposing its
+        // winding while the interpolated normal at its center agrees.
+        for offset in 0..3 {
+            let ordered: Vec<_> = (0..3).map(|i| normals[(i + offset) % 3]).collect();
+            assert_eq!(
+                align_normals_to_triangles(&triangle, ordered.clone()),
+                ordered,
+            );
+            let reversed: Vec<_> = ordered.iter().map(|normal| -*normal).collect();
+            assert_eq!(align_normals_to_triangles(&triangle, reversed), ordered);
+        }
+    }
+
+    #[test]
+    fn mirrored_transform_keeps_normals_aligned_with_face_winding() {
+        let transform = Transform::from_scaling(Vector3::new(-1.0, 1.0, 1.0));
+        let transformed = transform_normals(&transform, &[Vector3::UNIT_Z]);
+        assert_eq!(transformed, vec![-Vector3::UNIT_Z]);
+    }
 }

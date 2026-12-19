@@ -36,6 +36,21 @@ fn add_dashed(doc: &mut CadDocument) {
     doc.line_types.add(linetype).unwrap();
 }
 
+/// `actual` holds the lengths `expected`, in order, to `tolerance`.
+fn assert_lengths(actual: &[f64], expected: &[f64], tolerance: f64, what: &str) {
+    assert_eq!(
+        actual.len(),
+        expected.len(),
+        "{what}: {actual:?}, expected {expected:?}"
+    );
+    for (index, (left, right)) in actual.iter().zip(expected).enumerate() {
+        assert!(
+            (left - right).abs() < tolerance,
+            "{what}: length {index} is {left}, expected {right} ({actual:?})"
+        );
+    }
+}
+
 fn add_block_line(doc: &mut CadDocument, name: &str, mut line: Line) -> Handle {
     let mut record = BlockRecord::new(name);
     let handle = doc.allocate_handle();
@@ -99,12 +114,15 @@ fn linetype_scale_fits_alignment_a() {
     doc.add_entity(EntityType::Line(line)).unwrap();
 
     let scene = compile(&doc, &CompileOptions::default());
-    let dashes: Vec<_> = scene.strokes.iter().filter(|stroke| !stroke.dot).collect();
-    assert_eq!(dashes.len(), 2);
-    assert!((dashes[0].points[0].x - 0.0).abs() < 1e-6);
-    assert!((dashes[0].points[1].x - 1.0).abs() < 1e-6);
-    assert!((dashes[1].points[0].x - 2.0).abs() < 1e-6);
-    assert!((dashes[1].points[1].x - 3.0).abs() < 1e-6);
+    let dashes: Vec<(f64, f64)> = scene
+        .strokes
+        .iter()
+        .filter(|stroke| !stroke.dot)
+        .map(|stroke| (stroke.points[0].x, stroke.points[1].x))
+        .collect();
+    // Two repeats of dash 1, gap 1 cover the line exactly: nothing is left to
+    // lengthen the end dashes with, so each end keeps half of the first dash.
+    assert_same_spans(&dashes, &[(0.0, 0.5), (1.5, 2.5), (3.5, 4.0)]);
 }
 
 #[test]
@@ -115,25 +133,32 @@ fn plinegen_continues_the_pattern_across_vertices() {
     restarted.common.linetype = "DASHED".to_string();
     restarted.vertices = vec![
         LwVertex::new(Vector2::new(0.0, 0.0)),
-        LwVertex::new(Vector2::new(2.0, 0.0)),
-        LwVertex::new(Vector2::new(4.0, 0.0)),
+        LwVertex::new(Vector2::new(3.0, 0.0)),
+        LwVertex::new(Vector2::new(8.0, 0.0)),
     ];
     let mut continuous = restarted.clone();
     continuous.plinegen = true;
-    doc.add_entity(EntityType::LwPolyline(restarted)).unwrap();
-    doc.add_entity(EntityType::LwPolyline(continuous)).unwrap();
+    let restarted = doc.add_entity(EntityType::LwPolyline(restarted)).unwrap();
+    let continuous = doc.add_entity(EntityType::LwPolyline(continuous)).unwrap();
 
     let scene = compile(&doc, &CompileOptions::default());
-    let dedicated: Vec<_> = scene
-        .strokes
-        .iter()
-        .filter(|stroke| stroke.path == DrawPath::Dedicated && !stroke.dot)
-        .collect();
-    // Each 2-unit segment, fitted on its own, contributes one dash. The
-    // generated polyline covers length 4 with the same pattern and also
-    // contributes two dashes. Four dashes in total, against two per segment
-    // when generation is off (two segments, one dash each, plus two more).
-    assert_eq!(dedicated.len(), 4);
+    let along = [
+        Vector3::new(0.0, 0.0, 0.0),
+        Vector3::new(3.0, 0.0, 0.0),
+        Vector3::new(8.0, 0.0, 0.0),
+    ];
+    // Generation off: the segments of 3 and 5 are fitted each on its own, so
+    // a dash ends at the vertex and the next segment starts with one.
+    assert_same_spans(
+        &cut_spans(&scene, restarted, &along),
+        &[(0.0, 1.0), (2.0, 4.0), (5.0, 6.0), (7.0, 8.0)],
+    );
+    // Generation on: one pattern over the length of 8, which passes the
+    // vertex in a gap.
+    assert_same_spans(
+        &cut_spans(&scene, continuous, &along),
+        &[(0.0, 0.5), (1.5, 2.5), (3.5, 4.5), (5.5, 6.5), (7.5, 8.0)],
+    );
     assert!(scene.fallbacks.is_empty());
 }
 
@@ -1269,7 +1294,9 @@ fn shp_text_accepts_an_in_memory_font_file() {
     let mut options = CompileOptions::default();
     options.font_files.push((
         "mini.shp".to_string(),
-        b"*0,4,TEST\n6,2,0,0\n*65,12,A\n1,8,(4,6),8,(4,-6),2,8,(2,0),0\n".to_vec(),
+        b"*0,4,TEST\n6,2,0,0\n*65,12,A\n1,8,(4,6),8,(4,-6),2,8,(2,0),0\n"
+            .to_vec()
+            .into(),
     ));
     let scene = compile(&doc, &options);
     assert!(scene.fallbacks.is_empty());
@@ -1597,6 +1624,7 @@ fn text_without_codes_reaches_the_glyphs_unchanged() {
             upside_down: false,
             lines: &[],
         },
+        false,
     );
     assert_same_strokes(value, &text_strokes(value), &expected);
 }
@@ -1662,7 +1690,8 @@ fn truetype_text_run_carries_the_decoded_string() {
 #[test]
 fn truetype_text_underline_is_a_stroke_under_the_span() {
     // The glyphs stay a TrueType run; the underline is a scene stroke beside
-    // it, measured with the font's advances as the atlas places the glyphs.
+    // it, measured with the font's advances as the atlas places the glyphs:
+    // the em of a run is its height over the font's cap ratio.
     let value = "%%uAB%%u";
     let mut doc = doc();
     let options = ttf_standard(&mut doc, super::LinetypeMode::Cut);
@@ -1682,9 +1711,10 @@ fn truetype_text_underline_is_a_stroke_under_the_span() {
         fontdue::FontSettings::default(),
     )
     .unwrap();
+    let em = CODE_TEXT_HEIGHT / super::ttf_metrics::cap_ratio(&font);
     let end: f64 = "AB"
         .chars()
-        .map(|ch| font.metrics(ch, 1.0).advance_width as f64 * CODE_TEXT_HEIGHT)
+        .map(|ch| font.metrics(ch, 1.0).advance_width as f64 * em)
         .sum();
     assert_line(value, &scene.strokes[0].points, 0.0, end, UNDERLINE_BAND);
     assert_eq!(scene.glyphs.len(), 1);
@@ -2159,6 +2189,52 @@ fn layout_draws_paper_geometry_and_a_scaled_viewport() {
     assert!(scene.strokes.iter().any(|stroke| stroke.points.len() == 5));
 }
 
+/// AutoCAD hides only the border of a viewport whose layer is off or frozen
+/// (the usual way to keep viewport frames off a sheet): the model it shows stays.
+#[test]
+fn viewport_on_a_hidden_layer_keeps_its_model_view_and_loses_its_border() {
+    for frozen in [false, true] {
+        let mut doc = doc();
+        doc.add_entity(EntityType::Line(Line::from_coords(
+            0.0, 0.0, 0.0, 4.0, 0.0, 0.0,
+        )))
+        .unwrap();
+        add_layer(&mut doc, "Frames", Color::RED);
+        let flags = &mut doc.layers.get_mut("Frames").unwrap().flags;
+        flags.frozen = frozen;
+        flags.off = !frozen;
+        let mut viewport = model_window(Vector3::ZERO, 30.0, 20.0, 10.0);
+        viewport.common.layer = "Frames".to_string();
+        doc.add_entity_to_layout(EntityType::Viewport(Box::new(viewport)), "Layout1")
+            .unwrap();
+
+        let scene = compile(&doc, &layout("Layout1"));
+        let window = two_point_strokes(&scene);
+        assert_eq!(window.len(), 1, "frozen {frozen}: the model line shows");
+        assert!((window[0].points[1].x - window[0].points[0].x - 8.0).abs() < 1e-6);
+        assert!(
+            scene.strokes.iter().all(|stroke| stroke.points.len() != 5),
+            "frozen {frozen}: the border is hidden"
+        );
+        assert!(
+            scene.skipped.is_empty(),
+            "frozen {frozen}: {:?}",
+            scene.skipped
+        );
+
+        // A caller that asks for hidden layers gets the border as well.
+        let shown = compile(
+            &doc,
+            &CompileOptions {
+                include_hidden_layers: true,
+                ..layout("Layout1")
+            },
+        );
+        assert_eq!(two_point_strokes(&shown).len(), 1);
+        assert!(shown.strokes.iter().any(|stroke| stroke.points.len() == 5));
+    }
+}
+
 #[test]
 fn viewport_twist_rotates_model_geometry_counterclockwise() {
     let mut doc = doc();
@@ -2332,11 +2408,14 @@ fn psltscale_keeps_paper_dash_lengths() {
                 && stroke.points[1].x > stroke.points[0].x
         })
         .collect();
-    assert_eq!(dashes.len(), 4);
-    for dash in dashes {
-        let length = dash.points[1].x - dash.points[0].x;
-        assert!((length - 1.0).abs() < 1e-5, "paper dash was {length}");
-    }
+    // The line is 8 long on paper and the pattern (dash 1, gap 1) is sized
+    // there: four repeats cover it exactly, so the three dashes inside are
+    // whole and each end keeps half a dash.
+    let lengths: Vec<f64> = dashes
+        .iter()
+        .map(|dash| dash.points[1].x - dash.points[0].x)
+        .collect();
+    assert_lengths(&lengths, &[0.5, 1.0, 1.0, 1.0, 0.5], 1e-5, "paper dashes");
 }
 
 #[test]
@@ -2360,17 +2439,16 @@ fn psltscale_off_scales_dashes_with_the_viewport() {
             !stroke.dot
                 && stroke.points.len() == 2
                 && stroke.points.iter().all(|point| point.y.abs() < 1e-6)
-                && (stroke.points[1].x - stroke.points[0].x).abs() > 1.5
+                && stroke.points[1].x > stroke.points[0].x
         })
         .collect();
-    assert_eq!(dashes.len(), 2);
-    for dash in dashes {
-        let length = (dash.points[1].x - dash.points[0].x).abs();
-        assert!(
-            (length - 2.0).abs() < 1e-5,
-            "model dash was {length} paper units"
-        );
-    }
+    // The pattern is sized in the model: half a dash, a dash and half a dash
+    // on the line of 4, each twice as long on paper.
+    let lengths: Vec<f64> = dashes
+        .iter()
+        .map(|dash| dash.points[1].x - dash.points[0].x)
+        .collect();
+    assert_lengths(&lengths, &[1.0, 2.0, 1.0], 1e-5, "model dashes on paper");
 }
 
 #[test]
@@ -3880,6 +3958,9 @@ trailer << /Root 1 0 R >>\n",
     let mut underlay = crate::entities::Underlay::pdf();
     underlay.definition_handle = handle;
     underlay.insertion_point = Vector3::new(5.0, 6.0, 0.0);
+    // 72 points of a page are one unit at scale 1.
+    underlay.x_scale = 72.0;
+    underlay.y_scale = 72.0;
     doc.add_entity(EntityType::Underlay(underlay)).unwrap();
     let mut options = CompileOptions::default();
     options.resource_dirs.push(dir.clone());
@@ -4852,11 +4933,19 @@ fn cut_spans(scene: &super::Scene, handle: Handle, points: &[Vector3]) -> Vec<(f
 }
 
 fn assert_same_spans(pattern: &[(f64, f64)], cut: &[(f64, f64)]) {
-    assert_eq!(pattern.len(), cut.len(), "pattern {pattern:?}\ncut {cut:?}");
-    for (index, (left, right)) in pattern.iter().zip(cut).enumerate() {
+    assert_spans_near(pattern, cut, 1e-9);
+}
+
+fn assert_spans_near(actual: &[(f64, f64)], expected: &[(f64, f64)], tolerance: f64) {
+    assert_eq!(
+        actual.len(),
+        expected.len(),
+        "runs {actual:?}\nexpected {expected:?}"
+    );
+    for (index, (left, right)) in actual.iter().zip(expected).enumerate() {
         assert!(
-            (left.0 - right.0).abs() < 1e-9 && (left.1 - right.1).abs() < 1e-9,
-            "run {index}: pattern {left:?}, cut {right:?}"
+            (left.0 - right.0).abs() < tolerance && (left.1 - right.1).abs() < tolerance,
+            "run {index}: {left:?}, expected {right:?}\nruns {actual:?}"
         );
     }
 }
@@ -4879,9 +4968,11 @@ fn pattern_mode_keeps_a_dashed_line_whole() {
         assert!(!stroke.dot);
         let pattern = stroke.pattern.as_deref().expect("pattern");
         assert_eq!(pattern.pattern, 0);
-        assert_eq!(pattern.phase, 0.0);
-        // 40 / 0.75 rounds to 53 repeats.
-        assert!((pattern.stretch - 40.0 / (53.0 * 0.75)).abs() < 1e-12);
+        // The pattern keeps its lengths. 53 repeats of 0.75 fit in 40 and
+        // leave 0.25: an eighth at each end, where the first dash of 0.5
+        // stands with its middle. It starts 0.125 before the line.
+        assert!((pattern.stretch - 1.0).abs() < 1e-12);
+        assert!((pattern.phase - 0.125).abs() < 1e-12);
     }
     let cut = compile(&doc, &CompileOptions::default());
     assert!(cut.strokes.len() > 2);
@@ -4906,8 +4997,19 @@ fn linetypes_off_draws_no_pattern_in_pattern_mode() {
     assert!(scene.patterns.is_empty());
 }
 
+/// `(start, end)` of each run, a dot as an empty span.
+fn run_spans(runs: Vec<super::Run>) -> Vec<(f64, f64)> {
+    runs.into_iter()
+        .map(|run| match run {
+            super::Run::Dash { start, end } => (start, end),
+            super::Run::Dot { at } => (at, at),
+        })
+        .collect()
+}
+
+/// A closed curve: whole repeats, stretched to go round it.
 #[test]
-fn pattern_runs_reproduce_fit_runs() {
+fn pattern_runs_reproduce_fit_runs_on_a_closed_curve() {
     let cases: [(f64, &[f64]); 5] = [
         (41.3, &[0.5, -0.25, 0.0, -0.25]),
         (10.0, &[0.0, -1.0]),
@@ -4916,22 +5018,73 @@ fn pattern_runs_reproduce_fit_runs() {
         (3.0, &[2.0, -0.5, 0.0, -0.5, 1.0, -1.0]),
     ];
     for (length, elements) in cases {
-        let period: f64 = elements.iter().map(|element| element.abs()).sum();
-        let repeats = super::dash::pattern_repeats(length, period).unwrap();
-        let stretch = length / (repeats * period);
-        let spans = |runs: Vec<super::Run>| -> Vec<(f64, f64)> {
-            runs.into_iter()
-                .map(|run| match run {
-                    super::Run::Dash { start, end } => (start, end),
-                    super::Run::Dot { at } => (at, at),
-                })
-                .collect()
+        let super::dash::Fit::Closed { stretch, repeats } =
+            super::dash::fit(length, elements, true)
+        else {
+            panic!("{length} {elements:?} is not fitted");
         };
+        let period: f64 = elements.iter().map(|element| element.abs()).sum();
+        assert!((stretch * repeats as f64 * period - length).abs() < 1e-9);
         assert_same_spans(
-            &spans(super::pattern_runs(length, elements, stretch, 0.0)),
-            &spans(super::dash::fit_runs(length, elements)),
+            &run_spans(super::pattern_runs(length, elements, stretch, 0.0)),
+            &run_spans(super::dash::fit_runs(length, elements, true)),
         );
     }
+}
+
+/// An open curve (AutoCAD's alignment A): the pattern keeps its lengths, as
+/// many repeats as fit are centred, both ends stand in a dash of at least
+/// half the first one, lengthened where the leftover asks for it, and a curve
+/// shorter than a repeat is continuous.
+#[test]
+fn an_open_curve_starts_and_ends_with_a_dash() {
+    let spans =
+        |length: f64, elements: &[f64]| run_spans(super::dash::fit_runs(length, elements, false));
+    // Dash 1, gap 1 on 4: one repeat fits twice; the leftover is nothing, so
+    // each end keeps half a dash.
+    assert_same_spans(
+        &spans(4.0, &[1.0, -1.0]),
+        &[(0.0, 0.5), (1.5, 2.5), (3.5, 4.0)],
+    );
+    // On 5 the leftover of 1 lengthens both end dashes by a half.
+    assert_same_spans(
+        &spans(5.0, &[1.0, -1.0]),
+        &[(0.0, 1.0), (2.0, 3.0), (4.0, 5.0)],
+    );
+    // On 5.8 the end dashes are 1.4 long: longer than the pattern's own.
+    assert_same_spans(
+        &spans(5.8, &[1.0, -1.0]),
+        &[(0.0, 1.4), (2.4, 3.4), (4.4, 5.8)],
+    );
+    // Shorter than one repeat: continuous.
+    assert_same_spans(&spans(1.9, &[1.0, -1.0]), &[(0.0, 1.9)]);
+    // Dots: a short dash at each end, as AutoCAD draws a dotted line.
+    assert_same_spans(
+        &spans(2.5, &[0.0, -1.0]),
+        &[
+            (0.0, 0.25),
+            (0.25, 0.25),
+            (1.25, 1.25),
+            (2.25, 2.25),
+            (2.25, 2.5),
+        ],
+    );
+    // An exact fit of dots puts one on each end.
+    assert_same_spans(
+        &spans(2.0, &[0.0, -1.0]),
+        &[(0.0, 0.0), (1.0, 1.0), (2.0, 2.0)],
+    );
+    // Dash, gap, dot, gap: the dash-dot of a centre line.
+    assert_same_spans(
+        &spans(4.0, &[1.0, -0.25, 0.0, -0.25]),
+        &[
+            (0.0, 1.0),
+            (1.25, 1.25),
+            (1.5, 2.5),
+            (2.75, 2.75),
+            (3.0, 4.0),
+        ],
+    );
 }
 
 #[test]
@@ -4959,6 +5112,9 @@ fn closed_polyline_pattern_phase_is_continuous() {
     add_dash_dot(&mut doc);
     let mut poly = LwPolyline::new();
     poly.is_closed = true;
+    // Linetype generation on: the pattern runs round the whole loop. Without
+    // it each side is fitted, and emitted, on its own.
+    poly.plinegen = true;
     poly.vertices = [(0.0, 0.0), (10.3, 0.0), (10.3, 6.1), (0.0, 6.1)]
         .into_iter()
         .map(|(x, y)| LwVertex::new(Vector2::new(x, y)))
@@ -4969,6 +5125,10 @@ fn closed_polyline_pattern_phase_is_continuous() {
     let scene = compile(&doc, &pattern_mode());
     assert_eq!(scene.strokes.len(), 1);
     let stroke = &scene.strokes[0];
+    // A loop has no ends: 33 repeats of 1 are stretched to its 32.8.
+    let pattern = stroke.pattern.as_deref().expect("a patterned stroke");
+    assert!((pattern.stretch - 32.8 / 33.0).abs() < 1e-12);
+    assert!(pattern.phase.abs() < 1e-12);
     assert_eq!(
         stroke.points.first(),
         stroke.points.last(),
@@ -5043,7 +5203,9 @@ fn complex_linetype_is_still_cut_in_pattern_mode() {
         .iter()
         .filter(|stroke| stroke.source.handle == handle && stroke.points.iter().all(|p| p.y == 0.0))
         .count();
-    assert_eq!(dashes, 3, "the dashes are still cut");
+    // Three repeats of 8 cover the 24: half a dash at each end and two whole
+    // ones between.
+    assert_eq!(dashes, 4, "the dashes are still cut");
     assert_eq!(scene.strokes, cut.strokes);
     assert!(scene.patterns.is_empty());
 }
@@ -5059,38 +5221,65 @@ fn stroke_point(stroke: &super::Stroke, distance: f64) -> Vector3 {
     }
 }
 
-/// End points of the runs of every patterned stroke of `handle`, against the
-/// end points of its `Cut` strokes, in either order (a clip may turn a piece
-/// of curve around), to `tolerance`.
+/// End points of the runs of every stroke of `handle` in `Pattern` mode (the
+/// runs of a patterned stroke, a solid stroke or a dot as it is), against
+/// the end points of its `Cut` strokes, in either order (a clip may turn a
+/// piece of curve around), to `tolerance`. On both sides a run that starts
+/// where the one before it ended continues it: a lengthened end dash and the
+/// dash it touches, or a dash cut at a vertex or at a clip boundary.
 fn assert_same_end_points(
     pattern: &super::Scene,
     cut: &super::Scene,
     handle: Handle,
     tolerance: f64,
 ) {
-    let mut expected = Vec::new();
+    let near = |a: Vector3, b: Vector3| (a - b).length() < tolerance;
+    let joined = |runs: Vec<(Vector3, Vector3, bool)>| -> Vec<(Vector3, Vector3)> {
+        let mut out: Vec<(Vector3, Vector3, bool)> = Vec::new();
+        for run in runs {
+            match out.last_mut() {
+                Some(last) if !run.2 && !last.2 && near(last.1, run.0) => last.1 = run.1,
+                _ => out.push(run),
+            }
+        }
+        out.into_iter()
+            .map(|(start, end, _)| (start, end))
+            .collect()
+    };
+    let whole =
+        |stroke: &super::Stroke| (stroke.points[0], *stroke.points.last().unwrap(), stroke.dot);
+    let mut runs = Vec::new();
     for stroke in pattern
         .strokes
         .iter()
         .filter(|stroke| stroke.source.handle == handle)
     {
+        if stroke.pattern.is_none() {
+            runs.push(whole(stroke));
+            continue;
+        }
         for (start, end) in pattern_spans(pattern, stroke) {
-            expected.push((stroke_point(stroke, start), stroke_point(stroke, end)));
+            runs.push((
+                stroke_point(stroke, start),
+                stroke_point(stroke, end),
+                start == end,
+            ));
         }
     }
-    let actual: Vec<(Vector3, Vector3)> = cut
-        .strokes
-        .iter()
-        .filter(|stroke| stroke.source.handle == handle)
-        .map(|stroke| (stroke.points[0], *stroke.points.last().unwrap()))
-        .collect();
+    let expected = joined(runs);
+    let actual = joined(
+        cut.strokes
+            .iter()
+            .filter(|stroke| stroke.source.handle == handle)
+            .map(whole)
+            .collect(),
+    );
     assert!(!expected.is_empty());
     assert_eq!(
         expected.len(),
         actual.len(),
         "pattern {expected:?}\ncut {actual:?}"
     );
-    let near = |a: Vector3, b: Vector3| (a - b).length() < tolerance;
     for (start, end) in &expected {
         assert!(
             actual
@@ -5249,13 +5438,44 @@ fn curve_pattern_matches_cut() {
             .iter()
             .filter(|stroke| stroke.source.handle == handle)
             .collect();
-        assert_eq!(strokes.len(), 1);
-        assert!(!strokes[0].curves.is_empty(), "analytic curves kept");
+        // One stroke carries the pattern; where the end dashes are lengthened
+        // a solid stroke stands before and after it.
+        let patterned = strokes
+            .iter()
+            .filter(|stroke| stroke.pattern.is_some())
+            .count();
+        assert_eq!(patterned, 1);
+        assert!(
+            strokes.len() == 1 || strokes.len() == 3,
+            "{}",
+            strokes.len()
+        );
+        assert!(
+            strokes.iter().all(|stroke| !stroke.curves.is_empty()),
+            "analytic curves kept"
+        );
         assert!(cut
             .strokes
             .iter()
             .any(|stroke| stroke.source.handle == handle && stroke.dot));
-        assert_same_end_points(&scene, &cut, handle, 1e-9);
+        // A point at an arc length along a curve is found by a 24-step
+        // bisection of its parameter. The patterned stroke is a piece cut out
+        // of the curve (one bisection for its start, one for the run in it),
+        // a `Cut` dash is cut from the whole curve (a third): each is good to
+        // 2^-25 of the 30.66, so they agree to 3e-6.
+        assert_same_end_points(&scene, &cut, handle, 3e-6);
+    }
+    // The arc is 30.66 long: 30 repeats of 1 leave 0.33 at each end, 0.08
+    // more than half of the first dash of 0.5 takes.
+    let arc_strokes: Vec<_> = scene
+        .strokes
+        .iter()
+        .filter(|stroke| stroke.source.handle == arc)
+        .collect();
+    assert_eq!(arc_strokes.len(), 3);
+    for end in [arc_strokes[0], arc_strokes[2]] {
+        assert!(end.pattern.is_none());
+        assert!((super::curves::path_length(&end.curves) - 0.08).abs() < 1e-6);
     }
 }
 
@@ -5323,6 +5543,875 @@ fn pattern_mode_strokes_and_clipped_pieces_keep_their_source_order() {
     assert!(ranks(dashed_line)[0] > ranks(dashed)[0]);
 }
 
+// How a pattern lies on a curve. An open curve (AutoCAD's alignment A) starts
+// and ends with a dash and keeps the pattern's lengths; a closed one carries
+// whole repeats, stretched to go round it; a polyline without linetype
+// generation is fitted segment by segment.
+
+/// `(start, end)` of each stroke of `handle` (a dot is an empty span), where
+/// `along` gives the arc length of a point of the curve.
+fn spans_by(
+    scene: &super::Scene,
+    handle: Handle,
+    along: impl Fn(Vector3) -> f64,
+) -> Vec<(f64, f64)> {
+    scene
+        .strokes
+        .iter()
+        .filter(|stroke| stroke.source.handle == handle)
+        .map(|stroke| {
+            (
+                along(stroke.points[0]),
+                along(*stroke.points.last().unwrap()),
+            )
+        })
+        .collect()
+}
+
+/// Arc length from the point at angle `from` to `point`, counter-clockwise
+/// round the circle of `radius` about `center`.
+fn round_circle(center: Vector3, radius: f64, from: f64, point: Vector3) -> f64 {
+    let turn = std::f64::consts::TAU;
+    let angle = ((point.y - center.y).atan2(point.x - center.x) - from).rem_euclid(turn);
+    // The start itself, a rounding error before it.
+    radius * if angle > turn - 1e-9 { 0.0 } else { angle }
+}
+
+fn dashed_line(doc: &mut CadDocument, linetype: &str, start: (f64, f64), length: f64) -> Handle {
+    let mut line = Line::from_coords(start.0, start.1, 0.0, start.0 + length, start.1, 0.0);
+    line.common.linetype = linetype.to_string();
+    doc.add_entity(EntityType::Line(line)).unwrap()
+}
+
+#[test]
+fn a_dashed_line_starts_and_ends_with_a_dash() {
+    let mut doc = doc();
+    add_dashed(&mut doc);
+    let cut_ends = dashed_line(&mut doc, "DASHED", (0.0, 0.0), 4.6);
+    let lengthened = dashed_line(&mut doc, "DASHED", (0.0, 1.0), 5.8);
+    let short = dashed_line(&mut doc, "DASHED", (0.0, 2.0), 1.9);
+    let scene = compile(&doc, &CompileOptions::default());
+    let spans = |handle: Handle| spans_by(&scene, handle, |point| point.x);
+    // Two repeats of dash 1, gap 1 leave 0.6: 0.3 at each end, where half of
+    // the first dash would take 0.5. The end dashes are cut to 0.8, the dash
+    // between keeps the pattern's length.
+    assert_same_spans(&spans(cut_ends), &[(0.0, 0.8), (1.8, 2.8), (3.8, 4.6)]);
+    // Two repeats leave 1.8: 0.9 at each end, 0.4 more than half a dash
+    // takes. The end dashes are lengthened to 1.4, each one stroke.
+    assert_same_spans(&spans(lengthened), &[(0.0, 1.4), (2.4, 3.4), (4.4, 5.8)]);
+    // Shorter than one repeat: one continuous stroke.
+    assert_same_spans(&spans(short), &[(0.0, 1.9)]);
+}
+
+#[test]
+fn open_curves_fit_their_pattern_by_arc_length() {
+    let turn = std::f64::consts::TAU;
+    let mut doc = doc();
+    add_dashed(&mut doc);
+    // Radius 2 over 2.3 radians: 4.6 long, like the line with cut end dashes.
+    let mut arc = Arc::from_center_radius_angles(Vector3::ZERO, 2.0, 0.0, 2.3);
+    arc.common.linetype = "DASHED".to_string();
+    let arc = doc.add_entity(EntityType::Arc(arc)).unwrap();
+    // One bulged segment: half a circle of radius 2 under its chord, 2 pi long.
+    let mut bulged = LwPolyline::new();
+    bulged.vertices = vec![
+        LwVertex::with_bulge(Vector2::new(10.0, 0.0), 1.0),
+        LwVertex::new(Vector2::new(14.0, 0.0)),
+    ];
+    bulged.common.linetype = "DASHED".to_string();
+    let bulged = doc.add_entity(EntityType::LwPolyline(bulged)).unwrap();
+    let mut spline = Spline::from_control_points(
+        3,
+        vec![
+            Vector3::new(0.0, 20.0, 0.0),
+            Vector3::new(4.0, 26.0, 0.0),
+            Vector3::new(9.0, 17.0, 0.0),
+            Vector3::new(13.0, 24.0, 0.0),
+            Vector3::new(18.0, 21.0, 0.0),
+        ],
+    );
+    spline.common.linetype = "DASHED".to_string();
+    let spline = doc.add_entity(EntityType::Spline(spline)).unwrap();
+
+    let scene = compile(&doc, &CompileOptions::default());
+    // A point at an arc length is found by bisection, to 2^-25 of the curve.
+    assert_spans_near(
+        &spans_by(&scene, arc, |point| {
+            round_circle(Vector3::ZERO, 2.0, 0.0, point)
+        }),
+        &[(0.0, 0.8), (1.8, 2.8), (3.8, 4.6)],
+        1e-6,
+    );
+    // Three repeats leave 2 pi - 6: half of it at each end, less than half a
+    // dash, so the first dash starts before the curve.
+    let origin = (turn - 6.0) / 2.0 - 0.5;
+    let center = Vector3::new(12.0, 0.0, 0.0);
+    assert_spans_near(
+        &spans_by(&scene, bulged, |point| {
+            round_circle(center, 2.0, std::f64::consts::PI, point)
+        }),
+        &[
+            (0.0, origin + 1.0),
+            (origin + 2.0, origin + 3.0),
+            (origin + 4.0, origin + 5.0),
+            (origin + 6.0, turn),
+        ],
+        1e-6,
+    );
+    // The spline, by the length of its dashes: as many repeats as fit, each
+    // dash between the ends as long as the pattern's, and the two end dashes
+    // alike, half a dash plus half of what the repeats leave. The length of a
+    // cubic is a 16-chord estimate, good to about 1e-3 of the curve.
+    let solid = compile(
+        &doc,
+        &CompileOptions {
+            linetypes: Some(false),
+            ..CompileOptions::default()
+        },
+    );
+    let whole: Vec<_> = solid
+        .strokes
+        .iter()
+        .filter(|stroke| stroke.source.handle == spline)
+        .collect();
+    assert_eq!(whole.len(), 1);
+    let length = super::curves::path_length(&whole[0].curves);
+    let repeats = (length / 2.0).floor();
+    let mut expected = vec![1.0; repeats as usize + 1];
+    let end = (length - repeats * 2.0) / 2.0 + 0.5;
+    expected[0] = end;
+    expected[repeats as usize] = end;
+    let dashes: Vec<f64> = scene
+        .strokes
+        .iter()
+        .filter(|stroke| stroke.source.handle == spline)
+        .map(|stroke| super::curves::path_length(&stroke.curves))
+        .collect();
+    assert_lengths(&dashes, &expected, 2e-3 * length, "spline dashes");
+}
+
+#[test]
+fn closed_curves_keep_whole_stretched_repeats() {
+    let mut doc = doc();
+    add_dashed(&mut doc);
+    let mut circle = Circle::from_center_radius(Vector3::ZERO, 1.6);
+    circle.common.linetype = "DASHED".to_string();
+    let circle = doc.add_entity(EntityType::Circle(circle)).unwrap();
+    let corners = [(10.0, 0.0), (12.6, 0.0), (12.6, 2.6), (10.0, 2.6)];
+    let mut square = LwPolyline::new();
+    square.is_closed = true;
+    square.plinegen = true;
+    square.vertices = corners
+        .into_iter()
+        .map(|(x, y)| LwVertex::new(Vector2::new(x, y)))
+        .collect();
+    square.common.linetype = "DASHED".to_string();
+    let square = doc.add_entity(EntityType::LwPolyline(square)).unwrap();
+
+    let scene = compile(&doc, &CompileOptions::default());
+    // 3.2 pi is 10.05: five repeats of 2, each stretched by a half percent.
+    let stretch = 3.2 * std::f64::consts::PI / 10.0;
+    let expected: Vec<(f64, f64)> = (0..5)
+        .map(|repeat| {
+            let start = f64::from(repeat) * 2.0 * stretch;
+            (start, start + stretch)
+        })
+        .collect();
+    assert_spans_near(
+        &spans_by(&scene, circle, |point| {
+            round_circle(Vector3::ZERO, 1.6, 0.0, point)
+        }),
+        &expected,
+        1e-6,
+    );
+    // The square of 10.4 with linetype generation: five repeats of 2.08,
+    // from its first vertex. The second dash turns the first corner.
+    let ring: Vec<Vector3> = corners
+        .into_iter()
+        .chain([corners[0]])
+        .map(|(x, y)| Vector3::new(x, y, 0.0))
+        .collect();
+    let expected: Vec<(f64, f64)> = (0..5)
+        .map(|repeat| {
+            let start = f64::from(repeat) * 2.08;
+            (start, start + 1.04)
+        })
+        .collect();
+    assert_same_spans(&cut_spans(&scene, square, &ring), &expected);
+}
+
+/// The polyline of segments 4.6, 1.5 and 5.8 long of the PLINEGEN tests.
+const THREE_SEGMENTS: [(f64, f64); 4] = [(0.0, 0.0), (4.6, 0.0), (4.6, 1.5), (10.4, 1.5)];
+
+/// Runs along [`THREE_SEGMENTS`] without linetype generation: the first
+/// segment has its end dashes cut, the second is shorter than a repeat and
+/// continuous, the third has its end dashes lengthened. Runs that meet at a
+/// vertex are one here.
+const SEGMENT_BY_SEGMENT: [(f64, f64); 5] =
+    [(0.0, 0.8), (1.8, 2.8), (3.8, 7.5), (8.5, 9.5), (10.5, 11.9)];
+
+/// Runs along [`THREE_SEGMENTS`] with linetype generation: five repeats on
+/// the 11.9 leave 0.95 at each end, 0.45 more than half a dash takes.
+const THROUGH_THE_VERTICES: [(f64, f64); 6] = [
+    (0.0, 1.45),
+    (2.45, 3.45),
+    (4.45, 5.45),
+    (6.45, 7.45),
+    (8.45, 9.45),
+    (10.45, 11.9),
+];
+
+fn three_segments() -> Vec<Vector3> {
+    THREE_SEGMENTS
+        .into_iter()
+        .map(|(x, y)| Vector3::new(x, y, 0.0))
+        .collect()
+}
+
+#[test]
+fn lwpolyline_without_linetype_generation_is_fitted_segment_by_segment() {
+    let mut doc = doc();
+    add_dashed(&mut doc);
+    let mut restarted = LwPolyline::new();
+    restarted.vertices = THREE_SEGMENTS
+        .into_iter()
+        .map(|(x, y)| LwVertex::new(Vector2::new(x, y)))
+        .collect();
+    restarted.common.linetype = "DASHED".to_string();
+    let mut generated = restarted.clone();
+    generated.plinegen = true;
+    let restarted = doc.add_entity(EntityType::LwPolyline(restarted)).unwrap();
+    let generated = doc.add_entity(EntityType::LwPolyline(generated)).unwrap();
+
+    let scene = compile(&doc, &CompileOptions::default());
+    let along = three_segments();
+    assert_same_spans(&cut_spans(&scene, restarted, &along), &SEGMENT_BY_SEGMENT);
+    assert_same_spans(&cut_spans(&scene, generated, &along), &THROUGH_THE_VERTICES);
+    // Three dashes on each long segment and the short one whole.
+    let strokes = |handle: Handle| {
+        scene
+            .strokes
+            .iter()
+            .filter(|stroke| stroke.source.handle == handle)
+            .count()
+    };
+    assert_eq!(strokes(restarted), 7);
+}
+
+#[test]
+fn polyline2d_follows_its_linetype_generation_flag() {
+    let mut doc = doc();
+    add_dashed(&mut doc);
+    let mut restarted = Polyline2D::new();
+    restarted.vertices = three_segments().into_iter().map(Vertex2D::new).collect();
+    restarted.common.linetype = "DASHED".to_string();
+    let mut generated = restarted.clone();
+    generated.flags = crate::entities::PolylineFlags::LINETYPE_CONTINUOUS;
+    let restarted = doc.add_entity(EntityType::Polyline2D(restarted)).unwrap();
+    let generated = doc.add_entity(EntityType::Polyline2D(generated)).unwrap();
+
+    let scene = compile(&doc, &CompileOptions::default());
+    let along = three_segments();
+    assert_same_spans(&cut_spans(&scene, restarted, &along), &SEGMENT_BY_SEGMENT);
+    assert_same_spans(&cut_spans(&scene, generated, &along), &THROUGH_THE_VERTICES);
+}
+
+#[test]
+fn polyline3d_follows_its_linetype_generation_flag() {
+    let mut doc = doc();
+    add_dashed(&mut doc);
+    let mut restarted = Polyline3D::new();
+    for point in three_segments() {
+        restarted.add_vertex(point);
+    }
+    restarted.common.linetype = "DASHED".to_string();
+    let mut generated = restarted.clone();
+    generated.flags.linetype_continuous = true;
+    let restarted = doc.add_entity(EntityType::Polyline3D(restarted)).unwrap();
+    let generated = doc.add_entity(EntityType::Polyline3D(generated)).unwrap();
+
+    let scene = compile(&doc, &CompileOptions::default());
+    let along = three_segments();
+    assert_same_spans(&cut_spans(&scene, restarted, &along), &SEGMENT_BY_SEGMENT);
+    assert_same_spans(&cut_spans(&scene, generated, &along), &THROUGH_THE_VERTICES);
+}
+
+#[test]
+fn bulged_polyline_follows_its_linetype_generation_flag() {
+    let turn = std::f64::consts::TAU;
+    let mut doc = doc();
+    add_dashed(&mut doc);
+    // Half a circle of radius 2 under its chord (2 pi long), then 4.6 up.
+    let mut restarted = LwPolyline::new();
+    restarted.vertices = vec![
+        LwVertex::with_bulge(Vector2::new(0.0, 0.0), 1.0),
+        LwVertex::new(Vector2::new(4.0, 0.0)),
+        LwVertex::new(Vector2::new(4.0, 4.6)),
+    ];
+    restarted.common.linetype = "DASHED".to_string();
+    let mut generated = restarted.clone();
+    generated.plinegen = true;
+    let restarted = doc.add_entity(EntityType::LwPolyline(restarted)).unwrap();
+    let generated = doc.add_entity(EntityType::LwPolyline(generated)).unwrap();
+
+    let scene = compile(&doc, &CompileOptions::default());
+    let center = Vector3::new(2.0, 0.0, 0.0);
+    let along = |point: Vector3| {
+        if point.y > 1e-9 {
+            turn + point.y
+        } else {
+            round_circle(center, 2.0, std::f64::consts::PI, point)
+        }
+    };
+    // The arc as a curve of its own: three repeats, the end dashes cut. Then
+    // the line, as the line of 4.6.
+    let origin = (turn - 6.0) / 2.0 - 0.5;
+    assert_spans_near(
+        &spans_by(&scene, restarted, along),
+        &[
+            (0.0, origin + 1.0),
+            (origin + 2.0, origin + 3.0),
+            (origin + 4.0, origin + 5.0),
+            (origin + 6.0, turn),
+            (turn, turn + 0.8),
+            (turn + 1.8, turn + 2.8),
+            (turn + 3.8, turn + 4.6),
+        ],
+        1e-6,
+    );
+    // One pattern over both: five repeats on the 10.88, and the fourth dash
+    // passes the vertex.
+    let origin = (turn + 4.6 - 10.0) / 2.0 - 0.5;
+    let mut expected: Vec<(f64, f64)> = (0..6)
+        .map(|repeat| {
+            let start = origin + f64::from(repeat) * 2.0;
+            (start, start + 1.0)
+        })
+        .collect();
+    expected[0].0 = 0.0;
+    expected[5].1 = turn + 4.6;
+    assert_spans_near(&spans_by(&scene, generated, along), &expected, 1e-6);
+}
+
+#[test]
+fn closed_polyline_without_linetype_generation_is_fitted_side_by_side() {
+    let mut doc = doc();
+    add_dashed(&mut doc);
+    let corners = [(0.0, 0.0), (4.6, 0.0), (4.6, 1.5), (0.0, 1.5)];
+    let mut poly = LwPolyline::new();
+    poly.is_closed = true;
+    poly.vertices = corners
+        .into_iter()
+        .map(|(x, y)| LwVertex::new(Vector2::new(x, y)))
+        .collect();
+    poly.common.linetype = "DASHED".to_string();
+    let poly = doc.add_entity(EntityType::LwPolyline(poly)).unwrap();
+
+    let scene = compile(&doc, &CompileOptions::default());
+    let ring: Vec<Vector3> = corners
+        .into_iter()
+        .chain([corners[0]])
+        .map(|(x, y)| Vector3::new(x, y, 0.0))
+        .collect();
+    // The long sides as the line of 4.6, the closing side included; the
+    // short sides continuous. Runs that meet at a corner are one here.
+    assert_same_spans(
+        &cut_spans(&scene, poly, &ring),
+        &[(0.0, 0.8), (1.8, 2.8), (3.8, 6.9), (7.9, 8.9), (9.9, 12.2)],
+    );
+}
+
+/// A polyline of many segments shorter than a repeat is drawn continuous
+/// without linetype generation: as one stroke, not one for each segment.
+#[test]
+fn short_segments_without_linetype_generation_stay_one_stroke() {
+    let mut doc = doc();
+    add_dashed(&mut doc);
+    let mut poly = LwPolyline::new();
+    // Forty segments of 0.51 in a zigzag, then one of 4.6.
+    poly.vertices = (0..=40)
+        .map(|index| (f64::from(index) * 0.5, f64::from(index % 2) * 0.1))
+        .chain([(24.6, 0.0)])
+        .map(|(x, y)| LwVertex::new(Vector2::new(x, y)))
+        .collect();
+    poly.common.linetype = "DASHED".to_string();
+    let poly = doc.add_entity(EntityType::LwPolyline(poly)).unwrap();
+    for (options, dashes) in [(CompileOptions::default(), 3), (pattern_mode(), 1)] {
+        let scene = compile(&doc, &options);
+        let strokes: Vec<_> = scene
+            .strokes
+            .iter()
+            .filter(|stroke| stroke.source.handle == poly)
+            .collect();
+        assert_eq!(strokes.len(), 1 + dashes);
+        assert_eq!(strokes[0].points.len(), 41, "the zigzag is one stroke");
+        assert!(strokes[0].pattern.is_none());
+        assert_eq!(strokes[1].pattern.is_some(), dashes == 1);
+    }
+}
+
+/// A stroke as `Pattern` mode emits it: the stretch and phase of its pattern
+/// (`None` for a solid stroke or a dot), whether it is a dot, and the x of its
+/// ends.
+type PatternStroke = (Option<(f64, f64)>, bool, f64, f64);
+
+fn pattern_strokes(scene: &super::Scene, handle: Handle) -> Vec<PatternStroke> {
+    scene
+        .strokes
+        .iter()
+        .filter(|stroke| stroke.source.handle == handle)
+        .map(|stroke| {
+            (
+                stroke
+                    .pattern
+                    .as_deref()
+                    .map(|pattern| (pattern.stretch, pattern.phase)),
+                stroke.dot,
+                stroke.points[0].x,
+                stroke.points.last().unwrap().x,
+            )
+        })
+        .collect()
+}
+
+fn assert_pattern_strokes(actual: &[PatternStroke], expected: &[PatternStroke]) {
+    assert_eq!(actual.len(), expected.len(), "{actual:?}");
+    for (left, right) in actual.iter().zip(expected) {
+        let same = match (left.0, right.0) {
+            (Some(a), Some(b)) => (a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9,
+            (None, None) => true,
+            _ => false,
+        };
+        assert!(
+            same && left.1 == right.1
+                && (left.2 - right.2).abs() < 1e-9
+                && (left.3 - right.3).abs() < 1e-9,
+            "{left:?}, expected {right:?}\n{actual:?}"
+        );
+    }
+}
+
+#[test]
+fn pattern_mode_emits_lengthened_end_dashes_as_solid_strokes() {
+    let mut doc = doc();
+    add_dashed(&mut doc);
+    add_linetype(
+        &mut doc,
+        "DOTS",
+        vec![LineTypeElement::dot(), LineTypeElement::space(1.0)],
+    );
+    let cut_ends = dashed_line(&mut doc, "DASHED", (0.0, 0.0), 4.6);
+    let lengthened = dashed_line(&mut doc, "DASHED", (0.0, 1.0), 5.8);
+    let dotted = dashed_line(&mut doc, "DOTS", (0.0, 2.0), 2.5);
+    let dots_fit = dashed_line(&mut doc, "DOTS", (0.0, 3.0), 2.0);
+    // 5.8 long, like the line with lengthened end dashes.
+    let mut arc = Arc::from_center_radius_angles(Vector3::new(0.0, 10.0, 0.0), 2.0, 0.0, 2.9);
+    arc.common.linetype = "DASHED".to_string();
+    let arc = doc.add_entity(EntityType::Arc(arc)).unwrap();
+    let mut circle = Circle::from_center_radius(Vector3::new(10.0, 10.0, 0.0), 1.6);
+    circle.common.linetype = "DASHED".to_string();
+    let circle = doc.add_entity(EntityType::Circle(circle)).unwrap();
+
+    let scene = compile(&doc, &pattern_mode());
+    let cut = compile(&doc, &CompileOptions::default());
+    assert_eq!(scene.dash_vertices, 0);
+    let pattern = |stretch: f64, phase: f64| Some((stretch, phase));
+    // The first dash starts 0.2 before the line: the pattern says it all.
+    assert_pattern_strokes(
+        &pattern_strokes(&scene, cut_ends),
+        &[(pattern(1.0, 0.2), false, 0.0, 4.6)],
+    );
+    // The pattern starts 0.4 into the line and ends, with a whole dash, 0.4
+    // before its end: both stretches are solid.
+    assert_pattern_strokes(
+        &pattern_strokes(&scene, lengthened),
+        &[
+            (None, false, 0.0, 0.4),
+            (pattern(1.0, 0.0), false, 0.4, 5.4),
+            (None, false, 5.4, 5.8),
+        ],
+    );
+    // Two repeats of the dots leave a quarter at each end, drawn as short
+    // dashes. The pattern gives the dots at 0.25 and 1.25, the one that
+    // ends it is a stroke of its own.
+    assert_pattern_strokes(
+        &pattern_strokes(&scene, dotted),
+        &[
+            (None, false, 0.0, 0.25),
+            (pattern(1.0, 0.0), false, 0.25, 2.25),
+            (None, true, 2.25, 2.25),
+            (None, false, 2.25, 2.5),
+        ],
+    );
+    assert_pattern_strokes(
+        &pattern_strokes(&scene, dots_fit),
+        &[(pattern(1.0, 0.0), false, 0.0, 2.0), (None, true, 2.0, 2.0)],
+    );
+    for handle in [cut_ends, lengthened, dotted, dots_fit] {
+        assert_same_end_points(&scene, &cut, handle, 1e-9);
+    }
+
+    let arcs: Vec<_> = scene
+        .strokes
+        .iter()
+        .filter(|stroke| stroke.source.handle == arc)
+        .collect();
+    assert_eq!(arcs.len(), 3);
+    assert!(arcs.iter().all(|stroke| !stroke.curves.is_empty()));
+    for (stroke, length) in arcs.iter().zip([0.4, 5.0, 0.4]) {
+        assert!((super::curves::path_length(&stroke.curves) - length).abs() < 1e-6);
+    }
+    assert!(arcs[0].pattern.is_none() && arcs[2].pattern.is_none());
+    let body = arcs[1].pattern.as_deref().expect("a patterned stroke");
+    assert!((body.stretch - 1.0).abs() < 1e-12 && body.phase.abs() < 1e-12);
+
+    let circles: Vec<_> = scene
+        .strokes
+        .iter()
+        .filter(|stroke| stroke.source.handle == circle)
+        .collect();
+    assert_eq!(circles.len(), 1, "a closed curve is one stroke");
+    let round = circles[0].pattern.as_deref().expect("a patterned stroke");
+    assert!((round.stretch - 3.2 * std::f64::consts::PI / 10.0).abs() < 1e-12);
+    assert!(round.phase.abs() < 1e-12);
+    // Pieces of a curve are found by bisection, to 2^-25 of its length.
+    for handle in [arc, circle] {
+        assert_same_end_points(&scene, &cut, handle, 2e-6);
+    }
+}
+
+/// A viewport that cuts a dashed line leaves the dashes where the whole line
+/// has them, in both modes: the solid strokes of the lengthened end dashes
+/// are clipped like the patterned one between them.
+#[test]
+fn viewport_clip_keeps_the_dashes_of_an_open_line() {
+    let mut doc = doc();
+    add_dashed(&mut doc);
+    add_linetype(
+        &mut doc,
+        "DOTS",
+        vec![LineTypeElement::dot(), LineTypeElement::space(1.0)],
+    );
+    // Each 5.8 long, dashes 1.4, 1, 1.4. The window shows x and y from -2 to
+    // 2, at 1:1. It cuts the first line in its first and last dash, past
+    // their lengthened part.
+    let inside_pattern = dashed_line(&mut doc, "DASHED", (-2.9, 0.0), 5.8);
+    // It cuts the second line in the lengthened part of the first dash.
+    let inside_head = dashed_line(&mut doc, "DASHED", (-2.2, 1.0), 5.8);
+    // Dots at 0.55, 1.55 and 2.55, short dashes of 0.25 before and after:
+    // the last dot and dash are outside.
+    let dots_cut = dashed_line(&mut doc, "DOTS", (0.3, -1.0), 2.5);
+    // Dots at -0.05, 0.95 and 1.95: the window cuts the last short dash.
+    let tail_cut = dashed_line(&mut doc, "DOTS", (-0.3, -1.5), 2.5);
+    doc.add_entity_to_layout(
+        EntityType::Viewport(Box::new(model_window(Vector3::ZERO, 4.0, 4.0, 4.0))),
+        "Layout1",
+    )
+    .unwrap();
+
+    let cut = compile(&doc, &layout("Layout1"));
+    let scene = compile(
+        &doc,
+        &CompileOptions {
+            linetype_mode: super::LinetypeMode::Pattern,
+            ..layout("Layout1")
+        },
+    );
+    let by_x = |scene: &super::Scene, handle: Handle| spans_by(scene, handle, |point| point.x);
+    assert_same_spans(
+        &by_x(&cut, inside_pattern),
+        &[(-2.0, -1.5), (-0.5, 0.5), (1.5, 2.0)],
+    );
+    assert_same_spans(&by_x(&cut, inside_head), &[(-2.0, -0.8), (0.2, 1.2)]);
+    assert_same_spans(
+        &by_x(&cut, dots_cut),
+        &[(0.3, 0.55), (0.55, 0.55), (1.55, 1.55)],
+    );
+    assert_same_spans(
+        &by_x(&cut, tail_cut),
+        &[
+            (-0.3, -0.05),
+            (-0.05, -0.05),
+            (0.95, 0.95),
+            (1.95, 1.95),
+            (1.95, 2.0),
+        ],
+    );
+    let pattern = |stretch: f64, phase: f64| Some((stretch, phase));
+    // The patterned stroke starts at -2.5: the piece from -2 is 0.5 into it.
+    assert_pattern_strokes(
+        &pattern_strokes(&scene, inside_pattern),
+        &[(pattern(1.0, 0.5), false, -2.0, 2.0)],
+    );
+    assert_pattern_strokes(
+        &pattern_strokes(&scene, inside_head),
+        &[
+            (None, false, -2.0, -1.8),
+            (pattern(1.0, 0.0), false, -1.8, 2.0),
+        ],
+    );
+    assert_pattern_strokes(
+        &pattern_strokes(&scene, dots_cut),
+        &[
+            (None, false, 0.3, 0.55),
+            (pattern(1.0, 0.0), false, 0.55, 2.0),
+        ],
+    );
+    assert_pattern_strokes(
+        &pattern_strokes(&scene, tail_cut),
+        &[
+            (None, false, -0.3, -0.05),
+            (pattern(1.0, 0.0), false, -0.05, 1.95),
+            (None, true, 1.95, 1.95),
+            (None, false, 1.95, 2.0),
+        ],
+    );
+    for handle in [inside_pattern, inside_head, dots_cut, tail_cut] {
+        assert_same_end_points(&scene, &cut, handle, 1e-9);
+    }
+}
+
+// The text or shape of a complex linetype stands where its element ends,
+// moved by its offsets: the linetype file writes it after the dash or gap the
+// pen has just passed.
+
+/// Where each mark of `handle` is anchored: the first point of the
+/// three-point chain that draws the "A" of [`mini_shape_dir`].
+fn mark_anchors(scene: &super::Scene, handle: Handle) -> Vec<Vector3> {
+    scene
+        .strokes
+        .iter()
+        .filter(|stroke| stroke.source.handle == handle && stroke.points.len() == 3)
+        .map(|stroke| stroke.points[0])
+        .collect()
+}
+
+fn assert_anchors(actual: &[Vector3], expected: &[(f64, f64)]) {
+    assert_eq!(actual.len(), expected.len(), "{actual:?}");
+    for (point, (x, y)) in actual.iter().zip(expected) {
+        assert!(
+            (point.x - x).abs() < 1e-9 && (point.y - y).abs() < 1e-9,
+            "mark at {point:?}, expected ({x}, {y})\n{actual:?}"
+        );
+    }
+}
+
+#[test]
+fn linetype_text_stands_at_the_end_of_its_gap() {
+    let dir = mini_shape_dir("acadrust-render-mark-text");
+    // Dash 4, then a gap of 4 with the letter A: 1.5 high and 2 wide, 3
+    // back from the end of the gap and half a unit above the line.
+    let compiled = |length: f64| {
+        let mut doc = doc();
+        doc.text_styles.get_mut("Standard").unwrap().font_file = "mini".to_string();
+        let mut gap = LineTypeElement::space(4.0);
+        gap.complex = Some(crate::tables::LineTypeComplexData {
+            content: crate::tables::LineTypeComplexContent::Text {
+                text: "A".to_string(),
+            },
+            scale: 1.5,
+            offset: [-3.0, 0.5],
+            ..crate::tables::LineTypeComplexData::default()
+        });
+        add_linetype(&mut doc, "GAS", vec![LineTypeElement::dash(4.0), gap]);
+        let line = dashed_line(&mut doc, "GAS", (0.0, 0.0), length);
+        let mut options = CompileOptions::default();
+        options.font_dirs.push(dir.clone());
+        let scene = compile(&doc, &options);
+        let dashes: Vec<(f64, f64)> = scene
+            .strokes
+            .iter()
+            .filter(|stroke| stroke.source.handle == line && stroke.points.len() == 2)
+            .map(|stroke| (stroke.points[0].x, stroke.points[1].x))
+            .collect();
+        (dashes, mark_anchors(&scene, line))
+    };
+    // Each letter lies in its gap, clear of the dashes.
+    let assert_clear = |dashes: &[(f64, f64)], anchors: &[Vector3]| {
+        for anchor in anchors {
+            assert!(
+                dashes
+                    .iter()
+                    .all(|(start, end)| *end <= anchor.x || *start >= anchor.x + 2.0),
+                "the letter at {} overlaps a dash of {dashes:?}",
+                anchor.x
+            );
+        }
+    };
+    // Three repeats of 8 on 24: the first dash starts 2 before the line, the
+    // gaps end at 6, 14 and 22.
+    let (dashes, anchors) = compiled(24.0);
+    assert_same_spans(
+        &dashes,
+        &[(0.0, 2.0), (6.0, 10.0), (14.0, 18.0), (22.0, 24.0)],
+    );
+    assert_anchors(&anchors, &[(3.0, 0.5), (11.0, 0.5), (19.0, 0.5)]);
+    assert_clear(&dashes, &anchors);
+    // On 30 the pattern starts 1 into the line: the gaps end at 9, 17, 25.
+    let (dashes, anchors) = compiled(30.0);
+    assert_same_spans(
+        &dashes,
+        &[(0.0, 5.0), (9.0, 13.0), (17.0, 21.0), (25.0, 30.0)],
+    );
+    assert_anchors(&anchors, &[(6.0, 0.5), (14.0, 0.5), (22.0, 0.5)]);
+    assert_clear(&dashes, &anchors);
+}
+
+#[test]
+fn linetype_shape_stands_at_the_end_of_its_dash() {
+    // A shape on the dash of dash 4, gap 4, half a unit past the dash end.
+    let anchors = |length: f64| {
+        let mut doc = doc();
+        let mut shapes = TextStyle::new("SHAPES");
+        shapes.font_file = "marks.shp".to_string();
+        shapes.is_shape_file = true;
+        let style = doc.allocate_handle();
+        shapes.set_handle(style);
+        doc.text_styles.add(shapes).unwrap();
+        let mut dash = LineTypeElement::dash(4.0);
+        dash.complex = Some(crate::tables::LineTypeComplexData {
+            content: crate::tables::LineTypeComplexContent::Shape { shape_number: 65 },
+            style_handle: style,
+            scale: 1.5,
+            offset: [0.5, 0.0],
+            source_flags: 0x04,
+            ..crate::tables::LineTypeComplexData::default()
+        });
+        add_linetype(&mut doc, "SHAPED", vec![dash, LineTypeElement::space(4.0)]);
+        let line = dashed_line(&mut doc, "SHAPED", (0.0, 0.0), length);
+        let mut options = CompileOptions::default();
+        options.font_files.push((
+            "marks.shp".to_string(),
+            b"*0,4,TEST\n6,2,0,0\n*65,12,A\n1,8,(4,6),8,(4,-6),2,8,(2,0),0\n"
+                .to_vec()
+                .into(),
+        ));
+        mark_anchors(&compile(&doc, &options), line)
+    };
+    // On 24 the dashes end at 2, 10 and 18; the last one is cut by the end
+    // of the line, before the point where its shape would stand.
+    assert_anchors(&anchors(24.0), &[(2.5, 0.0), (10.5, 0.0), (18.5, 0.0)]);
+    // On 30 they end at 5, 13 and 21, and the dash that closes the line,
+    // the pattern's first element once more, at 29.
+    assert_anchors(
+        &anchors(30.0),
+        &[(5.5, 0.0), (13.5, 0.0), (21.5, 0.0), (29.5, 0.0)],
+    );
+}
+
+#[test]
+fn linetype_marks_go_round_a_closed_polyline() {
+    let dir = mini_shape_dir("acadrust-render-mark-loop");
+    let mut doc = doc();
+    doc.text_styles.get_mut("Standard").unwrap().font_file = "mini".to_string();
+    let mut gap = LineTypeElement::space(4.0);
+    gap.complex = Some(crate::tables::LineTypeComplexData {
+        content: crate::tables::LineTypeComplexContent::Text {
+            text: "A".to_string(),
+        },
+        scale: 1.5,
+        ..crate::tables::LineTypeComplexData::default()
+    });
+    add_linetype(&mut doc, "GAS", vec![LineTypeElement::dash(4.0), gap]);
+    let mut poly = LwPolyline::new();
+    poly.is_closed = true;
+    poly.plinegen = true;
+    poly.vertices = [(0.0, 0.0), (9.0, 0.0), (9.0, 4.0), (0.0, 4.0)]
+        .into_iter()
+        .map(|(x, y)| LwVertex::new(Vector2::new(x, y)))
+        .collect();
+    poly.common.linetype = "GAS".to_string();
+    let poly = doc.add_entity(EntityType::LwPolyline(poly)).unwrap();
+    let mut options = CompileOptions::default();
+    options.font_dirs.push(dir);
+    let scene = compile(&doc, &options);
+    // Three repeats of 8 stretched to the 26 round the rectangle: the gaps
+    // end 8.67 along the first side, 4.33 along the third and at the first
+    // vertex, where the loop closes.
+    let third = 26.0 / 3.0;
+    assert_anchors(
+        &mark_anchors(&scene, poly),
+        &[(third, 0.0), (9.0 - (2.0 * third - 13.0), 4.0), (0.0, 0.0)],
+    );
+}
+
+/// The marks are laid along the chords of an arc, the dashes on the arc
+/// itself, which is a little longer: all along a long arc each mark still
+/// stands where its gap ends.
+#[test]
+fn linetype_marks_stay_with_their_gaps_along_a_long_arc() {
+    let dir = mini_shape_dir("acadrust-render-mark-arc");
+    let mut doc = doc();
+    doc.text_styles.get_mut("Standard").unwrap().font_file = "mini".to_string();
+    let mut gap = LineTypeElement::space(4.0);
+    gap.complex = Some(crate::tables::LineTypeComplexData {
+        content: crate::tables::LineTypeComplexContent::Text {
+            text: "A".to_string(),
+        },
+        scale: 1.5,
+        ..crate::tables::LineTypeComplexData::default()
+    });
+    add_linetype(&mut doc, "GAS", vec![LineTypeElement::dash(4.0), gap]);
+    // 300 long: 37 repeats of 8 leave 2 at each end, which half of the
+    // first dash takes, so the gaps end at 8, 16 ... 296.
+    let mut arc = Arc::from_center_radius_angles(Vector3::ZERO, 100.0, 0.0, 3.0);
+    arc.common.linetype = "GAS".to_string();
+    let arc = doc.add_entity(EntityType::Arc(arc)).unwrap();
+    let mut options = CompileOptions::default();
+    options.font_dirs.push(dir);
+    let scene = compile(&doc, &options);
+    let anchors = mark_anchors(&scene, arc);
+    assert_eq!(anchors.len(), 37);
+    for (index, anchor) in anchors.iter().enumerate() {
+        let along = round_circle(Vector3::ZERO, 100.0, 0.0, *anchor);
+        let expected = 8.0 * (index + 1) as f64;
+        // A point of a chord of 10 degrees is within 0.01 of the arc length
+        // it stands for. Measured along the chords alone, the first and last
+        // marks would be 0.19 off.
+        assert!(
+            (along - expected).abs() < 0.02,
+            "mark {index} at {along}, expected {expected}"
+        );
+    }
+}
+
+/// A stroke cut out of an arc, or a bulged segment drawn on its own, has
+/// points as close together as those of a whole arc: one for each 10 degrees.
+#[test]
+fn parts_of_a_long_arc_are_sampled_like_a_whole_one() {
+    let mut doc = doc();
+    add_dashed(&mut doc);
+    // 11.4 long: the pattern starts 0.2 into the arc and covers 315 degrees.
+    let mut arc = Arc::from_center_radius_angles(Vector3::ZERO, 2.0, 0.0, 5.7);
+    arc.common.linetype = "DASHED".to_string();
+    let arc = doc.add_entity(EntityType::Arc(arc)).unwrap();
+    // Half a circle shorter than a repeat, then a line: without linetype
+    // generation the arc is a continuous stroke of its own.
+    let mut bulged = LwPolyline::new();
+    bulged.vertices = vec![
+        LwVertex::with_bulge(Vector2::new(10.0, 0.0), 1.0),
+        LwVertex::new(Vector2::new(11.0, 0.0)),
+        LwVertex::new(Vector2::new(11.0, 4.6)),
+    ];
+    bulged.common.linetype = "DASHED".to_string();
+    let bulged = doc.add_entity(EntityType::LwPolyline(bulged)).unwrap();
+
+    let scene = compile(&doc, &pattern_mode());
+    let body = scene
+        .strokes
+        .iter()
+        .find(|stroke| stroke.source.handle == arc && stroke.pattern.is_some())
+        .expect("the patterned part of the arc");
+    assert_eq!(body.points.len(), 33, "32 chords of 9.8 degrees");
+    let half = scene
+        .strokes
+        .iter()
+        .find(|stroke| stroke.source.handle == bulged && !stroke.curves.is_empty())
+        .expect("the bulged segment");
+    assert!(half.pattern.is_none());
+    assert!(half.points.len() >= 19, "18 chords of 10 degrees");
+}
+
 /// A dense dashed sheet compiles to tens of millions of strokes, so every byte
 /// of `Stroke` costs tens of megabytes, and twice that while the list grows.
 /// The pattern stays behind a pointer and the insert path is shared so a
@@ -5335,13 +6424,29 @@ fn stroke_size_stays_bounded() {
     assert_eq!(size_of::<Option<Box<StrokePattern>>>(), size_of::<usize>());
     #[cfg(target_pointer_width = "32")]
     {
-        assert!(size_of::<EntityRef>() <= 16, "EntityRef is {} bytes", size_of::<EntityRef>());
-        assert!(size_of::<Stroke>() <= 56, "Stroke is {} bytes", size_of::<Stroke>());
+        assert!(
+            size_of::<EntityRef>() <= 16,
+            "EntityRef is {} bytes",
+            size_of::<EntityRef>()
+        );
+        assert!(
+            size_of::<Stroke>() <= 56,
+            "Stroke is {} bytes",
+            size_of::<Stroke>()
+        );
     }
     #[cfg(target_pointer_width = "64")]
     {
-        assert!(size_of::<EntityRef>() <= 24, "EntityRef is {} bytes", size_of::<EntityRef>());
-        assert!(size_of::<Stroke>() <= 96, "Stroke is {} bytes", size_of::<Stroke>());
+        assert!(
+            size_of::<EntityRef>() <= 24,
+            "EntityRef is {} bytes",
+            size_of::<EntityRef>()
+        );
+        assert!(
+            size_of::<Stroke>() <= 96,
+            "Stroke is {} bytes",
+            size_of::<Stroke>()
+        );
     }
 }
 
@@ -5355,7 +6460,10 @@ fn entity_ref_clone_shares_insert_path() {
         insert_path: vec![Handle::new(0x10), Handle::new(0x20)].into(),
     };
     let copy = source.clone();
-    assert!(std::sync::Arc::ptr_eq(&source.insert_path, &copy.insert_path));
+    assert!(std::sync::Arc::ptr_eq(
+        &source.insert_path,
+        &copy.insert_path
+    ));
     assert_eq!(copy.selection_handle(), Handle::new(0x10));
     assert!(copy.selected_by(Handle::new(0x30)));
 }
@@ -5412,10 +6520,14 @@ fn dashes_in_a_scaled_insert_scale_with_it() {
         let line = insert_patterned_line(&mut doc, "DASHES", "DASHED", 4.0, scale);
         let scene = compile(&doc, &CompileOptions::default());
         let dashes = dash_lengths(&scene, line, scale);
-        assert_eq!(dashes.len(), 2, "scale {scale}: {} dashes", dashes.len());
-        for dash in dashes {
-            assert!((dash - scale).abs() < 1e-6 * scale, "scale {scale}: dash {dash}");
-        }
+        // Dash 1, gap 1 on the block's line of 4: half a dash, a dash and
+        // half a dash, all of them `scale` times as long.
+        assert_lengths(
+            &dashes,
+            &[0.5 * scale, scale, 0.5 * scale],
+            1e-6 * scale,
+            &format!("scale {scale}"),
+        );
     }
 }
 
@@ -5440,10 +6552,9 @@ fn dashes_in_nested_and_mirrored_inserts_scale_with_them() {
 
     let scene = compile(&doc, &CompileOptions::default());
     let dashes = dash_lengths(&scene, line, 1000.0);
-    assert_eq!(dashes.len(), 2, "{} dashes", dashes.len());
-    for dash in dashes {
-        assert!((dash - 1000.0).abs() < 1e-3, "dash {dash}");
-    }
+    // Half a dash, a dash and half a dash of the block's line of 4, at
+    // 10 x 100.
+    assert_lengths(&dashes, &[500.0, 1000.0, 500.0], 1e-3, "nested");
 }
 
 #[test]
@@ -5464,11 +6575,23 @@ fn patterned_stroke_in_a_scaled_insert_carries_the_scaled_pattern() {
         assert_eq!(elements.len(), 2, "scale {scale}: {elements:?}");
         assert!((elements[0] - scale).abs() < 1e-6 * scale, "{elements:?}");
         assert!((elements[1] + scale).abs() < 1e-6 * scale, "{elements:?}");
-        let spans = pattern_spans(&scene, strokes[0]);
-        assert_eq!(spans.len(), 2, "scale {scale}: {spans:?}");
-        for (start, end) in spans {
-            assert!(((end - start) - scale).abs() < 1e-6 * scale, "{start}..{end}");
-        }
+        // The pattern is not stretched, and starts half a (scaled) dash
+        // before the line.
+        assert!((pattern.stretch - 1.0).abs() < 1e-12, "scale {scale}");
+        assert!(
+            (pattern.phase - 0.5 * scale).abs() < 1e-6 * scale,
+            "scale {scale}"
+        );
+        let spans: Vec<f64> = pattern_spans(&scene, strokes[0])
+            .into_iter()
+            .map(|(start, end)| end - start)
+            .collect();
+        assert_lengths(
+            &spans,
+            &[0.5 * scale, scale, 0.5 * scale],
+            1e-6 * scale,
+            &format!("scale {scale}"),
+        );
     }
 }
 
@@ -5500,7 +6623,9 @@ fn complex_linetype_in_a_scaled_insert_scales_dashes_and_marks_together() {
         options.font_dirs.push(dir.clone());
         let scene = compile(&doc, &options);
         let dashes = dash_lengths(&scene, line, scale);
-        assert_eq!(dashes.len(), 3, "scale {scale}: {} dashes", dashes.len());
+        // Three repeats of 8 on the 24: half a dash at each end, two whole
+        // ones between.
+        assert_eq!(dashes.len(), 4, "scale {scale}: {} dashes", dashes.len());
         let height = scene
             .strokes
             .iter()
@@ -5509,7 +6634,12 @@ fn complex_linetype_in_a_scaled_insert_scales_dashes_and_marks_together() {
             .map(|point| point.y)
             .fold(0.0_f64, f64::max);
         assert!(height > 0.0, "scale {scale}: no mark drawn");
-        measured.push((dashes[0], height));
+        assert!(
+            (dashes[0] * 2.0 - dashes[1]).abs() < 1e-6 * scale,
+            "scale {scale}: {dashes:?}"
+        );
+        // A whole dash.
+        measured.push((dashes[1], height));
     }
     let (dash_1, height_1) = measured[0];
     let (dash_k, height_k) = measured[1];
@@ -5569,15 +6699,15 @@ fn insert_scale_does_not_leak_to_what_is_drawn_after_it() {
             .map(|stroke| super::dash::polyline_length(&stroke.points))
             .collect()
     };
-    let big = lengths(&|s| s.source.handle == inner && s.source.insert_path.first() != Some(&sibling));
-    let small = lengths(&|s| s.source.handle == inner && s.source.insert_path.first() == Some(&sibling));
+    let big =
+        lengths(&|s| s.source.handle == inner && s.source.insert_path.first() != Some(&sibling));
+    let small =
+        lengths(&|s| s.source.handle == inner && s.source.insert_path.first() == Some(&sibling));
     let model = lengths(&|s| s.source.handle == after);
-    assert_eq!(big.len(), 2, "{big:?}");
-    assert!(big.iter().all(|dash| (dash - 1000.0).abs() < 1e-6), "{big:?}");
-    for dashes in [&small, &model] {
-        assert_eq!(dashes.len(), 2, "{dashes:?}");
-        assert!(dashes.iter().all(|dash| (dash - 1.0).abs() < 1e-9), "{dashes:?}");
-    }
+    // Each line of 4 shows half a dash, a dash and half a dash.
+    assert_lengths(&big, &[500.0, 1000.0, 500.0], 1e-6, "scale 1000");
+    assert_lengths(&small, &[0.5, 1.0, 0.5], 1e-9, "sibling insert");
+    assert_lengths(&model, &[0.5, 1.0, 0.5], 1e-9, "model line");
 }
 
 #[test]
@@ -5609,7 +6739,8 @@ fn attributes_of_a_scaled_insert_keep_their_own_size() {
         .flat_map(|stroke| stroke.points.iter().map(|p| p.y))
         .collect();
     assert!(!ys.is_empty(), "the attribute draws");
-    let span = ys.iter().cloned().fold(f64::MIN, f64::max) - ys.iter().cloned().fold(f64::MAX, f64::min);
+    let span =
+        ys.iter().cloned().fold(f64::MIN, f64::max) - ys.iter().cloned().fold(f64::MAX, f64::min);
     assert!((span - 6.0).abs() < 1e-6, "attribute text is {span} high");
 }
 
@@ -5633,8 +6764,9 @@ fn every_minsert_cell_scales_its_dashes_once() {
         .filter(|stroke| stroke.source.handle == inner && !stroke.dot)
         .map(|stroke| super::dash::polyline_length(&stroke.points))
         .collect();
-    assert_eq!(dashes.len(), 6 * 2, "{} dashes", dashes.len());
-    assert!(dashes.iter().all(|dash| (dash - 1000.0).abs() < 1e-6), "{dashes:?}");
+    // Six cells, each with half a dash, a dash and half a dash.
+    let expected: Vec<f64> = (0..6).flat_map(|_| [500.0, 1000.0, 500.0]).collect();
+    assert_lengths(&dashes, &expected, 1e-6, "cells");
 }
 
 #[test]
@@ -5669,12 +6801,23 @@ fn complex_linetype_mark_offset_scales_with_the_insert() {
         assert!(!ys.is_empty(), "scale {scale}: no mark drawn");
         let low = ys.iter().cloned().fold(f64::MAX, f64::min);
         let high = ys.iter().cloned().fold(f64::MIN, f64::max);
-        assert!(low > 0.0, "scale {scale}: the mark is not lifted off the line ({low})");
+        assert!(
+            low > 0.0,
+            "scale {scale}: the mark is not lifted off the line ({low})"
+        );
         measured.push((low, high));
     }
     let ((low_1, high_1), (low_k, high_k)) = (measured[0], measured[1]);
-    assert!((low_k / low_1 - 1000.0).abs() < 1e-3, "bottom grew {}x", low_k / low_1);
-    assert!((high_k / high_1 - 1000.0).abs() < 1e-3, "top grew {}x", high_k / high_1);
+    assert!(
+        (low_k / low_1 - 1000.0).abs() < 1e-3,
+        "bottom grew {}x",
+        low_k / low_1
+    );
+    assert!(
+        (high_k / high_1 - 1000.0).abs() < 1e-3,
+        "top grew {}x",
+        high_k / high_1
+    );
 }
 
 #[test]
@@ -5701,15 +6844,81 @@ fn viewport_of_a_scaled_insert_applies_each_scale_once() {
             .filter(|stroke| stroke.source.handle == line && !stroke.dot)
             .map(|stroke| super::dash::polyline_length(&stroke.points))
             .collect();
-        let expected = (40.0 / (2.0 * paper_dash)) as usize;
-        assert_eq!(dashes.len(), expected, "PSLTSCALE {psltscale}: {} dashes", dashes.len());
-        assert!(
-            dashes.iter().all(|dash| (dash - paper_dash).abs() < 1e-6),
-            "PSLTSCALE {psltscale}: {dashes:?}"
-        );
+        // The repeats cover the 40 exactly: half a dash at each end and a
+        // whole one at each repeat between.
+        let repeats = (40.0 / (2.0 * paper_dash)) as usize;
+        let mut expected = vec![paper_dash; repeats + 1];
+        expected[0] = 0.5 * paper_dash;
+        expected[repeats] = 0.5 * paper_dash;
+        assert_lengths(&dashes, &expected, 1e-6, &format!("PSLTSCALE {psltscale}"));
     }
 }
 
+/// The text or shape of a complex linetype is sized like its dashes: in model
+/// units seen through the viewport without PSLTSCALE (6 at 1:2 is 3 on
+/// paper), in paper units with it (6, whatever the viewport scale).
+#[test]
+fn viewport_sizes_complex_linetype_marks_like_the_dashes() {
+    let dir = mini_shape_dir("acadrust-render-viewport-marks");
+    for (psltscale, on_paper) in [(false, 3.0), (true, 6.0)] {
+        for truetype in [false, true] {
+            let mut doc = doc();
+            doc.header.paper_space_linetype_scaling = psltscale;
+            let mut options = if truetype {
+                ttf_standard(&mut doc, super::LinetypeMode::Cut)
+            } else {
+                doc.text_styles.get_mut("Standard").unwrap().font_file = "mini".to_string();
+                CompileOptions::default()
+            };
+            options.font_dirs.push(dir.clone());
+            options.space = DisplaySpace::Layout("Layout1".to_string());
+            let mut gap = LineTypeElement::space(4.0);
+            gap.complex = Some(crate::tables::LineTypeComplexData {
+                content: crate::tables::LineTypeComplexContent::Text {
+                    text: "A".to_string(),
+                },
+                scale: 6.0,
+                ..crate::tables::LineTypeComplexData::default()
+            });
+            add_linetype(&mut doc, "GAS", vec![LineTypeElement::dash(4.0), gap]);
+            let mut line = Line::from_coords(0.0, 0.0, 0.0, 40.0, 0.0, 0.0);
+            line.common.linetype = "GAS".to_string();
+            let line = doc.add_entity(EntityType::Line(line)).unwrap();
+            // 1:2, the model line lying on the paper line y = 10.
+            let mut viewport = model_window(Vector3::new(25.0, 10.0, 0.0), 50.0, 20.0, 40.0);
+            viewport.view_center = Vector3::new(20.0, 0.0, 0.0);
+            doc.add_entity_to_layout(EntityType::Viewport(Box::new(viewport)), "Layout1")
+                .unwrap();
+
+            let scene = compile(&doc, &options);
+            let what = format!("PSLTSCALE {psltscale}, TrueType {truetype}");
+            if truetype {
+                let heights: Vec<f64> = scene
+                    .glyphs
+                    .iter()
+                    .filter(|run| run.source.handle == line)
+                    .map(|run| run.height)
+                    .collect();
+                assert!(!heights.is_empty(), "{what}: no mark drawn");
+                assert!(
+                    heights
+                        .iter()
+                        .all(|height| (height - on_paper).abs() < 1e-6),
+                    "{what}: {heights:?}"
+                );
+            } else {
+                let top = scene
+                    .strokes
+                    .iter()
+                    .filter(|stroke| stroke.source.handle == line)
+                    .flat_map(|stroke| &stroke.points)
+                    .map(|point| point.y - 10.0)
+                    .fold(0.0_f64, f64::max);
+                assert!((top - on_paper).abs() < 1e-6, "{what}: mark is {top} high");
+            }
+        }
+    }
+}
 
 // Linetype elements that carry the shape flag with shape 0, no style and
 // scale 0, as some files store plain dashes, have nothing to draw: they are
@@ -5724,7 +6933,9 @@ fn ttf_standard(doc: &mut CadDocument, mode: super::LinetypeMode) -> CompileOpti
     };
     options.font_files.push((
         "acadrust-test.ttf".to_string(),
-        include_bytes!("../../tests/data/acadrust-test.ttf").to_vec(),
+        include_bytes!("../../tests/data/acadrust-test.ttf")
+            .to_vec()
+            .into(),
     ));
     options
 }
@@ -5754,7 +6965,11 @@ fn plain_and_flagged(doc: &mut CadDocument) -> (Handle, Handle) {
         ]
     };
     add_linetype(doc, "PLAIN", elements());
-    add_linetype(doc, "FLAGGED", elements().into_iter().map(empty_shape).collect());
+    add_linetype(
+        doc,
+        "FLAGGED",
+        elements().into_iter().map(empty_shape).collect(),
+    );
     let mut plain = Line::from_coords(0.0, 0.0, 0.0, 20.0, 0.0, 0.0);
     plain.common.linetype = "PLAIN".to_string();
     let plain = doc.add_entity(EntityType::Line(plain)).unwrap();
@@ -5764,12 +6979,21 @@ fn plain_and_flagged(doc: &mut CadDocument) -> (Handle, Handle) {
     (plain, flagged)
 }
 
-fn strokes_of(scene: &super::Scene, handle: Handle) -> Vec<(Vec<Vector3>, bool, Option<super::StrokePattern>)> {
+fn strokes_of(
+    scene: &super::Scene,
+    handle: Handle,
+) -> Vec<(Vec<Vector3>, bool, Option<super::StrokePattern>)> {
     scene
         .strokes
         .iter()
         .filter(|stroke| stroke.source.handle == handle)
-        .map(|stroke| (stroke.points.clone(), stroke.dot, stroke.pattern.as_deref().copied()))
+        .map(|stroke| {
+            (
+                stroke.points.clone(),
+                stroke.dot,
+                stroke.pattern.as_deref().copied(),
+            )
+        })
         .collect()
 }
 
@@ -5864,7 +7088,9 @@ fn genuine_text_and_shape_marks_still_draw() {
     let mut options = pattern_mode();
     options.font_files.push((
         "marks.shp".to_string(),
-        b"*0,4,TEST\n6,2,0,0\n*65,12,A\n1,8,(4,6),8,(4,-6),2,8,(2,0),0\n".to_vec(),
+        b"*0,4,TEST\n6,2,0,0\n*65,12,A\n1,8,(4,6),8,(4,-6),2,8,(2,0),0\n"
+            .to_vec()
+            .into(),
     ));
     let scene = compile(&doc, &options);
     assert!(
@@ -5907,7 +7133,11 @@ fn formatted_mtext_wraps_at_its_width() {
     let scene = compile(&doc, &CompileOptions::default());
     let (min, max) = scene.bounds_min_max().unwrap();
     assert!(max.x - min.x < 21.0, "one line {:.2} wide", max.x - min.x);
-    assert!(max.y - min.y > 5.0, "{:.2} tall: not wrapped", max.y - min.y);
+    assert!(
+        max.y - min.y > 5.0,
+        "{:.2} tall: not wrapped",
+        max.y - min.y
+    );
 }
 
 #[test]
@@ -5954,7 +7184,10 @@ fn hatch_over_the_pattern_line_cap_is_a_light_fill() {
     )));
     hatch.paths.push(path);
     doc.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap();
-    let options = CompileOptions { max_hatch_pattern_lines: Some(1_000), ..Default::default() };
+    let options = CompileOptions {
+        max_hatch_pattern_lines: Some(1_000),
+        ..Default::default()
+    };
     let scene = compile(&doc, &options);
     assert!(scene.strokes.is_empty());
     assert_eq!(scene.fills.len(), 1);
@@ -5989,14 +7222,39 @@ fn over_dense_outer_hatch_fill_keeps_to_its_contours() {
         path
     };
     // An L: the concavity is the square (20..40, 20..40).
-    hatch.paths.push(ring(&[(0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (20.0, 20.0), (20.0, 40.0), (0.0, 40.0)], 1));
-    hatch.paths.push(ring(&[(4.0, 4.0), (10.0, 4.0), (10.0, 10.0), (4.0, 10.0)], 0));
-    hatch.paths.push(ring(&[(60.0, 0.0), (80.0, 0.0), (80.0, 20.0), (60.0, 20.0)], 1));
+    hatch.paths.push(ring(
+        &[
+            (0.0, 0.0),
+            (40.0, 0.0),
+            (40.0, 20.0),
+            (20.0, 20.0),
+            (20.0, 40.0),
+            (0.0, 40.0),
+        ],
+        1,
+    ));
+    hatch.paths.push(ring(
+        &[(4.0, 4.0), (10.0, 4.0), (10.0, 10.0), (4.0, 10.0)],
+        0,
+    ));
+    hatch.paths.push(ring(
+        &[(60.0, 0.0), (80.0, 0.0), (80.0, 20.0), (60.0, 20.0)],
+        1,
+    ));
     // Label boxes outside the area, one bridging the islands' gap.
-    hatch.paths.push(ring(&[(42.0, 5.0), (58.0, 5.0), (58.0, 9.0), (42.0, 9.0)], 8));
-    hatch.paths.push(ring(&[(25.0, 25.0), (35.0, 25.0), (35.0, 30.0), (25.0, 30.0)], 8));
+    hatch.paths.push(ring(
+        &[(42.0, 5.0), (58.0, 5.0), (58.0, 9.0), (42.0, 9.0)],
+        8,
+    ));
+    hatch.paths.push(ring(
+        &[(25.0, 25.0), (35.0, 25.0), (35.0, 30.0), (25.0, 30.0)],
+        8,
+    ));
     doc.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap();
-    let options = CompileOptions { max_hatch_pattern_lines: Some(16), ..Default::default() };
+    let options = CompileOptions {
+        max_hatch_pattern_lines: Some(16),
+        ..Default::default()
+    };
     let scene = compile(&doc, &options);
     assert_eq!(scene.fallbacks.len(), 1);
     assert_eq!(scene.fills.len(), 1);
@@ -6043,11 +7301,27 @@ fn over_dense_hatch_fill_ignores_a_text_box_crossing_its_ring() {
         )));
         path
     };
-    hatch.paths.push(ring(&[(0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (20.0, 20.0), (20.0, 40.0), (0.0, 40.0)], 1));
+    hatch.paths.push(ring(
+        &[
+            (0.0, 0.0),
+            (40.0, 0.0),
+            (40.0, 20.0),
+            (20.0, 20.0),
+            (20.0, 40.0),
+            (0.0, 40.0),
+        ],
+        1,
+    ));
     // Starts inside the L, crosses the concavity and leaves through its far side.
-    hatch.paths.push(ring(&[(10.0, 18.0), (38.0, 18.0), (38.0, 24.0), (10.0, 24.0)], 8));
+    hatch.paths.push(ring(
+        &[(10.0, 18.0), (38.0, 18.0), (38.0, 24.0), (10.0, 24.0)],
+        8,
+    ));
     doc.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap();
-    let options = CompileOptions { max_hatch_pattern_lines: Some(16), ..Default::default() };
+    let options = CompileOptions {
+        max_hatch_pattern_lines: Some(16),
+        ..Default::default()
+    };
     let scene = compile(&doc, &options);
     assert_eq!(scene.fills.len(), 1);
     let painted = |x: f64, y: f64| {
@@ -6064,9 +7338,15 @@ fn over_dense_hatch_fill_ignores_a_text_box_crossing_its_ring() {
     let area: f64 = scene.fills[0]
         .triangles
         .chunks_exact(3)
-        .map(|t| ((t[1].x - t[0].x) * (t[2].y - t[0].y) - (t[2].x - t[0].x) * (t[1].y - t[0].y)).abs() / 2.0)
+        .map(|t| {
+            ((t[1].x - t[0].x) * (t[2].y - t[0].y) - (t[2].x - t[0].x) * (t[1].y - t[0].y)).abs()
+                / 2.0
+        })
         .sum();
-    assert!((area - 1200.0).abs() < 1e-6, "the fill covers {area}, the L 1200");
+    assert!(
+        (area - 1200.0).abs() < 1e-6,
+        "the fill covers {area}, the L 1200"
+    );
 }
 
 /// #1087: a text box that lies inside its ring but overlaps another hole of
@@ -6084,7 +7364,14 @@ fn over_dense_hatch_fill_ignores_a_text_box_overlapping_another_hole() {
         )));
         path
     };
-    let l = [(0.0, 0.0), (40.0, 0.0), (40.0, 20.0), (20.0, 20.0), (20.0, 40.0), (0.0, 40.0)];
+    let l = [
+        (0.0, 0.0),
+        (40.0, 0.0),
+        (40.0, 20.0),
+        (20.0, 20.0),
+        (20.0, 40.0),
+        (0.0, 40.0),
+    ];
     let island = [(2.0, 12.0), (18.0, 12.0), (18.0, 18.0), (2.0, 18.0)];
     // Each box lies wholly inside the L; the first overlaps the island, the
     // third the second (kept, being listed first).
@@ -6093,7 +7380,10 @@ fn over_dense_hatch_fill_ignores_a_text_box_overlapping_another_hole() {
         [(30.0, 2.0), (38.0, 2.0), (38.0, 10.0), (30.0, 10.0)],
         [(24.0, 4.0), (34.0, 4.0), (34.0, 8.0), (24.0, 8.0)],
     ];
-    for style in [crate::entities::HatchStyleType::Outer, crate::entities::HatchStyleType::Normal] {
+    for style in [
+        crate::entities::HatchStyleType::Outer,
+        crate::entities::HatchStyleType::Normal,
+    ] {
         let mut doc = doc();
         let mut pattern = crate::entities::HatchPattern::new("ANSI31");
         pattern.lines.push(crate::entities::HatchPatternLine {
@@ -6110,73 +7400,3251 @@ fn over_dense_hatch_fill_ignores_a_text_box_overlapping_another_hole() {
             hatch.paths.push(ring(b, 8));
         }
         doc.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap();
-        let options = CompileOptions { max_hatch_pattern_lines: Some(16), ..Default::default() };
+        let options = CompileOptions {
+            max_hatch_pattern_lines: Some(16),
+            ..Default::default()
+        };
         let scene = compile(&doc, &options);
         assert_eq!(scene.fills.len(), 1);
         let triangles = &scene.fills[0].triangles;
         let painted = |x: f64, y: f64| {
             triangles.chunks_exact(3).any(|t| {
-                let side = |a: Vector3, b: Vector3| (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+                let side =
+                    |a: Vector3, b: Vector3| (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
                 let (d1, d2, d3) = (side(t[0], t[1]), side(t[1], t[2]), side(t[2], t[0]));
                 !((d1 < 0.0 || d2 < 0.0 || d3 < 0.0) && (d1 > 0.0 || d2 > 0.0 || d3 > 0.0))
             })
         };
         for (x, y) in [(25.0, 22.0), (30.0, 32.0), (35.0, 30.0), (22.0, 38.0)] {
-            assert!(!painted(x, y), "{style:?}: the concavity at ({x}, {y}) is painted");
+            assert!(
+                !painted(x, y),
+                "{style:?}: the concavity at ({x}, {y}) is painted"
+            );
         }
         assert!(painted(2.0, 30.0), "{style:?}: the L's band is painted");
         assert!(!painted(10.0, 13.0), "{style:?}: the island is painted");
         // The box listed first keeps its label clear; the ones that overlap
         // a hole do not.
-        assert!(!painted(34.0, 9.0), "{style:?}: the kept text box is painted");
-        assert!(painted(26.0, 6.0), "{style:?}: the dropped text box is not painted");
-        assert!(painted(10.0, 22.0), "{style:?}: the box over the island is not painted");
+        assert!(
+            !painted(34.0, 9.0),
+            "{style:?}: the kept text box is painted"
+        );
+        assert!(
+            painted(26.0, 6.0),
+            "{style:?}: the dropped text box is not painted"
+        );
+        assert!(
+            painted(10.0, 22.0),
+            "{style:?}: the box over the island is not painted"
+        );
         let area: f64 = triangles
             .chunks_exact(3)
-            .map(|t| ((t[1].x - t[0].x) * (t[2].y - t[0].y) - (t[2].x - t[0].x) * (t[1].y - t[0].y)).abs() / 2.0)
+            .map(|t| {
+                ((t[1].x - t[0].x) * (t[2].y - t[0].y) - (t[2].x - t[0].x) * (t[1].y - t[0].y))
+                    .abs()
+                    / 2.0
+            })
             .sum();
         // The L (1200) less the island (96) and the kept box (64).
-        assert!((area - 1040.0).abs() < 1e-6, "{style:?}: the fill covers {area}");
+        assert!(
+            (area - 1040.0).abs() < 1e-6,
+            "{style:?}: the fill covers {area}"
+        );
+    }
+}
+
+// Text as AutoCAD lays it out. The stroke font of these tests is the `A` of
+// `mini_shape_dir`: 6 units high, 8 of ink and 10 of advance; a space, which
+// the font lacks, advances 3.6.
+
+/// A document whose Standard style draws with the `A` font, and the options
+/// that find it.
+fn mini_text_doc(name: &str) -> (CadDocument, CompileOptions) {
+    let mut doc = doc();
+    doc.text_styles.get_mut("Standard").unwrap().font_file = "mini".to_string();
+    let mut options = CompileOptions::default();
+    options.font_dirs.push(mini_shape_dir(name));
+    (doc, options)
+}
+
+/// An MTEXT 6 high at the origin, without a defined width.
+fn mini_mtext(value: &str) -> MText {
+    let mut mtext = MText::with_value(value, Vector3::ZERO).with_height(6.0);
+    mtext.rectangle_width = 0.0;
+    mtext
+}
+
+fn mini_mtext_scene(name: &str, mtext: MText) -> super::Scene {
+    let (mut doc, options) = mini_text_doc(name);
+    doc.add_entity(EntityType::MText(Box::new(mtext))).unwrap();
+    compile(&doc, &options)
+}
+
+/// Where each `A` of the scene starts on its baseline, from the top line
+/// down and from left to right, in hundredths.
+fn letter_starts(scene: &super::Scene) -> Vec<(f64, f64)> {
+    let round = |v: f64| (v * 100.0).round() / 100.0;
+    let mut starts: Vec<(f64, f64)> = scene
+        .strokes
+        .iter()
+        .filter(|stroke| stroke.points.len() == 3)
+        .map(|stroke| {
+            let low = |pick: fn(&Vector3) -> f64| {
+                stroke.points.iter().map(pick).fold(f64::INFINITY, f64::min)
+            };
+            (round(low(|p| p.x)) + 0.0, round(low(|p| p.y)) + 0.0)
+        })
+        .collect();
+    starts.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.total_cmp(&b.0)));
+    starts
+}
+
+/// The straight strokes of the scene, each as (x, y) of its two ends.
+fn rules_of(scene: &super::Scene) -> Vec<[(f64, f64); 2]> {
+    let round = |v: f64| (v * 100.0).round() / 100.0 + 0.0;
+    scene
+        .strokes
+        .iter()
+        .filter(|stroke| stroke.points.len() == 2)
+        .map(|stroke| stroke.points.clone())
+        .map(|p| {
+            [
+                (round(p[0].x), round(p[0].y)),
+                (round(p[1].x), round(p[1].y)),
+            ]
+        })
+        .collect()
+}
+
+#[test]
+fn mtext_attachment_places_plain_and_formatted_text_alike() {
+    use crate::entities::AttachmentPoint as At;
+    // Two lines of one `A`: 10 wide, baselines 10 apart, 16 from top to bottom.
+    let cases = [
+        (At::TopLeft, 0.0, -6.0),
+        (At::TopCenter, -5.0, -6.0),
+        (At::TopRight, -10.0, -6.0),
+        (At::MiddleLeft, 0.0, 2.0),
+        (At::MiddleCenter, -5.0, 2.0),
+        (At::MiddleRight, -10.0, 2.0),
+        (At::BottomLeft, 0.0, 10.0),
+        (At::BottomCenter, -5.0, 10.0),
+        (At::BottomRight, -10.0, 10.0),
+    ];
+    for value in [r"A\PA", r"{\C1;A}\PA"] {
+        for (attachment, x, first) in cases {
+            let mut mtext = mini_mtext(value);
+            mtext.attachment_point = attachment;
+            let starts = letter_starts(&mini_mtext_scene("acadrust-render-mtext-attach", mtext));
+            assert_eq!(
+                starts,
+                [(x, first), (x, first - 10.0)],
+                "{value} attached {attachment:?}"
+            );
+        }
     }
 }
 
 #[test]
-fn leader_hook_line_runs_one_arrow_toward_the_annotation() {
-    let mut doc = doc();
-    let style = doc.dim_styles.get_mut("Standard").unwrap();
-    style.dimasz = 2.0;
-    style.dimscale = 1.0;
-    let mut leader = crate::entities::Leader::new();
-    leader.add_vertex(Vector3::new(0.0, 0.0, 0.0));
-    leader.add_vertex(Vector3::new(10.0, 10.0, 0.0));
-    leader.hookline_enabled = true;
-    doc.add_entity(EntityType::Leader(leader)).unwrap();
-    let scene = compile(&doc, &CompileOptions::default());
-    let at = |p: Vector3, x: f64, y: f64| (p.x - x).abs() < 1e-6 && (p.y - y).abs() < 1e-6;
-    // How far a point is from the nearest stroke.
-    let off = |x: f64, y: f64| {
-        let mut nearest = f64::MAX;
-        for pair in scene.strokes.iter().flat_map(|stroke| stroke.points.windows(2)) {
-            let (ax, ay, bx, by) = (pair[0].x, pair[0].y, pair[1].x, pair[1].y);
-            let (dx, dy) = (bx - ax, by - ay);
-            let length = dx * dx + dy * dy;
-            let t = if length > 0.0 {
-                (((x - ax) * dx + (y - ay) * dy) / length).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            nearest = nearest.min((ax + dx * t - x).hypot(ay + dy * t - y));
-        }
-        nearest
+fn mtext_wraps_by_the_advances_of_its_font() {
+    // "A A" is 23.6 wide and a third word would reach 37.2: two lines of two.
+    let mut mtext = mini_mtext("A A A A");
+    mtext.rectangle_width = 30.0;
+    let starts = letter_starts(&mini_mtext_scene("acadrust-render-mtext-wrap", mtext));
+    assert_eq!(
+        starts,
+        [(0.0, -6.0), (13.6, -6.0), (0.0, -16.0), (13.6, -16.0)]
+    );
+    // A word longer than the width is not cut, and a width of 0 never wraps.
+    let mut long = mini_mtext("AAAA A");
+    long.rectangle_width = 30.0;
+    let starts = letter_starts(&mini_mtext_scene("acadrust-render-mtext-wrap", long));
+    assert_eq!(starts.iter().filter(|start| start.1 == -6.0).count(), 4);
+    assert_eq!(starts[4], (0.0, -16.0));
+    let unbounded = letter_starts(&mini_mtext_scene(
+        "acadrust-render-mtext-wrap",
+        mini_mtext("A A A A"),
+    ));
+    assert!(
+        unbounded.iter().all(|start| start.1 == -6.0),
+        "{unbounded:?}"
+    );
+}
+
+#[test]
+fn mtext_underline_overline_and_strike_are_strokes_in_the_run_colour() {
+    for (code, y) in [(r"\L", -7.2), (r"\O", 1.2), (r"\K", -3.0)] {
+        let off = code.to_lowercase();
+        let value = format!(r"{{\C1;{code}A A{off}}} A");
+        let scene = mini_mtext_scene("acadrust-render-mtext-rules", mini_mtext(&value));
+        assert_eq!(rules_of(&scene), [[(0.0, y), (23.6, y)]], "{value}");
+        let rule = scene.strokes.iter().find(|s| s.points.len() == 2).unwrap();
+        assert_eq!(rule.style.rgb, [255, 0, 0], "{value}");
+        assert_eq!(letter_starts(&scene).len(), 3);
+    }
+}
+
+#[test]
+fn mtext_stacks_are_drawn_by_their_kind() {
+    // The halves are as high as their run: the lower on the baseline, the
+    // upper a third of a height over it, the bar halfway between.
+    let stack = |value: &str| mini_mtext_scene("acadrust-render-mtext-stack", mini_mtext(value));
+    let fraction = stack(r"\SAA/A;");
+    assert_eq!(
+        letter_starts(&fraction),
+        [(0.0, -6.0), (10.0, -6.0), (5.0, -14.0)]
+    );
+    assert_eq!(rules_of(&fraction), [[(0.0, -7.0), (20.0, -7.0)]]);
+    let tolerance = stack(r"\SAA^A;");
+    assert_eq!(
+        letter_starts(&tolerance),
+        [(0.0, -6.0), (10.0, -6.0), (0.0, -14.0)]
+    );
+    assert!(rules_of(&tolerance).is_empty());
+    let diagonal = stack(r"\SA#A;");
+    assert_eq!(letter_starts(&diagonal), [(0.0, -6.0), (13.0, -12.0)]);
+    let slash = rules_of(&diagonal);
+    assert_eq!(slash, [[(10.6, -12.0), (12.4, 0.0)]]);
+}
+
+#[test]
+fn mtext_paragraph_alignment_and_tabs_place_the_runs() {
+    let starts = |value: &str| {
+        let mut mtext = mini_mtext(value);
+        mtext.rectangle_width = 40.0;
+        letter_starts(&mini_mtext_scene("acadrust-render-mtext-para", mtext))
     };
-    // The last vertex is where the hook ends: the leader's last segment
-    // runs to one arrow before it, and nothing is drawn past it.
-    let hook = scene.strokes.iter().flat_map(|stroke| stroke.points.windows(2)).any(|pair| {
-        (at(pair[0], 8.0, 10.0) && at(pair[1], 10.0, 10.0))
-            || (at(pair[0], 10.0, 10.0) && at(pair[1], 8.0, 10.0))
+    assert_eq!(starts(r"\pqc;A"), [(15.0, -6.0)]);
+    assert_eq!(starts(r"\pqr;A"), [(30.0, -6.0)]);
+    assert_eq!(starts(r"\pt25;A^IA"), [(0.0, -6.0), (25.0, -6.0)]);
+    assert_eq!(starts(r"\ptr25;A^IA"), [(0.0, -6.0), (15.0, -6.0)]);
+    assert_eq!(starts(r"\pi4,l2;A"), [(6.0, -6.0)]);
+}
+
+#[test]
+fn mtext_line_spacing_follows_its_style() {
+    use crate::entities::LineSpacingStyle;
+    let baselines = |style: LineSpacingStyle| -> Vec<f64> {
+        let mut mtext = mini_mtext(r"A\P{\H2x;A}\PA");
+        mtext.line_spacing_style = style;
+        let scene = mini_mtext_scene("acadrust-render-mtext-spacing", mtext);
+        letter_starts(&scene).iter().map(|start| start.1).collect()
+    };
+    // At least: the line of the taller run takes more room, above and below.
+    assert_eq!(baselines(LineSpacingStyle::AtLeast), [-6.0, -22.0, -34.0]);
+    assert_eq!(baselines(LineSpacingStyle::Exactly), [-6.0, -16.0, -26.0]);
+}
+
+#[test]
+fn mtext_columns_flow_across_the_gutter() {
+    let mut mtext = mini_mtext(r"A\PA\PA\PA");
+    mtext.rectangle_width = 20.0;
+    mtext.rectangle_height = Some(18.0);
+    mtext.column_data.column_type = 1;
+    mtext.column_data.column_count = 2;
+    mtext.column_data.width = 20.0;
+    mtext.column_data.gutter = 5.0;
+    let flow = |mtext: &MText| {
+        letter_starts(&mini_mtext_scene(
+            "acadrust-render-mtext-columns",
+            mtext.clone(),
+        ))
+    };
+    assert_eq!(
+        flow(&mtext),
+        [(0.0, -6.0), (25.0, -6.0), (0.0, -16.0), (25.0, -16.0)]
+    );
+    // Reversed, the text starts in the last column.
+    let mut reversed = mtext.clone();
+    reversed.value = r"A\PA\PA".to_string();
+    reversed.column_data.flow_reversed = true;
+    assert_eq!(flow(&reversed), [(0.0, -6.0), (25.0, -6.0), (25.0, -16.0)]);
+}
+
+#[test]
+fn mtext_mask_fits_the_laid_out_text_for_any_attachment() {
+    use crate::entities::AttachmentPoint as At;
+    // One `A`: ink 8 wide and 6 high; a factor of 1.5 adds half a height.
+    for (attachment, left, bottom) in [
+        (At::TopLeft, 0.0, -6.0),
+        (At::MiddleCenter, -5.0, -3.0),
+        (At::BottomRight, -10.0, 0.0),
+    ] {
+        let mut mtext = mini_mtext(r"{\C1;A}");
+        mtext.attachment_point = attachment;
+        mtext.background_fill_flags = 1 | 16;
+        mtext.background_scale = 1.5;
+        mtext.background_color = Color::from_index(5);
+        let scene = mini_mtext_scene("acadrust-render-mtext-mask", mtext);
+        assert_eq!(scene.fills.len(), 1);
+        let (min, max) = scene.fills[0].triangles.iter().fold(
+            ([f64::MAX; 2], [f64::MIN; 2]),
+            |(min, max), p| {
+                (
+                    [min[0].min(p.x), min[1].min(p.y)],
+                    [max[0].max(p.x), max[1].max(p.y)],
+                )
+            },
+        );
+        let expected = ([left - 3.0, bottom - 3.0], [left + 11.0, bottom + 9.0]);
+        for (got, want) in [min, max]
+            .iter()
+            .flatten()
+            .zip([expected.0, expected.1].iter().flatten())
+        {
+            assert!((got - want).abs() < 1e-6, "{attachment:?}: {min:?} {max:?}");
+        }
+        // The mask comes with the text of its entity, the frame around it.
+        assert!(scene
+            .strokes
+            .iter()
+            .all(|s| s.order == scene.fills[0].order));
+        assert!(scene.strokes.iter().any(|s| s.points.len() == 5));
+    }
+    // With a defined width the mask is as wide as it.
+    let mut wide = mini_mtext("A");
+    wide.rectangle_width = 50.0;
+    wide.background_fill_flags = 1;
+    wide.background_scale = 1.0;
+    let scene = mini_mtext_scene("acadrust-render-mtext-mask", wide);
+    let right = scene.fills[0]
+        .triangles
+        .iter()
+        .map(|p| p.x)
+        .fold(f64::MIN, f64::max);
+    assert!((right - 50.0).abs() < 1e-6, "{right}");
+}
+
+/// The test TrueType font and the part of its em an `H` is high.
+fn test_ttf() -> (fontdue::Font, f64) {
+    let font = fontdue::Font::from_bytes(
+        &include_bytes!("../../tests/data/acadrust-test.ttf")[..],
+        fontdue::FontSettings::default(),
+    )
+    .unwrap();
+    let cap = super::ttf_metrics::cap_ratio(&font);
+    (font, cap)
+}
+
+/// Width `text` is drawn at in the test TrueType font at `height`.
+fn ttf_width(text: &str, height: f64) -> f64 {
+    let (font, cap) = test_ttf();
+    text.chars()
+        .map(|ch| f64::from(font.metrics(ch, 1.0).advance_width))
+        .sum::<f64>()
+        * height
+        / cap
+}
+
+#[test]
+fn truetype_text_is_sized_by_its_capitals() {
+    // The run keeps the text height, which is the height of an `H`: its em
+    // is `height / cap_ratio`, and so are the advances of what follows it.
+    let (_, cap) = test_ttf();
+    assert!(cap > 0.3 && cap < 1.0, "cap ratio {cap}");
+    let mut doc = doc();
+    let options = ttf_standard(&mut doc, super::LinetypeMode::Cut);
+    let mut mtext = MText::with_value(r"HH{\C1;H}", Vector3::ZERO).with_height(10.0);
+    mtext.rectangle_width = 0.0;
+    doc.add_entity(EntityType::MText(Box::new(mtext))).unwrap();
+    let scene = compile(&doc, &options);
+    assert_eq!(scene.glyphs.len(), 2);
+    assert_eq!(scene.glyphs[0].height, 10.0);
+    let second = scene.glyphs[1].anchor.x;
+    assert!(
+        (second - ttf_width("HH", 10.0)).abs() < 1e-6,
+        "the second run starts at {second}, not {}",
+        ttf_width("HH", 10.0)
+    );
+}
+
+#[test]
+fn truetype_mtext_wraps_by_cap_sized_advances() {
+    let mut doc = doc();
+    let options = ttf_standard(&mut doc, super::LinetypeMode::Cut);
+    // Wide enough for "HH HH" with an em of the text height, not for the
+    // em it is drawn at.
+    let mut mtext = MText::with_value("HH HH", Vector3::ZERO).with_height(10.0);
+    mtext.rectangle_width = (ttf_width("HH HH", 10.0) + ttf_width("HH", 10.0)) / 2.0;
+    doc.add_entity(EntityType::MText(Box::new(mtext))).unwrap();
+    let scene = compile(&doc, &options);
+    let texts: Vec<&str> = scene.glyphs.iter().map(|run| run.text.as_str()).collect();
+    assert_eq!(texts, ["HH", "HH"]);
+}
+
+/// A TEXT of the test TrueType font between (0, 0) and (40, 0).
+fn ttf_between(horizontal: crate::entities::TextHorizontalAlignment) -> super::GlyphRun {
+    let mut doc = doc();
+    let options = ttf_standard(&mut doc, super::LinetypeMode::Cut);
+    let mut text = Text::with_value("HH", Vector3::ZERO).with_height(2.0);
+    text.alignment_point = Some(Vector3::new(40.0, 0.0, 0.0));
+    text.horizontal_alignment = horizontal;
+    doc.add_entity(EntityType::Text(text)).unwrap();
+    let scene = compile(&doc, &options);
+    assert_eq!(scene.glyphs.len(), 1);
+    scene.glyphs[0].clone()
+}
+
+#[test]
+fn truetype_aligned_and_fit_text_starts_at_its_first_point() {
+    use crate::entities::TextHorizontalAlignment as H;
+    let natural = ttf_width("HH", 2.0);
+    // Fit keeps the height and stretches the width over the two points.
+    let fit = ttf_between(H::Fit);
+    assert_eq!(fit.anchor, Vector3::ZERO);
+    assert_eq!((fit.horizontal, fit.height), (0, 2.0));
+    assert!(
+        (fit.width_factor - 40.0 / natural).abs() < 1e-5,
+        "{}",
+        fit.width_factor
+    );
+    // Aligned keeps the proportions: the height grows with the width.
+    let aligned = ttf_between(H::Aligned);
+    assert_eq!(aligned.anchor, Vector3::ZERO);
+    assert_eq!(aligned.horizontal, 0);
+    assert!(
+        (aligned.height - 2.0 * 40.0 / natural).abs() < 1e-5,
+        "{}",
+        aligned.height
+    );
+    assert!((aligned.width_factor - 1.0).abs() < 1e-9);
+}
+
+#[test]
+fn stroke_aligned_and_fit_text_spans_its_two_points() {
+    use crate::entities::TextHorizontalAlignment as H;
+    let extent = |horizontal: H| {
+        let (mut doc, options) = mini_text_doc("acadrust-render-text-fit");
+        // Two letters: 20 of advance, 18 of ink.
+        let mut text = Text::with_value("AA", Vector3::new(0.0, 5.0, 0.0)).with_height(6.0);
+        text.alignment_point = Some(Vector3::new(40.0, 5.0, 0.0));
+        text.horizontal_alignment = horizontal;
+        doc.add_entity(EntityType::Text(text)).unwrap();
+        compile(&doc, &options).bounds_min_max().unwrap()
+    };
+    let (min, max) = extent(H::Fit);
+    assert_eq!((min.x, min.y), (0.0, 5.0));
+    assert!(
+        (max.x - 36.0).abs() < 1e-9 && (max.y - 11.0).abs() < 1e-9,
+        "{max:?}"
+    );
+    let (min, max) = extent(H::Aligned);
+    assert_eq!((min.x, min.y), (0.0, 5.0));
+    assert!(
+        (max.x - 36.0).abs() < 1e-9 && (max.y - 17.0).abs() < 1e-9,
+        "{max:?}"
+    );
+}
+
+/// Lowest and highest ink of the TEXT "g" justified at the origin.
+fn justified_g(
+    horizontal: crate::entities::TextHorizontalAlignment,
+    vertical: crate::entities::TextVerticalAlignment,
+) -> (f64, f64) {
+    let mut text = Text::with_value("g", Vector3::ZERO).with_height(CODE_TEXT_HEIGHT);
+    text.alignment_point = Some(Vector3::ZERO);
+    text.horizontal_alignment = horizontal;
+    text.vertical_alignment = vertical;
+    let strokes = label_strokes(EntityType::Text(text));
+    let ys = || strokes.iter().flatten().map(|point| point.y);
+    (
+        ys().fold(f64::INFINITY, f64::min),
+        ys().fold(f64::NEG_INFINITY, f64::max),
+    )
+}
+
+#[test]
+fn bottom_text_stands_on_the_font_descent_and_baseline_text_on_its_letters() {
+    use crate::entities::{TextHorizontalAlignment as H, TextVerticalAlignment as V};
+    let (baseline, _) = justified_g(H::Center, V::Baseline);
+    assert!(
+        baseline < -0.1 * CODE_TEXT_HEIGHT,
+        "the g descends to {baseline}"
+    );
+    // Bottom text stands on the descent the font declares, which the tail of
+    // this `g` does not reach all the way down: it ends a little over the
+    // point, never under it.
+    let (bottom, _) = justified_g(H::Center, V::Bottom);
+    assert!(
+        bottom > -1e-9 && bottom < 0.05 * CODE_TEXT_HEIGHT,
+        "the descender ends at {bottom}"
+    );
+    assert!(bottom - baseline > 0.1 * CODE_TEXT_HEIGHT);
+}
+
+#[test]
+fn middle_text_is_centred_on_its_ink() {
+    use crate::entities::{TextHorizontalAlignment as H, TextVerticalAlignment as V};
+    let (low, high) = justified_g(H::Middle, V::Baseline);
+    assert!((low + high).abs() < 1e-9, "ink from {low} to {high}");
+    // Middle centre is centred on the capitals instead.
+    let (low, high) = justified_g(H::Center, V::Middle);
+    assert!(
+        low + high < -0.1 * CODE_TEXT_HEIGHT,
+        "ink from {low} to {high}"
+    );
+}
+
+#[test]
+fn text_points_are_in_the_plane_of_its_normal() {
+    // A normal of -Z mirrors the plane about the Y axis: x is negated.
+    let (mut doc, options) = mini_text_doc("acadrust-render-text-ocs");
+    let mut text = Text::with_value("A", Vector3::new(5.0, 2.0, 0.0)).with_height(6.0);
+    text.normal = Vector3::new(0.0, 0.0, -1.0);
+    doc.add_entity(EntityType::Text(text)).unwrap();
+    let mut attribute = AttributeDefinition::constant("A", "A").with_height(6.0);
+    attribute.insertion_point = Vector3::new(5.0, 20.0, 0.0);
+    attribute.normal = Vector3::new(0.0, 0.0, -1.0);
+    doc.add_entity(EntityType::AttributeDefinition(attribute))
+        .unwrap();
+    let scene = compile(&doc, &options);
+    assert_eq!(scene.strokes.len(), 2);
+    for (stroke, y) in scene.strokes.iter().zip([2.0, 20.0]) {
+        let xs = || stroke.points.iter().map(|point| point.x);
+        assert_eq!(xs().fold(f64::NEG_INFINITY, f64::max), -5.0);
+        assert_eq!(xs().fold(f64::INFINITY, f64::min), -13.0);
+        assert_eq!(stroke.points[0].y, y);
+    }
+}
+
+/// A block `TAGGED` holding `definition`, inserted at the origin with
+/// `attributes`; the scene of it with the `A` font.
+fn tagged_insert_scene(
+    name: &str,
+    definition: Option<AttributeDefinition>,
+    attributes: Vec<crate::entities::AttributeEntity>,
+    edit: impl FnOnce(&mut CadDocument, &mut Insert),
+) -> super::Scene {
+    let (mut doc, options) = mini_text_doc(name);
+    let mut record = BlockRecord::new("TAGGED");
+    let block = doc.allocate_handle();
+    record.set_handle(block);
+    doc.block_records.add(record).unwrap();
+    if let Some(mut definition) = definition {
+        definition.common.owner_handle = block;
+        doc.add_entity(EntityType::AttributeDefinition(definition))
+            .unwrap();
+    }
+    let mut insert = Insert::new("TAGGED", Vector3::ZERO);
+    insert.attributes = attributes;
+    edit(&mut doc, &mut insert);
+    doc.add_entity(EntityType::Insert(insert)).unwrap();
+    compile(&doc, &options)
+}
+
+fn mini_attribute(value: &str) -> crate::entities::AttributeEntity {
+    let mut attribute = crate::entities::AttributeEntity::new("TAG".to_string(), value.to_string());
+    attribute.height = 6.0;
+    attribute
+}
+
+#[test]
+fn constant_attdef_is_drawn_with_each_insert_of_its_block() {
+    let scene = |definition: AttributeDefinition| {
+        tagged_insert_scene(
+            "acadrust-render-attdef-constant",
+            Some(definition.with_height(6.0)),
+            Vec::new(),
+            |_, _| {},
+        )
+    };
+    // The value, not the tag: one `A`, not three.
+    let constant = scene(AttributeDefinition::constant("AAA", "A"));
+    assert_eq!(letter_starts(&constant), [(0.0, 0.0)]);
+    // A definition that is not constant is stood in for by the insert's
+    // attributes, and an invisible one is not shown.
+    let variable = scene(AttributeDefinition::new(
+        "AAA".to_string(),
+        String::new(),
+        "A".to_string(),
+    ));
+    assert!(variable.strokes.is_empty());
+    let hidden = scene(AttributeDefinition::constant("AAA", "A").with_invisible());
+    assert!(hidden.strokes.is_empty());
+}
+
+#[test]
+fn multiline_attribute_is_laid_out_as_mtext() {
+    let mut attribute = mini_attribute(r"A\PA");
+    attribute.is_multiline = true;
+    let mut embedded = mini_mtext(r"A\PA");
+    embedded.insertion_point = Vector3::new(0.0, 6.0, 0.0);
+    attribute.embedded_mtext = Some(Box::new(embedded));
+    let scene = tagged_insert_scene(
+        "acadrust-render-attrib-multiline",
+        None,
+        vec![attribute],
+        |_, _| {},
+    );
+    assert_eq!(letter_starts(&scene), [(0.0, 0.0), (0.0, -10.0)]);
+}
+
+#[test]
+fn byblock_attribute_takes_the_colour_of_its_insert() {
+    let mut attribute = mini_attribute("A");
+    attribute.common.color = Color::ByBlock;
+    let scene = tagged_insert_scene(
+        "acadrust-render-attrib-byblock",
+        None,
+        vec![attribute],
+        |_, insert| insert.common.color = Color::from_index(1),
+    );
+    assert_eq!(scene.strokes.len(), 1);
+    assert_eq!(scene.strokes[0].style.rgb, [255, 0, 0]);
+}
+
+#[test]
+fn attmode_overrides_the_invisible_flag_of_attributes() {
+    let strokes = |mode: i16, invisible: bool| {
+        let mut attribute = mini_attribute("A");
+        attribute.flags.invisible = invisible;
+        tagged_insert_scene(
+            "acadrust-render-attrib-attmode",
+            Some(AttributeDefinition::constant("C", "A").with_height(6.0)),
+            vec![attribute],
+            |doc, _| doc.header.attribute_visibility = mode,
+        )
+        .strokes
+        .len()
+    };
+    // The attribute and the constant definition of the block.
+    assert_eq!(strokes(1, false), 2);
+    assert_eq!(strokes(1, true), 1);
+    assert_eq!(strokes(2, true), 2);
+    assert_eq!(strokes(0, false), 0);
+}
+
+#[test]
+fn text_strike_through_code_draws_a_line_through_the_span() {
+    assert_decorated("A%%kB%%kC", "ABC", "A", "B", (0.5 - 1e-9, 0.5 + 1e-9));
+}
+
+#[test]
+fn text_escapes_and_code_page_characters_draw_their_glyphs() {
+    assert_same_strokes(
+        r"\U+00D8",
+        &text_strokes(r"\U+00D825"),
+        &text_strokes("Ø25"),
+    );
+    // %%nnn is a byte of the drawing's code page: 200 is Č in 1250, È in
+    // 1252. A font numbered by bytes (a `shapes` file) draws its shape 200
+    // for either: the stroke that goes up.
+    let paged = |page: &str| {
+        let mut doc = doc();
+        doc.header.code_page = page.to_string();
+        doc.text_styles.get_mut("Standard").unwrap().font_file = "paged.shp".to_string();
+        doc.add_entity(EntityType::Text(
+            Text::with_value("%%200", Vector3::ZERO).with_height(6.0),
+        ))
+        .unwrap();
+        let mut options = CompileOptions::default();
+        options.font_files.push((
+            "paged.shp".to_string(),
+            b"*0,4,TEST\n6,2,0,0\n*200,5,EG\n1,8,(0,6),0\n*268,5,CC\n1,8,(4,0),0\n"
+                .to_vec()
+                .into(),
+        ));
+        let scene = compile(&doc, &options);
+        assert_eq!(scene.strokes.len(), 1, "{page}");
+        scene.strokes[0].points[1]
+    };
+    assert_eq!(paged("ANSI_1250"), Vector3::new(0.0, 6.0, 0.0));
+    assert_eq!(paged("ANSI_1252"), Vector3::new(0.0, 6.0, 0.0));
+}
+
+#[test]
+fn glyph_run_bounds_follow_the_cap_sized_width() {
+    let mut doc = doc();
+    let options = ttf_standard(&mut doc, super::LinetypeMode::Cut);
+    doc.add_entity(EntityType::Text(
+        Text::with_value("HHHHHHHHHH", Vector3::ZERO).with_height(10.0),
+    ))
+    .unwrap();
+    let scene = compile(&doc, &options);
+    let (_, max) = scene.bounds_min_max().unwrap();
+    let drawn = ttf_width("HHHHHHHHHH", 10.0);
+    assert!(
+        max.x > 0.75 * drawn,
+        "bounds end at {} for a run {drawn} wide",
+        max.x
+    );
+}
+
+/// Pixel tests of the wgpu draw path: draw order, precision far from the
+/// origin, colours, joins and linetype patterns.
+///
+/// Each returns early on a machine without a wgpu adapter. Set
+/// `ACADRUST_REQUIRE_GPU` to make that a failure instead, so a run that was
+/// meant to draw cannot pass by skipping.
+#[cfg(feature = "gpu")]
+mod gpu_draw {
+    use super::*;
+    use crate::render::{RenderError, Renderer, RendererConfig, RgbaImage, Scene};
+    use crate::types::Transparency;
+
+    const BACKGROUND: [u8; 3] = [33, 40, 48];
+    const RED: [u8; 3] = [255, 0, 0];
+    const GREEN: [u8; 3] = [0, 255, 0];
+    const BLUE: [u8; 3] = [0, 0, 255];
+
+    fn no_adapter() {
+        assert!(
+            std::env::var_os("ACADRUST_REQUIRE_GPU").is_none(),
+            "ACADRUST_REQUIRE_GPU is set and there is no wgpu adapter"
+        );
+    }
+
+    /// One sample per pixel: a covered pixel holds exactly the primitive's colour.
+    fn crisp() -> RendererConfig {
+        RendererConfig {
+            samples: 1,
+            ..RendererConfig::default()
+        }
+    }
+
+    /// A rendered frame and the camera it was drawn with.
+    struct Frame {
+        image: RgbaImage,
+        view: View,
+    }
+
+    impl Frame {
+        fn px(&self, column: u32, row: u32) -> [u8; 3] {
+            let index = ((row * self.image.width + column) * 4) as usize;
+            [
+                self.image.pixels[index],
+                self.image.pixels[index + 1],
+                self.image.pixels[index + 2],
+            ]
+        }
+
+        /// Column and row of the pixel that holds the world point `(x, y)`.
+        fn pixel_of(&self, x: f64, y: f64) -> (u32, u32) {
+            let point = self.view.project(
+                Vector3::new(x, y, self.view.target.z),
+                self.image.width,
+                self.image.height,
+            );
+            (point.x.floor() as u32, point.y.floor() as u32)
+        }
+
+        /// Colour of the pixel that holds the world point `(x, y)`.
+        fn at(&self, x: f64, y: f64) -> [u8; 3] {
+            let (column, row) = self.pixel_of(x, y);
+            self.px(column, row)
+        }
+
+        /// Rows of `column` whose pixel satisfies `test`.
+        fn rows(&self, column: u32, test: impl Fn([u8; 3]) -> bool) -> Vec<u32> {
+            (0..self.image.height)
+                .filter(|row| test(self.px(column, *row)))
+                .collect()
+        }
+
+        /// Columns of `row` whose pixel satisfies `test`.
+        fn columns(&self, row: u32, test: impl Fn([u8; 3]) -> bool) -> Vec<u32> {
+            (0..self.image.width)
+                .filter(|column| test(self.px(*column, row)))
+                .collect()
+        }
+
+        fn count(&self, test: impl Fn([u8; 3]) -> bool) -> usize {
+            (0..self.image.height)
+                .map(|row| self.columns(row, &test).len())
+                .sum()
+        }
+    }
+
+    fn frame_with(
+        doc: &CadDocument,
+        view: &View,
+        size: (u32, u32),
+        options: &CompileOptions,
+        config: &RendererConfig,
+    ) -> Option<Frame> {
+        match pollster::block_on(crate::render::render_rgba_with(
+            doc, view, size.0, size.1, options, config,
+        )) {
+            Err(RenderError::NoAdapter) => {
+                no_adapter();
+                None
+            }
+            Err(error) => panic!("{error}"),
+            Ok(image) => Some(Frame {
+                image,
+                view: view.clone(),
+            }),
+        }
+    }
+
+    /// With `ACADRUST_TEST_FRAMES` set to a directory, a failing test can be
+    /// looked at: every frame it rendered is saved there as `<name>.png`.
+    fn save(frame: &Frame, name: &str) {
+        let Some(dir) = std::env::var_os("ACADRUST_TEST_FRAMES") else {
+            return;
+        };
+        let image = image::RgbaImage::from_raw(
+            frame.image.width,
+            frame.image.height,
+            frame.image.pixels.clone(),
+        )
+        .expect("frame size");
+        image
+            .save(std::path::Path::new(&dir).join(format!("{name}.png")))
+            .expect("frame saved");
+    }
+
+    fn frame(doc: &CadDocument, view: &View, size: (u32, u32)) -> Option<Frame> {
+        frame_with(doc, view, size, &CompileOptions::default(), &crisp())
+    }
+
+    /// A device for the tests that drive [`Renderer`] themselves.
+    struct Gpu {
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+    }
+
+    fn gpu() -> Option<Gpu> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let Ok(adapter) =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+        else {
+            no_adapter();
+            return None;
+        };
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
+                .expect("device");
+        Some(Gpu { device, queue })
+    }
+
+    impl Gpu {
+        /// Draw what `renderer` has prepared, as seen by `view`.
+        fn draw(
+            &self,
+            renderer: &mut Renderer,
+            view: &View,
+            size: (u32, u32),
+            format: wgpu::TextureFormat,
+        ) -> Frame {
+            let (width, height) = size;
+            let extent = wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            };
+            let target = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: extent,
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let target_view = target.create_view(&wgpu::TextureViewDescriptor::default());
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+            renderer.render(&mut encoder, &target_view, view, size, &self.queue);
+            let stride = (width * 4).div_ceil(256) * 256;
+            let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: u64::from(stride) * u64::from(height),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            encoder.copy_texture_to_buffer(
+                target.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &buffer,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(stride),
+                        rows_per_image: Some(height),
+                    },
+                },
+                extent,
+            );
+            self.queue.submit(Some(encoder.finish()));
+            let slice = buffer.slice(..);
+            slice.map_async(wgpu::MapMode::Read, |result| result.expect("map"));
+            self.device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .expect("poll");
+            let mapped = slice.get_mapped_range().expect("mapped");
+            let mut pixels = Vec::with_capacity((width * height * 4) as usize);
+            for row in mapped.chunks_exact(stride as usize) {
+                pixels.extend_from_slice(&row[..(width * 4) as usize]);
+            }
+            Frame {
+                image: RgbaImage {
+                    width,
+                    height,
+                    pixels,
+                },
+                view: view.clone(),
+            }
+        }
+
+        /// A renderer holding `scene`, prepared for `view`.
+        fn prepared(
+            &self,
+            scene: &Scene,
+            view: &View,
+            size: (u32, u32),
+            config: &RendererConfig,
+        ) -> Renderer {
+            let mut renderer = Renderer::new(&self.device, &self.queue, config);
+            renderer.resize(&self.device, size.0, size.1);
+            renderer.prepare(&self.device, &self.queue, scene, view, size);
+            renderer
+        }
+    }
+
+    fn line(doc: &mut CadDocument, from: (f64, f64), to: (f64, f64), color: Color) -> Handle {
+        let mut line = Line::from_coords(from.0, from.1, 0.0, to.0, to.1, 0.0);
+        line.common.color = color;
+        doc.add_entity(EntityType::Line(line)).unwrap()
+    }
+
+    /// A SOLID over the rectangle `low`..`high` at elevation `z`.
+    fn solid(low: (f64, f64), high: (f64, f64), z: f64, color: Color) -> Solid {
+        let mut solid = Solid::new(
+            Vector3::new(low.0, low.1, z),
+            Vector3::new(high.0, low.1, z),
+            Vector3::new(low.0, high.1, z),
+            Vector3::new(high.0, high.1, z),
+        );
+        solid.common.color = color;
+        solid
+    }
+
+    /// A 10 x 10 unit view over the origin on 100 x 100 pixels: ten pixels a unit.
+    fn ten_by_ten() -> View {
+        View {
+            target: Vector3::ZERO,
+            height: 10.0,
+            ..View::default()
+        }
+    }
+
+    const SIZE: (u32, u32) = (100, 100);
+
+    #[test]
+    fn wipeout_hides_what_is_drawn_before_it_only() {
+        let mut doc = doc();
+        line(&mut doc, (-4.0, 0.05), (4.0, 0.05), Color::RED);
+        doc.add_entity(EntityType::Wipeout(crate::entities::Wipeout::rectangular(
+            Vector3::new(-2.0, -1.0, 0.0),
+            4.0,
+            3.0,
+        )))
+        .unwrap();
+        line(&mut doc, (-4.0, 1.05), (4.0, 1.05), Color::GREEN);
+        let Some(frame) = frame(&doc, &ten_by_ten(), SIZE) else {
+            return;
+        };
+        assert_eq!(frame.at(-3.0, 0.05), RED, "the line left of the wipeout");
+        assert_eq!(frame.at(3.0, 0.05), RED, "the line right of the wipeout");
+        for x in [-1.5, 0.0, 1.5] {
+            assert_eq!(
+                frame.at(x, 0.05),
+                BACKGROUND,
+                "the wipeout hides the earlier line at x = {x}"
+            );
+            assert_eq!(
+                frame.at(x, 1.05),
+                GREEN,
+                "the later line stays over the wipeout at x = {x}"
+            );
+        }
+    }
+
+    /// The box of a scene's first fill, shrunk by `inset` on every side.
+    fn fill_box(scene: &Scene, inset: f64) -> ((f64, f64), (f64, f64)) {
+        let triangles = &scene.fills[0].triangles;
+        let low = triangles.iter().fold((f64::MAX, f64::MAX), |low, point| {
+            (low.0.min(point.x), low.1.min(point.y))
+        });
+        let high = triangles.iter().fold((f64::MIN, f64::MIN), |high, point| {
+            (high.0.max(point.x), high.1.max(point.y))
+        });
+        (
+            (low.0 + inset, low.1 + inset),
+            (high.0 - inset, high.1 - inset),
+        )
+    }
+
+    /// A green line under an MTEXT with a background mask, then the frame and
+    /// the box of the mask.
+    fn masked_mtext(
+        value: &str,
+        options: impl Fn(&mut CadDocument) -> CompileOptions,
+    ) -> Option<(Frame, Scene)> {
+        let mut doc = doc();
+        let options = options(&mut doc);
+        line(&mut doc, (-4.5, 0.55), (4.5, 0.55), Color::GREEN);
+        let mut mtext = MText::with_value(value, Vector3::new(-2.0, 1.2, 0.0)).with_height(1.0);
+        mtext.common.color = Color::RED;
+        // The mask goes round the text, not a column.
+        mtext.rectangle_width = 0.0;
+        // 1: a mask, 2: in the colour of the view background.
+        mtext.background_fill_flags = 3;
+        doc.add_entity(EntityType::MText(Box::new(mtext))).unwrap();
+        let scene = compile(&doc, &options);
+        assert_eq!(scene.fills.len(), 1, "the mask");
+        assert!(scene.fills[0].background);
+        let frame = frame_with(&doc, &ten_by_ten(), SIZE, &options, &crisp())?;
+        Some((frame, scene))
+    }
+
+    fn assert_mask_hides_the_line(frame: &Frame, scene: &Scene) {
+        let (low, high) = fill_box(scene, 0.15);
+        assert!(
+            low.1 < 0.55 && high.1 > 0.55 && low.0 > -4.0 && high.0 < 4.0,
+            "the line crosses the mask: {low:?} {high:?}"
+        );
+        let (_, row) = frame.pixel_of(0.0, 0.55);
+        let (first, _) = frame.pixel_of(low.0, 0.55);
+        let (last, _) = frame.pixel_of(high.0, 0.55);
+        let green = frame.columns(row, |pixel| pixel == GREEN);
+        assert!(
+            green.iter().any(|column| *column < first) && green.iter().any(|column| *column > last),
+            "the line shows on both sides of the mask: {green:?}"
+        );
+        assert!(
+            green.iter().all(|column| *column < first || *column > last),
+            "the mask ({first}..{last}) hides the line under it: {green:?}"
+        );
+    }
+
+    #[test]
+    fn mtext_mask_hides_the_line_under_it_and_keeps_its_stroke_text() {
+        let Some((frame, scene)) = masked_mtext("HIM", |_| CompileOptions::default()) else {
+            return;
+        };
+        assert!(scene.glyphs.is_empty(), "stroke font text");
+        assert_mask_hides_the_line(&frame, &scene);
+        let text = frame.count(|pixel| pixel == RED);
+        assert!(
+            text > 30,
+            "the text is drawn over its mask: {text} red pixels"
+        );
+    }
+
+    #[test]
+    fn mtext_mask_hides_the_line_under_it_and_keeps_its_truetype_text() {
+        let Some((frame, scene)) = masked_mtext("ABA", |doc| {
+            ttf_standard(doc, crate::render::LinetypeMode::Cut)
+        }) else {
+            return;
+        };
+        assert!(!scene.glyphs.is_empty(), "TrueType text");
+        assert_mask_hides_the_line(&frame, &scene);
+        let text = frame.count(|pixel| pixel[0] > 200 && pixel[1] < 60 && pixel[2] < 60);
+        assert!(
+            text > 30,
+            "the text is drawn over its mask: {text} red pixels"
+        );
+    }
+
+    #[test]
+    fn a_fill_covers_the_line_drawn_before_it_and_not_the_one_after() {
+        let mut doc = doc();
+        doc.header.fill_mode = true;
+        line(&mut doc, (-4.0, 0.05), (4.0, 0.05), Color::RED);
+        doc.add_entity(EntityType::Solid(solid(
+            (-2.0, -2.0),
+            (2.0, 2.0),
+            0.0,
+            Color::BLUE,
+        )))
+        .unwrap();
+        line(&mut doc, (-4.0, 1.05), (4.0, 1.05), Color::GREEN);
+        let Some(frame) = frame(&doc, &ten_by_ten(), SIZE) else {
+            return;
+        };
+        assert_eq!(frame.at(-3.0, 0.05), RED);
+        assert_eq!(
+            frame.at(0.0, 0.05),
+            BLUE,
+            "the fill covers the earlier line"
+        );
+        assert_eq!(
+            frame.at(0.0, 1.05),
+            GREEN,
+            "the later line is over the fill"
+        );
+        assert_eq!(frame.at(0.0, -1.0), BLUE);
+    }
+
+    #[test]
+    fn a_solid_hatch_follows_the_draw_order_too() {
+        let mut doc = doc();
+        doc.header.fill_mode = true;
+        line(&mut doc, (-4.0, 0.05), (4.0, 0.05), Color::RED);
+        let mut hatch = Hatch::solid();
+        hatch.common.color = Color::BLUE;
+        hatch
+            .paths
+            .push(ring(&[(-2.0, -2.0), (2.0, -2.0), (2.0, 2.0), (-2.0, 2.0)]));
+        doc.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap();
+        line(&mut doc, (-4.0, 1.05), (4.0, 1.05), Color::GREEN);
+        let Some(frame) = frame(&doc, &ten_by_ten(), SIZE) else {
+            return;
+        };
+        assert_eq!(
+            frame.at(0.0, 0.05),
+            BLUE,
+            "the hatch covers the earlier line"
+        );
+        assert_eq!(
+            frame.at(0.0, 1.05),
+            GREEN,
+            "the later line is over the hatch"
+        );
+    }
+
+    #[test]
+    fn truetype_text_follows_the_draw_order() {
+        let glyph_pixels = |text_first: bool| -> Option<usize> {
+            let mut doc = doc();
+            doc.header.fill_mode = true;
+            let options = ttf_standard(&mut doc, crate::render::LinetypeMode::Cut);
+            let mut text = Text::with_value("ABA", Vector3::new(-3.0, -1.0, 0.0)).with_height(2.0);
+            text.common.color = Color::RED;
+            let cover = solid((-4.0, -2.0), (4.0, 2.0), 0.0, Color::BLUE);
+            if text_first {
+                doc.add_entity(EntityType::Text(text)).unwrap();
+                doc.add_entity(EntityType::Solid(cover)).unwrap();
+            } else {
+                doc.add_entity(EntityType::Solid(cover)).unwrap();
+                doc.add_entity(EntityType::Text(text)).unwrap();
+            }
+            assert!(!compile(&doc, &options).glyphs.is_empty(), "a glyph run");
+            let frame = frame_with(&doc, &ten_by_ten(), SIZE, &options, &crisp())?;
+            assert_eq!(frame.at(-3.9, 1.9), BLUE, "the fill is drawn");
+            Some(frame.count(|pixel| pixel[0] > 200 && pixel[2] < 60))
+        };
+        let Some(over) = glyph_pixels(false) else {
+            return;
+        };
+        assert!(
+            over > 50,
+            "text drawn after the fill shows on it: {over} pixels"
+        );
+        let under = glyph_pixels(true).expect("adapter already opened");
+        assert_eq!(under, 0, "text drawn before the fill is covered by it");
+    }
+
+    #[test]
+    fn later_fill_wins_whatever_its_elevation() {
+        let mut doc = doc();
+        doc.header.fill_mode = true;
+        doc.add_entity(EntityType::Solid(solid(
+            (-3.0, -3.0),
+            (1.0, 1.0),
+            5.0,
+            Color::RED,
+        )))
+        .unwrap();
+        doc.add_entity(EntityType::Solid(solid(
+            (-1.0, -1.0),
+            (3.0, 3.0),
+            0.0,
+            Color::BLUE,
+        )))
+        .unwrap();
+        // A line below both, drawn last.
+        let mut last = Line::from_coords(-4.0, 0.05, -5.0, 4.0, 0.05, -5.0);
+        last.common.color = Color::GREEN;
+        doc.add_entity(EntityType::Line(last)).unwrap();
+        let Some(frame) = frame(&doc, &ten_by_ten(), SIZE) else {
+            return;
+        };
+        assert_eq!(frame.at(-2.0, -2.0), RED);
+        assert_eq!(frame.at(2.0, 2.0), BLUE);
+        assert_eq!(
+            frame.at(0.0, 0.5),
+            BLUE,
+            "the later fill covers the earlier one, though it lies lower"
+        );
+        assert_eq!(
+            frame.at(0.0, 0.05),
+            GREEN,
+            "the last line is over both fills"
+        );
+    }
+
+    #[test]
+    fn a_transparent_fill_tints_what_is_under_it_and_not_what_is_over_it() {
+        let mut doc = doc();
+        doc.header.fill_mode = true;
+        line(&mut doc, (-4.0, 0.05), (4.0, 0.05), Color::RED);
+        let mut glass = solid((-2.0, -2.0), (2.0, 2.0), 0.0, Color::BLUE);
+        glass.common.transparency = Transparency::from_percent_points(50.0);
+        doc.add_entity(EntityType::Solid(glass)).unwrap();
+        line(&mut doc, (-4.0, 1.05), (4.0, 1.05), Color::GREEN);
+        // A linear target blends the bytes themselves: half blue over red.
+        let config = RendererConfig {
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            ..crisp()
+        };
+        let Some(frame) = frame_with(
+            &doc,
+            &ten_by_ten(),
+            SIZE,
+            &CompileOptions::default(),
+            &config,
+        ) else {
+            return;
+        };
+        let near = |pixel: [u8; 3], want: [u8; 3]| {
+            pixel
+                .iter()
+                .zip(want)
+                .all(|(got, want)| got.abs_diff(want) <= 3)
+        };
+        assert_eq!(frame.at(-3.0, 0.05), RED, "the line outside the fill");
+        let tinted = frame.at(0.0, 0.05);
+        assert!(
+            near(tinted, [128, 0, 127]),
+            "the line shows through the fill, tinted: {tinted:?}"
+        );
+        let glass = frame.at(0.0, -1.0);
+        assert!(
+            near(glass, [17, 20, 151]),
+            "the fill over the background: {glass:?}"
+        );
+        assert_eq!(frame.at(0.0, 1.05), GREEN, "the later line is not tinted");
+    }
+
+    /// A one-pixel BMP of `rgb` in a fresh directory, and that directory.
+    fn swatch(name: &str, rgb: [u8; 3]) -> (std::path::PathBuf, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("acadrust-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("swatch.bmp");
+        let mut bytes = vec![0u8; 54 + 4];
+        bytes[0..2].copy_from_slice(b"BM");
+        bytes[2..6].copy_from_slice(&58u32.to_le_bytes());
+        bytes[10..14].copy_from_slice(&54u32.to_le_bytes());
+        bytes[14..18].copy_from_slice(&40u32.to_le_bytes());
+        bytes[18..22].copy_from_slice(&1u32.to_le_bytes());
+        bytes[22..26].copy_from_slice(&1u32.to_le_bytes());
+        bytes[26..28].copy_from_slice(&1u16.to_le_bytes());
+        bytes[28..30].copy_from_slice(&24u16.to_le_bytes());
+        bytes[54..57].copy_from_slice(&[rgb[2], rgb[1], rgb[0]]);
+        std::fs::write(&path, &bytes).unwrap();
+        (dir, path)
+    }
+
+    #[test]
+    fn a_raster_image_follows_the_draw_order() {
+        let (dir, path) = swatch("image-order", [0, 0, 255]);
+        let mut doc = doc();
+        line(&mut doc, (-4.0, 0.05), (4.0, 0.05), Color::RED);
+        let image = crate::entities::RasterImage::with_size(
+            path.to_str().unwrap(),
+            Vector3::new(-2.0, -2.0, 0.0),
+            1.0,
+            1.0,
+            4.0,
+            4.0,
+        );
+        doc.add_entity(EntityType::RasterImage(image)).unwrap();
+        line(&mut doc, (-4.0, 1.05), (4.0, 1.05), Color::GREEN);
+        let mut options = CompileOptions::default();
+        options.resource_dirs.push(dir.clone());
+        assert_eq!(compile(&doc, &options).pictures.len(), 1);
+        let frame = frame_with(&doc, &ten_by_ten(), SIZE, &options, &crisp());
+        std::fs::remove_dir_all(dir).unwrap();
+        let Some(frame) = frame else {
+            return;
+        };
+        assert_eq!(frame.at(-3.0, 0.05), RED);
+        assert_eq!(frame.at(0.0, -1.0), BLUE, "the image");
+        assert_eq!(
+            frame.at(0.0, 0.05),
+            BLUE,
+            "the image covers the earlier line"
+        );
+        assert_eq!(
+            frame.at(0.0, 1.05),
+            GREEN,
+            "the later line is over the image"
+        );
+    }
+
+    #[test]
+    fn shaded_views_keep_the_depth_test_over_the_draw_order() {
+        // Wireframe: the later face wins. Shaded: the nearer one does.
+        let mut doc = doc();
+        let mut face = |z: f64, color: Color| {
+            let mut mesh = crate::entities::Mesh::new();
+            mesh.common.color = color;
+            mesh.vertices = vec![
+                Vector3::new(-3.0, -3.0, z),
+                Vector3::new(3.0, -3.0, z),
+                Vector3::new(3.0, 3.0, z),
+                Vector3::new(-3.0, 3.0, z),
+            ];
+            mesh.faces.push(crate::entities::MeshFace::quad(0, 1, 2, 3));
+            doc.add_entity(EntityType::Mesh(mesh)).unwrap();
+        };
+        face(4.0, Color::RED);
+        face(0.0, Color::BLUE);
+        let options = CompileOptions {
+            visual_style: VisualStyleRequest::Standard(StandardVisualStyle::FlatShaded),
+            ..CompileOptions::default()
+        };
+        let Some(frame) = frame_with(&doc, &ten_by_ten(), SIZE, &options, &crisp()) else {
+            return;
+        };
+        let pixel = frame.at(0.0, 0.0);
+        assert!(
+            pixel[0] > pixel[2] + 40,
+            "the nearer face covers the later one in a shaded view: {pixel:?}"
+        );
+    }
+
+    // --- Precision far from the origin ------------------------------------
+
+    const FAR: f64 = 5_000_000.0;
+
+    /// A 0.1 x 0.1 unit view on 100 x 100 pixels (a pixel is 0.001 units) whose
+    /// centre lies `(dx, dy)` from `(FAR, FAR)`.
+    fn far_view(dx: f64, dy: f64) -> View {
+        View {
+            target: Vector3::new(FAR + dx, FAR + dy, 0.0),
+            height: 0.1,
+            ..View::default()
+        }
+    }
+
+    fn far_line(doc: &mut CadDocument, from: (f64, f64), to: (f64, f64), color: Color) {
+        line(
+            doc,
+            (FAR + from.0, FAR + from.1),
+            (FAR + to.0, FAR + to.1),
+            color,
+        );
+    }
+
+    /// Two red lines 0.01 apart, the lower one through `(FAR, FAR)`.
+    fn far_pair(doc: &mut CadDocument) {
+        far_line(doc, (-1.0, 0.0), (1.0, 0.0), Color::RED);
+        far_line(doc, (-1.0, 0.01), (1.0, 0.01), Color::RED);
+    }
+
+    /// Rows of the two lines of [`far_pair`] in a view whose centre lies `dy`
+    /// above `FAR`: the pixel centres are 0.0005 off the lines.
+    fn assert_far_pair(frame: &Frame, dy: f64, what: &str) {
+        let low = (50.0 + dy / 0.001).floor() as u32;
+        for column in [5, 50, 95] {
+            let rows = frame.rows(column, |pixel| pixel == RED);
+            assert_eq!(
+                rows,
+                vec![low - 10, low],
+                "{what}: two lines ten pixels apart in column {column}"
+            );
+        }
+    }
+
+    #[test]
+    fn lines_far_from_the_origin_stay_apart() {
+        let mut doc = doc();
+        far_pair(&mut doc);
+        let Some(frame) = frame(&doc, &far_view(0.0, 0.0045), SIZE) else {
+            return;
+        };
+        assert_far_pair(&frame, 0.0045, "at the prepared view");
+    }
+
+    #[test]
+    fn precision_survives_geometry_left_at_the_origin() {
+        // A stray point at the world origin makes the extents ten million wide.
+        let mut doc = doc();
+        far_pair(&mut doc);
+        doc.add_entity(EntityType::Point(Point::from_coords(0.0, 0.0, 0.0)))
+            .unwrap();
+        let Some(frame) = frame(&doc, &far_view(0.0, 0.0045), SIZE) else {
+            return;
+        };
+        assert_far_pair(&frame, 0.0045, "with a point at the origin");
+    }
+
+    #[test]
+    fn a_pan_without_prepare_stays_exact() {
+        let mut doc = doc();
+        far_pair(&mut doc);
+        far_line(&mut doc, (0.2, -1.0), (0.2, 1.0), Color::GREEN);
+        let scene = compile(&doc, &CompileOptions::default());
+        let Some(gpu) = gpu() else {
+            return;
+        };
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let mut renderer = gpu.prepared(&scene, &far_view(0.0, 0.0045), SIZE, &crisp());
+        let frame = gpu.draw(&mut renderer, &far_view(0.0, 0.0045), SIZE, format);
+        assert_far_pair(&frame, 0.0045, "prepared view");
+        // Pan up by 2.2 pixels and right by 200: only the camera changes.
+        let frame = gpu.draw(&mut renderer, &far_view(0.2005, 0.0067), SIZE, format);
+        assert_far_pair(&frame, 0.0067, "after the pan");
+        let green = frame.columns(20, |pixel| pixel == GREEN);
+        assert_eq!(
+            green,
+            vec![49],
+            "the vertical line, half a pixel left of the centre"
+        );
+        // Zoom in ten times on the lower line: a pixel is 0.0001 units.
+        let close = View {
+            target: Vector3::new(FAR, FAR + 0.00005, 0.0),
+            height: 0.01,
+            ..View::default()
+        };
+        let frame = gpu.draw(&mut renderer, &close, SIZE, format);
+        assert_eq!(frame.rows(50, |pixel| pixel == RED), vec![50], "zoomed in");
+    }
+
+    #[test]
+    fn curves_and_fills_far_from_the_origin_land_on_their_pixels() {
+        let mut doc = doc();
+        doc.header.fill_mode = true;
+        let mut circle = Circle::from_coords(FAR, FAR, 0.0, 0.03);
+        circle.common.color = Color::RED;
+        doc.add_entity(EntityType::Circle(circle)).unwrap();
+        let mut arc = Arc::from_coords(FAR, FAR, 0.0, 0.04, 0.0, FRAC_PI_2);
+        arc.common.color = Color::GREEN;
+        doc.add_entity(EntityType::Arc(arc)).unwrap();
+        doc.add_entity(EntityType::Solid(solid(
+            (FAR - 0.01, FAR - 0.01),
+            (FAR + 0.01, FAR + 0.005),
+            0.0,
+            Color::BLUE,
+        )))
+        .unwrap();
+        let mut hatch = Hatch::solid();
+        hatch.common.color = Color::Index(6);
+        hatch.paths.push(ring(&[
+            (FAR - 0.045, FAR - 0.045),
+            (FAR - 0.035, FAR - 0.045),
+            (FAR - 0.035, FAR - 0.04),
+            (FAR - 0.045, FAR - 0.04),
+        ]));
+        doc.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap();
+        let view = far_view(0.0, 0.0);
+        let Some(frame) = frame(&doc, &view, SIZE) else {
+            return;
+        };
+        // Every red pixel lies on the circle, every green one on the arc.
+        let (mut red, mut green) = (0, 0);
+        for row in 0..100u32 {
+            for column in 0..100u32 {
+                let pixel = frame.px(column, row);
+                let x = (f64::from(column) + 0.5 - 50.0) * 0.001;
+                let y = (50.0 - (f64::from(row) + 0.5)) * 0.001;
+                let radius = x.hypot(y);
+                if pixel == RED {
+                    red += 1;
+                    assert!(
+                        (radius - 0.03).abs() < 0.0015,
+                        "red pixel {column},{row} off the circle"
+                    );
+                } else if pixel == GREEN {
+                    green += 1;
+                    assert!(
+                        (radius - 0.04).abs() < 0.0015,
+                        "green pixel {column},{row} off the arc"
+                    );
+                    assert!(
+                        x > -0.0015 && y > -0.0015,
+                        "green pixel {column},{row} outside the quarter"
+                    );
+                }
+            }
+        }
+        assert!(
+            (150..260).contains(&red),
+            "the circle is about 188 pixels round: {red}"
+        );
+        assert!(
+            (40..90).contains(&green),
+            "the quarter arc is about 63 pixels long: {green}"
+        );
+        // The solid covers columns 40..60 and rows 45..60.
+        assert_eq!(
+            frame.rows(50, |pixel| pixel == BLUE),
+            (45..60).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            frame.columns(52, |pixel| pixel == BLUE),
+            (40..60).collect::<Vec<_>>()
+        );
+        // The hatch covers columns 5..15 and rows 90..95.
+        let magenta = [255, 0, 255];
+        assert_eq!(
+            frame.rows(10, |pixel| pixel == magenta),
+            (90..95).collect::<Vec<_>>()
+        );
+        assert_eq!(
+            frame.columns(92, |pixel| pixel == magenta),
+            (5..15).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn a_construction_line_passes_through_its_point_far_from_the_origin() {
+        let mut doc = doc();
+        far_pair(&mut doc);
+        let mut xline = crate::entities::XLine::new(
+            Vector3::new(FAR, FAR + 0.0005, 0.0),
+            Vector3::new(1.0, 0.25, 0.0),
+        );
+        xline.common.color = Color::GREEN;
+        doc.add_entity(EntityType::XLine(xline)).unwrap();
+        let mut ray = crate::entities::Ray::new(
+            Vector3::new(FAR + 0.0205, FAR - 0.05, 0.0),
+            Vector3::new(0.0, 1.0, 0.0),
+        );
+        ray.common.color = Color::BLUE;
+        doc.add_entity(EntityType::Ray(ray)).unwrap();
+        let Some(frame) = frame(&doc, &far_view(0.0, 0.0), SIZE) else {
+            return;
+        };
+        // The construction line climbs one pixel every four columns.
+        for column in [2u32, 30, 50, 75, 97] {
+            let rows = frame.rows(column, |pixel| pixel == GREEN);
+            let expected = 49.5 - (f64::from(column) + 0.5 - 50.0) * 0.25;
+            assert!(
+                rows.len() == 1 && (f64::from(rows[0]) + 0.5 - expected).abs() <= 1.0,
+                "column {column}: the construction line at rows {rows:?}, expected {expected}"
+            );
+        }
+        for row in [3u32, 45, 96] {
+            assert_eq!(
+                frame.columns(row, |pixel| pixel == BLUE),
+                vec![70],
+                "the ray in row {row}"
+            );
+        }
+    }
+
+    // --- Large scenes -------------------------------------------------------
+
+    #[test]
+    fn a_scene_split_over_many_buffers_draws_the_same_picture() {
+        let mut doc = doc();
+        doc.header.fill_mode = true;
+        // Neighbours differ in colour, so each line has its own appearance.
+        for index in 0..90 {
+            let y = -4.45 + 0.1 * f64::from(index);
+            let color = if index % 2 == 0 {
+                Color::RED
+            } else {
+                Color::GREEN
+            };
+            line(
+                &mut doc,
+                (-4.0, y),
+                (2.0 + 0.01 * f64::from(index), y),
+                color,
+            );
+        }
+        for index in 0..12 {
+            let x = -4.5 + 0.7 * f64::from(index);
+            let mut circle = Circle::from_coords(x, 0.0, 0.0, 0.3);
+            circle.common.color = Color::Index(5);
+            doc.add_entity(EntityType::Circle(circle)).unwrap();
+            let mut glass = solid((x, -3.0), (x + 0.5, 3.0), 0.0, Color::Index(6));
+            glass.common.transparency = Transparency::from_percent_points(60.0);
+            doc.add_entity(EntityType::Solid(glass)).unwrap();
+            let mut faint = Line::from_coords(x, -4.0, 0.0, x + 0.6, 4.0, 0.0);
+            faint.common.color = Color::Index(2);
+            faint.common.transparency = Transparency::from_percent_points(30.0);
+            doc.add_entity(EntityType::Line(faint)).unwrap();
+        }
+        let scene = compile(&doc, &CompileOptions::default());
+        let Some(gpu) = gpu() else {
+            return;
+        };
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let view = ten_by_ten();
+        let mut whole = gpu.prepared(&scene, &view, SIZE, &crisp());
+        let expected = gpu.draw(&mut whole, &view, SIZE, format);
+        let red = expected.count(|pixel| pixel == RED);
+        assert!(red > 1000, "the lines are drawn: {red} red pixels");
+        let (calls, buffers) = whole.frame_stats();
+        assert_eq!(
+            buffers,
+            [1, 1, 1, 1],
+            "one buffer of each kind and one table"
+        );
+        assert!(calls < 60, "{calls} draw calls");
+
+        // Sixteen segments a buffer, twenty-one strokes a table.
+        let mut split = Renderer::new(&gpu.device, &gpu.queue, &crisp());
+        split.limit_buffers(512, 8);
+        split.resize(&gpu.device, SIZE.0, SIZE.1);
+        split.prepare(&gpu.device, &gpu.queue, &scene, &view, SIZE);
+        let (_, buffers) = split.frame_stats();
+        assert!(buffers[0] >= 4, "fill buffers: {buffers:?}");
+        assert!(buffers[1] >= 7, "line buffers: {buffers:?}");
+        assert!(buffers[2] >= 2, "curve buffers: {buffers:?}");
+        assert!(buffers[3] >= 5, "stroke tables: {buffers:?}");
+        let frame = gpu.draw(&mut split, &view, SIZE, format);
+        assert!(
+            frame.image.pixels == expected.image.pixels,
+            "the split scene draws another picture"
+        );
+    }
+
+    // --- Colours ------------------------------------------------------------
+
+    /// A line, a fill, a circle and a picture, each with a colour of its own.
+    fn swatches(dir: &std::path::Path, path: &std::path::Path) -> (CadDocument, CompileOptions) {
+        let mut doc = doc();
+        doc.header.fill_mode = true;
+        line(
+            &mut doc,
+            (-4.0, 3.05),
+            (4.0, 3.05),
+            Color::Rgb {
+                r: 128,
+                g: 128,
+                b: 128,
+            },
+        );
+        doc.add_entity(EntityType::Solid(solid(
+            (-4.0, 1.0),
+            (-2.0, 2.0),
+            0.0,
+            Color::Index(8),
+        )))
+        .unwrap();
+        doc.add_entity(EntityType::Solid(solid(
+            (-1.0, 1.0),
+            (1.0, 2.0),
+            0.0,
+            Color::Rgb { r: 1, g: 2, b: 3 },
+        )))
+        .unwrap();
+        let mut circle = Circle::from_coords(0.0, -2.0, 0.0, 1.55);
+        circle.common.color = Color::Rgb {
+            r: 200,
+            g: 100,
+            b: 50,
+        };
+        doc.add_entity(EntityType::Circle(circle)).unwrap();
+        let image = crate::entities::RasterImage::with_size(
+            path.to_str().unwrap(),
+            Vector3::new(2.0, 1.0, 0.0),
+            1.0,
+            1.0,
+            2.0,
+            1.0,
+        );
+        doc.add_entity(EntityType::RasterImage(image)).unwrap();
+        // A wipeout paints the background.
+        doc.add_entity(EntityType::Wipeout(crate::entities::Wipeout::rectangular(
+            Vector3::new(-3.5, 1.2, 0.0),
+            1.0,
+            0.6,
+        )))
+        .unwrap();
+        let mut options = CompileOptions::default();
+        options.resource_dirs.push(dir.to_path_buf());
+        (doc, options)
+    }
+
+    #[test]
+    fn colours_come_out_as_the_drawing_names_them_on_either_target() {
+        let (dir, path) = swatch("colours", [90, 160, 230]);
+        let (doc, options) = swatches(&dir, &path);
+        let scene = compile(&doc, &options);
+        std::fs::remove_dir_all(dir).unwrap();
+        assert_eq!(scene.pictures.len(), 1);
+        let Some(gpu) = gpu() else {
+            return;
+        };
+        let aci8 = crate::types::aci_to_rgb(8).unwrap();
+        for format in [
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            wgpu::TextureFormat::Rgba8Unorm,
+        ] {
+            for samples in [1, 4] {
+                let config = RendererConfig {
+                    format,
+                    samples,
+                    ..RendererConfig::default()
+                };
+                let what = format!("{format:?} with {samples} samples");
+                let view = ten_by_ten();
+                let mut renderer = gpu.prepared(&scene, &view, SIZE, &config);
+                let frame = gpu.draw(&mut renderer, &view, SIZE, format);
+                assert_eq!(frame.px(0, 0), BACKGROUND, "{what}: the background");
+                assert_eq!(
+                    frame.at(0.0, 3.05),
+                    [128, 128, 128],
+                    "{what}: a true colour hairline"
+                );
+                assert_eq!(
+                    frame.at(-2.2, 1.5),
+                    [aci8.0, aci8.1, aci8.2],
+                    "{what}: ACI 8 fill"
+                );
+                assert_eq!(
+                    frame.at(0.0, 1.5),
+                    [1, 2, 3],
+                    "{what}: a dark true colour fill"
+                );
+                assert_eq!(frame.at(3.0, 1.5), [90, 160, 230], "{what}: the picture");
+                assert_eq!(frame.at(-3.0, 1.5), BACKGROUND, "{what}: the wipeout");
+                // The top of the circle runs along the middle of a pixel row.
+                assert_eq!(frame.at(0.0, -0.45), [200, 100, 50], "{what}: a curve");
+            }
+        }
+    }
+
+    // --- Wide strokes -------------------------------------------------------
+
+    /// A red L, 16 pixels wide, with its corner at (-3, -3), and a hairline.
+    fn thick_corner(transparency: Option<f64>) -> CadDocument {
+        let mut doc = doc();
+        doc.header.lineweight_display = true;
+        let mut corner = LwPolyline::from_points(vec![
+            Vector2::new(-3.0, 3.0),
+            Vector2::new(-3.0, -3.0),
+            Vector2::new(3.0, -3.0),
+        ]);
+        corner.common.color = Color::RED;
+        corner.common.line_weight = LineWeight::Value(200);
+        if let Some(percent) = transparency {
+            corner.common.transparency = Transparency::from_percent_points(percent);
+        }
+        doc.add_entity(EntityType::LwPolyline(corner)).unwrap();
+        line(&mut doc, (0.0, 0.05), (2.0, 0.05), Color::GREEN);
+        doc
+    }
+
+    #[test]
+    fn wide_strokes_have_round_joins_and_ends() {
+        let Some(frame) = frame(&thick_corner(None), &ten_by_ten(), SIZE) else {
+            return;
+        };
+        assert_eq!(frame.at(-3.0, 0.0), RED, "the vertical leg");
+        assert_eq!(frame.at(0.0, -3.0), RED, "the horizontal leg");
+        assert_eq!(frame.at(-3.75, 0.0), RED, "eight pixels each side");
+        assert_eq!(frame.at(-3.85, 0.0), BACKGROUND);
+        // Seven pixels out along the diagonal of the corner: inside the join.
+        assert_eq!(frame.at(-3.5, -3.5), RED, "the outer corner is filled");
+        // Ten pixels out: a mitred or square corner would reach it.
+        assert_eq!(frame.at(-3.75, -3.75), BACKGROUND, "the join is round");
+        // The ends: a half disc past the last vertex.
+        assert_eq!(frame.at(-3.0, 3.55), RED, "the end is capped");
+        assert_eq!(frame.at(-3.0, 3.95), BACKGROUND);
+        assert_eq!(frame.at(-2.35, 3.65), BACKGROUND, "the cap is round");
+        assert_eq!(frame.at(3.55, -3.0), RED, "the other end is capped");
+        // A hairline keeps its butt ends, to the pixel.
+        assert_eq!(
+            frame.columns(49, |pixel| pixel == GREEN),
+            (50..70).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn a_transparent_wide_stroke_blends_once_at_its_joins() {
+        let config = RendererConfig {
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            ..crisp()
+        };
+        let doc = thick_corner(Some(50.0));
+        let Some(frame) = frame_with(
+            &doc,
+            &ten_by_ten(),
+            SIZE,
+            &CompileOptions::default(),
+            &config,
+        ) else {
+            return;
+        };
+        let leg = frame.at(-3.0, 0.0);
+        assert!(
+            leg[0] > 130 && leg[0] < 160 && leg[1] < 30,
+            "half red over the background: {leg:?}"
+        );
+        // Where the two segments overlap the colour is that of one of them.
+        for (x, y) in [(-3.0, -3.0), (-3.3, -3.3), (-2.7, -2.7), (-3.4, -2.9)] {
+            assert_eq!(frame.at(x, y), leg, "the join at ({x}, {y})");
+        }
+    }
+
+    // --- TrueType text ------------------------------------------------------
+
+    /// How many pixels of `scene`, drawn on white, are dark.
+    fn dark_pixels(gpu: &Gpu, scene: &Scene) -> usize {
+        let paper = RendererConfig {
+            background: [1.0, 1.0, 1.0, 1.0],
+            ..crisp()
+        };
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let mut renderer = gpu.prepared(scene, &ten_by_ten(), SIZE, &paper);
+        let frame = gpu.draw(&mut renderer, &ten_by_ten(), SIZE, format);
+        frame.count(|pixel| pixel[0] < 128)
+    }
+
+    #[test]
+    fn a_glyph_run_draws_after_its_font_file_is_gone() {
+        let dir = empty_dir("acadrust-render-atlas-file-gone");
+        std::fs::write(
+            dir.join("acadrust-test.ttf"),
+            include_bytes!("../../tests/data/acadrust-test.ttf"),
+        )
+        .unwrap();
+        let (doc, _) = letter();
+        let mut options = CompileOptions::default();
+        options.font_dirs.push(dir.clone());
+        let scene = compile(&doc, &options);
+        assert_eq!(scene.glyphs.len(), 1);
+        assert_eq!(scene.glyphs[0].font_path, dir.join("acadrust-test.ttf"));
+        // The scene holds the bytes: the file is not opened again.
+        std::fs::remove_dir_all(&dir).unwrap();
+        let Some(gpu) = gpu() else {
+            return;
+        };
+        let dark = dark_pixels(&gpu, &scene);
+        assert!((1000..=1400).contains(&dark), "{dark} dark pixels");
+    }
+
+    #[test]
+    fn a_later_face_of_a_collection_is_rasterised_from_that_face() {
+        // Every glyph of the test faces is the same box but the blank one,
+        // which is what the second face gives 中; in the first face 中 has no
+        // glyph and draws the box of a missing one. `A` is a box in the
+        // first face only, which is where the compiler takes it from.
+        let han = Made {
+            only: Some('中'),
+            ..Made::family("Gothic UI")
+        };
+        let pack = collection(&[Made::family("Gothic"), han]);
+        let mut doc = doc();
+        let style = doc.text_styles.get_mut("Standard").unwrap();
+        style.font_file = String::new();
+        style.true_type_font = "Gothic UI".to_string();
+        style.true_type_font_flags = 34;
+        let text = Text::with_value("中A", Vector3::new(-4.0, -2.0, 0.0)).with_height(4.0);
+        doc.add_entity(EntityType::Text(text)).unwrap();
+        let options = CompileOptions {
+            font_files: vec![("pack.ttc".to_string(), pack)],
+            ..CompileOptions::default()
+        };
+        let scene = compile(&doc, &options);
+        let fonts: Vec<&str> = scene.glyphs.iter().map(|run| run.font.as_str()).collect();
+        assert_eq!(fonts, ["pack.ttc#1", "pack.ttc"]);
+        let Some(gpu) = gpu() else {
+            return;
+        };
+        // One box, not two: 中 came from the face that has it blank.
+        let dark = dark_pixels(&gpu, &scene);
+        assert!((1000..=1400).contains(&dark), "{dark} dark pixels");
+    }
+
+    #[test]
+    fn a_renderer_parses_a_font_once_for_all_its_prepares() {
+        let (doc, options) = letter();
+        let scene = compile(&doc, &options);
+        let Some(gpu) = gpu() else {
+            return;
+        };
+        let mut renderer = gpu.prepared(&scene, &ten_by_ten(), SIZE, &crisp());
+        assert_eq!(renderer.parsed_fonts(), 1);
+        // Another view, and the same scene compiled again from the same bytes.
+        let closer = View {
+            height: 5.0,
+            ..ten_by_ten()
+        };
+        renderer.prepare(&gpu.device, &gpu.queue, &scene, &closer, SIZE);
+        renderer.prepare(
+            &gpu.device,
+            &gpu.queue,
+            &compile(&doc, &options),
+            &closer,
+            SIZE,
+        );
+        assert_eq!(renderer.parsed_fonts(), 1);
+    }
+
+    /// A TrueType `A`, 4 units high with its baseline at -2, in the layer
+    /// colour 7, and the options that draw it. The test font's `A` is a box
+    /// as tall as its capitals and five sevenths as wide.
+    fn letter() -> (CadDocument, CompileOptions) {
+        let mut doc = doc();
+        let options = ttf_standard(&mut doc, crate::render::LinetypeMode::Cut);
+        let text = Text::with_value("A", Vector3::new(-2.0, -2.0, 0.0)).with_height(4.0);
+        doc.add_entity(EntityType::Text(text)).unwrap();
+        (doc, options)
+    }
+
+    #[test]
+    fn truetype_text_is_as_tall_as_its_height_and_solid_inside() {
+        let (doc, options) = letter();
+        let scene = compile(&doc, &options);
+        assert_eq!(scene.glyphs.len(), 1);
+        assert_eq!(scene.glyphs[0].height, 4.0);
+        for format in [
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            wgpu::TextureFormat::Rgba8Unorm,
+        ] {
+            let paper = RendererConfig {
+                format,
+                background: [1.0, 1.0, 1.0, 1.0],
+                ..crisp()
+            };
+            let Some(frame) = frame_with(&doc, &ten_by_ten(), SIZE, &options, &paper) else {
+                return;
+            };
+            // Colour 7 on white paper is black, and the inside of the letter
+            // is all ink.
+            assert_eq!(frame.px(0, 0), [255, 255, 255], "{format:?}");
+            for (x, y) in [(-0.3, 0.0), (-1.0, -1.5), (0.5, 1.5)] {
+                assert_eq!(
+                    frame.at(x, y),
+                    [0, 0, 0],
+                    "{format:?}: inside the letter at ({x}, {y})"
+                );
+            }
+            // Forty pixels from the baseline to the cap line.
+            let dark = frame.rows(47, |pixel| pixel[0] < 128);
+            assert!(
+                (39..=41).contains(&dark.len()) && dark[0].abs_diff(30) <= 1,
+                "{format:?}: the letter covers rows {:?}..{:?}",
+                dark.first(),
+                dark.last()
+            );
+            // 28.6 pixels wide, 2.9 pixels in from the text's start.
+            let dark = frame.columns(50, |pixel| pixel[0] < 128);
+            assert!(
+                (28..=30).contains(&dark.len()) && dark[0].abs_diff(33) <= 1,
+                "{format:?}: the letter covers columns {:?}..{:?}",
+                dark.first(),
+                dark.last()
+            );
+        }
+    }
+
+    #[test]
+    fn glyph_edges_blend_alike_on_either_target() {
+        // Small text is mostly edge: 0.37 units is 3.7 pixels. The letters
+        // stand apart, so no pixel is shared by two of them.
+        let build = || {
+            let mut doc = doc();
+            let options = ttf_standard(&mut doc, crate::render::LinetypeMode::Cut);
+            for row in 0..8 {
+                let at = Vector3::new(-4.43, -3.87 + 0.93 * f64::from(row), 0.0);
+                let text =
+                    Text::with_value("A B A B A B", at).with_height(0.37 + 0.03 * f64::from(row));
+                doc.add_entity(EntityType::Text(text)).unwrap();
+            }
+            (doc, options)
+        };
+        let (doc, options) = build();
+        for background in [[1.0, 1.0, 1.0, 1.0], RendererConfig::default().background] {
+            let render = |format: wgpu::TextureFormat| {
+                let config = RendererConfig {
+                    format,
+                    background,
+                    ..crisp()
+                };
+                frame_with(&doc, &ten_by_ten(), SIZE, &options, &config)
+            };
+            let Some(encoded) = render(wgpu::TextureFormat::Rgba8UnormSrgb) else {
+                return;
+            };
+            let plain = render(wgpu::TextureFormat::Rgba8Unorm).expect("adapter already opened");
+            save(
+                &encoded,
+                &format!("glyph-edges-srgb-{}", (background[0] * 255.0) as u8),
+            );
+            save(
+                &plain,
+                &format!("glyph-edges-plain-{}", (background[0] * 255.0) as u8),
+            );
+            let ground = plain.px(0, 0);
+            let edges = plain.count(|pixel| {
+                let apart = pixel[0].abs_diff(ground[0]);
+                apart > 40 && apart < 180
+            });
+            assert!(edges > 150, "the text has partly covered pixels: {edges}");
+            let worst = encoded
+                .image
+                .pixels
+                .iter()
+                .zip(&plain.image.pixels)
+                .map(|(a, b)| a.abs_diff(*b))
+                .max()
+                .unwrap_or(0);
+            assert!(
+                worst <= 6,
+                "text over {ground:?} differs by {worst} levels between the targets"
+            );
+        }
+    }
+
+    // --- Linetype patterns --------------------------------------------------
+
+    /// Dash 1, gap 0.5, dot, gap 0.5.
+    fn dash_dot(doc: &mut CadDocument) {
+        doc.header.linetype_scale = 1.0;
+        add_linetype(
+            doc,
+            "MARKS",
+            vec![
+                LineTypeElement::dash(1.0),
+                LineTypeElement::space(0.5),
+                LineTypeElement::dot(),
+                LineTypeElement::space(0.5),
+            ],
+        );
+    }
+
+    /// The frame of `doc` with its dashes cut by the compiler, then with the
+    /// patterns left to the renderer.
+    fn cut_and_patterned(
+        doc: &CadDocument,
+        view: &View,
+        space: &DisplaySpace,
+    ) -> Option<(Frame, Frame)> {
+        let options = |linetype_mode| CompileOptions {
+            linetype_mode,
+            space: space.clone(),
+            ..CompileOptions::default()
+        };
+        let whole = options(crate::render::LinetypeMode::Pattern);
+        assert!(
+            compile(doc, &whole)
+                .strokes
+                .iter()
+                .any(|stroke| stroke.pattern.is_some()),
+            "a stroke keeps its pattern"
+        );
+        let cut = frame_with(
+            doc,
+            view,
+            SIZE,
+            &options(crate::render::LinetypeMode::Cut),
+            &crisp(),
+        )?;
+        let patterned = frame_with(doc, view, SIZE, &whole, &crisp())?;
+        let name = std::thread::current()
+            .name()
+            .unwrap_or("frame")
+            .replace("::", "-");
+        save(&cut, &format!("{name}-cut"));
+        save(&patterned, &format!("{name}-patterned"));
+        Some((cut, patterned))
+    }
+
+    /// Lengths of the runs of red and other pixels along `row`, from the
+    /// first red pixel to the last.
+    fn red_runs(frame: &Frame, row: u32) -> Vec<u32> {
+        let red: Vec<bool> = (0..frame.image.width)
+            .map(|column| frame.px(column, row) == RED)
+            .collect();
+        let (Some(first), Some(last)) = (
+            red.iter().position(|pixel| *pixel),
+            red.iter().rposition(|pixel| *pixel),
+        ) else {
+            return Vec::new();
+        };
+        let mut runs = vec![0];
+        for pair in red[first..=last].windows(2) {
+            *runs.last_mut().unwrap() += 1;
+            if pair[0] != pair[1] {
+                runs.push(0);
+            }
+        }
+        *runs.last_mut().unwrap() += 1;
+        runs
+    }
+
+    fn assert_same_runs(cut: &Frame, patterned: &Frame, row: u32, what: &str) {
+        let (expected, got) = (red_runs(cut, row), red_runs(patterned, row));
+        assert!(
+            expected.len() > 8,
+            "{what}: the cut line is dashed: {expected:?}"
+        );
+        assert!(
+            expected.len() == got.len()
+                && expected.iter().zip(&got).all(|(a, b)| a.abs_diff(*b) <= 1),
+            "{what}: cut {expected:?}\n patterned {got:?}"
+        );
+        let first = |frame: &Frame| frame.columns(row, |pixel| pixel == RED)[0];
+        assert!(
+            first(cut).abs_diff(first(patterned)) <= 1,
+            "{what}: the dashes start alike"
+        );
+    }
+
+    /// Pixels that are red in one frame and not in the other, and the red
+    /// pixels of the first.
+    fn red_difference(cut: &Frame, patterned: &Frame) -> (usize, usize) {
+        let differing = (0..cut.image.height)
+            .map(|row| {
+                (0..cut.image.width)
+                    .filter(|column| {
+                        (cut.px(*column, row) == RED) != (patterned.px(*column, row) == RED)
+                    })
+                    .count()
+            })
+            .sum();
+        (differing, cut.count(|pixel| pixel == RED))
+    }
+
+    #[test]
+    fn a_patterned_line_draws_the_dashes_and_dots_the_compiler_cuts() {
+        let mut doc = doc();
+        dash_dot(&mut doc);
+        let mut dashed = Line::from_coords(-4.5, 0.05, 0.0, 4.5, 0.05, 0.0);
+        dashed.common.color = Color::RED;
+        dashed.common.linetype = "MARKS".to_string();
+        doc.add_entity(EntityType::Line(dashed)).unwrap();
+        // The same pattern over three segments of a polyline.
+        let mut bent = LwPolyline::from_points(vec![
+            Vector2::new(-4.5, 2.05),
+            Vector2::new(-1.0, 2.05),
+            Vector2::new(1.5, 2.05),
+            Vector2::new(4.5, 2.05),
+        ]);
+        bent.common.color = Color::RED;
+        bent.common.linetype = "MARKS".to_string();
+        bent.plinegen = true;
+        doc.add_entity(EntityType::LwPolyline(bent)).unwrap();
+        let Some((cut, patterned)) = cut_and_patterned(&doc, &ten_by_ten(), &DisplaySpace::Model)
+        else {
+            return;
+        };
+        let runs = red_runs(&cut, 49);
+        assert!(runs.contains(&1), "the dots are single pixels: {runs:?}");
+        assert_same_runs(&cut, &patterned, 49, "a line");
+        assert_same_runs(&cut, &patterned, 29, "a polyline");
+    }
+
+    #[test]
+    fn a_patterned_arc_and_spline_draw_the_dashes_the_compiler_cuts() {
+        let mut doc = doc();
+        dash_dot(&mut doc);
+        let mut arc = Arc::from_coords(0.0, -1.0, 0.0, 4.0, 0.3, 2.9);
+        arc.common.color = Color::RED;
+        arc.common.linetype = "MARKS".to_string();
+        doc.add_entity(EntityType::Arc(arc)).unwrap();
+        let mut spline = Spline::from_control_points(
+            3,
+            vec![
+                Vector3::new(-4.5, -4.0, 0.0),
+                Vector3::new(-1.5, -1.0, 0.0),
+                Vector3::new(1.5, -4.5, 0.0),
+                Vector3::new(4.5, -2.0, 0.0),
+            ],
+        );
+        spline.common.color = Color::RED;
+        spline.common.linetype = "MARKS".to_string();
+        doc.add_entity(EntityType::Spline(spline)).unwrap();
+        let Some((cut, patterned)) = cut_and_patterned(&doc, &ten_by_ten(), &DisplaySpace::Model)
+        else {
+            return;
+        };
+        // Two curves, about 200 pixels of dashes.
+        let (differing, red) = red_difference(&cut, &patterned);
+        assert!(red > 100, "the cut curves are drawn: {red}");
+        assert!(
+            differing * 8 <= red,
+            "{differing} of {red} pixels differ between cut and patterned curves"
+        );
+        // Gaps stay gaps: both leave about a third of the curves undrawn.
+        let drawn = patterned.count(|pixel| pixel == RED);
+        assert!(
+            drawn.abs_diff(red) * 12 <= red,
+            "patterned {drawn}, cut {red}"
+        );
+    }
+
+    #[test]
+    fn a_patterned_stroke_clipped_by_a_viewport_keeps_its_phase() {
+        let mut doc = doc();
+        dash_dot(&mut doc);
+        let mut dashed = Line::from_coords(-9.3, 0.05, 0.0, 10.7, 0.05, 0.0);
+        dashed.common.color = Color::RED;
+        dashed.common.linetype = "MARKS".to_string();
+        doc.add_entity(EntityType::Line(dashed)).unwrap();
+        // The window shows the line from 5.3 to 13.3 along it.
+        doc.add_entity_to_layout(
+            EntityType::Viewport(Box::new(model_window(Vector3::ZERO, 8.0, 4.0, 4.0))),
+            "Layout1",
+        )
+        .unwrap();
+        let space = DisplaySpace::Layout("Layout1".to_string());
+        let sheet = compile(
+            &doc,
+            &CompileOptions {
+                linetype_mode: crate::render::LinetypeMode::Pattern,
+                space: space.clone(),
+                ..CompileOptions::default()
+            },
+        );
+        let phase = sheet
+            .strokes
+            .iter()
+            .find_map(|stroke| stroke.pattern.as_deref())
+            .expect("the clipped piece keeps its pattern")
+            .phase;
+        assert!(phase > 0.1, "the piece starts inside a repeat: {phase}");
+        let Some((cut, patterned)) = cut_and_patterned(&doc, &ten_by_ten(), &space) else {
+            return;
+        };
+        assert_same_runs(&cut, &patterned, 49, "a clipped line");
+    }
+
+    #[test]
+    fn wide_patterned_strokes_cap_their_dashes_like_cut_ones() {
+        let mut doc = doc();
+        doc.header.lineweight_display = true;
+        doc.header.linetype_scale = 1.0;
+        add_linetype(
+            &mut doc,
+            "BROAD",
+            vec![LineTypeElement::dash(1.2), LineTypeElement::space(1.0)],
+        );
+        let mut dashed = Line::from_coords(-4.0, 0.0, 0.0, 4.0, 0.0, 0.0);
+        dashed.common.color = Color::RED;
+        dashed.common.linetype = "BROAD".to_string();
+        dashed.common.line_weight = LineWeight::Value(100);
+        doc.add_entity(EntityType::Line(dashed)).unwrap();
+        let mut arc = Arc::from_coords(0.0, -6.0, 0.0, 4.0, 0.6, 2.6);
+        arc.common.color = Color::RED;
+        arc.common.linetype = "BROAD".to_string();
+        arc.common.line_weight = LineWeight::Value(100);
+        doc.add_entity(EntityType::Arc(arc)).unwrap();
+        let Some((cut, patterned)) = cut_and_patterned(&doc, &ten_by_ten(), &DisplaySpace::Model)
+        else {
+            return;
+        };
+        // Eight pixels wide: a dash is a capsule four pixels longer each end.
+        assert_eq!(cut.at(-4.3, 0.0), RED, "a cut dash has a round end");
+        assert_eq!(
+            patterned.at(-4.3, 0.0),
+            RED,
+            "a patterned dash has a round end"
+        );
+        let (differing, red) = red_difference(&cut, &patterned);
+        assert!(red > 700, "the cut strokes are drawn: {red}");
+        assert!(
+            differing * 20 <= red,
+            "{differing} of {red} pixels differ between cut and patterned strokes"
+        );
+    }
+
+    #[test]
+    fn dashes_smaller_than_a_pixel_draw_a_continuous_line() {
+        let mut doc = doc();
+        doc.header.linetype_scale = 1.0;
+        // A period of a fifth of a pixel in the ten by ten view.
+        add_linetype(
+            &mut doc,
+            "FINE",
+            vec![LineTypeElement::dash(0.01), LineTypeElement::space(0.01)],
+        );
+        let mut dashed = Line::from_coords(-4.0, 0.05, 0.0, 4.0, 0.05, 0.0);
+        dashed.common.color = Color::RED;
+        dashed.common.linetype = "FINE".to_string();
+        doc.add_entity(EntityType::Line(dashed)).unwrap();
+        let mut arc = Arc::from_coords(0.0, -8.0, 0.0, 6.0, 1.0, 2.1);
+        arc.common.color = Color::RED;
+        arc.common.linetype = "FINE".to_string();
+        doc.add_entity(EntityType::Arc(arc)).unwrap();
+        let options = CompileOptions {
+            linetype_mode: crate::render::LinetypeMode::Pattern,
+            ..CompileOptions::default()
+        };
+        assert!(compile(&doc, &options)
+            .strokes
+            .iter()
+            .all(|stroke| stroke.pattern.is_some()));
+        let Some(frame) = frame_with(&doc, &ten_by_ten(), SIZE, &options, &crisp()) else {
+            return;
+        };
+        assert_eq!(
+            frame.columns(49, |pixel| pixel == RED),
+            (10..90).collect::<Vec<_>>(),
+            "the line has no holes"
+        );
+        // The arc crosses every column between its ends once.
+        for column in 20..80 {
+            let rows = frame.rows(column, |pixel| pixel == RED);
+            assert!(!rows.is_empty(), "the arc has a hole in column {column}");
+        }
+        // Zoomed in until a dash is two pixels, the gaps are back.
+        let close = View {
+            target: Vector3::new(0.0, 0.0525, 0.0),
+            height: 0.5,
+            ..View::default()
+        };
+        let frame =
+            frame_with(&doc, &close, SIZE, &options, &crisp()).expect("adapter already opened");
+        let runs = red_runs(&frame, 50);
+        assert!(
+            runs.len() > 40 && runs.iter().all(|run| (1..=3).contains(run)),
+            "{runs:?}"
+        );
+    }
+}
+
+/// TOLERANCE, MLINE, MLEADER, LEADER, and TABLE and DIMENSION without a block.
+mod annotation;
+
+// Fonts: how a style's font is found, what stands in for one that is not
+// there, the code pages of SHX fonts, and bytes shared with the scene.
+
+use super::fonts::tests::{collection, empty_dir, Made, FONT as TEST_FONT};
+
+/// A shape source font 6 high whose `A` is one stroke, up to 6 and back.
+const MINI_SHP: &str = "*0,4,TEST\n6,2,0,0\n*65,12,A\n1,8,(4,6),8,(4,-6),2,8,(2,0),0\n";
+
+/// A drawing with one TEXT 6 high in the Standard style, which names
+/// `font_file`.
+fn text_doc(font_file: &str, value: &str) -> CadDocument {
+    let mut doc = doc();
+    doc.text_styles.get_mut("Standard").unwrap().font_file = font_file.to_string();
+    let text = Text::with_value(value, Vector3::ZERO).with_height(6.0);
+    doc.add_entity(EntityType::Text(text)).unwrap();
+    doc
+}
+
+/// The same with a TrueType family and its flags beside the file name.
+fn family_doc(font_file: &str, family: &str, flags: i32, value: &str) -> CadDocument {
+    let mut doc = text_doc(font_file, value);
+    let style = doc.text_styles.get_mut("Standard").unwrap();
+    style.true_type_font = family.to_string();
+    style.true_type_font_flags = flags;
+    doc
+}
+
+fn with_fonts(files: &[(&str, std::sync::Arc<[u8]>)]) -> CompileOptions {
+    CompileOptions {
+        font_files: files
+            .iter()
+            .map(|(name, bytes)| (name.to_string(), std::sync::Arc::clone(bytes)))
+            .collect(),
+        ..CompileOptions::default()
+    }
+}
+
+/// True when the text was drawn with [`MINI_SHP`]: its `A` is one stroke of
+/// three points, which the built-in font's is not.
+fn drawn_with_mini(scene: &super::Scene) -> bool {
+    scene.strokes.len() == 1 && scene.strokes[0].points.len() == 3
+}
+
+/// A shapes font 6 high of horizontal bars: each number draws a line of its
+/// length.
+fn bars(glyphs: &[(u16, u8)]) -> std::sync::Arc<[u8]> {
+    let mut records = vec![(0, "BARS".to_string(), vec![6, 2, 0, 0])];
+    records.extend(
+        glyphs
+            .iter()
+            .map(|(code, length)| (*code, String::new(), vec![1, length << 4, 0])),
+    );
+    super::shx::write_shapes10(&records).into()
+}
+
+/// The right end of what was drawn.
+fn reach(scene: &super::Scene) -> f64 {
+    scene
+        .strokes
+        .iter()
+        .flat_map(|stroke| &stroke.points)
+        .fold(0.0, |reach, point| reach.max(point.x))
+}
+
+#[test]
+fn a_style_finds_its_font_whatever_the_case_the_extension_or_the_saved_path() {
+    let dir = empty_dir("acadrust-render-font-case");
+    std::fs::write(dir.join("Mini.SHP"), MINI_SHP).unwrap();
+    for asked in [
+        "mini.shp",
+        "MINI",
+        "mini.shx",
+        "Mini.ttf",
+        r"C:\Program Files\Fonts\MINI.SHX",
+        "support/mini",
+    ] {
+        let mut options = CompileOptions::default();
+        options.font_dirs.push(dir.clone());
+        let scene = compile(&text_doc(asked, "A"), &options);
+        assert_eq!(scene.missing_fonts, Vec::<String>::new(), "{asked}");
+        assert!(drawn_with_mini(&scene), "{asked}: {:?}", scene.strokes);
+        assert!(scene.font_substitutions.is_empty(), "{asked}");
+    }
+    let mut options = CompileOptions::default();
+    options.font_dirs.push(dir);
+    let scene = compile(&text_doc("maxi.shx", "A"), &options);
+    assert_eq!(scene.missing_fonts, ["maxi.shx"]);
+    assert!(!drawn_with_mini(&scene));
+}
+
+#[test]
+fn a_missing_font_is_drawn_with_the_fallback_font_and_reported() {
+    let mini: std::sync::Arc<[u8]> = MINI_SHP.as_bytes().into();
+    let doc = text_doc("gone.shx", "A");
+    let mut options = with_fonts(&[("Mini.shp", mini)]);
+    // Nothing stands in but the built-in font.
+    let scene = compile(&doc, &options);
+    assert_eq!(scene.missing_fonts, ["gone.shx"]);
+    assert!(scene.font_substitutions.is_empty());
+    assert!(!drawn_with_mini(&scene) && !scene.strokes.is_empty());
+    // What FONTALT names, looked up like any other font.
+    options.fallback_font = Some("MINI".to_string());
+    let scene = compile(&doc, &options);
+    assert_eq!(scene.missing_fonts, ["gone.shx"]);
+    assert_eq!(
+        scene.font_substitutions,
+        [("gone.shx".to_string(), "mini.shp".to_string())]
+    );
+    assert!(drawn_with_mini(&scene));
+    // A fallback that is not there either leaves the built-in font.
+    options.fallback_font = Some("simplex.shx".to_string());
+    let scene = compile(&doc, &options);
+    assert!(scene.font_substitutions.is_empty());
+    assert!(!drawn_with_mini(&scene) && !scene.strokes.is_empty());
+}
+
+#[test]
+fn a_font_map_replaces_a_font_before_it_is_looked_up() {
+    let mini: std::sync::Arc<[u8]> = MINI_SHP.as_bytes().into();
+    let mut options = with_fonts(&[("mini.shp", mini)]);
+    options.font_map = super::parse_font_map("other;x.shx\nGONE;Mini.shp\n");
+    for asked in ["gone.shx", "Gone", r"D:\fonts\gone.shx"] {
+        let scene = compile(&text_doc(asked, "A"), &options);
+        assert!(drawn_with_mini(&scene), "{asked}");
+        assert_eq!(scene.missing_fonts, Vec::<String>::new(), "{asked}");
+        let asked = asked.rsplit('\\').next().unwrap().to_lowercase();
+        assert_eq!(scene.font_substitutions, [(asked, "mini.shp".to_string())]);
+    }
+    // A substitute that is not there: the font the style asked for is missing.
+    options.font_map = super::parse_font_map("gone;nowhere.shx");
+    let scene = compile(&text_doc("gone.shx", "A"), &options);
+    assert_eq!(scene.missing_fonts, ["gone.shx"]);
+    assert!(scene.font_substitutions.is_empty());
+}
+
+#[test]
+fn a_shape_file_is_never_replaced() {
+    let mut doc = doc();
+    let mut shapes = TextStyle::new("SHAPES");
+    shapes.font_file = "gone.shx".to_string();
+    shapes.is_shape_file = true;
+    let style = doc.allocate_handle();
+    shapes.set_handle(style);
+    doc.text_styles.add(shapes).unwrap();
+    let mut gap = LineTypeElement::space(4.0);
+    gap.complex = Some(crate::tables::LineTypeComplexData {
+        content: crate::tables::LineTypeComplexContent::Shape { shape_number: 65 },
+        style_handle: style,
+        scale: 1.0,
+        source_flags: 0x04,
+        ..crate::tables::LineTypeComplexData::default()
     });
-    assert!(hook, "no hook from (8, 10) to (10, 10)");
-    assert!(off(4.0, 5.0) < 1e-6, "the last segment does not run to the start of the hook");
-    assert!(off(9.5, 9.5) > 0.3, "the last segment runs to the last vertex");
-    assert!(off(11.0, 10.0) > 0.9, "something is drawn past the last vertex");
+    add_linetype(&mut doc, "SHAPED", vec![LineTypeElement::dash(4.0), gap]);
+    let mut line = Line::from_coords(0.0, 0.0, 0.0, 24.0, 0.0, 0.0);
+    line.common.linetype = "SHAPED".to_string();
+    doc.add_entity(EntityType::Line(line)).unwrap();
+    // Shape 65 of another file is another shape: neither the map nor the
+    // fallback font may draw it.
+    let mini: std::sync::Arc<[u8]> = MINI_SHP.as_bytes().into();
+    let mut options = with_fonts(&[("mini.shp", mini)]);
+    options.font_map = super::parse_font_map("gone;mini.shp");
+    options.fallback_font = Some("mini.shp".to_string());
+    let scene = compile(&doc, &options);
+    assert_eq!(scene.missing_fonts, ["gone.shx"]);
+    assert!(scene.font_substitutions.is_empty());
+    assert!(!scene.strokes.is_empty());
+    let lifted = scene
+        .strokes
+        .iter()
+        .flat_map(|stroke| &stroke.points)
+        .any(|point| point.y.abs() > 1e-9);
+    assert!(!lifted, "a shape of another file was drawn");
+}
+
+#[test]
+fn a_truetype_style_is_found_by_its_family_and_its_bold_and_italic_bits() {
+    const BOLD: i32 = 0x0200_0000;
+    const ITALIC: i32 = 0x0100_0000;
+    let options = with_fonts(&[
+        ("one.ttf", Made::family("Arial").file()),
+        ("two.ttf", Made::styled("Arial", true, false).file()),
+        ("three.ttf", Made::styled("Arial", false, true).file()),
+        ("four.ttf", Made::styled("Arial", true, true).file()),
+    ]);
+    for (family, flags, file) in [
+        ("Arial", 34, "one.ttf"),
+        ("arial", 34 | BOLD, "two.ttf"),
+        ("Arial CE", 34 | 238 << 8 | ITALIC, "three.ttf"),
+        ("Arial", 34 | BOLD | ITALIC, "four.ttf"),
+    ] {
+        // The file the style names is not there: the family finds the face.
+        let scene = compile(&family_doc("arial.ttf", family, flags, "A"), &options);
+        assert_eq!(scene.glyphs.len(), 1, "{family} {flags:#x}");
+        assert_eq!(scene.glyphs[0].font, file, "{family} {flags:#x}");
+        assert_eq!(scene.missing_fonts, Vec::<String>::new());
+        assert!(scene.strokes.is_empty());
+    }
+    // The file it names is the regular face; the bits ask for the bold one.
+    let options = with_fonts(&[
+        ("arial.ttf", Made::family("Arial").file()),
+        ("arialbd.ttf", Made::styled("Arial", true, false).file()),
+    ]);
+    let scene = compile(&family_doc("arial.ttf", "Arial", 34 | BOLD, "A"), &options);
+    assert_eq!(scene.glyphs[0].font, "arialbd.ttf");
+    let scene = compile(&family_doc("arial.ttf", "Arial", 34, "A"), &options);
+    assert_eq!(scene.glyphs[0].font, "arial.ttf");
+    // A file of another family is still the file the style names.
+    let scene = compile(
+        &family_doc("ARIAL.TTF", "Helvetica Neue", 34, "A"),
+        &options,
+    );
+    assert_eq!(scene.glyphs[0].font, "arial.ttf");
+    assert!(scene.missing_fonts.is_empty());
+}
+
+#[test]
+fn a_face_of_a_collection_is_named_with_its_index() {
+    let pack = collection(&[
+        Made::family("Gothic"),
+        Made::styled("Gothic UI", false, false),
+    ]);
+    let options = with_fonts(&[("Pack.ttc", std::sync::Arc::clone(&pack))]);
+    let scene = compile(&family_doc("", "Gothic UI", 34, "A"), &options);
+    assert_eq!(scene.glyphs[0].font, "pack.ttc#1");
+    let (bytes, index) = scene.font(&scene.glyphs[0].font).unwrap();
+    assert!(std::sync::Arc::ptr_eq(bytes, &pack));
+    assert_eq!(index, 1);
+    // The file itself, as a style names it without a family, is its first face.
+    let scene = compile(&text_doc("pack.ttc", "A"), &options);
+    assert_eq!(scene.glyphs[0].font, "pack.ttc");
+    assert_eq!(scene.font("pack.ttc").unwrap().1, 0);
+    assert_eq!(scene.font("pack.ttc#1"), None);
+}
+
+#[test]
+fn a_missing_truetype_family_is_replaced_and_reported() {
+    let serif = Made {
+        serif_style: 2,
+        ..Made::family("Some Serif")
+    };
+    let options = with_fonts(&[
+        ("serif.ttf", serif.file()),
+        ("sans.ttf", Made::family("Some Sans").file()),
+        (
+            "LiberationSans-Regular.ttf",
+            Made::family("Liberation Sans").file(),
+        ),
+        ("mini.shp", MINI_SHP.as_bytes().into()),
+    ]);
+    let replaced = |doc: &CadDocument, options: &CompileOptions| {
+        let scene = compile(doc, options);
+        let font = scene.glyphs.first().map(|run| run.font.clone());
+        (font, scene.missing_fonts, scene.font_substitutions)
+    };
+    let pair = |from: &str, to: &str| vec![(from.to_string(), to.to_string())];
+    // A family with the same advances first.
+    let (font, missing, substitutions) =
+        replaced(&family_doc("arial.ttf", "Arial", 34, "A"), &options);
+    assert_eq!(font.as_deref(), Some("liberationsans-regular.ttf"));
+    assert_eq!(missing, ["arial.ttf", "arial"]);
+    assert_eq!(
+        substitutions,
+        pair("arial.ttf", "liberationsans-regular.ttf")
+    );
+    // A file named without its family is known by its name.
+    let (font, missing, _) = replaced(&text_doc("ARIALBD.TTF", "A"), &options);
+    assert_eq!(font.as_deref(), Some("liberationsans-regular.ttf"));
+    assert_eq!(missing, ["arialbd.ttf"]);
+    // Then a family of the kind the pitch-and-family byte names: 18 is roman.
+    let (font, missing, substitutions) = replaced(&family_doc("", "Garamond", 18, "A"), &options);
+    assert_eq!(font.as_deref(), Some("serif.ttf"));
+    assert_eq!(missing, ["garamond"]);
+    assert_eq!(substitutions, pair("garamond", "serif.ttf"));
+    let (font, _, _) = replaced(&family_doc("verdana.ttf", "Verdana", 34, "A"), &options);
+    assert_eq!(font.as_deref(), Some("sans.ttf"));
+    // Then the fallback font, here for a script face (66), and at last the
+    // built-in one.
+    let script = family_doc("script.ttf", "Brush Script", 66, "A");
+    let mut with_fallback = options;
+    let options = &mut with_fallback;
+    let scene = compile(&script, options);
+    assert!(scene.glyphs.is_empty() && !drawn_with_mini(&scene) && !scene.strokes.is_empty());
+    assert!(scene.font_substitutions.is_empty());
+    options.fallback_font = Some("mini".to_string());
+    let scene = compile(&script, options);
+    assert!(drawn_with_mini(&scene));
+    assert_eq!(scene.missing_fonts, ["script.ttf", "brush script"]);
+    assert_eq!(scene.font_substitutions, pair("script.ttf", "mini.shp"));
+}
+
+#[test]
+fn characters_a_truetype_face_lacks_are_drawn_from_a_face_that_has_them() {
+    let han = Made {
+        only: Some('中'),
+        ..Made::family("Han")
+    };
+    let options = with_fonts(&[("standard.ttf", TEST_FONT.into()), ("han.ttf", han.file())]);
+    let scene = compile(&text_doc("standard.ttf", "A中中 A"), &options);
+    let runs: Vec<(&str, &str)> = scene
+        .glyphs
+        .iter()
+        .map(|run| (run.text.as_str(), run.font.as_str()))
+        .collect();
+    assert_eq!(
+        runs,
+        [
+            ("A", "standard.ttf"),
+            ("中中 ", "han.ttf"),
+            ("A", "standard.ttf")
+        ]
+    );
+    // Each piece starts where the one before it ended.
+    let starts: Vec<f64> = scene.glyphs.iter().map(|run| run.anchor.x).collect();
+    assert!(
+        starts[0] == 0.0 && starts[0] < starts[1] && starts[1] < starts[2],
+        "{starts:?}"
+    );
+    assert!(scene.glyphs.iter().all(|run| run.horizontal == 0));
+    assert!(scene.fallbacks.is_empty());
+    assert_eq!(
+        scene.font_substitutions,
+        [("standard.ttf".to_string(), "han.ttf".to_string())]
+    );
+    let listed: Vec<&str> = scene.fonts.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(listed, ["standard.ttf", "han.ttf"]);
+    // Centred text stays centred on its point.
+    let mut doc = text_doc("standard.ttf", "中A");
+    for entity in doc.entities_mut() {
+        if let EntityType::Text(text) = entity {
+            text.horizontal_alignment = crate::entities::TextHorizontalAlignment::Center;
+            text.alignment_point = Some(Vector3::ZERO);
+        }
+    }
+    let scene = compile(&doc, &options);
+    assert_eq!(scene.glyphs.len(), 2);
+    assert!(scene.glyphs[0].anchor.x < 0.0 && scene.glyphs[1].anchor.x > scene.glyphs[0].anchor.x);
+    // A character no face has stays in its run, which is reported.
+    let scene = compile(&text_doc("standard.ttf", "A文"), &options);
+    assert_eq!(scene.glyphs.len(), 1);
+    assert_eq!(scene.glyphs[0].text, "A文");
+    assert_eq!(scene.fallbacks.len(), 1);
+    assert_eq!(scene.fallbacks[0].kind, "Text");
+}
+
+#[test]
+fn a_shapes_font_is_read_in_the_drawings_code_page() {
+    // Windows-1250 has č at 0xE8: the font draws 5 units there, 2 for `?`.
+    let options = with_fonts(&[("CZ.SHX", bars(&[(0x3F, 2), (0x41, 4), (0xE8, 5)]))]);
+    let mut doc = text_doc("cz.shx", "Ač");
+    doc.header.code_page = "ANSI_1250".to_string();
+    let scene = compile(&doc, &options);
+    assert!(scene.fallbacks.is_empty() && scene.missing_fonts.is_empty());
+    assert!((reach(&scene) - 9.0).abs() < 1e-9, "{}", reach(&scene));
+    // In a western drawing the font has no č: its question mark, reported.
+    doc.header.code_page = "ANSI_1252".to_string();
+    let scene = compile(&doc, &options);
+    assert_eq!(scene.fallbacks.len(), 1);
+    assert!((reach(&scene) - 6.0).abs() < 1e-9, "{}", reach(&scene));
+}
+
+#[test]
+fn percent_codes_take_the_classic_shapes_of_a_shapes_font() {
+    let options = with_fonts(&[(
+        "old.shx",
+        bars(&[(0x3F, 9), (127, 1), (128, 2), (129, 3), (0xB0, 7)]),
+    )]);
+    for (value, width) in [("%%d", 1.0), ("%%p", 2.0), ("%%c", 3.0), ("%%d%%p%%c", 6.0)] {
+        let scene = compile(&text_doc("old.shx", value), &options);
+        assert!(
+            (reach(&scene) - width).abs() < 1e-9,
+            "{value}: {}",
+            reach(&scene)
+        );
+        assert!(scene.fallbacks.is_empty(), "{value}");
+    }
+}
+
+#[test]
+fn a_style_with_a_big_font_draws_its_double_byte_characters() {
+    // 中 is D6 D0 in GBK; the big font is 12 high, the font beside it 6.
+    let big: std::sync::Arc<[u8]> =
+        super::shx::tests::bigfont_bytes(12, (0xD6, 0xD6), &[(0xD6D0, vec![1, 0xC0, 0])]).into();
+    let options = with_fonts(&[
+        ("txt.shx", bars(&[(0x3F, 2), (0x41, 4)])),
+        ("GBCBIG.shx", std::sync::Arc::clone(&big)),
+    ]);
+    let styled = |value: &str, font: &str, big: &str, page: &str| {
+        let mut doc = text_doc(font, value);
+        doc.text_styles.get_mut("Standard").unwrap().big_font_file = big.to_string();
+        doc.header.code_page = page.to_string();
+        compile(&doc, &options)
+    };
+    let scene = styled("A中A", "txt.shx", "gbcbig.shx", "ANSI_936");
+    assert!(scene.fallbacks.is_empty() && scene.missing_fonts.is_empty());
+    assert!((reach(&scene) - 14.0).abs() < 1e-9, "{}", reach(&scene));
+    // The font is known by its name in a drawing of another page too.
+    let scene = styled("中", "txt", "GBCBIG", "ANSI_1252");
+    assert!(scene.fallbacks.is_empty());
+    assert!((reach(&scene) - 6.0).abs() < 1e-9, "{}", reach(&scene));
+    // A character the big font lacks is the question mark, and reported.
+    let scene = styled("文", "txt.shx", "gbcbig.shx", "ANSI_936");
+    assert_eq!(scene.fallbacks.len(), 1);
+    assert!((reach(&scene) - 2.0).abs() < 1e-9, "{}", reach(&scene));
+    // A style whose font is the big font, and one whose font is missing.
+    let scene = styled("中", "gbcbig.shx", "", "ANSI_936");
+    assert!(scene.fallbacks.is_empty() && scene.missing_fonts.is_empty());
+    assert!((reach(&scene) - 6.0).abs() < 1e-9, "{}", reach(&scene));
+    let scene = styled("中", "gone.shx", "gbcbig.shx", "ANSI_936");
+    assert_eq!(scene.missing_fonts, ["gone.shx"]);
+    assert!(scene.fallbacks.is_empty());
+    // A big font that is not there is missing, and its characters reported.
+    let scene = styled("A中", "txt.shx", "hztxt.shx", "ANSI_936");
+    assert_eq!(scene.missing_fonts, ["hztxt.shx"]);
+    assert_eq!(scene.fallbacks.len(), 1);
+}
+
+#[test]
+fn font_bytes_are_shared_with_the_scene_not_copied() {
+    let bytes: std::sync::Arc<[u8]> = TEST_FONT.into();
+    let options = with_fonts(&[("Standard.TTF", std::sync::Arc::clone(&bytes))]);
+    let scene = compile(&text_doc("standard.ttf", "A"), &options);
+    assert_eq!(scene.fonts.len(), 1);
+    assert_eq!(scene.fonts[0].0, scene.glyphs[0].font);
+    assert!(std::sync::Arc::ptr_eq(&scene.fonts[0].1, &bytes));
+    assert!(scene.glyphs[0].font_path.as_os_str().is_empty());
+}
+
+#[test]
+fn two_compiles_with_one_library_read_a_font_once_and_share_its_bytes() {
+    let dir = empty_dir("acadrust-render-font-library");
+    std::fs::write(dir.join("Standard.TTF"), TEST_FONT).unwrap();
+    std::fs::write(dir.join("Mini.shp"), MINI_SHP).unwrap();
+    let library = super::FontLibrary::new().add_dir(&dir);
+    let options = CompileOptions {
+        fonts: Some(library.clone()),
+        ..CompileOptions::default()
+    };
+    let (ttf, shp) = (text_doc("standard.ttf", "A"), text_doc("mini", "A"));
+    let first = compile(&ttf, &options);
+    assert!(drawn_with_mini(&compile(&shp, &options)));
+    // The files are gone: the next compiles have them from the library.
+    std::fs::remove_file(dir.join("Standard.TTF")).unwrap();
+    std::fs::remove_file(dir.join("Mini.shp")).unwrap();
+    let second = compile(&ttf, &options);
+    assert!(drawn_with_mini(&compile(&shp, &options)));
+    for scene in [&first, &second] {
+        assert_eq!(scene.glyphs.len(), 1, "{:?}", scene.missing_fonts);
+        assert_eq!(scene.glyphs[0].font, "standard.ttf");
+        // The path says where the font was; the scene holds its bytes.
+        assert_eq!(scene.glyphs[0].font_path, dir.join("Standard.TTF"));
+        assert_eq!(&scene.font("standard.ttf").unwrap().0[..], TEST_FONT);
+    }
+    assert!(std::sync::Arc::ptr_eq(
+        &first.fonts[0].1,
+        &second.fonts[0].1
+    ));
+    assert_eq!(library.reads(), 2, "one read a file");
+    // A compile's own folders come before the library, and are its own.
+    let own = empty_dir("acadrust-render-font-library-own");
+    std::fs::write(dir.join("Other.ttf"), TEST_FONT).unwrap();
+    std::fs::write(own.join("standard.ttf"), TEST_FONT).unwrap();
+    let mut with_own = options;
+    with_own.font_dirs.push(own.clone());
+    let third = compile(&ttf, &with_own);
+    assert_eq!(third.glyphs[0].font_path, own.join("standard.ttf"));
+    assert!(!std::sync::Arc::ptr_eq(
+        &first.fonts[0].1,
+        &third.fonts[0].1
+    ));
+    assert_eq!(library.reads(), 2);
+}
+
+mod layout_sheet;
+mod display;
+#[cfg(all(feature = "pdf-underlay", not(target_arch = "wasm32"), panic = "unwind"))]
+mod pdf_underlay;
+
+// Stroke text drawn as whole strings: one pen, two bytes paired into a big
+// font code, text running down the page; the fonts MTEXT runs name; and
+// which face draws a character another lacks.
+
+/// A shapes font 6 high, 2 under the baseline, with these programs. `modes`
+/// 2 says the glyphs have a form for text running down the page.
+fn programmed(modes: u8, glyphs: &[(u16, &[u8])]) -> std::sync::Arc<[u8]> {
+    let mut records = vec![(0, "PROG".to_string(), vec![6, 2, modes, 0])];
+    records.extend(
+        glyphs
+            .iter()
+            .map(|(code, program)| (*code, String::new(), program.to_vec())),
+    );
+    super::shx::write_shapes10(&records).into()
+}
+
+/// A drawing whose Standard style names `font` and `big`, with `entity`.
+fn styled_doc(font: &str, big: &str, entity: EntityType) -> CadDocument {
+    let mut doc = doc();
+    let style = doc.text_styles.get_mut("Standard").unwrap();
+    style.font_file = font.to_string();
+    style.big_font_file = big.to_string();
+    doc.add_entity(entity).unwrap();
+    doc
+}
+
+/// The straight strokes at `y`, each as its two x.
+fn rules_at(scene: &super::Scene, y: f64) -> Vec<(f64, f64)> {
+    scene
+        .strokes
+        .iter()
+        .filter(|stroke| stroke.points.len() == 2)
+        .filter(|stroke| stroke.points.iter().all(|point| (point.y - y).abs() < 1e-9))
+        .map(|stroke| (stroke.points[0].x, stroke.points[1].x))
+        .collect()
+}
+
+#[test]
+fn a_string_is_drawn_with_one_pen() {
+    // `a` doubles the scale and leaves it so: the `b` after it is 2 long,
+    // which a `b` drawn on its own is not.
+    let odd = programmed(0, &[(0x61, &[4, 2, 1, 0x10, 0]), (0x62, &[1, 0x10, 0])]);
+    let options = with_fonts(&[("odd.shx", odd)]);
+    let text = Text::with_value("ab", Vector3::ZERO).with_height(6.0);
+    let scene = compile(&styled_doc("odd.shx", "", EntityType::Text(text)), &options);
+    assert!((reach(&scene) - 4.0).abs() < 1e-9, "{}", reach(&scene));
+    let text = Text::with_value("b", Vector3::ZERO).with_height(6.0);
+    let scene = compile(&styled_doc("odd.shx", "", EntityType::Text(text)), &options);
+    assert!((reach(&scene) - 1.0).abs() < 1e-9, "{}", reach(&scene));
+    // An MTEXT measures its words the same way: the run after `ab` starts
+    // where its pen ended.
+    let mtext = mini_mtext(r"ab{\C1;b}");
+    let scene = compile(
+        &styled_doc("odd.shx", "", EntityType::MText(Box::new(mtext))),
+        &options,
+    );
+    assert!((reach(&scene) - 5.0).abs() < 1e-9, "{}", reach(&scene));
+}
+
+#[test]
+fn two_bytes_pair_into_one_big_font_shape_across_a_string() {
+    // special.shx is addressed by `~` and a letter: `~A` is one shape 9 long.
+    let special: std::sync::Arc<[u8]> =
+        super::shx::tests::bigfont_bytes(6, (0x7E, 0x7E), &[(0x7E41, vec![1, 0x90, 0])]).into();
+    // 中 is D6 D0 in GBK; the big font is 12 high, the font beside it 6.
+    let chinese: std::sync::Arc<[u8]> =
+        super::shx::tests::bigfont_bytes(12, (0xD6, 0xD6), &[(0xD6D0, vec![1, 0xC0, 0])]).into();
+    let options = with_fonts(&[
+        ("txt.shx", bars(&[(0x3F, 2), (0x41, 4), (0x7E, 1)])),
+        ("special.shx", special),
+        ("gbcbig.shx", chinese),
+    ]);
+    let text =
+        |value: &str| EntityType::Text(Text::with_value(value, Vector3::ZERO).with_height(6.0));
+    let scene = compile(
+        &styled_doc("txt.shx", "special.shx", text("A~A~")),
+        &options,
+    );
+    assert!(scene.fallbacks.is_empty());
+    assert!((reach(&scene) - 14.0).abs() < 1e-9, "{}", reach(&scene));
+    // The underline stops where the pair ends, not in the middle of it.
+    let scene = compile(
+        &styled_doc("txt.shx", "special.shx", text("%%uA~A%%u~")),
+        &options,
+    );
+    assert_eq!(rules_at(&scene, -1.2), [(0.0, 13.0)]);
+    assert!((reach(&scene) - 14.0).abs() < 1e-9, "{}", reach(&scene));
+    // An MTEXT measures the pair as one shape too.
+    let mtext = mini_mtext(r"\LA~A\l~");
+    let scene = compile(
+        &styled_doc("txt.shx", "special.shx", EntityType::MText(Box::new(mtext))),
+        &options,
+    );
+    assert_eq!(
+        rules_of(&scene)
+            .iter()
+            .filter(|rule| rule[0].1 < -6.0)
+            .count(),
+        1
+    );
+    assert!(
+        rules_of(&scene).contains(&[(0.0, -7.2), (13.0, -7.2)]),
+        "{:?}",
+        rules_of(&scene)
+    );
+    assert!((reach(&scene) - 14.0).abs() < 1e-9, "{}", reach(&scene));
+    // A character of a double-byte page is its pair in the big font, and one
+    // no font has is the question mark: the line runs under all three.
+    let mut doc = styled_doc("txt.shx", "gbcbig.shx", text("%%uA中文"));
+    doc.header.code_page = "ANSI_936".to_string();
+    let scene = compile(&doc, &options);
+    assert_eq!(rules_at(&scene, -1.2), [(0.0, 12.0)]);
+    assert_eq!(scene.fallbacks.len(), 1);
+    let mtext = mini_mtext("A中文");
+    let mut doc = styled_doc("txt.shx", "gbcbig.shx", EntityType::MText(Box::new(mtext)));
+    doc.header.code_page = "ANSI_936".to_string();
+    let scene = compile(&doc, &options);
+    assert!((reach(&scene) - 12.0).abs() < 1e-9, "{}", reach(&scene));
+    assert_eq!(scene.fallbacks.len(), 1);
+}
+
+#[test]
+fn bottom_text_stands_on_the_descent_its_font_declares() {
+    // The font is 6 high and says 2 under the baseline; none of its shapes
+    // goes there.
+    let options = with_fonts(&[("txt.shx", bars(&[(0x41, 4)]))]);
+    let mut text = Text::with_value("A", Vector3::ZERO).with_height(6.0);
+    text.alignment_point = Some(Vector3::ZERO);
+    text.vertical_alignment = crate::entities::TextVerticalAlignment::Bottom;
+    let scene = compile(&styled_doc("txt.shx", "", EntityType::Text(text)), &options);
+    assert_eq!(scene.strokes.len(), 1);
+    assert!(scene.strokes[0]
+        .points
+        .iter()
+        .all(|point| (point.y - 2.0).abs() < 1e-9));
+}
+
+/// A font with vertical forms. Across: a bar of 4 on the baseline. Down:
+/// from the top centre to the left of the baseline 6 under it, the same bar,
+/// and on to the top centre of the next character 8 under this one.
+fn dual_font() -> std::sync::Arc<[u8]> {
+    programmed(
+        2,
+        &[(0x41, &[2, 14, 8, 0xFE, 0xFA, 1, 0x40, 2, 14, 8, 0xFE, 0xFE, 0])],
+    )
+}
+
+/// The two ends of each stroke, rounded to thousandths.
+fn bars_of(scene: &super::Scene) -> Vec<[(f64, f64); 2]> {
+    let round = |v: f64| (v * 1000.0).round() / 1000.0 + 0.0;
+    scene
+        .strokes
+        .iter()
+        .map(|stroke| {
+            let (first, last) = (stroke.points[0], stroke.points[stroke.points.len() - 1]);
+            [
+                (round(first.x), round(first.y)),
+                (round(last.x), round(last.y)),
+            ]
+        })
+        .collect()
+}
+
+#[test]
+fn text_of_a_vertical_style_runs_down_from_the_top_centre_of_its_first_character() {
+    use crate::entities::TextHorizontalAlignment as H;
+    let options = with_fonts(&[("dual.shx", dual_font())]);
+    let scene = |vertical: bool, edit: &dyn Fn(&mut Text)| {
+        let mut text = Text::with_value("AA", Vector3::new(10.0, 20.0, 0.0)).with_height(6.0);
+        // AutoCAD gives vertical text a rotation of 270 degrees.
+        text.rotation = 1.5 * std::f64::consts::PI;
+        edit(&mut text);
+        let mut doc = styled_doc("dual.shx", "", EntityType::Text(text));
+        doc.text_styles.get_mut("Standard").unwrap().is_vertical = vertical;
+        compile(&doc, &options)
+    };
+    // Upright letters, one under the other, the column through the point.
+    let down = scene(true, &|_| {});
+    assert_eq!(
+        bars_of(&down),
+        [[(8.0, 14.0), (12.0, 14.0)], [(8.0, 6.0), (12.0, 6.0)]]
+    );
+    // The rotation is the direction the text runs in: at 0 it runs to the
+    // right, its letters lying on their backs.
+    let across = scene(true, &|text| text.rotation = 0.0);
+    assert_eq!(
+        bars_of(&across),
+        [[(16.0, 18.0), (16.0, 22.0)], [(24.0, 18.0), (24.0, 22.0)]]
+    );
+    // Centre and right justify along the column: 16 long.
+    let centred = scene(true, &|text| {
+        text.horizontal_alignment = H::Center;
+        text.alignment_point = Some(Vector3::new(10.0, 20.0, 0.0));
+    });
+    assert_eq!(
+        bars_of(&centred),
+        [[(8.0, 22.0), (12.0, 22.0)], [(8.0, 14.0), (12.0, 14.0)]]
+    );
+    let ended = scene(true, &|text| {
+        text.horizontal_alignment = H::Right;
+        text.alignment_point = Some(Vector3::new(10.0, 20.0, 0.0));
+    });
+    assert_eq!(
+        bars_of(&ended),
+        [[(8.0, 30.0), (12.0, 30.0)], [(8.0, 22.0), (12.0, 22.0)]]
+    );
+    // A style that is not vertical draws the same font along its baseline.
+    let plain = scene(false, &|text| text.rotation = 0.0);
+    assert_eq!(
+        bars_of(&plain),
+        [[(10.0, 20.0), (14.0, 20.0)], [(14.0, 20.0), (18.0, 20.0)]]
+    );
+    // A vertical style whose font has no vertical forms runs across too.
+    let options = with_fonts(&[("dual.shx", bars(&[(0x41, 4)]))]);
+    let mut text = Text::with_value("AA", Vector3::ZERO).with_height(6.0);
+    text.rotation = 0.0;
+    let mut doc = styled_doc("dual.shx", "", EntityType::Text(text));
+    doc.text_styles.get_mut("Standard").unwrap().is_vertical = true;
+    assert!((reach(&compile(&doc, &options)) - 8.0).abs() < 1e-9);
+}
+
+#[test]
+fn an_attribute_of_a_vertical_style_runs_down() {
+    let options = with_fonts(&[("dual.shx", dual_font())]);
+    let mut attribute = mini_attribute("AA");
+    attribute.insertion_point = Vector3::new(10.0, 20.0, 0.0);
+    attribute.rotation = 1.5 * std::f64::consts::PI;
+    let mut doc = doc();
+    let style = doc.text_styles.get_mut("Standard").unwrap();
+    style.font_file = "dual.shx".to_string();
+    style.is_vertical = true;
+    let mut record = BlockRecord::new("TAGGED");
+    record.set_handle(doc.allocate_handle());
+    doc.block_records.add(record).unwrap();
+    let mut insert = Insert::new("TAGGED", Vector3::ZERO);
+    insert.attributes = vec![attribute];
+    doc.add_entity(EntityType::Insert(insert)).unwrap();
+    assert_eq!(
+        bars_of(&compile(&doc, &options)),
+        [[(8.0, 14.0), (12.0, 14.0)], [(8.0, 6.0), (12.0, 6.0)]]
+    );
+}
+
+#[test]
+fn mtext_running_down_stands_its_lines_in_columns_from_left_to_right() {
+    use crate::entities::DrawingDirection;
+    let options = with_fonts(&[("dual.shx", dual_font())]);
+    let scene = |direction: DrawingDirection, vertical_style: bool| {
+        let mut mtext = mini_mtext(r"AA\PA");
+        mtext.drawing_direction = direction;
+        let mut doc = styled_doc("dual.shx", "", EntityType::MText(Box::new(mtext)));
+        doc.text_styles.get_mut("Standard").unwrap().is_vertical = vertical_style;
+        compile(&doc, &options)
+    };
+    // Two columns 10 apart (the line pitch of text 6 high), each a cell of
+    // the text height wide: the first column's axis is 3 from the left.
+    let wanted = [
+        [(1.0, -6.0), (5.0, -6.0)],
+        [(1.0, -14.0), (5.0, -14.0)],
+        [(11.0, -6.0), (15.0, -6.0)],
+    ];
+    assert_eq!(
+        bars_of(&scene(DrawingDirection::TopToBottom, false)),
+        wanted
+    );
+    assert_eq!(bars_of(&scene(DrawingDirection::ByStyle, true)), wanted);
+    // Left to right, and by a style that is not vertical: lines.
+    for (direction, vertical_style) in [
+        (DrawingDirection::LeftToRight, true),
+        (DrawingDirection::ByStyle, false),
+    ] {
+        assert_eq!(
+            bars_of(&scene(direction, vertical_style)),
+            [
+                [(0.0, -6.0), (4.0, -6.0)],
+                [(4.0, -6.0), (8.0, -6.0)],
+                [(0.0, -16.0), (4.0, -16.0)]
+            ],
+            "{direction:?} {vertical_style}"
+        );
+    }
+}
+
+#[test]
+fn an_mtext_run_names_its_family_its_bold_and_its_italic() {
+    let options = with_fonts(&[
+        ("standard.ttf", TEST_FONT.into()),
+        ("one.ttf", Made::family("Arial").file()),
+        ("two.ttf", Made::styled("Arial", true, false).file()),
+        ("three.ttf", Made::styled("Arial", false, true).file()),
+        ("four.ttf", Made::styled("Arial", true, true).file()),
+        ("mini.shp", MINI_SHP.as_bytes().into()),
+    ]);
+    let fonts_of = |value: &str| {
+        let scene = compile(
+            &styled_doc(
+                "standard.ttf",
+                "",
+                EntityType::MText(Box::new(mini_mtext(value))),
+            ),
+            &options,
+        );
+        let fonts: Vec<String> = scene.glyphs.iter().map(|run| run.font.clone()).collect();
+        (fonts, scene)
+    };
+    for (code, file) in [
+        (r"\fArial|b0|i0|c238|p34;", "one.ttf"),
+        (r"\fArial|b1|i0|c238|p34;", "two.ttf"),
+        (r"\fArial CE|b0|i1|c238|p34;", "three.ttf"),
+        (r"\farial|b1|i1|c0|p34;", "four.ttf"),
+        (r"\FArial|b1;", "two.ttf"),
+    ] {
+        let (fonts, scene) = fonts_of(&format!("A{{{code}A}}"));
+        assert_eq!(fonts, ["standard.ttf", file], "{code}");
+        assert!(
+            scene.missing_fonts.is_empty(),
+            "{code}: {:?}",
+            scene.missing_fonts
+        );
+    }
+    // Two runs of one family in two styles are two faces.
+    let (fonts, _) = fonts_of(r"{\fArial|b1|i0;A}{\fArial|b0|i1;A}");
+    assert_eq!(fonts, ["two.ttf", "three.ttf"]);
+    // An SHX font by its file name or by its stem.
+    for code in [r"\Fmini.shp;", r"\Fmini|c0;", r"\fMINI;"] {
+        let (fonts, scene) = fonts_of(&format!("A{{{code}A}}"));
+        assert_eq!(fonts, ["standard.ttf"], "{code}");
+        assert_eq!(scene.strokes.len(), 1, "{code}");
+        assert_eq!(scene.strokes[0].points.len(), 3, "{code}");
+    }
+    // A family that is not there keeps the style's font and is reported.
+    let (fonts, scene) = fonts_of(r"{\fGaramond|b1|i0|c0|p18;A}");
+    assert_eq!(fonts, ["standard.ttf"]);
+    assert_eq!(scene.missing_fonts, ["garamond"]);
+    // A bold face the family lacks is its regular one: nothing emboldens it.
+    let regular_only = with_fonts(&[
+        ("standard.ttf", TEST_FONT.into()),
+        ("one.ttf", Made::family("Arial").file()),
+    ]);
+    let scene = compile(
+        &styled_doc(
+            "standard.ttf",
+            "",
+            EntityType::MText(Box::new(mini_mtext(r"{\fArial|b1|i0;A}"))),
+        ),
+        &regular_only,
+    );
+    assert_eq!(scene.glyphs[0].font, "one.ttf");
+}
+
+#[test]
+fn an_mtext_without_a_font_code_takes_the_bold_and_italic_of_its_style() {
+    const BOLD: i32 = 0x0200_0000;
+    const ITALIC: i32 = 0x0100_0000;
+    let options = with_fonts(&[
+        ("one.ttf", Made::family("Arial").file()),
+        ("two.ttf", Made::styled("Arial", true, false).file()),
+        ("four.ttf", Made::styled("Arial", true, true).file()),
+    ]);
+    for (flags, file) in [
+        (34, "one.ttf"),
+        (34 | BOLD, "two.ttf"),
+        (34 | BOLD | ITALIC, "four.ttf"),
+    ] {
+        let mut doc = styled_doc(
+            "arial.ttf",
+            "",
+            EntityType::MText(Box::new(mini_mtext("A"))),
+        );
+        let style = doc.text_styles.get_mut("Standard").unwrap();
+        style.true_type_font = "Arial".to_string();
+        style.true_type_font_flags = flags;
+        let scene = compile(&doc, &options);
+        assert_eq!(scene.glyphs.len(), 1);
+        assert_eq!(scene.glyphs[0].font, file, "{flags:#x}");
+    }
+}
+
+#[test]
+fn a_multiline_attribute_definition_is_laid_out_as_mtext() {
+    let multiline = |mut definition: AttributeDefinition| {
+        definition.is_multiline = true;
+        let mut embedded = mini_mtext(r"A\PA");
+        embedded.insertion_point = Vector3::new(0.0, 6.0, 0.0);
+        definition.embedded_mtext = Some(Box::new(embedded));
+        definition.with_height(6.0)
+    };
+    // In a reference, a constant definition shows its value: two lines.
+    let scene = tagged_insert_scene(
+        "acadrust-render-attdef-multiline",
+        Some(multiline(AttributeDefinition::constant("AAA", r"A\PA"))),
+        Vec::new(),
+        |_, _| {},
+    );
+    assert_eq!(letter_starts(&scene), [(0.0, 0.0), (0.0, -10.0)]);
+    // On its own it shows its tag, where the MTEXT stands: under its top
+    // left corner, not on the insertion point of the definition.
+    let (mut doc, options) = mini_text_doc("acadrust-render-attdef-multiline");
+    let mut definition = multiline(AttributeDefinition::new(
+        "AA".to_string(),
+        String::new(),
+        r"A\PA".to_string(),
+    ));
+    definition.insertion_point = Vector3::new(50.0, 50.0, 0.0);
+    doc.add_entity(EntityType::AttributeDefinition(definition))
+        .unwrap();
+    let scene = compile(&doc, &options);
+    assert_eq!(letter_starts(&scene), [(0.0, 0.0), (10.0, 0.0)]);
+}
+
+#[test]
+fn a_character_a_face_lacks_comes_from_the_nearest_face_that_has_it() {
+    let han = |family: &'static str, serif_style: u8, bold: bool| Made {
+        only: Some('中'),
+        serif_style,
+        bold,
+        ..Made::family(family)
+    };
+    // In lookup order: the serif face comes first and is the last choice.
+    let candidates = [
+        ("a-serif.ttf", han("Some Serif", 2, false)),
+        ("b-sans.ttf", han("Some Sans", 11, false)),
+        ("c-liberation.ttf", han("Liberation Sans", 11, false)),
+        ("d-arialbd.ttf", han("Arial", 11, true)),
+    ];
+    for (count, wanted) in [
+        (4, "d-arialbd.ttf"),
+        (3, "c-liberation.ttf"),
+        (2, "b-sans.ttf"),
+        (1, "a-serif.ttf"),
+    ] {
+        let mut files = vec![("arial.ttf", Made::family("Arial").file())];
+        files.extend(
+            candidates[..count]
+                .iter()
+                .map(|(name, made)| (*name, made.file())),
+        );
+        let scene = compile(
+            &family_doc("arial.ttf", "Arial", 34, "A中"),
+            &with_fonts(&files),
+        );
+        let runs: Vec<(&str, &str)> = scene
+            .glyphs
+            .iter()
+            .map(|run| (run.text.as_str(), run.font.as_str()))
+            .collect();
+        assert_eq!(
+            runs,
+            [("A", "arial.ttf"), ("中", wanted)],
+            "{count} candidates"
+        );
+    }
+}
+
+#[test]
+fn hebrew_truetype_text_is_shown_in_visual_order() {
+    let mut doc = doc();
+    let options = ttf_standard(&mut doc, super::LinetypeMode::Cut);
+    for (at, value) in ["אבג", "אב 12.5 גד", "AB", "AB אב CD"]
+        .into_iter()
+        .enumerate()
+    {
+        let text =
+            Text::with_value(value, Vector3::new(0.0, at as f64 * 10.0, 0.0)).with_height(2.0);
+        doc.add_entity(EntityType::Text(text)).unwrap();
+    }
+    let scene = compile(&doc, &options);
+    let shown: Vec<&str> = scene.glyphs.iter().map(|run| run.text.as_str()).collect();
+    assert_eq!(shown, ["גבא", "דג 12.5 בא", "AB", "AB בא CD"]);
 }

@@ -44,6 +44,7 @@ DXF, use `DxfWriter::new_binary(&doc)`.
 | `render` | No | Display compiler (`render::compile`) for AutoCAD-style views, including every built-in visual style: strokes, fills and glyph runs, no GPU |
 | `gpu` | No | The wgpu draw path (`render::Renderer`, `render_rgba`) on top of the compiler; enables `render` |
 | `export` | No | GLB (binary glTF 2.0) export of 3D solids and meshes; enables `render` |
+| `pdf-underlay` | No | The text of PDF underlays, drawn as glyph outlines, with clip paths, masked images, `/Rotate` and the crop box, through the [`hayro-interpret`](https://crates.io/crates/hayro-interpret) interpreter (Apache-2.0 OR MIT, about 30 more crates and half a megabyte of embedded substitute fonts and CMaps); enables `render`. Needs Rust 1.92 and panics that unwind: it changes nothing under `panic = "abort"` or on `wasm32` |
 
 Enable optional features as needed:
 
@@ -282,11 +283,106 @@ fn main() -> acadrust::Result<()> {
 ```text
 cargo run --release --features export --example dwg2glb -- drawing.dwg out/
 cargo run --features gpu --example render_view -- drawing.dwg
+cargo run --release --features gpu --example dwg2png -- drawing.dwg sheet.png --layout "Layout1" --size 3000 2000 --report
 ```
 
 `dwg2glb` writes `<name>.glb` and `<name>.report.json` for a drawing or a
 folder of drawings. `render_view` opens a pan-and-zoom window; click an
-entity to select it.
+entity to select it. `dwg2png` renders model space or a layout tab
+(`--list-layouts` prints their names) to a PNG without a window, on the wgpu
+adapter of the machine, a software one included; `--report` prints what was
+drawn, skipped and substituted. It looks for fonts, pattern files, images,
+underlays and external references beside the drawing; its header comment
+lists the options.
+
+A layout is compiled with its sheet: `Scene::paper` (`render::Paper`) holds
+the paper rectangle and the printable area in the layout's coordinates when
+the plot settings give a paper size, and `View::zoom_paper` frames the
+paper whatever lies beside it (it frames the extents when there is no
+paper). `CompileOptions::paper` (`render::PaperStyle`: the paper colour and
+an optional colour for the dashed outline of the printable area) makes the
+paper part of the scene, under everything else, and settles black-or-white
+(ACI 7) colours and wipeouts against the paper colour.
+
+Images, underlays and the drawings of external references are looked up in
+`CompileOptions::resource_dirs` (xrefs also in `xref_files`, as bytes): by
+the saved path from each folder, then by the longest tail of that path the
+folder holds, down to the file name, whatever the case of the names and with
+`\` and `/` alike; an xref found on disk looks for its own xrefs from its
+folder first. A saved path is text of the drawing, so by default it is never
+followed out of the listed folders: an absolute or UNC path is not opened as
+written, a `..` cannot climb above them, and a file reached through a
+symbolic link that leaves them counts as not found.
+`CompileOptions::follow_saved_paths` opens paths as they are written, as
+AutoCAD does, for drawings you trust (`dwg2png` sets it; `--no-saved-paths`
+does not). A file over `CompileOptions::max_resource_bytes` (256 MiB by
+default) is skipped with a reason.
+
+A hatch normally carries the lines of its pattern and is drawn from them.
+One stored with only the name of its pattern is drawn from
+`CompileOptions::hatch_patterns`, which takes the definitions
+`render::parse_hatch_patterns` reads from the text of a pattern file
+(`acad.pat`, `acadiso.pat` or your own), else from the twelve built-in
+definitions (`ANSI31` to `ANSI38`, `LINE`, `NET`, `NET3`, `DOTS`).
+
+What is approximated or left out is reported, not guessed: `Scene::skipped`
+lists what was not drawn with a reason, `Scene::fallbacks` what was drawn as
+a stand-in. Without the `pdf-underlay` feature the text of a PDF underlay is
+not drawn (its paths, fills and JPEG or plain-sample images are); with it a
+page is drawn by the `hayro-interpret` interpreter: text in embedded and
+standard fonts as filled outlines, clip paths of any shape, images of every
+PDF filter with their masks, the page turned by `/Rotate` and cut to its crop
+box, and one colour for a shading or a tiling pattern (which lists the
+underlay under `Scene::fallbacks`). A page that asks for more work than the
+limits of either reader allow, or that the interpreter does not open, is
+drawn by the built-in reader and `Scene::skipped` says so. The elements of a
+DGN underlay are not decoded. A hatch with a pattern name that is neither supplied nor built in
+shows its boundary. TrueType text is set by the advances of its characters:
+there is no pair kerning, and Arabic is not shaped (Hebrew is turned into
+visual order).
+
+Fonts of the text styles are looked up in `CompileOptions::font_files`
+(shared `Arc<[u8]>` bytes), `font_dirs` and a `render::FontLibrary`
+(`CompileOptions::fonts`), which keeps what it read and parsed for the next
+compile; `render::system_font_dirs()` lists the font folders of the machine.
+A file is found whatever the case of its name, with or without its extension
+and by file name alone when the style saved a path; a TrueType style by its
+family and its bold and italic flags. SHX fonts draw a character by its byte
+in the drawing's code page or by its code point, as the font is numbered, and
+a style's big font draws the characters of its double-byte page. SHX text is
+drawn a string at a time with one pen, as AutoCAD draws it, and a vertical
+style whose font has vertical forms runs down the page. An MTEXT run takes
+the family, bold and italic its `\f` code names. TrueType text is set by the
+advances of its characters, without kerning or shaping; Hebrew is shown in
+visual order, Arabic is not shaped.
+
+A font that is not there is listed in `Scene::missing_fonts` and replaced: by
+the pairs of an `acad.fmp` (`CompileOptions::font_map`,
+`render::parse_font_map`), a TrueType family by one with the same advances
+(Arial by Liberation Sans, ...) or of the same kind, any text font by
+`CompileOptions::fallback_font` (AutoCAD's `FONTALT`), and at last by the
+built-in stroke font; `Scene::font_substitutions` says what stood in. Shape
+files are never replaced. `Scene::fonts` holds the bytes of every TrueType
+face the glyph runs use, shared and not copied: the wgpu renderer parses
+them from there and opens no font file itself. A character a face lacks is
+drawn from the nearest face that has it: the same family, then one with the
+same advances, then one of the same kind.
+
+A scene is what AutoCAD shows, not only what the entities store: faces take
+the colour of their material in the visual styles that display materials
+(`ResolvedVisualStyle::materials`); model space dashes at the annotation
+scale under `MSLTSCALE` and a layout's viewports under its own `PSLTSCALE`;
+the lineweight Default is `CompileOptions::default_lineweight_mm`
+(`LWDEFAULT`); a layout that was never opened gets AutoCAD's default sheet
+and viewport (`unopened_layout_sheet`, `unopened_layout_viewport`); a layout
+that displays plot styles is drawn through its `.ctb` table
+(`plot_style_tables`, `render::parse_plot_style_table`; `plot_preview` shows
+a layout as it plots); and a drawing with a geographic location shows its
+marker (`geo_marker`).
+
+```text
+cargo run --release --features gpu --example dwg2png -- drawing.dwg sheet.png --layout Layout1 --plot-preview
+```
 </details>
 
 ## Documentation

@@ -585,6 +585,35 @@ fn test_explode_mtext_preserves_formatted_runs() {
 }
 
 #[test]
+fn test_explode_formatted_mtext_follows_its_attachment_point() {
+    // Two lines of two characters at the average width (0.6 of the height):
+    // 1.2 wide, 1 + 5/3 from the top of the first to the last baseline.
+    let parts = |attachment: AttachmentPoint| {
+        let mut mtext = MText::with_value(r"{\C1;AB}\PCD", Vector3::ZERO);
+        mtext.rectangle_width = 0.0;
+        mtext.attachment_point = attachment;
+        EntityType::MText(Box::new(mtext))
+            .explode()
+            .into_iter()
+            .map(|part| match part {
+                EntityType::Text(text) => (text.insertion_point.x, text.insertion_point.y),
+                _ => panic!("expected text run"),
+            })
+            .collect::<Vec<_>>()
+    };
+    let close = |points: Vec<(f64, f64)>, x: f64, first: f64| {
+        points.len() == 2
+            && points
+                .iter()
+                .zip([first, first - 5.0 / 3.0])
+                .all(|(point, y)| (point.0 - x).abs() < 1e-9 && (point.1 - y).abs() < 1e-9)
+    };
+    assert!(close(parts(AttachmentPoint::TopLeft), 0.0, -1.0));
+    assert!(close(parts(AttachmentPoint::MiddleCenter), -0.6, 1.0 / 3.0));
+    assert!(close(parts(AttachmentPoint::BottomRight), -1.2, 5.0 / 3.0));
+}
+
+#[test]
 fn test_explode_mtext_uses_tilted_normal_axes() {
     let mut mtext = MText::with_value("A\nB", Vector3::ZERO);
     mtext.normal = Vector3::new(0.0, 1.0, 0.0);
@@ -1121,4 +1150,131 @@ fn test_document_explode_dimension_resolves_dimstyle() {
         .expect("dimension MTEXT");
     assert_eq!(text.value, "\\A1;20.0 mm");
     assert!((text.height - 3.0).abs() < 1e-12);
+}
+
+/// A horizontal dimension measuring `length`, and a style with nothing
+/// suppressed and two decimals.
+fn measured(length: f64) -> (Dimension, DimStyle) {
+    let dimension = DimensionLinear::horizontal(Vector3::ZERO, Vector3::new(length, 0.0, 0.0));
+    let mut style = DimStyle::new("UNITS");
+    style.dimdec = 2;
+    style.dimzin = 0;
+    style.dimtdec = 2;
+    style.dimtzin = 0;
+    style.dimtfac = 1.0;
+    (Dimension::Linear(dimension), style)
+}
+
+#[test]
+fn test_dimension_text_in_architectural_and_fractional_units() {
+    let (dimension, mut style) = measured(18.5);
+    // Architectural, to a sixteenth, the fraction not stacked.
+    style.dimlunit = 4;
+    style.dimdec = 4;
+    style.dimfrac = 2;
+    assert_eq!(format_dimension_value(&dimension, &style), "1'-6 1/2\"");
+    // Stacked: straight after the inches, at DIMTFAC of the text height.
+    style.dimfrac = 0;
+    style.dimtfac = 0.75;
+    assert_eq!(
+        format_dimension_value(&dimension, &style),
+        "1'-6{\\H0.75x;\\S1/2;}\""
+    );
+    style.dimfrac = 1;
+    style.dimtfac = 1.0;
+    assert_eq!(format_dimension_value(&dimension, &style), "1'-6\\S1#2;\"");
+    // Fractional: no feet.
+    style.dimlunit = 5;
+    style.dimfrac = 2;
+    assert_eq!(format_dimension_value(&dimension, &style), "18 1/2");
+    // DIMZIN's low bits: 0 leaves out zero feet and zero inches, 1 keeps both.
+    style.dimlunit = 4;
+    let (feet, _) = measured(24.0);
+    assert_eq!(format_dimension_value(&feet, &style), "2'");
+    let (inches, _) = measured(6.0);
+    assert_eq!(format_dimension_value(&inches, &style), "6\"");
+    style.dimzin = 1;
+    assert_eq!(format_dimension_value(&feet, &style), "2'-0\"");
+    assert_eq!(format_dimension_value(&inches, &style), "0'-6\"");
+}
+
+#[test]
+fn test_dimension_text_in_engineering_and_scientific_units() {
+    let (dimension, mut style) = measured(18.5);
+    style.dimlunit = 3;
+    assert_eq!(format_dimension_value(&dimension, &style), "1'-6.50\"");
+    style.dimlunit = 1;
+    assert_eq!(format_dimension_value(&dimension, &style), "1.85E+01");
+}
+
+#[test]
+fn test_dimension_text_with_tolerances_and_limits() {
+    let (dimension, mut style) = measured(10.0);
+    style.dimtol = true;
+    style.dimtp = 0.05;
+    style.dimtm = 0.05;
+    // Equal both ways: plus-minus, at the text's own height.
+    assert_eq!(format_dimension_value(&dimension, &style), "10.00\u{b1}0.05");
+    // Different: stacked, DIMTFAC high.
+    style.dimtm = 0.02;
+    style.dimtfac = 0.7;
+    assert_eq!(
+        format_dimension_value(&dimension, &style),
+        "10.00{\\H0.7x;\\S+0.05^-0.02;}"
+    );
+    // Limits: the two extremes stacked instead of the measurement.
+    style.dimtol = false;
+    style.dimlim = true;
+    assert_eq!(
+        format_dimension_value(&dimension, &style),
+        "{\\H0.7x;\\S10.05^9.98;}"
+    );
+}
+
+#[test]
+fn test_dimension_text_with_alternate_units_and_dimpost() {
+    let (dimension, mut style) = measured(2.0);
+    style.dimalt = true;
+    style.dimaltf = 25.4;
+    style.dimaltd = 1;
+    style.dimaltz = 0;
+    assert_eq!(format_dimension_value(&dimension, &style), "2.00 [50.8]");
+    // DIMAPOST: `[]` stands for the alternate value, as `<>` does in DIMPOST.
+    style.dimapost = "[] mm".to_owned();
+    style.dimpost = "<>\"".to_owned();
+    assert_eq!(format_dimension_value(&dimension, &style), "2.00\" [50.8 mm]");
+    // A text override takes both placeholders.
+    let Dimension::Linear(mut linear) = dimension else {
+        panic!("a linear dimension");
+    };
+    linear.base.text = "about <> ([])".to_owned();
+    assert_eq!(
+        dimension_text_value(&Dimension::Linear(linear), Some(&style)).as_deref(),
+        Some("about 2.00\" (50.8 mm)")
+    );
+}
+
+#[test]
+fn test_angular_dimension_text_follows_dimaunit() {
+    let dimension = Dimension::Angular3Pt(DimensionAngular3Pt::new(
+        Vector3::ZERO,
+        Vector3::new(10.0, 0.0, 0.0),
+        Vector3::new(10.0, 10.0 * 30.5_f64.to_radians().tan(), 0.0),
+    ));
+    let mut style = DimStyle::new("ANGLES");
+    style.dimazin = 0;
+    style.dimadec = 1;
+    assert_eq!(format_dimension_value(&dimension, &style), "30.5\u{b0}");
+    // Degrees, minutes and seconds.
+    style.dimaunit = 1;
+    style.dimadec = 2;
+    assert_eq!(format_dimension_value(&dimension, &style), "30\u{b0}30'");
+    style.dimadec = 4;
+    assert_eq!(format_dimension_value(&dimension, &style), "30\u{b0}30'0\"");
+    // Gradians and radians.
+    style.dimaunit = 2;
+    style.dimadec = 2;
+    assert_eq!(format_dimension_value(&dimension, &style), "33.89g");
+    style.dimaunit = 3;
+    assert_eq!(format_dimension_value(&dimension, &style), "0.53r");
 }

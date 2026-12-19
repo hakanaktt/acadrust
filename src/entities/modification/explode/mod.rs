@@ -277,14 +277,15 @@ mod primitives;
 mod text;
 
 #[cfg(feature = "render")]
-pub(crate) use dimensions::explode_dimension_measured;
+pub(crate) use dimensions::{dimension_text_value, explode_dimension_measured};
 pub(crate) use dimension_block::{dimension_block_entities, DimensionArrow};
 pub(crate) use dimensions::dimension_scale;
 pub(crate) use dimensions::explode_dimension_with_style;
-pub(crate) use leaders::{leader_common, leader_line_path, line_arrowhead_handle, line_arrowhead_size};
+pub(crate) use leaders::{leader_common, leader_line_path, line_arrowhead_size};
 pub(crate) use leaders::{explode_leader_hooked, leader_hook_size};
+#[cfg(feature = "render")]
+pub(crate) use leaders::{emit_broken_leader_segment, leader_line_breaks, multileader_text};
 use dimensions::*;
-pub(crate) use text::mtext_tab_starts;
 pub(crate) use hatch::hatch_area;
 pub(crate) use hatch::{explode_hatch_bounded, MAX_HATCH_PATTERN_LINES};
 use leaders::*;

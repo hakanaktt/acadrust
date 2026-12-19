@@ -18,11 +18,19 @@ parallel = ["dep:rayon"]
 serde = ["dep:serde", "bitflags/serde", "indexmap/serde"]
 import = ["dep:quick-xml", "dep:serde_json"]
 # Scene compiler: resolves an entity tree into strokes, fills, and glyphs. No GPU.
-render = ["dep:earcut", "dep:fontdue", "dep:image"]
+render = ["dep:earcut", "dep:fontdue", "dep:image", "dep:ttf-parser"]
 # The wgpu draw path (`Renderer`, `render_rgba`) on top of the compiler.
 gpu = ["render", "dep:wgpu", "dep:pollster"]
 # GLB (binary glTF 2.0) export of 3D solids and meshes, built on the scene compiler.
 export = ["render", "dep:serde_json"]
+# PDF underlays drawn through the `hayro-interpret` interpreter: text as glyph
+# outlines, clip paths, soft-masked images, shadings and patterns as a flat
+# colour, `/Rotate` and the crop box. Without it the built-in reader draws the
+# paths and images of a page and no text. Needs Rust 1.92 (hayro's own
+# `rust-version`) and panics that unwind: under `panic = "abort"` and on
+# wasm32 the feature builds and changes nothing. Not part of `gpu` or
+# `export`, which must not bring thirty crates to drawings that hold no PDF.
+pdf-underlay = ["render", "dep:hayro-interpret"]
 
 [dependencies]
 # Enum dispatch
@@ -71,10 +79,18 @@ wgpu = { version = "30", optional = true }
 pollster = { version = "0.4", optional = true }
 earcut = { version = "0.4.11", optional = true }
 fontdue = { version = "0.9", optional = true }
-image = { version = "0.25", optional = true, default-features = false, features = ["jpeg", "png", "gif", "tiff", "bmp"] }
+# The `name` and `cmap` tables of TrueType files, for the family index. The
+# version fontdue brings in.
+ttf-parser = { version = "0.25", optional = true, default-features = false }
+image = { version = "0.25", optional = true, default-features = false, features = ["jpeg", "png", "gif", "tiff", "bmp", "webp", "tga"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 memmap2 = "0.9"
+# The PDF interpreter of the `pdf-underlay` feature (Apache-2.0 OR MIT, Rust
+# 1.92). Its default features embed substitutes for the 14 standard fonts and
+# the predefined CMaps, about half a megabyte together. Not for wasm: the
+# feature needs panics that unwind, see `src/render/pdf_hayro.rs`.
+hayro-interpret = { version = "0.10", optional = true }
 rayon = { version = "1", optional = true }
 
 [dev-dependencies]
@@ -85,6 +101,10 @@ winit = "0.30"
 
 [[example]]
 name = "render_view"
+required-features = ["gpu"]
+
+[[example]]
+name = "dwg2png"
 required-features = ["gpu"]
 
 [[example]]

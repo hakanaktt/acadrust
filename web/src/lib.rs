@@ -335,8 +335,8 @@ impl Viewer {
             .read()
             .map_err(js_error)?;
         let mut options = CompileOptions::default();
-        if let Some(font) = font {
-            options.font_files.push(font);
+        if let Some((name, bytes)) = font {
+            options.font_files.push((name, bytes.into()));
         }
         // A supplied SHX or SHP is used when its file name matches a text
         // style. Any other missing SHX or TrueType file is drawn with the

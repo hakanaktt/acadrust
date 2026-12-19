@@ -15,7 +15,7 @@ use std::{
 };
 
 use acadrust::entities::{EntityType, Line};
-use acadrust::render::{compile, CompileOptions, Renderer, RendererConfig, View};
+use acadrust::render::{compile, CompileOptions, FontLibrary, Renderer, RendererConfig, View};
 use acadrust::types::{Color, LineWeight};
 use acadrust::{CadDocument, DwgReader, DxfReader};
 use winit::application::ApplicationHandler;
@@ -62,9 +62,14 @@ fn load_document(path: Option<&Path>) -> Result<CadDocument, Box<dyn Error>> {
 
 fn compile_options(path: Option<&Path>) -> CompileOptions {
     let mut options = CompileOptions::default();
-    options.font_dirs = font_directories();
+    if let Some(value) = std::env::var_os("ACADRUST_FONT_DIRS") {
+        options.font_dirs.extend(std::env::split_paths(&value));
+    }
     if let Some(path) = path {
         if let Some(parent) = path.parent() {
+            // The drawing's own fonts, as an eTransmit package carries them.
+            options.font_dirs.push(parent.to_path_buf());
+            options.font_dirs.push(parent.join("Fonts"));
             options.resource_dirs.push(parent.to_path_buf());
             for ancestor in parent.ancestors() {
                 let assets = ancestor.join("assets");
@@ -74,22 +79,29 @@ fn compile_options(path: Option<&Path>) -> CompileOptions {
             }
         }
     }
+    // Kept for every recompile: the machine's fonts, then the SHX fonts of
+    // the Autodesk products installed on it.
+    let fonts = autodesk_font_directories()
+        .into_iter()
+        .fold(FontLibrary::new().with_system_fonts(), FontLibrary::add_dir);
+    options.fonts = Some(fonts);
+    // AutoCAD's default FONTALT.
+    options.fallback_font = Some("simplex.shx".to_string());
+    // A viewer on the machine of the drawing's owner: saved paths are opened
+    // as AutoCAD opens them.
+    options.follow_saved_paths = true;
     options
 }
 
-fn font_directories() -> Vec<PathBuf> {
+/// The `Fonts` folders of the Autodesk products under Program Files.
+fn autodesk_font_directories() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Some(value) = std::env::var_os("ACADRUST_FONT_DIRS") {
-        dirs.extend(std::env::split_paths(&value));
-    }
     for path in [
-        PathBuf::from(r"C:\Windows\Fonts"),
         PathBuf::from(r"C:\Program Files\Autodesk"),
         PathBuf::from(r"C:\Program Files (x86)\Autodesk"),
     ] {
         collect_font_directories(&path, 2, &mut dirs);
     }
-    dirs.retain(|path| path.is_dir());
     dirs.sort();
     dirs.dedup();
     dirs
