@@ -109,10 +109,6 @@ pub use dwg_version::DwgVersion;
 pub use dwg_writer::{DwgWriteDiagnostic, DwgWriter};
 pub use mesh_budget::MeshFaceBudget;
 
-#[expect(
-    single_use_lifetimes,
-    reason = "an anonymous lifetime inside `impl Trait` is not stable yet"
-)]
 pub(crate) fn sab_fingerprint<'a>(
     entries: impl IntoIterator<Item = (crate::Handle, &'a [u8])>,
 ) -> Vec<(u64, usize, u64)> {

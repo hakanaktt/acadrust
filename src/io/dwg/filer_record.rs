@@ -845,7 +845,7 @@ mod tests {
         for seed in 1..=400 {
             let mut data = random_bytes(seed, (seed % 97) as usize + (seed % 7) as usize * 257);
             let chosen = (seed % 9 == 0).then(|| random_bytes(seed ^ 0x51, 23));
-            for other in chosen {
+            if let Some(other) = chosen {
                 data.extend_from_slice(&other);
             }
             for offset in [0, 1, 5, 7] {

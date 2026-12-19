@@ -600,8 +600,9 @@ mod tests {
     /// captures the corrupt-record refusals cannot be staged; skip.
     #[test]
     fn the_network_writers_refuse_by_name() {
-        let Some(dir) = std::env::var_os("LABELCD2_CAP_DIR").map(std::path::PathBuf::from) else { return };
-        let dir = dir.as_path();
+        if std::env::var_os("LABELCD2_CAP_DIR").is_none() {
+            return;
+        }
         let mut doc = base();
         let other = doc
             .entities()

@@ -180,7 +180,7 @@ pub(super) fn class_layout(data: &[u8], start: usize, end: usize) -> Option<(usi
 /// the end of the text stream.
 pub(super) fn code_set_entries(data: &[u8], start: usize, end: usize) -> Option<(usize, usize)> {
     let mut bits = Bits::new(data, class_data(data, start, end)?, end);
-    let mut entry = |bits: &mut Bits<'_>| -> Option<()> {
+    let entry = |bits: &mut Bits<'_>| -> Option<()> {
         (1..=3).contains(&bits.bit_long()?).then_some(())?;
         bits.bit_long()?;
         bits.bit_long()?;
@@ -726,7 +726,9 @@ pub(crate) struct StyleSpans {
 pub(crate) struct ComponentSpan {
     pub list: usize,
     pub start: usize,
+    #[expect(dead_code, reason = "part of the component's parse; no caller needs it yet")]
     pub end: usize,
+    #[expect(dead_code, reason = "part of the component's parse; no caller needs it yet")]
     pub index: i32,
     pub visible: bool,
     pub color: Color,

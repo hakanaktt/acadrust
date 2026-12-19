@@ -515,7 +515,7 @@ mod capture_tests {
     /// and its texts.
     fn record(doc: &CadDocument, style: Handle) -> (Vec<bool>, Vec<(u8, u64)>, Vec<String>) {
         let o = object(doc, style).unwrap();
-        let (data, start, end) = o.main_stream().unwrap();
+        let (data, _start, _end) = o.main_stream().unwrap();
         let (_, fs, fe) = fields_of(o).unwrap();
         let bits: Vec<bool> = (fs..fe).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
         let refs: Vec<(u8, u64)> = refs_of(o).unwrap().iter().map(|r| (r.0 as u8, r.1)).collect();

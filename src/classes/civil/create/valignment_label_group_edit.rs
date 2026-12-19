@@ -837,7 +837,6 @@ mod tests {
                 _ => None,
             })
             .unwrap();
-        let none: Vec<Vec<LabelOverrideProperty>> = Vec::new();
         // Not a civil record, and a record of another class.
         assert!(matches!(set_valignment_label_group(&mut doc, Handle::new(0xDEAD), &ValignmentLabelGroupUpdate { overrides: vec![], style: None, anchor: None }), Err(_)));
         assert!(matches!(set_valignment_label_group(&mut doc, al, &ValignmentLabelGroupUpdate { overrides: Vec::new(), style: None, anchor: None }), Err(_)));

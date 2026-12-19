@@ -127,15 +127,6 @@ pub(crate) fn point_chains(point: &Point, mode: i16, size: f64) -> Vec<Vec<Vecto
     chains
 }
 
-pub(crate) fn path_rings(hatch: &Hatch) -> Vec<Vec<Vector3>> {
-    hatch
-        .paths
-        .iter()
-        .map(|path| path_ring(hatch, path))
-        .filter(|ring| ring.len() >= 3)
-        .collect()
-}
-
 pub(crate) fn boundary_curves(hatch: &Hatch, path: &crate::entities::BoundaryPath) -> Vec<Curve> {
     let mut curves = Vec::new();
     for edge in &path.edges {

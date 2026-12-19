@@ -427,7 +427,7 @@ mod tests {
         }
         // the bbox solid: low ring, high ring, four corner connectors
         let mut chain = Vec::new();
-        let mut rect_at = |chain: &mut Vec<u8>, z: f64| {
+        let rect_at = |chain: &mut Vec<u8>, z: f64| {
             let start = chain.len() as u32;
             chain.extend(12u32.to_le_bytes());
             chain.extend(6u32.to_le_bytes());

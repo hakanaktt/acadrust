@@ -40,7 +40,7 @@ fn the_rename_writes_the_name_slot_and_carries_the_record() {
 
     // The capture's fact: the application's rename wrote the name slot
     // and left the record's other texts and references alone.
-    let (before_strings, before_refs, _) = catchment_of(&before);
+    let (before_strings, _before_refs, _) = catchment_of(&before);
     let (after_strings, after_refs, after_raw) = catchment_of(&after);
     assert_eq!(before_strings[2], "Catchment - (1)");
     assert_eq!(after_strings[2], "Catchment - Bla");
