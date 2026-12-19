@@ -966,6 +966,15 @@ impl Default for GeoData {
 /// turned or scaled afterwards. The front and back clip distances are
 /// heights above the clip plane, along its normal.
 ///
+/// The record has no field for an inverted clip (XCLIP, Invert): the
+/// boundary then is the polygon that stays, and
+/// [`CadDocument::inverted_clip`](crate::CadDocument::inverted_clip) reads
+/// the boundary it was drawn with from an `ACAD_XREC_ROUNDTRIP` record in
+/// the filter's extension dictionary. That record is read as it was found
+/// in a DXF file of an underlay with an inverted clip; that the clip of a
+/// block reference keeps the same record is assumed, not confirmed by a
+/// drawing.
+///
 /// The filter's persistent reactors and its extension dictionary are kept by
 /// the document
 /// ([`object_reactors`](crate::CadDocument::object_reactors),
