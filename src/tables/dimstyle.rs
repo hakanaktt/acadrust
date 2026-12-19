@@ -352,8 +352,16 @@ impl DimStyle {
     /// in the dimension's extended data: application `ACAD`, a string
     /// `DSTYLE`, then a `{ ... }` group of (DIMSTYLE group code, value) pairs.
     /// Returns `None` when the dimension carries no such group. Codes this
-    /// does not model are skipped, as is DIMTXSTY (340): the text style is
-    /// used by name, which takes the document to resolve.
+    /// does not model are skipped.
+    ///
+    /// The handle-valued overrides are applied to the handle fields:
+    /// DIMTXSTY (340) to [`dimtxsty_handle`](Self::dimtxsty_handle), DIMLDRBLK
+    /// (341), DIMBLK (342), DIMBLK1 (343), DIMBLK2 (344), and the linetypes
+    /// DIMLTYPE (345), DIMLTEX1 (346) and DIMLTEX2 (347). The name in
+    /// [`dimtxsty`](Self::dimtxsty) is left as the style has it, since a
+    /// handle takes the drawing to name:
+    /// [`CadDocument::dim_style_in_effect`](crate::CadDocument::dim_style_in_effect)
+    /// applies the overrides and names the text style too.
     pub fn with_overrides(&self, xdata: &crate::xdata::ExtendedData) -> Option<DimStyle> {
         use crate::xdata::XDataValue;
         let record = xdata.get_record("ACAD")?;
@@ -395,6 +403,7 @@ impl DimStyle {
                 }
                 XDataValue::Handle(handle) => {
                     match code {
+                        340 => style.dimtxsty_handle = *handle,
                         341 => style.dimldrblk = *handle,
                         342 => style.dimblk = *handle,
                         343 => style.dimblk1 = *handle,
