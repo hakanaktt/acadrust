@@ -362,6 +362,53 @@ pub fn rename_grading_criteria_set(doc: &mut CadDocument, set: Handle, name: &st
     Ok(())
 }
 
+/// Rewrites a named grading group's description (its second text) and
+/// its tessellation (the body's closing spacing and angle doubles, the
+/// angle in radians) in place; see [`GradingGroupSettings`].
+///
+/// The rest of the record is carried over bit for bit: the body up to
+/// the spacing's `BD` code, the other texts (name, creator) and the
+/// references. Refused, by name: a handle that is not a named grading
+/// group record; a group whose settings do not read as one of the two
+/// layouts; a spacing or angle that is not a positive finite number; a
+/// rewritten record that does not read back to the values written.
+///
+/// [`GradingGroupSettings`]: crate::classes::civil::GradingGroupSettings
+pub fn set_grading_group_settings(doc: &mut CadDocument, group: Handle, description: &str, spacing: f64, angle: f64) -> Result<(), DxfError> {
+    if !(spacing.is_finite() && spacing > 0.0 && angle.is_finite() && angle > 0.0) {
+        return Err(invalid("the tessellation spacing and angle must be positive numbers"));
+    }
+    let a = object(doc, group).ok_or_else(|| invalid("not a civil object"))?.clone();
+    let Some(GradingGroupRecord::Group(g)) = a.grading_group() else {
+        return Err(invalid("not a named grading group record"));
+    };
+    let settings = g.settings.ok_or_else(|| invalid("the grading group's settings do not read"))?;
+    let (data, start, end) = a.main_stream().ok_or_else(|| invalid("the grading group's record does not read"))?;
+    // The body after the shared version word, up to the doubles.
+    let mut b = Bits::new(data, start, end);
+    b.bit_short().ok_or_else(|| invalid("the grading group's record does not read"))?;
+    let kept: Vec<bool> = (b.pos..start + settings.doubles_at).map(|i| data[i / 8] >> (7 - i % 8) & 1 == 1).collect();
+    let mut strings = a.decode().strings;
+    if strings.len() < 2 {
+        strings.resize(2, String::new());
+    }
+    strings[1] = description.to_string();
+    let refs = refs_of(&a).ok_or_else(|| invalid("the grading group's references do not read"))?;
+    rewrite_object_keeping_handle_tail(doc, group, |w| {
+        for bit in &kept {
+            w.write_bit(*bit);
+        }
+        w.write_bit_double(spacing);
+        w.write_bit_double(angle);
+    }, Body { refs, strings })?;
+    // The backstop: the written record reads back to the values.
+    let written = object(doc, group).and_then(|o| o.grading_group());
+    match written {
+        Some(GradingGroupRecord::Group(w)) if w.description == description && w.name == g.name && w.settings.is_some_and(|s| s.spacing == spacing && s.angle == angle) => Ok(()),
+        _ => Err(invalid("the rewritten grading group does not read back to the values written")),
+    }
+}
+
 /// Deletes a grading (`grading`): removes its `AECC_GRADING` record and
 /// drops its 24-bit reference from the owning `AECC_GRADING_GROUP`'s
 /// handle stream — the application's grading deletes of the captured

@@ -210,7 +210,7 @@ pub use grading::{
     STANDARD_CRITERIA_SET,
 };
 pub use grading_edit::{
-    remove_grading, rename_grading_criteria_set, set_grading_criteria, GradingCriteriaUpdate,
+    remove_grading, rename_grading_criteria_set, set_grading_criteria, set_grading_group_settings, GradingCriteriaUpdate,
 };
 pub use grading_entity::{add_grading_minimal, add_grading_pool_head, GradingSkeleton};
 pub use grid::{
