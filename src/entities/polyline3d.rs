@@ -389,11 +389,11 @@ impl Default for Polyline3D {
 }
 
 impl Entity for Polyline3D {
-    fn common(&self) -> &super::EntityCommon {
+    fn common(&self) -> &EntityCommon {
         &self.common
     }
 
-    fn common_mut(&mut self) -> &mut super::EntityCommon {
+    fn common_mut(&mut self) -> &mut EntityCommon {
         &mut self.common
     }
 

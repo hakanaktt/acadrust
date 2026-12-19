@@ -180,7 +180,7 @@ impl CadDocument {
     ) -> Result<Handle> {
         // A curve's point is its parameter alone; z 2e50 says no point is
         // stored. An arc's parameter is its angle, the end's unwrapped past
-        // the start, and its centre carries the start angle.
+        // the start; a centre is stored at parameter 0.
         let unstored = Vector3::new(0.0, 0.0, 2.0e50);
         let (parameter, point) = match (osnap, self.get_entity(entity)) {
             (DimensionOsnap::Start, Some(EntityType::Line(_))) => (0.0, unstored),
@@ -194,7 +194,7 @@ impl CadDocument {
                 }
                 (end, unstored)
             }
-            (DimensionOsnap::Center, Some(EntityType::Arc(arc))) => (arc.start_angle, Vector3::ZERO),
+            (DimensionOsnap::Center, Some(EntityType::Arc(_))) => (0.0, Vector3::ZERO),
             (DimensionOsnap::Center, Some(EntityType::Circle(_))) => (0.0, Vector3::ZERO),
             _ => {
                 return Err(
@@ -206,10 +206,10 @@ impl CadDocument {
     }
 
     /// Associate point `slot` (0 to 3) of `dimension` with vertex `vertex` of
-    /// the LWPOLYLINE `polyline`, as ACAD does: the start of the segment
-    /// leaving the vertex, or for an open polyline's last vertex the end of
-    /// the segment reaching it, named by the segment's GS marker (its
-    /// number, from 1). Returns the DIMASSOC's handle.
+    /// the LWPOLYLINE `polyline`, as ACAD 2026 does: the end of the segment
+    /// reaching the vertex, and for the first vertex the start of the first
+    /// segment, named by the segment's GS marker (its number, from 1).
+    /// Returns the DIMASSOC's handle.
     pub fn associate_dimension_vertex(
         &mut self,
         dimension: Handle,
@@ -225,8 +225,8 @@ impl CadDocument {
         if vertex >= count || segments == 0 {
             return Err("the polyline has no such vertex".into());
         }
-        let (osnap, segment, parameter) = if vertex < segments {
-            (DimensionOsnap::Start, vertex + 1, 0.0)
+        let (osnap, segment, parameter) = if vertex == 0 {
+            (DimensionOsnap::Start, 1, 0.0)
         } else {
             (DimensionOsnap::End, vertex, 1.0)
         };

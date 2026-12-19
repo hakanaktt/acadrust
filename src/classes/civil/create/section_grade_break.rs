@@ -186,7 +186,7 @@ mod tests {
     use super::*;
     use crate::classes::civil::{
         add_alignment, add_sample_line, add_sample_line_group, add_section_view, add_sections,
-        add_tin_surface, ensure_civil,
+        add_tin_surface,
     };
     use crate::classes::civil::bits::Bits;
     use crate::io::dwg::{DwgReader, DwgWriter};

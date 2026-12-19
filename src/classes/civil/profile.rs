@@ -136,7 +136,7 @@ fn record_at(data: &[u8], pos: usize, end: usize) -> Option<Record> {
     if id < 1 || !small(id) || !small(previous) || !small(next) {
         return None;
     }
-    let point = |bits: &mut Bits| {
+    let point = |bits: &mut Bits<'_>| {
         let p = Vector2::new(bits.raw_double()?, bits.raw_double()?);
         (p.x.is_finite() && p.y.is_finite() && p.x.abs() < 1e9 && p.y.abs() < 1e9).then_some(p)
     };
@@ -144,7 +144,7 @@ fn record_at(data: &[u8], pos: usize, end: usize) -> Option<Record> {
     // A curve's parameters open with a `BL` that is 0 in older records and
     // 1 in current ones (WR02); 0 has the same bits as the `BD 0` it was
     // read as.
-    let zero = |bits: &mut Bits| {
+    let zero = |bits: &mut Bits<'_>| {
         let v = bits.bit_long()?;
         matches!(v, 0 | 1).then_some(v)
     };
@@ -818,7 +818,7 @@ pub(super) fn after_entities(data: &[u8], start: usize, end: usize) -> Option<([
     bits.pos += OFFSET_PRE;
     bits.bit_double()?;
     bits.pos += OFFSET_MID;
-    let count = |bits: &mut Bits| usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining() / 2);
+    let count = |bits: &mut Bits<'_>| usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining() / 2);
     let regions = count(&mut bits)?;
     let mut length = None;
     for _ in 0..regions {
@@ -1443,7 +1443,7 @@ impl ProfileViewFrame {
 /// 2013 class records): `BL 0`, 128 bits. The two bits before the version
 /// are `01` in most records, so the pair reads like `BL version`; TIN
 /// surfaces of some tutorial drawings hold `00` there.
-pub(super) fn graph_head(bits: &mut Bits) -> Option<i32> {
+pub(super) fn graph_head(bits: &mut Bits<'_>) -> Option<i32> {
     (bits.bit_long()? == 80).then_some(())?;
     bits.pos += 2;
     bits.bit_long()?;
@@ -1473,7 +1473,7 @@ pub(super) fn graph_head(bits: &mut Bits) -> Option<i32> {
 fn view_frame_fields(data: &[u8], start: usize, end: usize) -> Option<(ProfileViewFrame, usize, usize)> {
     let mut bits = Bits::new(data, start, end);
     graph_head(&mut bits)?;
-    let point = |bits: &mut Bits| -> Option<Vector2> {
+    let point = |bits: &mut Bits<'_>| -> Option<Vector2> {
         let p = Vector2::new(bits.bit_double()?, bits.bit_double()?);
         (p.x.is_finite() && p.y.is_finite() && bits.bit_double()? == 0.0).then_some(p)
     };
@@ -1592,7 +1592,7 @@ pub struct ProfileViewBandRow {
 pub(super) fn view_band_rows(data: &[u8], start: usize, end: usize, refs: &[(u64, u8)]) -> Option<Vec<ProfileViewBandRow>> {
     let mut b = Bits::new(data, start, end);
     graph_head(&mut b)?;
-    let origin = |b: &mut Bits| -> Option<Vector2> {
+    let origin = |b: &mut Bits<'_>| -> Option<Vector2> {
         let p = Vector2::new(b.bit_double()?, b.bit_double()?);
         (p.x.is_finite() && p.y.is_finite() && b.bit_double()? == 0.0).then_some(p)
     };
@@ -1683,7 +1683,7 @@ pub(super) struct BandRowSpan {
 pub(super) fn view_band_row_spans(data: &[u8], start: usize, end: usize) -> Option<Vec<BandRowSpan>> {
     let mut b = Bits::new(data, start, end);
     graph_head(&mut b)?;
-    let origin = |b: &mut Bits| -> Option<Vector2> {
+    let origin = |b: &mut Bits<'_>| -> Option<Vector2> {
         let p = Vector2::new(b.bit_double()?, b.bit_double()?);
         (p.x.is_finite() && p.y.is_finite() && b.bit_double()? == 0.0).then_some(p)
     };

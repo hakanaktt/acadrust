@@ -157,7 +157,7 @@ fn windows_memory() -> (Option<u64>, Option<u64>) {
     }
 
     let mut status = MemoryStatusEx {
-        length: std::mem::size_of::<MemoryStatusEx>() as u32,
+        length: size_of::<MemoryStatusEx>() as u32,
         memory_load: 0,
         total_phys: 0,
         avail_phys: 0,
@@ -234,20 +234,20 @@ fn sysctl_u64(name: &std::ffi::CStr) -> Option<u64> {
     }
 
     let mut value = 0u64;
-    let mut len = std::mem::size_of::<u64>();
+    let mut len = size_of::<u64>();
     // SAFETY: `name` is NUL-terminated, `value` is a live u64, and `len` is
     // its size. The kernel writes at most `len` bytes and does not keep the
     // pointers.
     let rc = unsafe {
         sysctlbyname(
             name.as_ptr(),
-            &mut value as *mut u64 as *mut std::ffi::c_void,
+            std::ptr::from_mut(&mut value).cast::<std::ffi::c_void>(),
             &mut len,
             std::ptr::null(),
             0,
         )
     };
-    if rc != 0 || len == 0 || len > std::mem::size_of::<u64>() {
+    if rc != 0 || len == 0 || len > size_of::<u64>() {
         return None;
     }
     let bytes = value.to_ne_bytes();

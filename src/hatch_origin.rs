@@ -120,7 +120,6 @@ mod tests {
     use crate::entities::hatch::{HatchPattern, HatchPatternLine};
     use crate::entities::EntityType;
     use crate::types::Transform;
-    use crate::xdata::ExtendedDataRecord;
     use crate::{CadDocument, DwgReader, DwgWriter};
     use std::io::Cursor;
 

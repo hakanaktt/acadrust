@@ -390,7 +390,7 @@ pub fn add_valignment_pvi_label_group(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::classes::civil::{add_profile, add_profile_view, ensure_civil};
+    use crate::classes::civil::{add_profile, add_profile_view};
     use crate::entities::{EntityType, ExtendedEntityData};
     use crate::io::dwg::{DwgReader, DwgWriter};
     use crate::types::{DxfVersion, Vector2};
@@ -412,8 +412,8 @@ mod tests {
 
     fn entity(doc: &CadDocument, h: Handle) -> crate::classes::arch::ArchEntityData {
         match doc.get_entity(h) {
-            Some(crate::entities::EntityType::Extended(e)) => match &e.data {
-                crate::entities::ExtendedEntityData::Arch(a) => a.clone(),
+            Some(EntityType::Extended(e)) => match &e.data {
+                ExtendedEntityData::Arch(a) => a.clone(),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
@@ -472,7 +472,7 @@ mod tests {
         let record = e.label_group_record().unwrap();
         assert_eq!(record.residual, group.class_run.bytes);
         let common = match back.get_entity(h) {
-            Some(crate::entities::EntityType::Extended(e)) => e.common.clone(),
+            Some(EntityType::Extended(e)) => e.common.clone(),
             _ => panic!("missing"),
         };
         assert_eq!(common.layer, "C-PROF-TEXT");

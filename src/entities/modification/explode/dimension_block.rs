@@ -2,12 +2,7 @@
 //! parts on the dimension's layer in the style's colours, ByBlock where the
 //! style says ByBlock, and the definition points on `Defpoints`.
 
-use super::dimensions::{
-    dimension_scale, dimension_text_value, explode_dimension_measured, TextInk,
-};
 use super::*;
-use crate::tables::DimStyle;
-use crate::types::{Color, LineWeight, Transparency};
 
 /// An arrowhead of a dimension block.
 #[derive(Debug, Clone, PartialEq)]
@@ -20,7 +15,7 @@ pub(crate) enum DimensionArrow {
     Tick(String),
 }
 
-type Built = std::result::Result<Vec<EntityType>, &'static str>;
+type Built = Result<Vec<EntityType>, &'static str>;
 
 /// The entities of `dim`'s block, `style` being its style with the
 /// dimension's overrides applied and `arrows` its first and second arrows.
@@ -71,10 +66,17 @@ pub(crate) fn dimension_block_entities(
         ),
         _ => Err("only linear, aligned, angular two-line, radius and diameter blocks are built"),
     }?;
-    // Arrows and text carry no lineweight of their own.
+    // Arrows and text carry no lineweight of their own. The text's extents
+    // (groups 42 and 43) are written as ACAD writes them, with the width its
+    // place was worked out from.
     for part in &mut parts {
         if matches!(part, EntityType::Solid(_) | EntityType::MText(_)) {
             part.common_mut().line_weight = LineWeight::ByLayer;
+        }
+        if let EntityType::MText(text) = part {
+            let (width, height) = measured(&mut *ink, &text.value, text.height, style);
+            text.extents_width = width;
+            text.extents_height = height;
         }
     }
     let base = dim.base();
@@ -149,7 +151,9 @@ fn text_part(
 /// no fonts here to measure it with.
 fn text_size(value: &str, height: f64) -> (f64, f64) {
     let value = value.strip_prefix("\\A1;").unwrap_or(value);
-    let value = value.replace("\\U+00B0", "\u{b0}");
+    let value = value
+        .replace("\\U+00B0", "\u{b0}")
+        .replace("\\U+2205", "\u{2205}");
     let value = value.as_str();
     let lines = value.split("\\P");
     let count = lines.clone().count() as f64;
@@ -174,6 +178,9 @@ fn up(rotation: f64) -> Vector3 {
     Vector3::new(-rotation.sin(), rotation.cos(), 0.0)
 }
 
+/// An arrow pointing at `tip` from `toward`. ACAD draws some arrows as its
+/// arrow block mirrored, which lists a closed arrow's base corners the other
+/// way round: `mirrored` says which.
 fn arrow_part(
     kind: &DimensionArrow,
     tip: Vector3,
@@ -181,12 +188,19 @@ fn arrow_part(
     size: f64,
     common: &EntityCommon,
     normal: Vector3,
+    mirrored: bool,
 ) -> Option<EntityType> {
     if size <= 0.0 {
         return None;
     }
     match kind {
-        DimensionArrow::Closed => Some(dimension_style_arrow(tip, toward, size, common, normal)),
+        DimensionArrow::Closed => match dimension_style_arrow(tip, toward, size, common, normal) {
+            EntityType::Solid(mut solid) if mirrored => {
+                std::mem::swap(&mut solid.first_corner, &mut solid.second_corner);
+                Some(EntityType::Solid(solid))
+            }
+            other => Some(other),
+        },
         DimensionArrow::Suppressed => None,
         DimensionArrow::Tick(name) => {
             let away = tip - toward;
@@ -280,7 +294,8 @@ fn linear(
                 }
             }
         }
-        heads.extend(arrow_part(kind, tip, toward, size, &line_common, base.normal));
+        // The second arrow is the first one mirrored.
+        heads.extend(arrow_part(kind, tip, toward, size, &line_common, base.normal, index == 1));
     }
     let at = parts
         .iter()
@@ -320,7 +335,7 @@ struct AngularFrame {
 }
 
 impl AngularFrame {
-    fn of(d: &DimensionAngular2Ln) -> std::result::Result<Self, &'static str> {
+    fn of(d: &DimensionAngular2Ln) -> Result<Self, &'static str> {
         let first = d.second_point - d.first_point;
         let second = d.definition_point - d.angle_vertex;
         let det = cross(first, second);
@@ -503,6 +518,8 @@ fn angular(
             size,
             &line_common,
             base.normal,
+            // Both arrows of an angular dimension are mirrored.
+            true,
         ));
     }
     parts.extend(text_part(dim, style, turn(text_angle), text_at));
@@ -604,6 +621,8 @@ fn radial(
             ));
         }
     }
-    parts.extend(arrow_part(&arrows[0], tip, arrow_base, size, &line_common, base.normal));
+    // A diameter's arrow is mirrored, a radius's is not.
+    let mirrored = far.is_some();
+    parts.extend(arrow_part(&arrows[0], tip, arrow_base, size, &line_common, base.normal, mirrored));
     Ok(parts)
 }

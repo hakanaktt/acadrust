@@ -170,7 +170,7 @@ fn read_assembly(doc: &mut CadDocument, handle: Handle) -> Result<(EntityCommon,
     // Group block: BL 0, BL 0, BL groups, per group BL k and k nodes.
     let mut pairs = refs[3..refs.len() - 1].chunks(2);
     let mut groups = Vec::new();
-    let mut node = |b: &mut Bits| -> Option<Node> {
+    let mut node = |b: &mut Bits<'_>| -> Option<Node> {
         b.skip(NODE_HEAD.len())?;
         let point = u32::try_from(b.bit_long()?).ok()?;
         b.bit_long()?;
@@ -685,7 +685,7 @@ struct SubassemblyCells {
 
 /// `BL n, n x RL point index`, every index below `limit` (the shape
 /// readers' index list).
-fn cells_indices(b: &mut Bits, limit: usize) -> Option<Vec<u32>> {
+fn cells_indices(b: &mut Bits<'_>, limit: usize) -> Option<Vec<u32>> {
     let n = b.bit_long()?;
     (1..=64).contains(&n).then_some(())?;
     let mut out = Vec::with_capacity(n as usize);
@@ -729,11 +729,11 @@ fn read_cells(doc: &mut CadDocument, handle: Handle) -> Result<SubassemblyCells,
     let header = bit_run(start, list_at);
     let origin_at = super::super::subassembly::origin_at(data, start, end).ok_or_else(refused)? - start;
     let mut b = Bits::new(data, list_at, end);
-    let count = |b: &mut Bits| -> Option<usize> {
+    let count = |b: &mut Bits<'_>| -> Option<usize> {
         let n = b.bit_long()?;
         (0..=100_000).contains(&n).then_some(n as usize)
     };
-    let flags = |b: &mut Bits| -> Option<(usize, bool, bool)> {
+    let flags = |b: &mut Bits<'_>| -> Option<(usize, bool, bool)> {
         let at = b.pos;
         let codes = b.bit_long()?;
         let first = b.bit()?;
@@ -1606,15 +1606,15 @@ mod tests {
             parameters: vec![
                 (
                     "width".into(),
-                    crate::classes::civil::ParameterValue::Double(4.5),
+                    Double(4.5),
                 ),
                 (
                     "Slope".into(),
-                    crate::classes::civil::ParameterValue::Double(-0.04),
+                    Double(-0.04),
                 ),
                 (
                     "Side".into(),
-                    crate::classes::civil::ParameterValue::Integer(1),
+                    Integer(1),
                 ),
             ],
             codes: vec![("Crown".into(), "Edge_of_Traveway".into())],

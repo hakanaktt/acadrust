@@ -46,7 +46,7 @@ fn a_site_and_a_straight_alignment_read_back_exact() {
     let mut doc = rt_data::rt_data_drawing();
     let site = add_site(&mut doc, "S1", "site one").unwrap();
     let v = [(0.0, 0.0), (100.0, 0.0), (200.0, 80.0)];
-    let verts: Vec<acadrust::types::Vector2> = v.iter().map(|(x, y)| Vector2::new(*x, *y)).collect();
+    let verts: Vec<Vector2> = v.iter().map(|(x, y)| Vector2::new(*x, *y)).collect();
     add_alignment_on_site(&mut doc, site, "AL1", &verts, &[acadrust::classes::civil::VertexCurve::None], None).unwrap();
 
     let back = rt_data::rt_data_roundtrip(&doc);

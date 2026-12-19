@@ -209,19 +209,18 @@ fn dimension_mtext(
     insertion_point: Vector3,
 ) -> EntityType {
     let height = style
-        .map(|style| (style.dimtxt * dimensions::dimension_scale(style)).abs())
+        .map(|style| (style.dimtxt * dimension_scale(style)).abs())
         .filter(|height| height.is_finite() && *height > 0.0)
         .unwrap_or(2.5);
-    // ACAD writes the degree sign as its code in dimension text.
-    let value = value.replace('\u{b0}', "\\U+00B0");
-    let on_line = style.map_or(true, |style| style.dimtad == 0);
-    let value = if value.starts_with("\\A") || !on_line {
+    // ACAD writes the degree and diameter signs as their codes in dimension
+    // text, and starts the text with the centred line alignment code whether
+    // it stands on the dimension line or above it.
+    let value = value
+        .replace('\u{b0}', "\\U+00B0")
+        .replace('\u{2205}', "\\U+2205");
+    let value = if value.starts_with("\\A") {
         value
     } else {
-        // Text centred on the dimension line carries the centred vertical
-        // alignment code, as in ACAD's blocks; text above the line has none.
-        // Keeping it in the value also preserves the behavior when this
-        // detached entity is written to DXF.
         format!("\\A1;{value}")
     };
     let mut text = MText::with_value(value, insertion_point)
@@ -244,7 +243,7 @@ fn dimension_mtext(
                 text.background_fill_flags = 1;
                 text.background_color = style
                     .dimtfillclr_true_color
-                    .unwrap_or_else(|| crate::types::Color::from_index(style.dimtfillclr));
+                    .unwrap_or_else(|| Color::from_index(style.dimtfillclr));
             }
             _ => {}
         }

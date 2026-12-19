@@ -105,8 +105,8 @@ fn dxf_roundtrip(doc: &CadDocument) -> CadDocument {
 fn cases() -> impl Iterator<Item = (DxfVersion, Base)> {
     OLDER
         .into_iter()
-        .map(|version| (version, older as Base))
-        .chain(LATER.into_iter().map(|version| (version, later as Base)))
+        .map(|version| -> (DxfVersion, Base) { (version, older) })
+        .chain(LATER.into_iter().map(|version| -> (DxfVersion, Base) { (version, later) }))
 }
 
 #[test]

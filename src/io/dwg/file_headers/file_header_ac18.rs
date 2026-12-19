@@ -723,7 +723,6 @@ fn is_all_zeros(data: &[u8]) -> bool {
 mod tests {
     use super::super::section_definition::PAGE_TYPE_DATA_SECTION;
     use super::*;
-    use std::io::Cursor;
 
     #[test]
     fn test_new_reserves_header_space() {

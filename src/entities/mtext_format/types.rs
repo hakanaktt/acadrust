@@ -501,7 +501,7 @@ impl MTextColor {
 }
 
 impl std::fmt::Display for MTextColor {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::result::Result<(), std::fmt::Error> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> Result<(), std::fmt::Error> {
         match self {
             MTextColor::None => write!(f, "None"),
             MTextColor::Index(i) => write!(f, "Index({})", i),
@@ -1548,7 +1548,7 @@ mod tests {
         doc.push_paragraph(para2);
 
         let serialized = doc.to_mtext_string();
-        let reparsed = crate::entities::mtext_format::parse_mtext(&serialized, false);
+        let reparsed = parse_mtext(&serialized, false);
 
         assert_eq!(reparsed.paragraphs.len(), 2);
         assert_eq!(reparsed.paragraphs[0].to_plain_text(), "First");
@@ -1589,7 +1589,7 @@ mod tests {
     fn test_roundtrip_preserves_inherited_color_across_paragraphs() {
         // Parse → serialize → parse should produce the same structure
         let input = "{\\C1;First\\PSecond}";
-        let doc = crate::entities::mtext_format::parse_mtext(input, false);
+        let doc = parse_mtext(input, false);
 
         assert_eq!(doc.paragraphs.len(), 2);
         assert_eq!(
@@ -1602,7 +1602,7 @@ mod tests {
         );
 
         let serialized = doc.to_mtext_string();
-        let reparsed = crate::entities::mtext_format::parse_mtext(&serialized, false);
+        let reparsed = parse_mtext(&serialized, false);
 
         assert_eq!(reparsed.paragraphs.len(), 2);
         assert_eq!(reparsed.paragraphs[0].to_plain_text(), "First");
@@ -1621,11 +1621,11 @@ mod tests {
     fn test_roundtrip_stable_no_growth() {
         // Serializing and re-parsing should not create extra paragraphs
         let input = "{\\C1;First\\PSecond\\PThird}";
-        let doc = crate::entities::mtext_format::parse_mtext(input, false);
+        let doc = parse_mtext(input, false);
         assert_eq!(doc.paragraphs.len(), 3);
 
         let s1 = doc.to_mtext_string();
-        let doc2 = crate::entities::mtext_format::parse_mtext(&s1, false);
+        let doc2 = parse_mtext(&s1, false);
         assert_eq!(doc2.paragraphs.len(), 3);
 
         let s2 = doc2.to_mtext_string();

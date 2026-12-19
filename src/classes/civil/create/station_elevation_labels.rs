@@ -4,11 +4,13 @@
 //! [`label_group_record`](crate::classes::civil::ArchEntityData::label_group_record),
 //! and the anchor by
 //! [`label_anchor`](crate::classes::civil::ArchEntityData::label_anchor);
-//! no dedicated reader was needed). Three writers:
+//! no dedicated reader was needed). Four writers:
 //! [`add_station_elevation_label`], the application's create
 //! (`AeccDbStaElevLabel.Create(view, labelStyle, markerStyle, station,
-//! elevation)`), proved against the row-24 capture; and the profile
-//! view depth label's create and erase (row 25,
+//! elevation)`), proved against the row-24 capture; the row-24 restyle
+//! [`set_station_elevation_label`], proved against the row-24 restyle
+//! capture (the application's `Add(name)` + restyle pair); and the
+//! profile view depth label's create and erase (row 25,
 //! `AECC_PROFILE_VIEW_DEPTH_LABEL` / `AeccDbProfileViewDepthLabel`,
 //! `ProfileViewDepthLabel.Create(view, labelStyle, Point3d, Point3d)`,
 //! `Erase()`), proved against the row-25 `pv25` capture — the same
@@ -551,6 +553,83 @@ pub fn set_profile_view_depth_label(
         },
     ];
     put_entity(doc, DEPTH_CLASS_DXF, common, |w| {
+        crate::classes::civil::labels::write_record(w, &record)
+    }, Body { refs: new_refs, strings })?;
+    Ok(())
+}
+
+/// The station elevation label's qualified form — the depth label's
+/// carriers (one class's common fields, record, reference list and
+/// class texts).
+type StaElevQualified = (EntityCommon, LabelGroupRecord, Vec<(u64, u8)>, Vec<String>);
+
+/// The station elevation label as the create's form: the common fields,
+/// the decoded record, the reference list and the class texts — the
+/// update's carriers.
+fn qualify(
+    doc: &CadDocument,
+    label: Handle,
+) -> Result<StaElevQualified, DxfError> {
+    let Some(EntityType::Extended(x)) = doc.get_entity(label) else {
+        return Err(invalid("the station elevation label was not found"));
+    };
+    let ExtendedEntityData::Arch(a) = &x.data else {
+        return Err(invalid("the record is not a station elevation label"));
+    };
+    if a.dxf_name != CLASS_DXF {
+        return Err(invalid("the record is not a station elevation label"));
+    }
+    let Some((record, start, end)) = a.label_group_record_at() else {
+        return Err(invalid("the station elevation label's record is not one this crate reads"));
+    };
+    let data = a.raw_dwg_data.clone().unwrap_or_default();
+    if !reencodes(&data, &record, start, end) {
+        return Err(invalid("the station elevation label's record does not re-encode bit for bit"));
+    }
+    Ok((x.common.clone(), record, a.typed_handles(), a.decode().strings))
+}
+
+/// Restyles the drawing's station elevation label `label`: `style` set
+/// writes the given style into the label style's hard slot (the
+/// create's slot 3); `None` keeps the record's own (the deltas-only
+/// update form). Every other byte of the record is carried verbatim —
+/// the keys, the anchor override block and the settings included; the
+/// reference list stays the create's eight-slot form (the view soft
+/// and hard at slots 2 and 4, the label style hard at slot 3, the
+/// marker style hard at slot 7).
+///
+/// Refused, by name: a label that is not an
+/// `AECC_STATION_ELEVATION_LABEL`, a record that is not one this crate
+/// reads or does not re-encode bit for bit, a `style` that is not a
+/// civil object this crate reads, and a reference list that is not the
+/// create's eight-slot form or whose style slot is not the class's
+/// hard style reference.
+pub fn set_station_elevation_label(
+    doc: &mut CadDocument,
+    label: Handle,
+    style: Option<Handle>,
+) -> Result<(), DxfError> {
+    if let Some(style) = style {
+        if object(doc, style).is_none() {
+            return Err(invalid("the label's style is not a civil object this crate reads"));
+        }
+    }
+    let (common, record, refs, strings) = qualify(doc, label)?;
+    if refs.len() != 8 {
+        return Err(invalid(
+            "the label's reference list is not the create's base eight-slot form",
+        ));
+    }
+    if refs[3].1 != 5 {
+        return Err(invalid("the label's style slot is not the class's hard style reference"));
+    }
+    let style_value = style.map_or(refs[3].0, |h| h.value());
+    let mut new_refs: Vec<_> = refs
+        .iter()
+        .map(|r| if r.1 == 5 { hard_pointer(r.0) } else { soft_pointer(r.0) })
+        .collect();
+    new_refs[3] = hard_pointer(style_value);
+    put_entity(doc, CLASS_DXF, common, |w| {
         crate::classes::civil::labels::write_record(w, &record)
     }, Body { refs: new_refs, strings })?;
     Ok(())

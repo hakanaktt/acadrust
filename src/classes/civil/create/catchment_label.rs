@@ -310,31 +310,31 @@ mod tests {
         // no catchment entity at all
         assert!(matches!(
             add_catchment_area_label(&mut doc, Handle::new(0x10), style, None, &label),
-            Err(crate::error::DxfError::Parse(_))
+            Err(DxfError::Parse(_))
         ));
         // a style that is no civil record
         assert!(matches!(
             add_catchment_area_label(&mut doc, catchment, Handle::new(0x11), None, &label),
-            Err(crate::error::DxfError::Parse(_))
+            Err(DxfError::Parse(_))
         ));
         // an unknown layer
         assert!(matches!(
             add_catchment_area_label(&mut doc, catchment, style, Some("NOPE"), &label),
-            Err(crate::error::DxfError::Parse(_))
+            Err(DxfError::Parse(_))
         ));
         // a class run wider than its bytes
         let mut wide = NewCatchmentAreaLabel::new();
         wide.run_bits = wide.run.len() * 8 + 1;
         assert!(matches!(
             add_catchment_area_label(&mut doc, catchment, style, None, &wide),
-            Err(crate::error::DxfError::Parse(_))
+            Err(DxfError::Parse(_))
         ));
         // overrides are out of the recorded form
         let mut overridden = NewCatchmentAreaLabel::new();
         overridden.overrides.push(crate::classes::civil::LabelOverride { blocks: Vec::new() });
         assert!(matches!(
             add_catchment_area_label(&mut doc, catchment, style, None, &overridden),
-            Err(crate::error::DxfError::Parse(_))
+            Err(DxfError::Parse(_))
         ));
     }
 

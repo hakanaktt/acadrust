@@ -88,7 +88,7 @@ pub fn read_classes_with_encoding(
     // the flag bit is at RL − 1 (same convention as per-object records).
     let end_bit;
     if version >= DxfVersion::AC1021 {
-        let total_size_bits = reader.read_raw_long() as i64;
+        let total_size_bits = reader.read_raw_long();
         let data_start = reader.position_in_bits();
         let text_start = reader.set_position_by_flag(total_size_bits - 1);
         reader.set_position_in_bits(data_start);

@@ -246,7 +246,7 @@ impl<'a> DxfWriter<'a> {
             .objects
             .iter()
             .filter_map(|(handle, object)| match object {
-                crate::objects::ObjectType::ProxyObject(proxy)
+                ObjectType::ProxyObject(proxy)
                     if proxy.from_dxf
                         && proxy.dxf_data.is_empty()
                         && super::proxy_dxf_filer::decode_proxy_dxf_data(
@@ -283,7 +283,7 @@ impl<'a> DxfWriter<'a> {
             return self.write_r12(writer);
         }
         for (handle, object) in crate::document::in_key_order(&self.document.objects) {
-            if let crate::objects::ObjectType::Unknown {
+            if let ObjectType::Unknown {
                 type_name,
                 raw_dxf_codes: None,
                 ..
@@ -508,8 +508,6 @@ impl<'a> DxfWriter<'a> {
 }
 
 fn count_extra_handles(document: &CadDocument, version: crate::types::DxfVersion) -> u64 {
-    use crate::objects::ObjectType;
-
     let mut count = 0u64;
 
     for entity in document.entities() {

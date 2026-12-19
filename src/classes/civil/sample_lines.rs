@@ -249,7 +249,7 @@ pub(super) fn sample_line_station(data: &[u8], start: usize, end: usize) -> Opti
 
 /// The sources and placements after the class keys of a mapped record,
 /// then its station range (`bits` left after the keys).
-fn placements(bits: &mut Bits) -> Option<SampleLines> {
+fn placements(bits: &mut Bits<'_>) -> Option<SampleLines> {
     bits.skip(157)?;
     for _ in 0..bits.bit_long()? {
         (bits.bit_long()? == 1 && bits.bit_long()? == 0).then_some(())?;

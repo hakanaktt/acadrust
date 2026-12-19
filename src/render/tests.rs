@@ -981,7 +981,7 @@ fn circle_and_arc_sample_their_endpoints() {
         Vector3::new(20.0, 0.0, 0.0),
         5.0,
         0.0,
-        std::f64::consts::FRAC_PI_2,
+        FRAC_PI_2,
     )))
     .unwrap();
     let scene = compile(&doc, &CompileOptions::default());
@@ -2167,7 +2167,7 @@ fn viewport_twist_rotates_model_geometry_counterclockwise() {
     )))
     .unwrap();
     let mut viewport = model_window(Vector3::new(10.0, 20.0, 0.0), 40.0, 40.0, 20.0);
-    viewport.twist_angle = std::f64::consts::FRAC_PI_2;
+    viewport.twist_angle = FRAC_PI_2;
     doc.add_entity_to_layout(EntityType::Viewport(Box::new(viewport)), "Layout1")
         .unwrap();
     let scene = compile(&doc, &layout("Layout1"));
@@ -3790,7 +3790,7 @@ fn closer_face_wins_the_depth_test() {
 
 #[test]
 fn arc_text_characters_follow_the_circle() {
-    let anchors = super::compile::arc_anchors(
+    let anchors = compile::arc_anchors(
         Vector3::ZERO,
         10.0,
         0.0,
@@ -3875,7 +3875,7 @@ trailer << /Root 1 0 R >>\n",
     let handle = definition.handle;
     doc.objects.insert(
         handle,
-        crate::objects::ObjectType::UnderlayDefinition(definition),
+        ObjectType::UnderlayDefinition(definition),
     );
     let mut underlay = crate::entities::Underlay::pdf();
     underlay.definition_handle = handle;
@@ -3899,9 +3899,9 @@ trailer << /Root 1 0 R >>\n",
 fn geo_marker_draws_its_circle() {
     let mut doc = doc();
     doc.add_entity(EntityType::Extended(Box::new(
-        crate::entities::ExtendedEntity {
-            common: crate::entities::EntityCommon::default(),
-            data: crate::entities::ExtendedEntityData::GeoPositionMarker(
+        ExtendedEntity {
+            common: EntityCommon::default(),
+            data: ExtendedEntityData::GeoPositionMarker(
                 crate::entities::GeoPositionMarkerData {
                     class_version: 0,
                     position: Vector3::new(3.0, 4.0, 0.0),
@@ -3938,7 +3938,7 @@ fn dwf_line_is_placed_at_the_underlay_insertion() {
     let handle = definition.handle;
     doc.objects.insert(
         handle,
-        crate::objects::ObjectType::UnderlayDefinition(definition),
+        ObjectType::UnderlayDefinition(definition),
     );
     let mut underlay = crate::entities::Underlay::dwf();
     underlay.definition_handle = handle;
@@ -3962,9 +3962,9 @@ fn dwf_line_is_placed_at_the_underlay_insertion() {
 fn point_cloud_draws_its_stored_extents() {
     let mut doc = doc();
     doc.add_entity(EntityType::Extended(Box::new(
-        crate::entities::ExtendedEntity {
-            common: crate::entities::EntityCommon::default(),
-            data: crate::entities::ExtendedEntityData::PointCloud(
+        ExtendedEntity {
+            common: EntityCommon::default(),
+            data: ExtendedEntityData::PointCloud(
                 crate::entities::PointCloudData {
                     class_version: 0,
                     origin: Vector3::ZERO,
@@ -4017,11 +4017,11 @@ fn coordination_model_draws_the_definition_box() {
     definition.handle = doc.allocate_handle();
     let handle = definition.handle;
     doc.objects
-        .insert(handle, crate::objects::ObjectType::ClassObject(definition));
+        .insert(handle, ObjectType::ClassObject(definition));
     doc.add_entity(EntityType::Extended(Box::new(
-        crate::entities::ExtendedEntity {
-            common: crate::entities::EntityCommon::default(),
-            data: crate::entities::ExtendedEntityData::CoordinationModel(
+        ExtendedEntity {
+            common: EntityCommon::default(),
+            data: ExtendedEntityData::CoordinationModel(
                 crate::entities::CoordinationModelData {
                     flags: 0,
                     definition_handle: handle,
@@ -4047,9 +4047,9 @@ fn coordination_model_draws_the_definition_box() {
 fn arch_profile_and_proxy_polyline_are_dedicated() {
     let mut doc = doc();
     doc.add_entity(EntityType::Extended(Box::new(
-        crate::entities::ExtendedEntity {
-            common: crate::entities::EntityCommon::default(),
-            data: crate::entities::ExtendedEntityData::Arch(crate::classes::arch::ArchEntityData {
+        ExtendedEntity {
+            common: EntityCommon::default(),
+            data: ExtendedEntityData::Arch(crate::classes::arch::ArchEntityData {
                 dxf_name: "AEC_WALL".to_string(),
                 cpp_class_name: String::new(),
                 kind: crate::classes::arch::ArchKind::Wall,

@@ -3,9 +3,8 @@
 //! Each entity's transformation logic is defined here as a standalone
 //! function, and [`EntityType`] exposes a convenience dispatch method.
 
-use crate::entities::solid3d::AcisData;
 use crate::entities::*;
-use crate::types::{Matrix3, Transform, Vector2, Vector3};
+use crate::types::{Matrix3, Vector2};
 use std::fmt::Write as _;
 
 /// Compose `transform` into an ACIS body's placement (the SAT `transform`
@@ -62,7 +61,7 @@ pub(crate) fn compose_acis_placement(acis: &mut AcisData, transform: &Transform)
     // Keep binary token types and modeler metadata when changing placement.
     // A SAB -> SAT -> SAB conversion can lose typed native fields.
     if acis.is_binary {
-        acis.sab_data = crate::entities::acis::SabWriter::write(&doc);
+        acis.sab_data = acis::SabWriter::write(&doc);
         acis.sat_data.clear();
     } else {
         acis.sat_data = AcisData::strip_sat_terminator(&doc.to_sat_string());
@@ -1362,9 +1361,9 @@ pub(crate) fn transform_body(e: &mut Body, transform: &Transform) {
 }
 
 /// Keep embedded loft curves in their local frame while moving their placement.
-pub(crate) fn transform_loft_placement(e: &mut crate::entities::Surface, transform: &Transform) {
+pub(crate) fn transform_loft_placement(e: &mut Surface, transform: &Transform) {
     e.common.raw_record = None;
-    if let crate::entities::SurfaceData::Lofted { loft_transform, .. } = &mut e.surface_data {
+    if let SurfaceData::Lofted { loft_transform, .. } = &mut e.surface_data {
         let previous = *loft_transform;
         *loft_transform = std::array::from_fn(|index| {
             let row = index % 4;
@@ -1376,7 +1375,7 @@ pub(crate) fn transform_loft_placement(e: &mut crate::entities::Surface, transfo
     }
 }
 
-pub(crate) fn transform_surface(e: &mut crate::entities::Surface, transform: &Transform) {
+pub(crate) fn transform_surface(e: &mut Surface, transform: &Transform) {
     e.common.raw_record = None;
     transform_loft_placement(e, transform);
     e.point_of_reference = transform.apply(e.point_of_reference);
@@ -1503,7 +1502,7 @@ pub(crate) fn transform_ole2frame(e: &mut Ole2Frame, transform: &Transform) {
     e.common.raw_record = None;
     e.upper_left_corner = transform.apply(e.upper_left_corner);
     e.lower_right_corner = transform.apply(e.lower_right_corner);
-    if let crate::entities::OleFrameEnvelope::Geometry {
+    if let OleFrameEnvelope::Geometry {
         upper_right,
         lower_left,
         ..
@@ -1642,7 +1641,6 @@ impl EntityType {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::Vector3;
 
     #[test]
     fn test_transform_line() {
@@ -1923,9 +1921,9 @@ mod tests {
     #[test]
     fn test_reflecting_transform_negates_lwpolyline_bulge() {
         let mut lw = LwPolyline::new();
-        let mut v0 = LwVertex::new(crate::types::Vector2::new(0.0, 0.0));
+        let mut v0 = LwVertex::new(Vector2::new(0.0, 0.0));
         v0.bulge = 0.5;
-        let mut v1 = LwVertex::new(crate::types::Vector2::new(10.0, 0.0));
+        let mut v1 = LwVertex::new(Vector2::new(10.0, 0.0));
         v1.bulge = -0.3;
         lw.add_vertex(v0);
         lw.add_vertex(v1);
@@ -1956,11 +1954,11 @@ mod tests {
     fn test_transform_scales_polyline_widths() {
         let mut lw = LwPolyline::new();
         lw.constant_width = 1.0;
-        let mut v0 = LwVertex::new(crate::types::Vector2::new(0.0, 0.0));
+        let mut v0 = LwVertex::new(Vector2::new(0.0, 0.0));
         v0.start_width = 0.5;
         v0.end_width = 2.0;
         lw.add_vertex(v0);
-        lw.add_vertex(LwVertex::new(crate::types::Vector2::new(10.0, 0.0)));
+        lw.add_vertex(LwVertex::new(Vector2::new(10.0, 0.0)));
 
         let mut pl = Polyline2D::new();
         pl.start_width = 1.0;

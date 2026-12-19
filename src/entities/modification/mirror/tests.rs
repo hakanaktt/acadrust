@@ -165,7 +165,7 @@ fn subdivision_mesh_mirror_preserves_faces_edges_creases_and_level() {
 
 #[test]
 fn solid3d_mirror_transforms_acis_placement_and_wireframe_without_losing_topology() {
-    let sat = crate::entities::acis::primitives::build_box([2.0, 3.0, 4.0], 4.0, 6.0, 8.0);
+    let sat = acis::primitives::build_box([2.0, 3.0, 4.0], 4.0, 6.0, 8.0);
     let mut solid = Solid3D::from_sat(&sat.to_sat_string());
     solid.point_of_reference = Vector3::new(2.0, 3.0, 4.0);
     solid.wires.push(Wire::from_points(vec![
@@ -189,7 +189,7 @@ fn solid3d_mirror_transforms_acis_placement_and_wireframe_without_losing_topolog
 
 #[test]
 fn all_acis_solid_family_entities_mirror_without_losing_brep_topology() {
-    let sat = crate::entities::acis::primitives::build_box([0.0, 0.0, 0.0], 4.0, 5.0, 6.0);
+    let sat = acis::primitives::build_box([0.0, 0.0, 0.0], 4.0, 5.0, 6.0);
     let topology = sat.faces().len();
     let mirror =
         Transform::from_mirror_plane(Vector3::new(3.0, -2.0, 1.0), Vector3::new(2.0, -1.0, 3.0));
@@ -568,7 +568,6 @@ mod leaders_regressions {
 
 mod hatch_regressions {
     use super::*;
-    use crate::types::Vector2;
 
     fn patterned_hatch() -> Hatch {
         let mut pattern = HatchPattern::new("ANSI31");
@@ -635,7 +634,6 @@ mod hatch_regressions {
 
 mod blocks_regressions {
     use super::*;
-    use crate::types::Vector2;
 
     #[test]
     fn mirror_insert_preserves_signed_array_positions_in_world() {
@@ -764,14 +762,14 @@ fn mirror_solid_preserves_storage_order() {
 fn test_mirror_lwpolyline_negates_bulge() {
     let mut lw = LwPolyline::new();
     lw.vertices.push(LwVertex {
-        location: crate::types::Vector2::new(0.0, 0.0),
+        location: Vector2::new(0.0, 0.0),
         bulge: 0.5,
         start_width: 0.0,
         end_width: 0.0,
         vertex_id: 0,
     });
     lw.vertices.push(LwVertex {
-        location: crate::types::Vector2::new(10.0, 0.0),
+        location: Vector2::new(10.0, 0.0),
         bulge: -0.3,
         start_width: 0.0,
         end_width: 0.0,
@@ -1285,7 +1283,6 @@ fn mirror_plane_transforms_are_scale_independent() {
     assert!((ellipse.end_parameter - ellipse.start_parameter - TAU).abs() < 1e-9);
 }
 
-use crate::types::Handle;
 use crate::CadDocument;
 
 fn policy_entities() -> Vec<EntityType> {
@@ -1617,7 +1614,7 @@ fn native_entity(fragment: &str) -> EntityType {
 }
 
 fn canonical_entity_pairs(entity: EntityType) -> Vec<(i32, String)> {
-    let mut document = crate::CadDocument::with_version(crate::types::DxfVersion::AC1032);
+    let mut document = CadDocument::with_version(DxfVersion::AC1032);
     document.add_entity(entity).unwrap();
     let bytes = crate::DxfWriter::new(&document).write_to_vec().unwrap();
     let text = String::from_utf8(bytes).unwrap();
@@ -2537,7 +2534,7 @@ fn native_mirror3d_spline_mesh_and_solid_preserve_world_geometry() {
     assert_eq!(mesh.edges, mesh_original.edges);
     assert_eq!(mesh.subdivision_level, mesh_original.subdivision_level);
 
-    let sat = crate::entities::acis::primitives::build_box([2.0, 3.0, 4.0], 4.0, 6.0, 8.0);
+    let sat = acis::primitives::build_box([2.0, 3.0, 4.0], 4.0, 6.0, 8.0);
     let mut solid = Solid3D::from_sat(&sat.to_sat_string());
     solid.point_of_reference = Vector3::new(2.0, 3.0, 4.0);
     let before_faces = solid.parse_sat().unwrap().faces().len();
@@ -2549,7 +2546,7 @@ fn native_mirror3d_spline_mesh_and_solid_preserve_world_geometry() {
 
 #[test]
 fn native_planar_solid3d_mirror_preserves_sat_topology() {
-    let sat = crate::entities::acis::primitives::build_box([6.0, 4.0, 2.0], 12.0, 7.0, 3.0);
+    let sat = acis::primitives::build_box([6.0, 4.0, 2.0], 12.0, 7.0, 3.0);
     let mut solid = Solid3D::from_sat(&sat.to_sat_string());
     solid.point_of_reference = Vector3::new(6.0, 4.0, 2.0);
     let original_point = solid.point_of_reference;

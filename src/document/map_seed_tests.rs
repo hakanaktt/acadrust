@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::io::dwg::dwg_stream_readers::handle_reader::read_handle_map;
-use std::hash::{BuildHasher, Hash};
+use std::hash::Hash;
 use std::sync::OnceLock;
 
 /// More low hash bits than these keys need to share to pick the same bucket

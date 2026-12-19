@@ -822,7 +822,7 @@ fn elliptic_bounds(
     let axes = [(u.x, v.x), (u.y, v.y), (u.z, v.z)];
     let mut low = [0.0; 3];
     let mut high = [0.0; 3];
-    if !start.is_finite() || !sweep.is_finite() || sweep.abs() >= std::f64::consts::TAU {
+    if !start.is_finite() || !sweep.is_finite() || sweep.abs() >= TAU {
         // A full turn (or more): each coordinate swings by its amplitude.
         for (axis, (a, b)) in axes.iter().enumerate() {
             let reach = a.hypot(*b);

@@ -1541,7 +1541,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 .get(&layer.handle)
                 .is_some_and(|data| data.get_record("AcCmTransparency").is_some())
         {
-            let mut record = crate::xdata::ExtendedDataRecord::new("AcCmTransparency");
+            let mut record = ExtendedDataRecord::new("AcCmTransparency");
             record
                 .values
                 .push(XDataValue::Integer32(layer.transparency.to_dxf_value()));
@@ -1556,7 +1556,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 .get(&layer.handle)
                 .is_some_and(|data| data.get_record("AcAecLayerStandard").is_some())
         {
-            let mut record = crate::xdata::ExtendedDataRecord::new("AcAecLayerStandard");
+            let mut record = ExtendedDataRecord::new("AcAecLayerStandard");
             record.values = vec![
                 XDataValue::String(String::new()),
                 XDataValue::String(layer.description.clone()),
@@ -1653,7 +1653,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         // source file instead of being written next to it.
         let mut font = Vec::new();
         if !style.true_type_font.trim().is_empty() {
-            let mut record = crate::xdata::ExtendedDataRecord::new("ACAD");
+            let mut record = ExtendedDataRecord::new("ACAD");
             record.values = vec![
                 XDataValue::String(style.true_type_font.trim().to_string()),
                 XDataValue::Integer32(style.true_type_font_flags),
@@ -1946,7 +1946,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.writer.write_i16(70, flags)?;
 
         // Postfix / suffix
-        if !dimstyle.dimpost.is_empty() && dimstyle.dimpost != "<>" {
+        if !dimstyle.dimpost.is_empty() {
             self.writer.write_string(3, &dimstyle.dimpost)?;
         }
         if !dimstyle.dimapost.is_empty() {
@@ -2169,8 +2169,8 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         let mut generated = Vec::new();
         if self.dxf_version < DxfVersion::AC1021 && (block_record.units != 0 || document.object_xdata.get(&block_record.handle).and_then(|data| data.get_record("ACAD")).is_some_and(|record| record.values.iter().any(|value| matches!(value, XDataValue::String(value) if value == "DesignCenter Data")))) {
             // Older files keep the units in ACAD `DesignCenter Data` xdata.
-            let mut units = crate::xdata::ExtendedDataRecord::new("ACAD");
-            units.values = crate::tables::block_record::design_center_units_values(block_record.units);
+            let mut units = ExtendedDataRecord::new("ACAD");
+            units.values = block_record::design_center_units_values(block_record.units);
             generated.push(units);
         }
         self.write_table_xdata(document, block_record.handle, &generated)?;
@@ -2620,7 +2620,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             // body nor graphics is omitted; see `dxf_skips_arch_entity`.
             let graphics = e.common.graphic_data.as_deref().unwrap_or_default();
             if !graphics.is_empty() {
-                let mut unknown = crate::entities::UnknownEntity::new(data.dxf_name.clone());
+                let mut unknown = UnknownEntity::new(data.dxf_name.clone());
                 unknown.common = e.common.clone();
                 unknown.dwg_type_code = data.dwg_type_code;
                 return self.write_unknown_entity(&unknown, owner);
@@ -2844,7 +2844,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 self.writer.write_i32(90, *address as i32)?;
             }
             ExtendedEntityData::DynamicBlock(data) => {
-                if let crate::objects::DynamicBlockData::AngularConstraintParameterEntity(value) =
+                if let DynamicBlockData::AngularConstraintParameterEntity(value) =
                     data
                 {
                     self.write_dynamic_constraint_dxf(&value.constraint)?;
@@ -3194,7 +3194,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.writer.write_i32(91, value.minor)?;
         // Groups 50..55 are angle codes: the reference application stores
         // those matrix elements in degrees.
-        for (index, item) in crate::entities::surface::transpose_matrix(value.transform)
+        for (index, item) in surface::transpose_matrix(value.transform)
             .iter()
             .enumerate()
         {
@@ -3234,10 +3234,10 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.writer.write_double(48, value.scale_factor)?;
         self.writer.write_double(49, value.align_angle)?;
         // The reference application repeats 46 and 47 once per element.
-        for item in crate::entities::surface::transpose_matrix(value.sweep_entity_transform) {
+        for item in surface::transpose_matrix(value.sweep_entity_transform) {
             self.writer.write_double(46, item)?;
         }
-        for item in crate::entities::surface::transpose_matrix(value.path_entity_transform) {
+        for item in surface::transpose_matrix(value.path_entity_transform) {
             self.writer.write_double(47, item)?;
         }
         self.writer.write_bool(290, value.has_align_start)?;
@@ -3449,12 +3449,12 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         &mut self,
         type_code: i32,
         size_code: i32,
-        entity: Option<&crate::entities::EmbeddedEntity>,
+        entity: Option<&EmbeddedEntity>,
     ) -> Result<()> {
         let Some(entity) = entity else {
             return self.writer.write_i32(type_code, 0);
         };
-        if let crate::entities::EmbeddedEntity::Body {
+        if let EmbeddedEntity::Body {
             type_code: body_type,
             acis_data,
         } = entity
@@ -4127,7 +4127,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         }
 
         // Write lineweight if not default
-        if common.line_weight != crate::types::LineWeight::ByLayer {
+        if common.line_weight != LineWeight::ByLayer {
             self.writer.write_i16(370, common.line_weight.value())?;
         }
 
@@ -4187,7 +4187,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     /// Preserve DXF groups, or convert a DWG-only entity to a standard proxy.
     fn write_unknown_entity(
         &mut self,
-        entity: &crate::entities::UnknownEntity,
+        entity: &UnknownEntity,
         owner: Handle,
     ) -> Result<()> {
         if let Some(ref codes) = entity.raw_dxf_codes {
@@ -5439,14 +5439,14 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 // stores ellipse parameters, which is also what DWG stores.
                 self.writer.write_double(
                     50,
-                    super::degrees(crate::entities::hatch::ellipse_param_to_circular_angle(
+                    super::degrees(ellipse_param_to_circular_angle(
                         ellipse.minor_axis_ratio,
                         ellipse.start_angle,
                     )),
                 )?;
                 self.writer.write_double(
                     51,
-                    super::degrees(crate::entities::hatch::ellipse_param_to_circular_angle(
+                    super::degrees(ellipse_param_to_circular_angle(
                         ellipse.minor_axis_ratio,
                         ellipse.end_angle,
                     )),
@@ -5684,7 +5684,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         // Polyline flags (bit 8 = 3D polyline)
         self.writer.write_i16(70, polyline.flags.to_bits() as i16)?;
         // Curve type of a spline-fit polyline (5 quadratic, 6 cubic).
-        if polyline.smooth_type != crate::entities::polyline3d::SmoothSurfaceType::None {
+        if polyline.smooth_type != polyline3d::SmoothSurfaceType::None {
             self.writer.write_i16(75, polyline.smooth_type.to_value())?;
         }
 
@@ -8014,7 +8014,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
 
     /// Find the root named-objects dictionary by scanning for a Dictionary
     /// with owner == NULL.  Prefers the one with the most entries.
-    fn find_root_dict_handle(objects: &std::collections::HashMap<Handle, ObjectType>) -> Handle {
+    fn find_root_dict_handle(objects: &HashMap<Handle, ObjectType>) -> Handle {
         let mut best = Handle::NULL;
         let mut best_count = 0usize;
         #[expect(clippy::iter_over_hash_type, reason = "a tie goes to the highest handle")]
@@ -8041,7 +8041,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     /// different record from run to run. Without an ACAD_PLOTSTYLENAME
     /// dictionary with default there is no record to point at.
     fn normal_plotstyle_handle(
-        objects: &std::collections::HashMap<Handle, ObjectType>,
+        objects: &HashMap<Handle, ObjectType>,
         root_dict_handle: Handle,
     ) -> Handle {
         let Some(ObjectType::Dictionary(root)) = objects.get(&root_dict_handle) else {
@@ -8527,7 +8527,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     /// Write a PDF/DWF/DGN underlay definition object.
     fn write_underlay_definition(
         &mut self,
-        def: &crate::objects::UnderlayDefinition,
+        def: &UnderlayDefinition,
     ) -> Result<()> {
         self.writer.write_string(0, def.entity_name())?;
         self.writer.write_handle(5, def.handle)?;
@@ -9134,7 +9134,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 self.writer.write_bool(296, d.flip_arrow2)?;
                 self.writer.write_bool(297, d.flip_arrow1)?;
                 self.writer.write_subclass(d.subtype.subclass_marker())?;
-                let mut wp = |code: i32, p: &crate::types::Vector3| -> Result<()> {
+                let mut wp = |code: i32, p: &Vector3| -> Result<()> {
                     // the large part of a jogged dimension's context has a marker of its own
                     if code == 12 && matches!(d.subtype, DimSubtype::RadialLarge { .. }) {
                         self.writer
@@ -10142,7 +10142,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     fn write_dict_with_default(
         &mut self,
         obj: &DictionaryWithDefault,
-        objects: &std::collections::HashMap<Handle, ObjectType>,
+        objects: &HashMap<Handle, ObjectType>,
     ) -> Result<()> {
         self.writer.write_string(0, "ACDBDICTIONARYWDFLT")?;
         self.writer.write_handle(5, obj.handle)?;
@@ -10347,14 +10347,14 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         document: &CadDocument,
         handle: Handle,
         annotative: bool,
-        mut generated: Vec<crate::xdata::ExtendedDataRecord>,
+        mut generated: Vec<ExtendedDataRecord>,
     ) -> Result<()> {
         let has_source = document
             .object_xdata
             .get(&handle)
             .is_some_and(|data| data.get_record("AcadAnnotative").is_some());
         if annotative || has_source {
-            let mut record = crate::xdata::ExtendedDataRecord::new("AcadAnnotative");
+            let mut record = ExtendedDataRecord::new("AcadAnnotative");
             record.values = vec![
                 XDataValue::String("AnnotativeData".to_string()),
                 XDataValue::ControlString("{".to_string()),
@@ -10371,7 +10371,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         &mut self,
         document: &CadDocument,
         handle: Handle,
-        generated: &[crate::xdata::ExtendedDataRecord],
+        generated: &[ExtendedDataRecord],
     ) -> Result<()> {
         let mut data = document
             .object_xdata
@@ -10461,7 +10461,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
 
     fn write_mleader_line_breaks(
         &mut self,
-        line: &crate::entities::multileader::LeaderLine,
+        line: &LeaderLine,
     ) -> Result<()> {
         if line.break_infos.is_empty() {
             if !line.break_points.is_empty() {
@@ -10488,7 +10488,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     /// `300 CONTEXT_DATA{` / `301 }`: they follow the object's scale handle.
     fn write_mleader_context_data(
         &mut self,
-        ctx: &crate::entities::multileader::MultiLeaderAnnotContext,
+        ctx: &MultiLeaderAnnotContext,
     ) -> Result<()> {
         self.writer.write_double(40, ctx.scale_factor)?;
         self.writer.write_point3d(10, ctx.content_base_point)?;
@@ -10608,7 +10608,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     /// Write MULTILEADER entity
     fn write_multileader(
         &mut self,
-        mleader: &crate::entities::MultiLeader,
+        mleader: &MultiLeader,
         owner: Handle,
     ) -> Result<()> {
         self.writer.write_entity_type("MULTILEADER")?;
@@ -10905,7 +10905,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     }
 
     /// Write MLINE entity
-    fn write_mline(&mut self, mline: &crate::entities::MLine, owner: Handle) -> Result<()> {
+    fn write_mline(&mut self, mline: &MLine, owner: Handle) -> Result<()> {
         self.writer.write_entity_type("MLINE")?;
         self.write_common_entity_data(&mline.common, owner)?;
         self.writer.write_subclass("AcDbMline")?;
@@ -10975,7 +10975,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     }
 
     /// Write MESH entity
-    fn write_mesh(&mut self, mesh: &crate::entities::Mesh, owner: Handle) -> Result<()> {
+    fn write_mesh(&mut self, mesh: &Mesh, owner: Handle) -> Result<()> {
         self.writer.write_entity_type("MESH")?;
         self.write_common_entity_data(&mesh.common, owner)?;
         self.writer.write_subclass("AcDbSubDMesh")?;
@@ -11034,7 +11034,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     /// Write IMAGE (RasterImage) entity
     fn write_raster_image(
         &mut self,
-        image: &crate::entities::RasterImage,
+        image: &RasterImage,
         owner: Handle,
     ) -> Result<()> {
         self.writer.write_entity_type("IMAGE")?;
@@ -11269,7 +11269,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                     self.writer.write_i32(90, 0)?;
                 }
                 self.writer.write_point3d(10, *sweep_vector)?;
-                for value in &crate::entities::surface::transpose_matrix(*sweep_transform) {
+                for value in &surface::transpose_matrix(*sweep_transform) {
                     self.writer.write_double(40, *value)?;
                 }
                 self.write_surface_sweep_options_dxf(options)?;
@@ -11297,7 +11297,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 path_curve,
             } => {
                 self.writer.write_subclass("AcDbLoftedSurface")?;
-                for value in &crate::entities::surface::transpose_matrix(*loft_transform) {
+                for value in &surface::transpose_matrix(*loft_transform) {
                     self.writer.write_double(40, *value)?;
                 }
                 let resolve_inputs = |embedded: &[EmbeddedEntity], handles: &[Handle]| {
@@ -11367,7 +11367,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 self.writer.write_point3d(11, *axis_vector)?;
                 self.writer.write_double(40, *revolve_angle)?;
                 self.writer.write_double(41, *start_angle)?;
-                for value in &crate::entities::surface::transpose_matrix(*entity_transform) {
+                for value in &surface::transpose_matrix(*entity_transform) {
                     self.writer.write_double(42, *value)?;
                 }
                 self.writer.write_double(43, *draft_angle)?;
@@ -11400,10 +11400,10 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                     self.writer.write_i32(91, 0)?;
                     self.writer.write_i32(90, 0)?;
                 }
-                for value in &crate::entities::surface::transpose_matrix(*sweep_transform) {
+                for value in &surface::transpose_matrix(*sweep_transform) {
                     self.writer.write_double(40, *value)?;
                 }
-                for value in &crate::entities::surface::transpose_matrix(*path_transform) {
+                for value in &surface::transpose_matrix(*path_transform) {
                     self.writer.write_double(41, *value)?;
                 }
                 self.write_surface_sweep_options_dxf(options)?;
@@ -11435,10 +11435,10 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.writer.write_double(45, options.twist_angle)?;
         self.writer.write_double(48, options.scale_factor)?;
         self.writer.write_double(49, options.align_angle)?;
-        for value in &crate::entities::surface::transpose_matrix(options.sweep_entity_transform) {
+        for value in &surface::transpose_matrix(options.sweep_entity_transform) {
             self.writer.write_double(46, *value)?;
         }
-        for value in &crate::entities::surface::transpose_matrix(options.path_entity_transform) {
+        for value in &surface::transpose_matrix(options.path_entity_transform) {
             self.writer.write_double(47, *value)?;
         }
         self.writer.write_bool(290, options.is_solid)?;
@@ -11504,7 +11504,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         let converted;
         let data: &str = if acis.sat_data.is_empty() && !acis.sab_data.is_empty() {
             // SAB binary only — convert via SabReader.
-            match crate::entities::acis::SabReader::read(&acis.sab_data) {
+            match acis::SabReader::read(&acis.sab_data) {
                 Ok(doc) => {
                     converted = doc.to_sat_string();
                     &converted
@@ -11597,7 +11597,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         Ok(())
     }
 
-    fn write_table_custom_data_dxf(&mut self, values: &[table::TableCustomData]) -> Result<()> {
+    fn write_table_custom_data_dxf(&mut self, values: &[TableCustomData]) -> Result<()> {
         self.writer.write_string(301, "CUSTOMDATA")?;
         self.writer.write_string(1, "DATAMAP_BEGIN")?;
         self.writer.write_i32(90, values.len() as i32)?;
@@ -11624,7 +11624,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             .unwrap_or(Handle::NULL)
     }
 
-    fn write_table_content_format_dxf(&mut self, content: &table::CellContent) -> Result<()> {
+    fn write_table_content_format_dxf(&mut self, content: &CellContent) -> Result<()> {
         self.writer.write_string(300, "CONTENTFORMAT")?;
         self.writer.write_string(1, "CONTENTFORMAT_BEGIN")?;
         self.writer.write_i32(90, content.format_override_flags)?;
@@ -11643,7 +11643,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         Ok(())
     }
 
-    fn write_table_style_content_format_dxf(&mut self, style: &table::CellStyle) -> Result<()> {
+    fn write_table_style_content_format_dxf(&mut self, style: &CellStyle) -> Result<()> {
         self.writer.write_string(300, "CONTENTFORMAT")?;
         self.writer.write_string(1, "CONTENTFORMAT_BEGIN")?;
         self.writer
@@ -11663,7 +11663,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         Ok(())
     }
 
-    fn write_table_grid_format_dxf(&mut self, edge: u32, border: &table::CellBorder) -> Result<()> {
+    fn write_table_grid_format_dxf(&mut self, edge: u32, border: &CellBorder) -> Result<()> {
         self.writer.write_i32(95, edge as i32)?;
         self.writer.write_string(302, "GRIDFORMAT")?;
         self.writer.write_string(1, "GRIDFORMAT_BEGIN")?;
@@ -11683,8 +11683,8 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
 
     fn write_table_cell_style_override_dxf(
         &mut self,
-        style: Option<&table::CellStyle>,
-        fallback_type: table::CellStyleType,
+        style: Option<&CellStyle>,
+        fallback_type: CellStyleType,
     ) -> Result<()> {
         self.writer.write_string(1, "TABLEFORMAT_BEGIN")?;
         let Some(style) = style else {
@@ -11721,12 +11721,12 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             self.writer.write_string(309, "CELLMARGIN_END")?;
         }
 
-        let mut borders: Vec<(u32, &table::CellBorder)> = Vec::new();
+        let mut borders: Vec<(u32, &CellBorder)> = Vec::new();
         for (edge, border) in [
-            (table::CellEdgeFlags::TOP, &style.top_border),
-            (table::CellEdgeFlags::RIGHT, &style.right_border),
-            (table::CellEdgeFlags::BOTTOM, &style.bottom_border),
-            (table::CellEdgeFlags::LEFT, &style.left_border),
+            (CellEdgeFlags::TOP, &style.top_border),
+            (CellEdgeFlags::RIGHT, &style.right_border),
+            (CellEdgeFlags::BOTTOM, &style.bottom_border),
+            (CellEdgeFlags::LEFT, &style.left_border),
         ] {
             if style.applied_border_edges.contains(edge) {
                 borders.push((edge.grid_line_type(), border));
@@ -11746,7 +11746,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         Ok(())
     }
 
-    fn table_content_has_format(content: &table::CellContent) -> bool {
+    fn table_content_has_format(content: &CellContent) -> bool {
         content.format_override_flags != 0
             || content.format_property_flags != 0
             || content.format_value_data_type != 0
@@ -11761,7 +11761,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             || content.text_height != 0.18
     }
 
-    fn write_table_modern_content_dxf(&mut self, content: &table::CellContent) -> Result<()> {
+    fn write_table_modern_content_dxf(&mut self, content: &CellContent) -> Result<()> {
         self.writer.write_string(302, "CONTENT")?;
         self.writer.write_string(1, "CELLCONTENT_BEGIN")?;
         self.writer.write_i32(90, content.content_type as i32)?;
@@ -11798,7 +11798,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         Ok(())
     }
 
-    fn write_table_modern_cell_dxf(&mut self, cell: &table::TableCell) -> Result<()> {
+    fn write_table_modern_cell_dxf(&mut self, cell: &TableCell) -> Result<()> {
         self.writer.write_string(300, "CELL")?;
         self.writer.write_string(1, "LINKEDTABLEDATACELL_BEGIN")?;
         self.writer.write_i32(90, cell.state.bits() as i32)?;
@@ -11822,7 +11822,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.writer
             .write_string(1, "FORMATTEDTABLEDATACELL_BEGIN")?;
         self.writer.write_string(300, "CELLTABLEFORMAT")?;
-        self.write_table_cell_style_override_dxf(cell.style.as_ref(), table::CellStyleType::Cell)?;
+        self.write_table_cell_style_override_dxf(cell.style.as_ref(), CellStyleType::Cell)?;
         self.writer
             .write_string(309, "FORMATTEDTABLEDATACELL_END")?;
 
@@ -11870,7 +11870,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             self.writer.write_string(300, "COLUMNTABLEFORMAT")?;
             self.write_table_cell_style_override_dxf(
                 column.style.as_ref(),
-                table::CellStyleType::Column,
+                CellStyleType::Column,
             )?;
             self.writer
                 .write_string(309, "FORMATTEDTABLEDATACOLUMN_END")?;
@@ -11894,7 +11894,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             self.writer.write_string(300, "ROWTABLEFORMAT")?;
             self.write_table_cell_style_override_dxf(
                 row.style.as_ref(),
-                table::CellStyleType::Row,
+                CellStyleType::Row,
             )?;
             self.writer.write_string(309, "FORMATTEDTABLEDATAROW_END")?;
             self.writer.write_string(1, "TABLEROW_BEGIN")?;
@@ -11912,7 +11912,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.writer.write_string(300, "TABLEFORMAT")?;
         self.write_table_cell_style_override_dxf(
             table.base_style.as_ref(),
-            table::CellStyleType::FormattedTableData,
+            CellStyleType::FormattedTableData,
         )?;
         self.writer
             .write_i32(90, table.merged_ranges.len() as i32)?;
@@ -11961,7 +11961,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         table: &table::Table,
         flags: (i32, i32, i32, i32),
     ) -> Result<()> {
-        let default_style = table::LegacyTableStyleOverride::default();
+        let default_style = LegacyTableStyleOverride::default();
         let style = table
             .legacy_style_override
             .as_ref()
@@ -12060,7 +12060,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         }
 
         let color_codes = [64, 65, 66, 63, 68, 69];
-        let default_colors = table::LegacyBorderOverrides::<Color>::default();
+        let default_colors = LegacyBorderOverrides::<Color>::default();
         let colors = table
             .legacy_border_colors
             .as_ref()
@@ -12076,7 +12076,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             }
         }
 
-        let default_weights = table::LegacyBorderOverrides::<LineWeight>::default();
+        let default_weights = LegacyBorderOverrides::<LineWeight>::default();
         let weights = table
             .legacy_border_line_weights
             .as_ref()
@@ -12085,7 +12085,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         for bit in 0..18 {
             if flags.2 & (1 << bit) != 0 {
                 self.writer.write_i16(
-                    274 + (bit % 6) as i32,
+                    274 + (bit % 6),
                     weights
                         .values
                         .get(index)
@@ -12097,7 +12097,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             }
         }
 
-        let default_visibility = table::LegacyBorderOverrides::<bool>::default();
+        let default_visibility = LegacyBorderOverrides::<bool>::default();
         let visibility = table
             .legacy_border_visibility
             .as_ref()
@@ -12106,7 +12106,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         for bit in 0..18 {
             if flags.3 & (1 << bit) != 0 {
                 self.writer.write_bool(
-                    284 + (bit % 6) as i32,
+                    284 + (bit % 6),
                     visibility.values.get(index).copied().unwrap_or(true),
                 )?;
                 index += 1;
@@ -12205,7 +12205,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                         .map(|style| {
                             let mut cell = cell.clone();
                             cell.style = Some(style);
-                            std::borrow::Cow::Owned(cell)
+                            Cow::Owned(cell)
                         })
                 };
                 let cell = layout.as_deref().unwrap_or(cell);
@@ -12224,7 +12224,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     fn write_table_cell(
         &mut self,
         cell: &TableCell,
-        merged_range: Option<&table::CellRange>,
+        merged_range: Option<&CellRange>,
         merged: bool,
     ) -> Result<()> {
         // Cell type
@@ -12273,13 +12273,13 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
 
         // Rotation
         self.writer.write_double(145, cell.rotation)?;
-        if cell.cell_type == crate::entities::table::CellType::Block {
+        if cell.cell_type == CellType::Block {
             self.writer.write_double(144, cell.block_scale)?;
         }
 
         // ACAD_TABLE stores one effective content item per legacy cell.
         if let Some(content) = cell.contents.first() {
-            if cell.cell_type == crate::entities::table::CellType::Text {
+            if cell.cell_type == CellType::Text {
                 if let Some(handle) = content.field_handle {
                     self.writer.write_handle(344, handle)?;
                 } else if self.dxf_version < DxfVersion::AC1021
@@ -12592,7 +12592,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         if self.dxf_version >= DxfVersion::AC1024 {
             self.writer.write_bool(
                 290,
-                wipeout.clip_mode == crate::entities::WipeoutClipMode::Inside,
+                wipeout.clip_mode == WipeoutClipMode::Inside,
             )?;
         }
 
@@ -12602,7 +12602,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         // A polygonal clip boundary is a closed ring: the reference DXF repeats
         // the first point as the last and counts it in 91. An unclosed ring
         // leaves the reader short of a point and the drawing is discarded.
-        let ring_is_closed = wipeout.clip_type == crate::entities::WipeoutClipType::Polygonal
+        let ring_is_closed = wipeout.clip_type == WipeoutClipType::Polygonal
             && wipeout.clip_boundary_vertices.len() >= 3
             && wipeout.clip_boundary_vertices.first() != wipeout.clip_boundary_vertices.last();
 
@@ -12763,8 +12763,6 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
 
     /// Write PolygonMesh entity (POLYLINE with flag bit 16)
     fn write_polygon_mesh(&mut self, mesh: &PolygonMeshEntity, owner: Handle) -> Result<()> {
-        use crate::entities::polygon_mesh::PolygonMeshFlags;
-
         self.writer.write_entity_type("POLYLINE")?;
         self.write_common_entity_data(&mesh.common, owner)?;
         self.writer.write_subclass("AcDbPolygonMesh")?;
@@ -12841,9 +12839,9 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             // Convert SAT text to SAB binary via SatDocument.
             // Strip non-geometry entities (attributes, refinement, etc.)
             // which cause ACIS "NOT THAT KIND OF CLASS" errors in SAB.
-            if let Ok(mut sat_doc) = crate::entities::acis::SatDocument::parse(&acis.sat_data) {
+            if let Ok(mut sat_doc) = acis::SatDocument::parse(&acis.sat_data) {
                 sat_doc.strip_for_sab();
-                let sab = crate::entities::acis::SabWriter::write(&sat_doc);
+                let sab = acis::SabWriter::write(&sat_doc);
                 self.sab_entries.push((entity_handle, sab));
             }
         }

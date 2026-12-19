@@ -463,7 +463,7 @@ pub fn set_lot_line(doc: &mut CadDocument, segment: Handle, runs: &[(Vec<(Vector
     let mi = members.iter().position(|m| m.handle == segment.value()).ok_or_else(|| invalid("the lot line is not a member of its site"))?;
     let old = arrangement_of(&members, next.outside)?;
     let node_ids = container_node_ids(&old, &members);
-    let id_at = |p: Vector2| old.nodes.iter().position(|(q, _)| crate::classes::civil::alignment::same_solved_point(*q, p)).map_or(0, |k| node_ids[k]);
+    let id_at = |p: Vector2| old.nodes.iter().position(|(q, _)| same_solved_point(*q, p)).map_or(0, |k| node_ids[k]);
     let mut parts: Vec<Part> = Vec::new();
     for (run, closed) in runs {
         if run.len() < 2 {

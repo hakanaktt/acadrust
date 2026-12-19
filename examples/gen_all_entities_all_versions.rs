@@ -1,14 +1,6 @@
 #![expect(clippy::print_stdout, reason = "a command-line program")]
 
 use acadrust::entities::acis::{SatDocument, SatPointer, SatToken, Sense, Sidedness};
-use acadrust::entities::dimension::DimensionLinear;
-use acadrust::entities::hatch::{
-    BoundaryEdge, BoundaryPath, BoundaryPathFlags, LineEdge, PolylineEdge,
-};
-use acadrust::entities::mesh::Mesh;
-use acadrust::entities::mline::MLine;
-use acadrust::entities::multileader::MultiLeader;
-use acadrust::entities::polyface_mesh::PolyfaceMesh;
 /// Generate DWG files for every supported entity type × every DWG version.
 ///
 /// Output structure:  target/entities_dwg/<VERSION>/entity_<VERSION>_<TYPE>.dwg

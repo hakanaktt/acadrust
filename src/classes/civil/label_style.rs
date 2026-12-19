@@ -298,7 +298,7 @@ fn bit_string(data: &[u8], from: usize, to: usize) -> String {
     (from..to).map(|i| if data[i / 8] >> (7 - i % 8) & 1 == 1 { '1' } else { '0' }).collect()
 }
 
-fn read_value(b: &mut Bits, k: K) -> Option<V> {
+fn read_value(b: &mut Bits<'_>, k: K) -> Option<V> {
     Some(match k {
         K::B => V::B(b.bit()?),
         K::Bl => V::Bl(b.bit_long()?),
@@ -319,7 +319,7 @@ fn read_value(b: &mut Bits, k: K) -> Option<V> {
 }
 
 impl LabelFields {
-    fn read_list(&mut self, data: &[u8], b: &mut Bits, list: &[(&'static str, K)]) -> Option<()> {
+    fn read_list(&mut self, data: &[u8], b: &mut Bits<'_>, list: &[(&'static str, K)]) -> Option<()> {
         for (name, k) in list {
             let from = b.pos;
             let value = read_value(b, *k)?;
@@ -333,7 +333,7 @@ impl LabelFields {
     /// structure labels in plan, profile and section, which list two:
     /// 0x0405D122 and 0x0405D123 for a pipe, 0x0405D120 and 0x0405D121
     /// for a structure), then `BL` the dragged state's override mask.
-    fn read_base(&mut self, data: &[u8], b: &mut Bits) -> Option<()> {
+    fn read_base(&mut self, data: &[u8], b: &mut Bits<'_>) -> Option<()> {
         self.read_list(data, b, &BASE)?;
         self.read_list(data, b, &[("keys", K::Bl)])?;
         let n = usize::try_from(self.long("keys")?).ok().filter(|n| *n * 2 <= b.remaining())?;
@@ -500,7 +500,7 @@ impl LabelFields {
     }
 }
 
-fn color_of(word: u32) -> Option<Color> {
+pub(super) fn color_of(word: u32) -> Option<Color> {
     let [b, g, r, method] = word.to_le_bytes();
     Some(match method {
         0xC0 => Color::ByLayer,

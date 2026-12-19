@@ -171,7 +171,7 @@ pub(crate) fn prepare_table_recompose_data(document: &mut std::borrow::Cow<'_, C
             .iter()
             .filter(|entry| entry.code == 330)
             .filter_map(|entry| match entry.value {
-                crate::objects::XRecordValue::Handle(handle) => Some(handle),
+                XRecordValue::Handle(handle) => Some(handle),
                 _ => None,
             })
             .filter(|handle| !targets.contains(handle))

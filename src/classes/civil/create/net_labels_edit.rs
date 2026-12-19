@@ -29,7 +29,7 @@
 //! update whose blocks are not the captured text form is refused by
 //! name.
 
-use super::super::labels::{LabelGroupRecord};
+use super::super::labels::LabelGroupRecord;
 use super::super::net_labels::NetworkLabelKind;
 use super::support::{hard_pointer, invalid, put_entity, soft_pointer, Body, Ref};
 use crate::classes::civil::{LabelOverride, LabelOverrideProperty, LabelOverrideValue};

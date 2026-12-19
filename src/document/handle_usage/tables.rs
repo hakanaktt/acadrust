@@ -886,8 +886,8 @@ const _: fn(&super::super::LegacyHeaderState) = |v| {
         user_unit_names: _,
     } = v;
 };
-const _: fn(&crate::tables::block_record::BlockFlags) = |v| {
-    let crate::tables::block_record::BlockFlags {
+const _: fn(&block_record::BlockFlags) = |v| {
+    let block_record::BlockFlags {
         anonymous: _,
         has_attributes: _,
         is_xref: _,

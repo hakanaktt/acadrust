@@ -334,7 +334,7 @@ fn object(doc: &CadDocument, handle: Handle) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::classes::civil::{add_profile, add_profile_view, ensure_civil};
+    use crate::classes::civil::{add_profile, add_profile_view};
     use crate::io::dwg::{DwgReader, DwgWriter};
     use crate::types::{DxfVersion, Vector2};
 
@@ -462,7 +462,7 @@ mod tests {
         // one, so the writer refuses (the reference form beyond the
         // recorded one cannot ship).
         let mut overridden = StationLabelGroup::new(StationLabelGroupKind::Station);
-        let mut label = crate::classes::civil::labels::LabelGroupLabel {
+        let mut label = LabelGroupLabel {
             node: crate::classes::civil::labels::LabelNode { keys: Vec::new(), head: (0, 0, 0), ids: Vec::new(), nested: Vec::new() },
             overrides: vec![crate::classes::civil::labels::LabelOverride { blocks: Vec::new() }],
         };

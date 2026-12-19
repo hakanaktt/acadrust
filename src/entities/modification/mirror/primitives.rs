@@ -1,4 +1,3 @@
-use super::super::transform;
 use super::*;
 
 pub(crate) fn mirror_arc(e: &mut Arc, transform: &Transform) {
@@ -12,7 +11,7 @@ pub(crate) fn mirror_arc(e: &mut Arc, transform: &Transform) {
 }
 
 pub(crate) fn mirror_ellipse(e: &mut Ellipse, transform: &Transform) {
-    if !super::valid_transform(transform) {
+    if !valid_transform(transform) {
         return;
     }
     // The transformed axes already encode reflection: the new normal is

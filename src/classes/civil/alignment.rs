@@ -511,10 +511,10 @@ impl KeyValue {
 }
 
 /// One class key: `BL (type << 24 | id)`, then its value (see [`KeyValue`]).
-pub(super) fn read_key(bits: &mut Bits) -> Option<(u32, KeyValue)> {
+pub(super) fn read_key(bits: &mut Bits<'_>) -> Option<(u32, KeyValue)> {
     let key = bits.bit_long()? as u32;
     // A list holds at least two bits per value.
-    let count = |bits: &mut Bits| usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining() / 2);
+    let count = |bits: &mut Bits<'_>| usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining() / 2);
     let value = match key >> 24 {
         0x01 | 0x0A | 0x0D => KeyValue::Long(bits.bit_long()?),
         0x02 => KeyValue::Double(bits.bit_double()?),
@@ -561,7 +561,7 @@ pub(super) fn read_key(bits: &mut Bits) -> Option<(u32, KeyValue)> {
 }
 
 /// One class key read past (see [`read_key`]).
-pub(super) fn key(bits: &mut Bits) -> Option<()> {
+pub(super) fn key(bits: &mut Bits<'_>) -> Option<()> {
     read_key(bits).map(|_| ())
 }
 
@@ -579,7 +579,7 @@ pub(super) fn key(bits: &mut Bits) -> Option<()> {
 /// (Civil 3D 2013 properties), 0x0400FExx / 0x1200FFxx (profile flags).
 // ponytail: the 65 and 7-bit runs are skipped by length (constant layout
 // in every sample); name their fields once a drawing varies them.
-pub(super) fn read_keys(bits: &mut Bits) -> Option<()> {
+pub(super) fn read_keys(bits: &mut Bits<'_>) -> Option<()> {
     class_keys(bits)?;
     bits.pos += 65;
     bits.bit_double()?;
@@ -593,7 +593,7 @@ pub(super) fn read_keys(bits: &mut Bits) -> Option<()> {
 /// reference there (1, 16 and 32 observed; the fixed-length site data
 /// that follows has the same layout, so the fields after it read the
 /// same).
-pub(super) fn class_keys(bits: &mut Bits) -> Option<()> {
+pub(super) fn class_keys(bits: &mut Bits<'_>) -> Option<()> {
     (class_header(bits)? == KEYED).then_some(())?;
     for _ in 0..bits.bits_value(8)? {
         key(bits)?;
@@ -607,7 +607,7 @@ pub(super) fn class_keys(bits: &mut Bits) -> Option<()> {
 pub(super) const KEYED: u8 = 0b01_0101;
 
 /// `BL 80, 0, 80, 80, 0, BL`, then the 6-bit tag it returns.
-pub(super) fn class_header(bits: &mut Bits) -> Option<u8> {
+pub(super) fn class_header(bits: &mut Bits<'_>) -> Option<u8> {
     for want in [80, 0, 80, 80, 0] {
         (bits.bit_long()? == want).then_some(())?;
     }
@@ -717,27 +717,27 @@ fn record_at(data: &[u8], pos: usize, end: usize, last: bool) -> Option<(Alignme
     })
 }
 
-type Tail = Box<dyn Fn(&mut Bits) -> bool>;
+type Tail = Box<dyn Fn(&mut Bits<'_>) -> bool>;
 
 /// The fields after an element record, by kind: spirals' BDs and a free
 /// arc's optional block.
 fn tails(kind: &AlignmentElementKind) -> Vec<Tail> {
-    fn bds(bits: &mut Bits, want: &[f64]) -> bool {
+    fn bds(bits: &mut Bits<'_>, want: &[f64]) -> bool {
         want.iter().all(|w| bits.bit_double() == Some(*w))
     }
     match kind {
         AlignmentElementKind::SpiralIn { .. } | AlignmentElementKind::CompoundSpiral { .. } => {
-            vec![Box::new(|b: &mut Bits| bds(b, &[0.0, 0.0, 1.0]))]
+            vec![Box::new(|b: &mut Bits<'_>| bds(b, &[0.0, 0.0, 1.0]))]
         }
-        AlignmentElementKind::SpiralOut { .. } => vec![Box::new(|b: &mut Bits| {
+        AlignmentElementKind::SpiralOut { .. } => vec![Box::new(|b: &mut Bits<'_>| {
             (0..4).all(|_| b.raw_double().is_some_and(f64::is_finite)) && bds(b, &[0.0, 0.0, 1.0])
         })],
-        AlignmentElementKind::PlacedSpiral { .. } => vec![Box::new(|b: &mut Bits| bds(b, &[0.0, 1.0]))],
+        AlignmentElementKind::PlacedSpiral { .. } => vec![Box::new(|b: &mut Bits<'_>| bds(b, &[0.0, 1.0]))],
         AlignmentElementKind::FreeArc { .. } => vec![
-            Box::new(|_: &mut Bits| true),
-            Box::new(|b: &mut Bits| bds(b, &[0.0; 5]) && b.bit_long() == Some(1) && bds(b, &[1.0])),
+            Box::new(|_: &mut Bits<'_>| true),
+            Box::new(|b: &mut Bits<'_>| bds(b, &[0.0; 5]) && b.bit_long() == Some(1) && bds(b, &[1.0])),
         ],
-        _ => vec![Box::new(|_: &mut Bits| true)],
+        _ => vec![Box::new(|_: &mut Bits<'_>| true)],
     }
 }
 
@@ -787,13 +787,13 @@ fn type_end(data: &[u8], pos: usize, end: usize) -> Option<usize> {
     Some(pos + 37 + if flagged { 8 } else { 0 })
 }
 
-fn raw_bit_long(bits: &mut Bits) -> Option<i32> {
+fn raw_bit_long(bits: &mut Bits<'_>) -> Option<i32> {
     // Only the full-width BL form: a type written compactly is not a header.
     (bits.bit()? == false && bits.bit()? == false).then_some(())?;
     bits.raw_long()
 }
 
-fn read_element(bits: &mut Bits, member: Option<usize>, after_type: Option<usize>) -> Option<AlignmentElement> {
+fn read_element(bits: &mut Bits<'_>, member: Option<usize>, after_type: Option<usize>) -> Option<AlignmentElement> {
     let element_type = raw_bit_long(bits)?;
     let mut closed = false;
     // `BS 0 / 2` covers the usual flag and type bytes up to the type's
@@ -838,7 +838,7 @@ fn read_element(bits: &mut Bits, member: Option<usize>, after_type: Option<usize
     let id = link()?;
     let previous = link()?;
     let next = link()?;
-    let point = |bits: &mut Bits| Some(Vector2::new(bits.raw_double()?, bits.raw_double()?));
+    let point = |bits: &mut Bits<'_>| Some(Vector2::new(bits.raw_double()?, bits.raw_double()?));
     let long = if matches!(element_type, 268 | 269) {
         long_group(bits, element_type == 269)
     } else {
@@ -860,7 +860,7 @@ fn read_element(bits: &mut Bits, member: Option<usize>, after_type: Option<usize
         },
         (258, Some(9)) => AlignmentElementKind::FloatingArcOnNext { start: point(bits)? },
         (257, Some(10)) => {
-            let bd_point = |bits: &mut Bits| Some(Vector2::new(bits.bit_double()?, bits.bit_double()?));
+            let bd_point = |bits: &mut Bits<'_>| Some(Vector2::new(bits.bit_double()?, bits.bit_double()?));
             bits.bit_double()?;
             bits.bit_short()?;
             bits.bit_short()?;
@@ -1314,7 +1314,7 @@ fn read_element(bits: &mut Bits, member: Option<usize>, after_type: Option<usize
 }
 
 /// A long spiral group's TS layout; the reader is left after it.
-fn long_group(bits: &mut Bits, reverse: bool) -> Option<AlignmentElementKind> {
+fn long_group(bits: &mut Bits<'_>, reverse: bool) -> Option<AlignmentElementKind> {
     let from = bits.pos;
     let parsed = (|| {
         bits.bit_long()?;
@@ -2581,10 +2581,10 @@ pub(super) fn reverse_curve_leave(
     const STEPS: usize = 2048;
     let mut previous = miss(1e-9)?;
     for i in 1..=STEPS {
-        let sweep = std::f64::consts::TAU * i as f64 / STEPS as f64;
+        let sweep = TAU * i as f64 / STEPS as f64;
         let current = miss(sweep)?;
         if previous * current <= 0.0 {
-            let (mut lo, mut hi) = (sweep - std::f64::consts::TAU / STEPS as f64, sweep);
+            let (mut lo, mut hi) = (sweep - TAU / STEPS as f64, sweep);
             for _ in 0..80 {
                 let mid = 0.5 * (lo + hi);
                 if miss(lo)? * miss(mid)? <= 0.0 {
@@ -2729,11 +2729,11 @@ fn offset_spiral(s: State, k: f64, inward: bool, length: f64, shape: SpiralShape
         let from = mirrored[0];
         // Direction of travel at the curved end, leaving towards x = 0:
         // back along the mirrored curve's tangent there.
-        let leave = std::f64::consts::PI - end_angle;
+        let leave = PI - end_angle;
         let points = place(mirrored, s.point, from, s.heading - leave);
         let end = State {
             point: *points.last().unwrap(),
-            heading: s.heading - leave + std::f64::consts::PI,
+            heading: s.heading - leave + PI,
             curvature: 0.0,
         };
         made(&points, Piece::Spiral, 0.0);
@@ -3508,7 +3508,7 @@ pub(super) const MANUAL_STATION: i32 = 10;
 pub(super) const MANUAL_SETTINGS: (usize, &str) = (582, "00418000002070000004300000010c0000004300000060c00000083000028408cb5781daf15c4a8408cb5781daf15c48070c000001c30000000000000000000c000000000000005300");
 
 /// Whether the next bits are `run` (`(length, hex digits)`), read past it.
-pub(super) fn bits_are(bits: &mut Bits, run: (usize, &str)) -> Option<bool> {
+pub(super) fn bits_are(bits: &mut Bits<'_>, run: (usize, &str)) -> Option<bool> {
     let mut same = true;
     for i in 0..run.0 {
         let digit = run.1.as_bytes().get(i / 4).and_then(|c| (*c as char).to_digit(16))?;
@@ -3522,8 +3522,8 @@ pub(super) fn bits_are(bits: &mut Bits, run: (usize, &str)) -> Option<bool> {
 /// but a manual station's, one unit per critical station and per cross
 /// segment with a slope each, the standard lane table. `None` for any
 /// other block.
-fn plain_superelevation(bits: &mut Bits) -> Option<Vec<SuperelevationCurveData>> {
-    let node = |bits: &mut Bits| -> Option<i16> {
+fn plain_superelevation(bits: &mut Bits<'_>) -> Option<Vec<SuperelevationCurveData>> {
+    let node = |bits: &mut Bits<'_>| -> Option<i16> {
         let v = [bits.bit_long()?, bits.bit_long()?, bits.bit_long()?, bits.bit_long()?];
         (v[0] == v[2] && v[1] == -1 && v[3] == -1).then_some(())?;
         i16::try_from(v[0]).ok()
@@ -3556,7 +3556,7 @@ fn plain_superelevation(bits: &mut Bits) -> Option<Vec<SuperelevationCurveData>>
         (0..=1000).contains(&k).then_some(())?;
         let mut stations = Vec::new();
         for _ in 0..k {
-            let fields = |bits: &mut Bits| -> Option<(i32, f64, bool)> {
+            let fields = |bits: &mut Bits<'_>| -> Option<(i32, f64, bool)> {
                 let kind = bits.bit_long()?;
                 let offset = bits.bit_double()?;
                 let region = bits.bit_double()?;
@@ -3587,7 +3587,7 @@ fn plain_superelevation(bits: &mut Bits) -> Option<Vec<SuperelevationCurveData>>
         }
     }
     for (i, s) in SUPERELEVATION_SEGMENTS.iter().enumerate() {
-        let tail = |bits: &mut Bits| -> Option<()> {
+        let tail = |bits: &mut Bits<'_>| -> Option<()> {
             (bits.bit_long()? == 0 && bits.bit_long()? == 0 && bits.bit_double()? == 0.5 && bits.bit_double()? == 1.0).then_some(())?;
             (!bits.bit()? && bits.bit_long()? == -1 && bits.bit()? && !bits.bit()? && bits.bit_long()? == -1).then_some(())
         };
@@ -3717,8 +3717,8 @@ fn real_superelevation_curves(data: &[u8], start: usize, end: usize, first: f64,
 /// these records' type stays undecoded — see [`typed_at`].
 /// `hint` carries the settings length of the previous curve,
 /// which the search tries first.
-fn real_superelevation(bits: &mut Bits, hint: Option<usize>) -> Option<Vec<SuperelevationCurveData>> {
-    let node = |bits: &mut Bits| -> Option<i16> {
+fn real_superelevation(bits: &mut Bits<'_>, hint: Option<usize>) -> Option<Vec<SuperelevationCurveData>> {
+    let node = |bits: &mut Bits<'_>| -> Option<i16> {
         let v = [bits.bit_long()?, bits.bit_long()?, bits.bit_long()?, bits.bit_long()?];
         (v[0] == v[2] && v[1] == -1 && v[3] == -1).then_some(())?;
         i16::try_from(v[0]).ok()
@@ -3769,7 +3769,7 @@ fn real_superelevation(bits: &mut Bits, hint: Option<usize>) -> Option<Vec<Super
 /// [`REAL_SETTINGS_MAX_BITS`] bound (no settings at all and the previous
 /// curve's length first), the first that the entire station list parses
 /// under.
-fn real_curve(bits: &mut Bits, element: i16, hint: Option<usize>) -> Option<(SuperelevationCurveData, usize)> {
+fn real_curve(bits: &mut Bits<'_>, element: i16, hint: Option<usize>) -> Option<(SuperelevationCurveData, usize)> {
     let at = bits.pos;
     let candidates = hint.into_iter().chain([0]).chain((REAL_SETTINGS_MIN_BITS..=REAL_SETTINGS_MAX_BITS).filter(|candidate| Some(*candidate) != hint));
     for settings in candidates {
@@ -3785,7 +3785,7 @@ fn real_curve(bits: &mut Bits, element: i16, hint: Option<usize>) -> Option<(Sup
 /// The stations under one candidate settings length: the template run is
 /// skipped unread, then the 10-bit tail and the station list, whose `BL
 /// 0` the sample shows only in some curves (see [`real_superelevation`]).
-fn real_curve_of_settings(bits: &mut Bits, element: i16, settings: usize) -> Option<SuperelevationCurveData> {
+fn real_curve_of_settings(bits: &mut Bits<'_>, element: i16, settings: usize) -> Option<SuperelevationCurveData> {
     bits.skip(settings)?;
     bits.skip(10)?;
     let at = bits.pos;
@@ -3800,7 +3800,7 @@ fn real_curve_of_settings(bits: &mut Bits, element: i16, settings: usize) -> Opt
 }
 
 /// The station list of one curve: `BL [0], BL v, v x station`.
-fn real_stations(bits: &mut Bits, element: i16, with_zero: bool) -> Option<SuperelevationCurveData> {
+fn real_stations(bits: &mut Bits<'_>, element: i16, with_zero: bool) -> Option<SuperelevationCurveData> {
     if with_zero {
         (bits.bit_long()? == 0).then_some(())?;
     }
@@ -3815,7 +3815,7 @@ fn real_stations(bits: &mut Bits, element: i16, with_zero: bool) -> Option<Super
 
 /// One critical station and its cross segments (see
 /// [`real_superelevation`]).
-fn real_station(bits: &mut Bits, element: i16) -> Option<CriticalStationData> {
+fn real_station(bits: &mut Bits<'_>, element: i16) -> Option<CriticalStationData> {
     (bits.bit_long()? == 3).then_some(())?;
     let kind = bits.bit_long()?;
     (1..=10).contains(&kind).then_some(())?;
@@ -3823,7 +3823,7 @@ fn real_station(bits: &mut Bits, element: i16) -> Option<CriticalStationData> {
     offset.is_finite().then_some(())?;
     let region = bits.bit_double()?;
     ((region == 0.0 || region == 1.0) && !bits.bit()?).then_some(())?;
-    let node = |bits: &mut Bits| -> Option<()> {
+    let node = |bits: &mut Bits<'_>| -> Option<()> {
         let v = [bits.bit_long()?, bits.bit_long()?, bits.bit_long()?, bits.bit_long()?];
         (v[0] == v[2] && v[1] == -1 && v[3] == -1 && v[0] == i32::from(element)).then_some(())
     };
@@ -3936,14 +3936,14 @@ fn typed_at(data: &[u8], pos: usize, end: usize, first: f64, last: f64, empty: b
 
 /// A superelevation node's head: `BL id, BL other, BL id, BL other` (the
 /// element id of the curve it belongs to and a second id, -1 when unset).
-fn superelevation_node(bits: &mut Bits) -> Option<()> {
+fn superelevation_node(bits: &mut Bits<'_>) -> Option<()> {
     let ids = [bits.bit_long()?, bits.bit_long()?];
     (bits.bit_long()? == ids[0] && bits.bit_long()? == ids[1]).then_some(())
 }
 
 /// The fields of a critical station or lane after its `BL 3`: `BL value
 /// kind, BD station from the curve start, BD, B`.
-fn superelevation_station(bits: &mut Bits) -> Option<()> {
+fn superelevation_station(bits: &mut Bits<'_>) -> Option<()> {
     bits.bit_long()?;
     bits.bit_double()?;
     bits.bit_double()?;
@@ -3953,7 +3953,7 @@ fn superelevation_station(bits: &mut Bits) -> Option<()> {
 /// One entry of the lane table at the end of a superelevation block:
 /// `BL kind`, `[kind 0: BD]`, `fields` BLs, `BL 0, BL 0, BD, BD, B, BL,
 /// B, B, BL`.
-fn superelevation_entry(bits: &mut Bits, fields: usize) -> Option<()> {
+fn superelevation_entry(bits: &mut Bits<'_>, fields: usize) -> Option<()> {
     if bits.bit_long()? == 0 {
         bits.bit_double()?;
     }
@@ -3999,7 +3999,7 @@ fn superelevation_entry(bits: &mut Bits, fields: usize) -> Option<()> {
 /// after it).
 // ponytail: the 582-bit settings, the 10 bits after them and the 4 lane
 // groups are the same in every sample.
-fn superelevation(bits: &mut Bits) -> Option<i32> {
+fn superelevation(bits: &mut Bits<'_>) -> Option<i32> {
     bits.bit()?;
     let curves = bits.bit_long()?;
     (0..=1000).contains(&curves).then_some(())?;
@@ -4165,7 +4165,7 @@ pub struct OffsetParameters {
 /// length, BL parent curve element, BL 0, BL sides (1 inside, 2 outside,
 /// 3 both)`. Proved on Civil 3D 2026's `AddAutoWidenings` with
 /// differing widths, lengths, sides and per-curve values (#1417).
-fn offset_region(bits: &mut Bits) -> Option<OffsetRegion> {
+fn offset_region(bits: &mut Bits<'_>) -> Option<OffsetRegion> {
     let mut v = [0.0; 5];
     for x in &mut v {
         *x = bits.bit_double().filter(|v| v.is_finite())?;
@@ -4199,7 +4199,7 @@ fn offset_region(bits: &mut Bits) -> Option<OffsetRegion> {
     })
 }
 
-fn guid(bits: &mut Bits) -> Option<[u8; 16]> {
+fn guid(bits: &mut Bits<'_>) -> Option<[u8; 16]> {
     let mut g = [0u8; 16];
     for b in &mut g {
         *b = bits.raw_short_byte()?;
@@ -4330,7 +4330,7 @@ pub(super) fn masked_ranges(data: &[u8], start: usize, end: usize, first: f64, l
             return None;
         }
         let mut out = Vec::with_capacity(n);
-        let station = |bits: &mut Bits| -> Option<f64> { bits.bit_double().filter(|v| fits(*v)) };
+        let station = |bits: &mut Bits<'_>| -> Option<f64> { bits.bit_double().filter(|v| fits(*v)) };
         for _ in 0..n {
             let from = station(&mut bits)?;
             let to = station(&mut bits)?;

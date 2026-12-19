@@ -90,7 +90,7 @@ impl SectionDataBandGroup {
 
 /// The record's header (see the module docs). The 16 residual bytes are
 /// kept in `guid`.
-fn header(bits: &mut Bits, guid: &mut [u8; 16]) -> Option<()> {
+fn header(bits: &mut Bits<'_>, guid: &mut [u8; 16]) -> Option<()> {
     match class_header(bits)? {
         0b01_0010 => {}
         _ => return None,
@@ -107,7 +107,7 @@ fn header(bits: &mut Bits, guid: &mut [u8; 16]) -> Option<()> {
 
 /// One label (see the module docs); nested labels and overrides are not
 /// read — the corpus's records carry none.
-fn label(bits: &mut Bits) -> Option<SectionDataBandLabel> {
+fn label(bits: &mut Bits<'_>) -> Option<SectionDataBandLabel> {
     let mut keys = Vec::new();
     for _ in 0..bits.bit_long()? {
         let (key, value) = read_key(bits)?;
@@ -130,7 +130,7 @@ fn label(bits: &mut Bits) -> Option<SectionDataBandLabel> {
 
 /// The settings after the labels (the standard label settings with no
 /// keys of its own), the range and the band number.
-fn settings(bits: &mut Bits) -> Option<((u32, u32), [f64; 4], u32, (u32, f64, f64), i32)> {
+fn settings(bits: &mut Bits<'_>) -> Option<((u32, u32), [f64; 4], u32, (u32, f64, f64), i32)> {
     (bits.bit_long()? == 0).then_some(())?;
     let words = (bits.bit_long()? as u32, bits.bit_long()? as u32);
     // The standard label settings' doubles: the anchor value and the

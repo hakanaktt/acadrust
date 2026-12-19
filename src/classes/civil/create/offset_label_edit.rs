@@ -114,7 +114,7 @@ fn bd_at(data: &[u8], at: usize) -> Option<(u8, f64)> {
     if at + 66 > data.len() * 8 {
         return None;
     }
-    let form = ((data[at / 8] >> (7 - at % 8)) & 1) as u8 * 2
+    let form = ((data[at / 8] >> (7 - at % 8)) & 1) * 2
         + ((data[(at + 1) / 8] >> (7 - (at + 1) % 8)) & 1);
     let mut w = 0u64;
     for i in 0..64 {
@@ -431,10 +431,8 @@ mod tests {
     };
     use crate::entities::EntityCommon;
     use crate::io::dwg::{DwgReader, DwgWriter};
-    use crate::types::DxfVersion;
 
     use super::super::support::{hard_pointer, put_entity, soft_pointer, Body, Ref};
-    use super::super::super::offset_labels::{ELEVATION, OFFSET};
 
     /// A record of the reader's form (the corpus's shape, generic
     /// values — no capture bytes).

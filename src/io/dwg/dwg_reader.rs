@@ -571,7 +571,7 @@ fn acds_modeler_bodies(buf: &[u8]) -> Vec<(u64, Vec<u8>)> {
 
 /// The owner handle and body of the `_data_` record entry `entry` of segment
 /// `segment` (see [`acds_modeler_bodies`]).
-fn acds_record(segments: &AcdsSegments, segment: u32, entry: usize) -> Option<(u64, Vec<u8>)> {
+fn acds_record(segments: &AcdsSegments<'_>, segment: u32, entry: usize) -> Option<(u64, Vec<u8>)> {
     let data = segments.segment(segment, b"_data_")?;
     let at = ACDS_SEGMENT_HEADER_LEN.checked_add(entry)?;
     if le_u32(data, at)? != 20 {
@@ -598,7 +598,7 @@ fn acds_record(segments: &AcdsSegments, segment: u32, entry: usize) -> Option<(u
 /// index and u32 size. Every page must be a `blob01` segment whose frame
 /// agrees: the same total and page count, its own start offset, index and
 /// size. The sizes add up to the total.
-fn acds_blob_pages(segments: &AcdsSegments, reference: &[u8]) -> Option<Vec<u8>> {
+fn acds_blob_pages(segments: &AcdsSegments<'_>, reference: &[u8]) -> Option<Vec<u8>> {
     let total = le_u64(reference, 4)?;
     let count = le_u32(reference, 12)? as usize;
     if count == 0 || le_u32(reference, 16)? as usize != 32 + 8 * count {
@@ -645,7 +645,7 @@ fn attach_acds_record_blobs(
     // Finding a body's reference point parses the whole SAB,
     // and the blobs are independent: do that for all of them in parallel,
     // then hand the results to the document in record order.
-    let prepared = super::parallel::map_ordered(record_blobs, |(h, blob)| {
+    let prepared = map_ordered(record_blobs, |(h, blob)| {
         let mut acis = crate::entities::solid3d::AcisData::default();
         acds_fill(&mut acis, blob);
         // Deferred, the point is derived on request instead, so the SAB is
@@ -1083,7 +1083,7 @@ impl<R: Read + Seek> DwgReader<R> {
     ///
     /// In failsafe mode, file-header errors are caught and a partial
     /// document is returned instead of propagating the error.
-    pub fn read(&mut self) -> std::result::Result<crate::document::CadDocument, DxfError> {
+    pub fn read(&mut self) -> Result<crate::document::CadDocument, DxfError> {
         self.read_with_stats().map(|outcome| outcome.document)
     }
 
@@ -1144,7 +1144,7 @@ impl<R: Read + Seek> DwgReader<R> {
 
     /// Recover as much usable drawing data as possible and apply conservative
     /// document repairs. Recovery always enables failsafe parsing.
-    pub fn recover(&mut self) -> std::result::Result<crate::io::recover::RecoverOutcome, DxfError> {
+    pub fn recover(&mut self) -> Result<crate::io::recover::RecoverOutcome, DxfError> {
         self.options.failsafe = true;
         crate::io::recover::RecoverOutcome::from_read_outcome(self.read_with_stats()?)
     }
@@ -1155,7 +1155,7 @@ impl<R: Read + Seek> DwgReader<R> {
     pub fn read_visiting<F>(
         &mut self,
         mut visit: F,
-    ) -> std::result::Result<crate::document::CadDocument, DxfError>
+    ) -> Result<crate::document::CadDocument, DxfError>
     where
         F: FnMut(
             &crate::document::CadDocument,
@@ -1169,7 +1169,7 @@ impl<R: Read + Seek> DwgReader<R> {
     /// Read the file and return the document with source/decode statistics.
     pub fn read_with_stats(
         &mut self,
-    ) -> std::result::Result<crate::io::read::ReadOutcome, DxfError> {
+    ) -> Result<crate::io::read::ReadOutcome, DxfError> {
         self.read_with_optional_visitor(
             None::<
                 &mut dyn FnMut(
@@ -1219,9 +1219,9 @@ impl<R: Read + Seek> DwgReader<R> {
         &mut self,
         max_entities: usize,
         mut each: F,
-    ) -> std::result::Result<usize, DxfError>
+    ) -> Result<usize, DxfError>
     where
-        F: FnMut(crate::io::read::ReadOutcome) -> std::result::Result<(), DxfError>,
+        F: FnMut(crate::io::read::ReadOutcome) -> Result<(), DxfError>,
     {
         self.shard = Some(ShardState::new(max_entities));
         let mut shards = 0;
@@ -1254,10 +1254,10 @@ impl<R: Read + Seek> DwgReader<R> {
         max_entities: usize,
         decoders: usize,
         mut each: F,
-    ) -> std::result::Result<usize, DxfError>
+    ) -> Result<usize, DxfError>
     where
         R: Clone + Send,
-        F: FnMut(crate::io::read::ReadOutcome) -> std::result::Result<(), DxfError>,
+        F: FnMut(crate::io::read::ReadOutcome) -> Result<(), DxfError>,
     {
         if decoders <= 1 {
             return self.read_sharded(max_entities, each);
@@ -1312,7 +1312,7 @@ impl<R: Read + Seek> DwgReader<R> {
                 crate::entities::EntityType,
             ) -> Option<crate::entities::EntityType>,
         >,
-    ) -> std::result::Result<crate::io::read::ReadOutcome, DxfError> {
+    ) -> Result<crate::io::read::ReadOutcome, DxfError> {
         // A decoder bug must reach the caller as `DxfError`, including when
         // failsafe is on. Record-level failures are handled inside the builder.
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.read_drawing(visit))) {
@@ -1336,7 +1336,7 @@ impl<R: Read + Seek> DwgReader<R> {
                 crate::entities::EntityType,
             ) -> Option<crate::entities::EntityType>,
         >,
-    ) -> std::result::Result<crate::io::read::ReadOutcome, DxfError> {
+    ) -> Result<crate::io::read::ReadOutcome, DxfError> {
         let failsafe = self.options.failsafe;
         let perf = std::env::var_os("PERF").is_some();
         let total_started = web_time::Instant::now();
@@ -1890,7 +1890,7 @@ impl<R: Read + Seek> DwgReader<R> {
         // Document summary information (Author/Title/Subject/… → the
         // Document-category dynamic-text fields).
         if let Ok(buf) = self.get_section_buffer("AcDb:SummaryInfo", &info) {
-            let utf16 = crate::io::dwg::dwg_version::DwgVersion::from_dxf_version(dxf_version)
+            let utf16 = DwgVersion::from_dxf_version(dxf_version)
                 .map(|v| v.r2007_plus())
                 .unwrap_or(true);
             let encoding = crate::io::dxf::code_page::encoding_from_dwg_code_page(info.code_page);
@@ -1913,7 +1913,7 @@ impl<R: Read + Seek> DwgReader<R> {
         // since turned off (native `is_gradient` = 0), painting a solid-fill
         // hatch as a spurious gradient. Only R2000/R14, whose object stream has
         // no gradient block, need the round-trip fallback.
-        let pre_r2004 = crate::io::dwg::dwg_version::DwgVersion::from_dxf_version(dxf_version)
+        let pre_r2004 = DwgVersion::from_dxf_version(dxf_version)
             .map(|v| !v.r2004_plus())
             .unwrap_or(false);
         if pre_r2004 {

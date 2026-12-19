@@ -1,8 +1,7 @@
-use super::super::transform;
 use super::*;
 
 pub(crate) fn mirror_face3d(e: &mut Face3D, transform: &Transform) {
-    if !super::valid_transform(transform) {
+    if !valid_transform(transform) {
         return;
     }
     transform::transform_face3d(e, transform);
@@ -17,7 +16,7 @@ pub(crate) fn mirror_face3d(e: &mut Face3D, transform: &Transform) {
 }
 
 pub(crate) fn mirror_solid(e: &mut Solid, transform: &Transform) {
-    if !super::valid_transform(transform) {
+    if !valid_transform(transform) {
         return;
     }
     transform::transform_solid(e, transform);
@@ -25,7 +24,7 @@ pub(crate) fn mirror_solid(e: &mut Solid, transform: &Transform) {
 }
 
 pub(crate) fn mirror_mesh(e: &mut Mesh, transform: &Transform) {
-    if !super::valid_transform(transform) {
+    if !valid_transform(transform) {
         return;
     }
     transform::transform_mesh(e, transform);
@@ -33,7 +32,7 @@ pub(crate) fn mirror_mesh(e: &mut Mesh, transform: &Transform) {
 }
 
 pub(crate) fn mirror_polyface_mesh(e: &mut PolyfaceMesh, transform: &Transform) {
-    if !super::valid_transform(transform) {
+    if !valid_transform(transform) {
         return;
     }
     transform::transform_polyface_mesh(e, transform);
@@ -50,7 +49,7 @@ pub(crate) fn mirror_polyface_mesh(e: &mut PolyfaceMesh, transform: &Transform) 
 }
 
 pub(crate) fn mirror_polygon_mesh(e: &mut PolygonMeshEntity, transform: &Transform) {
-    if !super::valid_transform(transform) {
+    if !valid_transform(transform) {
         return;
     }
     let reflecting = transform::is_reflecting(transform);
@@ -68,7 +67,7 @@ pub(crate) fn mirror_polygon_mesh(e: &mut PolygonMeshEntity, transform: &Transfo
 }
 
 pub(crate) fn mirror_solid3d(e: &mut Solid3D, transform: &Transform) {
-    if !super::valid_transform(transform) {
+    if !valid_transform(transform) {
         return;
     }
     transform::transform_solid3d(e, transform);
@@ -76,7 +75,7 @@ pub(crate) fn mirror_solid3d(e: &mut Solid3D, transform: &Transform) {
 }
 
 pub(crate) fn mirror_region(e: &mut Region, transform: &Transform) {
-    if !super::valid_transform(transform) {
+    if !valid_transform(transform) {
         return;
     }
     transform::transform_region(e, transform);
@@ -84,7 +83,7 @@ pub(crate) fn mirror_region(e: &mut Region, transform: &Transform) {
 }
 
 pub(crate) fn mirror_body(e: &mut Body, transform: &Transform) {
-    if !super::valid_transform(transform) {
+    if !valid_transform(transform) {
         return;
     }
     transform::transform_body(e, transform);
@@ -92,7 +91,7 @@ pub(crate) fn mirror_body(e: &mut Body, transform: &Transform) {
 }
 
 pub(crate) fn mirror_surface(e: &mut Surface, transform: &Transform) {
-    if !super::valid_transform(transform) {
+    if !valid_transform(transform) {
         return;
     }
     transform::transform_surface(e, transform);

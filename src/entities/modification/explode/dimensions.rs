@@ -1,6 +1,4 @@
 use super::*;
-use crate::tables::DimStyle;
-use crate::types::{Color, LineWeight};
 
 /// The factor DIMSCALE puts on a style's sizes. 0 asks for the scale to be
 /// worked out, which in model space is 1.
@@ -71,12 +69,12 @@ pub(super) fn format_dimension_value(dim: &Dimension, style: &DimStyle) -> Strin
         return text;
     }
     let postfix = &style.dimpost;
-    // A prefix given in DIMPOST takes the place of the radius or diameter sign.
-    let prefixed = postfix.find("<>").is_some_and(|at| at > 0);
-    if !prefixed {
+    // ACAD signs a radius or diameter only when DIMPOST holds no `<>`: an
+    // empty DIMPOST gives `R5`, a DIMPOST of `<>` gives `5`.
+    if !postfix.contains("<>") {
         match dim {
             Dimension::Radius(_) | Dimension::LargeRadial(_) => text.insert(0, 'R'),
-            Dimension::Diameter(_) => text.insert(0, '\u{d8}'),
+            Dimension::Diameter(_) => text.insert(0, '\u{2205}'),
             _ => {}
         }
     }
@@ -267,7 +265,7 @@ pub(crate) fn explode_dimension_with_style(
 
 /// Measures the ink of a dimension's text, laid out unturned: its width and
 /// height. `None` when the caller has no fonts to measure with.
-pub(crate) type TextInk<'a> = &'a mut dyn FnMut(&crate::entities::MText) -> Option<(f64, f64)>;
+pub(crate) type TextInk<'a> = &'a mut dyn FnMut(&MText) -> Option<(f64, f64)>;
 
 /// [`explode_dimension_with_style`], with the dimension line broken for the
 /// text as `ink` measures it.

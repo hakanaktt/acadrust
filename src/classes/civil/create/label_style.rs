@@ -1341,7 +1341,7 @@ fn write_style_records(doc: &mut CadDocument, t: &NewTemplate, collection: Handl
     let mut values = base(0);
     fields.set_settings(&style.settings, &mut values);
     put_object(doc, "AECC_LABEL_COLLECTOR_STYLE", handle, collection, Vec::new(), |w| {
-        w.write_bit_long(id as i32);
+        w.write_bit_long(id);
         w.write_bit_long(0);
         w.write_bit_long(0);
         write_head(w, t.head, &now);
@@ -1661,7 +1661,7 @@ mod tests {
         use crate::types::Vector3;
         let mut doc = CadDocument::new();
         doc.version = crate::types::DxfVersion::AC1032;
-        crate::classes::civil::ensure_civil(&mut doc).unwrap();
+        ensure_civil(&mut doc).unwrap();
         let point = crate::classes::civil::add_cogo_point(&mut doc, Some(1), Vector3::new(1.0, 2.0, 3.0), None, None, None).unwrap();
         let used = add_new_label_style(&mut doc, NewLabelKind::Point, "ZZU Used Point Label Style", |_| {}).unwrap();
         let spare = add_new_label_style(&mut doc, NewLabelKind::Point, "ZZU Spare Point Label Style", |_| {}).unwrap();
@@ -1738,7 +1738,7 @@ mod tests {
     #[test]
     fn a_new_label_style_needs_a_name() {
         let mut doc = CadDocument::new();
-        crate::classes::civil::ensure_civil(&mut doc).unwrap();
+        ensure_civil(&mut doc).unwrap();
         crate::classes::civil::add_cogo_point(&mut doc, Some(1), Vector3::new(1.0, 2.0, 3.0), None, None, None).unwrap();
         assert!(matches!(add_new_label_style(&mut doc, NewLabelKind::ParcelLine, " ", |_| {}), Err(_)));
     }
@@ -1772,7 +1772,7 @@ mod tests {
     fn every_kind_of_new_label_style_is_created_from_a_zero_drawing() {
         let mut doc = CadDocument::new();
         doc.version = crate::types::DxfVersion::AC1032;
-        crate::classes::civil::ensure_civil(&mut doc).unwrap();
+        ensure_civil(&mut doc).unwrap();
         crate::classes::civil::add_cogo_point(&mut doc, Some(1), Vector3::new(1.0, 2.0, 3.0), None, None, None).unwrap();
         let mut written = Vec::new();
         for (i, kind) in [NewLabelKind::ParcelLine, NewLabelKind::ParcelCurve, NewLabelKind::ParcelArea, NewLabelKind::Point, NewLabelKind::AlignmentMajorStation].into_iter().chain(KIND_KINDS).enumerate() {
@@ -1963,7 +1963,7 @@ mod tests {
     fn a_second_style_takes_the_next_key_of_the_shared_block() {
         let mut doc = CadDocument::new();
         doc.version = crate::types::DxfVersion::AC1032;
-        crate::classes::civil::ensure_civil(&mut doc).unwrap();
+        ensure_civil(&mut doc).unwrap();
         crate::classes::civil::add_cogo_point(&mut doc, Some(1), Vector3::new(1.0, 2.0, 3.0), None, None, None).unwrap();
         // the kinds a code-built tree lacks: their empty collections
         let styles = root_node(&doc, crate::classes::civil::create::tree::KEY_STYLES).unwrap();
@@ -2058,7 +2058,7 @@ mod tests {
     }
 
     /// The label node of a drawing.
-    fn labels_node(doc: &CadDocument) -> crate::types::Handle {
+    fn labels_node(doc: &CadDocument) -> Handle {
         let styles = root_node(doc, crate::classes::civil::create::tree::KEY_STYLES).unwrap();
         read_node(doc, styles).unwrap().children.iter().find(|c| c.0 == KEY_LABELS).map(|c| Handle::new(c.1)).unwrap()
     }
@@ -2107,7 +2107,7 @@ mod tests {
                 // the written pointer is compared at the captured default
                 let def = |d: &CadDocument, h: Handle| { let n = read_node(d, h)?; n.children.iter().find(|c| c.0 == 0x1e).map(|c| Handle::new(c.1)) };
                 let (wv, cv) = (def(&doc, w).map(|h| h.value()), def(&after, c).map(|h| h.value()));
-                let mapped: Vec<(crate::io::dwg::dwg_reference_type::DwgReferenceType, u64)> = wn.refs.iter().map(|r| match (wv, cv) {
+                let mapped: Vec<(DwgReferenceType, u64)> = wn.refs.iter().map(|r| match (wv, cv) {
                     (Some(a), Some(b)) if r.1 == a => (r.0, b),
                     _ => (r.0, r.1),
                 }).collect();
@@ -2180,7 +2180,7 @@ mod tests {
                 // the written pointer is compared at the captured default
                 let def = |d: &CadDocument, h: Handle| { let n = read_node(d, h)?; n.children.iter().find(|c| c.0 == 0x1e).map(|c| Handle::new(c.1)) };
                 let (wdd, cdd) = (def(&doc, w), def(&after, c));
-                let mapped: Vec<(crate::io::dwg::dwg_reference_type::DwgReferenceType, u64)> = wn.refs.iter().map(|r| match (wdd, cdd) {
+                let mapped: Vec<(DwgReferenceType, u64)> = wn.refs.iter().map(|r| match (wdd, cdd) {
                     (Some(a), Some(b)) if r.1 == a.value() => (r.0, b.value()),
                     _ => (r.0, r.1),
                 }).collect();
@@ -2649,7 +2649,7 @@ mod tests {
         }
         // The written file re-opens with the edited value.
         let path = std::env::temp_dir().join(format!("labelstyle-roundtrip-{}.dwg", std::process::id()));
-        crate::io::dwg::DwgWriter::write_to_file(&path, &doc).unwrap();
+        DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
         std::fs::remove_file(&path).unwrap();
         assert_eq!(label_style(&back, h).unwrap().settings.visible, Some(false));
@@ -2722,7 +2722,7 @@ mod tests {
         };
         let height = 0.005;
         let offset = 0.001;
-        let color = crate::types::Color::from_index(30);
+        let color = Color::from_index(30);
         let stages: [(&str, bool); 5] = [
             ("CV_CONTENTS", false),
             ("CV_HEIGHT", true),
@@ -2774,7 +2774,7 @@ mod tests {
             }
             // The written file re-opens with the edited value.
             let path = std::env::temp_dir().join(format!("labelstyle-cv-{stage}-{}.dwg", std::process::id()));
-            crate::io::dwg::DwgWriter::write_to_file(&path, &doc).unwrap();
+            DwgWriter::write_to_file(&path, &doc).unwrap();
             let back = DwgReader::from_file(&path).unwrap().read().unwrap();
             std::fs::remove_file(&path).unwrap();
             let reread = label_style(&back, h).unwrap().components[0].clone();
@@ -2795,7 +2795,7 @@ mod tests {
     fn a_collection_names_its_styles_in_stored_order() {
         use crate::classes::civil::create::support::object;
         let mut doc = CadDocument::new();
-        crate::classes::civil::ensure_civil(&mut doc).unwrap();
+        ensure_civil(&mut doc).unwrap();
         let s1 = add_new_label_style(&mut doc, NewLabelKind::Point, "S1", |_| {}).unwrap();
         let s2 = add_new_label_style(&mut doc, NewLabelKind::Point, "S2", |_| {}).unwrap();
         let collection = object(&doc, s1).unwrap().owner;
@@ -2841,7 +2841,7 @@ mod tests {
         // node, its parcel root's second collection (area, line, curve).
         let line_collection = |doc: &CadDocument| -> Option<Handle> {
             let styles = root_node(doc, crate::classes::civil::create::tree::KEY_STYLES)?;
-            let labels = read_node(doc, styles)?.children.iter().find(|c| c.0 == crate::classes::civil::create::labels::KEY_LABELS).map(|c| Handle::new(c.1))?;
+            let labels = read_node(doc, styles)?.children.iter().find(|c| c.0 == KEY_LABELS).map(|c| Handle::new(c.1))?;
             let parcel = read_node(doc, labels)?.children.iter().find(|c| c.0 == crate::classes::civil::create::default_styles::KEY_PARCEL_STYLES).map(|c| Handle::new(c.1))?;
             read_node(doc, parcel)?.children.iter().filter(|c| c.1 != 0).nth(1).map(|c| Handle::new(c.1))
         };

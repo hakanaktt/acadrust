@@ -304,7 +304,7 @@ pub struct Scene {
     /// TrueType fonts that glyph runs use and that came from
     /// [`CompileOptions::font_files`](super::CompileOptions::font_files),
     /// keyed by [`GlyphRun::font`].
-    pub fonts: Vec<(String, std::sync::Arc<[u8]>)>,
+    pub fonts: Vec<(String, Arc<[u8]>)>,
     /// File names of fonts a text style asked for that were found neither in
     /// `font_files` nor in `font_dirs`. Their text is drawn with the stroke font,
     /// except for shape files: complex linetypes leave those shapes out and keep

@@ -1155,7 +1155,7 @@ fn read_static_pers_subent_manager_dxf(record: &AssocDxfRecord) -> PersSubentMan
     }
 }
 
-impl<'a> SectionReader<'a> {
+impl SectionReader<'_> {
     pub(super) fn read_associative_object_dxf(
         &mut self,
         dxf_name: &str,

@@ -188,12 +188,12 @@ impl SectionViewFrame {
 pub(super) fn view_frame(data: &[u8], start: usize, end: usize) -> Option<SectionViewFrame> {
     let mut bits = Bits::new(data, start, end);
     super::profile::graph_head(&mut bits)?;
-    let point = |bits: &mut Bits| -> Option<Vector2> {
+    let point = |bits: &mut Bits<'_>| -> Option<Vector2> {
         let p = Vector2::new(bits.bit_double()?, bits.bit_double()?);
         (p.x.is_finite() && p.y.is_finite() && bits.bit_double()? == 0.0).then_some(p)
     };
     // The origin keeps the view's elevation (0 for a section view).
-    let anchor = |bits: &mut Bits| -> Option<Vector2> {
+    let anchor = |bits: &mut Bits<'_>| -> Option<Vector2> {
         let p = Vector2::new(bits.bit_double()?, bits.bit_double()?);
         (p.x.is_finite() && p.y.is_finite() && bits.bit_double()?.is_finite()).then_some(p)
     };

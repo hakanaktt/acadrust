@@ -976,7 +976,7 @@ fn rt_align_the_oracle_fixed_arcs_rebuild_station_exact() {
         // vertices are the written lines' ends; the one curve spans the
         // segment between them (a free arc fitted between two lines that
         // do not share a vertex, or a fixed arc through its three points).
-        let lines: Vec<(acadrust::types::Vector2, acadrust::types::Vector2)> = elements
+        let lines: Vec<(Vector2, Vector2)> = elements
             .iter()
             .filter_map(|e| match &e.kind {
                 AlignmentElementKind::FixedLine { start, end } => Some((*start, *end)),
@@ -1013,7 +1013,7 @@ fn rt_align_the_oracle_fixed_arcs_rebuild_station_exact() {
                 assert_eq!(rp.y.to_bits(), op.y.to_bits(), "polyline y bit-exact");
             }
         }
-        let length = |run: &[Vec<acadrust::types::Vector2>]| -> f64 { run[0].windows(2).map(|w| w[0].distance(&w[1])).sum() };
+        let length = |run: &[Vec<Vector2>]| -> f64 { run[0].windows(2).map(|w| w[0].distance(&w[1])).sum() };
         assert_eq!(length(&run).to_bits(), length(oracle_run).to_bits(), "ending station bit-exact");
     }
 }
