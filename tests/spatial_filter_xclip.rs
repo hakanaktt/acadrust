@@ -4,13 +4,19 @@
 //! extension dictionary of the block reference it clips. That dictionary is
 //! its owner and its persistent reactor: the record names it twice, in its
 //! `{ACAD_REACTORS` group and as its owner.
+//!
+//! The filter stores two 4x3 matrices. In the words of the DXF reference
+//! for group 40: the first "is the inverse of the original block reference
+//! (insert entity) transformation", the second "transforms points into the
+//! coordinate system of the clip boundary". A boundary point therefore goes
+//! into the block by the inverse of the second matrix and then the first.
 
 use std::io::Cursor;
 
 use acadrust::entities::{EntityType, Insert, Line};
 use acadrust::objects::{Dictionary, ObjectType, SpatialFilter, XRecordEntry};
 use acadrust::tables::{BlockRecord, TableEntry};
-use acadrust::types::{DxfVersion, Vector2, Vector3};
+use acadrust::types::{DxfVersion, Matrix4, Vector2, Vector3};
 use acadrust::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfWriter, Handle};
 
 const VERSIONS: [DxfVersion; 3] = [DxfVersion::AC1015, DxfVersion::AC1021, DxfVersion::AC1032];
@@ -293,4 +299,114 @@ fn the_extension_dictionary_of_the_filter_is_kept_beside_its_reactors() {
             );
         }
     }
+}
+
+/// The insert's transform: scale, turn, move.
+fn placement() -> Matrix4 {
+    Matrix4::translation(100.0, 50.0, 0.0)
+        * Matrix4::rotation_z(30.0_f64.to_radians())
+        * Matrix4::scaling(2.0, 3.0, 1.0)
+}
+
+/// The inverse of [`placement`]: move back, turn back, scale back.
+fn placement_inverse() -> Matrix4 {
+    Matrix4::scaling(0.5, 1.0 / 3.0, 1.0)
+        * Matrix4::rotation_z(-(30.0_f64.to_radians()))
+        * Matrix4::translation(-100.0, -50.0, 0.0)
+}
+
+/// The clip plane used here: the world moved by (5, 7, 0), so the two
+/// matrices differ and neither is its own inverse.
+fn world_to_clip_plane() -> Matrix4 {
+    Matrix4::translation(-5.0, -7.0, 0.0)
+}
+
+/// The inverse of a matrix that only moves.
+fn moved_back(matrix: &Matrix4) -> Matrix4 {
+    Matrix4::translation(-matrix.m[0][3], -matrix.m[1][3], -matrix.m[2][3])
+}
+
+fn near(a: Vector3, b: Vector3) -> bool {
+    (a - b).length() < 1e-9
+}
+
+#[test]
+fn the_two_matrices_are_read_in_the_order_the_reference_gives() {
+    let world_corners = [Vector2::new(101.0, 51.0), Vector2::new(108.0, 56.0)];
+    for (name, read) in READERS {
+        for version in [DxfVersion::AC1015, DxfVersion::AC1021, DxfVersion::AC1032] {
+            let (doc, _) = clipped(version, |filter| {
+                filter.inverse_block_transform = placement_inverse();
+                filter.clip_bound_transform = world_to_clip_plane();
+                filter.boundary_points = world_corners
+                    .iter()
+                    .map(|corner| {
+                        let local = world_to_clip_plane()
+                            .transform_point(Vector3::new(corner.x, corner.y, 0.0));
+                        Vector2::new(local.x, local.y)
+                    })
+                    .collect();
+                filter.front_clip = Some(4.0);
+                filter.back_clip = Some(-2.5);
+            });
+            let read = read(&doc);
+            let filter = filter_of(&read);
+            let label = format!("{name} {version:?}");
+            assert_eq!(filter.front_clip, Some(4.0), "{label}: front clip");
+            assert_eq!(filter.back_clip, Some(-2.5), "{label}: back clip");
+            // The clip lands where it was defined: a boundary point taken out
+            // of the clip plane and into the block, then placed by the
+            // insert, is the world point it was given as.
+            let from_clip_plane = moved_back(&filter.clip_bound_transform);
+            for (point, world) in filter.boundary_points.iter().zip(world_corners) {
+                let in_block = filter.inverse_block_transform.transform_point(
+                    from_clip_plane.transform_point(Vector3::new(point.x, point.y, 0.0)),
+                );
+                let placed = placement().transform_point(in_block);
+                assert!(
+                    near(placed, Vector3::new(world.x, world.y, 0.0)),
+                    "{label}: {placed:?} is not {world:?}"
+                );
+            }
+            // And not the other way round.
+            assert!(
+                near(
+                    filter
+                        .inverse_block_transform
+                        .transform_point(Vector3::new(100.0, 50.0, 0.0)),
+                    Vector3::ZERO
+                ),
+                "{label}: the first matrix takes the insertion point to the block origin"
+            );
+        }
+    }
+}
+
+#[test]
+fn dxf_writes_the_inverse_block_transform_first() {
+    let (doc, _) = clipped(DxfVersion::AC1032, |filter| {
+        filter.inverse_block_transform = Matrix4::translation(-100.0, -50.0, 0.0);
+        filter.clip_bound_transform = world_to_clip_plane();
+        filter.boundary_points = vec![Vector2::new(0.0, 0.0), Vector2::new(1.0, 1.0)];
+    });
+    let text = String::from_utf8(DxfWriter::new(&doc).write_to_vec().unwrap())
+        .unwrap()
+        .replace("\r\n", "\n");
+    let (_, rest) = text
+        .split_once("\n  0\nSPATIAL_FILTER\n")
+        .expect("the filter");
+    let record = rest.split("\n  0\n").next().unwrap_or(rest);
+    let values: Vec<f64> = record
+        .split('\n')
+        .collect::<Vec<_>>()
+        .chunks(2)
+        .filter(|pair| pair.len() == 2 && pair[0].trim() == "40")
+        .map(|pair| pair[1].trim().parse().unwrap())
+        .collect();
+    assert_eq!(values.len(), 24, "{record}");
+    // Rows of three axis components and a translation, as AutoCAD writes.
+    assert_eq!(&values[0..4], [1.0, 0.0, 0.0, -100.0]);
+    assert_eq!(&values[4..8], [0.0, 1.0, 0.0, -50.0]);
+    assert_eq!(&values[12..16], [1.0, 0.0, 0.0, -5.0]);
+    assert_eq!(&values[16..20], [0.0, 1.0, 0.0, -7.0]);
 }

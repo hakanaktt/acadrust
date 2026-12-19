@@ -951,8 +951,20 @@ impl Default for GeoData {
 ///
 /// Stored under the INSERT's extension dictionary as the `SPATIAL` entry of
 /// the `ACAD_FILTER` sub-dictionary. The boundary points are 2D coordinates in
-/// the clip boundary's local coordinate system; two transforms relate that
-/// system to the block reference and to the world.
+/// the clip boundary's local coordinate system (the clip plane); two
+/// transforms relate that system to the block.
+///
+/// Both matrices start from the coordinates the block reference was in when
+/// it was clipped (the world, for a reference in model space):
+/// [`clip_bound_transform`](Self::clip_bound_transform) takes them into the
+/// clip plane and
+/// [`inverse_block_transform`](Self::inverse_block_transform) into the
+/// block. A boundary point therefore goes into the block by the inverse of
+/// the first and then the second:
+/// `inverse_block_transform * clip_bound_transform⁻¹ * point`. Kept in the
+/// block that way the boundary follows the reference when it is moved,
+/// turned or scaled afterwards. The front and back clip distances are
+/// heights above the clip plane, along its normal.
 ///
 /// The filter's persistent reactors and its extension dictionary are kept by
 /// the document
@@ -981,11 +993,22 @@ pub struct SpatialFilter {
     /// Back clipping plane distance (code 41), `Some` when the back clip
     /// flag (code 73) is set.
     pub back_clip: Option<f64>,
-    /// 4×3 matrix (column-major in DXF) transforming WCS points into the
-    /// block-definition coordinate system — the inverse block transform.
+    /// The first 4×3 matrix of the record (DXF: the first twelve group 40
+    /// values after the clip flags; DWG: the first twelve doubles). The DXF
+    /// reference: "the inverse of the original block reference (insert
+    /// entity) transformation", where that transformation "is the one that is
+    /// applied to all entities in the block when the block reference is
+    /// regenerated". It takes a point of the drawing the reference was
+    /// clipped in into the block's coordinates. The reference calls the
+    /// order column major; AutoCAD writes three rows of three axis
+    /// components and a translation.
     pub inverse_block_transform: Matrix4,
-    /// 4×3 matrix transforming clip boundary points into the block reference
-    /// coordinate system.
+    /// The second 4×3 matrix of the record (the next twelve values). The DXF
+    /// reference: it "transforms points into the coordinate system of the
+    /// clip boundary". It takes a point of the drawing the reference was
+    /// clipped in into the clip plane, the coordinates of
+    /// [`boundary_points`](Self::boundary_points); its inverse takes a
+    /// boundary point back out.
     pub clip_bound_transform: Matrix4,
 }
 
