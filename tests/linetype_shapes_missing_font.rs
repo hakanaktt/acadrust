@@ -78,11 +78,13 @@ fn dashes_are_kept_when_the_shape_font_is_missing() {
     line(&mut doc, "FENCE", 20.0);
     let scene = compile(&doc, &CompileOptions::default());
     assert_eq!(font_skips(&scene), Vec::<String>::new());
-    assert_eq!(scene.strokes.len(), 5, "one stroke per dash");
-    for stroke in &scene.strokes {
+    // The repeats cover the line: half a dash at each end, four between.
+    assert_eq!(scene.strokes.len(), 6, "one stroke per dash");
+    for (index, stroke) in scene.strokes.iter().enumerate() {
         assert!(!stroke.dot);
         let length = (stroke.points[1] - stroke.points[0]).length();
-        assert!((length - 2.0).abs() < 1e-9, "dash length {length}");
+        let expected = if index == 0 || index == 5 { 1.0 } else { 2.0 };
+        assert!((length - expected).abs() < 1e-9, "dash length {length}");
         assert!(stroke.points.iter().all(|point| point.y.abs() < 1e-9));
     }
     assert_eq!(scene.missing_fonts, vec!["missing_shapes.shx".to_string()]);
@@ -166,6 +168,8 @@ fn missing_font_is_reported_once() {
     }
     let scene = compile(&doc, &CompileOptions::default());
     assert_eq!(font_skips(&scene), Vec::<String>::new());
-    assert_eq!(scene.strokes.len(), 30);
+    // Ten repeats of 3 on each line of 30: half a dash at each end, nine
+    // between.
+    assert_eq!(scene.strokes.len(), 33);
     assert_eq!(scene.missing_fonts, vec!["missing_shapes.shx".to_string()]);
 }

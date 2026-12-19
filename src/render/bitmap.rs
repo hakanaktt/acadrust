@@ -1,11 +1,30 @@
 //! Decode the rasters a drawing can carry without inventing pixels.
 //!
-//! JPEG, PNG, GIF, TIFF, and BMP files go through the `image` codecs. A
-//! headerless DIB, the form OLE uses for `CF_DIB`, is read here when the
-//! pixels are uncompressed. A file that does not decode is reported. No
-//! stand-in picture is substituted.
+//! JPEG, PNG, GIF, TIFF, BMP and WebP files go through the `image` codecs
+//! (all pure Rust), and so does a TGA file, which has no signature and is
+//! known by its name ([`decode_tga`]). A headerless DIB, the form OLE uses
+//! for `CF_DIB`, is read here when the pixels are uncompressed. A file that
+//! does not decode is reported. No stand-in picture is substituted.
+//!
+//! A picture is decoded whole and then, when it has more than
+//! [`MAX_PIXELS`] pixels, scaled down to that budget, which is what the
+//! scene keeps. Decoding it whole takes memory by the size its header
+//! states, whatever the size of the file: the decoders are told not to
+//! allocate more than [`MAX_DECODE_BYTES`], and a picture that would need
+//! more (a huge aerial photograph, or a small file whose header claims one)
+//! is reported as not decoded instead of read.
 
 use std::io::Cursor;
+
+/// Most pixels a decoded picture keeps: 16 megapixels (64 MiB as RGBA). A
+/// larger one is scaled down, keeping its proportions.
+pub(crate) const MAX_PIXELS: u64 = 16 * 1024 * 1024;
+/// Most bytes a decoder may allocate for one picture: 256 MiB, a file whose
+/// header asks for more is refused instead of read. That is a picture of 64
+/// megapixels with an alpha channel or 89 without, four to five times what
+/// is kept of it ([`MAX_PIXELS`]); a compile that meets such pictures one
+/// after the other holds one of them at a time.
+pub(crate) const MAX_DECODE_BYTES: u64 = 256 << 20;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RgbaImage {
@@ -15,10 +34,24 @@ pub(crate) struct RgbaImage {
 }
 
 pub(crate) fn decode(bytes: &[u8]) -> Result<RgbaImage, &'static str> {
+    decode_within(bytes, MAX_PIXELS)
+}
+
+fn decode_within(bytes: &[u8], budget: u64) -> Result<RgbaImage, &'static str> {
     if is_container(bytes) {
-        return decode_container(bytes);
+        return decode_container(bytes, None, budget);
     }
     decode_dib(bytes, None).ok_or("bitmap pixels were not decoded")
+}
+
+/// A Truevision TGA file. The format has no signature: the caller knows it
+/// by the file name.
+pub(crate) fn decode_tga(bytes: &[u8]) -> Result<RgbaImage, &'static str> {
+    decode_container(bytes, Some(image::ImageFormat::Tga), MAX_PIXELS)
+}
+
+fn is_webp(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP".as_slice())
 }
 
 fn is_container(bytes: &[u8]) -> bool {
@@ -28,22 +61,58 @@ fn is_container(bytes: &[u8]) -> bool {
         || bytes.starts_with(b"BM")
         || bytes.starts_with(b"II*\0")
         || bytes.starts_with(b"MM\0*")
+        || is_webp(bytes)
 }
 
-fn decode_container(bytes: &[u8]) -> Result<RgbaImage, &'static str> {
+/// The size a picture of `width` by `height` is kept at under `budget`
+/// pixels: unchanged when it fits, else scaled down in proportion.
+pub(crate) fn size_within(width: u32, height: u32, budget: u64) -> (u32, u32) {
+    let pixels = u64::from(width) * u64::from(height);
+    if pixels <= budget || pixels == 0 {
+        return (width, height);
+    }
+    let scale = (budget as f64 / pixels as f64).sqrt();
+    let side = |value: u32| ((f64::from(value) * scale).floor() as u32).max(1);
+    let (mut kept_width, mut kept_height) = (side(width), side(height));
+    // A strip one pixel thin cannot shrink across: its length takes the rest.
+    let most = |other: u32| u32::try_from(budget / u64::from(other)).unwrap_or(u32::MAX).max(1);
+    kept_width = kept_width.min(most(kept_height));
+    kept_height = kept_height.min(most(kept_width));
+    (kept_width, kept_height)
+}
+
+fn decode_container(
+    bytes: &[u8],
+    format: Option<image::ImageFormat>,
+    budget: u64,
+) -> Result<RgbaImage, &'static str> {
     let reason = match bytes {
+        _ if format == Some(image::ImageFormat::Tga) => "tga pixels were not decoded",
         value if value.starts_with(&[0xFF, 0xD8, 0xFF]) => "jpeg pixels were not decoded",
         value if value.starts_with(b"GIF8") => "gif pixels were not decoded",
         value if value.starts_with(&[0x89, b'P', b'N', b'G']) => "png pixels were not decoded",
         value if value.starts_with(b"II*\0") || value.starts_with(b"MM\0*") => {
             "tiff pixels were not decoded"
         }
+        value if is_webp(value) => "webp pixels were not decoded",
         _ => "bitmap pixels were not decoded",
     };
-    let reader = image::ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|_image_error| reason)?;
+    let mut reader = match format {
+        Some(format) => image::ImageReader::with_format(Cursor::new(bytes), format),
+        None => image::ImageReader::new(Cursor::new(bytes))
+            .with_guessed_format()
+            .map_err(|_image_error| reason)?,
+    };
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(MAX_DECODE_BYTES);
+    reader.limits(limits);
     let image = reader.decode().map_err(|_image_error| reason)?;
+    let (width, height) = size_within(image.width(), image.height(), budget);
+    let image = if (width, height) == (image.width(), image.height()) {
+        image
+    } else {
+        image.resize_exact(width, height, image::imageops::FilterType::Triangle)
+    };
     let rgba = image.into_rgba8();
     Ok(RgbaImage {
         width: rgba.width(),
@@ -274,5 +343,75 @@ mod tests {
             }
         }
         !crc
+    }
+    #[test]
+    fn a_picture_over_the_pixel_budget_is_scaled_down_in_proportion() {
+        assert_eq!(size_within(100, 50, 10_000), (100, 50));
+        assert_eq!(size_within(4000, 2000, 2_000_000), (2000, 1000));
+        assert_eq!(size_within(1_000_000, 1, 100), (100, 1));
+        assert_eq!(size_within(0, 0, 100), (0, 0));
+        let wide = bmp_24(8, 4, &[[0, 0, 255]; 32]);
+        let whole = decode_within(&wide, MAX_PIXELS).unwrap();
+        assert_eq!((whole.width, whole.height), (8, 4));
+        let small = decode_within(&wide, 8).unwrap();
+        assert_eq!((small.width, small.height), (4, 2));
+        assert_eq!(small.pixels.len(), 4 * 2 * 4);
+        assert_eq!(&small.pixels[0..4], &[255, 0, 0, 255]);
+    }
+
+    #[test]
+    fn a_header_that_asks_for_more_than_the_decode_limit_is_refused() {
+        // A PNG of a hundred bytes that says it is 12,000 pixels square:
+        // 576 MB as RGBA, over the limit before a pixel is read.
+        let png_of = |side: u32| {
+            let mut png = vec![0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
+            let mut header = Vec::new();
+            header.extend(side.to_be_bytes());
+            header.extend(side.to_be_bytes());
+            header.extend([8, 6, 0, 0, 0]);
+            push_chunk(&mut png, b"IHDR", &header);
+            push_chunk(&mut png, b"IDAT", &[0x78, 0x9C, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01]);
+            push_chunk(&mut png, b"IEND", &[]);
+            png
+        };
+        assert!(u64::from(12_000u32).pow(2) * 4 > MAX_DECODE_BYTES);
+        let mut limits = image::Limits::default();
+        limits.max_alloc = Some(MAX_DECODE_BYTES);
+        let mut reader = image::ImageReader::new(Cursor::new(png_of(12_000)))
+            .with_guessed_format()
+            .unwrap();
+        reader.limits(limits);
+        let refused = reader.decode().unwrap_err();
+        assert!(
+            matches!(refused, image::ImageError::Limits(_)),
+            "refused for its size, not for its data: {refused}"
+        );
+        assert_eq!(decode(&png_of(12_000)), Err("png pixels were not decoded"));
+    }
+
+    #[test]
+    fn webp_and_tga_pictures_decode() {
+        let pixels: [u8; 16] = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 128];
+        let mut webp = Vec::new();
+        image::codecs::webp::WebPEncoder::new_lossless(&mut webp)
+            .encode(&pixels, 2, 2, image::ExtendedColorType::Rgba8)
+            .unwrap();
+        assert!(is_container(&webp));
+        let decoded = decode(&webp).unwrap();
+        assert_eq!((decoded.width, decoded.height), (2, 2));
+        assert_eq!(decoded.pixels, pixels);
+
+        // An uncompressed true-colour TGA: 18 bytes of header, BGR pixels
+        // from the bottom row up.
+        let mut tga = vec![0u8; 18];
+        tga[2] = 2;
+        tga[12] = 2;
+        tga[14] = 1;
+        tga[16] = 24;
+        tga.extend_from_slice(&[0, 0, 255, 0, 255, 0]);
+        let decoded = decode_tga(&tga).unwrap();
+        assert_eq!((decoded.width, decoded.height), (2, 1));
+        assert_eq!(decoded.pixels, [255, 0, 0, 255, 0, 255, 0, 255]);
+        assert_eq!(decode_tga(&[0u8; 4]), Err("tga pixels were not decoded"));
     }
 }

@@ -99,20 +99,25 @@ pub(crate) fn point_chains(point: &Point, mode: i16, size: f64) -> Vec<Vec<Vecto
     }
     let basis = Matrix3::arbitrary_axis(point.normal);
     let rotation = Matrix3::rotation_z(point.x_axis_angle);
+    // `size` is `PDSIZE`: the side of the square and the diameter of the
+    // circle. The arms of the plus and of the X reach `PDSIZE` from the
+    // point, through the square and the circle around them, and the tick
+    // stands half of it up from the point.
     let half = size.abs().max(1e-6) * 0.5;
+    let arm = half * 2.0;
     let map = |x: f64, y: f64| point.location + basis * (rotation * Vector3::new(x, y, 0.0));
     let mut chains = Vec::new();
     match shape {
         0 => chains.push(vec![point.location, point.location]),
         2 => {
-            chains.push(vec![map(-half, 0.0), map(half, 0.0)]);
-            chains.push(vec![map(0.0, -half), map(0.0, half)]);
+            chains.push(vec![map(-arm, 0.0), map(arm, 0.0)]);
+            chains.push(vec![map(0.0, -arm), map(0.0, arm)]);
         }
         3 => {
-            chains.push(vec![map(-half, -half), map(half, half)]);
-            chains.push(vec![map(-half, half), map(half, -half)]);
+            chains.push(vec![map(-arm, -arm), map(arm, arm)]);
+            chains.push(vec![map(-arm, arm), map(arm, -arm)]);
         }
-        4 => chains.push(vec![map(0.0, -half), map(0.0, half)]),
+        4 => chains.push(vec![map(0.0, 0.0), map(0.0, half)]),
         _ => {}
     }
     if square {
@@ -125,15 +130,6 @@ pub(crate) fn point_chains(point: &Point, mode: i16, size: f64) -> Vec<Vec<Vecto
         ]);
     }
     chains
-}
-
-pub(crate) fn path_rings(hatch: &Hatch) -> Vec<Vec<Vector3>> {
-    hatch
-        .paths
-        .iter()
-        .map(|path| path_ring(hatch, path))
-        .filter(|ring| ring.len() >= 3)
-        .collect()
 }
 
 pub(crate) fn boundary_curves(hatch: &Hatch, path: &crate::entities::BoundaryPath) -> Vec<Curve> {
@@ -195,27 +191,7 @@ pub(crate) fn boundary_curves(hatch: &Hatch, path: &crate::entities::BoundaryPat
                 }
             }
             crate::entities::BoundaryEdge::Spline(spline) => {
-                let control: Vec<Vector3> = spline
-                    .control_points
-                    .iter()
-                    .map(|point| Vector3::new(point.x, point.y, hatch.elevation))
-                    .collect();
-                let weights: Vec<f64> = if spline.rational {
-                    spline.control_points.iter().map(|point| point.z).collect()
-                } else {
-                    Vec::new()
-                };
-                if control.len() >= 2 {
-                    let degree = usize::try_from(spline.degree).unwrap_or(3).max(1);
-                    curves.extend(nurbs_curves(degree, &control, &weights, &spline.knots));
-                } else if spline.fit_points.len() >= 2 {
-                    let points: Vec<Vector3> = spline
-                        .fit_points
-                        .iter()
-                        .map(|point| Vector3::new(point.x, point.y, hatch.elevation))
-                        .collect();
-                    curves.extend(fit_cubics(&points, spline.periodic));
-                }
+                curves.extend(spline_edge_curves(spline, hatch.elevation));
             }
         }
     }
@@ -225,7 +201,178 @@ pub(crate) fn boundary_curves(hatch: &Hatch, path: &crate::entities::BoundaryPat
         .collect()
 }
 
+/// Share of a hatch's extent (the diagonal of its boundary box) a chord of
+/// a flattened boundary curve may sag from the curve.
+///
+/// At 1/5000 a lone disc becomes a polygon of about a hundred sides, whose
+/// area is 0.07 % short; a shallow arc of a large radius takes a few chords
+/// instead of the hundreds a fixed angular step gave it.
+const HATCH_RING_SAG: f64 = 2.0e-4;
+/// Largest angular step of a flattened boundary arc: a hole far smaller
+/// than the hatch still reads as round (36 sides to a full circle).
+const HATCH_RING_MAX_STEP_DEGREES: f64 = 10.0;
+/// Smallest angular step, and the most chords of one boundary arc.
+const HATCH_RING_MIN_STEP_DEGREES: f64 = 0.5;
+const HATCH_RING_MAX_STEPS: usize = 720;
+/// Most chords one Bézier span of a boundary spline is flattened into.
+const HATCH_SPLINE_MAX_STEPS: usize = 64;
+
+/// The chord tolerance the boundary curves of `hatch` are flattened with:
+/// [`HATCH_RING_SAG`] of the diagonal of the box around every loop.
+pub(crate) fn hatch_chord_tolerance(hatch: &Hatch) -> f64 {
+    let (mut low, mut high) = ([f64::MAX; 2], [f64::MIN; 2]);
+    let mut add = |x: f64, y: f64| {
+        if x.is_finite() && y.is_finite() {
+            low = [low[0].min(x), low[1].min(y)];
+            high = [high[0].max(x), high[1].max(y)];
+        }
+    };
+    for edge in hatch.paths.iter().flat_map(|path| &path.edges) {
+        match edge {
+            crate::entities::BoundaryEdge::Line(line) => {
+                add(line.start.x, line.start.y);
+                add(line.end.x, line.end.y);
+            }
+            crate::entities::BoundaryEdge::CircularArc(arc) => {
+                add(arc.center.x - arc.radius, arc.center.y - arc.radius);
+                add(arc.center.x + arc.radius, arc.center.y + arc.radius);
+            }
+            crate::entities::BoundaryEdge::EllipticArc(arc) => {
+                let reach = arc.major_axis_endpoint.length();
+                add(arc.center.x - reach, arc.center.y - reach);
+                add(arc.center.x + reach, arc.center.y + reach);
+            }
+            crate::entities::BoundaryEdge::Polyline(poly) => {
+                for vertex in &poly.vertices {
+                    add(vertex.x, vertex.y);
+                }
+            }
+            crate::entities::BoundaryEdge::Spline(spline) => {
+                for point in &spline.control_points {
+                    add(point.x, point.y);
+                }
+                for point in &spline.fit_points {
+                    add(point.x, point.y);
+                }
+            }
+        }
+    }
+    if low[0] > high[0] {
+        return 0.0;
+    }
+    (high[0] - low[0]).hypot(high[1] - low[1]) * HATCH_RING_SAG
+}
+
+/// The angular step, in radians, whose chord sags `tolerance` from an arc
+/// of `radius`, between the smallest and the largest step of a boundary.
+fn ring_step(radius: f64, tolerance: f64) -> f64 {
+    let (least, most) = (
+        HATCH_RING_MIN_STEP_DEGREES.to_radians(),
+        HATCH_RING_MAX_STEP_DEGREES.to_radians(),
+    );
+    if tolerance.is_nan() || tolerance <= 0.0 {
+        // No extent to measure against: the finest step.
+        return least;
+    }
+    if radius.is_nan() || radius <= 0.0 || tolerance >= radius {
+        return most;
+    }
+    (2.0 * (1.0 - tolerance / radius).acos()).clamp(least, most)
+}
+
+fn ring_steps(sweep: f64, radius: f64, tolerance: f64) -> usize {
+    let steps = (sweep.abs() / ring_step(radius, tolerance)).ceil();
+    if steps.is_finite() {
+        (steps as usize).clamp(1, HATCH_RING_MAX_STEPS)
+    } else {
+        1
+    }
+}
+
+/// The cubic Bézier spans of a boundary spline edge, in the hatch plane.
+fn spline_edge_curves(spline: &crate::entities::SplineEdge, elevation: f64) -> Vec<Curve> {
+    let control: Vec<Vector3> = spline
+        .control_points
+        .iter()
+        .map(|point| Vector3::new(point.x, point.y, elevation))
+        .collect();
+    if control.len() >= 2 {
+        let weights: Vec<f64> = if spline.rational {
+            spline.control_points.iter().map(|point| point.z).collect()
+        } else {
+            Vec::new()
+        };
+        let degree = usize::try_from(spline.degree).unwrap_or(3).max(1);
+        return nurbs_curves(degree, &control, &weights, &spline.knots);
+    }
+    let points: Vec<Vector3> = spline
+        .fit_points
+        .iter()
+        .map(|point| Vector3::new(point.x, point.y, elevation))
+        .collect();
+    let tangent = |t: Vector2| Vector3::new(t.x, t.y, 0.0);
+    fit_spline_curves(
+        &points,
+        tangent(spline.start_tangent),
+        tangent(spline.end_tangent),
+        FitParameters::Chord,
+        spline.periodic,
+    )
+}
+
+/// Chords along `curve` no further than `tolerance` from it, without its
+/// start point, at most `max_steps` of them.
+pub(crate) fn flatten_curve(curve: &Curve, tolerance: f64, max_steps: usize, out: &mut Vec<Vector3>) {
+    let steps = match curve {
+        Curve::Line { .. } => 1,
+        Curve::Elliptic { u, v, sweep, .. } => {
+            let radius = u.length().max(v.length());
+            let step = if tolerance > 0.0 && tolerance < radius {
+                2.0 * (1.0 - tolerance / radius).acos()
+            } else {
+                std::f64::consts::FRAC_PI_4
+            };
+            (sweep.abs() / step.max(1e-6)).ceil() as usize
+        }
+        Curve::Cubic { p0, p1, p2, p3, weights } => {
+            // The chord of a step h of a curve with second derivative B''
+            // sags at most |B''| h² / 8, and |B''| <= 6 times the larger
+            // second difference of the control points. A rational span is
+            // given twice the steps of its polygon.
+            let bend = (*p0 - *p1 * 2.0 + *p2).length().max((*p1 - *p2 * 2.0 + *p3).length());
+            let rational = weights.iter().any(|weight| (*weight - 1.0).abs() > 1e-12);
+            let steps = if tolerance > 0.0 {
+                (0.75 * bend / tolerance).sqrt().ceil()
+            } else {
+                max_steps as f64
+            };
+            if steps.is_finite() {
+                (steps as usize) * if rational { 2 } else { 1 }
+            } else {
+                max_steps
+            }
+        }
+    }
+    .clamp(1, max_steps.max(1));
+    for step in 1..=steps {
+        out.push(point_at_fraction(curve, step as f64 / steps as f64));
+    }
+}
+
 pub(crate) fn path_ring(hatch: &Hatch, path: &crate::entities::BoundaryPath) -> Vec<Vector3> {
+    path_ring_with(hatch, path, hatch_chord_tolerance(hatch))
+}
+
+/// The loop `path` as a polygon in the hatch plane, its curved edges
+/// flattened to chords that sag at most `tolerance`
+/// ([`hatch_chord_tolerance`]): arcs, elliptic arcs, bulges and splines, the
+/// last ones sampled on the curve itself (rational or not, or interpolated
+/// through its fit points).
+pub(crate) fn path_ring_with(
+    hatch: &Hatch,
+    path: &crate::entities::BoundaryPath,
+    tolerance: f64,
+) -> Vec<Vector3> {
     let mut raw = Vec::new();
     for edge in &path.edges {
         match edge {
@@ -243,18 +390,17 @@ pub(crate) fn path_ring(hatch: &Hatch, path: &crate::entities::BoundaryPath) -> 
                 let (start_angle, end_angle) =
                     edge_angles(arc.start_angle, arc.end_angle, arc.counter_clockwise);
                 let sweep = signed_sweep(start_angle, end_angle, arc.counter_clockwise);
-                let samples = arc_points_xy(
-                    arc.center,
-                    arc.radius,
-                    arc.radius,
-                    Vector2::new(1.0, 0.0),
-                    Vector2::new(0.0, 1.0),
-                    start_angle,
-                    start_angle + sweep,
-                    false,
-                );
-                for sample in samples {
-                    push_unique(&mut raw, Vector3::new(sample.x, sample.y, hatch.elevation));
+                let steps = ring_steps(sweep, arc.radius.abs(), tolerance);
+                for step in 0..=steps {
+                    let angle = start_angle + sweep * step as f64 / steps as f64;
+                    push_unique(
+                        &mut raw,
+                        Vector3::new(
+                            arc.center.x + arc.radius * angle.cos(),
+                            arc.center.y + arc.radius * angle.sin(),
+                            hatch.elevation,
+                        ),
+                    );
                 }
             }
             crate::entities::BoundaryEdge::Polyline(poly) => {
@@ -268,11 +414,18 @@ pub(crate) fn path_ring(hatch: &Hatch, path: &crate::entities::BoundaryPath) -> 
                     let to = poly.vertices[(index + 1) % poly.vertices.len()];
                     let start = Vector3::new(from.x, from.y, hatch.elevation);
                     let end = Vector3::new(to.x, to.y, hatch.elevation);
+                    let bulge = from.z;
+                    let chord = (to.x - from.x).hypot(to.y - from.y);
+                    let radius = if bulge.abs() > 1e-10 {
+                        chord * (1.0 + bulge * bulge) / (4.0 * bulge.abs())
+                    } else {
+                        0.0
+                    };
                     for sample in super::compile::tessellate_bulge_stepped(
                         start,
                         end,
-                        from.z,
-                        HATCH_RING_STEP_DEGREES,
+                        bulge,
+                        ring_step(radius, tolerance).to_degrees(),
                         HATCH_RING_MAX_STEPS,
                     ) {
                         push_unique(&mut raw, sample);
@@ -287,43 +440,39 @@ pub(crate) fn path_ring(hatch: &Hatch, path: &crate::entities::BoundaryPath) -> 
                 }
                 let major_dir = Vector2::new(major.x / length, major.y / length);
                 let minor_dir = Vector2::new(-major_dir.y, major_dir.x);
+                let minor = length * arc.minor_axis_ratio.abs();
                 let (start_angle, end_angle) =
                     edge_angles(arc.start_angle, arc.end_angle, arc.counter_clockwise);
                 let sweep = signed_sweep(start_angle, end_angle, arc.counter_clockwise);
-                for sample in arc_points_xy(
-                    arc.center,
-                    length,
-                    length * arc.minor_axis_ratio.abs(),
-                    major_dir,
-                    minor_dir,
-                    start_angle,
-                    start_angle + sweep,
-                    false,
-                ) {
-                    push_unique(&mut raw, Vector3::new(sample.x, sample.y, hatch.elevation));
+                let steps = ring_steps(sweep, length.max(minor), tolerance);
+                for step in 0..=steps {
+                    let (sin, cos) = (start_angle + sweep * step as f64 / steps as f64).sin_cos();
+                    push_unique(
+                        &mut raw,
+                        Vector3::new(
+                            arc.center.x + major_dir.x * length * cos + minor_dir.x * minor * sin,
+                            arc.center.y + major_dir.y * length * cos + minor_dir.y * minor * sin,
+                            hatch.elevation,
+                        ),
+                    );
                 }
             }
             crate::entities::BoundaryEdge::Spline(spline) => {
-                let source: Vec<Vector3> = if spline.fit_points.len() >= 2 {
-                    spline
-                        .fit_points
-                        .iter()
-                        .map(|point| Vector3::new(point.x, point.y, hatch.elevation))
-                        .collect()
-                } else {
-                    spline
-                        .control_points
-                        .iter()
-                        .map(|point| Vector3::new(point.x, point.y, hatch.elevation))
-                        .collect()
-                };
-                for point in source {
-                    push_unique(&mut raw, point);
+                let curves = spline_edge_curves(spline, hatch.elevation);
+                if let Some(first) = curves.first() {
+                    push_unique(&mut raw, point_at_fraction(first, 0.0));
+                }
+                let mut samples = Vec::new();
+                for curve in &curves {
+                    flatten_curve(curve, tolerance, HATCH_SPLINE_MAX_STEPS, &mut samples);
+                }
+                for sample in samples {
+                    push_unique(&mut raw, sample);
                 }
             }
         }
     }
-    if raw.len() >= 2 && (raw[0] - *raw.last().unwrap()).length_squared() < 1e-16 {
+    if raw.len() >= 2 && (raw[0] - raw[raw.len() - 1]).length_squared() < 1e-16 {
         raw.pop();
     }
     raw
@@ -387,13 +536,6 @@ fn arc_points_wcs(
     arc_points_stepped(center, axes, radius_x, radius_y, start, end, closed, 10.0, 128)
 }
 
-/// Hatch boundary rings flatten arcs at this step (degrees): the chord sags
-/// at most `r * (1 - cos 0.5°)`, about 0.004 % of the radius, so a solid fill
-/// follows the boundary as closely as its pattern lines, which end on the
-/// exact arc.
-const HATCH_RING_STEP_DEGREES: f64 = 1.0;
-const HATCH_RING_MAX_STEPS: usize = 720;
-
 #[expect(clippy::too_many_arguments, reason = "one argument per parameter of the geometry it computes")]
 fn arc_points_stepped(
     center: Vector3,
@@ -421,36 +563,6 @@ fn arc_points_stepped(
         }
     }
     points
-}
-
-fn arc_points_xy(
-    center: Vector2,
-    radius_x: f64,
-    radius_y: f64,
-    axis_x: Vector2,
-    axis_y: Vector2,
-    start: f64,
-    end: f64,
-    closed: bool,
-) -> Vec<Vector2> {
-    let samples = arc_points_stepped(
-        Vector3::new(center.x, center.y, 0.0),
-        (
-            Vector3::new(axis_x.x, axis_x.y, 0.0),
-            Vector3::new(axis_y.x, axis_y.y, 0.0),
-        ),
-        radius_x,
-        radius_y,
-        start,
-        end,
-        closed,
-        HATCH_RING_STEP_DEGREES,
-        HATCH_RING_MAX_STEPS,
-    );
-    samples
-        .into_iter()
-        .map(|point| Vector2::new(point.x, point.y))
-        .collect()
 }
 
 /// A clockwise hatch arc edge stores its angles negated: it runs clockwise
@@ -574,22 +686,226 @@ pub(crate) fn bulge_curve(start: Vector3, end: Vector3, bulge: f64) -> Curve {
     }
 }
 
+/// The curve of a SPLINE as cubic Bézier spans (lines for degree 1).
+///
+/// A spline with control points is its NURBS curve, clamped or periodic. One
+/// given by fit points only (a DWG "fit data" record, or a DXF without
+/// control points) is interpolated the way AutoCAD builds such a spline:
+/// see [`fit_spline_curves`].
 pub(crate) fn spline_curves(spline: &Spline) -> Vec<Curve> {
-    let mut curves = if spline.control_points.len() >= 2 {
+    if spline.control_points.len() >= 2 {
         let degree = usize::try_from(spline.degree).unwrap_or(3).max(1);
-        nurbs_curves(
+        let mut curves = nurbs_curves(
             degree,
             &spline.control_points,
             &spline.weights,
             &spline.knots,
-        )
-    } else {
-        fit_cubics(&spline.fit_points, spline.flags.closed)
-    };
-    if spline.flags.closed {
-        close_gap(&mut curves);
+        );
+        if spline.flags.closed {
+            close_gap(&mut curves);
+        }
+        return curves;
     }
-    curves
+    let mut points = spline.fit_points.clone();
+    // A closed fit spline may repeat its first point as its last (before
+    // R2013 the record does not say "closed" at all).
+    let repeats = points.len() > 3
+        && (points[0] - points[points.len() - 1]).length_squared() <= 1e-18;
+    let closed = spline.flags.closed || spline.flags.periodic || repeats;
+    if closed && repeats {
+        points.pop();
+    }
+    fit_spline_curves(
+        &points,
+        spline.begin_tangent,
+        spline.end_tangent,
+        FitParameters::from_flag(spline.knot_parameterization),
+        closed,
+    )
+}
+
+/// How the knots of a fit-point spline are spaced (the `KNOTS` option of
+/// SPLINE, DXF group 70 / the R2013 `knot parameterization` field).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FitParameters {
+    /// By the distance between the fit points (AutoCAD's default).
+    Chord,
+    /// By the square root of that distance (centripetal).
+    SquareRoot,
+    /// Evenly.
+    Uniform,
+}
+
+impl FitParameters {
+    /// 0 chord, 1 square root, 2 uniform; anything else (15 "custom", whose
+    /// knots a fit-only record does not hold) is chord.
+    pub(crate) fn from_flag(flag: i32) -> Self {
+        match flag {
+            1 => Self::SquareRoot,
+            2 => Self::Uniform,
+            _ => Self::Chord,
+        }
+    }
+}
+
+/// The cubic spline through `points`, one Bézier span between each two.
+///
+/// This is the curve AutoCAD's SPLINE command fits (method "Fit", fit
+/// tolerance 0): a cubic B-spline whose knots are the parameters of the fit
+/// points, spaced as `parameters` says, with continuous first and second
+/// derivatives at every fit point. An end with a stored tangent (a non-zero
+/// vector) leaves along it, with the speed of a curve that runs at unit
+/// speed along its chords; an end without one is "natural" (no curvature).
+/// A closed spline is periodic: it is as smooth at its first point as
+/// anywhere. A fit tolerance other than zero lets AutoCAD's curve pass the
+/// points at that distance; the interpolation here stays on them.
+pub(crate) fn fit_spline_curves(
+    points: &[Vector3],
+    start_tangent: Vector3,
+    end_tangent: Vector3,
+    parameters: FitParameters,
+    closed: bool,
+) -> Vec<Curve> {
+    // Fit points that repeat have no span between them.
+    let mut fit: Vec<Vector3> = Vec::with_capacity(points.len());
+    for point in points {
+        if !(point.x.is_finite() && point.y.is_finite() && point.z.is_finite()) {
+            continue;
+        }
+        if fit.last().is_none_or(|last| (*last - *point).length_squared() > 1e-18) {
+            fit.push(*point);
+        }
+    }
+    let closed = closed && fit.len() >= 3;
+    if closed && (fit[0] - fit[fit.len() - 1]).length_squared() <= 1e-18 {
+        fit.pop();
+    }
+    let count = fit.len();
+    if count < 2 {
+        return Vec::new();
+    }
+    if count == 2 && start_tangent.length_squared() <= 1e-24 && end_tangent.length_squared() <= 1e-24 {
+        return vec![Curve::Line { start: fit[0], end: fit[1] }];
+    }
+    let spans = if closed { count } else { count - 1 };
+    let chords: Vec<f64> = (0..spans).map(|i| (fit[(i + 1) % count] - fit[i]).length()).collect();
+    let steps: Vec<f64> = chords
+        .iter()
+        .map(|chord| match parameters {
+            FitParameters::Chord => *chord,
+            FitParameters::SquareRoot => chord.sqrt(),
+            FitParameters::Uniform => 1.0,
+        })
+        .collect();
+    // Speed of a stored end tangent: the chord length of the whole curve
+    // over its parameter range.
+    let speed = chords.iter().sum::<f64>() / steps.iter().sum::<f64>();
+    let chord_slope = |i: usize| (fit[(i + 1) % count] - fit[i]) / steps[i];
+
+    // The derivative `d[i]` at each fit point solves a tridiagonal system
+    // (cyclic when closed): rows `lower[i] d[i-1] + diagonal[i] d[i] +
+    // upper[i] d[i+1] = right[i]`.
+    let mut lower = vec![0.0; count];
+    let mut diagonal = vec![0.0; count];
+    let mut upper = vec![0.0; count];
+    let mut right = vec![Vector3::ZERO; count];
+    for i in 0..count {
+        if !closed && (i == 0 || i == count - 1) {
+            let (tangent, span) = if i == 0 { (start_tangent, 0) } else { (end_tangent, spans - 1) };
+            if tangent.length_squared() > 1e-24 {
+                diagonal[i] = 1.0;
+                right[i] = tangent.normalize() * speed;
+            } else {
+                // Natural: the second derivative is zero at the end.
+                diagonal[i] = 2.0;
+                if i == 0 {
+                    upper[i] = 1.0;
+                } else {
+                    lower[i] = 1.0;
+                }
+                right[i] = chord_slope(span) * 3.0;
+            }
+            continue;
+        }
+        let (before, after) = ((i + count - 1) % count, i);
+        let (h0, h1) = (steps[before], steps[after]);
+        lower[i] = h1;
+        diagonal[i] = 2.0 * (h0 + h1);
+        upper[i] = h0;
+        right[i] = (chord_slope(before) * h1 + chord_slope(after) * h0) * 3.0;
+    }
+    let derivatives = if closed {
+        solve_cyclic(&lower, &diagonal, &upper, &right)
+    } else {
+        solve_tridiagonal(&lower, &diagonal, &upper, &right)
+    };
+    (0..spans)
+        .map(|i| {
+            let (from, to) = (i, (i + 1) % count);
+            Curve::Cubic {
+                p0: fit[from],
+                p1: fit[from] + derivatives[from] * (steps[i] / 3.0),
+                p2: fit[to] - derivatives[to] * (steps[i] / 3.0),
+                p3: fit[to],
+                weights: [1.0; 4],
+            }
+        })
+        .collect()
+}
+
+/// Thomas algorithm. The systems of [`fit_spline_curves`] are diagonally
+/// dominant, so no pivoting is needed.
+fn solve_tridiagonal(lower: &[f64], diagonal: &[f64], upper: &[f64], right: &[Vector3]) -> Vec<Vector3> {
+    let count = diagonal.len();
+    let mut slope = vec![0.0; count];
+    let mut value = vec![Vector3::ZERO; count];
+    for i in 0..count {
+        let (above, carried) = if i == 0 { (0.0, Vector3::ZERO) } else { (slope[i - 1], value[i - 1]) };
+        let pivot = diagonal[i] - lower[i] * above;
+        let pivot = if pivot.abs() > 1e-300 { pivot } else { 1e-300 };
+        slope[i] = upper[i] / pivot;
+        value[i] = (right[i] - carried * lower[i]) / pivot;
+    }
+    for i in (0..count.saturating_sub(1)).rev() {
+        value[i] = value[i] - value[i + 1] * slope[i];
+    }
+    value
+}
+
+/// A tridiagonal system whose first and last rows wrap around
+/// (`lower[0]` multiplies the last unknown, `upper[n-1]` the first), by the
+/// Sherman-Morrison formula.
+fn solve_cyclic(lower: &[f64], diagonal: &[f64], upper: &[f64], right: &[Vector3]) -> Vec<Vector3> {
+    let count = diagonal.len();
+    if count < 3 {
+        return solve_tridiagonal(lower, diagonal, upper, right);
+    }
+    let last = count - 1;
+    let gamma = -diagonal[0];
+    let mut changed = diagonal.to_vec();
+    changed[0] -= gamma;
+    changed[last] -= lower[0] * upper[last] / gamma;
+    let mut open_lower = lower.to_vec();
+    let mut open_upper = upper.to_vec();
+    open_lower[0] = 0.0;
+    open_upper[last] = 0.0;
+    let plain = solve_tridiagonal(&open_lower, &changed, &open_upper, right);
+    let mut corner = vec![Vector3::ZERO; count];
+    corner[0] = Vector3::new(gamma, 0.0, 0.0);
+    corner[last] = Vector3::new(upper[last], 0.0, 0.0);
+    let correction: Vec<f64> = solve_tridiagonal(&open_lower, &changed, &open_upper, &corner)
+        .into_iter()
+        .map(|value| value.x)
+        .collect();
+    let ratio = lower[0] / gamma;
+    let below = 1.0 + correction[0] + ratio * correction[last];
+    let below = if below.abs() > 1e-300 { below } else { 1e-300 };
+    let factor = (plain[0] + plain[last] * ratio) / below;
+    plain
+        .into_iter()
+        .zip(correction)
+        .map(|(value, weight)| value - factor * weight)
+        .collect()
 }
 
 pub(crate) fn transform_curve(transform: &Transform, curve: Curve) -> Curve {
@@ -1417,6 +1733,9 @@ fn nurbs_curve_parts(
     let mut interior = Vec::new();
     let domain_start = knots[degree];
     let domain_end = knots[knots.len() - degree - 1];
+    if (domain_end - domain_start).is_nan() || domain_end - domain_start <= 1e-12 {
+        return Vec::new();
+    }
     for knot in knots.clone() {
         if knot > domain_start + 1e-10
             && knot < domain_end - 1e-10
@@ -1427,7 +1746,15 @@ fn nurbs_curve_parts(
             interior.push(knot);
         }
     }
-    for knot in interior {
+    // Every knot of the domain is raised to multiplicity `degree`, its two
+    // ends included: a periodic (unclamped) knot vector has single knots
+    // there, and its curve runs over the inner knots only. With the ends
+    // raised, the control points between them are the Bézier points of the
+    // spans, as they are from the start for a clamped vector.
+    let mut raised = vec![domain_start];
+    raised.extend(interior);
+    raised.push(domain_end);
+    for knot in raised {
         let have = knots
             .iter()
             .filter(|value| (**value - knot).abs() <= 1e-10)
@@ -1437,12 +1764,24 @@ fn nurbs_curve_parts(
             insert_knot(degree, &mut knots, &mut hom, knot);
         }
     }
+    // The first Bézier span starts at the control point whose `degree`
+    // following knots are the start of the domain.
+    let Some(first) = knots
+        .iter()
+        .rposition(|knot| *knot <= domain_start + 1e-10)
+        .and_then(|last_start| last_start.checked_sub(degree))
+    else {
+        return Vec::new();
+    };
     let mut curves = Vec::new();
-    let mut index = 0;
-    while index + degree < hom.len() {
+    let mut index = first;
+    while index + degree < hom.len() && index + degree + 1 < knots.len() {
         let span = &hom[index..=index + degree];
         let span_start = knots[index + degree];
         let span_end = knots[index + degree + 1];
+        if span_start >= domain_end - 1e-10 {
+            break;
+        }
         if span_end - span_start > 1e-12 {
             bezier_to_cubics_ranged(span, span_start, span_end, 0, &mut curves);
         }
@@ -1698,43 +2037,6 @@ fn de_casteljau(points: &[[f64; 4]], t: f64) -> [f64; 4] {
     row[0]
 }
 
-fn fit_cubics(points: &[Vector3], closed: bool) -> Vec<Curve> {
-    if points.len() < 2 {
-        return Vec::new();
-    }
-    if points.len() == 2 {
-        return vec![Curve::Line {
-            start: points[0],
-            end: points[1],
-        }];
-    }
-    let count = points.len();
-    let segments = if closed { count } else { count - 1 };
-    let mut curves = Vec::with_capacity(segments);
-    for index in 0..segments {
-        let p1 = points[index % count];
-        let p2 = points[(index + 1) % count];
-        let p0 = if index == 0 && !closed {
-            p1 * 2.0 - points[1]
-        } else {
-            points[(index + count - 1) % count]
-        };
-        let p3 = if index + 1 == segments && !closed {
-            p2 * 2.0 - points[count - 2]
-        } else {
-            points[(index + 2) % count]
-        };
-        curves.push(Curve::Cubic {
-            p0: p1,
-            p1: p1 + (p2 - p0) / 6.0,
-            p2: p2 - (p3 - p1) / 6.0,
-            p3: p2,
-            weights: [1.0; 4],
-        });
-    }
-    curves
-}
-
 fn close_gap(curves: &mut Vec<Curve>) {
     let Some(first) = curves.first() else {
         return;
@@ -1985,7 +2287,9 @@ mod analytic_tests {
         edge.add_vertex(Vector2::new(100.0, 0.0), 1.0);
         let mut path = crate::entities::BoundaryPath::new();
         path.add_edge(crate::entities::BoundaryEdge::Polyline(edge));
-        let ring = path_ring(&Hatch::solid(), &path);
+        let mut hatch = Hatch::solid();
+        hatch.paths.push(path.clone());
+        let ring = path_ring(&hatch, &path);
         // Worst sagitta: the midpoint of each chord against the radius.
         let worst = (0..ring.len())
             .map(|i| {
@@ -1993,7 +2297,9 @@ mod analytic_tests {
                 100.0 - (mid.x * mid.x + mid.y * mid.y).sqrt()
             })
             .fold(0.0_f64, f64::max);
-        assert!(worst < 0.01, "chord sags {worst} on a radius of 100");
+        // 1/5000 of the extent of the boundary (its vertices span 200).
+        assert!(worst <= 0.04 + 1e-9, "chord sags {worst} on a radius of 100");
+        assert!(ring.len() < 200, "{} chords", ring.len());
     }
 
     #[test]

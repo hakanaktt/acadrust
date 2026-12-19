@@ -1432,6 +1432,52 @@ fn dwg_overall_viewport_is_not_the_last_active_one() {
     assert_eq!(id(model), 2);
 }
 
+/// A layout that is not the current one keeps no viewport list (R2004+), only
+/// the link to its last active viewport. The overall viewport is then the
+/// first one of the layout's block, not the linked one.
+#[test]
+fn dwg_overall_viewport_of_a_layout_without_a_list_is_the_first_of_its_block() {
+    for version in [DxfVersion::AC1018, DxfVersion::AC1027, DxfVersion::AC1032] {
+        let mut doc = CadDocument::with_version(version);
+        let mut sheet = Viewport::new();
+        sheet.width = 420.0;
+        sheet.height = 297.0;
+        let sheet = doc
+            .add_entity_to_layout(EntityType::Viewport(Box::new(sheet)), "Layout1")
+            .unwrap();
+        let model = doc
+            .add_entity_to_layout(EntityType::Viewport(Box::new(Viewport::new())), "Layout1")
+            .unwrap();
+        #[expect(
+            clippy::iter_over_hash_type,
+            reason = "each value is changed on its own"
+        )]
+        for object in doc.objects.values_mut() {
+            if let acadrust::objects::ObjectType::Layout(layout) = object {
+                if layout.name == "Layout1" {
+                    layout.viewports = Vec::new();
+                    layout.viewport = model;
+                }
+            }
+        }
+        let restored = dwg_roundtrip(&doc);
+        let listed = restored.objects.values().any(|object| {
+            matches!(object, acadrust::objects::ObjectType::Layout(layout)
+                if layout.name == "Layout1" && !layout.viewports.is_empty())
+        });
+        assert!(
+            !listed,
+            "{version:?}: the layout must read back without a viewport list"
+        );
+        let id = |handle| match restored.get_entity(handle) {
+            Some(EntityType::Viewport(viewport)) => viewport.id,
+            other => panic!("viewport expected, got {other:?}"),
+        };
+        assert_eq!(id(sheet), 1, "{version:?}");
+        assert_eq!(id(model), 2, "{version:?}");
+    }
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 //  DWG ROUNDTRIP TESTS
 // ═══════════════════════════════════════════════════════════════════════════

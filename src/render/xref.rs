@@ -1,11 +1,14 @@
 //! External references whose drawings the caller supplies as bytes, through
-//! [`CompileOptions::xref_files`](super::CompileOptions::xref_files).
+//! [`CompileOptions::xref_files`](super::CompileOptions::xref_files), or that
+//! are found on disk in
+//! [`CompileOptions::resource_dirs`](super::CompileOptions::resource_dirs).
 //!
 //! Each attachment the host leaves unresolved (an xref block record without
-//! entities) and that has a supplied file is read before the walk into a
-//! drawing of its own. The compiler then draws an insert of that block with
-//! the model space of that drawing. Nested attachments of a loaded drawing are
-//! resolved from the same files; a nested overlay is not shown, as in AutoCAD.
+//! entities) and that has a supplied or a found file is read before the walk
+//! into a drawing of its own. The compiler then draws an insert of that block
+//! with the model space of that drawing. Nested attachments of a loaded
+//! drawing are resolved the same way; a nested overlay is not shown, as in
+//! AutoCAD.
 //!
 //! The loaded drawing is prepared to sit in the drawing that attaches it (its
 //! parent) the way AutoCAD shows it: its layers and linetypes are renamed
@@ -61,20 +64,73 @@ impl XrefSet {
     }
 }
 
-/// Read the supplied files of every unresolved attachment of `host`, and of
-/// their own attachments in turn.
-pub(crate) fn load(host: &CadDocument, files: &[(String, Vec<u8>)]) -> XrefSet {
+/// Where the drawing of an attachment comes from.
+enum Source<'a> {
+    /// One of [`CompileOptions::xref_files`](super::CompileOptions::xref_files).
+    Supplied(&'a str, &'a [u8]),
+    /// A file found in [`CompileOptions::resource_dirs`](super::CompileOptions::resource_dirs).
+    Disk(std::path::PathBuf),
+}
+
+impl Source<'_> {
+    /// The name the file is reported under.
+    fn name(&self) -> String {
+        match self {
+            Source::Supplied(name, _) => (*name).to_string(),
+            Source::Disk(path) => path
+                .file_name()
+                .map_or_else(|| path.to_string_lossy(), |name| name.to_string_lossy())
+                .into_owned(),
+        }
+    }
+
+    fn read(&self, disk: &super::resources::Lookup<'_>) -> Result<CadDocument, String> {
+        match self {
+            Source::Supplied(_, bytes) => read(bytes).map_err(|error| format!("could not be read: {error}")),
+            Source::Disk(path) => {
+                read(&disk.read(path)?).map_err(|error| format!("could not be read: {error}"))
+            }
+        }
+    }
+
+    /// The folder nested attachments of this drawing are relative to.
+    fn folder(&self) -> Option<std::path::PathBuf> {
+        match self {
+            Source::Supplied(..) => None,
+            Source::Disk(path) => path.parent().map(std::path::Path::to_path_buf),
+        }
+    }
+}
+
+/// Read the drawing of every unresolved attachment of `host`, and of their
+/// own attachments in turn: the supplied file that matches the saved path,
+/// else the file `disk` finds ([`Lookup::find_from`](super::resources::Lookup::find_from):
+/// for a nested attachment, first from the folder of the drawing that
+/// attaches it).
+pub(crate) fn load(
+    host: &CadDocument,
+    files: &[(String, Vec<u8>)],
+    disk: &super::resources::Lookup<'_>,
+) -> XrefSet {
     let mut set = XrefSet::default();
-    if files.is_empty() {
+    if files.is_empty() && disk.is_empty() {
         return set;
     }
-    // Supplied files above each drawing, to refuse a reference cycle.
+    let mut sources: Vec<Source<'_>> = files
+        .iter()
+        .map(|(name, bytes)| Source::Supplied(name, bytes))
+        .collect();
+    // Sources above each drawing, to refuse a reference cycle, and the source
+    // of each drawing itself (none for the host).
     let mut chains: Vec<Vec<usize>> = vec![Vec::new()];
     // Each file is read once; every attachment prepares its own copy.
     let mut read_files: HashMap<usize, Result<CadDocument, String>> = HashMap::new();
     let mut doc_id = 0;
     while doc_id <= set.docs.len() {
         let parent = if doc_id == 0 { host } else { set.doc(doc_id) };
+        let folder = chains[doc_id]
+            .last()
+            .and_then(|&source| sources[source].folder());
         let mut pending: Vec<(String, usize)> = Vec::new();
         let mut overlays: Vec<String> = Vec::new();
         for record in parent.block_records.iter() {
@@ -84,6 +140,15 @@ pub(crate) fn load(host: &CadDocument, files: &[(String, Vec<u8>)]) -> XrefSet {
             if doc_id != 0 && record.flags.is_xref_overlay {
                 overlays.push(record.name.to_ascii_lowercase());
             } else if let Some(file) = find_file(files, &record.xref_path) {
+                pending.push((record.name.clone(), file));
+            } else if let Some(path) = find_on_disk(folder.as_deref(), disk, &record.xref_path) {
+                let known = sources
+                    .iter()
+                    .position(|source| matches!(source, Source::Disk(other) if *other == path));
+                let file = known.unwrap_or_else(|| {
+                    sources.push(Source::Disk(path));
+                    sources.len() - 1
+                });
                 pending.push((record.name.clone(), file));
             }
         }
@@ -102,7 +167,7 @@ pub(crate) fn load(host: &CadDocument, files: &[(String, Vec<u8>)]) -> XrefSet {
         let chain = chains[doc_id].clone();
         for (name, file) in pending {
             let key = (doc_id, name.to_ascii_lowercase());
-            let file_name = &files[file].0;
+            let file_name = sources[file].name();
             let refusal = if chain.contains(&file) {
                 Some(format!("xref {file_name} refers back to itself"))
             } else if chain.len() >= MAX_DEPTH {
@@ -122,7 +187,7 @@ pub(crate) fn load(host: &CadDocument, files: &[(String, Vec<u8>)]) -> XrefSet {
             }
             let read_file = read_files
                 .entry(file)
-                .or_insert_with(|| read(&files[file].1));
+                .or_insert_with(|| sources[file].read(disk));
             match read_file {
                 Ok(doc) => {
                     let mut doc = doc.clone();
@@ -134,7 +199,7 @@ pub(crate) fn load(host: &CadDocument, files: &[(String, Vec<u8>)]) -> XrefSet {
                     set.links.insert(key, XrefLink::Loaded(set.docs.len()));
                 }
                 Err(error) => {
-                    let reason = format!("xref {file_name} could not be read: {error}");
+                    let reason = format!("xref {file_name} {error}");
                     set.links.insert(key, XrefLink::Failed(reason));
                 }
             }
@@ -142,6 +207,18 @@ pub(crate) fn load(host: &CadDocument, files: &[(String, Vec<u8>)]) -> XrefSet {
         doc_id += 1;
     }
     set
+}
+
+/// The file on disk for an attachment saved with `xref_path`, canonical so
+/// that one file reached by two paths is one source. `folder` is where the
+/// drawing that attaches it was found.
+fn find_on_disk(
+    folder: Option<&std::path::Path>,
+    disk: &super::resources::Lookup<'_>,
+    xref_path: &str,
+) -> Option<std::path::PathBuf> {
+    let found = disk.find_from(folder, xref_path)?;
+    Some(found.canonicalize().unwrap_or(found))
 }
 
 /// The supplied file for an attachment saved with `xref_path`: the one whose

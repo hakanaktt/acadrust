@@ -182,7 +182,7 @@ pub(super) fn landing_line(ml: &MultiLeader, root: &LeaderRoot) -> Option<Entity
     ))
 }
 
-pub(super) fn emit_broken_leader_segment(
+pub(crate) fn emit_broken_leader_segment(
     start: Vector3,
     end: Vector3,
     breaks: &[StartEndPointPair],
@@ -230,7 +230,7 @@ pub(super) fn emit_broken_leader_segment(
     }
 }
 
-pub(super) fn leader_line_breaks(
+pub(crate) fn leader_line_breaks(
     line: &LeaderLine,
     segment_index: usize,
 ) -> Vec<StartEndPointPair> {
@@ -317,34 +317,40 @@ pub(super) fn explode_multileader(ml: &MultiLeader) -> Vec<EntityType> {
         }
     }
 
-    // Add text content if available.
-    if ml.context.has_text_contents && !ml.context.text_string.is_empty() {
-        // The text has its own colour; ByBlock leaves the entity's.
-        let mut common = inherit_common(&ml.common);
-        if ml.context.text_color != Color::ByBlock {
-            common.color = ml.context.text_color;
-            common.color_name = None;
-            common.color_book_handle = None;
-        }
-        let text = MText {
-            common,
-            value: ml.context.text_string.clone(),
-            insertion_point: ml.context.text_location,
-            height: ml.context.text_height,
-            rectangle_width: ml.context.text_width,
-            rectangle_height: None,
-            rotation: text_rotation(ml),
-            style: "Standard".to_string(),
-            attachment_point: text_hangs_from(ml),
-            drawing_direction: DrawingDirection::LeftToRight,
-            line_spacing_factor: ml.context.line_spacing_factor,
-            normal: ml.context.text_normal,
-            ..MText::new()
-        };
-        result.push(EntityType::MText(Box::new(text)));
-    }
+    result.extend(multileader_text(ml).map(|text| EntityType::MText(Box::new(text))));
 
     result
+}
+
+/// The text content of a multileader as the MTEXT it shows: in the text's
+/// colour (ByBlock leaves the entity's), hanging from the side of its text
+/// point that the leader holds it by. `None` when it has no text.
+pub(crate) fn multileader_text(ml: &MultiLeader) -> Option<MText> {
+    if !ml.context.has_text_contents || ml.context.text_string.is_empty() {
+        return None;
+    }
+    // The text has its own colour; ByBlock leaves the entity's.
+    let mut common = inherit_common(&ml.common);
+    if ml.context.text_color != Color::ByBlock {
+        common.color = ml.context.text_color;
+        common.color_name = None;
+        common.color_book_handle = None;
+    }
+    Some(MText {
+        common,
+        value: ml.context.text_string.clone(),
+        insertion_point: ml.context.text_location,
+        height: ml.context.text_height,
+        rectangle_width: ml.context.text_width,
+        rectangle_height: None,
+        rotation: text_rotation(ml),
+        style: "Standard".to_string(),
+        attachment_point: text_hangs_from(ml),
+        drawing_direction: DrawingDirection::LeftToRight,
+        line_spacing_factor: ml.context.line_spacing_factor,
+        normal: ml.context.text_normal,
+        ..MText::new()
+    })
 }
 
 /// Which side of its text point the text lies: a leader pointing left often holds the right-hand end of its text,
