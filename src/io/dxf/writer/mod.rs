@@ -205,7 +205,7 @@ impl<'a> DxfWriter<'a> {
     ///
     /// Requesting [`DxfVersion::AC1009`](crate::types::DxfVersion::AC1009)
     /// produces a genuine R12 file (no handles, no CLASSES/OBJECTS sections,
-    /// newer entities converted to R12 entities; ASCII only). A document that
+    /// newer entities converted to R12 entities). A document that
     /// merely *carries* `AC1009` without this call keeps being written as R13,
     /// because the R13 structure preserves everything the document holds.
     pub fn with_version(mut self, version: crate::types::DxfVersion) -> Self {
@@ -479,19 +479,22 @@ impl<'a> DxfWriter<'a> {
 
     /// Genuine R12 output (see [`DxfWriter::with_version`]).
     fn write_r12<W: Write>(&self, writer: W) -> Result<()> {
+        let encoding =
+            crate::io::dxf::code_page::encoding_from_code_page(&self.document.header.code_page);
         if self.binary {
-            // R12 binary DXF uses one-byte group codes, which the binary writer does not emit
-            return Err(crate::error::DxfError::UnsupportedVersion(
-                "binary DXF R12 (AC1009); write R12 as ASCII DXF".into(),
-            ));
+            let mut stream_writer = DxfBinaryWriter::new(writer)?;
+            stream_writer.set_short_codes();
+            if let Some(encoding) = encoding {
+                stream_writer.set_encoding(encoding);
+            }
+            r12::write_r12(&mut stream_writer, self.document)?;
+            return stream_writer.flush();
         }
         let mut stream_writer = DxfTextWriter::new(writer);
         if let Some(places) = self.precision {
             stream_writer.set_precision(places);
         }
-        if let Some(encoding) =
-            crate::io::dxf::code_page::encoding_from_code_page(&self.document.header.code_page)
-        {
+        if let Some(encoding) = encoding {
             stream_writer.set_encoding(encoding);
         } else {
             stream_writer.set_legacy_utf8();

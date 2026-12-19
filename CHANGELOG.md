@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **DXF R12: binary files** - `new_binary` with `AC1009` was refused; it now writes one-byte group codes.
 - **DWG: an index cache does not stop a save as another version** - a `SPATIAL_INDEX` or `LAYER_INDEX`, never written, was still refused.
 - **DWG R2000: a viewport names its VX record** - the VIEWPORT ENT HEADER handle was written null, and AutoCAD stopped opening the file with `INTERNAL ERROR: VPORT 31`.
 - **DWG: the template description** - it was skipped on reading and written empty; it is now `HeaderVariables::template_description`.

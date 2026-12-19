@@ -275,12 +275,23 @@ fn an_r12_file_round_trips_as_genuine_r12() {
 }
 
 #[test]
-fn binary_r12_is_rejected() {
+fn binary_r12_has_one_byte_group_codes() {
     let doc = sample_document();
-    let result = DxfWriter::new_binary(&doc)
+    let bytes = DxfWriter::new_binary(&doc)
         .with_version(DxfVersion::AC1009)
-        .write_to_vec();
-    result.unwrap_err();
+        .write_to_vec()
+        .expect("binary R12 write");
+    // the sentinel, then group 0 as one byte and its string
+    assert!(bytes.starts_with(b"AutoCAD Binary DXF\r\n\x1a\0\0SECTION\0"));
+    let back = DxfReader::from_reader(Cursor::new(bytes))
+        .unwrap()
+        .read()
+        .unwrap();
+    let ascii = DxfReader::from_reader(Cursor::new(write_r12(&doc).into_bytes()))
+        .unwrap()
+        .read()
+        .unwrap();
+    assert_eq!(back.entities().count(), ascii.entities().count());
 }
 
 /// AutoCAD refuses an R12 file whose DIMSTYLE records lack groups 5, 6 and 7

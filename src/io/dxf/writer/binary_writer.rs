@@ -15,6 +15,8 @@ pub struct DxfBinaryWriter<W: Write> {
     /// Stack buffer for formatting handles without heap allocation.
     hex_buf: [u8; 17],
     encoding: Option<crate::io::dxf::code_page::LegacyEncoding>,
+    /// R12: group codes are one byte.
+    short_codes: bool,
 }
 
 impl<W: Write> DxfBinaryWriter<W> {
@@ -26,7 +28,13 @@ impl<W: Write> DxfBinaryWriter<W> {
             writer,
             hex_buf: [0u8; 17],
             encoding: None,
+            short_codes: false,
         })
+    }
+
+    /// Write group codes as R12 does: one byte, or 255 and two bytes from 255 on.
+    pub(super) fn set_short_codes(&mut self) {
+        self.short_codes = true;
     }
 
     /// Select the declared code page for a pre-2007 DXF.
@@ -34,8 +42,15 @@ impl<W: Write> DxfBinaryWriter<W> {
         self.encoding = Some(encoding);
     }
 
-    /// Write a DXF code as 16-bit little-endian
+    /// Write a DXF code as 16-bit little-endian (one byte in R12)
     fn write_code(&mut self, code: i32) -> Result<()> {
+        if self.short_codes {
+            if let Ok(code @ 0..=254) = u8::try_from(code) {
+                self.writer.write_u8(code)?;
+                return Ok(());
+            }
+            self.writer.write_u8(255)?;
+        }
         self.writer.write_i16::<LittleEndian>(code as i16)?;
         Ok(())
     }
