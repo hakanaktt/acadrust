@@ -20,6 +20,7 @@ mod default_styles;
 mod depth_label_edit;
 mod elevation_ranges;
 mod engine;
+mod flowpath_label;
 mod general_segment_labels;
 mod grading;
 mod grading_edit;
@@ -123,6 +124,7 @@ pub use assembly::{
 };
 pub use catchment::set_catchment_name;
 pub use catchment_label::{add_catchment_area_label, NewCatchmentAreaLabel};
+pub use flowpath_label::{add_flow_path_label, NewFlowPathLabel};
 pub use catchment_label_edit::{
     drag_catchment_area_label, flip_catchment_area_label, remove_catchment_area_label,
     set_catchment_area_label_text_override,

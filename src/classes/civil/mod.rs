@@ -2760,30 +2760,37 @@ impl ArchEntityData {
     }
 
     /// Where a parcel segment table (`AECC_PARCEL_SEGMENT_TABLE`) sits:
-    /// the two anchor points the record's class stream stores as
-    /// raw-form BDs, in drawing units — points the application's table
-    /// move (an entity transform) displaces. The map (the parcelstyle4
-    /// lane's move captures, Civil 3D 2027, one `TransformBy`
-    /// displacement each on a scratch copy of the corpus's Survey-5b.dwg
-    /// member table and Labels-5a.dwg area-table pair, saved by the
-    /// application): the first pair sits at bit 190 of the record (the X
-    /// raw BD, its Y 64 bits on at 254), the second pair at bit 1694 —
-    /// both displaced by the exact move vector, every other bit of the
-    /// record and all reference slots standing, and nothing else of the
-    /// drawing changing. The member form (Survey-5b's state-0x20 table)
-    /// stores both pairs as full raw BDs and is read. The pair form
-    /// (the Labels-* drawings' state-0x27 tables — the "area table") has
-    /// its X fields at the same offsets but its Y fields in a
-    /// compressed bit-double form this crate's grammar does not decode
-    /// (form `01` with a payload — the shared grammar's form words end
-    /// at the constant forms), so that form is refused: `None` (the
-    /// unlock: the family's compressed-BD decode, named in the
-    /// parcelstyle4 lane's CAPTURE notes). The member form stores
-    /// FURTHER anchor pairs past the second (one per member row, at a
-    /// 192-bit stride — the move capture's differing bits); their count
-    /// is not on record, so those are not read (the unlock: an
-    /// application-saved regenerate of a member table — the parcelstyle4
-    /// regenerate stage is pending-blocked on an application dialog).
+    /// the two anchor points the record's class stream stores, in
+    /// drawing units — points the application's table move (an entity
+    /// transform) displaces. The map (the parcelstyle4 lane's move
+    /// captures, Civil 3D 2027, one `TransformBy` displacement each on
+    /// a scratch copy of the corpus's Survey-5b.dwg member table and
+    /// Labels-5a.dwg area-table pair, saved by the application): the
+    /// first pair sits at bit 190 of the record (the X raw BD — the
+    /// 2-bit form word `00`, then the 64 little-endian bytes — with the
+    /// Y as a raw 64-bit little-endian double at bit 256, the
+    /// byte-aligned slot that follows the 66-bit X), the second pair at
+    /// bit 1694 (X) and 1760 (Y) — both pairs displaced by the exact
+    /// move vector in the application-saved stages, every other bit of
+    /// the record and all reference slots standing, and nothing else of
+    /// the drawing changing. The Y slot carries no form word of its
+    /// own: the bits at 254/1758 the reader once read as its BD form
+    /// word are the X's own biased-exponent bits (byte 7's bits 1 and
+    /// 0), `00` only for an X whose exponent bits 4 and 5 are 0 — the
+    /// member form's X ≈ 5.2e3 (exponent 1035) reads through them by
+    /// coincidence, the pair form's X ≈ 3.0e5 (exponent 1041) reads
+    /// `01` and was refused — the lane lbpack15 derivation: the
+    /// md5-verified move pair TM2.bak/TM2.dwg displaces the raw Y slot
+    /// at 256 by exactly the move's +5 while its first stored bytes
+    /// stand, and the unmoved sibling's slot reads identical (the
+    /// parcelstyle4 CAPTURE notes' unlock, closed). The X's form word
+    /// stays qualified: a foreign X form refuses the pair (`None`).
+    /// The member form stores FURTHER anchor pairs past the second
+    /// (one per member row, at a 192-bit stride — the move capture's
+    /// differing bits); their count is not on record, so those are not
+    /// read (the unlock: an application-saved regenerate of a member
+    /// table — the parcelstyle4 regenerate stage is pending-blocked on
+    /// an application dialog).
     pub fn segment_table_anchor_points(&self) -> Option<[(f64, f64); 2]> {
         if self.dxf_name != "AECC_PARCEL_SEGMENT_TABLE" {
             return None;
@@ -2795,11 +2802,9 @@ impl ArchEntityData {
         // carry the record bit-identically, so the offsets are the
         // form's, not an instance's).
         let data = self.raw_dwg_data.as_deref()?;
+        let bit = |i: usize| -> Option<bool> { Some((data.get(i / 8)? >> (7 - i % 8)) & 1 == 1) };
+        // raw-form BD: the 2-bit form word `00`, then the 64 little-endian bytes
         let at = |off: usize| -> Option<f64> {
-            // raw-form BD: the 2-bit form word `00`, then the 64 little-endian bytes
-            let bit = |i: usize| -> Option<bool> {
-                Some((data.get(i / 8)? >> (7 - i % 8)) & 1 == 1)
-            };
             if bit(off)? || bit(off + 1)? {
                 return None;
             }
@@ -2813,7 +2818,20 @@ impl ArchEntityData {
             }
             Some(f64::from_le_bytes(bytes))
         };
-        Some([(at(190)?, at(254)?), (at(1694)?, at(1758)?)])
+        // the Y slot: 64 little-endian bytes, byte-aligned after the
+        // 66-bit X, no form word of its own
+        let slot = |off: usize| -> Option<f64> {
+            let mut bytes = [0u8; 8];
+            for (j, byte) in bytes.iter_mut().enumerate() {
+                let mut b = 0u8;
+                for k in 0..8 {
+                    b = (b << 1) | bit(off + j * 8 + k)? as u8;
+                }
+                *byte = b;
+            }
+            Some(f64::from_le_bytes(bytes))
+        };
+        Some([(at(190)?, slot(256)?), (at(1694)?, slot(1760)?)])
     }
 
     /// A general segment label's (`AECC_GENERAL_SEGMENT_LABEL`) class
@@ -3283,22 +3301,21 @@ impl ArchObject {
         (groups[..defaults].iter().map(|g| g[1]).collect(), entries)
     }
 
-    /// The class data fields of a label collector (`collector`) or text
-    /// component style, the index of its own reference and its texts
-    /// after the key texts.
+    /// The class data fields of a label collector (`collector`), text
+    /// component, property-field text (the
+    /// `AECC_LABEL_TEXT_PROPFIELDOBJECT_STYLE`, with its own trailing
+    /// block) or iterator component style, the index of its own
+    /// reference and its texts after the key texts.
     pub(in crate::classes::civil) fn label_fields(&self, collector: bool) -> Option<(label_style::LabelFields, usize, usize)> {
-        let iterator = match self.dxf_name.as_str() {
-            "AECC_LABEL_COLLECTOR_STYLE" if collector => None,
-            "AECC_LABEL_TEXT_STYLE" if !collector => None,
-            "AECC_LABEL_TEXT_ITERATOR_STYLE" if !collector => Some(false),
-            "AECC_LABEL_TEXT_ITERATOR_CURVE_OR_SPIRAL_STYLE" if !collector => Some(true),
-            _ => return None,
-        };
         let (data, start, end) = self.main_stream()?;
         let (class, own_ref, text_keys) = style::class_layout(data, start, end)?;
-        let fields = match iterator {
-            Some(curve) => label_style::LabelFields::read_iterator(data, class, end, curve)?,
-            None => label_style::LabelFields::read(data, class, end, collector)?,
+        let fields = match self.dxf_name.as_str() {
+            "AECC_LABEL_COLLECTOR_STYLE" if collector => label_style::LabelFields::read(data, class, end, true)?,
+            "AECC_LABEL_TEXT_STYLE" if !collector => label_style::LabelFields::read(data, class, end, false)?,
+            "AECC_LABEL_TEXT_PROPFIELDOBJECT_STYLE" if !collector => label_style::LabelFields::read_propfield(data, class, end)?,
+            "AECC_LABEL_TEXT_ITERATOR_STYLE" if !collector => label_style::LabelFields::read_iterator(data, class, end, false)?,
+            "AECC_LABEL_TEXT_ITERATOR_CURVE_OR_SPIRAL_STYLE" if !collector => label_style::LabelFields::read_iterator(data, class, end, true)?,
+            _ => return None,
         };
         Some((fields, own_ref, text_keys))
     }
@@ -3391,8 +3408,9 @@ impl ArchObject {
         Some(LabelIteratorComponent { text: self.label_text_component()?, iterates, spiral_contents })
     }
 
-    /// A label style's text component (`AECC_LABEL_TEXT_STYLE`; the text
-    /// settings of an iterator).
+    /// A label style's text component (`AECC_LABEL_TEXT_STYLE`, the
+    /// property-field text style `AECC_LABEL_TEXT_PROPFIELDOBJECT_STYLE`
+    /// of the same class-data form; the text settings of an iterator).
     pub fn label_text_component(&self) -> Option<LabelTextComponent> {
         let (fields, own, text_keys) = self.label_fields(false)?;
         let refs: Vec<u64> = self.typed_handles().into_iter().skip(own).map(|r| r.0).collect();

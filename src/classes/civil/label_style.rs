@@ -374,6 +374,33 @@ impl LabelFields {
         (b.pos == end).then_some(f)
     }
 
+    /// Reads a property-field text style's class data (the
+    /// `AECC_LABEL_TEXT_PROPFIELDOBJECT_STYLE` kind — the same BASE and
+    /// text-component fields, then the kind's trailing block): `None`
+    /// unless the fields end exactly at `end`.
+    ///
+    /// The trailing block is named from the recorded records (the
+    /// lbpack15 dump and sweep): a set bit, then a BL. Two BL forms are
+    /// in evidence — the byte form with the values 0x91, 0x92 and 0x93
+    /// (one per property-field style of a drawing, bit-identical across
+    /// drawings; 11-bit block) and the raw form with the value
+    /// 0x80000087 (the pnlabel corpus records; 35-bit block). An unset
+    /// bit, a BL of the third form or a block that does not end the
+    /// record refuses.
+    pub(super) fn read_propfield(data: &[u8], start: usize, end: usize) -> Option<Self> {
+        let mut b = Bits::new(data, start, end);
+        let mut f = LabelFields(Vec::new());
+        f.read_base(data, &mut b)?;
+        f.read_list(data, &mut b, &TEXT)?;
+        let flag_from = b.pos;
+        let flag = b.bit()?;
+        flag.then_some(())?;
+        f.0.push(Field { name: "pf_flag", value: V::B(flag), raw: bit_string(data, flag_from, b.pos) });
+        let value = b.bit_long()?;
+        f.0.push(Field { name: "pf_value", value: V::Bl(value), raw: bit_string(data, flag_from + 1, b.pos) });
+        (b.pos == end).then_some(f)
+    }
+
     /// Reads a text iterator's class data (a curve or spiral iterator's
     /// with `curve`); `None` unless it ends exactly at `end`.
     pub(super) fn read_iterator(data: &[u8], start: usize, end: usize, curve: bool) -> Option<Self> {
