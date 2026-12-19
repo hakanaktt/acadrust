@@ -18,6 +18,7 @@ mod corridor;
 mod corridor_feature_lines;
 mod default_styles;
 mod depth_label_edit;
+mod elevation_ranges;
 mod engine;
 mod general_segment_labels;
 mod grading;
@@ -73,6 +74,7 @@ mod style_copy;
 mod support;
 mod surface_contour_label_group;
 mod surface_labels;
+mod surface_style;
 mod surface_style_edit;
 mod survey_figure;
 mod templates;
@@ -177,6 +179,11 @@ pub use surface_labels::{
     add_spot_elevation_label, add_surface_slope_label, remove_spot_elevation_label,
     remove_surface_slope_label, set_spot_elevation_label_position,
     set_surface_slope_label_position,
+};
+pub use elevation_ranges::{set_surface_elevation_ranges, MAX_ELEVATION_RANGES};
+pub use surface_style::{
+    set_surface_contour_intervals, set_surface_elevations_in_3d, set_surface_style,
+    set_surface_style_shown, surface_elevations_in_3d, surface_style,
 };
 pub use surface_style_edit::set_surface_watershed_label_style;
 pub use valignment_entity_labels::{
