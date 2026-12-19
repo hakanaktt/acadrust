@@ -126,6 +126,13 @@ fn is_paper_space(name: &str) -> bool {
     name.get(..12).is_some_and(|prefix| prefix.eq_ignore_ascii_case("*Paper_Space"))
 }
 
+/// ACAD's own arrowhead blocks, without the `_` their block names start with.
+const STANDARD_ARROWS: [&str; 20] = [
+    "ARCHTICK", "BOXBLANK", "BOXFILLED", "CLOSED", "CLOSEDBLANK", "CLOSEDFILLED", "DATUMBLANK",
+    "DATUMFILLED", "DOT", "DOTBLANK", "DOTSMALL", "INTEGRAL", "NONE", "OBLIQUE", "OPEN", "OPEN30",
+    "OPEN90", "ORIGIN", "ORIGIN2", "SMALL",
+];
+
 fn degrees(radians: f64) -> f64 {
     super::degrees(radians)
 }
@@ -604,6 +611,9 @@ impl<'a, W: DxfStreamWriter> R12Writer<'a, W> {
             w.write_string(0, "DIMSTYLE")?;
             w.write_string(2, "STANDARD")?;
             w.write_i16(70, 0)?;
+            for code in 5..=7 {
+                w.write_string(code, "")?;
+            }
         }
         for ds in records {
             let name = self
@@ -611,12 +621,36 @@ impl<'a, W: DxfStreamWriter> R12Writer<'a, W> {
                 .get(&ds.name)
                 .unwrap_or("STANDARD")
                 .to_string();
+            // DIMBLK, DIMBLK1, DIMBLK2: R12 names the arrowhead blocks, the standard ones
+            // without their `_`, and ACAD refuses a record that lacks any of the three
+            let arrows = [
+                (ds.dimblk, &ds.dimblk_name),
+                (ds.dimblk1, &ds.dimblk1_name),
+                (ds.dimblk2, &ds.dimblk2_name),
+            ]
+            .map(|(handle, stored)| {
+                let name = self
+                    .doc
+                    .block_records
+                    .iter()
+                    .find(|b| !handle.is_null() && b.handle == handle)
+                    .map_or(stored.as_str(), |b| b.name.as_str());
+                let name = self.blocks.get(name).unwrap_or(name);
+                match name.strip_prefix('_') {
+                    Some(bare) if STANDARD_ARROWS.iter().any(|a| a.eq_ignore_ascii_case(bare)) => bare,
+                    _ => name,
+                }
+                .to_string()
+            });
             let w = &mut *self.writer;
             w.write_string(0, "DIMSTYLE")?;
             w.write_string(2, &name)?;
             w.write_i16(70, 0)?;
             w.write_string(3, &ds.dimpost)?;
             w.write_string(4, &ds.dimapost)?;
+            for (code, arrow) in (5..).zip(&arrows) {
+                w.write_string(code, arrow)?;
+            }
             w.write_double(40, if ds.dimscale > 0.0 { ds.dimscale } else { 1.0 })?;
             w.write_double(41, ds.dimasz)?;
             w.write_double(42, ds.dimexo)?;
