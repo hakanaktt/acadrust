@@ -2334,6 +2334,15 @@ impl<'a> DwgObjectWriter<'a> {
 
     // â”€â”€ Viewport entity â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
+    /// The VX (VPENT_HDR) record of a viewport, or NULL.
+    fn vx_record_of(&self, viewport: Handle) -> Handle {
+        self.document
+            .vx_table
+            .iter()
+            .find(|record| record.viewport == viewport)
+            .map_or(Handle::NULL, |record| record.handle)
+    }
+
     fn write_viewport_entity(&mut self, e: &Viewport) {
         if self.version.r13_14_only() {
             let mut common = e.common.clone();
@@ -2350,13 +2359,7 @@ impl<'a> DwgObjectWriter<'a> {
             self.writer.write_3bit_double(e.center);
             self.writer.write_bit_double(e.width);
             self.writer.write_bit_double(e.height);
-            let header = self
-                .document
-                .vx_table
-                .iter()
-                .find(|record| record.viewport == e.common.handle)
-                .map(|record| record.handle)
-                .unwrap_or(Handle::NULL);
+            let header = self.vx_record_of(e.common.handle);
             self.writer
                 .write_handle(DwgReferenceType::HardPointer, header.value());
             self.register_object(e.common.handle);
@@ -2462,9 +2465,12 @@ impl<'a> DwgObjectWriter<'a> {
             e.clip_boundary_handle.value(),
         );
 
-        // R2000 (AC1015) only: VIEWPORT ENT HEADER
+        // R2000 (AC1015) only: VIEWPORT ENT HEADER, the VX record of this
+        // viewport; ACAD stops with "VPORT 31" when the record has no way back
         if self.version == crate::io::dwg::dwg_version::DwgVersion::AC15 {
-            self.writer.write_handle(DwgReferenceType::HardPointer, 0);
+            let header = self.vx_record_of(e.common.handle);
+            self.writer
+                .write_handle(DwgReferenceType::HardPointer, header.value());
         }
 
         // Named UCS and Base UCS handles (written for all versions)
