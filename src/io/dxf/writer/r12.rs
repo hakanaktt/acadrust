@@ -28,6 +28,7 @@ use super::{DxfStreamWriter, DxfStreamWriterExt};
 use crate::document::CadDocument;
 use crate::entities::explode::{nurbs_points, spline_points};
 use crate::entities::*;
+use crate::xdata::XDataValue;
 use crate::error::Result;
 use crate::types::{Color, Handle, Vector3};
 
@@ -803,11 +804,15 @@ impl<'a, W: DxfStreamWriter> R12Writer<'a, W> {
         let doc = self.doc;
         for (space, paper) in [("*Model_Space", false), ("*Paper_Space", true)] {
             if let Some(br) = doc.block_records.get(space) {
+                let mut viewports = 0;
                 for h in &br.entity_handles {
                     if let Some(e) = doc.get_entity(*h) {
-                        // R12 paper space has no VIEWPORT records of the R13 kind
-                        if paper && matches!(e, EntityType::Viewport(_)) {
-                            continue;
+                        if let EntityType::Viewport(v) = e {
+                            if paper {
+                                viewports += 1; // ACAD numbers a layout's viewports from 1
+                                self.write_viewport(v, viewports)?;
+                                continue;
+                            }
                         }
                         self.write_entity(e, paper, 0)?;
                     }
@@ -815,6 +820,40 @@ impl<'a, W: DxfStreamWriter> R12Writer<'a, W> {
             }
         }
         self.writer.write_section_end()?;
+        Ok(())
+    }
+
+    /// A paper space VIEWPORT, its view in the ACAD/MVIEW extended data.
+    fn write_viewport(&mut self, v: &Viewport, id: i16) -> Result<()> {
+        self.writer.write_entity_type("VIEWPORT")?;
+        self.common(&v.common, true)?;
+        self.writer.write_point3d(10, v.center)?;
+        self.writer.write_double(40, v.width)?;
+        self.writer.write_double(41, v.height)?;
+        self.writer
+            .write_i16(68, if v.is_on() { id } else { 0 })?;
+        self.writer.write_i16(69, id)?;
+        let record = crate::io::dwg::legacy_viewport::record_r12(v, self.doc);
+        self.writer.write_string(1001, &record.application_name)?;
+        for value in &record.values {
+            match value {
+                XDataValue::String(s) => self.writer.write_string(1000, s)?,
+                XDataValue::ControlString(s) => self.writer.write_string(1002, s)?,
+                XDataValue::LayerName(s) => {
+                    let layer = self.layer(s);
+                    self.writer.write_string(1003, &layer)?;
+                }
+                XDataValue::Point3D(p) => {
+                    self.writer.write_double(1010, p.x)?;
+                    self.writer.write_double(1020, p.y)?;
+                    self.writer.write_double(1030, p.z)?;
+                }
+                XDataValue::Real(r) => self.writer.write_double(1040, *r)?,
+                XDataValue::Integer16(i) => self.writer.write_i16(1070, *i)?,
+                XDataValue::Integer32(i) => self.writer.write_i32(1071, *i)?,
+                _ => {} // the MVIEW record holds no other kind
+            }
+        }
         Ok(())
     }
 

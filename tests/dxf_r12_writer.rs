@@ -318,3 +318,39 @@ fn r12_dimstyle_names_its_arrow_blocks() {
         .collect();
     assert_eq!(record, [(5, "ARCHTICK"), (6, ""), (7, "")]);
 }
+
+/// ACAD keeps a layout's viewports in R12: a VIEWPORT in paper space with its
+/// view in the ACAD/MVIEW extended data, numbered from 1.
+#[test]
+fn r12_keeps_paper_space_viewports() {
+    let mut doc = CadDocument::new();
+    let mut viewport = Viewport::new();
+    viewport.center = Vector3::new(5.0, 4.0, 0.0);
+    viewport.width = 8.0;
+    viewport.height = 6.0;
+    doc.add_entity_to_layout(EntityType::Viewport(Box::new(viewport)), "Layout1")
+        .unwrap();
+
+    let text = write_r12(&doc);
+    let p = pairs(&text);
+    let start = p
+        .iter()
+        .position(|x| x == &(0, "VIEWPORT".to_string()))
+        .expect("VIEWPORT");
+    let record: Vec<&(i32, String)> = p[start + 1..].iter().take_while(|x| x.0 != 0).collect();
+    let has = |code, value: &str| record.iter().any(|x| x.0 == code && x.1 == value);
+    assert!(has(67, "1") && has(69, "1") && has(1001, "ACAD") && has(1000, "MVIEW"));
+
+    let back = DxfReader::from_reader(Cursor::new(text.into_bytes()))
+        .unwrap()
+        .read()
+        .unwrap();
+    let read = back
+        .entities()
+        .find_map(|e| match e {
+            EntityType::Viewport(v) => Some((v.width, v.height, v.center)),
+            _ => None,
+        })
+        .expect("the viewport reads back");
+    assert_eq!(read, (8.0, 6.0, Vector3::new(5.0, 4.0, 0.0)));
+}
