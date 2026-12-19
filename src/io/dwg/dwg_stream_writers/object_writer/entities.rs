@@ -6045,6 +6045,34 @@ impl<'a> DwgObjectWriter<'a> {
 
 #[cfg(test)]
 mod tests {
+    /// An R2000 VIEWPORT names its VX (VPENT_HDR) record; with a null handle
+    /// there ACAD stops with "INTERNAL ERROR: VPORT 31".
+    #[test]
+    fn r2000_viewport_names_its_vx_record() {
+        use crate::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader;
+        let mut doc = CadDocument::with_version(DxfVersion::AC1015);
+        let mut viewport = Viewport::new();
+        viewport.common.handle = Handle::new(0x7000);
+        let mut record = crate::tables::VxTableRecord::new("1");
+        record.handle = Handle::new(0x7001);
+        record.viewport = viewport.common.handle;
+        doc.vx_table.add_allow_duplicate(record);
+
+        let mut writer = DwgObjectWriter::new(&doc).unwrap();
+        writer.write_viewport_entity(&viewport);
+        let offset = writer.handle_map[0].1 as usize;
+        let reader = DwgObjectReader::new(
+            writer.output.clone(),
+            DxfVersion::AC1015,
+            Default::default(),
+        )
+        .unwrap();
+        let (type_code, mut record) = reader.read_record_at(offset).unwrap();
+        reader.read_common_entity_data(&mut record, type_code);
+        let _clip_boundary = record.read_handle();
+        assert_eq!(record.read_handle(), 0x7001);
+    }
+
     use super::*;
     use crate::document::CadDocument;
     use crate::types::DxfVersion;
