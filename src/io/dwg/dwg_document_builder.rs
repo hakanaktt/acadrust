@@ -9306,7 +9306,6 @@ mod vertex_chain_tests {
 #[cfg(test)]
 mod pending_vertex_order_tests {
     use super::{entities, order_pending_vertices, PendingVertex};
-    use crate::entities::EntityCommon;
     use crate::types::{Handle, Vector3};
     use foldhash::{HashMap, HashMapExt};
 

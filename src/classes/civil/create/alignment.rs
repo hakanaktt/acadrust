@@ -3244,6 +3244,7 @@ pub fn add_design_speeds(doc: &mut CadDocument, alignment: Handle, speeds: &[(f6
 /// record head. The alignment must be one this crate writes — an
 /// application-written record qualifies when the writer re-encodes it
 /// bit for bit, which the update checks before it writes.
+#[cfg_attr(not(test), expect(dead_code, reason = "not exported from `civil::create` yet; its tests call it"))]
 pub fn add_alignment_design_speed_row(doc: &mut CadDocument, alignment: Handle, station: f64, speed: f64) -> Result<(), DxfError> {
     add_design_speeds(doc, alignment, &[(station, speed)])
 }
@@ -3255,6 +3256,7 @@ pub fn add_alignment_design_speed_row(doc: &mut CadDocument, alignment: Handle, 
 /// behaviour, 2026-12-07) — with an anchor at its raw station. Refused
 /// at an alignment's end or twice at one raw station. The alignment must
 /// be one this crate writes.
+#[cfg_attr(not(test), expect(dead_code, reason = "not exported from `civil::create` yet; its tests call it"))]
 pub fn add_alignment_station_equation(doc: &mut CadDocument, alignment: Handle, raw: f64, ahead: f64, increasing: bool) -> Result<(), DxfError> {
     add_station_equations(doc, alignment, &[(raw, ahead, increasing)])
 }

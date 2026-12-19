@@ -511,6 +511,7 @@ pub fn add_pipe_of_size(doc: &mut CadDocument, network: Handle, size: &str, star
     let (suffix, (bits, hex), template_strings) = match sized.template {
         Some(i) => {
             let t = &SIZE_TEMPLATES[i];
+            debug_assert_eq!(t.family, sized.family, "a size starts from a template of its own family");
             (t.key_suffix, t.definition, t.definition_strings)
         }
         None => (&family.key[64..], family.definition, family.definition_strings),
