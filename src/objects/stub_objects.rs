@@ -953,6 +953,11 @@ impl Default for GeoData {
 /// the `ACAD_FILTER` sub-dictionary. The boundary points are 2D coordinates in
 /// the clip boundary's local coordinate system; two transforms relate that
 /// system to the block reference and to the world.
+///
+/// The filter's persistent reactors and its extension dictionary are kept by
+/// the document
+/// ([`object_reactors`](crate::CadDocument::object_reactors),
+/// [`extension_dictionary_handle`](crate::CadDocument::extension_dictionary_handle)).
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SpatialFilter {

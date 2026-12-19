@@ -8,10 +8,10 @@
 use std::io::Cursor;
 
 use acadrust::entities::{EntityType, Insert, Line};
-use acadrust::objects::{Dictionary, ObjectType, SpatialFilter};
+use acadrust::objects::{Dictionary, ObjectType, SpatialFilter, XRecordEntry};
 use acadrust::tables::{BlockRecord, TableEntry};
 use acadrust::types::{DxfVersion, Vector2, Vector3};
-use acadrust::{CadDocument, DxfReader, DxfWriter, Handle};
+use acadrust::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfWriter, Handle};
 
 const VERSIONS: [DxfVersion; 3] = [DxfVersion::AC1015, DxfVersion::AC1021, DxfVersion::AC1032];
 
@@ -207,5 +207,90 @@ fn the_dxf_reader_keeps_the_reactors_of_the_filter() {
             [insert, listed_in],
             "{version:?}: the reactors read from the group"
         );
+    }
+}
+fn through_dwg(doc: &CadDocument) -> CadDocument {
+    let bytes = DwgWriter::write_to_vec(doc).expect("dwg write");
+    DwgReader::from_stream(Cursor::new(bytes))
+        .read()
+        .expect("dwg read")
+}
+
+/// A way through a file and back.
+type Reader = fn(&CadDocument) -> CadDocument;
+
+const READERS: [(&str, Reader); 2] = [("DXF", through_dxf), ("DWG", through_dwg)];
+
+#[test]
+fn the_filter_keeps_its_reactors_through_dwg() {
+    // DWG kept them before DXF did, in the same place.
+    for version in VERSIONS {
+        let (doc, _) = clipped(version, rectangle);
+        let read = through_dwg(&doc);
+        let filter = filter_of(&read);
+        assert_eq!(
+            read.object_reactors(filter.handle),
+            [filter.owner],
+            "{version:?}: the reactors of the filter after DWG"
+        );
+    }
+}
+
+#[test]
+fn the_extension_dictionary_of_the_filter_is_kept_beside_its_reactors() {
+    // A record in the filter's own extension dictionary, as an inverted
+    // clip keeps one.
+    for version in VERSIONS {
+        let (mut doc, _) = clipped(version, rectangle);
+        let filter = filter_of(&doc).handle;
+        let listed_in = filter_of(&doc).owner;
+        doc.ensure_xrecord(filter, "ACAD_XREC_ROUNDTRIP");
+        doc.xrecord_mut(filter, "ACAD_XREC_ROUNDTRIP")
+            .expect("the record")
+            .entries
+            .push(XRecordEntry::string(102, "ACAD_INVERTEDCLIP_ROUNDTRIP"));
+        let extension = doc
+            .extension_dictionary_handle(filter)
+            .expect("the extension dictionary");
+        // DXF: the reactors, then the extension dictionary, then the owner.
+        assert_eq!(
+            filter_head(&dxf_text(&doc)),
+            [
+                (102, "{ACAD_REACTORS".to_string()),
+                (330, hex(listed_in)),
+                (102, "}".to_string()),
+                (102, "{ACAD_XDICTIONARY".to_string()),
+                (360, hex(extension)),
+                (102, "}".to_string()),
+                (330, hex(listed_in)),
+            ],
+            "{version:?}"
+        );
+        for (name, read) in READERS {
+            let read = read(&doc);
+            let filter = filter_of(&read);
+            let label = format!("{name} {version:?}");
+            assert_eq!(filter.owner, listed_in, "{label}: owner");
+            assert_eq!(
+                read.object_reactors(filter.handle),
+                [listed_in],
+                "{label}: reactors"
+            );
+            let extension = read
+                .extension_dictionary_handle(filter.handle)
+                .unwrap_or_else(|| panic!("{label}: no extension dictionary"));
+            let Some(ObjectType::Dictionary(extension)) = read.objects.get(&extension) else {
+                panic!("{label}: the extension dictionary");
+            };
+            assert_eq!(extension.owner, filter.handle, "{label}");
+            let record = read
+                .xrecord(filter.handle, "ACAD_XREC_ROUNDTRIP")
+                .unwrap_or_else(|| panic!("{label}: the record is lost"));
+            assert_eq!(
+                record.entries,
+                [XRecordEntry::string(102, "ACAD_INVERTEDCLIP_ROUNDTRIP")],
+                "{label}"
+            );
+        }
     }
 }
