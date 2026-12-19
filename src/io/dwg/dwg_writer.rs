@@ -69,6 +69,7 @@ impl DwgWriter {
             return Ok(());
         }
         let mut prepared = crate::io::loft_parameters::prepared(document);
+        prepare_multiline_attributes(&mut prepared);
         prepare_surface_classes(&mut prepared);
         prepare_map_image_class(&mut prepared);
         prepare_unique_seqends(&mut prepared);
@@ -170,6 +171,7 @@ impl DwgWriter {
         validate_unknown_records(document)?;
         validate_version(document.version)?;
         let mut prepared = crate::io::loft_parameters::prepared(document);
+        prepare_multiline_attributes(&mut prepared);
         prepare_surface_classes(&mut prepared);
         prepare_map_image_class(&mut prepared);
         prepare_unique_seqends(&mut prepared);
@@ -943,6 +945,17 @@ fn prepare_map_image_class(document: &mut std::borrow::Cow<'_, CadDocument>) {
     if let Some(class) = classes.get_mut_by_name("GEOMAPIMAGE") {
         class.is_an_entity = false;
         class.item_class_id = 499;
+    }
+}
+
+/// Before R2018 a multiline attribute is stored the way AutoCAD down-saves
+/// it: one attribute per line plus an `ACAD_MLATT` record. The reader merges
+/// those back (#1525), so the writer must split them again.
+fn prepare_multiline_attributes(document: &mut std::borrow::Cow<'_, CadDocument>) {
+    if document.version < DxfVersion::AC1032
+        && crate::io::dxf::multiline_attributes::has_multiline_attributes(document)
+    {
+        crate::io::dxf::multiline_attributes::split(document.to_mut());
     }
 }
 

@@ -20,7 +20,7 @@
 //! Auxiliary points and links take part in the run but are not part of
 //! the geometry. A positioning other than these two is refused.
 
-use super::expr::{self, fail, Scope, Value};
+use super::expr::{fail, Scope, Value};
 use super::*;
 use std::collections::HashMap;
 
