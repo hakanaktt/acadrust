@@ -848,6 +848,8 @@ pub struct HeaderVariables {
     // ==================== Misc ====================
     /// MEASUREMENT - Drawing units (0=English, 1=Metric)
     pub measurement: i16,
+    /// The template description, asked when a drawing is saved as a DWT (DWG only)
+    pub template_description: String,
     /// PROXYGRAPHICS - Show proxy graphics
     pub proxy_graphics: i16,
     /// TREEDEPTH - Tree depth for spatial index
@@ -1224,6 +1226,7 @@ impl Default for HeaderVariables {
 
             // Misc
             measurement: 0,
+            template_description: String::new(),
             proxy_graphics: 1,
             tree_depth: 3020,
             multiline_style: String::from("Standard"),

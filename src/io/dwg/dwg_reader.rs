@@ -63,7 +63,12 @@ fn report_read_error(
     push_read_diagnostic(diagnostics, diagnostic);
 }
 
-fn parse_template(data: &[u8], version: crate::types::DxfVersion) -> Result<i16, DxfError> {
+/// The description and MEASUREMENT of a Template section.
+fn parse_template(
+    data: &[u8],
+    version: crate::types::DxfVersion,
+    encoding: crate::io::dxf::code_page::LegacyEncoding,
+) -> Result<(String, i16), DxfError> {
     let length_bytes = data
         .get(..2)
         .ok_or_else(|| DxfError::InvalidFormat("Truncated Template length".into()))?;
@@ -94,7 +99,17 @@ fn parse_template(data: &[u8], version: crate::types::DxfVersion) -> Result<i16,
             "Invalid MEASUREMENT value: {measurement}"
         )));
     }
-    Ok(measurement)
+    let bytes = &data[2..measurement_offset];
+    let description = if character_width == 2 {
+        let units: Vec<u16> = bytes
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        encoding.decode(bytes).0.into_owned()
+    };
+    Ok((description.trim_end_matches('\0').to_string(), measurement))
 }
 
 #[cfg(test)]
@@ -104,18 +119,20 @@ mod template_tests {
 
     #[test]
     fn parses_nonempty_description_and_rejects_malformed_payloads() {
+        let parse =
+            |data: &[u8], version| parse_template(data, version, encoding_rs::WINDOWS_1252.into());
         assert_eq!(
-            parse_template(&[3, 0, b'a', b'b', b'c', 1, 0], DxfVersion::AC1018).unwrap(),
-            1
+            parse(&[3, 0, b'a', b'b', b'c', 1, 0], DxfVersion::AC1018).unwrap(),
+            ("abc".to_string(), 1)
         );
         assert_eq!(
-            parse_template(&[1, 0, 0, 0, 1, 0], DxfVersion::AC1032).unwrap(),
-            1
+            parse(&[1, 0, b'a', 0, 1, 0], DxfVersion::AC1032).unwrap(),
+            ("a".to_string(), 1)
         );
-        parse_template(&[], DxfVersion::AC1032).unwrap_err();
-        parse_template(&[0xFF, 0xFF, 0, 0], DxfVersion::AC1032).unwrap_err();
-        parse_template(&[3, 0, b'a', b'b', b'c'], DxfVersion::AC1018).unwrap_err();
-        parse_template(&[0, 0, 2, 0], DxfVersion::AC1032).unwrap_err();
+        parse(&[], DxfVersion::AC1032).unwrap_err();
+        parse(&[0xFF, 0xFF, 0, 0], DxfVersion::AC1032).unwrap_err();
+        parse(&[3, 0, b'a', b'b', b'c'], DxfVersion::AC1018).unwrap_err();
+        parse(&[0, 0, 2, 0], DxfVersion::AC1032).unwrap_err();
     }
 }
 
@@ -1591,8 +1608,12 @@ impl<R: Read + Seek> DwgReader<R> {
         // MEASUREMENT is stored in the optional Template section, independently
         // of insertion units. Older files may omit the section entirely.
         if let Ok(template_buf) = self.get_section_buffer("AcDb:Template", &info) {
-            match parse_template(&template_buf, dxf_version) {
-                Ok(measurement) => document.header.measurement = measurement,
+            let encoding = crate::io::dxf::code_page::encoding_from_dwg_code_page(info.code_page);
+            match parse_template(&template_buf, dxf_version, encoding) {
+                Ok((description, measurement)) => {
+                    document.header.template_description = description;
+                    document.header.measurement = measurement;
+                }
                 Err(error) if failsafe => report_read_error(
                     &mut self.notifications,
                     &mut diagnostics,

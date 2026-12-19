@@ -303,6 +303,7 @@ pub(super) fn visit(d: &CadDocument, u: &mut HandleUsage) -> Result<()> {
         hyperlink_base: _,
         stylesheet: _,
         measurement: _,
+        template_description: _,
         proxy_graphics: _,
         tree_depth: _,
         multiline_style: _,
