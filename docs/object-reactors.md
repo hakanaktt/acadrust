@@ -13,8 +13,11 @@ Every record type carries reactors as a `Vec<Handle>` field in its typed struct
 fields directly.
 
 Non-entity objects read while a document is open are also held in a document
-side map so a record with no typed field keeps its reactors through a save. Two
-methods read and update it:
+side map so a record with no typed field keeps its reactors through a save. A
+SPATIAL_FILTER (the XCLIP boundary of a block reference) is such a record: both
+readers put the reactors of its `{ACAD_REACTORS` group there and both writers
+write them from there, and its extension dictionary is found with
+`extension_dictionary_handle`. Two methods read and update the map:
 
 ```rust
 use acadrust::CadDocument;

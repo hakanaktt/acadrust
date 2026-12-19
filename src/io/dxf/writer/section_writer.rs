@@ -10063,6 +10063,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     fn write_spatial_filter(&mut self, obj: &SpatialFilter, document: &CadDocument) -> Result<()> {
         self.writer.write_string(0, "SPATIAL_FILTER")?;
         self.writer.write_handle(5, obj.handle)?;
+        self.write_reactor_group(document.object_reactors(obj.handle).to_vec())?;
         // An inverted clip keeps its drawn boundary in the filter's extension
         // dictionary; without the link that dictionary is left unreferenced.
         self.write_table_entry_xdictionary(obj.handle, document)?;
