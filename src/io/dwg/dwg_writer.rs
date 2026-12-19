@@ -449,6 +449,10 @@ fn validate_unknown_records(document: &CadDocument) -> Result<()> {
         }
     }
     for (_, object) in objects_in_handle_order(document) {
+        // left out by the writer, so whatever its bytes are cannot matter
+        if document.is_unwritten_object(object) {
+            continue;
+        }
         if let crate::objects::ObjectType::Arch(object) = object {
             if object.raw_dwg_data.is_none()
                 || object
