@@ -634,3 +634,26 @@ pub fn set_station_elevation_label(
     }, Body { refs: new_refs, strings })?;
     Ok(())
 }
+
+/// Removes an existing station elevation label (`label`) from the
+/// drawing — the application's `Erase()` on such a label. The capture
+/// (the stages6b lane's stage pair `LN_pv24b_1` → `LN_pv24b_erase_1`,
+/// 2026-12-17) shows what that leaves in the file: the label's record
+/// disappears and no other record changes — the application's save
+/// toggles fourteen other AECC records at one bit each (the create
+/// stage's own churn set again), and nothing names the label back (its
+/// reference slots name the profile view, the label style and the
+/// marker style, itself), so no repair is written and no derived
+/// record is removed.
+///
+/// The record is qualified first (all-or-nothing, as [`qualify`]), so
+/// a refusal leaves the drawing untouched.
+///
+/// Refused, by name: the qualification refusals.
+pub fn remove_station_elevation_label(doc: &mut CadDocument, label: Handle) -> Result<(), DxfError> {
+    qualify(doc, label)?;
+    if doc.remove_entity(label).is_none() {
+        return Err(invalid("the station elevation label was not found"));
+    }
+    Ok(())
+}
