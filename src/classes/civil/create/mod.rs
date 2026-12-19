@@ -308,7 +308,7 @@ pub use site::{
 pub use site::{site_geometry, SiteGeometry};
 pub use station_elevation_labels::{
     add_profile_view_depth_label, add_station_elevation_label, remove_profile_view_depth_label,
-    set_profile_view_depth_label,
+    set_profile_view_depth_label, set_station_elevation_label,
 };
 pub use stormwater::{
     add_channel, add_pond, add_underground_storage, set_pond_style, stormwater_component_versions,
