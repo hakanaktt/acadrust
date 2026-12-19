@@ -263,6 +263,39 @@ pub(crate) fn tessellate_with_tolerance(
     tess
 }
 
+/// The loops of every face of `document` as closed polylines (the last
+/// point is not the first again), in the body's placed coordinates, curved
+/// edges as chords. A planar region has one face per island: its largest
+/// loop is the island's outline, the others are its holes.
+pub(crate) fn face_outlines(document: &SatDocument) -> Vec<Vec<Vec<Vector3>>> {
+    let place = Placement::from_document(document);
+    let tolerance = model_tolerance(document, &place);
+    let mut edges = HashMap::<usize, Vec<Vector3>>::new();
+    for record in &document.records {
+        let Some(edge) = crate::entities::acis::SatEdge::from_record(record) else {
+            continue;
+        };
+        let sampled: Vec<Vector3> = sample_edge(document, &edge, tolerance)
+            .into_iter()
+            .map(|point| place.point(point))
+            .collect();
+        edges.insert(record.index as usize, sampled);
+    }
+    document
+        .records
+        .iter()
+        .filter_map(SatFace::from_record)
+        .map(|face| {
+            face_loops(document, &face)
+                .into_iter()
+                .map(|pointer| loop_polyline(document, pointer, &edges))
+                .filter(|points| points.len() >= 3)
+                .collect::<Vec<_>>()
+        })
+        .filter(|loops| !loops.is_empty())
+        .collect()
+}
+
 /// Keep raster winding consistent with the oriented surface normals. ACIS
 /// loops may be listed in either direction, and a mixed winding makes a
 /// double-sided conceptual pass shade alternating triangles as if they were

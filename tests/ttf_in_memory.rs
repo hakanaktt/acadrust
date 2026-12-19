@@ -21,7 +21,7 @@ fn doc_with_arial_text() -> CadDocument {
 #[test]
 fn ttf_bytes_in_font_files_produce_a_named_glyph_run() {
     let options = CompileOptions {
-        font_files: vec![("Arial.TTF".to_string(), FONT.to_vec())],
+        font_files: vec![("Arial.TTF".to_string(), FONT.into())],
         ..CompileOptions::default()
     };
     let scene = compile(&doc_with_arial_text(), &options);
@@ -45,7 +45,7 @@ fn a_font_found_nowhere_falls_back_to_strokes_and_is_reported() {
 #[test]
 fn glyph_run_strokes_draw_the_run_around_its_anchor() {
     let options = CompileOptions {
-        font_files: vec![("arial.ttf".to_string(), FONT.to_vec())],
+        font_files: vec![("arial.ttf".to_string(), FONT.into())],
         ..CompileOptions::default()
     };
     let scene = compile(&doc_with_arial_text(), &options);

@@ -44,16 +44,18 @@ pub fn parse_plain_text(input: &str) -> MTextDocument {
     parser.document
 }
 
-/// Which line a `%%u` or `%%o` toggle draws.
+/// Which line a `%%u`, `%%o` or `%%k` toggle draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextLineKind {
     /// `%%u`: a line under the text.
     Underline,
     /// `%%o`: a line over the text.
     Overline,
+    /// `%%k`: a line through the text.
+    Strikethrough,
 }
 
-/// A run of a [`SingleLineText`] that `%%u` or `%%o` draws a line along.
+/// A run of a [`SingleLineText`] that `%%u`, `%%o` or `%%k` draws a line along.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextLine {
     pub kind: TextLineKind,
@@ -71,8 +73,8 @@ pub struct SingleLineText {
 /// Decode the `%%` control codes of a TEXT or ATTRIB value.
 ///
 /// Unlike [`parse_plain_text`], `\P` stays literal: a TEXT entity is one line,
-/// and AutoCAD draws its backslashes as typed. A `%%u` or `%%o` left open runs
-/// to the end of the string.
+/// and AutoCAD draws its backslashes as typed. A `%%u`, `%%o` or `%%k` left
+/// open runs to the end of the string.
 pub fn decode_single_line(input: &str) -> SingleLineText {
     let chars: Vec<char> = input.chars().collect();
     let mut text = String::new();
@@ -80,6 +82,7 @@ pub fn decode_single_line(input: &str) -> SingleLineText {
     let mut count = 0;
     let mut underline = None;
     let mut overline = None;
+    let mut strike = None;
     let mut pos = 0;
     while pos < chars.len() {
         let found = percent_code(&chars, pos);
@@ -105,10 +108,14 @@ pub fn decode_single_line(input: &str) -> SingleLineText {
             PercentCode::Overline => {
                 toggle_line(&mut overline, TextLineKind::Overline, count, &mut lines);
             }
+            PercentCode::Strike => {
+                toggle_line(&mut strike, TextLineKind::Strikethrough, count, &mut lines);
+            }
         }
     }
     close_line(&mut underline, TextLineKind::Underline, count, &mut lines);
     close_line(&mut overline, TextLineKind::Overline, count, &mut lines);
+    close_line(&mut strike, TextLineKind::Strikethrough, count, &mut lines);
     SingleLineText { text, lines }
 }
 
@@ -137,6 +144,7 @@ enum PercentCode {
     Char(char),
     Underline,
     Overline,
+    Strike,
     /// Not a code: the `%%` stays as text.
     Unknown,
 }
@@ -157,6 +165,7 @@ fn percent_code(chars: &[char], pos: usize) -> Option<(PercentCode, usize)> {
     match code.to_ascii_lowercase() {
         'u' => return Some((PercentCode::Underline, 3)),
         'o' => return Some((PercentCode::Overline, 3)),
+        'k' => return Some((PercentCode::Strike, 3)),
         _ => {}
     }
     if let Some(special) = SpecialChar::from_char(code) {
@@ -251,23 +260,24 @@ impl MTextParser {
             return;
         }
         // TEXT entities: backslash is literal (no MTEXT `\` codes); only `%%`
-        // control codes apply. `%%u`/`%%o` toggle underline/overline (each toggle
-        // starts a new span), `%%d`/`%%p`/`%%c`, `%%%` and `%%%%` resolve to symbols,
+        // control codes apply. `%%u`/`%%o`/`%%k` toggle underline/overline/strike-through
+        // (each toggle starts a new span), `%%d`/`%%p`/`%%c`, `%%%` and `%%%%` resolve to symbols,
         // `%%nnn` is a decimal character code, and `\P`/`\p` break paragraphs.
         // Underscoring/overscoring turn off automatically at the string end.
-        let stroke_properties = |u: bool, o: bool| {
+        let stroke_properties = |u: bool, o: bool, k: bool| {
             let mut props = SpanProperties::default();
             props.set_underline(u);
             props.set_overline(o);
+            props.set_strikethrough(k);
             props
         };
-        let flush = |para: &mut MTextParagraph, text: &mut String, u: bool, o: bool| {
+        let flush = |para: &mut MTextParagraph, text: &mut String, u: bool, o: bool, k: bool| {
             if text.is_empty() {
                 return;
             }
             para.push_span(MTextSpan::new(
                 std::mem::take(text),
-                stroke_properties(u, o),
+                stroke_properties(u, o, k),
             ));
         };
 
@@ -276,6 +286,7 @@ impl MTextParser {
         let mut text = String::new();
         let mut underline = false;
         let mut overline = false;
+        let mut strike = false;
 
         while self.pos < n {
             let ch = self.chars[self.pos];
@@ -285,12 +296,16 @@ impl MTextParser {
                 match code {
                     PercentCode::Char(symbol) => text.push(symbol),
                     PercentCode::Underline => {
-                        flush(&mut para, &mut text, underline, overline);
+                        flush(&mut para, &mut text, underline, overline, strike);
                         underline = !underline;
                     }
                     PercentCode::Overline => {
-                        flush(&mut para, &mut text, underline, overline);
+                        flush(&mut para, &mut text, underline, overline, strike);
                         overline = !overline;
+                    }
+                    PercentCode::Strike => {
+                        flush(&mut para, &mut text, underline, overline, strike);
+                        strike = !strike;
                     }
                     PercentCode::Unknown => text.push_str("%%"),
                 }
@@ -301,10 +316,10 @@ impl MTextParser {
                 && self.pos + 1 < n
                 && (self.chars[self.pos + 1] == 'P' || self.chars[self.pos + 1] == 'p')
             {
-                flush(&mut para, &mut text, underline, overline);
-                // `%%u`/`%%o` carry across the break; at the string end they
+                flush(&mut para, &mut text, underline, overline, strike);
+                // `%%u`/`%%o`/`%%k` carry across the break; at the string end they
                 // turn off, so the last paragraph keeps the default.
-                para.end_properties = stroke_properties(underline, overline);
+                para.end_properties = stroke_properties(underline, overline, strike);
                 self.document.push_paragraph(std::mem::take(&mut para));
                 self.pos += 2;
                 continue;
@@ -314,7 +329,7 @@ impl MTextParser {
             self.pos += 1;
         }
 
-        flush(&mut para, &mut text, underline, overline);
+        flush(&mut para, &mut text, underline, overline, strike);
         self.document.push_paragraph(para);
     }
 
@@ -359,7 +374,7 @@ impl MTextParser {
                     self.pos += 1;
                 }
                 '%' => {
-                    self.handle_special_char();
+                    self.handle_special_char(merge_spans);
                 }
                 '^' => {
                     // Caret-encoded controls: `^I` tab, `^J` line break,
@@ -416,49 +431,37 @@ impl MTextParser {
         }
     }
 
-    /// Handle `%%` special character codes.
-    fn handle_special_char(&mut self) {
-        if self.pos + 1 < self.chars.len() && self.chars[self.pos + 1] == '%' {
-            self.pos += 2; // skip "%%"
-
-            if self.pos < self.chars.len() {
-                // %%%% → literal %
-                if self.chars[self.pos] == '%'
-                    && self.pos + 1 < self.chars.len()
-                    && self.chars[self.pos + 1] == '%'
-                {
-                    self.pos += 2;
-                    self.text_buf.push('%');
-                    return;
-                }
-
-                let code_char = self.chars[self.pos];
-
-                if let Some(special) = SpecialChar::from_char(code_char) {
-                    self.pos += 1;
-                    match special {
-                        SpecialChar::Percent => {
-                            self.text_buf.push('%');
-                        }
-                        SpecialChar::Degree | SpecialChar::PlusMinus | SpecialChar::Diameter => {
-                            self.text_buf.push(special.to_char());
-                        }
-                    }
-                } else {
-                    // Unknown %% code — emit literally and advance past the code char
-                    self.text_buf.push('%');
-                    self.text_buf.push('%');
-                    self.text_buf.push(code_char);
-                    self.pos += 1;
-                }
-            } else {
-                // A trailing `%%` has no code yet (an editor mid-typing): keep it.
-                self.text_buf.push_str("%%");
-            }
-        } else {
+    /// Handle `%%` special character codes: the symbols, `%%nnn`, and the
+    /// underline, overline and strike-through toggles of single-line text,
+    /// which dimension text and old MTEXT still carry.
+    fn handle_special_char(&mut self, merge_spans: bool) {
+        let Some((code, len)) = percent_code(&self.chars, self.pos) else {
             // Not a %% code, just a regular '%' character
             self.text_buf.push('%');
             self.pos += 1;
+            return;
+        };
+        self.pos += len;
+        match code {
+            PercentCode::Char(ch) => self.text_buf.push(ch),
+            // Unknown, or a trailing `%%` with no code yet (an editor
+            // mid-typing): kept, the character after it follows as text.
+            PercentCode::Unknown => self.text_buf.push_str("%%"),
+            PercentCode::Underline => {
+                self.flush_current_span(merge_spans);
+                let on = !self.current_props().underline();
+                self.current_props_mut().set_underline(on);
+            }
+            PercentCode::Overline => {
+                self.flush_current_span(merge_spans);
+                let on = !self.current_props().overline();
+                self.current_props_mut().set_overline(on);
+            }
+            PercentCode::Strike => {
+                self.flush_current_span(merge_spans);
+                let on = !self.current_props().strikethrough();
+                self.current_props_mut().set_strikethrough(on);
+            }
         }
     }
 
@@ -1679,6 +1682,49 @@ mod tests {
                 chars: 0..5,
             }]
         );
+    }
+
+    #[test]
+    fn test_single_line_strike_through_toggle() {
+        let decoded = decode_single_line("A%%kBC%%KD%%kE");
+        assert_eq!(decoded.text, "ABCDE");
+        assert_eq!(
+            decoded.lines,
+            [
+                TextLine {
+                    kind: TextLineKind::Strikethrough,
+                    chars: 1..3,
+                },
+                TextLine {
+                    kind: TextLineKind::Strikethrough,
+                    chars: 4..5,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn test_plain_text_strike_through_toggle() {
+        let doc = parse_plain_text("A%%kB%%kC");
+        let spans = &doc.paragraphs[0].spans;
+        assert_eq!(spans.len(), 3);
+        assert!(!spans[0].properties.strikethrough());
+        assert!(spans[1].properties.strikethrough());
+        assert!(!spans[2].properties.strikethrough());
+    }
+
+    #[test]
+    fn test_mtext_percent_toggles_and_character_codes() {
+        // Dimension text keeps the codes of single-line text.
+        let doc = parse_mtext("A%%uB%%u%%176", false);
+        let spans = &doc.paragraphs[0].spans;
+        assert_eq!(doc.to_plain_text(), "AB°");
+        assert!(!spans[0].properties.underline());
+        assert!(spans[1].properties.underline());
+        assert!(!spans[2].properties.underline());
+        let first = |value: &str| parse_mtext(value, false).paragraphs[0].spans[0].clone();
+        assert!(first("%%kA").properties.strikethrough());
+        assert!(first("%%oA").properties.overline());
     }
 
     #[test]
