@@ -84,7 +84,7 @@ pub use survey::{SurveyFigure, SurveyFigureGeometry, SvFigureCurveCache};
 pub use view_frames::{MatchLine, MatchLineGeometry, SectionSheetFrame, SheetGeometry, ViewFrame, ViewFrameGeometry};
 pub use topology::{ContainerFrame, FeatureStyleRoot, LotLineAttachment, Topology, TopologyVertex};
 pub use grid::{grid_file_member, ElevationLimits, GridColumn, GridSurface, FILE_NODES};
-pub use tin::{TinBoundaryType, TinBreaklineType, TinCrossingElevation, TinDefinition, TinLines, TinOperation, TinSurface, TinTriangle, TinVertex};
+pub use tin::{TinBoundaryType, TinBreaklineType, TinCrossingElevation, TinDefinition, TinElevationRange, TinLines, TinOperation, TinSurface, TinTriangle, TinVertex};
 
 use super::arch::{ArchEntityData, ArchObject};
 pub(crate) use network::connector_count as network_connector_count;
@@ -612,7 +612,7 @@ impl ArchEntityData {
             tin::definitions(data, start, end)
         };
         let texts = match found {
-            Some(d) => d.list.iter().map(TinDefinition::text_count).sum::<usize>() + 2 * d.ranges,
+            Some(d) => d.list.iter().map(TinDefinition::text_count).sum::<usize>() + 2 * d.ranges.len(),
             None => match tin::definitions_count(data, start, end) {
                 None => 0,
                 Some(_) => return None,
@@ -669,7 +669,7 @@ impl ArchEntityData {
         };
         let strings = self.decode().strings;
         let refs = self.typed_handles();
-        let need = found.list.iter().map(TinDefinition::text_count).sum::<usize>() + 2 * found.ranges;
+        let need = found.list.iter().map(TinDefinition::text_count).sum::<usize>() + 2 * found.ranges.len();
         let mut text = if strings.len() == 3 + need + 3 {
             3
         } else if strings.len() == 2 + need + 3 || need == 0 {
@@ -687,7 +687,19 @@ impl ArchEntityData {
             d.sources = refs.get(source..source + n)?.iter().map(|r| r.0).collect();
             source += n;
         }
-        Some((found.form, found.ranges, found.auto_rebuild, list))
+        Some((found.form, found.ranges.len(), found.auto_rebuild, list))
+    }
+
+    /// The elevation analysis ranges of a TIN or grid surface, in the
+    /// order the surface keeps them; empty when its analysis was never run.
+    pub fn tin_elevation_ranges(&self) -> Option<Vec<TinElevationRange>> {
+        let (data, start, end) = self.main_stream()?;
+        let found = match self.civil_kind() {
+            Some(CivilKind::TinSurface) => tin::definitions(data, start, end)?,
+            Some(CivilKind::GridSurface) => grid::definitions(&mut Bits::new(data, tin::definitions_at(data, start, end)?, end))?,
+            _ => return None,
+        };
+        Some(found.ranges)
     }
 
     /// Design elements of a Civil 3D alignment.

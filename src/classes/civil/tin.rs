@@ -408,7 +408,7 @@ pub(super) struct Definitions {
     pub auto_rebuild: bool,
     /// The elevation analysis ranges (see [`elevation_ranges`]); each keeps
     /// two texts after the definitions' texts.
-    pub ranges: usize,
+    pub ranges: Vec<TinElevationRange>,
     pub form: DefinitionsForm,
 }
 
@@ -556,18 +556,20 @@ fn read_definition_records(bits: &mut Bits<'_>, count: usize) -> Option<Definiti
 /// eight-range surfaces (Intro-2, Parcel-1E, Parcel-3A).
 // ponytail: the RC, the BD before the volume and the two colors' and
 // three BS' meanings are not named (constant in the samples).
-pub(super) fn elevation_ranges(bits: &mut Bits<'_>) -> Option<usize> {
+pub(super) fn elevation_ranges(bits: &mut Bits<'_>) -> Option<Vec<TinElevationRange>> {
     (bits.bits_value(2)? == 0).then_some(())?;
     let n = usize::from(bits.bits_value(6)?);
+    let mut ranges = Vec::with_capacity(n);
     for _ in 0..n {
         (bits.bits_value(2)? == 0b10).then_some(())?;
-        bits.bit_long()?;
+        let color = bits.bit_long()? as u32;
         bits.skip(8)?;
-        for _ in 0..4 {
-            bits.bit_double()?;
-        }
+        let min_elevation = bits.bit_double()?;
+        let max_elevation = bits.bit_double()?;
+        let area_2d = bits.bit_double()?;
+        let area_3d = bits.bit_double()?;
         bits.skip(4 * 64)?;
-        bits.bit_long()?;
+        let triangles = bits.bit_long()?;
         bits.bit_double()?;
         bits.bit_double()?;
         for _ in 0..2 {
@@ -581,12 +583,37 @@ pub(super) fn elevation_ranges(bits: &mut Bits<'_>) -> Option<usize> {
         for _ in 0..2 {
             (bits.bit_long()? == 0).then_some(())?;
         }
+        ranges.push(TinElevationRange { color_word: color, min_elevation, max_elevation, area_2d, area_3d, triangles });
     }
     (bits.bits_value(2)? == 0).then_some(())?;
     for _ in 0..3 {
         (bits.bits_value(8)? == 0).then_some(())?;
     }
-    Some(n)
+    Some(ranges)
+}
+
+/// One elevation analysis range of a surface (the surface's Analysis
+/// tab writes them; see [`elevation_ranges`]).
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct TinElevationRange {
+    /// The range's colour as stored (`0xC3000000 | colour index`, or
+    /// another colour method); [`TinElevationRange::color`] decodes it.
+    pub color_word: u32,
+    pub min_elevation: f64,
+    pub max_elevation: f64,
+    /// The range's area in plan and on the surface.
+    pub area_2d: f64,
+    pub area_3d: f64,
+    /// The triangles the analysis counted in the range.
+    pub triangles: i32,
+}
+
+impl TinElevationRange {
+    /// The range's colour; `None` for a colour method not known here.
+    pub fn color(&self) -> Option<crate::types::Color> {
+        super::label_style::color_of(self.color_word)
+    }
 }
 
 fn vector2(bits: &mut Bits<'_>) -> Option<Vector2> {
@@ -902,7 +929,7 @@ pub(super) fn definitions(data: &[u8], start: usize, end: usize) -> Option<Defin
     let mut bits = Bits::new(data, at, end);
     bits.skip(111)?;
     marker(&mut bits)?;
-    Some(Definitions { list: Vec::new(), auto_rebuild: false, ranges: 0, form: DefinitionsForm::Empty })
+    Some(Definitions { list: Vec::new(), auto_rebuild: false, ranges: Vec::new(), form: DefinitionsForm::Empty })
 }
 
 /// Where the triangulation starts: after the definitions, or (a surface
@@ -1124,7 +1151,13 @@ mod tests {
             let s = format!("00 {:06b} {} {tail} 1", n, format!("10 {range} ").repeat(n));
             let b = bits_of(&s);
             let mut bits = Bits::new(&b, 0, b.len() * 8);
-            assert_eq!(elevation_ranges(&mut bits), Some(n));
+            let ranges = elevation_ranges(&mut bits).expect("the ranges read");
+            assert_eq!(ranges.len(), n);
+            for r in &ranges {
+                assert_eq!(r.color(), Some(crate::types::Color::from_index(1)));
+                assert_eq!((r.min_elevation, r.max_elevation), (5.0, 13.0));
+                assert_eq!((r.area_2d, r.area_3d, r.triangles), (1600.0, 1627.5, 32));
+            }
             assert_eq!(bits.pos, s.chars().filter(|c| *c == '0' || *c == '1').count() - 1);
         }
     }
