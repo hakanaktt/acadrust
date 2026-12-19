@@ -11,10 +11,59 @@ use crate::objects::{
     AssocDimensionAssociation, AssocDimensionReference, AssociativeData, AssociativeObject,
     DimensionOsnap, ObjectType,
 };
-use crate::tables::{BlockRecord, Layer};
+use crate::tables::{BlockRecord, DimStyle, Layer};
 use crate::types::{Handle, Vector3};
 
 impl CadDocument {
+    /// `style` as one dimension, leader or tolerance uses it: with the
+    /// overrides of the entity's `DSTYLE` extended data
+    /// ([`DimStyle::with_overrides`]) applied, and with
+    /// [`dimtxsty`](DimStyle::dimtxsty) naming the text style that
+    /// [`dimtxsty_handle`](DimStyle::dimtxsty_handle) (DIMTXSTY, which an
+    /// override gives as a handle) refers to in this drawing. A handle that
+    /// is null or not a text style of the drawing leaves the name as it is.
+    pub fn dim_style_in_effect(
+        &self,
+        style: &DimStyle,
+        xdata: &crate::xdata::ExtendedData,
+    ) -> DimStyle {
+        let mut style = style
+            .with_overrides(xdata)
+            .unwrap_or_else(|| style.clone());
+        if !style.dimtxsty_handle.is_null() {
+            if let Some(text) = self
+                .text_styles
+                .iter()
+                .find(|text| text.handle == style.dimtxsty_handle)
+            {
+                style.dimtxsty.clone_from(&text.name);
+            }
+        }
+        style
+    }
+
+    /// Names the linetype of each of `parts` that carries a linetype handle
+    /// and no name, as the parts of an exploded dimension do for DIMLTYPE,
+    /// DIMLTEX1 and DIMLTEX2. A handle that is not a linetype of the drawing
+    /// leaves the part ByLayer.
+    pub(crate) fn name_linetypes(&self, parts: &mut [EntityType]) {
+        for part in parts {
+            let common = part.common_mut();
+            let Some(handle) = common.linetype_handle.filter(|_| common.linetype.is_empty())
+            else {
+                continue;
+            };
+            match self
+                .line_types
+                .iter()
+                .find(|linetype| linetype.handle == handle)
+            {
+                Some(linetype) => common.linetype.clone_from(&linetype.name),
+                None => common.linetype_handle = None,
+            }
+        }
+    }
+
     /// Build `dimension`'s graphics block (`*D`) from the dimension and its
     /// style as ACAD draws it, and name it in the dimension's `block_name`.
     /// A `*D` block the dimension already names is rebuilt in place.
@@ -60,14 +109,10 @@ impl CadDocument {
             .and_then(|k| self.dim_styles.get(&format!("{}${k}", base.style_name)))
             .or_else(|| self.dim_styles.get(&base.style_name))
             .ok_or("the dimension's style is not in the drawing")?;
-        let mut style = style
-            .with_overrides(&base.common.extended_data)
-            .unwrap_or_else(|| style.clone());
+        let mut style = self.dim_style_in_effect(style, &base.common.extended_data);
         let fixed = self
             .text_styles
-            .iter()
-            .find(|text| !style.dimtxsty_handle.is_null() && text.handle == style.dimtxsty_handle)
-            .or_else(|| self.text_styles.get(&style.dimtxsty))
+            .get(&style.dimtxsty)
             .map(|text| text.height)
             .filter(|height| *height > 0.0);
         if let Some(height) = fixed {
@@ -83,7 +128,8 @@ impl CadDocument {
             let arrow = self.dimension_arrow(style.dimblk, &style.dimblk_name)?;
             [arrow.clone(), arrow]
         };
-        let parts = dimension_block_entities(&dim, &style, &arrows, measure)?;
+        let mut parts = dimension_block_entities(&dim, &style, &arrows, measure)?;
+        self.name_linetypes(&mut parts);
 
         if !self.layers.contains("Defpoints") {
             let mut layer = Layer::new("Defpoints");

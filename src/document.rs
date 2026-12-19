@@ -3974,10 +3974,18 @@ impl CadDocument {
             EntityType::MLine(mline) => self.explode_mline_with_context(mline),
             EntityType::MultiLeader(leader) => self.explode_multileader_with_context(leader),
             EntityType::Dimension(dimension) => {
-                let style = self.dim_styles.get(&dimension.base().style_name);
-                crate::entities::modification::explode::explode_dimension_with_style(
-                    dimension, style,
-                )
+                let base = dimension.base();
+                let style = self
+                    .dim_styles
+                    .get(&base.style_name)
+                    .map(|style| self.dim_style_in_effect(style, &base.common.extended_data));
+                let mut parts =
+                    crate::entities::modification::explode::explode_dimension_with_style(
+                        dimension,
+                        style.as_ref(),
+                    );
+                self.name_linetypes(&mut parts);
+                parts
             }
             // The hook line is one arrow of the leader's dimension style.
             EntityType::Leader(leader) => {

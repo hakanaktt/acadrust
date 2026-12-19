@@ -111,20 +111,50 @@ pub(crate) fn dimension_block_entities(
     Ok(parts)
 }
 
-/// The dimension's common data in a style colour and lineweight.
-fn styled(common: &EntityCommon, index: i16, exact: Option<Color>, weight: i16) -> EntityCommon {
+/// The dimension's common data in a style colour, lineweight and, when the
+/// style names one, linetype.
+fn styled(
+    common: &EntityCommon,
+    index: i16,
+    exact: Option<Color>,
+    weight: i16,
+    linetype: Handle,
+) -> EntityCommon {
     let mut own = common.clone();
     own.color = exact.unwrap_or_else(|| Color::from_index(index));
     own.line_weight = LineWeight::from_value(weight);
+    if !linetype.is_null() {
+        in_linetype(&mut own, linetype);
+    }
     own
 }
 
+/// The dimension line's part: DIMCLRD, DIMLWD and DIMLTYPE.
 fn line_part(common: &EntityCommon, style: &DimStyle) -> EntityCommon {
-    styled(common, style.dimclrd, style.dimclrd_true_color, style.dimlwd)
+    styled(
+        common,
+        style.dimclrd,
+        style.dimclrd_true_color,
+        style.dimlwd,
+        style.dimltex_handle,
+    )
 }
 
-fn extension_part(common: &EntityCommon, style: &DimStyle) -> EntityCommon {
-    styled(common, style.dimclre, style.dimclre_true_color, style.dimlwe)
+/// The first (`second` false) or second extension line's part: DIMCLRE,
+/// DIMLWE and DIMLTEX1 or DIMLTEX2.
+fn extension_part(common: &EntityCommon, style: &DimStyle, second: bool) -> EntityCommon {
+    let linetype = if second {
+        style.dimltex2_handle
+    } else {
+        style.dimltex1_handle
+    };
+    styled(
+        common,
+        style.dimclre,
+        style.dimclre_true_color,
+        style.dimlwe,
+        linetype,
+    )
 }
 
 /// The dimension's text, coloured DIMCLRT; `None` when it is suppressed.
@@ -410,7 +440,10 @@ fn angular(
     let gap = (style.dimgap * scale).abs();
     let height = (style.dimtxt * scale).abs();
     let line_common = line_part(&base.common, style);
-    let extension_common = extension_part(&base.common, style);
+    let extension_commons = [
+        extension_part(&base.common, style, false),
+        extension_part(&base.common, style, true),
+    ];
     let mut parts = Vec::new();
 
     // Extension lines, from DIMEXO off the line's nearer end to DIMEXE past
@@ -441,7 +474,7 @@ fn angular(
                 vertex + ray * to,
                 0.0,
                 base.normal,
-                &extension_common,
+                &extension_commons[index],
             ));
         }
     }
