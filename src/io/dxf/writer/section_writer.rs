@@ -94,6 +94,8 @@ pub struct SectionWriter<'a, W: DxfStreamWriter> {
     root_dict_handle: Handle,
     /// Normal plot-style placeholder used by layer records.
     normal_plotstyle_handle: Handle,
+    /// The `ByBlock` MATERIAL object, which group 347 names for a ByBlock material.
+    byblock_material: Option<Handle>,
     /// Text-style names needed by legacy TABLE records, which store names
     /// while the DWG model stores handles.
     text_style_names: HashMap<Handle, String>,
@@ -139,6 +141,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             model_space_handle: Handle::NULL,
             root_dict_handle: Handle::NULL,
             normal_plotstyle_handle: Handle::NULL,
+            byblock_material: None,
             text_style_names: HashMap::new(),
             dim_styles: HashMap::new(),
             block_record_names: HashMap::new(),
@@ -364,6 +367,17 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.normal_plotstyle_handle =
             Self::normal_plotstyle_handle(&document.objects, self.root_dict_handle);
         self.valid_handles = set;
+        self.byblock_material = match document
+            .objects
+            .get(&document.header.acad_material_dict_handle)
+        {
+            Some(ObjectType::Dictionary(d)) => d
+                .entries
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("ByBlock"))
+                .map(|(_, handle)| *handle),
+            _ => None,
+        };
         // Store ByLayer/ByBlock linetype handles for use as default in MLeader etc.
         if let Some(lt) = document.line_types.get("ByLayer") {
             self.bylayer_linetype_handle = lt.handle();
@@ -4113,12 +4127,22 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         }
 
         // Material (R2007+): the MATERIAL object the entity points at, behind
-        // the linetype as AutoCAD writes it. ByLayer and ByBlock have no handle.
-        if self.dxf_version >= DxfVersion::AC1021 && common.material_flags == 0b11 {
-            if let Some(handle) = common.material_handle.filter(|h| {
+        // the linetype as AutoCAD writes it. ByLayer has no group; ByBlock names the
+        // `ByBlock` MATERIAL object (a DWG has a flag for it instead of a handle).
+        if self.dxf_version >= DxfVersion::AC1021 {
+            let handle = match common.material_flags {
+                0b01 => self.byblock_material,
+                0b11 => common.material_handle,
+                _ => None,
+            };
+            if let Some(handle) = handle.filter(|h| {
                 !h.is_null() && (self.valid_handles.is_empty() || self.valid_handles.contains(h))
             }) {
                 self.writer.write_handle(347, handle)?;
+            }
+            // Shadow display: 0 (casts and receives) has no group.
+            if common.shadow_flags != 0 {
+                self.writer.write_byte(284, common.shadow_flags)?;
             }
         }
 

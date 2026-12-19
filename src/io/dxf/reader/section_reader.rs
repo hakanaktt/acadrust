@@ -11881,6 +11881,13 @@ impl<'a> SectionReader<'a> {
                 }
                 Ok(true)
             }
+            // Shadow display (AC1021+); no group when the entity casts and receives.
+            284 => {
+                if let Some(v @ (0..=3)) = pair.as_i16() {
+                    common.shadow_flags = v as u8;
+                }
+                Ok(true)
+            }
             48 => {
                 if let Some(scale) = pair.as_double() {
                     common.linetype_scale = scale;
