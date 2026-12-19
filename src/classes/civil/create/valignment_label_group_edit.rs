@@ -21,12 +21,16 @@
 //!   application erases the pair, the alignment families' own captured
 //!   rule).
 //!
-//! The record's class run (the station-type run carries the group's
-//! interval) is carried verbatim: the crate's reader reads no typed
-//! interval out of it, so no interval edit is written (a writer refuses
-//! any value its own reader cannot read back) — the capture's interval
-//! stage (an increment 100 → 25 with the rows re-laid) is the named
-//! unlock for that writer. The reference list carries the labels' slots
+//! The record's class run of the other station-type classes (their run
+//! carries the group's interval) is carried verbatim: the crate's
+//! reader reads no typed interval out of it, so no interval edit is
+//! written for them (a writer refuses any value its own reader cannot
+//! read back) — the capture's interval stage (an increment 100 → 25
+//! with the rows re-laid) is the named unlock. The MINOR STATION
+//! group's interval edit is written:
+//! [`set_valignment_minor_station_interval`] re-lays the group from the
+//! pfgroups capture's own pair (the increment 5 → 10, the stages P2 →
+//! P3 of the appcheck9 folder). The reference list carries the labels' slots
 //! and takes the application's anchor pairs: the writer derives each
 //! edited label's pair — a text override's pair hard-points the group's
 //! collector style's first text style, a drag's pair is the null form
@@ -37,7 +41,7 @@
 
 use super::label_group_edit::{first_text_style, is_collector};
 use super::support::{hard_pointer, invalid, put_entity, soft_pointer, Body, Ref};
-use crate::classes::civil::{LabelDimensionAnchor, LabelGroupLabel, LabelOverrideBlock, LabelOverrideValue, LabelValue};
+use crate::classes::civil::{KeyValue, LabelDimensionAnchor, LabelGroupLabel, LabelOverrideBlock, LabelOverrideValue, LabelValue};
 use crate::classes::civil::LabelOverrideProperty;
 use crate::entities::{EntityType, ExtendedEntityData};
 use crate::error::DxfError;
@@ -177,10 +181,11 @@ fn blocks_in(overrides: &[Vec<LabelOverrideProperty>]) -> Vec<LabelOverrideBlock
 /// label style hard, the view soft and the profile hard per label, then
 /// the view soft again and a minor station group's sibling hard when the
 /// record holds one). The update must carry exactly one override list
-/// per stored label — the application's per-label edits keep the group's
-/// label count, which is the interval's own re-lay, and the class run's
-/// interval is not one this crate reads. The update may also carry the
-/// group's default dimension anchor (the application's
+/// per stored label — the application's per-label edits keep the
+/// group's label count; the count-changing interval re-lay of a MINOR
+/// STATION group is its own writer,
+/// [`set_valignment_minor_station_interval`]. The update may also
+/// carry the group's default dimension anchor (the application's
 /// `DefaultDimensionAnchorOption` / `DefaultDimensionAnchorValue`
 /// edits, which on these classes the application persists into the
 /// record's settings — the labelcd1 lane's stages V_V3 and V_V4 record
@@ -210,7 +215,7 @@ pub fn set_valignment_label_group(doc: &mut CadDocument, group: Handle, update: 
         }
         if update.overrides.len() != record.labels.len() {
             return Err(invalid(
-                "the update does not match the record's label count — a count change is the interval edit's own re-lay and the class run's interval is not one this crate reads (the 2026-12-12 capture of the increment edit names it)",
+                "the update does not match the record's label count — a count change is the interval edit's own re-lay, written by `set_valignment_minor_station_interval` on a minor station group",
             ));
         }
         (x.common.clone(), record, a.typed_handles(), a.decode().strings, kind.dxf())
@@ -307,6 +312,323 @@ pub fn set_valignment_label_group(doc: &mut CadDocument, group: Handle, update: 
     put_entity(doc, dxf, common, |w| {
         super::super::labels::write_record(w, &new_record);
     }, Body { refs: new_refs, strings })?;
+    Ok(())
+}
+
+/// The application's interval edit of an existing MINOR STATION label
+/// group (`group`): the group's station interval becomes `interval` and
+/// the labels re-lay the application's way. The pfgroups capture (the
+/// appcheck9 stages P2 → P3, Civil 3D 2027) records the edit on the
+/// minor station group `0x23D0`: the interval 5 → 10 re-lays the
+/// group's 315 labels to 149, its reference list 636 → 304, the
+/// stations 5.0–1655.0 → 10.0–1650.0. The record's own facts, decoded
+/// from that pair and verified label for label (all 315 before, all
+/// 149 after):
+///
+/// * the after-lay is the interval's own grid `{k · interval, k ≥ 1}`
+///   up to the group's own last station, minus the parent major
+///   station group's own label stations (the group's sibling
+///   reference names it); the alignment's begin station 0.0 is the
+///   rule's only other miss — the pair's rule holds with no extras
+///   and 0.0 alone missed, on both stages;
+/// * every label's double key `0x0200D620` carries the interval
+///   (5.0 → 10.0 on all of them);
+/// * the after-record's key-order sequence is the before-record's
+///   point-inverted: the after-lay's label at index k carries the
+///   byte key `0x1A00FF1A` on the other side of the 100.0 key
+///   `0x0200D61F` than the before-record's own k-th label (verified
+///   on all 149; a per-station inversion holds only at 124 of them —
+///   the rule is index-wise, the stagger phase inverted, truncated
+///   at the new count);
+/// * the class run's 2-bit counter at the run's bits 113/114 bumps by
+///   one — the run's edit count: the crate's fresh-creation run
+///   carries `00`, the pair's before-record (edited once, the P0 → P1
+///   restyle) `01`, the after-record `10`. The record's own history
+///   rules a per-save stamp out: the unedited P2 save holds `01`.
+///
+/// The writer lays only stations the record already holds — the
+/// capture's re-lay only removes stations, and the application's
+/// stagger order for an added station is not derivable from it (a
+/// finer interval refuses by name). The lay's bound is the record's
+/// own last station: the pair's bound is the old grid's top (1655.0),
+/// and an alignment end off the old grid may reach past it — a named
+/// gap. The record's labels must carry no overrides and the base
+/// reference form (the pair's group is unedited; a saved anchor pair
+/// or a per-label pair form is not proven here).
+///
+/// The record's settings, texts, handle, owner and layer carry; the
+/// reference list rebuilds the base grammar — the four head slots
+/// carried, the view soft and profile hard pair per laid label, the
+/// closing view soft, the sibling major hard.
+///
+/// Refused, by name: a `group` that is not a civil record; a record of
+/// another class; a record that is not one this crate reads or does
+/// not re-encode bit for bit; an interval that is not finite or not
+/// positive; a record with no labels; a record whose labels do not
+/// each carry the four keys or carry overrides; a reference list that
+/// is not the base minor station form (four head slots, the uniform
+/// view/profile pairs, the closing view, the sibling major); a
+/// sibling that is not a major station group or is not one this
+/// crate reads; an interval that lays no stations within the bound
+/// or more than 1,000,000; a lay that would add a station the record
+/// does not hold; a class run too short for the counter bits.
+pub fn set_valignment_minor_station_interval(
+    doc: &mut CadDocument,
+    group: Handle,
+    interval: f64,
+) -> Result<(), DxfError> {
+    let (common, record, refs, strings) = {
+        let Some(EntityType::Extended(x)) = doc.get_entity(group) else {
+            return Err(invalid("the label group was not found"));
+        };
+        let ExtendedEntityData::Arch(a) = &x.data else {
+            return Err(invalid("the record is not a minor station label group"));
+        };
+        if a.dxf_name != ValignmentLabelGroupKind::MinorStation.dxf() {
+            return Err(invalid("the record is not a minor station label group"));
+        }
+        let data = a.raw_dwg_data.clone().unwrap_or_default();
+        let Some((record, start, end)) = a.label_group_record_at() else {
+            return Err(invalid(
+                "the minor station group's record is not one this crate reads",
+            ));
+        };
+        if !reencodes(&data, &record, start, end) {
+            return Err(invalid(
+                "the minor station group's record does not re-encode bit for bit",
+            ));
+        }
+        if !interval.is_finite() || interval <= 0.0 {
+            return Err(invalid(
+                "the update's interval is not a finite positive station step",
+            ));
+        }
+        (
+            x.common.clone(),
+            record,
+            a.typed_handles(),
+            a.decode().strings,
+        )
+    };
+    // The labels: every one must carry the base minor station key set —
+    // the byte key 0x1A00FF1A, the 100.0 key 0x0200D61F, the interval
+    // key 0x0200D620, the station key 0x0200D020 — and no overrides.
+    let key_count = |label: &LabelGroupLabel, id: u32| -> usize {
+        label.node.keys.iter().filter(|(k, _)| *k == id).count()
+    };
+    let station_of = |label: &LabelGroupLabel| -> Option<f64> {
+        label.node.keys.iter().find_map(|(k, v)| match v {
+            KeyValue::Double(d) if *k == 0x0200_D020 => Some(*d),
+            _ => None,
+        })
+    };
+    for label in &record.labels {
+        if key_count(label, 0x1A00_FF1A) != 1
+            || key_count(label, 0x0200_D61F) != 1
+            || key_count(label, 0x0200_D620) != 1
+            || key_count(label, 0x0200_D020) != 1
+        {
+            return Err(invalid(
+                "a label does not carry the base minor station key set (the byte key, the 100.0 key, the interval key, the station key)",
+            ));
+        }
+        if !label.overrides.is_empty() {
+            return Err(invalid("a label carries overrides — the re-lay is proven on a group whose labels are unedited"));
+        }
+    }
+    if record.labels.is_empty() {
+        return Err(invalid(
+            "the record holds no labels — the re-lay of an empty group is not proven",
+        ));
+    }
+    let bound = station_of(record.labels.last().unwrap()).unwrap_or(0.0);
+    // The base reference form: four head slots (soft, soft, soft,
+    // hard), the uniform view/profile pair per label, the closing view
+    // (soft), the sibling major (hard).
+    let n = record.labels.len();
+    if refs.len() != 4 + 2 * n + 2
+        || refs[0].1 != 4
+        || refs[1].1 != 4
+        || refs[2].1 != 4
+        || refs[3].1 != 5
+        || refs[4 + 2 * n].1 != 4
+        || refs[4 + 2 * n + 1].1 != 5
+    {
+        return Err(invalid(
+            "the record's reference list is not the base minor station form (a saved anchor pair, a missing closing view or sibling)",
+        ));
+    }
+    let (view, profile) = (refs[4], refs[5]);
+    if !refs[4..4 + 2 * n]
+        .chunks(2)
+        .all(|p| p.len() == 2 && p[0] == view && p[1] == profile)
+    {
+        return Err(invalid(
+            "the record's label pairs are not the uniform view/profile form — the re-lay is proven on the base pair form",
+        ));
+    }
+    // The parent major station group: the sibling slot names it; its
+    // own label stations are the lay's suppressed set.
+    let sibling = refs[4 + 2 * n + 1];
+    let major_stations: Vec<f64> = {
+        let Some(EntityType::Extended(x)) = doc.get_entity(Handle::new(sibling.0)) else {
+            return Err(invalid(
+                "the record's sibling major station group was not found",
+            ));
+        };
+        let ExtendedEntityData::Arch(a) = &x.data else {
+            return Err(invalid("the record's sibling is not a major station group"));
+        };
+        if a.dxf_name != ValignmentLabelGroupKind::Station.dxf() {
+            return Err(invalid("the record's sibling is not a major station group"));
+        }
+        let Some((major, _, _)) = a.label_group_record_at() else {
+            return Err(invalid(
+                "the sibling major station group's record is not one this crate reads",
+            ));
+        };
+        major.labels.iter().filter_map(station_of).collect()
+    };
+    // The lay: the interval grid over the record's own bound, the
+    // major's stations suppressed.
+    let steps = (bound / interval).floor() as u64;
+    if steps == 0 {
+        return Err(invalid("the interval lays no stations within the record's own bound — the re-lay of an empty group is not proven"));
+    }
+    if steps > 1_000_000 {
+        return Err(invalid(
+            "the interval lays more stations than the writer lays (1,000,000 — a finer interval is not proven)",
+        ));
+    }
+    let mut new_labels: Vec<LabelGroupLabel> = Vec::with_capacity(steps as usize);
+    let mut laid = 0usize;
+    for k in 1..=steps {
+        let s = k as f64 * interval;
+        if major_stations.contains(&s) {
+            continue;
+        }
+        // The capture's re-lay only removes stations: each laid
+        // station must be one the record holds, whose node carries
+        // with the interval key rewritten.
+        let Some(old) = record.labels.iter().find(|l| station_of(l) == Some(s)) else {
+            return Err(invalid(
+                "the re-lay would add a station the record does not hold — the application's stagger order for an added station is not derivable from the capture (a finer interval)",
+            ));
+        };
+        let mut node = old.node.clone();
+        for (k, v) in node.keys.iter_mut() {
+            if *k == 0x0200_D620 {
+                *v = KeyValue::Double(interval);
+            }
+        }
+        // The order rule (the pair, verified on all 149): the laid
+        // label at index `laid` carries the byte key on the other side
+        // of the 100.0 key than the OLD LIST's own label at that index
+        // — the stagger phase inverted, index-wise. A per-station
+        // toggle holds only at 124 of the pair's 149 (25 stations keep
+        // their own old order), so the rule is not per-station. The
+        // laid count is at most the old count (every laid station is
+        // one the record holds), so the old index exists.
+        let Some(phase) = record.labels.get(laid) else {
+            return Err(invalid(
+                "the re-lay would lay more labels than the record holds — not derivable from the capture",
+            ));
+        };
+        let phase_first = match (
+            phase.node.keys.iter().position(|(k, _)| *k == 0x1A00_FF1A),
+            phase.node.keys.iter().position(|(k, _)| *k == 0x0200_D61F),
+        ) {
+            (Some(f), Some(d)) => f < d,
+            _ => true,
+        };
+        let ff1a = node
+            .keys
+            .iter()
+            .position(|(k, _)| *k == 0x1A00_FF1A)
+            .expect("the label's byte key was qualified above");
+        let key = node.keys.remove(ff1a);
+        let d61f = node
+            .keys
+            .iter()
+            .position(|(k, _)| *k == 0x0200_D61F)
+            .expect("the label's 100.0 key was qualified above");
+        // The INVERSE of the old k-th order: FF1A-after-D61F when the
+        // old k-th is FF1A-first, FF1A-before-D61F when it is not
+        // (inserting at D61F's index lands before it; one past it,
+        // after).
+        node.keys
+            .insert(if phase_first { d61f + 1 } else { d61f }, key);
+        laid += 1;
+        new_labels.push(LabelGroupLabel {
+            node,
+            overrides: Vec::new(),
+        });
+    }
+    // The class run carries with its edit counter bumped by one (the
+    // 2-bit big-endian counter at the run's bits 113/114).
+    let mut new_record = record.clone();
+    new_record.labels = new_labels;
+    if new_record.residual.len() * 8 < 115 {
+        return Err(invalid(
+            "the class run does not hold the edit counter bits the capture proves",
+        ));
+    }
+    let bit = |v: &[u8], i: usize| (v[i / 8] >> (7 - i % 8)) & 1;
+    let counter = (((bit(&record.residual, 113) << 1) | bit(&record.residual, 114)) + 1) & 3;
+    let set_bit = |v: &mut [u8], i: usize, b: u8| {
+        if b == 1 {
+            v[i / 8] |= 1 << (7 - i % 8);
+        } else {
+            v[i / 8] &= !(1 << (7 - i % 8));
+        }
+    };
+    set_bit(&mut new_record.residual, 113, (counter >> 1) & 1);
+    set_bit(&mut new_record.residual, 114, counter & 1);
+    // The reference list: the four head slots carried, the base pair
+    // per laid label, the closing view and the sibling major carried.
+    let mut new_refs: Vec<_> = refs
+        .iter()
+        .take(4)
+        .map(|r| {
+            if r.1 == 5 {
+                hard_pointer(r.0)
+            } else {
+                soft_pointer(r.0)
+            }
+        })
+        .collect();
+    for _ in 0..new_record.labels.len() {
+        // The pair's slots carry the old pair's own slot types (the
+        // size field's rule: 5 hard, otherwise soft).
+        new_refs.push(if view.1 == 5 { hard_pointer(view.0) } else { soft_pointer(view.0) });
+        new_refs.push(if profile.1 == 5 {
+            hard_pointer(profile.0)
+        } else {
+            soft_pointer(profile.0)
+        });
+    }
+    new_refs.push(if refs[4 + 2 * n].1 == 5 {
+        hard_pointer(refs[4 + 2 * n].0)
+    } else {
+        soft_pointer(refs[4 + 2 * n].0)
+    });
+    new_refs.push(if refs[4 + 2 * n + 1].1 == 5 {
+        hard_pointer(refs[4 + 2 * n + 1].0)
+    } else {
+        soft_pointer(refs[4 + 2 * n + 1].0)
+    });
+    put_entity(
+        doc,
+        ValignmentLabelGroupKind::MinorStation.dxf(),
+        common,
+        |w| {
+            super::super::labels::write_record(w, &new_record);
+        },
+        Body {
+            refs: new_refs,
+            strings,
+        },
+    )?;
     Ok(())
 }
 
@@ -420,9 +742,9 @@ mod tests {
         LabelGroupLabel {
             node: crate::classes::civil::LabelNode {
                 keys: vec![
-                    (0x0300_D622, crate::classes::civil::KeyValue::Byte(1)),
-                    (0x0200_D61F, crate::classes::civil::KeyValue::Double(station)),
-                    (436272922, crate::classes::civil::KeyValue::Byte(0)),
+                    (0x0300_D622, KeyValue::Byte(1)),
+                    (0x0200_D61F, KeyValue::Double(station)),
+                    (436272922, KeyValue::Byte(0)),
                 ],
                 head: (0b00, 1, 0x1000),
                 ids: vec![0x0200_D020, 0x0300_D622, 0x0300_D623],
