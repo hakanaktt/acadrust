@@ -10175,6 +10175,8 @@ fn two_compiles_with_one_library_read_a_font_once_and_share_its_bytes() {
 
 mod layout_sheet;
 mod display;
+#[cfg(all(feature = "pdf-underlay", not(target_arch = "wasm32"), panic = "unwind"))]
+mod pdf_underlay;
 
 // Stroke text drawn as whole strings: one pen, two bytes paired into a big
 // font code, text running down the page; the fonts MTEXT runs name; and

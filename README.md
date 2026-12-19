@@ -44,6 +44,7 @@ DXF, use `DxfWriter::new_binary(&doc)`.
 | `render` | No | Display compiler (`render::compile`) for AutoCAD-style views, including every built-in visual style: strokes, fills and glyph runs, no GPU |
 | `gpu` | No | The wgpu draw path (`render::Renderer`, `render_rgba`) on top of the compiler; enables `render` |
 | `export` | No | GLB (binary glTF 2.0) export of 3D solids and meshes; enables `render` |
+| `pdf-underlay` | No | The text of PDF underlays, drawn as glyph outlines, with clip paths, masked images, `/Rotate` and the crop box, through the [`hayro-interpret`](https://crates.io/crates/hayro-interpret) interpreter (Apache-2.0 OR MIT, about 30 more crates and half a megabyte of embedded substitute fonts and CMaps); enables `render`. Needs Rust 1.92 and panics that unwind: it changes nothing under `panic = "abort"` or on `wasm32` |
 
 Enable optional features as needed:
 
@@ -326,9 +327,16 @@ definitions (`ANSI31` to `ANSI38`, `LINE`, `NET`, `NET3`, `DOTS`).
 
 What is approximated or left out is reported, not guessed: `Scene::skipped`
 lists what was not drawn with a reason, `Scene::fallbacks` what was drawn as
-a stand-in. The text of a PDF underlay is not drawn (its paths, fills and
-JPEG or plain-sample images are), and the elements of a DGN underlay are
-not decoded. A hatch with a pattern name that is neither supplied nor built in
+a stand-in. Without the `pdf-underlay` feature the text of a PDF underlay is
+not drawn (its paths, fills and JPEG or plain-sample images are); with it a
+page is drawn by the `hayro-interpret` interpreter: text in embedded and
+standard fonts as filled outlines, clip paths of any shape, images of every
+PDF filter with their masks, the page turned by `/Rotate` and cut to its crop
+box, and one colour for a shading or a tiling pattern (which lists the
+underlay under `Scene::fallbacks`). A page that asks for more work than the
+limits of either reader allow, or that the interpreter does not open, is
+drawn by the built-in reader and `Scene::skipped` says so. The elements of a
+DGN underlay are not decoded. A hatch with a pattern name that is neither supplied nor built in
 shows its boundary. TrueType text is set by the advances of its characters:
 there is no pair kerning, and Arabic is not shaped (Hebrew is turned into
 visual order).

@@ -67,6 +67,10 @@ mod mtext_layout;
 mod paper;
 mod plot_style;
 mod outside_clip;
+// The interpreter is ended by unwinding, and its panics are caught: see the
+// "Limits" of the module.
+#[cfg(all(feature = "pdf-underlay", not(target_arch = "wasm32"), panic = "unwind"))]
+mod pdf_hayro;
 mod pdf_page;
 mod proxy;
 mod resources;

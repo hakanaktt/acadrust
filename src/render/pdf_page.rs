@@ -25,6 +25,12 @@
 //! say the page is incomplete. Shadings, patterns, soft masks, `/Rotate` and
 //! encrypted files are not handled either; an encrypted file is refused.
 //!
+//! With the `pdf-underlay` feature this reader still goes over every page
+//! first, and the page is then drawn by an interpreter that does all of
+//! that (`pdf_hayro`), unless this reader ended the page at one of its
+//! limits or the interpreter does not open, finish or draw it: then what
+//! this reader read is drawn.
+//!
 //! # Limits
 //!
 //! The work one page asks for is limited whatever the file says, and a page
@@ -70,23 +76,23 @@ const MAX_DEPTH: usize = 32;
 /// Deepest nesting of form XObjects.
 const MAX_FORM_DEPTH: usize = 8;
 /// Most points of strokes and fills one page gives; the rest is dropped.
-const MAX_POINTS: usize = 2_000_000;
+pub(super) const MAX_POINTS: usize = 2_000_000;
 /// Most operators of a page and its forms that are carried out.
-const MAX_OPERATORS: usize = 8_000_000;
+pub(super) const MAX_OPERATORS: usize = 8_000_000;
 /// Most bytes, on top of the size of the file, that are parsed as objects,
 /// decoded from streams and read as content.
-const MAX_WORK_BYTES: usize = 256 << 20;
+pub(super) const MAX_WORK_BYTES: usize = 256 << 20;
 /// Most pixels of the pictures placed on one page: four pictures of the
 /// largest size that is read, 256 MiB as RGBA.
-const MAX_IMAGE_PIXELS: u64 = 4 * super::bitmap::MAX_PIXELS;
+pub(super) const MAX_IMAGE_PIXELS: u64 = 4 * super::bitmap::MAX_PIXELS;
 /// What one placement of a picture counts at least against
 /// [`MAX_IMAGE_PIXELS`], so that a page places 65,536 pictures at most.
-const MIN_PLACEMENT_PIXELS: u64 = 1024;
+pub(super) const MIN_PLACEMENT_PIXELS: u64 = 1024;
 
 /// Most page tree nodes visited.
 const MAX_PAGE_NODES: usize = 100_000;
 /// Chords of one Bézier segment.
-const CURVE_STEPS: usize = 12;
+pub(super) const CURVE_STEPS: usize = 12;
 /// Most rings of one filled path that are sorted into outlines and holes;
 /// a path with more is filled ring by ring.
 const MAX_NESTED_RINGS: usize = 512;
@@ -98,6 +104,13 @@ pub(crate) struct PdfStroke {
     pub rgb: [u8; 3],
     /// Line width in page units (points); zero is a hairline.
     pub width: f64,
+    /// The constant alpha it is painted with, 1 opaque.
+    pub opacity: f32,
+    /// Where it lies in the paint order of the page: what has a higher
+    /// number is painted over what has a lower one, whatever the kind of
+    /// the two. The built-in reader gives 0 to everything (a picture lies
+    /// under the fills, the fills under the strokes).
+    pub layer: u32,
 }
 
 /// A filled path as triangles (three points each), in page units.
@@ -105,6 +118,13 @@ pub(crate) struct PdfStroke {
 pub(crate) struct PdfFill {
     pub triangles: Vec<(f64, f64)>,
     pub rgb: [u8; 3],
+    /// The constant alpha it is painted with, 1 opaque.
+    pub opacity: f32,
+    /// Where it lies in the paint order of the page: what has a higher
+    /// number is painted over what has a lower one, whatever the kind of
+    /// the two. The built-in reader gives 0 to everything (a picture lies
+    /// under the fills, the fills under the strokes).
+    pub layer: u32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -142,6 +162,17 @@ pub(crate) struct PdfImage {
     pub corners: [(f64, f64); 4],
     /// Shared by the placements of one image XObject.
     pub picture: Arc<PdfPicture>,
+    /// The constant alpha it is painted with, 1 opaque.
+    pub opacity: f32,
+    /// The part of the picture a clip path leaves, as triangles in page
+    /// units; `None` for all of it. Only the `pdf-underlay` reader clips
+    /// pictures.
+    pub region: Option<Vec<(f64, f64)>>,
+    /// Where it lies in the paint order of the page: what has a higher
+    /// number is painted over what has a lower one, whatever the kind of
+    /// the two. The built-in reader gives 0 to everything (a picture lies
+    /// under the fills, the fills under the strokes).
+    pub layer: u32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -157,6 +188,10 @@ pub(crate) struct PdfVectors {
     /// colours, more than 16 megapixels) and images past the pixel budget
     /// of the page.
     pub unsupported_images: usize,
+    /// What was drawn as a stand-in: a shading or a pattern as one colour,
+    /// a clip path by the box around it, a soft mask or a blend mode left
+    /// out. Only the `pdf-underlay` reader counts any.
+    pub approximations: usize,
     /// The page asked for more than one of the limits of the module allows:
     /// what came after was dropped.
     pub truncated: bool,
@@ -190,6 +225,7 @@ fn interpret(bytes: &[u8], page_number: usize) -> Result<(PdfVectors, Spent), &'
         images: Vec::new(),
         text_runs: 0,
         unsupported_images: 0,
+        approximations: 0,
         truncated: false,
     };
     let content = document.page_content(&page.dict);
@@ -1680,6 +1716,8 @@ impl Interpreter<'_, '_> {
                     points,
                     rgb: state.stroke,
                     width,
+                    opacity: 1.0,
+                    layer: 0,
                 });
             }
         }
@@ -1712,6 +1750,8 @@ impl Interpreter<'_, '_> {
             self.out.fills.push(PdfFill {
                 triangles,
                 rgb: state.fill,
+                opacity: 1.0,
+                layer: 0,
             });
         }
     }
@@ -1905,7 +1945,13 @@ impl Interpreter<'_, '_> {
             return;
         }
         self.pixels += pixels;
-        self.out.images.push(PdfImage { corners, picture });
+        self.out.images.push(PdfImage {
+            corners,
+            picture,
+            opacity: 1.0,
+            region: None,
+            layer: 0,
+        });
     }
 
     /// Plain samples as RGBA: gray, RGB or CMYK of 8 bits, gray of 1 bit,
@@ -2240,7 +2286,7 @@ fn clip_ring(ring: &[(f64, f64)], clip: [f64; 4]) -> Vec<(f64, f64)> {
 
 // ───────────────────────────── filling ─────────────────────────────
 
-fn ring_area(ring: &[(f64, f64)]) -> f64 {
+pub(super) fn ring_area(ring: &[(f64, f64)]) -> f64 {
     let mut doubled = 0.0;
     for (index, point) in ring.iter().enumerate() {
         let next = ring[(index + 1) % ring.len()];
@@ -2285,7 +2331,7 @@ fn inner_point(ring: &[(f64, f64)]) -> (f64, f64) {
 
 /// The triangles of the area the rings fill under the even-odd or the
 /// non-zero winding rule. Rings that cross each other are not untangled.
-fn triangulate(rings: &[Vec<(f64, f64)>], even_odd: bool) -> Vec<(f64, f64)> {
+pub(super) fn triangulate(rings: &[Vec<(f64, f64)>], even_odd: bool) -> Vec<(f64, f64)> {
     let mut triangles = Vec::new();
     let mut emit = |outer: &[(f64, f64)], holes: &[&Vec<(f64, f64)>]| {
         let mut flat = Vec::with_capacity(

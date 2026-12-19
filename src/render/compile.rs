@@ -6695,7 +6695,18 @@ impl Compiler<'_> {
             }
         };
         let page = underlay_page(self.doc, underlay);
-        let vectors = match super::pdf_page::read_page(&bytes, page) {
+        let read = super::pdf_page::read_page(&bytes, page);
+        // With the `pdf-underlay` feature the page is the interpreter's,
+        // text and all, unless the built-in reader ended it at a limit or
+        // the interpreter does not open it.
+        #[cfg(all(feature = "pdf-underlay", not(target_arch = "wasm32"), panic = "unwind"))]
+        let (read, note) = {
+            let improved = super::pdf_hayro::improve(read, bytes, page, &self.library);
+            (improved.page, improved.note)
+        };
+        #[cfg(not(all(feature = "pdf-underlay", not(target_arch = "wasm32"), panic = "unwind")))]
+        let note: Option<&'static str> = None;
+        let vectors = match read {
             Ok(vectors) => vectors,
             Err(reason) => {
                 self.scene.skipped.push(SkippedEntity {
@@ -6708,8 +6719,11 @@ impl Compiler<'_> {
         };
         let empty =
             vectors.strokes.is_empty() && vectors.fills.is_empty() && vectors.images.is_empty();
-        let incomplete =
-            vectors.text_runs > 0 || vectors.unsupported_images > 0 || vectors.truncated;
+        let incomplete = vectors.text_runs > 0
+            || vectors.unsupported_images > 0
+            || vectors.approximations > 0
+            || vectors.truncated
+            || note.is_some();
         let from = self.order_mark();
         let (media_min, media_max) = (vectors.media_min, vectors.media_max);
         // A page is measured in points, 72 to the inch, and an underlay at
@@ -6727,8 +6741,10 @@ impl Compiler<'_> {
         let adjust = underlay
             .flags
             .contains(crate::entities::UnderlayDisplayFlags::ADJUST_FOR_BACKGROUND);
-        let styled = |styles: &mut StyleCache, rgb: [u8; 3], width: f64| {
+        let styled = |styles: &mut StyleCache, rgb: [u8; 3], width: f64, opacity: f32| {
             styles.edit(&base, |style| {
+                // The constant alpha of the page, on top of the entity's.
+                style.opacity *= opacity.clamp(0.0, 1.0);
                 // "Adjust colours for background": what is as good as black
                 // or white takes the colour that shows on the background.
                 let light = u16::from(rgb[0]) + u16::from(rgb[1]) + u16::from(rgb[2]);
@@ -6739,19 +6755,35 @@ impl Compiler<'_> {
                 style.cosmetic = style.lineweight_mm <= 1e-9;
             })
         };
+        // The paint order of the page: a layer above the first ranks that
+        // much after the entity, as an entity drawn later would.
+        let (measuring, entity_rank) = (self.measuring, self.order);
+        let rank = |layer: u32| if layer == 0 || measuring { 0 } else { entity_rank + layer };
+        let layers = vectors
+            .strokes
+            .iter()
+            .map(|stroke| stroke.layer)
+            .chain(vectors.fills.iter().map(|fill| fill.layer))
+            .chain(vectors.images.iter().map(|image| image.layer))
+            .max()
+            .unwrap_or(0);
         for stroke in &vectors.strokes {
             let points = world(transform, stroke.points.iter().copied().map(map).collect());
-            let style = styled(&mut self.styles, stroke.rgb, stroke.width);
+            let style = styled(&mut self.styles, stroke.rgb, stroke.width, stroke.opacity);
             // The lines of a page are continuous whatever the linetype of
             // the underlay entity.
+            let first = self.scene.strokes.len();
             self.emit_plain(&points, &[], style, source.clone());
+            for pushed in &mut self.scene.strokes[first..] {
+                pushed.order = rank(stroke.layer);
+            }
         }
         for fill in &vectors.fills {
             let triangles = world(transform, fill.triangles.iter().copied().map(map).collect());
             if triangles.len() < 3 {
                 continue;
             }
-            let style = styled(&mut self.styles, fill.rgb, 0.0);
+            let style = styled(&mut self.styles, fill.rgb, 0.0, fill.opacity);
             self.scene.fills.push(super::scene::Fill {
                 triangles,
                 style,
@@ -6762,7 +6794,7 @@ impl Compiler<'_> {
                 normals: Vec::new(),
                 lighting: visual_style::LightingModel::None,
                 analytic: None,
-                order: 0,
+                order: rank(fill.layer),
             });
         }
         let monochrome = underlay
@@ -6791,7 +6823,42 @@ impl Compiler<'_> {
                 continue;
             };
             let corners = image.corners.map(map);
-            self.push_picture(decoded, corners, fade, transform, source.clone());
+            let opacity = fade * image.opacity.clamp(0.0, 1.0);
+            let Some(region) = &image.region else {
+                self.push_picture(decoded, corners, opacity, transform, source.clone());
+                if let Some(pushed) = self.scene.pictures.last_mut() {
+                    pushed.order = rank(image.layer);
+                }
+                continue;
+            };
+            // What a clip path of the page leaves of the picture: each
+            // point takes the texture coordinate it has on the whole one.
+            let [origin, right, _, up] = image.corners;
+            let (ax, ay) = (right.0 - origin.0, right.1 - origin.1);
+            let (bx, by) = (up.0 - origin.0, up.1 - origin.1);
+            let det = ax * by - ay * bx;
+            if det.abs() < 1e-18 {
+                continue;
+            }
+            let uvs = region
+                .iter()
+                .map(|point| {
+                    let (dx, dy) = (point.0 - origin.0, point.1 - origin.1);
+                    let along = (dx * by - dy * bx) / det;
+                    let across = (ax * dy - ay * dx) / det;
+                    [along as f32, (1.0 - across) as f32]
+                })
+                .collect();
+            self.scene.pictures.push(super::scene::Picture {
+                triangles: world(transform, region.iter().copied().map(map).collect()),
+                uvs,
+                rgba: decoded.pixels.clone(),
+                width: decoded.width,
+                height: decoded.height,
+                opacity,
+                source: source.clone(),
+                order: rank(image.layer),
+            });
         }
         // The clip boundary, in the plane it is drawn in.
         let clipped = underlay
@@ -6857,7 +6924,15 @@ impl Compiler<'_> {
                 outlines.push(boundary);
             }
             // The outlines are in drawing coordinates already.
+            let first = self.scene.strokes.len();
             self.draw_outlines(&outlines, entity, frame, &Transform::identity(), &source);
+            // The frame lies over the whole page.
+            for pushed in &mut self.scene.strokes[first..] {
+                pushed.order = rank(layers);
+            }
+        }
+        if !self.measuring {
+            self.order += layers;
         }
         if empty {
             self.scene.skipped.push(SkippedEntity {
@@ -6867,13 +6942,23 @@ impl Compiler<'_> {
                 } else {
                     "pdf page had no supported path operators".to_string()
                 },
-                source,
+                source: source.clone(),
             });
         } else if incomplete {
-            // Text, images in a format that is not read, or more than the
-            // point budget: the page is not all there.
+            // Text, images in a format that is not read, a stand-in for a
+            // shading, or more than the point budget: the page is not all
+            // there.
             self.scene.fallbacks.push(FallbackEntry {
                 kind: "Underlay".to_string(),
+                source: source.clone(),
+            });
+        }
+        if let Some(why) = note {
+            // The page is on the drawing, but not as the `pdf-underlay`
+            // feature would have drawn it.
+            self.scene.skipped.push(SkippedEntity {
+                kind: "Underlay".to_string(),
+                reason: format!("pdf page was drawn by the built-in reader: {why}"),
                 source,
             });
         }

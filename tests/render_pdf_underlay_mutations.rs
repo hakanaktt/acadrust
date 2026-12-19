@@ -3,12 +3,22 @@
 //! their numbers are made huge. Files made to ask for endless work or
 //! memory are drawn as far as the limits of the reader go and reported as
 //! incomplete.
+//!
+//! With the `pdf-underlay` feature the same files also pass through the
+//! `hayro-interpret` interpreter, unless the built-in reader ended them at a
+//! limit: it must not panic or hang on them either.
 #![cfg(feature = "render")]
 
 use acadrust::entities::{EntityType, Underlay, UnderlayDefinition};
 use acadrust::objects::ObjectType;
 use acadrust::render::{compile, CompileOptions, Scene};
 use acadrust::CadDocument;
+
+/// Whether the pages go through the interpreter of the `pdf-underlay`
+/// feature after the built-in reader: every file of these tests is then
+/// read by both.
+const INTERPRETED: bool =
+    cfg!(all(feature = "pdf-underlay", not(target_arch = "wasm32"), panic = "unwind"));
 
 /// A file from object bodies: a classic cross-reference table and trailer.
 fn pdf(objects: &[Vec<u8>]) -> Vec<u8> {
@@ -172,7 +182,17 @@ fn files_made_to_exhaust_the_reader_end_at_its_limits() {
     ];
     let drawn = scene(&dir, &pdf(&objects));
     assert_eq!(drawn.strokes.len(), 2, "the line and the frame");
-    assert!(!incomplete(&drawn));
+    if INTERPRETED {
+        // The interpreter does not decode such a stream: the page is the
+        // built-in reader's, and the drawing says so.
+        assert!(incomplete(&drawn));
+        assert_eq!(
+            drawn.skipped.iter().map(|entry| entry.reason.as_str()).collect::<Vec<_>>(),
+            ["pdf page was drawn by the built-in reader: pdf interpreter drew nothing of the page"]
+        );
+    } else {
+        assert!(!incomplete(&drawn));
+    }
 
     // Twenty thousand streams without a length or an end, each of which
     // was searched to the end of the file.

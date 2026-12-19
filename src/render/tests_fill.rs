@@ -1842,8 +1842,15 @@ fn pdf_underlay(test: &str, content: &[u8], edit: impl FnOnce(&mut Underlay)) ->
 
 const PAGE: [(f64, f64); 4] = [(0.0, 0.0), (200.0, 0.0), (200.0, 100.0), (0.0, 100.0)];
 
+/// Whether the page of a PDF underlay is drawn by the interpreter of the
+/// `pdf-underlay` feature: it draws the text the built-in reader reports.
+const PDF_TEXT_DRAWN: bool =
+    cfg!(all(feature = "pdf-underlay", not(target_arch = "wasm32"), panic = "unwind"));
+
 /// The colours and widths of the page reach the scene; text is not drawn
-/// and makes the underlay an approximation, listed once.
+/// and makes the underlay an approximation, listed once. With the
+/// `pdf-underlay` feature the text is drawn (in the fill colour, at the
+/// size of one point a text without a font gets) and nothing is listed.
 #[test]
 fn pdf_underlay_keeps_page_colours_widths_and_reports_text() {
     let content = b"1 0 0 RG 2 w 10 10 m 40 10 l S 0 0 1 rg 50 50 20 10 re f BT (label) Tj ET";
@@ -1853,10 +1860,15 @@ fn pdf_underlay_keeps_page_colours_widths_and_reports_text() {
     assert_eq!(line.style.rgb, [255, 0, 0]);
     assert!((line.style.lineweight_mm - 2.0 * 25.4 / 72.0).abs() < 1e-9);
     assert!(!line.style.cosmetic);
-    assert_eq!(scene.fills.len(), 1);
     assert_eq!(scene.fills[0].style.rgb, [0, 0, 255]);
-    assert!((fill_area(&scene) - 200.0).abs() < 1e-9);
-    assert_eq!(scene.fallbacks.len(), 1, "the text of the page is not drawn");
+    assert!((triangle_area(&scene.fills[0].triangles) - 200.0).abs() < 1e-9);
+    if PDF_TEXT_DRAWN {
+        assert_eq!(scene.fills.len(), 6, "the rectangle and the five letters");
+        assert!(scene.fallbacks.is_empty(), "the text of the page is drawn");
+    } else {
+        assert_eq!(scene.fills.len(), 1);
+        assert_eq!(scene.fallbacks.len(), 1, "the text of the page is not drawn");
+    }
     assert!(scene.skipped.is_empty());
     assert!(has_frame(&scene, &PAGE), "PDFFRAME is 1 without a setting");
     std::fs::remove_dir_all(dir).unwrap();
