@@ -10,11 +10,16 @@
 //! (insert entity) transformation", the second "transforms points into the
 //! coordinate system of the clip boundary". A boundary point therefore goes
 //! into the block by the inverse of the second matrix and then the first.
+//!
+//! An inverted clip (XCLIP, Invert) stores the polygon that stays, with a
+//! slit to the hole, as the boundary, and keeps the boundary it was drawn
+//! with in an `ACAD_XREC_ROUNDTRIP` record of the filter's extension
+//! dictionary.
 
 use std::io::Cursor;
 
 use acadrust::entities::{EntityType, Insert, Line};
-use acadrust::objects::{Dictionary, ObjectType, SpatialFilter, XRecordEntry};
+use acadrust::objects::{Dictionary, ObjectType, SpatialFilter, XRecordEntry, XRecordValue};
 use acadrust::tables::{BlockRecord, TableEntry};
 use acadrust::types::{DxfVersion, Matrix4, Vector2, Vector3};
 use acadrust::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfWriter, Handle};
@@ -409,4 +414,195 @@ fn dxf_writes_the_inverse_block_transform_first() {
     assert_eq!(&values[4..8], [0.0, 1.0, 0.0, -50.0]);
     assert_eq!(&values[12..16], [1.0, 0.0, 0.0, -5.0]);
     assert_eq!(&values[16..20], [0.0, 1.0, 0.0, -7.0]);
+}
+
+/// A filter whose clip was inverted: the hole is the square (2, 2)..(4, 4),
+/// the stored boundary that square joined by a slit to the frame (0, 0)..
+/// (10, 6).
+fn inverted(version: DxfVersion) -> (CadDocument, Handle) {
+    let hole = [Vector2::new(2.0, 2.0), Vector2::new(4.0, 4.0)];
+    let slit = vec![
+        Vector2::new(2.0, 2.0),
+        Vector2::new(4.0, 2.0),
+        Vector2::new(4.0, 4.0),
+        Vector2::new(2.0, 4.0),
+        Vector2::new(0.0, 4.0),
+        Vector2::new(0.0, 6.0),
+        Vector2::new(10.0, 6.0),
+        Vector2::new(10.0, 0.0),
+        Vector2::new(0.0, 0.0),
+        Vector2::new(0.0, 3.99996),
+        Vector2::new(2.0, 3.99996),
+    ];
+    let (mut doc, _) = clipped(version, |filter| {
+        filter.inverse_block_transform = placement_inverse();
+        filter.boundary_points.clone_from(&slit);
+    });
+    let filter = filter_of(&doc).handle;
+    doc.set_inverted_clip(filter, &hole).expect("a filter");
+    (doc, filter)
+}
+
+#[test]
+fn an_inverted_clip_names_the_boundary_it_was_drawn_with() {
+    let (doc, filter) = inverted(DxfVersion::AC1032);
+    let clip = doc.inverted_clip(filter).expect("an inverted clip");
+    assert_eq!(
+        clip.boundary,
+        [Vector2::new(2.0, 2.0), Vector2::new(4.0, 4.0)]
+    );
+    assert_eq!(clip.stored, filter_of(&doc).boundary_points);
+    // A filter without the record is not inverted.
+    let (plain, _) = clipped(DxfVersion::AC1032, |filter| {
+        filter.boundary_points = vec![Vector2::new(0.0, 0.0), Vector2::new(1.0, 1.0)];
+    });
+    assert!(plain.inverted_clip(filter_of(&plain).handle).is_none());
+}
+
+#[test]
+fn a_boundary_changed_since_is_no_longer_inverted() {
+    // A program that does not know the record rewrites the boundary and
+    // leaves the record: the copy kept for comparison no longer matches.
+    let (mut doc, filter) = inverted(DxfVersion::AC1032);
+    let Some(ObjectType::SpatialFilter(stored)) = doc.objects.get_mut(&filter) else {
+        panic!("the filter");
+    };
+    stored.boundary_points = vec![Vector2::new(1.0, 1.0), Vector2::new(5.0, 5.0)];
+    assert!(doc.inverted_clip(filter).is_none());
+}
+
+#[test]
+fn the_inverted_clip_survives_dxf_and_dwg() {
+    for (name, read) in READERS {
+        for version in [DxfVersion::AC1015, DxfVersion::AC1021, DxfVersion::AC1032] {
+            let (doc, _) = inverted(version);
+            let read = read(&doc);
+            let filter = filter_of(&read);
+            let label = format!("{name} {version:?}");
+            let clip = read
+                .inverted_clip(filter.handle)
+                .unwrap_or_else(|| panic!("{label}: the inverted clip is lost"));
+            assert_eq!(
+                clip.boundary,
+                [Vector2::new(2.0, 2.0), Vector2::new(4.0, 4.0)],
+                "{label}"
+            );
+            assert_eq!(filter.boundary_points.len(), 11, "{label}");
+            // The filter keeps its link to the dictionary that lists it,
+            // and the dictionary that holds the record is its own.
+            assert_eq!(
+                read.object_reactors(filter.handle),
+                [filter.owner],
+                "{label}: reactors"
+            );
+            let extension = read
+                .extension_dictionary_handle(filter.handle)
+                .unwrap_or_else(|| panic!("{label}: no extension dictionary"));
+            let Some(ObjectType::Dictionary(extension)) = read.objects.get(&extension) else {
+                panic!("{label}: the extension dictionary");
+            };
+            assert_eq!(extension.owner, filter.handle, "{label}");
+        }
+    }
+}
+
+/// The entries of the filter's `ACAD_XREC_ROUNDTRIP` record, `None` when the
+/// extension dictionary has no such entry.
+fn round_trip_entries(doc: &CadDocument, filter: Handle) -> Option<Vec<XRecordEntry>> {
+    doc.xrecord(filter, "ACAD_XREC_ROUNDTRIP")
+        .map(|record| record.entries.clone())
+}
+
+#[test]
+fn other_payloads_of_the_round_trip_record_survive() {
+    let (mut doc, filter) = inverted(DxfVersion::AC1032);
+    // Another feature keeps its own data in the same record: before the
+    // clip's two lists, between them and after them.
+    let before = [
+        XRecordEntry::string(102, "ACAD_SOMETHING_ROUNDTRIP"),
+        XRecordEntry::int16(70, 5),
+    ];
+    let between = XRecordEntry::double(40, 1.5);
+    let after = [
+        XRecordEntry::string(102, "ACAD_SOMETHING_ELSE"),
+        XRecordEntry::point3d(10, 9.0, 9.0, 9.0),
+    ];
+    let record = doc.xrecord_mut(filter, "ACAD_XREC_ROUNDTRIP").expect("the record");
+    let compare = record
+        .entries
+        .iter()
+        .position(|entry| entry.value == XRecordValue::String("ACAD_INVERTEDCLIP_ROUNDTRIP_COMPARE".to_string()))
+        .expect("the compare marker");
+    record.entries.insert(compare, between.clone());
+    record.entries.splice(0..0, before.iter().cloned());
+    record.entries.extend(after.iter().cloned());
+    let foreign: Vec<XRecordEntry> = before.iter().chain([&between]).chain(&after).cloned().collect();
+    let foreign_of = |doc: &CadDocument| -> Vec<XRecordEntry> {
+        round_trip_entries(doc, filter)
+            .expect("the record")
+            .into_iter()
+            .filter(|entry| foreign.contains(entry))
+            .collect()
+    };
+    assert!(doc.inverted_clip(filter).is_some(), "still read between the others");
+
+    // Inverting again replaces the two lists and nothing else.
+    let hole = [Vector2::new(2.5, 2.5), Vector2::new(3.5, 3.5)];
+    doc.set_inverted_clip(filter, &hole).expect("a filter");
+    assert_eq!(doc.inverted_clip(filter).expect("inverted").boundary, hole);
+    assert_eq!(foreign_of(&doc), foreign);
+    let entries = round_trip_entries(&doc, filter).unwrap();
+    let markers = |name: &str| {
+        entries
+            .iter()
+            .filter(|entry| entry.value == XRecordValue::String(name.to_string()))
+            .count()
+    };
+    assert_eq!(markers("ACAD_INVERTEDCLIP_ROUNDTRIP"), 1);
+    assert_eq!(markers("ACAD_INVERTEDCLIP_ROUNDTRIP_COMPARE"), 1);
+    assert_eq!(entries.len(), foreign.len() + 2 + 2 + 11);
+
+    // Making it a plain clip again takes the two lists out and leaves the
+    // record with the rest.
+    doc.clear_inverted_clip(filter);
+    assert!(doc.inverted_clip(filter).is_none());
+    assert_eq!(round_trip_entries(&doc, filter).unwrap(), foreign);
+}
+
+#[test]
+fn a_record_left_empty_is_removed_with_its_dictionary_entry() {
+    let (mut doc, filter) = inverted(DxfVersion::AC1032);
+    let record = doc.xrecord(filter, "ACAD_XREC_ROUNDTRIP").expect("the record").handle;
+    doc.clear_inverted_clip(filter);
+    assert!(doc.inverted_clip(filter).is_none());
+    assert_eq!(round_trip_entries(&doc, filter), None);
+    assert!(!doc.objects.contains_key(&record), "the record is gone");
+    let extension = doc.extension_dictionary_handle(filter).expect("the dictionary");
+    let Some(ObjectType::Dictionary(extension)) = doc.objects.get(&extension) else {
+        panic!("the extension dictionary");
+    };
+    assert_eq!(extension.get("ACAD_XREC_ROUNDTRIP"), None);
+    // Clearing a filter that has no record is nothing.
+    doc.clear_inverted_clip(filter);
+    // The drawing still writes and reads, as a plain clip.
+    for read in [through_dxf(&doc), through_dwg(&doc)] {
+        let filter = filter_of(&read);
+        assert!(read.inverted_clip(filter.handle).is_none());
+        assert_eq!(filter.boundary_points.len(), 11);
+    }
+}
+
+#[test]
+fn a_record_without_its_copy_of_the_boundary_is_not_trusted() {
+    // The list of the stored boundary is what says the record still
+    // belongs to this boundary: without it nothing does.
+    let (mut doc, filter) = inverted(DxfVersion::AC1032);
+    let record = doc.xrecord_mut(filter, "ACAD_XREC_ROUNDTRIP").expect("the record");
+    let compare = record
+        .entries
+        .iter()
+        .position(|entry| entry.value == XRecordValue::String("ACAD_INVERTEDCLIP_ROUNDTRIP_COMPARE".to_string()))
+        .expect("the compare marker");
+    record.entries.truncate(compare);
+    assert!(doc.inverted_clip(filter).is_none());
 }
