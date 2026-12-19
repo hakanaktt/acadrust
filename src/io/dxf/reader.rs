@@ -394,6 +394,7 @@ impl DxfReader {
         // (R12 STYLE entries) only receive their handles there, so running this
         // earlier would resolve every reference to a null handle.
         rewire_stale_text_style_references(&mut document);
+        drop_leader_hook_vertices(&mut document);
         rewire_dangling_layout_block_records(&mut document);
         if document.version < crate::types::DxfVersion::AC1032 {
             super::multiline_attributes::merge(&mut document);
@@ -1034,6 +1035,73 @@ fn add_referenced_missing_layers(document: &mut CadDocument) {
     }
     for name in missing {
         document.layers.add_missing(crate::tables::Layer::new(name));
+    }
+}
+
+/// Takes the point a hook line starts at out of the vertices of the hooked
+/// leaders of a DXF drawing.
+///
+/// AutoCAD writes a LEADER with a hook (group 75 is 1) with that point as
+/// one more vertex before the last. DWG has no such vertex and the model
+/// follows DWG ([`Leader::vertices`](crate::entities::Leader)). The vertex
+/// before the last is taken for that point when the last two vertices lie
+/// along the horizontal direction and are one arrow apart: DIMASZ times
+/// DIMSCALE of the leader's dimension style with its `DSTYLE` overrides,
+/// which is how long AutoCAD draws a hook. A file of another writer that
+/// sets the flag and lists the leader's own vertices only keeps them, unless
+/// its last segment happens to be exactly that long and that way.
+///
+/// Runs after the whole file is read: the styles need not come before the
+/// entities.
+fn drop_leader_hook_vertices(document: &mut CadDocument) {
+    use crate::entities::leader::LeaderPathType;
+    let mut hooked: Vec<(Handle, f64)> = Vec::new();
+    for entity in document.entities() {
+        let EntityType::Leader(leader) = entity else {
+            continue;
+        };
+        if !leader.hookline_enabled
+            || leader.path_type != LeaderPathType::StraightLine
+            || leader.vertices.len() < 3
+        {
+            continue;
+        }
+        let Some(style) = document.dim_styles.get(&leader.dimension_style) else {
+            continue;
+        };
+        let overridden = style.with_overrides(&leader.common.extended_data);
+        let style = overridden.as_ref().unwrap_or(style);
+        // DIMSCALE 0 scales by the layout: no factor is known here.
+        let scale = if style.dimscale.is_finite() && style.dimscale != 0.0 {
+            style.dimscale.abs()
+        } else {
+            1.0
+        };
+        hooked.push((leader.common.handle, (style.dimasz * scale).abs()));
+    }
+    if hooked.is_empty() {
+        return;
+    }
+    let sizes: HashMap<Handle, f64> = hooked.into_iter().collect();
+    for entity in document.entities_mut_keep_raw() {
+        let EntityType::Leader(leader) = entity else {
+            continue;
+        };
+        let Some(&arrow) = sizes.get(&leader.common.handle) else {
+            continue;
+        };
+        let count = leader.vertices.len();
+        if count < 3 || !(arrow.is_finite() && arrow > 1e-12) {
+            continue;
+        }
+        let hook = leader.vertices[count - 1] - leader.vertices[count - 2];
+        let along = leader.horizontal_direction;
+        let (length, axis) = (hook.length(), along.length());
+        // What a coordinate loses as text, and no more.
+        let one_arrow = (length - arrow).abs() <= 1e-6 * arrow;
+        if one_arrow && axis > 1e-12 && hook.cross(&along).length() <= 1e-6 * length * axis {
+            leader.vertices.remove(count - 2);
+        }
     }
 }
 

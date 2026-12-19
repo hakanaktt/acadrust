@@ -6139,3 +6139,44 @@ fn over_dense_hatch_fill_ignores_a_text_box_overlapping_another_hole() {
         assert!((area - 1040.0).abs() < 1e-6, "{style:?}: the fill covers {area}");
     }
 }
+
+#[test]
+fn leader_hook_line_runs_one_arrow_toward_the_annotation() {
+    let mut doc = doc();
+    let style = doc.dim_styles.get_mut("Standard").unwrap();
+    style.dimasz = 2.0;
+    style.dimscale = 1.0;
+    let mut leader = crate::entities::Leader::new();
+    leader.add_vertex(Vector3::new(0.0, 0.0, 0.0));
+    leader.add_vertex(Vector3::new(10.0, 10.0, 0.0));
+    leader.hookline_enabled = true;
+    doc.add_entity(EntityType::Leader(leader)).unwrap();
+    let scene = compile(&doc, &CompileOptions::default());
+    let at = |p: Vector3, x: f64, y: f64| (p.x - x).abs() < 1e-6 && (p.y - y).abs() < 1e-6;
+    // How far a point is from the nearest stroke.
+    let off = |x: f64, y: f64| {
+        let mut nearest = f64::MAX;
+        for pair in scene.strokes.iter().flat_map(|stroke| stroke.points.windows(2)) {
+            let (ax, ay, bx, by) = (pair[0].x, pair[0].y, pair[1].x, pair[1].y);
+            let (dx, dy) = (bx - ax, by - ay);
+            let length = dx * dx + dy * dy;
+            let t = if length > 0.0 {
+                (((x - ax) * dx + (y - ay) * dy) / length).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            nearest = nearest.min((ax + dx * t - x).hypot(ay + dy * t - y));
+        }
+        nearest
+    };
+    // The last vertex is where the hook ends: the leader's last segment
+    // runs to one arrow before it, and nothing is drawn past it.
+    let hook = scene.strokes.iter().flat_map(|stroke| stroke.points.windows(2)).any(|pair| {
+        (at(pair[0], 8.0, 10.0) && at(pair[1], 10.0, 10.0))
+            || (at(pair[0], 10.0, 10.0) && at(pair[1], 8.0, 10.0))
+    });
+    assert!(hook, "no hook from (8, 10) to (10, 10)");
+    assert!(off(4.0, 5.0) < 1e-6, "the last segment does not run to the start of the hook");
+    assert!(off(9.5, 9.5) > 0.3, "the last segment runs to the last vertex");
+    assert!(off(11.0, 10.0) > 0.9, "something is drawn past the last vertex");
+}

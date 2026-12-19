@@ -103,14 +103,15 @@ fn finish(current: &mut Vec<Vector2>, chains: &mut Vec<Vec<Vector2>>) {
 /// their two byte codes do not line up with characters.
 pub(super) fn parse_shx(data: &[u8]) -> Option<ShapeFont> {
     let font = ShxFont::parse(data).ok()?;
-    if font.kind == ShxKind::Bigfont {
+    if font.kind() == ShxKind::Bigfont {
         return None;
     }
-    let above = font.info.as_ref().map_or(0.0, |info| info.above as f64);
+    // A header that gives a height of 0 stands for 8; a file of shapes has no header.
+    let above = font.info().map_or(0.0, |_| font.above());
     let names = font
         .glyphs()
         .filter(|glyph| !glyph.name.is_empty() && glyph.code <= u16::MAX as u32)
-        .map(|glyph| (glyph.name.to_ascii_uppercase(), glyph.code as u16))
+        .map(|glyph| (glyph.name_lossy().to_ascii_uppercase(), glyph.code as u16))
         .collect();
     Some(ShapeFont { font, above, names })
 }
@@ -304,5 +305,24 @@ mod tests {
         // The same glyph from shape source: -044 is hexadecimal and clockwise.
         let shp = ShapeFont::load_bytes(b"*0,4,XARAB\n8,2,0,0\n*65,6,A\n1,021,10,(1,-044),0\n").unwrap();
         assert_eq!(shp.glyph_for_char('A'), (strokes, advance));
+    }
+
+    #[test]
+    fn header_height_of_zero_and_a_faulty_glyph() {
+        // A header that gives a height of 0 stands for 8, as AutoCAD takes it.
+        // 65: two units right, then a pop with nothing pushed, which ends the glyph.
+        let file = write_shapes10(&[
+            (0, "ZERO".to_string(), vec![0, 2, 0, 0]),
+            (65, String::new(), vec![1, 0x20, 6, 0x24, 0]),
+        ]);
+        let font = parse_shx(&file).expect("shapes 1.0");
+        assert!((font.above() - 8.0).abs() < 1e-9);
+        // The glyph is drawn up to the fault, not dropped.
+        let (strokes, advance) = font.glyph_for_char('A');
+        assert_eq!(strokes, vec![vec![Vector2::new(0.0, 0.0), Vector2::new(2.0, 0.0)]]);
+        assert!((advance - 2.0).abs() < 1e-9);
+        // A file of shapes has no header: its units are the drawing's.
+        let shapes = write_shapes10(&[(130, "BOX".to_string(), vec![1, 0x10, 0])]);
+        assert!((parse_shx(&shapes).expect("shapes").above() - 1.0).abs() < 1e-9);
     }
 }

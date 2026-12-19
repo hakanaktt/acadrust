@@ -2739,14 +2739,27 @@ impl Compiler<'_> {
         let mut parts = match entity {
             EntityType::Dimension(dimension) => {
                 let doc = self.doc;
-                let style = doc.dim_styles.get(&dimension.base().style_name);
-                crate::entities::modification::explode::explode_dimension_measured(
-                    dimension,
-                    style,
-                    &mut |mtext| self.mtext_ink_size(mtext),
-                )
+                let base = dimension.base();
+                let style = doc
+                    .dim_styles
+                    .get(&base.style_name)
+                    .map(|style| doc.dim_style_in_effect(style, &base.common.extended_data));
+                let mut parts =
+                    crate::entities::modification::explode::explode_dimension_measured(
+                        dimension,
+                        style.as_ref(),
+                        &mut |mtext| self.mtext_ink_size(mtext),
+                    );
+                doc.name_linetypes(&mut parts);
+                parts
             }
             EntityType::MultiLeader(leader) => self.multileader_parts(entity, leader),
+            // The hook line is one arrow of the leader's dimension style.
+            EntityType::Leader(leader) => {
+                use crate::entities::modification::explode as ex;
+                let style = self.doc.dim_styles.get(&leader.dimension_style);
+                ex::explode_leader_hooked(leader, ex::leader_hook_size(leader, style))
+            }
             _ => entity.explode(),
         };
         // A multileader's text is written in the style the multileader names, not the "Standard" explode leaves.
