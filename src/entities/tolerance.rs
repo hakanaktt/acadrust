@@ -31,6 +31,15 @@ use crate::types::{BoundingBox3D, Handle, Vector3};
 /// - `%%v` - Special character/separator
 /// - `^J` - Line separator (newline within frame)
 ///
+/// # Sizes
+///
+/// The text height and the gap between the text and the frame come from
+/// the dimension style, with the entity's own `DSTYLE` overrides on top
+/// ([`DimStyle::with_overrides`](crate::tables::DimStyle::with_overrides)).
+/// Only an R13 or R14 DWG record stores a height and a gap with the entity;
+/// [`text_height`](Self::text_height) and
+/// [`dimension_gap`](Self::dimension_gap) hold those and are 0 otherwise.
+///
 /// # Example
 ///
 /// ```ignore
@@ -73,10 +82,21 @@ pub struct Tolerance {
     /// Dimension style handle (for DWG).
     pub dimension_style_handle: Option<Handle>,
 
-    /// Text height (from dimension style or override).
+    /// The text height an R13 or R14 DWG record stores with the entity
+    /// (DIMTXT times DIMSCALE when it was drawn). 0 when the file stores
+    /// none: R2000 and later DWG and every DXF, where the dimension style
+    /// and the entity's `DSTYLE` overrides give the height. Written to R13
+    /// and R14 DWG only, where a tolerance that stores none gets the height
+    /// its style gives (DIMTXT times DIMSCALE with the overrides, 0.18
+    /// without the style): the record is the only place those versions
+    /// keep it.
     pub text_height: f64,
 
-    /// Dimension gap (from dimension style).
+    /// The gap between the text and the frame an R13 or R14 DWG record
+    /// stores with the entity (DIMGAP times DIMSCALE when it was drawn). 0
+    /// when the file stores none, as for [`text_height`](Self::text_height),
+    /// and written the same way: DIMGAP times DIMSCALE of the style when 0,
+    /// 0.09 without the style.
     pub dimension_gap: f64,
 
     /// Undocumented R13/R14 value preserved for DWG round-trip.
@@ -103,8 +123,8 @@ impl Tolerance {
             text: String::new(),
             dimension_style_name: "Standard".to_string(),
             dimension_style_handle: None,
-            text_height: 0.18,
-            dimension_gap: 0.09,
+            text_height: 0.0,
+            dimension_gap: 0.0,
             dwg_unknown_short: 0,
         }
     }
@@ -320,8 +340,14 @@ impl Entity for Tolerance {
 
     fn bounding_box(&self) -> BoundingBox3D {
         // Approximate bounding box - would need font metrics for accuracy
-        let half_width = self.text.len() as f64 * self.text_height * 0.6;
-        let half_height = self.text_height * self.line_count() as f64;
+        // Without a stored height, DIMTXT of the standard style stands in.
+        let height = if self.text_height > 0.0 {
+            self.text_height
+        } else {
+            0.18
+        };
+        let half_width = self.text.len() as f64 * height * 0.6;
+        let half_height = height * self.line_count() as f64;
 
         let min = Vector3::new(
             self.insertion_point.x - half_width * 0.1,
