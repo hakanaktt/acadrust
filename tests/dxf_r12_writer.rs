@@ -277,3 +277,28 @@ fn binary_r12_is_rejected() {
         .write_to_vec();
     result.unwrap_err();
 }
+
+/// AutoCAD refuses an R12 file whose DIMSTYLE records lack groups 5, 6 and 7
+/// ("Omitted group 5"); they name the arrowhead blocks, without the leading `_`.
+#[test]
+fn r12_dimstyle_names_its_arrow_blocks() {
+    let mut doc = CadDocument::new();
+    let mut block = BlockRecord::new("_ARCHTICK");
+    block.handle = doc.allocate_handle();
+    let tick = block.handle;
+    doc.block_records.add(block).unwrap();
+    doc.dim_styles.iter_mut().next().expect("a dimstyle").dimblk = tick;
+
+    let p = pairs(&write_r12(&doc));
+    let start = p
+        .iter()
+        .position(|x| x == &(0, "DIMSTYLE".to_string()))
+        .expect("DIMSTYLE record");
+    let record: Vec<(i32, &str)> = p[start + 1..]
+        .iter()
+        .take_while(|x| x.0 != 0)
+        .filter(|x| (5..=7).contains(&x.0))
+        .map(|x| (x.0, x.1.as_str()))
+        .collect();
+    assert_eq!(record, [(5, "ARCHTICK"), (6, ""), (7, "")]);
+}
