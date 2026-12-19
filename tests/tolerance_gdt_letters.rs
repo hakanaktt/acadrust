@@ -134,6 +134,32 @@ fn circularity_tolerance_draws_the_circularity_symbol() {
     assert_helper_draws(&Tolerance::circularity_tolerance(0.02), "circularity");
 }
 
+/// The helpers that wrote the right letter before the others were corrected:
+/// they keep it.
+#[test]
+fn helpers_that_were_right_keep_their_letters() {
+    assert_helper_draws(&Tolerance::flatness_tolerance(0.1), "flatness");
+    assert_helper_draws(&Tolerance::symmetry_tolerance(0.1, "A"), "symmetry");
+    assert_helper_draws(&Tolerance::runout_tolerance(0.1, "A", true), "total runout");
+    assert_helper_draws(
+        &Tolerance::line_profile_tolerance(0.1, None),
+        "profile of a line",
+    );
+    assert_helper_draws(
+        &Tolerance::surface_profile_tolerance(0.1, Some("A")),
+        "profile of a surface",
+    );
+}
+
+/// `p`, which `position_tolerance` used to write, has a name of its own.
+#[test]
+fn projected_tolerance_zone_has_a_constant() {
+    assert_eq!(
+        gdt_symbols::PROJECTED_TOLERANCE_ZONE,
+        letter("projected tolerance zone")
+    );
+}
+
 #[test]
 fn gdt_symbols_are_the_letters_of_gdt_shx() {
     let constants = [
