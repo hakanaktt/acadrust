@@ -196,8 +196,8 @@ pub use valignment_entity_labels::{
     EntityLabelKind,
 };
 pub use valignment_label_group_edit::{
-    remove_valignment_label_group, set_valignment_label_group, ValignmentLabelGroupKind,
-    ValignmentLabelGroupUpdate,
+    remove_valignment_label_group, set_valignment_label_group, set_valignment_minor_station_interval,
+    ValignmentLabelGroupKind, ValignmentLabelGroupUpdate,
 };
 pub use valignment_labels::{
     add_valignment_curve_label_group, add_valignment_pvi_label_group, default_class_run,

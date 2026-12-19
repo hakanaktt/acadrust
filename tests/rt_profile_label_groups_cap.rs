@@ -7,7 +7,7 @@
 //! `series5groups`'s `LN_proflabels_restyle_crest_2_stage` /
 //! `_sag_2_stage`), replayed through this crate's own writers (`add_valignment_station_label_group`,
 //! `add_valignment_curve_label_group`, `set_valignment_label_group`,
-//! `remove_valignment_label_group`).
+//! `set_valignment_minor_station_interval`, `remove_valignment_label_group`).
 //!
 //! The three-column equality every test asserts (the lane brief's §3):
 //! for a transition T → A (the application's before- and after-stage)
@@ -42,15 +42,17 @@
 //!     P2 holds them at `130`, `133`, `136`, the crate adds its own
 //!     (`add_new_label_style`, the producer's kinds and names) and the
 //!     style-ref slot pairs by creation order;
-//!   * named gap: the pfgroups increment edit (P2 → P3, `23D0`,
-//!     increment 5 → 10) is a count-changing re-lay — the application's
-//!     own pair reads labels 315 → 149, references 636 → 304, stations
-//!     5.0–1655.0 → 10.0–1650.0 — and no writer of this crate expresses
-//!     it: `ValignmentLabelGroupUpdate` carries only the labels'
+//!   * the pfgroups increment edit (P2 → P3, `23D0`,
+//!     increment 5 → 10) is the minor station group's count-changing
+//!     re-lay, written by `set_valignment_minor_station_interval` (the
+//!     replay: `the_crate_relays_the_increment_like_the_application`) —
+//!     the application's own pair reads labels 315 → 149, references
+//!     636 → 304, stations 5.0–1655.0 → 10.0–1650.0;
+//!     `ValignmentLabelGroupUpdate` still carries only the labels'
 //!     overrides, the style and the anchor, and
 //!     `set_valignment_label_group` refuses an update whose overrides
-//!     count differs from the record's label count (the interval edit's
-//!     own re-lay, by name). The gap is asserted, not folded away.
+//!     count differs from the record's label count (the re-lay is its
+//!     own writer, by name).
 //!
 //! The stage folders are gated by the environment variables `PLG_CAP_DIR`
 //! (the `appcheck3` capture folder) and `PFG_CAP_DIR` (the `appcheck9`
@@ -61,8 +63,9 @@
 
 use acadrust::classes::civil::create::{
     add_new_label_style, add_valignment_curve_label_group, add_valignment_station_label_group,
-    remove_valignment_label_group, set_valignment_label_group, ClassRun, CurveKind, CurveLabelGroup,
-    NewLabelKind, StationLabelGroup, StationLabelGroupKind, ValignmentLabelGroupUpdate,
+    remove_valignment_label_group, set_valignment_label_group, set_valignment_minor_station_interval,
+    ClassRun, CurveKind, CurveLabelGroup, NewLabelKind, StationLabelGroup, StationLabelGroupKind,
+    ValignmentLabelGroupUpdate,
 };
 use acadrust::classes::civil::LabelGroupRecord;
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -736,15 +739,19 @@ fn the_crate_restyles_like_the_application() {
     }
 }
 
-/// Named gap: the pfgroups increment edit (P2 → P3, `23D0`, the station
-/// interval 5 → 10) is a count-changing re-lay this crate cannot
-/// express. The test asserts the gap by name and passes:
+/// The pfgroups increment edit (P2 → P3, `23D0`, the station interval
+/// 5 → 10) is the profile minor-station label group's count-changing
+/// re-lay, written by `set_valignment_minor_station_interval` — its
+/// replay against the application's own after-stage is
+/// `the_crate_relays_the_increment_like_the_application`. This test
+/// asserts the pair's recorded facts and what still holds of the
+/// update writer's contract:
 ///   * the application's own pair decodes as recorded — labels 315 →
 ///     149, references 636 → 304, stations 5.0–1655.0 → 10.0–1650.0,
 ///     the raw streams differ;
-///   * `ValignmentLabelGroupUpdate` carries only the labels' overrides,
-///     the style and the anchor — no interval field exists (the struct's
-///     own definition is the proof);
+///   * `ValignmentLabelGroupUpdate` still carries only the labels'
+///     overrides, the style and the anchor — the re-lay is its own
+///     writer (the struct's own definition is the proof);
 ///   * an update whose overrides count differs from the record's label
 ///     count (149, the application's after-count) is REFUSED, by name;
 ///   * a valid update (the record's own count, the style and anchor
@@ -794,6 +801,47 @@ fn the_crate_changes_the_increment_like_the_application() {
         (Some(&5.0), Some(&1655.0)),
         "the carried update changed the station span"
     );
+}
+
+/// The crate re-lays the increment edit like the application: P2's
+/// minor station group `23D0` through `set_valignment_minor_station_interval`
+/// at the application's own target interval 10, saved and compared with
+/// P3 under the full pair rule — the census, the handle sets, the
+/// operated record (the typed read, the references, the stations) and
+/// every other record's bytes. Refused, by name: a non-positive or
+/// non-finite interval; a finer interval that would add stations; the
+/// major station class (its own interval edit is not this writer's).
+#[test]
+fn the_crate_relays_the_increment_like_the_application() {
+    let Some(dir) = pfg_dir() else { return };
+    check_manifest(&dir, &STAGES_PFG);
+    let mut doc = open_stage(&dir, "P2_pfgroups_2.dwg");
+    set_valignment_minor_station_interval(&mut doc, Handle::new(0x23D0), 10.0)
+        .unwrap_or_else(|e| panic!("the increment re-lay of 23D0 refused: {e}"));
+    let c = save_and_reopen(&doc, "pfg_increment_relay");
+    let a = open_stage(&dir, "P3_pfgroups_3.dwg");
+    let t = open_stage(&dir, "P2_pfgroups_2.dwg");
+    assert_stage_pair(
+        &c,
+        &a,
+        &t,
+        &[(0x23D0, 0x23D0)],
+        &[],
+        &[],
+        "the pfgroups increment re-lay (P2 -> P3)",
+    );
+    // A non-positive or non-finite interval is refused by name.
+    let mut doc = open_stage(&dir, "P2_pfgroups_2.dwg");
+    assert!(set_valignment_minor_station_interval(&mut doc, Handle::new(0x23D0), 0.0).is_err());
+    assert!(set_valignment_minor_station_interval(&mut doc, Handle::new(0x23D0), -10.0).is_err());
+    // A finer interval would ADD stations the record does not hold —
+    // the application's stagger order for an added station is not
+    // derivable from the capture.
+    let mut doc = open_stage(&dir, "P3_pfgroups_3.dwg");
+    assert!(set_valignment_minor_station_interval(&mut doc, Handle::new(0x23D0), 5.0).is_err());
+    // The major station class is not this writer's record.
+    let mut doc = open_stage(&dir, "P2_pfgroups_2.dwg");
+    assert!(set_valignment_minor_station_interval(&mut doc, Handle::new(0x1043), 5.0).is_err());
 }
 
 /// The crate erases each group alone on the `pfgroups` stages: P3 → P4
