@@ -462,8 +462,6 @@ pub(super) fn graphic_image(kind: u32, word: &str, nul_units: usize, origin: Vec
 const COMPONENT_VERSIONS_ENTRY: &str = "AECC_ENTITY_COMPONENT_VERSIONS";
 /// Named-objects entry of the drawing-level schema root.
 const SCHEMA_ROOT_ENTRY: &str = "AECC_SCHEMA_ROOT";
-/// Extension-dictionary key of the component record that carries the name.
-const IDENTITY_COMPONENT: &str = "IdentityComponent";
 /// Extension-dictionary key of the drainage connector record.
 const DRAINAGE_CONNECTOR_ENTRY: &str = "AeccDbDrainageConnector";
 
@@ -889,7 +887,7 @@ mod tests {
             put_component(doc, h, xdict, texts.clone(), refs);
             d.add_entry(*family, h);
         }
-        if let Some(c) = connector {
+        if connector.is_some() {
             let h = doc.allocate_handle();
             put_object(doc, "AECC_DRAINAGE_CONNECTOR", h, xdict, vec![], |w| {
                 w.write_bit_double(1.0);
@@ -924,16 +922,16 @@ mod tests {
         let channel = add_channel(&mut doc, Vector3::new(5.0, 6.0, 473.9), &outline(473.9), None, None).unwrap();
 
         let pond_xdict = put_context(&mut doc, pond, &pond_components("RRB - 001"), None);
-        let storage_xdict = put_context(&mut doc, storage, &pond_components("Speicher - 001"), None);
+        put_context(&mut doc, storage, &pond_components("Speicher - 001"), None);
         let mut channel_components = pond_components("Kanal - 001");
         channel_components[1] = ("ConnectionComponent", vec!["1.0.0".into()]);
-        let channel_xdict = put_context(&mut doc, channel, &channel_components, None);
+        put_context(&mut doc, channel, &channel_components, None);
 
         // The drawing-level tables under the named-objects dictionary.
         let nod = doc.header.named_objects_dict_handle;
         let versions_dict = doc.allocate_handle();
         let schema_dict = doc.allocate_handle();
-        for (key, class, handle, owner) in [
+        for (key, _class, handle, owner) in [
             ("AECC_ENTITY_COMPONENT_VERSIONS", "AECC_ENTITY_COMPONENT_VERSIONS", versions_dict, nod),
             ("AECC_SCHEMA_ROOT", "AECC_SCHEMA_BASED_OBJECT", schema_dict, nod),
         ] {

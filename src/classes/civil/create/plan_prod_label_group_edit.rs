@@ -250,7 +250,6 @@ pub fn remove_plan_prod_label_group(doc: &mut CadDocument, group: Handle) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::classes::civil::KeyValue;
     use crate::io::dwg::{DwgReader, DwgWriter};
 
     /// The matchlineedit lane's guarded capture stages (2026-12-13),
@@ -283,12 +282,9 @@ mod tests {
     /// The record's bit range of one entity.
     fn record_bits(doc: &CadDocument, h: u64) -> (Vec<u8>, usize, usize) {
         let a = arch(doc, h);
-        let (start, end) = {
-            let raw = a.raw_dwg_data.clone().unwrap_or_default();
-            match a.label_group_record_at() {
-                Some((_, s, e)) => (s, e),
-                None => panic!("handle {h:X}: no record"),
-            }
+        let (start, end) = match a.label_group_record_at() {
+            Some((_, s, e)) => (s, e),
+            None => panic!("handle {h:X}: no record"),
         };
         (a.raw_dwg_data.unwrap_or_default(), start, end)
     }
@@ -300,18 +296,6 @@ mod tests {
             let gb = (got[(gstart + i) / 8] >> (7 - (gstart + i) % 8)) & 1;
             assert_eq!(wb, gb, "{what}: record bit {i}");
         }
-    }
-
-    fn keys_of(doc: &CadDocument, h: u64, label: usize) -> Vec<(u32, KeyValue)> {
-        let a = arch(doc, h);
-        let Some((rec, _, _)) = a.label_group_record_at() else { panic!("no record on {h:X}") };
-        rec.labels[label].node.keys.iter().map(|(k, v)| (*k, v.clone())).collect()
-    }
-
-    fn ids_of(doc: &CadDocument, h: u64, label: usize) -> Vec<u32> {
-        let a = arch(doc, h);
-        let Some((rec, _, _)) = a.label_group_record_at() else { panic!("no record on {h:X}") };
-        rec.labels[label].node.ids.iter().copied().collect()
     }
 
     /// The captured match line drag (label 1 of the second group, the

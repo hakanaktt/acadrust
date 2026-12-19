@@ -226,6 +226,7 @@ struct LinePiece<'a> {
     span: &'a mtext_format::MTextSpan,
     text: String,
     x: f64,
+    #[cfg_attr(not(feature = "render"), expect(dead_code, reason = "read by `mtext_tab_starts`, which only the renderer calls"))]
     tab: bool,
 }
 
@@ -258,6 +259,7 @@ fn has_paragraph_layout(document: &mtext_format::MTextDocument) -> bool {
 /// Which of the TEXT parts `explode` makes of this MTEXT start at a tab
 /// stop, in their order: a renderer that measures the runs again moves those
 /// to the stop instead of packing them after the run before.
+#[cfg(feature = "render")]
 pub(crate) fn mtext_tab_starts(mtext: &MText) -> Vec<bool> {
     let formatted = mtext_format::parse_mtext(&mtext.value, false);
     if !uses_formatted_layout(&formatted) {

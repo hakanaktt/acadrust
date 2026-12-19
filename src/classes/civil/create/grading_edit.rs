@@ -289,7 +289,7 @@ pub fn set_grading_criteria(doc: &mut CadDocument, criteria: Handle, update: &Gr
 /// Refused, by name: a handle that is not a criteria-set record; an
 /// empty name; a set record whose name does not read; a record whose
 /// re-encode over its own bits is not exact.
-#[expect(unreachable_code, reason = "the proven rename flow body is kept below the named refusal until the set record's main-data word rule is learned")]
+#[expect(unreachable_code, unused_variables, reason = "the proven rename flow body is kept below the named refusal until the set record's main-data word rule is learned")]
 pub fn rename_grading_criteria_set(doc: &mut CadDocument, set: Handle, name: &str) -> Result<(), DxfError> {
     // NAMED REFUSAL (until the gap closes): the application's rename
     // rewrites a main-data word of the set record (record bits 60..75;

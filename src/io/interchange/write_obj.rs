@@ -124,10 +124,6 @@ pub(super) fn one_line(text: &str) -> String {
 }
 
 /// Names made unique by appending `_2`, `_3` … to later duplicates.
-#[expect(
-    single_use_lifetimes,
-    reason = "an anonymous lifetime inside `impl Trait` is not stable yet"
-)]
 pub(super) fn unique_names<'a>(names: impl Iterator<Item = &'a str>) -> Vec<String> {
     let mut seen = HashSet::new();
     names

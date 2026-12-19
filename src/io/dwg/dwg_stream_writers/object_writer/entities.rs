@@ -36,7 +36,7 @@ pub(super) struct ArchitectureRecordBody {
 }
 
 impl<'a> DwgObjectWriter<'a> {
-    pub(crate) fn architecture_record_body(
+    pub(super) fn architecture_record_body(
         data: &crate::classes::arch::ArchEntityData,
         version: crate::types::DxfVersion,
     ) -> crate::error::Result<ArchitectureRecordBody> {

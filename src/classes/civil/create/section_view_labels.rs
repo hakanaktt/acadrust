@@ -170,7 +170,6 @@ fn put(
 /// reference key (`0x0F..`), a non-finite setting, offset or
 /// elevation, an unknown layer, and a class run that is not in the
 /// reader's own byte form.
-#[expect(clippy::too_many_arguments, reason = "public API: the five arguments name the record's own fields and references")]
 pub fn add_offset_elevation_label(
     doc: &mut CadDocument,
     view: Handle,

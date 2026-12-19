@@ -707,16 +707,6 @@ fn hash_order(count: usize) -> impl Fn(i32) -> i32 {
     }
 }
 
-/// The positions of ids 1 to `count` in a table the application lists in
-/// [`hash_order`] (a container's edges, its faces and its list of
-/// parcels: WC64, WC65 with 12 and 20 members and 9 faces).
-fn slot_order(count: usize) -> Vec<usize> {
-    let bucket = hash_order(count);
-    let mut order: Vec<usize> = (0..count).collect();
-    order.sort_by_key(|i| (bucket(*i as i32 + 1), *i));
-    order
-}
-
 /// Edge flags of an alignment and of a feature line in a container.
 const ALIGNMENT_EDGE: i32 = 0x30;
 const FEATURE_LINE_EDGE: i32 = 0x1_0030;
@@ -1022,7 +1012,7 @@ fn arrangement_keeping(members: &[Member], outside: i32, keep: &[(usize, Vector2
 }
 
 /// The positions of the faces with these ids in the hash order a
-/// container lists them in (`slot_order` for ids 1 to n).
+/// container lists them in ([`hash_order`]).
 fn id_slot_order(ids: &[i32]) -> Vec<usize> {
     let bucket = hash_order(ids.len());
     let mut order: Vec<usize> = (0..ids.len()).collect();
@@ -2885,7 +2875,6 @@ pub fn add_feature_line_from(doc: &mut CadDocument, site: Option<Handle>, name: 
     }
 }
 
-#[expect(clippy::too_many_arguments, reason = "one argument per field of the line it writes")]
 fn add_feature_line_closing(doc: &mut CadDocument, site: Option<Handle>, name: &str, vertices: &[FeatureLineVertex], closed: bool, layer: Option<&str>, style: FeatureLineStyle) -> Result<Handle, DxfError> {
     if let Some(site) = site {
         return add_feature_line_on(doc, site, name, vertices, closed, layer, style, Marks::Created);
@@ -7005,7 +6994,7 @@ mod tests {
         let erased = before_parcels.iter().filter(|(h, n, _)| *h != old_moved_handle && !after_names.iter().any(|an| an == n) && !after_parcels.iter().any(|(ah, _, _)| ah == h)).count();
         assert_eq!(erased, 2, "the re-solve erases two further parcels");
         // every surviving parcel record keeps its handle and its site
-        for (h, _, s) in after_parcels.iter().filter(|(_, _, s)| *s == old_site.value()) {
+        for (h, _, _s) in after_parcels.iter().filter(|(_, _, s)| *s == old_site.value()) {
             let old = before_parcels.iter().find(|(bh, _, _)| bh == h).unwrap_or_else(|| panic!("{h:X}: a parcel of the after drawing has no before record"));
             assert_eq!(old.2, old_site.value(), "{h:X}: its site stands");
         }

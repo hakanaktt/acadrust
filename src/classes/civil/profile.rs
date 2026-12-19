@@ -1655,6 +1655,7 @@ pub(super) fn view_band_rows(data: &[u8], start: usize, end: usize, refs: &[(u64
 /// One band row's span in the record, its raw members, and the offsets
 /// the rows update needs ([`view_band_rows`](super::profile::view_band_rows)
 /// reads the same grammar).
+#[cfg_attr(not(test), expect(dead_code, reason = "read by `set_profile_view_band_rows`, which is not exported yet"))]
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct BandRowSpan {
     /// The row's bits, from its gap to its minor interval inclusive.
@@ -1680,6 +1681,7 @@ pub(super) struct BandRowSpan {
 /// The spans of a view record's band rows, in the record's stored order;
 /// `None` outside the grammar [`view_band_rows`](super::profile::view_band_rows)
 /// reads.
+#[cfg_attr(not(test), expect(dead_code, reason = "read by `set_profile_view_band_rows`, which is not exported yet"))]
 pub(super) fn view_band_row_spans(data: &[u8], start: usize, end: usize) -> Option<Vec<BandRowSpan>> {
     let mut b = Bits::new(data, start, end);
     graph_head(&mut b)?;

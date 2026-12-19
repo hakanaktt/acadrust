@@ -660,7 +660,7 @@ impl ArchEntityData {
     /// which of the three definitions-head forms the block was read
     /// through, its elevation-range count, the filled definitions and
     /// whether the surface rebuilds itself.
-    pub(super) fn tin_definitions_of(&self) -> Option<(tin::DefinitionsForm, usize, bool, Vec<TinDefinition>)> {
+    fn tin_definitions_of(&self) -> Option<(tin::DefinitionsForm, usize, bool, Vec<TinDefinition>)> {
         let (data, start, end) = self.main_stream()?;
         let found = match self.civil_kind() {
             Some(CivilKind::TinSurface) => tin::definitions(data, start, end)?,

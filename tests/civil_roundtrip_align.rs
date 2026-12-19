@@ -376,7 +376,7 @@ fn rt_align_curb_return_quadrant_profiles_round_trip() {
         add_offset_profile(doc, p, off, format!("OP{tag}").as_str(), slope, None).unwrap()
     };
     let wide_l = lane(&mut doc, a, pa, -10.0, "-SS-L10");
-    let wide_r = lane(&mut doc, a, pa, 10.0, "-SS-R10");
+    lane(&mut doc, a, pa, 10.0, "-SS-R10");
     let wide_d = lane(&mut doc, a, pa, 3.5, "-SS-R3.5");
     let thru_l = lane(&mut doc, b, pb, -3.0, "-FS-L3");
     let thru_r = lane(&mut doc, b, pb, 3.0, "-FS-R3");

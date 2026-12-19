@@ -1156,6 +1156,7 @@ pub fn set_profile_view_band(doc: &mut CadDocument, view: Handle, row: usize, up
 /// A typed update of the members one band row of an existing profile
 /// view carries itself (see [`set_profile_view_band_rows`]); a `None`
 /// member leaves it as the record holds it.
+#[cfg_attr(not(test), expect(dead_code, reason = "not exported from `civil::create` yet; its tests call it"))]
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ProfileViewBandRowValues {
     /// Gap between the view (or the band before) and the band.
@@ -1185,6 +1186,7 @@ pub struct ProfileViewBandRowValues {
 /// writes is updated. The order must be a permutation of the rows'
 /// numbers, and a value must be given for every row (an empty update
 /// with the record's own values rewrites the record bit for bit).
+#[cfg_attr(not(test), expect(dead_code, reason = "not exported from `civil::create` yet; its tests call it"))]
 pub fn set_profile_view_band_rows(doc: &mut CadDocument, view: Handle, update: &ProfileViewBandRowsUpdate) -> Result<(), DxfError> {
     let refused = || invalid("not a profile view this crate writes");
     for v in update.rows.iter().flat_map(|r| [r.gap, r.major_interval, r.minor_interval].into_iter().flatten()) {
@@ -1245,6 +1247,7 @@ pub fn set_profile_view_band_rows(doc: &mut CadDocument, view: Handle, update: &
 }
 
 /// The rows' update [`set_profile_view_band_rows`] applies.
+#[cfg_attr(not(test), expect(dead_code, reason = "not exported from `civil::create` yet; its tests call it"))]
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ProfileViewBandRowsUpdate {
     /// The rows' new order as their current numbers (a permutation);
@@ -1359,7 +1362,7 @@ pub fn set_profile_view_style_vertical_exaggeration(doc: &mut CadDocument, style
     let mut styled = o;
     styled.raw_dwg_data = Some(patched);
     doc.objects.insert(style, crate::objects::ObjectType::Arch(styled));
-    for (h, bits, at, to, dxf, strings, common, refs) in on_style {
+    for (_h, bits, at, to, dxf, strings, common, refs) in on_style {
         put_entity(doc, &dxf, common, |w| {
             bits[..at].iter().for_each(|b| w.write_bit(*b));
             w.write_bit_double(exaggeration);
@@ -1388,6 +1391,7 @@ struct StyleSpans {
     tail_title_offset: (usize, usize),
     /// The record's other spans: everything the reassignment leaves
     /// alone, between the fields it rewrites.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the tests check that a reassignment leaves these spans alone"))]
     kept: Vec<(usize, usize)>,
 }
 
@@ -1728,7 +1732,7 @@ mod tests {
     /// The class-body bits, typed references and strings of an entity.
     fn record(doc: &CadDocument, h: Handle) -> (Vec<bool>, Vec<(u64, u8)>, Vec<String>) {
         let a = entity(doc, h);
-        let mut reader = crate::classes::arch::decode::open_entity(&a).unwrap();
+        let reader = crate::classes::arch::decode::open_entity(&a).unwrap();
         let start = usize::try_from(reader.position_in_bits()).unwrap();
         let len = usize::try_from(reader.main_remaining_bits()).unwrap();
         let data = a.raw_dwg_data.as_deref().unwrap();

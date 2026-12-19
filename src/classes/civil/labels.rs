@@ -2064,7 +2064,9 @@ mod tests {
     struct CurveCapture {
         kind: &'static str,
         profile: u64,
+        #[expect(dead_code, reason = "recorded with the capture; the tests read its class body only")]
         style: u64,
+        #[expect(dead_code, reason = "recorded with the capture; the tests read its class body only")]
         view: u64,
         start: usize,
         end: usize,

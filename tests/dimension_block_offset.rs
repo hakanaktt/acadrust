@@ -3,7 +3,7 @@
 
 use std::f64::consts::FRAC_PI_2;
 
-use acadrust::entities::{Dimension, DimensionLinear, Entity, EntityType};
+use acadrust::entities::{Dimension, DimensionLinear, EntityType};
 use acadrust::types::Vector3;
 
 fn dimension() -> EntityType {

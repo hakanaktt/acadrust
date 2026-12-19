@@ -125,6 +125,7 @@ fn is_text(doc: &CadDocument, component: u64) -> bool {
 /// a search's. A style listed twice (the collection's default is also
 /// named) is listed once; an entry with no readable record carries the
 /// empty name.
+#[cfg_attr(not(test), expect(dead_code, reason = "not exported from `civil::create` yet; its tests call it"))]
 pub fn label_styles_in_collection(doc: &CadDocument, collection: Handle) -> Vec<(String, Handle)> {
     super::site::collection_styles(doc, collection)
 }
@@ -140,6 +141,7 @@ pub fn label_styles_in_collection(doc: &CadDocument, collection: Handle) -> Vec<
 /// addressing the style through its collection's order is the
 /// deterministic route. `None` when the collection holds no style of the
 /// name.
+#[cfg_attr(not(test), expect(dead_code, reason = "not exported from `civil::create` yet; its tests call it"))]
 pub fn label_style_named(doc: &CadDocument, collection: Handle, name: &str) -> Option<Handle> {
     label_styles_in_collection(doc, collection)
         .into_iter()
@@ -2702,7 +2704,7 @@ mod tests {
         };
         let record = |doc: &CadDocument, h: Handle| {
             let o = object(doc, h).unwrap();
-            let (data, start, end) = o.main_stream().unwrap();
+            let (data, _start, _end) = o.main_stream().unwrap();
             let (_, fs, fe) = fields_of(o).unwrap();
             let bits: Vec<bool> = (fs..fe).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
             let refs: Vec<(u8, u64)> = refs_of(o).unwrap().iter().map(|r| (r.0 as u8, r.1)).collect();
@@ -2819,7 +2821,7 @@ mod tests {
     /// `LABELSTYLE_CAP_DIR` (no capture byte ships in the tree).
     #[test]
     fn label_style_orders_are_the_records_not_the_process() {
-        use crate::classes::civil::create::support::{fields_of, object, read_node, root_node};
+        use crate::classes::civil::create::support::{object, read_node, root_node};
         let Some(dir) = std::env::var_os("LABELSTYLE_CAP_DIR").map(std::path::PathBuf::from) else { return };
         let open = |name: &str| DwgReader::from_file(dir.join(format!("{name}.dwg"))).unwrap().read().unwrap();
         let sig = |doc: &CadDocument, h: Handle| -> Vec<(u32, Option<String>, String)> {
