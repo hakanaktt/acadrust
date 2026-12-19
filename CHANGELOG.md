@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **DWG R2000: a viewport names its VX record** - the VIEWPORT ENT HEADER handle was written null, and AutoCAD stopped opening the file with `INTERNAL ERROR: VPORT 31`.
 - **DWG: the template description** - it was skipped on reading and written empty; it is now `HeaderVariables::template_description`.
 - **DXF: ByBlock material and shadow display of an entity** - a ByBlock material was dropped (347 was written only for a material of its own) and group 284 was neither written nor read.
 - **DXF R12: dimension styles name their arrowhead blocks** - a `DIMSTYLE` record lacked groups 5, 6 and 7, so AutoCAD refused the whole file (`Omitted group 5`).

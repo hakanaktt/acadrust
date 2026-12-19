@@ -2334,6 +2334,15 @@ impl<'a> DwgObjectWriter<'a> {
 
     // â”€â”€ Viewport entity â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
+    /// The VX (VPENT_HDR) record of a viewport, or NULL.
+    fn vx_record_of(&self, viewport: Handle) -> Handle {
+        self.document
+            .vx_table
+            .iter()
+            .find(|record| record.viewport == viewport)
+            .map_or(Handle::NULL, |record| record.handle)
+    }
+
     fn write_viewport_entity(&mut self, e: &Viewport) {
         if self.version.r13_14_only() {
             let mut common = e.common.clone();
@@ -2350,13 +2359,7 @@ impl<'a> DwgObjectWriter<'a> {
             self.writer.write_3bit_double(e.center);
             self.writer.write_bit_double(e.width);
             self.writer.write_bit_double(e.height);
-            let header = self
-                .document
-                .vx_table
-                .iter()
-                .find(|record| record.viewport == e.common.handle)
-                .map(|record| record.handle)
-                .unwrap_or(Handle::NULL);
+            let header = self.vx_record_of(e.common.handle);
             self.writer
                 .write_handle(DwgReferenceType::HardPointer, header.value());
             self.register_object(e.common.handle);
@@ -2462,9 +2465,12 @@ impl<'a> DwgObjectWriter<'a> {
             e.clip_boundary_handle.value(),
         );
 
-        // R2000 (AC1015) only: VIEWPORT ENT HEADER
+        // R2000 (AC1015) only: VIEWPORT ENT HEADER, the VX record of this
+        // viewport; ACAD stops with "VPORT 31" when the record has no way back
         if self.version == crate::io::dwg::dwg_version::DwgVersion::AC15 {
-            self.writer.write_handle(DwgReferenceType::HardPointer, 0);
+            let header = self.vx_record_of(e.common.handle);
+            self.writer
+                .write_handle(DwgReferenceType::HardPointer, header.value());
         }
 
         // Named UCS and Base UCS handles (written for all versions)
@@ -6045,6 +6051,34 @@ impl<'a> DwgObjectWriter<'a> {
 
 #[cfg(test)]
 mod tests {
+    /// An R2000 VIEWPORT names its VX (VPENT_HDR) record; with a null handle
+    /// there ACAD stops with "INTERNAL ERROR: VPORT 31".
+    #[test]
+    fn r2000_viewport_names_its_vx_record() {
+        use crate::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader;
+        let mut doc = CadDocument::with_version(DxfVersion::AC1015);
+        let mut viewport = Viewport::new();
+        viewport.common.handle = Handle::new(0x7000);
+        let mut record = crate::tables::VxTableRecord::new("1");
+        record.handle = Handle::new(0x7001);
+        record.viewport = viewport.common.handle;
+        doc.vx_table.add_allow_duplicate(record);
+
+        let mut writer = DwgObjectWriter::new(&doc).unwrap();
+        writer.write_viewport_entity(&viewport);
+        let offset = writer.handle_map[0].1 as usize;
+        let reader = DwgObjectReader::new(
+            writer.output.clone(),
+            DxfVersion::AC1015,
+            Default::default(),
+        )
+        .unwrap();
+        let (type_code, mut record) = reader.read_record_at(offset).unwrap();
+        reader.read_common_entity_data(&mut record, type_code);
+        let _clip_boundary = record.read_handle();
+        assert_eq!(record.read_handle(), 0x7001);
+    }
+
     use super::*;
     use crate::document::CadDocument;
     use crate::types::DxfVersion;
