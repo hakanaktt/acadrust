@@ -73,6 +73,7 @@ mod style_choice;
 mod style_copy;
 mod support;
 mod surface_contour_label_group;
+mod surface_contour_label_group_edit;
 mod surface_labels;
 mod surface_style;
 mod surface_style_edit;
@@ -87,7 +88,9 @@ mod valignment_label_group_edit;
 mod valignment_labels;
 mod valignment_station_labels;
 
-pub use surface_contour_label_group::{add_surface_contour_label_group, SurfaceContourLabelGroup};
+pub use surface_contour_label_group::add_surface_contour_label_group;
+pub use surface_contour_label_group_edit::{remove_surface_contour_label_group, set_surface_contour_label_group_style};
+pub use surface_contour_label_group::SurfaceContourLabelGroup;
 
 pub use single_label_edit::{
     add_alignment_single_label, add_anchored_station_offset_label, add_station_offset_label,
@@ -315,7 +318,7 @@ pub use site::{
 pub use site::{site_geometry, SiteGeometry};
 pub use station_elevation_labels::{
     add_profile_view_depth_label, add_station_elevation_label, remove_profile_view_depth_label,
-    set_profile_view_depth_label, set_station_elevation_label,
+    remove_station_elevation_label, set_profile_view_depth_label, set_station_elevation_label,
 };
 pub use stormwater::{
     add_channel, add_pond, add_underground_storage, set_pond_style, stormwater_component_versions,
