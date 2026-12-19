@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **DXF R12: paper space viewports** - they were left out; each is now a `VIEWPORT` with its `ACAD`/`MVIEW` extended data.
 - **DXF R12: binary files** - `new_binary` with `AC1009` was refused; it now writes one-byte group codes.
 - **DWG: an index cache does not stop a save as another version** - a `SPATIAL_INDEX` or `LAYER_INDEX`, never written, was still refused.
 - **DWG R2000: a viewport names its VX record** - the VIEWPORT ENT HEADER handle was written null, and AutoCAD stopped opening the file with `INTERNAL ERROR: VPORT 31`.
