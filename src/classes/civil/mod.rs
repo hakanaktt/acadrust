@@ -59,9 +59,9 @@ pub use corridor::{AppliedSubassembly, CorridorBaseline, CorridorBoundary, Corri
 pub use grading::{CriteriaValue, GradingCriteria, GradingEntity, GradingGroup, GradingGroupRecord, GradingGroupSettings, GradingGroupTree};
 pub use intersection::IntersectionLayout;
 pub use labels::{parse_format, property, LabelDimensionAnchor, LabelPart, LabelText, LabelGroupRecord, LabelGroupSettings, LabelGroupLabel, LabelNode, LabelProperty, LabelOverride, LabelOverrideBlock, LabelValue, GeometryPointRef, AlignmentElementLabel, StationOffsetAnchor, StationOffsetLabel, AlignmentSpiralLabel, AlignmentPiLabel, LabelGroupRange};
-pub use section_labels::{SectionCorridorPointGroup, SectionCorridorPointLabel, SectionLabelSettings, SectionMinorOffsetLabel, SectionMinorOffsetLabelGroup, SectionOffsetLabel, SectionOffsetLabelGroup, SectionSegmentLabel, SectionSegmentLabelGroup};
+pub use section_labels::{SectionCorridorPointGroup, SectionCorridorPointLabel, SectionLabelSettings, SectionMinorOffsetLabel, SectionMinorOffsetLabelGroup, SectionOffsetLabel, SectionOffsetLabelGroup, SectionOffsetPosition, SectionSegmentLabel, SectionSegmentLabelGroup};
 pub use section_bands::{BandKeyValue, SectionDataBandGroup, SectionDataBandLabel};
-pub use section_grade_breaks::SectionGradeBreakGroup;
+pub use section_grade_breaks::{SectionGradeBreakGroup, SectionGradeBreakLabel};
 pub use offset_labels::OffsetElevationLabel;
 pub use plan_prod_labels::{MatchLineLabelGroup, PipeNetworkBandGroup, ViewFrameLabelGroup};
 pub use depth_labels::SectionViewDepthLabel;
@@ -1060,11 +1060,14 @@ impl ArchEntityData {
 
     /// A section view grade label group
     /// (`AECC_SECTION_GRADEBREAK_LABEL_GROUP`), by its fields; `None`
-    /// when the record stores a form the crate does not read (a record
-    /// that stores labels — the application generates them from the
-    /// section — settings whose key block is not the one reference key,
-    /// or a class tag or header of another form). The corpus's 265
-    /// records (53 in each of its 5 section-view drawings) all read.
+    /// when the record stores a form the crate does not read (a stored
+    /// label of another form than the app-saved stages' — the corpus's
+    /// records store no labels, the app-saved P1/P2 stages' records
+    /// store five of the app-saved form — settings whose key block is
+    /// not the one reference key, or a class tag or header of another
+    /// form). The corpus's 265 records (53 in each of its 5
+    /// section-view drawings) all read; the app-saved stages' records
+    /// read with their stored labels.
     pub fn section_grade_break_group(&self) -> Option<SectionGradeBreakGroup> {
         if self.dxf_name != "AECC_SECTION_GRADEBREAK_LABEL_GROUP" {
             return None;
@@ -1077,12 +1080,14 @@ impl ArchEntityData {
     /// application's `AeccDbSectionOffsetLabeling`), by its fields; see
     /// [`SectionOffsetLabelGroup`]. `None` when the record stores a form
     /// the crate does not read (a label with a nested label, an
-    /// override block, a key block beyond the class's own keys, a node
-    /// head or id list of another form, a header or settings key block
-    /// of another form). The capture's record (L3_section_labels_done,
-    /// one group over one section and view) reads; the section, the
-    /// label style and the section view are the record's references,
-    /// not stored fields.
+    /// override block, a key block beyond the class's own keys or a
+    /// position key of another form, a node head or id list of another
+    /// form, a header or settings key block of another form). The
+    /// capture's record (L3_section_labels_done, one group over one
+    /// section and view) reads; the application's own saved P1/P2
+    /// stages' records read with their slot labels (see
+    /// [`SectionOffsetPosition`]). The section, the label style and the
+    /// section view are the record's references, not stored fields.
     pub fn section_offset_label_group(&self) -> Option<SectionOffsetLabelGroup> {
         if self.dxf_name != "AECC_SECTION_OFFSET_LABEL_GROUP" {
             return None;

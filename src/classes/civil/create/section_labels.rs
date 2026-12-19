@@ -37,7 +37,7 @@ use super::support::*;
 use crate::classes::civil::labels::{LabelGroupLabel, LabelGroupRecord, LabelGroupSettings, LabelNode};
 use crate::classes::civil::{
     KeyValue, SectionCorridorPointGroup, SectionCorridorPointLabel, SectionLabelSettings, SectionMinorOffsetLabelGroup,
-    SectionOffsetLabelGroup, SectionSegmentLabelGroup,
+    SectionOffsetLabelGroup, SectionOffsetPosition, SectionSegmentLabelGroup,
 };
 use crate::entities::EntityCommon;
 use crate::error::DxfError;
@@ -92,7 +92,9 @@ const POINT_REF_KEY: u32 = 0x0F04_D215;
 /// reader's own form, and a class run that is not in the reader's own
 /// byte form (a length other than `run_bits.div_ceil(8)` bytes, or
 /// padding bits in the last byte — a run the reader would read back as
-/// different bytes).
+/// different bytes). A label whose position rides the elevation's or
+/// grade's slot (see [`SectionOffsetPosition`]) writes the slot key
+/// with its byte — the application's own saved stages' form.
 pub fn add_section_offset_label_group(
     doc: &mut CadDocument,
     view: Handle,
@@ -107,13 +109,23 @@ pub fn add_section_offset_label_group(
         if label.ids != [OFFSET_KEY, ELEVATION_ID_KEY, GRADE_ID_KEY, BYTE_KEY] {
             return Err(invalid("an offset label's id list is not the reader's own form"));
         }
-        if !label.offset.is_finite() || !label.unknown_double.is_finite() {
+        let position_key = match label.position {
+            SectionOffsetPosition::Offset(d) => {
+                if !d.is_finite() {
+                    return Err(invalid("an offset label's double is not finite"));
+                }
+                (OFFSET_KEY, KeyValue::Double(d))
+            }
+            SectionOffsetPosition::Elevation(b) => (ELEVATION_ID_KEY, KeyValue::Byte(b)),
+            SectionOffsetPosition::Grade(b) => (GRADE_ID_KEY, KeyValue::Byte(b)),
+        };
+        if !label.unknown_double.is_finite() {
             return Err(invalid("an offset label's double is not finite"));
         }
         labels.push(LabelGroupLabel {
             node: LabelNode {
                 keys: vec![
-                    (OFFSET_KEY, KeyValue::Double(label.offset)),
+                    position_key,
                     (BYTE_KEY, KeyValue::Byte(label.unknown_byte)),
                     (EXTRA_DOUBLE_KEY, KeyValue::Double(label.unknown_double)),
                 ],
