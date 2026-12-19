@@ -1899,14 +1899,61 @@ impl<'a> DwgObjectWriter<'a> {
 
     // â”€â”€ Tolerance â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
+    /// The text height and the gap an R13 or R14 record of `e` carries.
+    ///
+    /// Those versions keep the two sizes in the record and nowhere else. A
+    /// tolerance that stores none (0: a new one, one read from DXF or from
+    /// R2000 and later) gets what its dimension style gives, with the
+    /// `DSTYLE` overrides of the entity: DIMTXT and DIMGAP times DIMSCALE.
+    /// Without the style, or with a size that is not positive there, the
+    /// defaults of AutoCAD stand in: 0.18 and 0.09.
+    fn tolerance_record_sizes(&self, e: &Tolerance) -> (f64, f64) {
+        const DIMTXT: f64 = 0.18;
+        const DIMGAP: f64 = 0.09;
+        if e.text_height > 0.0 && e.dimension_gap > 0.0 {
+            return (e.text_height, e.dimension_gap);
+        }
+        let styles = &self.document.dim_styles;
+        let style = e
+            .dimension_style_handle
+            .and_then(|handle| styles.iter().find(|style| style.handle == handle))
+            .or_else(|| styles.get(&e.dimension_style_name))
+            .map(|style| {
+                style
+                    .with_overrides(&e.common.extended_data)
+                    .unwrap_or_else(|| style.clone())
+            });
+        let positive = |value: f64| value.is_finite() && value > 0.0;
+        // DIMSCALE 0 is "scale by the layout": no factor known here.
+        let scale = style
+            .as_ref()
+            .map_or(1.0, |style| style.dimscale)
+            .abs();
+        let scale = if positive(scale) { scale } else { 1.0 };
+        // DIMGAP below zero draws a box round dimension text; its size is
+        // the gap either way.
+        let sized = |own: f64, of_style: Option<f64>, default: f64| {
+            if own > 0.0 {
+                own
+            } else {
+                of_style.map(f64::abs).filter(|value| positive(*value)).unwrap_or(default) * scale
+            }
+        };
+        (
+            sized(e.text_height, style.as_ref().map(|style| style.dimtxt), DIMTXT),
+            sized(e.dimension_gap, style.as_ref().map(|style| style.dimgap), DIMGAP),
+        )
+    }
+
     fn write_tolerance(&mut self, e: &Tolerance) {
         self.entity_preamble(common::OBJ_TOLERANCE, &e.common);
 
         // R13-R14 Only:
         if self.version.r13_14_only() {
+            let (height, gap) = self.tolerance_record_sizes(e);
             self.writer.write_bit_short(e.dwg_unknown_short);
-            self.writer.write_bit_double(e.text_height); // Height BD
-            self.writer.write_bit_double(e.dimension_gap); // Dimgap BD
+            self.writer.write_bit_double(height); // Height BD
+            self.writer.write_bit_double(gap); // Dimgap BD
         }
 
         // Common:

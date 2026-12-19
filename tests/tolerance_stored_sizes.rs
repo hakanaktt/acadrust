@@ -47,6 +47,13 @@ fn a_new_tolerance_stores_no_sizes_of_its_own() {
     assert_eq!(tolerance.dimension_gap, 0.0);
 }
 
+#[test]
+fn r14_keeps_the_stored_height_and_gap() {
+    let read = tolerance_of(&through_dwg(&document(DxfVersion::AC1014, 3.5, 0.75)));
+    assert_eq!(read.text_height, 3.5);
+    assert_eq!(read.dimension_gap, 0.75);
+}
+
 /// A tolerance that stores no sizes (a new one, one read from DXF or from
 /// R2000 and later) written to R13 or R14: the record gets DIMTXT and DIMGAP
 /// of its style, times DIMSCALE, not a height of zero.
@@ -100,6 +107,10 @@ fn r13_and_r14_get_the_sizes_of_the_style_when_none_are_stored() {
         let read = tolerance_of(&through_dwg(&doc));
         assert_eq!(read.text_height, 0.18, "{version:?}");
         assert_eq!(read.dimension_gap, 0.09, "{version:?}");
+
+        // Stored sizes are written as they are, one at a time too.
+        let read = tolerance_of(&through_dwg(&document(version, 3.5, 0.0)));
+        assert_eq!((read.text_height, read.dimension_gap), (3.5, 0.09), "{version:?}");
     }
 }
 
