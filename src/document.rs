@@ -3979,6 +3979,12 @@ impl CadDocument {
                     dimension, style,
                 )
             }
+            // The hook line is one arrow of the leader's dimension style.
+            EntityType::Leader(leader) => {
+                use crate::entities::modification::explode as ex;
+                let style = self.dim_styles.get(&leader.dimension_style);
+                ex::explode_leader_hooked(leader, ex::leader_hook_size(leader, style))
+            }
             _ => entity.explode(),
         };
         let owner = entity.common().owner_handle;

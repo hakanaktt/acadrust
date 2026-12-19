@@ -69,6 +69,25 @@ fn dxf_hook_vertex_is_not_one_of_the_leader_vertices() {
     assert!(leader.hookline_enabled);
     assert_eq!(leader.hookline_direction, HooklineDirection::Opposite);
     assert_eq!(points(leader), [(0.0, 0.0), (10.0, 40.0), (30.0, 10.0)]);
+    // The hook starts one arrow before the end, on the side the leader
+    // comes from.
+    let start = leader.hookline_start(2.5).expect("a hook");
+    assert!((start.x - 27.5).abs() < 1e-9 && (start.y - 10.0).abs() < 1e-9);
+}
+
+#[test]
+fn dxf_writes_the_hook_vertex_back() {
+    let document = with_entities(HOOKED);
+    let text = dxf_text(&document);
+    let (_, rest) = text.split_once("\nLEADER").expect("the leader");
+    let record = rest.split("\n  0\n").next().unwrap_or(rest);
+    assert!(record.contains("\n 76\n     4\n"), "{record}");
+    assert!(record.contains("\n 10\n27.5\n 20\n10.0\n"), "{record}");
+    assert!(record.contains("\n 75\n     1\n"), "{record}");
+    // And reads back as it was.
+    let again = read_dxf(&text);
+    assert_eq!(points(leader_of(&again)), points(leader_of(&document)));
+    assert!(leader_of(&again).hookline_enabled);
 }
 
 #[test]
@@ -157,4 +176,57 @@ fn only_a_segment_of_the_arrow_size_is_taken_for_the_hook() {
     let overrides = "1001\nACAD\n1000\nDSTYLE\n1002\n{\n1070\n40\n1040\n4.8\n1002\n}\n";
     let scaled = with_entities(&format!("{HOOK_FLAG_ONLY}{overrides}"));
     assert_eq!(points(leader_of(&scaled)), [(0.0, 0.0), (22.0, 10.0)]);
+}
+
+#[test]
+fn hook_starts_on_the_side_the_last_segment_comes_from() {
+    let ending_at = |x: f64, y: f64| {
+        let mut leader = Leader::from_vertices(vec![
+            Vector3::new(0.0, 0.0, 0.0),
+            Vector3::new(10.0, 10.0, 0.0),
+            Vector3::new(x, y, 0.0),
+        ]);
+        leader.hookline_enabled = true;
+        leader
+    };
+    let start = |leader: &Leader| leader.hookline_start(2.0).map(|point| (point.x, point.y));
+    // Heading along the horizontal direction, and against it.
+    assert_eq!(start(&ending_at(30.0, 20.0)), Some((28.0, 20.0)));
+    assert_eq!(start(&ending_at(-10.0, 20.0)), Some((-8.0, 20.0)));
+    // Square to it, the flag decides.
+    let mut square = ending_at(10.0, 30.0);
+    square.hookline_direction = HooklineDirection::Opposite;
+    assert_eq!(start(&square), Some((8.0, 30.0)));
+    square.hookline_direction = HooklineDirection::Same;
+    assert_eq!(start(&square), Some((12.0, 30.0)));
+    // No hook: the flag is off, a spline, a size that is not positive.
+    let mut plain = ending_at(30.0, 20.0);
+    assert_eq!(plain.hookline_start(0.0), None);
+    plain.hookline_enabled = false;
+    assert_eq!(plain.hookline_start(2.0), None);
+    let mut spline = ending_at(30.0, 20.0);
+    spline.path_type = LeaderPathType::Spline;
+    assert_eq!(spline.hookline_start(2.0), None);
+}
+
+#[test]
+fn exploded_leader_keeps_its_hook() {
+    // The exploded line runs to where the hook starts, one arrow of the
+    // dimension style before the last vertex, as it did when that point was
+    // a vertex.
+    let mut document = with_entities(HOOKED);
+    let leader = EntityType::Leader(leader_of(&document).clone());
+    let parts = document.explode_entity(&leader);
+    let line = parts
+        .iter()
+        .find_map(|part| match part {
+            EntityType::LwPolyline(line) => Some(line),
+            _ => None,
+        })
+        .expect("the leader line");
+    let end: Vec<(f64, f64)> = line.vertices[line.vertices.len() - 2..]
+        .iter()
+        .map(|vertex| (vertex.location.x, vertex.location.y))
+        .collect();
+    assert_eq!(end, [(27.5, 10.0), (30.0, 10.0)]);
 }

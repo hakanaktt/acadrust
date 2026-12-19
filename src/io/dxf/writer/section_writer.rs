@@ -97,6 +97,9 @@ pub struct SectionWriter<'a, W: DxfStreamWriter> {
     /// Text-style names needed by legacy TABLE records, which store names
     /// while the DWG model stores handles.
     text_style_names: HashMap<Handle, String>,
+    /// The dimension styles by upper-case name: a hooked LEADER's extra
+    /// vertex lies one arrow of its style before its end.
+    dim_styles: HashMap<String, DimStyle>,
     /// Block-record names needed by legacy TABLE INSERT data.
     block_record_names: HashMap<Handle, String>,
     /// Reactors of objects whose model has no reactor list (SCALE,
@@ -137,6 +140,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             root_dict_handle: Handle::NULL,
             normal_plotstyle_handle: Handle::NULL,
             text_style_names: HashMap::new(),
+            dim_styles: HashMap::new(),
             block_record_names: HashMap::new(),
             kept_reactors: HashMap::new(),
             loft_input_entities: HashMap::new(),
@@ -330,8 +334,10 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             set.insert(r.handle());
             self.text_style_names.insert(r.handle(), r.name.clone());
         }
+        self.dim_styles.clear();
         for r in document.dim_styles.iter() {
             set.insert(r.handle());
+            self.dim_styles.insert(r.name.to_uppercase(), r.clone());
         }
         for r in document.app_ids.iter() {
             set.insert(r.handle());
@@ -6177,6 +6183,31 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         Ok(())
     }
 
+    /// The length of `leader`'s arrowhead, which is the length of its hook
+    /// line: DIMASZ times DIMSCALE of its dimension style with its own
+    /// `DSTYLE` overrides; without the style, the size an R13/R14 record
+    /// stored, else DIMASZ of the standard style.
+    fn leader_arrow_size(&self, leader: &Leader) -> f64 {
+        match self
+            .dim_styles
+            .get(&leader.dimension_style.to_uppercase())
+        {
+            Some(style) => {
+                let style = style
+                    .with_overrides(&leader.common.extended_data)
+                    .unwrap_or_else(|| style.clone());
+                let scale = if style.dimscale.is_finite() && style.dimscale != 0.0 {
+                    style.dimscale.abs()
+                } else {
+                    1.0
+                };
+                (style.dimasz * scale).abs()
+            }
+            None if leader.arrow_size > 1e-9 => leader.arrow_size,
+            None => 0.18,
+        }
+    }
+
     /// Write LEADER entity
     fn write_leader(&mut self, leader: &Leader, owner: Handle) -> Result<()> {
         self.writer.write_entity_type("LEADER")?;
@@ -6210,11 +6241,23 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         // Text width
         self.writer.write_double(41, leader.text_width)?;
 
+        // A hooked leader lists the point its hook starts at before its
+        // last vertex: one arrow (DIMASZ times DIMSCALE, with the leader's
+        // own overrides) back along the horizontal direction.
+        let hook_start = leader.hookline_start(self.leader_arrow_size(leader));
+        let last = leader.vertices.len().saturating_sub(1);
+
         // Number of vertices
-        self.writer.write_i16(76, leader.vertices.len() as i16)?;
+        self.writer.write_i16(
+            76,
+            (leader.vertices.len() + usize::from(hook_start.is_some())) as i16,
+        )?;
 
         // Vertices
-        for vertex in &leader.vertices {
+        for (index, vertex) in leader.vertices.iter().enumerate() {
+            if let Some(start) = hook_start.filter(|_| index == last) {
+                self.writer.write_point3d(10, start)?;
+            }
             self.writer.write_point3d(10, *vertex)?;
         }
 
