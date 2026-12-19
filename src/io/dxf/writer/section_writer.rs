@@ -4106,6 +4106,16 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             self.writer.write_string(6, &common.linetype)?;
         }
 
+        // Material (R2007+): the MATERIAL object the entity points at, behind
+        // the linetype as AutoCAD writes it. ByLayer and ByBlock have no handle.
+        if self.dxf_version >= DxfVersion::AC1021 && common.material_flags == 0b11 {
+            if let Some(handle) = common.material_handle.filter(|h| {
+                !h.is_null() && (self.valid_handles.is_empty() || self.valid_handles.contains(h))
+            }) {
+                self.writer.write_handle(347, handle)?;
+            }
+        }
+
         // Write color only if not ByLayer (default)
         if common.color != Color::ByLayer {
             self.writer.write_color(62, common.color)?;

@@ -11830,6 +11830,15 @@ impl<'a> SectionReader<'a> {
                 }
                 Ok(true)
             }
+            // Material: the handle of its MATERIAL object (R2007+). An entity
+            // whose material is ByLayer has no such group.
+            347 => {
+                if let Ok(h) = u64::from_str_radix(pair.value_string.trim(), 16) {
+                    common.material_flags = 0b11;
+                    common.material_handle = Some(Handle::new(h));
+                }
+                Ok(true)
+            }
             48 => {
                 if let Some(scale) = pair.as_double() {
                     common.linetype_scale = scale;

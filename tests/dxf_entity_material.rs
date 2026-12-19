@@ -1,4 +1,4 @@
-//! The material of an entity through DXF.
+//! The material of an entity through DXF and DWG.
 //!
 //! An entity with a material of its own names the MATERIAL object by its
 //! handle: group 347 of the common entity data in DXF, from the AC1021
@@ -11,9 +11,9 @@ use acadrust::entities::{
     Circle, Dimension, DimensionLinear, EntityType, Face3D, Line, LwPolyline, MText,
 };
 use acadrust::objects::{Material, ObjectType};
-use acadrust::types::{DxfVersion, Vector2, Vector3};
+use acadrust::types::{Color, DxfVersion, Vector2, Vector3};
 use acadrust::xdata::{ExtendedDataRecord, XDataValue};
-use acadrust::{CadDocument, DxfReader, DxfWriter, Handle};
+use acadrust::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfWriter, Handle};
 
 /// The formats that store the material of an entity.
 const WITH_MATERIAL: [DxfVersion; 4] = [
@@ -283,4 +283,105 @@ fn a_dimension_keeps_its_material_beside_a_linetype_override() {
             "{version:?}: the override of DIMLTEX2"
         );
     }
+}
+#[test]
+fn an_entity_keeps_its_material_through_dwg() {
+    // DWG stores the material in the common entity data of the same
+    // formats, and kept it before DXF did.
+    for version in WITH_MATERIAL {
+        let (mut doc, material) = with_material(version);
+        let entities: Vec<(&str, Handle)> = kinds()
+            .into_iter()
+            .map(|(name, entity)| (name, add_with_material(&mut doc, entity, material)))
+            .collect();
+        let bytes = DwgWriter::write_to_vec(&doc).expect("dwg write");
+        let read = DwgReader::from_stream(Cursor::new(bytes))
+            .read()
+            .expect("dwg read");
+        let pool = pool_of(&read);
+        for (name, entity) in entities {
+            assert_eq!(
+                material_of(&read, entity),
+                (3, Some(pool)),
+                "{version:?} {name}: the material after DWG"
+            );
+        }
+    }
+}
+
+#[test]
+fn formats_before_ac1021_write_no_material_group() {
+    for version in [DxfVersion::AC1014, DxfVersion::AC1015, DxfVersion::AC1018] {
+        let (mut doc, material) = with_material(version);
+        let entities: Vec<(&str, Handle)> = kinds()
+            .into_iter()
+            .map(|(name, entity)| (name, add_with_material(&mut doc, entity, material)))
+            .collect();
+        let text = dxf_text(&doc);
+        for (name, entity) in entities {
+            assert_eq!(
+                material_groups(&text, entity),
+                [0_u64; 0],
+                "{version:?} {name}: no group 347 before AC1021"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_entity_whose_material_is_bylayer_has_no_group_347() {
+    // The material of the layer is group 347 of the LAYER record; it is not
+    // the entity's, which stays ByLayer.
+    for version in WITH_MATERIAL {
+        let (mut doc, material) = with_material(version);
+        doc.layers.get_mut("0").expect("layer 0").material = material;
+        let line = doc
+            .add_entity(EntityType::Line(Line::from_points(
+                Vector3::ZERO,
+                Vector3::new(4.0, 0.0, 0.0),
+            )))
+            .expect("the line is added");
+        let text = dxf_text(&doc);
+        assert_eq!(material_groups(&text, line), [0_u64; 0], "{version:?}");
+        let read = read_dxf(&text);
+        assert_eq!(material_of(&read, line), (0, None), "{version:?}");
+        assert_eq!(
+            read.layers.get("0").expect("layer 0").material,
+            pool_of(&read),
+            "{version:?}: the material of the layer"
+        );
+    }
+}
+
+#[test]
+fn a_material_that_is_not_in_the_drawing_is_not_written() {
+    // A handle that leads nowhere would leave a dangling pointer in the
+    // file; the entity is then written as ByLayer, as the DWG writer does.
+    let (mut doc, _) = with_material(DxfVersion::AC1032);
+    let line = add_with_material(
+        &mut doc,
+        EntityType::Line(Line::from_points(
+            Vector3::ZERO,
+            Vector3::new(4.0, 0.0, 0.0),
+        )),
+        Handle::new(0xFFFF_FFF0),
+    );
+    assert_eq!(material_groups(&dxf_text(&doc), line), [0_u64; 0]);
+}
+
+#[test]
+fn the_material_is_written_behind_the_linetype() {
+    // Where AutoCAD writes it: layer, linetype, material, colour.
+    let (mut doc, material) = with_material(DxfVersion::AC1032);
+    let mut line = Line::from_points(Vector3::ZERO, Vector3::new(4.0, 0.0, 0.0));
+    line.common.linetype = "Continuous".to_string();
+    line.common.color = Color::Index(1);
+    let line = add_with_material(&mut doc, EntityType::Line(line), material);
+    let groups = groups(&dxf_text(&doc));
+    let codes: Vec<i32> = groups[record_span(&groups, line)]
+        .iter()
+        .map(|(code, _)| *code)
+        .filter(|code| [8, 6, 347, 62].contains(code))
+        .collect();
+    assert_eq!(codes, [8, 6, 347, 62]);
 }
