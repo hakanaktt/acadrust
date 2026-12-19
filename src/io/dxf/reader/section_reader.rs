@@ -18327,6 +18327,11 @@ impl<'a> SectionReader<'a> {
         if let Some(pt) = annotation_offset.get_point() {
             leader.annotation_offset = pt;
         }
+        // A hooked leader lists the point its hook starts at as one more
+        // vertex before the last, which the model does not keep: the reader
+        // takes it out once the dimension styles are known
+        // (`drop_leader_hook_vertices`), since the length of a hook is what
+        // tells it from a last segment of the leader's own.
         // DXF has no origin group; DWG stores the first vertex there.
         if let Some(first) = leader.vertices.first() {
             leader.origin = *first;

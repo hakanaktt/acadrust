@@ -1857,12 +1857,9 @@ impl<'a> DwgObjectWriter<'a> {
 
         // R13-R14 names this field arrowhead type.  R2000+ retains the same
         // stream slot as an undocumented bit-short.
+        // The hook line is in neither: a reader derives it from the geometry.
         let arrowhead_or_unknown = if self.version.r13_14_only() {
-            if e.hookline_enabled {
-                e.arrowhead_type | 8
-            } else {
-                e.arrowhead_type & !8
-            }
+            e.arrowhead_type
         } else {
             e.dwg_unknown_short1
         };

@@ -4779,13 +4779,11 @@ impl DwgDocumentBuilder {
                     e.dwg_unknown_bit4 = data.unknown_bit4;
                     e.dwg_unknown_bit5 = data.unknown_bit5;
                     e.dwg_unknown_short1 = data.unknown_short1;
-                    // R13–R14 stores the hook in bit 3 of the arrowhead field.
-                    // Later versions derive it from the leader geometry.
-                    e.hookline_enabled = if self.obj_reader.version().r13_14_only() {
-                        (data.arrowhead_type & 8) != 0
-                    } else {
-                        e.derived_hookline_enabled()
-                    };
+                    // No version stores the hook: it follows from the
+                    // leader's geometry. The R13-R14 arrowhead field is not
+                    // it (AutoCAD saves 8 there for a spline leader, which
+                    // has no hook, and 0 for a hooked text leader).
+                    e.hookline_enabled = e.derived_hookline_enabled();
                     document.push_entity(EntityType::Leader(e));
                 }
                 OBJ_TOLERANCE => {

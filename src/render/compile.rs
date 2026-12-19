@@ -2747,6 +2747,12 @@ impl Compiler<'_> {
                 )
             }
             EntityType::MultiLeader(leader) => self.multileader_parts(entity, leader),
+            // The hook line is one arrow of the leader's dimension style.
+            EntityType::Leader(leader) => {
+                use crate::entities::modification::explode as ex;
+                let style = self.doc.dim_styles.get(&leader.dimension_style);
+                ex::explode_leader_hooked(leader, ex::leader_hook_size(leader, style))
+            }
             _ => entity.explode(),
         };
         // A multileader's text is written in the style the multileader names, not the "Standard" explode leaves.
