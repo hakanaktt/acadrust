@@ -271,7 +271,7 @@ pub use pipe_section_labels::{
 pub use points::{
     add_cogo_point, add_cogo_points, ambient_precision, cogo_points, create_cogo_point,
     point_creation_layer, point_creation_settings, remove_cogo_point, remove_cogo_point_label,
-    set_cogo_point, set_cogo_point_label_style, set_cogo_point_name, set_point_creation_settings,
+    set_cogo_point, set_cogo_point_label_style, set_cogo_point_name, set_cogo_point_names, set_point_creation_settings,
     transformation_applied, weed_settings, AmbientPrecision, PointCreationSettings, WeedSettings,
     NO_ELEVATION,
 };
