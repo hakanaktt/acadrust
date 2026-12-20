@@ -2,6 +2,9 @@
 
 ### Unreleased
 
+- **Civil catchments: the typed reader of the catchment entity** - `catchment()` reads an `AECC_CATCHMENT` record's proven fields — the name slot the application's rename pair moves, and the two reference slots (its catchment group and its catchment style); two gated tests decode every staged record by the census's pair rule.
+- **Civil parcels: the erase mapping test pins the click pair's own stages** - the captured parcel-erase proof now also reads the application's tight click pair (`P2_erase`/`P2_erase_done`): no lot line rebuilt, exactly one lot line's body changed in two bits with its references standing, and the parcel↔lot-line association saved nowhere typed in either stage (the named gap's derivation blocker, on record).
+- **Civil parcels: the name and Information setters' round-trip tests** - `set_parcel_name` and `set_parcel_info` had no tests; three tests prove the name (set, replaced, 200 characters, `None`/empty both read back as the style's template) and the address and tax id (set, replaced, negative id, empty address) over a save and reopen, and the `DxfError::Parse` refusals for handles that are no parcel of a site.
 - **DXF R12: paper space viewports** - they were left out; each is now a `VIEWPORT` with its `ACAD`/`MVIEW` extended data.
 - **DXF R12: binary files** - `new_binary` with `AC1009` was refused; it now writes one-byte group codes.
 - **DWG: an index cache does not stop a save as another version** - a `SPATIAL_INDEX` or `LAYER_INDEX`, never written, was still refused.

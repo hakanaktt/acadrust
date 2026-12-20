@@ -29,6 +29,7 @@ mod depth_labels;
 mod surface_labels;
 mod plan_prod_labels;
 mod catchment_labels;
+mod catchments;
 mod parameters;
 mod profile;
 mod sample_lines;
@@ -66,6 +67,7 @@ pub use offset_labels::OffsetElevationLabel;
 pub use plan_prod_labels::{MatchLineLabelGroup, PipeNetworkBandGroup, ViewFrameLabelGroup};
 pub use depth_labels::SectionViewDepthLabel;
 pub use catchment_labels::CatchmentAreaLabel;
+pub use catchments::Catchment;
 pub use net_labels::{NetworkLabelKind, NetworkPartLabel};
 pub use surface_labels::{SurfaceLabel, SurfaceLabelKind};
 pub use label_style::{LabelArrowComponent, LabelBlockComponent, LabelBorder, LabelDraggedState, LabelIteratorComponent, LabelLeader, LabelLineComponent, LabelStyleSettings, LabelTextComponent, LabelTickComponent};
@@ -1193,6 +1195,21 @@ impl ArchEntityData {
         }
         let (data, start, end) = self.main_stream()?;
         catchment_labels::label(data, start, end)
+    }
+
+    /// A catchment (`AECC_CATCHMENT`, the application's
+    /// `AeccDbCatchmentArea`) by the fields the application's saved
+    /// records confirm — its name and the two records its reference
+    /// slots point at; see [`catchments::Catchment`]. `None` when the
+    /// record is of another class or does not read as the captured
+    /// form (the class's own text first, the name in the third slot,
+    /// five reference slots).
+    pub fn catchment(&self) -> Option<Catchment> {
+        if self.dxf_name != "AECC_CATCHMENT" {
+            return None;
+        }
+        let decoded = self.decode();
+        catchments::catchment(&decoded.strings, &self.typed_handles())
     }
 
     /// A pipe network label — a pipe plan label (`AECC_PIPE_LABEL`), a
