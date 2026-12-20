@@ -323,6 +323,45 @@ impl AttributeEntity {
     }
 }
 
+/// The single-line value a multiline attribute (or definition) stores in
+/// its own text field when its embedded MTEXT is written as well: the one
+/// the record was read with, else the contents without formatting codes
+/// (paragraph breaks kept as `\P`). A single-line one stores `value`.
+pub(crate) fn single_line_text<'a>(
+    value: &'a str,
+    single_line: Option<&'a str>,
+    embedded: Option<&'a crate::entities::MText>,
+    multiline: bool,
+) -> std::borrow::Cow<'a, str> {
+    if !multiline {
+        return value.into();
+    }
+    let contents = embedded.map_or(value, |mtext| mtext.value.as_str());
+    let paragraphs: Vec<String> = crate::entities::mtext_format::parse_mtext(contents, true)
+        .paragraphs
+        .iter()
+        .map(|paragraph| paragraph.to_plain_text())
+        .collect();
+    let plain = paragraphs.join("\\P");
+    // The stored one only while it still says what the contents say, all of
+    // it or its first line (it may break lines where the text wraps, or
+    // hold the first line only): an edited value makes it stale.
+    let words = |text: &str| -> String {
+        text.replace("\\P", " ").split_whitespace().collect()
+    };
+    match single_line {
+        Some(single_line)
+            if words(single_line) == words(&plain)
+                || paragraphs
+                    .first()
+                    .is_some_and(|first| words(single_line) == words(first)) =>
+        {
+            single_line.into()
+        }
+        _ => plain.into(),
+    }
+}
+
 impl Default for AttributeEntity {
     fn default() -> Self {
         Self::new("ATTRIBUTE".to_string(), String::new())
@@ -386,6 +425,25 @@ impl Entity for AttributeEntity {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_multiline_attribute_keeps_its_single_line_value_until_edited() {
+        use super::single_line_text;
+        let formatted = "\\W0.6500;SO";
+        assert_eq!(single_line_text(formatted, Some("SO"), None, true), "SO");
+        // Without a stored one, the contents lose their formatting codes.
+        assert_eq!(single_line_text("{\\H2;A}\\PB", None, None, true), "A\\PB");
+        // Wrapped where the text wraps, or the first line only.
+        assert_eq!(
+            single_line_text("one two three", Some("one two\\Pthree"), None, true),
+            "one two\\Pthree"
+        );
+        assert_eq!(single_line_text("A\\PB", Some("A"), None, true), "A");
+        // Edited: the stored one is stale.
+        assert_eq!(single_line_text("SOX", Some("SO"), None, true), "SOX");
+        // A single-line attribute writes its value as it is.
+        assert_eq!(single_line_text(formatted, Some("SO"), None, false), formatted);
+    }
+
     use super::*;
     use crate::entities::AttributeDefinition;
 
