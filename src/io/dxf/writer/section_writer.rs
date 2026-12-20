@@ -829,11 +829,23 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 w.write_i16(70, if hdr.dim_text_direction { 1 } else { 0 })
             })?;
         }
+        // AutoCAD reports each of these as an unknown header variable, so a
+        // drawing that keeps their defaults does not write them.
         if self.dxf_version >= DxfVersion::AC1032 {
-            self.write_header_variable("$DIMALTMZF", |w| w.write_double(40, hdr.dim_alt_mzf))?;
-            self.write_header_variable("$DIMALTMZS", |w| w.write_string(1, &hdr.dim_alt_mzs))?;
-            self.write_header_variable("$DIMMZF", |w| w.write_double(40, hdr.dim_mzf))?;
-            self.write_header_variable("$DIMMZS", |w| w.write_string(1, &hdr.dim_mzs))?;
+            if hdr.dim_alt_mzf != 100.0 {
+                self.write_header_variable("$DIMALTMZF", |w| w.write_double(40, hdr.dim_alt_mzf))?;
+            }
+            if !hdr.dim_alt_mzs.is_empty() {
+                self.write_header_variable("$DIMALTMZS", |w| {
+                    w.write_string(1, &hdr.dim_alt_mzs)
+                })?;
+            }
+            if hdr.dim_mzf != 100.0 {
+                self.write_header_variable("$DIMMZF", |w| w.write_double(40, hdr.dim_mzf))?;
+            }
+            if !hdr.dim_mzs.is_empty() {
+                self.write_header_variable("$DIMMZS", |w| w.write_string(1, &hdr.dim_mzs))?;
+            }
         }
 
         // === Misc ===
