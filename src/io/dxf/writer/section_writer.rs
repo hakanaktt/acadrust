@@ -5012,12 +5012,15 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         }
         // Bit 0x80 marks text positioned at a user-defined location; bit
         // 0x20 says the dimension's block is referenced by this dimension
-        // only, which every dimension's own geometry block is.
-        let type_flags = if base.text_user_positioned {
-            type_flags | 0xA0
-        } else {
-            type_flags | 0x20
-        };
+        // only, which its own geometry block is: a dimension without one
+        // (a dimensional constraint's) does not set it.
+        let mut type_flags = type_flags;
+        if base.text_user_positioned {
+            type_flags |= 0x80;
+        }
+        if !base.block_name.is_empty() {
+            type_flags |= 0x20;
+        }
         self.writer.write_i16(70, type_flags)?;
         self.writer.write_double(42, base.actual_measurement)?;
         // R2007+: an always-0 flag, then the two flip-arrow flags.
