@@ -1208,7 +1208,9 @@ impl<R: Read + Seek> DwgReader<R> {
     /// records (attributes, vertices, faces and sequence end); a shard holds
     /// more than `max_entities` records only when one entity's children
     /// exceed the limit. Block contents and paper-space entities are read
-    /// with the first shard.
+    /// with the first shard, except the per-scale copies of a decomposed
+    /// annotative object, which are read with its INSERT so the object is
+    /// rebuilt in that shard.
     ///
     /// The handle map and the decompressed object section are read once and
     /// shared by every shard. A drawing whose model space fits in one shard,

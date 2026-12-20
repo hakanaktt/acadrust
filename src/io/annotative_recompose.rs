@@ -3,7 +3,8 @@
 //! A 2008+ AutoCAD that saves an annotative object to a format older than
 //! the object (with SAVEFIDELITY = 1) does not store the object. It stores an
 //! INSERT of an anonymous block in its place, with the object's handle and
-//! layer and the XDATA `AcadAnnotativeDecomposition`, and the anonymous block
+//! layer and the XDATA `AcadAnnotativeDecomposition` (an MTEXT's INSERT has
+//! `AcadAnnotativeMTextDecomposition` instead), and the anonymous block
 //! holds one plain copy of the object per annotation scale, in the order the
 //! scales were added, so the first one is the default. Each copy sits on a
 //! layer of its own, `<layer> @ <scale>`, whose extension dictionary keeps an
@@ -19,10 +20,14 @@
 //! with the INSERT's handle, carrying one annotation context per scale built
 //! from that scale's copy. The INSERT's block, the copies, their layers once
 //! nothing else is on them, and those layers' viewport freezes are dropped.
+//! The contexts take the handles the copies free, or one kept for the object
+//! before anything is rebuilt, so every shard of a sharded read gives an
+//! object the handles a single read does.
 //!
 //! Every annotative object is decomposed in saves to R2007 and older; block
 //! references also in R2010 and R2013 ones. Block references, TEXT, MTEXT,
-//! dimensions and hatches are rebuilt; other kinds stay as stored.
+//! dimensions, hatches, leaders and multileaders are rebuilt; other kinds
+//! stay as stored.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -30,13 +35,18 @@ use std::sync::Arc;
 use crate::document::CadDocument;
 use crate::entities::{Dimension, EntityType};
 use crate::objects::{
-    DimContext, DimSubtype, Dictionary, HatchLoopContext, HatchScaleContext, MTextColumns,
-    MTextContext, ObjectContextData, ObjectContextKind, ObjectType, XRecordValue,
+    DimContext, DimSubtype, Dictionary, HatchLoopContext, HatchScaleContext, LeaderContext,
+    MTextColumns, MTextContext, ObjectContextData, ObjectContextKind, ObjectType, XRecordValue,
 };
 use crate::types::{Handle, Vector2, Vector3};
 use crate::xdata::{ExtendedDataRecord, XDataValue};
 
-const DECOMPOSITION_APP: &str = "AcadAnnotativeDecomposition";
+/// The XDATA of a decomposition INSERT; an MTEXT's has an application of its
+/// own.
+pub(crate) const DECOMPOSITION_APPS: [&str; 2] = [
+    "AcadAnnotativeDecomposition",
+    "AcadAnnotativeMTextDecomposition",
+];
 const ANNOTATIVE_APP: &str = "AcadAnnotative";
 const SCALE_INFO_KEY: &str = "ASDK_XREC_ANNO_SCALE_INFO";
 const RECOMPOSE_KEY: &str = "ACDB_RECOMPOSE_DATA";
@@ -62,16 +72,22 @@ pub(crate) fn recompose_annotative_objects(document: &mut CadDocument) {
         return;
     };
     let owned = document.owned_dictionaries();
+    // One handle per listed object, kept before anything is rebuilt: an object
+    // stored in place frees none for its context, and every shard of a
+    // sharded read keeps the same ones.
+    let kept: Vec<Handle> = listed.iter().map(|_| document.allocate_handle()).collect();
     let rebuilt: HashSet<Handle> = listed
         .into_iter()
-        .filter(|&handle| recompose(document, &owned, handle).is_some())
+        .zip(kept)
+        .filter(|&(handle, kept)| recompose(document, &owned, handle, kept).is_some())
+        .map(|(handle, _)| handle)
         .collect();
-    if rebuilt.is_empty() {
-        return;
+    if !rebuilt.is_empty() {
+        unlist(document, record, &rebuilt);
     }
-    unlist(document, record, &rebuilt);
     // Every scale layer, also those of a scale that only had copies for
-    // single viewports.
+    // single viewports, and those of a shard of a sharded read whose copies
+    // went with their INSERTs to other shards.
     let scale_layers: HashSet<Handle> = document
         .layers
         .iter()
@@ -134,20 +150,20 @@ fn scale_info(
 
 /// Rebuild the object listed as `handle`: the INSERT it was decomposed
 /// into, or the object itself when it was saved with one scale only and sits
-/// on its scale layer. `None`, with nothing changed, when it cannot.
+/// on its scale layer. `kept` is a free handle for a context the copies
+/// leave none for. `None`, with nothing changed, when it cannot.
 fn recompose(
     document: &mut CadDocument,
     owned: &HashMap<Handle, Handle>,
     handle: Handle,
+    kept: Handle,
 ) -> Option<()> {
     let entity = document.get_entity(handle)?;
     let block = match entity {
         EntityType::Insert(insert)
-            if insert
-                .common
-                .extended_data
-                .get_record(DECOMPOSITION_APP)
-                .is_some() =>
+            if DECOMPOSITION_APPS
+                .iter()
+                .any(|app| insert.common.extended_data.get_record(app).is_some()) =>
         {
             let block = document.block_records.get(&insert.block_name)?;
             if !block.name.starts_with('*') {
@@ -237,13 +253,19 @@ fn recompose(
         _ => None,
     }
     .cloned();
-    let is_insert = matches!(object, EntityType::Insert(_));
+    // A block reference is annotative through its block and a multileader
+    // through its own flag; an MTEXT has a flag besides the XDATA.
+    let by_xdata = !matches!(object, EntityType::Insert(_) | EntityType::MultiLeader(_));
+    match &mut object {
+        EntityType::MText(mtext) => mtext.is_annotative = true,
+        EntityType::MultiLeader(mleader) => mleader.enable_annotation_scale = true,
+        _ => {}
+    }
     {
         let data = &mut object.common_mut().extended_data;
         data.raw_dwg_eed
             .retain(|(app, _)| Some(*app) != annotative_app && Some(*app) != acad_app);
-        // A block reference is annotative through its block.
-        if !is_insert {
+        if by_xdata {
             let mut marker = ExtendedDataRecord::new(ANNOTATIVE_APP);
             for value in [
                 XDataValue::String("AnnotativeData".into()),
@@ -263,8 +285,32 @@ fn recompose(
 
     // Its annotation contexts.
     let manager = annotation_scales(document, handle, &mut object);
+    // The copies go first: the contexts take their handles, then the one kept
+    // for the object.
+    let gone: HashSet<Handle> = copies.iter().map(|copy| copy.handle).collect();
+    if let Some((block_name, _)) = &block {
+        document.remove_entities(gone.iter().copied());
+        document.block_records.remove(block_name);
+    }
+    let mut spare = copies
+        .iter()
+        .map(|copy| copy.handle)
+        .chain([kept])
+        .collect::<Vec<_>>()
+        .into_iter();
     for (index, (scale, kind)) in contexts.into_iter().enumerate() {
-        let leaf = document.allocate_handle();
+        let leaf = loop {
+            match spare.next() {
+                Some(free)
+                    if document.get_entity(free).is_none()
+                        && !document.objects.contains_key(&free) =>
+                {
+                    break free;
+                }
+                Some(_) => {}
+                None => break document.allocate_handle(),
+            }
+        };
         let context = ObjectContextData {
             handle: leaf,
             owner_handle: manager,
@@ -285,10 +331,7 @@ fn recompose(
     }
 
     document.replace_entity_arc(handle, Arc::new(object));
-    if let Some((block_name, _)) = block {
-        let gone: HashSet<Handle> = copies.iter().map(|copy| copy.handle).collect();
-        document.remove_entities(gone.iter().copied());
-        document.block_records.remove(&block_name);
+    if block.is_some() {
         redirect_reactors(document, &gone, handle);
     }
     Some(())
@@ -424,6 +467,15 @@ fn context_kind(
         EntityType::Dimension(dimension) => {
             ObjectContextKind::Dim(dimension_context(document, dimension)?)
         }
+        // A multileader copy carries its scale's context as it is.
+        EntityType::MultiLeader(mleader) => ObjectContextKind::MLeader(mleader.context.clone()),
+        EntityType::Leader(leader) => ObjectContextKind::Leader(LeaderContext {
+            points: leader.vertices.clone(),
+            x_direction: leader.horizontal_direction,
+            annotation_enabled: !leader.annotation_handle.is_null(),
+            insertion_offset: Vector3::ZERO,
+            endpoint_projection: leader.annotation_offset,
+        }),
         EntityType::Hatch(hatch) => ObjectContextKind::HatchScale(HatchScaleContext {
             // The copy's pattern lines are already at its scale; the
             // context names the scale with the pattern's own.
