@@ -432,6 +432,9 @@ impl DxfReader {
         // subentities already reference them; rebuild the ids so the
         // references survive a re-encode to R2010+ formats.
         document.restore_constraint_vertex_ids();
+        // An annotative object saved down to an older format is stored as
+        // one copy per scale; rebuild it as AutoCAD does on open.
+        crate::io::recompose_annotative_objects(&mut document);
 
         source_records = source_records.saturating_add(skipped_source_records);
         crate::objects::restore_table_entity_roundtrip(&mut document, &mut diagnostics);
