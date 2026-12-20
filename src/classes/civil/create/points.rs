@@ -1086,18 +1086,43 @@ pub fn set_cogo_point(doc: &mut CadDocument, point: Handle, number: u32, positio
 /// Names a point (`None` removes its name). Names are unique in the
 /// drawing, case ignored.
 pub fn set_cogo_point_name(doc: &mut CadDocument, point: Handle, name: Option<&str>) -> Result<(), DxfError> {
-    if name.is_some_and(|n| n.trim().is_empty()) {
-        return Err(invalid("a point name needs text"));
+    set_cogo_point_names(doc, &[(point, name)])
+}
+
+/// Names many points at once: as [`set_cogo_point_name`] for each, but the
+/// point database is read and written once, so a point file of thousands of
+/// named points takes one pass instead of one per point. The names are
+/// unique once all of them are given, so two points can swap theirs. A
+/// refusal (an empty name, one another point has, a point named twice or not
+/// in the database) leaves the drawing as it was.
+pub fn set_cogo_point_names(doc: &mut CadDocument, names: &[(Handle, Option<&str>)]) -> Result<(), DxfError> {
+    if names.is_empty() {
+        return Ok(());
     }
-    let number = point_number(doc, point)?;
+    let mut given = std::collections::HashMap::with_capacity(names.len());
+    let mut wanted = std::collections::HashSet::with_capacity(names.len());
+    for &(point, name) in names {
+        if name.is_some_and(|n| n.trim().is_empty()) {
+            return Err(invalid("a point name needs text"));
+        }
+        if name.is_some_and(|n| !wanted.insert(n.to_ascii_lowercase())) {
+            return Err(invalid("point name already used"));
+        }
+        if given.insert(point_number(doc, point)?, name).is_some() {
+            return Err(invalid("a point is named twice"));
+        }
+    }
     let mut points = cogo_points(doc);
-    if let Some(n) = name {
-        if points.iter().any(|p| p.number != number && p.name.as_deref().is_some_and(|o| o.eq_ignore_ascii_case(n))) {
+    for p in &mut points {
+        if let Some(name) = given.remove(&p.number) {
+            p.name = name.map(str::to_string);
+        } else if p.name.as_deref().is_some_and(|n| wanted.contains(&n.to_ascii_lowercase())) {
             return Err(invalid("point name already used"));
         }
     }
-    let p = points.iter_mut().find(|p| p.number == number).ok_or_else(|| invalid("point is not in the database"))?;
-    p.name = name.map(str::to_string);
+    if !given.is_empty() {
+        return Err(invalid("point is not in the database"));
+    }
     let s = support(doc)?;
     store(doc, &s, &points)
 }
