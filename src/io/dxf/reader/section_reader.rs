@@ -17810,6 +17810,7 @@ impl<'a> SectionReader<'a> {
         let mut ucs_x_axis = PointReader::new();
         let mut ucs_y_axis = PointReader::new();
         let mut status_field: Option<i16> = None;
+        let mut has_flags = false;
 
         while let Some(pair) = self.reader.read_pair()? {
             if pair.code == 0 {
@@ -17839,6 +17840,7 @@ impl<'a> SectionReader<'a> {
                 90 => {
                     if let Some(v) = pair.as_i32() {
                         vp.status = ViewportStatusFlags::from_bits(v);
+                        has_flags = true;
                         // VIEWPORT grid behavior uses group-90 bits 18..21.
                         vp.grid_flags =
                             GridFlags::from_bits(((v >> 18) & 0xf) as i16);
@@ -18064,12 +18066,15 @@ impl<'a> SectionReader<'a> {
             grid_spacing_y.unwrap_or(10.0),
             0.0,
         );
-        // Group 68 says whether the viewport is on (0 = off); group 90 bit
-        // 0x8000 is only "always enabled", which some writers leave clear.
-        // Explicit off already controls visibility; retain its independent
-        // stored enable bit rather than discarding it during readback.
+        // Group 90 bit 0x8000 is only "always enabled", which some writers
+        // leave clear, and group 68 is only the display state: ZWCAD and
+        // AutoCAD write 0 there for the viewports of every layout that isn't
+        // current, which are still on. With group 90 present its 0x20000 bit
+        // alone turns the viewport off; group 68 decides only without it.
         if !vp.status.is_off {
-            if let Some(status) = status_field {
+            if has_flags {
+                vp.status.is_on = true;
+            } else if let Some(status) = status_field {
                 vp.status.is_on = status != 0;
             }
         }

@@ -122,3 +122,45 @@ fn old_serialized_status_defaults_explicit_off_to_false() {
     let restored: ViewportStatusFlags = serde_json::from_value(value).unwrap();
     assert_eq!(restored.to_bits() & (ON | OFF), ON);
 }
+
+/// Group 68 is the viewport's display state, not its stored on/off: ZWCAD and AutoCAD write 0
+/// there for the viewports of every layout that isn't current, which stay on. With group 90
+/// present, only its 0x20000 bit turns a viewport off; a DXF converted to DWG kept them on.
+#[test]
+fn status_68_zero_with_flags_and_no_off_bit_stays_on() {
+    for bits in [ON, 0, ON | 0x4000] {
+        let doc = drawing(bits, false);
+        let text = String::from_utf8(DxfWriter::new(&doc).write_to_vec().unwrap()).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        let mut out: Vec<String> = Vec::new();
+        let mut in_view = false;
+        for pair in lines.chunks_exact(2) {
+            let (code, value) = (pair[0].trim(), pair[1]);
+            if code == "0" {
+                in_view = value.trim() == "VIEWPORT";
+            }
+            let value = if in_view && code == "68" {
+                "0".to_string()
+            } else {
+                value.to_string()
+            };
+            out.push(pair[0].to_string());
+            out.push(value);
+        }
+        let dxf = DxfReader::from_reader(Cursor::new(out.join("\n").into_bytes()))
+            .unwrap()
+            .read()
+            .unwrap();
+        assert!(viewport(&dxf).is_on(), "bits={bits:x}: 68 = 0 read as off");
+        let dwg = DwgReader::from_stream(Cursor::new(DwgWriter::write_to_vec(&dxf).unwrap()))
+            .read()
+            .unwrap();
+        let view = viewport(&dwg);
+        assert_eq!(
+            view.status.to_bits() & OFF,
+            0,
+            "bits={bits:x}: DWG written with the off bit"
+        );
+        assert!(view.is_on(), "bits={bits:x}: off after DWG");
+    }
+}
