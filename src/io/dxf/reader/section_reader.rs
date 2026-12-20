@@ -18066,14 +18066,14 @@ impl<'a> SectionReader<'a> {
             grid_spacing_y.unwrap_or(10.0),
             0.0,
         );
-        // Group 90 bit 0x8000 is only "always enabled", which some writers
-        // leave clear, and group 68 is only the display state: ZWCAD and
-        // AutoCAD write 0 there for the viewports of every layout that isn't
-        // current, which are still on. With group 90 present its 0x20000 bit
-        // alone turns the viewport off; group 68 decides only without it.
+        // Group 68 is only the display state: ZWCAD and AutoCAD write 0 (or
+        // omit it) for the viewports of every layout that isn't current, and
+        // keep 0x8000 set there. With group 90 present the viewport is off by
+        // its 0x20000 bit, or by 68 = 0 with 0x8000 clear; group 68 alone
+        // decides only without group 90.
         if !vp.status.is_off {
             if has_flags {
-                vp.status.is_on = true;
+                vp.status.is_on = vp.status.is_on || status_field != Some(0);
             } else if let Some(status) = status_field {
                 vp.status.is_on = status != 0;
             }
