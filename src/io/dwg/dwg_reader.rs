@@ -1946,6 +1946,9 @@ impl<R: Read + Seek> DwgReader<R> {
         // A down-saved MTEXT keeps its 2008+ contents in an
         // `ACAD_MTEXT_2008_RT` XRecord next to the legacy text.
         apply_mtext_2008_roundtrip(&mut document);
+        // An annotative object saved down to an older format is stored as
+        // one copy per scale; rebuild it as AutoCAD does on open.
+        crate::io::recompose_annotative_objects(&mut document);
 
         // Transfer reader notifications to the document so callers can
         // inspect them via `document.notifications`.
