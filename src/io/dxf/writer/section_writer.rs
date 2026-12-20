@@ -5014,14 +5014,10 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         // 0x20 says the dimension's block is referenced by this dimension
         // only, which its own geometry block is: a dimension without one
         // (a dimensional constraint's) does not set it.
-        let mut type_flags = type_flags;
-        if base.text_user_positioned {
-            type_flags |= 0x80;
-        }
-        if !base.block_name.is_empty() {
-            type_flags |= 0x20;
-        }
-        self.writer.write_i16(70, type_flags)?;
+        let user_text = if base.text_user_positioned { 0x80 } else { 0 };
+        let own_block = if base.block_name.is_empty() { 0 } else { 0x20 };
+        self.writer
+            .write_i16(70, type_flags | user_text | own_block)?;
         self.writer.write_double(42, base.actual_measurement)?;
         // R2007+: an always-0 flag, then the two flip-arrow flags.
         if self.dxf_version >= DxfVersion::AC1021 {
