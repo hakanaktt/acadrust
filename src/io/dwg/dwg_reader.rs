@@ -1943,6 +1943,9 @@ impl<R: Read + Seek> DwgReader<R> {
             // instead of the native codes (dimension text fills, etc.).
             recover_mtext_bg_roundtrip(&mut document);
         }
+        // A down-saved MTEXT keeps its 2008+ contents in an
+        // `ACAD_MTEXT_2008_RT` XRecord next to the legacy text.
+        apply_mtext_2008_roundtrip(&mut document);
 
         // Transfer reader notifications to the document so callers can
         // inspect them via `document.notifications`.
@@ -4428,6 +4431,88 @@ pub(crate) fn recover_roundtrip_gradients(document: &mut crate::document::CadDoc
     }
 }
 
+/// The checksum an `ACAD_MTEXT_2008_RT` XRecord keeps of the legacy MTEXT
+/// contents it was written next to: the sum of each UTF-16 code unit times its
+/// 1-based position.
+fn mtext_roundtrip_checksum(text: &str) -> f64 {
+    text.encode_utf16()
+        .enumerate()
+        .map(|(i, unit)| (i as f64 + 1.0) * f64::from(unit))
+        .sum()
+}
+
+/// Apply the 2008+ contents that a down-save (R2007 and older) keeps in an
+/// MTEXT's `ACAD_MTEXT_2008_RT` XRecord: group 40 is the checksum of the legacy
+/// contents, then either the contents as group 1 strings (250-character
+/// pieces) or a 360 to the `_text` FIELD whose code is the contents with
+/// `%<\_FldIdx N>%` for each child field. The legacy text carries older
+/// paragraph codes and hard line breaks where the paragraph wrapped. Applied
+/// only while the checksum still matches, so a text an older program edited
+/// keeps its edit; the XRecord itself is kept.
+pub(crate) fn apply_mtext_2008_roundtrip(document: &mut crate::document::CadDocument) {
+    use crate::entities::EntityType;
+    use crate::objects::{ObjectType, XRecordValue};
+    use crate::types::Handle;
+
+    let field_text = |document: &crate::document::CadDocument, h: Handle| -> Option<String> {
+        let Some(ObjectType::Field(field)) = document.objects.get(&h) else {
+            return None;
+        };
+        let mut out = String::new();
+        let mut rest = field.code.as_str();
+        while let Some(p) = rest.find("%<\\_FldIdx ") {
+            out.push_str(rest.get(..p)?);
+            let after = rest.get(p + "%<\\_FldIdx ".len()..)?;
+            let end = after.find(">%")?;
+            let n: usize = after.get(..end)?.trim().parse().ok()?;
+            let Some(ObjectType::Field(child)) = document.objects.get(field.child_fields.get(n)?)
+            else {
+                return None;
+            };
+            out.push_str(&child.value_string.replace('\\', "\\\\"));
+            rest = after.get(end + 2..)?;
+        }
+        out.push_str(rest);
+        Some(out)
+    };
+
+    let mut applied: Vec<(Handle, String)> = Vec::new();
+    for e in document.entities() {
+        let EntityType::MText(m) = e else { continue };
+        let Some(xd) = m.common.xdictionary_handle else { continue };
+        let Some(ObjectType::Dictionary(d)) = document.objects.get(&xd) else { continue };
+        let Some(rt) = d.get("ACAD_MTEXT_2008_RT") else { continue };
+        let Some(ObjectType::XRecord(xr)) = document.objects.get(&rt) else { continue };
+        let Some(XRecordValue::Double(sum)) = xr.entries.first().filter(|e| e.code == 40).map(|e| &e.value)
+        else {
+            continue;
+        };
+        if *sum != mtext_roundtrip_checksum(&m.value) {
+            continue;
+        }
+        let rest = &xr.entries[1..];
+        let text = match rest.first().map(|e| (e.code, &e.value)) {
+            Some((360, XRecordValue::Handle(h))) => field_text(document, *h),
+            Some((1, _)) => rest
+                .iter()
+                .map(|e| match (e.code, &e.value) {
+                    (1, XRecordValue::String(s)) => Some(s.as_str()),
+                    _ => None,
+                })
+                .collect::<Option<String>>(),
+            _ => None,
+        };
+        if let Some(text) = text.filter(|t| *t != m.value) {
+            applied.push((m.common.handle, text));
+        }
+    }
+    for (h, text) in applied {
+        if let Some(EntityType::MText(m)) = document.get_entity_mut(h) {
+            m.value = text;
+        }
+    }
+}
+
 /// Recover an MTEXT background fill that a pre-R2004 (R2000/R14) save stored as
 /// round-trip EED (`ACAD_MTEXT_BBRT` … `ACAD_MTEXT_BERT`) instead of the native
 /// codes (90 flags / 63|421 colour / 45 scale / 441 transparency), which those
@@ -4690,5 +4775,62 @@ mod roundtrip_gradient_tests {
             panic!("expected EntityType::Hatch");
         };
         assert!(!hatch.gradient_color.enabled, "no roundtrip XRecord, so the hatch stays solid");
+    }
+}
+
+#[cfg(test)]
+mod mtext_2008_roundtrip_tests {
+    use super::{apply_mtext_2008_roundtrip, mtext_roundtrip_checksum};
+    use crate::document::CadDocument;
+    use crate::entities::{EntityType, MText};
+    use crate::objects::{Dictionary, ObjectType, XRecord};
+
+    /// An MTEXT with `legacy` contents whose round-trip record has `checksum`.
+    fn read_back(legacy: &str, checksum: f64) -> String {
+        let mut document = CadDocument::new();
+        let xdictionary = document.allocate_handle();
+        let record = document.allocate_handle();
+        let mut dictionary = Dictionary::new();
+        dictionary.handle = xdictionary;
+        dictionary.entries.push(("ACAD_MTEXT_2008_RT".to_owned(), record));
+        document.objects.insert(xdictionary, ObjectType::Dictionary(dictionary));
+        let mut xrecord = XRecord::new();
+        xrecord.handle = record;
+        xrecord.add_double(40, checksum);
+        xrecord.add_string(1, "\\pxqc;PANIC BAR FIRE ");
+        xrecord.add_string(1, "EXIT\\PDOOR");
+        document.objects.insert(record, ObjectType::XRecord(xrecord));
+        let mut mtext = MText::new();
+        mtext.value = legacy.to_owned();
+        mtext.common.xdictionary_handle = Some(xdictionary);
+        let handle = document.add_entity(EntityType::MText(Box::new(mtext))).unwrap();
+
+        apply_mtext_2008_roundtrip(&mut document);
+
+        let Some(EntityType::MText(mtext)) = document.get_entity(handle) else {
+            panic!("expected EntityType::MText");
+        };
+        mtext.value.clone()
+    }
+
+    #[test]
+    fn the_checksum_is_the_position_weighted_sum_of_the_legacy_text() {
+        // ATMOS-DC22S.dwg (libredwg test data): 116634 for this legacy text.
+        let legacy = "\\pi102.25;{\\f@Arial Unicode MS|b1|i0|c0|p34;A T M O S}";
+        assert_eq!(mtext_roundtrip_checksum(legacy), 116634.0);
+    }
+
+    #[test]
+    fn a_matching_record_gives_the_2008_contents() {
+        let legacy = "PANIC BAR \\PFIRE \\PEXIT\\PDOOR";
+        let sum = mtext_roundtrip_checksum(legacy);
+        assert_eq!(read_back(legacy, sum), "\\pxqc;PANIC BAR FIRE EXIT\\PDOOR");
+    }
+
+    #[test]
+    fn a_legacy_text_edited_since_keeps_its_edit() {
+        let legacy = "PANIC BAR \\PFIRE \\PEXIT\\PDOOR";
+        let sum = mtext_roundtrip_checksum("an older text");
+        assert_eq!(read_back(legacy, sum), legacy);
     }
 }
