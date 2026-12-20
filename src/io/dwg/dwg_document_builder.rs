@@ -15,6 +15,7 @@
 
 use crate::document::CadDocument;
 use crate::entities::*;
+use crate::entities::attribute_entity::multiline_attribute_placement;
 use crate::io::dwg::dwg_stream_readers::merged_reader::DwgMergedReader;
 use crate::io::dwg::dwg_stream_readers::object_reader::common::*;
 use crate::io::dwg::dwg_stream_readers::object_reader::entities;
@@ -753,46 +754,6 @@ impl HandleMaps {
             .cloned()
             .unwrap_or_else(|| "Standard".to_string())
     }
-}
-
-/// The single-line placement of a multiline attribute whose own text part
-/// keeps the default one (left/baseline, no alignment point), as AutoCAD
-/// gives it from the embedded MTEXT: the attachment's column is the
-/// horizontal alignment, its row the vertical one, and the MTEXT point the
-/// alignment point. A left one's insertion point is that point moved down
-/// by the text height (top), half of it (middle) or nothing (bottom); a
-/// centred or right one's depends on the text width and stays as stored.
-fn multiline_attribute_placement(
-    mtext: &MText,
-    normal: crate::types::Vector3,
-    rotation: f64,
-    height: f64,
-    insertion: crate::types::Vector3,
-) -> (HorizontalAlignment, VerticalAlignment, crate::types::Vector3, crate::types::Vector3) {
-    let attachment = (mtext.attachment_point as i32 - 1).clamp(0, 8);
-    let (column, row) = (attachment % 3, attachment / 3);
-    let horizontal = match column {
-        0 => HorizontalAlignment::Left,
-        1 => HorizontalAlignment::Center,
-        _ => HorizontalAlignment::Right,
-    };
-    let (vertical, drop) = match row {
-        0 => (VerticalAlignment::Top, height),
-        1 => (VerticalAlignment::Middle, height / 2.0),
-        _ => (VerticalAlignment::Bottom, 0.0),
-    };
-    // The MTEXT point is in world coordinates, the attribute's in its OCS.
-    let alignment = crate::types::Matrix3::arbitrary_axis(normal).transpose() * mtext.insertion_point;
-    let insertion = if column == 0 {
-        crate::types::Vector3::new(
-            alignment.x + rotation.sin() * drop,
-            alignment.y - rotation.cos() * drop,
-            alignment.z,
-        )
-    } else {
-        insertion
-    };
-    (horizontal, vertical, alignment, insertion)
 }
 
 fn mtext_from_data(data: entities::MTextData, common: EntityCommon, maps: &HandleMaps) -> MText {
@@ -4116,7 +4077,7 @@ impl DwgDocumentBuilder {
         // Before R2018 a multiline attribute is stored as one attribute per
         // line plus an ACAD_MLATT record, as in DXF.
         if document.version < crate::types::DxfVersion::AC1032 {
-            crate::io::dxf::multiline_attributes::merge(document);
+            crate::io::dxf::multiline_attributes::merge(document, true);
         }
         document.ensure_model_layout();
 

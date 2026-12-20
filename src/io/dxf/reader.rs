@@ -397,7 +397,7 @@ impl DxfReader {
         drop_leader_hook_vertices(&mut document);
         rewire_dangling_layout_block_records(&mut document);
         if document.version < crate::types::DxfVersion::AC1032 {
-            super::multiline_attributes::merge(&mut document);
+            super::multiline_attributes::merge(&mut document, false);
         }
         document.ensure_model_layout();
         if document.version == crate::types::DxfVersion::AC1009 {
