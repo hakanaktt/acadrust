@@ -5971,6 +5971,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.write_attribute_text_value(
             multiline,
             &attdef.default_value,
+            attdef.single_line_value.as_deref(),
             attdef.embedded_mtext.as_deref(),
         )?;
 
@@ -6117,14 +6118,15 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         &mut self,
         multiline: bool,
         value: &str,
+        single_line: Option<&str>,
         embedded: Option<&MText>,
     ) -> Result<()> {
-        let value = match embedded {
-            Some(mtext) if multiline => mtext.value.as_str(),
-            _ => value,
-        };
+        // A multiline attribute's group 1 is its single-line value; the
+        // formatted contents go in the embedded object only.
+        let value =
+            attribute_entity::single_line_text(value, single_line, embedded, multiline);
         // Line breaks are encoded by the stream writer (^J/^M in ASCII DXF).
-        self.writer.write_string(1, value)
+        self.writer.write_string(1, &value)
     }
 
     /// Write ATTRIB entity
@@ -6151,6 +6153,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.write_attribute_text_value(
             multiline,
             &attrib.value,
+            attrib.single_line_value.as_deref(),
             attrib.embedded_mtext.as_deref(),
         )?;
 

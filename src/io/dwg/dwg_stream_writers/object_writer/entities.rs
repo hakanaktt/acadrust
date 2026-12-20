@@ -1438,7 +1438,13 @@ impl<'a> DwgObjectWriter<'a> {
             att.rotation,
             att.height,
             att.width_factor,
-            &att.value,
+            &attribute_entity::single_line_text(
+                &att.value,
+                att.single_line_value.as_deref(),
+                att.embedded_mtext.as_deref(),
+                self.version.r2018_plus(self.dxf_version)
+                    && (att.embedded_mtext.is_some() || att.is_multiline),
+            ),
             att.text_generation_flags,
             att.horizontal_alignment as i16,
             att.vertical_alignment as i16,
@@ -4979,7 +4985,13 @@ impl<'a> DwgObjectWriter<'a> {
             e.rotation,
             e.height,
             e.width_factor,
-            &e.default_value,
+            &attribute_entity::single_line_text(
+                &e.default_value,
+                e.single_line_value.as_deref(),
+                e.embedded_mtext.as_deref(),
+                self.version.r2018_plus(self.dxf_version)
+                    && (e.embedded_mtext.is_some() || e.is_multiline),
+            ),
             e.text_generation_flags,
             e.horizontal_alignment as i16,
             e.vertical_alignment as i16,
@@ -5061,7 +5073,13 @@ impl<'a> DwgObjectWriter<'a> {
             e.rotation,
             e.height,
             e.width_factor,
-            &e.value,
+            &attribute_entity::single_line_text(
+                &e.value,
+                e.single_line_value.as_deref(),
+                e.embedded_mtext.as_deref(),
+                self.version.r2018_plus(self.dxf_version)
+                    && (e.embedded_mtext.is_some() || e.is_multiline),
+            ),
             e.text_generation_flags,
             e.horizontal_alignment as i16,
             e.vertical_alignment as i16,

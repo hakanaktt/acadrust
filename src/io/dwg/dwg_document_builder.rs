@@ -755,6 +755,46 @@ impl HandleMaps {
     }
 }
 
+/// The single-line placement of a multiline attribute whose own text part
+/// keeps the default one (left/baseline, no alignment point), as AutoCAD
+/// gives it from the embedded MTEXT: the attachment's column is the
+/// horizontal alignment, its row the vertical one, and the MTEXT point the
+/// alignment point. A left one's insertion point is that point moved down
+/// by the text height (top), half of it (middle) or nothing (bottom); a
+/// centred or right one's depends on the text width and stays as stored.
+fn multiline_attribute_placement(
+    mtext: &MText,
+    normal: crate::types::Vector3,
+    rotation: f64,
+    height: f64,
+    insertion: crate::types::Vector3,
+) -> (HorizontalAlignment, VerticalAlignment, crate::types::Vector3, crate::types::Vector3) {
+    let attachment = (mtext.attachment_point as i32 - 1).clamp(0, 8);
+    let (column, row) = (attachment % 3, attachment / 3);
+    let horizontal = match column {
+        0 => HorizontalAlignment::Left,
+        1 => HorizontalAlignment::Center,
+        _ => HorizontalAlignment::Right,
+    };
+    let (vertical, drop) = match row {
+        0 => (VerticalAlignment::Top, height),
+        1 => (VerticalAlignment::Middle, height / 2.0),
+        _ => (VerticalAlignment::Bottom, 0.0),
+    };
+    // The MTEXT point is in world coordinates, the attribute's in its OCS.
+    let alignment = crate::types::Matrix3::arbitrary_axis(normal).transpose() * mtext.insertion_point;
+    let insertion = if column == 0 {
+        crate::types::Vector3::new(
+            alignment.x + rotation.sin() * drop,
+            alignment.y - rotation.cos() * drop,
+            alignment.z,
+        )
+    } else {
+        insertion
+    };
+    (horizontal, vertical, alignment, insertion)
+}
+
 fn mtext_from_data(data: entities::MTextData, common: EntityCommon, maps: &HandleMaps) -> MText {
     let mut e = MText::new();
     e.common = common;
@@ -5420,6 +5460,23 @@ impl DwgDocumentBuilder {
                     e.embedded_mtext = data.embedded_mtext.map(|mtext| {
                         Box::new(mtext_from_data(mtext, EntityCommon::default(), &maps))
                     });
+                    if let Some(mtext) = e.embedded_mtext.as_deref().filter(|_| {
+                        data.text_data.horizontal_alignment == 0
+                            && data.text_data.vertical_alignment == 0
+                    }) {
+                        (
+                            e.horizontal_alignment,
+                            e.vertical_alignment,
+                            e.alignment_point,
+                            e.insertion_point,
+                        ) = multiline_attribute_placement(
+                            mtext,
+                            e.normal,
+                            e.rotation,
+                            e.height,
+                            e.insertion_point,
+                        );
+                    }
                     document.push_entity(EntityType::AttributeDefinition(e));
                 }
                 OBJ_ATTRIB => {
@@ -5482,6 +5539,23 @@ impl DwgDocumentBuilder {
                     e.embedded_mtext = data.embedded_mtext.map(|mtext| {
                         Box::new(mtext_from_data(mtext, EntityCommon::default(), &maps))
                     });
+                    if let Some(mtext) = e.embedded_mtext.as_deref().filter(|_| {
+                        data.text_data.horizontal_alignment == 0
+                            && data.text_data.vertical_alignment == 0
+                    }) {
+                        (
+                            e.horizontal_alignment,
+                            e.vertical_alignment,
+                            e.alignment_point,
+                            e.insertion_point,
+                        ) = multiline_attribute_placement(
+                            mtext,
+                            e.normal,
+                            e.rotation,
+                            e.height,
+                            e.insertion_point,
+                        );
+                    }
                     // Collect pending — will be attached to parent INSERT
                     // after Pass 2 (owner_handle = INSERT handle).
                     pending_attributes
@@ -9624,5 +9698,33 @@ mod hatch_context_regression_tests {
         assert!(!elevated.evaluate);
         assert_eq!(elevated.main_remaining, 0);
         assert!(elevated.handle_remaining <= 7);
+    }
+}
+
+#[cfg(test)]
+mod multiline_attribute_placement_tests {
+    use super::*;
+    use crate::types::Vector3;
+
+    /// Attribute A0FC of hakanaktt/acadrust#1588: middle left, height 0.5.
+    #[test]
+    fn a_multiline_attribute_takes_its_placement_from_the_mtext_attachment() {
+        let mut mtext = MText::new();
+        mtext.attachment_point = AttachmentPoint::MiddleLeft;
+        mtext.insertion_point = Vector3::new(-13.50000000001455, 18.41393815371703, 0.0);
+        let stored = Vector3::new(-13.563437926344703, 18.163938153717027, 0.0);
+        let (horizontal, vertical, alignment, insertion) =
+            multiline_attribute_placement(&mtext, Vector3::UNIT_Z, 0.0, 0.5, stored);
+        assert_eq!((horizontal, vertical), (HorizontalAlignment::Left, VerticalAlignment::Middle));
+        assert_eq!(alignment, mtext.insertion_point);
+        assert!((insertion.x - -13.50000000001455).abs() < 1e-9);
+        assert!((insertion.y - 18.16393815371703).abs() < 1e-9);
+
+        // Centred: the insertion point depends on the width and stays.
+        mtext.attachment_point = AttachmentPoint::BottomCenter;
+        let (horizontal, vertical, _, insertion) =
+            multiline_attribute_placement(&mtext, Vector3::UNIT_Z, 0.0, 0.5, stored);
+        assert_eq!((horizontal, vertical), (HorizontalAlignment::Center, VerticalAlignment::Bottom));
+        assert_eq!(insertion, stored);
     }
 }

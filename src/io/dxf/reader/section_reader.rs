@@ -17162,6 +17162,7 @@ impl<'a> SectionReader<'a> {
         let mut seen_tag = false;
         let mut mtext_flag = None;
         let mut embedded_mtext = None;
+        let mut attdef_single_line = None;
 
         while let Some(pair) = self.reader.read_pair()? {
             if pair.code == 0 {
@@ -17279,7 +17280,12 @@ impl<'a> SectionReader<'a> {
                 101 => {
                     let mtext = self.read_attrib_embedded_mtext()?;
                     if !mtext.value.is_empty() {
-                        default_value = mtext.value.clone();
+                        // The own code 1 is the single-line value; a DXF
+                        // save writes it back there.
+                        attdef_single_line = Some(std::mem::replace(
+                            &mut default_value,
+                            mtext.value.clone(),
+                        ));
                     }
                     embedded_mtext = Some(Box::new(mtext));
                 }
@@ -17332,6 +17338,7 @@ impl<'a> SectionReader<'a> {
         attdef.is_multiline = attdef.mtext_flag != single_line || embedded_mtext.is_some();
         attdef.line_count = attdef.default_value.matches("\\P").count() as i16 + 1;
         attdef.embedded_mtext = embedded_mtext;
+        attdef.single_line_value = attdef_single_line;
         // True color from code 420 overrides ACI
         if common.color.is_true_color() {
             color = common.color;
@@ -18222,7 +18229,10 @@ impl<'a> SectionReader<'a> {
                 101 => {
                     let mtext = self.read_attrib_embedded_mtext()?;
                     if !mtext.value.is_empty() {
-                        attrib.value = mtext.value.clone();
+                        // The own code 1 is the single-line value; a DXF
+                        // save writes it back there.
+                        attrib.single_line_value =
+                            Some(std::mem::replace(&mut attrib.value, mtext.value.clone()));
                     }
                     attrib.is_multiline = true;
                     attrib.embedded_mtext = Some(Box::new(mtext));
