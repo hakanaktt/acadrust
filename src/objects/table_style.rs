@@ -249,6 +249,7 @@ pub struct TableCellBorder {
     pub double_line_spacing: f64,
 
     /// Linetype of the border (the R2010+ grid format's); null: ByBlock.
+    #[cfg_attr(feature = "serde", serde(default))]
     pub line_type: Handle,
 }
 
