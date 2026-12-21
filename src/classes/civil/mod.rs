@@ -3146,7 +3146,28 @@ impl ArchObject {
             return Vec::new();
         };
         // An attached lot line's record refers to the container itself.
-        refs[..site].iter().copied().filter(|h| *h != 0 && *h != self.handle.value()).collect()
+        let members: Vec<u64> = refs[..site].iter().copied().filter(|h| *h != 0 && *h != self.handle.value()).collect();
+        // A graded site lists its elements' references (criteria, styles,
+        // groups and gradings) first, then each member followed by a null,
+        // then a null and a grading (measured on a pad graded on four
+        // sides: 16 edges, the 16 feature lines each followed by a null;
+        // the tutorial's Grading-8: 4 edges, 4 feature lines). The members
+        // are the last references that a null follows, one per edge.
+        let Some(edges) = self.topology().map(|t| t.edge_ids.len()) else {
+            return members;
+        };
+        if members.len() <= edges {
+            return members;
+        }
+        let refs = &refs[..site];
+        let mut out: Vec<u64> = (0..refs.len().saturating_sub(1))
+            .rev()
+            .filter(|&i| refs[i] != 0 && refs[i] != self.handle.value() && refs[i + 1] == 0)
+            .map(|i| refs[i])
+            .take(edges)
+            .collect();
+        out.reverse();
+        out
     }
 
     /// Target and projection settings of a Civil 3D grading criteria
