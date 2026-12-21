@@ -810,9 +810,11 @@ pub fn add_tin_surface_point_file(doc: &mut CadDocument, surface: Handle, path: 
 ///
 /// Refused under the conditions of [`add_tin_surface_boundary`], when
 /// `operation` is not one of those edits or has a coordinate that is not
-/// finite, and when a definition already there keeps its geometry outside
-/// the drawing (an import, a snapshot of stored triangles, a file ...):
-/// the rebuild would lose the triangles it stands for.
+/// finite, and when a definition after the surface's snapshot keeps its
+/// geometry outside the drawing (an import, a file ...): the rebuild would
+/// lose the triangles it stands for. A snapshot (a surface of given
+/// triangles, an import) is the start of the rebuild, as in the
+/// application: the edits after it apply to its stored triangles.
 pub fn add_tin_surface_edit(doc: &mut CadDocument, surface: Handle, operation: TinOperation) -> Result<(), DxfError> {
     let finite2 = |p: &Vector2| p.x.is_finite() && p.y.is_finite();
     let finite3 = |p: &Vector3| p.x.is_finite() && p.y.is_finite() && p.z.is_finite();
@@ -829,7 +831,10 @@ pub fn add_tin_surface_edit(doc: &mut CadDocument, surface: Handle, operation: T
     }
     let kept = match doc.get_entity(surface) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.tin_definitions().map(|(defs, _)| defs.iter().all(|d| super::paste::rebuildable(&d.operation))),
+            ExtendedEntityData::Arch(a) => a.tin_definitions().map(|(defs, _)| {
+                let after = defs.iter().rposition(|d| matches!(d.operation, TinOperation::Kind40(_))).map_or(0, |k| k + 1);
+                defs[after..].iter().all(|d| super::paste::rebuildable(&d.operation))
+            }),
             _ => None,
         },
         _ => None,
@@ -847,7 +852,7 @@ pub fn add_tin_surface_edit(doc: &mut CadDocument, surface: Handle, operation: T
 /// the record in place, keeping its handle, common fields, name,
 /// description, style, identifier and the definitions before it.
 fn update_tin_surface(doc: &mut CadDocument, surface: Handle, operation: TinOperation, texts: Vec<String>, sources: Vec<u64>, build_points: &[Vector3]) -> Result<(), DxfError> {
-    let (common, style, name, description, auto_rebuild, form, mut definitions) = {
+    let (common, style, name, description, auto_rebuild, form, mut definitions, base) = {
         let Some(EntityType::Extended(entity)) = doc.get_entity(surface) else {
             return Err(invalid("surface not found"));
         };
@@ -868,7 +873,17 @@ fn update_tin_surface(doc: &mut CadDocument, surface: Handle, operation: TinOper
         let (Some(name), Some(description)) = (strings.get(strings.len().wrapping_sub(3)), strings.get(strings.len().wrapping_sub(2))) else {
             return Err(invalid("the surface's name does not read"));
         };
-        (entity.common.clone(), style, name.clone(), description.clone(), auto_rebuild, form, definitions)
+        // The stored snapshot starts the rebuild when the definitions
+        // before it bring nothing this crate can rebuild (given triangles,
+        // an import).
+        let base = match definitions.iter().rposition(|d| matches!(d.operation, TinOperation::Kind40(_))) {
+            Some(k) if k == 0 || !definitions[..k].iter().all(|d| super::paste::rebuildable(&d.operation)) => {
+                let stored = a.tin_snapshot().ok_or_else(|| invalid("the surface's snapshot does not read"))?;
+                Some((k, stored))
+            }
+            _ => None,
+        };
+        (entity.common.clone(), style, name.clone(), description.clone(), auto_rebuild, form, definitions, base)
     };
     if form != super::super::tin::DefinitionsForm::Counted {
         return Err(invalid("only a surface whose definitions head is in the counted form is updated; the alternate counts would re-lay the record"));
@@ -887,7 +902,13 @@ fn update_tin_surface(doc: &mut CadDocument, surface: Handle, operation: TinOper
         }
         with_points
     };
-    let (tin, hidden, snapshot) = rebuild(doc, &built, TinCrossingElevation::UseNone)?;
+    let (tin, hidden, snapshot) = match base {
+        Some((k, stored)) => {
+            let (tin, hidden) = rebuild_on_snapshot(doc, &stored, &built[k + 1..])?;
+            (tin, hidden, Some(stored_triangulation(&stored)?))
+        }
+        None => rebuild(doc, &built, TinCrossingElevation::UseNone)?,
+    };
     write_surface(doc, common, &name, &description, &definitions, auto_rebuild, &tin, &hidden, snapshot.as_ref().map(|(t, h)| (t, h.as_slice())), style, true)?;
     if !ranges.is_empty() {
         super::elevation_ranges::put_ranges(doc, surface, &ranges)?;
@@ -895,13 +916,24 @@ fn update_tin_surface(doc: &mut CadDocument, surface: Handle, operation: TinOper
     Ok(())
 }
 
-/// Adds a static TIN surface that keeps a copy of `source`'s
-/// triangulation: one snapshot definition (kind 40, value 0) whose
-/// snapshot and the surface's own triangulation are both the copy, as the
-/// application writes a surface extracted from a corridor surface. The
-/// copy keeps every vertex and every triangle not deleted, the hidden ones
-/// hidden; `source` needs its four bounding corners and a triangle.
-pub fn add_tin_surface_copy(doc: &mut CadDocument, props: &SurfaceProperties, source: &crate::classes::civil::TinSurface) -> Result<Handle, DxfError> {
+/// The triangulation `definitions` build on a stored snapshot: its drawn
+/// triangles are the start (pasted in, so their edges stay), the
+/// definitions apply on top.
+fn rebuild_on_snapshot(doc: &CadDocument, snapshot: &crate::classes::civil::TinSurface, definitions: &[TinDefinition]) -> Result<(Triangulation, Vec<bool>), DxfError> {
+    let drawn: Vec<[Vector3; 3]> = snapshot.visible_triangles().filter(|[a, b, c]| super::merge::proper((a.x, a.y), (b.x, b.y), (c.x, c.y))).collect();
+    if drawn.is_empty() {
+        return Err(invalid("the surface's snapshot has no triangles"));
+    }
+    let start = TinDefinition { operation: TinOperation::PasteSurface, id: [0; 16], texts: Vec::new(), sources: Vec::new() };
+    let resolved: Vec<TinDefinition> = std::iter::once(start).chain(with_source_geometry(doc, definitions)?).collect();
+    let mut pasted = vec![vec![drawn]];
+    pasted.extend(super::paste::pasted_surfaces(doc, definitions)?);
+    engine()?.build(&resolved, TinCrossingElevation::UseNone, &pasted, super::merge::metres_per_unit(doc)).ok_or_else(|| invalid("the edit leaves the surface with fewer than three points"))
+}
+
+/// A stored triangulation in the form the writer takes: the four bounding
+/// corners first, the deleted triangles left out, the hidden ones flagged.
+fn stored_triangulation(source: &crate::classes::civil::TinSurface) -> Result<(Triangulation, Vec<bool>), DxfError> {
     // The corners first, as the writer stores them.
     let corners: Vec<usize> = source.corners.iter().map(|c| *c as usize).collect();
     if corners.iter().any(|c| *c >= source.vertices.len()) {
@@ -922,6 +954,17 @@ pub fn add_tin_surface_copy(doc: &mut CadDocument, props: &SurfaceProperties, so
         tin.triangles.push(t.vertices.map(|v| at[v as usize]));
         hidden.push(!t.is_visible());
     }
+    Ok((tin, hidden))
+}
+
+/// Adds a static TIN surface that keeps a copy of `source`'s
+/// triangulation: one snapshot definition (kind 40, value 0) whose
+/// snapshot and the surface's own triangulation are both the copy, as the
+/// application writes a surface extracted from a corridor surface. The
+/// copy keeps every vertex and every triangle not deleted, the hidden ones
+/// hidden; `source` needs its four bounding corners and a triangle.
+pub fn add_tin_surface_copy(doc: &mut CadDocument, props: &SurfaceProperties, source: &crate::classes::civil::TinSurface) -> Result<Handle, DxfError> {
+    let (tin, hidden) = stored_triangulation(source)?;
     if tin.triangles.is_empty() {
         return Err(invalid("the source surface has no triangles"));
     }
@@ -1552,6 +1595,24 @@ pub(super) mod tests {
         let (now, kept) = (a.tin_surface().unwrap(), a.tin_snapshot().unwrap());
         assert_eq!((now.vertices.len(), kept.vertices.len(), now.vertices[4].position.z, kept.vertices[4].position.z), (13, 13, 7.0, 5.0));
         assert_eq!(a.tin_definitions().unwrap().0.len(), 3);
+    }
+
+    /// An edit on a surface of given triangles (an import) starts from its
+    /// snapshot: the stored triangles plus the edit, the snapshot kept as
+    /// it was, the edit recorded after it (#5340 in OpenCADStudio).
+    #[test]
+    fn an_edit_on_given_triangles_builds_on_the_snapshot() {
+        let mut doc = drawing();
+        let v = [Vector3::new(0.0, 0.0, 1.0), Vector3::new(10.0, 0.0, 2.0), Vector3::new(10.0, 10.0, 3.0), Vector3::new(0.0, 10.0, 4.0)];
+        let h = add_tin_surface_from_triangles(&mut doc, "Imported", &v, &[[0, 1, 2], [0, 2, 3]], &[false; 2], None).unwrap();
+        add_tin_surface_edit(&mut doc, h, TinOperation::AddVertex(Vector3::new(5.0, 4.0, 9.0))).unwrap();
+        let Some(EntityType::Extended(x)) = doc.get_entity(h) else { panic!() };
+        let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+        let (now, kept) = (a.tin_surface().unwrap(), a.tin_snapshot().unwrap());
+        assert_eq!((now.vertices.len(), kept.vertices.len(), kept.visible_triangles().count()), (9, 8, 2));
+        assert!(now.vertices.iter().any(|p| p.position == Vector3::new(5.0, 4.0, 9.0)));
+        let ops: Vec<TinOperation> = a.tin_definitions().unwrap().0.into_iter().map(|d| d.operation).collect();
+        assert_eq!(ops, [TinOperation::Kind40(0), TinOperation::AddVertex(Vector3::new(5.0, 4.0, 9.0))]);
     }
 
     /// An imported surface's hidden regions ride in with the rebuild: a
