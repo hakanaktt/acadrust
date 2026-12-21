@@ -313,7 +313,7 @@ pub use site::{
     feature_line_closed, feature_line_vertices, lot_line_attachment, lot_line_pieces, parcel_at,
     parcel_info, parcel_name, parcel_properties, parcel_style_choices, parcel_style_info,
     remove_lot_line_piece, renumber_parcels, set_feature_line_vertices, set_lot_line, raise_lot_line,
-    set_parcel_info, set_parcel_name, set_parcel_properties, set_parcel_style_info,
+    set_parcel_info, set_parcel_name, set_parcel_properties, set_parcel_style_created_by, set_parcel_style_info,
     set_site_description, set_site_name, set_site_settings, site_settings, union_parcels,
     write_feature_style_root, DrawnRing, FeatureLineOrigin, FeatureLineStyle, FeatureLineVertex,
     LotLineOptions, LotLinePiece, ParcelInfo, ParcelProperties, ParcelStyleChoices, SiteSettings,

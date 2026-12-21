@@ -4564,6 +4564,20 @@ pub fn set_parcel_style_info(doc: &mut CadDocument, style: Handle, name: &str, d
     rename_node_child(doc, collection, style, name)
 }
 
+/// Sets who made the style `style` (a parcel, marker or grading style): its
+/// Summary's Created By, which can be edited; the dates and the last
+/// modifier are left as they are.
+pub fn set_parcel_style_created_by(doc: &mut CadDocument, style: Handle, created_by: &str) -> Result<(), DxfError> {
+    let (o, bits) = style_record(doc, style).ok_or_else(|| invalid("not a parcel style this crate writes"))?;
+    let mut strings = o.decode().strings;
+    let refs = refs_of(o).ok_or_else(|| invalid("parcel style references cannot be read"))?;
+    if strings.len() < 5 {
+        return Err(invalid("not a parcel style this crate writes"));
+    }
+    strings[2] = created_by.to_string();
+    rewrite_object(doc, style, |w| bits.iter().for_each(|b| w.write_bit(*b)), Body { refs, strings })
+}
+
 /// Adds a parcel style (or a marker style) `name` to the collection of the
 /// style `source`: a copy of it (its display, design and summary settings) with
 /// `description`, made by `created_by` and last changed by `user` at `now`
