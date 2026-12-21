@@ -488,6 +488,7 @@ pub(super) fn visit(key: Handle, o: &ObjectType, u: &mut HandleUsage) -> Result<
                     data_type: _,
                     unit_type: _,
                     format_string: _,
+                    rotation: _,
                     left_border: _,
                     right_border: _,
                     top_border: _,

@@ -337,6 +337,11 @@ pub struct RowCellStyle {
     /// DXF code: 1
     pub format_string: String,
 
+    /// Text angle in radians: the rotation of the R2010+ cell style's
+    /// content format (the table style dialog's "Text angle").
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub rotation: f64,
+
     // Borders
     /// Left border.
     pub left_border: TableCellBorder,
@@ -366,6 +371,7 @@ impl RowCellStyle {
             data_type: 512,
             unit_type: 0,
             format_string: String::new(),
+            rotation: 0.0,
             left_border: TableCellBorder::new(),
             right_border: TableCellBorder::new(),
             top_border: TableCellBorder::new(),
@@ -654,6 +660,7 @@ pub(crate) fn row_cell_style(
             value_data_type: row.data_type,
             value_unit_type: row.unit_type,
             value_format_string: row.format_string.clone(),
+            rotation: row.rotation,
             block_scale: 1.0,
             cell_alignment: row.alignment as i32,
             content_color: row.text_color,
@@ -679,6 +686,7 @@ pub(crate) fn apply_cell_style_to_row(row: &mut RowCellStyle, style: &TableCellS
     row.data_type = format.value_data_type;
     row.unit_type = format.value_unit_type;
     row.format_string = format.value_format_string.clone();
+    row.rotation = format.rotation;
     row.alignment = CellAlignment::from(format.cell_alignment as i16);
     row.text_color = format.content_color;
     row.text_style_handle = (!format.text_style.is_null()).then_some(format.text_style);
