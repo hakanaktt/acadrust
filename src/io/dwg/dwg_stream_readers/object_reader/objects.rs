@@ -422,6 +422,7 @@ pub(super) fn read_table_cell_style_data(reader: &mut DwgMergedReader) -> TableC
                 color,
                 is_invisible: visible == 0,
                 double_line_spacing,
+                line_type: Handle::from(line_type),
             },
             line_type: Handle::from(line_type),
         });
