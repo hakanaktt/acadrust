@@ -2636,6 +2636,74 @@ pub struct FeatureLineVertex {
     pub elevation_point: bool,
 }
 
+/// Whether each vertex of feature line `feature_line` (in the order of
+/// [`feature_line_vertices`]) is a point a grading split it at (see
+/// [`TopologyVertex::is_grading_break`](crate::classes::civil::TopologyVertex::is_grading_break)).
+pub fn feature_line_breaks(doc: &CadDocument, feature_line: Handle) -> Option<Vec<bool>> {
+    let Some(EntityType::Extended(x)) = doc.get_entity(feature_line) else { return None };
+    let ExtendedEntityData::Arch(a) = &x.data else { return None };
+    let Some(crate::objects::ObjectType::Arch(o)) = doc.objects.get(&Handle::new(a.feature_line_container()?)) else { return None };
+    let topology = o.feature_line_topology()?;
+    let index = topology.edge_ids.iter().position(|id| Some(*id) == a.feature_line_edge())?;
+    Some(topology.edges[index].iter().map(|v| v.is_grading_break()).collect())
+}
+
+/// A grading of a site, as its container keeps it: the grading
+/// (`AECC_GRADING`), its cut and fill styles (the fill style 0 when the
+/// grading has one style) and the ids of the site edges its face was built
+/// from: its daylight line, its footprint and the projection lines at its
+/// start and end (0: none).
+///
+/// Measured on a pad graded on four sides and on the tutorial's
+/// Grading-8: the container's references list one run per grading, in
+/// the order of the gradings' groups in its element list: cut style, fill
+/// style or null, grading group, grading. A face names its edges in its
+/// head (see [`crate::classes::civil::ElementHead`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SiteGrading {
+    pub grading: Handle,
+    pub cut_style: Handle,
+    pub fill_style: Handle,
+    pub daylight_edge: i32,
+    pub footprint_edge: i32,
+    pub start_edge: i32,
+    pub end_edge: i32,
+}
+
+/// The gradings site container `container` keeps (see [`SiteGrading`]);
+/// empty when it keeps none or its elements cannot be read.
+pub fn site_gradings(doc: &CadDocument, container: Handle) -> Vec<SiteGrading> {
+    let Some(crate::objects::ObjectType::Arch(o)) = doc.objects.get(&container) else { return Vec::new() };
+    let Some(heads) = o.element_heads() else { return Vec::new() };
+    let is = |h: u64, name: &str| match doc.objects.get(&Handle::new(h)) {
+        Some(crate::objects::ObjectType::Arch(a)) => a.dxf_name == name,
+        _ => false,
+    };
+    let grading = |h: u64| matches!(doc.get_entity(Handle::new(h)), Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_GRADING"));
+    let refs = o.decode().handles;
+    let runs: Vec<[u64; 3]> = refs
+        .windows(4)
+        .filter(|w| is(w[0], "AECC_GRADING_STYLE") && (w[1] == 0 || is(w[1], "AECC_GRADING_STYLE")) && is(w[2], "AECC_GRADING_GROUP") && grading(w[3]))
+        .map(|w| [w[3], w[0], w[1]])
+        .collect();
+    let groups = heads.iter().filter(|h| h.kind == 2 && h.word != 0x100);
+    groups
+        .zip(runs)
+        .filter_map(|(group, [g, cut, fill])| {
+            let face = heads.iter().find(|h| h.kind == 1 && h.parent == group.id)?;
+            Some(SiteGrading {
+                grading: Handle::new(g),
+                cut_style: Handle::new(cut),
+                fill_style: Handle::new(fill),
+                daylight_edge: face.words[2],
+                footprint_edge: face.words[3],
+                start_edge: face.words[4],
+                end_edge: face.words[5],
+            })
+        })
+        .collect()
+}
+
 /// The vertices of a Civil 3D feature line: the points of its edge in
 /// its site container's [`Topology`](crate::classes::civil::Topology) —
 /// the PIs and elevation points with their elevations and the bulge of
