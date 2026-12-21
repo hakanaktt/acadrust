@@ -303,14 +303,13 @@ fn point_edits_are_recorded_and_built() {
     add_tin_surface_edit(&mut doc, surface, TinOperation::Raise(2.0)).unwrap();
     assert!(add_tin_surface_edit(&mut doc, surface, TinOperation::PasteSurface).is_err());
     assert!(add_tin_surface_edit(&mut doc, surface, TinOperation::Raise(f64::NAN)).is_err());
-    // A copy keeps its triangles as a snapshot the drawing cannot rebuild,
-    // so it takes no edit.
+    // A copy keeps its triangles as a snapshot: an edit builds on them.
     let mut other = rt_data::rt_data_drawing();
     captured_surface(&mut other);
     let source = surface_of(&other).2;
     let props = acadrust::classes::civil::SurfaceProperties { name: "COPY".into(), description: String::new(), style: None, layer: None };
     let copy = acadrust::classes::civil::add_tin_surface_copy(&mut other, &props, &source).unwrap();
-    assert!(add_tin_surface_edit(&mut other, copy, TinOperation::Raise(1.0)).is_err());
+    add_tin_surface_edit(&mut other, copy, TinOperation::Raise(1.0)).unwrap();
 
     let back = rt_data::rt_data_roundtrip(&doc);
     let (_, defs, tin) = surface_of(&back);

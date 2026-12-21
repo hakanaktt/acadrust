@@ -106,7 +106,7 @@ pub(super) fn source_triangles(doc: &CadDocument, h: Handle) -> Result<Vec<[Vect
 
 /// Counter-clockwise and not degenerate, by the test
 /// `add_tin_surface_from_triangles` applies.
-fn proper(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> bool {
+pub(super) fn proper(a: (f64, f64), b: (f64, f64), c: (f64, f64)) -> bool {
     let longest = [(a, b), (b, c), (c, a)].iter().map(|(p, q)| (q.0 - p.0).powi(2) + (q.1 - p.1).powi(2)).fold(0.0, f64::max);
     (b.0 - a.0) * (c.1 - a.1) - (b.1 - a.1) * (c.0 - a.0) > 1e-12 * longest
 }
