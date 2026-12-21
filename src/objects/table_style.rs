@@ -247,6 +247,9 @@ pub struct TableCellBorder {
 
     /// Spacing for double line borders.
     pub double_line_spacing: f64,
+
+    /// Linetype of the border (the R2010+ grid format's); null: ByBlock.
+    pub line_type: Handle,
 }
 
 impl TableCellBorder {
@@ -259,6 +262,7 @@ impl TableCellBorder {
             color: Color::ByBlock,
             is_invisible: false,
             double_line_spacing: 0.0,
+            line_type: Handle::NULL,
         }
     }
 
@@ -632,7 +636,7 @@ pub(crate) fn row_cell_style(
             is_invisible: !border.is_invisible,
             ..border.clone()
         },
-        line_type: Handle::NULL,
+        line_type: border.line_type,
     })
     .collect();
     TableCellStyleData {
@@ -690,6 +694,7 @@ pub(crate) fn apply_cell_style_to_row(row: &mut RowCellStyle, style: &TableCellS
     for grid in &style.borders {
         let mut border = grid.border.clone();
         border.is_invisible = !border.is_invisible;
+        border.line_type = grid.line_type;
         match grid.index_mask {
             1 => row.top_border = border,
             2 => row.horizontal_inside_border = border,
