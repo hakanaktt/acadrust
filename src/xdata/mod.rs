@@ -87,6 +87,12 @@ pub struct ExtendedData {
     pub raw_dwg_eed: Vec<(u64, Vec<u8>)>,
 }
 
+/// Registered application names are case-insensitive, as APPID table names are: a
+/// drawing that passed through R14 spells `AcDbBlockRepETag` as `ACDBBLOCKREPETAG`.
+fn same_application(a: &str, b: &str) -> bool {
+    a == b || crate::tables::normalize_name(a) == crate::tables::normalize_name(b)
+}
+
 impl ExtendedData {
     /// Create a new extended data collection
     pub fn new() -> Self {
@@ -114,7 +120,9 @@ impl ExtendedData {
         if let Some(existing) = self
             .records
             .iter_mut()
-            .find(|existing| existing.application_name == record.application_name)
+            .find(|existing| {
+                same_application(&existing.application_name, &record.application_name)
+            })
         {
             *existing = record;
         } else {
@@ -187,7 +195,7 @@ impl ExtendedData {
         let index = self
             .records
             .iter()
-            .position(|record| record.application_name == application_name)?;
+            .position(|record| same_application(&record.application_name, application_name))?;
         Some(self.records.remove(index))
     }
 
@@ -204,7 +212,7 @@ impl ExtendedData {
     pub fn get_record(&self, application_name: &str) -> Option<&ExtendedDataRecord> {
         self.records
             .iter()
-            .find(|r| r.application_name == application_name)
+            .find(|r| same_application(&r.application_name, application_name))
     }
 
     /// Get the number of records
@@ -402,5 +410,19 @@ mod tests {
         added.add_record(ExtendedDataRecord::new("APP3"));
         assert_eq!(added.len(), 3);
         assert!(added.records.capacity() >= 3);
+    }
+
+    #[test]
+    fn records_are_found_whatever_the_case_of_their_application_name() {
+        let mut data = ExtendedData::new();
+        let mut record = ExtendedDataRecord::new("ACDBBLOCKREPETAG");
+        record.add_value(XDataValue::Integer16(1));
+        data.add_record(record);
+
+        assert!(data.get_record("AcDbBlockRepETag").is_some());
+        data.upsert_record(ExtendedDataRecord::new("AcDbBlockRepETag"));
+        assert_eq!(data.len(), 1);
+        assert!(data.remove_record("acdbblockrepetag").is_some());
+        assert!(data.is_empty());
     }
 }
