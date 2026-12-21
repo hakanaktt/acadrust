@@ -78,6 +78,16 @@ impl TopologyVertex {
     pub fn is_elevation_point(&self) -> bool {
         self.flags & 0x40_0000 != 0
     }
+
+    /// A point a grading split its feature line at (where one of the
+    /// line's gradings starts or ends): neither a PI nor an elevation
+    /// point; its elevation follows the line's (measured: a pad's line
+    /// graded from 20 to 100 m keeps the two points with bit 0x400 and
+    /// without the PIs' bit 0x2; the application lists them with their
+    /// own mark and their elevation read-only).
+    pub fn is_grading_break(&self) -> bool {
+        self.flags & 0x402 == 0x400 && !self.is_elevation_point()
+    }
 }
 
 /// A site's or alignment's topology: its edges as vertex runs.
@@ -521,20 +531,40 @@ fn elements(data: &[u8], pos: usize, end: usize) -> Option<usize> {
 // read past unnamed; name them from a drawing that varies one grading
 // property at a time.
 fn element(data: &[u8], pos: usize, end: usize) -> Option<usize> {
-    element_inner(data, pos, end).map(|(next, _)| next)
+    element_inner(data, pos, end).map(|(next, _, _)| next)
+}
+
+/// What an element of a site container's list says of itself: its id and
+/// kind (1 a face, 2 a group), its word, the seven words of its head, and,
+/// for a face, the id of the group it belongs to.
+///
+/// Measured on a pad graded on four sides and on the tutorial's Grading-8:
+/// a grading's face lists the site edges it was built from in its head's
+/// words 2 to 5: its daylight line, its footprint, and the projection
+/// lines at its start and at its end (0: none). A group whose word is
+/// `0x100` is not a grading's (Grading-8's two such groups match no
+/// grading); the others are the gradings, in list order (see
+/// [`GradingFace`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ElementHead {
+    pub id: i32,
+    pub kind: i32,
+    pub word: i32,
+    pub words: [i32; 7],
+    pub parent: i32,
 }
 
 /// [`element`] with the element's modeler body's span: the position after
 /// the element and, when the element is a face with a modeler stream, the
 /// body's start bit and its byte length (the stream the SAB reader
 /// consumed, through its end marker).
-fn element_inner(data: &[u8], pos: usize, end: usize) -> Option<(usize, Option<(usize, usize)>)> {
+fn element_inner(data: &[u8], pos: usize, end: usize) -> Option<(usize, Option<(usize, usize)>, Option<ElementHead>)> {
     let mut bits = Bits::new(data, pos, end);
     let id = bits.bit_long()?;
     let kind = bits.bit_long()?;
     if id == 0 && kind == 4 {
         // A vacant slot (see [`element`]).
-        return Some((bits.pos, None));
+        return Some((bits.pos, None, None));
     }
     (bits.bit_long()? == id).then_some(())?;
     let word = bits.bit_long()?;
@@ -545,14 +575,16 @@ fn element_inner(data: &[u8], pos: usize, end: usize) -> Option<(usize, Option<(
             let v = bits.bit_long()?;
             want.is_none_or(|w| w == v).then_some(())?;
         }
-        return Some((bits.pos, None));
+        return Some((bits.pos, None, None));
     }
     bits.bit_double()?;
-    for _ in 0..7 {
-        bits.bit_long()?;
+    let mut words = [0; 7];
+    for w in &mut words {
+        *w = bits.bit_long()?;
     }
+    let mut head = ElementHead { id, kind, word, words, parent: 0 };
     match kind {
-        2 => return Some((bits.pos, None)),
+        2 => return Some((bits.pos, None, Some(head))),
         1 => {}
         _ => return None,
     }
@@ -571,12 +603,30 @@ fn element_inner(data: &[u8], pos: usize, end: usize) -> Option<(usize, Option<(
     (bits.bit_long()? as u32 == 0x8000_0001).then_some(())?;
     let mut bits = Bits::new(data, graph_end(data, bits.pos, end)?, end);
     (bits.bit_long()? == 0).then_some(())?;
-    for _ in 0..3 {
+    head.parent = bits.bit_long()?;
+    for _ in 0..2 {
         bits.bit_long()?;
     }
     bits.bit_double()?;
     bits.bit_double()?;
-    Some((bits.pos, Some((body_at, used))))
+    Some((bits.pos, Some((body_at, used)), Some(head)))
+}
+
+/// The heads of a container's elements, in list order (vacant slots and
+/// attached lot lines left out). `None` when the list refuses.
+pub(super) fn element_heads(data: &[u8], start: usize, end: usize) -> Option<Vec<ElementHead>> {
+    let table = elevation_keys(data, start, end)?;
+    let mut bits = Bits::new(data, table.after, end);
+    bits.bit_long()?;
+    let n = usize::try_from(bits.bit_long()?).ok().filter(|n| n * 2 <= bits.remaining())?;
+    let mut pos = bits.pos;
+    let mut out = Vec::new();
+    for _ in 0..n {
+        let (next, _, head) = element_inner(data, pos, end)?;
+        out.extend(head);
+        pos = next;
+    }
+    Some(out)
 }
 
 /// The modeler streams of a container's face elements, as raw bytes: one
@@ -598,7 +648,7 @@ pub(super) fn element_solid_streams(
     let n = usize::try_from(bits.bit_long()?).ok().filter(|n| n * 2 <= bits.remaining())?;
     let mut streams = Vec::new();
     for _ in 0..n {
-        let (pos, body) = element_inner(data, bits.pos, end)?;
+        let (pos, body, _) = element_inner(data, bits.pos, end)?;
         bits = Bits::new(data, pos, end);
         let Some((at, len)) = body else { continue };
         let mut stream = Bits::new(data, at, end);
