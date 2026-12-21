@@ -334,6 +334,7 @@ pub struct RowCellStyle {
 
     /// Text angle in radians: the rotation of the R2010+ cell style's
     /// content format (the table style dialog's "Text angle").
+    #[cfg_attr(feature = "serde", serde(default))]
     pub rotation: f64,
 
     // Borders

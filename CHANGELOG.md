@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **Table styles: rows keep the text angle of their cell style** - the R2010+ cell style's text angle (the table style dialog's "Text angle") is read into the row's `rotation` and written back; it was dropped. (#1592, #1593)
 - **DWG/DXF: R14 hatches are read as HATCH** - an R14 hatch is an INSERT of an anonymous `*X` (or `*U`) block whose `ACAD` XDATA holds the whole hatch after an `R14_HATCH_DATA` marker, in the block's coordinates. Both readers now rebuild it as AutoCAD does on open: a HATCH with the INSERT's handle, owner, layer and colour, its loops, pattern lines and seeds put through the INSERT's transform (mirrored inserts too), and the block dropped once nothing else draws it. A definition with an edge kind it does not read (a spline) stays an INSERT. (#1589)
 - **DWG: a multiline attribute stored with the default single-line placement takes it from its MTEXT** - the column of the embedded MTEXT's attachment gives 72, its row 74 and its point 11; a left one's insertion point moves down by the text height (top), half of it (middle) or nothing (bottom). (#1588)
 - **DXF/DWG writers: a multiline attribute's own text is its single-line value** - group 1 of a multiline ATTRIB/ATTDEF (and the TEXT part of the DWG record) holds the single-line value it was read with, or the contents without formatting codes once the value was edited; the formatted contents go in the embedded MTEXT only. The DXF reader keeps that group 1 as `single_line_value`. (#1587)
