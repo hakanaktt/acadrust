@@ -528,10 +528,41 @@ impl CadDocument {
                         choices(&p.value_set),
                     );
                 }
-                DynamicBlockData::AngularConstraintParameter(_)
-                | DynamicBlockData::DiametricConstraintParameter(_)
-                | DynamicBlockData::RadialConstraintParameter(_) => {
-                    return Err("Unsupported dynamic constraint property".into())
+                // The radius and the diameter are the distance between the two
+                // points of the parameter, as the aligned constraint's.
+                DynamicBlockData::DiametricConstraintParameter(p)
+                | DynamicBlockData::RadialConstraintParameter(p) => {
+                    let base = &p.constraint.parameter;
+                    let (a, b) = points(base, saved(base.parameter.element.eval.node_id)?);
+                    add(
+                        &base.parameter,
+                        &p.expression_name,
+                        &p.expression_description,
+                        2,
+                        BlockEvalValue::Real((b - a).length()),
+                        choices(&p.value_set),
+                    );
+                }
+                // The angle runs from the first point to the second about the
+                // centre, in the direction of the cached normal (the parameter's
+                // own is clockwise, as AutoCAD saves it).
+                DynamicBlockData::AngularConstraintParameter(p) => {
+                    let base = &p.constraint.parameter;
+                    let record = saved(base.parameter.element.eval.node_id)?;
+                    let (a, b) = points(base, record);
+                    let cached = record.map(cache_points).unwrap_or_default();
+                    let clockwise = cached.get(2).is_none_or(|n| n.z <= 0.0);
+                    let center = cached.get(3).copied().unwrap_or(p.center_point);
+                    let sweep = angle(b - center) - angle(a - center);
+                    let value = if clockwise { -sweep } else { sweep };
+                    add(
+                        &base.parameter,
+                        &p.expression_name,
+                        &p.expression_description,
+                        1,
+                        BlockEvalValue::Real(value.rem_euclid(std::f64::consts::TAU)),
+                        choices(&p.value_set),
+                    );
                 }
                 _ => {}
             }
