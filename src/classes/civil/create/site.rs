@@ -4495,12 +4495,12 @@ pub(super) fn style_times(o: &ArchObject) -> Vec<usize> {
 /// styles and the marker styles a parcel style's section names (both open
 /// with their collection key, then the same Information strings and
 /// FILETIMEs).
-const INFO_STYLES: [&str; 2] = ["AECC_PARCEL_STYLE", "AECC_ROADWAYMARKER_STYLE"];
+const INFO_STYLES: [&str; 3] = ["AECC_PARCEL_STYLE", "AECC_ROADWAYMARKER_STYLE", "AECC_GRADING_STYLE"];
 
 /// The Information string a style's last modifier is in: the fourth in a
-/// marker style, the fifth in a parcel style (measured).
+/// marker or grading style, the fifth in a parcel style (measured).
 fn modifier_index(o: &ArchObject) -> usize {
-    if o.dxf_name == "AECC_ROADWAYMARKER_STYLE" { 3 } else { 4 }
+    if o.dxf_name == "AECC_PARCEL_STYLE" { 4 } else { 3 }
 }
 
 fn style_record(doc: &CadDocument, style: Handle) -> Option<(&ArchObject, Vec<bool>)> {
