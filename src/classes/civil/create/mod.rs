@@ -212,7 +212,7 @@ pub use bands::{BandKind, BandStagger, ProfileViewBand};
 pub use engine::{set_surface_engine, GridNodes, Overlay, SurfaceEngine, Triangulation};
 pub use grading::{
     add_grading_criteria_set, add_grading_group_named, add_grading_group_tree,
-    add_grading_group_with_members, set_grading_criteria_values, GradingCriteriaValues,
+    add_grading_group_with_members, set_grading_criteria_flags, set_grading_criteria_values, GradingCriteriaFlags, GradingCriteriaValues,
     STANDARD_CRITERIA_SET,
 };
 pub use grading_edit::{
