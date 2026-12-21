@@ -353,6 +353,9 @@ pub fn read_light(reader: &mut DwgMergedReader, photometric_mode: bool) -> Light
     let shadow_map_size = reader.read_bit_short();
     let shadow_map_softness = reader.read_byte();
 
+    // Some writers leave the photometric tail out even when LIGHTINGUNITS
+    // asks for it; the record then ends after the shadow map softness.
+    let photometric_mode = photometric_mode && reader.main_remaining_bits() > 0;
     let photometric_data = (photometric_mode && reader.read_bit()).then(|| {
         let has_web_file = reader.read_bit();
         let web_file = reader.read_variable_text();
