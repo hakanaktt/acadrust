@@ -10,7 +10,7 @@ use acadrust::entities::{
 };
 use acadrust::tables::BlockRecord;
 use acadrust::types::{DxfVersion, Handle, Vector3};
-use acadrust::{CadDocument, DxfReader, DxfWriter};
+use acadrust::{CadDocument, DwgReader, DwgWriter, DxfReader, DxfWriter};
 
 fn mtext(value: &str, at: Vector3) -> MText {
     let mut m = MText::with_value(value, at);
@@ -209,4 +209,40 @@ fn r2013_dxf_has_autocad_line_layout() {
         !has("101", "Embedded Object"),
         "R2018 embedded object in an R2013 DXF"
     );
+}
+
+/// A pre-R2018 DWG stores the attribute the same way, and the reader merges
+/// the lines back: a DWG save must split it again or it comes back as a
+/// single-line attribute (#1525).
+#[test]
+fn dwg_round_trip_keeps_multiline_attributes() {
+    for version in [
+        DxfVersion::AC1015,
+        DxfVersion::AC1018,
+        DxfVersion::AC1024,
+        DxfVersion::AC1027,
+        DxfVersion::AC1032,
+    ] {
+        let (doc, def, insert) = drawing(version);
+        let bytes = DwgWriter::write_to_vec(&doc).unwrap();
+        let back = DwgReader::from_stream(Cursor::new(bytes)).read().unwrap();
+        let b = attdef(&back, def);
+        assert_eq!(block_attdefs(&back), 1, "{version:?}: ATTDEF lines left");
+        assert!(b.is_multiline, "{version:?}: ATTDEF single-line");
+        assert_eq!(b.tag, "NOTE", "{version:?} ATTDEF tag");
+        assert_eq!(
+            b.embedded_mtext.as_ref().map(|m| m.value.as_str()),
+            Some("Default one\\PDefault two"),
+            "{version:?} ATTDEF MTEXT"
+        );
+        let b = attribs(&back, insert);
+        assert_eq!(b.len(), 1, "{version:?}: ATTRIB lines left");
+        assert!(b[0].is_multiline, "{version:?}: ATTRIB single-line");
+        assert_eq!(b[0].mtext_flag, MTextFlag::MultiLine, "{version:?} flag");
+        assert_eq!(
+            b[0].embedded_mtext.as_ref().map(|m| m.value.as_str()),
+            Some("Alpha one\\PBeta two\\PGamma three"),
+            "{version:?} ATTRIB MTEXT"
+        );
+    }
 }

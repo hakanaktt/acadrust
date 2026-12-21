@@ -36,16 +36,6 @@ fn parts(mut dim: Dimension, style: DimStyle, overrides: &[(i16, XDataValue)]) -
     doc.explode_entity(&EntityType::Dimension(Box::new(dim)))
 }
 
-fn mtext(parts: Vec<EntityType>) -> MText {
-    parts
-        .into_iter()
-        .find_map(|part| match part {
-            EntityType::MText(m) => Some(*m),
-            _ => None,
-        })
-        .expect("dimension text")
-}
-
 fn linear(length: f64, text: Option<&str>) -> Dimension {
     let mut d = DimensionLinear::horizontal(Vector3::ZERO, Vector3::new(length, 0.0, 0.0));
     d.definition_point = Vector3::new(length, 5.0, 0.0);

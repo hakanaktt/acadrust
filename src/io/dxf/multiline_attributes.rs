@@ -8,8 +8,12 @@
 
 use crate::document::CadDocument;
 use crate::entities::attribute_definition::MTextFlag;
+use crate::entities::attribute_entity::multiline_attribute_placement;
 use crate::entities::mtext::{AttachmentPoint, DrawingDirection};
-use crate::entities::{AttributeDefinition, AttributeEntity, EntityType, MText};
+use crate::entities::{
+    AttributeDefinition, AttributeEntity, EntityType, HorizontalAlignment, MText,
+    VerticalAlignment,
+};
 use crate::objects::{
     Dictionary, DictionaryCloningFlags, ObjectType, XRecord, XRecordEntry, XRecordValue,
 };
@@ -495,8 +499,22 @@ fn take_record(
     Some((parsed, drop, keep))
 }
 
+/// A first line stored left/baseline takes its placement from the MTEXT, as
+/// AutoCAD gives it.
+fn is_default_placement(horizontal: HorizontalAlignment, vertical: VerticalAlignment) -> bool {
+    horizontal == HorizontalAlignment::Left && vertical == VerticalAlignment::Baseline
+}
+
+/// The lines joined are the single-line value when they are plain text, as
+/// AutoCAD writes them (a file whose lines carry formatting codes has none).
+fn plain_lines(shown: String) -> Option<String> {
+    (!shown.replace("\\P", "").contains(['\\', '{', '}'])).then_some(shown)
+}
+
 /// Read side: turn AutoCAD's pre-R2018 lines back into one multiline attribute.
-pub(crate) fn merge(doc: &mut CadDocument) {
+/// A DWG's first line keeps the default placement and takes the MTEXT's
+/// (`placement_from_mtext`), as the DWG reader does for R2018 records.
+pub(crate) fn merge(doc: &mut CadDocument, placement_from_mtext: bool) {
     let mut drop_objects = Vec::new();
     let mut drop_lines: Vec<Handle> = Vec::new();
     let mut attdefs = Vec::new();
@@ -545,19 +563,38 @@ pub(crate) fn merge(doc: &mut CadDocument) {
                 && matches!(doc.get_entity(*h), Some(EntityType::AttributeDefinition(o))
                     if Some(o.common.owner_handle) == owner)
         });
+        // The lines as shown, joined: the single-line value.
+        let shown = std::iter::once(handle)
+            .chain(record.others.iter().copied())
+            .filter_map(|h| match doc.get_entity(h) {
+                Some(EntityType::AttributeDefinition(o)) => Some(o.default_value.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\\P");
         if record.mtext.value.is_empty() {
-            record.mtext.value = std::iter::once(handle)
-                .chain(record.others.iter().copied())
-                .filter_map(|h| match doc.get_entity(h) {
-                    Some(EntityType::AttributeDefinition(o)) => Some(o.default_value.clone()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .join("\\P");
+            record.mtext.value = shown.clone();
         }
         drop_objects.extend(line_dictionaries(doc, &record.others));
         drop_lines.extend(&record.others);
         if let Some(EntityType::AttributeDefinition(a)) = doc.get_entity_mut(handle) {
+            if placement_from_mtext
+                && is_default_placement(a.horizontal_alignment, a.vertical_alignment)
+            {
+                (
+                    a.horizontal_alignment,
+                    a.vertical_alignment,
+                    a.alignment_point,
+                    a.insertion_point,
+                ) = multiline_attribute_placement(
+                    &record.mtext,
+                    a.normal,
+                    a.rotation,
+                    a.height,
+                    a.insertion_point,
+                );
+            }
+            a.single_line_value = plain_lines(shown);
             a.tag = record.tag;
             a.default_value = record.mtext.value.clone();
             a.mtext_flag = MTextFlag::from_value(record.kind);
@@ -582,21 +619,39 @@ pub(crate) fn merge(doc: &mut CadDocument) {
             record
                 .others
                 .retain(|h| *h != own && insert.attributes.iter().any(|o| o.common.handle == *h));
+            let shown = std::iter::once(own)
+                .chain(record.others.iter().copied())
+                .filter_map(|h| {
+                    insert
+                        .attributes
+                        .iter()
+                        .find(|o| o.common.handle == h)
+                        .map(|o| o.value.clone())
+                })
+                .collect::<Vec<_>>()
+                .join("\\P");
             if record.mtext.value.is_empty() {
-                record.mtext.value = std::iter::once(own)
-                    .chain(record.others.iter().copied())
-                    .filter_map(|h| {
-                        insert
-                            .attributes
-                            .iter()
-                            .find(|o| o.common.handle == h)
-                            .map(|o| o.value.clone())
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\\P");
+                record.mtext.value = shown.clone();
             }
             gone.extend(record.others.iter().copied());
             let a = &mut insert.attributes[n];
+            if placement_from_mtext
+                && is_default_placement(a.horizontal_alignment, a.vertical_alignment)
+            {
+                (
+                    a.horizontal_alignment,
+                    a.vertical_alignment,
+                    a.alignment_point,
+                    a.insertion_point,
+                ) = multiline_attribute_placement(
+                    &record.mtext,
+                    a.normal,
+                    a.rotation,
+                    a.height,
+                    a.insertion_point,
+                );
+            }
+            a.single_line_value = plain_lines(shown);
             a.tag = record.tag;
             a.value = record.mtext.value.clone();
             a.mtext_flag = MTextFlag::from_value(record.kind);
@@ -649,6 +704,43 @@ mod dwg_tests {
     use crate::tables::BlockRecord;
     use crate::types::DxfVersion;
     use std::io::Cursor;
+
+    /// hakanaktt/acadrust#1587, #1588: a multiline ATTDEF of an R2007 DWG,
+    /// stored left/baseline, reads with the MTEXT's placement and its lines
+    /// as the single-line value.
+    #[test]
+    fn dwg_r2007_attdef_lines_give_placement_and_single_line_value() {
+        let mut doc = CadDocument::with_version(DxfVersion::AC1021);
+        let mut def = AttributeDefinition::new("NOTE".into(), "Note".into(), String::new());
+        def.insertion_point = Vector3::new(-13.563437926344703, 18.163938153717027, 0.0);
+        def.height = 0.5;
+        def.is_multiline = true;
+        def.mtext_flag = MTextFlag::MultiLine;
+        def.default_value = "Alpha one\\PBeta".into();
+        let mut mtext = MText::with_value(
+            "Alpha one\\PBeta",
+            Vector3::new(-13.50000000001455, 18.41393815371703, 0.0),
+        );
+        mtext.height = 0.5;
+        mtext.attachment_point = AttachmentPoint::MiddleLeft;
+        def.embedded_mtext = Some(Box::new(mtext));
+        doc.add_entity(EntityType::AttributeDefinition(def)).unwrap();
+        split(&mut doc);
+        let dwg = DwgWriter::write_to_vec(&doc).unwrap();
+        let back = DwgReader::from_stream(Cursor::new(dwg)).read().unwrap();
+        let def = back
+            .entities()
+            .find_map(|e| match e {
+                EntityType::AttributeDefinition(d) => Some(d),
+                _ => None,
+            })
+            .expect("attdef");
+        assert_eq!(def.horizontal_alignment, HorizontalAlignment::Left);
+        assert_eq!(def.vertical_alignment, VerticalAlignment::Middle);
+        assert!((def.alignment_point.y - 18.41393815371703).abs() < 1e-9);
+        assert!((def.insertion_point.y - 18.16393815371703).abs() < 1e-9);
+        assert_eq!(def.single_line_value.as_deref(), Some("Alpha one\\PBeta"));
+    }
 
     /// R2013 DWG has no embedded MTEXT on attributes either: AutoCAD stores
     /// the lines of a multiline attribute as single-line attributes plus the

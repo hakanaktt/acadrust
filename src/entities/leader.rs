@@ -120,15 +120,28 @@ pub struct Leader {
     pub path_type: LeaderPathType,
     /// Creation type (what annotation is attached)
     pub creation_type: LeaderCreationType,
-    /// Hookline direction
+    /// Which way the hook line runs from the leader's end, seen against
+    /// [`horizontal_direction`](Self::horizontal_direction) (DXF 74, a bit
+    /// in DWG).
     pub hookline_direction: HooklineDirection,
-    /// Hookline enabled
+    /// Whether the leader ends in a hook line: a segment one arrow long
+    /// (DIMASZ times DIMSCALE) along the horizontal direction, ending at the
+    /// last vertex (see [`hookline_start`](Self::hookline_start)).
+    ///
+    /// DXF has the flag as group 75 and then lists the point the hook
+    /// starts at as one more vertex before the last; the DXF reader takes
+    /// that vertex out and the DXF writer puts it back. No DWG version
+    /// stores the flag or that vertex: a leader read from DWG has a hook
+    /// when AutoCAD would draw one, which is for a straight text or
+    /// tolerance leader whose last segment is more than 15 degrees off the
+    /// horizontal direction.
     pub hookline_enabled: bool,
     /// Text annotation height
     pub text_height: f64,
     /// Text annotation width
     pub text_width: f64,
-    /// Leader vertices (arrow point first)
+    /// Leader vertices (arrow point first). The point a hook line starts
+    /// at is not one of them: the last vertex is where the hook ends.
     pub vertices: Vec<Vector3>,
     /// Override color for leader
     pub override_color: Color,
@@ -146,7 +159,9 @@ pub struct Leader {
     pub origin: Vector3,
     /// R13/R14 dimension gap used by the leader.
     pub dimension_gap: f64,
-    /// Arrowhead type flags. Bit 3 controls the hookline state.
+    /// The R13/R14 arrowhead type field, kept as the file has it. It does
+    /// not say whether the leader has a hook line: AutoCAD saves 8 for a
+    /// spline leader without one and 0 for a hooked text leader.
     pub arrowhead_type: i16,
     /// R13/R14 arrow size.
     pub arrow_size: f64,
@@ -302,9 +317,61 @@ impl Leader {
         self.hookline_enabled = enabled;
     }
 
-    /// Whether R2000+ AutoCAD draws a hook that is not stored in the vertices.
+    /// Where the hook line starts: `arrow_size` (DIMASZ times DIMSCALE of
+    /// the leader's dimension style) before the last vertex along the
+    /// horizontal direction, on the side the last segment comes from.
+    /// [`hookline_direction`](Self::hookline_direction) decides when that
+    /// segment has no extent along the horizontal direction. The hook runs
+    /// from this point to the last vertex, and the leader's last segment
+    /// ends here instead of at the last vertex.
     ///
-    /// The record has no hook flag after R14. A straight text or tolerance
+    /// The sense of the flag: the DXF reference calls 0 a hook line that
+    /// "is the opposite direction from the horizontal vector" and 1 one in
+    /// the same direction, without saying from which end. The leader of the
+    /// ACadSharp sample drawings (`sample_AC1014` to `sample_AC1032`, DWG
+    /// and DXF) settles it: its flag is 0, its last segment heads along the
+    /// horizontal vector, and the DXF lists the start of the hook 2.5 (one
+    /// arrow) *before* the last vertex along that vector. So the direction
+    /// is the one from the last vertex back to the start of the hook: with
+    /// 0 ([`HooklineDirection::Opposite`]) the start is at the last vertex
+    /// minus the horizontal vector, with 1 at the last vertex plus it. That
+    /// leader does not have a last segment square to the horizontal vector,
+    /// and neither has any other drawing at hand (the LibreDWG `Leader`
+    /// pairs hold a spline leader, which has no hook): for such a segment
+    /// the flag is applied in the sense read from that one leader.
+    ///
+    /// `None` for a leader without a hook: the flag is off, the path is a
+    /// spline, there are fewer than two vertices, or the size is not
+    /// positive.
+    pub fn hookline_start(&self, arrow_size: f64) -> Option<Vector3> {
+        if !self.hookline_enabled
+            || self.path_type == LeaderPathType::Spline
+            || self.vertices.len() < 2
+            || !(arrow_size.is_finite() && arrow_size > 0.0)
+        {
+            return None;
+        }
+        let along = if self.horizontal_direction.length_squared() > 1e-20 {
+            self.horizontal_direction.normalize()
+        } else {
+            crate::types::Matrix3::arbitrary_axis(self.normal) * Vector3::UNIT_X
+        };
+        let last = self.vertices[self.vertices.len() - 1];
+        let before = self.vertices[self.vertices.len() - 2];
+        let heading = (last - before).dot(&along);
+        let side = if heading.abs() > 1e-9 {
+            heading.signum()
+        } else if self.hookline_direction == HooklineDirection::Same {
+            -1.0
+        } else {
+            1.0
+        };
+        Some(last - along * (side * arrow_size))
+    }
+
+    /// Whether AutoCAD draws a hook that is not stored in the vertices.
+    ///
+    /// A DWG record has no hook flag in any version. A straight text or tolerance
     /// leader (a tolerance hooks like a text, as AutoCAD writes it) gets a
     /// hook when the last segment's smaller angle to `horizontal_direction`
     /// is greater than 15°. A spline, a block or no annotation, or fewer than

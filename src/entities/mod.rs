@@ -519,7 +519,7 @@ pub struct EntityCommon {
     /// Material flags (BB: 00=bylayer, 01=byblock, 10=reserved, 11=handle) — R2007+
     #[cfg_attr(feature = "serde", serde(default))]
     pub material_flags: u8,
-    /// Material handle (only valid when material_flags == 0b11) — R2007+
+    /// Material handle (only valid when material_flags == 0b11) — R2007+; DXF code 347.
     #[cfg_attr(feature = "serde", serde(default))]
     pub material_handle: Option<Handle>,
     /// Shadow flags (RC) — R2007+

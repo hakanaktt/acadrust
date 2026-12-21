@@ -16,6 +16,16 @@ use crate::tables::*;
 use crate::types::*;
 use crate::xdata::{ExtendedData, ExtendedDataRecord, XDataValue};
 
+/// A SPATIAL_FILTER record as DXF has it: the filter, and what its own type
+/// has no field for.
+struct SpatialFilterRecord {
+    filter: SpatialFilter,
+    /// The `{ACAD_REACTORS` group.
+    reactors: Vec<Handle>,
+    /// The `{ACAD_XDICTIONARY` group.
+    xdictionary: Option<Handle>,
+}
+
 /// Build a [`Matrix4`] from the 12 group-40 doubles of a `SPATIAL_FILTER`
 /// transform. The implied bottom row is `[0, 0, 0, 1]`.
 ///
@@ -7075,7 +7085,23 @@ impl<'a> SectionReader<'a> {
                         // ACAD emits the record name with an underscore; accept
                         // both spellings so the INSERT xclip chain resolves.
                         "SPATIAL_FILTER" | "SPATIALFILTER" => {
-                            if let Some(obj) = self.read_spatial_filter()? {
+                            if let Some(SpatialFilterRecord {
+                                filter: obj,
+                                reactors,
+                                xdictionary,
+                            }) = self.read_spatial_filter()?
+                            {
+                                // The filter's own type has neither list:
+                                // they go where the DWG reader keeps them,
+                                // and both writers take them from there.
+                                if !obj.handle.is_null() {
+                                    if !reactors.is_empty() {
+                                        document.reactors_by_handle.insert(obj.handle, reactors);
+                                    }
+                                    if let Some(xdictionary) = xdictionary {
+                                        document.xdic_by_handle.insert(obj.handle, xdictionary);
+                                    }
+                                }
                                 document
                                     .objects
                                     .insert(obj.handle, ObjectType::SpatialFilter(Box::new(obj)));
@@ -9317,8 +9343,13 @@ impl<'a> SectionReader<'a> {
     /// treated as the front distance only while the front flag is set and no
     /// matrix values have been read yet; all later code-40 values feed the two
     /// transformation matrices.
-    fn read_spatial_filter(&mut self) -> Result<Option<SpatialFilter>> {
+    ///
+    /// Returns the filter with its persistent reactors and its extension
+    /// dictionary (the `{ACAD_REACTORS` and `{ACAD_XDICTIONARY` groups).
+    fn read_spatial_filter(&mut self) -> Result<Option<SpatialFilterRecord>> {
         let mut obj = SpatialFilter::new();
+        let mut reactors = Vec::new();
+        let mut xdictionary = None;
         let mut front_flag = false;
         let mut pending_x: Option<f64> = None;
         let mut mat: Vec<f64> = Vec::new();
@@ -9328,6 +9359,13 @@ impl<'a> SectionReader<'a> {
                 break;
             }
             match pair.code {
+                // The 330 of a reactor is not the owner.
+                102 if pair.value_string.trim() == "{ACAD_REACTORS" => {
+                    reactors = self.read_reactor_handles()?;
+                }
+                102 if pair.value_string.trim() == "{ACAD_XDICTIONARY" => {
+                    xdictionary = self.read_xdictionary_handle()?;
+                }
                 5 => {
                     if let Ok(h) = u64::from_str_radix(&pair.value_string, 16) {
                         obj.handle = Handle::new(h);
@@ -9409,7 +9447,11 @@ impl<'a> SectionReader<'a> {
         if mat.len() >= 24 {
             obj.clip_bound_transform = matrix_from_dxf_4x3(&mat[12..24]);
         }
-        Ok(Some(obj))
+        Ok(Some(SpatialFilterRecord {
+            filter: obj,
+            reactors,
+            xdictionary,
+        }))
     }
 
     /// Read a RASTERVARIABLES object
@@ -11827,6 +11869,22 @@ impl<'a> SectionReader<'a> {
                 if let Ok(h) = u64::from_str_radix(pair.value_string.trim(), 16) {
                     common.plotstyle_flags = 0b11;
                     common.plotstyle_handle = Some(Handle::new(h));
+                }
+                Ok(true)
+            }
+            // Material: the handle of its MATERIAL object (R2007+). An entity
+            // whose material is ByLayer has no such group.
+            347 => {
+                if let Ok(h) = u64::from_str_radix(pair.value_string.trim(), 16) {
+                    common.material_flags = 0b11;
+                    common.material_handle = Some(Handle::new(h));
+                }
+                Ok(true)
+            }
+            // Shadow display (AC1021+); no group when the entity casts and receives.
+            284 => {
+                if let Some(v @ (0..=3)) = pair.as_i16() {
+                    common.shadow_flags = v as u8;
                 }
                 Ok(true)
             }
@@ -17104,6 +17162,7 @@ impl<'a> SectionReader<'a> {
         let mut seen_tag = false;
         let mut mtext_flag = None;
         let mut embedded_mtext = None;
+        let mut attdef_single_line = None;
 
         while let Some(pair) = self.reader.read_pair()? {
             if pair.code == 0 {
@@ -17221,7 +17280,12 @@ impl<'a> SectionReader<'a> {
                 101 => {
                     let mtext = self.read_attrib_embedded_mtext()?;
                     if !mtext.value.is_empty() {
-                        default_value = mtext.value.clone();
+                        // The own code 1 is the single-line value; a DXF
+                        // save writes it back there.
+                        attdef_single_line = Some(std::mem::replace(
+                            &mut default_value,
+                            mtext.value.clone(),
+                        ));
                     }
                     embedded_mtext = Some(Box::new(mtext));
                 }
@@ -17274,6 +17338,7 @@ impl<'a> SectionReader<'a> {
         attdef.is_multiline = attdef.mtext_flag != single_line || embedded_mtext.is_some();
         attdef.line_count = attdef.default_value.matches("\\P").count() as i16 + 1;
         attdef.embedded_mtext = embedded_mtext;
+        attdef.single_line_value = attdef_single_line;
         // True color from code 420 overrides ACI
         if common.color.is_true_color() {
             color = common.color;
@@ -17752,6 +17817,7 @@ impl<'a> SectionReader<'a> {
         let mut ucs_x_axis = PointReader::new();
         let mut ucs_y_axis = PointReader::new();
         let mut status_field: Option<i16> = None;
+        let mut has_flags = false;
 
         while let Some(pair) = self.reader.read_pair()? {
             if pair.code == 0 {
@@ -17781,6 +17847,7 @@ impl<'a> SectionReader<'a> {
                 90 => {
                     if let Some(v) = pair.as_i32() {
                         vp.status = ViewportStatusFlags::from_bits(v);
+                        has_flags = true;
                         // VIEWPORT grid behavior uses group-90 bits 18..21.
                         vp.grid_flags =
                             GridFlags::from_bits(((v >> 18) & 0xf) as i16);
@@ -18006,12 +18073,15 @@ impl<'a> SectionReader<'a> {
             grid_spacing_y.unwrap_or(10.0),
             0.0,
         );
-        // Group 68 says whether the viewport is on (0 = off); group 90 bit
-        // 0x8000 is only "always enabled", which some writers leave clear.
-        // Explicit off already controls visibility; retain its independent
-        // stored enable bit rather than discarding it during readback.
+        // Group 68 is only the display state: ZWCAD and AutoCAD write 0 (or
+        // omit it) for the viewports of every layout that isn't current, and
+        // keep 0x8000 set there. With group 90 present the viewport is off by
+        // its 0x20000 bit, or by 68 = 0 with 0x8000 clear; group 68 alone
+        // decides only without group 90.
         if !vp.status.is_off {
-            if let Some(status) = status_field {
+            if has_flags {
+                vp.status.is_on = vp.status.is_on || status_field != Some(0);
+            } else if let Some(status) = status_field {
                 vp.status.is_on = status != 0;
             }
         }
@@ -18159,7 +18229,10 @@ impl<'a> SectionReader<'a> {
                 101 => {
                     let mtext = self.read_attrib_embedded_mtext()?;
                     if !mtext.value.is_empty() {
-                        attrib.value = mtext.value.clone();
+                        // The own code 1 is the single-line value; a DXF
+                        // save writes it back there.
+                        attrib.single_line_value =
+                            Some(std::mem::replace(&mut attrib.value, mtext.value.clone()));
                     }
                     attrib.is_multiline = true;
                     attrib.embedded_mtext = Some(Box::new(mtext));
@@ -18327,6 +18400,11 @@ impl<'a> SectionReader<'a> {
         if let Some(pt) = annotation_offset.get_point() {
             leader.annotation_offset = pt;
         }
+        // A hooked leader lists the point its hook starts at as one more
+        // vertex before the last, which the model does not keep: the reader
+        // takes it out once the dimension styles are known
+        // (`drop_leader_hook_vertices`), since the length of a hook is what
+        // tells it from a last segment of the leader's own.
         // DXF has no origin group; DWG stores the first vertex there.
         if let Some(first) = leader.vertices.first() {
             leader.origin = *first;

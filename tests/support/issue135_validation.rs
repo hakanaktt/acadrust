@@ -76,7 +76,7 @@ pub fn class_counts(groups: &ConstraintGroups) -> BTreeMap<String, usize> {
 }
 
 #[cfg_attr(test, expect(dead_code, reason = "used by the command-line validator example, not by the test"))]
-#[expect(clippy::print_stdout, clippy::print_stderr, reason = "the command-line validator prints its summary")]
+#[cfg_attr(not(test), expect(clippy::print_stdout, clippy::print_stderr, reason = "the command-line validator prints its summary"))]
 pub fn print_summary(path: &Path, document: &CadDocument) -> ValidationResult<()> {
     let groups = constraint_groups(document)?;
     println!(

@@ -115,14 +115,38 @@ pub struct SectionLabelSettings {
     pub stagger: u32,
 }
 
-/// One offset label of an offset label group: the offset it names, the
-/// two keys beside it and the label node's id list.
+/// The key one offset label stores its position by: the offset key for
+/// the labels that name an offset, or one of the two slot keys — the
+/// elevation slot or the grade slot — with a byte in the offset key's
+/// place. The application's own saved section-labels stages (the
+/// appcheck3 P1/P2 drawings' offset groups, the s3fix14 lane's
+/// md5-verified stages) store their first label with the elevation
+/// slot and their last with the grade slot; every label between stores
+/// the offset key.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum SectionOffsetPosition {
+    /// The offset key (`0x0202C012`): the offset the label names, in
+    /// the section's offset units (the capture's labels name
+    /// -113.5258…, -100, 0, 100 and 130.1200…).
+    Offset(f64),
+    /// The elevation slot key (`0x0302C108`): a byte in the offset
+    /// key's place (1 in the saved stages' first labels).
+    Elevation(u8),
+    /// The grade slot key (`0x0302C109`): a byte in the offset key's
+    /// place (1 in the saved stages' last labels).
+    Grade(u8),
+}
+
+/// One offset label of an offset label group: the key it stores its
+/// position by, the two keys beside it and the label node's id list.
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct SectionOffsetLabel {
-    /// The offset the label names, in the section's offset units (the
-    /// capture's labels name -113.5258…, -100, 0, 100 and 130.1200…).
-    pub offset: f64,
+    /// The label's position: the offset key for the labels that name
+    /// an offset, or the elevation's or grade's slot with a byte in
+    /// the offset key's place (see [`SectionOffsetPosition`]).
+    pub position: SectionOffsetPosition,
     /// The label's byte key (`0x1A02C10F`; 0 in the capture's labels —
     /// the application's name for it is not on record; carried, not
     /// interpreted).
@@ -130,11 +154,12 @@ pub struct SectionOffsetLabel {
     /// The label's second double key (`0x0202C10A`; 100 in the
     /// capture's labels — not on record beyond the value).
     pub unknown_double: f64,
-    /// The label node's id list, verbatim: the stored keys' ids and the
-    /// ids `0x0302C108`/`0x0302C109` of keys whose values the label
-    /// does not store (the section's elevation and grade at the offset,
-    /// by the class text's property set — the values ride with the
-    /// section, not the label).
+    /// The label node's id list, verbatim: the position key's id, the
+    /// ids `0x0302C108`/`0x0302C109` of the elevation's and grade's
+    /// slots (the section's elevation and grade at the offset, by the
+    /// class text's property set — the values ride with the section,
+    /// not the label; the app-saved stages' labels store a byte in one
+    /// of the two slots in the offset key's place) and the byte key's.
     pub ids: Vec<u32>,
 }
 
@@ -352,9 +377,10 @@ fn checked_ids(node: &labels::LabelNode, head: (u8, u8, u32), ids: &[u32]) -> Op
 /// The typed offset label group over the shared grammar's fields;
 /// `None` for a form the recorded grammar does not map: a label with a
 /// nested label, an override block, a key block beyond the class's own
-/// keys or with another value type, a node head or id list of another
-/// form, or a header or settings of another form (see
-/// [`of_header`]).
+/// keys or with another value type (the position rides the offset key
+/// as a double, or the elevation's or grade's slot as a byte — see
+/// [`SectionOffsetPosition`]), a node head or id list of another form,
+/// or a header or settings of another form (see [`of_header`]).
 fn offset_of_record(record: &LabelGroupRecord) -> Option<SectionOffsetLabelGroup> {
     let settings = of_header(record)?;
     let mut labels_out = Vec::new();
@@ -364,19 +390,27 @@ fn offset_of_record(record: &LabelGroupRecord) -> Option<SectionOffsetLabelGroup
         if !label.overrides.is_empty() {
             return None;
         }
-        let mut offset = None;
+        let mut position = None;
         let mut unknown_double = None;
         let mut unknown_byte = None;
         for (key, value) in &node.keys {
             match (*key, value) {
-                (OFFSET_KEY, KeyValue::Double(d)) if offset.is_none() => offset = Some(*d),
+                (OFFSET_KEY, KeyValue::Double(d)) if position.is_none() => {
+                    position = Some(SectionOffsetPosition::Offset(*d))
+                }
+                (ELEVATION_ID_KEY, KeyValue::Byte(b)) if position.is_none() => {
+                    position = Some(SectionOffsetPosition::Elevation(*b))
+                }
+                (GRADE_ID_KEY, KeyValue::Byte(b)) if position.is_none() => {
+                    position = Some(SectionOffsetPosition::Grade(*b))
+                }
                 (EXTRA_DOUBLE_KEY, KeyValue::Double(d)) if unknown_double.is_none() => unknown_double = Some(*d),
                 (BYTE_KEY, KeyValue::Byte(b)) if unknown_byte.is_none() => unknown_byte = Some(*b),
                 _ => return None,
             }
         }
         labels_out.push(SectionOffsetLabel {
-            offset: offset?,
+            position: position?,
             unknown_byte: unknown_byte?,
             unknown_double: unknown_double?,
             ids: node.ids.clone(),
@@ -592,7 +626,7 @@ pub(super) fn corridor_point_group(data: &[u8], start: usize, end: usize) -> Opt
 #[cfg(test)]
 mod tests {
     use crate::classes::civil::create::label_style;
-    use crate::classes::civil::{kind_of, CivilKind};
+    use crate::classes::civil::{kind_of, CivilKind, SectionOffsetPosition};
     use crate::entities::extended_entity::ExtendedEntityData;
     use crate::entities::EntityType;
     use crate::types::Handle;
@@ -683,13 +717,71 @@ mod tests {
         assert_eq!(g.guid, [0; 16]);
         assert_eq!(g.run.len(), 16);
         assert_eq!(g.run_bits, 127);
-        let mut offsets: Vec<f64> = g.labels.iter().map(|l| l.offset).collect();
+        let mut offsets: Vec<f64> = g
+            .labels
+            .iter()
+            .map(|l| match l.position {
+                SectionOffsetPosition::Offset(d) => d,
+                SectionOffsetPosition::Elevation(_) | SectionOffsetPosition::Grade(_) => {
+                    panic!("the capture's labels all store the offset key")
+                }
+            })
+            .collect();
         offsets.sort_by(|a, b| a.partial_cmp(b).unwrap());
         assert_eq!(offsets, [-113.5258327403292, -100.0, 0.0, 100.0, 130.1200426095031]);
         for l in &g.labels {
             assert_eq!(l.unknown_byte, 0, "the byte key");
             assert_eq!(l.unknown_double, 100.0, "the second double key");
             assert_eq!(l.ids, [0x0202_C012, 0x0302_C108, 0x0302_C109, 0x1A02_C10F], "the id list");
+        }
+    }
+
+    /// The app-saved stage drawing under `S3FIX14_CAP_DIR` (the lane's
+    /// guarded stages folder, holding `appcheck3/` and `sectionedit/`),
+    /// opened.
+    fn acap(name: &str) -> Option<crate::CadDocument> {
+        let dir = std::env::var_os("S3FIX14_CAP_DIR").map(std::path::PathBuf::from)?;
+        Some(crate::io::dwg::DwgReader::from_file(dir.join(name)).unwrap().read().unwrap())
+    }
+
+    /// The application's own saved offset label groups decode with
+    /// their slot labels: the P1/P2 stages' records (the ones the
+    /// capture-form reader refused — the s3fix14 lane's S3 gap) store
+    /// 13 labels whose first carries a byte in the elevation's slot
+    /// key and whose last carries a byte in the grade's slot key, in
+    /// the offset key's place, and every label between stores the
+    /// offset key (the offsets -125 to 125 in steps of 25).
+    #[test]
+    fn the_app_saved_offset_groups_decode_with_their_slot_labels() {
+        for name in ["appcheck3/P1_seclabels_1.dwg", "appcheck3/P2_seclabels_2.dwg"] {
+            let Some(doc) = acap(name) else { return };
+            let a = &arch_of(&doc, "AECC_SECTION_OFFSET_LABEL_GROUP")[0];
+            let g = a.section_offset_label_group().expect("the app-saved record decodes");
+            assert_eq!(g.settings.style_key, 0x0F00_B44F);
+            assert_eq!(g.settings.words, (69, 1));
+            assert_eq!(g.settings.doubles, [0.0, 0.0, 1.0 / 12.0, 1.0 / 6.0]);
+            assert_eq!(g.settings.stagger, 0);
+            assert_eq!(g.guid, [0; 16]);
+            assert_eq!(g.run.len(), 16);
+            assert_eq!(g.run_bits, 127);
+            assert_eq!(g.labels.len(), 13);
+            assert_eq!(g.labels[0].position, SectionOffsetPosition::Elevation(1), "{name}'s first label");
+            assert_eq!(g.labels[12].position, SectionOffsetPosition::Grade(1), "{name}'s last label");
+            let mut offsets: Vec<f64> = Vec::new();
+            for (n, l) in g.labels.iter().enumerate() {
+                match l.position {
+                    SectionOffsetPosition::Offset(d) => offsets.push(d),
+                    SectionOffsetPosition::Elevation(b) | SectionOffsetPosition::Grade(b) => {
+                        assert_eq!(b, 1, "label {n}'s slot byte");
+                        assert!(n == 0 || n == 12, "label {n} carries no slot key");
+                    }
+                }
+                assert_eq!(l.unknown_byte, 0, "label {n}'s byte key");
+                assert_eq!(l.unknown_double, 25.0, "label {n}'s second double key");
+                assert_eq!(l.ids, [0x0202_C012, 0x0302_C108, 0x0302_C109, 0x1A02_C10F], "label {n}'s id list");
+            }
+            offsets.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            assert_eq!(offsets, [-125.0, -100.0, -75.0, -50.0, -25.0, 0.0, 25.0, 50.0, 75.0, 100.0, 125.0]);
         }
     }
 

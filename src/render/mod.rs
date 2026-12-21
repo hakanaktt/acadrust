@@ -36,6 +36,7 @@ mod stroke_font;
 mod style;
 mod tess;
 mod text_draw;
+#[cfg(feature = "gpu")]
 mod ttf_atlas;
 mod visual_style;
 mod xref;

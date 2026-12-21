@@ -15,6 +15,7 @@
 
 use crate::document::CadDocument;
 use crate::entities::*;
+use crate::entities::attribute_entity::multiline_attribute_placement;
 use crate::io::dwg::dwg_stream_readers::merged_reader::DwgMergedReader;
 use crate::io::dwg::dwg_stream_readers::object_reader::common::*;
 use crate::io::dwg::dwg_stream_readers::object_reader::entities;
@@ -4076,7 +4077,7 @@ impl DwgDocumentBuilder {
         // Before R2018 a multiline attribute is stored as one attribute per
         // line plus an ACAD_MLATT record, as in DXF.
         if document.version < crate::types::DxfVersion::AC1032 {
-            crate::io::dxf::multiline_attributes::merge(document);
+            crate::io::dxf::multiline_attributes::merge(document, true);
         }
         document.ensure_model_layout();
 
@@ -4779,13 +4780,11 @@ impl DwgDocumentBuilder {
                     e.dwg_unknown_bit4 = data.unknown_bit4;
                     e.dwg_unknown_bit5 = data.unknown_bit5;
                     e.dwg_unknown_short1 = data.unknown_short1;
-                    // R13–R14 stores the hook in bit 3 of the arrowhead field.
-                    // Later versions derive it from the leader geometry.
-                    e.hookline_enabled = if self.obj_reader.version().r13_14_only() {
-                        (data.arrowhead_type & 8) != 0
-                    } else {
-                        e.derived_hookline_enabled()
-                    };
+                    // No version stores the hook: it follows from the
+                    // leader's geometry. The R13-R14 arrowhead field is not
+                    // it (AutoCAD saves 8 there for a spline leader, which
+                    // has no hook, and 0 for a hooked text leader).
+                    e.hookline_enabled = e.derived_hookline_enabled();
                     document.push_entity(EntityType::Leader(e));
                 }
                 OBJ_TOLERANCE => {
@@ -5422,6 +5421,23 @@ impl DwgDocumentBuilder {
                     e.embedded_mtext = data.embedded_mtext.map(|mtext| {
                         Box::new(mtext_from_data(mtext, EntityCommon::default(), &maps))
                     });
+                    if let Some(mtext) = e.embedded_mtext.as_deref().filter(|_| {
+                        data.text_data.horizontal_alignment == 0
+                            && data.text_data.vertical_alignment == 0
+                    }) {
+                        (
+                            e.horizontal_alignment,
+                            e.vertical_alignment,
+                            e.alignment_point,
+                            e.insertion_point,
+                        ) = multiline_attribute_placement(
+                            mtext,
+                            e.normal,
+                            e.rotation,
+                            e.height,
+                            e.insertion_point,
+                        );
+                    }
                     document.push_entity(EntityType::AttributeDefinition(e));
                 }
                 OBJ_ATTRIB => {
@@ -5484,6 +5500,23 @@ impl DwgDocumentBuilder {
                     e.embedded_mtext = data.embedded_mtext.map(|mtext| {
                         Box::new(mtext_from_data(mtext, EntityCommon::default(), &maps))
                     });
+                    if let Some(mtext) = e.embedded_mtext.as_deref().filter(|_| {
+                        data.text_data.horizontal_alignment == 0
+                            && data.text_data.vertical_alignment == 0
+                    }) {
+                        (
+                            e.horizontal_alignment,
+                            e.vertical_alignment,
+                            e.alignment_point,
+                            e.insertion_point,
+                        ) = multiline_attribute_placement(
+                            mtext,
+                            e.normal,
+                            e.rotation,
+                            e.height,
+                            e.insertion_point,
+                        );
+                    }
                     // Collect pending — will be attached to parent INSERT
                     // after Pass 2 (owner_handle = INSERT handle).
                     pending_attributes
@@ -9308,7 +9341,6 @@ mod vertex_chain_tests {
 #[cfg(test)]
 mod pending_vertex_order_tests {
     use super::{entities, order_pending_vertices, PendingVertex};
-    use crate::entities::EntityCommon;
     use crate::types::{Handle, Vector3};
     use foldhash::{HashMap, HashMapExt};
 
@@ -9627,5 +9659,33 @@ mod hatch_context_regression_tests {
         assert!(!elevated.evaluate);
         assert_eq!(elevated.main_remaining, 0);
         assert!(elevated.handle_remaining <= 7);
+    }
+}
+
+#[cfg(test)]
+mod multiline_attribute_placement_tests {
+    use super::*;
+    use crate::types::Vector3;
+
+    /// Attribute A0FC of hakanaktt/acadrust#1588: middle left, height 0.5.
+    #[test]
+    fn a_multiline_attribute_takes_its_placement_from_the_mtext_attachment() {
+        let mut mtext = MText::new();
+        mtext.attachment_point = AttachmentPoint::MiddleLeft;
+        mtext.insertion_point = Vector3::new(-13.50000000001455, 18.41393815371703, 0.0);
+        let stored = Vector3::new(-13.563437926344703, 18.163938153717027, 0.0);
+        let (horizontal, vertical, alignment, insertion) =
+            multiline_attribute_placement(&mtext, Vector3::UNIT_Z, 0.0, 0.5, stored);
+        assert_eq!((horizontal, vertical), (HorizontalAlignment::Left, VerticalAlignment::Middle));
+        assert_eq!(alignment, mtext.insertion_point);
+        assert!((insertion.x - -13.50000000001455).abs() < 1e-9);
+        assert!((insertion.y - 18.16393815371703).abs() < 1e-9);
+
+        // Centred: the insertion point depends on the width and stays.
+        mtext.attachment_point = AttachmentPoint::BottomCenter;
+        let (horizontal, vertical, _, insertion) =
+            multiline_attribute_placement(&mtext, Vector3::UNIT_Z, 0.0, 0.5, stored);
+        assert_eq!((horizontal, vertical), (HorizontalAlignment::Center, VerticalAlignment::Bottom));
+        assert_eq!(insertion, stored);
     }
 }

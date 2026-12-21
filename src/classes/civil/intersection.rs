@@ -117,7 +117,6 @@ mod tests {
 
     #[test]
     fn corridor_target_intersections_keep_their_stations_and_regions() {
-        use super::layout;
         let data = (0..CORRIDOR_TARGET_BODY.len() / 2)
             .map(|i| u8::from_str_radix(&CORRIDOR_TARGET_BODY[2 * i..2 * i + 2], 16).unwrap())
             .collect::<Vec<_>>();

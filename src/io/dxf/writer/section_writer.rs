@@ -94,9 +94,14 @@ pub struct SectionWriter<'a, W: DxfStreamWriter> {
     root_dict_handle: Handle,
     /// Normal plot-style placeholder used by layer records.
     normal_plotstyle_handle: Handle,
+    /// The `ByBlock` MATERIAL object, which group 347 names for a ByBlock material.
+    byblock_material: Option<Handle>,
     /// Text-style names needed by legacy TABLE records, which store names
     /// while the DWG model stores handles.
     text_style_names: HashMap<Handle, String>,
+    /// The dimension styles by upper-case name: a hooked LEADER's extra
+    /// vertex lies one arrow of its style before its end.
+    dim_styles: HashMap<String, DimStyle>,
     /// Block-record names needed by legacy TABLE INSERT data.
     block_record_names: HashMap<Handle, String>,
     /// Reactors of objects whose model has no reactor list (SCALE,
@@ -136,7 +141,9 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             model_space_handle: Handle::NULL,
             root_dict_handle: Handle::NULL,
             normal_plotstyle_handle: Handle::NULL,
+            byblock_material: None,
             text_style_names: HashMap::new(),
+            dim_styles: HashMap::new(),
             block_record_names: HashMap::new(),
             kept_reactors: HashMap::new(),
             loft_input_entities: HashMap::new(),
@@ -330,8 +337,10 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             set.insert(r.handle());
             self.text_style_names.insert(r.handle(), r.name.clone());
         }
+        self.dim_styles.clear();
         for r in document.dim_styles.iter() {
             set.insert(r.handle());
+            self.dim_styles.insert(r.name.to_uppercase(), r.clone());
         }
         for r in document.app_ids.iter() {
             set.insert(r.handle());
@@ -358,6 +367,17 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.normal_plotstyle_handle =
             Self::normal_plotstyle_handle(&document.objects, self.root_dict_handle);
         self.valid_handles = set;
+        self.byblock_material = match document
+            .objects
+            .get(&document.header.acad_material_dict_handle)
+        {
+            Some(ObjectType::Dictionary(d)) => d
+                .entries
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("ByBlock"))
+                .map(|(_, handle)| *handle),
+            _ => None,
+        };
         // Store ByLayer/ByBlock linetype handles for use as default in MLeader etc.
         if let Some(lt) = document.line_types.get("ByLayer") {
             self.bylayer_linetype_handle = lt.handle();
@@ -809,11 +829,23 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 w.write_i16(70, if hdr.dim_text_direction { 1 } else { 0 })
             })?;
         }
+        // AutoCAD reports each of these as an unknown header variable, so a
+        // drawing that keeps their defaults does not write them.
         if self.dxf_version >= DxfVersion::AC1032 {
-            self.write_header_variable("$DIMALTMZF", |w| w.write_double(40, hdr.dim_alt_mzf))?;
-            self.write_header_variable("$DIMALTMZS", |w| w.write_string(1, &hdr.dim_alt_mzs))?;
-            self.write_header_variable("$DIMMZF", |w| w.write_double(40, hdr.dim_mzf))?;
-            self.write_header_variable("$DIMMZS", |w| w.write_string(1, &hdr.dim_mzs))?;
+            if hdr.dim_alt_mzf != 100.0 {
+                self.write_header_variable("$DIMALTMZF", |w| w.write_double(40, hdr.dim_alt_mzf))?;
+            }
+            if !hdr.dim_alt_mzs.is_empty() {
+                self.write_header_variable("$DIMALTMZS", |w| {
+                    w.write_string(1, &hdr.dim_alt_mzs)
+                })?;
+            }
+            if hdr.dim_mzf != 100.0 {
+                self.write_header_variable("$DIMMZF", |w| w.write_double(40, hdr.dim_mzf))?;
+            }
+            if !hdr.dim_mzs.is_empty() {
+                self.write_header_variable("$DIMMZS", |w| w.write_string(1, &hdr.dim_mzs))?;
+            }
         }
 
         // === Misc ===
@@ -4106,6 +4138,26 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
             self.writer.write_string(6, &common.linetype)?;
         }
 
+        // Material (R2007+): the MATERIAL object the entity points at, behind
+        // the linetype as AutoCAD writes it. ByLayer has no group; ByBlock names the
+        // `ByBlock` MATERIAL object (a DWG has a flag for it instead of a handle).
+        if self.dxf_version >= DxfVersion::AC1021 {
+            let handle = match common.material_flags {
+                0b01 => self.byblock_material,
+                0b11 => common.material_handle,
+                _ => None,
+            };
+            if let Some(handle) = handle.filter(|h| {
+                !h.is_null() && (self.valid_handles.is_empty() || self.valid_handles.contains(h))
+            }) {
+                self.writer.write_handle(347, handle)?;
+            }
+            // Shadow display: 0 (casts and receives) has no group.
+            if common.shadow_flags != 0 {
+                self.writer.write_byte(284, common.shadow_flags)?;
+            }
+        }
+
         // Write color only if not ByLayer (default)
         if common.color != Color::ByLayer {
             self.writer.write_color(62, common.color)?;
@@ -4972,13 +5024,12 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         }
         // Bit 0x80 marks text positioned at a user-defined location; bit
         // 0x20 says the dimension's block is referenced by this dimension
-        // only, which every dimension's own geometry block is.
-        let type_flags = if base.text_user_positioned {
-            type_flags | 0xA0
-        } else {
-            type_flags | 0x20
-        };
-        self.writer.write_i16(70, type_flags)?;
+        // only, which its own geometry block is: a dimension without one
+        // (a dimensional constraint's) does not set it.
+        let user_text = if base.text_user_positioned { 0x80 } else { 0 };
+        let own_block = if base.block_name.is_empty() { 0 } else { 0x20 };
+        self.writer
+            .write_i16(70, type_flags | user_text | own_block)?;
         self.writer.write_double(42, base.actual_measurement)?;
         // R2007+: an always-0 flag, then the two flip-arrow flags.
         if self.dxf_version >= DxfVersion::AC1021 {
@@ -5920,6 +5971,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.write_attribute_text_value(
             multiline,
             &attdef.default_value,
+            attdef.single_line_value.as_deref(),
             attdef.embedded_mtext.as_deref(),
         )?;
 
@@ -6066,14 +6118,15 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         &mut self,
         multiline: bool,
         value: &str,
+        single_line: Option<&str>,
         embedded: Option<&MText>,
     ) -> Result<()> {
-        let value = match embedded {
-            Some(mtext) if multiline => mtext.value.as_str(),
-            _ => value,
-        };
+        // A multiline attribute's group 1 is its single-line value; the
+        // formatted contents go in the embedded object only.
+        let value =
+            attribute_entity::single_line_text(value, single_line, embedded, multiline);
         // Line breaks are encoded by the stream writer (^J/^M in ASCII DXF).
-        self.writer.write_string(1, value)
+        self.writer.write_string(1, &value)
     }
 
     /// Write ATTRIB entity
@@ -6100,6 +6153,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.write_attribute_text_value(
             multiline,
             &attrib.value,
+            attrib.single_line_value.as_deref(),
             attrib.embedded_mtext.as_deref(),
         )?;
 
@@ -6177,6 +6231,31 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         Ok(())
     }
 
+    /// The length of `leader`'s arrowhead, which is the length of its hook
+    /// line: DIMASZ times DIMSCALE of its dimension style with its own
+    /// `DSTYLE` overrides; without the style, the size an R13/R14 record
+    /// stored, else DIMASZ of the standard style.
+    fn leader_arrow_size(&self, leader: &Leader) -> f64 {
+        match self
+            .dim_styles
+            .get(&leader.dimension_style.to_uppercase())
+        {
+            Some(style) => {
+                let style = style
+                    .with_overrides(&leader.common.extended_data)
+                    .unwrap_or_else(|| style.clone());
+                let scale = if style.dimscale.is_finite() && style.dimscale != 0.0 {
+                    style.dimscale.abs()
+                } else {
+                    1.0
+                };
+                (style.dimasz * scale).abs()
+            }
+            None if leader.arrow_size > 1e-9 => leader.arrow_size,
+            None => 0.18,
+        }
+    }
+
     /// Write LEADER entity
     fn write_leader(&mut self, leader: &Leader, owner: Handle) -> Result<()> {
         self.writer.write_entity_type("LEADER")?;
@@ -6210,11 +6289,23 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         // Text width
         self.writer.write_double(41, leader.text_width)?;
 
+        // A hooked leader lists the point its hook starts at before its
+        // last vertex: one arrow (DIMASZ times DIMSCALE, with the leader's
+        // own overrides) back along the horizontal direction.
+        let hook_start = leader.hookline_start(self.leader_arrow_size(leader));
+        let last = leader.vertices.len().saturating_sub(1);
+
         // Number of vertices
-        self.writer.write_i16(76, leader.vertices.len() as i16)?;
+        self.writer.write_i16(
+            76,
+            (leader.vertices.len() + usize::from(hook_start.is_some())) as i16,
+        )?;
 
         // Vertices
-        for vertex in &leader.vertices {
+        for (index, vertex) in leader.vertices.iter().enumerate() {
+            if let Some(start) = hook_start.filter(|_| index == last) {
+                self.writer.write_point3d(10, start)?;
+            }
             self.writer.write_point3d(10, *vertex)?;
         }
 
@@ -10020,6 +10111,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     fn write_spatial_filter(&mut self, obj: &SpatialFilter, document: &CadDocument) -> Result<()> {
         self.writer.write_string(0, "SPATIAL_FILTER")?;
         self.writer.write_handle(5, obj.handle)?;
+        self.write_reactor_group(document.object_reactors(obj.handle).to_vec())?;
         // An inverted clip keeps its drawn boundary in the filter's extension
         // dictionary; without the link that dictionary is left unreferenced.
         self.write_table_entry_xdictionary(obj.handle, document)?;

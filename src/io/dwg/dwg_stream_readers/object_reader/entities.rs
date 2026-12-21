@@ -1962,7 +1962,8 @@ pub fn read_tolerance(reader: &mut DwgMergedReader, version: DwgVersion) -> Tole
             reader.read_bit_double(),
         )
     } else {
-        (0, 0.18, 0.09)
+        // R2000 and later store neither: the dimension style rules.
+        (0, 0.0, 0.0)
     };
 
     let insertion_point = reader.read_3bit_double();

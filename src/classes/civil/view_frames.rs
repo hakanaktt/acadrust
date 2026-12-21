@@ -559,7 +559,6 @@ mod tests {
         // Two cells stepped 1480 apart on a 1440-wide frame: a 40-unit
         // gap, so no origin falls into both.
         let cell = |low_x: f64| [(low_x, 50.0, 0.0), (low_x + 1440.0, 50.0, 0.0), (low_x + 1440.0, 1010.0, 0.0), (low_x, 1010.0, 0.0), (low_x, 50.0, 0.0)];
-        let class = class_stream();
         let g = section_of_kind(6, &[&cell(100.0), &cell(1580.0)], false);
         let frames: Vec<_> = point_chains(&g).unwrap().iter().map(|c| SectionSheetFrame { corners: closed_axis_aligned_rectangle(c.clone()).unwrap() }).collect();
         let inside_first = Vector2::new(100.0 + 287.646, 50.0 + 79.7013);

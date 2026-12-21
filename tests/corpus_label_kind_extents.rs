@@ -17,12 +17,13 @@
 //!   `label_anchor()`. Every record re-encodes bit for bit over its
 //!   class body, which pins the lossless read.
 //! - a property-field text style is read by `label_text()` (over
-//!   `labels::text_component`), the one reader whose gate accepts the
-//!   kind. `label_text_component()` refuses the kind (its
-//!   `label_fields` gate lists only the collector, text and iterator
-//!   styles), and `create::label_style`'s `is_text` filter drops the
-//!   kind from a collector's components — both are recorded here as
-//!   the named gaps they are, not asserted. The text path has no
+//!   `labels::text_component`) and, since the kind joined
+//!   `label_text_component`'s gate (its class data is the common BASE
+//!   and text fields plus the kind's trailing set-bit + BL), by
+//!   `label_text_component()` too — both asserted over the corpus.
+//!   `create::label_style`'s `is_text` filter still drops the kind
+//!   from a collector's components — recorded here as the named gap
+//!   it is, not asserted. The text path has no
 //!   close: the reader exposes no end position, so no record-end
 //!   assertion exists on this path (named in the lane's report; a
 //!   close check there is a reader change, not a corpus fact).
@@ -164,11 +165,15 @@ fn corpus_flowpath_labels_extent() {
     assert!(records > 0, "no flow path label found — set the corpus vars");
 }
 
-/// The property-field text styles: `label_text()` — the one reader the
-/// kind's gate accepts — decodes every record's typed fields; the
-/// second text reader `label_text_component()` refuses the kind (the
-/// row's named gap, recorded, not asserted), and the text path carries
-/// no record-end close (the reader exposes no end position).
+/// The property-field text styles: both text readers now decode every
+/// record's typed fields — `label_text()` (the reader whose gate always
+/// accepted the kind) and `label_text_component()` (the kind joined the
+/// `label_fields` gate at lbpack15: the class data parses as the
+/// BASE + text-component form, ending exactly at the record end — the
+/// corpus sweep asserts the close per record through the reader's
+/// `Some`). The text path beyond the fields carries no record-end
+/// close of its own (the reader exposes no end position); the fields
+/// read is the close.
 #[test]
 fn corpus_propfieldobject_text_styles_extent() {
     let Some(_) = std::env::var_os("ACADRUST_CODECF_CORPUS_DIRS") else {
@@ -211,12 +216,11 @@ fn corpus_propfieldobject_text_styles_extent() {
                     continue;
                 }
             };
-            // The second text reader's gate does not list the kind:
-            // the refusal is the gap, recorded per record.
+            // Both text readers read the kind: the fields read is the
+            // record's close (the exact-end `Some`).
             if a.label_text_component().is_none() {
                 refused += 1;
-            } else {
-                println!("{name}\t{handle:#x}\tlabel_text_component reads the kind (unexpected)");
+                eprintln!("GAP {name} {handle:#x}: label_text_component refuses the record (bits {start}..{end})");
             }
             println!(
                 "{name}\t{handle:#x}\t{} bits ({}..{})\theight {:?}\tattachment {}\tcontent {}\tOK",
@@ -235,4 +239,5 @@ fn corpus_propfieldobject_text_styles_extent() {
     );
     assert_eq!(failures, 0, "drawings that do not decode");
     assert!(records > 0, "no property-field text style found — set the corpus vars");
+    assert_eq!(refused, 0, "records the text-component reader still refuses");
 }

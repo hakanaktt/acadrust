@@ -37,6 +37,12 @@ pub enum AuditIssueCode {
     UnsupportedRecord,
     /// A symbol-table entry that must be named has no name.
     EmptyName,
+    /// The header's current layer (`$CLAYER`) names no layer by its name
+    /// or by its handle.
+    UnresolvedCurrentLayer,
+    /// A decoded XDATA record has a group 1002 value other than `{` or `}`,
+    /// a `}` with no open list, or a list left open.
+    MalformedXDataList,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -1102,6 +1108,93 @@ impl CadDocument {
             actions,
             unresolved,
         }
+    }
+}
+
+impl CadDocument {
+    /// Read-only checks a caller can run before export, next to [`audit`].
+    ///
+    /// Reports, without changing the document:
+    /// - [`AuditIssueCode::UnresolvedCurrentLayer`] once, when neither the
+    ///   header's current layer name (ASCII case ignored) nor its handle
+    ///   identifies a layer; the writers would fall back to layer `0`.
+    /// - [`AuditIssueCode::MalformedXDataList`] for each top-level entity's
+    ///   decoded XDATA record whose group 1002 values are not balanced `{`/`}`
+    ///   lists, with the application name and the value index. Raw DWG EED is
+    ///   not inspected.
+    ///
+    /// [`audit`]: CadDocument::audit
+    pub fn audit_header_and_xdata(&self) -> AuditReport {
+        let mut report = AuditReport::default();
+        let header = &self.header;
+        let by_name = self.layers.get(&header.current_layer_name).is_some();
+        let by_handle = header.current_layer_handle.is_valid()
+            && self
+                .layers
+                .iter()
+                .any(|layer| layer.handle == header.current_layer_handle);
+        if !by_name && !by_handle {
+            report.issue(
+                AuditIssueCode::UnresolvedCurrentLayer,
+                AuditSeverity::Warning,
+                AuditLocation::Document,
+                (!header.current_layer_handle.is_null()).then_some(header.current_layer_handle),
+                format!(
+                    "current layer $CLAYER \"{}\" (handle {:X}) names no layer",
+                    header.current_layer_name,
+                    header.current_layer_handle.value()
+                ),
+                false,
+            );
+        }
+        for entity in &self.entities {
+            let handle = entity.common().handle;
+            report.scanned_records += 1;
+            report.scanned_entities += 1;
+            for record in entity.common().extended_data.records() {
+                xdata_lists(handle, record, &mut report);
+            }
+        }
+        report
+    }
+}
+
+fn xdata_lists(
+    handle: Handle,
+    record: &crate::xdata::ExtendedDataRecord,
+    report: &mut AuditReport,
+) {
+    let app = &record.application_name;
+    let mut open = Vec::new();
+    let mut flag = |index: usize, what: String| {
+        report.issue(
+            AuditIssueCode::MalformedXDataList,
+            AuditSeverity::Warning,
+            AuditLocation::Entity { handle },
+            Some(handle),
+            format!("XDATA of \"{app}\", value {index}: {what}"),
+            false,
+        );
+    };
+    for (index, value) in record.values.iter().enumerate() {
+        let crate::xdata::XDataValue::ControlString(token) = value else {
+            continue;
+        };
+        match token.as_str() {
+            "{" => open.push(index),
+            "}" => {
+                if open.pop().is_none() {
+                    flag(index, "\"}\" closes no list".to_string());
+                }
+            }
+            other => flag(
+                index,
+                format!("group 1002 holds {other:?}, not \"{{\" or \"}}\""),
+            ),
+        }
+    }
+    for index in open {
+        flag(index, "\"{\" is never closed".to_string());
     }
 }
 

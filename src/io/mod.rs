@@ -8,6 +8,7 @@
 //! The top-level re-exports [`DxfReader`], [`DxfWriter`], [`DwgReader`],
 //! and [`DwgWriter`] for quick access.
 
+mod annotative_recompose;
 pub mod dwg;
 pub mod dxf;
 mod leader_codes;
@@ -15,7 +16,11 @@ mod loft_parameters;
 mod loft_surface_curves;
 pub mod read;
 pub mod recover;
+mod r14_hatch;
 mod surface_history;
+
+pub(crate) use annotative_recompose::recompose_annotative_objects;
+pub(crate) use r14_hatch::convert_r14_hatches;
 
 #[cfg(feature = "import")]
 pub mod import;

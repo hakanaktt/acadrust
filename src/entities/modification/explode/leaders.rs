@@ -1,6 +1,38 @@
 use super::*;
 
 pub(super) fn explode_leader(leader: &Leader) -> Vec<EntityType> {
+    explode_leader_hooked(leader, leader_hook_size(leader, None))
+}
+
+/// How long the hook line of `leader` is: one arrow, DIMASZ times DIMSCALE
+/// of its dimension style with the leader's own `DSTYLE` overrides. Without
+/// the style, the arrow size an R13/R14 record stored, else 0.18.
+pub(crate) fn leader_hook_size(leader: &Leader, style: Option<&DimStyle>) -> f64 {
+    match style {
+        Some(style) => {
+            let overridden = style.with_overrides(&leader.common.extended_data);
+            let style = overridden.as_ref().unwrap_or(style);
+            (style.dimasz * dimension_scale(style)).abs()
+        }
+        None if leader.arrow_size > 1e-9 => leader.arrow_size,
+        None => 0.18,
+    }
+}
+
+/// The vertices of `leader` with the point its hook line starts at, when it
+/// has one `hook_size` long, before the last: the last segment runs to that
+/// point and the hook from there to the last vertex.
+fn hooked_path(leader: &Leader, hook_size: f64) -> Vec<Vector3> {
+    let mut path = leader.vertices.clone();
+    if let Some(start) = leader.hookline_start(hook_size) {
+        let at = path.len() - 1;
+        path.insert(at, start);
+    }
+    path
+}
+
+/// [`explode_leader`] with a hook line `hook_size` long.
+pub(crate) fn explode_leader_hooked(leader: &Leader, hook_size: f64) -> Vec<EntityType> {
     let n = leader.vertices.len();
     if n < 2 {
         return Vec::new();
@@ -10,7 +42,7 @@ pub(super) fn explode_leader(leader: &Leader) -> Vec<EntityType> {
     } else {
         0.18
     };
-    let mut path = leader.vertices.clone();
+    let mut path = hooked_path(leader, hook_size);
     let mut result = Vec::new();
     if leader.arrow_enabled {
         let arrow = dimension_arrow(path[0], path[1], size, &leader.common, leader.normal);
@@ -44,8 +76,7 @@ pub(super) fn explode_leader(leader: &Leader) -> Vec<EntityType> {
 }
 
 pub(super) fn flatten_leader(leader: &Leader) -> Vec<EntityType> {
-    leader
-        .vertices
+    hooked_path(leader, leader_hook_size(leader, None))
         .windows(2)
         .map(|pair| line_entity(pair[0], pair[1], 0.0, leader.normal, &leader.common))
         .collect()

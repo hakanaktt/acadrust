@@ -69,6 +69,7 @@ impl DwgWriter {
             return Ok(());
         }
         let mut prepared = crate::io::loft_parameters::prepared(document);
+        prepare_multiline_attributes(&mut prepared);
         prepare_surface_classes(&mut prepared);
         prepare_map_image_class(&mut prepared);
         prepare_unique_seqends(&mut prepared);
@@ -170,6 +171,7 @@ impl DwgWriter {
         validate_unknown_records(document)?;
         validate_version(document.version)?;
         let mut prepared = crate::io::loft_parameters::prepared(document);
+        prepare_multiline_attributes(&mut prepared);
         prepare_surface_classes(&mut prepared);
         prepare_map_image_class(&mut prepared);
         prepare_unique_seqends(&mut prepared);
@@ -447,6 +449,10 @@ fn validate_unknown_records(document: &CadDocument) -> Result<()> {
         }
     }
     for (_, object) in objects_in_handle_order(document) {
+        // left out by the writer, so whatever its bytes are cannot matter
+        if document.is_unwritten_object(object) {
+            continue;
+        }
         if let crate::objects::ObjectType::Arch(object) = object {
             if object.raw_dwg_data.is_none()
                 || object
@@ -943,6 +949,17 @@ fn prepare_map_image_class(document: &mut std::borrow::Cow<'_, CadDocument>) {
     if let Some(class) = classes.get_mut_by_name("GEOMAPIMAGE") {
         class.is_an_entity = false;
         class.item_class_id = 499;
+    }
+}
+
+/// Before R2018 a multiline attribute is stored the way AutoCAD down-saves
+/// it: one attribute per line plus an `ACAD_MLATT` record. The reader merges
+/// those back (#1525), so the writer must split them again.
+fn prepare_multiline_attributes(document: &mut std::borrow::Cow<'_, CadDocument>) {
+    if document.version < DxfVersion::AC1032
+        && crate::io::dxf::multiline_attributes::has_multiline_attributes(document)
+    {
+        crate::io::dxf::multiline_attributes::split(document.to_mut());
     }
 }
 
@@ -2110,7 +2127,7 @@ fn write_ac15<W: Write + Seek>(
     fhw.add_section(section_names::OBJ_FREE_SPACE, obj_free_space);
 
     // ── Section: Template ──
-    let template = build_template(&[], document.header.measurement)?;
+    let template = template_section(document)?;
     fhw.add_section(section_names::TEMPLATE, template);
 
     // ── Section: AuxHeader (uses corrected HANDSEED) ──
@@ -2323,7 +2340,7 @@ fn write_ac18<W: Write + Seek>(
     )?;
 
     // ── Section: Template ──
-    let template = build_template(&[], document.header.measurement)?;
+    let template = template_section(document)?;
     fhw.add_section(output, section_names::TEMPLATE, &template, true, PAGE_SIZE)?;
 
     // ── Section: Handles (last — needs objects data) ──
@@ -2436,7 +2453,7 @@ fn write_ac21_impl<W: Write + Seek>(
     fhw.add_section(output, section_names::OBJ_FREE_SPACE, &obj_free_space)?;
 
     // Template
-    let template = build_template(&[], document.header.measurement)?;
+    let template = template_section(document)?;
     fhw.add_section(output, section_names::TEMPLATE, &template)?;
 
     // Handles (needs objects data for offsets)
@@ -2532,12 +2549,25 @@ fn build_obj_free_space(
     data
 }
 
+/// The Template section of `document`: its description (UTF-16 from AC1021,
+/// the drawing's code page before) and MEASUREMENT.
+fn template_section(document: &CadDocument) -> Result<Vec<u8>> {
+    let text = &document.header.template_description;
+    let (description, width) = if document.version >= DxfVersion::AC1021 {
+        (text.encode_utf16().flat_map(u16::to_le_bytes).collect(), 2)
+    } else {
+        let encoding = summary_encoding(document);
+        (crate::io::dxf::code_page::encode_legacy_string(text, encoding), 1)
+    };
+    build_template(&description, width, document.header.measurement)
+}
+
 /// Build Template section data.
 ///
-/// Contains a two-byte description length, the encoded description, and the
-/// two-byte MEASUREMENT value.
-fn build_template(description: &[u8], measurement: i16) -> Result<Vec<u8>> {
-    let description_len = i16::try_from(description.len())
+/// Contains a two-byte description length (in characters of `width` bytes),
+/// the encoded description, and the two-byte MEASUREMENT value.
+fn build_template(description: &[u8], width: usize, measurement: i16) -> Result<Vec<u8>> {
+    let description_len = i16::try_from(description.len() / width)
         .map_err(|_out_of_range| DxfError::InvalidFormat("Template description is too long".into()))?;
     if !matches!(measurement, 0 | 1) {
         return Err(DxfError::InvalidFormat(format!(
@@ -3594,18 +3624,18 @@ mod tests {
 
     #[test]
     fn test_build_template() {
-        let t = build_template(&[], 1).unwrap();
+        let t = build_template(&[], 1, 1).unwrap();
         assert_eq!(t.len(), 4);
         assert_eq!(t, [0, 0, 1, 0]);
     }
 
     #[test]
     fn test_build_template_with_description() {
-        let t = build_template(b"metric", 1).unwrap();
+        let t = build_template(b"metric", 1, 1).unwrap();
         assert_eq!(&t[..2], &6i16.to_le_bytes());
         assert_eq!(&t[2..8], b"metric");
         assert_eq!(&t[8..], &1i16.to_le_bytes());
-        build_template(&[], 2).unwrap_err();
+        build_template(&[], 1, 2).unwrap_err();
     }
 
     #[test]

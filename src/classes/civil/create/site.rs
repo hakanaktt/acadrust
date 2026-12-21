@@ -707,16 +707,6 @@ fn hash_order(count: usize) -> impl Fn(i32) -> i32 {
     }
 }
 
-/// The positions of ids 1 to `count` in a table the application lists in
-/// [`hash_order`] (a container's edges, its faces and its list of
-/// parcels: WC64, WC65 with 12 and 20 members and 9 faces).
-fn slot_order(count: usize) -> Vec<usize> {
-    let bucket = hash_order(count);
-    let mut order: Vec<usize> = (0..count).collect();
-    order.sort_by_key(|i| (bucket(*i as i32 + 1), *i));
-    order
-}
-
 /// Edge flags of an alignment and of a feature line in a container.
 const ALIGNMENT_EDGE: i32 = 0x30;
 const FEATURE_LINE_EDGE: i32 = 0x1_0030;
@@ -1022,7 +1012,7 @@ fn arrangement_keeping(members: &[Member], outside: i32, keep: &[(usize, Vector2
 }
 
 /// The positions of the faces with these ids in the hash order a
-/// container lists them in (`slot_order` for ids 1 to n).
+/// container lists them in ([`hash_order`]).
 fn id_slot_order(ids: &[i32]) -> Vec<usize> {
     let bucket = hash_order(ids.len());
     let mut order: Vec<usize> = (0..ids.len()).collect();
@@ -2885,7 +2875,6 @@ pub fn add_feature_line_from(doc: &mut CadDocument, site: Option<Handle>, name: 
     }
 }
 
-#[expect(clippy::too_many_arguments, reason = "one argument per field of the line it writes")]
 fn add_feature_line_closing(doc: &mut CadDocument, site: Option<Handle>, name: &str, vertices: &[FeatureLineVertex], closed: bool, layer: Option<&str>, style: FeatureLineStyle) -> Result<Handle, DxfError> {
     if let Some(site) = site {
         return add_feature_line_on(doc, site, name, vertices, closed, layer, style, Marks::Created);
@@ -6492,6 +6481,93 @@ mod tests {
         assert_eq!(arch(&doc, p).face_name(), Some(("N".into(), "D".into())));
     }
 
+    /// The typed parcel name round-trips over a save and reopen: a
+    /// value set, a value replaced by a second write, a 200-character
+    /// name, and the parcel given back to its style's name template
+    /// (`None`; the empty name writes the same templated form, so the
+    /// reader gives `None` for both — the record keeps no own name).
+    #[test]
+    fn parcel_name_write_and_read_back() {
+        let w = |x: f64, y: f64| (Vector2::new(x, y), 0.0);
+        let mut doc = drawing();
+        let s = add_site(&mut doc, "Site 1", "").unwrap();
+        let (_, parcels) = add_lot_line(&mut doc, s, &[w(0.0, 0.0), w(100.0, 0.0), w(100.0, 100.0), w(0.0, 100.0)], true, None).unwrap();
+        let p = parcels[0];
+        assert!(parcel_properties(&doc, p).unwrap().name.is_none());
+        // A value set reads back over a save and reopen.
+        set_parcel_name(&mut doc, p, Some("LOT A")).unwrap();
+        let back = round_trip(&doc, "parcel-name");
+        assert_eq!(parcel_name(&back, p).as_deref(), Some("LOT A"));
+        assert_eq!(parcel_properties(&back, p).unwrap().name.as_deref(), Some("LOT A"));
+        // A value replaced by a second write.
+        set_parcel_name(&mut doc, p, Some("LOT B")).unwrap();
+        let back = round_trip(&doc, "parcel-name-2");
+        assert_eq!(parcel_name(&back, p).as_deref(), Some("LOT B"));
+        // A 200-character name reads back whole.
+        let long = "L".repeat(200);
+        set_parcel_name(&mut doc, p, Some(long.as_str())).unwrap();
+        let back = round_trip(&doc, "parcel-name-long");
+        assert_eq!(parcel_name(&back, p).as_deref(), Some(long.as_str()));
+        // `None` — and the empty name, which writes the same templated
+        // form — read back as no own name (the reader gives `None`).
+        set_parcel_name(&mut doc, p, None).unwrap();
+        let back = round_trip(&doc, "parcel-name-none");
+        assert_eq!(parcel_properties(&back, p).unwrap().name, None);
+        set_parcel_name(&mut doc, p, Some("")).unwrap();
+        let back = round_trip(&doc, "parcel-name-empty");
+        assert_eq!(parcel_properties(&back, p).unwrap().name, None);
+    }
+
+    /// The typed parcel address and tax id round-trip over a save and
+    /// reopen: a value set, a value replaced by a second write, and the
+    /// reader's limits measured — a negative tax id reads back as
+    /// written, an empty address as the empty string.
+    #[test]
+    fn parcel_info_write_and_read_back() {
+        let w = |x: f64, y: f64| (Vector2::new(x, y), 0.0);
+        let mut doc = drawing();
+        let s = add_site(&mut doc, "Site 1", "").unwrap();
+        let (_, parcels) = add_lot_line(&mut doc, s, &[w(0.0, 0.0), w(100.0, 0.0), w(100.0, 100.0), w(0.0, 100.0)], true, None).unwrap();
+        let p = parcels[0];
+        assert_eq!(parcel_info(&doc, p), Some(ParcelInfo::default()));
+        // A value set reads back over a save and reopen.
+        set_parcel_info(&mut doc, p, "100 Main St", 42).unwrap();
+        let back = round_trip(&doc, "parcel-info");
+        let info = parcel_info(&back, p).unwrap();
+        assert_eq!((info.address.as_deref(), info.tax_id), (Some("100 Main St"), Some(42)));
+        // A value replaced by a second write.
+        set_parcel_info(&mut doc, p, "200 Other St", 43).unwrap();
+        let back = round_trip(&doc, "parcel-info-2");
+        let info = parcel_info(&back, p).unwrap();
+        assert_eq!((info.address.as_deref(), info.tax_id), (Some("200 Other St"), Some(43)));
+        // A negative tax id reads back as written.
+        set_parcel_info(&mut doc, p, "200 Other St", -7).unwrap();
+        let back = round_trip(&doc, "parcel-info-neg");
+        assert_eq!(parcel_info(&back, p).unwrap().tax_id, Some(-7));
+        // An empty address reads back as the empty string.
+        set_parcel_info(&mut doc, p, "", 43).unwrap();
+        let back = round_trip(&doc, "parcel-info-empty");
+        let info = parcel_info(&back, p).unwrap();
+        assert_eq!((info.address.as_deref(), info.tax_id), (Some(""), Some(43)));
+    }
+
+    /// A handle that is not a parcel this crate writes is refused, by
+    /// name (`DxfError::Parse`): a handle with no record, and the site
+    /// record — an `AECC_PARCEL` that is no parcel of a site.
+    #[test]
+    fn the_parcel_setters_refuse_a_handle_that_is_no_parcel() {
+        let w = |x: f64, y: f64| (Vector2::new(x, y), 0.0);
+        let mut doc = drawing();
+        let s = add_site(&mut doc, "Site 1", "").unwrap();
+        let (_, parcels) = add_lot_line(&mut doc, s, &[w(0.0, 0.0), w(100.0, 0.0), w(100.0, 100.0), w(0.0, 100.0)], true, None).unwrap();
+        let stranger = doc.allocate_handle();
+        assert!(matches!(set_parcel_name(&mut doc, stranger, Some("X")), Err(DxfError::Parse(_))));
+        assert!(matches!(set_parcel_info(&mut doc, stranger, "A", 1), Err(DxfError::Parse(_))));
+        assert!(matches!(set_parcel_name(&mut doc, s, Some("X")), Err(DxfError::Parse(_))));
+        assert!(matches!(set_parcel_info(&mut doc, s, "A", 1), Err(DxfError::Parse(_))));
+        assert!(parcel_properties(&doc, parcels[0]).is_some(), "the refusals wrote nothing");
+    }
+
     #[test]
     fn an_empty_lot_line_takes_an_edge_and_no_parcel() {
         let w = |x: f64, y: f64| (Vector2::new(x, y), 0.0);
@@ -6807,17 +6883,23 @@ mod tests {
     ///   list);
     /// * ONE lot line the erased parcel shared changes two body bits in
     ///   the family's unnamed region (its references stand) — the
-    ///   application's solver marks the freed side, and those bits are
-    ///   not derived from any typed input;
+    ///   application's solver marks the freed side;
+    /// * the parcel↔lot-line association is saved NOWHERE typed: the
+    ///   parcels' records reference no lot line and the lot lines'
+    ///   records reference no parcel, so which side the solver freed is
+    ///   not derivable from any record's typed input;
     /// * the node of the sites, the site's numbering counters and every
     ///   other parcel record stand (the other records' body changes are
     ///   the application's per-save stamp alone).
     ///
     /// The erase therefore stays a NAMED GAP: not written — a writer
-    /// would have to derive the lot line's unnamed two bits — with this
-    /// capture as the record of what it would have to derive. The
-    /// captured drawing holds no label or table of the erased parcel, so
-    /// their fate on an erase is not on record either.
+    /// would have to derive the lot line's unnamed two bits, and no
+    /// record's typed input names them — with this capture as the
+    /// record of that (the test pins the tight pair's rule below: no
+    /// lot line rebuilt, one body changed in two bits, references
+    /// standing). The captured drawing holds no label or table of the
+    /// erased parcel, so their fate on an erase is not on record
+    /// either.
     #[test]
     fn the_captured_parcel_erase_maps_what_the_application_changes() {
         let Some(dir) = std::env::var_os("PARCELOPS_CAP_DIR").map(std::path::PathBuf::from) else {
@@ -6886,6 +6968,77 @@ mod tests {
                 .count()
         };
         assert_eq!(labels(&before), 0, "the capture holds no label or table of the erased parcel");
+        // the tight pair's rule (the application's own click stages):
+        // no lot line record is rebuilt, exactly one lot line's body
+        // changes in two bits with its references standing, and the
+        // parcel↔lot-line association is saved nowhere typed in either
+        // stage — the derivation blocker the named gap above records.
+        let tight_before = open("P2_erase");
+        let tight_after = open("P2_erase_done");
+        let segment_bodies = |doc: &CadDocument| {
+            doc.entities()
+                .filter_map(|e| match e {
+                    EntityType::Extended(x) => match &x.data {
+                        ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PARCEL_SEGMENT" => {
+                            let (data, s, e) = a.main_stream().unwrap();
+                            let body = (s..e).map(|p| (data[p / 8] >> (7 - p % 8)) & 1).collect::<Vec<u8>>();
+                            Some((x.common.handle.value(), (body, a.typed_handles())))
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        let seg_before = segment_bodies(&tight_before);
+        let seg_after = segment_bodies(&tight_after);
+        assert_eq!(seg_before.len(), seg_after.len(), "the erase rebuilds no lot line record");
+        let changed: Vec<u64> = seg_before
+            .iter()
+            .filter(|(h, (b, _))| seg_after.get(h).is_some_and(|(a, _)| a != b))
+            .map(|(h, _)| *h)
+            .collect();
+        assert_eq!(changed.len(), 1, "exactly one lot line's body changes");
+        assert_eq!(seg_before[&changed[0]].1, seg_after[&changed[0]].1, "the changed lot line's references stand");
+        let diff_bits = seg_before[&changed[0]]
+            .0
+            .iter()
+            .zip(&seg_after[&changed[0]].0)
+            .filter(|(x, y)| x != y)
+            .count();
+        assert_eq!(diff_bits, 2, "the solver's mark is two body bits");
+        let no_parcel_segment_links = |doc: &CadDocument, what: &str| {
+            let mut parcels = std::collections::BTreeSet::new();
+            let mut segments = std::collections::BTreeSet::new();
+            for e in doc.entities() {
+                if let EntityType::Extended(x) = e {
+                    if let ExtendedEntityData::Arch(a) = &x.data {
+                        if a.dxf_name == "AECC_PARCEL" && a.parcel_site().is_some() {
+                            parcels.insert(x.common.handle.value());
+                        } else if a.dxf_name == "AECC_PARCEL_SEGMENT" {
+                            segments.insert(x.common.handle.value());
+                        }
+                    }
+                }
+            }
+            for e in doc.entities() {
+                if let EntityType::Extended(x) = e {
+                    if let ExtendedEntityData::Arch(a) = &x.data {
+                        let h = x.common.handle.value();
+                        for (v, _) in a.typed_handles() {
+                            if parcels.contains(&h) {
+                                assert!(!segments.contains(&v), "{what}: the parcel {h:X} references the lot line {v:X}");
+                            }
+                            if segments.contains(&h) {
+                                assert!(!parcels.contains(&v), "{what}: the lot line {h:X} references the parcel {v:X}");
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        no_parcel_segment_links(&tight_before, "before");
+        no_parcel_segment_links(&tight_after, "after");
     }
     /// What the application changes when a parcel is moved onto another
     /// site (the 2026-12-13 user-click pair: the application's typed
@@ -7005,7 +7158,7 @@ mod tests {
         let erased = before_parcels.iter().filter(|(h, n, _)| *h != old_moved_handle && !after_names.iter().any(|an| an == n) && !after_parcels.iter().any(|(ah, _, _)| ah == h)).count();
         assert_eq!(erased, 2, "the re-solve erases two further parcels");
         // every surviving parcel record keeps its handle and its site
-        for (h, _, s) in after_parcels.iter().filter(|(_, _, s)| *s == old_site.value()) {
+        for (h, _, _s) in after_parcels.iter().filter(|(_, _, s)| *s == old_site.value()) {
             let old = before_parcels.iter().find(|(bh, _, _)| bh == h).unwrap_or_else(|| panic!("{h:X}: a parcel of the after drawing has no before record"));
             assert_eq!(old.2, old_site.value(), "{h:X}: its site stands");
         }

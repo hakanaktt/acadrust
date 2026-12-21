@@ -2,10 +2,12 @@
 //!
 //! The record is the one
 //! [`section_grade_breaks.rs`](super::super::section_grade_breaks) reads
-//! (there for the grammar and the corpus's form): the label grammar's
+//! (there for the grammar and the two recorded forms): the label grammar's
 //! class header with the group's 16 residual bytes, an empty label list
-//! (the application generates the grade-break labels from the section —
-//! a record stores none), the settings with the label set's reference
+//! — the corpus's records store none (the application generates the
+//! grade-break labels from the section), while the application's own
+//! saved stages' records store five labels the reader reads and this
+//! writer does not write — the settings with the label set's reference
 //! key, the class's own run, closed by `B, BS 0x04BE`. The section, the
 //! label style and the section view are the entity's references:
 //!
@@ -15,9 +17,9 @@
 //! texts: the class text, four empty texts
 //! ```
 //!
-//! Groups the reader refuses are not writable: the typed fields cannot
-//! hold stored labels or a settings key block beyond the one reference
-//! key, and the writer leaves such a group as a gap.
+//! A group that stores labels is refused by name: the writer writes
+//! the label-less form the corpus proves, and no captured write of the
+//! app-saved stages' stored-label form exists to write it by.
 
 use super::support::*;
 use crate::classes::civil::SectionGradeBreakGroup;
@@ -37,10 +39,12 @@ use crate::CadDocument;
 /// a `section` that is neither an `AECC_SECTION` nor an
 /// `AECC_SECTION_CORRIDOR`, a style key that is not a reference key
 /// (`0x0F..` — the reader reads the settings' one reference key only),
-/// a non-finite settings double, and a class run that is not in the
-/// reader's own byte form (a length other than `run_bits.div_ceil(8)`
-/// bytes, or padding bits in the last byte — a run the reader would
-/// read back as different bytes).
+/// a non-finite settings double, a group that stores labels (the
+/// reader reads the app-saved stages' stored labels; the writer writes
+/// the label-less form the corpus proves only), and a class run that
+/// is not in the reader's own byte form (a length other than
+/// `run_bits.div_ceil(8)` bytes, or padding bits in the last byte — a
+/// run the reader would read back as different bytes).
 pub fn add_section_grade_break_label_group(
     doc: &mut CadDocument,
     view: Handle,
@@ -66,6 +70,11 @@ pub fn add_section_grade_break_label_group(
     }
     if group.doubles.iter().any(|d| !d.is_finite()) {
         return Err(invalid("a settings double is not finite"));
+    }
+    if !group.labels.is_empty() {
+        return Err(invalid(
+            "the group stores labels; the writer writes the label-less form the corpus proves only",
+        ));
     }
     let bytes = group.run_bits.div_ceil(8);
     if group.run.len() != bytes {
@@ -200,6 +209,7 @@ mod tests {
             words: (69, 1),
             doubles: [0.0, 5.0, 1.0 / 12.0, 1.0 / 6.0],
             stagger: 0,
+            labels: Vec::new(),
             guid: [0; 16],
             run: vec![0xF4, 0xA8, 0x2A, 0x00, 0x00, 0x05, 0xF0, 0x20],
             run_bits: 61,
@@ -296,6 +306,14 @@ mod tests {
             ..corpus_group()
         };
         add_section_grade_break_label_group(&mut doc, view, section, style, None, &padded).unwrap_err();
+        // A group that stores labels is refused: the writer writes the
+        // label-less form the corpus proves only (the reader reads the
+        // app-saved stages' stored labels).
+        let with_labels = SectionGradeBreakGroup {
+            labels: vec![crate::classes::civil::SectionGradeBreakLabel { unknown_long: 5, unknown_byte: 0 }],
+            ..corpus_group()
+        };
+        add_section_grade_break_label_group(&mut doc, view, section, style, None, &with_labels).unwrap_err();
         // An unknown layer is refused.
         add_section_grade_break_label_group(&mut doc, view, section, style, Some("NO-SUCH"), &group).unwrap_err();
         // Nothing was written.

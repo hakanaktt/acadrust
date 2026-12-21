@@ -72,15 +72,19 @@ fn r2000_dwg_derives_the_text_leader_hook() {
 }
 
 #[test]
-fn r14_dwg_keeps_the_stored_hook_bit() {
-    let mut stored = leader_ending_at(0.0);
-    stored.hookline_enabled = true;
-    assert!(round_trip(DxfVersion::AC1014, stored).hookline_enabled);
+fn r14_dwg_derives_the_hook_like_later_versions() {
+    // The R13/R14 arrowhead field was read as a hook bit. AutoCAD's own R14
+    // files show it is not one: 8 on a spline leader without a hook, 0 on a
+    // hooked text leader (see tests/leader_hookline.rs). The hook follows
+    // from the geometry in every version.
+    let mut flat = leader_ending_at(0.0);
+    flat.hookline_enabled = true;
+    assert!(!round_trip(DxfVersion::AC1014, flat).hookline_enabled);
 
-    let mut clear = leader_ending_at(45.0);
-    clear.hookline_enabled = false;
-    clear.creation_type = LeaderCreationType::WithText;
-    assert!(!round_trip(DxfVersion::AC1014, clear).hookline_enabled);
+    let mut steep = leader_ending_at(45.0);
+    steep.hookline_enabled = false;
+    steep.creation_type = LeaderCreationType::WithText;
+    assert!(round_trip(DxfVersion::AC1014, steep).hookline_enabled);
 }
 
 #[test]
