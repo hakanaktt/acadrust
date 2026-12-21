@@ -25,6 +25,7 @@ mod general_segment_labels;
 mod grading;
 mod grading_edit;
 mod grading_entity;
+mod grading_style;
 mod grid;
 mod groups;
 mod intersection;
@@ -256,6 +257,7 @@ pub use parcel_segment_label::{
     add_parcel_area_label, add_parcel_segment_label, remove_parcel_area_label,
     set_parcel_area_label_position,
 };
+pub use grading_style::{add_new_grading_style, grading_style_settings, set_grading_style_settings, GradingStyleSettings, NEW_GRADING_STYLE};
 pub use parcel_style::{
     add_new_marker_style, add_new_parcel_style, marker_style_settings, parcel_style_settings,
     set_marker_style_settings, set_parcel_style_settings, MarkerShape, MarkerStyleSettings,
