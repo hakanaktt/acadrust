@@ -2367,12 +2367,16 @@ impl DwgDocumentBuilder {
             }
             variable_entries.extend(entries.into_iter().map(|entry| (entry.name, entry.handle)));
         }
-        let photometric_lighting = variable_entries.iter().any(|(name, handle)| {
-            name.eq_ignore_ascii_case("LIGHTINGUNITS")
-                && variable_values
-                    .get(handle)
-                    .is_some_and(|value| value.trim() == "2")
-        });
+        // The tail exists from R2007 only: a light saved down to an older
+        // version (an R14 file from a newer release) ends at the shadow
+        // map softness even when LIGHTINGUNITS is 2.
+        let photometric_lighting = document.version >= crate::types::DxfVersion::AC1021
+            && variable_entries.iter().any(|(name, handle)| {
+                name.eq_ignore_ascii_case("LIGHTINGUNITS")
+                    && variable_values
+                        .get(handle)
+                        .is_some_and(|value| value.trim() == "2")
+            });
         document.reserve_loaded_entities(pass2_records.len());
         // Pass 2 also contains graphical entities. Reserve non-entity storage
         // from decoded object batches below, rather than from all record handles.
