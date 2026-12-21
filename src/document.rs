@@ -1856,7 +1856,6 @@ impl CadDocument {
             })
             .collect();
         let zero = normalize_name("0");
-        let defpoints = normalize_name("Defpoints");
         for (old, new) in renames {
             let (old, new) = (old.as_ref(), new.as_ref());
             if old == new || !valid_symbol_table_name(new) {
@@ -1866,7 +1865,7 @@ impl CadDocument {
             let Some((origin, name)) = present.get(&old_key).cloned() else {
                 return Err(format!("Layer '{old}' does not exist").into());
             };
-            if old_key == zero || old_key == defpoints || name.contains('|') {
+            if old_key == zero || name.contains('|') {
                 return Err(format!("Layer '{name}' cannot be renamed").into());
             }
             let new_key = normalize_name(new);
