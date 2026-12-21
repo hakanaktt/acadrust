@@ -1,0 +1,650 @@
+diff --git a/src/io/dwg/r12/traversal_tests.rs b/src/io/dwg/r12/traversal_tests.rs
+index 85842e5..4f50555 100644
+--- a/src/io/dwg/r12/traversal_tests.rs
++++ b/src/io/dwg/r12/traversal_tests.rs
+@@ -193,6 +193,42 @@ fn block_seqend_accepts_section_tagged_owner_address() {
+     );
+ }
+ 
++#[test]
++fn inline_block_polyline_seqend_accepts_untagged_blocks_offset() {
++    // Some R12 writers name an inline BLOCKS-section SEQEND's owner by its
++    // offset in the BLOCKS section, with no 0x40000000 marker.
++    let mut blocks = common(12, 0, &[0; 16]);
++    let owner = blocks.len() as u32;
++    blocks.extend(common(19, 128, &[]));
++    blocks.extend(vertex(6.));
++    blocks.extend(seqend(owner));
++    blocks.extend(common(13, 0, &[]));
++    let (entities, blocks) = assemble(point(1.), blocks, Vec::new()).unwrap();
++    assert_eq!(kinds(&entities), ["POINT"]);
++    assert_eq!(
++        kinds(&blocks),
++        ["BLOCK", "POLYLINE", "VERTEX", "SEQEND", "ENDBLK"]
++    );
++    assert_eq!(blocks[2].number(10, 0.), 6.);
++}
++
++#[test]
++fn inline_block_insert_seqend_accepts_untagged_blocks_offset() {
++    let mut blocks = common(12, 0, &[0; 16]);
++    let owner = blocks.len() as u32;
++    blocks.extend(insert());
++    blocks.extend(attrib());
++    blocks.extend(seqend(owner));
++    blocks.extend(common(13, 0, &[]));
++    let (entities, blocks) = assemble(point(1.), blocks, Vec::new()).unwrap();
++    assert_eq!(kinds(&entities), ["POINT"]);
++    assert_eq!(
++        kinds(&blocks),
++        ["BLOCK", "INSERT", "ATTRIB", "SEQEND", "ENDBLK"]
++    );
++    assert_eq!(blocks[2].string(1), "V");
++}
++
+ #[test]
+ fn deleted_bit_jump_is_still_followed() {
+     let target = jump(0, 0).len() as u32;
+diff --git a/tests/fixtures/r12_block_seqend_owner/README.md b/tests/fixtures/r12_block_seqend_owner/README.md
+new file mode 100644
+index 0000000..504bc7d
+--- /dev/null
++++ b/tests/fixtures/r12_block_seqend_owner/README.md
+@@ -0,0 +1,37 @@
++# AC1009 BLOCK SEQENDs with an untagged section offset
++
++`untagged_block_seqend.dwg` is an R12 (AC1009) drawing whose SEQENDs inside
++BLOCK definitions name their owner by the owner's offset in the BLOCKS
++section, with no `0x40000000` section marker. Its SEQENDs in the ENTITIES
++section name their owner by absolute file address, as usual.
++
++| Section | SEQEND | Closes | Owner at | Stored owner | Form |
++|---|---|---|---|---|---|
++| ENTITIES | `0x76a` | POLYLINE | `0x6ed` | `0x6ed` | absolute |
++| ENTITIES | `0x7d5` | INSERT + ATTRIB | `0x77a` | `0x77a` | absolute |
++| BLOCKS (`FRAME`) | `0x913` | POLYLINE | `0x896` | `0x91` | BLOCKS offset, untagged |
++| BLOCKS (`FRAME`) | `0x97e` | INSERT + ATTRIB | `0x923` | `0x11e` | BLOCKS offset, untagged |
++
++The BLOCKS section starts at `0x805`. The drawing holds block `TAG` (one
++ATTDEF, `ID`) and block `FRAME` (a closed 10 x 10 square POLYLINE and an
++INSERT of `TAG` with `ID = B1`). Model space holds an INSERT of `FRAME`, a
++closed square POLYLINE at x = 20 and an INSERT of `TAG` with `ID = M1`.
++
++This layout comes from a real drawing written by a third-party R12 writer
++(it carries a `TCW30POINT` block, which suggests TurboCAD for Windows 3.x).
++All 13 SEQENDs in its BLOCKS section use the untagged form and all 17 in its
++ENTITIES section are absolute. DWG TrueView 2026 opens it. That drawing is
++not public, so this fixture reproduces only its SEQEND owner layout.
++
++The file is generated from `source.dxf` by this crate's `DwgWriter`, which
++stores absolute owner addresses. The generator then rewrites each
++BLOCKS-section SEQEND's owner to the untagged BLOCKS offset and recomputes
++that record's CRC. No other byte changes. The generator is
++`write_untagged_block_seqend_fixture` in `tests/r12_block_seqend_owner.rs`,
++which runs only when `ACADRUST_WRITE_BLOCK_SEQEND_FIXTURE` is set:
++
++```
++ACADRUST_WRITE_BLOCK_SEQEND_FIXTURE=1 cargo test --test r12_block_seqend_owner write_untagged
++```
++
++It writes the same bytes on every run.
+diff --git a/tests/fixtures/r12_block_seqend_owner/source.dxf b/tests/fixtures/r12_block_seqend_owner/source.dxf
+new file mode 100644
+index 0000000..894be98
+--- /dev/null
++++ b/tests/fixtures/r12_block_seqend_owner/source.dxf
+@@ -0,0 +1,284 @@
++0
++SECTION
++2
++HEADER
++9
++$ACADVER
++1
++AC1009
++0
++ENDSEC
++0
++SECTION
++2
++BLOCKS
++0
++BLOCK
++8
++0
++2
++TAG
++70
++2
++10
++0.0
++20
++0.0
++30
++0.0
++3
++TAG
++0
++ATTDEF
++8
++0
++10
++0.0
++20
++0.0
++30
++0.0
++40
++1.0
++1
++?
++3
++Tag
++2
++ID
++70
++0
++0
++ENDBLK
++8
++0
++0
++BLOCK
++8
++0
++2
++FRAME
++70
++0
++10
++0.0
++20
++0.0
++30
++0.0
++3
++FRAME
++0
++POLYLINE
++8
++0
++66
++1
++10
++0.0
++20
++0.0
++30
++0.0
++70
++1
++0
++VERTEX
++8
++0
++10
++0.0
++20
++0.0
++30
++0.0
++0
++VERTEX
++8
++0
++10
++10.0
++20
++0.0
++30
++0.0
++0
++VERTEX
++8
++0
++10
++10.0
++20
++10.0
++30
++0.0
++0
++VERTEX
++8
++0
++10
++0.0
++20
++10.0
++30
++0.0
++0
++SEQEND
++8
++0
++0
++INSERT
++8
++0
++66
++1
++2
++TAG
++10
++2.0
++20
++2.0
++30
++0.0
++0
++ATTRIB
++8
++0
++10
++2.0
++20
++2.0
++30
++0.0
++40
++1.0
++1
++B1
++2
++ID
++70
++0
++0
++SEQEND
++8
++0
++0
++ENDBLK
++8
++0
++0
++ENDSEC
++0
++SECTION
++2
++ENTITIES
++0
++INSERT
++8
++0
++2
++FRAME
++10
++0.0
++20
++0.0
++30
++0.0
++0
++POLYLINE
++8
++0
++66
++1
++10
++0.0
++20
++0.0
++30
++0.0
++70
++1
++0
++VERTEX
++8
++0
++10
++20.0
++20
++0.0
++30
++0.0
++0
++VERTEX
++8
++0
++10
++30.0
++20
++0.0
++30
++0.0
++0
++VERTEX
++8
++0
++10
++30.0
++20
++10.0
++30
++0.0
++0
++VERTEX
++8
++0
++10
++20.0
++20
++10.0
++30
++0.0
++0
++SEQEND
++8
++0
++0
++INSERT
++8
++0
++66
++1
++2
++TAG
++10
++22.0
++20
++2.0
++30
++0.0
++0
++ATTRIB
++8
++0
++10
++22.0
++20
++2.0
++30
++0.0
++40
++1.0
++1
++M1
++2
++ID
++70
++0
++0
++SEQEND
++8
++0
++0
++ENDSEC
++0
++EOF
+diff --git a/tests/fixtures/r12_block_seqend_owner/untagged_block_seqend.dwg b/tests/fixtures/r12_block_seqend_owner/untagged_block_seqend.dwg
+new file mode 100644
+index 0000000000000000000000000000000000000000..006ff260947e46dd5a3d3bc1006c4fe1b96719ca
+GIT binary patch
+literal 4204
+zcmdUyeN0nV6u{4GX@T<T2aY+wI;)xB7DQku(7u-XQ7O)8Wy8&cu7I*(>q;Gh5(w%f
+zC>f3^VRK+`nxG~)LHuCG6mZCw#-MIf<M3-tof9+Nrc>W??|bjI)K*v)b^G;?`)<#<
+z=iYbDz4x7?Oqd)VJ{2&O5Jb=oa6$}l)g3_O0kDYz`j96U7rqJt066OjFcByK&`AKk
+z#ZO;K0FL0N)m{LVSp7Y3)~a*p4f|FE*9E9uw5{C#q;+m(sK{tuvsb}B@$Hl0wNOjp
+z_d^~)^mBIH=+7$=wF&?~PKI>5yhsNG;AZO(*l`CrJ2sGKozSn4e79{`yrhjAutzcP
+zK*-t~Z+`FazYSiWZTH(vM7fyb-^07*|4teTG{qDQ_8#n}c&Z2nk5&d|D!0k|6&`pC
+zIt%hrywoCZfRI5JJy;|Mlk;fE(R=O?hiJvX{~qFhYw%qq1|cxacn|`>5g&AlML>ZX
+z`+tt_faMEehFzccg{$^?!>`K~LzgoQ>qHmVHh-OyYn#8uUClfgVOU|W9{|nWXSREc
+zf(t3F#wEHxjZ?x6a_idA^Pf?^Qg&ZcQ%SH1<)I_C`miTs8Z|R&q%;VNsOhXmB-yA1
+z!-<TGvYg23nu%;CJC2vh=qoiuHfx|w8GZZ1VN!o~KFv)rz~TqKTe+pivbq4#{48`u
+zv%fSR01APc%}Q-Dw%@N1K+<FZXw>{@!jD;Gs>D2Z07G%?#)@6;8@o<yvC8vKkNe<}
+zIV}Gd`G(@GJhSBCv8*){yrp9SzzwKKVuV8oI_1ooRen+>yP61IFpz!)1qvbP^oyOY
+z=s|>!l+6aHIG+*T(sAr;F$0YNh+xJ%WzuxPLK3JbN_CVtRqm+2$QCH>>t_4V=RYFj
+zIG6D<8J#nM$k2P)A*0{wAl_4L1c2DxBv8>rkpwE`6B4KdPD*5K9|cO~JW$(x$yDkP
+z3gFlQ;->hnp3+lABdpmu<!ejt3SKW?`NQdZJx!9@%pKi9>)L)TOnf0!JV|{wd2>p{
+z<rOi*3L1VscdNd?O}=zTd!y`Kttp~Ypi^=?)CCL!=vV>3A$QjCE))?AV+5elq3Udr
+z`D^`Rte>VtYtC(}FYAu<ZA~*Z1^286P4lh5>!!aT{0W9wW9|S@r@9^cMVb22Bn#6R
+z@81_t=5|SLElQ}?=gi&Jma!ScfiT~qH>T;$X|C+ySFq!;i_DF-tgzTAJbMHs!B%<x
+zH>p*{b-I|!Oy*wS?y}JxL5DX5j2fjKc|5SV4iZd8OQvzTX?eEu<uS~BQ&wi0G%M4X
+z?p(tWhh6;?SywdQbT#U->iz52uGQa|+?O-g8n-if$(@FfM9UoyRnn2|@|Fd)6<&!K
+z8`gXMad<DiFm?9*_%&r+@7(G;v%Mfh-(9^=)V$I(<tzWdi3<xaRz>`NQ>_m@e`V#I
+zgJDe>sfJPrRT?arAGv;W$4$V)Zw9^{DvtX6z2OM2=PbiX0}7`RL&3htK=AX)=uwTH
+z!<(v3k9%p&*E3G3E33DdFOF}X8@(jUJGN(0vNbno8YmN#kADH|U>M0sP#O}J>dbm$
+z_A<RW-Dt?QlVccW<ZMtHl<5YoJ~!R${M0ebqL)L?#@Dr1l>gQ`sis!`@#UipfpS%Q
+zHFLG`QfK}0mX<w3KCu71nsLNcb>o-|+s1KuG+)8}m*Cy8Uy-*ZvCn!qIu%B1f+Mvh
+zadB_-c0{i_-uJdCEZ?#~bX#38CaQh)u##M#S+A_$dEd9GaAN66O>Op=>y;NG?j=cj
+zU-XBP0Tn!|-bpf~l>h~(jz?9z0N3%TiWlNK9#!!oT*sp-UX1H_RK>gFvH=wh9ynh{
+u*|H~~JQ-!l5}YBU{MZYpYbaT3_5-LYI%9sVF?mC8K*rc^@!q>*e)=0xItZ=+
+
+literal 0
+HcmV?d00001
+
+diff --git a/tests/r12_block_seqend_owner.rs b/tests/r12_block_seqend_owner.rs
+new file mode 100644
+index 0000000..da9240a
+--- /dev/null
++++ b/tests/r12_block_seqend_owner.rs
+@@ -0,0 +1,227 @@
++//! AC1009 SEQENDs inside BLOCK definitions that name their owner by its offset
++//! in the BLOCKS section, with no `0x4000_0000` section marker.
++//!
++//! The fixture `tests/fixtures/r12_block_seqend_owner/untagged_block_seqend.dwg`
++//! holds two such SEQENDs (one closing a POLYLINE, one closing an attributed
++//! INSERT). The ENTITIES section holds the same two sequences with absolute
++//! owner addresses. See the README next to the fixture for where it comes from.
++//!
++//! `write_untagged_block_seqend_fixture` regenerates the fixture. It runs only
++//! when `ACADRUST_WRITE_BLOCK_SEQEND_FIXTURE` is set, and passes without doing
++//! anything otherwise.
++
++use acadrust::entities::Polyline2D;
++use acadrust::io::dwg::crc::crc16;
++use acadrust::{CadDocument, DwgReader, DwgWriter, DxfReader, EntityType};
++use std::io::Cursor;
++use std::path::PathBuf;
++
++const POLYLINE: u8 = 19;
++const INSERT: u8 = 14;
++const SEQEND: u8 = 17;
++const BLOCK_SECTION_MARKER: u32 = 0x4000_0000;
++
++fn fixture_dir() -> PathBuf {
++    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/r12_block_seqend_owner")
++}
++
++fn fixture_bytes() -> Vec<u8> {
++    std::fs::read(fixture_dir().join("untagged_block_seqend.dwg")).expect("read fixture")
++}
++
++fn u32_at(bytes: &[u8], at: usize) -> u32 {
++    u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
++}
++
++/// A SEQEND in the BLOCKS section, with the record that opened its sequence.
++struct BlockSeqend {
++    /// File offset of the SEQEND record.
++    record: usize,
++    /// File offset of the POLYLINE or INSERT that opened the sequence.
++    owner: usize,
++    /// File offset of the 4-byte owner field.
++    field: usize,
++    /// Start of the BLOCKS section.
++    section_start: usize,
++}
++
++impl BlockSeqend {
++    fn stored(&self, bytes: &[u8]) -> u32 {
++        u32_at(bytes, self.field)
++    }
++
++    fn untagged_offset(&self) -> u32 {
++        (self.owner - self.section_start) as u32
++    }
++}
++
++/// Walks the BLOCKS section record by record (type, flag, u16 size, ..., CRC)
++/// and pairs each SEQEND with the POLYLINE or INSERT before it.
++fn block_seqends(bytes: &[u8]) -> Vec<BlockSeqend> {
++    let start = u32_at(bytes, 0x1c) as usize;
++    let size = (u32_at(bytes, 0x20) & !BLOCK_SECTION_MARKER) as usize;
++    let mut offset = start;
++    let mut owner = None;
++    let mut found = Vec::new();
++    while offset < start + size {
++        let kind = bytes[offset] & 0x7f;
++        let length = u16::from_le_bytes([bytes[offset + 2], bytes[offset + 3]]) as usize;
++        assert!(length > 0, "zero-length record at {offset:#x}");
++        match kind {
++            POLYLINE | INSERT => owner = Some(offset),
++            SEQEND => found.push(BlockSeqend {
++                record: offset,
++                owner: owner.take().expect("SEQEND without an open sequence"),
++                // The owner is the last field before the 2-byte CRC.
++                field: offset + length - 6,
++                section_start: start,
++            }),
++            _ => {}
++        }
++        offset += length;
++    }
++    assert_eq!(offset, start + size, "BLOCKS walk overran the section");
++    found
++}
++
++fn assert_holds_untagged_block_owners(bytes: &[u8]) {
++    let seqends = block_seqends(bytes);
++    assert_eq!(
++        seqends.len(),
++        2,
++        "fixture should hold two BLOCKS-section SEQENDs"
++    );
++    for seqend in &seqends {
++        assert_eq!(
++            seqend.stored(bytes),
++            seqend.untagged_offset(),
++            "SEQEND at {:#x} should name its owner at {:#x} by the untagged BLOCKS offset",
++            seqend.record,
++            seqend.owner
++        );
++    }
++}
++
++fn block_entities<'a>(document: &'a CadDocument, name: &str) -> Vec<&'a EntityType> {
++    let block = document
++        .block_records
++        .get(name)
++        .unwrap_or_else(|| panic!("block {name} missing"));
++    block
++        .entity_handles
++        .iter()
++        .map(|handle| document.get_entity(*handle).expect("block entity"))
++        .collect()
++}
++
++fn closed_square(entities: &[&EntityType]) -> Polyline2D {
++    let polylines: Vec<&Polyline2D> = entities
++        .iter()
++        .filter_map(|entity| match entity {
++            EntityType::Polyline2D(polyline) => Some(polyline),
++            _ => None,
++        })
++        .collect();
++    assert_eq!(polylines.len(), 1, "expected one 2D polyline");
++    let polyline = polylines[0].clone();
++    assert!(polyline.is_closed());
++    assert_eq!(polyline.vertices.len(), 4);
++    polyline
++}
++
++fn attribute_values(entities: &[&EntityType], block_name: &str) -> Vec<(String, String)> {
++    let inserts: Vec<_> = entities
++        .iter()
++        .filter_map(|entity| match entity {
++            EntityType::Insert(insert) if insert.block_name == block_name => Some(insert),
++            _ => None,
++        })
++        .collect();
++    assert_eq!(inserts.len(), 1, "expected one INSERT of {block_name}");
++    inserts[0]
++        .attributes
++        .iter()
++        .map(|attribute| (attribute.tag.clone(), attribute.value.clone()))
++        .collect()
++}
++
++#[test]
++fn reads_block_seqends_named_by_untagged_blocks_offset() {
++    let bytes = fixture_bytes();
++    assert_holds_untagged_block_owners(&bytes);
++
++    let document = DwgReader::from_stream(Cursor::new(bytes))
++        .read()
++        .expect("read AC1009 drawing with untagged BLOCKS SEQEND owners");
++
++    let frame = block_entities(&document, "FRAME");
++    let square = closed_square(&frame);
++    assert_eq!(square.vertices[2].location.x, 10.0);
++    assert_eq!(square.vertices[2].location.y, 10.0);
++    assert_eq!(
++        attribute_values(&frame, "TAG"),
++        [("ID".to_string(), "B1".to_string())]
++    );
++}
++
++#[test]
++fn model_space_sequences_still_read_beside_untagged_block_owners() {
++    let document = DwgReader::from_stream(Cursor::new(fixture_bytes()))
++        .read()
++        .expect("read AC1009 drawing with untagged BLOCKS SEQEND owners");
++
++    let model: Vec<&EntityType> = document
++        .entities()
++        .filter(|entity| {
++            !document
++                .block_records
++                .get("FRAME")
++                .unwrap()
++                .entity_handles
++                .contains(&entity.common().handle)
++        })
++        .collect();
++    let square = closed_square(&model);
++    assert_eq!(square.vertices[0].location.x, 20.0);
++    assert_eq!(
++        attribute_values(&model, "TAG"),
++        [("ID".to_string(), "M1".to_string())]
++    );
++    assert!(model.iter().any(
++        |entity| matches!(entity, EntityType::Insert(insert) if insert.block_name == "FRAME")
++    ));
++}
++
++/// Writes `untagged_block_seqend.dwg` from `source.dxf`: this crate's
++/// `DwgWriter` stores absolute owner addresses, so each BLOCKS-section SEQEND
++/// is rewritten to its owner's untagged BLOCKS offset and its CRC recomputed.
++#[test]
++fn write_untagged_block_seqend_fixture() {
++    if std::env::var_os("ACADRUST_WRITE_BLOCK_SEQEND_FIXTURE").is_none() {
++        return;
++    }
++    let dxf = std::fs::read(fixture_dir().join("source.dxf")).expect("read source.dxf");
++    let document = DxfReader::from_reader(Cursor::new(dxf))
++        .expect("open source.dxf")
++        .read()
++        .expect("read source.dxf");
++    let mut bytes = DwgWriter::write_to_vec(&document).expect("write AC1009 DWG");
++    assert_eq!(&bytes[..6], b"AC1009");
++
++    let seqends = block_seqends(&bytes);
++    assert_eq!(seqends.len(), 2);
++    for seqend in &seqends {
++        assert_eq!(
++            seqend.stored(&bytes),
++            seqend.owner as u32,
++            "the writer is expected to store the absolute owner address"
++        );
++        bytes[seqend.field..seqend.field + 4]
++            .copy_from_slice(&seqend.untagged_offset().to_le_bytes());
++        let crc_at = seqend.field + 4;
++        let crc = crc16(0xC0C1, &bytes[seqend.record..crc_at]);
++        bytes[crc_at..crc_at + 2].copy_from_slice(&crc.to_le_bytes());
++    }
++    assert_holds_untagged_block_owners(&bytes);
++    std::fs::write(fixture_dir().join("untagged_block_seqend.dwg"), bytes).expect("write fixture");
++}
