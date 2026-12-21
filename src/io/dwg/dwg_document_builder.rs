@@ -4570,6 +4570,14 @@ impl DwgDocumentBuilder {
                     e.horizontal_direction = data.horizontal_direction;
                     if data.insert.block_handle != 0 {
                         e.block_record_handle = Some(Handle::from(data.insert.block_handle));
+                        // The file names the block by handle alone. A handle
+                        // without a block leaves the name empty, so a save
+                        // still finds that the table needs a picture.
+                        e.block_name = maps
+                            .blocks
+                            .get(&data.insert.block_handle)
+                            .cloned()
+                            .unwrap_or_default();
                     }
                     if data.style_handle != 0 {
                         e.table_style_handle = Some(Handle::from(data.style_handle));
