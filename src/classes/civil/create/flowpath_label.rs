@@ -386,6 +386,50 @@ pub fn flip_flow_path_label(doc: &mut CadDocument, label: Handle, flipped: bool)
     Ok(())
 }
 
+/// Removes an existing catchment flow path label (`label`) from the
+/// drawing — the application's deletion of such a label. The capture
+/// (the fpud20 capture's `P3_fpud20_3.dwg` → `P4_fpud20_4.dwg`, the
+/// owner's select-and-Delete of the label; the cap19 stage reads'
+/// section P4) shows what that leaves in the file: the label's entity
+/// disappears — the class stores one label per record (the keyed node
+/// form is the record's own), so the record and its label-group
+/// membership go with it — and nothing else changes: the application's
+/// P4 holds zero `AECC_FLOWPATH_LABEL` records, its model-space census
+/// equals the pre-delete census minus the label's own line, and no
+/// entity names the deleted label back.
+///
+/// Refused, by name: a `label` that is not a civil record; a record of
+/// another class; a record that is not one the record reader reads or
+/// does not re-encode bit for bit; a record that stores not exactly
+/// the class's one label.
+pub fn remove_flow_path_label(doc: &mut CadDocument, label: Handle) -> Result<(), DxfError> {
+    {
+        let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(label) else {
+            return Err(invalid("the flow path label was not found"));
+        };
+        let crate::entities::ExtendedEntityData::Arch(a) = &x.data else {
+            return Err(invalid("the record is not a flow path label"));
+        };
+        if a.dxf_name != DXF {
+            return Err(invalid("the record is not a flow path label"));
+        }
+        let data = a.raw_dwg_data.clone().unwrap_or_default();
+        let Some((record, start, end)) = a.label_group_record_at() else {
+            return Err(invalid("the flow path label's record is not one this crate reads"));
+        };
+        if !reencodes(&data, &record, start, end) {
+            return Err(invalid("the flow path label's record does not re-encode bit for bit"));
+        }
+        if record.labels.len() != 1 {
+            return Err(invalid("the record does not store the class's one label per record"));
+        }
+    }
+    if doc.remove_entity(label).is_none() {
+        return Err(invalid("the flow path label was not found"));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
