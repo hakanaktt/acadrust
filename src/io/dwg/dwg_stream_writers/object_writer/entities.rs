@@ -4385,7 +4385,9 @@ impl<'a> DwgObjectWriter<'a> {
         self.writer.write_bit_long(e.shadow_type);
         self.writer.write_bit_short(e.shadow_map_size);
         self.writer.write_byte(e.shadow_map_softness);
-        if e.photometric_mode {
+        // Same rule as the reader: the tail follows the drawing's
+        // LIGHTINGUNITS on R2007+, not the flag carried by the entity.
+        if self.version.r2007_plus() && photometric_lighting_units(self.document) {
             self.writer.write_bit(e.photometric_data.is_some());
             if let Some(data) = &e.photometric_data {
                 self.writer.write_bit(data.has_web_file);
@@ -6799,4 +6801,19 @@ mod proxy_entity_layout_tests {
         assert!(!record.read_bit(), "origin");
         assert_data(&mut record, version);
     }
+}
+
+/// True when the drawing's LIGHTINGUNITS dictionary variable is 2
+/// (photometric), which puts the IES tail on every LIGHT record.
+fn photometric_lighting_units(document: &crate::document::CadDocument) -> bool {
+    document.objects.values().any(|o| match o {
+        crate::objects::ObjectType::Dictionary(d) => d.entries.iter().any(|(k, h)| {
+            k.eq_ignore_ascii_case("LIGHTINGUNITS")
+                && matches!(
+                    document.objects.get(h),
+                    Some(crate::objects::ObjectType::DictionaryVariable(v)) if v.value.trim() == "2"
+                )
+        }),
+        _ => false,
+    })
 }
