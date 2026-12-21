@@ -512,6 +512,11 @@ fn elements(data: &[u8], pos: usize, end: usize) -> Option<usize> {
 /// `BL 0x80000001`, and the site graph that follows holds the site's
 /// feature lines (Grading-7: edges of 90, 19 and 17 vertices, as the
 /// application reports for its three feature lines).
+///
+/// A slot whose element was removed holds `BL 0, BL 4` and still counts
+/// toward the list's count (measured: a pad graded on four sides, then
+/// edited, lists 16 slots, ids 3, 13 and 14 vacant; with the three
+/// vacant slots read the walk ends at the site graph's gate word).
 // ponytail: the flags, the BD, the six BLs and the two closing BDs are
 // read past unnamed; name them from a drawing that varies one grading
 // property at a time.
@@ -527,6 +532,10 @@ fn element_inner(data: &[u8], pos: usize, end: usize) -> Option<(usize, Option<(
     let mut bits = Bits::new(data, pos, end);
     let id = bits.bit_long()?;
     let kind = bits.bit_long()?;
+    if id == 0 && kind == 4 {
+        // A vacant slot (see [`element`]).
+        return Some((bits.pos, None));
+    }
     (bits.bit_long()? == id).then_some(())?;
     let word = bits.bit_long()?;
     if kind == 0 && word == ATTACHED_LOT_LINE {
