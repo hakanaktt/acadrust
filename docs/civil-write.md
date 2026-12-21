@@ -716,7 +716,8 @@ Point names live in the point database: after the label style list,
 keyed by text `BL j, j x {BL text id, BL number}`, then the descriptions;
 the texts list the names twice, then the descriptions; names and
 descriptions share the text ids. `set_cogo_point_name` names a point
-(names are unique, case ignored). A drawing written with named points and
+(names are unique, case ignored), `set_cogo_point_names` many in one
+pass over the database. A drawing written with named points and
 groups of every kind above (E-Q5) opens with AUDIT 0; the application
 lists the queries as its own and the same members.
 

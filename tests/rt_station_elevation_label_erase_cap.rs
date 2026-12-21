@@ -1,0 +1,575 @@
+//! The station elevation label's erase, proved against the
+//! application's own captured pair (the pv24b lane's erase stage,
+//! 2026-12-17): the parent stage `LN_pv24b_1.dwg` holds one
+//! `AECC_STATION_ELEVATION_LABEL`; the application then ran `Erase()`
+//! on it, saving `LN_pv24b_erase_1.dwg` — the label's record
+//! disappears and no other record is repaired (its reference slots
+//! name the profile view, the label style and the marker style, and
+//! itself, so nothing names it back), while the application's save
+//! toggles fourteen other AECC records at one bit each (the create
+//! stage's own churn set again).
+//!
+//! The proof replays the erase through the crate's own writer
+//! ([`remove_station_elevation_label`]) at the application's own
+//! handle, and asserts the saved drawing against the application's
+//! after-stage under the full pair rule: the whole-file AECC census,
+//! the AECC handle sets and — over EVERY `AECC_` record — the bytes:
+//! C's equal A's, and where they differ the SAME difference stands in
+//! the application's own pair (A against the before-stage) while C
+//! keeps the before-stage's bytes.
+//!
+//! Gated by `STAEL_CAP_DIR` (the pv24b lane's folder, the create
+//! proof's own); without the variable every test returns early, with
+//! a bogus folder every test fails at the capture's read. No captured
+//! byte ships in the tree.
+
+use acadrust::classes::civil::create::remove_station_elevation_label;
+use acadrust::classes::civil::LabelGroupRecord;
+use acadrust::entities::{EntityType, ExtendedEntityData};
+use acadrust::io::dwg::{DwgReader, DwgWriter};
+use acadrust::types::Handle;
+use acadrust::CadDocument;
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::path::PathBuf;
+
+/// The erase pair this file replays (the folder's `MANIFEST.md5`
+/// spells their digests).
+const STAGES: [&str; 2] = ["LN_pv24b_1.dwg", "LN_pv24b_erase_1.dwg"];
+
+/// The erase's before-stage (the created label).
+const BEFORE: &str = "LN_pv24b_1.dwg";
+
+/// The erase's after-stage (the label gone, nothing else repaired).
+const AFTER: &str = "LN_pv24b_erase_1.dwg";
+
+// ---- the manifest gate ----
+
+/// The capture folder; `None` without `STAEL_CAP_DIR` (the gate's early
+/// ok).
+fn cap_dir() -> Option<PathBuf> {
+    std::env::var_os("STAEL_CAP_DIR").map(PathBuf::from)
+}
+
+/// MD5 (RFC 1321), inline: the crate carries no md5 dependency and this
+/// file adds none. Verified against `md5sum`'s digests at first use.
+fn md5(bytes: &[u8]) -> [u8; 16] {
+    const S: [u32; 64] = [
+        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9,
+        14, 20, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15,
+        21, 6, 10, 15, 21,
+    ];
+    const K: [u32; 64] = [
+        0xd76a_a478, 0xe8c7_b756, 0x2420_70db, 0xc1bd_ceee, 0xf57c_0faf, 0x4787_c62a, 0xa830_4613, 0xfd46_9501,
+        0x6980_98d8, 0x8b44_f7af, 0xffff_5bb1, 0x895c_d7be, 0x6b90_1122, 0xfd98_7193, 0xa679_438e, 0x49b4_0821,
+        0xf61e_2562, 0xc040_b340, 0x265e_5a51, 0xe9b6_c7aa, 0xd62f_105d, 0x0244_1453, 0xd8a1_e681, 0xe7d3_fbc8,
+        0x21e1_cde6, 0xc337_07d6, 0xf4d5_0d87, 0x455a_14ed, 0xa9e3_e905, 0xfcef_a3f8, 0x676f_02d9, 0x8d2a_4c8a,
+        0xfffa_3942, 0x8771_f681, 0x6d9d_6122, 0xfde5_380c, 0xa4be_ea44, 0x4bde_cfa9, 0xf6bb_4b60, 0xbebf_bc70,
+        0x289b_7ec6, 0xeaa1_27fa, 0xd4ef_3085, 0x0488_1d05, 0xd9d4_d039, 0xe6db_99e5, 0x1fa2_7cf8, 0xc4ac_5665,
+        0xf429_2244, 0x432a_ff97, 0xab94_23a7, 0xfc93_a039, 0x655b_59c3, 0x8f0c_cc92, 0xffef_f47d, 0x8584_5dd1,
+        0x6fa8_7e4f, 0xfe2c_e6e0, 0xa301_4314, 0x4e08_11a1, 0xf753_7e82, 0xbd3a_f235, 0x2ad7_d2bb, 0xeb86_d391,
+    ];
+    let bit_len = (bytes.len() as u64).wrapping_mul(8);
+    let mut msg = Vec::with_capacity(bytes.len() + 72);
+    msg.extend_from_slice(bytes);
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_le_bytes());
+    let (mut a0, mut b0, mut c0, mut d0) = (0x6745_2301u32, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476);
+    for chunk in msg.as_chunks::<64>().0 {
+        let mut m = [0u32; 16];
+        for (i, w) in m.iter_mut().enumerate() {
+            *w = u32::from_le_bytes([chunk[4 * i], chunk[4 * i + 1], chunk[4 * i + 2], chunk[4 * i + 3]]);
+        }
+        let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
+        for i in 0..64 {
+            let (f, g): (u32, usize) = match i / 16 {
+                0 => ((b & c) | (!b & d), i),
+                1 => ((d & b) | (!d & c), (5 * i + 1) % 16),
+                2 => (b ^ c ^ d, (3 * i + 5) % 16),
+                _ => (c ^ (b | !d), (7 * i) % 16),
+            };
+            let f = f.wrapping_add(a).wrapping_add(K[i]).wrapping_add(m[g]);
+            a = d;
+            d = c;
+            c = b;
+            b = b.wrapping_add(f.rotate_left(S[i]));
+        }
+        a0 = a0.wrapping_add(a);
+        b0 = b0.wrapping_add(b);
+        c0 = c0.wrapping_add(c);
+        d0 = d0.wrapping_add(d);
+    }
+    let mut out = [0u8; 16];
+    out[0..4].copy_from_slice(&a0.to_le_bytes());
+    out[4..8].copy_from_slice(&b0.to_le_bytes());
+    out[8..12].copy_from_slice(&c0.to_le_bytes());
+    out[12..16].copy_from_slice(&d0.to_le_bytes());
+    out
+}
+
+/// The digest as the manifest spells it (lowercase hex).
+fn md5_hex(bytes: &[u8]) -> String {
+    md5(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Verifies the pair's md5s against the folder's `MANIFEST.md5` —
+/// before anything reads them. A missing manifest or entry, or a
+/// differing digest, is the failure (the folder's capture is the
+/// oracle; a test that reads other bytes proves nothing).
+fn check_manifest(dir: &std::path::Path, stages: &[&str]) {
+    let manifest_path = dir.join("MANIFEST.md5");
+    let manifest = std::fs::read_to_string(&manifest_path)
+        .unwrap_or_else(|e| panic!("{}: no MANIFEST.md5 to verify the stages against: {e}", manifest_path.display()));
+    for name in stages {
+        let mut recorded = None;
+        for line in manifest.lines() {
+            let mut it = line.split_whitespace();
+            let (digest, file) = (it.next(), it.next());
+            if file == Some(*name) {
+                recorded = Some(digest.expect("manifest entry without a digest").to_string());
+                break;
+            }
+        }
+        let recorded = recorded.unwrap_or_else(|| panic!("{}: the manifest holds no entry for {name}", manifest_path.display()));
+        let bytes = std::fs::read(dir.join(name)).unwrap_or_else(|e| panic!("{name}: unreadable: {e}"));
+        assert_eq!(
+            md5_hex(&bytes),
+            recorded,
+            "{name}: the stage's md5 differs from the manifest's — the capture is the oracle"
+        );
+    }
+}
+
+/// Opens one manifest-verified stage.
+fn open_stage(dir: &std::path::Path, name: &str) -> CadDocument {
+    DwgReader::from_file(dir.join(name))
+        .unwrap_or_else(|e| panic!("{name}: {e}"))
+        .read()
+        .unwrap_or_else(|e| panic!("{name}: parse: {e}"))
+}
+
+/// Saves C as a real DWG (the proof is the round trip through the file)
+/// and re-opens it; every comparison below runs on the saved bytes.
+fn save_and_reopen(doc: &CadDocument, tag: &str) -> CadDocument {
+    let path = std::env::temp_dir().join(format!("staeldel_c_{tag}_{}.dwg", std::process::id()));
+    DwgWriter::write_to_file(&path, doc).unwrap_or_else(|e| panic!("{tag}: write failed: {e}"));
+    DwgReader::from_file(&path)
+        .unwrap_or_else(|e| panic!("{tag}: reopen: {e}"))
+        .read()
+        .unwrap_or_else(|e| panic!("{tag}: reopen parse: {e}"))
+}
+
+// ---- the column helpers (the compare harness of the alignment file) ----
+
+fn arch(doc: &CadDocument, handle: u64) -> Option<acadrust::classes::arch::ArchEntityData> {
+    doc.entities().find_map(|e| match e {
+        EntityType::Extended(x) if x.common.handle.value() == handle => match &x.data {
+            ExtendedEntityData::Arch(a) => Some(a.clone()),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+fn record_at(doc: &CadDocument, handle: u64) -> Option<LabelGroupRecord> {
+    match arch(doc, handle) {
+        Some(a) => a.label_group_record_at().map(|(r, _, _)| r),
+        None => None,
+    }
+}
+
+
+
+fn layer_of(doc: &CadDocument, handle: u64) -> String {
+    doc.entities()
+        .find_map(|e| match e {
+            EntityType::Extended(x) if x.common.handle.value() == handle => Some(x.common.layer.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{handle:#x}: no entity for the layer"))
+}
+
+/// Every AECC entity's handle → class (rules 3 and 4's sets).
+fn aecc_handles(doc: &CadDocument) -> BTreeMap<u64, String> {
+    doc.entities()
+        .filter_map(|e| match e {
+            EntityType::Extended(x) => match &x.data {
+                ExtendedEntityData::Arch(a) if a.dxf_name.starts_with("AECC_") => {
+                    Some((x.common.handle.value(), a.dxf_name.clone()))
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// The whole-file AECC census (rule 4).
+fn census_of(doc: &CadDocument) -> BTreeMap<String, usize> {
+    let mut census: BTreeMap<String, usize> = BTreeMap::new();
+    for e in doc.entities() {
+        if let EntityType::Extended(x) = e {
+            if let ExtendedEntityData::Arch(a) = &x.data {
+                if a.dxf_name.starts_with("AECC_") {
+                    *census.entry(a.dxf_name.clone()).or_default() += 1;
+                }
+            }
+        }
+    }
+    census
+}
+
+/// One family column: the class and the raw stream bytes, per handle
+/// (rule 2's columns) — over EVERY `AECC_` record, no family filter.
+struct FamilyRec {
+    dxf: String,
+    raw: Vec<u8>,
+}
+
+fn family_map(doc: &CadDocument) -> BTreeMap<u64, FamilyRec> {
+    let mut map = BTreeMap::new();
+    for e in doc.entities() {
+        let EntityType::Extended(x) = e else { continue };
+        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        if !a.dxf_name.starts_with("AECC_") {
+            continue;
+        }
+        let raw = a.raw_dwg_data.clone().unwrap_or_else(|| panic!("{:#x}: no raw stream", x.common.handle.value()));
+        map.insert(
+            x.common.handle.value(),
+            FamilyRec {
+                dxf: a.dxf_name.clone(),
+                raw,
+            },
+        );
+    }
+    map
+}
+
+/// The first bit the two raw streams differ at (the panic's evidence).
+fn first_diff_bit(x: &[u8], y: &[u8]) -> String {
+    let n = x.len().min(y.len());
+    for i in 0..n * 8 {
+        let bx = (x[i / 8] >> (7 - i % 8)) & 1;
+        let by = (y[i / 8] >> (7 - i % 8)) & 1;
+        if bx != by {
+            return format!("bit {i} (0x{:X}:{})", i / 8, 7 - i % 8);
+        }
+    }
+    format!("length {} vs {}", x.len(), y.len())
+}
+
+/// The three-column rule, asserted. `pairs` are (application handle,
+/// crate handle) for the operated records — the restyle runs at the
+/// same handle. `created_styles` are the label-style pairs the
+/// transition's style add produced (the application's handle vs the
+/// crate's, by NAME): they pair in the handle sets and in the operated
+/// record's reference slots, and are compared by presence — their own
+/// bodies are the add form, a named difference. `unpaired_added` names
+/// the application's own additions that have NO crate counterpart
+/// (none here — the pair's census is 50 = 50 on both sides).
+fn assert_stage_pair(
+    c: &CadDocument,
+    a: &CadDocument,
+    t: &CadDocument,
+    pairs: &[(u64, u64)],
+    created_styles: &[(u64, u64)],
+    unpaired_added: &[u64],
+    what: &str,
+) {
+    // Rule 4 — the whole-file AECC census equals the after-stage's,
+    // the named gaps aside (each `unpaired_added` handle is one record
+    // of its class the crate must not hold).
+    let (cen_c, cen_a, ha) = (census_of(c), census_of(a), aecc_handles(a));
+    let mut gap_classes: BTreeMap<String, usize> = BTreeMap::new();
+    for &uh in unpaired_added {
+        if let Some(dxf) = ha.get(&uh) {
+            *gap_classes.entry(dxf.clone()).or_default() += 1;
+        }
+    }
+    let mut diff = String::new();
+    for k in cen_a.keys().chain(cen_c.keys()).collect::<std::collections::BTreeSet<_>>() {
+        let expected_a = cen_a.get(k).map(|n| n - gap_classes.get(k).copied().unwrap_or(0));
+        if expected_a != cen_c.get(k).copied() {
+            #[expect(clippy::let_underscore_must_use, reason = "writing to a `String` cannot fail")]
+            let _ = write!(diff, " {}={:?} vs {:?}", k.trim_start_matches("AECC_"), cen_c.get(k), expected_a);
+        }
+    }
+    assert!(diff.is_empty(), "{what}: the AECC census differs (C vs A):{diff}");
+
+    // Rule 3 — the AECC handle sets differ by the application's own save
+    // churn only.
+    let (hc, ht) = (aecc_handles(c), aecc_handles(t));
+    let pruned_a: Vec<u64> = ht.keys().copied().filter(|h| !ha.contains_key(h)).collect();
+    let pruned_c: Vec<u64> = ht.keys().copied().filter(|h| !hc.contains_key(h)).collect();
+    assert_eq!(pruned_a, pruned_c, "{what}: the pruned handles differ (C vs A)");
+    let added_a: Vec<u64> = ha.keys().copied().filter(|h| !ht.contains_key(h)).collect();
+    let added_c: Vec<u64> = hc.keys().copied().filter(|h| !ht.contains_key(h)).collect();
+    for &uh in unpaired_added {
+        assert!(
+            added_a.contains(&uh),
+            "{what}: named gap handle {uh:#x} is not among the application's additions"
+        );
+        assert!(!added_c.contains(&uh) && !hc.contains_key(&uh), "{what}: {uh:#x} must have no crate counterpart");
+    }
+    let paired_added = added_a.len() - unpaired_added.len();
+    assert_eq!(
+        paired_added,
+        added_c.len(),
+        "{what}: the additions' counts differ (C has [{}], A has [{}])",
+        added_c.iter().map(|h| format!("{h:#x}")).collect::<Vec<_>>().join(","),
+        added_a.iter().map(|h| format!("{h:#x}")).collect::<Vec<_>>().join(",")
+    );
+    for &ah in &added_a {
+        if unpaired_added.contains(&ah) {
+            continue;
+        }
+        assert!(
+            pairs.iter().any(|&(x, _)| x == ah) || created_styles.iter().any(|&(x, _)| x == ah),
+            "{what}: the application's addition {ah:#x} ({}) has no crate counterpart in the pairs",
+            ha.get(&ah).map(String::as_str).unwrap_or("?")
+        );
+    }
+    for &ch in &added_c {
+        assert!(
+            pairs.iter().any(|&(_, x)| x == ch) || created_styles.iter().any(|&(_, x)| x == ch),
+            "{what}: the crate's addition {ch:#x} ({}) is not in the pairs",
+            hc.get(&ch).map(String::as_str).unwrap_or("?")
+        );
+    }
+
+    // The pairing map for the reference slots: every created object's
+    // application handle names its crate counterpart.
+    let mut sub: std::collections::HashMap<u64, u64> = pairs.iter().copied().collect();
+    for &(x, y) in created_styles {
+        sub.insert(x, y);
+    }
+
+    // Rule 1 — the operated records: the typed read (every field), the
+    // reference list (positions equal; a position may name the paired
+    // counterpart of an application-created object), the layer and the
+    // stations. The created styles: presence only — they are dictionary
+    // objects, not entities, their pairing is by name (named), and
+    // their identity is proven where they are used (the restyled
+    // label's hard style slot, in the reference check below).
+    for &(x, y) in created_styles {
+        assert!(
+            arch(a, x).is_some() || a.objects.contains_key(&Handle::new(x)),
+            "{what}: the application's style {x:#x} is missing in A"
+        );
+        assert!(
+            arch(c, y).is_some() || c.objects.contains_key(&Handle::new(y)),
+            "{what}: the crate's style {y:#x} is missing in C"
+        );
+    }
+    for &(ah, ch) in pairs {
+        let (ea, ec) = (arch(a, ah), arch(c, ch));
+        match (ea, ec) {
+            (None, None) => {} // the erase: the record is gone on both sides
+            (Some(ea), Some(ec)) => {
+                assert_eq!(ea.dxf_name, ec.dxf_name, "{what}: {ah:#x} <-> {ch:#x}: the class differs");
+                assert_eq!(layer_of(a, ah), layer_of(c, ch), "{what}: {ah:#x} <-> {ch:#x}: the layer differs");
+                let (ra, rc) = (
+                    ea.label_group_record_at().map(|(r, _, _)| r),
+                    ec.label_group_record_at().map(|(r, _, _)| r),
+                );
+                match (ra, rc) {
+                    (Some(ra), Some(rc)) if ra == rc => {}
+                    (Some(ra), Some(rc)) => {
+                        // The application's save-time rewrite: where C's
+                        // record differs from A's, the SAME difference must
+                        // stand in the application's own pair (A against T)
+                        // and C keeps T's record bytes — the operated edit
+                        // itself is proven by the references below.
+                        let Some(rt) = record_at(t, ah) else {
+                            panic!("{what}: {ah:#x}: C's record differs from A's and T holds none — an unnamed difference");
+                        };
+                        assert_ne!(
+                            rt, ra,
+                            "{what}: {ah:#x}: C's record differs from A's but the application's own pair holds them equal — an unnamed difference"
+                        );
+                        assert_eq!(
+                            rc, rt,
+                            "{what}: {ah:#x}: C's record matches neither A's nor T's — an unnamed difference"
+                        );
+                    }
+                    (None, None) => {}
+                    (None, Some(_)) => panic!("{what}: {ah:#x} <-> {ch:#x}: only the crate's record decodes"),
+                    (Some(_), None) => panic!("{what}: {ah:#x} <-> {ch:#x}: only the application's record decodes"),
+                }
+                assert_eq!(
+                    ea.label_stations(),
+                    ec.label_stations(),
+                    "{what}: {ah:#x} <-> {ch:#x}: the stations differ"
+                );
+                let (va, vc) = (ea.typed_handles(), ec.typed_handles());
+                assert_eq!(va.len(), vc.len(), "{what}: {ah:#x} <-> {ch:#x}: the reference lists' lengths differ");
+                for (i, ((vah, tah), (vch, tch))) in va.iter().zip(vc.iter()).enumerate() {
+                    let ok = tah == tch
+                        && (vah == vch
+                            || sub.get(vah).is_some_and(|&s| s == *vch)
+                            || pairs.iter().any(|&(x, y)| x == *vch && y == *vah)
+                            || created_styles.iter().any(|&(x, y)| x == *vch && y == *vah));
+                    assert!(
+                        ok,
+                        "{what}: {ah:#x} <-> {ch:#x}: reference [{i}] differs: A names {vah:#x}/{tah}, C names {vch:#x}/{tch}"
+                    );
+                }
+            }
+            (None, Some(_)) => panic!("{what}: {ah:#x} <-> {ch:#x}: only the crate holds the group"),
+            (Some(_), None) => panic!("{what}: {ah:#x} <-> {ch:#x}: only the application holds the group"),
+        }
+    }
+
+    // Rule 2 — every other AECC record equals A's byte for byte; where
+    // it does not, the SAME difference stands in the application's own
+    // pair (A against T) and C keeps T's bytes there.
+    let (fa, fc, ft) = (family_map(a), family_map(c), family_map(t));
+    for (h, ra) in &fa {
+        if pairs.iter().any(|&(x, _y)| x == *h) || created_styles.iter().any(|&(x, _y)| x == *h) {
+            continue; // the operated records: rule 1 above; the styles: their own clause
+        }
+        let Some(rc) = fc.get(h) else { continue }; // pruned: rule 3 above
+        assert_eq!(ra.dxf, rc.dxf, "{what}: {h:#x}: the class differs between C and A");
+        if ra.raw == rc.raw {
+            continue;
+        }
+        let Some(rt) = ft.get(h) else {
+            panic!(
+                "{what}: {h:#x}: C's bytes differ from A's ({}) and the record is new in the application's own pair — an unnamed difference",
+                first_diff_bit(&rc.raw, &ra.raw)
+            );
+        };
+        assert!(
+            rt.raw != ra.raw,
+            "{what}: {h:#x}: C's bytes differ from A's ({}) but the application's own pair holds them equal — an unnamed difference",
+            first_diff_bit(&rc.raw, &ra.raw)
+        );
+        assert_eq!(
+            rc.raw, rt.raw,
+            "{what}: {h:#x}: C's bytes match neither A's nor T's ({}) — an unnamed difference",
+            first_diff_bit(&rc.raw, &rt.raw)
+        );
+    }
+}
+
+// ---- the scans (no captured handle a literal where a read names it) ----
+
+/// The drawing's one station elevation label (there is exactly one in
+/// each stage of the pair).
+fn the_label(doc: &CadDocument) -> u64 {
+    let hits: Vec<u64> = doc
+        .entities()
+        .filter_map(|e| match e {
+            EntityType::Extended(x) => match &x.data {
+                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_STATION_ELEVATION_LABEL" => {
+                    Some(x.common.handle.value())
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    assert_eq!(hits.len(), 1, "the drawing holds {} station elevation labels, the one expected", hits.len());
+    hits[0]
+}
+
+/// A non-label arch entity (the refusal test's wrong-class target).
+fn a_non_label(doc: &CadDocument) -> u64 {
+    doc.entities()
+        .find_map(|e| match e {
+            EntityType::Extended(x) => match &x.data {
+                ExtendedEntityData::Arch(a) if a.dxf_name != "AECC_STATION_ELEVATION_LABEL" => {
+                    Some(x.common.handle.value())
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("no other arch entity to refuse")
+}
+
+
+// ---- the tests ----
+
+/// The manifest gate itself: the pair verifies before anything reads
+/// them.
+#[test]
+fn the_pair_verifies_against_the_manifest() {
+    if let Some(dir) = cap_dir() {
+        check_manifest(&dir, &STAGES);
+    }
+}
+
+/// The crate erases like the application: on the parent stage the
+/// crate calls [`remove_station_elevation_label`] at the
+/// application's own handle, saves, and the saved drawing meets the
+/// application's after-stage under the full pair rule — the label's
+/// record gone on both sides and every other AECC record either the
+/// application's own bytes or the before-stage's (the churn the
+/// application's own pair carries). The refusals, by name, and the
+/// all-or-nothing rule: a refused call leaves the drawing's bytes
+/// untouched.
+#[test]
+fn the_crate_erases_the_label_like_the_application() {
+    let Some(dir) = cap_dir() else { return };
+    check_manifest(&dir, &STAGES);
+    let b = open_stage(&dir, BEFORE);
+    let a = open_stage(&dir, AFTER);
+    // The label: one in the before-stage, none in the after-stage.
+    let label = the_label(&b);
+    assert!(
+        arch(&a, label).is_none(),
+        "the application's after-stage still holds the label"
+    );
+    // The crate's replay.
+    let mut doc = open_stage(&dir, BEFORE);
+    remove_station_elevation_label(&mut doc, Handle::new(label))
+        .unwrap_or_else(|e| panic!("the erase refused: {e}"));
+    let c = save_and_reopen(&doc, "staeldel");
+    let t = open_stage(&dir, BEFORE);
+    assert_stage_pair(&c, &a, &t, &[(label, label)], &[], &[], "the station elevation label's erase");
+    // The identity of the erase: gone from the crate's side too, and
+    // nothing needed repairing — no surviving AECC record names the
+    // erased label back (the label's own slots name the profile view,
+    // the label style and the marker style), so no repair is written.
+    assert!(arch(&c, label).is_none(), "the crate's erase left the label");
+    let naming_back: Vec<u64> = aecc_handles(&a)
+        .keys()
+        .copied()
+        .filter(|&h| arch(&a, h).map(|d| d.typed_handles().iter().any(|&(v, _)| v == label)).unwrap_or(false))
+        .collect();
+    assert!(
+        naming_back.is_empty(),
+        "the after-stage's records {naming_back:?} name the erased label back — the no-repair story does not hold"
+    );
+    // The refusals, by name; each refused call leaves the drawing's
+    // own records untouched (the qualification runs before the
+    // mutation).
+    let mut d2 = open_stage(&dir, BEFORE);
+    let not_found = remove_station_elevation_label(&mut d2, Handle::new(0x1))
+        .expect_err("a missing label was accepted");
+    assert!(
+        not_found.to_string().contains("was not found"),
+        "the missing label's refusal is not the recorded one: {not_found}"
+    );
+    let wrong_class = a_non_label(&d2);
+    let not_label = remove_station_elevation_label(&mut d2, Handle::new(wrong_class))
+        .expect_err("a non-label was accepted as the label");
+    assert!(
+        not_label.to_string().contains("is not a station elevation label"),
+        "the wrong-class refusal is not the recorded one: {not_label}"
+    );
+    let (fd, ft) = (family_map(&d2), family_map(&t));
+    assert_eq!(fd.len(), ft.len(), "a refused call changed the AECC census");
+    for (h, rt) in &ft {
+        assert_eq!(
+            fd.get(h).map(|f| (&f.dxf, &f.raw)),
+            Some((&rt.dxf, &rt.raw)),
+            "{h:#x}: a refused call changed the record's bytes"
+        );
+    }
+}

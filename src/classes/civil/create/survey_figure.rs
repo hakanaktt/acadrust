@@ -3879,7 +3879,7 @@ mod tests {
     fn the_elevation_update_refuses_by_name() {
         let (mut doc, face, _display, style) = setup();
         // non-finite z, unknown handle
-        let (fig, sat) = write_straight_pair(&mut doc, face, style, "ELEV", &SYNTH_STRAIGHT_PIS);
+        let (fig, _sat) = write_straight_pair(&mut doc, face, style, "ELEV", &SYNTH_STRAIGHT_PIS);
         assert!(set_survey_figure_elevation(&mut doc, fig, 0, f64::NAN).is_err());
         assert!(set_survey_figure_elevation(&mut doc, fig, 0, f64::INFINITY).is_err());
         assert!(set_survey_figure_elevation(&mut doc, Handle::new(0xdead), 0, 1.0).is_err());

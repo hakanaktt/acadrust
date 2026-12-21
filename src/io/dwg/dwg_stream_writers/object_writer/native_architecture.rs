@@ -185,8 +185,31 @@ impl DwgObjectWriter<'_> {
         data: &crate::classes::arch::ArchEntityData,
         mutate: impl FnOnce(&mut Vec<ProxyObjectReference>),
     ) -> crate::error::Result<(Vec<u8>, i64)> {
+        self.encode_architecture_entity_with_reference_edits(common, data, |refs, _, _| mutate(refs))
+    }
+
+    /// [`Self::encode_architecture_entity_with_references`] with the
+    /// carried reference forms handed to the edit beside the
+    /// references, and the payload beside both: a removal drops the
+    /// removed slot's form with its reference, so every surviving
+    /// reference keeps the form the record's own bytes used, and an
+    /// edit whose class body itself changes (a naming slot's state a
+    /// marker encodes) splices the payload's bits. The form-less
+    /// fallback (the crate's present choice for a reference with no
+    /// carried form) still applies when the two lists leave the method
+    /// unequal — the same guard the plain form runs.
+    pub(crate) fn encode_architecture_entity_with_reference_edits(
+        &mut self,
+        common: &EntityCommon,
+        data: &crate::classes::arch::ArchEntityData,
+        mutate: impl FnOnce(
+            &mut Vec<ProxyObjectReference>,
+            &mut Vec<Option<HandleRefForm>>,
+            &mut ProxyPayload,
+        ),
+    ) -> crate::error::Result<(Vec<u8>, i64)> {
         let mut body = Self::architecture_record_body(data, self.dxf_version)?;
-        mutate(&mut body.references);
+        mutate(&mut body.references, &mut body.reference_forms, &mut body.payload);
         // An edit that added or removed references drops the carried forms:
         // the crate's present choice is kept for a reference with no
         // carried form, and the forms stay aligned by index otherwise.

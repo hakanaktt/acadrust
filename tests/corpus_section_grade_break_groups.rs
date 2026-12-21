@@ -41,6 +41,7 @@ fn corpus_form() -> SectionGradeBreakGroup {
         words: (69, 1),
         doubles: [0.0, 5.0, 1.0 / 12.0, 1.0 / 6.0],
         stagger: 0,
+        labels: Vec::new(),
         guid: [0; 16],
         run,
         run_bits,

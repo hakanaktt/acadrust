@@ -36,7 +36,7 @@ pub(super) struct ArchitectureRecordBody {
 }
 
 impl<'a> DwgObjectWriter<'a> {
-    pub(crate) fn architecture_record_body(
+    pub(super) fn architecture_record_body(
         data: &crate::classes::arch::ArchEntityData,
         version: crate::types::DxfVersion,
     ) -> crate::error::Result<ArchitectureRecordBody> {
@@ -1438,7 +1438,13 @@ impl<'a> DwgObjectWriter<'a> {
             att.rotation,
             att.height,
             att.width_factor,
-            &att.value,
+            &attribute_entity::single_line_text(
+                &att.value,
+                att.single_line_value.as_deref(),
+                att.embedded_mtext.as_deref(),
+                self.version.r2018_plus(self.dxf_version)
+                    && (att.embedded_mtext.is_some() || att.is_multiline),
+            ),
             att.text_generation_flags,
             att.horizontal_alignment as i16,
             att.vertical_alignment as i16,
@@ -1857,12 +1863,9 @@ impl<'a> DwgObjectWriter<'a> {
 
         // R13-R14 names this field arrowhead type.  R2000+ retains the same
         // stream slot as an undocumented bit-short.
+        // The hook line is in neither: a reader derives it from the geometry.
         let arrowhead_or_unknown = if self.version.r13_14_only() {
-            if e.hookline_enabled {
-                e.arrowhead_type | 8
-            } else {
-                e.arrowhead_type & !8
-            }
+            e.arrowhead_type
         } else {
             e.dwg_unknown_short1
         };
@@ -1899,14 +1902,61 @@ impl<'a> DwgObjectWriter<'a> {
 
     // â”€â”€ Tolerance â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
+    /// The text height and the gap an R13 or R14 record of `e` carries.
+    ///
+    /// Those versions keep the two sizes in the record and nowhere else. A
+    /// tolerance that stores none (0: a new one, one read from DXF or from
+    /// R2000 and later) gets what its dimension style gives, with the
+    /// `DSTYLE` overrides of the entity: DIMTXT and DIMGAP times DIMSCALE.
+    /// Without the style, or with a size that is not positive there, the
+    /// defaults of AutoCAD stand in: 0.18 and 0.09.
+    fn tolerance_record_sizes(&self, e: &Tolerance) -> (f64, f64) {
+        const DIMTXT: f64 = 0.18;
+        const DIMGAP: f64 = 0.09;
+        if e.text_height > 0.0 && e.dimension_gap > 0.0 {
+            return (e.text_height, e.dimension_gap);
+        }
+        let styles = &self.document.dim_styles;
+        let style = e
+            .dimension_style_handle
+            .and_then(|handle| styles.iter().find(|style| style.handle == handle))
+            .or_else(|| styles.get(&e.dimension_style_name))
+            .map(|style| {
+                style
+                    .with_overrides(&e.common.extended_data)
+                    .unwrap_or_else(|| style.clone())
+            });
+        let positive = |value: f64| value.is_finite() && value > 0.0;
+        // DIMSCALE 0 is "scale by the layout": no factor known here.
+        let scale = style
+            .as_ref()
+            .map_or(1.0, |style| style.dimscale)
+            .abs();
+        let scale = if positive(scale) { scale } else { 1.0 };
+        // DIMGAP below zero draws a box round dimension text; its size is
+        // the gap either way.
+        let sized = |own: f64, of_style: Option<f64>, default: f64| {
+            if own > 0.0 {
+                own
+            } else {
+                of_style.map(f64::abs).filter(|value| positive(*value)).unwrap_or(default) * scale
+            }
+        };
+        (
+            sized(e.text_height, style.as_ref().map(|style| style.dimtxt), DIMTXT),
+            sized(e.dimension_gap, style.as_ref().map(|style| style.dimgap), DIMGAP),
+        )
+    }
+
     fn write_tolerance(&mut self, e: &Tolerance) {
         self.entity_preamble(common::OBJ_TOLERANCE, &e.common);
 
         // R13-R14 Only:
         if self.version.r13_14_only() {
+            let (height, gap) = self.tolerance_record_sizes(e);
             self.writer.write_bit_short(e.dwg_unknown_short);
-            self.writer.write_bit_double(e.text_height); // Height BD
-            self.writer.write_bit_double(e.dimension_gap); // Dimgap BD
+            self.writer.write_bit_double(height); // Height BD
+            self.writer.write_bit_double(gap); // Dimgap BD
         }
 
         // Common:
@@ -2290,6 +2340,15 @@ impl<'a> DwgObjectWriter<'a> {
 
     // â”€â”€ Viewport entity â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
+    /// The VX (VPENT_HDR) record of a viewport, or NULL.
+    fn vx_record_of(&self, viewport: Handle) -> Handle {
+        self.document
+            .vx_table
+            .iter()
+            .find(|record| record.viewport == viewport)
+            .map_or(Handle::NULL, |record| record.handle)
+    }
+
     fn write_viewport_entity(&mut self, e: &Viewport) {
         if self.version.r13_14_only() {
             let mut common = e.common.clone();
@@ -2306,13 +2365,7 @@ impl<'a> DwgObjectWriter<'a> {
             self.writer.write_3bit_double(e.center);
             self.writer.write_bit_double(e.width);
             self.writer.write_bit_double(e.height);
-            let header = self
-                .document
-                .vx_table
-                .iter()
-                .find(|record| record.viewport == e.common.handle)
-                .map(|record| record.handle)
-                .unwrap_or(Handle::NULL);
+            let header = self.vx_record_of(e.common.handle);
             self.writer
                 .write_handle(DwgReferenceType::HardPointer, header.value());
             self.register_object(e.common.handle);
@@ -2418,9 +2471,12 @@ impl<'a> DwgObjectWriter<'a> {
             e.clip_boundary_handle.value(),
         );
 
-        // R2000 (AC1015) only: VIEWPORT ENT HEADER
+        // R2000 (AC1015) only: VIEWPORT ENT HEADER, the VX record of this
+        // viewport; ACAD stops with "VPORT 31" when the record has no way back
         if self.version == crate::io::dwg::dwg_version::DwgVersion::AC15 {
-            self.writer.write_handle(DwgReferenceType::HardPointer, 0);
+            let header = self.vx_record_of(e.common.handle);
+            self.writer
+                .write_handle(DwgReferenceType::HardPointer, header.value());
         }
 
         // Named UCS and Base UCS handles (written for all versions)
@@ -4929,7 +4985,13 @@ impl<'a> DwgObjectWriter<'a> {
             e.rotation,
             e.height,
             e.width_factor,
-            &e.default_value,
+            &attribute_entity::single_line_text(
+                &e.default_value,
+                e.single_line_value.as_deref(),
+                e.embedded_mtext.as_deref(),
+                self.version.r2018_plus(self.dxf_version)
+                    && (e.embedded_mtext.is_some() || e.is_multiline),
+            ),
             e.text_generation_flags,
             e.horizontal_alignment as i16,
             e.vertical_alignment as i16,
@@ -5011,7 +5073,13 @@ impl<'a> DwgObjectWriter<'a> {
             e.rotation,
             e.height,
             e.width_factor,
-            &e.value,
+            &attribute_entity::single_line_text(
+                &e.value,
+                e.single_line_value.as_deref(),
+                e.embedded_mtext.as_deref(),
+                self.version.r2018_plus(self.dxf_version)
+                    && (e.embedded_mtext.is_some() || e.is_multiline),
+            ),
             e.text_generation_flags,
             e.horizontal_alignment as i16,
             e.vertical_alignment as i16,
@@ -6001,6 +6069,34 @@ impl<'a> DwgObjectWriter<'a> {
 
 #[cfg(test)]
 mod tests {
+    /// An R2000 VIEWPORT names its VX (VPENT_HDR) record; with a null handle
+    /// there ACAD stops with "INTERNAL ERROR: VPORT 31".
+    #[test]
+    fn r2000_viewport_names_its_vx_record() {
+        use crate::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader;
+        let mut doc = CadDocument::with_version(DxfVersion::AC1015);
+        let mut viewport = Viewport::new();
+        viewport.common.handle = Handle::new(0x7000);
+        let mut record = crate::tables::VxTableRecord::new("1");
+        record.handle = Handle::new(0x7001);
+        record.viewport = viewport.common.handle;
+        doc.vx_table.add_allow_duplicate(record);
+
+        let mut writer = DwgObjectWriter::new(&doc).unwrap();
+        writer.write_viewport_entity(&viewport);
+        let offset = writer.handle_map[0].1 as usize;
+        let reader = DwgObjectReader::new(
+            writer.output.clone(),
+            DxfVersion::AC1015,
+            Default::default(),
+        )
+        .unwrap();
+        let (type_code, mut record) = reader.read_record_at(offset).unwrap();
+        reader.read_common_entity_data(&mut record, type_code);
+        let _clip_boundary = record.read_handle();
+        assert_eq!(record.read_handle(), 0x7001);
+    }
+
     use super::*;
     use crate::document::CadDocument;
     use crate::types::DxfVersion;

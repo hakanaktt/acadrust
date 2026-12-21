@@ -1696,7 +1696,7 @@ mod tests {
     #[test]
     fn overrides_and_layers_round_trip() {
         let mut doc = drawing();
-        doc.layers.add(crate::tables::Layer::new("C-ROAD-TEXT"));
+        doc.layers.add(crate::tables::Layer::new("C-ROAD-TEXT")).unwrap();
         let al = add_alignment(&mut doc, "AL-O", &[Vector2::new(0.0, 0.0), Vector2::new(600.0, 0.0)], None).unwrap();
         let style = crate::classes::civil::add_point_label_style(&mut doc, "GROUP LABEL", |_| {}).unwrap();
         // The Parcel-1A form: the end label flipped (a type 3 override in
@@ -2002,11 +2002,11 @@ mod tests {
             },
             _ => panic!("missing"),
         }
-        let mut u = good.clone();
+        let u = good.clone();
         assert!(set_alignment_label_group(&mut doc, h, &u).is_err());
         // restore, then: settings that do not name the kind's label set,
         // and a class run that is not the kind's form
-        let mut rewrite = |doc: &mut CadDocument, r: LabelGroupRecord| {
+        let rewrite = |doc: &mut CadDocument, r: LabelGroupRecord| {
             let common = match doc.get_entity(h) {
                 Some(crate::entities::EntityType::Extended(x)) => x.common.clone(),
                 _ => panic!("missing"),
@@ -2072,7 +2072,6 @@ mod tests {
                 .unwrap()
         };
         let pre_doc = open("stage1.dwg");
-        let hp = handle_of(&pre_doc, 0x1043);
         let (pre, _, _) = group(&pre_doc, 0x1043).label_group_record_at().unwrap();
         let toggle = |vis: u8| {
             let mut u = update_of(&pre, AlignmentLabelGroupKind::Station, (7, 0.0, 0.0), Some(20.0), &[]);
@@ -2279,7 +2278,7 @@ mod tests {
         let style = crate::classes::civil::add_point_label_style(&mut doc, "REMOVE LABEL", |_| {}).unwrap();
         let hs = add_alignment_label_group(&mut doc, al, style, None, &align2_station()).unwrap();
         let hp = add_alignment_label_group(&mut doc, al, style, None, &align2_geompoint()).unwrap();
-        let (station_before, point_before) = (entity(&doc, hs), entity(&doc, hp));
+        let (_station_before, point_before) = (entity(&doc, hs), entity(&doc, hp));
         remove_alignment_label_group(&mut doc, hs).unwrap();
         assert!(doc.get_entity(hs).is_none());
         let back = roundtrip(&doc, "remove");

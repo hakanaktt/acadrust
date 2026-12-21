@@ -295,7 +295,7 @@ mod tests {
     /// The class body head: the five shared words and the schema word.
     fn body_bytes() -> Vec<u8> {
         let mut bits = String::new();
-        let mut word = |value: u32, bits: &mut String| {
+        let word = |value: u32, bits: &mut String| {
             bits.push_str("00");
             for b in value.to_le_bytes() {
                 write!(bits, "{b:08b}").unwrap();

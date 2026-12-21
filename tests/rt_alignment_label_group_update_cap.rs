@@ -3,8 +3,11 @@
 //! (Civil 3D 2027): the rows the base file
 //! `rt_alignment_other_groups_cap.rs` leaves to this lane. Row 5 first
 //! (the geometry points' bag key order), then row 2 (the minor
-//! stations) and the inverse restyles of rows 3 and 4 (the
-//! station-equation and design-speed groups).
+//! stations), the inverse restyles of rows 3 and 4 (the
+//! station-equation and design-speed groups), and the forward
+//! restyle-with-change of rows 3 and 4 — lane `appcr14` part A2's
+//! stages, whose second style pre-exists the edit's save, replayed the
+//! way the profile curve groups' forward proof replays theirs.
 //!
 //! The three-column equality the base file's header states holds here
 //! too: for a transition T → A (the application's before- and
@@ -1090,5 +1093,229 @@ fn the_crate_restyles_the_design_speed_group_the_inverse_way_the_application_rec
         &[(0x5688, 0x5688)],
         &[],
         "the ln4 design-speed inverse restyle",
+    );
+}
+
+// ---- rows 3 and 4, the FORWARD restyle with a change (part A2) ----
+
+/// Row 3, the station equations — the FORWARD restyle with a change
+/// proven the application's way. The inverse test above replays the
+/// `ln3` series' own restyle backwards, because its target style was
+/// created inside the application's edit; lane `appcr14` part A2's
+/// stages split that form so the second style PRE-EXISTS the edit's
+/// save: from the guarded `LN_ln3_1` the application added the
+/// station-equation label style "R14B staequ B" (the collection's
+/// `Add` form) and restyled the group `5688` from its own `2BEA` to
+/// it, saving once to `R14B_f_staequ_after.dwg` (the group is EMPTY —
+/// subs 0 on both sides, the four class-run groups byte-identical).
+/// The crate replays the restyle from a fresh copy of `_1`. The added
+/// style is not replayed through the style create: the application's
+/// `Add` landed on `56AB`, a handle above the replay's reach (the
+/// crate's allocator, from the same before bytes, lands at `568B` —
+/// the application's counter sits over this drawing lineage, the
+/// minor-station leg of this file names the same), so the crate's
+/// file carries the application's own style object copied from the
+/// after-stage under its handle — the minor-station leg's form — and
+/// `set_alignment_label_group`'s raw-run form does the restyle (the
+/// labels and the class run stay the record's own verbatim, the
+/// style slot alone changes). The crate's record's COMPLETE raw data
+/// must equal the application's after-stage record's (`assert_eq!`
+/// on the raw bytes; the message names both lengths and the first
+/// differing bit), the reference lists equal position by position,
+/// the whole entity's raw stream equal, and no entity outside the
+/// record differs ([`assert_stage_others`]).
+#[test]
+fn the_crate_restyles_the_station_equation_group_the_forward_way_the_application_saves() {
+    let Some(dir) = cap_dir() else { return };
+    check_manifest(&dir);
+    let t = open_stage(&dir, "LN_ln3_1.dwg");
+    let a = open_stage(&dir, "R14B_f_staequ_after.dwg");
+
+    // The application's after-stage: the group's hard style slot (3)
+    // left the group's own `2BEA` for the added style.
+    let app_refs = arch(&a, 0x5688)
+        .unwrap_or_else(|| panic!("0x5688: absent from the application's after-stage"))
+        .typed_handles();
+    assert_eq!(
+        app_refs[3].1, 5,
+        "0x5688: slot 3 is not the hard style reference"
+    );
+    let app_style = app_refs[3].0;
+    assert_ne!(
+        app_style, 0x2BEA,
+        "0x5688: the after-stage holds no style change — not the recorded restyle"
+    );
+    assert_eq!(
+        arch(&t, 0x5688)
+            .unwrap_or_else(|| panic!("0x5688: absent from `_1`"))
+            .typed_handles()[3],
+        (0x2BEA, 5),
+        "0x5688: `_1`'s style slot is not the group's own 2BEA"
+    );
+
+    // The replay: the application's own added style object, copied
+    // from the after-stage under its handle (see the header), then
+    // the raw-run restyle of the group to it.
+    let mut doc = open_stage(&dir, "LN_ln3_1.dwg");
+    let style_obj = a
+        .objects
+        .get(&Handle::new(app_style))
+        .cloned()
+        .unwrap_or_else(|| panic!("{app_style:#x}: the after-stage holds no style object"));
+    doc.objects.insert(Handle::new(app_style), style_obj);
+    let record = record_at(&doc, 0x5688).unwrap_or_else(|| panic!("0x5688: no record in `_1`"));
+    let update = AlignmentLabelGroupUpdate {
+        kind: AlignmentLabelGroupKind::StaEqu,
+        labels: Vec::new(),
+        words: record.settings.words,
+        doubles: [0.0; 5],
+        range: (0, 0.0, 0.0),
+        increment: None,
+        point_kinds: Vec::new(),
+        style: Some(Handle::new(app_style)),
+        raw_run: Some((record.residual.clone(), record.residual_bits)),
+    };
+    set_alignment_label_group(&mut doc, Handle::new(0x5688), &update)
+        .unwrap_or_else(|e| panic!("0x5688: the forward restyle refused: {e}"));
+    let c = save_and_reopen(&doc, "algupd14_f_staequ.dwg");
+
+    // The operated record: the reference lists (the style slot is
+    // reference 3, a hard pointer, naming the added style) and the
+    // record's COMPLETE raw data equal to the application's
+    // after-stage record's.
+    let (ea, ec) = (
+        arch(&a, 0x5688).unwrap_or_else(|| panic!("0x5688: absent from the after-stage")),
+        arch(&c, 0x5688).unwrap_or_else(|| panic!("0x5688: absent from the crate's file")),
+    );
+    assert_eq!(
+        ec.typed_handles(),
+        ea.typed_handles(),
+        "0x5688: the reference lists differ (the style slot is reference 3, a hard pointer)"
+    );
+    let ((raw_a, bits_a), (raw_c, bits_c)) = (record_raw(&a, 0x5688), record_raw(&c, 0x5688));
+    assert_eq!(
+        bits_c, bits_a,
+        "0x5688: the record's bit count differs: the crate's {bits_c} vs the application's {bits_a}"
+    );
+    assert_eq!(
+        raw_c, raw_a,
+        "0x5688: the crate's record's complete raw data differs from the application's after-stage record's ({} B vs {} B; first differing bit {})",
+        raw_c.len(),
+        raw_a.len(),
+        first_diff_bit(&raw_c, &raw_a)
+    );
+    assert_eq!(
+        ec.raw_dwg_data.clone().unwrap_or_default(),
+        ea.raw_dwg_data.clone().unwrap_or_default(),
+        "0x5688: the crate's entity's raw stream differs from the after-stage's beyond the rewritten slots"
+    );
+
+    // No entity outside the record differs.
+    assert_stage_others(
+        &c,
+        &a,
+        &t,
+        &[(0x5688, 0x5688)],
+        &[],
+        "the ln3 station-equation forward restyle",
+    );
+}
+
+/// Row 4, the design speeds — the FORWARD restyle with a change, the
+/// station equation's part A2 form: from the guarded `LN_ln4_1` the
+/// application added the design-speed label style "R14B dspeed B" (the
+/// collection's `Add` form, landing on `56AB` — the same
+/// above-the-reach handle as the station equation's add) and restyled
+/// the group `5688` from its own `2C4B` to it, saving once to
+/// `R14B_f_designspeed_after.dwg` (only `5688`'s style slot moves).
+/// The crate replays the restyle from a fresh copy of `_1` — the
+/// application's own style object copied from the after-stage under
+/// its handle, the restyle through `set_alignment_label_group`'s
+/// raw-run form — under the same rules as the station equation's
+/// forward test.
+#[test]
+fn the_crate_restyles_the_design_speed_group_the_forward_way_the_application_saves() {
+    let Some(dir) = cap_dir() else { return };
+    check_manifest(&dir);
+    let t = open_stage(&dir, "LN_ln4_1.dwg");
+    let a = open_stage(&dir, "R14B_f_designspeed_after.dwg");
+
+    let app_refs = arch(&a, 0x5688)
+        .unwrap_or_else(|| panic!("0x5688: absent from the application's after-stage"))
+        .typed_handles();
+    assert_eq!(
+        app_refs[3].1, 5,
+        "0x5688: slot 3 is not the hard style reference"
+    );
+    let app_style = app_refs[3].0;
+    assert_ne!(
+        app_style, 0x2C4B,
+        "0x5688: the after-stage holds no style change — not the recorded restyle"
+    );
+    assert_eq!(
+        arch(&t, 0x5688)
+            .unwrap_or_else(|| panic!("0x5688: absent from `_1`"))
+            .typed_handles()[3],
+        (0x2C4B, 5),
+        "0x5688: `_1`'s style slot is not the group's own 2C4B"
+    );
+
+    let mut doc = open_stage(&dir, "LN_ln4_1.dwg");
+    let style_obj = a
+        .objects
+        .get(&Handle::new(app_style))
+        .cloned()
+        .unwrap_or_else(|| panic!("{app_style:#x}: the after-stage holds no style object"));
+    doc.objects.insert(Handle::new(app_style), style_obj);
+    let record = record_at(&doc, 0x5688).unwrap_or_else(|| panic!("0x5688: no record in `_1`"));
+    let update = AlignmentLabelGroupUpdate {
+        kind: AlignmentLabelGroupKind::DesignSpeed,
+        labels: Vec::new(),
+        words: record.settings.words,
+        doubles: [0.0; 5],
+        range: (0, 0.0, 0.0),
+        increment: None,
+        point_kinds: Vec::new(),
+        style: Some(Handle::new(app_style)),
+        raw_run: Some((record.residual.clone(), record.residual_bits)),
+    };
+    set_alignment_label_group(&mut doc, Handle::new(0x5688), &update)
+        .unwrap_or_else(|e| panic!("0x5688: the forward restyle refused: {e}"));
+    let c = save_and_reopen(&doc, "algupd14_f_designspeed.dwg");
+
+    let (ea, ec) = (
+        arch(&a, 0x5688).unwrap_or_else(|| panic!("0x5688: absent from the after-stage")),
+        arch(&c, 0x5688).unwrap_or_else(|| panic!("0x5688: absent from the crate's file")),
+    );
+    assert_eq!(
+        ec.typed_handles(),
+        ea.typed_handles(),
+        "0x5688: the reference lists differ (the style slot is reference 3, a hard pointer)"
+    );
+    let ((raw_a, bits_a), (raw_c, bits_c)) = (record_raw(&a, 0x5688), record_raw(&c, 0x5688));
+    assert_eq!(
+        bits_c, bits_a,
+        "0x5688: the record's bit count differs: the crate's {bits_c} vs the application's {bits_a}"
+    );
+    assert_eq!(
+        raw_c, raw_a,
+        "0x5688: the crate's record's complete raw data differs from the application's after-stage record's ({} B vs {} B; first differing bit {})",
+        raw_c.len(),
+        raw_a.len(),
+        first_diff_bit(&raw_c, &raw_a)
+    );
+    assert_eq!(
+        ec.raw_dwg_data.clone().unwrap_or_default(),
+        ea.raw_dwg_data.clone().unwrap_or_default(),
+        "0x5688: the crate's entity's raw stream differs from the after-stage's beyond the rewritten slots"
+    );
+
+    assert_stage_others(
+        &c,
+        &a,
+        &t,
+        &[(0x5688, 0x5688)],
+        &[],
+        "the ln4 design-speed forward restyle",
     );
 }

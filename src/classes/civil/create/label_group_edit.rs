@@ -739,6 +739,7 @@ mod tests {
             words: (69, 1),
             doubles: [0.0, 5.0, 1.0 / 12.0, 1.0 / 6.0],
             stagger: 0,
+            labels: Vec::new(),
             guid: [0; 16],
             run: vec![0xF4, 0xA8, 0x2A, 0x00, 0x00, 0x05, 0xF0, 0x20],
             run_bits: 61,

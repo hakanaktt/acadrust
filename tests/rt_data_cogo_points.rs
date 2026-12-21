@@ -7,8 +7,8 @@
 #[path = "rt_data/mod.rs"]
 mod rt_data;
 
-use acadrust::classes::civil::{add_cogo_point, add_point_group, cogo_points, remove_cogo_point, set_cogo_point, set_cogo_point_name};
-use acadrust::types::Vector3;
+use acadrust::classes::civil::{add_cogo_point, add_point_group, cogo_points, remove_cogo_point, set_cogo_point, set_cogo_point_name, set_cogo_point_names};
+use acadrust::types::{Handle, Vector3};
 
 fn point_by_number<'a>(points: &'a [acadrust::classes::civil::CogoPoint], number: u32) -> &'a acadrust::classes::civil::CogoPoint {
     points.iter().find(|p| p.number == number).unwrap_or_else(|| panic!("point {number} missing"))
@@ -98,4 +98,34 @@ fn cogo_point_edits_rewrite_the_database_and_the_groups() {
     // points that are left: its number list (1, 3) now selects only 1.
     assert_eq!(group_numbers(&back, "G"), vec![1]);
     assert_eq!(group_numbers(&back, "_All Points"), vec![1, 5]);
+}
+
+#[test]
+fn many_points_are_named_at_once_or_not_at_all() {
+    let mut doc = rt_data::rt_data_drawing();
+    let new: Vec<_> = (0..4).map(|k| (None, Vector3::new(f64::from(k), 0.0, 0.0), None)).collect();
+    let h = acadrust::classes::civil::create::add_cogo_points(&mut doc, &new, None).unwrap();
+    let names = |doc: &acadrust::CadDocument| cogo_points(doc).into_iter().map(|p| p.name).collect::<Vec<_>>();
+    let some = |n: &str| Some(n.to_string());
+
+    set_cogo_point_names(&mut doc, &[(h[0], Some("CG01")), (h[1], Some("CG02")), (h[2], Some("CG03"))]).unwrap();
+    let back = rt_data::rt_data_roundtrip(&doc);
+    assert_eq!(names(&back), vec![some("CG01"), some("CG02"), some("CG03"), None]);
+
+    set_cogo_point_names(&mut doc, &[(h[0], Some("CG02")), (h[1], Some("CG01")), (h[2], None)]).unwrap();
+    let swapped = vec![some("CG02"), some("CG01"), None, None];
+    assert_eq!(names(&doc), swapped);
+
+    let refusals: [Vec<(Handle, Option<&str>)>; 5] = [
+        vec![(h[2], Some("A")), (h[3], Some("cg01"))],
+        vec![(h[2], Some("A")), (h[3], Some("a"))],
+        vec![(h[2], Some("A")), (h[3], Some(" "))],
+        vec![(h[2], Some("A")), (h[2], Some("B"))],
+        vec![(h[2], Some("A")), (Handle::new(0xFFFF_FFF0), Some("B"))],
+    ];
+    for refused in refusals {
+        assert!(set_cogo_point_names(&mut doc, &refused).is_err(), "{refused:?}");
+        assert_eq!(names(&doc), swapped, "nothing named by a refusal");
+    }
+    set_cogo_point_names(&mut doc, &[]).unwrap();
 }

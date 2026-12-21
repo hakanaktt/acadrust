@@ -440,7 +440,7 @@ pub(super) fn rewrite_object_keeping_handle_tail(
     });
     let type_code = register(doc, &old.dxf_name)?;
     let mut writer = DwgObjectWriter::new(doc)?;
-    let (mut raw, handle_bits) = writer.encode_civil_object_with_owner_form(type_code, handle, old.owner, &old.reactors, &old.xdictionary_handle, owner_form, |w| {
+    let (raw, handle_bits) = writer.encode_civil_object_with_owner_form(type_code, handle, old.owner, &old.reactors, &old.xdictionary_handle, owner_form, |w| {
         w.write_bit_short(VERSION);
         fields(w);
         finish(w, &body);

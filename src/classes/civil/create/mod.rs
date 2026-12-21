@@ -20,6 +20,7 @@ mod default_styles;
 mod depth_label_edit;
 mod elevation_ranges;
 mod engine;
+mod flowpath_label;
 mod general_segment_labels;
 mod grading;
 mod grading_edit;
@@ -73,6 +74,7 @@ mod style_choice;
 mod style_copy;
 mod support;
 mod surface_contour_label_group;
+mod surface_contour_label_group_edit;
 mod surface_labels;
 mod surface_style;
 mod surface_style_edit;
@@ -87,7 +89,9 @@ mod valignment_label_group_edit;
 mod valignment_labels;
 mod valignment_station_labels;
 
-pub use surface_contour_label_group::{add_surface_contour_label_group, SurfaceContourLabelGroup};
+pub use surface_contour_label_group::add_surface_contour_label_group;
+pub use surface_contour_label_group_edit::{remove_surface_contour_label_group, set_surface_contour_label_group_style};
+pub use surface_contour_label_group::SurfaceContourLabelGroup;
 
 pub use single_label_edit::{
     add_alignment_single_label, add_anchored_station_offset_label, add_station_offset_label,
@@ -120,6 +124,7 @@ pub use assembly::{
 };
 pub use catchment::set_catchment_name;
 pub use catchment_label::{add_catchment_area_label, NewCatchmentAreaLabel};
+pub use flowpath_label::{add_flow_path_label, NewFlowPathLabel};
 pub use catchment_label_edit::{
     drag_catchment_area_label, flip_catchment_area_label, remove_catchment_area_label,
     set_catchment_area_label_text_override,
@@ -191,8 +196,8 @@ pub use valignment_entity_labels::{
     EntityLabelKind,
 };
 pub use valignment_label_group_edit::{
-    remove_valignment_label_group, set_valignment_label_group, ValignmentLabelGroupKind,
-    ValignmentLabelGroupUpdate,
+    remove_valignment_label_group, set_valignment_label_group, set_valignment_minor_station_interval,
+    ValignmentLabelGroupKind, ValignmentLabelGroupUpdate,
 };
 pub use valignment_labels::{
     add_valignment_curve_label_group, add_valignment_pvi_label_group, default_class_run,
@@ -210,7 +215,7 @@ pub use grading::{
     STANDARD_CRITERIA_SET,
 };
 pub use grading_edit::{
-    remove_grading, rename_grading_criteria_set, set_grading_criteria, GradingCriteriaUpdate,
+    remove_grading, rename_grading_criteria_set, set_grading_criteria, set_grading_group_settings, GradingCriteriaUpdate,
 };
 pub use grading_entity::{add_grading_minimal, add_grading_pool_head, GradingSkeleton};
 pub use grid::{
@@ -266,7 +271,7 @@ pub use pipe_section_labels::{
 pub use points::{
     add_cogo_point, add_cogo_points, ambient_precision, cogo_points, create_cogo_point,
     point_creation_layer, point_creation_settings, remove_cogo_point, remove_cogo_point_label,
-    set_cogo_point, set_cogo_point_label_style, set_cogo_point_name, set_point_creation_settings,
+    set_cogo_point, set_cogo_point_label_style, set_cogo_point_name, set_cogo_point_names, set_point_creation_settings,
     transformation_applied, weed_settings, AmbientPrecision, PointCreationSettings, WeedSettings,
     NO_ELEVATION,
 };
@@ -315,7 +320,7 @@ pub use site::{
 pub use site::{site_geometry, SiteGeometry};
 pub use station_elevation_labels::{
     add_profile_view_depth_label, add_station_elevation_label, remove_profile_view_depth_label,
-    set_profile_view_depth_label, set_station_elevation_label,
+    remove_station_elevation_label, set_profile_view_depth_label, set_station_elevation_label,
 };
 pub use stormwater::{
     add_channel, add_pond, add_underground_storage, set_pond_style, stormwater_component_versions,

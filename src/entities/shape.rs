@@ -380,36 +380,38 @@ pub mod standard_shapes {
 }
 
 /// Standard GDT (Geometric Dimensioning and Tolerancing) shape numbers.
-/// These are from the GDT.SHX file.
+/// These are from the GDT.SHX file, which keeps each symbol under the code
+/// of a lowercase letter (see
+/// [`gdt_symbols`](crate::entities::tolerance::gdt_symbols)).
 pub mod gdt_shapes {
-    /// Straightness symbol.
-    pub const STRAIGHTNESS: i32 = 110;
-    /// Flatness symbol.
-    pub const FLATNESS: i32 = 111;
-    /// Circularity symbol.
-    pub const CIRCULARITY: i32 = 112;
-    /// Cylindricity symbol.
-    pub const CYLINDRICITY: i32 = 113;
-    /// Position symbol.
-    pub const POSITION: i32 = 114;
-    /// Concentricity symbol.
-    pub const CONCENTRICITY: i32 = 115;
-    /// Symmetry symbol.
-    pub const SYMMETRY: i32 = 116;
-    /// Parallelism symbol.
-    pub const PARALLELISM: i32 = 117;
-    /// Perpendicularity symbol.
-    pub const PERPENDICULARITY: i32 = 118;
-    /// Angularity symbol.
-    pub const ANGULARITY: i32 = 119;
-    /// Line profile symbol.
-    pub const LINE_PROFILE: i32 = 120;
-    /// Surface profile symbol.
-    pub const SURFACE_PROFILE: i32 = 121;
-    /// Circular runout symbol.
-    pub const CIRCULAR_RUNOUT: i32 = 122;
-    /// Total runout symbol.
-    pub const TOTAL_RUNOUT: i32 = 123;
+    /// Angularity symbol (`a`).
+    pub const ANGULARITY: i32 = 97;
+    /// Perpendicularity symbol (`b`).
+    pub const PERPENDICULARITY: i32 = 98;
+    /// Flatness symbol (`c`).
+    pub const FLATNESS: i32 = 99;
+    /// Surface profile symbol (`d`).
+    pub const SURFACE_PROFILE: i32 = 100;
+    /// Circularity symbol (`e`).
+    pub const CIRCULARITY: i32 = 101;
+    /// Parallelism symbol (`f`).
+    pub const PARALLELISM: i32 = 102;
+    /// Cylindricity symbol (`g`).
+    pub const CYLINDRICITY: i32 = 103;
+    /// Circular runout symbol (`h`).
+    pub const CIRCULAR_RUNOUT: i32 = 104;
+    /// Symmetry symbol (`i`).
+    pub const SYMMETRY: i32 = 105;
+    /// Position symbol (`j`).
+    pub const POSITION: i32 = 106;
+    /// Line profile symbol (`k`).
+    pub const LINE_PROFILE: i32 = 107;
+    /// Concentricity symbol (`r`).
+    pub const CONCENTRICITY: i32 = 114;
+    /// Total runout symbol (`t`).
+    pub const TOTAL_RUNOUT: i32 = 116;
+    /// Straightness symbol (`u`).
+    pub const STRAIGHTNESS: i32 = 117;
 }
 
 // ============================================================================
@@ -611,8 +613,12 @@ mod tests {
 
     #[test]
     fn test_gdt_shapes() {
-        assert_eq!(gdt_shapes::POSITION, 114);
-        assert_eq!(gdt_shapes::PERPENDICULARITY, 118);
+        assert_eq!(gdt_shapes::POSITION, i32::from(b'j'));
+        assert_eq!(gdt_shapes::PERPENDICULARITY, i32::from(b'b'));
+        assert_eq!(
+            gdt_shapes::STRAIGHTNESS,
+            crate::entities::tolerance::gdt_symbols::STRAIGHTNESS as i32
+        );
     }
 
     #[test]

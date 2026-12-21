@@ -28,6 +28,7 @@ use super::{DxfStreamWriter, DxfStreamWriterExt};
 use crate::document::CadDocument;
 use crate::entities::explode::{nurbs_points, spline_points};
 use crate::entities::*;
+use crate::xdata::XDataValue;
 use crate::error::Result;
 use crate::types::{Color, Handle, Vector3};
 
@@ -125,6 +126,13 @@ fn is_model_space(name: &str) -> bool {
 fn is_paper_space(name: &str) -> bool {
     name.get(..12).is_some_and(|prefix| prefix.eq_ignore_ascii_case("*Paper_Space"))
 }
+
+/// ACAD's own arrowhead blocks, without the `_` their block names start with.
+const STANDARD_ARROWS: [&str; 20] = [
+    "ARCHTICK", "BOXBLANK", "BOXFILLED", "CLOSED", "CLOSEDBLANK", "CLOSEDFILLED", "DATUMBLANK",
+    "DATUMFILLED", "DOT", "DOTBLANK", "DOTSMALL", "INTEGRAL", "NONE", "OBLIQUE", "OPEN", "OPEN30",
+    "OPEN90", "ORIGIN", "ORIGIN2", "SMALL",
+];
 
 fn degrees(radians: f64) -> f64 {
     super::degrees(radians)
@@ -604,6 +612,9 @@ impl<'a, W: DxfStreamWriter> R12Writer<'a, W> {
             w.write_string(0, "DIMSTYLE")?;
             w.write_string(2, "STANDARD")?;
             w.write_i16(70, 0)?;
+            for code in 5..=7 {
+                w.write_string(code, "")?;
+            }
         }
         for ds in records {
             let name = self
@@ -611,12 +622,36 @@ impl<'a, W: DxfStreamWriter> R12Writer<'a, W> {
                 .get(&ds.name)
                 .unwrap_or("STANDARD")
                 .to_string();
+            // DIMBLK, DIMBLK1, DIMBLK2: R12 names the arrowhead blocks, the standard ones
+            // without their `_`, and ACAD refuses a record that lacks any of the three
+            let arrows = [
+                (ds.dimblk, &ds.dimblk_name),
+                (ds.dimblk1, &ds.dimblk1_name),
+                (ds.dimblk2, &ds.dimblk2_name),
+            ]
+            .map(|(handle, stored)| {
+                let name = self
+                    .doc
+                    .block_records
+                    .iter()
+                    .find(|b| !handle.is_null() && b.handle == handle)
+                    .map_or(stored.as_str(), |b| b.name.as_str());
+                let name = self.blocks.get(name).unwrap_or(name);
+                match name.strip_prefix('_') {
+                    Some(bare) if STANDARD_ARROWS.iter().any(|a| a.eq_ignore_ascii_case(bare)) => bare,
+                    _ => name,
+                }
+                .to_string()
+            });
             let w = &mut *self.writer;
             w.write_string(0, "DIMSTYLE")?;
             w.write_string(2, &name)?;
             w.write_i16(70, 0)?;
             w.write_string(3, &ds.dimpost)?;
             w.write_string(4, &ds.dimapost)?;
+            for (code, arrow) in (5..).zip(&arrows) {
+                w.write_string(code, arrow)?;
+            }
             w.write_double(40, if ds.dimscale > 0.0 { ds.dimscale } else { 1.0 })?;
             w.write_double(41, ds.dimasz)?;
             w.write_double(42, ds.dimexo)?;
@@ -769,11 +804,15 @@ impl<'a, W: DxfStreamWriter> R12Writer<'a, W> {
         let doc = self.doc;
         for (space, paper) in [("*Model_Space", false), ("*Paper_Space", true)] {
             if let Some(br) = doc.block_records.get(space) {
+                let mut viewports = 0;
                 for h in &br.entity_handles {
                     if let Some(e) = doc.get_entity(*h) {
-                        // R12 paper space has no VIEWPORT records of the R13 kind
-                        if paper && matches!(e, EntityType::Viewport(_)) {
-                            continue;
+                        if let EntityType::Viewport(v) = e {
+                            if paper {
+                                viewports += 1; // ACAD numbers a layout's viewports from 1
+                                self.write_viewport(v, viewports)?;
+                                continue;
+                            }
                         }
                         self.write_entity(e, paper, 0)?;
                     }
@@ -781,6 +820,40 @@ impl<'a, W: DxfStreamWriter> R12Writer<'a, W> {
             }
         }
         self.writer.write_section_end()?;
+        Ok(())
+    }
+
+    /// A paper space VIEWPORT, its view in the ACAD/MVIEW extended data.
+    fn write_viewport(&mut self, v: &Viewport, id: i16) -> Result<()> {
+        self.writer.write_entity_type("VIEWPORT")?;
+        self.common(&v.common, true)?;
+        self.writer.write_point3d(10, v.center)?;
+        self.writer.write_double(40, v.width)?;
+        self.writer.write_double(41, v.height)?;
+        self.writer
+            .write_i16(68, if v.is_on() { id } else { 0 })?;
+        self.writer.write_i16(69, id)?;
+        let record = crate::io::dwg::legacy_viewport::record_r12(v, self.doc);
+        self.writer.write_string(1001, &record.application_name)?;
+        for value in &record.values {
+            match value {
+                XDataValue::String(s) => self.writer.write_string(1000, s)?,
+                XDataValue::ControlString(s) => self.writer.write_string(1002, s)?,
+                XDataValue::LayerName(s) => {
+                    let layer = self.layer(s);
+                    self.writer.write_string(1003, &layer)?;
+                }
+                XDataValue::Point3D(p) => {
+                    self.writer.write_double(1010, p.x)?;
+                    self.writer.write_double(1020, p.y)?;
+                    self.writer.write_double(1030, p.z)?;
+                }
+                XDataValue::Real(r) => self.writer.write_double(1040, *r)?,
+                XDataValue::Integer16(i) => self.writer.write_i16(1070, *i)?,
+                XDataValue::Integer32(i) => self.writer.write_i32(1071, *i)?,
+                _ => {} // the MVIEW record holds no other kind
+            }
+        }
         Ok(())
     }
 

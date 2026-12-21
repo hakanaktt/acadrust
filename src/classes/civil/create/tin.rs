@@ -1165,7 +1165,6 @@ pub(super) mod tests {
     /// 0x04 clear with the source linked.
     #[test]
     fn the_edit_operations_write_the_captured_form() {
-        use crate::classes::civil::bits::Bits;
         let zero_guid = "0".repeat(128);
         let lines = |objects: u32| TinLines { objects, polylines: Vec::new(), mid_ordinate: 1.0, maximum_distance: 0.0, weeding_distance: 0.0, weeding_angle: 0.0 };
         let cases: [(&str, TinOperation, String); 3] = [
