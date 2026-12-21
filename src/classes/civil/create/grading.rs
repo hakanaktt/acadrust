@@ -623,6 +623,109 @@ pub fn set_grading_criteria_values(doc: &mut CadDocument, criteria: Handle, valu
     }, Body { refs, strings })
 }
 
+/// The enumerated values and locks [`set_grading_criteria_flags`] gives
+/// a grading criteria; `None` keeps the stored one. Enumerations as
+/// [`crate::classes::civil::GradingCriteria`] stores them (slope format
+/// 0 slope, 1 grade; interior corner overlap 0 average slope, 1 hold
+/// slope as minimum, 2 as maximum; search order 0 cut first, 1 fill
+/// first).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GradingCriteriaFlags {
+    pub slope_format: Option<i32>,
+    pub cut_slope_format: Option<i32>,
+    pub fill_slope_format: Option<i32>,
+    pub interior_corner_overlap: Option<i32>,
+    pub search_order: Option<i32>,
+    /// Keys (by id, e.g. 0x3102 the cut slope) locked (`true`) or
+    /// unlocked.
+    pub locks: Vec<(u16, bool)>,
+}
+
+/// Sets the enumerated values (key type BL) and the lock bits of a
+/// grading criteria record in place, like [`set_grading_criteria_values`]
+/// its doubles: only the named keys' bits change. A lock is the key's
+/// 0x00400000 bit.
+///
+/// Refuses a value or lock the criteria has no key for, a value on a key
+/// that keeps none of its own (a locked default, 0x40000000), and
+/// unlocking such a key: the record would then need the key dropped,
+/// whose form is not mapped.
+pub fn set_grading_criteria_flags(doc: &mut CadDocument, criteria: Handle, flags: &GradingCriteriaFlags) -> Result<(), DxfError> {
+    use super::super::alignment::{read_key, KeyValue};
+    const LOCKED: u32 = 0x0040_0000;
+    const NO_VALUE: u32 = 0x4000_0000;
+    let unread = || invalid("grading criteria record cannot be read");
+    let o = object(doc, criteria).filter(|o| o.dxf_name == "AECC_GRADING_CRITERIA").ok_or_else(|| invalid("not a grading criteria record"))?;
+    let (data, start, end) = fields_of(o).ok_or_else(unread)?;
+    let refs = refs_of(o).ok_or_else(unread)?;
+    let strings = o.decode().strings;
+    let mut b = Bits::new(data, start, end);
+    b.bit_long().ok_or_else(unread)?;
+    for _ in 0..2 {
+        let n = usize::try_from(b.bit_long().ok_or_else(unread)?).ok().filter(|n| *n <= b.remaining() / 2).ok_or_else(unread)?;
+        for _ in 0..n {
+            b.bit_long().ok_or_else(unread)?;
+        }
+    }
+    (b.bit_long() == Some(0) && b.bit() == Some(true)).then_some(()).ok_or_else(unread)?;
+    // Per key: the whole key, its own bits, its value's bits and value.
+    let mut keys = Vec::new();
+    for _ in 0..b.bits_value(8).ok_or_else(unread)? {
+        let at = b.pos;
+        let key = b.bit_long().ok_or_else(unread)? as u32;
+        let value_at = b.pos;
+        let value = if key & NO_VALUE != 0 {
+            KeyValue::None
+        } else {
+            b.pos = at;
+            read_key(&mut b).ok_or_else(unread)?.1
+        };
+        keys.push((key, at..value_at, value_at..b.pos, value));
+    }
+    enum Edit {
+        Key(u32),
+        Long(i32),
+    }
+    let mut edits: Vec<(std::ops::Range<usize>, Edit)> = Vec::new();
+    for (id, name, value) in [
+        (0x3120, "slope format", flags.slope_format),
+        (0x3100, "cut slope format", flags.cut_slope_format),
+        (0x3110, "fill slope format", flags.fill_slope_format),
+        (0x3060, "interior corner overlap", flags.interior_corner_overlap),
+        (0x3090, "search order", flags.search_order),
+    ] {
+        let Some(value) = value else { continue };
+        let refused = || invalid(&format!("the grading criteria keeps no {name} of its own"));
+        let k = keys.iter().find(|k| k.0 & 0xFFFF == id).ok_or_else(refused)?;
+        let KeyValue::Long(_) = k.3 else { return Err(refused()) };
+        edits.push((k.2.clone(), Edit::Long(value)));
+    }
+    for (id, lock) in &flags.locks {
+        let k = keys.iter().find(|k| k.0 & 0xFFFF == u32::from(*id)).ok_or_else(|| invalid("the grading criteria keeps no key to lock"))?;
+        if !lock && k.0 & NO_VALUE != 0 {
+            return Err(invalid("a locked default of the grading criteria cannot be unlocked"));
+        }
+        let key = if *lock { k.0 | LOCKED } else { k.0 & !LOCKED };
+        if key != k.0 {
+            edits.push((k.1.clone(), Edit::Key(key)));
+        }
+    }
+    edits.sort_by_key(|e| e.0.start);
+    let raw: Vec<bool> = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
+    rewrite_object(doc, criteria, |w| {
+        let mut at = start;
+        for (range, edit) in &edits {
+            raw[at - start..range.start - start].iter().for_each(|b| w.write_bit(*b));
+            match edit {
+                Edit::Key(k) => w.write_bit_long(*k as i32),
+                Edit::Long(v) => w.write_bit_long(*v),
+            }
+            at = range.end;
+        }
+        raw[at - start..].iter().for_each(|b| w.write_bit(*b));
+    }, Body { refs, strings })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
