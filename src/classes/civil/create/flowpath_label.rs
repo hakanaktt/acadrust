@@ -41,7 +41,7 @@
 //! form and the zero guid.
 
 use super::support::*;
-use crate::classes::civil::labels::{LabelGroupLabel, LabelGroupRecord, LabelNode};
+use crate::classes::civil::labels::{LabelGroupLabel, LabelGroupRecord, LabelNode, LabelProperty, LabelValue};
 use crate::entities::EntityCommon;
 use crate::error::DxfError;
 use crate::types::Handle;
@@ -249,6 +249,141 @@ fn arch_of(doc: &CadDocument, handle: Handle) -> Option<String> {
         },
         _ => None,
     }
+}
+
+/// The record's bits re-encode from `data` exactly (the update writers'
+/// qualification: an edit is made only over a record this crate
+/// reproduces bit for bit).
+fn reencodes(data: &[u8], record: &LabelGroupRecord, start: usize, end: usize) -> bool {
+    let out = record.encoded();
+    let nbits = end - start;
+    out.len() * 8 >= nbits
+        && (0..nbits).all(|i| (out[i / 8] >> (7 - i % 8)) & 1 == (data[(start + i) / 8] >> (7 - (start + i) % 8)) & 1)
+}
+
+/// A qualified flow path label: everything the update writers rewrite,
+/// read all-or-nothing (nothing is written before the qualification).
+/// The class has no typed reader of its own — its keyed node form is
+/// the record's own ([`NewFlowPathLabel`]'s module docs) — so the
+/// lossless record reader `labels::record_full`, reached through
+/// `ArchEntityData::label_group_record_at`, is the reader that
+/// qualifies it.
+struct QualifiedLabel {
+    common: EntityCommon,
+    record: LabelGroupRecord,
+    /// The handle stream (handle, code) pairs, in stream order.
+    refs: Vec<(u64, u8)>,
+    strings: Vec<String>,
+    dxf: String,
+}
+
+/// Qualifies `label` for an update: a flow path label the record reader
+/// reads, whose record re-encodes bit for bit, storing the class's one
+/// label per record.
+fn qualify(doc: &CadDocument, label: Handle) -> Result<QualifiedLabel, DxfError> {
+    let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(label) else {
+        return Err(invalid("the flow path label was not found"));
+    };
+    let crate::entities::ExtendedEntityData::Arch(a) = &x.data else {
+        return Err(invalid("the record is not a flow path label"));
+    };
+    if a.dxf_name != DXF {
+        return Err(invalid("the record is not a flow path label"));
+    }
+    let data = a.raw_dwg_data.clone().unwrap_or_default();
+    let Some((record, start, end)) = a.label_group_record_at() else {
+        return Err(invalid("the flow path label's record is not one this crate reads"));
+    };
+    if !reencodes(&data, &record, start, end) {
+        return Err(invalid("the flow path label's record does not re-encode bit for bit"));
+    }
+    if record.labels.len() != 1 {
+        return Err(invalid("the record does not store the class's one label per record"));
+    }
+    Ok(QualifiedLabel {
+        common: x.common.clone(),
+        record,
+        refs: a.typed_handles(),
+        strings: a.decode().strings,
+        dxf: a.dxf_name.clone(),
+    })
+}
+
+/// The label's carried stream, ready to encode (the update writers
+/// carry the reference stream verbatim — the captured flip and delete
+/// move none of it).
+fn carried_refs(refs: &[(u64, u8)]) -> Vec<Ref> {
+    refs.iter()
+        .map(|r| if r.1 == 5 { hard_pointer(r.0) } else { soft_pointer(r.0) })
+        .collect()
+}
+
+/// Flips an existing catchment flow path label (`label`) — the
+/// application's flip of such a label (`flipped` true; clearing a flip
+/// is not a captured application form and is refused). The captured
+/// application form (the fpud20 capture, Civil 3D 2027, the guarded
+/// userclicks8 stages `P2_fpud20_2.dwg` → `P3_fpud20_3.dwg`, the flip
+/// of the label the earlier stages dragged and restyled; the cap19 stage
+/// reads, `parity_lanes/cap19/out/CMP19.txt` sections P2 and P3) stores
+/// the flip as the label's own override block's new first property —
+/// `{id 6, set C0 0C, byte 1}` prepended before the block's carried
+/// property — and the block's RC grows by the grammar's RC 8 × property
+/// count (8 → 16 over the dragged block). The reference stream, the
+/// texts, the settings, the node and the class run carry bit for bit;
+/// the application walks `Flipped = true` from the property's presence,
+/// no flag bit is written.
+///
+/// A flip of a flow path label that carries no override block is not a
+/// captured application stage (the capture's flip is the flip of the
+/// dragged label; the stages accumulate, so no stage shows the flip of
+/// an untouched flow path label) — refused by name, nothing written.
+/// So are, each by name: a second flip (the record already carries the
+/// flip property), an override block that is not the grammar's RC-8
+/// one-property form, `flipped = false`, a `label` that is not a civil
+/// record, a record of another class, a record that is not one the
+/// record reader reads or does not re-encode bit for bit, and a record
+/// that stores not exactly the class's one label.
+///
+/// The record is qualified first (all-or-nothing; nothing is written
+/// before the qualification).
+pub fn flip_flow_path_label(doc: &mut CadDocument, label: Handle, flipped: bool) -> Result<(), DxfError> {
+    if !flipped {
+        return Err(invalid(
+            "clearing the flip is not a captured application form (the captured flip is false to true)",
+        ));
+    }
+    let q = qualify(doc, label)?;
+    let label_ = &q.record.labels[0];
+    if label_.overrides.len() != 1 {
+        return Err(invalid(
+            "the label does not carry exactly one override — the captured flip form is the flip of the dragged label's one block (the fpud20 capture's P2 → P3)",
+        ));
+    }
+    if label_.overrides[0].blocks.len() != 1 {
+        return Err(invalid(
+            "the label's override does not carry exactly one block — not a captured flip form",
+        ));
+    }
+    let block = &label_.overrides[0].blocks[0];
+    if block.rc != 8 || block.properties.len() != 1 {
+        return Err(invalid(
+            "the label's override block is not the grammar's RC-8 one-property form — not a captured flip form",
+        ));
+    }
+    if block.properties.iter().any(|p| p.id == 6) {
+        return Err(invalid(
+            "the label already carries the flip property — the application's second flip is not a captured form",
+        ));
+    }
+    let mut record = q.record;
+    let block = &mut record.labels[0].overrides[0].blocks[0];
+    block.properties.insert(0, LabelProperty { id: 6, set: 0x0CC0, value: LabelValue::Byte(1) });
+    block.rc = (block.properties.len() as u8) * 8;
+    put_entity(doc, &q.dxf, q.common, |w| crate::classes::civil::labels::write_record(w, &record), Body {
+        refs: carried_refs(&q.refs),
+        strings: q.strings,
+    })?;
+    Ok(())
 }
 
 #[cfg(test)]

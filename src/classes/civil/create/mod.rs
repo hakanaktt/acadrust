@@ -125,7 +125,7 @@ pub use assembly::{
 };
 pub use catchment::set_catchment_name;
 pub use catchment_label::{add_catchment_area_label, NewCatchmentAreaLabel};
-pub use flowpath_label::{add_flow_path_label, NewFlowPathLabel};
+pub use flowpath_label::{add_flow_path_label, flip_flow_path_label, NewFlowPathLabel};
 pub use catchment_label_edit::{
     drag_catchment_area_label, flip_catchment_area_label, remove_catchment_area_label,
     set_catchment_area_label_text_override,
