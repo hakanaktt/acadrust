@@ -109,13 +109,14 @@ pub use dwg_version::DwgVersion;
 pub use dwg_writer::{DwgWriteDiagnostic, DwgWriter};
 pub use mesh_budget::MeshFaceBudget;
 
-pub(crate) fn sab_fingerprint<'a>(
-    entries: impl IntoIterator<Item = (crate::Handle, &'a [u8])>,
+pub(crate) fn sab_fingerprint<B: AsRef<[u8]>>(
+    entries: impl IntoIterator<Item = (crate::Handle, B)>,
 ) -> Vec<(u64, usize, u64)> {
     use std::hash::{Hash, Hasher};
 
     let mut fingerprint = Vec::new();
     for (handle, bytes) in entries {
+        let bytes = bytes.as_ref();
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         bytes.hash(&mut hasher);
         fingerprint.push((handle.value(), bytes.len(), hasher.finish()));
