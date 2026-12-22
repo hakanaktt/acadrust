@@ -230,7 +230,7 @@ pub use groups::{
 };
 pub use intersection::{
     add_intersection, add_intersection_with, add_intersection_with_curb_return_profiles,
-    add_intersection_with_curb_returns, CurbReturnProfiles, IntersectionOffsets,
+    add_intersection_with_curb_returns, remove_intersection, CurbReturnProfiles, IntersectionOffsets,
     CURB_RETURN_MARGIN,
 };
 pub use label_style::{
@@ -239,8 +239,8 @@ pub use label_style::{
 };
 pub use mass_haul::{
     add_mass_haul_line, balance_display_curve, curve_interpolation, free_haul_shifted,
-    mass_haul_balance_points, min_line_crossing, set_mass_haul_balance_points, zero_crossing,
-    INTERNAL_VOLUME_STEP,
+    mass_haul_balance_points, min_line_crossing, remove_mass_haul_line, remove_mass_haul_view,
+    set_mass_haul_balance_points, zero_crossing, INTERNAL_VOLUME_STEP,
 };
 pub use merge::{add_tin_surface_merged, MergeKeep};
 pub use network::set_structure_part_size;
@@ -300,7 +300,7 @@ pub use sample_line_labels::{
 };
 pub use sample_lines::{
     add_sample_line, add_sample_line_group, add_sample_line_through, add_sections,
-    set_sample_line_stations, SampleLineUpdate,
+    remove_section, remove_section_corridor, set_sample_line_stations, SampleLineUpdate,
 };
 pub use section_view::{add_section_view, add_section_view_group};
 pub use section_view_labels::{add_offset_elevation_label, add_section_view_depth_label};
