@@ -230,7 +230,7 @@ pub use groups::{
 };
 pub use intersection::{
     add_intersection, add_intersection_with, add_intersection_with_curb_return_profiles,
-    add_intersection_with_curb_returns, CurbReturnProfiles, IntersectionOffsets,
+    add_intersection_with_curb_returns, remove_intersection, CurbReturnProfiles, IntersectionOffsets,
     CURB_RETURN_MARGIN,
 };
 pub use label_style::{
