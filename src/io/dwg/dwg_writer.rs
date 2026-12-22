@@ -2283,7 +2283,8 @@ fn write_ac18<W: Write + Seek>(
         section_names::FILE_DEP_LIST,
         &file_dep_data,
         false,
-        SMALL_PAGE,
+        // One page, as AutoCAD and AppInfo above (#1629).
+        file_dep_data.len().max(1).next_multiple_of(SMALL_PAGE),
     )?;
 
     // ── Section: RevHistory ──
