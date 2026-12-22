@@ -39,12 +39,14 @@ fn an_encoded_record_is_the_one_in_the_file() {
     assert_eq!(encoded[&point].handle_bits, data.dwg_handle_bits);
     assert!(encoded.contains_key(&line));
 
-    let mut objects = 0;
-    for (handle, object) in &file.objects {
-        if let ObjectType::Arch(object) = object {
-            assert_eq!(Some(&encoded[handle].data), object.raw_dwg_data.as_ref());
-            objects += 1;
-        }
+    let objects: Vec<_> = (file.objects.iter())
+        .filter_map(|(handle, object)| match object {
+            ObjectType::Arch(object) => Some((handle, object)),
+            _ => None,
+        })
+        .collect();
+    assert!(!objects.is_empty());
+    for (handle, object) in objects {
+        assert_eq!(Some(&encoded[handle].data), object.raw_dwg_data.as_ref());
     }
-    assert!(objects > 0);
 }
