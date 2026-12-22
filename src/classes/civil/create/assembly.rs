@@ -1520,6 +1520,122 @@ pub fn remove_subassembly(doc: &mut CadDocument, subassembly: Handle) -> Result<
     Ok(())
 }
 
+/// Qualifies the assembly for the removal: a present arch entity of the
+/// assembly's class whose whole record (references included) re-encodes
+/// bit for bit — the erase writers' all-or-nothing bound.
+fn qualify_assembly_removal(doc: &CadDocument, handle: Handle) -> Result<(), DxfError> {
+    let Some(EntityType::Extended(x)) = doc.get_entity(handle) else {
+        return Err(invalid("the assembly was not found"));
+    };
+    let ExtendedEntityData::Arch(a) = &x.data else {
+        return Err(invalid("the record is not an assembly"));
+    };
+    if a.dxf_name != "AECC_ASSEMBLY" {
+        return Err(invalid("the record is not an assembly"));
+    }
+    let mut writer = DwgObjectWriter::new(doc)?;
+    let (raw0, _) = writer.encode_architecture_entity_with_references(&x.common, a, |_| {})?;
+    if !same_record_bits(&raw0, a.raw_dwg_data.as_deref().unwrap_or(&Vec::new())) {
+        return Err(invalid("the assembly does not re-encode bit for bit"));
+    }
+    Ok(())
+}
+
+/// Removes the assembly `assembly` the way the application's own
+/// deletion does — the entdel capture's d11assembly pair
+/// (`ENTDEL_d11assembly_1.dwg` → `ENTDEL_d11assembly_2.dwg`, the
+/// "Through Road" assembly at handle `164D`): the assembly's record
+/// goes AND its members go with it — the application removes the whole
+/// family (the capture's census: `AeccDbAssembly` 2→1 and
+/// `AeccDbSubassembly` 32→22, the ten members `1BA0`–`1BA9`; the object
+/// census moves nothing; no record is added). The members are derived
+/// from the assembly's own node pairs — the reference stream is the
+/// head of three (soft zero, owner, style), the node pairs
+/// ((subassembly, the slot it hangs from or zero)) and one tail (the
+/// code set), the pairs' first slots are the members — every member is
+/// qualified before anything is removed. Nothing on the entity side is
+/// repaired: the family's only other namer, the corridor `14DB` built
+/// over the assembly, is gutted by the application (1 233 858 → 985
+/// bytes — its baselines and regions were built from the members), a
+/// form the crate does not derive and pins in the proof test; a naming
+/// entity of any other class is refused.
+///
+/// The application's save also carries three differences the writer
+/// cannot derive, each named and pinned in the proof test: the
+/// corridor's gut above; the root settings node `B8` drops the family
+/// from its object-side reference stream (9970 → 9730 bytes) — a
+/// repair the crate's writer cannot make yet; and the catalog def node
+/// `1138` carries a same-length save-time stamp zone the application
+/// re-stamps on every save. The rebuilt file carries them as the
+/// before-file does.
+///
+/// Refused, by name: an `assembly` that is not a civil record; a
+/// record of another class; the assembly or a member that does not
+/// re-encode bit for bit; a member that is not a subassembly; an
+/// assembly whose reference stream is not the head of three, node
+/// pairs and one tail; a naming entity of any class but a corridor; a
+/// family record missing at the removal.
+pub fn remove_assembly(doc: &mut CadDocument, assembly: Handle) -> Result<(), DxfError> {
+    let erased = assembly.value();
+    qualify_assembly_removal(doc, assembly)?;
+    // The members, from the assembly's own node pairs (validated before
+    // anything is read off them).
+    let data = match doc.get_entity(assembly) {
+        Some(EntityType::Extended(x)) => match &x.data {
+            ExtendedEntityData::Arch(a) => a.clone(),
+            _ => return Err(invalid("the record is not an assembly")),
+        },
+        _ => return Err(invalid("the assembly was not found")),
+    };
+    let refs = data.typed_handles();
+    if refs.len() < 6 || (refs.len() - 4) % 2 != 0 {
+        return Err(invalid(
+            "the assembly's reference stream is not the head of three, node pairs and one tail",
+        ));
+    }
+    let tail = refs.len() - 1;
+    let mut members: Vec<u64> = Vec::new();
+    let mut i = 3;
+    while i + 1 < tail {
+        let member = refs[i].0;
+        if member != 0 && !members.contains(&member) {
+            members.push(member);
+        }
+        i += 2;
+    }
+    // Every member qualifies before anything is removed, the family's
+    // all-or-nothing bound.
+    for member in &members {
+        qualify_subassembly_removal(doc, Handle::new(*member))?;
+    }
+    // The naming entities: a naming entity of any class but a corridor
+    // is refused (no such repair is captured); a corridor is left as it
+    // stands — the application guts it, a form the crate does not
+    // derive (pinned in the proof test).
+    let mut family = members.clone();
+    family.push(erased);
+    for e in doc.entities() {
+        let EntityType::Extended(x) = e else { continue };
+        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        if family.contains(&x.common.handle.value()) {
+            continue;
+        }
+        if a.typed_handles().iter().any(|(h, _)| family.contains(h)) && a.dxf_name != "AECC_CORRIDOR" {
+            return Err(invalid(
+                "a record of another class names the assembly or a member back",
+            ));
+        }
+    }
+    // The removals (nothing above wrote or removed anything: every
+    // record was qualified first).
+    for h in family {
+        if doc.remove_entity(Handle::new(h)).is_none() {
+            return Err(invalid("a record of the assembly's family was not found"));
+        }
+    }
+    Ok(())
+}
+
 
 #[cfg(test)]
 mod tests {

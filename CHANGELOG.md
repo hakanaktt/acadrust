@@ -2,6 +2,8 @@
 
 ### Unreleased
 
+- **Civil assemblies: the assembly's delete written** - `remove_assembly(doc, assembly)` removes an `AECC_ASSEMBLY` the way the application's own deletion does (the entdel capture's d11assembly pair): the record and the members its node pairs name go together — every member qualified first, the family's all-or-nothing bound — and nothing on the entity side is repaired (the corridor built over the assembly is gutted by the application, a form the crate does not derive and the proof pins; a naming entity of any other class is refused by name).
+
 - **Civil corridors: the corridor's delete written** - `remove_corridor(doc, corridor)` removes an `AECC_CORRIDOR` the way the application's own deletion does (the entdel capture's d11corridor pair): the record goes and nothing else is removed or repaired on the entity side — the baselines and regions are not separate records, they live inside the corridor's own. A record of another class or one that does not re-encode bit for bit: refused by name.
 
 - **Civil assemblies: the subassembly's delete written** - `remove_subassembly(doc, subassembly)` removes an `AECC_SUBASSEMBLY` the way the application's own deletion does (the entdel capture's d11subassembly pair): the record goes and nothing else is removed; a naming assembly's node pairs are repaired in the application's own form (the pair that hangs the removed subassembly is dropped, the pairs that hung from it keep their slots with the handle zeroed) and a naming corridor keeps every slot that named it with its handle zeroed. A naming record of any other class, a record that does not re-encode bit for bit, or a naming assembly whose reference stream is not the node-pair form: refused by name.
