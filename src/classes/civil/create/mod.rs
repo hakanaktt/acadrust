@@ -216,7 +216,8 @@ pub use grading::{
     STANDARD_CRITERIA_SET,
 };
 pub use grading_edit::{
-    remove_grading, rename_grading_criteria_set, set_grading_criteria, set_grading_group_settings, GradingCriteriaUpdate,
+    grading_tools_criteria, remove_grading, rename_grading_criteria_set, set_grading_criteria, set_grading_group_settings,
+    set_grading_tools_criteria, GradingCriteriaUpdate,
 };
 pub use grading_entity::{add_grading_minimal, add_grading_pool_head, GradingSkeleton};
 pub use grid::{
