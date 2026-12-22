@@ -177,11 +177,11 @@ pub fn add_grading_to_distance(doc: &mut CadDocument, g: &GradeToDistance) -> Re
     let skeleton = GradingSkeleton {
         head_bits: face_skeleton().head_bits,
         k: 1,
-        section_counters: vec![i16::try_from(new.face).map_err(|_| invalid("the graph face id does not fit a short"))?],
+        section_counters: vec![i16::try_from(new.face).ok().ok_or_else(|| invalid("the graph face id does not fit a short"))?],
         second_point: None,
         // The run: the footprint's edge and the group element (the second
         // stage tells the edge from the face element).
-        run: [1, i16::try_from(edge).map_err(|_| invalid("the footprint edge does not fit a short"))?, i16::try_from(new.group_element).map_err(|_| invalid("the element id does not fit a short"))?],
+        run: [1, i16::try_from(edge).ok().ok_or_else(|| invalid("the footprint edge does not fit a short"))?, i16::try_from(new.group_element).ok().ok_or_else(|| invalid("the element id does not fit a short"))?],
         texts: vec![String::new(), String::new(), "<[67326721(2449)]> : <[67112990(2449)]>".into()],
     };
     write_grading(doc, common(grading), parcel, label_style, &skeleton, new.anchor)?;
@@ -324,7 +324,7 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     let session = fp.flags & READ_EDGE == 0;
     let mut again = back.clone();
     let planned = again.grade(edge, g, session)?;
-    let _ = again.write(&planned, g);
+    let _: Vec<bool> = again.write(&planned, g);
     let prefix = {
         let mut o = Vec::new();
         head(&mut o, fe, 1, planned.word, [k0, k1, planned.daylight, edge, planned.start_edge, planned.end_edge, 1]);
@@ -417,6 +417,7 @@ fn write_copy(doc: &mut CadDocument, source: &crate::classes::arch::ArchObject, 
     // The copy's id: a derived id no criteria uses yet.
     let mut top = 0_i32;
     let mut names = 0_u64;
+    #[expect(clippy::iter_over_hash_type, reason = "the highest id and a count, whatever the order")]
     for o in doc.objects.values() {
         if let ObjectType::Arch(a) = o {
             if a.dxf_name == "AECC_GRADING_CRITERIA" {
@@ -502,7 +503,9 @@ fn add_group_member(doc: &mut CadDocument, group: Handle, grading: Handle) -> Re
     raw[12] = 0x48;
     raw.insert(13, count);
     raw.extend_from_slice(&[0x42, (value >> 8) as u8, value as u8]);
-    let Some(ObjectType::Arch(a)) = doc.objects.get_mut(&group) else { unreachable!() };
+    let Some(ObjectType::Arch(a)) = doc.objects.get_mut(&group) else {
+        return Err(invalid("the group is not in the drawing"));
+    };
     a.raw_dwg_data = Some(raw);
     a.raw_dwg_handle_bits += 24;
     let back = object(doc, group).map(|a| a.typed_handles()).unwrap_or_default();
