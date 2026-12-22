@@ -375,7 +375,7 @@ impl DwgObjectWriter<'_> {
     }
 
     /// Write a single non-graphical object record.
-    pub(super) fn write_object(&mut self, obj: &ObjectType) {
+    pub(crate) fn write_object(&mut self, obj: &ObjectType) {
         if self.lacks_object_class(obj) || self.document.is_unwritten_object(obj) {
             return;
         }

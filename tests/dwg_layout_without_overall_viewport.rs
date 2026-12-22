@@ -39,16 +39,15 @@ fn an_authored_viewport_alone_is_not_written_as_the_overall_one() {
     for viewport in viewports(&doc, block) {
         doc.remove_entity(viewport.common.handle);
     }
-    for object in doc.objects.values_mut() {
-        if let ObjectType::Layout(layout) = object {
-            if layout.name == "Sheet" {
-                layout.viewports.clear();
-                layout.viewport = Handle::NULL;
-                layout.min_limits = (0.0, 0.0);
-                layout.max_limits = (420.0, 297.0);
-            }
-        }
-    }
+    let sheet = doc.objects.values_mut().find_map(|object| match object {
+        ObjectType::Layout(layout) if layout.name == "Sheet" => Some(layout),
+        _ => None,
+    });
+    let layout = sheet.expect("the Sheet layout");
+    layout.viewports.clear();
+    layout.viewport = Handle::NULL;
+    layout.min_limits = (0.0, 0.0);
+    layout.max_limits = (420.0, 297.0);
     let mut authored = Viewport::new();
     authored.id = 3;
     authored.center = Vector3::new(100.0, 100.0, 0.0);
