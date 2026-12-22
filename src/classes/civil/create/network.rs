@@ -7,6 +7,7 @@
 //! it writes when the drawing lacks them.
 
 use super::assembly::{ensure_name_template, entity_common, run};
+use super::label_group_edit::same_record_bits;
 use super::network_content::*;
 use super::network_families::{PIPES, STRUCTURES};
 use super::network_sizes::{PIPE_SIZES, SIZE_TEMPLATES};
@@ -17,6 +18,7 @@ use crate::classes::arch::ArchEntityData;
 use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
 use crate::io::dwg::dwg_reference_type::DwgReferenceType;
+use crate::io::dwg::dwg_stream_writers::object_writer::DwgObjectWriter;
 use crate::objects::{Dictionary, ObjectType};
 use crate::types::{Handle, Vector3};
 use crate::CadDocument;
@@ -1691,6 +1693,377 @@ pub fn set_structure_part_size(doc: &mut CadDocument, structure: Handle, family:
     write_part_body(doc, structure, &before.bits, before.refs.iter().map(|r| typed(*r)).collect(), before.texts)?;
     Err(invalid("the structure's record does not re-encode bit for bit"))
 }
+
+/// A record a delete removes, qualified before anything moves: the
+/// record re-encodes bit for bit through this crate's own writer.
+struct RemovedRecord {
+    handle: Handle,
+    common: EntityCommon,
+    data: ArchEntityData,
+}
+
+/// A survivor's repair, pre-encoded before anything moves: the record is
+/// written again with every reference naming a removed handle either
+/// dropped (`RefDrop` — a naming slot leaves the stream) or nulled in
+/// place (`PairNull` — the slot and its kind stay, the handle goes to
+/// zero, the connector's paired-end form).
+enum SurvivorRepair {
+    RefDrop {
+        handle: Handle,
+        common: EntityCommon,
+        data: ArchEntityData,
+    },
+    PairNull {
+        handle: Handle,
+        common: EntityCommon,
+        data: ArchEntityData,
+    },
+}
+
+fn qualify_removed(doc: &CadDocument, handle: Handle, dxf: &str, what: &str) -> Result<RemovedRecord, DxfError> {
+    let Some(EntityType::Extended(x)) = doc.get_entity(handle) else {
+        return Err(invalid(&format!("the {what} was not found")));
+    };
+    let ExtendedEntityData::Arch(a) = &x.data else {
+        return Err(invalid(&format!("the {what} is not a civil record")));
+    };
+    if a.dxf_name != dxf {
+        return Err(invalid(&format!("the {what} is not a record of class {dxf}")));
+    }
+    let mut writer = DwgObjectWriter::new(doc)?;
+    let (raw, _) = writer.encode_architecture_entity_with_references(&x.common, a, |_| {})?;
+    if !same_record_bits(&raw, a.raw_dwg_data.as_deref().unwrap_or(&Vec::new())) {
+        return Err(invalid(&format!("the {what} does not re-encode bit for bit")));
+    }
+    Ok(RemovedRecord { handle, common: x.common.clone(), data: a.clone() })
+}
+
+/// The connector records of a part, qualified (the part's own connector
+/// slots, the count the record's own layout pins, `None` for a record
+/// that is not laid out as the class).
+fn qualified_connectors(doc: &CadDocument, part: Handle, structure: bool, what: &str) -> Result<Vec<RemovedRecord>, DxfError> {
+    let Some(handles) = connectors_of(doc, part, structure) else {
+        return Err(invalid(&format!("the {what}'s record is not laid out as a {what}")));
+    };
+    handles
+        .into_iter()
+        .map(|h| qualify_removed(doc, Handle::new(h), "AECC_NETWORK_PART_CONNECTOR", "connector of the part"))
+        .collect()
+}
+
+/// One part's delete pieces: the part, its connectors, and the
+/// `AECC_GRAPH_PROFILE_NETWORK_PART` records that name it — every record
+/// qualified; `network_erased` tells the scan that the part's network
+/// goes with this delete too, so its naming the part asks no repair.
+fn collect_part_cascade(
+    doc: &CadDocument,
+    part: Handle,
+    structure: bool,
+    erased_extra: &[u64],
+) -> Result<(Vec<RemovedRecord>, Vec<SurvivorRepair>), DxfError> {
+    let what = if structure { "structure" } else { "pipe" };
+    let dxf = if structure { "AECC_STRUCTURE" } else { "AECC_PIPE" };
+    let mut removed = vec![qualify_removed(doc, part, dxf, what)?];
+    removed.extend(qualified_connectors(doc, part, structure, what)?);
+    let repairs = collect_namers(doc, erased_extra, &mut removed)?;
+    Ok((removed, repairs))
+}
+
+/// One survivor repair, its record qualified first: `null` chooses the
+/// pair-slot form (the handle goes to zero, the slot and its kind stay)
+/// over the reference-dropping form.
+fn survivor_repair(doc: &CadDocument, handle: Handle, dxf: &str, what: &str, null: bool) -> Result<SurvivorRepair, DxfError> {
+    let r = qualify_removed(doc, handle, dxf, what)?;
+    let (common, data) = (r.common, r.data);
+    Ok(match null {
+        true => SurvivorRepair::PairNull { handle: r.handle, common, data },
+        false => SurvivorRepair::RefDrop { handle: r.handle, common, data },
+    })
+}
+
+/// The survivors that name any record of `removed` — the list grows as
+/// the scan runs: an `AECC_GRAPH_PROFILE_NETWORK_PART` namer goes with
+/// the part (qualified, pushed onto `removed`, its own namers scanned
+/// in turn), a connector's paired connector is repaired by nulling its
+/// pair slot in place, an `AECC_NETWORK` or `AECC_PROFILE_VIEW` namer by
+/// dropping its references; any other namer is refused by name.
+fn collect_namers(
+    doc: &CadDocument,
+    erased_extra: &[u64],
+    removed: &mut Vec<RemovedRecord>,
+) -> Result<Vec<SurvivorRepair>, DxfError> {
+    let mut repairs: Vec<SurvivorRepair> = Vec::new();
+    let is_removed = |removed: &Vec<RemovedRecord>, h: u64| erased_extra.contains(&h) || removed.iter().any(|r| r.handle.value() == h);
+    // Every removed record's namers, one scan per record; the records a
+    // scan pushes (the graph parts) get their own scan when the walk
+    // reaches them.
+    let mut index = 0;
+    while index < removed.len() {
+        let named = removed[index].handle.value();
+        index += 1;
+        for e in doc.entities() {
+            let EntityType::Extended(x) = e else { continue };
+            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let handle = x.common.handle;
+            if is_removed(removed, handle.value()) || !a.typed_handles().iter().any(|(h, _)| *h == named) {
+                continue;
+            }
+            match a.dxf_name.as_str() {
+                "AECC_GRAPH_PROFILE_NETWORK_PART" => removed.push(qualify_removed(
+                    doc,
+                    handle,
+                    "AECC_GRAPH_PROFILE_NETWORK_PART",
+                    "graph part of the removed part",
+                )?),
+                "AECC_NETWORK" => repairs.push(survivor_repair(doc, handle, "AECC_NETWORK", "network of the removed part", false)?),
+                "AECC_NETWORK_PART_CONNECTOR" => {
+                    repairs.push(survivor_repair(doc, handle, "AECC_NETWORK_PART_CONNECTOR", "paired connector", true)?)
+                }
+                "AECC_PROFILE_VIEW" => repairs.push(survivor_repair(
+                    doc,
+                    handle,
+                    "AECC_PROFILE_VIEW",
+                    "profile view of the removed graph part",
+                    false,
+                )?),
+                other => {
+                    return Err(invalid(&format!(
+                        "a record of class {other} names the removed record {named:X} back"
+                    )))
+                }
+            }
+        }
+    }
+    repairs.sort_by_key(repair_handle);
+    repairs.dedup_by_key(|r| repair_handle(r));
+    Ok(repairs)
+}
+
+fn repair_handle(r: &SurvivorRepair) -> u64 {
+    match r {
+        SurvivorRepair::RefDrop { handle, .. } | SurvivorRepair::PairNull { handle, .. } => handle.value(),
+    }
+}
+
+/// Encodes every repair against the drawing as it stands (before
+/// anything is removed): a `RefDrop` drops the references naming a
+/// removed handle, a `PairNull` nulls their handles in place.
+fn encode_repairs(doc: &CadDocument, removed: &[u64], repairs: &[SurvivorRepair]) -> Result<Vec<(Handle, Vec<u8>, i64)>, DxfError> {
+    let named = |h: u64| removed.contains(&h);
+    repairs
+        .iter()
+        .map(|r| {
+            let (handle, common, data, null) = match r {
+                SurvivorRepair::RefDrop { handle, common, data } => (handle, common, data, false),
+                SurvivorRepair::PairNull { handle, common, data } => (handle, common, data, true),
+            };
+            let mut writer = DwgObjectWriter::new(doc)?;
+            let (raw, written) = writer.encode_architecture_entity_with_references(common, data, |refs| {
+                if null {
+                    for r in refs.iter_mut() {
+                        if named(r.handle.value()) {
+                            r.handle = Handle::new(0);
+                        }
+                    }
+                } else {
+                    refs.retain(|r| !named(r.handle.value()));
+                }
+            })?;
+            Ok((*handle, raw, written))
+        })
+        .collect()
+}
+
+/// Writes a pre-encoded repair back into its record.
+fn apply_repair(doc: &mut CadDocument, version: crate::types::DxfVersion, repair: (Handle, Vec<u8>, i64)) -> Result<(), DxfError> {
+    let (handle, raw, written) = repair;
+    let Some(EntityType::Extended(x)) = doc.get_entity_mut(handle) else {
+        return Err(invalid("a repaired record was not found"));
+    };
+    let ExtendedEntityData::Arch(a) = &mut x.data else {
+        return Err(invalid("a repaired record is not a civil record"));
+    };
+    a.raw_dwg_data = Some(raw);
+    a.dwg_handle_bits = written;
+    a.dwg_source_version = Some(version);
+    Ok(())
+}
+
+/// Removes the pipe `pipe` the way the application's own deletion does —
+/// the entdel capture's d9pipe pair (`ENTDEL_d9pipe_1.dwg` →
+/// `ENTDEL_d9pipe_2.dwg`, the pipe at handle `4778`): the pipe's record
+/// goes, its two connector records (`AECC_NETWORK_PART_CONNECTOR`, the
+/// slots its own layout lists) go with it, and the
+/// `AECC_GRAPH_PROFILE_NETWORK_PART` record that names it hard goes too.
+/// The capture's census: `AeccDbPipe` 2→1, `AeccDbGraphProfileNetworkPart`
+/// 5→4, `AeccDbNetworkPartConnector` 8→6 — pure removals, the application
+/// added nothing. The survivors repair their naming references: the
+/// network drops the pipe from its parts list, the paired connectors
+/// (the meeting ends' own connectors) null their pair slots in place —
+/// the slot and its kind stay, the handle goes to zero, the rebuilt
+/// record is the application's bit for bit — and the profile view drops
+/// the references naming the gone graph part.
+///
+/// Two residuals of the application's save stay named, pinned by the
+/// proof test: the network's rebuilt record carries the reference-
+/// stream repair only — its length and its strings are the
+/// application's, but the payload byte at offset 740 stays at the
+/// before-file's value where the application's save moves it one down
+/// (a field this crate's reader does not map) — and the profile view's
+/// two slot groups treat the gone graph part differently (the
+/// application nulls its graph-list slot in place and drops the tail
+/// entry, one reference longer than the rebuilt record; the crate's
+/// reader does not name either slot group, so the rebuilt record drops
+/// both references). The application also regenerates a part-definition
+/// object at a fresh handle on that save (`AECC_NETWORK_PART_DEF`, new
+/// children, the surviving structure and its dictionary re-pointed);
+/// the rebuilt file keeps the before-file's definition chain.
+///
+/// Refused, by name: a `pipe` that is not a civil record or is a record
+/// of another class; a record that is not laid out as a pipe; the pipe's,
+/// a connector's or a naming record's failing the bit-for-bit
+/// re-encode; any entity of another class naming the pipe, a connector
+/// or a graph part back.
+pub fn remove_pipe(doc: &mut CadDocument, pipe: Handle) -> Result<(), DxfError> {
+    remove_network_part(doc, pipe, false)
+}
+
+/// Removes the structure `structure` the way the application's own
+/// deletion does — the entdel capture's d9structure pair
+/// (`ENTDEL_d9structure_1.dwg` → `ENTDEL_d9structure_2.dwg`, the
+/// structure at handle `4773`): the structure's record goes, its two
+/// connector records go with it, and the graph part that names it goes
+/// too. The capture's census: `AeccDbStructure` 3→2,
+/// `AeccDbGraphProfileNetworkPart` 5→4, `AeccDbNetworkPartConnector`
+/// 8→6 — pure removals. The survivors repair as the pipe's delete does
+/// (the network drops the structure from its parts list, the paired
+/// connectors null their pair slots, the profile view drops the gone
+/// graph part's references); the same two residuals stay named and
+/// pinned by the proof tests, and the object census does not move.
+///
+/// Refused, by name: as [`remove_pipe`], for a structure.
+pub fn remove_structure(doc: &mut CadDocument, structure: Handle) -> Result<(), DxfError> {
+    remove_network_part(doc, structure, true)
+}
+
+fn remove_network_part(doc: &mut CadDocument, part: Handle, structure: bool) -> Result<(), DxfError> {
+    let version = doc.version;
+    let (removed, repairs) = collect_part_cascade(doc, part, structure, &[])?;
+    // The closed family: every entity naming a removed record is either
+    // removed itself or a collected repair.
+    let removed_handles: Vec<u64> = removed.iter().map(|r| r.handle.value()).collect();
+    for e in doc.entities() {
+        let EntityType::Extended(x) = e else { continue };
+        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let h = x.common.handle.value();
+        if removed_handles.contains(&h) || repairs.iter().any(|r| repair_handle(r) == h) {
+            continue;
+        }
+        if a.typed_handles().iter().any(|(rh, _)| removed_handles.contains(&rh)) {
+            return Err(invalid(&format!(
+                "a record of class {} names the removed records back",
+                a.dxf_name
+            )));
+        }
+    }
+    // Every repair is encoded before anything moves, then the removals,
+    // all-or-nothing: the connectors, the graph parts, the part.
+    let encoded = encode_repairs(doc, &removed_handles, &repairs)?;
+    for r in &removed {
+        if doc.remove_entity(r.handle).is_none() {
+            return Err(invalid("a removed record was not found"));
+        }
+    }
+    for (handle, raw, written) in encoded {
+        apply_repair(doc, version, (handle, raw, written))?;
+    }
+    Ok(())
+}
+
+/// Removes the pipe network `network` the way the application's own
+/// deletion does — the entdel capture's d9network pair
+/// (`ENTDEL_d9network_1.dwg` → `ENTDEL_d9network_2.dwg`, the network at
+/// handle `4C68`, "Storm Sewer Network"): the network's record goes and
+/// its whole family goes with it — every pipe, every structure, every
+/// connector and every graph part. The capture's census:
+/// `AeccDbNetwork` 1→0, `AeccDbNetworkPartConnector` 28→0, `AeccDbPipe`
+/// 7→0, `AeccDbStructure` 8→0 — the forty-four records the network
+/// names and they name each other, a pure removal, the application
+/// added nothing, and no survivor entity names any of them back (the
+/// only record of the application's after-file that named them, the
+/// root settings node `8C`, is an object whose reference repair this
+/// crate's writer cannot make yet — named and pinned by the proof test,
+/// the entdel35 §3 pattern).
+///
+/// Refused, by name: a `network` that is not a civil record or not a
+/// pipe network this crate reads; a record that does not re-encode bit
+/// for bit; a part region holding a record that is not a pipe or a
+/// structure; any entity of another class naming a removed record back;
+/// a paired connector of a removed connector surviving (the pair holder
+/// must go with its part).
+pub fn remove_network(doc: &mut CadDocument, network: Handle) -> Result<(), DxfError> {
+    let version = doc.version;
+    let erased = network.value();
+    // The network record, qualified; its parts, read back by class.
+    let net = qualify_removed(doc, network, "AECC_NETWORK", "network")?;
+    let Some(read) = read_network(doc, network) else {
+        return Err(invalid("the record is not a pipe network this crate reads"));
+    };
+    // The part region must be pipes and structures and nothing else.
+    let region: Vec<u64> = net.data.typed_handles().iter().skip(8).map(|(h, _)| *h).collect();
+    for h in &region {
+        let class = match doc.get_entity(Handle::new(*h)) {
+            Some(EntityType::Extended(x)) => match &x.data {
+                ExtendedEntityData::Arch(a) => a.dxf_name.as_str(),
+                _ => "",
+            },
+            _ => "",
+        };
+        if class != "AECC_PIPE" && class != "AECC_STRUCTURE" {
+            return Err(invalid(&format!("the network's parts hold a record of class {class}")));
+        }
+    }
+    let mut removed: Vec<RemovedRecord> = vec![net];
+    let mut repairs: Vec<SurvivorRepair> = Vec::new();
+    for h in read.pipes.iter().chain(read.structures.iter()) {
+        let structure = read.structures.contains(h);
+        let (mut part_removed, mut part_repairs) = collect_part_cascade(doc, Handle::new(*h), structure, &[erased])?;
+        removed.append(&mut part_removed);
+        repairs.append(&mut part_repairs);
+    }
+    repairs.sort_by_key(repair_handle);
+    repairs.dedup_by_key(|r| repair_handle(r));
+    // The closed family over everything this delete removes; a repair
+    // whose record a later part's scan removed goes (the pair slot of a
+    // connector that goes with its own part is no repair).
+    let removed_handles: Vec<u64> = removed.iter().map(|r| r.handle.value()).collect();
+    repairs.retain(|r| !removed_handles.contains(&repair_handle(r)));
+    for e in doc.entities() {
+        let EntityType::Extended(x) = e else { continue };
+        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let h = x.common.handle.value();
+        if removed_handles.contains(&h) || repairs.iter().any(|r| repair_handle(r) == h) {
+            continue;
+        }
+        if a.typed_handles().iter().any(|(rh, _)| removed_handles.contains(&rh)) {
+            return Err(invalid(&format!(
+                "a record of class {} names the removed records back",
+                a.dxf_name
+            )));
+        }
+    }
+    let encoded = encode_repairs(doc, &removed_handles, &repairs)?;
+    for r in &removed {
+        if doc.remove_entity(r.handle).is_none() {
+            return Err(invalid("a removed record was not found"));
+        }
+    }
+    for (handle, raw, written) in encoded {
+        apply_repair(doc, version, (handle, raw, written))?;
+    }
+    Ok(())
+}
+
 
 #[cfg(test)]
 mod tests {

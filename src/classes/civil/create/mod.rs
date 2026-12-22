@@ -247,8 +247,9 @@ pub use network::set_structure_part_size;
 pub use network::{
     add_pipe, add_pipe_network, add_pipe_of_family, add_pipe_of_size, add_structure,
     add_structure_of_family, connect_pipe, network_part_families, network_pipe_sizes,
-    set_network_part_name, set_pipe_part_size, set_pipe_slope, set_pipe_values,
-    set_structure_values, PipeSlope, PipeValuesUpdate, StructureValuesUpdate,
+    remove_network, remove_pipe, remove_structure, set_network_part_name, set_pipe_part_size,
+    set_pipe_slope, set_pipe_values, set_structure_values, PipeSlope, PipeValuesUpdate,
+    StructureValuesUpdate,
 };
 pub use network_structure_sizes::{
     add_structure_of_size, network_structure_size_fields, StructureSizeChoice,
