@@ -292,7 +292,7 @@ pub use profile::{
 pub use profile_view::{
     add_profile_view, add_profile_view_style, add_profile_view_style_with,
     add_profile_view_with_bands, add_profile_view_with_range, add_profile_view_with_style,
-    set_profile_view_band, set_profile_view_name, set_profile_view_style,
+    remove_profile_view, set_profile_view_band, set_profile_view_name, set_profile_view_style,
     set_profile_view_style_vertical_exaggeration, ProfileViewBandUpdate,
 };
 pub use sample_line_labels::{
@@ -348,7 +348,7 @@ pub use tin::{
     add_tin_surface_copy, add_tin_surface_edit, add_tin_surface_from_triangles,
     add_tin_surface_hidden, add_tin_surface_point_file, add_tin_surface_with,
     add_tin_surface_with_crossing, add_tin_surface_with_hidden, add_tin_surface_with_properties,
-    command_surface_style, default_surface_style, object_layer, SurfaceProperties,
+    command_surface_style, default_surface_style, object_layer, remove_tin_surface, SurfaceProperties,
 };
 pub use user_properties::{
     add_point_choice_property, add_point_property, add_point_property_classification,
