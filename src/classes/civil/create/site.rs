@@ -21,6 +21,7 @@ use super::stormwater::graphic_image;
 use super::arrangement::{build, build_keeping, Arrangement, Input};
 use super::alignment::{default_style as alignment_style, elements, solve, write_alignment, PathPoint, VertexCurve, ARC_EDGE};
 use super::groups::bucket_insert;
+use super::intersection::qualify_civil_removal;
 use super::support::*;
 use super::default_styles::{ensure_site_styles, KEY_FEATURE_LINE_STYLES, KEY_PARCEL_STYLES};
 use super::tree::{ensure_alignment_tree, DEFAULT_STYLE_ID, KEY_STYLES};
@@ -3921,6 +3922,151 @@ fn add_lot_line_on(doc: &mut CadDocument, site: Handle, points: &[(Vector2, f64)
     }
     let elevations = vec![0.0; n];
     join_site(doc, site, path, &elevations, MemberKind::LotLine { closed }, meet, layer, member_record, opts, record)
+}
+
+/// Removes the parcel segment `segment` the way the application's own
+/// deletion does (the entdel capture's d22 pair, `ENTDEL_d22_1.dwg` →
+/// `ENTDEL_d22_2.dwg`, the deletion of the lot line `SL-2`, handle
+/// `3555`): the segment's record goes, and the two parcels of the faces
+/// its start vertex sits on go with it (the capture's three records:
+/// parcels 3→1, the site's own record `3553` staying). The walk is the
+/// reader's own: the segment's non-zero references name the container
+/// (an `AECC_FEATURE_STYLE` object); the members' slots sit at two refs
+/// each after the container's elevation points, the faces' parcel slots
+/// after them at two refs each, face id to slot in the container's
+/// order; the dying faces are the start vertex's two faces (the
+/// capture's `322` and the outside face `320` — the outside face's
+/// parcel is a real one and goes too). The container is one the crate
+/// has no reference-edit re-encode for, so the rebuilt drawing keeps
+/// its before bytes.
+///
+/// THREE named differences stay, each pinned by the proof test
+/// (`tests/rt_parcel_segment_delete_cap.rs`):
+/// 1. the application rewrites the container `3554` (2067 → 1844
+///    bytes: the segment's member slot and the two parcels' slots
+///    spliced out, their face ids dropped, the segment's edge id
+///    dropped, the neighbour edge's faces renumbered and `next_face`
+///    moved) — an AECC *object* repair the crate's object writer has
+///    no reference-edit re-encode for, so the rebuilt drawing keeps
+///    the before bytes and the container still names the deleted
+///    segment back;
+/// 2. the application's rewrite of the site's own record `3553` is one
+///    byte at 431 (the parsed record agrees) — an app-only body patch
+///    the writer does not make, so the rebuilt drawing keeps the
+///    before bytes;
+/// 3. the network part catalog def node `DFB`'s bytes change in place
+///    (57 bytes) without naming anything — another app-only rewrite,
+///    so the rebuilt drawing keeps the before bytes.
+///
+/// Refused, by name: a `segment` that is not a civil record; a record
+/// of another class; a non-zero reference naming an object that is not
+/// a parcel container, two containers, or no container; a segment the
+/// container does not list among its members; a container with vacant
+/// slots, without topology, whose face ids miss a dying face, whose
+/// dying face's slot is empty, or whose dying face's parcel is the
+/// site's own record (never a target); a parcel of another class; and
+/// a record (the segment's, a parcel's) that is not one this crate
+/// re-encodes bit for bit — nothing is removed or written until every
+/// record qualifies (all-or-nothing).
+pub fn remove_parcel_segment(doc: &mut CadDocument, segment: Handle) -> Result<(), DxfError> {
+    let erased = segment.value();
+    let refused = || invalid("the parcel segment is not one this crate removes");
+    qualify_civil_removal(doc, segment, "AECC_PARCEL_SEGMENT", "parcel segment")?;
+    let seed_refs = match doc.get_entity(segment) {
+        Some(EntityType::Extended(x)) => match &x.data {
+            ExtendedEntityData::Arch(a) => a.typed_handles(),
+            _ => return Err(refused()),
+        },
+        _ => return Err(refused()),
+    };
+    // The segment's non-zero references: the capture's segment names
+    // its container twice (hard pointers) and nothing else.
+    let mut container = 0u64;
+    for (r, _) in seed_refs.iter().filter(|(h, _)| *h != 0) {
+        let Some(o) = object(doc, Handle::new(*r)) else {
+            return Err(invalid(&format!("the parcel segment names the object {r:X} back and it is not a parcel container")));
+        };
+        if o.dxf_name != "AECC_FEATURE_STYLE" {
+            return Err(invalid(&format!("the parcel segment names the object {r:X} back and it is not a parcel container")));
+        }
+        if container == 0 {
+            container = *r;
+        } else if *r != container {
+            return Err(invalid("the parcel segment names two containers back"));
+        }
+    }
+    if container == 0 {
+        return Err(invalid("the parcel segment names no parcel container back"));
+    }
+    let o = object(doc, Handle::new(container)).ok_or_else(refused)?.clone();
+    let Some(t) = o.topology() else {
+        return Err(invalid("the parcel container has no topology"));
+    };
+    // Slots a removed member left (lone 2s) are not a container this
+    // walk reads.
+    if !t.vacant_slots.is_empty() {
+        return Err(invalid("the parcel container has vacant slots"));
+    }
+    let refs = o.typed_handles();
+    let elev = t.edges.iter().flatten().filter(|v| v.is_elevation_point()).count();
+    let Some(member_idx) = (0..t.edges.len()).position(|i| refs.get(elev + 2 * i).map(|r| r.0) == Some(erased)) else {
+        return Err(invalid(&format!("the parcel container does not list the segment {erased:X} among its members")));
+    };
+    // The faces the segment's start vertex sits on are the ones the
+    // deletion takes; the outside face among them when it borders the
+    // start (the capture's `320`, whose parcel is a real one).
+    let Some(start) = t.edges[member_idx].first() else {
+        return Err(invalid("the parcel segment has no start vertex"));
+    };
+    let mut dying: Vec<i32> = [start.faces.0, start.faces.1].iter().copied().filter(|f| *f != 0).collect();
+    dying.sort_unstable();
+    dying.dedup();
+    if dying.is_empty() {
+        return Err(invalid("the parcel segment's start vertex sits on no face"));
+    }
+    let first_face = elev + 2 * t.edges.len();
+    let mut parcels: Vec<u64> = Vec::new();
+    for f in &dying {
+        let Some(k) = t.face_ids.iter().position(|x| x == f) else {
+            return Err(invalid(&format!("the face {f} the segment's start vertex sits on is not one the container lists")));
+        };
+        let Some(h) = refs.get(first_face + 2 * k).map(|r| r.0) else {
+            return Err(invalid(&format!("the face {f}'s parcel slot is missing")));
+        };
+        let Some(EntityType::Extended(x)) = doc.get_entity(Handle::new(h)) else {
+            return Err(invalid(&format!("the face {f}'s parcel {h:X} was not found")));
+        };
+        let ExtendedEntityData::Arch(a) = &x.data else {
+            return Err(invalid(&format!("the face {f}'s parcel {h:X} is not a civil record")));
+        };
+        if a.dxf_name != "AECC_PARCEL" {
+            return Err(invalid(&format!("the face {f}'s parcel {h:X} is not a parcel")));
+        }
+        // The site's own record (the parcel without a site link, the
+        // capture's `3553` on face 1) is never a target.
+        if a.parcel_site().is_none() {
+            return Err(invalid(&format!("the face {f}'s parcel {h:X} is the site's own record and never a target")));
+        }
+        parcels.push(h);
+    }
+    parcels.sort_unstable();
+    parcels.dedup();
+    if parcels.len() != dying.len() {
+        return Err(invalid("two of the segment's faces share one parcel"));
+    }
+    // All-or-nothing: every record qualifies before anything moves.
+    for h in &parcels {
+        qualify_civil_removal(doc, Handle::new(*h), "AECC_PARCEL", "parcel")?;
+    }
+    if doc.remove_entity(segment).is_none() {
+        return Err(invalid("the parcel segment was not found"));
+    }
+    for h in &parcels {
+        if doc.remove_entity(Handle::new(*h)).is_none() {
+            return Err(invalid("a parcel of the segment's faces was not found"));
+        }
+    }
+    Ok(())
 }
 
 /// The standalone parcel-segment record (a decoded lot line) on `site`'s

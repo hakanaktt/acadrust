@@ -301,7 +301,8 @@ pub use sample_line_labels::{
 };
 pub use sample_lines::{
     add_sample_line, add_sample_line_group, add_sample_line_through, add_sections,
-    remove_section, remove_section_corridor, set_sample_line_stations, SampleLineUpdate,
+    remove_sample_line, remove_sample_line_group, remove_section, remove_section_corridor,
+    set_sample_line_stations, SampleLineUpdate,
 };
 pub use section_view::{add_section_view, add_section_view_group};
 pub use section_view_labels::{add_offset_elevation_label, add_section_view_depth_label};
@@ -314,7 +315,8 @@ pub use site::{
     auto_corridor_feature_line_vertices, auto_feature_line_vertices, dissolve_parcel_union,
     feature_line_closed, feature_line_vertices, lot_line_attachment, lot_line_pieces, parcel_at,
     parcel_info, parcel_name, parcel_properties, parcel_style_choices, parcel_style_info,
-    remove_lot_line_piece, renumber_parcels, set_feature_line_vertices, set_lot_line, raise_lot_line,
+    remove_lot_line_piece, remove_parcel_segment, renumber_parcels, set_feature_line_vertices,
+    set_lot_line, raise_lot_line,
     set_parcel_info, set_parcel_name, set_parcel_properties, set_parcel_style_created_by, set_parcel_style_info,
     set_site_description, set_site_name, set_site_settings, site_settings, union_parcels,
     write_feature_style_root, DrawnRing, FeatureLineOrigin, FeatureLineStyle, FeatureLineVertex,
