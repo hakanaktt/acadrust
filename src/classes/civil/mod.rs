@@ -3064,6 +3064,19 @@ impl ArchObject {
         topology::element_solids(data, start, end)
     }
 
+    /// A site container's elevation-point table and element list as its
+    /// bits, from the table's next free key to the site graph's gate word
+    /// (see [`ElementHead`]). `None` for another class or a list that
+    /// refuses.
+    pub fn element_bits(&self) -> Option<Vec<bool>> {
+        if !self.dxf_name.eq_ignore_ascii_case("AECC_FEATURE_STYLE") {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        let (from, to) = topology::element_span(data, start, end)?;
+        Some((from..to).map(|i| data[i / 8] >> (7 - i % 8) & 1 != 0).collect())
+    }
+
     /// The heads of a site container's elements, in list order (see
     /// [`ElementHead`]). `None` for another class or a list that refuses.
     pub fn element_heads(&self) -> Option<Vec<ElementHead>> {
