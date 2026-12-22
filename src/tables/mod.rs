@@ -51,7 +51,7 @@ pub fn normalize_name(name: &str) -> String {
 
 /// `c` upper-cased, when that gives one letter and does not turn a letter outside ASCII into an
 /// ASCII one; `c` itself otherwise.
-fn upper_case(c: char) -> char {
+pub(crate) fn upper_case(c: char) -> char {
     let mut upper = c.to_uppercase();
     match (upper.next(), upper.next()) {
         (Some(u), None) if c.is_ascii() || !u.is_ascii() => u,

@@ -90,7 +90,8 @@ pub struct ExtendedData {
 /// Registered application names are case-insensitive, as APPID table names are: a
 /// drawing that passed through R14 spells `AcDbBlockRepETag` as `ACDBBLOCKREPETAG`.
 fn same_application(a: &str, b: &str) -> bool {
-    a == b || crate::tables::normalize_name(a) == crate::tables::normalize_name(b)
+    use crate::tables::upper_case;
+    a == b || a.chars().map(upper_case).eq(b.chars().map(upper_case))
 }
 
 impl ExtendedData {

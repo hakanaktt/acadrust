@@ -5022,7 +5022,7 @@ impl CadDocument {
     /// while the document does not change: the DXF writer asks for every
     /// table record, and walking every object each time made writing
     /// quadratic in records times objects.
-    pub(crate) fn extension_dictionary_handle_in(
+    pub fn extension_dictionary_handle_in(
         &self,
         owner: Handle,
         owned: &HashMap<Handle, Handle>,
@@ -5034,7 +5034,7 @@ impl CadDocument {
     /// lowest handle for an owner of several: what the walk in
     /// [`Self::extension_dictionary_handle`] finds for each owner, gathered in
     /// one walk.
-    pub(crate) fn owned_dictionaries(&self) -> HashMap<Handle, Handle> {
+    pub fn owned_dictionaries(&self) -> HashMap<Handle, Handle> {
         let mut owned = HashMap::new();
         #[expect(clippy::iter_over_hash_type, reason = "keeps the lowest handle of each owner")]
         for (handle, object) in &self.objects {
@@ -5191,11 +5191,17 @@ impl CadDocument {
         dictionary.hard_owner = true;
         self.objects
             .insert(handle, ObjectType::Dictionary(dictionary));
-        if let Some(entity) = self.get_entity_mut(owner) {
-            entity.common_mut().xdictionary_handle = Some(handle);
-        }
-        self.xdic_by_handle.insert(owner, handle);
+        self.set_extension_dictionary(owner, handle);
         handle
+    }
+
+    /// Make `dictionary` the extension dictionary of `owner`: an entity, a
+    /// symbol table record or an object.
+    pub fn set_extension_dictionary(&mut self, owner: Handle, dictionary: Handle) {
+        if let Some(entity) = self.get_entity_mut(owner) {
+            entity.common_mut().xdictionary_handle = Some(dictionary);
+        }
+        self.xdic_by_handle.insert(owner, dictionary);
     }
 
     /// Ensure a named XRecord and its extension dictionary exist.
