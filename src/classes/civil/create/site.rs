@@ -1407,8 +1407,9 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
         .collect();
     // A face the change leaves alone keeps the entries read (measured: a
     // line drawn far off in a drawing saved after a line that put another
-    // on the site again, opened again).
-    if next.actor.is_some() {
+    // on the site again, opened again). A graded site's faces all keep
+    // them: its lines do not change.
+    if next.actor.is_some() || next.elements.is_some() {
         let met = next.drawn.as_ref().and_then(|d| d.met).map(|m| m.0);
         let touched: Vec<i32> = [next.actor, met].into_iter().flatten().filter_map(|k| arrangement.edges.get(k)).flat_map(|e| e.vertices.iter().map(|v| v.node)).collect();
         for f in 2..=arrangement.faces.len() {
@@ -1505,6 +1506,10 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
             })
             .collect()
     };
+    // A graded site's record as read: it is kept whole when the write
+    // gives back its fields and references (the handle stream's own
+    // encoding included).
+    let read = next.elements.is_some().then(|| object(doc, handle).cloned()).flatten();
     put_object(
         doc,
         "AECC_FEATURE_STYLE",
@@ -2178,6 +2183,12 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
         },
         Body { refs, strings },
     )?;
+    if let Some(read) = read {
+        let fields = |o: &crate::classes::arch::ArchObject| o.main_stream().map(|(d, s, e)| (s..e).map(|i| d[i / 8] >> (7 - i % 8) & 1).collect::<Vec<u8>>());
+        if object(doc, handle).is_some_and(|o| fields(o) == fields(&read) && o.typed_handles() == read.typed_handles()) {
+            doc.objects.insert(handle, crate::objects::ObjectType::Arch(read));
+        }
+    }
     for (m, id) in members.iter().zip(&edge_ids) {
         if m.read.is_none() {
             doc.civil_session_edges.insert((handle.value(), *id));
@@ -2529,10 +2540,12 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
     // platform's libm rounds those ulps its own way (macOS refused its
     // own earlier writes there), so the bits alone are not the record's
     // identity.
-    // A carried element list keeps its references where they were.
+    // A graded site's record is carried bit for bit (its gradings name
+    // its faces), and its element list keeps its references where they
+    // were.
     if rewritten.is_err()
         || parcels.len() != faces.saturating_sub(1)
-        || (bits_of(doc) != before && !rewritten_as_read(doc, container, &o))
+        || (bits_of(doc) != before && (graded || !rewritten_as_read(doc, container, &o)))
         || (graded && object(doc, container).map(|x| x.typed_handles()).as_ref() != Some(&refs))
     {
         doc.objects.insert(container, crate::objects::ObjectType::Arch(o));
