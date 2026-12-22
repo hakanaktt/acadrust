@@ -1224,10 +1224,15 @@ mod tests {
         writer.write_bit_long(0); // no path entity
         let mut reader = DwgMergedReader::new(writer.merge(), dxf, writer.handle_start_bits());
         let profile = read_history_entity(&mut reader, dwg, dxf).expect("profile");
-        let EmbeddedEntity::Region(region) = profile else {
-            panic!("profile should be a region");
+        // `Region` would be saved in the sized form this record does not use.
+        let EmbeddedEntity::Body {
+            type_code: 37,
+            acis_data,
+        } = profile
+        else {
+            panic!("profile should keep the bare modeler body form");
         };
-        assert_eq!(region.acis_data.sab_data, sab);
+        assert_eq!(acis_data.sab_data, sab);
         assert!(read_history_entity(&mut reader, dwg, dxf).is_none());
         reader.check_error().expect("history profile");
     }
