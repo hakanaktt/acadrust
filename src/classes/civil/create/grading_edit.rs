@@ -362,6 +362,9 @@ pub fn rename_grading_criteria_set(doc: &mut CadDocument, set: Handle, name: &st
     Ok(())
 }
 
+/// The Grading Creation Tools settings node's key (a text id).
+const GRADING_TOOLS_KEY: u32 = 0x8000_04E2;
+
 /// The drawing's Grading Creation Tools settings node: the
 /// `AECC_SETTINGS_NODE` whose first text is `AeccGradingTools`.
 fn grading_tools_node(doc: &CadDocument) -> Option<Handle> {
@@ -388,10 +391,17 @@ pub fn grading_tools_criteria(doc: &CadDocument) -> Option<(Handle, Handle)> {
 /// its criteria set reference (the set listing the criteria) are
 /// replaced; the rest of the record is carried over bit for bit.
 ///
+/// A drawing without the node gets the one the application makes when
+/// the tools are first opened (measured on a drawing without grading
+/// settings): key `0x800004E2`, no children, two setting keys
+/// (`0x1E06A20C` and a 0 bit, `0x1E06A20A`) with the set and the criteria as soft
+/// pointers, texts `AeccGradingTools`, two empty. It is added as a child
+/// of the drawing's `AeccGrading` settings node.
+///
 /// Refused, by name: a handle that is not a grading criteria; a criteria
-/// no set lists; a drawing without the settings node, or a node without
-/// both references (the layout the application gives a node it makes is
-/// not measured); a rewritten node that does not read back.
+/// no set lists; a drawing without the node and without the `AeccGrading`
+/// node to put one under; a node without both references; a rewritten
+/// node that does not read back.
 pub fn set_grading_tools_criteria(doc: &mut CadDocument, criteria: Handle) -> Result<(), DxfError> {
     if !object(doc, criteria).is_some_and(|o| o.dxf_name == "AECC_GRADING_CRITERIA") {
         return Err(invalid("the record is not a grading criteria"));
@@ -404,7 +414,43 @@ pub fn set_grading_tools_criteria(doc: &mut CadDocument, criteria: Handle) -> Re
             _ => None,
         })
         .ok_or_else(|| invalid("no grading criteria set lists the criteria"))?;
-    let node = grading_tools_node(doc).ok_or_else(|| invalid("the drawing keeps no grading tools settings"))?;
+    let Some(node) = grading_tools_node(doc) else {
+        let parent = doc
+            .objects
+            .iter()
+            .find_map(|(h, o)| match o {
+                ObjectType::Arch(a) if a.dxf_name == "AECC_SETTINGS_NODE" && a.decode().strings.first().is_some_and(|s| s == "AeccGrading") => Some(*h),
+                _ => None,
+            })
+            .ok_or_else(|| invalid("the drawing keeps no grading settings to put the grading tools' under"))?;
+        let node = doc.allocate_handle();
+        put_object(
+            doc,
+            "AECC_SETTINGS_NODE",
+            node,
+            parent,
+            Vec::new(),
+            |w| {
+                for v in [GRADING_TOOLS_KEY as i32, 0, 0] {
+                    w.write_bit_long(v);
+                }
+                // As the application writes it: the set's key carries one
+                // 0 bit before the criteria's.
+                w.write_bit(true);
+                w.write_bit_long(2);
+                w.write_bit_long(0x1E06_A20C);
+                w.write_bit(false);
+                w.write_bit_long(0x1E06_A20A);
+                w.write_bit_long(0);
+            },
+            Body { refs: vec![soft_pointer(set.value()), soft_pointer(criteria.value())], strings: vec!["AeccGradingTools".into(), String::new(), String::new()] },
+        )?;
+        add_node_child(doc, parent, GRADING_TOOLS_KEY as i32, node, "AeccGradingTools")?;
+        if grading_tools_criteria(doc) != Some((set, criteria)) {
+            return Err(invalid("the new grading tools settings do not read back"));
+        }
+        return Ok(());
+    };
     if grading_tools_criteria(doc) == Some((set, criteria)) {
         return Ok(());
     }
