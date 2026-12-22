@@ -300,7 +300,8 @@ pub use sample_line_labels::{
 };
 pub use sample_lines::{
     add_sample_line, add_sample_line_group, add_sample_line_through, add_sections,
-    remove_section, remove_section_corridor, set_sample_line_stations, SampleLineUpdate,
+    remove_sample_line, remove_sample_line_group, remove_section, remove_section_corridor,
+    set_sample_line_stations, SampleLineUpdate,
 };
 pub use section_view::{add_section_view, add_section_view_group};
 pub use section_view_labels::{add_offset_elevation_label, add_section_view_depth_label};
