@@ -239,8 +239,8 @@ pub use label_style::{
 };
 pub use mass_haul::{
     add_mass_haul_line, balance_display_curve, curve_interpolation, free_haul_shifted,
-    mass_haul_balance_points, min_line_crossing, set_mass_haul_balance_points, zero_crossing,
-    INTERNAL_VOLUME_STEP,
+    mass_haul_balance_points, min_line_crossing, remove_mass_haul_line, remove_mass_haul_view,
+    set_mass_haul_balance_points, zero_crossing, INTERNAL_VOLUME_STEP,
 };
 pub use merge::{add_tin_surface_merged, MergeKeep};
 pub use network::set_structure_part_size;
