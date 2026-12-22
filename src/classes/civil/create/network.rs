@@ -1959,7 +1959,7 @@ fn remove_network_part(doc: &mut CadDocument, part: Handle, structure: bool) -> 
         if removed_handles.contains(&h) || repairs.iter().any(|r| repair_handle(r) == h) {
             continue;
         }
-        if a.typed_handles().iter().any(|(rh, _)| removed_handles.contains(&rh)) {
+        if a.typed_handles().iter().any(|(rh, _)| removed_handles.contains(rh)) {
             return Err(invalid(&format!(
                 "a record of class {} names the removed records back",
                 a.dxf_name
@@ -2045,7 +2045,7 @@ pub fn remove_network(doc: &mut CadDocument, network: Handle) -> Result<(), DxfE
         if removed_handles.contains(&h) || repairs.iter().any(|r| repair_handle(r) == h) {
             continue;
         }
-        if a.typed_handles().iter().any(|(rh, _)| removed_handles.contains(&rh)) {
+        if a.typed_handles().iter().any(|(rh, _)| removed_handles.contains(rh)) {
             return Err(invalid(&format!(
                 "a record of class {} names the removed records back",
                 a.dxf_name
