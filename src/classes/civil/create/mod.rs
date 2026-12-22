@@ -326,9 +326,9 @@ pub use station_elevation_labels::{
     remove_station_elevation_label, set_profile_view_depth_label, set_station_elevation_label,
 };
 pub use stormwater::{
-    add_channel, add_pond, add_underground_storage, set_pond_style, stormwater_component_versions,
-    stormwater_model_context, stormwater_schema_root, StormWaterComponentContext,
-    StormWaterComponentVersions, StormWaterModelContext,
+    add_channel, add_pond, add_underground_storage, remove_pond, set_pond_style,
+    stormwater_component_versions, stormwater_model_context, stormwater_schema_root,
+    StormWaterComponentContext, StormWaterComponentVersions, StormWaterModelContext,
 };
 pub use stormwater_context::{
     add_basic_analysis_parameters, add_connection_component, add_depth_area_volume_table,

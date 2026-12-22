@@ -48,9 +48,12 @@
 //! reference corpus.
 
 use super::support::{bits, hard_pointer, invalid, put_entity, soft_pointer, Body, Ref};
+use super::label_group_edit::same_record_bits;
+use crate::classes::arch::ArchEntityData;
 use crate::entities::{EntityType, ExtendedEntityData};
 use crate::io::dwg::dwg_reference_type::DwgReferenceType;
 use crate::io::dwg::dwg_stream_writers::DwgMergedWriter;
+use crate::io::dwg::dwg_stream_writers::object_writer::DwgObjectWriter;
 use crate::entities::EntityCommon;
 use crate::error::DxfError;
 use crate::types::Handle;
@@ -325,6 +328,138 @@ pub fn set_pond_style(doc: &mut CadDocument, entity: Handle, style: Option<Handl
         },
     )?;
     Ok(entity)
+}
+
+/// Qualifies the pond for the removal: a present arch entity of the
+/// pond's class whose whole record (references included) re-encodes bit
+/// for bit — the erase writers' all-or-nothing bound ("one this crate
+/// reads" where the class has no typed reader of its own).
+fn qualify_pond_removal(doc: &CadDocument, handle: Handle) -> Result<(), DxfError> {
+    let Some(EntityType::Extended(x)) = doc.get_entity(handle) else {
+        return Err(invalid("the pond was not found"));
+    };
+    let ExtendedEntityData::Arch(a) = &x.data else {
+        return Err(invalid("the record is not a pond"));
+    };
+    if a.dxf_name != "AECC_POND" {
+        return Err(invalid("the record is not a pond"));
+    }
+    let mut writer = DwgObjectWriter::new(doc)?;
+    let (raw0, _) = writer.encode_architecture_entity_with_references(&x.common, a, |_| {})?;
+    if !same_record_bits(&raw0, a.raw_dwg_data.as_deref().unwrap_or(&Vec::new())) {
+        return Err(invalid("the pond does not re-encode bit for bit"));
+    }
+    Ok(())
+}
+
+/// Removes the pond `pond` the way the application's own deletion does —
+/// the entdel capture's d16 pair (`ENTDEL_d16_1.dwg` → `ENTDEL_d16_2.dwg`,
+/// the pond at handle `71B4`, its class's only member): the pond's record
+/// goes, its extension dictionary — the handle after the entity's — goes
+/// with it, and the family records the dictionary names go with both: the
+/// capture's nine (six component records, the drainage connector and two
+/// schema-based records). The application's after-file holds zero
+/// `AECC_POND`, none of the nine family records, no dictionary, and no
+/// surviving record naming the pond or a family record back — the only
+/// record that names the pond back there, the drainage connector, is
+/// itself a family record. No other record moves (the capture's census:
+/// `AeccDbPond` 1→zero, no other class moves; every surviving record
+/// carries byte for bit except the network part catalog def node's
+/// volatile save-time stamps, which the crate leaves as the before-file
+/// carries them — named in the proof test).
+///
+/// An *entity* that names the pond back is written again with the
+/// reference dropped from its stream, its record qualified by a
+/// bit-for-bit re-encode first — none exists in the capture. A record of
+/// the pond's own family is removed whole, never re-encoded.
+///
+/// Refused, by name: a `pond` that is not a civil record; a record of
+/// another class; a record (the pond's, a naming entity's) that is not
+/// one this crate re-encodes bit for bit; a pond whose extension
+/// dictionary is absent or not one this crate reads (the captured delete
+/// is the dictionary-carrying full form — the family hangs there; the
+/// bare pond's own delete is not captured).
+pub fn remove_pond(doc: &mut CadDocument, pond: Handle) -> Result<(), DxfError> {
+    let version = doc.version;
+    let erased = pond.value();
+    qualify_pond_removal(doc, pond)?;
+    // The pond's extension dictionary: the family carrier (the readers
+    // at the bottom of this file map it; the capture's dictionary names
+    // nine records, all owned by it and reacting to it).
+    let xdict = match doc.get_entity(pond) {
+        Some(EntityType::Extended(x)) => x.common.xdictionary_handle,
+        _ => None,
+    }
+    .ok_or_else(|| invalid("the pond carries no extension dictionary (the captured delete's family hangs there)"))?;
+    let mut entries: Vec<Handle> = match doc.objects.get(&xdict) {
+        Some(crate::objects::ObjectType::Dictionary(d)) => {
+            d.entries.iter().map(|(_, h)| *h).collect()
+        }
+        _ => {
+            return Err(invalid(
+                "the pond's extension dictionary is not a dictionary this crate reads",
+            ))
+        }
+    };
+    entries.sort_unstable();
+    entries.dedup();
+    if entries.iter().any(|h| !doc.objects.contains_key(h)) {
+        return Err(invalid(
+            "the pond's extension dictionary names a record this crate does not hold",
+        ));
+    }
+    // The naming entities, collected first (the scan's borrow ends
+    // before anything is written), every record qualified before
+    // anything is removed or written.
+    let mut repairs: Vec<(Handle, EntityCommon, ArchEntityData)> = Vec::new();
+    for e in doc.entities() {
+        let EntityType::Extended(x) = e else { continue };
+        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        if x.common.handle.value() == erased || !a.typed_handles().iter().any(|(h, _)| *h == erased) {
+            continue;
+        }
+        let mut writer = DwgObjectWriter::new(doc)?;
+        let (raw0, _) = writer.encode_architecture_entity_with_references(&x.common, a, |_| {})?;
+        if !same_record_bits(&raw0, a.raw_dwg_data.as_deref().unwrap_or(&Vec::new())) {
+            return Err(invalid(
+                "a record that names the pond back does not re-encode bit for bit",
+            ));
+        }
+        repairs.push((x.common.handle, x.common.clone(), a.clone()));
+    }
+    // The removals, all-or-nothing: the family records, the dictionary,
+    // the pond's own record.
+    for h in &entries {
+        if doc.objects.remove(h).is_none() {
+            return Err(invalid("the pond's family record was not found"));
+        }
+    }
+    if doc.objects.remove(&xdict).is_none() {
+        return Err(invalid("the pond's extension dictionary was not found"));
+    }
+    if doc.remove_entity(pond).is_none() {
+        return Err(invalid("the pond was not found"));
+    }
+    // The naming entities' repairs (none in the capture): the record is
+    // written again with the references that name the erased pond
+    // dropped from its stream.
+    for (handle, common, mut data) in repairs {
+        let mut writer = DwgObjectWriter::new(doc)?;
+        let (raw, written) = writer.encode_architecture_entity_with_references(&common, &data, |refs| {
+            refs.retain(|r| r.handle.value() != erased);
+        })?;
+        let Some(EntityType::Extended(x)) = doc.get_entity_mut(handle) else {
+            continue;
+        };
+        let ExtendedEntityData::Arch(a) = &mut x.data else {
+            continue;
+        };
+        data.raw_dwg_data = Some(raw);
+        data.dwg_handle_bits = written;
+        data.dwg_source_version = Some(version);
+        *a = data;
+    }
+    Ok(())
 }
 
 /// Builds the stormwater graphic image from its fields:
@@ -659,7 +794,7 @@ mod tests {
         ]
     }
 
-    fn arch_of(doc: &CadDocument, handle: Handle) -> crate::classes::arch::ArchEntityData {
+    fn arch_of(doc: &CadDocument, handle: Handle) -> ArchEntityData {
         match doc.get_entity(handle) {
             Some(EntityType::Extended(x)) => match &x.data {
                 ExtendedEntityData::Arch(a) => a.clone(),
