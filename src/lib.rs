@@ -277,7 +277,8 @@ pub use tables::{
 
 // Re-export document
 pub use document::{
-    BlockGraph, CadDocument, FileDependency, HandleReservation, HandleReservationError,
+    BlockGraph, CadDocument, FileDependency, GeoAxis, GeoCoordinateSystem,
+    GeoCoordinateSystemKind, HandleReservation, HandleReservationError,
     HandleReservationIter, InvertedClip, Preview, PreviewFormat, SemanticEntityV1,
     SemanticInventoryV1,
     SemanticNodeV1, SemanticObjectV1, SemanticPartV1, SemanticReferenceV1,
