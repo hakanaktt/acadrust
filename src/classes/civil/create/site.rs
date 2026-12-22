@@ -2184,7 +2184,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
         Body { refs, strings },
     )?;
     if let Some(read) = read {
-        let fields = |o: &crate::classes::arch::ArchObject| o.main_stream().map(|(d, s, e)| (s..e).map(|i| d[i / 8] >> (7 - i % 8) & 1).collect::<Vec<u8>>());
+        let fields = |o: &ArchObject| o.main_stream().map(|(d, s, e)| (s..e).map(|i| d[i / 8] >> (7 - i % 8) & 1).collect::<Vec<u8>>());
         if object(doc, handle).is_some_and(|o| fields(o) == fields(&read) && o.typed_handles() == read.typed_handles()) {
             doc.objects.insert(handle, crate::objects::ObjectType::Arch(read));
         }
