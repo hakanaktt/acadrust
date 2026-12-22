@@ -3,11 +3,14 @@
 use super::profile::new_identifier;
 use super::site::default_style_of;
 use super::support::*;
+use super::label_group_edit::same_record_bits;
+use crate::classes::arch::ArchEntityData;
 use crate::classes::civil::bits::Bits;
 use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
 use crate::io::dwg::dwg_reference_type::DwgReferenceType;
 use crate::io::dwg::dwg_stream_writers::DwgMergedWriter;
+use crate::io::dwg::dwg_stream_writers::object_writer::DwgObjectWriter;
 use crate::types::{Handle, Vector3};
 use crate::CadDocument;
 use crate::classes::civil::pkt::{enum_default, number_default, PktDirection, PktLayout, PktPackage, PktSide, PktValue};
@@ -1348,6 +1351,173 @@ fn place_subassembly(doc: &mut CadDocument, assembly: Handle, attach: Option<(Ha
     }
     write_assembly(doc, asm_common, &asm_name, &asm)?;
     Ok(handle)
+}
+
+/// Qualifies the subassembly for the removal: a present arch entity of
+/// the subassembly's class whose whole record (references included)
+/// re-encodes bit for bit — the erase writers' all-or-nothing bound
+/// ("one this crate reads" where the class has no typed reader of its
+/// own).
+fn qualify_subassembly_removal(doc: &CadDocument, handle: Handle) -> Result<(), DxfError> {
+    let Some(EntityType::Extended(x)) = doc.get_entity(handle) else {
+        return Err(invalid("the subassembly was not found"));
+    };
+    let ExtendedEntityData::Arch(a) = &x.data else {
+        return Err(invalid("the record is not a subassembly"));
+    };
+    if a.dxf_name != "AECC_SUBASSEMBLY" {
+        return Err(invalid("the record is not a subassembly"));
+    }
+    let mut writer = DwgObjectWriter::new(doc)?;
+    let (raw0, _) = writer.encode_architecture_entity_with_references(&x.common, a, |_| {})?;
+    if !same_record_bits(&raw0, a.raw_dwg_data.as_deref().unwrap_or(&Vec::new())) {
+        return Err(invalid("the subassembly does not re-encode bit for bit"));
+    }
+    Ok(())
+}
+
+/// Removes the subassembly `subassembly` the way the application's own
+/// deletion does — the entdel capture's d11subassembly pair
+/// (`ENTDEL_d11subassembly_1.dwg` → `ENTDEL_d11subassembly_2.dwg`, the
+/// "LaneSuperelevationAOR - Right" subassembly at handle `ABCF`, the
+/// first of its class by handle order): the subassembly's record goes
+/// and nothing else is removed (the capture's census: `AeccDbSubassembly`
+/// 4→3, no other class moves; the object census moves nothing). The
+/// records that name it back are repaired in the application's own
+/// reference forms: an `AECC_ASSEMBLY` namer's node pairs — the pair
+/// that hangs the removed subassembly (the slot and the zero slot
+/// beside it) is dropped and the pairs that hung from it keep their
+/// slots with the handle zeroed (the capture's assembly:
+/// (ABCF, 0), (ABD0, ABCF), (ABD1, 0), (ABD2, ABD1) becomes
+/// (ABD0, 0), (ABD1, 0), (ABD2, ABD1)) — and an `AECC_CORRIDOR` namer
+/// keeps every slot that named the removed subassembly with its handle
+/// zeroed (the capture's corridor: the same reference count, equal
+/// strings). A naming record of any other class is refused: no such
+/// delete is captured.
+///
+/// The application's save also carries five differences the writer
+/// cannot derive, each named and pinned in the proof test: the
+/// assembly's rebuilt record keeps the dropped node's two empty text
+/// slots (the application drops them, 1024 → 1003 bytes); the
+/// corridor's rebuilt record stays two bytes short of the application's
+/// (a payload zone at the first zeroed slot the reader does not map);
+/// the class's next subassembly carries a byte zone the application
+/// rewrites at the same length; the root settings node's object-side
+/// reference repair and two same-length catalog/style stamp zones are
+/// object-side repairs the crate does not make. The rebuilt file
+/// carries them as the before-file does.
+///
+/// Refused, by name: a `subassembly` that is not a civil record; a
+/// record of another class; the subassembly or a naming record that
+/// does not re-encode bit for bit; a naming entity of any class but an
+/// assembly or a corridor; a naming assembly whose reference stream is
+/// not the head of three, node pairs and one tail the writer repairs,
+/// whose head or tail names the subassembly, or whose pair for the
+/// subassembly is not the captured hang-on-zero form; a naming
+/// assembly that holds no node for the subassembly.
+pub fn remove_subassembly(doc: &mut CadDocument, subassembly: Handle) -> Result<(), DxfError> {
+    let version = doc.version;
+    let erased = subassembly.value();
+    qualify_subassembly_removal(doc, subassembly)?;
+    // The naming entities, collected first (the scan's borrow ends
+    // before anything is repaired), every record qualified before
+    // anything is removed or written.
+    let mut namers: Vec<(Handle, EntityCommon, ArchEntityData)> = Vec::new();
+    for e in doc.entities() {
+        let EntityType::Extended(x) = e else { continue };
+        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        if x.common.handle.value() == erased || !a.typed_handles().iter().any(|(h, _)| *h == erased) {
+            continue;
+        }
+        namers.push((x.common.handle, x.common.clone(), a.clone()));
+    }
+    let mut repairs: Vec<(Handle, ArchEntityData, Vec<u8>, i64)> = Vec::new();
+    for (handle, common, data) in namers {
+        let mut writer = DwgObjectWriter::new(doc)?;
+        let (raw0, _) = writer.encode_architecture_entity_with_references(&common, &data, |_| {})?;
+        if !same_record_bits(&raw0, data.raw_dwg_data.as_deref().unwrap_or(&Vec::new())) {
+            return Err(invalid(
+                "a record that names the subassembly back does not re-encode bit for bit",
+            ));
+        }
+        // The captured assembly form: the reference stream is the head
+        // of three (soft zero, owner, style), the node pairs and one
+        // tail (the code set). Checked on the stored references before
+        // anything is written, so the mutation below cannot fail.
+        let assembly = data.dxf_name == "AECC_ASSEMBLY";
+        if assembly {
+            let refs = data.typed_handles();
+            if refs.len() < 6 || (refs.len() - 4) % 2 != 0 {
+                return Err(invalid(
+                    "the naming assembly's reference stream is not the head of three, node pairs and one tail",
+                ));
+            }
+            let tail = refs.len() - 1;
+            if refs[..3].iter().chain(refs[tail..].iter()).any(|(h, _)| *h == erased) {
+                return Err(invalid("the naming assembly's head or tail names the subassembly"));
+            }
+            let mut hung = false;
+            let mut i = 3;
+            while i + 1 < tail {
+                if refs[i].0 == erased && refs[i + 1].0 != 0 {
+                    return Err(invalid(
+                        "the naming assembly's pair for the subassembly is not the captured hang-on-zero form",
+                    ));
+                }
+                hung |= refs[i].0 == erased || refs[i + 1].0 == erased;
+                i += 2;
+            }
+            if !hung {
+                return Err(invalid("the naming assembly holds no node for the subassembly"));
+            }
+        } else if data.dxf_name != "AECC_CORRIDOR" {
+            return Err(invalid("a record of another class names the subassembly back"));
+        }
+        let mut writer = DwgObjectWriter::new(doc)?;
+        let (raw, written) = writer.encode_architecture_entity_with_references(&common, &data, |refs| {
+            if assembly {
+                // The pair that hangs the removed subassembly goes; the
+                // pairs that hung from it keep their slots at zero.
+                let mut i = 3;
+                while i + 1 < refs.len() - 1 {
+                    if refs[i].handle.value() == erased {
+                        refs.drain(i..i + 2);
+                        continue;
+                    }
+                    if refs[i + 1].handle.value() == erased {
+                        refs[i + 1].handle = Handle::new(0);
+                    }
+                    i += 2;
+                }
+            } else {
+                // The corridor's slots keep their places at zero.
+                for r in refs.iter_mut() {
+                    if r.handle.value() == erased {
+                        r.handle = Handle::new(0);
+                    }
+                }
+            }
+        })?;
+        repairs.push((handle, data, raw, written));
+    }
+    // The removal, then the repairs (nothing above wrote or removed
+    // anything: every record was qualified first).
+    if doc.remove_entity(subassembly).is_none() {
+        return Err(invalid("the subassembly was not found"));
+    }
+    for (handle, mut data, raw, written) in repairs {
+        let Some(EntityType::Extended(x)) = doc.get_entity_mut(handle) else {
+            continue;
+        };
+        let ExtendedEntityData::Arch(a) = &mut x.data else {
+            continue;
+        };
+        data.raw_dwg_data = Some(raw);
+        data.dwg_handle_bits = written;
+        data.dwg_source_version = Some(version);
+        *a = data;
+    }
+    Ok(())
 }
 
 
