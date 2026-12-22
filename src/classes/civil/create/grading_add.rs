@@ -78,6 +78,10 @@ pub struct GradeToDistance {
     /// The slope, rise over run (2:1 = 0.5): above 0 upward, below 0
     /// downward, not 0.
     pub slope: f64,
+    /// The daylight's two ends, across from the footprint's start and
+    /// end: the footprint graded to `distance` at `slope` on the side. The
+    /// caller solves them; the record stores them as given.
+    pub daylight: [[f64; 3]; 2],
     /// The layer of the grading and its feature lines.
     pub layer: String,
     /// Who creates it (the criteria copy's creator and modifier).
@@ -798,13 +802,12 @@ impl Container {
         if length <= 0.0 {
             return Err(invalid("the footprint has no length"));
         }
-        // The daylight: the footprint moved the distance to the side,
-        // raised by the slope over it.
-        let (ux, uy) = (dx / length, dy / length);
-        let (sx, sy) = if g.left { (-uy, ux) } else { (uy, -ux) };
-        let z = na.z + g.distance * g.slope;
-        let c = [nb.x + sx * g.distance, nb.y + sy * g.distance, z];
-        let d = [na.x + sx * g.distance, na.y + sy * g.distance, z];
+        // The daylight, as the caller solved it: `d` across from the
+        // footprint's start, `c` across from its end.
+        let [d, c] = g.daylight;
+        if !d.iter().chain(c.iter()).all(|v| v.is_finite()) || (d[0] == c[0] && d[1] == c[1]) {
+            return Err(invalid("the daylight's ends must be two distinct finite points"));
+        }
         let corners = [[na.x, na.y, na.z], [nb.x, nb.y, nb.z], c, d];
         let centre = [
             (corners[0][0] + corners[1][0] + corners[2][0] + corners[3][0]) / 4.0,
