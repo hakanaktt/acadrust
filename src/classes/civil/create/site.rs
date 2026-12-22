@@ -3372,7 +3372,7 @@ fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices
         let z = face_z(new, b);
         if (z - face_z(old, a)).abs() > 1e-9 {
             let label = old.faces[a as usize - 1].label;
-            let [x, y, _] = super::grading_entity::face_grading_anchor(doc, Handle::new(*g)).unwrap_or([label.x, label.y, 0.0]);
+            let [x, y, _] = super::grading_entity::grading_anchor(doc, Handle::new(*g)).unwrap_or([label.x, label.y, 0.0]);
             super::grading_entity::move_face_grading(doc, Handle::new(*g), [x, y, z])?;
         }
     }

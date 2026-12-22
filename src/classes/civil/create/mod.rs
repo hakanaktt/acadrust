@@ -221,7 +221,7 @@ pub use grading_edit::{
     set_grading_tools_criteria, GradingCriteriaUpdate,
 };
 pub use grading_add::{add_grading_to_distance, remove_grading_to_distance, GradeToDistance};
-pub use grading_entity::{add_grading_minimal, add_grading_pool_head, GradingSkeleton};
+pub use grading_entity::{add_grading_minimal, add_grading_pool_head, grading_anchor, GradingSkeleton};
 pub use grid::{
     add_dem_grid_surface, add_empty_grid_surface, add_grid_volume_surface, add_tin_volume_surface,
     add_tin_volume_surface_bounded, dem_grid, VolumeBoundary,

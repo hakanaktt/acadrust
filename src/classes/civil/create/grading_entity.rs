@@ -189,8 +189,9 @@ pub(super) fn move_face_grading(doc: &mut CadDocument, grading: Handle, anchor: 
 /// [`write_grading`]): the six head shorts, the schema long, three
 /// shorts, the 137-bit pool head, two shorts, the anchor, the `16, k`
 /// shorts (16, or 17 once the application saved it) and the anchor again.
-/// A record whose fields do not check out gives `None`.
-pub(super) fn face_grading_anchor(doc: &CadDocument, grading: Handle) -> Option<[f64; 3]> {
+/// A record whose fields do not check out gives `None`. The anchor is
+/// where the grading's center marker and label stand.
+pub fn grading_anchor(doc: &CadDocument, grading: Handle) -> Option<[f64; 3]> {
     let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(grading) else { return None };
     let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { return None };
     let (data, start, end) = a.main_stream()?;
