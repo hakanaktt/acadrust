@@ -2,6 +2,7 @@
 
 ### Unreleased
 
+- **DWG/DXF: a REGION profile in a solid's history keeps its modeler body form** - a profile the DWG stores as a bare modeler body was read as `EmbeddedEntity::Region` and saved in the sized form, and Autodesk's reader discarded the DXF (`ACSH_EXTRUSION_CLASS`: `Missing DXF group code: 93`). It is now read as `EmbeddedEntity::Body` with type 37, and the DXF reader takes a profile given as SAT text in extrusion, sweep, loft and revolve nodes. (#1619)
 - **Civil: an edit on a surface of given triangles builds on its snapshot** - `add_tin_surface_edit` refused a surface whose first definition is a snapshot of stored triangles (a LandXML import, a surface from `add_tin_surface_from_triangles`, a copy). The rebuild now starts from the snapshot's stored triangles, as the application does, and applies the edits after it; the snapshot itself is kept as it was. Definitions after the snapshot that keep their geometry outside the drawing are still refused.
 - **Dynamic blocks: radial, diameter and angular constraint parameters are properties** - a block reference's dynamic properties now list them: the radius and the diameter as the distance between the parameter's two saved points, the angle from the first point to the second about the centre in the direction of the cached normal. They were refused with `Unsupported dynamic constraint property`. (#1603, #1604)
 - **Layers: Defpoints can be renamed** - `rename_layer` refused it; AutoCAD renames it. Layer `0` and xref layers are still refused. (#1599, #1600)

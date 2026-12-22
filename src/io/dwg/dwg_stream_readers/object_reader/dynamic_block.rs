@@ -273,15 +273,9 @@ fn read_history_entity(
     // ACIS/ASM signature, so that form stays on the path below.
     if matches!(type_code, 37 | 38 | 39) {
         if let Some(acis_data) = read_inline_history_modeler(reader) {
-            return Some(if type_code == 37 {
-                let mut region = crate::entities::Region::new();
-                region.acis_data = acis_data;
-                crate::entities::EmbeddedEntity::Region(region)
-            } else {
-                crate::entities::EmbeddedEntity::Body {
-                    type_code,
-                    acis_data,
-                }
+            return Some(crate::entities::EmbeddedEntity::Body {
+                type_code,
+                acis_data,
             });
         }
     }
