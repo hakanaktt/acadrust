@@ -1105,6 +1105,252 @@ pub fn remove_section_corridor(doc: &mut CadDocument, section: Handle) -> Result
     Ok(())
 }
 
+/// The line labeling class a sample line's per-line entries hang from
+/// (one `line, group` slot pair per line).
+const SAMPLE_LINE_LABELING: &str = "AECC_SAMPLELINE_LABELING";
+
+/// The classes that go with a deleted sample line (the entdel capture's
+/// d12sampleline census: the line's three sections, its corridor
+/// section, its section view and the two labelings hanging off the view
+/// and the corridor section; none survives its naming).
+const SAMPLE_LINE_CASCADE: [&str; 5] = [
+    "AECC_SECTION",
+    "AECC_SECTION_CORRIDOR",
+    "AECC_GRAPH_SECTION_VIEW",
+    "AECC_SECTIONDATABAND_LABELGROUP",
+    SECTION_GRADEBREAK_LABELING,
+];
+
+/// The classes that go with a deleted sample line group (the entdel
+/// capture's d12samplelinegroup census: the group's lines, the lines'
+/// labeling, and the sections and corridor sections sampled by the
+/// lines; none survives its naming).
+const SAMPLE_LINE_GROUP_CASCADE: [&str; 4] = [
+    "AECC_SAMPLE_LINE",
+    SAMPLE_LINE_LABELING,
+    "AECC_SECTION",
+    "AECC_SECTION_CORRIDOR",
+];
+
+/// The naming cascade of a civil delete: the entities of `classes` that
+/// name `seed` back in their reference streams or reactors, plus,
+/// transitively, the entities of `classes` that name any of them back
+/// (the capture's closure: the labelings name the section view and the
+/// corridor section the line's naming pulls in). Returns the members'
+/// handles with their classes for the per-record qualification.
+fn naming_cascade(doc: &CadDocument, seed: u64, classes: &[&str], what: &str) -> Result<Vec<(u64, String)>, DxfError> {
+    let mut removed = vec![seed];
+    loop {
+        let mut grew = false;
+        for e in doc.entities() {
+            let EntityType::Extended(x) = e else { continue };
+            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let handle = x.common.handle.value();
+            if removed.contains(&handle) || !classes.contains(&a.dxf_name.as_str()) {
+                continue;
+            }
+            let names = a.typed_handles().iter().any(|(r, _)| removed.contains(r))
+                || x.common.reactors.iter().any(|r| removed.contains(&r.value()));
+            if names {
+                removed.push(handle);
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    removed
+        .into_iter()
+        .skip(1)
+        .map(|handle| match doc.get_entity(Handle::new(handle)) {
+            Some(EntityType::Extended(x)) => match &x.data {
+                ExtendedEntityData::Arch(a) => Ok((handle, a.dxf_name.clone())),
+                _ => Err(invalid(&format!("a record of the {what}'s cascade is not a civil record"))),
+            },
+            Some(_) => Err(invalid(&format!("a record of the {what}'s cascade is not a civil record"))),
+            None => Err(invalid(&format!("a record of the {what}'s cascade was not found"))),
+        })
+        .collect()
+}
+
+/// The records that name any handle in `removed` back, and their
+/// repairs in the application's own per-holder style: a naming sample
+/// line group drops the removed line's slot from its reference stream,
+/// and a naming line labeling drops the line's whole entry — its slot
+/// and the group slot after it (the capture's `12EC`, 111 slots to 110,
+/// and `12EE`, 186 to 184). A dropped reactor entry goes with the rest.
+/// A naming record of any other class is refused by name. Every record
+/// qualifies by a bit-for-bit re-encode before anything is written
+/// (all-or-nothing).
+fn sample_line_repairs(doc: &CadDocument, removed: &[u64]) -> Result<SectionRepairs, DxfError> {
+    let mut survivors: Vec<(Handle, EntityCommon, ArchEntityData)> = Vec::new();
+    for e in doc.entities() {
+        let EntityType::Extended(x) = e else { continue };
+        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        if removed.contains(&x.common.handle.value()) {
+            continue;
+        }
+        let names = a.typed_handles().iter().any(|(r, _)| removed.contains(r))
+            || x.common.reactors.iter().any(|r| removed.contains(&r.value()));
+        if !names {
+            continue;
+        }
+        if a.dxf_name != "AECC_SAMPLE_LINE_GROUP" && a.dxf_name != SAMPLE_LINE_LABELING {
+            return Err(invalid(&format!(
+                "a record of {} names the sample line's family back",
+                a.dxf_name
+            )));
+        }
+        survivors.push((x.common.handle, x.common.clone(), a.clone()));
+    }
+    let mut repairs = Vec::new();
+    for (handle, mut common, data) in survivors {
+        let entries = data.dxf_name == SAMPLE_LINE_LABELING;
+        let mut writer = DwgObjectWriter::new(doc)?;
+        let (raw0, _) = writer.encode_architecture_entity_with_references(&common, &data, |_| {})?;
+        if !same_record_bits(&raw0, data.raw_dwg_data.as_deref().unwrap_or(&Vec::new())) {
+            return Err(invalid(
+                "a record that names the sample line's family back does not re-encode bit for bit",
+            ));
+        }
+        common.reactors.retain(|r| !removed.contains(&r.value()));
+        let (raw, bits) = writer.encode_architecture_entity_with_references(&common, &data, |refs| {
+            let mut kept = Vec::new();
+            let mut skip_next = false;
+            for r in refs.iter() {
+                if skip_next {
+                    // The labeling's per-line entry: the group slot after
+                    // the removed line's slot goes with it.
+                    skip_next = false;
+                    continue;
+                }
+                if removed.contains(&r.handle.value()) {
+                    skip_next = entries;
+                    continue;
+                }
+                kept.push(*r);
+            }
+            *refs = kept;
+        })?;
+        repairs.push((handle, common, data, raw, bits));
+    }
+    Ok(repairs)
+}
+
+/// Removes the sample line `line` the way the application's own deletion
+/// does (the entdel capture's d12sampleline pair,
+/// `ENTDEL_d12sampleline_1.dwg` → `ENTDEL_d12sampleline_2.dwg`, the
+/// deletion of the line `SL-01`, handle `12EF`): the line's record goes,
+/// and with it the naming closure — the three sections, the corridor
+/// section and the section view that name the line back, and the two
+/// labelings that name the view and the corridor section (the capture's
+/// eight records: sections 273→270, the view 53→52, corridor sections
+/// 91→90 and each labeling 53→52). The surviving records that named a
+/// deleted handle back are written again in the application's own
+/// per-holder style: the owning group drops the line's slot (twelve
+/// slots to eleven, `12EC`) and the line's labeling drops the line's
+/// whole entry — its slot and the group slot after it (186 slots to 184,
+/// `12EE`). Nobody names a deleted handle back afterwards and no object
+/// ever did (the object census stays). Every record qualifies by a
+/// bit-for-bit re-encode before anything moves (all-or-nothing).
+///
+/// THREE named differences stay, each pinned by the proof test
+/// (`tests/rt_sample_line_delete_cap.rs`):
+/// 1. the application's rewrite of the group splices the packed handle
+///    region in place (its counts patched, 1247 bytes staying 1247);
+///    the crate's re-encode re-packs the region, so the rebuilt record
+///    differs from the application's in 63 bytes from byte 24 through
+///    byte 401 (the parsed records agree — twelve slots to eleven);
+/// 2. the application's rewrite of the labeling also rewrites its body
+///    payload with the line's entry (2660 → 2636 bytes where the
+///    crate's re-encode lands at 2654; the parsed records agree — the
+///    entry gone);
+/// 3. the application's root settings node `B8` drops the line's entry
+///    (12408 → 12365 bytes) — an AECC *object* repair the crate's
+///    object writer has no reference-edit re-encode for, so the rebuilt
+///    drawing keeps the before bytes (the node still names the deleted
+///    line back).
+///
+/// Refused, by name: a `line` that is not a civil record; a record of
+/// another class; a cascade member outside the cascade classes; a
+/// naming record of any other class (the capture knows the group and
+/// the labeling alone); a record (the line's, a cascade member's, a
+/// naming survivor's) that is not one this crate re-encodes bit for bit
+/// — nothing is removed or written until every record qualifies
+/// (all-or-nothing).
+pub fn remove_sample_line(doc: &mut CadDocument, line: Handle) -> Result<(), DxfError> {
+    let erased = line.value();
+    qualify_civil_removal(doc, line, "AECC_SAMPLE_LINE", "sample line")?;
+    let cascade = naming_cascade(doc, erased, &SAMPLE_LINE_CASCADE, "sample line")?;
+    for (handle, class) in &cascade {
+        qualify_civil_removal(doc, Handle::new(*handle), class, "a record of the sample line's cascade")?;
+    }
+    let mut removed = vec![erased];
+    removed.extend(cascade.iter().map(|(h, _)| *h));
+    let repairs = sample_line_repairs(doc, &removed)?;
+    if doc.remove_entity(line).is_none() {
+        return Err(invalid("the sample line was not found"));
+    }
+    for (handle, _) in &cascade {
+        if doc.remove_entity(Handle::new(*handle)).is_none() {
+            return Err(invalid("a record of the sample line's cascade was not found"));
+        }
+    }
+    write_section_repairs(doc, repairs);
+    Ok(())
+}
+
+/// Removes the sample line group `group` the way the application's own
+/// deletion does (the entdel capture's d12samplelinegroup pair,
+/// `ENTDEL_d12samplelinegroup_1.dwg` → `ENTDEL_d12samplelinegroup_2.dwg`,
+/// the deletion of the group `SLG-1`, handle `1389`): the group's record
+/// goes, and with it the naming closure — the group's 32 lines and the
+/// lines' labeling that name it back, and the 64 sections and 32
+/// corridor sections the lines' naming pulls in (the capture's 130
+/// records: lines 164→132, sections 460→396, corridor sections 164→132,
+/// labelings 2→1; the section views stay, the drawing's belong to the
+/// other group's lines). No surviving record names a deleted handle
+/// back (the other group's and labeling's entries name their own
+/// family), no entity record moves beyond the cascade, and no object is
+/// removed (the object census stays). Every record qualifies by a
+/// bit-for-bit re-encode before anything moves (all-or-nothing).
+///
+/// ONE named difference stays, pinned by the proof test
+/// (`tests/rt_sample_line_group_delete_cap.rs`): the application's root
+/// settings node `B8` drops the group's entry (13015 → 12297 bytes) —
+/// an AECC *object* repair the crate's object writer has no
+/// reference-edit re-encode for, so the rebuilt drawing keeps the
+/// before bytes (the node still names the deleted group back).
+///
+/// Refused, by name: a `group` that is not a civil record; a record of
+/// another class; a cascade member outside the cascade classes; a
+/// naming record of any other class; a record (the group's, a cascade
+/// member's) that is not one this crate re-encodes bit for bit —
+/// nothing is removed or written until every record qualifies
+/// (all-or-nothing).
+pub fn remove_sample_line_group(doc: &mut CadDocument, group: Handle) -> Result<(), DxfError> {
+    let erased = group.value();
+    qualify_civil_removal(doc, group, "AECC_SAMPLE_LINE_GROUP", "sample line group")?;
+    let cascade = naming_cascade(doc, erased, &SAMPLE_LINE_GROUP_CASCADE, "sample line group")?;
+    for (handle, class) in &cascade {
+        qualify_civil_removal(doc, Handle::new(*handle), class, "a record of the sample line group's cascade")?;
+    }
+    let mut removed = vec![erased];
+    removed.extend(cascade.iter().map(|(h, _)| *h));
+    let repairs = sample_line_repairs(doc, &removed)?;
+    if doc.remove_entity(group).is_none() {
+        return Err(invalid("the sample line group was not found"));
+    }
+    for (handle, _) in &cascade {
+        if doc.remove_entity(Handle::new(*handle)).is_none() {
+            return Err(invalid("a record of the sample line group's cascade was not found"));
+        }
+    }
+    write_section_repairs(doc, repairs);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -125,6 +125,9 @@ pub struct Topology {
     /// The positions, among the edge list's slots, of the slots a removed
     /// member left (a lone `BL 2`).
     pub vacant_slots: Vec<usize>,
+    /// Each edge's elevation-point key list and three closing lists, in
+    /// the order of `edges` (see `edge_body`).
+    pub closing_lists: Vec<[Vec<i32>; 4]>,
     /// The lot lines the parcel layout tools attached (slide, swing and
     /// free form lines), and the next free id of the container's records
     /// of them.
@@ -305,7 +308,7 @@ fn node_list(data: &[u8], pos: usize, end: usize) -> Option<(Vec<(i32, Vector2, 
 /// satisfies two rules, so the branch is total and no second parse is
 /// ever tried; the slots themselves decode by the shared grammar.
 #[expect(clippy::type_complexity, reason = "a tuple of results that its callers destructure at once")]
-fn edges(data: &[u8], pos: usize, end: usize, nodes: &[(i32, Vector2, f64)]) -> Option<(Vec<Vec<TopologyVertex>>, Vec<i32>, Vec<i32>, usize, Vec<usize>)> {
+fn edges(data: &[u8], pos: usize, end: usize, nodes: &[(i32, Vector2, f64)]) -> Option<(Vec<Vec<TopologyVertex>>, Vec<i32>, Vec<i32>, usize, Vec<usize>, Vec<[Vec<i32>; 4]>)> {
     let mut bits = Bits::new(data, pos, end);
     let first = bits.bit_long()?;
     let slots = bits.bit_long()?;
@@ -320,6 +323,7 @@ fn edges(data: &[u8], pos: usize, end: usize, nodes: &[(i32, Vector2, f64)]) -> 
     let mut all_flags = Vec::new();
     let mut ids = Vec::new();
     let mut vacant = Vec::new();
+    let mut lists = Vec::new();
     for slot in 0..slots {
         // A member that left keeps its slot as a lone 2.
         match bits.bit_long()? {
@@ -343,18 +347,19 @@ fn edges(data: &[u8], pos: usize, end: usize, nodes: &[(i32, Vector2, f64)]) -> 
             (1..first).contains(&id)
         };
         valid_id.then_some(())?;
-        let (run, edge_flags) = edge_body(&mut bits, nodes)?;
+        let (run, edge_flags, closing) = edge_body(&mut bits, nodes)?;
+        lists.push(closing);
         out.push(run);
         all_flags.push(edge_flags);
         ids.push(id);
     }
-    Some((out, all_flags, ids, bits.pos, vacant))
+    Some((out, all_flags, ids, bits.pos, vacant, lists))
 }
 
 /// An edge's body after its slot tag and id: flags, the vertex run (a
 /// closed edge ends with a copy of its first vertex), the edge's
 /// elevation-point keys and the three closing lists.
-fn edge_body(bits: &mut Bits<'_>, nodes: &[(i32, Vector2, f64)]) -> Option<(Vec<TopologyVertex>, i32)> {
+fn edge_body(bits: &mut Bits<'_>, nodes: &[(i32, Vector2, f64)]) -> Option<(Vec<TopologyVertex>, i32, [Vec<i32>; 4])> {
     // Edge flags: bit 1 marks a closed edge (a lot line around a
     // parcel), whose last vertex starts the segment back to the first.
     let edge_flags = bits.bit_long()?;
@@ -396,10 +401,14 @@ fn edge_body(bits: &mut Bits<'_>, nodes: &[(i32, Vector2, f64)]) -> Option<(Vec<
     if !(0..=100_000).contains(&listed) {
         return None;
     }
-    // The keys of the edge's elevation points, in edge order.
+    // The keys of the edge's elevation points, in edge order (on a
+    // graded site its gradings' table keys too: bg2's graded line lists
+    // `1, 5, 6, 2`, none its own point's).
+    let mut closing: [Vec<i32>; 4] = Default::default();
     let mut points = run.iter_mut().filter(|v| v.is_elevation_point());
     for _ in 0..listed {
         let key = bits.bit_long()?;
+        closing[0].push(key);
         if let Some(v) = points.next() {
             v.key = key;
         }
@@ -408,13 +417,13 @@ fn edge_body(bits: &mut Bits<'_>, nodes: &[(i32, Vector2, f64)]) -> Option<(Vec<
     // containers this crate writes; in a graded site's graph they name
     // other edges (Grading-3A: `(), (22), ()`; Grading-4: `(2), (), ()`
     // and `(), (1, 3), ()`).
-    for _ in 0..3 {
+    for list in &mut closing[1..] {
         let n = usize::try_from(bits.bit_long()?).ok().filter(|n| n * 2 <= bits.remaining())?;
         for _ in 0..n {
-            bits.bit_long()?;
+            list.push(bits.bit_long()?);
         }
     }
-    Some((run, edge_flags))
+    Some((run, edge_flags, closing))
 }
 
 /// The face list at `pos`: `BL next free id, BL count, per face {BL id,
@@ -460,7 +469,7 @@ fn face_list(
 /// faces.
 fn graph_end(data: &[u8], pos: usize, end: usize) -> Option<usize> {
     let (nodes, after, _) = node_list(data, pos, end)?;
-    let (_, _, _, faces, _) = edges(data, after, end, &nodes)?;
+    let (_, _, _, faces, _, _) = edges(data, after, end, &nodes)?;
     face_list(data, faces, end).map(|f| f.4)
 }
 
@@ -612,6 +621,14 @@ fn element_inner(data: &[u8], pos: usize, end: usize) -> Option<(usize, Option<(
     Some((bits.pos, Some((body_at, used)), Some(head)))
 }
 
+/// The span of a container's elevation-point table and element list in
+/// its main stream: from the table's next free key to the site graph's
+/// gate word.
+pub(super) fn element_span(data: &[u8], start: usize, end: usize) -> Option<(usize, usize)> {
+    let t = elevation_keys(data, start, end)?;
+    Some((t.at, elements(data, t.after, end)?))
+}
+
 /// The heads of a container's elements, in list order (vacant slots and
 /// attached lot lines left out). `None` when the list refuses.
 pub(super) fn element_heads(data: &[u8], start: usize, end: usize) -> Option<Vec<ElementHead>> {
@@ -705,6 +722,8 @@ pub(super) fn element_solids(data: &[u8], start: usize, end: usize) -> Option<Ve
 /// records after the shared class head (see [`elevation_keys`]).
 #[derive(Debug, Clone, PartialEq, Default)]
 struct ElevationKeys {
+    /// The bit position of the table's next free key.
+    at: usize,
     /// The table's next free key.
     next_key: i32,
     /// The elevation points: `(key, the point's vertex index in its
@@ -776,10 +795,11 @@ fn elevation_keys(data: &[u8], start: usize, end: usize) -> Option<ElevationKeys
         _ => return None,
     }
     bits.skip(7)?;
+    let at = bits.pos;
     let next_key = bits.bit_long()?;
     let count = bits.bit_long()?;
     (0..=100_000).contains(&count).then_some(())?;
-    let mut table = ElevationKeys { next_key, ..Default::default() };
+    let mut table = ElevationKeys { at, next_key, ..Default::default() };
     for _ in 0..count {
         let key = bits.bit_long()?;
         let form = bits.bit_long()?;
@@ -900,7 +920,7 @@ pub(super) fn style_root(data: &[u8], start: usize, end: usize) -> Option<Vec<i3
     (bits.bit_long()? as u32 == 0x8000_0001).then_some(())?;
     let (nodes, after, _) = node_list(data, bits.pos, end)?;
     nodes.is_empty().then_some(())?;
-    let (edges, _, _, faces_at, _) = edges(data, after, end, &nodes)?;
+    let (edges, _, _, faces_at, _, _) = edges(data, after, end, &nodes)?;
     edges.is_empty().then_some(())?;
     let (faces, _, _, _, after, _) = face_list(data, faces_at, end)?;
     faces.is_empty().then_some(())?;
@@ -932,13 +952,13 @@ pub(super) fn style_root(data: &[u8], start: usize, end: usize) -> Option<Vec<i3
 pub(super) fn topology(data: &[u8], start: usize, end: usize) -> Option<Topology> {
     let read = |pos: usize, next_key: i32| -> Option<Topology> {
         let (nodes, after, next_node) = node_list(data, pos, end)?;
-        let (edges, edge_flags, edge_ids, faces, vacant_slots) = edges(data, after, end, &nodes)?;
+        let (edges, edge_flags, edge_ids, faces, vacant_slots, closing_lists) = edges(data, after, end, &nodes)?;
         (!edges.is_empty()).then_some(())?;
         let next_edge = Bits::new(data, after, end).bit_long()?;
         let next_face = Bits::new(data, faces, end).bit_long().unwrap_or(0);
         let (face_ids, face_flags, outside_face_flags, outside_entries, face_entries) =
             face_list(data, faces, end).map(|f| (f.0, f.1, f.2, f.3, f.5)).unwrap_or_default();
-        Some(Topology { edges, edge_flags, edge_ids, face_ids, face_flags, next_node, next_key, outside_face_flags, outside_entries, face_entries, next_edge, next_face, vacant_slots, attachments: Vec::new(), attachment_next: 0 })
+        Some(Topology { edges, edge_flags, edge_ids, face_ids, face_flags, next_node, next_key, outside_face_flags, outside_entries, face_entries, next_edge, next_face, vacant_slots, closing_lists, attachments: Vec::new(), attachment_next: 0 })
     };
     let t = elevation_keys(data, start, end)?;
     let mut bits = Bits::new(data, elements(data, t.after, end)?, end);
@@ -994,7 +1014,7 @@ pub(super) fn container_frame(data: &[u8], start: usize, end: usize) -> Option<C
     (bits.bit_long()? as u32 == 0x8000_0001).then_some(())?;
     let (nodes, after, next_node) = node_list(data, bits.pos, end)?;
     let next_edge = Bits::new(data, after, end).bit_long()?;
-    let (_, _, _, faces, _) = edges(data, after, end, &nodes)?;
+    let (_, _, _, faces, _, _) = edges(data, after, end, &nodes)?;
     let next_face = Bits::new(data, faces, end).bit_long()?;
     let mut b = Bits::new(data, face_list(data, faces, end)?.4, end);
     for _ in 0..3 {
@@ -1739,7 +1759,7 @@ pub(crate) mod tests {
     /// The edge area at the record's graph, for head-word probes: the
     /// fixed prefix (empty table, no elements, the graph's gate, two
     /// chained nodes) parsed by the same functions `topology` uses.
-    fn probe_edges(data: &[u8]) -> Option<(Vec<Vec<TopologyVertex>>, Vec<i32>, Vec<i32>, usize, Vec<usize>)> {
+    fn probe_edges(data: &[u8]) -> Option<(Vec<Vec<TopologyVertex>>, Vec<i32>, Vec<i32>, usize, Vec<usize>, Vec<[Vec<i32>; 4]>)> {
         let end = data.len() * 8;
         let table = elevation_keys(data, 0, end)?;
         let at = elements(data, table.after, end)?;
@@ -1856,17 +1876,17 @@ pub(crate) mod tests {
         // free slot contradicts the corridor forms' occupied-slot count
         // (word2 == the occupied slots) but keeps its place in the
         // standard form.
-        assert_eq!(probe_edges(&head_words((3, 1), &[Some(2)])).map(|(_, _, ids, _, _)| ids).as_deref(), Some(&[2][..]));
+        assert_eq!(probe_edges(&head_words((3, 1), &[Some(2)])).map(|(_, _, ids, _, _, _)| ids).as_deref(), Some(&[2][..]));
         assert!(probe_edges(&head_words((3, 1), &[Some(3)])).is_none());
-        assert_eq!(probe_edges(&head_words((1, 1), &[Some(3)])).map(|(_, _, ids, _, _)| ids).as_deref(), Some(&[3][..]));
-        assert_eq!(probe_edges(&head_words((2, 2), &[Some(1), Some(3)])).map(|(_, _, ids, _, _)| ids).as_deref(), Some(&[1, 3][..]));
+        assert_eq!(probe_edges(&head_words((1, 1), &[Some(3)])).map(|(_, _, ids, _, _, _)| ids).as_deref(), Some(&[3][..]));
+        assert_eq!(probe_edges(&head_words((2, 2), &[Some(1), Some(3)])).map(|(_, _, ids, _, _, _)| ids).as_deref(), Some(&[1, 3][..]));
         assert!(probe_edges(&head_words((1, 1), &[None])).is_none());
-        assert_eq!(probe_edges(&head_words((2, 1), &[None])).map(|(edges, _, _, _, _)| edges.len()), Some(0));
+        assert_eq!(probe_edges(&head_words((2, 1), &[None])).map(|(edges, _, _, _, _, _)| edges.len()), Some(0));
         // The slots-above form: the recorded heads admit their recorded
         // slot structure — ids above the head word, every slot occupied;
         // a free slot or an id of 0 refuses.
-        assert_eq!(probe_edges(&head_words((1, 2), &[Some(3), Some(4)])).map(|(_, _, ids, _, _)| ids).as_deref(), Some(&[3, 4][..]));
-        assert_eq!(probe_edges(&head_words((1, 3), &[Some(5), Some(6), Some(7)])).map(|(_, _, ids, _, _)| ids).as_deref(), Some(&[5, 6, 7][..]));
+        assert_eq!(probe_edges(&head_words((1, 2), &[Some(3), Some(4)])).map(|(_, _, ids, _, _, _)| ids).as_deref(), Some(&[3, 4][..]));
+        assert_eq!(probe_edges(&head_words((1, 3), &[Some(5), Some(6), Some(7)])).map(|(_, _, ids, _, _, _)| ids).as_deref(), Some(&[5, 6, 7][..]));
         assert!(probe_edges(&head_words((1, 2), &[None])).is_none());
         assert!(probe_edges(&head_words((1, 3), &[Some(5), None, Some(7)])).is_none());
         assert!(probe_edges(&head_words((1, 2), &[Some(0)])).is_none());
