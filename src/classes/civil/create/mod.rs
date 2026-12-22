@@ -120,8 +120,8 @@ pub use alignment_labels::{
 };
 pub use assembly::{
     add_assembly, add_assembly_with_style, add_pkt_subassembly, add_pkt_subassembly_on,
-    copy_assembly, name_counter, set_name_counter, set_subassembly_cells, PktSource,
-    SubassemblyUpdate, SURFACE_NAMES,
+    copy_assembly, name_counter, remove_assembly, remove_subassembly, set_name_counter,
+    set_subassembly_cells, PktSource, SubassemblyUpdate, SURFACE_NAMES,
 };
 pub use catchment::set_catchment_name;
 pub use catchment_label::{add_catchment_area_label, NewCatchmentAreaLabel};
@@ -131,8 +131,8 @@ pub use catchment_label_edit::{
     set_catchment_area_label_text_override,
 };
 pub use corridor::{
-    add_corridor, add_corridor_with, add_corridor_with_style, set_corridor_region_stations,
-    set_corridor_region_targets,
+    add_corridor, add_corridor_with, add_corridor_with_style, remove_corridor,
+    set_corridor_region_stations, set_corridor_region_targets,
 };
 pub use corridor_feature_lines::{
     add_corridor_feature_line, add_corridor_feature_lines_in_site, CorridorFeatureLineCarry,
