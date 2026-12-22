@@ -5,8 +5,8 @@
 //! application's Grading Creation Tools (2026-12-22): the same two-point
 //! feature line graded with Grade to Distance left (10 at 2:1 twice, 15
 //! at 2:1, 10 at 3:1, under another style, in another group) and right
-//! (10 at 2:1), and a second, shorter feature line at another elevation
-//! graded left (8 at 4:1). Each stage changes the site's container, the
+//! (10 at 2:1, 8 at 4:1), and a second, shorter feature line at another
+//! elevation graded left (8 at 4:1 up, 10 at 2:1 down). Each stage changes the site's container, the
 //! criteria the grading uses (a copy of it joins the drawing), three new
 //! feature lines, the new grading and its group, and nothing else of the
 //! site.
@@ -37,8 +37,8 @@
 //!
 //! Refused, by name: anything the stages do not show — a footprint that
 //! is not a lone straight two-point feature line with free ends and one
-//! elevation, a criteria not of the distance form, a slope that is not
-//! upward, a group that already has gradings, a container whose lists'
+//! elevation, a criteria not of the distance form, a level slope, a
+//! group that already has gradings, a container whose lists'
 //! hash order would change, whose element references cannot be placed by
 //! their neighbours, or that holds list forms whose references are not
 //! known.
@@ -75,7 +75,8 @@ pub struct GradeToDistance {
     pub left: bool,
     /// The distance to grade to, drawing units, above 0.
     pub distance: f64,
-    /// The slope, rise over run (2:1 = 0.5), above 0: upward.
+    /// The slope, rise over run (2:1 = 0.5): above 0 upward, below 0
+    /// downward, not 0.
     pub slope: f64,
     /// The layer of the grading and its feature lines.
     pub layer: String,
@@ -114,8 +115,8 @@ pub fn add_grading_to_distance(doc: &mut CadDocument, g: &GradeToDistance) -> Re
     if !(g.distance.is_finite() && g.distance > 0.0) {
         return Err(invalid("the distance must be above 0"));
     }
-    if !(g.slope.is_finite() && g.slope > 0.0) {
-        return Err(invalid("only an upward slope is measured (rise over run above 0)"));
+    if !(g.slope.is_finite() && g.slope != 0.0) {
+        return Err(invalid("the slope must be a number other than 0"));
     }
     // The footprint and its site.
     let (container, edge) = match doc.get_entity(g.feature_line) {
