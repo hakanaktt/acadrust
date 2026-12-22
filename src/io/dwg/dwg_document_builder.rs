@@ -966,7 +966,13 @@ impl DwgDocumentBuilder {
                 }
                 _ => None,
             });
+            // R2004+ lists the layout's viewports: a layout that was never
+            // activated lists none and links none, and its viewports are
+            // all authored ones, numbered from 2 (#1644).
+            let never_activated = document.version >= crate::types::DxfVersion::AC1018
+                && layout.is_some_and(|layout| layout.viewports.is_empty() && layout.viewport.is_null());
             let overall = layout
+                .filter(|_| !never_activated)
                 .and_then(|layout| {
                     layout
                         .viewports
@@ -976,14 +982,17 @@ impl DwgDocumentBuilder {
                         .chain(std::iter::once(layout.viewport))
                         .find(|handle| viewports.contains(handle))
                 })
-                .or_else(|| viewports.first().copied());
-            let used_ids: HashSet<i16> = viewports
+                .or_else(|| viewports.first().copied().filter(|_| !never_activated));
+            let mut used_ids: HashSet<i16> = viewports
                 .iter()
                 .filter_map(|handle| match document.get_entity(*handle) {
                     Some(EntityType::Viewport(viewport)) if viewport.id > 0 => Some(viewport.id),
                     _ => None,
                 })
                 .collect();
+            if never_activated {
+                used_ids.insert(1);
+            }
             let mut available_ids = (1..=i16::MAX).filter(|id| !used_ids.contains(id));
             let order: Vec<Handle> = overall
                 .into_iter()
