@@ -196,6 +196,205 @@ pub fn add_grading_to_distance(doc: &mut CadDocument, g: &GradeToDistance) -> Re
     Ok(grading)
 }
 
+/// Takes back a grading [`add_grading_to_distance`] wrote with `g`: the
+/// container's keys, elements, nodes, edges and graph face go, the
+/// footprint's edge and the island's entry return to their form before,
+/// the list counters step back, the container's references, the three
+/// feature lines, the grading (and its group membership) and the criteria
+/// copy go, and the criteria no longer lists the copy.
+///
+/// The grading qualifies only as that form exactly: the container with the
+/// grading taken back, graded again with `g`, must give the container's
+/// lists and references as they are (the face's solid stream aside, which
+/// carries its writing time), and nothing may have been added to the lists
+/// after it. Refused, by name, otherwise, with the drawing unchanged.
+pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &GradeToDistance) -> Result<(), DxfError> {
+    let (container, edge) = match doc.get_entity(g.feature_line) {
+        Some(EntityType::Extended(x)) => match &x.data {
+            ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_FEATURE_LINE" => (
+                Handle::new(a.feature_line_container().ok_or_else(|| invalid("the feature line names no site container"))?),
+                a.feature_line_edge().ok_or_else(|| invalid("the feature line names no edge"))?,
+            ),
+            _ => return Err(invalid("the footprint is not a feature line")),
+        },
+        _ => return Err(invalid("the footprint is not a feature line")),
+    };
+    let site = super::site::site_gradings(doc, container)
+        .into_iter()
+        .find(|x| x.grading == grading)
+        .ok_or_else(|| invalid("the footprint's site does not keep the grading"))?;
+    if site.footprint_edge != edge {
+        return Err(invalid("the grading does not grade this footprint"));
+    }
+    let c = object(doc, container).ok_or_else(|| invalid("the site container is gone"))?.clone();
+    let (data, start, end) = fields_of(&c).ok_or_else(|| invalid("the container's record is not one this crate reads"))?;
+    let before = Container::parse(data, start, end).ok_or_else(|| invalid("the container's lists do not read"))?;
+    let refs = refs_of(&c).ok_or_else(|| invalid("the container's references do not read"))?;
+    let fp = before.edges.iter().find(|e| e.id == edge).cloned().ok_or_else(|| invalid("the footprint's edge is gone"))?;
+    let (Some(&[k0, k1]), Some(&[ge])) = (fp.lists[0].get(..2).filter(|_| fp.lists[0].len() == 2), fp.lists[1].get(..1).filter(|_| fp.lists[1].len() == 1)) else {
+        return Err(invalid("the footprint's edge does not name two keys and one group"));
+    };
+    let first = fp.vertices.first().ok_or_else(|| invalid("the footprint's edge has no points"))?;
+    let (face, outside) = if g.left { (first.left, first.right) } else { (first.right, first.left) };
+    let daylight = before.edges.iter().find(|e| e.id == site.daylight_edge).ok_or_else(|| invalid("the daylight edge is gone"))?;
+    let (start_node, end_node) = match daylight.vertices.as_slice() {
+        [a, b] => (a.node, b.node),
+        _ => return Err(invalid("the daylight edge is not two points")),
+    };
+    let ids = (k1 == k0 + 1 && start_node + 1 == end_node && site.start_edge == site.daylight_edge + 1 && site.end_edge == site.daylight_edge + 2)
+        && (before.next_key, before.next_element, before.next_node, before.next_edge, before.next_face) == (k0 + 2, ge + 2, start_node + 2, site.daylight_edge + 3, face + 1);
+    if !ids {
+        return Err(invalid("the grading's ids are not the last the container gave (something was added after it)"));
+    }
+    // The container before the grading.
+    let mut back = before.clone();
+    let fe = ge + 1;
+    let removed = [site.daylight_edge, site.start_edge, site.end_edge];
+    back.keys.retain(|k| k.key != k0 && k.key != k1);
+    back.elements.retain(|e| e.id != ge && e.id != fe);
+    back.nodes.retain(|n| n.id != start_node && n.id != end_node);
+    back.edges.retain(|e| !removed.contains(&e.id));
+    back.faces.retain(|x| x.id != face);
+    let node_ids: Vec<i32> = back.nodes.iter().map(|n| n.id).collect();
+    for (i, n) in back.nodes.iter_mut().enumerate() {
+        n.next = node_ids.get(i + 1).copied().unwrap_or(0);
+    }
+    let a = first.node;
+    for e in &mut back.edges {
+        if e.id == edge {
+            e.vertices[0].left = outside;
+            e.vertices[0].right = outside;
+            e.vertices[0].flags &= !0x30;
+            e.lists = Default::default();
+        }
+    }
+    if !g.left {
+        if let Some(island) = back.faces.iter_mut().find(|x| x.id == outside) {
+            if let Some(l) = island.loops.iter_mut().find(|l| **l == (end_node, 0)) {
+                *l = (a, 0);
+            }
+        }
+    }
+    (back.next_key, back.next_element, back.next_node, back.next_edge, back.next_face) = (k0, ge, start_node, site.daylight_edge, face);
+    // The references before the grading: the keys' copy, the group block,
+    // the new edges' feature lines and the graph face's grading go; the
+    // face's four go from where grading again puts them.
+    let mut key_at = 0;
+    let mut key_refs = Vec::new();
+    for k in &before.keys {
+        let n = match k.form {
+            22 => 2,
+            24 => 1,
+            _ => return Err(invalid("the container keeps an elevation key form whose references are not measured")),
+        };
+        if k.key == k0 || k.key == k1 {
+            key_refs.extend([key_at, key_at + 1]);
+        }
+        key_at += n;
+    }
+    let copy = Handle::new(refs.get(key_refs[1]).map(|r| r.1).ok_or_else(|| invalid("the container's references are fewer than its keys take"))?);
+    let tail = 2 * (before.edges.len() + before.faces.len());
+    let elements_end = refs.len().checked_sub(tail).ok_or_else(|| invalid("the container's references are fewer than its lists take"))?;
+    let mut drop: Vec<usize> = key_refs;
+    let mut lines = Vec::new();
+    for (i, e) in before.edges.iter().enumerate() {
+        if removed.contains(&e.id) {
+            drop.extend([elements_end + 2 * i, elements_end + 2 * i + 1]);
+            lines.push((e.id, Handle::new(refs[elements_end + 2 * i].1)));
+        }
+    }
+    for (i, x) in before.faces.iter().enumerate() {
+        if x.id == face {
+            let at = elements_end + 2 * before.edges.len() + 2 * i;
+            drop.extend([at, at + 1]);
+        }
+    }
+    let block = (key_at..elements_end.saturating_sub(5))
+        .find(|&i| refs[i + 5].1 == grading.value() && refs[i + 4].1 == g.group.value() && refs[i + 1].1 == container.value())
+        .ok_or_else(|| invalid("the container's references do not hold the grading's group block"))?;
+    drop.extend(block..block + 6);
+    lines.sort_by_key(|(e, _)| removed.iter().position(|r| r == e));
+    let lines: Vec<Handle> = lines.into_iter().map(|(_, h)| h).collect();
+    if lines.len() != 3 {
+        return Err(invalid("the container does not reference the grading's three feature lines"));
+    }
+    let kept = |extra: &[usize]| -> Vec<Ref> { refs.iter().enumerate().filter(|(i, _)| !drop.contains(i) && !extra.contains(i)).map(|(_, r)| *r).collect() };
+    let same = |x: &[Ref], y: &[Ref]| x.len() == y.len() && x.iter().zip(y).all(|(p, q)| p.1 == q.1 && p.0 == q.0);
+    // The check: the container before, graded again, is the container now.
+    let session = fp.flags & READ_EDGE == 0;
+    let mut again = back.clone();
+    let planned = again.grade(edge, g, session)?;
+    let _ = again.write(&planned, g);
+    let prefix = {
+        let mut o = Vec::new();
+        head(&mut o, fe, 1, planned.word, [k0, k1, planned.daylight, edge, planned.start_edge, planned.end_edge, 1]);
+        o.extend([false, false]);
+        bs(&mut o, 2);
+        o
+    };
+    let face_bits = |x: &Container| x.elements.iter().find(|e| e.id == fe).map(|e| e.bits.clone()).unwrap_or_default();
+    let (was, now) = (face_bits(&before), face_bits(&again));
+    let suffix = {
+        let mut o: Vec<bool> = FACE_TAIL.chars().map(|c| c == '1').collect();
+        bl(&mut o, ge);
+        bl(&mut o, 0);
+        bl(&mut o, 0);
+        bd(&mut o, 0.0);
+        bd(&mut o, planned.length);
+        o
+    };
+    let face_same = [&was, &now].iter().all(|v| v.len() > prefix.len() + suffix.len() && v.starts_with(&prefix) && v.ends_with(&suffix));
+    let lists_same = again.keys == before.keys
+        && again.nodes == before.nodes
+        && again.edges == before.edges
+        && again.faces == before.faces
+        && again.elements.len() == before.elements.len()
+        && again.elements.iter().zip(&before.elements).all(|(p, q)| p.id == q.id && (p.id == fe || p == q));
+    if !(lists_same && face_same) {
+        return Err(invalid("the container is not the form this writer grades (graded again, its lists differ)"));
+    }
+    // The face's four references: where grading again puts them.
+    let mut found = None;
+    for i in key_at..elements_end.saturating_sub(3) {
+        if drop.contains(&i) || !(i..i + 4).all(|k| refs[k].1 == container.value() && !drop.contains(&k)) {
+            continue;
+        }
+        let without = kept(&[i, i + 1, i + 2, i + 3]);
+        let placed = again.place_refs(doc, without.clone(), &planned, container, copy, g, [lines[0], lines[1], lines[2]], grading)?;
+        if same(&placed, &refs) {
+            found = Some(without);
+            break;
+        }
+    }
+    let refs_back = found.ok_or_else(|| invalid("the container's references are not the ones this writer places"))?;
+    // The criteria copy and its criteria.
+    let copied = object(doc, copy).filter(|o| o.dxf_name == "AECC_GRADING_CRITERIA").ok_or_else(|| invalid("the keys' criteria copy is not a criteria"))?.clone();
+    let source = object(doc, copied.owner).filter(|o| o.dxf_name == "AECC_GRADING_CRITERIA").ok_or_else(|| invalid("the copy's criteria is gone"))?.clone();
+    let (d, s0, e0) = fields_of(&copied).ok_or_else(|| invalid("the criteria copy does not read"))?;
+    let copy_id = CriteriaBody::parse(d, s0, e0).ok_or_else(|| invalid("the criteria copy does not read"))?.head;
+    let (d, s0, e0) = fields_of(&source).ok_or_else(|| invalid("the criteria does not read"))?;
+    let mut body = CriteriaBody::parse(d, s0, e0).ok_or_else(|| invalid("the criteria does not read"))?;
+    body.first.retain(|v| *v != copy_id);
+    let mut source_refs = refs_of(&source).ok_or_else(|| invalid("the criteria's references do not read"))?;
+    source_refs.retain(|r| r.1 != copy.value());
+    let mut strings = source.decode().strings;
+    let name = copied.decode().strings.first().cloned().unwrap_or_default();
+    if let Some(i) = strings.iter().skip(2).position(|t| *t == name) {
+        strings.remove(i + 2);
+    }
+    // The changes: the grading and its membership first (refused whole),
+    // then the rest.
+    super::grading_edit::remove_grading(doc, grading)?;
+    for h in lines {
+        doc.remove_entity(h);
+    }
+    doc.objects.remove(&copy);
+    rewrite_object(doc, source.handle, |w| body.write(w), Body { refs: source_refs, strings })?;
+    let bits = back.emit();
+    let strings = c.decode().strings;
+    rewrite_object(doc, container, |w| bits.iter().for_each(|b| w.write_bit(*b)), Body { refs: refs_back, strings })
+}
+
 /// The site and label style a grading of `site` already points at
 /// (the stages' new grading carries its siblings'); null both when none
 /// does, as the verified minimal grading writes them.
@@ -317,21 +516,21 @@ fn add_group_member(doc: &mut CadDocument, group: Handle, grading: Handle) -> Re
 // The container's lists
 // ---------------------------------------------------------------------------
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct KeyEntry {
     key: i32,
     form: i32,
     bits: Vec<bool>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct Element {
     id: i32,
     kind: i32,
     bits: Vec<bool>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct Node {
     id: i32,
     x: f64,
@@ -340,7 +539,7 @@ struct Node {
     next: i32,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct Vertex {
     kind: i32,
     flags: i32,
@@ -350,7 +549,7 @@ struct Vertex {
     bulge: Option<f64>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct Edge {
     id: i32,
     flags: i32,
@@ -358,7 +557,7 @@ struct Edge {
     lists: [Vec<i32>; 4],
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct Face {
     id: i32,
     id2: i32,
