@@ -1733,7 +1733,7 @@ const PROFILE_VIEW_DATA_BAND_LABELING: &str = "AECC_PROFILEDATABAND_LABELGROUP";
 /// `dxf` whose whole record (references included) re-encodes bit for
 /// bit — the erase writers' all-or-nothing bound ("one this crate
 /// reads" where the class has no typed reader of its own).
-fn qualify_civil_removal(doc: &CadDocument, handle: Handle, dxf: &str, what: &str) -> Result<(), DxfError> {
+pub(super) fn qualify_civil_removal(doc: &CadDocument, handle: Handle, dxf: &str, what: &str) -> Result<(), DxfError> {
     let Some(EntityType::Extended(x)) = doc.get_entity(handle) else {
         return Err(invalid(&format!("{what} was not found")));
     };
