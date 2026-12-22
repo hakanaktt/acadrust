@@ -758,17 +758,12 @@ impl ClassDxfFields {
 fn class_dxf_render_settings(
     fields: &mut ClassDxfFields,
     has_predefined_in_base: bool,
-    version: DxfVersion,
 ) -> RenderSettings {
     let section = "AcDbRenderSettings";
-    // Same class-version normalisation as the DWG reader.
+    // Same class-version handling as the DWG reader: stored as is.
     let stored_version = fields.i32(section, 90);
     RenderSettings {
-        class_version: if has_predefined_in_base && version >= DxfVersion::AC1027 {
-            stored_version - 1
-        } else {
-            stored_version
-        },
+        class_version: stored_version,
         name: fields.string(section, 1),
         fog_enabled: fields.bool(section, 290),
         fog_background_enabled: fields.bool(section, 290),
@@ -6019,10 +6014,9 @@ impl<'a> SectionReader<'a> {
             "RENDERSETTINGS" => ClassObjectData::RenderSettings(class_dxf_render_settings(
                 &mut fields,
                 version >= DxfVersion::AC1027,
-                version,
             )),
             "MENTALRAYRENDERSETTINGS" => {
-                let base = class_dxf_render_settings(&mut fields, false, version);
+                let base = class_dxf_render_settings(&mut fields, false);
                 let section = "AcDbMentalRayRenderSettings";
                 ClassObjectData::MentalRayRenderSettings(Box::new(MentalRayRenderSettings {
                     base,
@@ -6084,7 +6078,7 @@ impl<'a> SectionReader<'a> {
             }
             "RAPIDRTRENDERSETTINGS" => {
                 let section = "AcDbRapidRTRenderSettings";
-                let mut base = class_dxf_render_settings(&mut fields, false, version);
+                let mut base = class_dxf_render_settings(&mut fields, false);
                 let version = fields.i32(section, 90);
                 let render_target = fields.i32(section, 70);
                 let render_level = fields.i32(section, 90);
