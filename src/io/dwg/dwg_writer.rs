@@ -77,6 +77,7 @@ impl DwgWriter {
         prepare_xdata_apps(&mut prepared);
         prepare_table_keys(&mut prepared);
         prepare_active_viewport_elevation(&mut prepared);
+        prepare_overall_viewports(&mut prepared);
         prepare_roundtrip_records(&mut prepared);
         solid_history::fold(&mut prepared);
         prepare_plot_style_name_dictionary(&mut prepared);
@@ -179,6 +180,7 @@ impl DwgWriter {
         prepare_xdata_apps(&mut prepared);
         prepare_table_keys(&mut prepared);
         prepare_active_viewport_elevation(&mut prepared);
+        prepare_overall_viewports(&mut prepared);
         prepare_roundtrip_records(&mut prepared);
         solid_history::fold(&mut prepared);
         prepare_plot_style_name_dictionary(&mut prepared);
@@ -311,6 +313,95 @@ pub(crate) fn prepare_active_viewport_elevation(document: &mut std::borrow::Cow<
                 viewport.ucs_elevation = elevation;
             }
         }
+    }
+}
+
+/// Give each paper-space layout whose viewports all carry an ID above 1 (no
+/// overall viewport) an overall viewport the size of its paper, first in its viewport list.
+///
+/// A DWG keeps no viewport IDs: a reader takes the first viewport of the
+/// layout's list for the overall one. A layout written from a DXF that only
+/// holds the authored viewports would hand that role to the first of them,
+/// and its view would be lost. AutoCAD adds the overall viewport when it
+/// loads such a DXF; this does the same before the DWG is written (#1644).
+fn prepare_overall_viewports(document: &mut std::borrow::Cow<'_, CadDocument>) {
+    use crate::entities::{EntityType, Viewport, ViewportStatusFlags};
+    use crate::objects::ObjectType;
+    use crate::types::Vector3;
+    let mut missing = Vec::new();
+    for block in document.block_records.iter().filter(|block| block.is_paper_space()) {
+        let ids: Vec<i16> = block
+            .entity_handles
+            .iter()
+            .filter_map(|handle| match document.get_entity(*handle) {
+                Some(EntityType::Viewport(viewport)) => Some(viewport.id),
+                _ => None,
+            })
+            .collect();
+        // Only explicit IDs tell: an ID of 0 is unnumbered and may well be
+        // the overall viewport.
+        if ids.is_empty() || ids.iter().any(|id| *id <= 1) {
+            continue;
+        }
+        let layout = document.objects.iter().find_map(|(handle, object)| match object {
+            ObjectType::Layout(layout) if layout.block_record == block.handle => {
+                Some((*handle, layout))
+            }
+            _ => None,
+        });
+        let Some((layout_handle, layout)) = layout else {
+            continue;
+        };
+        missing.push((block.handle, layout_handle, paper_area(layout)));
+    }
+    if missing.is_empty() {
+        return;
+    }
+    let document = document.to_mut();
+    for (block_handle, layout_handle, (min, max)) in missing {
+        let mut viewport = Viewport::new();
+        viewport.common.owner_handle = block_handle;
+        viewport.id = 1;
+        viewport.status = ViewportStatusFlags::default_on();
+        viewport.center = Vector3::new((min.0 + max.0) / 2.0, (min.1 + max.1) / 2.0, 0.0);
+        viewport.width = max.0 - min.0;
+        viewport.height = max.1 - min.1;
+        viewport.view_center = viewport.center;
+        viewport.view_height = viewport.height;
+        let handle = document.push_entity(EntityType::Viewport(Box::new(viewport)));
+        if let Some(block) = document.block_records.iter_mut().find(|b| b.handle == block_handle) {
+            block.entity_handles.retain(|h| *h != handle);
+            block.entity_handles.insert(0, handle);
+        }
+        if let Some(ObjectType::Layout(layout)) = document.objects.get_mut(&layout_handle) {
+            layout.viewports.retain(|h| *h != handle);
+            layout.viewports.insert(0, handle);
+            if layout.viewport.is_null() {
+                layout.viewport = handle;
+            }
+        }
+    }
+}
+
+/// A layout's paper in paper units: its limits, or the paper size of its
+/// plot settings when the limits are empty.
+fn paper_area(layout: &crate::objects::Layout) -> ((f64, f64), (f64, f64)) {
+    let (min, max) = (layout.min_limits, layout.max_limits);
+    if max.0 > min.0 && max.1 > min.1 {
+        return (min, max);
+    }
+    let (mut width, mut height) = (layout.paper_width, layout.paper_height);
+    if layout.plot_rotation % 2 == 1 {
+        std::mem::swap(&mut width, &mut height);
+    }
+    if layout.plot_paper_units == 0 {
+        width /= 25.4;
+        height /= 25.4;
+    }
+    if width > 0.0 && height > 0.0 {
+        ((0.0, 0.0), (width, height))
+    } else {
+        ((0.0, 0.0), (297.0, 210.0))
     }
 }
 
