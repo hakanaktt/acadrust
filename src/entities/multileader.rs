@@ -682,7 +682,8 @@ pub struct MultiLeaderAnnotContext {
     pub text_rotation: f64,
     /// Text height (scaled).
     pub text_height: f64,
-    /// Text width boundary.
+    /// Text width boundary (DXF 43). The text wraps at it only when
+    /// [`Self::word_break`] is on.
     pub text_width: f64,
     /// Text height boundary.
     pub text_boundary_height: f64,
@@ -708,7 +709,9 @@ pub struct MultiLeaderAnnotContext {
     pub text_bottom_attachment: TextAttachmentType,
     /// Whether text height is automatic.
     pub text_height_automatic: bool,
-    /// Word break enabled.
+    /// Word break enabled (DXF 295 "Text Use Word Break"). When it is off
+    /// [`Self::text_width`] is not a wrap width: the text keeps its own
+    /// lines when the multileader is exploded or drawn, as AutoCAD shows it.
     pub word_break: bool,
     /// Undocumented text-context bit following the word-break flag.
     pub dwg_unknown_text_bit: bool,

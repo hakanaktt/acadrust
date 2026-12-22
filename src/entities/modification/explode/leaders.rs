@@ -388,7 +388,9 @@ pub(crate) fn explode_multileader(ml: &MultiLeader, block_name: BlockName<'_>) -
 
 /// The text content of a multileader as the MTEXT it shows: in the text's
 /// colour (ByBlock leaves the entity's), hanging from the side of its text
-/// point that the leader holds it by. `None` when it has no text.
+/// point that the leader holds it by, and wrapped at the stored text width
+/// only when the context's word break (DXF 295) is on: with it off the text
+/// keeps its own lines, as AutoCAD shows it. `None` when it has no text.
 pub(crate) fn multileader_text(ml: &MultiLeader) -> Option<MText> {
     if !ml.context.has_text_contents || ml.context.text_string.is_empty() {
         return None;
@@ -405,7 +407,13 @@ pub(crate) fn multileader_text(ml: &MultiLeader) -> Option<MText> {
         value: ml.context.text_string.clone(),
         insertion_point: ml.context.text_location,
         height: ml.context.text_height,
-        rectangle_width: ml.context.text_width,
+        // Word break off: the stored width is no wrap width (AutoCAD keeps
+        // the lines of such text whatever the width says).
+        rectangle_width: if ml.context.word_break {
+            ml.context.text_width
+        } else {
+            0.0
+        },
         rectangle_height: None,
         style: "Standard".to_string(),
         attachment_point: text_hangs_from(ml),
