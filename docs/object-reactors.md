@@ -80,5 +80,14 @@ creating an owned one and attaching it when there is none, and
 `ensure_xrecord(owner, key)` does the same for a named XRecord in it; both
 return the handle.
 
+The drawing's georeference is a GEODATA object that model space's extension
+dictionary names under `ACAD_GEOGRAPHICDATA`; it is owned by that dictionary,
+lists it as its only reactor and points back at model space as its host block.
+`model_space_geodata()` reads it (skipping an entry whose object is gone) and
+`set_model_space_geodata(geodata)` sets it with that linkage, creating the
+extension dictionary when needed and keeping one entry under the key.
+`GeoData::georeference` and `GeoCoordinateSystem` build a new one from an EPSG
+code, name, unit and axes.
+
 See [Reservation field manifest](handle-reservation-fields.md) for the field
 slots of each struct that carries a reactor or extension-dictionary handle.

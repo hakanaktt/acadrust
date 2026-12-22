@@ -124,6 +124,10 @@ mod dim_header;
 mod dimension_block;
 mod xclip;
 pub use xclip::InvertedClip;
+mod georeference;
+pub use georeference::{
+    GeoAxis, GeoCoordinateSystem, GeoCoordinateSystemKind, GEODATA_DICTIONARY_KEY,
+};
 mod handle_reservation;
 pub(crate) mod handle_usage;
 pub use handle_reservation::{HandleReservation, HandleReservationError, HandleReservationIter};

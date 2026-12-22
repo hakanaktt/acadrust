@@ -1,6 +1,9 @@
 //! TIN surfaces built from points (`AECC_TIN_SURFACE`).
 
+use super::label_group_edit::same_record_bits;
 use super::support::*;
+use crate::classes::arch::ArchEntityData;
+use crate::io::dwg::dwg_stream_writers::object_writer::DwgObjectWriter;
 use super::tree::{ensure_surface_tree, KEY_SURFACE_STYLES};
 use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
@@ -1189,6 +1192,66 @@ pub(super) fn triangulation_within(vertices: &[Vector3], triangles: &[[usize; 3]
     Ok((Triangulation { vertices: corners_and_points, triangles: all }, flags))
 }
 
+/// Removes a TIN surface the way the application's own deletion does —
+/// the entdel capture's d5 pair (`ENTDEL_d5_1.dwg` → `ENTDEL_d5_2.dwg`,
+/// the surface `EG`, handle `BB7`): the surface's record goes, and the
+/// model-space census is the before-file's minus exactly one line (the
+/// capture's census: `AeccDbSurfaceTin` 2→1, NO other class moves; the
+/// sibling surface `10C1` carries byte for bit). The records that named
+/// the surface back in the application's after-file are *objects* — the
+/// grading group `C85` drops its naming reference (118 → 115 bytes, its
+/// handle stream 24 bits shorter) and the grading criteria `C8C` keeps
+/// its first slot as a null (`BB7/04` → `0/04`, 136 → 134 bytes) — and
+/// the crate's object writer has no reference-edit re-encode yet, so
+/// they are left as the before-file carries them (the proof test pins
+/// that difference; completing it is an `src/io/` change, outside this
+/// lane's file set). An *entity* that names the surface back is written
+/// again with the reference dropped from its stream, its record
+/// qualified by a bit-for-bit re-encode first, all-or-nothing: nothing
+/// is removed until every record qualifies.
+///
+/// Refused, by name: a `surface` that is not a civil record; a record
+/// of another class; a naming entity's record that is not one this
+/// crate re-encodes bit for bit.
+pub fn remove_tin_surface(doc: &mut CadDocument, surface: Handle) -> Result<(), DxfError> {
+    let version = doc.version;
+    let erased = surface.value();
+    super::profile_view::qualify_civil_removal(doc, surface, "AECC_TIN_SURFACE", "TIN surface")?;
+    // The naming entities, collected first (the scan's borrow ends
+    // before anything is written), every record qualified before
+    // anything is removed or written.
+    let mut repairs: Vec<(Handle, EntityCommon, ArchEntityData)> = Vec::new();
+    for e in doc.entities() {
+        let EntityType::Extended(x) = e else { continue };
+        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        if x.common.handle.value() == erased || !a.typed_handles().iter().any(|(h, _)| *h == erased) {
+            continue;
+        }
+        let mut writer = DwgObjectWriter::new(doc)?;
+        let (raw0, _) = writer.encode_architecture_entity_with_references(&x.common, a, |_| {})?;
+        if !same_record_bits(&raw0, a.raw_dwg_data.as_deref().unwrap_or(&Vec::new())) {
+            return Err(invalid("a record that names the TIN surface back does not re-encode bit for bit"));
+        }
+        repairs.push((x.common.handle, x.common.clone(), a.clone()));
+    }
+    if doc.remove_entity(surface).is_none() {
+        return Err(invalid("the TIN surface was not found"));
+    }
+    for (handle, common, mut data) in repairs {
+        let mut writer = DwgObjectWriter::new(doc)?;
+        let (raw, bits) = writer.encode_architecture_entity_with_references(&common, &data, |refs| {
+            refs.retain(|r| r.handle.value() != erased);
+        })?;
+        let Some(EntityType::Extended(x)) = doc.get_entity_mut(handle) else { continue };
+        let ExtendedEntityData::Arch(a) = &mut x.data else { continue };
+        data.raw_dwg_data = Some(raw);
+        data.dwg_handle_bits = bits;
+        data.dwg_source_version = Some(version);
+        *a = data;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
@@ -1352,7 +1415,7 @@ pub(super) mod tests {
             "4000c200e8004000c200d800d8017500cc9c909444100c141489643f",
         ]
         .concat();
-        let mut a = crate::classes::arch::ArchEntityData::from_parts("AECC_TIN_SURFACE", "AeccDbSurfaceTin", None);
+        let mut a = ArchEntityData::from_parts("AECC_TIN_SURFACE", "AeccDbSurfaceTin", None);
         a.raw_dwg_data = Some((0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect());
         a.dwg_type_code = 730;
         a.dwg_handle_bits = 94;

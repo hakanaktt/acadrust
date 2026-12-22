@@ -120,19 +120,19 @@ pub use alignment_labels::{
 };
 pub use assembly::{
     add_assembly, add_assembly_with_style, add_pkt_subassembly, add_pkt_subassembly_on,
-    copy_assembly, name_counter, set_name_counter, set_subassembly_cells, PktSource,
-    SubassemblyUpdate, SURFACE_NAMES,
+    copy_assembly, name_counter, remove_assembly, remove_subassembly, set_name_counter,
+    set_subassembly_cells, PktSource, SubassemblyUpdate, SURFACE_NAMES,
 };
 pub use catchment::set_catchment_name;
 pub use catchment_label::{add_catchment_area_label, NewCatchmentAreaLabel};
-pub use flowpath_label::{add_flow_path_label, NewFlowPathLabel};
+pub use flowpath_label::{add_flow_path_label, flip_flow_path_label, remove_flow_path_label, NewFlowPathLabel};
 pub use catchment_label_edit::{
     drag_catchment_area_label, flip_catchment_area_label, remove_catchment_area_label,
     set_catchment_area_label_text_override,
 };
 pub use corridor::{
-    add_corridor, add_corridor_with, add_corridor_with_style, set_corridor_region_stations,
-    set_corridor_region_targets,
+    add_corridor, add_corridor_with, add_corridor_with_style, remove_corridor,
+    set_corridor_region_stations, set_corridor_region_targets,
 };
 pub use corridor_feature_lines::{
     add_corridor_feature_line, add_corridor_feature_lines_in_site, CorridorFeatureLineCarry,
@@ -216,7 +216,8 @@ pub use grading::{
     STANDARD_CRITERIA_SET,
 };
 pub use grading_edit::{
-    remove_grading, rename_grading_criteria_set, set_grading_criteria, set_grading_group_settings, GradingCriteriaUpdate,
+    grading_tools_criteria, remove_grading, rename_grading_criteria_set, set_grading_criteria, set_grading_group_settings,
+    set_grading_tools_criteria, GradingCriteriaUpdate,
 };
 pub use grading_entity::{add_grading_minimal, add_grading_pool_head, GradingSkeleton};
 pub use grid::{
@@ -230,7 +231,7 @@ pub use groups::{
 };
 pub use intersection::{
     add_intersection, add_intersection_with, add_intersection_with_curb_return_profiles,
-    add_intersection_with_curb_returns, CurbReturnProfiles, IntersectionOffsets,
+    add_intersection_with_curb_returns, remove_intersection, CurbReturnProfiles, IntersectionOffsets,
     CURB_RETURN_MARGIN,
 };
 pub use label_style::{
@@ -239,16 +240,17 @@ pub use label_style::{
 };
 pub use mass_haul::{
     add_mass_haul_line, balance_display_curve, curve_interpolation, free_haul_shifted,
-    mass_haul_balance_points, min_line_crossing, set_mass_haul_balance_points, zero_crossing,
-    INTERNAL_VOLUME_STEP,
+    mass_haul_balance_points, min_line_crossing, remove_mass_haul_line, remove_mass_haul_view,
+    set_mass_haul_balance_points, zero_crossing, INTERNAL_VOLUME_STEP,
 };
 pub use merge::{add_tin_surface_merged, MergeKeep};
 pub use network::set_structure_part_size;
 pub use network::{
     add_pipe, add_pipe_network, add_pipe_of_family, add_pipe_of_size, add_structure,
     add_structure_of_family, connect_pipe, network_part_families, network_pipe_sizes,
-    set_network_part_name, set_pipe_part_size, set_pipe_slope, set_pipe_values,
-    set_structure_values, PipeSlope, PipeValuesUpdate, StructureValuesUpdate,
+    remove_network, remove_pipe, remove_structure, set_network_part_name, set_pipe_part_size,
+    set_pipe_slope, set_pipe_values, set_structure_values, PipeSlope, PipeValuesUpdate,
+    StructureValuesUpdate,
 };
 pub use network_structure_sizes::{
     add_structure_of_size, network_structure_size_fields, StructureSizeChoice,
@@ -291,7 +293,7 @@ pub use profile::{
 pub use profile_view::{
     add_profile_view, add_profile_view_style, add_profile_view_style_with,
     add_profile_view_with_bands, add_profile_view_with_range, add_profile_view_with_style,
-    set_profile_view_band, set_profile_view_name, set_profile_view_style,
+    remove_profile_view, set_profile_view_band, set_profile_view_name, set_profile_view_style,
     set_profile_view_style_vertical_exaggeration, ProfileViewBandUpdate,
 };
 pub use sample_line_labels::{
@@ -299,7 +301,7 @@ pub use sample_line_labels::{
 };
 pub use sample_lines::{
     add_sample_line, add_sample_line_group, add_sample_line_through, add_sections,
-    set_sample_line_stations, SampleLineUpdate,
+    remove_section, remove_section_corridor, set_sample_line_stations, SampleLineUpdate,
 };
 pub use section_view::{add_section_view, add_section_view_group};
 pub use section_view_labels::{add_offset_elevation_label, add_section_view_depth_label};
@@ -325,9 +327,9 @@ pub use station_elevation_labels::{
     remove_station_elevation_label, set_profile_view_depth_label, set_station_elevation_label,
 };
 pub use stormwater::{
-    add_channel, add_pond, add_underground_storage, set_pond_style, stormwater_component_versions,
-    stormwater_model_context, stormwater_schema_root, StormWaterComponentContext,
-    StormWaterComponentVersions, StormWaterModelContext,
+    add_channel, add_pond, add_underground_storage, remove_pond, set_pond_style,
+    stormwater_component_versions, stormwater_model_context, stormwater_schema_root,
+    StormWaterComponentContext, StormWaterComponentVersions, StormWaterModelContext,
 };
 pub use stormwater_context::{
     add_basic_analysis_parameters, add_connection_component, add_depth_area_volume_table,
@@ -347,7 +349,7 @@ pub use tin::{
     add_tin_surface_copy, add_tin_surface_edit, add_tin_surface_from_triangles,
     add_tin_surface_hidden, add_tin_surface_point_file, add_tin_surface_with,
     add_tin_surface_with_crossing, add_tin_surface_with_hidden, add_tin_surface_with_properties,
-    command_surface_style, default_surface_style, object_layer, SurfaceProperties,
+    command_surface_style, default_surface_style, object_layer, remove_tin_surface, SurfaceProperties,
 };
 pub use user_properties::{
     add_point_choice_property, add_point_property, add_point_property_classification,

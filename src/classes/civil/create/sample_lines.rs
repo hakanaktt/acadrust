@@ -2,6 +2,8 @@
 
 use super::alignment::{rewritable, rewrite_with};
 use super::default_styles::{ensure_section_styles, KEY_SECTION_STYLES};
+use super::intersection::qualify_civil_removal;
+use super::label_group_edit::same_record_bits;
 use super::profile::identifier;
 use super::site::default_style_of;
 use super::support::*;
@@ -11,6 +13,7 @@ use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
 use crate::io::dwg::dwg_reference_type::DwgReferenceType;
 use crate::io::dwg::dwg_stream_writers::DwgMergedWriter;
+use crate::io::dwg::dwg_stream_writers::object_writer::DwgObjectWriter;
 use crate::types::{Color, Handle};
 use crate::CadDocument;
 
@@ -900,6 +903,205 @@ pub fn set_sample_line_stations(
             ..g
         },
     )?;
+    Ok(())
+}
+
+/// The grade-break labeling class a corridor section's section view
+/// hangs its labels from.
+const SECTION_GRADEBREAK_LABELING: &str = "AECC_SECTION_GRADEBREAK_LABEL_GROUP";
+
+/// The repairs of a section deletion: each naming survivor's handle,
+/// the parsed common and record to write back, and the rebuilt bytes
+/// with their handle bits.
+type SectionRepairs = Vec<(Handle, EntityCommon, ArchEntityData, Vec<u8>, i64)>;
+
+/// The records that name any handle in `removed` back, and their
+/// repairs: every arch entity that is not one of the removed ones is
+/// written again without the entries — the removed handles' slots, and
+/// with a removed section's slot the two null soft slots that follow it
+/// when the holder keeps the section as a section view's per-section
+/// triplet (the capture's `AECC_GRAPH_SECTION_VIEW` carries each
+/// section as `section, 0, 0`; the sample line keeps a single slot). A
+/// dropped reactor entry goes with the rest. Every record qualifies by
+/// a bit-for-bit re-encode before anything is written (all-or-nothing).
+fn section_repairs(doc: &CadDocument, removed: &[u64]) -> Result<SectionRepairs, DxfError> {
+    let mut survivors: Vec<(Handle, EntityCommon, ArchEntityData)> = Vec::new();
+    for e in doc.entities() {
+        let EntityType::Extended(x) = e else { continue };
+        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        if removed.contains(&x.common.handle.value()) {
+            continue;
+        }
+        let names = a.typed_handles().iter().any(|(r, _)| removed.contains(r))
+            || x.common.reactors.iter().any(|r| removed.contains(&r.value()));
+        if names {
+            survivors.push((x.common.handle, x.common.clone(), a.clone()));
+        }
+    }
+    let mut repairs = Vec::new();
+    for (handle, mut common, data) in survivors {
+        let mut writer = DwgObjectWriter::new(doc)?;
+        let (raw0, _) = writer.encode_architecture_entity_with_references(&common, &data, |_| {})?;
+        if !same_record_bits(&raw0, data.raw_dwg_data.as_deref().unwrap_or(&Vec::new())) {
+            return Err(invalid(
+                "a record that names the section back does not re-encode bit for bit",
+            ));
+        }
+        common.reactors.retain(|r| !removed.contains(&r.value()));
+        let (raw, bits) = writer.encode_architecture_entity_with_references(&common, &data, |refs| {
+            let mut gone: Vec<bool> = refs.iter().map(|r| removed.contains(&r.handle.value())).collect();
+            // The view's per-section entry: a removed section's slot is
+            // followed by two null soft slots, and they go with it.
+            for i in 0..gone.len() {
+                if gone[i]
+                    && refs[i + 1..].len() >= 2
+                    && refs[i + 1].handle.value() == 0
+                    && refs[i + 2].handle.value() == 0
+                {
+                    gone[i + 1] = true;
+                    gone[i + 2] = true;
+                }
+            }
+            let mut kept = Vec::new();
+            for (r, g) in refs.iter().zip(gone.iter()) {
+                if !g {
+                    kept.push(*r);
+                }
+            }
+            *refs = kept;
+        })?;
+        repairs.push((handle, common, data, raw, bits));
+    }
+    Ok(repairs)
+}
+
+/// Writes the collected repairs back: the rebuilt records' bytes, their
+/// handle bits and source version, and the parsed common (whose
+/// reactor list the repair filtered).
+fn write_section_repairs(doc: &mut CadDocument, repairs: SectionRepairs) {
+    let version = doc.version;
+    for (handle, common, mut data, raw, bits) in repairs {
+        let Some(EntityType::Extended(x)) = doc.get_entity_mut(handle) else {
+            continue;
+        };
+        let ExtendedEntityData::Arch(a) = &mut x.data else {
+            continue;
+        };
+        data.raw_dwg_data = Some(raw);
+        data.dwg_handle_bits = bits;
+        data.dwg_source_version = Some(version);
+        x.common = common;
+        *a = data;
+    }
+}
+
+/// Removes the section `section` the way the application's own deletion
+/// does (the entdel capture's d13section pair, `ENTDEL_d13section_1.dwg`
+/// → `ENTDEL_d13section_2.dwg`, the deletion of the sampled section
+/// `SLG-1 - SL-1 - EG(1)`, handle `12F1`): the section's record goes,
+/// and the two records that named it back are written again without it —
+/// its slot leaves the sample line's reference stream, and its whole
+/// per-section entry (its slot and the two null soft slots after it)
+/// leaves the section view's. Every record qualifies by a bit-for-bit
+/// re-encode before anything moves (all-or-nothing). No object is
+/// removed (the capture's object census stays 4240).
+///
+/// THREE named differences stay, each pinned by the proof test
+/// (`tests/rt_section_delete_cap.rs`):
+/// 1. the application's rewrite of the sample line also decrements the
+///    bit-packed value at byte 401 (`11` → `0d`) that its sections
+///    list's count keeps; the crate's re-encode shifts the body without
+///    it (the parsed records agree — twelve slots to eleven, the
+///    section's gone);
+/// 2. the application rewrites the section view's graph payload (947
+///    bytes move from byte 388 on, its per-section entries re-laid);
+///    the crate's re-encode repairs the reference stream and carries
+///    the payload as it was (the parsed records agree — twenty-seven
+///    slots to the application's twenty-four);
+/// 3. the application's network part catalog def node `102A`'s bytes
+///    change (it names no deleted handle — an app-only rewrite); an
+///    AECC *object* repair the crate's object writer has no re-encode
+///    for, so the rebuilt drawing keeps the before bytes.
+///
+/// Refused, by name: a `section` that is not a civil record; a record
+/// of another class; a record (the section's, a naming survivor's) that
+/// is not one this crate re-encodes bit for bit — nothing is removed or
+/// written until every record qualifies (all-or-nothing).
+pub fn remove_section(doc: &mut CadDocument, section: Handle) -> Result<(), DxfError> {
+    let erased = section.value();
+    qualify_civil_removal(doc, section, "AECC_SECTION", "section")?;
+    let repairs = section_repairs(doc, &[erased])?;
+    if doc.remove_entity(section).is_none() {
+        return Err(invalid("the section was not found"));
+    }
+    write_section_repairs(doc, repairs);
+    Ok(())
+}
+
+/// Removes the corridor section `section` the way the application's own
+/// deletion does (the entdel capture's d13sectioncorridor pair,
+/// `ENTDEL_d13sectioncorridor_1.dwg` → `ENTDEL_d13sectioncorridor_2.dwg`,
+/// the deletion of the corridor section
+/// `SLG-1 - SL-1 - Corridor - (1)(2)`, handle `12F3`): the section's
+/// record goes with its grade-break labeling — every
+/// `AECC_SECTION_GRADEBREAK_LABEL_GROUP` that names it back (the
+/// capture's `14BD`, which names the section and the section view) is
+/// removed too, and nobody names the labeling back — and the two
+/// records that named the section back are written again without it
+/// (the same repairs as [`remove_section`]'s: the sample line's slot,
+/// the section view's whole per-section entry). Every record qualifies
+/// by a bit-for-bit re-encode before anything moves (all-or-nothing).
+/// No object is removed (the capture's object census stays 4240). The
+/// same THREE named differences as the section's stay, pinned by the
+/// proof test (`tests/rt_section_corridor_delete_cap.rs`): the sample
+/// line's packed count byte, the section view's graph payload re-pack,
+/// and the catalog def node's app-only rewrite.
+///
+/// Refused, by name: a `section` that is not a civil record; a record
+/// of another class; a labeling that names the section back of another
+/// class; a record (the section's, a labeling's, a naming survivor's)
+/// that is not one this crate re-encodes bit for bit — nothing is
+/// removed or written until every record qualifies (all-or-nothing).
+pub fn remove_section_corridor(doc: &mut CadDocument, section: Handle) -> Result<(), DxfError> {
+    let erased = section.value();
+    qualify_civil_removal(doc, section, "AECC_SECTION_CORRIDOR", "corridor section")?;
+    let labelings: Vec<Handle> = doc
+        .entities()
+        .filter_map(|e| match e {
+            EntityType::Extended(x) => match &x.data {
+                ExtendedEntityData::Arch(a)
+                    if a.dxf_name == SECTION_GRADEBREAK_LABELING
+                        && a.typed_handles().iter().any(|(r, _)| *r == erased) =>
+                {
+                    Some(x.common.handle)
+                }
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect();
+    for labeling in &labelings {
+        qualify_civil_removal(
+            doc,
+            *labeling,
+            SECTION_GRADEBREAK_LABELING,
+            "the corridor section's grade-break labeling",
+        )?;
+    }
+    let mut removed = vec![erased];
+    removed.extend(labelings.iter().map(|h| h.value()));
+    let repairs = section_repairs(doc, &removed)?;
+    if doc.remove_entity(section).is_none() {
+        return Err(invalid("the corridor section was not found"));
+    }
+    for labeling in &labelings {
+        if doc.remove_entity(*labeling).is_none() {
+            return Err(invalid(
+                "the corridor section's grade-break labeling was not found",
+            ));
+        }
+    }
+    write_section_repairs(doc, repairs);
     Ok(())
 }
 

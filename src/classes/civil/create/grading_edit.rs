@@ -362,6 +362,77 @@ pub fn rename_grading_criteria_set(doc: &mut CadDocument, set: Handle, name: &st
     Ok(())
 }
 
+/// The drawing's Grading Creation Tools settings node: the
+/// `AECC_SETTINGS_NODE` whose first text is `AeccGradingTools`.
+fn grading_tools_node(doc: &CadDocument) -> Option<Handle> {
+    doc.objects.iter().find_map(|(h, o)| match o {
+        ObjectType::Arch(a) if a.dxf_name == "AECC_SETTINGS_NODE" && a.decode().strings.first().is_some_and(|s| s == "AeccGradingTools") => Some(*h),
+        _ => None,
+    })
+}
+
+/// The criteria set and criteria the Grading Creation Tools show when the
+/// drawing is opened: the ones its `AeccGradingTools` settings node names
+/// (measured: the criteria picked in the tools is written there and shown
+/// again when the drawing is opened; a grading made or removed does not
+/// change it). `None` when the drawing keeps no such node or it names no
+/// criteria.
+pub fn grading_tools_criteria(doc: &CadDocument) -> Option<(Handle, Handle)> {
+    let node = object(doc, grading_tools_node(doc)?)?;
+    let of = |dxf: &str| node.typed_handles().into_iter().map(|r| Handle::new(r.0)).find(|h| object(doc, *h).is_some_and(|o| o.dxf_name == dxf));
+    Some((of("AECC_GRADING_CRITERIA_SET")?, of("AECC_GRADING_CRITERIA")?))
+}
+
+/// Makes `criteria` the one the Grading Creation Tools show (see
+/// [`grading_tools_criteria`]): the settings node's criteria reference and
+/// its criteria set reference (the set listing the criteria) are
+/// replaced; the rest of the record is carried over bit for bit.
+///
+/// Refused, by name: a handle that is not a grading criteria; a criteria
+/// no set lists; a drawing without the settings node, or a node without
+/// both references (the layout the application gives a node it makes is
+/// not measured); a rewritten node that does not read back.
+pub fn set_grading_tools_criteria(doc: &mut CadDocument, criteria: Handle) -> Result<(), DxfError> {
+    if !object(doc, criteria).is_some_and(|o| o.dxf_name == "AECC_GRADING_CRITERIA") {
+        return Err(invalid("the record is not a grading criteria"));
+    }
+    let set = doc
+        .objects
+        .iter()
+        .find_map(|(h, o)| match o {
+            ObjectType::Arch(a) if a.dxf_name == "AECC_GRADING_CRITERIA_SET" && a.typed_handles().iter().any(|r| r.0 == criteria.value()) => Some(*h),
+            _ => None,
+        })
+        .ok_or_else(|| invalid("no grading criteria set lists the criteria"))?;
+    let node = grading_tools_node(doc).ok_or_else(|| invalid("the drawing keeps no grading tools settings"))?;
+    if grading_tools_criteria(doc) == Some((set, criteria)) {
+        return Ok(());
+    }
+    let a = object(doc, node).ok_or_else(|| invalid("the drawing keeps no grading tools settings"))?.clone();
+    let mut refs = refs_of(&a).ok_or_else(|| invalid("the grading tools settings' references do not read"))?;
+    let mut put = |dxf: &str, to: Handle| -> Result<(), DxfError> {
+        let slot = refs
+            .iter_mut()
+            .find(|r| object(doc, Handle::new(r.1)).is_some_and(|o| o.dxf_name == dxf))
+            .ok_or_else(|| invalid("the grading tools settings name no criteria"))?;
+        slot.1 = to.value();
+        Ok(())
+    };
+    put("AECC_GRADING_CRITERIA_SET", set)?;
+    put("AECC_GRADING_CRITERIA", criteria)?;
+    let (data, start, end) = fields_of(&a).ok_or_else(|| invalid("the grading tools settings do not read"))?;
+    let kept: Vec<bool> = (start..end).map(|i| data[i / 8] >> (7 - i % 8) & 1 == 1).collect();
+    rewrite_object_keeping_handle_tail(doc, node, |w| {
+        for bit in &kept {
+            w.write_bit(*bit);
+        }
+    }, Body { refs, strings: a.decode().strings })?;
+    if grading_tools_criteria(doc) != Some((set, criteria)) {
+        return Err(invalid("the rewritten grading tools settings do not read back"));
+    }
+    Ok(())
+}
+
 /// Rewrites a named grading group's description (its second text) and
 /// its tessellation (the body's closing spacing and angle doubles, the
 /// angle in radians) in place; see [`GradingGroupSettings`].
