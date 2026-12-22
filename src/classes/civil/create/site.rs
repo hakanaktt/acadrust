@@ -280,6 +280,18 @@ pub(super) struct NextIds {
     /// application does not reuse the id of a member that left (a removed
     /// lot line, or one a removed piece opened or split).
     edge_ids: Vec<i32>,
+    /// A graded site's elevation-point table and element list as read
+    /// (their bits), the references they keep and its parcels as read:
+    /// written back as is (see [`write_container_arranged`]).
+    elements: Option<(Vec<bool>, Vec<Ref>, Vec<u64>)>,
+    /// A graded site's members' key list and three closing lists as
+    /// read, by edge id (its gradings' table keys and edges: see
+    /// `topology::edge_body`).
+    closing: Vec<(i32, [Vec<i32>; 4])>,
+    /// The positions, among the container's edge slots, of the slots its
+    /// removed members left (a lone `BL 2` each): written back where they
+    /// were while the members stay the ones read.
+    vacant: Vec<usize>,
     next_edge: i32,
     /// The lot lines the layout tools attached and the next free id of
     /// their records (see [`crate::classes::civil::LotLineAttachment`]).
@@ -1035,6 +1047,23 @@ pub(super) fn write_container(doc: &mut CadDocument, handle: Handle, site: Handl
 #[expect(clippy::too_many_arguments, reason = "one argument per field of the record it writes")]
 pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, site: Handle, members: &[Member], parcels: &[u64], style: u64, next: NextIds, mut arrangement: Arrangement) -> Result<Arrangement, DxfError> {
     next.number_faces(&mut arrangement);
+    // A removed member's slot is kept where it was read only while the
+    // members stay the ones read: an added or removed member would move
+    // the slots by a rule not measured.
+    if !next.vacant.is_empty() && members.len() != next.edge_ids.len() {
+        return Err(invalid("the container keeps slots of removed members; adding or removing one is not written"));
+    }
+    // A graded site is written with its lines and faces as read (its
+    // name, description, numbering): a change of its lines or parcels
+    // rebuilds its gradings (measured: an elevation of the graded line
+    // edited, its cut/fill turn moves along the line, the gradings' nodes
+    // and faces take new ids and their elements are rewritten), which
+    // this crate does not do.
+    if let Some((_, _, read)) = &next.elements {
+        if next.actor.is_some() || members.len() != next.edge_ids.len() || members.iter().any(|m| m.read.is_none()) || parcels != read.as_slice() {
+            return Err(invalid("the site is graded: a change of its lines or parcels rebuilds its gradings, which is not written"));
+        }
+    }
     // The first line added after a drawing with lines is opened, and a
     // line from objects also in the session that wrote the container
     // (measured: a line from objects across a face's corner after another
@@ -1325,6 +1354,9 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
     let attached_count = next.attachments.iter().filter(|a| edge_ids.contains(&a.edge)).count();
     let mut refs: Vec<Ref> = vec![hard_pointer(0); elevation_points + attached_count];
     refs.extend((0..2 * attached_count).map(|_| soft_pointer(handle.value())));
+    if let Some((_, carried, _)) = &next.elements {
+        refs.extend(carried.iter().copied());
+    }
     let edge_slots = id_slot_order(&edge_ids);
     let face_slots = {
         let bucket = hash_order(arrangement.face_ids.len());
@@ -1375,8 +1407,9 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
         .collect();
     // A face the change leaves alone keeps the entries read (measured: a
     // line drawn far off in a drawing saved after a line that put another
-    // on the site again, opened again).
-    if next.actor.is_some() {
+    // on the site again, opened again). A graded site's faces all keep
+    // them: its lines do not change.
+    if next.actor.is_some() || next.elements.is_some() {
         let met = next.drawn.as_ref().and_then(|d| d.met).map(|m| m.0);
         let touched: Vec<i32> = [next.actor, met].into_iter().flatten().filter_map(|k| arrangement.edges.get(k)).flat_map(|e| e.vertices.iter().map(|v| v.node)).collect();
         for f in 2..=arrangement.faces.len() {
@@ -1473,6 +1506,10 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
             })
             .collect()
     };
+    // A graded site's record as read: it is kept whole when the write
+    // gives back its fields and references (the handle stream's own
+    // encoding included).
+    let read = next.elements.is_some().then(|| object(doc, handle).cloned()).flatten();
     put_object(
         doc,
         "AECC_FEATURE_STYLE",
@@ -1484,6 +1521,14 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                 w.write_bit_long(v);
             }
             bits(w, "0111010");
+            // A graded site's table and elements as read; else the members'
+            // elevation points and the attached lot lines' records (see
+            // [`crate::classes::civil::LotLineAttachment`]).
+            if let Some((bits, _, _)) = &next.elements {
+                for b in bits {
+                    w.write_bit(*b);
+                }
+            } else {
             let mut table = Vec::new();
             for (m, keys) in members.iter().zip(&point_keys) {
                 for (i, _) in m.elevation_points.iter().enumerate().filter(|e| *e.1) {
@@ -1526,8 +1571,6 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                     w.write_bit_long(0);
                 }
             }
-            // The attached lot lines' records (see
-            // [`crate::classes::civil::LotLineAttachment`]).
             w.write_bit_long(if attached.is_empty() && next.attachment_next == 0 { 1 } else { next.attachment_next.max(attached.iter().map(|a| a.id + 1).max().unwrap_or(1)) });
             w.write_bit_long(attached.len() as i32);
             for a in &attached {
@@ -1538,6 +1581,7 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                 for v in [a.key, 0, a.edge, 1] {
                     w.write_bit_long(v);
                 }
+            }
             }
             w.write_bit_long(0x8000_0001_u32 as i32);
             // The node records in the application's hash order: eight
@@ -1560,7 +1604,10 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                 w.write_bit_long(ids.get(k + 1).copied().unwrap_or(0));
             }
             w.write_bit_long(next.next_edge.max(edge_ids.iter().max().map_or(1, |m| m + 1)));
-            w.write_bit_long(members.len() as i32);
+            // A removed member's slot stays where it was (a lone 2).
+            let vacant = &next.vacant;
+            w.write_bit_long((members.len() + vacant.len()) as i32);
+            let mut slot = 0;
             // An attached lot line's key is listed by the member its start
             // lies on (the frontage: after its elevation points' keys, in
             // the order the starts come along it), and in the attached
@@ -1651,6 +1698,11 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                 };
                 let flags = if opened[e] { flags | READ_EDGE } else { flags };
                 let marked = new_line.is_some() && lot_line && met_by_new[e];
+                while vacant.contains(&slot) {
+                    w.write_bit_long(2);
+                    slot += 1;
+                }
+                slot += 1;
                 for v in [0, edge_ids[e], flags, n as i32, 0] {
                     w.write_bit_long(v);
                 }
@@ -1891,6 +1943,14 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                         flags
                     };
                     let (left, right) = (a.face_id(v.faces.0), a.face_id(v.faces.1));
+                    // A graded site's lines keep their points' marks as read
+                    // (measured: bg2's lines on the graded line's points,
+                    // 0x32 and 0x800032 where the rules above give 0x800032
+                    // and 0x8000B2).
+                    let flags = match read {
+                        Some(f) if next.elements.is_some() => f,
+                        _ => flags,
+                    };
                     for x in [if last { 2 } else if arc.is_some() { 1 } else { 0 }, flags, id_of(v.node), left, right] {
                         w.write_bit_long(x);
                     }
@@ -1899,6 +1959,15 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                         w.write_bit_long(0);
                     }
                 }
+                let carried = next.elements.as_ref().and(next.closing.iter().find(|c| c.0 == edge_ids[e]));
+                if let Some((_, lists)) = carried {
+                    for list in lists {
+                        w.write_bit_long(list.len() as i32);
+                        for &v in list {
+                            w.write_bit_long(v);
+                        }
+                    }
+                } else {
                 let keys: Vec<i32> = keys.into_iter().chain(hosted[e].iter().map(|h| h.1)).collect();
                 w.write_bit_long(keys.len() as i32);
                 for v in keys.iter().copied() {
@@ -1913,6 +1982,10 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
                     None => w.write_bit_long(0),
                 }
                 w.write_bit_long(0);
+                }
+            }
+            for _ in slot..members.len() + vacant.len() {
+                w.write_bit_long(2);
             }
             let p = a.faces.len().saturating_sub(1) as i32;
             w.write_bit_long(a.next_face.max(next.next_face));
@@ -2110,6 +2183,12 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
         },
         Body { refs, strings },
     )?;
+    if let Some(read) = read {
+        let fields = |o: &ArchObject| o.main_stream().map(|(d, s, e)| (s..e).map(|i| d[i / 8] >> (7 - i % 8) & 1).collect::<Vec<u8>>());
+        if object(doc, handle).is_some_and(|o| fields(o) == fields(&read) && o.typed_handles() == read.typed_handles()) {
+            doc.objects.insert(handle, crate::objects::ObjectType::Arch(read));
+        }
+    }
     for (m, id) in members.iter().zip(&edge_ids) {
         if m.read.is_none() {
             doc.civil_session_edges.insert((handle.value(), *id));
@@ -2195,6 +2274,15 @@ fn parcel_numbers(doc: &CadDocument, parcels: &[u64]) -> Vec<i32> {
         .collect()
 }
 
+/// Refuses a change of a graded site's lines or parcels before anything
+/// is written (see [`write_container_arranged`], which refuses it too).
+fn ungraded(next: &NextIds) -> Result<(), DxfError> {
+    if next.elements.is_some() {
+        return Err(invalid("the site is graded: a change of its lines or parcels rebuilds its gradings, which is not written"));
+    }
+    Ok(())
+}
+
 /// A site's container, the members it lists and the parcels of its faces
 /// (face 2 on), when the container is one this crate writes: writing it
 /// from what is read gives back its record.
@@ -2218,10 +2306,6 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), next)
     } else {
         let t = o.topology().ok_or_else(refused)?;
-        // Slots a removed member left (lone 2s) are not written back.
-        if !t.vacant_slots.is_empty() {
-            return Err(refused());
-        }
         // Members without points leave the outside face without entries;
         // its flags (6, or none) are kept as read.
         let pointless = t.edges.iter().all(|e| e.is_empty());
@@ -2242,12 +2326,35 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
             }
             seen
         };
-        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { companion: None, node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), unstyled: false, outside_entries, face_entries, edge_ids: Vec::new(), next_edge: t.next_edge, attachments: t.attachments, attachment_next: t.attachment_next, counters: None, numbers: Vec::new(), head: 0, counter_words: Vec::new(), next_face: 0, actor: None, marks: Marks::Created, face_map: Vec::new(), face_next: (0, 0), face_keep: Vec::new(), face_read: Vec::new(), face_rank, drawn: None, split_faces: Vec::new(), split_kept: Vec::new() })
+        let closing = t.edge_ids.iter().copied().zip(t.closing_lists).collect();
+        (t.edges, t.edge_flags, t.edge_ids, t.face_ids, NextIds { vacant: t.vacant_slots, elements: None, closing, companion: None, node: t.next_node, key: t.next_key, edited, outside, styles: Vec::new(), gradings: Vec::new(), unstyled: false, outside_entries, face_entries, edge_ids: Vec::new(), next_edge: t.next_edge, attachments: t.attachments, attachment_next: t.attachment_next, counters: None, numbers: Vec::new(), head: 0, counter_words: Vec::new(), next_face: 0, actor: None, marks: Marks::Created, face_map: Vec::new(), face_next: (0, 0), face_keep: Vec::new(), face_read: Vec::new(), face_rank, drawn: None, split_faces: Vec::new(), split_kept: Vec::new() })
     };
     // The table's entries each keep a reference (elevation points and
     // attached lot lines alike), and an attached line's record two more
     // (to the container itself).
     let elevation_points = edges.iter().flatten().filter(|v| v.is_elevation_point()).count() + 3 * next.attachments.len();
+    // A graded site's element list (its gradings' faces and groups) is
+    // carried as read, with the references it keeps between the table's
+    // and the members' (its faces' own copies of the lines are not
+    // rewritten by an edit of a member).
+    let graded = o.element_heads().is_some_and(|h| !h.is_empty());
+    let elevation_points = if graded {
+        if !next.attachments.is_empty() {
+            return Err(invalid("the site is graded and its lot lines are attached; it is not written"));
+        }
+        let member = |h: u64| match doc.get_entity(Handle::new(h)) {
+            Some(EntityType::Extended(x)) => matches!(&x.data, ExtendedEntityData::Arch(a) if matches!(a.dxf_name.as_str(), "AECC_ALIGNMENT" | "AECC_FEATURE_LINE" | "AECC_PARCEL_SEGMENT" | "AECC_PROFILE")),
+            _ => false,
+        };
+        let at = (elevation_points..refs.len())
+            .find(|&s| (0..edges.len()).all(|k| refs.get(s + 2 * k).is_some_and(|r| member(r.0)) && refs.get(s + 2 * k + 1).is_some_and(|r| r.0 == 0)))
+            .ok_or_else(refused)?;
+        let carried = refs[elevation_points..at].iter().map(|&(h, code)| Ref(if code == 4 { DwgReferenceType::SoftPointer } else { DwgReferenceType::HardPointer }, h)).collect();
+        next.elements = Some((o.element_bits().ok_or_else(refused)?, carried, Vec::new()));
+        at
+    } else {
+        elevation_points
+    };
     let slots: Vec<u64> = refs.iter().skip(elevation_points).step_by(2).take(edges.len()).map(|r| r.0).collect();
     // The members in id order (the container lists them in hash order);
     // the ids need not run from 1 once members have left (a removed lot
@@ -2421,6 +2528,9 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
         let o = object(doc, container)?;
         o.main_stream().map(|(d, s, e)| (s..e).map(|i| d[i / 8] >> (7 - i % 8) & 1).collect::<Vec<u8>>())
     };
+    if let Some(e) = next.elements.as_mut() {
+        e.2.clone_from(&parcels);
+    }
     let before = bits_of(doc);
     let rewritten = write_container(doc, container, site, &members, &parcels, style, next.clone());
     let faces = rewritten.as_ref().map_or(0, |a| a.faces.len());
@@ -2430,9 +2540,13 @@ fn members_of(doc: &mut CadDocument, site: Handle) -> Result<(Handle, Vec<Member
     // platform's libm rounds those ulps its own way (macOS refused its
     // own earlier writes there), so the bits alone are not the record's
     // identity.
+    // A graded site's record is carried bit for bit (its gradings name
+    // its faces), and its element list keeps its references where they
+    // were.
     if rewritten.is_err()
         || parcels.len() != faces.saturating_sub(1)
-        || (bits_of(doc) != before && !rewritten_as_read(doc, container, &o))
+        || (bits_of(doc) != before && (graded || !rewritten_as_read(doc, container, &o)))
+        || (graded && object(doc, container).map(|x| x.typed_handles()).as_ref() != Some(&refs))
     {
         doc.objects.insert(container, crate::objects::ObjectType::Arch(o));
         return Err(refused());
@@ -2488,6 +2602,7 @@ pub(super) fn site_container_of(doc: &CadDocument, alignment: Handle) -> Option<
 pub(super) fn join_profile(doc: &mut CadDocument, container: Handle, profile: Handle) -> Result<i32, DxfError> {
     let site = object(doc, container).map(|o| o.owner).ok_or_else(|| invalid("the site's container is missing"))?;
     let (container, mut members, parcels, style, next) = members_of(doc, site)?;
+    ungraded(&next)?;
     if let Some(i) = members.iter().position(|m| m.handle == profile.value()) {
         return Ok(member_edge_ids(&next, members.len())[i]);
     }
@@ -3023,6 +3138,7 @@ fn add_feature_line_on(doc: &mut CadDocument, site: Handle, name: &str, vertices
     let layer = layer.unwrap_or("0");
     let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
     let (container, mut members, parcels, line_style, mut next) = members_of(doc, site)?;
+    ungraded(&next)?;
     let chosen = match style {
         FeatureLineStyle::Container => line_style,
         FeatureLineStyle::None => 0,
@@ -3493,6 +3609,7 @@ pub fn set_feature_line_vertices(doc: &mut CadDocument, feature_line: Handle, ve
     let container = a.typed_handles().get(1).map(|r| Handle::new(r.0)).ok_or_else(|| invalid("the feature line has no container"))?;
     let site = object(doc, container).map(|o| o.owner).ok_or_else(|| invalid("the feature line's container is missing"))?;
     let (container, mut members, parcels, line_style, next) = members_of(doc, site)?;
+    ungraded(&next)?;
     let i = members.iter().position(|m| m.handle == feature_line.value()).ok_or_else(|| invalid("the site does not list the feature line"))?;
     // A closed line stays closed; its first point repeated last (as
     // `feature_line_vertices` reads it) is the closing, not a vertex.
@@ -3816,7 +3933,8 @@ fn add_lot_line_on(doc: &mut CadDocument, site: Handle, points: &[(Vector2, f64)
 /// container members are not rebuilt; the record is what the application
 /// censuses as `AeccDbLotLine`.
 pub fn add_parcel_segment_record(doc: &mut CadDocument, site: Handle, edge: i32, geometry: Option<&crate::classes::civil::ParcelSegmentGeometry>, layer: Option<&str>) -> Result<Handle, DxfError> {
-    let (container, _members, _parcels, _line_style, _next) = members_of(doc, site)?;
+    let (container, _members, _parcels, _line_style, next) = members_of(doc, site)?;
+    ungraded(&next)?;
     let layer = layer.unwrap_or("0");
     let layer_handle = doc.layers.get(layer).map(|l| l.handle).ok_or_else(|| invalid("layer does not exist"))?;
     let common = EntityCommon {
@@ -3894,6 +4012,7 @@ fn join_site_with(doc: &mut CadDocument, site: Handle, line: EntityCommon, path:
         None => (line.layer.clone(), line.layer_handle),
     };
     let (container, mut members, parcels, line_style, mut next) = members_of(doc, site)?;
+    ungraded(&next)?;
     let probe = Member { handle: 0, path: path.clone(), elevations: Vec::new(), elevation_points: Vec::new(), kind, ids: Vec::new(), read: None, closed: false };
     let outline = probe.outline();
     let met = members.iter().filter(|m| paths_meet(&m.outline(), &outline)).map(|m| m.kind).collect::<Vec<_>>();
@@ -4226,7 +4345,8 @@ pub fn add_parcel_without_segment(doc: &mut CadDocument, site: Handle, record: H
     let points: Vec<(Vector2, f64)> = vertices.iter().map(|p| (*p, 0.0)).collect();
     // The site's own container: the adopted record must be one of this
     // site's lot lines.
-    let (container, _, _, _, _) = members_of(doc, site)?;
+    let (container, _, _, _, next) = members_of(doc, site)?;
+    ungraded(&next)?;
     let adopts = match doc.get_entity(record) {
         Some(EntityType::Extended(x)) => match &x.data {
             ExtendedEntityData::Arch(a) => a.dxf_name == "AECC_PARCEL_SEGMENT" && a.typed_handles().iter().any(|r| r.0 == container.value()),
@@ -4361,6 +4481,7 @@ pub fn add_parcel_drawn_rings(doc: &mut CadDocument, site: Handle, rings: &[Draw
     // in one call, the form a re-read cannot re-derive (the arrangement
     // builder would split the overlaps).
     let (container, members, _parcels, line_style, next) = members_of(doc, site)?;
+    ungraded(&next)?;
     if !members.is_empty() {
         return Err(invalid("the drawn rings are placed on the site's empty container — the drawn set is the site's topology form"));
     }
@@ -4488,6 +4609,7 @@ pub fn add_empty_lot_line(doc: &mut CadDocument, site: Handle, layer: Option<&st
         ..EntityCommon::default()
     };
     let (container, mut members, parcels, line_style, next) = members_of(doc, site)?;
+    ungraded(&next)?;
     members.push(Member { handle: line.handle.value(), path: Vec::new(), elevations: Vec::new(), elevation_points: Vec::new(), kind: MemberKind::LotLine { closed: false }, ids: Vec::new(), read: None, closed: false });
     let edge = *member_edge_ids(&next, members.len()).last().unwrap_or(&1);
     write_container(doc, container, site, &members, &parcels, line_style, next)?;
