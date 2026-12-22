@@ -7,7 +7,7 @@
 #[path = "rt_data/mod.rs"]
 mod rt_data;
 
-use acadrust::classes::civil::{add_cogo_point, add_point_group, cogo_points, remove_cogo_point, set_cogo_point, set_cogo_point_name, set_cogo_point_names};
+use acadrust::classes::civil::{add_cogo_point, add_point_group, add_point_group_query, PointQuery, cogo_points, remove_cogo_point, set_cogo_point, set_cogo_point_name, set_cogo_point_names, set_cogo_point_positions};
 use acadrust::types::{Handle, Vector3};
 
 fn point_by_number<'a>(points: &'a [acadrust::classes::civil::CogoPoint], number: u32) -> &'a acadrust::classes::civil::CogoPoint {
@@ -128,4 +128,69 @@ fn many_points_are_named_at_once_or_not_at_all() {
         assert_eq!(names(&doc), swapped, "nothing named by a refusal");
     }
     set_cogo_point_names(&mut doc, &[]).unwrap();
+}
+
+/// The database's point of the drawing point `handle`.
+fn point_of(doc: &acadrust::CadDocument, handle: Handle) -> acadrust::classes::civil::CogoPoint {
+    let number = match doc.get_entity(handle) {
+        Some(acadrust::entities::EntityType::Extended(x)) => match &x.data {
+            acadrust::entities::ExtendedEntityData::Arch(d) => d.cogo_point_number(),
+            _ => None,
+        },
+        _ => None,
+    };
+    point_by_number(&cogo_points(doc), number.expect("a COGO point")).clone()
+}
+
+/// The drawing as the bytes of a saved DWG, the same drawing giving the
+/// same bytes.
+fn saved(doc: &acadrust::CadDocument) -> Vec<u8> {
+    acadrust::DwgWriter::write_to_vec(doc).expect("write the DWG")
+}
+
+#[test]
+fn many_points_are_moved_at_once_as_one_by_one() {
+    let mut doc = rt_data::rt_data_drawing();
+    let originals: Vec<_> = (0..4).map(|k| (None, Vector3::new(500_000.0 + f64::from(k), 6_900_000.0, f64::from(k)), Some("KB"))).collect();
+    let mut h = acadrust::classes::civil::create::add_cogo_points(&mut doc, &originals, None).unwrap();
+    // Copies of the first two, in the same places.
+    h.extend(acadrust::classes::civil::create::add_cogo_points(&mut doc, &originals[..2], None).unwrap());
+    set_cogo_point_name(&mut doc, h[1], Some("CG01")).unwrap();
+    // A group that the new levels change the members of.
+    add_point_group_query(&mut doc, "High", None, &PointQuery::ElevationRange(10.0, 20.0)).unwrap();
+
+    let moved = [(h[1], Vector3::new(500_001.5, 6_900_000.25, 11.5)), (h[2], Vector3::new(500_002.0, 6_900_000.0, 12.0)), (h[4], Vector3::new(500_000.0, 6_900_000.0, 13.0))];
+    let mut one_by_one = doc.clone();
+    for &(point, at) in &moved {
+        let p = point_of(&one_by_one, point);
+        set_cogo_point(&mut one_by_one, point, p.number, at, p.description.as_deref()).unwrap();
+    }
+    let mut at_once = doc.clone();
+    set_cogo_point_positions(&mut at_once, &moved).unwrap();
+
+    assert_eq!(cogo_points(&at_once), cogo_points(&one_by_one));
+    assert_eq!(group_numbers(&at_once, "High"), vec![2, 3, 5]);
+    assert!(saved(&at_once) == saved(&one_by_one), "the saved drawings differ");
+    let back = rt_data::rt_data_roundtrip(&at_once);
+    assert_eq!(point_of(&back, h[1]).name.as_deref(), Some("CG01"));
+    assert_eq!(point_of(&back, h[0]).position, originals[0].1, "a point not named is left alone");
+}
+
+#[test]
+fn a_refused_move_leaves_the_drawing_as_it_was() {
+    let mut doc = rt_data::rt_data_drawing();
+    let h = add_cogo_point(&mut doc, Some(1), Vector3::new(1.0, 2.0, 3.0), None, None, None).unwrap();
+    let before = saved(&doc);
+    let to = Vector3::new(4.0, 5.0, 6.0);
+    let refusals = [
+        vec![(h, to), (Handle::new(0xFFFF_FFF0), to)],
+        vec![(h, to), (h, to)],
+        vec![(h, Vector3::new(f64::NAN, 0.0, 0.0))],
+    ];
+    for refused in refusals {
+        assert!(set_cogo_point_positions(&mut doc, &refused).is_err(), "{refused:?}");
+        assert!(saved(&doc) == before, "{refused:?}");
+    }
+    set_cogo_point_positions(&mut doc, &[]).unwrap();
+    assert!(saved(&doc) == before);
 }
