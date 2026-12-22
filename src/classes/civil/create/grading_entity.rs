@@ -163,7 +163,7 @@ pub(super) fn add_face_grading(doc: &mut CadDocument, anchor: [f64; 3]) -> Resul
     add_grading_minimal(doc, Handle::NULL, Handle::NULL, &face_skeleton(), anchor, None)
 }
 
-fn face_skeleton() -> GradingSkeleton {
+pub(super) fn face_skeleton() -> GradingSkeleton {
     GradingSkeleton { head_bits: pool_head_bits(&[(0, 0); 4]), section_counters: vec![2], run: [0, 0, 0], ..GradingSkeleton::pool() }
 }
 
@@ -248,7 +248,7 @@ pub fn add_grading_minimal(doc: &mut CadDocument, parcel: Handle, label_style: H
     write_grading(doc, common, parcel, label_style, skeleton, anchor)
 }
 
-fn write_grading(doc: &mut CadDocument, common: crate::entities::EntityCommon, parcel: Handle, label_style: Handle, skeleton: &GradingSkeleton, anchor: [f64; 3]) -> Result<Handle, DxfError> {
+pub(super) fn write_grading(doc: &mut CadDocument, common: crate::entities::EntityCommon, parcel: Handle, label_style: Handle, skeleton: &GradingSkeleton, anchor: [f64; 3]) -> Result<Handle, DxfError> {
     if !anchor.iter().all(|v| v.is_finite()) {
         return Err(invalid("the grading anchor needs finite coordinates"));
     }

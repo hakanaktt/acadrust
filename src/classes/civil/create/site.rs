@@ -2719,7 +2719,7 @@ pub fn add_alignment_on_site(doc: &mut CadDocument, site: Handle, name: &str, ve
 /// ```
 // ponytail: the 128 zero bits and the 7-bit run are the same in every
 // sample (WF01 to WF06); name them once a feature line varies them.
-fn write_feature_line(doc: &mut CadDocument, common: EntityCommon, name: &str, edge: i32, container: Handle, style: u64) -> Result<Handle, DxfError> {
+pub(super) fn write_feature_line(doc: &mut CadDocument, common: EntityCommon, name: &str, edge: i32, container: Handle, style: u64) -> Result<Handle, DxfError> {
     let refs = vec![soft_pointer(0), hard_pointer(container.value()), hard_pointer(container.value()), soft_pointer(0), hard_pointer(style)];
     let strings = vec!["AeccImpFeatureLine".to_string(), String::new(), String::new(), name.to_string()];
     put_entity(

@@ -23,6 +23,7 @@ mod engine;
 mod flowpath_label;
 mod general_segment_labels;
 mod grading;
+mod grading_add;
 mod grading_edit;
 mod grading_entity;
 mod grading_style;
@@ -219,6 +220,7 @@ pub use grading_edit::{
     grading_tools_criteria, remove_grading, rename_grading_criteria_set, set_grading_criteria, set_grading_group_settings,
     set_grading_tools_criteria, GradingCriteriaUpdate,
 };
+pub use grading_add::{add_grading_to_distance, remove_grading_to_distance, GradeToDistance};
 pub use grading_entity::{add_grading_minimal, add_grading_pool_head, grading_anchor, GradingSkeleton};
 pub use grid::{
     add_dem_grid_surface, add_empty_grid_surface, add_grid_volume_surface, add_tin_volume_surface,
@@ -275,7 +277,7 @@ pub use pipe_section_labels::{
 pub use points::{
     add_cogo_point, add_cogo_points, ambient_precision, cogo_points, create_cogo_point,
     point_creation_layer, point_creation_settings, remove_cogo_point, remove_cogo_point_label,
-    set_cogo_point, set_cogo_point_label_style, set_cogo_point_name, set_cogo_point_names, set_point_creation_settings,
+    set_cogo_point, set_cogo_point_label_style, set_cogo_point_name, set_cogo_point_names, set_cogo_point_positions, set_point_creation_settings,
     transformation_applied, weed_settings, AmbientPrecision, PointCreationSettings, WeedSettings,
     NO_ELEVATION,
 };

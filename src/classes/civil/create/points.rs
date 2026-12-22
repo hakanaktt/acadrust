@@ -1083,6 +1083,36 @@ pub fn set_cogo_point(doc: &mut CadDocument, point: Handle, number: u32, positio
     put_point(doc, Some(point), number, None).map(|_| ())
 }
 
+/// Moves many points at once: as [`set_cogo_point`] for each, keeping its
+/// number and description, but the point database is read and written once.
+/// A refusal (a position that is not finite, a point moved twice or not in
+/// the database) leaves the drawing as it was.
+pub fn set_cogo_point_positions(doc: &mut CadDocument, positions: &[(Handle, Vector3)]) -> Result<(), DxfError> {
+    if positions.is_empty() {
+        return Ok(());
+    }
+    let mut given = std::collections::HashMap::with_capacity(positions.len());
+    for &(point, position) in positions {
+        if !finite(position) {
+            return Err(invalid("point position must be finite"));
+        }
+        if given.insert(point_number(doc, point)?, position).is_some() {
+            return Err(invalid("a point is moved twice"));
+        }
+    }
+    let mut points = cogo_points(doc);
+    for p in &mut points {
+        if let Some(position) = given.remove(&p.number) {
+            p.position = position;
+        }
+    }
+    if !given.is_empty() {
+        return Err(invalid("point is not in the database"));
+    }
+    let s = support(doc)?;
+    store(doc, &s, &points)
+}
+
 /// Names a point (`None` removes its name). Names are unique in the
 /// drawing, case ignored.
 pub fn set_cogo_point_name(doc: &mut CadDocument, point: Handle, name: Option<&str>) -> Result<(), DxfError> {
