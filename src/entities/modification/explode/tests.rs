@@ -384,6 +384,25 @@ fn test_explode_multileader_text_keeps_the_side_it_hangs_from() {
 }
 
 #[test]
+fn test_explode_multileader_text_wraps_at_its_width_only_with_word_break() {
+    // DXF 295 "Text Use Word Break": off, the text width is no wrap width
+    // and the text keeps its own lines, as AutoCAD shows it.
+    for (word_break, width) in [(false, 0.0), (true, 3.0)] {
+        let mut ml = callout(&[Vector3::ZERO]);
+        ml.context.has_text_contents = true;
+        ml.context.text_string = "AAAA BBBB CCCC".to_string();
+        ml.context.text_width = 3.0;
+        ml.context.word_break = word_break;
+        let parts = EntityType::MultiLeader(Box::new(ml)).explode();
+        let defined = parts.iter().find_map(|part| match part {
+            EntityType::MText(mtext) => Some(mtext.rectangle_width),
+            _ => None,
+        });
+        assert_eq!(defined, Some(width), "word break {word_break}");
+    }
+}
+
+#[test]
 fn test_explode_multileader_does_not_repeat_the_connection_point() {
     let mut ml = callout(&[Vector3::ZERO]);
     ml.context.arrowhead_size = 0.0;

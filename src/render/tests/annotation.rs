@@ -711,6 +711,89 @@ fn text_callout(
     compile(doc, &CompileOptions::default())
 }
 
+/// The baselines of a text callout's words: the distinct lowest points of
+/// the strokes right of the landing, where the text stands.
+fn text_lines(scene: &Scene) -> usize {
+    let mut bottoms: Vec<f64> = scene
+        .strokes
+        .iter()
+        .filter(|stroke| stroke.points.iter().all(|point| point.x > 12.4))
+        .filter_map(|stroke| stroke.points.iter().map(|point| point.y).reduce(f64::min))
+        .collect();
+    bottoms.sort_by(f64::total_cmp);
+    bottoms.dedup_by(|a, b| (*a - *b).abs() < 1.0);
+    bottoms.len()
+}
+
+#[test]
+fn mleader_text_wraps_at_its_width_only_with_word_break() {
+    // Three words far wider than the stored text width of 3: AutoCAD keeps
+    // them on one line when the multileader's word break (DXF 295) is off,
+    // and wraps them at the width when it is on.
+    let long = |word_break: bool| {
+        text_callout(&mut doc(), |leader| {
+            leader.context.text_string = "AAAA BBBB CCCC".to_string();
+            leader.context.text_width = 3.0;
+            leader.context.word_break = word_break;
+        })
+    };
+    assert_eq!(text_lines(&long(false)), 1, "word break off: one line");
+    assert_eq!(text_lines(&long(true)), 3, "word break on: a word a line");
+}
+
+#[test]
+fn mleader_frame_and_underline_follow_text_that_is_not_wrapped() {
+    // Word break off: the text is one line whatever the stored width, and
+    // what is drawn around it goes by that line, not by the width.
+    let wide = "AAAA BBBB CCCC";
+    let unwrapped = |leader: &mut crate::entities::MultiLeader| {
+        leader.context.text_string = wide.to_string();
+        leader.context.text_width = 3.0;
+        leader.context.word_break = false;
+    };
+    // The frame: around one line 2 high that starts at 12.5, a landing gap
+    // (0.5) outside it on every side. Wrapped at the width it would be
+    // three lines high and a word wide.
+    let scene = text_callout(&mut doc(), |leader| {
+        unwrapped(leader);
+        leader.text_frame = true;
+    });
+    let right = 12.5 + advance(wide, 2.0) + 0.5;
+    let segments = || {
+        scene
+            .strokes
+            .iter()
+            .flat_map(|stroke| stroke.points.windows(2))
+            .map(|pair| ((pair[0].x, pair[0].y), (pair[1].x, pair[1].y)))
+    };
+    let far_side = segments().any(|(a, b)| {
+        (a.0 - right).abs() < 1e-6 && (b.0 - right).abs() < 1e-6 && ((a.1 - b.1).abs() - 3.0).abs() < 1e-6
+    });
+    assert!(far_side, "no frame side 3 high at {right}");
+    let long_side = segments().any(|(a, b)| {
+        (a.1 - b.1).abs() < 1e-6
+            && (a.0.min(b.0) - 12.0).abs() < 1e-6
+            && (a.0.max(b.0) - right).abs() < 1e-6
+    });
+    assert!(long_side, "no frame side from 12 to {right}");
+    // The rule under the text runs to the far end of the line.
+    let scene = text_callout(&mut doc(), |leader| {
+        unwrapped(leader);
+        leader.context.text_left_attachment = TextAttachmentType::BottomLine;
+        leader.text_left_attachment = TextAttachmentType::BottomLine;
+        leader.context.text_location = Vector3::new(12.5, 12.4, 0.0);
+    });
+    let end = 12.5 + advance(wide, 2.0);
+    let reaches = scene.strokes.iter().any(|stroke| {
+        stroke.points.windows(2).any(|pair| {
+            (pair[0].y - pair[1].y).abs() < 1e-6
+                && (pair[0].x.max(pair[1].x) - end).abs() < 0.05
+                && pair[0].x.min(pair[1].x) <= 12.5 + 1e-6
+        })
+    });
+    assert!(reaches, "no rule under the text out to {end}");
+}
+
 #[test]
 fn mleader_text_frame_stands_the_landing_gap_off_the_text() {
     let scene = text_callout(&mut doc(), |leader| leader.text_frame = true);
