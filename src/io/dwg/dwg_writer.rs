@@ -1431,6 +1431,7 @@ fn add_missing_classes(document: &mut CadDocument) {
 }
 
 mod down_level;
+mod records;
 mod solid_history;
 
 /// Bring a document into shape for a version older than the one it came from.
