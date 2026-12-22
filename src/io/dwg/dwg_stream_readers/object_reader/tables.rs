@@ -631,7 +631,9 @@ fn extract_text_strings(
     for seg in segments.iter_mut() {
         // DWG convention: bit 0x02 = text element (0x04 = shape)
         if seg.dwg_flags & 0x02 != 0 {
-            let start = (seg.shape_number as usize).min(cap.saturating_sub(1));
+            // R2007+ counts the offset in UTF-16 code units, earlier versions in bytes
+            let unit = if unicode { 2 } else { 1 };
+            let start = (seg.shape_number.max(0) as usize).saturating_mul(unit).min(cap.saturating_sub(1));
             if unicode {
                 // UTF-16LE: read 2-byte code units until the [0x00, 0x00] null.
                 let mut code_units: Vec<u16> = Vec::new();
