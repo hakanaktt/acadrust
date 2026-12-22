@@ -92,25 +92,25 @@ const VALUE_KEYS: &[(u16, u16, fn(&GradingCriteriaUpdate) -> Option<f64>)] = &[
 /// A criteria record's class body: the head the reader
 /// ([`super::super::grading::criteria`]) pins, then the record's keys.
 #[derive(Debug, Clone, PartialEq)]
-struct CriteriaBody {
-    head: i32,
+pub(super) struct CriteriaBody {
+    pub(super) head: i32,
     /// The two id lists after the head (a criteria's derived ids and a
     /// second list), carried as read.
-    first: Vec<i32>,
-    second: Vec<i32>,
+    pub(super) first: Vec<i32>,
+    pub(super) second: Vec<i32>,
     /// The bit after the zero long that closes the lists.
-    tail_bit: bool,
+    pub(super) tail_bit: bool,
     /// The record's tail after the walked keys: 29 bits in every
     /// captured criteria record and stage (a bit-short word then an
     /// alternating filler run), byte-identical across every captured
     /// criteria edit — carried verbatim, never derived.
-    tail: Vec<bool>,
+    pub(super) tail: Vec<bool>,
     /// The keys: full key words (flags carried) with their values.
-    keys: Vec<(u32, KeyValue)>,
+    pub(super) keys: Vec<(u32, KeyValue)>,
 }
 
 impl CriteriaBody {
-    fn parse(data: &[u8], start: usize, end: usize) -> Option<Self> {
+    pub(super) fn parse(data: &[u8], start: usize, end: usize) -> Option<Self> {
         let mut b = Bits::new(data, start, end);
         let head = b.bit_long()?;
         let list = |b: &mut Bits<'_>| {
@@ -144,7 +144,7 @@ impl CriteriaBody {
         w.main().to_bytes_snapshot()
     }
 
-    fn write(&self, w: &mut DwgMergedWriter) {
+    pub(super) fn write(&self, w: &mut DwgMergedWriter) {
         w.write_bit_long(self.head);
         for list in [&self.first, &self.second] {
             w.write_bit_long(list.len() as i32);
@@ -177,7 +177,7 @@ impl CriteriaBody {
     }
 
     /// Sets every key of `id` to `value`; the number of keys set.
-    fn set_value_keys(&mut self, ids: &[u16], value: f64) -> usize {
+    pub(super) fn set_value_keys(&mut self, ids: &[u16], value: f64) -> usize {
         let mut set = 0;
         for (key, at) in self.keys.iter_mut() {
             let k = *key;
@@ -192,7 +192,7 @@ impl CriteriaBody {
 
 /// The criteria record at `handle`, qualified: parsed and re-encoded
 /// bit for bit.
-fn qualified_criteria(doc: &CadDocument, handle: Handle) -> Result<(ArchObject, CriteriaBody), DxfError> {
+pub(super) fn qualified_criteria(doc: &CadDocument, handle: Handle) -> Result<(ArchObject, CriteriaBody), DxfError> {
     let Some(a) = object(doc, handle) else {
         return Err(invalid("the grading criteria was not found"));
     };

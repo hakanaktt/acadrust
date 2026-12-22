@@ -539,7 +539,7 @@ fn elements(data: &[u8], pos: usize, end: usize) -> Option<usize> {
 // ponytail: the flags, the BD, the six BLs and the two closing BDs are
 // read past unnamed; name them from a drawing that varies one grading
 // property at a time.
-fn element(data: &[u8], pos: usize, end: usize) -> Option<usize> {
+pub(super) fn element(data: &[u8], pos: usize, end: usize) -> Option<usize> {
     element_inner(data, pos, end).map(|(next, _, _)| next)
 }
 
