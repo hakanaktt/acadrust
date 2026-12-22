@@ -2009,8 +2009,16 @@ pub fn remove_network(doc: &mut CadDocument, network: Handle) -> Result<(), DxfE
     let Some(read) = read_network(doc, network) else {
         return Err(invalid("the record is not a pipe network this crate reads"));
     };
-    // The part region must be pipes and structures and nothing else.
-    let region: Vec<u64> = net.data.typed_handles().iter().skip(8).map(|(h, _)| *h).collect();
+    // The part region must be pipes and structures and nothing else
+    // (the null references the list carries hold no record).
+    let region: Vec<u64> = net
+        .data
+        .typed_handles()
+        .iter()
+        .skip(8)
+        .map(|(h, _)| *h)
+        .filter(|h| *h != 0)
+        .collect();
     for h in &region {
         let class = match doc.get_entity(Handle::new(*h)) {
             Some(EntityType::Extended(x)) => match &x.data {
