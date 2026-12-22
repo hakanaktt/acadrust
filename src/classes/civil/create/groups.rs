@@ -273,7 +273,7 @@ impl PointQuery {
                 if values.is_empty() || values.iter().any(|n| *n == 0 || *n > i32::MAX as u32) {
                     return Err(invalid("point group needs point numbers"));
                 }
-                Criteria { attribute: &POINT_NUMBER, comparison: Comparison::Equal, constants: values.into_iter().map(Constant::Number).collect() }
+                Criteria { attribute: &POINT_NUMBER, comparison: Comparison::Equal, constants: number_constants(&values) }
             }
             PointQuery::Elevation(c, v) => {
                 if !v.is_finite() {
@@ -1208,6 +1208,41 @@ fn group_named(doc: &CadDocument, name: &str) -> Option<Handle> {
 
 /// Members of a query among `points` (sorted) and their extents; `groups`
 /// holds the members of the point groups it takes in.
+/// The constants of a number list: a maximal run of consecutive numbers
+/// becomes one range constant, the form the application itself stores (the
+/// tutorials group "Existing Ground Points" holds the numbers 1..=2405 and
+/// the application keeps them as the single range text `1-2405`, an AND of
+/// `>=` and `<=` comparisons; individual numbers stay individual). Numbers
+/// written as one comparison per point of a long run make a query statement
+/// record the application cannot load — it opens the drawing with the
+/// recovery prompt (the ent24u defect, md5 `41377ed1…`).
+fn number_constants(values: &[u32]) -> Vec<Constant> {
+    fn run(lo: u32, hi: u32) -> Constant {
+        if lo == hi {
+            Constant::Number(lo)
+        } else {
+            Constant::Range(f64::from(lo), f64::from(hi))
+        }
+    }
+    let mut out = Vec::new();
+    let mut open: Option<(u32, u32)> = None;
+    for &n in values {
+        match open {
+            Some((lo, hi)) if hi + 1 == n => open = Some((lo, n)),
+            some => {
+                if let Some((lo, hi)) = some {
+                    out.push(run(lo, hi));
+                }
+                open = Some((n, n));
+            }
+        }
+    }
+    if let Some((lo, hi)) = open {
+        out.push(run(lo, hi));
+    }
+    out
+}
+
 fn members(points: &[CogoPoint], query: &PointQuery, groups: &Members) -> (Vec<u32>, Option<(Vector3, Vector3)>) {
     let mut numbers: Vec<u32> = points.iter().filter(|p| query.selects(p, false, groups)).map(|p| p.number).collect();
     numbers.sort_unstable();
