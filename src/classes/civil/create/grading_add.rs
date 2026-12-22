@@ -38,7 +38,7 @@
 //! Refused, by name: anything the stages do not show — a footprint that
 //! is not a lone straight two-point feature line with free ends and one
 //! elevation, a criteria not of the distance form, a level slope, a
-//! group that already has gradings, a container whose lists'
+//! container whose lists'
 //! hash order would change, whose element references cannot be placed by
 //! their neighbours, or that holds list forms whose references are not
 //! known.
@@ -350,7 +350,10 @@ pub fn remove_grading_to_distance(doc: &mut CadDocument, grading: Handle, g: &Gr
     let face_same = [&was, &now].iter().all(|v| v.len() > prefix.len() + suffix.len() && v.starts_with(&prefix) && v.ends_with(&suffix));
     let lists_same = again.keys == before.keys
         && again.nodes == before.nodes
-        && again.edges == before.edges
+        // An edge written this session (its last point's 0x8 mark, no read
+        // mark) takes the read marks once a later grading is written: a
+        // grading taken back after a later one finds its own edges so.
+        && again.edges.iter().map(read_marked).eq(before.edges.iter().map(read_marked))
         && again.faces == before.faces
         && again.elements.len() == before.elements.len()
         && again.elements.iter().zip(&before.elements).all(|(p, q)| p.id == q.id && (p.id == fe || p == q));
@@ -481,12 +484,27 @@ fn write_copy(doc: &mut CadDocument, source: &crate::classes::arch::ArchObject, 
     rewrite_object(doc, source.handle, |w| b.write(w), Body { refs, strings })
 }
 
+/// `e` with the read marks a written edge takes (see `Container::grade`).
+fn read_marked(e: &Edge) -> Edge {
+    let mut e = e.clone();
+    e.flags |= READ_EDGE;
+    if let Some(last) = e.vertices.last_mut() {
+        last.flags &= !8;
+    }
+    e
+}
+
 /// Adds `grading` to `group`'s members: the inverse of the member delete
 /// ([`super::grading_edit::remove_grading`]) — a `42 hh ll` chunk at the
 /// end of the handle stream, and the count word (`b + 8 × members`) moved
-/// out of byte 12 into byte 13 (`0x50` → `48 08` on the stages). A group
-/// with members is refused: the stages place a new member before trailing
-/// references whose rule is not measured.
+/// out of byte 12 into byte 13 (`0x50` → `48 08` on the stages).
+///
+/// A group with members (the short form: byte 12 `0x48`, the count word
+/// at byte 13) takes the new member's chunk right after its last
+/// member's, before the references that follow the members (its surface
+/// and the like), and the count word grows by eight (measured on three
+/// gradings added one by one to a group of six members with a surface:
+/// `36` → `3e` → `46` → `4e`, each new member after the one before).
 fn add_group_member(doc: &mut CadDocument, group: Handle, grading: Handle) -> Result<(), DxfError> {
     let value = grading.value();
     if value > 0xFFFF {
@@ -496,8 +514,32 @@ fn add_group_member(doc: &mut CadDocument, group: Handle, grading: Handle) -> Re
         return Err(invalid("the group's record was not found"));
     };
     let mut raw = a.raw_dwg_data.clone().ok_or_else(|| invalid("the group's record carries no raw bytes"))?;
+    let members: Vec<u64> = a.typed_handles().into_iter().map(|r| r.0).filter(|v| matches!(doc.get_entity(Handle::new(*v)), Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Arch(d) if d.dxf_name == "AECC_GRADING"))).collect();
+    if let Some(&last) = members.last() {
+        let handle_bits = usize::try_from(a.raw_dwg_handle_bits).ok().filter(|b| b % 24 == 0 && *b >= 24 && b / 8 <= raw.len()).ok_or_else(|| invalid("the group's handle stream is not 24-bit reference chunks"))?;
+        if raw.len() < 14 || raw[12] != 0x48 || raw[13] > 0xFF - 8 {
+            return Err(invalid("the group's record is not the short form with members the stages show"));
+        }
+        let tail = raw.len() - handle_bits / 8;
+        let chunk = (0..handle_bits / 24).map(|k| tail + k * 3).filter(|&at| raw[at] == 0x42 && u64::from(raw[at + 1]) << 8 | u64::from(raw[at + 2]) == last).last().ok_or_else(|| invalid("the group's handle stream does not hold its last member as a 24-bit chunk"))?;
+        raw[13] += 8;
+        raw.splice(chunk + 3..chunk + 3, [0x42, (value >> 8) as u8, value as u8]);
+        let mut expected: Vec<u64> = a.typed_handles().into_iter().map(|r| r.0).collect();
+        let at = expected.iter().rposition(|v| *v == last).unwrap_or(expected.len() - 1);
+        expected.insert(at + 1, value);
+        let Some(ObjectType::Arch(a)) = doc.objects.get_mut(&group) else {
+            return Err(invalid("the group is not in the drawing"));
+        };
+        a.raw_dwg_data = Some(raw);
+        a.raw_dwg_handle_bits += 24;
+        let back: Vec<u64> = object(doc, group).map(|a| a.typed_handles()).unwrap_or_default().into_iter().map(|r| r.0).collect();
+        if back != expected {
+            return Err(invalid("the group does not read back with the new member after its last"));
+        }
+        return Ok(());
+    }
     if a.typed_handles().len() != 1 {
-        return Err(invalid("only a grading group without gradings takes a new grading (a group with members is not measured)"));
+        return Err(invalid("a grading group without gradings but with other references is not measured"));
     }
     let (_, s, e) = fields_of(a).ok_or_else(|| invalid("the group's record is not one this crate reads"))?;
     if raw.len() < 14 || e - s != 195 - 18 || raw[12] < 0x48 {
@@ -782,7 +824,9 @@ impl Container {
             && fp.vertices[1].kind == 2
             && fp.vertices[0].left == fp.vertices[0].right
             && fp.flags & !READ_EDGE == FEATURE_LINE_EDGE
-            && fp.vertices[0].flags == 0x82
+            // The 0x30 marks: set on a feature line drawn or touched in the
+            // session that saved it too, not only on a graded one.
+            && fp.vertices[0].flags & !0x30 == 0x82
             && fp.lists.iter().all(|l| l.is_empty());
         if !lone {
             return Err(invalid("the footprint is not a lone straight two-point feature line (the stages' form)"));
