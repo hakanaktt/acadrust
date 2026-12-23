@@ -3655,6 +3655,54 @@ mod tests {
         assert!(by_name("ACDBDICTIONARYWDFLT").instance_count > 0);
     }
 
+
+    #[test]
+    fn imported_hatch_links_survive_unrelated_edits() {
+        use crate::entities::{BoundaryPath, Circle, EntityType, Hatch, Line};
+        use crate::DwgReader;
+        let mut d = CadDocument::with_version(DxfVersion::AC1015);
+        let edge = d.add_entity(EntityType::Circle(Circle::new())).unwrap();
+        let mut add = |source: Option<Handle>| {
+            let mut hatch = Hatch::solid();
+            hatch.is_associative = true;
+            let mut path = BoundaryPath::new();
+            path.boundary_handles.extend(source);
+            hatch.paths.push(path);
+            d.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap()
+        };
+        let empty = add(None);
+        let linked = add(Some(edge));
+        // Encode the source state without the public writer's repair pass.
+        let mut out = Cursor::new(Vec::new());
+        write_ac15(&mut out, &d, d.version).unwrap();
+        let mut read = DwgReader::from_stream(Cursor::new(out.into_inner()))
+            .read()
+            .unwrap();
+        let check = |doc: &CadDocument| {
+            let Some(EntityType::Hatch(h)) = doc.get_entity(empty) else {
+                panic!("missing hatch")
+            };
+            let Some(EntityType::Hatch(other)) = doc.get_entity(linked) else {
+                panic!("missing hatch")
+            };
+            assert_eq!(other.paths[0].boundary_handles, [edge]);
+            assert_eq!(
+                (
+                    h.is_associative,
+                    doc.get_entity(edge).unwrap().common().reactors.clone()
+                ),
+                (true, vec![])
+            );
+        };
+        check(&read);
+        read.add_entity(EntityType::Line(Line::from_coords(
+            0., 0., 0., 100., 0., 0.,
+        )))
+        .unwrap();
+        let bytes = DwgWriter::write_to_vec(&read).unwrap();
+        check(&DwgReader::from_stream(Cursor::new(bytes)).read().unwrap());
+    }
+
     #[test]
     fn output_copy_repairs_associative_hatch_reactors() {
         use crate::entities::{BoundaryPath, Circle, EntityType, Hatch};
