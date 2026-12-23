@@ -4248,9 +4248,10 @@ impl DwgDocumentBuilder {
             (&mut document.block_records, &document.block_entity_handles);
         for record in block_records.iter_mut() {
             let mut handles = by_owner.remove(&record.handle).unwrap_or_default();
+            let explicit = super::explicit_definition(document.dwg_source_version, record);
             if let Some(canonical) = canonical_block_order
                 .get(&record.handle)
-                .filter(|canonical| !canonical.is_empty())
+                .filter(|list| explicit || !list.is_empty())
             {
                 let order: HashMap<Handle, usize> = canonical
                     .iter()
@@ -4258,6 +4259,11 @@ impl DwgDocumentBuilder {
                     .enumerate()
                     .map(|(index, handle)| (handle, index))
                     .collect();
+                // The handle map can still contain superseded geometry with
+                // a live owner. Only the header makes it a drawable member.
+                if explicit {
+                    handles.retain(|handle| order.contains_key(handle));
+                }
                 handles.sort_by_key(|handle| order.get(handle).copied().unwrap_or(usize::MAX));
             } else if let Some(order) = source_record_order {
                 handles.sort_by_key(|handle| order.get(handle).copied().unwrap_or(usize::MAX));
@@ -8615,6 +8621,34 @@ mod tests {
         let saved = DwgReader::from_stream(std::io::Cursor::new(bytes)).read().unwrap();
         assert_eq!(saved.block_records.get("PART").unwrap().entity_handles, [b, a]);
         assert_eq!(saved.get_entity(stale).unwrap().common().owner_handle, owner);
+    }
+
+    #[test]
+    fn empty_definition_is_explicit_only_for_modern_local_blocks() {
+        use crate::tables::BlockRecord;
+        use crate::types::DxfVersion;
+
+        for (version, xref, listed) in [
+            (DxfVersion::AC1015, false, true),
+            (DxfVersion::AC1018, true, true),
+            (DxfVersion::AC1018, false, false),
+        ] {
+            let mut doc = CadDocument::with_version(version);
+            doc.dwg_source_version = Some(version);
+            let mut block = BlockRecord::new("EMPTY");
+            let owner = doc.allocate_handle();
+            block.handle = owner;
+            block.flags.is_xref = xref;
+            doc.block_records.add(block).unwrap();
+            doc.block_entity_handles.insert(owner, Vec::new());
+            let mut line = Line::new();
+            line.common.owner_handle = owner;
+            let h = doc.add_loaded_entity(EntityType::Line(line));
+            DwgDocumentBuilder::rebuild_block_membership(&mut doc, None, None);
+            let members = &doc.block_records.get("EMPTY").unwrap().entity_handles;
+            assert_eq!(members.contains(&h), listed);
+            assert!(doc.get_entity(h).is_some());
+        }
     }
 
     #[test]
