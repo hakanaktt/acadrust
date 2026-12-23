@@ -581,6 +581,11 @@ fn read_marked(e: &Edge) -> Edge {
 /// and the like), and the count word grows by eight (measured on three
 /// gradings added one by one to a group of six members with a surface:
 /// `36` → `3e` → `46` → `4e`, each new member after the one before).
+///
+/// A group without gradings takes its first member's chunk right after its
+/// site's, before the references that follow (measured: a group made with
+/// its surface, `54` and `42 71 bf 42 73 bc`, with its first grading
+/// `48 0c` and `42 71 bf 42 73 c1 42 73 bc`).
 fn add_group_member(doc: &mut CadDocument, group: Handle, grading: Handle) -> Result<(), DxfError> {
     let value = grading.value();
     if value > 0xFFFF {
@@ -614,25 +619,28 @@ fn add_group_member(doc: &mut CadDocument, group: Handle, grading: Handle) -> Re
         }
         return Ok(());
     }
-    if a.typed_handles().len() != 1 {
-        return Err(invalid("a grading group without gradings but with other references is not measured"));
-    }
+    let mut expected: Vec<u64> = a.typed_handles().into_iter().map(|r| r.0).collect();
+    let site = *expected.first().ok_or_else(|| invalid("the group lists no site"))?;
     let (_, s, e) = fields_of(a).ok_or_else(|| invalid("the group's record is not one this crate reads"))?;
+    let handle_bits = usize::try_from(a.raw_dwg_handle_bits).ok().filter(|b| b % 24 == 0 && *b >= 24 && b / 8 <= raw.len()).ok_or_else(|| invalid("the group's handle stream is not 24-bit reference chunks"))?;
     if raw.len() < 14 || e - s != 195 - 18 || raw[12] < 0x48 {
         return Err(invalid("the group's record is not the empty form the stages show"));
     }
+    let tail = raw.len() - handle_bits / 8;
+    let chunk = (0..handle_bits / 24).map(|k| tail + k * 3).find(|&at| raw[at] == 0x42 && u64::from(raw[at + 1]) << 8 | u64::from(raw[at + 2]) == site).ok_or_else(|| invalid("the group's handle stream does not hold its site as a 24-bit chunk"))?;
     let count = raw[12] - 0x48;
+    raw.splice(chunk + 3..chunk + 3, [0x42, (value >> 8) as u8, value as u8]);
     raw[12] = 0x48;
     raw.insert(13, count);
-    raw.extend_from_slice(&[0x42, (value >> 8) as u8, value as u8]);
+    expected.insert(1, value);
     let Some(ObjectType::Arch(a)) = doc.objects.get_mut(&group) else {
         return Err(invalid("the group is not in the drawing"));
     };
     a.raw_dwg_data = Some(raw);
     a.raw_dwg_handle_bits += 24;
-    let back = object(doc, group).map(|a| a.typed_handles()).unwrap_or_default();
-    if back.last().map(|r| r.0) != Some(value) {
-        return Err(invalid("the group does not read back with the new member"));
+    let back: Vec<u64> = object(doc, group).map(|a| a.typed_handles()).unwrap_or_default().into_iter().map(|r| r.0).collect();
+    if back != expected {
+        return Err(invalid("the group does not read back with the new member after its site"));
     }
     Ok(())
 }
