@@ -1984,18 +1984,7 @@ pub(super) fn write_alignment_of(doc: &mut CadDocument, common: EntityCommon, na
                 w.write_bit_long(v as i32);
             }
             for a in anchors {
-                w.write_bytes(&a.id);
-                w.write_bit(a.flag);
-                w.write_bit_long(a.kind);
-                for v in [a.value, a.station, a.along, a.remaining] {
-                    w.write_bit_double(v);
-                }
-                for v in [a.element, a.previous, a.next] {
-                    w.write_bit_long(v);
-                }
-                for p in [a.element_start, a.element_end, a.point] {
-                    point(w, p);
-                }
+                write_anchor(w, a);
             }
             w.write_bit_long(equations.len() as i32);
             for (raw, id, back, ahead, increasing) in equations {
@@ -3348,6 +3337,72 @@ pub(super) fn add_anchors(doc: &mut CadDocument, alignment: Handle, kind: i32, a
         .collect::<Result<Vec<_>, _>>()?;
     let groups = written.groups.clone();
     rewrite_adding(doc, alignment, written, &profiles, &profiles, None, &groups, &extra, &Timing::default())
+}
+
+fn write_anchor(w: &mut DwgMergedWriter, a: &AlignmentAnchor) {
+    w.write_bytes(&a.id);
+    w.write_bit(a.flag);
+    w.write_bit_long(a.kind);
+    for v in [a.value, a.station, a.along, a.remaining] {
+        w.write_bit_double(v);
+    }
+    for v in [a.element, a.previous, a.next] {
+        w.write_bit_long(v);
+    }
+    for v in [a.element_start, a.element_end, a.point].into_iter().flat_map(|p| [p.x, p.y]) {
+        w.write_raw_double(v);
+    }
+}
+
+/// Adds anchors of `kind` at the given stations, by the given identifiers,
+/// to the record of `alignment` after the ones it holds; every other bit
+/// stays. Unlike [`add_anchors`] it takes any alignment whose elements and
+/// anchors are read.
+pub(super) fn insert_anchors(doc: &mut CadDocument, alignment: Handle, kind: i32, anchors: &[([u8; 16], f64)]) -> Result<(), DxfError> {
+    let unread = || invalid("the alignment's anchors are not read");
+    let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(alignment) else { return Err(invalid("alignment not found")) };
+    let crate::entities::ExtendedEntityData::Civil(a) = &x.data else { return Err(invalid("alignment not found")) };
+    let (elements, first) = a.alignment_elements().zip(a.alignment_start_station()).ok_or_else(unread)?;
+    let held = a.alignment_anchors().ok_or_else(unread)?;
+    let added = anchors
+        .iter()
+        .map(|(id, station)| anchor_at(&elements, first, kind, *id, *station).ok_or_else(|| invalid("a station is not on the alignment")))
+        .collect::<Result<Vec<_>, _>>()?;
+    let (data, start, end) = a.main_stream().ok_or_else(unread)?;
+    let (at, n, from, after) = super::super::alignment::anchor_span(data, start, end).ok_or_else(unread)?;
+    let count = i32::try_from(added.len()).ok().and_then(|k| n.checked_add(k)).ok_or_else(unread)?;
+    let part = |from: usize, to: usize| -> Vec<bool> { (from..to).map(|i| data[i / 8] >> (7 - i % 8) & 1 == 1).collect() };
+    let (head, held_bits, tail) = (part(start, at), part(from, after), part(after, end));
+    // Each anchor holds two empty texts, after the names and before the
+    // speeds' and the superelevation's: in the one run of empty texts that
+    // is long enough.
+    let mut strings = a.decode().strings;
+    let mut runs = strings.iter().enumerate().skip(3).filter(|(_, s)| s.is_empty()).map(|(i, _)| i).fold(Vec::<(usize, usize)>::new(), |mut runs, i| {
+        match runs.last_mut() {
+            Some((_, end)) if *end == i => *end += 1,
+            _ => runs.push((i, i + 1)),
+        }
+        runs
+    });
+    runs.retain(|(from, to)| to - from >= (2 * held.len()).max(1));
+    let [(_, place)] = runs[..] else { return Err(unread()) };
+    strings.splice(place..place, std::iter::repeat_n(String::new(), 2 * added.len()));
+    let refs = a.typed_handles().into_iter().map(|(h, kind)| super::corridor_record::reference(h, kind)).collect::<Option<Vec<_>>>().ok_or_else(unread)?;
+    let common = x.common.clone();
+    put_entity(
+        doc,
+        "AECC_ALIGNMENT",
+        common,
+        |w| {
+            head.iter().for_each(|b| w.write_bit(*b));
+            w.write_bit_long(count);
+            held_bits.iter().for_each(|b| w.write_bit(*b));
+            added.iter().for_each(|a| write_anchor(w, a));
+            tail.iter().for_each(|b| w.write_bit(*b));
+        },
+        Body { refs, strings },
+    )?;
+    Ok(())
 }
 
 /// A profile of an alignment: its record and its identifier.

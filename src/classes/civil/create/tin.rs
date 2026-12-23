@@ -372,6 +372,44 @@ fn write_operation(w: &mut DwgMergedWriter, operation: &TinOperation, guid: [u8;
     }
 }
 
+/// A triangulation block: the four corners first, `hidden` by triangle.
+pub(super) fn triangulation(w: &mut DwgMergedWriter, tin: &Triangulation, hidden: &[bool]) {
+    let neighbors = tin.neighbors();
+    // A vertex of a shell surface has no incident triangle (-1); on a
+    // built surface every vertex lies on one.
+    let mut incident = vec![-1i32; tin.vertices.len()];
+    for (t, tri) in tin.triangles.iter().enumerate() {
+        for v in tri {
+            incident[*v] = t as i32;
+        }
+    }
+    // A built surface's corners carry the hidden-triangle bits (0x8440);
+    // the shell stores the bare corner flag (0x40), the app's form.
+    let corner = if tin.triangles.is_empty() { 0x40 } else { CORNER };
+    w.write_bit_long(tin.vertices.len() as i32);
+    for c in 0..4 {
+        w.write_bit_long(c);
+    }
+    for (i, v) in tin.vertices.iter().enumerate() {
+        w.write_raw_long((if i < 4 { corner } else { POINT }) as i32);
+        w.write_raw_long(incident[i]);
+        w.write_raw_double(v.x);
+        w.write_raw_double(v.y);
+        w.write_raw_double(v.z);
+    }
+    w.write_bit_long(tin.triangles.len() as i32);
+    for ((tri, n), h) in tin.triangles.iter().zip(&neighbors).zip(hidden) {
+        for v in tri {
+            w.write_raw_long(*v as i32);
+        }
+        for t in n {
+            w.write_raw_long(*t);
+        }
+        w.write_raw_long(i32::from(*h));
+        w.write_raw_long(-1);
+    }
+}
+
 /// The surface record:
 ///
 /// ```text
@@ -401,42 +439,6 @@ fn write_operation(w: &mut DwgMergedWriter, operation: &TinOperation, guid: [u8;
 pub(super) fn write_surface(doc: &mut CadDocument, common: EntityCommon, name: &str, description: &str, definitions: &[TinDefinition], auto_rebuild: bool, tin: &Triangulation, hidden: &[bool], snapshot: Option<(&Triangulation, &[bool])>, style: u64, rebuilt: bool) -> Result<Handle, DxfError> {
     let byte = |w: &mut DwgMergedWriter, v: u8| bits(w, &format!("{v:08b}"));
     let seed = common.handle.value() ^ tin.vertices.len() as u64;
-    let triangulation = |w: &mut DwgMergedWriter, tin: &Triangulation, hidden: &[bool]| {
-        let neighbors = tin.neighbors();
-        // A vertex of a shell surface has no incident triangle (-1); on a
-        // built surface every vertex lies on one.
-        let mut incident = vec![-1i32; tin.vertices.len()];
-        for (t, tri) in tin.triangles.iter().enumerate() {
-            for v in tri {
-                incident[*v] = t as i32;
-            }
-        }
-        // A built surface's corners carry the hidden-triangle bits (0x8440);
-        // the shell stores the bare corner flag (0x40), the app's form.
-        let corner = if tin.triangles.is_empty() { 0x40 } else { CORNER };
-        w.write_bit_long(tin.vertices.len() as i32);
-        for c in 0..4 {
-            w.write_bit_long(c);
-        }
-        for (i, v) in tin.vertices.iter().enumerate() {
-            w.write_raw_long((if i < 4 { corner } else { POINT }) as i32);
-            w.write_raw_long(incident[i]);
-            w.write_raw_double(v.x);
-            w.write_raw_double(v.y);
-            w.write_raw_double(v.z);
-        }
-        w.write_bit_long(tin.triangles.len() as i32);
-        for ((tri, n), h) in tin.triangles.iter().zip(&neighbors).zip(hidden) {
-            for v in tri {
-                w.write_raw_long(*v as i32);
-            }
-            for t in n {
-                w.write_raw_long(*t);
-            }
-            w.write_raw_long(i32::from(*h));
-            w.write_raw_long(-1);
-        }
-    };
     let mut refs = vec![soft_pointer(0), Ref(crate::io::dwg::dwg_reference_type::DwgReferenceType::HardOwnership, 0)];
     refs.extend(definitions.iter().flat_map(|d| d.sources.iter().map(|h| hard_pointer(*h))));
     refs.extend([hard_pointer(0), hard_pointer(style)]);
@@ -936,7 +938,7 @@ fn rebuild_on_snapshot(doc: &CadDocument, snapshot: &crate::classes::civil::TinS
 
 /// A stored triangulation in the form the writer takes: the four bounding
 /// corners first, the deleted triangles left out, the hidden ones flagged.
-fn stored_triangulation(source: &crate::classes::civil::TinSurface) -> Result<(Triangulation, Vec<bool>), DxfError> {
+pub(super) fn stored_triangulation(source: &crate::classes::civil::TinSurface) -> Result<(Triangulation, Vec<bool>), DxfError> {
     // The corners first, as the writer stores them.
     let corners: Vec<usize> = source.corners.iter().map(|c| *c as usize).collect();
     if corners.iter().any(|c| *c >= source.vertices.len()) {

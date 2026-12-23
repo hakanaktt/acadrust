@@ -15,7 +15,10 @@ mod catchment;
 mod catchment_label;
 mod catchment_label_edit;
 mod corridor;
+mod corridor_build;
 mod corridor_feature_lines;
+mod corridor_record;
+pub(super) use corridor_record::name_built as name_built_corridor;
 mod default_styles;
 mod depth_label_edit;
 mod elevation_ranges;
@@ -135,6 +138,7 @@ pub use corridor::{
     add_corridor, add_corridor_with, add_corridor_with_style, remove_corridor,
     set_corridor_region_stations, set_corridor_region_targets,
 };
+pub use corridor_build::{set_built_corridor, set_corridor_definition, CorridorBuild, CorridorLine};
 pub use corridor_feature_lines::{
     add_corridor_feature_line, add_corridor_feature_lines_in_site, CorridorFeatureLineCarry,
     CorridorFeatureLineEntry, CorridorFeatureLineSite,
@@ -270,7 +274,7 @@ pub use parcel_style::{
 };
 pub use paste::{
     add_tin_surface_composite, rebuild_surfaces_pasting, rebuild_tin_surface,
-    set_tin_surface_definitions, set_tin_surface_triangles,
+    set_tin_surface_definitions, set_tin_surface_stored_triangles, set_tin_surface_triangles,
 };
 pub use pipe_section_labels::{
     add_pipe_section_label, remove_pipe_section_label, set_pipe_section_label,

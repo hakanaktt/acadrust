@@ -9,7 +9,7 @@ use crate::error::DxfError;
 use crate::io::dwg::dwg_reference_type::DwgReferenceType;
 use crate::io::dwg::dwg_stream_writers::{object_writer::DwgObjectWriter, DwgMergedWriter};
 use crate::objects::ObjectType;
-use crate::types::{DxfVersion, Handle};
+use crate::types::Handle;
 use crate::CadDocument;
 
 /// Version word that opens every civil record body.
@@ -364,7 +364,7 @@ fn put_record(
     object.reactors = reactors;
     object.raw_dwg_data = Some(raw);
     object.raw_dwg_handle_bits = handle_bits;
-    object.raw_dwg_version = Some(DxfVersion::AC1032);
+    object.raw_dwg_version = Some(doc.version);
     doc.objects.insert(handle, ObjectType::Civil(object));
     Ok(())
 }
@@ -383,7 +383,7 @@ pub(super) fn rewrite_object(doc: &mut CadDocument, handle: Handle, fields: impl
     let mut object = old;
     object.raw_dwg_data = Some(raw);
     object.raw_dwg_handle_bits = handle_bits;
-    object.raw_dwg_version = Some(DxfVersion::AC1032);
+    object.raw_dwg_version = Some(doc.version);
     doc.objects.insert(handle, ObjectType::Civil(object));
     Ok(())
 }
@@ -468,7 +468,7 @@ pub(super) fn rewrite_object_keeping_handle_tail(
             let mut object = old;
             object.raw_dwg_data = Some(out);
             object.raw_dwg_handle_bits = old_bits;
-            object.raw_dwg_version = Some(DxfVersion::AC1032);
+            object.raw_dwg_version = Some(doc.version);
             doc.objects.insert(handle, ObjectType::Civil(object));
             return Ok(());
         }
@@ -476,7 +476,7 @@ pub(super) fn rewrite_object_keeping_handle_tail(
     let mut object = old;
     object.raw_dwg_data = Some(raw);
     object.raw_dwg_handle_bits = handle_bits;
-    object.raw_dwg_version = Some(DxfVersion::AC1032);
+    object.raw_dwg_version = Some(doc.version);
     doc.objects.insert(handle, ObjectType::Civil(object));
     Ok(())
 }
@@ -518,7 +518,7 @@ pub(super) fn put_entity(
     let mut data = ToolsetEntity::from_parts(dxf, cpp, common.graphic_data.as_deref());
     data.dwg_type_code = type_code;
     data.dwg_handle_bits = handle_bits;
-    data.dwg_source_version = Some(DxfVersion::AC1032);
+    data.dwg_source_version = Some(doc.version);
     data.raw_dwg_data = Some(raw);
     let handle = common.handle;
     let entity = EntityType::Extended(Box::new(ExtendedEntity { common, data: ExtendedEntityData::Civil(data) }));
@@ -554,7 +554,7 @@ pub(super) fn put_new_entities(
             let mut data = ToolsetEntity::from_parts(dxf, cpp, common.graphic_data.as_deref());
             data.dwg_type_code = type_code;
             data.dwg_handle_bits = handle_bits;
-            data.dwg_source_version = Some(DxfVersion::AC1032);
+            data.dwg_source_version = Some(doc.version);
             data.raw_dwg_data = Some(raw);
             EntityType::Extended(Box::new(ExtendedEntity { common, data: ExtendedEntityData::Civil(data) }))
         })
