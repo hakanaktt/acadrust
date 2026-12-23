@@ -567,6 +567,51 @@ pub(crate) fn explode_dimension_measured(
                 base.normal,
                 common,
             ));
+            let v1 = d.first_point - d.angle_vertex;
+            let v2 = d.second_point - d.angle_vertex;
+            let radius = (d.definition_point - d.angle_vertex).length();
+            if radius > 1.0e-12 && v1.length_squared() > 1.0e-24 && v2.length_squared() > 1.0e-24 {
+                let tau = std::f64::consts::TAU;
+                let normal = if base.normal.length_squared() > 1.0e-24 {
+                    base.normal.normalize()
+                } else {
+                    Vector3::UNIT_Z
+                };
+                let basis = Matrix3::arbitrary_axis(normal);
+                let ax = basis * Vector3::UNIT_X;
+                let ay = basis * Vector3::UNIT_Y;
+                let angle_of = |v: Vector3| v.dot(&ay).atan2(v.dot(&ax)).rem_euclid(tau);
+                let a1 = angle_of(v1);
+                let a2 = angle_of(v2);
+                let a_def = angle_of(d.definition_point - d.angle_vertex);
+                let mut bounds = [a1, (a1 + PI).rem_euclid(tau), a2, (a2 + PI).rem_euclid(tau)];
+                bounds.sort_by(f64::total_cmp);
+                let sector = (0..bounds.len()).find_map(|i| {
+                    let start = bounds[i];
+                    let end = if i + 1 < bounds.len() { bounds[i + 1] } else { bounds[0] + tau };
+                    let sel = if a_def + 1.0e-12 < start { a_def + tau } else { a_def };
+                    (end - start > 1.0e-12 && sel >= start - 1.0e-12 && sel <= end + 1.0e-12)
+                        .then_some((start, end))
+                });
+                if let Some((start, end)) = sector {
+                    let mut arc = Arc::from_center_radius_angles(
+                        d.angle_vertex,
+                        radius,
+                        start,
+                        end.rem_euclid(tau),
+                    );
+                    arc.common = inherit_common(line_common);
+                    arc.normal = normal;
+                    result.push(EntityType::Arc(arc));
+                    let dir_at = |a: f64| ax * a.cos() + ay * a.sin();
+                    let tip_start = d.angle_vertex + dir_at(start) * radius;
+                    let tan_start = ax * (-start.sin()) + ay * start.cos();
+                    arrows.push((tip_start, tip_start + tan_start * radius));
+                    let tip_end = d.angle_vertex + dir_at(end) * radius;
+                    let tan_back_end = ax * end.sin() + ay * (-end.cos());
+                    arrows.push((tip_end, tip_end + tan_back_end * radius));
+                }
+            }
         }
         Dimension::Ordinate(d) => {
             let points = d.leader_polyline(0.0, 0.0, None);
