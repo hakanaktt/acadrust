@@ -307,7 +307,7 @@ pub use sample_lines::{
     remove_sample_line, remove_sample_line_group, remove_section, remove_section_corridor,
     set_sample_line_stations, SampleLineUpdate,
 };
-pub use section_view::{add_section_view, add_section_view_group};
+pub use section_view::{add_section_view, add_section_view_group, set_section_view_location};
 pub use section_view_labels::{add_offset_elevation_label, add_section_view_depth_label};
 pub use segment_tables::{add_segment_table, remove_segment_table};
 pub use site::{

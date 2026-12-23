@@ -5,6 +5,8 @@ use super::profile_view::{point, text};
 use super::sample_lines::{arch, read_line, write_line};
 use super::site::default_style_of;
 use super::support::*;
+use crate::entities::{EntityType, ExtendedEntityData};
+use super::super::bits::Bits;
 use crate::entities::EntityCommon;
 use crate::error::DxfError;
 use crate::io::dwg::dwg_reference_type::DwgReferenceType;
@@ -331,6 +333,235 @@ pub fn add_section_view_group(doc: &mut CadDocument, group: Handle, at: Vector2,
     Ok(views)
 }
 
+/// Where a section view's (`AECC_GRAPH_SECTION_VIEW`) three origin
+/// points sit, as bit offsets within the stream: for each origin the
+/// offsets of its `x` and `y` doubles' two-bit codes, and the walk's
+/// own end — the reader's frame walk (see
+/// [`super::super::section::view_frame`]) with the positions captured,
+/// then the graph tail ([`GRAPH`]) to the body's end. `None` when the
+/// record does not walk. An origin whose stored form is not the
+/// writer's full double (the two-bit code `00`) makes the walk fail: a
+/// splice that keeps the forms can restate only full doubles, and the
+/// update refuses such records by name. The walk's end is the body's
+/// modeled end — a record whose body carries more (the application's
+/// stored per-section content, which this crate does not decode) has
+/// the stream end past it, and the update refuses to move the origins
+/// of a record whose stored geometry it cannot carry along (the
+/// entitycap1 sv pair's move translates that content with the
+/// origins).
+fn section_view_origin_at(
+    data: &[u8],
+    start: usize,
+    end: usize,
+) -> Option<([(usize, usize); 3], usize)> {
+    let mut bits = Bits::new(data, start, end);
+    super::super::profile::graph_head(&mut bits)?;
+    // The origin keeps the view's elevation (0 for a section view).
+    let anchor = |bits: &mut Bits<'_>| -> Option<(Vector2, (usize, usize))> {
+        let x = bits.pos;
+        let px = bits.bit_double()?;
+        let y = bits.pos;
+        let py = bits.bit_double()?;
+        let pz = bits.bit_double()?;
+        (px.is_finite() && py.is_finite() && pz.is_finite()).then_some((
+            Vector2::new(px, py),
+            (x, y),
+        ))
+    };
+    // A full double reads `00` then the raw bytes; a spliced origin
+    // keeps that form. The codes sit at the captured offsets — plain
+    // bit reads, the walk has moved on by the time the check runs.
+    let full = |at: usize| -> Option<()> {
+        let bit = |i: usize| (data[i / 8] >> (7 - i % 8)) & 1;
+        (bit(at) << 1 | bit(at + 1) == 0).then_some(())
+    };
+    let mut spots = [(0, 0); 3];
+    let (origin, at) = anchor(&mut bits)?;
+    full(at.0)?;
+    full(at.1)?;
+    spots[0] = at;
+    for _ in 0..9 {
+        bits.bit_double()?;
+    }
+    let items = usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= 1000)?;
+    bits.skip(5 * items)?;
+    for _ in 0..bits.bit_long()? {
+        bits.bit_double()?.is_finite().then_some(())?;
+        for _ in 0..3 {
+            bits.bit_long()?;
+        }
+        bits.bit_double()?.is_finite().then_some(())?;
+        bits.bit_long()?;
+        bits.bit_double()?;
+        bits.bit_double()?;
+    }
+    bits.skip(1)?;
+    let (again, at) = anchor(&mut bits)?;
+    full(at.0)?;
+    full(at.1)?;
+    (again == origin).then_some(())?;
+    spots[1] = at;
+    bits.bit_long()?;
+    bits.bit_long()?;
+    let pt = |bits: &mut Bits<'_>| -> Option<()> {
+        let p = Vector2::new(bits.bit_double()?, bits.bit_double()?);
+        (p.x.is_finite() && p.y.is_finite() && bits.bit_double()? == 0.0).then_some(())
+    };
+    pt(&mut bits)?;
+    pt(&mut bits)?;
+    pt(&mut bits)?;
+    pt(&mut bits)?;
+    pt(&mut bits)?;
+    pt(&mut bits)?;
+    bits.bit_long()?;
+    let title = usize::try_from(bits.bit_long()?).ok().filter(|n| n * 8 <= bits.remaining())?;
+    bits.skip(8 * title)?;
+    (bits.bit_long()? == 0).then_some(())?;
+    for _ in 0..7 {
+        bits.bit_double()?;
+    }
+    for _ in 0..6 {
+        bits.bit_long()?;
+    }
+    let (third, at) = anchor(&mut bits)?;
+    full(at.0)?;
+    full(at.1)?;
+    (third == origin).then_some(())?;
+    spots[2] = at;
+    for _ in 0..4 {
+        bits.bit_double()?;
+    }
+    bits.bit_double().filter(|v| v.is_finite() && *v > 0.0)?;
+    // The graph tail: the same piece sequence the writer emits, read
+    // past — a record whose body ends elsewhere does not walk.
+    for piece in GRAPH {
+        match piece {
+            Piece::Bits(b) => bits.skip(b.len())?,
+            Piece::Value(_) => {
+                bits.bit_double()?;
+            }
+            Piece::Title => {
+                let n = usize::try_from(bits.bit_long()?).ok().filter(|n| n * 8 <= bits.remaining())?;
+                bits.skip(8 * n)?;
+            }
+            Piece::Group => {
+                bits.bit_long()?;
+            }
+        }
+    }
+    Some((spots, bits.pos))
+}
+
+/// Sets a section view's location — the application's
+/// `SectionView.Location` write under `ForWrite` semantics (the
+/// entitycap1 sv pair's move, `+5, +5` in the capture). The record's
+/// three origin points — the frame origin, its repeat past the band
+/// items, and the tail origin past the settings words — move to `at`
+/// together; the view's extents and scale carry.
+///
+/// The record is qualified first: it must walk through the reader's
+/// frame walk, its three origins must sit in the writer's full-double
+/// form, and its body must end where the walk does — a record whose
+/// body carries stored per-section content past the modeled fields
+/// (the application's records of sampled views do) is refused by
+/// name: the capture's move translates that content with the origins,
+/// and moving the origins alone would leave the stored geometry
+/// behind (the crate does not decode it — recorded as a decode-model
+/// gap, not papered over). Records this crate wrote walk to their
+/// end and move.
+///
+/// After the splice the record must read back with the new origin and
+/// every other bit carried; on a mismatch nothing is written
+/// (all-or-nothing).
+///
+/// Refused, by name: a `view` that is not a civil record; a record of
+/// another class; a record that does not walk, whose origins are not
+/// full doubles, or whose body carries unmodeled content; a
+/// non-finite location.
+pub fn set_section_view_location(doc: &mut CadDocument, view: Handle, at: Vector2) -> Result<(), DxfError> {
+    let Some(EntityType::Extended(x)) = doc.get_entity(view) else {
+        return Err(invalid("the section view was not found"));
+    };
+    let ExtendedEntityData::Arch(a) = &x.data else {
+        return Err(invalid("the record is not a section view"));
+    };
+    if a.dxf_name != "AECC_GRAPH_SECTION_VIEW" {
+        return Err(invalid("the record is not a section view"));
+    }
+    if !at.x.is_finite() || !at.y.is_finite() {
+        return Err(invalid("the location is not finite"));
+    }
+    let raw = a.raw_dwg_data.clone().unwrap_or_default();
+    let Some((data, start, end)) = a.main_stream() else {
+        return Err(invalid("the section view's record does not read"));
+    };
+    let Some((spots, walked)) = section_view_origin_at(data, start, end) else {
+        return Err(invalid("the section view's record is not one this crate reads"));
+    };
+    if end != walked {
+        return Err(invalid(
+            "the section view's record carries stored per-section content this crate does not decode; the application's move translates it with the origins, so the origins are not moved alone",
+        ));
+    }
+    // The splice: each origin's x and y restated as full doubles in
+    // place, their two-bit codes already `00`.
+    let mut patched = raw.clone();
+    for (x, y) in spots {
+        splice_full_double(&mut patched, x, at.x);
+        splice_full_double(&mut patched, y, at.y);
+    }
+    // The qualification: the moved record walks, reads back at `at`,
+    // keeps the walk's end, and carries every bit outside the six
+    // restated windows.
+    let Some((_, moved)) = section_view_origin_at(&patched, start, end) else {
+        return Err(invalid("the moved section view's record does not read"));
+    };
+    if moved != walked {
+        return Err(invalid("the move changed the section view's record length"));
+    }
+    let Some(frame) = super::super::section::view_frame(&patched, start, end) else {
+        return Err(invalid("the moved section view's record does not decode"));
+    };
+    if frame.origin.x != at.x || frame.origin.y != at.y {
+        return Err(invalid("the moved section view's origin does not read back at the location"));
+    }
+    let outside = |bit: usize| -> bool {
+        spots.iter().all(|(x, y)| {
+            !(bit >= *x && bit < *x + 66 || bit >= *y && bit < *y + 66)
+        })
+    };
+    let bit_at = |buf: &[u8], i: usize| (buf[i / 8] >> (7 - i % 8)) & 1;
+    let carries = (start..end)
+        .filter(|i| outside(*i))
+        .all(|i| bit_at(&raw, i) == bit_at(&patched, i));
+    if !carries {
+        return Err(invalid("the move touched bits outside the origin points"));
+    }
+    // The write.
+    let Some(EntityType::Extended(x)) = doc.get_entity_mut(view) else {
+        return Err(invalid("the section view was not found"));
+    };
+    let ExtendedEntityData::Arch(a) = &mut x.data else {
+        return Err(invalid("the record is not a section view"));
+    };
+    a.raw_dwg_data = Some(patched);
+    Ok(())
+}
+
+/// Writes `value` as a full double into the bit stream at `at`: the
+/// two-bit code (already `00`) and the raw bytes, each bit placed
+/// MSB-first — the encoding [`DwgMergedWriter::write_bit_double`]
+/// emits and [`crate::classes::civil::section`] reads.
+fn splice_full_double(data: &mut [u8], at: usize, value: f64) {
+    let le = value.to_le_bytes();
+    for i in 0..64 {
+        let pos = at + 2 + i;
+        let b = (le[i / 8] >> (7 - i % 8)) & 1;
+        let shift = 7 - pos % 8;
+        data[pos / 8] = data[pos / 8] & !(1 << shift) | (b << shift);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -434,5 +665,65 @@ mod tests {
         assert_eq!(arch(&back, view).unwrap().section_view_frame().unwrap().origin, v(200.0, 0.0));
         assert_eq!(arch(&back, g).unwrap().section_view_group_plots().unwrap()[0].count, 3);
         assert_eq!(read_line(&back, l1).unwrap().views.len(), 2);
+    }
+
+    /// The location set moves the three origin points together — the
+    /// entitycap1 sv pair's `+5, +5` move's typed leg — and carries the
+    /// view's extents and scale, the record's every other bit, and the
+    /// saved bytes. (The application-record leg — the stored
+    /// per-section content the move translates with the origins — is a
+    /// named decode gap; the update refuses records that carry it.)
+    #[test]
+    fn the_location_set_moves_the_three_origins() {
+        let v = Vector2::new;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let al = crate::classes::civil::add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(100.0, 0.0)], None).unwrap();
+        let g = crate::classes::civil::add_sample_line_group(&mut doc, al, "SLG1", None).unwrap();
+        let l1 = crate::classes::civil::add_sample_line(&mut doc, g, "SL1", 50.0, 3.0, 33.0, None).unwrap();
+        // The origin off the axes: the move keeps the full-double
+        // forms the splice restates.
+        let view = add_section_view(&mut doc, l1, "SV1", v(200.0, 100.0), None).unwrap();
+        let path = std::env::temp_dir().join(format!("civil-section-view-move-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let before = arch(&back, view).unwrap().section_view_frame().unwrap();
+        set_section_view_location(&mut back, view, v(205.0, 105.0)).unwrap();
+        let after = arch(&back, view).unwrap().section_view_frame().unwrap();
+        assert_eq!(after.origin, v(205.0, 105.0));
+        // The extents and scale carry.
+        assert_eq!(after.offset_min, before.offset_min);
+        assert_eq!(after.offset_max, before.offset_max);
+        assert_eq!(after.elevation_min, before.elevation_min);
+        assert_eq!(after.elevation_max, before.elevation_max);
+        assert_eq!(after.vertical_scale, before.vertical_scale);
+        // The saved bytes carry the move.
+        DwgWriter::write_to_file(&path, &back).unwrap();
+        let saved = DwgReader::from_file(&path).unwrap().read().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(arch(&saved, view).unwrap().section_view_frame().unwrap().origin, v(205.0, 105.0));
+    }
+
+    /// The location set refuses, by name: a handle that is nothing, a
+    /// record of another class, a non-finite location, and a view
+    /// whose origins do not sit in the full-double form the splice
+    /// restates (a view on the axes).
+    #[test]
+    fn the_location_set_refuses_by_name() {
+        let v = Vector2::new;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let al = crate::classes::civil::add_alignment(&mut doc, "AL1", &[v(0.0, 0.0), v(100.0, 0.0)], None).unwrap();
+        let g = crate::classes::civil::add_sample_line_group(&mut doc, al, "SLG1", None).unwrap();
+        let l1 = crate::classes::civil::add_sample_line(&mut doc, g, "SL1", 50.0, 3.0, 33.0, None).unwrap();
+        let view = add_section_view(&mut doc, l1, "SV1", v(200.0, 100.0), None).unwrap();
+        set_section_view_location(&mut doc, Handle::new(0xDEAD), v(1.0, 1.0)).unwrap_err();
+        set_section_view_location(&mut doc, al, v(1.0, 1.0)).unwrap_err();
+        set_section_view_location(&mut doc, view, Vector2::new(f64::NAN, 1.0)).unwrap_err();
+        let on_axes = add_section_view(&mut doc, l1, "SV0", v(200.0, 0.0), None).unwrap();
+        set_section_view_location(&mut doc, on_axes, v(1.0, 1.0)).unwrap_err();
+        // The qualified view still moves after the refusals.
+        set_section_view_location(&mut doc, view, v(205.0, 105.0)).unwrap();
     }
 }
