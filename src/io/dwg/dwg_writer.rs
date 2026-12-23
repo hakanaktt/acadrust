@@ -4529,6 +4529,58 @@ mod tests {
         (doc, handle, record)
     }
 
+    fn legacy_style_with_sparse_record(version: DxfVersion) -> (CadDocument, Handle) {
+        use crate::objects::{VisualStyle, XRecordEntry, XRecordValue};
+        let (mut doc, handle, _) =
+            visual_style_with_roundtrip_record(VisualStyle::new().legacy_properties());
+        doc.version = version;
+        doc.dwg_source_version = Some(version);
+        let record = doc.xrecord_mut(handle, "ACAD_XREC_ROUNDTRIP").unwrap();
+        // A selector beyond the property bag is still part of the file.
+        record.entries.extend([
+            XRecordEntry::new(102, XRecordValue::String("RTVSPropertyOp62".into())),
+            XRecordEntry::new(70, XRecordValue::Int16(0)),
+        ]);
+        crate::objects::restore_visual_style_roundtrip(&mut doc);
+        (doc, handle)
+    }
+
+    #[test]
+    fn legacy_visual_style_keeps_the_source_record_on_an_unrelated_save() {
+        for version in [DxfVersion::AC1018, DxfVersion::AC1021] {
+            let (mut doc, handle) = legacy_style_with_sparse_record(version);
+            let before = doc.xrecord(handle, "ACAD_XREC_ROUNDTRIP").unwrap().entries.clone();
+            crate::objects::store_visual_style_roundtrip(&mut doc);
+            let saved = doc.xrecord(handle, "ACAD_XREC_ROUNDTRIP").unwrap();
+            assert_eq!(saved.entries.len(), before.len());
+            assert_eq!(saved.entries, before);
+        }
+    }
+
+    #[test]
+    fn legacy_visual_style_still_serializes_edited_flags_and_values() {
+        use crate::objects::{ObjectType, VisualStylePropertyValue};
+        for edit_flag in [false, true] {
+            let (mut doc, handle) = legacy_style_with_sparse_record(DxfVersion::AC1021);
+            let Some(ObjectType::VisualStyle(style)) = doc.objects.get_mut(&handle) else {
+                panic!("missing visual style");
+            };
+            if edit_flag {
+                style.properties[4].enabled = 0;
+            } else {
+                style.properties[28].value = VisualStylePropertyValue::Bool(true);
+            }
+            let expected = style.properties.clone();
+            crate::objects::store_visual_style_roundtrip(&mut doc);
+            let mut decoded = crate::objects::VisualStyle::new();
+            decoded.properties = decoded.legacy_properties();
+            let record = doc.xrecord(handle, "ACAD_XREC_ROUNDTRIP").unwrap();
+            assert!(decoded.restore_post_2010_properties(&record.entries));
+            assert_eq!(decoded.properties[4].enabled, expected[4].enabled);
+            assert_eq!(decoded.properties[28], expected[28]);
+        }
+    }
+
     #[test]
     fn visual_style_roundtrip_record_of_a_style_with_its_own_values_is_kept() {
         // A style that holds its 2010+ property bag itself (as one read from a
