@@ -1122,3 +1122,99 @@ fn test_document_explode_dimension_resolves_dimstyle() {
     assert_eq!(text.value, "\\A1;20.0 mm");
     assert!((text.height - 3.0).abs() < 1e-12);
 }
+
+#[test]
+fn test_explode_angular3pt_emits_measured_arc_and_arrows() {
+    use crate::document::CadDocument;
+
+    let mut document = CadDocument::new();
+    let mut dimension = DimensionAngular3Pt::new(
+        Vector3::ZERO,
+        Vector3::new(10.0, 0.0, 0.0),
+        Vector3::new(0.0, 10.0, 0.0),
+    );
+    dimension.definition_point = Vector3::new(5.0, 5.0, 0.0);
+
+    let parts = document.explode_entity(&EntityType::Dimension(Box::new(Dimension::Angular3Pt(
+        dimension,
+    ))));
+    let arcs: Vec<_> = parts
+        .iter()
+        .filter_map(|part| match part {
+            EntityType::Arc(arc) => Some(arc),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(arcs.len(), 1, "expected measured arc from Angular3Pt explode");
+    assert!((arcs[0].center - Vector3::ZERO).length() < 1e-10);
+    assert!((arcs[0].radius - 50.0_f64.sqrt()).abs() < 1e-10);
+    let sweep = (arcs[0].end_angle - arcs[0].start_angle).rem_euclid(2.0 * PI);
+    assert!((arcs[0].start_angle.rem_euclid(2.0 * PI) - 0.0).abs() < 1e-10);
+    assert!((sweep - PI * 0.5).abs() < 1e-10);
+    assert_eq!(solids(&parts).len(), 2, "expected two arrowhead solids");
+}
+
+#[test]
+fn test_explode_angular3pt_selects_sector_of_definition_point() {
+    use crate::document::CadDocument;
+
+    let mut document = CadDocument::new();
+    let mut dimension = DimensionAngular3Pt::new(
+        Vector3::ZERO,
+        Vector3::new(10.0, 0.0, 0.0),
+        Vector3::new(0.0, 10.0, 0.0),
+    );
+    // Opposite quadrant picks the 90-degree vertical sector pi..3*pi/2.
+    dimension.definition_point = Vector3::new(-5.0, -5.0, 0.0);
+
+    let parts = document.explode_entity(&EntityType::Dimension(Box::new(Dimension::Angular3Pt(
+        dimension,
+    ))));
+    let arc = parts
+        .iter()
+        .find_map(|part| match part {
+            EntityType::Arc(arc) => Some(arc),
+            _ => None,
+        })
+        .expect("measured arc");
+    let start = arc.start_angle.rem_euclid(2.0 * PI);
+    let sweep = (arc.end_angle - arc.start_angle).rem_euclid(2.0 * PI);
+    assert!((start - PI).abs() < 1e-10, "unexpected start angle {start}");
+    assert!((sweep - PI * 0.5).abs() < 1e-10, "unexpected sweep {sweep}");
+    assert_eq!(solids(&parts).len(), 2);
+}
+
+#[test]
+fn test_explode_angular3pt_respects_zero_arrow_size_and_none() {
+    use crate::document::CadDocument;
+
+    let mut document = CadDocument::new();
+    let mut zero = DimStyle::new("ZERO");
+    zero.dimasz = 0.0;
+    document.dim_styles.add(zero).unwrap();
+    let mut one_none = DimStyle::new("ONE_NONE");
+    one_none.dimasz = 2.0;
+    one_none.dimblk1_name = "_NONE".to_string();
+    document.dim_styles.add(one_none).unwrap();
+
+    let explode_with = |doc: &mut CadDocument, style_name: &str| {
+        let mut dimension = DimensionAngular3Pt::new(
+            Vector3::ZERO,
+            Vector3::new(10.0, 0.0, 0.0),
+            Vector3::new(0.0, 10.0, 0.0),
+        );
+        dimension.definition_point = Vector3::new(5.0, 5.0, 0.0);
+        dimension.base.style_name = style_name.to_string();
+        doc.explode_entity(&EntityType::Dimension(Box::new(Dimension::Angular3Pt(
+            dimension,
+        ))))
+    };
+
+    let zero_parts = explode_with(&mut document, "ZERO");
+    assert!(zero_parts.iter().any(|p| matches!(p, EntityType::Arc(_))));
+    assert_eq!(solids(&zero_parts).len(), 0);
+
+    let none_parts = explode_with(&mut document, "ONE_NONE");
+    assert!(none_parts.iter().any(|p| matches!(p, EntityType::Arc(_))));
+    assert_eq!(solids(&none_parts).len(), 1);
+}
