@@ -272,6 +272,9 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         // INSERT attributes are inline child entities and are not present in
         // entity_index, but extension dictionaries may own data through them.
         for entity in &document.entities {
+            if let EntityType::PolygonMesh(mesh) = entity.as_ref() {
+                set.extend(mesh.child_handles());
+            }
             if let EntityType::Insert(insert) = entity.as_ref() {
                 for attribute in &insert.attributes {
                     set.insert(attribute.common.handle);
@@ -12903,7 +12906,10 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         }
 
         // Write SEQEND
-        let seqend_handle = self.allocate_handle();
+        let seqend_handle = mesh
+            .seqend_handle
+            .filter(|h| !h.is_null())
+            .unwrap_or_else(|| self.allocate_handle());
         self.writer.write_entity_type("SEQEND")?;
         self.writer.write_handle(5, seqend_handle)?;
         self.writer.write_handle(330, mesh_handle)?;

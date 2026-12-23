@@ -2766,6 +2766,9 @@ impl DwgDocumentBuilder {
 
         // ── Post-pass: Assemble polyline vertices and add to document ──
         for (poly_handle, mut entity) in pending.polylines {
+            if let EntityType::PolygonMesh(mesh) = &mut entity {
+                mesh.seqend_handle = pending.seqends.get(&poly_handle).copied();
+            }
             if let Some(mut verts) = pending.vertices.remove(&poly_handle) {
                 order_pending_vertices(
                     &mut verts,

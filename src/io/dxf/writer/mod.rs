@@ -563,8 +563,9 @@ fn count_extra_handles(document: &CadDocument, version: crate::types::DxfVersion
                         count += 1;
                     }
                 }
-                // SEQEND always needs a handle
-                count += 1;
+                if mesh.seqend_handle.is_none_or(|h| h.is_null()) {
+                    count += 1;
+                }
             }
             EntityType::Insert(insert) => {
                 if insert.has_attributes() {
@@ -610,6 +611,11 @@ fn compute_max_handle(document: &CadDocument) -> u64 {
         let h = entity.common().handle.value();
         if h >= max {
             max = h + 1;
+        }
+        if let EntityType::PolygonMesh(mesh) = entity {
+            for child in mesh.child_handles() {
+                max = max.max(child.value().saturating_add(1));
+            }
         }
         if let EntityType::Insert(insert) = entity {
             for attribute in &insert.attributes {
