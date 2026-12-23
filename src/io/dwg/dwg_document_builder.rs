@@ -8578,6 +8578,46 @@ mod tests {
     }
 
     #[test]
+    fn dwg_block_membership_does_not_promote_unlisted_owner_records() {
+        use crate::tables::BlockRecord;
+        use crate::types::DxfVersion;
+        use crate::{DwgReader, DwgWriter};
+
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        doc.dwg_source_version = Some(doc.version);
+        let mut block = BlockRecord::new("PART");
+        let owner = doc.allocate_handle();
+        block.handle = owner;
+        block.block_entity_handle = doc.allocate_handle();
+        block.block_end_handle = doc.allocate_handle();
+        doc.block_records.add(block).unwrap();
+
+        // Three coincident lines share a valid owner. Only two are listed.
+        let mut line = Line::from_coords(0.0, 0.0, 0.0, 1.0, 0.0, 0.0);
+        line.common.owner_handle = owner;
+        let [a, stale, b] = std::array::from_fn(|_| {
+            doc.add_loaded_entity(EntityType::Line(line.clone()))
+        });
+        doc.block_entity_handles.insert(owner, vec![b, a]);
+        let mut owners = HashMap::default();
+        owners.insert(a, owner);
+        owners.insert(b, owner);
+
+        DwgDocumentBuilder::rebuild_block_membership(&mut doc, Some(&owners), None);
+        assert_eq!(doc.block_records.get("PART").unwrap().entity_handles, [b, a]);
+        // Missing-block repair can run this a second time without the reverse map.
+        DwgDocumentBuilder::rebuild_block_membership(&mut doc, None, None);
+        assert_eq!(doc.block_records.get("PART").unwrap().entity_handles, [b, a]);
+        assert!(doc.get_entity(stale).is_some());
+
+        let bytes = DwgWriter::write_to_vec(&doc).unwrap();
+        let saved = DwgReader::from_stream(std::io::Cursor::new(bytes)).read().unwrap();
+        assert_eq!(saved.block_records.get("PART").unwrap().entity_handles, [b, a]);
+        assert_eq!(saved.get_entity(stale).unwrap().common().owner_handle, owner);
+    }
+
+    #[test]
     fn missing_non_null_owner_is_left_out_of_block_membership() {
         let mut document = CadDocument::new();
         let model = document.header.model_space_block_handle;
