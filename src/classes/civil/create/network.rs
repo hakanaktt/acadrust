@@ -14,8 +14,8 @@ use super::network_sizes::{PIPE_SIZES, SIZE_TEMPLATES};
 use super::network_structure_sizes::STRUCTURE_SIZES;
 use super::profile::new_identifier;
 use super::support::*;
-use crate::classes::arch::{ArchEntityData, native_record_layout, polyline_from_type6, write_bytes_at_bit};
-use crate::entities::{EntityCommon, EntityType, ExtendedEntityData, ProxyGraphicRecord, ProxyGraphics};
+use crate::classes::arch::{ArchEntityData, write_bytes_at_bit};
+use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
 use crate::io::dwg::dwg_reference_type::DwgReferenceType;
 use crate::io::dwg::dwg_stream_writers::object_writer::DwgObjectWriter;
@@ -1753,7 +1753,12 @@ enum SurvivorRepair {
 /// structure's: 740-743 and 766-774) stay a named gap: the walk places
 /// the summary blob as a named span and no model decodes its inside, so
 /// the rebuilt record keeps the before-file's bytes there and the proof
-/// tests pin the residual.
+/// tests pin the residual. On a structure's delete the application also
+/// re-caches the record's cached preview (its crown band, the display
+/// box's top edge, onto the first surviving structure's surface); no
+/// model says which structure each preview polyline draws, so the whole
+/// cached preview stays the before-file's bytes too — the same named
+/// gap, a display cache the application regenerates on its next open.
 #[derive(Clone, Copy)]
 struct NetworkRefreshFields {
     /// `true` for a structure's delete, `false` for a pipe's.
@@ -1761,42 +1766,7 @@ struct NetworkRefreshFields {
     /// The network's surviving `AECC_STRUCTURE` records (the count the
     /// record's reference stream names after this delete).
     structure_count: u8,
-    /// The removed structure's own surface elevation — the higher of
-    /// the two levels its cached preview's profile mark carries. The
-    /// preview rewrite's refusal gate; `None` on a pipe's delete (the
-    /// preview never moves then) or a structure whose preview does not
-    /// decode to exactly two levels.
-    removed_structure_elevation: Option<f64>,
-    /// The first surviving structure's own surface elevation, in
-    /// ascending handle order — the value the crown band re-caches.
-    reference_elevation: Option<f64>,
 }
-
-/// The preview's polyline shape the rewrite knows: the points per
-/// polyline record, the decode model's pinned form on all four
-/// captures (`tests/rt_decode_network_fields.rs`). A preview of
-/// another shape is not rewritten — its bytes stay.
-const PREVIEW_POLY_COUNTS: [usize; 6] = [5, 5, 2, 2, 2, 2];
-
-/// The crown band — the preview points a structure's delete moves —
-/// named by `(owner, index)`, the identity the record gives every
-/// point: the owning polyline record's position among the preview's
-/// polyline records, and the point's position within it. The nine
-/// positions the decode model pins on all four captures (`tests/`
-/// `rt_decode_network_fields.rs`) — the preview's greatest elevation,
-/// its top edge with the corner marks that close it. A point is never
-/// picked by its elevation value.
-const CROWN_BAND: [(usize, usize); 9] = [
-    (0, 2),
-    (0, 3),
-    (1, 0),
-    (1, 3),
-    (1, 4),
-    (2, 0),
-    (2, 1),
-    (5, 0),
-    (5, 1),
-];
 
 /// Writes `width` bits, MSB first, at an absolute bit position.
 fn write_bits_at(data: &mut [u8], bit: usize, width: usize, value: u64) {
@@ -2053,11 +2023,7 @@ fn graph_list_count_slot(
 
 /// The network's data-stream field refresh, from the surviving structures
 /// the network itself names (its own typed reference stream): the
-/// structure count the count field follows, the removed structure's own
-/// surface elevation (the preview rewrite's refusal gate), and the first
-/// surviving structure's own surface elevation in ascending handle order
-/// (the value the crown band re-caches) — each structure's surface the
-/// higher of the two levels its own cached preview carries.
+/// structure count the count field follows.
 fn network_refresh_fields(
     doc: &CadDocument,
     network: &ArchEntityData,
@@ -2067,152 +2033,17 @@ fn network_refresh_fields(
 ) -> Result<NetworkRefreshFields, DxfError> {
     let is_removed =
         |h: u64| erased_extra.contains(&h) || removed.iter().any(|r| r.handle.value() == h);
-    let mut survivors: Vec<u64> = network
+    let survivors: Vec<u64> = network
         .typed_handles()
         .iter()
         .map(|(h, _)| *h)
         .filter(|h| *h != 0 && !is_removed(*h))
         .filter(|h| matches!(doc.get_entity(Handle::new(*h)), Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_STRUCTURE")))
         .collect();
-    survivors.sort_unstable();
     let count = survivors.len();
-    let removed_structure_elevation = removed
-        .iter()
-        .find(|r| r.data.dxf_name == "AECC_STRUCTURE")
-        .and_then(|r| structure_preview_surface(&r.data));
-    let reference_elevation = survivors
-        .first()
-        .and_then(|&h| structure_surface_elevation(doc, Handle::new(h)));
     u8::try_from(count)
-        .map(|structure_count| NetworkRefreshFields {
-            structure_delete: structure,
-            structure_count,
-            removed_structure_elevation,
-            reference_elevation,
-        })
+        .map(|structure_count| NetworkRefreshFields { structure_delete: structure, structure_count })
         .map_err(|_out_of_range| invalid("the network names more surviving structures than its count field carries"))
-}
-
-/// The elevation a structure record carries for the network's
-/// reference: the higher of the two levels its cached preview's
-/// profile mark carries — the structure's surface above its invert —
-/// decoded from the preview's own polylines, not from any one file's
-/// offsets. `None` when the preview does not decode or does not carry
-/// exactly two levels; the caller keeps its bytes then and the
-/// elevation copies stay a named gap.
-fn structure_preview_surface(data: &ArchEntityData) -> Option<f64> {
-    let record = native_record_layout(data)?;
-    let graphics = ProxyGraphics::decode(&record.preview)?;
-    let mut levels: Vec<f64> = Vec::new();
-    for item in &graphics.records {
-        let ProxyGraphicRecord::Unknown { record_type: 6, data: payload } = item else {
-            continue;
-        };
-        for point in polyline_from_type6(payload)? {
-            if !levels.contains(&point.y) {
-                levels.push(point.y);
-            }
-        }
-    }
-    if levels.len() != 2 {
-        return None;
-    }
-    Some(if levels[0] > levels[1] { levels[0] } else { levels[1] })
-}
-
-/// The elevation of the structure `handle` carries for the network's
-/// reference (see [`structure_preview_surface`]).
-fn structure_surface_elevation(doc: &CadDocument, handle: Handle) -> Option<f64> {
-    let Some(EntityType::Extended(x)) = doc.get_entity(handle) else {
-        return None;
-    };
-    let ExtendedEntityData::Arch(a) = &x.data else {
-        return None;
-    };
-    structure_preview_surface(a)
-}
-
-/// Moves the network's cached preview onto the new reference elevation
-/// on a structure's delete: the crown band — the preview's greatest
-/// elevation, its top edge with the corner marks that close it —
-/// re-caches the first surviving structure's own surface. The moved
-/// points are picked by the identity the record gives every point —
-/// `(owner, index)`, the owning polyline record's position and the
-/// point's position within it, the decode model's pinned band on all
-/// four captures — never by their elevation value; the removed
-/// structure's own surface elevation gates the rewrite, for a preview
-/// whose band does not stand at that elevation is not the removed
-/// structure's box. `false` when the fields carry no elevations, the
-/// record layout does not fit, the graphic does not decode and
-/// re-encode exactly as it stands, the preview is not the pinned
-/// shape, or the band does not stand at the removed structure's
-/// surface; the caller keeps the bytes then and the copies stay a
-/// named gap.
-fn rewrite_network_preview(raw: &mut [u8], data: &ArchEntityData, fields: &NetworkRefreshFields) -> bool {
-    let (Some(from), Some(to)) = (fields.removed_structure_elevation, fields.reference_elevation) else {
-        return false;
-    };
-    let Some(record) = native_record_layout(data) else {
-        return false;
-    };
-    let Some(mut graphics) = ProxyGraphics::decode(&record.preview) else {
-        return false;
-    };
-    // The graphic must re-encode exactly as it stands before any point
-    // moves; a graphic this decode cannot reproduce byte for byte is
-    // not one this rewrite may touch in place.
-    if !matches!(graphics.encode(), Some(roundtrip) if roundtrip == record.preview) {
-        return false;
-    }
-    // The preview's points, the identity the record gives each —
-    // owner and index — and the pinned shape; a preview of another
-    // shape is not one this rewrite knows where the band is on.
-    let Some(points) = data.network_preview_points() else {
-        return false;
-    };
-    let mut per_owner: Vec<usize> = Vec::new();
-    for point in &points {
-        match per_owner.get_mut(point.owner) {
-            Some(count) => *count += 1,
-            None => per_owner.push(1),
-        }
-    }
-    if per_owner != PREVIEW_POLY_COUNTS {
-        return false;
-    }
-    // The gate: every band point stands at the removed structure's own
-    // surface elevation, or this is not that structure's box.
-    let base = |owner: usize| -> usize { PREVIEW_POLY_COUNTS[..owner].iter().sum() };
-    if !CROWN_BAND.iter().all(|&(owner, index)| points[base(owner) + index].point.y == from) {
-        return false;
-    }
-    // The band moves: the pinned (owner, index) positions' elevations
-    // re-cache the new reference elevation, in the graphic's own
-    // payload bytes (each point's `y` the middle 8 of its 24-byte XYZ
-    // run).
-    let mut owner = 0usize;
-    for item in &mut graphics.records {
-        let ProxyGraphicRecord::Unknown { record_type: 6, data: payload } = item else {
-            continue;
-        };
-        let mut index = 0usize;
-        let mut at = 4usize;
-        while at + 24 <= payload.len() {
-            if CROWN_BAND.contains(&(owner, index)) {
-                payload[at + 8..at + 16].copy_from_slice(&to.to_le_bytes());
-            }
-            index += 1;
-            at += 24;
-        }
-        owner += 1;
-    }
-    let Some(encoded) = graphics.encode() else {
-        return false;
-    };
-    if encoded.len() != record.preview.len() {
-        return false;
-    }
-    write_bytes_at_bit(raw, record.preview_bit, &encoded)
 }
 
 /// Encodes every repair against the drawing as it stands (before
@@ -2269,11 +2100,6 @@ fn encode_repairs(doc: &CadDocument, removed: &[u64], repairs: &[SurvivorRepair]
                             write_network_fields(&mut raw, fields, fields_walk.counter_at, fields_walk.count_at)?;
                         }
                     }
-                    // The cached preview's crown band moves to the new
-                    // reference elevation on a structure's delete; a
-                    // rewrite that refuses keeps the bytes and the
-                    // copies stay a named gap.
-                    rewrite_network_preview(&mut raw, data, fields);
                     Ok((*handle, raw, written))
                 }
                 SurvivorRepair::ViewSlotNull { handle, common, data } => {

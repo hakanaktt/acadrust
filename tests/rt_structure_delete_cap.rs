@@ -17,12 +17,16 @@
 //! object census does not move at all: no part definition is
 //! regenerated on this save (the pipe pair's save regenerates one).
 //!
-//! One difference of the application's save stays named on this pair:
+//! TWO differences of the application's save stay named on this pair,
+//! pinned by assertions that turn red when someone completes them:
 //! the network's two cached summary spans stay the before-file's bytes
-//! — the named gaps, pinned red-when-fixed in `rt_named_gap_pins.rs`.
-//! The network's other data-stream fields and the cached preview's
-//! crown band (located by walking the record's own field sequence and
-//! the decode model's pinned preview points) are written the
+//! where the application's save moves them (fields the reader does not
+//! map), and the record's cached preview keeps the before-file's bytes
+//! — the crown band the application re-caches onto the first surviving
+//! structure's surface (the display cache; no model says which
+//! structure each preview polyline draws, so the writer keeps the
+//! before-file's box — a stale box until the application regenerates
+//! it). The network's other data-stream fields are written the
 //! application's way, and no part definition is regenerated on this
 //! save.
 //!
@@ -303,16 +307,31 @@ fn the_captured_delete_leaves_the_application_s_shape() {
     let app_network = record_of(&after, NETWORK).expect("the application's network record");
     let before_network = record_of(&before, NETWORK).expect("the before-file's network record");
     assert_eq!(rebuilt_network.len(), app_network.len(), "the rebuilt network record is the application's length");
-    // Everywhere but the two cached summary spans the record is the
-    // application's bit for bit; in the spans the before-file's bytes —
-    // the named gap (`rt_named_gap_pins.rs` pins it red-when-fixed).
+    // Everywhere but the named gaps the record is the application's bit
+    // for bit; in the gaps the before-file's bytes — the two cached
+    // summary spans and the cached preview's crown band (the display
+    // cache), pinned red-when-fixed in `rt_named_gap_pins.rs`.
+    const CROWN_SPANS: [(usize, usize); 9] = [
+        (252, 260),
+        (276, 284),
+        (336, 344),
+        (408, 416),
+        (432, 440),
+        (468, 476),
+        (492, 500),
+        (648, 656),
+        (672, 680),
+    ];
     for index in 0..app_network.len() {
-        if (740..744).contains(&index) || (766..775).contains(&index) {
+        if (740..744).contains(&index)
+            || (766..775).contains(&index)
+            || CROWN_SPANS.iter().any(|&(from, to)| (from..to).contains(&index))
+        {
             continue;
         }
         assert_eq!(
             rebuilt_network[index], app_network[index],
-            "the rebuilt network byte {index} is the application's (but for the two named-gap summary spans)"
+            "the rebuilt network byte {index} is the application's (but for the named gaps)"
         );
     }
     for &(from, to) in &[(740usize, 744usize), (766usize, 775usize)] {
@@ -322,7 +341,14 @@ fn the_captured_delete_leaves_the_application_s_shape() {
             "the rebuilt network keeps the before-file's payload bytes {from}..{to} (the named gap)"
         );
     }
-    assert_eq!(rebuilt_network[252], 0x8e, "the rebuilt network record carries the application's re-cached elevation byte at 252");
+    for &(from, to) in &CROWN_SPANS {
+        assert_eq!(
+            &rebuilt_network[from..to],
+            &before_network[from..to],
+            "the rebuilt network keeps the before-file's crown-band bytes {from}..{to} (the named gap)"
+        );
+    }
+    assert_eq!(rebuilt_network[252], 0x6f, "the rebuilt network record carries the before-file's payload byte at 252 (the preview stays the before-file's bytes)");
     assert_eq!(app_network[252], 0x8e, "the application's save moves the payload byte at 252");
     assert_eq!(before_network[252], 0x6f, "the before-file's payload byte at 252");
     let rebuilt_view = record_of(&doc, VIEW).expect("the profile view's rebuilt record");

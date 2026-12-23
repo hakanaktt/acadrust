@@ -36,9 +36,8 @@
 //! difference is the network's two cached summary spans, which stay
 //! the before-file's bytes where the application's save moves them
 //! (fields the reader does not map). The network's data-stream fields
-//! and the cached preview's crown band are written the application's
-//! way; the crate's writer keeps records it does not edit, so both
-//! skips stay.
+//! are written the application's way; the crate's writer keeps records
+//! it does not edit, so both skips stay.
 //!
 //! The stage files' md5s are verified against the capture's
 //! `MANIFEST.md5` before anything is compared, so the test fails over
