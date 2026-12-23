@@ -5357,19 +5357,48 @@ fn close_open_chains(hatch: &crate::entities::Hatch) -> std::borrow::Cow<'_, cra
             }
         }
         let slack = (high.0 - low.0).hypot(high.1 - low.1) * 1e-3;
-        let mut chain = BoundaryPath::with_flags(path.flags);
-        let mut last: Option<Vector3> = None;
-        for (edge, at) in path.edges.iter().zip(&points) {
-            if let (Some(last), Some((start, _))) = (last, at) {
-                if (start.x - last.x).hypot(start.y - last.y) > slack {
-                    let finished = std::mem::replace(&mut chain, BoundaryPath::with_flags(path.flags));
-                    paths.push(finished);
+        // Edges that touch, in whatever order and direction they are stored,
+        // are one chain; only chains apart from each other are separate.
+        let touch = |a: (Vector3, Vector3), b: (Vector3, Vector3)| {
+            [a.0, a.1]
+                .iter()
+                .any(|p| [b.0, b.1].iter().any(|q| (p.x - q.x).hypot(p.y - q.y) <= slack))
+        };
+        let mut chain_of: Vec<usize> = (0..points.len()).collect();
+        for i in 0..points.len() {
+            for j in 0..i {
+                if let (Some(a), Some(b)) = (points[i], points[j]) {
+                    let (from, to) = (chain_of[i], chain_of[j]);
+                    if from != to && touch(a, b) {
+                        for chain in &mut chain_of {
+                            if *chain == from {
+                                *chain = to;
+                            }
+                        }
+                    }
                 }
             }
-            chain.edges.push(edge.clone());
-            last = at.map(|(_, end)| end).or(last);
         }
-        paths.push(chain);
+        // An edge with no ends of its own stays with the one before it.
+        for i in 1..points.len() {
+            if points[i].is_none() {
+                chain_of[i] = chain_of[i - 1];
+            }
+        }
+        let mut seen: Vec<usize> = Vec::new();
+        for &id in &chain_of {
+            if seen.contains(&id) {
+                continue;
+            }
+            seen.push(id);
+            let mut chain = BoundaryPath::with_flags(path.flags);
+            for (edge, &of) in path.edges.iter().zip(&chain_of) {
+                if of == id {
+                    chain.edges.push(edge.clone());
+                }
+            }
+            paths.push(chain);
+        }
     }
     let mut split = hatch.clone();
     split.paths = paths;
