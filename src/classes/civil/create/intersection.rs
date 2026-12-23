@@ -916,6 +916,27 @@ fn write_location_label(doc: &mut CadDocument, intersection: Handle, style: u64,
     put_entity(doc, "AECC_INTERSECTION_LOCATION_LABEL", common, |w| super::templates::run(w, LABEL.0, LABEL.1), Body { refs, strings })
 }
 
+/// The application's `IntersectionLocationLabel.Create(ObjectId)` over
+/// an existing intersection: a location label entity in model space
+/// naming the intersection (soft and hard) and the drawing's default
+/// intersection label style (hard), on layer 0 unless a layer is given.
+/// The capture's stage pair `LB75_create_1`/`LB75_create_2` (guard
+/// `probes/C-Temp-scratch/labelcap2/`; lane crudcap, RECORD_LABELCAP2):
+/// on a copy of the tutorial's `Align-5.dwg` (intersection `0xC55B`, no
+/// location labels) the one-argument create minted exactly `0xCF6A` —
+/// layer 0, style `0x4593` "Basic", references soft 0, soft 0, the
+/// intersection (soft), the style and the intersection (hard), texts
+/// "AeccImpIntersectionLocationLabel" and three empty ones — and no
+/// other record of the drawing changed. This writer reuses the
+/// intersection create's own location-label writer (the form the
+/// application reads in its checks of crate-made intersections).
+/// Refused when `intersection` names no `AECC_INTERSECTION` record.
+pub fn add_intersection_location_label(doc: &mut CadDocument, intersection: Handle, layer: Option<&str>) -> Result<Handle, DxfError> {
+    arch(doc, intersection).filter(|a| a.dxf_name == "AECC_INTERSECTION").ok_or_else(|| invalid("the handle names no AECC_INTERSECTION record"))?;
+    let style = ensure_intersection_label_style(doc)?;
+    write_location_label(doc, intersection, style, layer)
+}
+
 /// Qualifies one civil record for a removal: a present arch entity of
 /// `dxf` whose whole record (references included) re-encodes bit for
 /// bit — the erase writers' all-or-nothing bound ("one this crate
