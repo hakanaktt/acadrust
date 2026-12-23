@@ -1338,6 +1338,16 @@ impl PartialEq for LastOwner {
     }
 }
 
+// Read provenance is neither drawing content nor a live handle reference.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct RecompositionTrace(pub(crate) Vec<Handle>);
+
+impl PartialEq for RecompositionTrace {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 /// A CAD document containing all drawing data
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -1435,6 +1445,9 @@ pub struct CadDocument {
     /// object handle → its `AcDbScale` handle (in `ACAD_SCALELIST`), so a
     /// consumer can resolve an annotative entity's applied annotation scale.
     pub context_scales: HashMap<Handle, Handle>,
+
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) recomposed_layers: RecompositionTrace,
 
     /// AcDbBlockRepresentationData link: representation-object handle → the
     /// dynamic block-definition handle it represents (group code 340). Lets a
@@ -1582,6 +1595,14 @@ pub struct CadDocument {
 }
 
 impl CadDocument {
+    /// Source layer handles removed while rebuilding annotation copies, in
+    /// layer table order. These are historical IDs, not live references.
+    /// Empty for new documents. Not serialized or written to the drawing.
+    pub fn recomposed_layer_handles(&self) -> &[Handle] {
+        &self.recomposed_layers.0
+    }
+
+
     fn active_entity_change_recorder(&self) -> Option<Arc<EntityChangeRecorder>> {
         let key = std::ptr::from_ref::<Self>(self) as usize;
         ENTITY_CHANGE_RECORDERS.with(|recorders| recorders.borrow().get(&key).cloned())
@@ -1717,6 +1738,7 @@ impl CadDocument {
             objects: HashMap::new(),
             block_visibility_params: HashMap::new(),
             context_scales: HashMap::new(),
+            recomposed_layers: RecompositionTrace::default(),
             block_representations: HashMap::new(),
             fields: HashMap::new(),
             summary_info: SummaryInfo::default(),

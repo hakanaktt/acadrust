@@ -746,7 +746,9 @@ fn drop_unused_layers(document: &mut CadDocument, layers: &HashSet<Handle>) {
         document.objects.remove(&object);
     }
     for name in &names {
-        document.layers.remove(name);
+        if let Some(layer) = document.layers.remove(name) {
+            document.recomposed_layers.0.push(layer.handle);
+        }
     }
     let viewports: Vec<Handle> = document
         .entities()

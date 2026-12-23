@@ -331,6 +331,10 @@ fn no_copy_or_scale_layer_is_left() {
     let doc = fixture("annotative_2007.dwg");
     assert_eq!(decomposition_inserts(&doc), Vec::<String>::new());
     assert_eq!(decomposition_layers(&doc), Vec::<String>::new());
+    assert!(!doc.recomposed_layer_handles().is_empty());
+    for h in doc.recomposed_layer_handles() {
+        assert!(doc.layers.iter().all(|layer| layer.handle != *h));
+    }
     let listed = recompose_list(&doc);
     for (handle, _, name) in KINDS {
         assert!(
@@ -591,6 +595,7 @@ fn an_unrelated_scale_layer_survives_recomposition() {
 
     let bytes = DwgWriter::write_to_vec(&doc).unwrap();
     let check = |drawing: &CadDocument| {
+        assert!(!drawing.recomposed_layer_handles().contains(&handle));
         assert_eq!(drawing.layers.get("Unused scale").map(|l| l.handle), Some(handle));
         assert_eq!(drawing.xrecord(handle, key).unwrap().entries.len(), 4);
     };
