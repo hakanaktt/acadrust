@@ -82,6 +82,12 @@ pub fn set_catchment_name(doc: &mut CadDocument, catchment: Handle, name: &str) 
 const VERSION_WORD: &str = "001011111000000100";
 const CATCHMENT_BODY: &str = "0101010000100101010000010101000010000000010001011111000000100001000000010000010001110100000000010000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000001010000000101000000011010010000010100111011000101000110111000100111100111110001000001000111100100000100010001101011011011110011001111010001110110001010001000010100000110001110110001010001101110001001111000001100010000110001111001000001000100011010110110111100110011110100011101100010100010000101000001100011101100010100011011100010011110000011000100001100011110010000010001000110101101101111001100111101111001011000101000100001010000011000111011000101000110111000100111100111110001000001000111100100000100010001101011011011110011001111011110010110001010001000010100000110001110110001010001101110001001111001111100010000010001111001000001000100011010110110111100110011110100011101100010100010000101000001100000001001001100101000000001001001101010011001100110011001100110011001100110011101100100111111000000000000000000000000000000000000000000000000001110000000111111100001011111000000100";
 const GROUP_BODY: &str = "001000000100111010000000001000000010100100100000001";
+/// [`GROUP_BODY`]'s captured erase form (`erase_form_fields` of it):
+/// the trailing one-byte bit-short of 1 cleared to the zero form — the
+/// sole record-level difference between the captured erase pairs'
+/// group bytes and a plain re-encode of the before record.
+#[cfg(test)]
+const GROUP_BODY_ERASED: &str = "0010000001001110100000000010000000101001010";
 const GROUPS_BODY: &str = "000000101000010110000000000000000001000000010010000001001110100000000010000000100100100000001";
 
 /// Finds the drawing's catchment groups collection
@@ -219,13 +225,42 @@ fn record_fields(o: &crate::classes::arch::ToolsetObject) -> Result<String, DxfE
     Ok(body[word..].to_string())
 }
 
+/// The captured erase form of the group's class-fields bits: the
+/// record's own bits with the trailing one-byte bit-short cleared to
+/// the zero form. The two captured erase pairs (cat_cap2, catu) end
+/// their group record with the zero bit-short `10` where the update
+/// pairs carry the one-byte form of 1 (`0100000001`) in that place —
+/// the sole record-level difference between the application's
+/// after-erase bytes and a plain re-encode of the before record. A
+/// record whose fields end otherwise is refused: no capture proves a
+/// rule for it.
+fn erase_form_fields(fields: &str) -> Result<String, DxfError> {
+    let refused = || {
+        invalid("the group's fields do not end in the one-byte bit-short of 1 the captured erases clear")
+    };
+    let Some(short_at) = fields.len().checked_sub(10) else {
+        return Err(refused());
+    };
+    let Some((head, tail)) = fields.split_at_checked(short_at) else {
+        return Err(refused());
+    };
+    if tail != "0100000001" {
+        return Err(refused());
+    }
+    let mut out = head.to_string();
+    out.push_str("10");
+    Ok(out)
+}
+
 /// Removes a catchment the way the application's own erase does (the
 /// entitycap1 capture's two erase pairs): the catchment goes, and the
 /// two labels that ride on it — the catchment area label and the flow
 /// path label — go with it, and the group record is written again with
 /// the references that named a deleted record (the cat_cap2 pair: the
 /// group's catchment slot) or that named the labels' shared label-set
-/// node (the catu pair) dropped. Nothing else moves: the groups
+/// node (the catu pair) dropped, and the record's trailing one-byte
+/// bit-short cleared to the zero form the captured erases write
+/// (`erase_form_fields`). Nothing else moves: the groups
 /// collection keeps the group (both pairs), the label-set node object
 /// stays, and the surviving records keep their bytes. Every record
 /// qualifies by a bit-for-bit re-encode before anything moves
@@ -293,6 +328,7 @@ pub fn remove_catchment(doc: &mut CadDocument, catchment: Handle) -> Result<(), 
     // one, which is a different byte length) — and the repaired form
     // is encoded (not written) before anything moves.
     let group_fields = record_fields(&group)?;
+    let erase_fields = erase_form_fields(&group_fields)?;
     let strings = group.decode().strings;
     let new_refs: Vec<Ref> = group_refs
         .iter()
@@ -312,7 +348,7 @@ pub fn remove_catchment(doc: &mut CadDocument, catchment: Handle) -> Result<(), 
         reader.check_error().ok()?;
         Some(form)
     }).flatten();
-    let encode = |doc: &mut CadDocument, refs: &[Ref]| -> Result<(Vec<u8>, i64), DxfError> {
+    let encode = |doc: &mut CadDocument, refs: &[Ref], fields: &str| -> Result<(Vec<u8>, i64), DxfError> {
         let type_code = register(doc, GROUP_CLASS)?;
         let mut writer = crate::io::dwg::dwg_stream_writers::object_writer::DwgObjectWriter::new(doc)?;
         Ok(writer.encode_civil_object_with_owner_form(
@@ -324,12 +360,12 @@ pub fn remove_catchment(doc: &mut CadDocument, catchment: Handle) -> Result<(), 
             owner_form,
             |w| {
                 w.write_bit_short(VERSION);
-                bits(w, &group_fields);
+                bits(w, fields);
                 finish(w, &Body { refs: refs.to_vec(), strings: strings.clone() });
             },
         ))
     };
-    let (raw0, _) = encode(doc, &group_refs.iter().copied().map(typed).collect::<Vec<_>>())?;
+    let (raw0, _) = encode(doc, &group_refs.iter().copied().map(typed).collect::<Vec<_>>(), &group_fields)?;
     if !super::label_group_edit::same_record_bits(&raw0, group.raw_dwg_data.as_deref().unwrap_or(&Vec::new())) {
         return Err(invalid("the catchment's group does not re-encode bit for bit"));
     }
@@ -342,7 +378,7 @@ pub fn remove_catchment(doc: &mut CadDocument, catchment: Handle) -> Result<(), 
             return Err(invalid("a label of the catchment was not found"));
         }
     }
-    let (raw, handle_bits) = encode(doc, &new_refs)?;
+    let (raw, handle_bits) = encode(doc, &new_refs, &erase_fields)?;
     let mut object = group;
     object.raw_dwg_data = Some(raw);
     object.raw_dwg_handle_bits = handle_bits;
@@ -468,10 +504,11 @@ mod tests {
 
     /// The erase's captured delta (the cat_cap2 pair, 808FFD1 -> the
     /// erase stage): the catchment falls, the group is written again
-    /// with its catchment reference dropped — its texts and its class
-    /// body's bits carry bit for bit — and the groups collection keeps
-    /// the group. The crate-created drawing holds no labels, so nothing
-    /// else moves.
+    /// with its catchment reference dropped and its trailing one-byte
+    /// bit-short cleared to the zero form — its texts and its class
+    /// body's other bits carry bit for bit — and the groups collection
+    /// keeps the group. The crate-created drawing holds no labels, so
+    /// nothing else moves.
     #[test]
     fn erase_takes_the_catchment_and_repairs_the_group() {
         let mut doc = CadDocument::new();
@@ -489,7 +526,7 @@ mod tests {
         let g = object(&doc, group).unwrap();
         assert_eq!(g.decode().strings, vec!["ECAP group 1".to_string(), String::new()]);
         let (data, start, end) = g.main_stream().unwrap();
-        assert_eq!(bits_of(data, start, end), format!("{}{}", VERSION_WORD, GROUP_BODY));
+        assert_eq!(bits_of(data, start, end), format!("{}{}", VERSION_WORD, GROUP_BODY_ERASED));
         assert!(g.typed_handles().is_empty());
         // The collection keeps the group.
         let c = object(&doc, gs).unwrap();
@@ -503,7 +540,7 @@ mod tests {
         let g = object(&back, group).unwrap();
         assert!(g.typed_handles().is_empty());
         let (data, start, end) = g.main_stream().unwrap();
-        assert_eq!(bits_of(data, start, end), format!("{}{}", VERSION_WORD, GROUP_BODY));
+        assert_eq!(bits_of(data, start, end), format!("{}{}", VERSION_WORD, GROUP_BODY_ERASED));
     }
 
     /// A second catchment's erase leaves the first one and the
