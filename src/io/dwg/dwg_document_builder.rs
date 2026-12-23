@@ -1103,6 +1103,7 @@ impl DwgDocumentBuilder {
         // cross-references (e.g. layer → linetype name) can be resolved
         // using the fully-populated handle→name maps.
         let mut block_control_entries = Vec::new();
+        let mut layer_order = HashMap::default();
         enum ParsedEntry {
             Layer(u64, tables::LayerData),
             Block(u64, tables::BlockHeaderData),
@@ -1118,6 +1119,7 @@ impl DwgDocumentBuilder {
             /// These are the authoritative active model/paper space designation —
             /// the file header's block handles are unreliable on some versions.
             BlockControl(u64, u64, Vec<u64>),
+            LayerControl(Vec<u64>),
             VxControl(Vec<u64>),
         }
         let mut parsed_entries: Vec<ParsedEntry> = Vec::new();
@@ -1421,6 +1423,10 @@ impl DwgDocumentBuilder {
                                 tables::read_block_header(&mut reader, self.obj_reader.version());
                             Some(ParsedEntry::Block(obj_handle, data))
                         }
+                        OBJ_LAYER_CONTROL => {
+                            let data = tables::read_table_control(&mut reader);
+                            Some(ParsedEntry::LayerControl(data.entry_handles))
+                        }
                         OBJ_BLOCK_CONTROL => {
                             // Capture the authoritative *Model_Space / *Paper_Space
                             // designation (hard-owner refs) so block-name dedup can
@@ -1525,6 +1531,13 @@ impl DwgDocumentBuilder {
                                     document.header.paper_space_block_handle = Handle::from(*p);
                                 }
                             }
+                            ParsedEntry::LayerControl(handles) => {
+                                for (index, &handle) in handles.iter().enumerate() {
+                                    if handle != 0 {
+                                        layer_order.entry(handle).or_insert(index);
+                                    }
+                                }
+                            }
                             ParsedEntry::VxControl(handles) => {
                                 document.vx_control_entries =
                                     handles.iter().copied().map(Handle::from).collect();
@@ -1533,7 +1546,7 @@ impl DwgDocumentBuilder {
                         // The block control is not a table record — don't store it.
                         if !matches!(
                             entry,
-                            ParsedEntry::BlockControl(..) | ParsedEntry::VxControl(..)
+                            ParsedEntry::BlockControl(..) | ParsedEntry::LayerControl(..) | ParsedEntry::VxControl(..)
                         ) {
                             parsed_entries.push(entry);
                         } else {
@@ -2281,8 +2294,16 @@ impl DwgDocumentBuilder {
                 }
                 // Block control is consumed during Pass 1 (header seeding); it is
                 // never stored as a parsed table entry.
-                ParsedEntry::BlockControl(..) | ParsedEntry::VxControl(..) => {}
+                ParsedEntry::BlockControl(..) | ParsedEntry::LayerControl(..) | ParsedEntry::VxControl(..) => {}
             }
+        }
+
+        // The handle-sorted decoding pass does not reflect LAYER_CONTROL
+        // order. Keep unlisted layers in decode order after live members.
+        if !layer_order.is_empty() {
+            document.layers.sort_by_key(|layer| {
+                layer_order.get(&layer.handle.value()).copied().unwrap_or(usize::MAX)
+            });
         }
 
         // Build a reverse map: entity_handle → block_record_handle
