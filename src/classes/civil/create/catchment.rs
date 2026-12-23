@@ -1,5 +1,6 @@
-//! The catchment's rename writer — the application's rename of a
-//! catchment (`AECC_CATCHMENT`, the application's `AeccDbCatchmentArea`).
+//! The catchment's writers — the application's rename and CurveNumber
+//! edit of a catchment (`AECC_CATCHMENT`, the application's
+//! `AeccDbCatchmentArea`).
 //!
 //! The captured application form (the bandcatchedit capture, Civil 3D
 //! 2027, the user's rename of a catchment on a scratch copy of the
@@ -10,6 +11,13 @@
 //! are save churn the writer does not claim); the references carry.
 //! The record has no field decoder (a solver body), so the writer
 //! replays its class body bit for bit and rewrites only the text list.
+//!
+//! The CurveNumber edit's captured form (the catu capture, Civil 3D
+//! 2027, `40 -> 80` on the tutorial corpus's catchment round) is a
+//! class-body field: the record keeps its length, its texts and its
+//! references, and the two stages differ in exactly the eight payload
+//! bits of a bit-short ending 163 bits before the body's end — so this
+//! writer replays the record and rewrites only that payload.
 //!
 //! The record must qualify before anything is written
 //! (all-or-nothing): a catchment the crate reads by dxf name, with a
@@ -56,6 +64,67 @@ pub fn set_catchment_name(doc: &mut CadDocument, catchment: Handle, name: &str) 
     strings[NAME_SLOT] = name.to_string();
     let refs: Vec<Ref> = a.typed_handles().into_iter().map(typed).collect();
     let bits: Vec<bool> = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
+    let common = doc.get_entity(catchment).ok_or_else(refused)?.common().clone();
+    put_entity(doc, &dxf, common, |w| bits.iter().for_each(|b| w.write_bit(*b)), Body { refs, strings })?;
+    Ok(())
+}
+
+/// The curve number's bit-short payload ends this many bits before the
+/// record's class body ends (the catu capture: the body spans record
+/// bits 2757..21935, the payload is bits 21764..21772, the stages read
+/// 40 and 80 there).
+const CURVE_NUMBER_PAYLOAD_ENDS_BEFORE_BODY_END: usize = 163;
+/// The curve number's bit-short code sits just before the payload and
+/// reads `01` — the bit-short's 8-bit-value form (the capture's two
+/// code bits at record bits 21762..21764).
+const CURVE_NUMBER_CODE_ENDS_BEFORE_BODY_END: usize = 172;
+
+/// Updates a catchment's curve number (`curve_number`) — the
+/// application's CurveNumber edit of a catchment. The record keeps its
+/// length; the field's payload is written and the class body's other
+/// bits, the record's texts and its references carry (the captured
+/// stages' records differ in exactly the field's eight payload bits).
+///
+/// Refused, by name: a `catchment` that is not a civil record; a
+/// record of another class; a record without a main stream; a record
+/// whose curve-number field does not read as the captured bit-short
+/// layout (the code bits not `01`, the 8-bit-value form — a field the
+/// application stores in a wider or zero form is a layout this writer
+/// does not claim); and a curve number of zero, whose application form
+/// the capture does not pin.
+pub fn set_catchment_curve_number(
+    doc: &mut CadDocument,
+    catchment: Handle,
+    curve_number: u8,
+) -> Result<(), DxfError> {
+    if curve_number == 0 {
+        return Err(invalid("the capture does not pin the application's form of a zero curve number"));
+    }
+    let refused = || invalid("not a catchment this crate updates");
+    let a = arch_entity(doc, catchment).filter(|a| a.dxf_name == "AECC_CATCHMENT").ok_or_else(refused)?;
+    let (data, start, end) = a.main_stream().ok_or_else(refused)?;
+    let body_len = end - start;
+    if body_len <= CURVE_NUMBER_CODE_ENDS_BEFORE_BODY_END {
+        return Err(invalid("the catchment's class body is shorter than the captured layout"));
+    }
+    let bit = |p: usize| data[p / 8] >> (7 - p % 8) & 1 == 1;
+    let code = [
+        bit(end - CURVE_NUMBER_CODE_ENDS_BEFORE_BODY_END - 1),
+        bit(end - CURVE_NUMBER_CODE_ENDS_BEFORE_BODY_END),
+    ];
+    if code != [false, true] {
+        return Err(invalid(
+            "the catchment's curve-number field does not read as the captured bit-short layout",
+        ));
+    }
+    let strings = a.decode().strings;
+    let dxf = a.dxf_name.clone();
+    let refs: Vec<Ref> = a.typed_handles().into_iter().map(typed).collect();
+    let mut bits: Vec<bool> = (start..end).map(bit).collect();
+    let payload = body_len - CURVE_NUMBER_PAYLOAD_ENDS_BEFORE_BODY_END - 8;
+    for k in 0..8 {
+        bits[payload + k] = curve_number >> (7 - k) & 1 == 1;
+    }
     let common = doc.get_entity(catchment).ok_or_else(refused)?.common().clone();
     put_entity(doc, &dxf, common, |w| bits.iter().for_each(|b| w.write_bit(*b)), Body { refs, strings })?;
     Ok(())
