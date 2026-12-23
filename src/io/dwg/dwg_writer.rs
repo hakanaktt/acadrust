@@ -2494,6 +2494,7 @@ fn write_ac21_impl<W: Write + Seek>(
         fhw.maintenance_version = document.maintenance_version;
     }
     let maint = fhw.maintenance_version;
+    fhw.code_page = crate::io::dxf::code_page::dwg_code_page_index(&document.header.code_page);
     fhw.skip_lz77 = skip_lz77;
 
     // ── Phase 1: Compute objects FIRST to get handle map ──
