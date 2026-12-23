@@ -171,8 +171,8 @@ pub use section_gradebreak_labels::{
     add_section_gradebreak_labels, default_gradebreak_class_run, GradeBreakLabels,
 };
 pub use section_label_edit::{
-    remove_section_label, remove_section_label_group, set_section_label_override,
-    SectionLabelGroupKind,
+    remove_section_label, remove_section_label_group, set_section_corridor_point_group_style,
+    set_section_label_override, SectionLabelGroupKind,
 };
 pub use section_labels::{
     add_section_corridor_point_group, add_section_minor_offset_label_group,

@@ -250,6 +250,51 @@ pub fn set_section_label_override(doc: &mut CadDocument, group: Handle, label: u
     Ok(())
 }
 
+/// Restyles an existing section corridor point label group (`group`) to
+/// the label style `style` — the application's `LabelGroup.StyleId` on
+/// such a group (the labelcap1 capture, round 14: the group's hard
+/// style reference — the fourth of the base five — moves to the new
+/// style and nothing else of the record changes; the app's stages
+/// `scl_u_restyle.dwg`/`scl_u_restyle2.dwg` move group `0x2693` from
+/// style `0x268F` to `0x2696`, the class-body record byte-identical on
+/// both sides and only the handle stream's style entry changed). The
+/// record's own bits — labels, settings, class run — carry verbatim,
+/// as do the other references, the texts, the handle, the owner and
+/// the layer.
+///
+/// The record is qualified first (all-or-nothing), as in
+/// [`set_section_label_override`]: the class, a lossless decode, a
+/// bit-for-bit re-encode and the base reference form.
+///
+/// Refused, by name: the setter's class, read, re-encode and base-form
+/// refusals; a record of one of the other three section label group
+/// classes (only the corridor point class's restyle is one this
+/// crate's captures prove; the grade-break class's collector-style
+/// restyle is the band writer's); a `style` that names no arch object
+/// (a label style is one).
+pub fn set_section_corridor_point_group_style(doc: &mut CadDocument, group: Handle, style: Handle) -> Result<(), DxfError> {
+    let (common, record, refs, strings, dxf, kind) = qualify(doc, group)?;
+    if kind != SectionLabelGroupKind::CorridorPoint {
+        return Err(invalid(
+            "the record is not a section corridor point label group (only the corridor point class's restyle is one this crate's captures prove; the grade-break class's collector-style restyle is the band writer's)",
+        ));
+    }
+    if !matches!(doc.objects.get(&style), Some(crate::objects::ObjectType::Arch(_))) {
+        return Err(invalid("the style handle names no label style object"));
+    }
+    base_refs(kind, &refs, record.labels.len())?;
+    if refs[3].1 != 5 {
+        return Err(invalid("the record's style slot is not a hard pointer"));
+    }
+    let mut new_refs: Vec<_> = refs
+        .iter()
+        .map(|r| if r.1 == 5 { hard_pointer(r.0) } else { soft_pointer(r.0) })
+        .collect();
+    new_refs[3] = hard_pointer(style.value());
+    put_entity(doc, dxf, common, |w| super::super::labels::write_record(w, &record), Body { refs: new_refs, strings })?;
+    Ok(())
+}
+
 /// Removes one label (at `label`, 0-based, the record's stored order)
 /// out of an existing section label group (`group`) — the record form's
 /// own removal: the label's node and the label's own references gone,
