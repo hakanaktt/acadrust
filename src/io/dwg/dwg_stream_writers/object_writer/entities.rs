@@ -1002,7 +1002,8 @@ impl<'a> DwgObjectWriter<'a> {
         self.writer.write_bit_double(e.extents_width);
 
         // Text TV 1
-        self.writer.write_variable_text(&e.value);
+        let text = crate::io::dwg::dwg_reader::stored_mtext(self.document, e);
+        self.writer.write_variable_text(text);
 
         // H 7 STYLE (hard pointer) — written BEFORE R2000+ block
         let style_handle = self

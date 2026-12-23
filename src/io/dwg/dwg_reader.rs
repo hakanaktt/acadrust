@@ -4449,16 +4449,11 @@ fn mtext_roundtrip_checksum(text: &str) -> f64 {
         .sum()
 }
 
-/// Apply the 2008+ contents that a down-save (R2007 and older) keeps in an
-/// MTEXT's `ACAD_MTEXT_2008_RT` XRecord: group 40 is the checksum of the legacy
-/// contents, then either the contents as group 1 strings (250-character
-/// pieces) or a 360 to the `_text` FIELD whose code is the contents with
-/// `%<\_FldIdx N>%` for each child field. The legacy text carries older
-/// paragraph codes and hard line breaks where the paragraph wrapped. Applied
-/// only while the checksum still matches, so a text an older program edited
-/// keeps its edit; the XRecord itself is kept.
-pub(crate) fn apply_mtext_2008_roundtrip(document: &mut crate::document::CadDocument) {
-    use crate::entities::EntityType;
+fn restored_text(
+    document: &crate::document::CadDocument,
+    m: &crate::entities::MText,
+    legacy: &str,
+) -> Option<String> {
     use crate::objects::{ObjectType, XRecordValue};
     use crate::types::Handle;
 
@@ -4484,39 +4479,70 @@ pub(crate) fn apply_mtext_2008_roundtrip(document: &mut crate::document::CadDocu
         Some(out)
     };
 
+    let Some(xd) = m.common.xdictionary_handle else { return None };
+    let Some(ObjectType::Dictionary(d)) = document.objects.get(&xd) else { return None };
+    let Some(rt) = d.get("ACAD_MTEXT_2008_RT") else { return None };
+    let Some(ObjectType::XRecord(xr)) = document.objects.get(&rt) else { return None };
+    let Some(XRecordValue::Double(sum)) = xr.entries.first().filter(|e| e.code == 40).map(|e| &e.value)
+    else {
+        return None;
+    };
+    if *sum != mtext_roundtrip_checksum(legacy) {
+        return None;
+    }
+    let rest = &xr.entries[1..];
+    match rest.first().map(|e| (e.code, &e.value)) {
+        Some((360, XRecordValue::Handle(h))) => field_text(document, *h),
+        Some((1, _)) => rest
+            .iter()
+            .map(|e| match (e.code, &e.value) {
+                (1, XRecordValue::String(s)) => Some(s.as_str()),
+                _ => None,
+            })
+            .collect::<Option<String>>(),
+        _ => None,
+    }
+}
+
+/// A changed value or changed round-trip record must not resurrect old text.
+pub(crate) fn stored_mtext<'a>(
+    document: &'a crate::document::CadDocument,
+    m: &'a crate::entities::MText,
+) -> &'a str {
+    if document.dwg_source_version == Some(document.version) {
+        if let Some(pair) = document.legacy_mtext.0.get(&m.common.handle) {
+            if m.value == pair.1 && restored_text(document, m, &pair.0).as_ref() == Some(&pair.1) {
+                return &pair.0;
+            }
+        }
+    }
+    &m.value
+}
+
+/// Apply the 2008+ contents that a down-save (R2007 and older) keeps in an
+/// MTEXT's `ACAD_MTEXT_2008_RT` XRecord: group 40 is the checksum of the legacy
+/// contents, then either the contents as group 1 strings (250-character
+/// pieces) or a 360 to the `_text` FIELD whose code is the contents with
+/// `%<\_FldIdx N>%` for each child field. The legacy text carries older
+/// paragraph codes and hard line breaks where the paragraph wrapped. Applied
+/// only while the checksum still matches, so a text an older program edited
+/// keeps its edit; the XRecord itself is kept.
+pub(crate) fn apply_mtext_2008_roundtrip(document: &mut crate::document::CadDocument) {
+    use crate::entities::EntityType;
+    use crate::types::Handle;
+
     let mut applied: Vec<(Handle, String)> = Vec::new();
     for e in document.entities() {
         let EntityType::MText(m) = e else { continue };
-        let Some(xd) = m.common.xdictionary_handle else { continue };
-        let Some(ObjectType::Dictionary(d)) = document.objects.get(&xd) else { continue };
-        let Some(rt) = d.get("ACAD_MTEXT_2008_RT") else { continue };
-        let Some(ObjectType::XRecord(xr)) = document.objects.get(&rt) else { continue };
-        let Some(XRecordValue::Double(sum)) = xr.entries.first().filter(|e| e.code == 40).map(|e| &e.value)
-        else {
-            continue;
-        };
-        if *sum != mtext_roundtrip_checksum(&m.value) {
-            continue;
-        }
-        let rest = &xr.entries[1..];
-        let text = match rest.first().map(|e| (e.code, &e.value)) {
-            Some((360, XRecordValue::Handle(h))) => field_text(document, *h),
-            Some((1, _)) => rest
-                .iter()
-                .map(|e| match (e.code, &e.value) {
-                    (1, XRecordValue::String(s)) => Some(s.as_str()),
-                    _ => None,
-                })
-                .collect::<Option<String>>(),
-            _ => None,
-        };
+        let text = restored_text(document, m, &m.value);
         if let Some(text) = text.filter(|t| *t != m.value) {
             applied.push((m.common.handle, text));
         }
     }
     for (h, text) in applied {
         if let Some(EntityType::MText(m)) = document.get_entity_mut(h) {
-            m.value = text;
+            let old = std::mem::replace(&mut m.value, text.clone());
+            document.legacy_mtext.0.insert(h, std::sync::Arc::new((old, text)));
         }
     }
 }
