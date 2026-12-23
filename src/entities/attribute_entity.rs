@@ -336,6 +336,11 @@ pub(crate) fn single_line_text<'a>(
     if !multiline {
         return value.into();
     }
+    // An empty field supplied alongside matching embedded contents is an
+    // explicit fallback. Only synthesize one when it was absent or stale.
+    if single_line == Some("") && embedded.is_some_and(|m| m.value == value) {
+        return "".into();
+    }
     let contents = embedded.map_or(value, |mtext| mtext.value.as_str());
     let paragraphs = |text: &str| -> Vec<String> {
         crate::entities::mtext_format::parse_mtext(text, true)
