@@ -5224,6 +5224,9 @@ impl CadDocument {
         let mut record = crate::objects::XRecord::named(key);
         record.handle = record_handle;
         record.owner = dictionary_handle;
+        // A dictionary entry names its dictionary among its reactors, as
+        // AutoCAD writes it (`102 {ACAD_REACTORS 330 <dictionary>`).
+        record.reactors = vec![dictionary_handle];
         self.objects
             .insert(record_handle, ObjectType::XRecord(record));
         if let Some(ObjectType::Dictionary(dictionary)) = self.objects.get_mut(&dictionary_handle) {

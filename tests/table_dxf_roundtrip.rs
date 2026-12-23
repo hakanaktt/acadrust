@@ -65,6 +65,40 @@ fn table_keeps_ordered_block_and_value_items_in_both_dxf_encodings() {
     }
 }
 
+/// The roundtrip XRECORD names its dictionary among its reactors, as AutoCAD
+/// writes it (#1664): `102 {ACAD_REACTORS 330 <dictionary> 102 }`, then the
+/// owner `330` of the same dictionary.
+#[test]
+fn table_roundtrip_record_names_its_dictionary_as_reactor() {
+    let mut document = CadDocument::with_version(DxfVersion::AC1027);
+    let mut table = Table::new(Vector3::ZERO, 2, 2);
+    table.rows[0].cells[0] = TableCell::text("Item");
+    table.rows[1].cells[1] = TableCell::text("8");
+    document
+        .add_entity(EntityType::Table(Box::new(table)))
+        .unwrap();
+    let ascii = String::from_utf8(DxfWriter::new(&document).write_to_vec().unwrap()).unwrap();
+    let lines: Vec<&str> = ascii.lines().map(str::trim).collect();
+    let marker = lines
+        .iter()
+        .position(|line| *line == "ACAD_ROUNDTRIP_2008_TABLE_ENTITY")
+        .unwrap();
+    let start = lines[..marker]
+        .iter()
+        .rposition(|line| *line == "XRECORD")
+        .unwrap();
+    let head = &lines[start..marker];
+    let reactors = head
+        .iter()
+        .position(|line| *line == "{ACAD_REACTORS")
+        .expect("the record lists its reactors");
+    assert_eq!(head[reactors + 1], "330");
+    assert_eq!(head[reactors + 3], "102");
+    assert_eq!(head[reactors + 4], "}");
+    assert_eq!(head[reactors + 5], "330");
+    assert_eq!(head[reactors + 2], head[reactors + 6], "reactor is the owner");
+}
+
 #[test]
 fn invalid_table_content_target_is_diagnosed_at_its_table() {
     let mut document = CadDocument::with_version(DxfVersion::AC1032);
