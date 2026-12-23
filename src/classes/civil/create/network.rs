@@ -1810,15 +1810,32 @@ fn write_bd_at(data: &mut [u8], bit: usize, value: f64, what: &str) -> Result<()
 fn write_network_fields(
     raw: &mut [u8],
     fields: &NetworkRefreshFields,
+    before_counter: f64,
     counter_at: usize,
     count_at: usize,
 ) -> Result<(), DxfError> {
     if raw.len() * 8 < counter_at + 2 || raw.len() * 8 < count_at + 10 {
         return Err(invalid("the network record is shorter than its field walk"));
     }
-    // The deleted-pipe counter and the structure count.
-    let deleted_pipes = if fields.structure_delete { 0.0 } else { 1.0 };
-    write_bd_at(raw, counter_at, deleted_pipes, "deleted-pipe counter")?;
+    // The deleted-pipe counter: the change relative to what the
+    // before-record's own walk reads — a pipe's delete adds one. The
+    // write lands when the value fits the field's walked form: the
+    // record carries the counter as the two-bit BD whose in-place
+    // constants are 0.0 and 1.0 (the decode model pins the two bits and
+    // reads no other value), so one deleted pipe writes one, and a
+    // counter past one — the raw BD form, sixty-six bits, the data
+    // stream shifted behind it — has no captured leg to follow and no
+    // in-place write: the before bytes carry then, and the residue is
+    // named in the proof test. A structure's delete writes nothing to
+    // the field: the before bytes carry, for a reset to zero would need
+    // the record's own explanation (the captures' structure deletes
+    // show the counter already at zero and no write of it).
+    if !fields.structure_delete {
+        let next = before_counter + 1.0;
+        if next == 0.0 || next == 1.0 {
+            write_bd_at(raw, counter_at, next, "deleted-pipe counter")?;
+        }
+    }
     write_bits_at(raw, count_at, 2, 0b01);
     write_bits_at(raw, count_at + 2, 8, u64::from(fields.structure_count));
     Ok(())
@@ -2097,7 +2114,7 @@ fn encode_repairs(doc: &CadDocument, removed: &[u64], repairs: &[SurvivorRepair]
                         if i32::from(fields.structure_count) + i32::from(fields.structure_delete)
                             == fields_walk.structure_count
                         {
-                            write_network_fields(&mut raw, fields, fields_walk.counter_at, fields_walk.count_at)?;
+                            write_network_fields(&mut raw, fields, fields_walk.deleted_pipe_counter, fields_walk.counter_at, fields_walk.count_at)?;
                         }
                     }
                     Ok((*handle, raw, written))

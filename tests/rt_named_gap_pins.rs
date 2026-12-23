@@ -173,3 +173,53 @@ fn the_named_gap_network_data_fields() {
     assert_eq!(rebuilt_walk.deleted_pipe_counter.to_bits(), 0, "the counter stays at zero through a structure's delete");
     assert_eq!(rebuilt_walk.structure_count, 2, "the structure count follows the structure down");
 }
+
+/// The capture's second pipe (the network carries two).
+const SECOND_PIPE: u64 = 0x477B;
+
+/// The deleted-pipe counter is written relative to what the
+/// before-record's own field walk reads, never a constant: a pipe's
+/// delete takes the walked zero to one (the pipe capture's single
+/// delete — the application's after-file reads one — is that write).
+/// The second pipe of the sequence names the field from the walk: the
+/// record carries the counter as the two-bit BD whose in-place
+/// constants are 0.0 and 1.0 — the decode model pins the two bits and
+/// reads no other value — so two deleted pipes would need the raw BD
+/// form, sixty-six bits, the data stream shifted behind it; no
+/// captured leg shows that form here, and the crate's edits are in
+/// place, so the before bytes carry and the residue stays named. A
+/// structure's delete writes nothing to the field (the pinned
+/// structure leg shows the counter carrying through at its before
+/// bytes).
+#[test]
+fn the_deleted_pipe_counter_counts_relative_to_its_walk() {
+    let Ok(cap) = std::env::var("ENTDEL_CAP_DIR") else {
+        return;
+    };
+    let cap = Path::new(&cap);
+    let mut doc = load(cap, PIPE_PAIR.0);
+    let before_walk = arch_of(&doc, NETWORK)
+        .network_fields()
+        .expect("the before-record's own field walk locates both fields");
+    assert_eq!(before_walk.deleted_pipe_counter.to_bits(), 0, "the before-record's counter reads zero");
+    remove_pipe(&mut doc, Handle::new(PIPE)).expect("the writer removes the first pipe");
+    let first = arch_of(&doc, NETWORK)
+        .network_fields()
+        .expect("the rebuilt record's own field walk locates both fields");
+    assert_eq!(
+        first.deleted_pipe_counter.to_bits(),
+        (before_walk.deleted_pipe_counter + 1.0).to_bits(),
+        "the counter reads the walked before value plus one after the first pipe's delete"
+    );
+    assert_eq!(first.structure_count, 3, "the structure count carries through the first pipe delete");
+    remove_pipe(&mut doc, Handle::new(SECOND_PIPE)).expect("the writer removes the second pipe");
+    let second = arch_of(&doc, NETWORK)
+        .network_fields()
+        .expect("the twice-rebuilt record's own field walk locates both fields");
+    assert_eq!(
+        second.deleted_pipe_counter.to_bits(),
+        first.deleted_pipe_counter.to_bits(),
+        "the counter carries its before bytes through the second delete: the walked two-bit form carries only 0.0 and 1.0 in place"
+    );
+    assert_eq!(second.structure_count, 3, "the structure count carries through the second pipe delete");
+}
