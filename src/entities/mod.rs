@@ -977,6 +977,8 @@ mod storage_data_tests {
     #[test]
     fn entity_type_stays_narrow() {
         let size = size_of::<EntityType>();
-        assert!(size <= 856, "EntityType is {size} bytes");
+        assert!(size <= 592, "EntityType is {size} bytes");
+        let size = size_of::<EntityCommon>();
+        assert!(size <= 328, "EntityCommon is {size} bytes");
     }
 }

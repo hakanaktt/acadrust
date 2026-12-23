@@ -593,6 +593,15 @@ fn compare_single_entity(
     let mut rt_clone = rt.clone();
     normalize_entity_for_comparison(&mut orig_clone);
     normalize_entity_for_comparison(&mut rt_clone);
+    // A new polyline gets its first SEQEND on write. Keep comparing any
+    // pre-existing identity so a dropped or reassigned handle still fails.
+    if let (EntityType::Polyline3D(before), EntityType::Polyline3D(after)) =
+        (&orig_clone, &mut rt_clone)
+    {
+        if before.seqend_handle.is_none() && after.seqend_handle.is_some_and(|h| !h.is_null()) {
+            after.seqend_handle = None;
+        }
+    }
 
     if orig_clone != rt_clone {
         // Generate a detailed diff by comparing Debug output line by line

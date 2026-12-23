@@ -1103,6 +1103,7 @@ impl DwgDocumentBuilder {
         // cross-references (e.g. layer → linetype name) can be resolved
         // using the fully-populated handle→name maps.
         let mut block_control_entries = Vec::new();
+        let mut layer_order = HashMap::default();
         enum ParsedEntry {
             Layer(u64, tables::LayerData),
             Block(u64, tables::BlockHeaderData),
@@ -1118,6 +1119,7 @@ impl DwgDocumentBuilder {
             /// These are the authoritative active model/paper space designation —
             /// the file header's block handles are unreliable on some versions.
             BlockControl(u64, u64, Vec<u64>),
+            LayerControl(Vec<u64>),
             VxControl(Vec<u64>),
         }
         let mut parsed_entries: Vec<ParsedEntry> = Vec::new();
@@ -1421,6 +1423,10 @@ impl DwgDocumentBuilder {
                                 tables::read_block_header(&mut reader, self.obj_reader.version());
                             Some(ParsedEntry::Block(obj_handle, data))
                         }
+                        OBJ_LAYER_CONTROL => {
+                            let data = tables::read_table_control(&mut reader);
+                            Some(ParsedEntry::LayerControl(data.entry_handles))
+                        }
                         OBJ_BLOCK_CONTROL => {
                             // Capture the authoritative *Model_Space / *Paper_Space
                             // designation (hard-owner refs) so block-name dedup can
@@ -1525,6 +1531,13 @@ impl DwgDocumentBuilder {
                                     document.header.paper_space_block_handle = Handle::from(*p);
                                 }
                             }
+                            ParsedEntry::LayerControl(handles) => {
+                                for (index, &handle) in handles.iter().enumerate() {
+                                    if handle != 0 {
+                                        layer_order.entry(handle).or_insert(index);
+                                    }
+                                }
+                            }
                             ParsedEntry::VxControl(handles) => {
                                 document.vx_control_entries =
                                     handles.iter().copied().map(Handle::from).collect();
@@ -1533,7 +1546,7 @@ impl DwgDocumentBuilder {
                         // The block control is not a table record — don't store it.
                         if !matches!(
                             entry,
-                            ParsedEntry::BlockControl(..) | ParsedEntry::VxControl(..)
+                            ParsedEntry::BlockControl(..) | ParsedEntry::LayerControl(..) | ParsedEntry::VxControl(..)
                         ) {
                             parsed_entries.push(entry);
                         } else {
@@ -2281,8 +2294,16 @@ impl DwgDocumentBuilder {
                 }
                 // Block control is consumed during Pass 1 (header seeding); it is
                 // never stored as a parsed table entry.
-                ParsedEntry::BlockControl(..) | ParsedEntry::VxControl(..) => {}
+                ParsedEntry::BlockControl(..) | ParsedEntry::LayerControl(..) | ParsedEntry::VxControl(..) => {}
             }
+        }
+
+        // The handle-sorted decoding pass does not reflect LAYER_CONTROL
+        // order. Keep unlisted layers in decode order after live members.
+        if !layer_order.is_empty() {
+            document.layers.sort_by_key(|layer| {
+                layer_order.get(&layer.handle.value()).copied().unwrap_or(usize::MAX)
+            });
         }
 
         // Build a reverse map: entity_handle → block_record_handle
@@ -2803,6 +2824,7 @@ impl DwgDocumentBuilder {
                         e.seqend_handle = pending.seqends.get(&poly_handle).copied();
                     }
                     EntityType::Polyline3D(ref mut e) => {
+                        e.seqend_handle = pending.seqends.get(&poly_handle).copied();
                         e.vertices = verts
                             .into_iter()
                             .filter_map(|v| {
@@ -2885,10 +2907,12 @@ impl DwgDocumentBuilder {
         }
 
         // ── Post-pass: Attach pending attribute entities to parent INSERTs ──
-        if !pending_attributes.is_empty() {
+        if !pending_attributes.is_empty() || !pending.seqends.is_empty() {
             for entity in &mut document.entities {
-                let entity = std::sync::Arc::make_mut(entity);
-                if let EntityType::Insert(ref mut ins) = entity {
+                if !matches!(entity.as_ref(), EntityType::Insert(_)) {
+                    continue;
+                }
+                if let EntityType::Insert(ins) = std::sync::Arc::make_mut(entity) {
                     let insert_handle = ins.common.handle.value();
                     if let Some(attribs) = pending_attributes.remove(&insert_handle) {
                         ins.attributes = attribs;
@@ -3438,31 +3462,6 @@ impl DwgDocumentBuilder {
                 }
             }
         }
-        // ── TrueType typeface from `ACAD` EED (STYLE) ──
-        // The typeface lives in the field from here on; its EED block is
-        // dropped so a save writes the field back instead of the stale blob.
-        if let Some(acad) = document.app_ids.get("ACAD").map(|a| a.handle.value()) {
-            let wide = self.obj_reader.version().r2007_plus();
-            let handles: Vec<Handle> = document.text_styles.iter().map(|s| s.handle).collect();
-            for handle in handles {
-                let Some(blocks) = document.eed_by_handle.get_mut(&handle) else {
-                    continue;
-                };
-                let Some(index) = blocks.iter().position(|(app, _)| *app == acad) else {
-                    continue;
-                };
-                let Some((typeface, flags)) =
-                    crate::io::dwg::typeface_eed::decode(&blocks[index].1, wide)
-                else {
-                    continue;
-                };
-                blocks.remove(index);
-                if let Some(style) = document.text_styles.iter_mut().find(|s| s.handle == handle) {
-                    style.true_type_font = typeface;
-                    style.true_type_font_flags = flags;
-                }
-            }
-        }
         if perf {
             diagnostic!(
                 "[perf] dwg-build annotative={:.1}ms",
@@ -3598,6 +3597,33 @@ impl DwgDocumentBuilder {
                     }
                 }
                 document.object_xdata = object_xdata;
+            }
+        }
+        // ── TrueType typeface from `ACAD` EED (STYLE) ──
+        // The typeface lives in the fields from here on, and the raw block is
+        // dropped so a save writes the fields back instead of the stale blob.
+        // The decoded record stays in `object_xdata` above, the way a DXF read
+        // leaves it: the model does not depend on the input format.
+        if let Some(acad) = document.app_ids.get("ACAD").map(|a| a.handle.value()) {
+            let wide = self.obj_reader.version().r2007_plus();
+            let handles: Vec<Handle> = document.text_styles.iter().map(|s| s.handle).collect();
+            for handle in handles {
+                let Some(blocks) = document.eed_by_handle.get_mut(&handle) else {
+                    continue;
+                };
+                let Some(index) = blocks.iter().position(|(app, _)| *app == acad) else {
+                    continue;
+                };
+                let Some((typeface, flags)) =
+                    crate::io::dwg::typeface_eed::decode(&blocks[index].1, wide)
+                else {
+                    continue;
+                };
+                blocks.remove(index);
+                if let Some(style) = document.text_styles.iter_mut().find(|s| s.handle == handle) {
+                    style.true_type_font = typeface;
+                    style.true_type_font_flags = flags;
+                }
             }
         }
         if perf {
@@ -4251,9 +4277,10 @@ impl DwgDocumentBuilder {
             (&mut document.block_records, &document.block_entity_handles);
         for record in block_records.iter_mut() {
             let mut handles = by_owner.remove(&record.handle).unwrap_or_default();
+            let explicit = super::explicit_definition(document.dwg_source_version, record);
             if let Some(canonical) = canonical_block_order
                 .get(&record.handle)
-                .filter(|canonical| !canonical.is_empty())
+                .filter(|list| explicit || !list.is_empty())
             {
                 let order: HashMap<Handle, usize> = canonical
                     .iter()
@@ -4261,6 +4288,11 @@ impl DwgDocumentBuilder {
                     .enumerate()
                     .map(|(index, handle)| (handle, index))
                     .collect();
+                // The handle map can still contain superseded geometry with
+                // a live owner. Only the header makes it a drawable member.
+                if explicit {
+                    handles.retain(|handle| order.contains_key(handle));
+                }
                 handles.sort_by_key(|handle| order.get(handle).copied().unwrap_or(usize::MAX));
             } else if let Some(order) = source_record_order {
                 handles.sort_by_key(|handle| order.get(handle).copied().unwrap_or(usize::MAX));
@@ -8578,6 +8610,74 @@ mod tests {
             ),
             "IRD_OBJ_RECORD"
         );
+    }
+
+    #[test]
+    fn dwg_block_membership_does_not_promote_unlisted_owner_records() {
+        use crate::tables::BlockRecord;
+        use crate::types::DxfVersion;
+        use crate::{DwgReader, DwgWriter};
+
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        doc.dwg_source_version = Some(doc.version);
+        let mut block = BlockRecord::new("PART");
+        let owner = doc.allocate_handle();
+        block.handle = owner;
+        block.block_entity_handle = doc.allocate_handle();
+        block.block_end_handle = doc.allocate_handle();
+        doc.block_records.add(block).unwrap();
+
+        // Three coincident lines share a valid owner. Only two are listed.
+        let mut line = Line::from_coords(0.0, 0.0, 0.0, 1.0, 0.0, 0.0);
+        line.common.owner_handle = owner;
+        let [a, stale, b] = std::array::from_fn(|_| {
+            doc.add_loaded_entity(EntityType::Line(line.clone()))
+        });
+        doc.block_entity_handles.insert(owner, vec![b, a]);
+        let mut owners = HashMap::default();
+        owners.insert(a, owner);
+        owners.insert(b, owner);
+
+        DwgDocumentBuilder::rebuild_block_membership(&mut doc, Some(&owners), None);
+        assert_eq!(doc.block_records.get("PART").unwrap().entity_handles, [b, a]);
+        // Missing-block repair can run this a second time without the reverse map.
+        DwgDocumentBuilder::rebuild_block_membership(&mut doc, None, None);
+        assert_eq!(doc.block_records.get("PART").unwrap().entity_handles, [b, a]);
+        assert!(doc.get_entity(stale).is_some());
+
+        let bytes = DwgWriter::write_to_vec(&doc).unwrap();
+        let saved = DwgReader::from_stream(std::io::Cursor::new(bytes)).read().unwrap();
+        assert_eq!(saved.block_records.get("PART").unwrap().entity_handles, [b, a]);
+        assert_eq!(saved.get_entity(stale).unwrap().common().owner_handle, owner);
+    }
+
+    #[test]
+    fn empty_definition_is_explicit_only_for_modern_local_blocks() {
+        use crate::tables::BlockRecord;
+        use crate::types::DxfVersion;
+
+        for (version, xref, listed) in [
+            (DxfVersion::AC1015, false, true),
+            (DxfVersion::AC1018, true, true),
+            (DxfVersion::AC1018, false, false),
+        ] {
+            let mut doc = CadDocument::with_version(version);
+            doc.dwg_source_version = Some(version);
+            let mut block = BlockRecord::new("EMPTY");
+            let owner = doc.allocate_handle();
+            block.handle = owner;
+            block.flags.is_xref = xref;
+            doc.block_records.add(block).unwrap();
+            doc.block_entity_handles.insert(owner, Vec::new());
+            let mut line = Line::new();
+            line.common.owner_handle = owner;
+            let h = doc.add_loaded_entity(EntityType::Line(line));
+            DwgDocumentBuilder::rebuild_block_membership(&mut doc, None, None);
+            let members = &doc.block_records.get("EMPTY").unwrap().entity_handles;
+            assert_eq!(members.contains(&h), listed);
+            assert!(doc.get_entity(h).is_some());
+        }
     }
 
     #[test]

@@ -13378,6 +13378,7 @@ impl<'a> SectionReader<'a> {
             Ok(Some(EntityType::PolygonMesh(mesh)))
         } else if (flags & 8) != 0 {
             let mut pl = Polyline3D::new();
+            pl.seqend_handle = seqend_handle;
             pl.common = common;
             pl.flags = Polyline3DFlags::from_bits(flags as i32);
             pl.smooth_type = SmoothSurface3D::from_value(smooth);

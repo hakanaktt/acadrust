@@ -539,8 +539,9 @@ fn count_extra_handles(document: &CadDocument, version: crate::types::DxfVersion
                         count += 1;
                     }
                 }
-                // SEQEND always written
-                count += 1;
+                if polyline.seqend_handle.is_none_or(|h| h.is_null()) {
+                    count += 1;
+                }
             }
             EntityType::PolyfaceMesh(mesh) => {
                 for vertex in &mesh.vertices {

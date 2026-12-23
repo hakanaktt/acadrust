@@ -210,6 +210,8 @@ const CLASSES: &[Class] = &[
     // The catchment family, recorded from the application's own class
     // table (the user-added catchment round; all three entity classes).
     Class { dxf: "AECC_CATCHMENT", cpp: "AeccDbCatchmentArea", module: "AeccHydrology130|Product Desc: Autodesk Civil 3D |Company: Autodesk,Inc. |WEB Address: www.autodesk.com", proxy_flags: 0x37d, entity: true },
+    Class { dxf: "AECC_STR_CATCHMENT_AREA_GROUP", cpp: "AeccDbCatchmentAreaGroup", module: "AeccHydrology130|Product Desc: Autodesk Civil 3D |Company: Autodesk,Inc. |WEB Address: www.autodesk.com", proxy_flags: 0x37d, entity: false },
+    Class { dxf: "AECC_STR_CATCHMENT_AREA_GROUPS", cpp: "AeccDbCatchmentAreaGroups", module: "AeccHydrology130|Product Desc: Autodesk Civil 3D |Company: Autodesk,Inc. |WEB Address: www.autodesk.com", proxy_flags: 0x37d, entity: false },
     Class { dxf: "AECC_CATCHMENTAREA_LABEL", cpp: "AeccDbCatchmentAreaLabel", module: "AeccHydrology130|Product Desc: Autodesk Civil 3D |Company: Autodesk,Inc. |WEB Address: www.autodesk.com", proxy_flags: 0x37d, entity: true },
     Class { dxf: "AECC_FLOWPATH_LABEL", cpp: "AeccDbFlowSegmentLabel", module: "AeccHydrology130|Product Desc: Autodesk Civil 3D |Company: Autodesk,Inc. |WEB Address: www.autodesk.com", proxy_flags: 0x37d, entity: true },
 ];

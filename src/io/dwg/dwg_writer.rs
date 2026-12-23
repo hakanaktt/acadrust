@@ -1106,6 +1106,7 @@ fn prepare_unique_seqends(document: &mut std::borrow::Cow<'_, CadDocument>) {
     let clashes: Vec<Handle> = doc
         .entities()
         .filter(|e| match e {
+            EntityType::Polyline3D(p) => p.seqend_handle.is_some_and(|h| !claims(h)),
             EntityType::PolygonMesh(mesh) => mesh.seqend_handle.is_some_and(|h| !claims(h)),
             EntityType::Insert(i) => i.seqend_handle.is_some_and(|h| !claims(h)),
             // A copied heavy 2D polyline keeps its source's VERTEX and SEQEND handles.
@@ -1124,6 +1125,7 @@ fn prepare_unique_seqends(document: &mut std::borrow::Cow<'_, CadDocument>) {
     let output = document.to_mut();
     for handle in clashes {
         match output.get_entity_mut(handle) {
+            Some(EntityType::Polyline3D(p)) => p.seqend_handle = None,
             Some(EntityType::PolygonMesh(mesh)) => mesh.seqend_handle = None,
             Some(EntityType::Insert(i)) => i.seqend_handle = None,
             Some(EntityType::Polyline2D(p)) => {
@@ -1533,7 +1535,7 @@ mod solid_history;
 /// Bring a document into shape for a version older than the one it came from.
 ///
 /// R14 and older expect a VxTable record per viewport. Style dictionaries are
-/// removed before the version that introduced their objects.
+/// removed on down-conversion before the version that introduced their objects.
 fn prepare_legacy_document(document: &mut CadDocument) {
     if document.version <= DxfVersion::AC1014 {
         let missing: Vec<_> = document
@@ -1573,7 +1575,10 @@ fn prepare_legacy_document(document: &mut CadDocument) {
     // TABLESTYLE is an R2004 object. MLEADERSTYLE is an R2007 object.
     // R2004 saves keep ACAD_MLEADERSTYLE when that class is already declared,
     // in the pre-R2010 record layout. Older saves drop the dictionary and the
-    // style object it holds.
+    // style object it holds. A same-version DWG can already contain
+    // these dictionaries. Removing them would orphan the style handles
+    // stored by its entities, including MULTILEADER in R2000 files.
+    let same_version = document.dwg_source_version == Some(document.version);
     use crate::objects::ObjectType;
     let keep_mleader_style = document.version >= DxfVersion::AC1018
         && document.classes.get_by_name("MLEADERSTYLE").is_some();
@@ -1581,6 +1586,9 @@ fn prepare_legacy_document(document: &mut CadDocument) {
     let mut obsolete = Vec::new();
     if let Some(ObjectType::Dictionary(root)) = document.objects.get_mut(&root_handle) {
         root.entries.retain(|(name, handle)| {
+            if same_version {
+                return true;
+            }
             let remove = (name == "ACAD_MLEADERSTYLE"
                 && document.version < DxfVersion::AC1021
                 && !keep_mleader_style)
@@ -2480,6 +2488,12 @@ fn write_ac21_impl<W: Write + Seek>(
 ) -> Result<()> {
     // AC21 writer reserves 0x480 bytes at file start (0x80 metadata + 0x400 file header)
     let mut fhw = DwgFileHeaderWriterAC21::new(version, output)?;
+    // Readers use the AC1021 maintenance release to infer defaults such as
+    // MSLTSCALE when no explicit dictionary variable exists. Zero is valid.
+    if document.dwg_source_version == Some(version) {
+        fhw.maintenance_version = document.maintenance_version;
+    }
+    let maint = fhw.maintenance_version;
     fhw.skip_lz77 = skip_lz77;
 
     // ── Phase 1: Compute objects FIRST to get handle map ──
@@ -2563,7 +2577,6 @@ fn write_ac21_impl<W: Write + Seek>(
 
     // Classes
     let classes = reconciled_classes(document, &class_instance_counts, class_counts_complete);
-    let maint = document.maintenance_version;
     let header_encoding = crate::io::dxf::code_page::encoding_from_dwg_code_page(
         crate::io::dxf::code_page::dwg_code_page_index(&document.header.code_page),
     );
@@ -2572,7 +2585,11 @@ fn write_ac21_impl<W: Write + Seek>(
     fhw.add_section(output, section_names::CLASSES, &classes_data)?;
 
     // AuxHeader (uses corrected HANDSEED)
-    let aux_data = aux_header_writer::write_aux_header(version, &corrected_header);
+    let aux_data = aux_header_writer::write_aux_header_with_release(
+        version,
+        &corrected_header,
+        i16::from(maint),
+    );
     fhw.add_section(output, section_names::AUX_HEADER, &aux_data)?;
 
     // Header (uses corrected HANDSEED)
@@ -4532,6 +4549,58 @@ mod tests {
             other => panic!("no round-trip record: {other:?}"),
         }
         (doc, handle, record)
+    }
+
+    fn legacy_style_with_sparse_record(version: DxfVersion) -> (CadDocument, Handle) {
+        use crate::objects::{VisualStyle, XRecordEntry, XRecordValue};
+        let (mut doc, handle, _) =
+            visual_style_with_roundtrip_record(VisualStyle::new().legacy_properties());
+        doc.version = version;
+        doc.dwg_source_version = Some(version);
+        let record = doc.xrecord_mut(handle, "ACAD_XREC_ROUNDTRIP").unwrap();
+        // A selector beyond the property bag is still part of the file.
+        record.entries.extend([
+            XRecordEntry::new(102, XRecordValue::String("RTVSPropertyOp62".into())),
+            XRecordEntry::new(70, XRecordValue::Int16(0)),
+        ]);
+        crate::objects::restore_visual_style_roundtrip(&mut doc);
+        (doc, handle)
+    }
+
+    #[test]
+    fn legacy_visual_style_keeps_the_source_record_on_an_unrelated_save() {
+        for version in [DxfVersion::AC1018, DxfVersion::AC1021] {
+            let (mut doc, handle) = legacy_style_with_sparse_record(version);
+            let before = doc.xrecord(handle, "ACAD_XREC_ROUNDTRIP").unwrap().entries.clone();
+            crate::objects::store_visual_style_roundtrip(&mut doc);
+            let saved = doc.xrecord(handle, "ACAD_XREC_ROUNDTRIP").unwrap();
+            assert_eq!(saved.entries.len(), before.len());
+            assert_eq!(saved.entries, before);
+        }
+    }
+
+    #[test]
+    fn legacy_visual_style_still_serializes_edited_flags_and_values() {
+        use crate::objects::{ObjectType, VisualStylePropertyValue};
+        for edit_flag in [false, true] {
+            let (mut doc, handle) = legacy_style_with_sparse_record(DxfVersion::AC1021);
+            let Some(ObjectType::VisualStyle(style)) = doc.objects.get_mut(&handle) else {
+                panic!("missing visual style");
+            };
+            if edit_flag {
+                style.properties[4].enabled = 0;
+            } else {
+                style.properties[28].value = VisualStylePropertyValue::Bool(true);
+            }
+            let expected = style.properties.clone();
+            crate::objects::store_visual_style_roundtrip(&mut doc);
+            let mut decoded = crate::objects::VisualStyle::new();
+            decoded.properties = decoded.legacy_properties();
+            let record = doc.xrecord(handle, "ACAD_XREC_ROUNDTRIP").unwrap();
+            assert!(decoded.restore_post_2010_properties(&record.entries));
+            assert_eq!(decoded.properties[4].enabled, expected[4].enabled);
+            assert_eq!(decoded.properties[28], expected[28]);
+        }
     }
 
     #[test]

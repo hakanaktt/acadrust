@@ -125,3 +125,17 @@ pub(crate) fn sab_fingerprint<B: AsRef<[u8]>>(
     fingerprint
 }
 pub use file_headers::{DwgFileHeaderWriterAC15, DwgFileHeaderWriterAC18};
+
+/// R2004+ regular block definitions have an explicit owned-object array.
+/// Layouts also use entity modes, and xrefs have no owned-object count.
+fn explicit_definition(
+    source: Option<crate::types::DxfVersion>,
+    block: &crate::tables::BlockRecord,
+) -> bool {
+    source.is_some_and(|version| version >= crate::types::DxfVersion::AC1018)
+        && !block.is_model_space()
+        && !block.is_paper_space()
+        && !block.is_layout()
+        && !block.flags.is_xref
+        && !block.flags.is_xref_overlay
+}

@@ -385,6 +385,10 @@ impl<'a> DwgObjectWriter<'a> {
                 for a in &i.attributes { s.insert(a.common.handle.value()); }
                 if let Some(h) = i.seqend_handle { s.insert(h.value()); }
             }
+            if let EntityType::Polyline3D(p) = e {
+                s.extend(p.vertices.iter().map(|v| v.handle.value()));
+                if let Some(h) = p.seqend_handle { s.insert(h.value()); }
+            }
             if let EntityType::PolygonMesh(mesh) = e {
                 s.extend(mesh.child_handles().map(|h| h.value()));
             }
@@ -2168,11 +2172,18 @@ impl<'a> DwgObjectWriter<'a> {
     /// lists them, so `write_block_entities` never reaches them; they are
     /// written here unchanged, still naming their original owner, so a
     /// round-trip keeps them without making them members of a drawable block.
+    /// R2004+ definitions can also have unlisted records with a valid
+    /// owner. Keep those records outside the header on modern rewrites.
     fn write_retained_orphans(&mut self) {
-        let records: foldhash::HashSet<Handle> = self
+        let excluded_owners: foldhash::HashSet<Handle> = self
             .document
             .block_records
             .iter()
+            .filter(|record| {
+                !(self.version.r2004_plus()
+                    && crate::io::dwg::explicit_definition(self.document.dwg_source_version, record)
+                    && self.document.block_entity_handles.contains_key(&record.handle))
+            })
             .map(|record| record.handle)
             .collect();
         let written: foldhash::HashSet<u64> =
@@ -2189,7 +2200,7 @@ impl<'a> DwgObjectWriter<'a> {
                     entity.as_ref(),
                     EntityType::AttributeEntity(_) | EntityType::Block(_) | EntityType::BlockEnd(_)
                 ) && !owner.is_null()
-                    && !records.contains(&owner)
+                    && !excluded_owners.contains(&owner)
                     && !self.document.entity_index.contains_key(&owner)
                     && !self.document.objects.contains_key(&owner)
                     && !written.contains(&common.handle.value())

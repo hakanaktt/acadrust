@@ -1002,7 +1002,8 @@ impl<'a> DwgObjectWriter<'a> {
         self.writer.write_bit_double(e.extents_width);
 
         // Text TV 1
-        self.writer.write_variable_text(&e.value);
+        let text = crate::io::dwg::dwg_reader::stored_mtext(self.document, e);
+        self.writer.write_variable_text(text);
 
         // H 7 STYLE (hard pointer) — written BEFORE R2000+ block
         let style_handle = self
@@ -1265,10 +1266,10 @@ impl<'a> DwgObjectWriter<'a> {
         // Extrusion 3BD 210
         self.writer.write_3bit_double(e.normal);
         // Has ATTRIBs B 66
-        self.writer.write_bit(e.has_attributes());
+        self.writer.write_bit(e.has_attribute_sequence());
 
         // R2004+: owned object count when has_attribs
-        let (attrib_handles, seqend_handle) = if e.has_attributes() {
+        let (attrib_handles, seqend_handle) = if e.has_attribute_sequence() {
             // Preserve existing attribute handles and allocate only missing ones.
             let ahs: Vec<Handle> = e
                 .attributes
@@ -1319,7 +1320,7 @@ impl<'a> DwgObjectWriter<'a> {
         }
 
         // Attribute owned handles (if present)
-        if e.has_attributes() {
+        if e.has_attribute_sequence() {
             if self.version.r13_15_only() {
                 // R13-R2000: first attrib, last attrib
                 let first = attrib_handles.first().copied().unwrap_or(Handle::NULL);
@@ -1342,7 +1343,7 @@ impl<'a> DwgObjectWriter<'a> {
         self.register_object(e.common.handle);
 
         // Write child ATTRIB entities + SEQEND
-        if e.has_attributes() {
+        if e.has_attribute_sequence() {
             let saved_prev = self.prev_handle.take();
             let saved_next = self.next_handle.take();
 
@@ -2887,7 +2888,9 @@ impl<'a> DwgObjectWriter<'a> {
                 }
             })
             .collect();
-        let seqend_handle = self.alloc_handle();
+        let seqend_handle = e.seqend_handle
+            .filter(|h| !h.is_null())
+            .unwrap_or_else(|| self.alloc_handle());
 
         if self.version.r2004_plus() {
             self.writer.write_bit_long(e.vertices.len() as i32);
