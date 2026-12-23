@@ -617,7 +617,8 @@ impl DwgObjectReader {
                 xdictionary_handle,
                 color,
                 transparency,
-                line_weight: 0,
+                // R13 and R14 store no lineweight. Index zero means explicit zero.
+                line_weight: crate::types::LineWeight::ByLayer.to_dwg_index(),
                 linetype_scale,
                 invisible,
                 layer_handle,
