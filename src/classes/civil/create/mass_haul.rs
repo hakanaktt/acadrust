@@ -86,7 +86,7 @@ use super::intersection::qualify_civil_removal;
 use super::label_group_edit::same_record_bits;
 use super::sample_lines::arch;
 use super::support::*;
-use crate::classes::arch::ArchEntityData;
+use crate::classes::ToolsetEntity;
 use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
 use crate::io::dwg::dwg_stream_writers::DwgMergedWriter;
@@ -701,7 +701,7 @@ pub fn set_mass_haul_balance_points(doc: &mut CadDocument, handle: Handle, point
 /// The repairs of a mass haul deletion: each naming survivor's handle,
 /// the parsed common and record to write back, and the rebuilt bytes
 /// with their handle bits.
-type MassHaulRepairs = Vec<(Handle, EntityCommon, ArchEntityData, Vec<u8>, i64)>;
+type MassHaulRepairs = Vec<(Handle, EntityCommon, ToolsetEntity, Vec<u8>, i64)>;
 
 /// The sample line group's class: the app writes its repair by splicing
 /// the removed handle's slot out of its reference stream (the capture's
@@ -723,10 +723,10 @@ const MASS_HAUL_VIEW: &str = "AECC_MASS_HAUL_VIEW";
 /// application's own deletions repair — all-or-nothing), and every
 /// record qualifies by a bit-for-bit re-encode before anything moves.
 fn mass_haul_repairs(doc: &CadDocument, removed: &[u64]) -> Result<MassHaulRepairs, DxfError> {
-    let mut survivors: Vec<(Handle, EntityCommon, ArchEntityData)> = Vec::new();
+    let mut survivors: Vec<(Handle, EntityCommon, ToolsetEntity)> = Vec::new();
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let ExtendedEntityData::Civil(a) = &x.data else { continue };
         if removed.contains(&x.common.handle.value()) {
             continue;
         }
@@ -780,7 +780,7 @@ fn write_mass_haul_repairs(doc: &mut CadDocument, repairs: MassHaulRepairs) {
         let Some(EntityType::Extended(x)) = doc.get_entity_mut(handle) else {
             continue;
         };
-        let ExtendedEntityData::Arch(a) = &mut x.data else {
+        let ExtendedEntityData::Civil(a) = &mut x.data else {
             continue;
         };
         data.raw_dwg_data = Some(raw);
@@ -1297,7 +1297,7 @@ mod tests {
     fn find_line(doc: &CadDocument) -> Handle {
         for e in doc.entities() {
             if let EntityType::Extended(x) = e {
-                if let ExtendedEntityData::Arch(a) = &x.data {
+                if let ExtendedEntityData::Civil(a) = &x.data {
                     if a.dxf_name == "AECC_MASSHAULLINE" {
                         return x.common.handle;
                     }

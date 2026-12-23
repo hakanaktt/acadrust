@@ -3,15 +3,20 @@
 //! Every `HashMap` iterates in an order of its own, so each test builds the
 //! same thing several times, each with its own maps, and compares the results.
 
-use acadrust::classes::arch::{entities_anchored_to, ArchEntityData, ArchObject};
-use acadrust::entities::{
-    EntityCommon, EntityType, ExtendedEntity, ExtendedEntityData, LwPolyline, LwVertex, Mesh, Table,
-};
+#[cfg(feature = "arch")]
+use acadrust::classes::arch::entities_anchored_to;
+#[cfg(feature = "arch")]
+use acadrust::classes::{ToolsetEntity, ToolsetObject};
+#[cfg(feature = "arch")]
+use acadrust::entities::{EntityCommon, ExtendedEntity, ExtendedEntityData};
+use acadrust::entities::{EntityType, LwPolyline, LwVertex, Mesh, Table};
 use acadrust::objects::{
     AssocDependency, AssocGeomDependency, AssocPersistentSubentId, AssociativeData,
     AssociativeObject, Dictionary, Group, ObjectType, TableStyle,
 };
-use acadrust::types::{DxfVersion, Handle, Vector3};
+#[cfg(feature = "arch")]
+use acadrust::types::DxfVersion;
+use acadrust::types::{Handle, Vector3};
 use acadrust::{
     CadDocument, DwgReader, DwgWriter, DxfReader, DxfWriter, SemanticObjectV1, SemanticPartV1,
 };
@@ -38,8 +43,9 @@ fn add_dictionary(document: &mut CadDocument, owner: Handle) -> Handle {
     handle
 }
 
+#[cfg(feature = "arch")]
 fn add_wall(document: &mut CadDocument) -> Handle {
-    let data = ArchEntityData::from_parts("AEC_WALL", "AecDbWall", None);
+    let data = ToolsetEntity::from_parts("AEC_WALL", "AecDbWall", None);
     document
         .add_entity(EntityType::Extended(Box::new(ExtendedEntity {
             common: EntityCommon::default(),
@@ -71,6 +77,7 @@ fn add_edge_dependency(document: &mut CadDocument, owner: Handle, host: Handle, 
     );
 }
 
+#[cfg(feature = "arch")]
 /// A drawing with Arch objects that no format but their own DWG can hold.
 fn arch_objects() -> (CadDocument, Vec<Handle>) {
     let mut document = CadDocument::new();
@@ -78,7 +85,7 @@ fn arch_objects() -> (CadDocument, Vec<Handle>) {
     let handles = (0..RECORDS)
         .map(|_| {
             let handle = document.allocate_handle();
-            let object = ArchObject::new("AEC_WALL_STYLE", handle, owner);
+            let object = ToolsetObject::new("AEC_WALL_STYLE", handle, owner);
             document.objects.insert(handle, ObjectType::Arch(object));
             handle
         })
@@ -126,6 +133,7 @@ fn audit_lists_its_issues_in_handle_order() {
     assert!(issues.len() >= 4 * RECORDS, "{} issues", issues.len());
 }
 
+#[cfg(feature = "arch")]
 #[test]
 fn anchored_entities_come_in_handle_order() {
     let (anchored, openings) = same_every_time(|| {
@@ -193,6 +201,7 @@ fn semantic_inventory_visits_objects_in_handle_order() {
     assert!(visited.is_sorted(), "{visited:?}");
 }
 
+#[cfg(feature = "arch")]
 #[test]
 fn dxf_omissions_come_in_handle_order() {
     let (omitted, handles) = same_every_time(|| {
@@ -203,6 +212,7 @@ fn dxf_omissions_come_in_handle_order() {
     assert_eq!(omitted, handles);
 }
 
+#[cfg(feature = "arch")]
 #[test]
 fn a_refused_write_names_the_first_record() {
     let (errors, first) = same_every_time(|| {

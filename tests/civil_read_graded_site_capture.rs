@@ -6,9 +6,10 @@
 //! of every record the create flow wrote must match the writers' forms:
 //! the tree, the with-members named group, the gradings and the graded
 //! container's walk.
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::GradingGroupRecord;
-use acadrust::classes::arch::ArchObject;
+use acadrust::classes::ToolsetObject;
 use acadrust::io::dwg::DwgReader;
 use acadrust::objects::ObjectType;
 use acadrust::types::Handle;
@@ -18,9 +19,9 @@ fn capture() -> Option<acadrust::CadDocument> {
     Some(DwgReader::from_file(std::path::Path::new(&path)).ok()?.read().ok()?)
 }
 
-fn arch(doc: &acadrust::CadDocument, handle: Handle) -> Option<ArchObject> {
+fn arch(doc: &acadrust::CadDocument, handle: Handle) -> Option<ToolsetObject> {
     match doc.objects.get(&handle) {
-        Some(ObjectType::Arch(a)) => Some(a.clone()),
+        Some(ObjectType::Civil(a)) => Some(a.clone()),
         _ => None,
     }
 }
@@ -35,7 +36,7 @@ fn the_captured_group_and_tree_decode_by_the_with_members_form() {
     let mut groups = Vec::new();
     #[expect(clippy::iter_over_hash_type, reason = "the capture holds one of each")]
     for (handle, o) in &doc.objects {
-        let ObjectType::Arch(a) = o else { continue };
+        let ObjectType::Civil(a) = o else { continue };
         if a.dxf_name != "AECC_GRADING_GROUP" {
             continue;
         }
@@ -58,7 +59,7 @@ fn the_captured_group_and_tree_decode_by_the_with_members_form() {
     // The parcel slot names the site entity (an `AECC_PARCEL` entity).
     let site_record = match doc.get_entity(Handle::new(site)) {
         Some(acadrust::entities::EntityType::Extended(x)) => match &x.data {
-            acadrust::entities::ExtendedEntityData::Arch(a) => a,
+            acadrust::entities::ExtendedEntityData::Civil(a) => a,
             _ => panic!("the group's parcel is not an arch entity"),
         },
         _ => panic!("the group's parcel is in the drawing"),
@@ -77,7 +78,7 @@ fn the_captured_group_and_tree_decode_by_the_with_members_form() {
     for r in &group.references {
         let found = doc.entities().find_map(|e| match e {
             acadrust::entities::EntityType::Extended(x) if x.common.handle.value() == *r => match &x.data {
-                acadrust::entities::ExtendedEntityData::Arch(a) => Some((a.cpp_class_name.clone(), a.grading())),
+                acadrust::entities::ExtendedEntityData::Civil(a) => Some((a.cpp_class_name.clone(), a.grading())),
                 _ => None,
             },
             _ => None,
@@ -94,8 +95,8 @@ fn the_captured_group_and_tree_decode_by_the_with_members_form() {
 #[test]
 fn the_captured_graded_container_reads_through_the_elements() {
     let Some(doc) = capture() else { return };
-    let containers: Vec<ArchObject> = doc.objects.values().filter_map(|o| match o {
-        ObjectType::Arch(a) if a.dxf_name == "AECC_FEATURE_STYLE" && a.topology().is_some() => Some(a.clone()),
+    let containers: Vec<ToolsetObject> = doc.objects.values().filter_map(|o| match o {
+        ObjectType::Civil(a) if a.dxf_name == "AECC_FEATURE_STYLE" && a.topology().is_some() => Some(a.clone()),
         _ => None,
     }).collect();
     assert_eq!(containers.len(), 1, "one site container with a graph");
@@ -117,7 +118,7 @@ fn the_captured_graded_container_reads_through_the_elements() {
     let mut lines = 0;
     for e in doc.entities() {
         if let acadrust::entities::EntityType::Extended(x) = e {
-            if let acadrust::entities::ExtendedEntityData::Arch(a) = &x.data {
+            if let acadrust::entities::ExtendedEntityData::Civil(a) = &x.data {
                 if a.dxf_name == "AECC_FEATURE_LINE" {
                     lines += 1;
                     assert_eq!(a.feature_line_container(), Some(c.handle.value()), "the line's container");
@@ -132,7 +133,7 @@ fn the_captured_graded_container_reads_through_the_elements() {
 
 fn group_of(doc: &acadrust::CadDocument) -> Option<acadrust::classes::civil::GradingGroup> {
     doc.objects.values().find_map(|o| match o {
-        ObjectType::Arch(a) => match a.grading_group() {
+        ObjectType::Civil(a) => match a.grading_group() {
             Some(GradingGroupRecord::Group(g)) => Some(g),
             _ => None,
         },

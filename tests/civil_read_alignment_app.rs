@@ -5,6 +5,7 @@
 //!
 //! The reader treated both places as fixed zeros; the application's
 //! records keep the same 138-bit span with the site's data in it.
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::AlignmentElementKind;
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -25,7 +26,7 @@ fn alignments(doc: &acadrust::CadDocument) -> Vec<(u64, String, Vec<AlignmentEle
     let mut out = Vec::new();
     for e in doc.entities() {
         if let EntityType::Extended(x) = e {
-            if let ExtendedEntityData::Arch(a) = &x.data {
+            if let ExtendedEntityData::Civil(a) = &x.data {
                 if a.dxf_name == "AECC_ALIGNMENT" {
                     let elements = a.alignment_elements().unwrap_or_default();
                     out.push((x.common.handle.value(), a.alignment_name().unwrap_or_default(), elements.into_iter().map(|e| e.kind).collect()));
@@ -73,7 +74,7 @@ fn corridor_baseline_and_catchment_alignments_decode() {
         _ => None,
     });
     let pieces = road1_entity.and_then(|data| match &data {
-        ExtendedEntityData::Arch(a) => Some(a.alignment_pieces()),
+        ExtendedEntityData::Civil(a) => Some(a.alignment_pieces()),
         _ => None,
     }).unwrap_or_default();
     assert_eq!(pieces.len(), 9);

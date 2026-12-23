@@ -122,6 +122,7 @@ fn the_oracle_block_definitions_and_inserts_roundtrip() {
     }
 }
 
+#[cfg(feature = "arch")]
 /// The AEC records the same save writes back keep their stored bodies: the
 /// multi-view block references and definition survive byte for byte except
 /// the trailing pad byte of the handle stream (the crate zero-pads, the

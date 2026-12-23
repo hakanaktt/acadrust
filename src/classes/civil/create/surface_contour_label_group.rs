@@ -162,7 +162,7 @@ fn run_bits(group: &SurfaceContourLabelGroup) -> Result<(Vec<u8>, usize), DxfErr
 fn surface_of(doc: &CadDocument, surface: Handle) -> Result<(String, Handle), DxfError> {
     match doc.get_entity(surface) {
         Some(crate::entities::EntityType::Extended(e)) => match &e.data {
-            crate::entities::ExtendedEntityData::Arch(a) => {
+            crate::entities::ExtendedEntityData::Civil(a) => {
                 Ok((a.dxf_name.clone(), e.common.owner_handle))
             }
             _ => Err(invalid(

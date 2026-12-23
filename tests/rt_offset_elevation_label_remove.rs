@@ -17,6 +17,7 @@
 //! the whole-file census is compared with `oel_P4_census_after.txt`
 //! (`OEL_CENSUS_FILE`; the comparison is skipped without it).
 //! Skipped without `OEL_CAP_DIR`.
+#![cfg(feature = "civil")]
 use acadrust::classes::civil::remove_offset_elevation_label;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::security::md5;
@@ -57,7 +58,7 @@ fn arch_of(doc: &CadDocument, handle: u64) -> Option<&ExtendedEntityData> {
 /// The handle's raw record md5 and length (entities).
 fn record_of(doc: &CadDocument, handle: u64) -> Option<(String, usize)> {
     match arch_of(doc, handle) {
-        Some(ExtendedEntityData::Arch(a)) => Some((
+        Some(ExtendedEntityData::Civil(a)) => Some((
             a.raw_dwg_data.as_ref().map(|r| md5_hex(r)).unwrap_or_default(),
             a.raw_dwg_data.as_ref().map(|r| r.len()).unwrap_or(0),
         )),
@@ -69,7 +70,7 @@ fn label_handles(doc: &CadDocument) -> BTreeSet<u64> {
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_OFFSET_ELEVATION_LABEL" => {
+                ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_OFFSET_ELEVATION_LABEL" => {
                     Some(x.common.handle.value())
                 }
                 _ => None,
@@ -96,11 +97,11 @@ fn all_handles(doc: &CadDocument) -> BTreeSet<u64> {
 /// The class name of a handle's object or entity (the census's first
 /// column; entities win a handle).
 fn class_of(doc: &CadDocument, handle: u64) -> Option<String> {
-    if let Some(ExtendedEntityData::Arch(a)) = arch_of(doc, handle) {
+    if let Some(ExtendedEntityData::Civil(a)) = arch_of(doc, handle) {
         return Some(a.dxf_name.clone());
     }
     match doc.objects.get(&Handle::new(handle)) {
-        Some(ObjectType::Arch(a)) => Some(a.dxf_name.clone()),
+        Some(ObjectType::Civil(a)) => Some(a.dxf_name.clone()),
         Some(ObjectType::XRecord(_)) => Some("XRecord".into()),
         _ => None,
     }
@@ -113,7 +114,7 @@ fn census_lines(doc: &CadDocument) -> BTreeSet<String> {
     doc.model_space_entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => Some(format!("{} {:X}", a.dxf_name, x.common.handle.value())),
+                ExtendedEntityData::Civil(a) => Some(format!("{} {:X}", a.dxf_name, x.common.handle.value())),
                 _ => None,
             },
             _ => None,

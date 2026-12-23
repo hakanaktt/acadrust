@@ -101,8 +101,11 @@ impl CadDocument {
                     raw_dxf_codes: Some(codes),
                     ..
                 } => raw_names.extend(codes.iter()),
-                ObjectType::Arch(arch) => raw_names.extend(arch.raw_dxf_codes.iter().flatten()),
-                _ => {}
+                other => {
+                    if let Some((_, record)) = other.toolset_record() {
+                        raw_names.extend(record.raw_dxf_codes.iter().flatten());
+                    }
+                }
             }
         }
         for entity in &self.entities {
@@ -111,7 +114,7 @@ impl CadDocument {
                     raw_names.extend(unknown.raw_dxf_codes.iter().flatten())
                 }
                 EntityType::Extended(extended) => {
-                    if let crate::entities::ExtendedEntityData::Arch(data) = &extended.data {
+                    if let Some((_, data)) = extended.data.toolset_record() {
                         raw_names.extend(data.raw_dxf_codes.iter().flatten());
                     }
                 }

@@ -34,7 +34,7 @@ pub fn continuous_walls(document: &CadDocument) -> Vec<ContinuousWall> {
         let ExtendedEntityData::Arch(data) = &entity.data else {
             continue;
         };
-        if data.kind != ArchKind::Wall {
+        if data.arch_kind() != ArchKind::Wall {
             continue;
         }
         // Chains are edited through `set_wall`; other layouts are read-only.

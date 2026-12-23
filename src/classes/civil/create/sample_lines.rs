@@ -8,7 +8,7 @@ use super::profile::identifier;
 use super::site::default_style_of;
 use super::support::*;
 use super::tree::{ensure_point_tree, style, Component, Style, DEFAULT_STYLE_ID, KEY_STYLES, POINT_STYLE_KEYS};
-use crate::classes::arch::ArchEntityData;
+use crate::classes::ToolsetEntity;
 use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
 use crate::io::dwg::dwg_reference_type::DwgReferenceType;
@@ -64,10 +64,10 @@ pub(super) struct Plot {
     pub count: i32,
 }
 
-pub(super) fn arch(doc: &CadDocument, h: Handle) -> Option<&ArchEntityData> {
+pub(super) fn arch(doc: &CadDocument, h: Handle) -> Option<&ToolsetEntity> {
     match doc.get_entity(h)? {
         EntityType::Extended(x) => match &x.data {
-            ExtendedEntityData::Arch(a) => Some(a),
+            ExtendedEntityData::Civil(a) => Some(a),
             _ => None,
         },
         _ => None,
@@ -363,7 +363,7 @@ pub(super) struct Group {
     clippy::float_cmp_const,
     reason = "a plot matches the default one only bit for bit"
 )]
-fn plots_of(a: &ArchEntityData) -> Option<Vec<(i32, crate::types::Vector3, i32)>> {
+fn plots_of(a: &ToolsetEntity) -> Option<Vec<(i32, crate::types::Vector3, i32)>> {
     let tail = u64::from_str_radix(PLOT_TAIL, 2).ok()?;
     a.section_view_group_plots()?
         .into_iter()
@@ -373,7 +373,7 @@ fn plots_of(a: &ArchEntityData) -> Option<Vec<(i32, crate::types::Vector3, i32)>
 
 pub(super) fn read_group(doc: &CadDocument, group: Handle) -> Option<Group> {
     let Some(EntityType::Extended(x)) = doc.get_entity(group) else { return None };
-    let ExtendedEntityData::Arch(a) = &x.data else { return None };
+    let ExtendedEntityData::Civil(a) = &x.data else { return None };
     (a.dxf_name == "AECC_SAMPLE_LINE_GROUP").then_some(())?;
     let plots = plots_of(a)?;
     let refs = a.typed_handles();
@@ -412,7 +412,7 @@ pub(super) fn read_group(doc: &CadDocument, group: Handle) -> Option<Group> {
 /// record.
 pub(super) fn read_line(doc: &CadDocument, line: Handle) -> Option<Line> {
     let Some(EntityType::Extended(x)) = doc.get_entity(line) else { return None };
-    let ExtendedEntityData::Arch(a) = &x.data else { return None };
+    let ExtendedEntityData::Civil(a) = &x.data else { return None };
     (a.dxf_name == "AECC_SAMPLE_LINE").then_some(())?;
     let (data, start, end) = a.main_stream()?;
     let mut b = super::super::bits::Bits::new(data, start, end);
@@ -493,7 +493,7 @@ pub(super) fn station(doc: &CadDocument, line: u64) -> Option<f64> {
 /// `None` for a group [`read_group`] maps or for another record.
 fn application_group(doc: &CadDocument, group: Handle) -> Option<(u64, Vec<u64>)> {
     let Some(EntityType::Extended(x)) = doc.get_entity(group) else { return None };
-    let ExtendedEntityData::Arch(a) = &x.data else { return None };
+    let ExtendedEntityData::Civil(a) = &x.data else { return None };
     (a.dxf_name == "AECC_SAMPLE_LINE_GROUP").then_some(())?;
     let refs = a.typed_handles();
     (refs.len() >= 4).then_some(())?;
@@ -650,7 +650,7 @@ pub struct SampleLineUpdate {
 
 /// The class body bits of an Arch record (after its version word) as
 /// `0`/`1`.
-fn body_bits(a: &ArchEntityData) -> Option<String> {
+fn body_bits(a: &ToolsetEntity) -> Option<String> {
     let (data, start, end) = a.main_stream()?;
     let mut bits = String::with_capacity(end - start);
     for i in start..end {
@@ -673,7 +673,7 @@ fn snapshot(doc: &CadDocument, handle: Handle) -> Option<Snapshot> {
     let Some(EntityType::Extended(x)) = doc.get_entity(handle) else {
         return None;
     };
-    let ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Civil(a) = &x.data else {
         return None;
     };
     Some(Snapshot { bits: body_bits(a)?, refs: a.typed_handles(), texts: a.decode().strings })
@@ -914,14 +914,14 @@ const SECTION_GRADEBREAK_LABELING: &str = "AECC_SECTION_GRADEBREAK_LABEL_GROUP";
 /// The repairs of a section deletion: each naming survivor's handle,
 /// the parsed common and record to write back, and the rebuilt bytes
 /// with their handle bits.
-type SectionRepairs = Vec<(Handle, EntityCommon, ArchEntityData, Vec<u8>, i64)>;
+type SectionRepairs = Vec<(Handle, EntityCommon, ToolsetEntity, Vec<u8>, i64)>;
 
 /// The packed sections count a surviving sample line carries, as a bit
 /// offset within its payload with the current value, or `None` when the
 /// record is not a sample line or its layout cannot be walked there
 /// (see `sample_lines::sections_count_at`; the reader self-aligns, so a
 /// record it cannot walk leaves no count to patch).
-fn sections_count_slot(data: &ArchEntityData) -> Option<(usize, i32)> {
+fn sections_count_slot(data: &ToolsetEntity) -> Option<(usize, i32)> {
     let (stream, start, end) = if data.dxf_name == "AECC_SAMPLE_LINE" {
         data.main_stream()?
     } else {
@@ -1006,7 +1006,7 @@ fn decrement_packed_count(payload: &mut ProxyPayload, at: usize, by: i32) -> boo
 /// layout cannot be walked there (see
 /// `section::section_view_items_at`; the reader self-aligns, so a
 /// record it cannot walk leaves no items to splice).
-fn sections_view_slot(data: &ArchEntityData) -> Option<(usize, usize)> {
+fn sections_view_slot(data: &ToolsetEntity) -> Option<(usize, usize)> {
     let (stream, start, end) = if data.dxf_name == "AECC_GRAPH_SECTION_VIEW" {
         data.main_stream()?
     } else {
@@ -1109,10 +1109,10 @@ fn splice_section_view_items(
 /// dropped reactor entry goes with the rest. Every record qualifies by
 /// a bit-for-bit re-encode before anything is written (all-or-nothing).
 fn section_repairs(doc: &CadDocument, removed: &[u64]) -> Result<SectionRepairs, DxfError> {
-    let mut survivors: Vec<(Handle, EntityCommon, ArchEntityData)> = Vec::new();
+    let mut survivors: Vec<(Handle, EntityCommon, ToolsetEntity)> = Vec::new();
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let ExtendedEntityData::Civil(a) = &x.data else { continue };
         if removed.contains(&x.common.handle.value()) {
             continue;
         }
@@ -1228,7 +1228,7 @@ fn write_section_repairs(doc: &mut CadDocument, repairs: SectionRepairs) {
         let Some(EntityType::Extended(x)) = doc.get_entity_mut(handle) else {
             continue;
         };
-        let ExtendedEntityData::Arch(a) = &mut x.data else {
+        let ExtendedEntityData::Civil(a) = &mut x.data else {
             continue;
         };
         data.raw_dwg_data = Some(raw);
@@ -1312,7 +1312,7 @@ pub fn remove_section_corridor(doc: &mut CadDocument, section: Handle) -> Result
         .entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a)
+                ExtendedEntityData::Civil(a)
                     if a.dxf_name == SECTION_GRADEBREAK_LABELING
                         && a.typed_handles().iter().any(|(r, _)| *r == erased) =>
                 {
@@ -1387,7 +1387,7 @@ fn naming_cascade(doc: &CadDocument, seed: u64, classes: &[&str], what: &str) ->
         let mut grew = false;
         for e in doc.entities() {
             let EntityType::Extended(x) = e else { continue };
-            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let ExtendedEntityData::Civil(a) = &x.data else { continue };
             let handle = x.common.handle.value();
             if removed.contains(&handle) || !classes.contains(&a.dxf_name.as_str()) {
                 continue;
@@ -1408,7 +1408,7 @@ fn naming_cascade(doc: &CadDocument, seed: u64, classes: &[&str], what: &str) ->
         .skip(1)
         .map(|handle| match doc.get_entity(Handle::new(handle)) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => Ok((handle, a.dxf_name.clone())),
+                ExtendedEntityData::Civil(a) => Ok((handle, a.dxf_name.clone())),
                 _ => Err(invalid(&format!("a record of the {what}'s cascade is not a civil record"))),
             },
             Some(_) => Err(invalid(&format!("a record of the {what}'s cascade is not a civil record"))),
@@ -1427,10 +1427,10 @@ fn naming_cascade(doc: &CadDocument, seed: u64, classes: &[&str], what: &str) ->
 /// qualifies by a bit-for-bit re-encode before anything is written
 /// (all-or-nothing).
 fn sample_line_repairs(doc: &CadDocument, removed: &[u64]) -> Result<SectionRepairs, DxfError> {
-    let mut survivors: Vec<(Handle, EntityCommon, ArchEntityData)> = Vec::new();
+    let mut survivors: Vec<(Handle, EntityCommon, ToolsetEntity)> = Vec::new();
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let ExtendedEntityData::Civil(a) = &x.data else { continue };
         if removed.contains(&x.common.handle.value()) {
             continue;
         }
@@ -2163,7 +2163,7 @@ mod tests {
                 let EntityType::Extended(x) = e else {
                     continue;
                 };
-                let ExtendedEntityData::Arch(a) = &x.data else {
+                let ExtendedEntityData::Civil(a) = &x.data else {
                     continue;
                 };
                 if a.dxf_name != "AECC_SAMPLE_LINE_GROUP" {
@@ -2207,7 +2207,7 @@ mod tests {
                 let EntityType::Extended(x) = e else {
                     continue;
                 };
-                let ExtendedEntityData::Arch(a) = &x.data else {
+                let ExtendedEntityData::Civil(a) = &x.data else {
                     continue;
                 };
                 if a.dxf_name != "AECC_SAMPLE_LINE" {
@@ -2356,7 +2356,7 @@ mod tests {
             .entities()
             .filter_map(|e| match e {
                 EntityType::Extended(x)
-                    if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_SAMPLE_LINE" || a.dxf_name == "AECC_SAMPLE_LINE_GROUP") =>
+                    if matches!(&x.data, ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_SAMPLE_LINE" || a.dxf_name == "AECC_SAMPLE_LINE_GROUP") =>
                 {
                     Some(x.common.handle)
                 }

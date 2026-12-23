@@ -37,7 +37,7 @@ pub(super) struct ArchitectureRecordBody {
 
 impl<'a> DwgObjectWriter<'a> {
     pub(super) fn architecture_record_body(
-        data: &crate::classes::arch::ArchEntityData,
+        data: &crate::classes::ToolsetEntity,
         version: crate::types::DxfVersion,
     ) -> crate::error::Result<ArchitectureRecordBody> {
         use crate::io::dwg::dwg_stream_readers::object_reader::{
@@ -74,7 +74,7 @@ impl<'a> DwgObjectWriter<'a> {
     }
 
     pub(crate) fn validate_architecture_record(
-        data: &crate::classes::arch::ArchEntityData,
+        data: &crate::classes::ToolsetEntity,
         version: crate::types::DxfVersion,
     ) -> crate::error::Result<()> {
         Self::architecture_record_body(data, version).map(|_| ())
@@ -83,7 +83,7 @@ impl<'a> DwgObjectWriter<'a> {
     fn write_architecture_entity(
         &mut self,
         entity: &ExtendedEntity,
-        data: &crate::classes::arch::ArchEntityData,
+        data: &crate::classes::ToolsetEntity,
     ) {
         let body = Self::architecture_record_body(data, self.dxf_version)
             .expect("Arch class record was validated before writing");
@@ -175,7 +175,7 @@ impl<'a> DwgObjectWriter<'a> {
             let stale_paper_owner = entity.common().entity_mode == Some(1)
                 && entity.common().owner_handle != self.paper_space_block_handle;
             let architecture = matches!(entity, EntityType::Extended(entity)
-                if matches!(&entity.data, ExtendedEntityData::Arch(_)));
+                if entity.data.toolset_record().is_some());
             let ok = self.version.r2004_plus()
                 && raw.version == self.dxf_version
                 && !self.raw_excluded_handles.contains(&handle.value())
@@ -244,7 +244,7 @@ impl<'a> DwgObjectWriter<'a> {
             EntityType::SectionSymbol(e) => self.write_section_symbol(e),
             EntityType::ViewBorder(e) => self.write_view_border(e),
             EntityType::Extended(e) => {
-                if let ExtendedEntityData::Arch(data) = &e.data {
+                if let Some((_, data)) = e.data.toolset_record() {
                     self.write_architecture_entity(e, data);
                     return;
                 }
@@ -356,7 +356,20 @@ impl<'a> DwgObjectWriter<'a> {
                 }
             }
             // Written earlier from the original class record.
+            #[cfg(feature = "arch")]
             ExtendedEntityData::Arch(_) => return,
+            #[cfg(feature = "mep")]
+            ExtendedEntityData::Mep(_) => return,
+            #[cfg(feature = "civil")]
+            ExtendedEntityData::Civil(_) => return,
+            #[cfg(feature = "mechanical")]
+            ExtendedEntityData::Mechanical(_) => return,
+            #[cfg(feature = "plant")]
+            ExtendedEntityData::Plant(_) => return,
+            #[cfg(feature = "map")]
+            ExtendedEntityData::Map(_) => return,
+            #[cfg(feature = "raster")]
+            ExtendedEntityData::Raster(_) => return,
         };
 
         if let ExtendedEntityData::Proxy(data) = &e.data {
@@ -574,7 +587,20 @@ impl<'a> DwgObjectWriter<'a> {
                     self.write_registered_payload(&payload, &data.object_ids);
                 }
             }
+            #[cfg(feature = "arch")]
             ExtendedEntityData::Arch(_) => {}
+            #[cfg(feature = "mep")]
+            ExtendedEntityData::Mep(_) => {}
+            #[cfg(feature = "civil")]
+            ExtendedEntityData::Civil(_) => {}
+            #[cfg(feature = "mechanical")]
+            ExtendedEntityData::Mechanical(_) => {}
+            #[cfg(feature = "plant")]
+            ExtendedEntityData::Plant(_) => {}
+            #[cfg(feature = "map")]
+            ExtendedEntityData::Map(_) => {}
+            #[cfg(feature = "raster")]
+            ExtendedEntityData::Raster(_) => {}
         }
         self.register_object(e.common.handle);
     }

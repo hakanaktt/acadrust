@@ -4,7 +4,7 @@ use super::profile::new_identifier;
 use super::site::default_style_of;
 use super::support::*;
 use super::label_group_edit::same_record_bits;
-use crate::classes::arch::ArchEntityData;
+use crate::classes::ToolsetEntity;
 use crate::classes::civil::bits::Bits;
 use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
@@ -134,7 +134,7 @@ fn write_assembly(doc: &mut CadDocument, common: EntityCommon, name: &str, a: &A
 fn main_bits(doc: &CadDocument, handle: Handle) -> Option<Vec<u8>> {
     match doc.get_entity(handle)? {
         EntityType::Extended(x) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.main_stream().map(|(d, s, e)| (s..e).map(|i| d[i / 8] >> (7 - i % 8) & 1).collect()),
+            ExtendedEntityData::Civil(a) => a.main_stream().map(|(d, s, e)| (s..e).map(|i| d[i / 8] >> (7 - i % 8) & 1).collect()),
             _ => None,
         },
         _ => None,
@@ -146,7 +146,7 @@ fn main_bits(doc: &CadDocument, handle: Handle) -> Option<Vec<u8>> {
 fn read_assembly(doc: &mut CadDocument, handle: Handle) -> Result<(EntityCommon, String, Assembly), DxfError> {
     let refused = || invalid("the assembly is not one this crate writes");
     let Some(EntityType::Extended(x)) = doc.get_entity(handle) else { return Err(invalid("assembly not found")) };
-    let ExtendedEntityData::Arch(a) = &x.data else { return Err(refused()) };
+    let ExtendedEntityData::Civil(a) = &x.data else { return Err(refused()) };
     if a.dxf_name != "AECC_ASSEMBLY" {
         return Err(refused());
     }
@@ -711,7 +711,7 @@ fn read_cells(doc: &mut CadDocument, handle: Handle) -> Result<SubassemblyCells,
     let Some(EntityType::Extended(x)) = doc.get_entity(handle) else {
         return Err(invalid("subassembly not found"));
     };
-    let ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Civil(a) = &x.data else {
         return Err(refused());
     };
     if a.dxf_name != "AECC_SUBASSEMBLY" {
@@ -1104,7 +1104,7 @@ pub fn copy_assembly(doc: &mut CadDocument, assembly: Handle, name: &str, locati
     }
     let taken = doc.entities().any(|e| match e {
         EntityType::Extended(x) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.dxf_name == "AECC_ASSEMBLY" && a.decode().strings.get(2).is_some_and(|n| n.eq_ignore_ascii_case(name)),
+            ExtendedEntityData::Civil(a) => a.dxf_name == "AECC_ASSEMBLY" && a.decode().strings.get(2).is_some_and(|n| n.eq_ignore_ascii_case(name)),
             _ => false,
         },
         _ => false,
@@ -1301,7 +1301,7 @@ pub fn add_pkt_subassembly(doc: &mut CadDocument, assembly: Handle, name: &str, 
 #[expect(clippy::too_many_arguments, reason = "public API: grouping the arguments into a struct would break callers")]
 pub fn add_pkt_subassembly_on(doc: &mut CadDocument, parent: Handle, point: usize, name: &str, source: &PktSource, pkt: &PktPackage, side: PktSide, values: &[(String, PktValue)], layer: Option<&str>) -> Result<Handle, DxfError> {
     let Some(EntityType::Extended(x)) = doc.get_entity(parent) else { return Err(invalid("parent subassembly not found")) };
-    let ExtendedEntityData::Arch(a) = &x.data else { return Err(invalid("not a subassembly")) };
+    let ExtendedEntityData::Civil(a) = &x.data else { return Err(invalid("not a subassembly")) };
     let assembly = a.subassembly_assembly().filter(|_| a.dxf_name == "AECC_SUBASSEMBLY").ok_or_else(|| invalid("not a subassembly of an assembly"))?;
     a.subassembly_shape().and_then(|s| s.points.get(point).copied()).ok_or_else(|| invalid("the parent has no such point"))?;
     let point = u32::try_from(point).map_err(|_out_of_range| invalid("the parent has no such point"))?;
@@ -1362,7 +1362,7 @@ fn qualify_subassembly_removal(doc: &CadDocument, handle: Handle) -> Result<(), 
     let Some(EntityType::Extended(x)) = doc.get_entity(handle) else {
         return Err(invalid("the subassembly was not found"));
     };
-    let ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Civil(a) = &x.data else {
         return Err(invalid("the record is not a subassembly"));
     };
     if a.dxf_name != "AECC_SUBASSEMBLY" {
@@ -1422,16 +1422,16 @@ pub fn remove_subassembly(doc: &mut CadDocument, subassembly: Handle) -> Result<
     // The naming entities, collected first (the scan's borrow ends
     // before anything is repaired), every record qualified before
     // anything is removed or written.
-    let mut namers: Vec<(Handle, EntityCommon, ArchEntityData)> = Vec::new();
+    let mut namers: Vec<(Handle, EntityCommon, ToolsetEntity)> = Vec::new();
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let ExtendedEntityData::Civil(a) = &x.data else { continue };
         if x.common.handle.value() == erased || !a.typed_handles().iter().any(|(h, _)| *h == erased) {
             continue;
         }
         namers.push((x.common.handle, x.common.clone(), a.clone()));
     }
-    let mut repairs: Vec<(Handle, ArchEntityData, Vec<u8>, i64)> = Vec::new();
+    let mut repairs: Vec<(Handle, ToolsetEntity, Vec<u8>, i64)> = Vec::new();
     for (handle, common, data) in namers {
         let mut writer = DwgObjectWriter::new(doc)?;
         let (raw0, _) = writer.encode_architecture_entity_with_references(&common, &data, |_| {})?;
@@ -1509,7 +1509,7 @@ pub fn remove_subassembly(doc: &mut CadDocument, subassembly: Handle) -> Result<
         let Some(EntityType::Extended(x)) = doc.get_entity_mut(handle) else {
             continue;
         };
-        let ExtendedEntityData::Arch(a) = &mut x.data else {
+        let ExtendedEntityData::Civil(a) = &mut x.data else {
             continue;
         };
         data.raw_dwg_data = Some(raw);
@@ -1527,7 +1527,7 @@ fn qualify_assembly_removal(doc: &CadDocument, handle: Handle) -> Result<(), Dxf
     let Some(EntityType::Extended(x)) = doc.get_entity(handle) else {
         return Err(invalid("the assembly was not found"));
     };
-    let ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Civil(a) = &x.data else {
         return Err(invalid("the record is not an assembly"));
     };
     if a.dxf_name != "AECC_ASSEMBLY" {
@@ -1582,7 +1582,7 @@ pub fn remove_assembly(doc: &mut CadDocument, assembly: Handle) -> Result<(), Dx
     // anything is read off them).
     let data = match doc.get_entity(assembly) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.clone(),
+            ExtendedEntityData::Civil(a) => a.clone(),
             _ => return Err(invalid("the record is not an assembly")),
         },
         _ => return Err(invalid("the assembly was not found")),
@@ -1616,7 +1616,7 @@ pub fn remove_assembly(doc: &mut CadDocument, assembly: Handle) -> Result<(), Dx
     family.push(erased);
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let ExtendedEntityData::Civil(a) = &x.data else { continue };
         if family.contains(&x.common.handle.value()) {
             continue;
         }
@@ -1717,7 +1717,7 @@ mod tests {
         assert_eq!((name.as_str(), asm.location, subs), ("ASM1", Vector3::new(20.0, -60.0, 0.0), vec![r.value(), l.value()]));
         let record = |h: Handle| match back.get_entity(h) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.clone(),
+                ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!(),
             },
             _ => panic!(),
@@ -1820,7 +1820,7 @@ mod tests {
             vec![node(l[0], 0, 0), node(l[1], l[0].value(), 1), node(l[2], l[1].value(), 1)],
         ]);
         let Some(EntityType::Extended(x)) = back.get_entity(a) else { panic!() };
-        let ExtendedEntityData::Arch(record) = &x.data else { panic!() };
+        let ExtendedEntityData::Civil(record) = &x.data else { panic!() };
         let layout = record.assembly_layout().unwrap();
         let read: Vec<(u64, u64, u32)> = layout.attachments.iter().map(|t| (t.subassembly, t.parent, t.point)).collect();
         let want: Vec<(u64, u64, u32)> = asm.groups.iter().flatten().map(|n| (n.subassembly, n.parent, n.point)).collect();
@@ -1833,7 +1833,7 @@ mod tests {
     fn cells_of(doc: &CadDocument, handle: Handle) -> (Vec<u8>, Vec<String>, Vec<(u64, u8)>) {
         match doc.get_entity(handle) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => {
+                ExtendedEntityData::Civil(a) => {
                     let (data, start, end) = a.main_stream().unwrap();
                     let bits: Vec<u8> = (start..end)
                         .step_by(8)
@@ -1910,7 +1910,7 @@ mod tests {
         assert_eq!(strings[7], "Outer Lane");
         let (data, start, end) = match doc.get_entity(r) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a2) => a2.main_stream().unwrap(),
+                ExtendedEntityData::Civil(a2) => a2.main_stream().unwrap(),
                 _ => panic!(),
             },
             _ => panic!(),
@@ -2093,7 +2093,7 @@ mod tests {
             .entities()
             .filter_map(|e| match e {
                 EntityType::Extended(x) => match &x.data {
-                    ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_SUBASSEMBLY" => {
+                    ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_SUBASSEMBLY" => {
                         Some(x.common.handle)
                     }
                     _ => None,
@@ -2144,7 +2144,7 @@ mod tests {
                 .entities()
                 .filter_map(|e| match e {
                     EntityType::Extended(x) => match &x.data {
-                        ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_SUBASSEMBLY" => {
+                        ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_SUBASSEMBLY" => {
                             Some(x.common.handle)
                         }
                         _ => None,

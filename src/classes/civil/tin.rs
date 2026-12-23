@@ -310,7 +310,7 @@ pub enum TinOperation {
     /// the corridor surface's).
     CorridorSurface([u8; 16]),
     /// Kind 40, a snapshot: the triangulation the definitions before it
-    /// build is kept after the surface's (`ArchEntityData::tin_snapshot`); the
+    /// build is kept after the surface's (`ToolsetEntity::tin_snapshot`); the
     /// value is 0 (1 in drawings of older releases).
     Kind40(i32),
     /// A TIN file read in (its path is in the texts), with the file's date

@@ -58,7 +58,7 @@ impl Kind {
 fn part_list(doc: &CadDocument) -> Option<Handle> {
     doc.objects
         .iter()
-        .filter(|(_, o)| matches!(o, ObjectType::Arch(a) if a.dxf_name == "AECC_PRESSURE_PART_LIST" && a.decode().strings.iter().any(|s| s == CATALOG)))
+        .filter(|(_, o)| matches!(o, ObjectType::Civil(a) if a.dxf_name == "AECC_PRESSURE_PART_LIST" && a.decode().strings.iter().any(|s| s == CATALOG)))
         .map(|(h, _)| *h)
         .min_by_key(|h| h.value())
 }
@@ -129,7 +129,7 @@ pub fn add_pressure_network(doc: &mut CadDocument, name: &str, layer: Option<&st
     if name.is_empty() {
         return Err(invalid("a pressure network needs a name"));
     }
-    if part_list(doc).is_none() && !doc.objects.values().any(|o| matches!(o, ObjectType::Arch(a) if a.dxf_name == "AECC_PRESSURE_PART_LIST")) {
+    if part_list(doc).is_none() && !doc.objects.values().any(|o| matches!(o, ObjectType::Civil(a) if a.dxf_name == "AECC_PRESSURE_PART_LIST")) {
         super::default_styles::ensure_pressure_network_styles(doc)?;
     }
     let list = part_list(doc).ok_or_else(|| invalid("drawing has no pressure part list of the default catalog"))?;

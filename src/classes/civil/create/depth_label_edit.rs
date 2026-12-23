@@ -75,7 +75,7 @@ fn qualify(doc: &CadDocument, handle: Handle) -> Result<Qualified, DxfError> {
     let Some(EntityType::Extended(x)) = doc.get_entity(handle) else {
         return Err(invalid("the depth label was not found"));
     };
-    let ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Civil(a) = &x.data else {
         return Err(invalid("the record is not a section view depth label"));
     };
     if a.dxf_name != DXF {
@@ -159,7 +159,7 @@ pub fn set_section_view_depth_label(doc: &mut CadDocument, label: Handle, update
     // original record is restored and the failure is named.
     let read_back = match doc.get_entity(label) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.section_view_depth_label(),
+            ExtendedEntityData::Civil(a) => a.section_view_depth_label(),
             _ => None,
         },
         _ => None,
@@ -297,7 +297,7 @@ mod tests {
     fn typed(doc: &CadDocument, h: Handle) -> Option<SectionViewDepthLabel> {
         match doc.get_entity(h) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.section_view_depth_label(),
+                ExtendedEntityData::Civil(a) => a.section_view_depth_label(),
                 _ => None,
             },
             _ => None,
@@ -309,7 +309,7 @@ mod tests {
     fn raw_at(doc: &CadDocument, h: Handle) -> (Vec<u8>, usize, usize, usize) {
         match doc.get_entity(h) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => {
+                ExtendedEntityData::Civil(a) => {
                     let (record, start, end) = a.label_group_record_at().expect("the record reads");
                     (a.raw_dwg_data.clone().unwrap(), start, end, record.residual_bits)
                 }
@@ -325,7 +325,7 @@ mod tests {
         let before = typed(&doc, h).unwrap();
         let refs_before = match doc.get_entity(h) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.typed_handles(),
+                ExtendedEntityData::Civil(a) => a.typed_handles(),
                 _ => panic!("the label is present"),
             },
             _ => panic!("the label is present"),
@@ -355,7 +355,7 @@ mod tests {
         assert_eq!(after.overrides[0].blocks[0].properties[0].value, LabelValue::Double(0.25), "the override's double is the update's");
         let refs_after = match doc.get_entity(h) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.typed_handles(),
+                ExtendedEntityData::Civil(a) => a.typed_handles(),
                 _ => panic!("the label is present"),
             },
             _ => panic!("the label is present"),
@@ -428,7 +428,7 @@ mod tests {
             .entities()
             .filter_map(|e| match e {
                 EntityType::Extended(x) => match &x.data {
-                    ExtendedEntityData::Arch(a) => Some((x.common.handle.value(), a.raw_dwg_data.clone())),
+                    ExtendedEntityData::Civil(a) => Some((x.common.handle.value(), a.raw_dwg_data.clone())),
                     _ => None,
                 },
                 _ => None,
@@ -445,7 +445,7 @@ mod tests {
         let raw_of = |doc: &CadDocument, hh: Handle| -> Option<Vec<u8>> {
             match doc.get_entity(hh) {
                 Some(EntityType::Extended(x)) => match &x.data {
-                    ExtendedEntityData::Arch(a) => a.raw_dwg_data.clone(),
+                    ExtendedEntityData::Civil(a) => a.raw_dwg_data.clone(),
                     _ => None,
                 },
                 _ => None,
@@ -503,7 +503,7 @@ mod tests {
             let mut counts = std::collections::BTreeMap::new();
             for e in doc.entities() {
                 let EntityType::Extended(x) = e else { continue };
-                let ExtendedEntityData::Arch(a) = &x.data else { continue };
+                let ExtendedEntityData::Civil(a) = &x.data else { continue };
                 *counts.entry(a.dxf_name.clone()).or_default() += 1;
             }
             counts
@@ -512,7 +512,7 @@ mod tests {
             doc.entities()
                 .filter_map(|e| match e {
                     EntityType::Extended(x) => match &x.data {
-                        ExtendedEntityData::Arch(a) => Some((x.common.handle.value(), a.dxf_name.clone())),
+                        ExtendedEntityData::Civil(a) => Some((x.common.handle.value(), a.dxf_name.clone())),
                         _ => None,
                     },
                     _ => None,

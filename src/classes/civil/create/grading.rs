@@ -206,7 +206,7 @@ fn used_name_tags(doc: &CadDocument) -> Vec<u32> {
     let mut used = Vec::new();
     #[expect(clippy::iter_over_hash_type, reason = "the list is only searched")]
     for o in doc.objects.values() {
-        let crate::objects::ObjectType::Arch(a) = o else { continue };
+        let crate::objects::ObjectType::Civil(a) = o else { continue };
         if a.dxf_name != "AECC_GRADING_GROUP" {
             continue;
         }
@@ -293,7 +293,7 @@ pub fn add_grading_group_with_members(doc: &mut CadDocument, name: &str, members
 fn member_grading(doc: &CadDocument, handle: Handle) -> Option<crate::classes::civil::GradingEntity> {
     let indexed = match doc.get_entity(handle) {
         Some(crate::entities::EntityType::Extended(x)) => match &x.data {
-            crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_GRADING" => a.grading(),
+            crate::entities::ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_GRADING" => a.grading(),
             _ => return None,
         },
         _ => None,
@@ -301,7 +301,7 @@ fn member_grading(doc: &CadDocument, handle: Handle) -> Option<crate::classes::c
     indexed.or_else(|| {
         doc.entities().find_map(|e| match e {
             crate::entities::EntityType::Extended(x) if x.common.handle == handle => match &x.data {
-                crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_GRADING" => a.grading(),
+                crate::entities::ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_GRADING" => a.grading(),
                 _ => None,
             },
             _ => None,
@@ -432,11 +432,11 @@ const SET_TAIL: &str = "0100000001";
 pub const STANDARD_CRITERIA_SET: &str = "Standard Set";
 
 /// The drawing's grading criteria-set records (`AECC_GRADING_CRITERIA_SET`).
-fn criteria_sets(doc: &CadDocument) -> Vec<crate::classes::arch::ArchObject> {
+fn criteria_sets(doc: &CadDocument) -> Vec<crate::classes::ToolsetObject> {
     doc.objects
         .values()
         .filter_map(|o| match o {
-            crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_GRADING_CRITERIA_SET" => Some(a.clone()),
+            crate::objects::ObjectType::Civil(a) if a.dxf_name == "AECC_GRADING_CRITERIA_SET" => Some(a.clone()),
             _ => None,
         })
         .collect()
@@ -755,9 +755,9 @@ mod tests {
         bits
     }
 
-    fn tree(doc: &CadDocument) -> Option<crate::classes::arch::ArchObject> {
+    fn tree(doc: &CadDocument) -> Option<crate::classes::ToolsetObject> {
         doc.objects.iter().find_map(|(_, o)| match o {
-            crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_GRADING_GROUP" => Some(a.clone()),
+            crate::objects::ObjectType::Civil(a) if a.dxf_name == "AECC_GRADING_GROUP" => Some(a.clone()),
             _ => None,
         })
     }
@@ -947,14 +947,14 @@ mod tests {
         bits
     }
 
-    fn main_bits(record: &crate::classes::arch::ArchObject) -> String {
+    fn main_bits(record: &crate::classes::ToolsetObject) -> String {
         let (data, start, end) = record.main_stream().unwrap();
         (start..end).map(|i| if data[i / 8] >> (7 - i % 8) & 1 == 1 { '1' } else { '0' }).collect()
     }
 
-    fn arch(doc: &CadDocument, handle: Handle) -> crate::classes::arch::ArchObject {
+    fn arch(doc: &CadDocument, handle: Handle) -> crate::classes::ToolsetObject {
         match doc.objects.get(&handle) {
-            Some(crate::objects::ObjectType::Arch(a)) => a.clone(),
+            Some(crate::objects::ObjectType::Civil(a)) => a.clone(),
             _ => panic!("not a civil object"),
         }
     }
@@ -1170,7 +1170,7 @@ mod tests {
         b
     }
 
-    fn grading_bits(data: &crate::classes::arch::ArchEntityData) -> String {
+    fn grading_bits(data: &crate::classes::ToolsetEntity) -> String {
         let raw = data.raw_dwg_data.as_deref().unwrap();
         let blob: String = raw.iter().map(|x| format!("{x:08b}")).collect();
         let head = expected_fresh_bits([0.0; 3], 0, [0, 0, 0]);
@@ -1198,7 +1198,7 @@ mod tests {
         // three references are soft pointers, no terminator — the
         // capture's stream.
         let record = match doc.objects.get(&made) {
-            Some(crate::objects::ObjectType::Arch(a)) => a.clone(),
+            Some(crate::objects::ObjectType::Civil(a)) => a.clone(),
             _ => panic!("not a civil object"),
         };
         assert_eq!(record.cpp_class_name, "AeccDbGradingGroup");
@@ -1218,7 +1218,7 @@ mod tests {
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
         std::fs::remove_file(&path).unwrap();
         let record = match back.objects.get(&made) {
-            Some(crate::objects::ObjectType::Arch(a)) => a.clone(),
+            Some(crate::objects::ObjectType::Civil(a)) => a.clone(),
             _ => panic!("not a civil object"),
         };
         let (data, start, end) = record.main_stream().unwrap();
@@ -1237,7 +1237,7 @@ mod tests {
         let mut found = 0;
         for e in back.entities() {
             if let crate::entities::EntityType::Extended(x) = e {
-                if let crate::entities::ExtendedEntityData::Arch(a) = &x.data {
+                if let crate::entities::ExtendedEntityData::Civil(a) = &x.data {
                     if a.dxf_name == "AECC_GRADING" {
                         found += 1;
                         let bits = grading_bits(a);
@@ -1323,9 +1323,9 @@ mod tests {
         assert!((now - ms) < 3_600_000, "carrier {ms} is not the time of writing (~{now})");
     }
 
-    fn criteria_records(doc: &CadDocument) -> Vec<crate::classes::arch::ArchObject> {
+    fn criteria_records(doc: &CadDocument) -> Vec<crate::classes::ToolsetObject> {
         let mut records: Vec<_> = doc.objects.iter().filter_map(|(_, o)| match o {
-            crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_GRADING_CRITERIA_SET" => Some(a.clone()),
+            crate::objects::ObjectType::Civil(a) if a.dxf_name == "AECC_GRADING_CRITERIA_SET" => Some(a.clone()),
             _ => None,
         }).collect();
         records.sort_by_key(|a| a.handle);

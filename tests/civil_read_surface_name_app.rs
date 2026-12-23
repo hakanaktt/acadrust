@@ -6,6 +6,7 @@
 //! The application's text stream runs: two empty strings, the created-by
 //! name, the definitions' names, the surface's name, its description.
 //! This crate's records keep the name right after the definitions' texts.
+#![cfg(feature = "civil")]
 
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::DwgReader;
@@ -24,7 +25,7 @@ fn surface_names(doc: &acadrust::CadDocument) -> Vec<Option<String>> {
     let mut out = Vec::new();
     for e in doc.entities() {
         if let EntityType::Extended(x) = e {
-            if let ExtendedEntityData::Arch(a) = &x.data {
+            if let ExtendedEntityData::Civil(a) = &x.data {
                 if a.dxf_name == "AECC_TIN_SURFACE" {
                     out.push(a.surface_name());
                 }

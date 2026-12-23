@@ -22,8 +22,9 @@
 //!   class-739 record of the survey drawings reads as a figure cache.
 
 #![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
+#![cfg(feature = "civil")]
 
-use acadrust::classes::arch::ArchObject;
+use acadrust::classes::ToolsetObject;
 use acadrust::classes::civil::SvFigureCurveCache;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::types::{DxfVersion, Handle, Vector3};
@@ -46,13 +47,13 @@ const CURVE_RECORD_HEX: &str = "7cc08994ea2f812a481d2032030020001008220680800e01
 const STRAIGHT_RECORD_HEX: &str = "7cc08789ea2f812a481d203203002000100822068080059a21fff5f6a80006373dd7fab5aa011c5b8892a1badc8090200051b9922f72d500008c48459047b540303b3bf0cf7f9b901206006a6ae348e3daa0001c4a81410a76a803e404113e5f6b72029024064043008010040e40432000f0140501404620f6f122a66b5bf901008003c05034050103ab96839499ad6fe4090240aaa902405014050640501912405014050140501405014050140501aaa8080300843c5080843c4c80a4105aa41064a4106ca4106ea41070a41068a41074a4106aa41042a4105ea41076a41062a41078a41060a4105ca41072a41066a4107b";
 const STRAIGHT_HANDLE: u64 = 0x1E27;
 
-fn satellite(hex: &str, handle: u64, handle_bits: i64) -> ArchObject {
+fn satellite(hex: &str, handle: u64, handle_bits: i64) -> ToolsetObject {
     let raw: Vec<u8> = (0..hex.len())
         .step_by(2)
         .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
         .collect();
     assert_eq!(hex.len() / 2, raw.len());
-    let mut o = ArchObject::new("AECC_FEATURE_STYLE", Handle::new(handle), Handle::new(SATELLITE_OWNER));
+    let mut o = ToolsetObject::new("AECC_FEATURE_STYLE", Handle::new(handle), Handle::new(SATELLITE_OWNER));
     o.raw_dwg_data = Some(raw);
     o.raw_dwg_handle_bits = handle_bits;
     o.raw_dwg_version = Some(DxfVersion::AC1032);
@@ -221,7 +222,7 @@ fn corpus_class739_census() {
         let mut figures: Vec<(u64, Vec<Vector3>)> = Vec::new();
         for e in doc.entities() {
             let EntityType::Extended(x) = e else { continue };
-            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let ExtendedEntityData::Civil(a) = &x.data else { continue };
             if a.dxf_name.eq_ignore_ascii_case("AECC_SVFIGURE") {
                 if let Some(g) = a.survey_figure_geometry() {
                     figures.push((x.common.handle.value(), g.vertices));
@@ -232,7 +233,7 @@ fn corpus_class739_census() {
         let (mut class739, mut got_decoded_linked) = (0usize, 0usize);
         #[expect(clippy::iter_over_hash_type, reason = "each entry is checked on its own")]
         for o in doc.objects.values() {
-            let acadrust::objects::ObjectType::Arch(a) = o else { continue };
+            let acadrust::objects::ObjectType::Civil(a) = o else { continue };
             if !a.dxf_name.eq_ignore_ascii_case("AECC_FEATURE_STYLE") {
                 continue;
             }

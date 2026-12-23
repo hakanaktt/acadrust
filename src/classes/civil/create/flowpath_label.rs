@@ -244,7 +244,7 @@ pub fn add_flow_path_label(
 fn arch_of(doc: &CadDocument, handle: Handle) -> Option<String> {
     match doc.get_entity(handle) {
         Some(crate::entities::EntityType::Extended(e)) => match &e.data {
-            crate::entities::ExtendedEntityData::Arch(a) => Some(a.dxf_name.clone()),
+            crate::entities::ExtendedEntityData::Civil(a) => Some(a.dxf_name.clone()),
             _ => None,
         },
         _ => None,
@@ -266,7 +266,7 @@ fn reencodes(data: &[u8], record: &LabelGroupRecord, start: usize, end: usize) -
 /// The class has no typed reader of its own — its keyed node form is
 /// the record's own ([`NewFlowPathLabel`]'s module docs) — so the
 /// lossless record reader `labels::record_full`, reached through
-/// `ArchEntityData::label_group_record_at`, is the reader that
+/// `ToolsetEntity::label_group_record_at`, is the reader that
 /// qualifies it.
 struct QualifiedLabel {
     common: EntityCommon,
@@ -284,7 +284,7 @@ fn qualify(doc: &CadDocument, label: Handle) -> Result<QualifiedLabel, DxfError>
     let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(label) else {
         return Err(invalid("the flow path label was not found"));
     };
-    let crate::entities::ExtendedEntityData::Arch(a) = &x.data else {
+    let crate::entities::ExtendedEntityData::Civil(a) = &x.data else {
         return Err(invalid("the record is not a flow path label"));
     };
     if a.dxf_name != DXF {
@@ -456,7 +456,7 @@ pub fn remove_flow_path_label(doc: &mut CadDocument, label: Handle) -> Result<()
         let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(label) else {
             return Err(invalid("the flow path label was not found"));
         };
-        let crate::entities::ExtendedEntityData::Arch(a) = &x.data else {
+        let crate::entities::ExtendedEntityData::Civil(a) = &x.data else {
             return Err(invalid("the record is not a flow path label"));
         };
         if a.dxf_name != DXF {
@@ -509,10 +509,10 @@ mod tests {
     }
 
     /// The arch entity at `handle`.
-    fn arch(doc: &CadDocument, h: Handle) -> crate::classes::arch::ArchEntityData {
+    fn arch(doc: &CadDocument, h: Handle) -> crate::classes::ToolsetEntity {
         match doc.get_entity(h) {
             Some(EntityType::Extended(e)) => match &e.data {
-                ExtendedEntityData::Arch(a) => a.clone(),
+                ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
@@ -600,7 +600,7 @@ mod tests {
             .entities()
             .find_map(|e| match e {
                 EntityType::Extended(x) => match &x.data {
-                    ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_FLOWPATH_LABEL" => {
+                    ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_FLOWPATH_LABEL" => {
                         let (_, start, end) = a.label_group_record_at()?;
                         let raw = a.raw_dwg_data.as_deref()?;
                         let bits: Vec<bool> =

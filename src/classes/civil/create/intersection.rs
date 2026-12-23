@@ -8,7 +8,7 @@ use super::profile::VerticalCurve;
 use super::sample_lines::arch;
 use super::site::default_style_of;
 use super::support::*;
-use crate::classes::arch::ArchEntityData;
+use crate::classes::ToolsetEntity;
 use crate::classes::civil::AlignmentPiece;
 use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
@@ -946,7 +946,7 @@ pub(super) fn qualify_civil_removal(doc: &CadDocument, handle: Handle, dxf: &str
     let Some(EntityType::Extended(x)) = doc.get_entity(handle) else {
         return Err(invalid(&format!("{what} was not found")));
     };
-    let ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Civil(a) = &x.data else {
         return Err(invalid(&format!("the record is not a {what}")));
     };
     if a.dxf_name != dxf {
@@ -987,7 +987,7 @@ fn association_cascade(doc: &CadDocument, erased: u64) -> Result<Vec<u64>, DxfEr
         .objects
         .iter()
         .filter_map(|(h, o)| match o {
-            ObjectType::Arch(a) => Some(AssocObject {
+            ObjectType::Civil(a) => Some(AssocObject {
                 handle: h.value(),
                 owner: a.owner.value(),
                 refs: a.typed_handles().iter().map(|(r, _)| *r).collect(),
@@ -1114,7 +1114,7 @@ pub fn remove_intersection(doc: &mut CadDocument, intersection: Handle) -> Resul
     let mut labels: Vec<Handle> = Vec::new();
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let ExtendedEntityData::Civil(a) = &x.data else { continue };
         if a.dxf_name != "AECC_INTERSECTION_LOCATION_LABEL" {
             continue;
         }
@@ -1130,10 +1130,10 @@ pub fn remove_intersection(doc: &mut CadDocument, intersection: Handle) -> Resul
     // fallen set (no capture pins a record that names a fallen label;
     // the repair follows the erased-set rule the captures pin).
     let fallen: BTreeSet<u64> = deleted.iter().copied().chain(labels.iter().map(|h| h.value())).collect();
-    let mut survivors: Vec<(Handle, EntityCommon, ArchEntityData)> = Vec::new();
+    let mut survivors: Vec<(Handle, EntityCommon, ToolsetEntity)> = Vec::new();
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let ExtendedEntityData::Civil(a) = &x.data else { continue };
         let handle = x.common.handle;
         if handle.value() == erased || labels.contains(&handle) {
             continue;
@@ -1149,7 +1149,7 @@ pub fn remove_intersection(doc: &mut CadDocument, intersection: Handle) -> Resul
     // (the reference stream and its handle entry, the reactors and
     // theirs — the crate's re-encode path), and every record qualifies
     // before anything is removed or written.
-    let mut repairs: Vec<(Handle, EntityCommon, ArchEntityData, Vec<u8>, i64)> = Vec::new();
+    let mut repairs: Vec<(Handle, EntityCommon, ToolsetEntity, Vec<u8>, i64)> = Vec::new();
     for (handle, mut common, data) in survivors {
         let mut writer = DwgObjectWriter::new(doc)?;
         let (raw0, _) = writer.encode_architecture_entity_with_references(&common, &data, |_| {})?;
@@ -1179,7 +1179,7 @@ pub fn remove_intersection(doc: &mut CadDocument, intersection: Handle) -> Resul
         let Some(EntityType::Extended(x)) = doc.get_entity_mut(handle) else {
             continue;
         };
-        let ExtendedEntityData::Arch(a) = &mut x.data else {
+        let ExtendedEntityData::Civil(a) = &mut x.data else {
             continue;
         };
         data.raw_dwg_data = Some(raw);
@@ -1356,7 +1356,7 @@ mod tests {
         });
         assert_eq!(reactors(i).iter().map(order).collect::<Vec<_>>(), vec![Some(INTERSECTION_ORDER), Some(LOCKING_ORDER)]);
         assert_eq!(reactors(a).len(), 4);
-        let labels = back.entities().filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Arch(l) if l.dxf_name == "AECC_INTERSECTION_LOCATION_LABEL"))).count();
+        let labels = back.entities().filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Civil(l) if l.dxf_name == "AECC_INTERSECTION_LOCATION_LABEL"))).count();
         assert_eq!(labels, 1);
     }
 
@@ -1462,7 +1462,7 @@ mod tests {
             .entities()
             .filter_map(|e| match e {
                 EntityType::Extended(x) => match &x.data {
-                    ExtendedEntityData::Arch(p) if p.parcel_site() == Some(s.value()) => p.parcel_face().map(|f| f.0).zip(p.parcel_label()),
+                    ExtendedEntityData::Civil(p) if p.parcel_site() == Some(s.value()) => p.parcel_face().map(|f| f.0).zip(p.parcel_label()),
                     _ => None,
                 },
                 _ => None,
@@ -1532,7 +1532,7 @@ mod tests {
             doc.entities()
                 .filter_map(|e| match e {
                     EntityType::Extended(x) => match &x.data {
-                        ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_INTERSECTION_LOCATION_LABEL" => {
+                        ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_INTERSECTION_LOCATION_LABEL" => {
                             Some(x.common.handle.value())
                         }
                         _ => None,
@@ -1568,7 +1568,7 @@ mod tests {
         // erased one.
         let names = match back.get_entity(Handle::new(kept)) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.typed_handles().iter().any(|(r, _)| *r == j.value()),
+                ExtendedEntityData::Civil(a) => a.typed_handles().iter().any(|(r, _)| *r == j.value()),
                 _ => false,
             },
             _ => false,
@@ -1577,7 +1577,7 @@ mod tests {
         // One intersection left in the drawing.
         assert_eq!(
             back.entities()
-                .filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_INTERSECTION")))
+                .filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_INTERSECTION")))
                 .count(),
             1
         );

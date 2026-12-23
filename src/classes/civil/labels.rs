@@ -2424,7 +2424,7 @@ const STATION_CAPTURES: &[StationCapture] = &[
                 .entities()
                 .find_map(|e| match e {
                     crate::entities::EntityType::Extended(x) => match &x.data {
-                        crate::entities::ExtendedEntityData::Arch(a) => (a.dxf_name == cap.dxf).then(|| a.clone()),
+                        crate::entities::ExtendedEntityData::Civil(a) => (a.dxf_name == cap.dxf).then(|| a.clone()),
                         _ => None,
                     },
                     _ => None,
@@ -2625,7 +2625,7 @@ const STATION_CAPTURES: &[StationCapture] = &[
             let Ok(doc) = reader.read() else { continue };
             for e in doc.entities() {
                 let EntityType::Extended(x) = e else { continue };
-                let ExtendedEntityData::Arch(a) = &x.data else { continue };
+                let ExtendedEntityData::Civil(a) = &x.data else { continue };
                 let Some(slot) = FORMS.iter().position(|(name, _, _)| a.dxf_name == *name) else { continue };
                 let (_, key, allowed_doubles) = FORMS[slot];
                 let record = match slot {

@@ -70,12 +70,12 @@ fn qualify(record: &LabelGroupRecord) -> Result<(), DxfError> {
 /// label collector styles are objects).
 fn record_dxf(doc: &CadDocument, handle: Handle) -> Option<String> {
     if let Some(crate::entities::EntityType::Extended(e)) = doc.get_entity(handle) {
-        if let crate::entities::ExtendedEntityData::Arch(a) = &e.data {
+        if let crate::entities::ExtendedEntityData::Civil(a) = &e.data {
             return Some(a.dxf_name.clone());
         }
     }
     match doc.objects.get(&handle) {
-        Some(crate::objects::ObjectType::Arch(a)) => Some(a.dxf_name.clone()),
+        Some(crate::objects::ObjectType::Civil(a)) => Some(a.dxf_name.clone()),
         _ => None,
     }
 }
@@ -207,10 +207,10 @@ mod tests {
         back
     }
 
-    fn entity(doc: &CadDocument, h: Handle) -> crate::classes::arch::ArchEntityData {
+    fn entity(doc: &CadDocument, h: Handle) -> crate::classes::ToolsetEntity {
         match doc.get_entity(h) {
             Some(crate::entities::EntityType::Extended(e)) => match &e.data {
-                crate::entities::ExtendedEntityData::Arch(a) => a.clone(),
+                crate::entities::ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
@@ -238,7 +238,7 @@ mod tests {
         let mut sources = Vec::new();
         for e in doc.entities() {
             let crate::entities::EntityType::Extended(x) = e else { continue };
-            let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let crate::entities::ExtendedEntityData::Civil(a) = &x.data else { continue };
             if matches!(a.dxf_name.as_str(), "AECC_VIEWFRAME_LABEL_GROUP" | "AECC_MATCHLINE_LABEL_GROUP") {
                 sources.push((x.common.handle, a.dxf_name.clone(), a.clone()));
             }
@@ -284,7 +284,7 @@ mod tests {
             .entities()
             .filter_map(|e| match e {
                 crate::entities::EntityType::Extended(x) => match &x.data {
-                    crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_VALIGNMENT_LINE_LABEL_GROUP" => Some(a.clone()),
+                    crate::entities::ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_VALIGNMENT_LINE_LABEL_GROUP" => Some(a.clone()),
                     _ => None,
                 },
                 _ => None,
@@ -367,7 +367,7 @@ mod tests {
             .entities()
             .filter_map(|e| match e {
                 crate::entities::EntityType::Extended(x) => match &x.data {
-                    crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PIPENETWORKBAND_LABELGROUP" => Some(a.clone()),
+                    crate::entities::ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_PIPENETWORKBAND_LABELGROUP" => Some(a.clone()),
                     _ => None,
                 },
                 _ => None,
@@ -388,7 +388,7 @@ mod tests {
             .entities()
             .filter_map(|e| match e {
                 crate::entities::EntityType::Extended(x) => match &x.data {
-                    crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_NETWORK" => Some(x.common.handle),
+                    crate::entities::ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_NETWORK" => Some(x.common.handle),
                     _ => None,
                 },
                 _ => None,

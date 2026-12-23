@@ -34,7 +34,7 @@ fn segment_length(a: Vector2, b: Vector2, bulge: f64) -> f64 {
 /// A lot line's container, site and edge id.
 fn lot_line_site(doc: &CadDocument, segment: Handle) -> Option<(Handle, Handle, i32)> {
     let Some(EntityType::Extended(x)) = doc.get_entity(segment) else { return None };
-    let ExtendedEntityData::Arch(a) = &x.data else { return None };
+    let ExtendedEntityData::Civil(a) = &x.data else { return None };
     (a.dxf_name == "AECC_PARCEL_SEGMENT").then_some(())?;
     let edge = a.parcel_segment_edge()?;
     let container = Handle::new(a.typed_handles().get(1)?.0);
@@ -92,7 +92,7 @@ struct SiteParcel {
 
 fn site_parcel(doc: &CadDocument, h: u64) -> Option<SiteParcel> {
     let Some(EntityType::Extended(x)) = doc.get_entity(Handle::new(h)) else { return None };
-    let ExtendedEntityData::Arch(a) = &x.data else { return None };
+    let ExtendedEntityData::Civil(a) = &x.data else { return None };
     let (number, parts) = a.parcel_entries()?;
     let refs = a.typed_handles();
     Some(SiteParcel { handle: h, number, style: refs.get(3).map_or(0, |r| r.0), label_style: refs.get(4).map_or(0, |r| r.0), parts, common: x.common.clone() })
@@ -207,7 +207,7 @@ pub fn remove_lot_line_piece(doc: &mut CadDocument, segment: Handle, piece: usiz
 pub fn union_parcels(doc: &mut CadDocument, destination: Handle, joined: &[Handle]) -> Result<(), DxfError> {
     let site = match doc.get_entity(destination) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.parcel_site(),
+            ExtendedEntityData::Civil(a) => a.parcel_site(),
             _ => None,
         },
         _ => None,
@@ -256,7 +256,7 @@ pub fn dissolve_parcel_union(doc: &mut CadDocument, parcel: Handle, layer: Optio
     }
     let site = match doc.get_entity(parcel) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.parcel_site().map(Handle::new),
+            ExtendedEntityData::Civil(a) => a.parcel_site().map(Handle::new),
             _ => None,
         },
         _ => None,
@@ -293,10 +293,10 @@ pub fn parcel_at(doc: &CadDocument, p: Vector2) -> Option<Handle> {
     let mut best: Option<(f64, Handle)> = None;
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let ExtendedEntityData::Civil(a) = &x.data else { continue };
         let (Some(site), Some((_, parts))) = (a.parcel_site(), a.parcel_entries()) else { continue };
         let Some(EntityType::Extended(s)) = doc.get_entity(Handle::new(site)) else { continue };
-        let ExtendedEntityData::Arch(sa) = &s.data else { continue };
+        let ExtendedEntityData::Civil(sa) = &s.data else { continue };
         let Some(t) = sa.typed_handles().get(5).and_then(|r| object(doc, Handle::new(r.0))).and_then(|o| o.topology()) else { continue };
         for f in parts.iter().flat_map(|e| &e.faces) {
             let rings = t.face_polylines(*f);

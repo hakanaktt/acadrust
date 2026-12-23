@@ -4082,7 +4082,8 @@ impl<'a> SectionReader<'a> {
                         self.skip_entity()?;
                     }
                     _ => {
-                        block_entities.push(self.read_custom_entity(&pair.value_string)?);
+                        let class = dxf_toolset_class(&document.classes, &pair.value_string);
+                        block_entities.push(self.read_custom_entity(&pair.value_string, class)?);
                     }
                 }
             }
@@ -4405,7 +4406,8 @@ impl<'a> SectionReader<'a> {
                             self.skip_entity()?;
                         }
                         _ => {
-                            if !crate::classes::arch::is_architecture_name(&entity_type) {
+                            let class = dxf_toolset_class(&document.classes, &entity_type);
+                            if class.is_none() {
                                 document.notifications.notify(
                                     crate::notification::NotificationType::NotImplemented,
                                     format!(
@@ -4414,7 +4416,7 @@ impl<'a> SectionReader<'a> {
                                     ),
                                 );
                             }
-                            document.push_entity(self.read_custom_entity(&entity_type)?);
+                            document.push_entity(self.read_custom_entity(&entity_type, class)?);
                         }
                     }
                     Ok(())
@@ -7313,7 +7315,8 @@ impl<'a> SectionReader<'a> {
                         }
                         _ => {
                             let type_name = pair.value_string.clone();
-                            if !crate::classes::arch::is_architecture_name(&type_name) {
+                            let class = dxf_toolset_class(&document.classes, &type_name);
+                            if class.is_none() {
                                 document.notifications.notify(
                                     crate::notification::NotificationType::NotImplemented,
                                     format!("Object not supported, read as Unknown: {type_name}"),
@@ -7325,21 +7328,26 @@ impl<'a> SectionReader<'a> {
                             } else {
                                 Some(raw_codes)
                             };
-                            let object = if crate::classes::arch::is_architecture_name(&type_name) {
+                            let unknown = |type_name, raw_dxf_codes| ObjectType::Unknown {
+                                type_name,
+                                handle,
+                                owner,
+                                raw_dxf_codes,
+                                raw_dwg_data: None,
+                                raw_dwg_handle_bits: 0,
+                                raw_dwg_version: None,
+                            };
+                            let object = if let Some((toolset, cpp)) = class {
                                 let mut arch =
-                                    crate::classes::arch::ArchObject::new(type_name, handle, owner);
-                                arch.raw_dxf_codes = raw_dxf_codes;
-                                ObjectType::Arch(arch)
-                            } else {
-                                ObjectType::Unknown {
-                                    type_name,
-                                    handle,
-                                    owner,
-                                    raw_dxf_codes,
-                                    raw_dwg_data: None,
-                                    raw_dwg_handle_bits: 0,
-                                    raw_dwg_version: None,
+                                    crate::classes::ToolsetObject::new(type_name, handle, owner);
+                                if !cpp.is_empty() {
+                                    arch.cpp_class_name = cpp;
                                 }
+                                arch.raw_dxf_codes = raw_dxf_codes;
+                                ObjectType::from_toolset(toolset, arch)
+                                    .unwrap_or_else(|arch| unknown(arch.dxf_name, arch.raw_dxf_codes))
+                            } else {
+                                unknown(type_name, raw_dxf_codes)
                             };
                             document.objects.insert(handle, object);
                         }
@@ -12060,27 +12068,39 @@ impl<'a> SectionReader<'a> {
 
     /// Read an entity that is not one of the built-in DXF types.
     ///
-    /// Arch classes become editable [`ExtendedEntityData::Arch`]
-    /// records. Everything else stays an [`UnknownEntity`].
-    fn read_custom_entity(&mut self, dxf_name: &str) -> Result<EntityType> {
-        let entity = self.read_unknown_entity(dxf_name)?;
-        if !crate::classes::arch::is_architecture_name(dxf_name) {
+    /// Classes of a toolset this build reads (`class`, from
+    /// [`dxf_toolset_class`]) become that toolset's [`ExtendedEntityData`]
+    /// variant. Everything else stays an [`UnknownEntity`].
+    fn read_custom_entity(
+        &mut self,
+        dxf_name: &str,
+        class: Option<(crate::classes::Toolset, String)>,
+    ) -> Result<EntityType> {
+        let mut entity = self.read_unknown_entity(dxf_name)?;
+        let Some((toolset, cpp)) = class else {
             return Ok(EntityType::Unknown(entity));
-        }
-        let mut data = crate::classes::arch::ArchEntityData::from_parts(
+        };
+        let mut data = crate::classes::ToolsetEntity::from_parts(
             entity.dxf_name.clone(),
-            String::new(),
+            cpp,
             entity.common.graphic_data.as_deref(),
         );
-        data.raw_dxf_codes = entity.raw_dxf_codes;
+        data.raw_dxf_codes = entity.raw_dxf_codes.take();
         data.dwg_type_code = entity.dwg_type_code;
         data.dwg_handle_bits = entity.dwg_handle_bits;
-        data.raw_dwg_data = entity.raw_dwg_data;
+        data.raw_dwg_data = entity.raw_dwg_data.take();
         data.dwg_source_version = entity.dwg_source_version;
-        Ok(EntityType::Extended(Box::new(ExtendedEntity {
-            common: entity.common,
-            data: ExtendedEntityData::Arch(data),
-        })))
+        Ok(match ExtendedEntityData::from_toolset(toolset, data) {
+            Ok(data) => EntityType::Extended(Box::new(ExtendedEntity {
+                common: entity.common,
+                data,
+            })),
+            Err(data) => {
+                entity.raw_dxf_codes = data.raw_dxf_codes;
+                entity.raw_dwg_data = data.raw_dwg_data;
+                EntityType::Unknown(entity)
+            }
+        })
     }
 
     /// Read an unknown entity, capturing common data and preserving
@@ -23701,4 +23721,20 @@ mod tests {
             ]
         );
     }
+}
+
+/// The toolset and C++ class of a custom DXF class, when this build reads
+/// that toolset. The CLASSES entry decides; a class the section does not list
+/// goes by its DXF name.
+fn dxf_toolset_class(
+    classes: &crate::classes::DxfClassCollection,
+    dxf_name: &str,
+) -> Option<(crate::classes::Toolset, String)> {
+    let (cpp, app) = classes
+        .get_by_name(dxf_name)
+        .map(|class| (class.cpp_class_name.as_str(), class.application_name.as_str()))
+        .unwrap_or(("", ""));
+    crate::classes::toolset_of(dxf_name, cpp, app)
+        .filter(|toolset| toolset.enabled())
+        .map(|toolset| (toolset, cpp.to_string()))
 }

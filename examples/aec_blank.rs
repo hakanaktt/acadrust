@@ -111,7 +111,7 @@ fn main() {
             let ExtendedEntityData::Arch(data) = &entity.data else {
                 return None;
             };
-            (data.kind == acadrust::classes::arch::ArchKind::Wall).then_some(entity.common.handle)
+            (data.arch_kind() == acadrust::classes::arch::ArchKind::Wall).then_some(entity.common.handle)
         });
         if let Some(wall) = wall {
             println!(
@@ -129,7 +129,7 @@ fn main() {
             println!(
                 "  {} {:?} preview {} profile {:?}",
                 data.dxf_name,
-                data.kind,
+                data.arch_kind(),
                 data.preview.len(),
                 data.profiles.first().map(|profile| profile.len())
             );

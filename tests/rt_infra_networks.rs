@@ -12,8 +12,9 @@
 //! - a rotated structure's cached plan outline is not decoded and the
 //!   writer keeps the unrotated outline (§3m), so only the insertion
 //!   point and the rotation itself are asserted for a turned structure.
+#![cfg(feature = "civil")]
 
-use acadrust::classes::arch::ArchEntityData;
+use acadrust::classes::ToolsetEntity;
 use acadrust::classes::civil::{
     add_pipe, add_pipe_network, add_pipe_of_family, add_pressure_appurtenance,
     add_pressure_arc_pipe, add_pressure_cross, add_pressure_fitting, add_pressure_network,
@@ -50,32 +51,32 @@ fn roundtrip(doc: &CadDocument, tag: &str) -> CadDocument {
 }
 
 /// Every Arch entity of one DXF class name, with its handle.
-fn entities_of(doc: &CadDocument, dxf_name: &str) -> Vec<(Handle, ArchEntityData)> {
+fn entities_of(doc: &CadDocument, dxf_name: &str) -> Vec<(Handle, ToolsetEntity)> {
     doc.entities()
         .filter_map(|e| {
             let EntityType::Extended(e) = e else { return None };
-            let ExtendedEntityData::Arch(data) = &e.data else { return None };
+            let ExtendedEntityData::Civil(data) = &e.data else { return None };
             (data.dxf_name == dxf_name).then(|| (e.common.handle, data.clone()))
         })
         .collect()
 }
 
 /// The Arch entity data of the entity at `handle`.
-fn entity(doc: &CadDocument, handle: Handle) -> ArchEntityData {
+fn entity(doc: &CadDocument, handle: Handle) -> ToolsetEntity {
     let EntityType::Extended(e) = doc
         .get_entity(handle)
         .unwrap_or_else(|| panic!("entity {:#x} missing", handle.value()))
     else {
         panic!("handle {:#x} is not an extended entity", handle.value());
     };
-    let ExtendedEntityData::Arch(data) = &e.data else {
+    let ExtendedEntityData::Civil(data) = &e.data else {
         panic!("handle {:#x} is not an Arch entity", handle.value());
     };
     data.clone()
 }
 
 /// Reference handle values of an entity's class body, in stream order.
-fn refs(data: &ArchEntityData) -> Vec<u64> {
+fn refs(data: &ToolsetEntity) -> Vec<u64> {
     data.typed_handles().iter().map(|r| r.0).collect()
 }
 
@@ -363,7 +364,7 @@ fn structure_of_a_catalog_size_carries_its_fields() {
     let st = entity(&back, s);
     assert_eq!(st.structure_position(), Some(v(5.0, 6.0, 0.0)));
     let definition = Handle::new(refs(&st)[4]);
-    let Some(ObjectType::Arch(def)) = back.objects.get(&definition) else { panic!("part definition missing") };
+    let Some(ObjectType::Civil(def)) = back.objects.get(&definition) else { panic!("part definition missing") };
     let value = |code: &str| def.network_part_fields().iter().find(|f| f.code == code).map(|f| f.value);
     assert_eq!(value("SID"), Some(72.0));
     assert_eq!(value("SRS"), Some(96.0));

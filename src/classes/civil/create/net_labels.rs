@@ -56,7 +56,7 @@ use crate::CadDocument;
 fn arch_of(doc: &CadDocument, handle: Handle) -> Option<String> {
     match doc.get_entity(handle) {
         Some(crate::entities::EntityType::Extended(e)) => match &e.data {
-            crate::entities::ExtendedEntityData::Arch(a) => Some(a.dxf_name.clone()),
+            crate::entities::ExtendedEntityData::Civil(a) => Some(a.dxf_name.clone()),
             _ => None,
         },
         _ => None,
@@ -496,7 +496,7 @@ mod tests {
     }
 
     /// The record's class body bit range of an arch entity.
-    fn main_stream(a: &crate::classes::arch::ArchEntityData) -> (&[u8], usize, usize) {
+    fn main_stream(a: &crate::classes::ToolsetEntity) -> (&[u8], usize, usize) {
         let reader = crate::classes::arch::decode::open_entity(a).unwrap();
         let start = reader.position_in_bits().try_into().unwrap();
         let len: usize = reader.main_remaining_bits().try_into().unwrap();
@@ -521,7 +521,7 @@ mod tests {
             let doc = DwgReader::from_file(&path).unwrap().read().unwrap();
             for e in doc.entities() {
                 let crate::entities::EntityType::Extended(x) = e else { continue };
-                let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { continue };
+                let crate::entities::ExtendedEntityData::Civil(a) = &x.data else { continue };
                 let Some(kind) = NetworkLabelKind::of_dxf_name(&a.dxf_name) else { continue };
                 let label = a.network_part_label().unwrap_or_else(|| panic!("{file} {} decodes", a.dxf_name));
                 let (raw, start, end) = main_stream(a);
@@ -574,7 +574,7 @@ mod tests {
         let mut written = Vec::new();
         for e in back.entities() {
             let crate::entities::EntityType::Extended(x) = e else { continue };
-            let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let crate::entities::ExtendedEntityData::Civil(a) = &x.data else { continue };
             if NetworkLabelKind::of_dxf_name(&a.dxf_name).is_some() {
                 let (raw, start, end) = main_stream(a);
                 written.push((raw.to_vec(), start, end));
@@ -601,7 +601,7 @@ mod tests {
         let mut read_back: Vec<NetworkPartLabel> = Vec::new();
         for e in back.entities() {
             let crate::entities::EntityType::Extended(x) = e else { continue };
-            let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let crate::entities::ExtendedEntityData::Civil(a) = &x.data else { continue };
             if NetworkLabelKind::of_dxf_name(&a.dxf_name).is_some() {
                 read_back.push(a.network_part_label().expect("every written label reads back"));
             }

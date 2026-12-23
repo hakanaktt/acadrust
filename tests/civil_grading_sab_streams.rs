@@ -11,7 +11,7 @@
 //! `asmheader`, one `body`/`lump`/`shell` chain over a closed
 //! tetrahedron of a few made-up points, the `End-of-ASM-data` marker),
 //! written by the crate's own SAB writer and wrapped in a hand-built
-//! container frame, so [`ArchObject::element_solids`] is exercised on
+//! container frame, so [`ToolsetObject::element_solids`] is exercised on
 //! bytes we wrote — no part of it is extracted from any drawing.
 //!
 //! The full corpus sweep (all six graded tutorial sites, 22 solution
@@ -19,8 +19,9 @@
 //! drawings; both run only when `ACADRUST_CIVIL_TUTORIALS_DIR` names the
 //! Civil Tutorials Drawings folder (D013). No drawing content is
 //! embedded here.
+#![cfg(feature = "civil")]
 
-use acadrust::classes::arch::ArchObject;
+use acadrust::classes::ToolsetObject;
 use acadrust::entities::acis::{
     SabReader, SabWriter, SatDocument, SatPointer, SatRecord, SatToken, SatVersion, Sense,
     Sidedness,
@@ -262,7 +263,7 @@ enum Element {
 /// head, an empty elevation-point table, the one element (a face with
 /// its stream, or a group), the face's gated sub-graph (empty), and the
 /// element's tail. Returns the raw record and its handle bits, ready
-/// for an [`ArchObject`].
+/// for an [`ToolsetObject`].
 fn container_record(element: &Element) -> (Vec<u8>, i64) {
     let version = DxfVersion::AC1032;
     let mut writer =
@@ -347,16 +348,16 @@ fn container_record(element: &Element) -> (Vec<u8>, i64) {
 
 /// The hand-built container: an `AECC_FEATURE_STYLE` object whose raw
 /// record wraps the fixture stream.
-fn container(element: &Element) -> ArchObject {
+fn container(element: &Element) -> ToolsetObject {
     let (raw, handle_bits) = container_record(element);
-    let mut object = ArchObject::new("AECC_FEATURE_STYLE", Handle::new(0x1000), Handle::new(0x1F));
+    let mut object = ToolsetObject::new("AECC_FEATURE_STYLE", Handle::new(0x1000), Handle::new(0x1F));
     object.raw_dwg_data = Some(raw);
     object.raw_dwg_handle_bits = handle_bits;
     object.raw_dwg_version = Some(DxfVersion::AC1032);
     object
 }
 
-fn face_container() -> ArchObject {
+fn face_container() -> ToolsetObject {
     container(&Element::Face(fixture_sab()))
 }
 
@@ -577,7 +578,7 @@ fn an_element_without_a_stream_contributes_nothing() {
 fn the_class_gate_refuses() {
     // The same raw record under another DXF name is not a graded site.
     let (raw, handle_bits) = container_record(&Element::Face(fixture_sab()));
-    let mut other = ArchObject::new("AECC_SITE", Handle::new(0x1000), Handle::new(0x1F));
+    let mut other = ToolsetObject::new("AECC_SITE", Handle::new(0x1000), Handle::new(0x1F));
     other.raw_dwg_data = Some(raw);
     other.raw_dwg_handle_bits = handle_bits;
     other.raw_dwg_version = Some(DxfVersion::AC1032);
@@ -620,7 +621,7 @@ fn the_graded_sites_hold_their_solution_solids() {
             .objects
             .get(&Handle::new(*handle))
             .map(|o| match o {
-                ObjectType::Arch(a) => a.element_solids()
+                ObjectType::Civil(a) => a.element_solids()
                     .unwrap_or_else(|| panic!("{name} 0x{handle:X}: the elements refuse")),
                 _ => panic!("{name} 0x{handle:X}: not an arch record"),
             })
@@ -694,7 +695,7 @@ fn the_stream_points_are_the_drawing_s_world_coordinates() {
         let (min, max) = ((min.x, min.y, min.z), (max.x, max.y, max.z));
         println!("{name}: extents {min:?} .. {max:?}");
         let solids = match doc.objects.get(&Handle::new(*handle)) {
-            Some(ObjectType::Arch(a)) => a
+            Some(ObjectType::Civil(a)) => a
                 .element_solids()
                 .unwrap_or_else(|| panic!("{name} 0x{handle:X}: the elements refuse")),
             _ => panic!("{name}: no arch record at 0x{handle:X}"),

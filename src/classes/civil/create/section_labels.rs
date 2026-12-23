@@ -512,7 +512,7 @@ fn write_group(
 fn arch_of(doc: &CadDocument, handle: Handle) -> Option<String> {
     match doc.get_entity(handle) {
         Some(crate::entities::EntityType::Extended(e)) => match &e.data {
-            crate::entities::ExtendedEntityData::Arch(a) => Some(a.dxf_name.clone()),
+            crate::entities::ExtendedEntityData::Civil(a) => Some(a.dxf_name.clone()),
             _ => None,
         },
         _ => None,
@@ -539,11 +539,11 @@ mod tests {
     }
 
     /// The arch entities of `doc` of one dxf name.
-    fn arch_of<'a>(doc: &'a CadDocument, dxf: &str) -> Vec<&'a crate::classes::arch::ArchEntityData> {
+    fn arch_of<'a>(doc: &'a CadDocument, dxf: &str) -> Vec<&'a crate::classes::ToolsetEntity> {
         doc.entities()
             .filter_map(|e| match e {
                 crate::entities::EntityType::Extended(x) => match &x.data {
-                    crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name == dxf => Some(a),
+                    crate::entities::ExtendedEntityData::Civil(a) if a.dxf_name == dxf => Some(a),
                     _ => None,
                 },
                 _ => None,
@@ -582,10 +582,10 @@ mod tests {
         back
     }
 
-    fn entity(doc: &CadDocument, h: Handle) -> crate::classes::arch::ArchEntityData {
+    fn entity(doc: &CadDocument, h: Handle) -> crate::classes::ToolsetEntity {
         match doc.get_entity(h) {
             Some(crate::entities::EntityType::Extended(e)) => match &e.data {
-                crate::entities::ExtendedEntityData::Arch(a) => a.clone(),
+                crate::entities::ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
@@ -594,7 +594,7 @@ mod tests {
 
     /// The record's class body bit range of an arch entity (the crate's
     /// private accessor, mirrored for the test).
-    fn main_stream(a: &crate::classes::arch::ArchEntityData) -> (&[u8], usize, usize) {
+    fn main_stream(a: &crate::classes::ToolsetEntity) -> (&[u8], usize, usize) {
         let reader = crate::classes::arch::decode::open_entity(a).unwrap();
         let start = reader.position_in_bits().try_into().unwrap();
         let len: usize = reader.main_remaining_bits().try_into().unwrap();
@@ -605,7 +605,7 @@ mod tests {
     /// body bit for bit (the class body holds no handles, so the
     /// written references — this drawing's section, style and view
     /// instead of the record's own — do not enter the compare).
-    fn assert_bit_for_bit(source: &crate::classes::arch::ArchEntityData, written: &crate::classes::arch::ArchEntityData, what: &str) {
+    fn assert_bit_for_bit(source: &crate::classes::ToolsetEntity, written: &crate::classes::ToolsetEntity, what: &str) {
         let (oraw, ostart, oend) = main_stream(source);
         let (raw, start, end) = main_stream(written);
         let mut a = Bits::new(oraw, ostart, oend);
@@ -625,12 +625,12 @@ mod tests {
     /// The decoded typed offset group of one capture entity, by the
     /// class's reader (the test's input is the capture's own record,
     /// decoded through the shipped API).
-    fn offset_group_of(a: &crate::classes::arch::ArchEntityData) -> SectionOffsetLabelGroup {
+    fn offset_group_of(a: &crate::classes::ToolsetEntity) -> SectionOffsetLabelGroup {
         a.section_offset_label_group().expect("the capture's offset group decodes")
     }
 
     /// The decoded typed corridor point group of one capture entity.
-    fn corridor_group_of(a: &crate::classes::arch::ArchEntityData) -> SectionCorridorPointGroup {
+    fn corridor_group_of(a: &crate::classes::ToolsetEntity) -> SectionCorridorPointGroup {
         a.section_corridor_point_group().expect("the capture's corridor point group decodes")
     }
 
@@ -851,7 +851,7 @@ mod tests {
         // Nothing was written.
         assert_eq!(
             doc.entities()
-                .filter(|e| matches!(e, crate::entities::EntityType::Extended(x) if matches!(&x.data, crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name.ends_with("LABEL_GROUP"))))
+                .filter(|e| matches!(e, crate::entities::EntityType::Extended(x) if matches!(&x.data, crate::entities::ExtendedEntityData::Civil(a) if a.dxf_name.ends_with("LABEL_GROUP"))))
                 .count(),
             0
         );

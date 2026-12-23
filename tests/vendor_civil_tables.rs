@@ -2,7 +2,7 @@
 //! `AECC_ALIGNMENT_TABLE`, `AECC_PIPE_STRUCTURE_TABLE` and
 //! `AECC_PRESSURE_PART_TABLE` record of the AutoCAD 2026 sample
 //! drawings decodes through the shared table grammar
-//! (`ArchEntityData::segment_table` — the parcel segment table's
+//! (`ToolsetEntity::segment_table` — the parcel segment table's
 //! reader, opened for these classes by the vendorread leg). The four
 //! classes entered the entity registry this leg. Runs when
 //! `ACADRUST_VENDOR_SAMPLE_DIR` is set (the vendor `samples/` folder;
@@ -15,6 +15,7 @@
 //! AT_Stilbeispiele 1), 8 pipe structure records (Kanal 6,
 //! Kanalnetzänderung 1, Schachtskizzen 1), 2 pressure part records
 //! (Druckleitung 2).
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::{cpp_class_name, CivilKind};
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -35,7 +36,7 @@ fn sweep(
     let mut members = Vec::new();
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             continue;
         };
         if a.dxf_name != class {

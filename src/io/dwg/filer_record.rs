@@ -682,7 +682,7 @@ record_access!(
     dwg_source_version
 );
 record_access!(
-    crate::classes::arch::ArchEntityData,
+    crate::classes::ToolsetEntity,
     true,
     dxf_name,
     raw_dwg_data,
@@ -690,7 +690,7 @@ record_access!(
     dwg_source_version
 );
 record_access!(
-    crate::classes::arch::ArchObject,
+    crate::classes::ToolsetObject,
     false,
     dxf_name,
     raw_dwg_data,
@@ -700,10 +700,9 @@ record_access!(
 
 impl crate::objects::ObjectType {
     /// The class body's typed fields for an object the codec keeps as a raw
-    /// DWG record (an unknown class or an Arch object).
+    /// DWG record (an unknown class or a toolset object).
     pub fn filer_record(&self) -> Option<FilerRecord> {
         match self {
-            Self::Arch(object) => object.filer_record(),
             Self::Unknown {
                 type_name,
                 raw_dwg_data,
@@ -717,14 +716,13 @@ impl crate::objects::ObjectType {
                 (*raw_dwg_version)?,
                 false,
             ),
-            _ => None,
+            other => other.toolset_record().and_then(|(_, object)| object.filer_record()),
         }
     }
 
     /// Write `record` as the class body of the object's raw DWG record.
     pub fn set_filer_record(&mut self, record: &FilerRecord) -> bool {
         match self {
-            Self::Arch(object) => object.set_filer_record(record),
             Self::Unknown {
                 raw_dwg_data,
                 raw_dwg_handle_bits,
@@ -743,7 +741,9 @@ impl crate::objects::ObjectType {
                 *raw_dwg_handle_bits = bits;
                 true
             }
-            _ => false,
+            other => other
+                .toolset_record_mut()
+                .is_some_and(|(_, object)| object.set_filer_record(record)),
         }
     }
 }

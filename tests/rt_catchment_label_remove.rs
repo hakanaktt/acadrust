@@ -3,6 +3,7 @@
 //! record set as the application's save — the label's entity gone, the
 //! catchment's record kept, and no surviving record naming the removed
 //! label. Skipped without `BANDCATCHEDIT_CAP_DIR`.
+#![cfg(feature = "civil")]
 use acadrust::classes::civil::remove_catchment_area_label;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::DwgReader;
@@ -14,7 +15,7 @@ const CATCHMENT: u64 = 0x202F;
 fn arch_of(doc: &acadrust::CadDocument, handle: u64) -> Option<(String, usize)> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => Some((a.dxf_name.clone(), a.raw_dwg_data.as_ref().map(|r| r.len()).unwrap_or(0))),
+            ExtendedEntityData::Civil(a) => Some((a.dxf_name.clone(), a.raw_dwg_data.as_ref().map(|r| r.len()).unwrap_or(0))),
             _ => None,
         },
         _ => None,
@@ -25,7 +26,7 @@ fn count_class(doc: &acadrust::CadDocument, dxf: &str) -> usize {
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == dxf => Some(()),
+                ExtendedEntityData::Civil(a) if a.dxf_name == dxf => Some(()),
                 _ => None,
             },
             _ => None,
@@ -37,7 +38,7 @@ fn count_class(doc: &acadrust::CadDocument, dxf: &str) -> usize {
 fn referenced(doc: &acadrust::CadDocument, handle: u64) -> bool {
     doc.entities().any(|e| match e {
         EntityType::Extended(x) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.typed_handles().iter().any(|r| r.0 == handle),
+            ExtendedEntityData::Civil(a) => a.typed_handles().iter().any(|r| r.0 == handle),
             _ => false,
         },
         _ => false,

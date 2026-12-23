@@ -4,6 +4,7 @@
 //! point flags, faces on the segment sides, the alignment's edge flags,
 //! and the arc's bulge and tangent points (the solver's own geometry,
 //! compared within 1e-6; every other number bit-exact).
+#![cfg(feature = "civil")]
 
 #[path = "rt_data/mod.rs"]
 mod rt_data;
@@ -25,7 +26,7 @@ fn site_named(back: &acadrust::CadDocument, name: &str) -> (Handle, String, Stri
 }
 
 /// The site's container record: the `AECC_FEATURE_STYLE` the site owns.
-fn container_of(back: &acadrust::CadDocument, site: Handle) -> acadrust::classes::arch::ArchObject {
+fn container_of(back: &acadrust::CadDocument, site: Handle) -> acadrust::classes::ToolsetObject {
     rt_data::rt_data_objects(back, "AECC_FEATURE_STYLE")
         .into_iter()
         .find(|c| c.owner == site)

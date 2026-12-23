@@ -745,7 +745,7 @@ mod tests {
         doc.objects
             .iter()
             .filter_map(|(h, o)| match o {
-                ObjectType::Arch(a) if a.dxf_name == dxf => Some((*h, a.owner)),
+                ObjectType::Civil(a) if a.dxf_name == dxf => Some((*h, a.owner)),
                 _ => None,
             })
             .collect()

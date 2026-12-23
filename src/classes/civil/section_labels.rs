@@ -638,11 +638,11 @@ mod tests {
     }
 
     /// The arch entities of `doc` of one dxf name.
-    fn arch_of<'a>(doc: &'a crate::CadDocument, dxf: &str) -> Vec<&'a crate::classes::arch::ArchEntityData> {
+    fn arch_of<'a>(doc: &'a crate::CadDocument, dxf: &str) -> Vec<&'a crate::classes::ToolsetEntity> {
         doc.entities()
             .filter_map(|e| match e {
                 EntityType::Extended(x) => match &x.data {
-                    ExtendedEntityData::Arch(a) if a.dxf_name == dxf => Some(a),
+                    ExtendedEntityData::Civil(a) if a.dxf_name == dxf => Some(a),
                     _ => None,
                 },
                 _ => None,
@@ -654,7 +654,7 @@ mod tests {
     /// object (a label style's kind).
     fn object_name(doc: &crate::CadDocument, handle: u64) -> Option<String> {
         match doc.objects.get(&Handle::new(handle)) {
-            Some(crate::objects::ObjectType::Arch(a)) => Some(a.dxf_name.clone()),
+            Some(crate::objects::ObjectType::Civil(a)) => Some(a.dxf_name.clone()),
             _ => None,
         }
     }
@@ -664,7 +664,7 @@ mod tests {
     fn entity_name(doc: &crate::CadDocument, handle: u64) -> Option<String> {
         match doc.get_entity(Handle::new(handle)) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => Some(a.dxf_name.clone()),
+                ExtendedEntityData::Civil(a) => Some(a.dxf_name.clone()),
                 _ => None,
             },
             _ => None,

@@ -157,8 +157,7 @@ fn owner_of(doc: &CadDocument, h: Handle) -> Option<Handle> {
     match doc.objects.get(&h)? {
         ObjectType::Dictionary(d) => Some(d.owner),
         ObjectType::Unknown { owner, .. } => Some(*owner),
-        ObjectType::Arch(object) => Some(object.owner),
-        _ => None,
+        other => other.toolset_record().map(|(_, object)| object.owner),
     }
 }
 

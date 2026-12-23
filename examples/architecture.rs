@@ -120,7 +120,7 @@ fn report(samples: &Path) -> Result<()> {
             println!(
                 "  {} {:?} geometry {:?} sizes [{}] preview {}",
                 data.dxf_name,
-                data.kind,
+                data.arch_kind(),
                 data.straight_wall_geometry(),
                 named.join(", "),
                 data.preview.len()
@@ -154,7 +154,7 @@ fn rewrite_vertical_wall(samples: &Path, out_dir: &Path) -> Result<()> {
         let ExtendedEntityData::Arch(data) = &mut entity.data else {
             continue;
         };
-        if data.kind != ArchKind::Wall {
+        if data.arch_kind() != ArchKind::Wall {
             continue;
         }
         wrote = set_wall(
@@ -181,7 +181,7 @@ fn rewrite_door(samples: &Path, out_dir: &Path) -> Result<()> {
         let ExtendedEntityData::Arch(data) = &mut entity.data else {
             continue;
         };
-        if data.kind != ArchKind::Door {
+        if data.arch_kind() != ArchKind::Door {
             continue;
         }
         let height = door_size(data).ok_or("unsupported door layout")?.height;
@@ -201,7 +201,7 @@ fn rewrite_window(samples: &Path, out_dir: &Path) -> Result<()> {
         let ExtendedEntityData::Arch(data) = &mut entity.data else {
             continue;
         };
-        if data.kind != ArchKind::Window {
+        if data.arch_kind() != ArchKind::Window {
             continue;
         }
         let height = window_size(data).ok_or("unsupported window layout")?.height;
@@ -221,7 +221,7 @@ fn rewrite_opening(samples: &Path, out_dir: &Path) -> Result<()> {
         let ExtendedEntityData::Arch(data) = &mut entity.data else {
             continue;
         };
-        if data.kind != ArchKind::Opening {
+        if data.arch_kind() != ArchKind::Opening {
             continue;
         }
         let height = opening_size(data)
@@ -259,7 +259,7 @@ fn remove_wall_and_door(samples: &Path, out_dir: &Path) -> Result<()> {
         let ExtendedEntityData::Arch(data) = &entity.data else {
             return None;
         };
-        (data.kind == ArchKind::Wall).then_some(entity.common.handle)
+        (data.arch_kind() == ArchKind::Wall).then_some(entity.common.handle)
     });
     let wall = wall.ok_or("door fixture does not contain a wall")?;
     doc.remove_entity(wall);

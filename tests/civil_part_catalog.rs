@@ -8,6 +8,7 @@
 //! and attribute vocabulary is the format's grammar). The installed-catalog
 //! gate carries no vendor GUIDs either: it finds each identity by the
 //! row-pick fields and the size name the in-DWG definition replays.
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::partcatalog::{CatalogSet, PartFamily, Row, Value};
 use std::path::Path;

@@ -2,7 +2,7 @@
 
 use super::label_group_edit::same_record_bits;
 use super::support::*;
-use crate::classes::arch::ArchEntityData;
+use crate::classes::ToolsetEntity;
 use crate::io::dwg::dwg_stream_writers::object_writer::DwgObjectWriter;
 use super::tree::{ensure_surface_tree, KEY_SURFACE_STYLES};
 use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
@@ -64,9 +64,9 @@ pub fn default_surface_style(doc: &CadDocument) -> Option<Handle> {
 /// style each holds. A node keeps a style only where it overrides the one
 /// above it. `None` when no node gives one (see [`default_surface_style`]).
 pub fn command_surface_style(doc: &CadDocument, command: &str) -> Option<Handle> {
-    let node = |a: &crate::classes::arch::ArchObject| a.dxf_name == "AECC_SETTINGS_NODE";
+    let node = |a: &crate::classes::ToolsetObject| a.dxf_name == "AECC_SETTINGS_NODE";
     let mut at = doc.objects.values().find_map(|o| match o {
-        crate::objects::ObjectType::Arch(a) if node(a) && a.decode().strings.first().is_some_and(|s| s == command) => Some(a),
+        crate::objects::ObjectType::Civil(a) if node(a) && a.decode().strings.first().is_some_and(|s| s == command) => Some(a),
         _ => None,
     })?;
     loop {
@@ -87,7 +87,7 @@ pub fn command_surface_style(doc: &CadDocument, command: &str) -> Option<Handle>
 /// drawing has no node for the class.
 pub fn object_layer(doc: &CadDocument, class: &str) -> Option<String> {
     doc.objects.values().find_map(|o| match o {
-        crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_CLASS_NODE" => {
+        crate::objects::ObjectType::Civil(a) if a.dxf_name == "AECC_CLASS_NODE" => {
             let texts = a.decode().strings;
             (texts.first().map(String::as_str) == Some(class)).then(|| texts.into_iter().skip(1).find(|t| !t.is_empty() && t != class))?
         }
@@ -834,7 +834,7 @@ pub fn add_tin_surface_edit(doc: &mut CadDocument, surface: Handle, operation: T
     }
     let kept = match doc.get_entity(surface) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.tin_definitions().map(|(defs, _)| {
+            ExtendedEntityData::Civil(a) => a.tin_definitions().map(|(defs, _)| {
                 let after = defs.iter().rposition(|d| matches!(d.operation, TinOperation::Kind40(_))).map_or(0, |k| k + 1);
                 defs[after..].iter().all(|d| super::paste::rebuildable(&d.operation))
             }),
@@ -859,7 +859,7 @@ fn update_tin_surface(doc: &mut CadDocument, surface: Handle, operation: TinOper
         let Some(EntityType::Extended(entity)) = doc.get_entity(surface) else {
             return Err(invalid("surface not found"));
         };
-        let ExtendedEntityData::Arch(a) = &entity.data else {
+        let ExtendedEntityData::Civil(a) = &entity.data else {
             return Err(invalid("not a TIN surface"));
         };
         if a.dxf_name != "AECC_TIN_SURFACE" {
@@ -1220,10 +1220,10 @@ pub fn remove_tin_surface(doc: &mut CadDocument, surface: Handle) -> Result<(), 
     // The naming entities, collected first (the scan's borrow ends
     // before anything is written), every record qualified before
     // anything is removed or written.
-    let mut repairs: Vec<(Handle, EntityCommon, ArchEntityData)> = Vec::new();
+    let mut repairs: Vec<(Handle, EntityCommon, ToolsetEntity)> = Vec::new();
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let ExtendedEntityData::Civil(a) = &x.data else { continue };
         if x.common.handle.value() == erased || !a.typed_handles().iter().any(|(h, _)| *h == erased) {
             continue;
         }
@@ -1243,7 +1243,7 @@ pub fn remove_tin_surface(doc: &mut CadDocument, surface: Handle) -> Result<(), 
             refs.retain(|r| r.handle.value() != erased);
         })?;
         let Some(EntityType::Extended(x)) = doc.get_entity_mut(handle) else { continue };
-        let ExtendedEntityData::Arch(a) = &mut x.data else { continue };
+        let ExtendedEntityData::Civil(a) = &mut x.data else { continue };
         data.raw_dwg_data = Some(raw);
         data.dwg_handle_bits = bits;
         data.dwg_source_version = Some(version);
@@ -1415,7 +1415,7 @@ pub(super) mod tests {
             "4000c200e8004000c200d800d8017500cc9c909444100c141489643f",
         ]
         .concat();
-        let mut a = ArchEntityData::from_parts("AECC_TIN_SURFACE", "AeccDbSurfaceTin", None);
+        let mut a = ToolsetEntity::from_parts("AECC_TIN_SURFACE", "AeccDbSurfaceTin", None);
         a.raw_dwg_data = Some((0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect());
         a.dwg_type_code = 730;
         a.dwg_handle_bits = 94;
@@ -1494,7 +1494,7 @@ pub(super) mod tests {
         let EntityType::Extended(entity) = doc.get_entity(source).unwrap() else {
             panic!("expected a custom TIN entity");
         };
-        let ExtendedEntityData::Arch(data) = &entity.data else {
+        let ExtendedEntityData::Civil(data) = &entity.data else {
             panic!("expected an architectural record");
         };
         let (raw, start, end) = data.main_stream().unwrap();
@@ -1524,7 +1524,7 @@ pub(super) mod tests {
         let EntityType::Extended(entity) = doc.get_entity(handle).unwrap() else {
             panic!("expected a custom TIN entity");
         };
-        let ExtendedEntityData::Arch(data) = &entity.data else {
+        let ExtendedEntityData::Civil(data) = &entity.data else {
             panic!("expected an architectural record");
         };
         assert!(data.tin_surface().is_some());
@@ -1543,7 +1543,7 @@ pub(super) mod tests {
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
         std::fs::remove_file(&path).unwrap();
         let Some(EntityType::Extended(x)) = back.get_entity(h) else { panic!() };
-        let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+        let ExtendedEntityData::Civil(a) = &x.data else { panic!() };
         let tin = a.tin_surface().unwrap();
         assert_eq!(tin.vertices.len(), 7);
         let drawn: Vec<_> = tin.visible_triangles().collect();
@@ -1561,7 +1561,7 @@ pub(super) mod tests {
         let empty = add_tin_surface_with_properties(&mut doc, &SurfaceProperties { name: "E".into(), description: "Description".into(), ..props.clone() }, &[], false).unwrap();
         let read = |doc: &CadDocument, h: Handle| {
             let Some(EntityType::Extended(x)) = doc.get_entity(h) else { panic!() };
-            let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+            let ExtendedEntityData::Civil(a) = &x.data else { panic!() };
             a.clone()
         };
         let source = read(&doc, h).tin_surface().unwrap();
@@ -1635,7 +1635,7 @@ pub(super) mod tests {
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
         std::fs::remove_file(&path).unwrap();
         let Some(EntityType::Extended(x)) = back.get_entity(h) else { panic!() };
-        let ExtendedEntityData::Arch(r) = &x.data else { panic!() };
+        let ExtendedEntityData::Civil(r) = &x.data else { panic!() };
         let (read, auto) = r.tin_definitions().unwrap();
         assert!(auto);
         assert_eq!(read.iter().map(|d| (&d.operation, &d.texts)).collect::<Vec<_>>(), defs.iter().map(|d| (&d.operation, &d.texts)).collect::<Vec<_>>());
@@ -1654,7 +1654,7 @@ pub(super) mod tests {
         add_tin_surface_with(&mut doc, "T", &[defs[0].clone(), defs[1].clone(), defs[1].clone()], false, None).unwrap_err();
         let h = add_tin_surface_with(&mut doc, "S", &defs, false, None).unwrap();
         let Some(EntityType::Extended(x)) = doc.get_entity(h) else { panic!() };
-        let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+        let ExtendedEntityData::Civil(a) = &x.data else { panic!() };
         let (now, kept) = (a.tin_surface().unwrap(), a.tin_snapshot().unwrap());
         assert_eq!((now.vertices.len(), kept.vertices.len(), now.vertices[4].position.z, kept.vertices[4].position.z), (13, 13, 7.0, 5.0));
         assert_eq!(a.tin_definitions().unwrap().0.len(), 3);
@@ -1670,7 +1670,7 @@ pub(super) mod tests {
         let h = add_tin_surface_from_triangles(&mut doc, "Imported", &v, &[[0, 1, 2], [0, 2, 3]], &[false; 2], None).unwrap();
         add_tin_surface_edit(&mut doc, h, TinOperation::AddVertex(Vector3::new(5.0, 4.0, 9.0))).unwrap();
         let Some(EntityType::Extended(x)) = doc.get_entity(h) else { panic!() };
-        let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+        let ExtendedEntityData::Civil(a) = &x.data else { panic!() };
         let (now, kept) = (a.tin_surface().unwrap(), a.tin_snapshot().unwrap());
         assert_eq!((now.vertices.len(), kept.vertices.len(), kept.visible_triangles().count()), (9, 8, 2));
         assert!(now.vertices.iter().any(|p| p.position == Vector3::new(5.0, 4.0, 9.0)));
@@ -1689,7 +1689,7 @@ pub(super) mod tests {
         let built = |doc: &mut CadDocument| {
             let h = add_tin_surface(doc, "S", &pts, None).unwrap();
             let Some(EntityType::Extended(x)) = doc.get_entity(h) else { panic!() };
-            let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+            let ExtendedEntityData::Civil(a) = &x.data else { panic!() };
             a.tin_surface().unwrap()
         };
         let t = built(&mut doc);
@@ -1699,7 +1699,7 @@ pub(super) mod tests {
         let mut doc = drawing();
         let t = add_tin_surface_hidden(&mut doc, "S", &pts, &[moved], None).unwrap();
         let Some(EntityType::Extended(x)) = doc.get_entity(t) else { panic!() };
-        let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+        let ExtendedEntityData::Civil(a) = &x.data else { panic!() };
         let tin = a.tin_surface().unwrap();
         let (corner, interior) = tin.triangles.iter().filter(|tr| tr.flags & 1 != 0).partition::<Vec<_>, _>(|tr| tr.vertices.iter().any(|v| *v < 4));
         assert_eq!(interior.len(), 1);
@@ -1710,7 +1710,7 @@ pub(super) mod tests {
         let mut doc = drawing();
         let t = add_tin_surface_hidden(&mut doc, "S", &pts, &[moved, [Vector3::new(-1.0, -1.0, 0.0), Vector3::new(-2.0, -1.0, 0.0), Vector3::new(-1.0, -2.0, 0.0)]], None).unwrap();
         let Some(EntityType::Extended(x)) = doc.get_entity(t) else { panic!() };
-        let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+        let ExtendedEntityData::Civil(a) = &x.data else { panic!() };
         let tin = a.tin_surface().unwrap();
         assert_eq!(tin.triangles.iter().filter(|tr| tr.flags & 1 != 0 && tr.vertices.iter().all(|v| *v >= 4)).count(), 1);
     }
@@ -1730,7 +1730,7 @@ pub(super) mod tests {
         std::fs::remove_file(&path).unwrap();
         for (handle, snapshot) in [(h, false), (hs, true)] {
             let Some(EntityType::Extended(x)) = back.get_entity(handle) else { panic!() };
-            let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+            let ExtendedEntityData::Civil(a) = &x.data else { panic!() };
             let shell = a.tin_surface().unwrap();
             assert_eq!(shell.vertices.len(), 4);
             assert!(shell.triangles.is_empty());
@@ -1753,7 +1753,7 @@ pub(super) mod tests {
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
         std::fs::remove_file(&path).unwrap();
         let Some(EntityType::Extended(x)) = back.get_entity(h) else { panic!() };
-        let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+        let ExtendedEntityData::Civil(a) = &x.data else { panic!() };
         (a.tin_surface().unwrap(), a.tin_snapshot())
     }
 

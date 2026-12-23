@@ -1667,8 +1667,33 @@ impl Compiler<'_> {
                 | crate::entities::ExtendedEntityData::OleFrame(_) => {
                     self.draw_cached_graphics(entity, frame, transform, source);
                 }
+                #[cfg(feature = "arch")]
                 crate::entities::ExtendedEntityData::Arch(data) => {
                     self.draw_arch(data, entity, frame, transform, source);
+                }
+                #[cfg(feature = "mep")]
+                crate::entities::ExtendedEntityData::Mep(data) => {
+                    self.draw_arch(data, entity, frame, transform, source);
+                }
+                #[cfg(feature = "civil")]
+                crate::entities::ExtendedEntityData::Civil(data) => {
+                    self.draw_arch(data, entity, frame, transform, source);
+                }
+                #[cfg(feature = "mechanical")]
+                crate::entities::ExtendedEntityData::Mechanical(_) => {
+                    self.draw_cached_graphics(entity, frame, transform, source);
+                }
+                #[cfg(feature = "plant")]
+                crate::entities::ExtendedEntityData::Plant(_) => {
+                    self.draw_cached_graphics(entity, frame, transform, source);
+                }
+                #[cfg(feature = "map")]
+                crate::entities::ExtendedEntityData::Map(_) => {
+                    self.draw_cached_graphics(entity, frame, transform, source);
+                }
+                #[cfg(feature = "raster")]
+                crate::entities::ExtendedEntityData::Raster(_) => {
+                    self.draw_cached_graphics(entity, frame, transform, source);
                 }
             },
             EntityType::Viewport(viewport) => {
@@ -4192,9 +4217,10 @@ impl Compiler<'_> {
         }
     }
 
+    #[cfg(feature = "arch")]
     fn draw_arch(
         &mut self,
-        data: &crate::classes::arch::ArchEntityData,
+        data: &crate::classes::ToolsetEntity,
         entity: &EntityType,
         frame: &Frame,
         transform: &Transform,
@@ -4203,7 +4229,7 @@ impl Compiler<'_> {
         use crate::classes::arch::ArchKind;
 
         let mut drew = false;
-        match data.kind {
+        match data.arch_kind() {
             ArchKind::Wall => {
                 if let Some(wall) = data.straight_wall_geometry() {
                     let direction = wall.end - wall.start;
@@ -4226,7 +4252,7 @@ impl Compiler<'_> {
             }
             ArchKind::Door | ArchKind::Window | ArchKind::Opening => {
                 if let Some(opening) = crate::classes::arch::opening_geometry(data) {
-                    for points in opening_symbol(&opening, data.kind) {
+                    for points in opening_symbol(&opening, data.arch_kind()) {
                         self.emit_dedicated(
                             &world(transform, points),
                             entity,
@@ -4312,6 +4338,7 @@ impl Compiler<'_> {
         }
     }
 
+    #[cfg(feature = "arch")]
     /// Draw the block representation referenced by an AEC multi-view block.
     ///
     /// AEC stores the drawable representation in ordinary block records linked
@@ -4320,7 +4347,7 @@ impl Compiler<'_> {
     /// extents and draw the block itself.
     fn draw_arch_block(
         &mut self,
-        data: &crate::classes::arch::ArchEntityData,
+        data: &crate::classes::ToolsetEntity,
         entity: &EntityType,
         frame: &Frame,
         transform: &Transform,
@@ -4337,7 +4364,7 @@ impl Compiler<'_> {
         }
 
         let mut block_names = Vec::new();
-        let mut collect = |object: &crate::classes::arch::ArchObject| {
+        let mut collect = |object: &crate::classes::ToolsetObject| {
             let object = object.decode();
             for handle in object.handles {
                 if let Some(block) = self
@@ -4523,7 +4550,7 @@ impl Compiler<'_> {
                     record_type: 6,
                     data,
                 } => {
-                    if let Some(points) = crate::classes::arch::polyline_from_type6(data) {
+                    if let Some(points) = crate::classes::toolset::polyline_from_type6(data) {
                         self.emit_dedicated(
                             &world(transform, points),
                             entity,
@@ -6405,6 +6432,7 @@ fn point_is_finite(point: Vector3) -> bool {
     point.x.is_finite() && point.y.is_finite() && point.z.is_finite()
 }
 
+#[cfg(feature = "arch")]
 fn arch_block_rank(name: &str) -> u8 {
     let name = name.trim().to_ascii_uppercase();
     for (suffix, rank) in [
@@ -6424,6 +6452,7 @@ fn arch_block_rank(name: &str) -> u8 {
     2
 }
 
+#[cfg(feature = "arch")]
 fn opening_symbol(
     opening: &crate::classes::arch::OpeningGeometry,
     kind: crate::classes::arch::ArchKind,
@@ -6489,6 +6518,7 @@ fn quarter_arc(
         .collect()
 }
 
+#[cfg(feature = "arch")]
 fn stair_symbol(stair: &crate::classes::arch::StairGeometry) -> Vec<Vec<Vector3>> {
     let half = stair.across * (stair.width * 0.5);
     let start_low = stair.origin - half;
@@ -6513,6 +6543,7 @@ fn stair_symbol(stair: &crate::classes::arch::StairGeometry) -> Vec<Vec<Vector3>
     out
 }
 
+#[cfg(feature = "arch")]
 fn railing_symbol(railing: &crate::classes::arch::RailingGeometry) -> Vec<Vec<Vector3>> {
     let end = railing.origin + railing.along * railing.run;
     let mut out = vec![
@@ -6535,6 +6566,7 @@ fn railing_symbol(railing: &crate::classes::arch::RailingGeometry) -> Vec<Vec<Ve
     out
 }
 
+#[cfg(feature = "arch")]
 fn curtain_wall_symbol(wall: &crate::classes::arch::CurtainWallGeometry) -> Vec<Vec<Vector3>> {
     let half = wall.across * (wall.depth * 0.5);
     let base_low = wall.origin - half;
@@ -6563,6 +6595,7 @@ fn curtain_wall_symbol(wall: &crate::classes::arch::CurtainWallGeometry) -> Vec<
     out
 }
 
+#[cfg(feature = "arch")]
 fn grid_symbol(grid: &crate::classes::arch::GridGeometry) -> Vec<Vec<Vector3>> {
     let mut out = Vec::new();
     let along_positions = grid_axis_positions(grid.length, grid.spacing);
@@ -7941,7 +7974,20 @@ pub(crate) fn kind_of(entity: &EntityType) -> &'static str {
             crate::entities::ExtendedEntityData::Legacy(_) => "Legacy",
             crate::entities::ExtendedEntityData::DynamicBlock(_) => "DynamicBlock",
             crate::entities::ExtendedEntityData::RegisteredClass(_) => "RegisteredClass",
+            #[cfg(feature = "arch")]
             crate::entities::ExtendedEntityData::Arch(_) => "Arch",
+            #[cfg(feature = "mep")]
+            crate::entities::ExtendedEntityData::Mep(_) => "Arch",
+            #[cfg(feature = "civil")]
+            crate::entities::ExtendedEntityData::Civil(_) => "Arch",
+            #[cfg(feature = "mechanical")]
+            crate::entities::ExtendedEntityData::Mechanical(_) => "Arch",
+            #[cfg(feature = "plant")]
+            crate::entities::ExtendedEntityData::Plant(_) => "Arch",
+            #[cfg(feature = "map")]
+            crate::entities::ExtendedEntityData::Map(_) => "Arch",
+            #[cfg(feature = "raster")]
+            crate::entities::ExtendedEntityData::Raster(_) => "Arch",
         },
         EntityType::Unknown(_) => "Unknown",
     }

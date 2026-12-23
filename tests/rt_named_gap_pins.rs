@@ -7,7 +7,7 @@
 //! - `the_named_gap_network_data_fields`: the `AECC_NETWORK` record's
 //!   data-stream fields on a part's delete — the deleted-pipe counter
 //!   and the structure count, located by the record's own typed field
-//!   walk (`ArchEntityData::network_fields`, the decode model merged on
+//!   walk (`ToolsetEntity::network_fields`, the decode model merged on
 //!   main) and written the application's way; the two cached summary
 //!   spans and — on a structure's delete — the cached preview's crown
 //!   band stay the before-file's bytes — the named gaps (the preview is
@@ -17,7 +17,8 @@
 //!
 //! Needs the entdel capture folder in `ENTDEL_CAP_DIR` (the guarded
 //! `probes/C-Temp-scratch/entdel` stage); skipped without it.
-use acadrust::classes::arch::ArchEntityData;
+#![cfg(feature = "civil")]
+use acadrust::classes::ToolsetEntity;
 use acadrust::classes::civil::create::{remove_pipe, remove_structure};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::DwgReader;
@@ -39,7 +40,7 @@ fn load(dir: &Path, name: &str) -> CadDocument {
 fn record_of(doc: &CadDocument, handle: u64) -> Vec<u8> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.raw_dwg_data.clone(),
+            ExtendedEntityData::Civil(a) => a.raw_dwg_data.clone(),
             _ => None,
         },
         _ => None,
@@ -48,10 +49,10 @@ fn record_of(doc: &CadDocument, handle: u64) -> Vec<u8> {
 }
 
 /// The arch record at `handle`, for its own typed walks.
-fn arch_of(doc: &CadDocument, handle: u64) -> ArchEntityData {
+fn arch_of(doc: &CadDocument, handle: u64) -> ToolsetEntity {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => Some(a.clone()),
+            ExtendedEntityData::Civil(a) => Some(a.clone()),
             _ => None,
         },
         _ => None,

@@ -162,7 +162,7 @@ fn qualify(doc: &CadDocument, group: Handle) -> Result<Qualified, DxfError> {
     let Some(EntityType::Extended(x)) = doc.get_entity(group) else {
         return Err(invalid("the label group was not found"));
     };
-    let ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Civil(a) = &x.data else {
         return Err(invalid("the record is not a section label group"));
     };
     let kind = SectionLabelGroupKind::of(a.dxf_name.as_str())
@@ -279,7 +279,7 @@ pub fn set_section_corridor_point_group_style(doc: &mut CadDocument, group: Hand
             "the record is not a section corridor point label group (only the corridor point class's restyle is one this crate's captures prove; the grade-break class's collector-style restyle is the band writer's)",
         ));
     }
-    if !matches!(doc.objects.get(&style), Some(crate::objects::ObjectType::Arch(_))) {
+    if !matches!(doc.objects.get(&style), Some(crate::objects::ObjectType::Civil(_))) {
         return Err(invalid("the style handle names no label style object"));
     }
     base_refs(kind, &refs, record.labels.len())?;
@@ -357,7 +357,7 @@ pub fn remove_section_label_group(doc: &mut CadDocument, group: Handle) -> Resul
     if kind == SectionLabelGroupKind::Offset {
         for e in doc.entities() {
             if let EntityType::Extended(x) = e {
-                if let ExtendedEntityData::Arch(a) = &x.data {
+                if let ExtendedEntityData::Civil(a) = &x.data {
                     if a.dxf_name == "AECC_SECTION_MINOR_OFFSET_LABEL_GROUP"
                         && a.typed_handles().last().is_some_and(|r| r.0 == group.value())
                     {
@@ -398,7 +398,7 @@ mod tests {
         doc.entities()
             .filter_map(|e| match e {
                 EntityType::Extended(x) => match &x.data {
-                    ExtendedEntityData::Arch(a) if a.dxf_name == dxf => {
+                    ExtendedEntityData::Civil(a) if a.dxf_name == dxf => {
                         Some((x.common.handle, a.label_group_record_at().map(|(r, _, _)| r.labels.len()).unwrap_or(usize::MAX)))
                     }
                     _ => None,
@@ -409,10 +409,10 @@ mod tests {
     }
 
     /// The entity at `handle` re-decoded from the document.
-    fn entity(doc: &CadDocument, h: Handle) -> crate::classes::arch::ArchEntityData {
+    fn entity(doc: &CadDocument, h: Handle) -> crate::classes::ToolsetEntity {
         match doc.get_entity(h) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.clone(),
+                ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),

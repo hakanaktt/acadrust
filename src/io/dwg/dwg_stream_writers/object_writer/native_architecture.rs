@@ -1,7 +1,9 @@
-//! Common-header encoding for newly constructed Arch records.
+//! Common-header encoding for newly constructed toolset records.
+
+#![cfg_attr(not(feature = "arch"), allow(dead_code, reason = "the authoring encoders serve the AEC toolset features"))]
 
 use super::DwgObjectWriter;
-use crate::classes::arch::ArchObject;
+use crate::classes::ToolsetObject;
 use crate::entities::EntityCommon;
 use crate::io::dwg::dwg_reference_type::HandleRefForm;
 use crate::io::dwg::dwg_stream_readers::object_reader::{
@@ -13,6 +15,9 @@ use crate::types::{DxfVersion, Handle};
 
 struct ArchitectureObjectBody {
     type_code: i16,
+    /// The record's own header: handle, owner, reactors and extension
+    /// dictionary as its bytes store them.
+    header: (u64, u64, Vec<u64>, Option<u64>),
     has_ds_data: bool,
     eed: Vec<(u64, Vec<u8>)>,
     payload: ProxyPayload,
@@ -51,7 +56,7 @@ pub(crate) fn final_pad_bits(raw: &[u8], handle_bits: i64) -> Option<(u8, u32)> 
 
 impl DwgObjectWriter<'_> {
     fn architecture_object_body(
-        object: &ArchObject,
+        object: &ToolsetObject,
         version: DxfVersion,
     ) -> crate::error::Result<ArchitectureObjectBody> {
         let raw = object.raw_dwg_data.as_deref().ok_or_else(|| {
@@ -74,6 +79,12 @@ impl DwgObjectWriter<'_> {
         };
         Ok(ArchitectureObjectBody {
             type_code,
+            header: (
+                common.common.handle,
+                common.owner_handle,
+                common.reactors.clone(),
+                common.xdictionary_handle,
+            ),
             has_ds_data: common.has_ds_data,
             eed: common.common.eed_raw,
             payload,
@@ -86,16 +97,34 @@ impl DwgObjectWriter<'_> {
     }
 
     pub(crate) fn validate_architecture_object(
-        object: &ArchObject,
+        object: &ToolsetObject,
         version: DxfVersion,
     ) -> crate::error::Result<()> {
         Self::architecture_object_body(object, version).map(|_| ())
     }
 
-    pub(super) fn write_architecture_object(&mut self, object: &ArchObject) {
+    pub(super) fn write_architecture_object(&mut self, object: &ToolsetObject) {
         let body = Self::architecture_object_body(object, self.dxf_version)
             .expect("Arch object record was validated before writing");
         let type_code = self.source_class_type_code(&object.dxf_name, body.type_code);
+        // A record whose header and class number are still the ones its bytes
+        // store, with no XDATA of the document's own, is written as stored.
+        let header = (
+            object.handle.value(),
+            object.owner.value(),
+            object.reactors.iter().map(|reactor| reactor.value()).collect::<Vec<_>>(),
+            object.xdictionary_handle.map(|handle| handle.value()),
+        );
+        if type_code == body.type_code
+            && header == body.header
+            && !self.document.eed_by_handle.contains_key(&object.handle)
+            && self.raw_passthrough_compatible(object.raw_dwg_version)
+        {
+            if let Some(raw) = object.raw_dwg_data.as_deref() {
+                self.register_raw_object(object.handle, raw, object.raw_dwg_handle_bits);
+                return;
+            }
+        }
         let source_eed = if self.document.eed_by_handle.contains_key(&object.handle) {
             Vec::new()
         } else {
@@ -182,7 +211,7 @@ impl DwgObjectWriter<'_> {
     pub fn encode_architecture_entity_with_references(
         &mut self,
         common: &EntityCommon,
-        data: &crate::classes::arch::ArchEntityData,
+        data: &crate::classes::ToolsetEntity,
         mutate: impl FnOnce(&mut Vec<ProxyObjectReference>),
     ) -> crate::error::Result<(Vec<u8>, i64)> {
         self.encode_architecture_entity_with_reference_edits(common, data, |refs, _, _| mutate(refs))
@@ -201,7 +230,7 @@ impl DwgObjectWriter<'_> {
     pub(crate) fn encode_architecture_entity_with_reference_edits(
         &mut self,
         common: &EntityCommon,
-        data: &crate::classes::arch::ArchEntityData,
+        data: &crate::classes::ToolsetEntity,
         mutate: impl FnOnce(
             &mut Vec<ProxyObjectReference>,
             &mut Vec<Option<HandleRefForm>>,
@@ -262,6 +291,7 @@ impl DwgObjectWriter<'_> {
     }
 
     /// A civil record: like an Arch object, with the reactors given.
+    #[cfg(feature = "civil")]
     pub(crate) fn encode_civil_object(
         &mut self,
         type_code: i16,
@@ -274,6 +304,7 @@ impl DwgObjectWriter<'_> {
     }
 
     /// [`Self::encode_civil_object`] with the record's extension dictionary.
+    #[cfg(feature = "civil")]
     pub(crate) fn encode_civil_object_with(
         &mut self,
         type_code: i16,
@@ -293,6 +324,7 @@ impl DwgObjectWriter<'_> {
     /// the crate's present absolute choice. The civil rewrite re-encodes a
     /// record the application saved with a relative owner chunk, and the
     /// chunk is part of the bytes the captures prove.
+    #[cfg(feature = "civil")]
     pub(crate) fn encode_civil_object_with_owner_form(
         &mut self,
         type_code: i16,
@@ -332,7 +364,6 @@ mod reference_form_tests {
         entities::read_proxy_payload_formed, DwgObjectReader,
     };
     use crate::io::dwg::{DwgReader, DwgWriter};
-    use crate::objects::ObjectType;
     use crate::types::DxfVersion;
 
     /// The guarded application-saved capture stages, when the environment
@@ -356,8 +387,8 @@ mod reference_form_tests {
         let mut records: Vec<(u64, String, Vec<u8>, i64)> = doc
             .objects
             .iter()
-            .filter_map(|(handle, value)| match value {
-                ObjectType::Arch(a) if a.raw_dwg_data.is_some() => Some((
+            .filter_map(|(handle, value)| match value.toolset_record() {
+                Some((_, a)) if a.raw_dwg_data.is_some() => Some((
                     handle.value(),
                     a.dxf_name.clone(),
                     a.raw_dwg_data.clone().unwrap(),

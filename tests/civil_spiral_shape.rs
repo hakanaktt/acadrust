@@ -1,8 +1,9 @@
 //! A spiral group keeps the spiral definition its record stores (#1346).
 
 #![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
+#![cfg(feature = "civil")]
 
-use acadrust::classes::arch::{ArchEntityData, ArchKind};
+use acadrust::classes::ToolsetEntity;
 use acadrust::classes::civil::{AlignmentElementKind, SpiralShape};
 use acadrust::types::DxfVersion;
 
@@ -53,12 +54,11 @@ const B13: &[&str] = &[
     "7f",
 ];
 
-fn alignment(hex: &[&str]) -> ArchEntityData {
+fn alignment(hex: &[&str]) -> ToolsetEntity {
     let hex = hex.concat();
-    ArchEntityData {
+    ToolsetEntity {
         dxf_name: "AECC_ALIGNMENT".into(),
         cpp_class_name: "AeccDbAlignment".into(),
-        kind: ArchKind::Other,
         profiles: Vec::new(),
         dwg_type_code: 0,
         // The captures come without their handle-stream size; the element

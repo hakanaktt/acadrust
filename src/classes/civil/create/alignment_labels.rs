@@ -623,7 +623,7 @@ fn add_label_group(
     let sibling = if group.kind == AlignmentLabelGroupKind::MinorStation {
         doc.entities().find_map(|e| {
             let crate::entities::EntityType::Extended(x) = e else { return None };
-            let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { return None };
+            let crate::entities::ExtendedEntityData::Civil(a) = &x.data else { return None };
             if a.dxf_name != AlignmentLabelGroupKind::Station.dxf() {
                 return None;
             }
@@ -735,7 +735,7 @@ fn run_bits(range: (u32, f64, f64), increment: Option<f64>, point_kinds: &[u32])
 fn arch_of(doc: &CadDocument, handle: Handle) -> Option<String> {
     match doc.get_entity(handle) {
         Some(crate::entities::EntityType::Extended(e)) => match &e.data {
-            crate::entities::ExtendedEntityData::Arch(a) => Some(a.dxf_name.clone()),
+            crate::entities::ExtendedEntityData::Civil(a) => Some(a.dxf_name.clone()),
             _ => None,
         },
         _ => None,
@@ -926,7 +926,7 @@ pub fn add_alignment_element_label(
         .get_entity(alignment)
         .and_then(|e| match e {
             crate::entities::EntityType::Extended(x) => match &x.data {
-                crate::entities::ExtendedEntityData::Arch(a) => a.alignment_elements(),
+                crate::entities::ExtendedEntityData::Civil(a) => a.alignment_elements(),
                 _ => None,
             },
             _ => None,
@@ -1291,7 +1291,7 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
         return Err(invalid("the settings' third double sits where the recorded settings' stagger reads (only 0.0 is the recorded form)"));
     }
     if let Some(style) = update.style {
-        if !matches!(doc.objects.get(&style), Some(crate::objects::ObjectType::Arch(_))) {
+        if !matches!(doc.objects.get(&style), Some(crate::objects::ObjectType::Civil(_))) {
             return Err(invalid("the update's style handle names no label style object"));
         }
     }
@@ -1300,7 +1300,7 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
         let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(group) else {
             return Err(invalid("the label group was not found"));
         };
-        let crate::entities::ExtendedEntityData::Arch(a) = &x.data else {
+        let crate::entities::ExtendedEntityData::Civil(a) = &x.data else {
             return Err(invalid("the record is not an alignment label group"));
         };
         let kind = match a.dxf_name.as_str() {
@@ -1445,7 +1445,7 @@ pub fn remove_alignment_label_group(doc: &mut CadDocument, group: Handle) -> Res
         let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(group) else {
             return Err(invalid("the label group was not found"));
         };
-        let crate::entities::ExtendedEntityData::Arch(a) = &x.data else {
+        let crate::entities::ExtendedEntityData::Civil(a) = &x.data else {
             return Err(invalid("the record is not an alignment label group"));
         };
         match a.dxf_name.as_str() {
@@ -1473,7 +1473,7 @@ pub fn remove_alignment_label_group(doc: &mut CadDocument, group: Handle) -> Res
     let mut minors = Vec::new();
     for e in doc.entities() {
         let crate::entities::EntityType::Extended(x) = e else { continue };
-        let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let crate::entities::ExtendedEntityData::Civil(a) = &x.data else { continue };
         if a.dxf_name != "AECC_ALIGNMENT_MINOR_STATION_LABEL_GROUP" {
             continue;
         }
@@ -1522,17 +1522,17 @@ mod tests {
         back
     }
 
-    fn entity(doc: &CadDocument, h: Handle) -> crate::classes::arch::ArchEntityData {
+    fn entity(doc: &CadDocument, h: Handle) -> crate::classes::ToolsetEntity {
         match doc.get_entity(h) {
             Some(crate::entities::EntityType::Extended(e)) => match &e.data {
-                crate::entities::ExtendedEntityData::Arch(a) => a.clone(),
+                crate::entities::ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
         }
     }
 
-    fn refs(data: &crate::classes::arch::ArchEntityData) -> Vec<(u64, u8)> {
+    fn refs(data: &crate::classes::ToolsetEntity) -> Vec<(u64, u8)> {
         data.typed_handles().iter().map(|r| (r.0, r.1)).collect()
     }
 
@@ -1987,7 +1987,7 @@ mod tests {
         let broken = {
             let mut raw = match doc.get_entity(h) {
                 Some(crate::entities::EntityType::Extended(x)) => match &x.data {
-                    crate::entities::ExtendedEntityData::Arch(a) => a.raw_dwg_data.clone().unwrap(),
+                    crate::entities::ExtendedEntityData::Civil(a) => a.raw_dwg_data.clone().unwrap(),
                     _ => panic!("not arch"),
                 },
                 _ => panic!("missing"),
@@ -1997,7 +1997,7 @@ mod tests {
         };
         match doc.get_entity_mut(h) {
             Some(crate::entities::EntityType::Extended(x)) => match &mut x.data {
-                crate::entities::ExtendedEntityData::Arch(a) => a.raw_dwg_data = Some(broken),
+                crate::entities::ExtendedEntityData::Civil(a) => a.raw_dwg_data = Some(broken),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
@@ -2041,7 +2041,7 @@ mod tests {
             doc.entities()
                 .find_map(|e| match e {
                     crate::entities::EntityType::Extended(x) if x.common.handle.value() == handle => match &x.data {
-                        crate::entities::ExtendedEntityData::Arch(a) => Some(a.clone()),
+                        crate::entities::ExtendedEntityData::Civil(a) => Some(a.clone()),
                         _ => None,
                     },
                     _ => None,
@@ -2259,7 +2259,7 @@ mod tests {
         doc.entities()
             .filter_map(|e| match e {
                 crate::entities::EntityType::Extended(x) => match &x.data {
-                    crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name.contains("LABEL_GROUP") => Some(x.common.handle),
+                    crate::entities::ExtendedEntityData::Civil(a) if a.dxf_name.contains("LABEL_GROUP") => Some(x.common.handle),
                     _ => None,
                 },
                 _ => None,
@@ -2321,7 +2321,7 @@ mod tests {
         raw[bit / 8] ^= 1 << (7 - bit % 8);
         match doc.get_entity_mut(h2) {
             Some(crate::entities::EntityType::Extended(x)) => match &mut x.data {
-                crate::entities::ExtendedEntityData::Arch(a) => a.raw_dwg_data = Some(raw),
+                crate::entities::ExtendedEntityData::Civil(a) => a.raw_dwg_data = Some(raw),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
@@ -2343,7 +2343,7 @@ mod tests {
             doc.entities()
                 .find_map(|e| match e {
                     crate::entities::EntityType::Extended(x) if x.common.handle.value() == handle => match &x.data {
-                        crate::entities::ExtendedEntityData::Arch(a) => Some(a.clone()),
+                        crate::entities::ExtendedEntityData::Civil(a) => Some(a.clone()),
                         _ => None,
                     },
                     _ => None,
@@ -2359,7 +2359,7 @@ mod tests {
             for h in [0x4130u64, 0x4133, 0x424B, 0x424C] {
                 let Some(a) = doc.entities().find_map(|e| match e {
                     crate::entities::EntityType::Extended(x) if x.common.handle.value() == h => match &x.data {
-                        crate::entities::ExtendedEntityData::Arch(a) => Some(a.clone()),
+                        crate::entities::ExtendedEntityData::Civil(a) => Some(a.clone()),
                         _ => None,
                     },
                     _ => None,

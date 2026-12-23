@@ -5,6 +5,7 @@
 //! other texts and the references — the application's edited record
 //! equals the writer's output byte for byte. Skipped without
 //! `IX_CAP2_DIR`.
+#![cfg(feature = "civil")]
 use acadrust::classes::civil::set_intersection_description;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::DwgReader;
@@ -15,7 +16,7 @@ const INTERSECTION: u64 = 0x24FF3;
 fn intersection_of(doc: &acadrust::CadDocument) -> (Vec<String>, Vec<(u64, u8)>, Vec<u8>) {
     match doc.get_entity(Handle::new(INTERSECTION)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => {
+            ExtendedEntityData::Civil(a) => {
                 assert_eq!(a.dxf_name, "AECC_INTERSECTION");
                 (a.decode().strings, a.typed_handles(), a.raw_dwg_data.clone().unwrap())
             }

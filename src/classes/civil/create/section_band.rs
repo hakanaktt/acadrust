@@ -199,7 +199,7 @@ fn header(
 fn arch_of(doc: &CadDocument, handle: Handle) -> Option<String> {
     match doc.get_entity(handle) {
         Some(crate::entities::EntityType::Extended(e)) => match &e.data {
-            crate::entities::ExtendedEntityData::Arch(a) => Some(a.dxf_name.clone()),
+            crate::entities::ExtendedEntityData::Civil(a) => Some(a.dxf_name.clone()),
             _ => None,
         },
         _ => None,
@@ -232,17 +232,17 @@ mod tests {
         back
     }
 
-    fn entity(doc: &CadDocument, h: Handle) -> crate::classes::arch::ArchEntityData {
+    fn entity(doc: &CadDocument, h: Handle) -> crate::classes::ToolsetEntity {
         match doc.get_entity(h) {
             Some(EntityType::Extended(e)) => match &e.data {
-                ExtendedEntityData::Arch(a) => a.clone(),
+                ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
         }
     }
 
-    fn refs(data: &crate::classes::arch::ArchEntityData) -> Vec<(u64, u8)> {
+    fn refs(data: &crate::classes::ToolsetEntity) -> Vec<(u64, u8)> {
         data.typed_handles().iter().map(|r| (r.0, r.1)).collect()
     }
 
@@ -399,7 +399,7 @@ mod tests {
         let mut found = None;
         for e in oracle.entities() {
             let EntityType::Extended(x) = e else { continue };
-            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let ExtendedEntityData::Civil(a) = &x.data else { continue };
             if a.dxf_name != "AECC_VERTICALGEOMETRYBAND_LABELGROUP" {
                 continue;
             }
@@ -414,7 +414,7 @@ mod tests {
             .entities()
             .find_map(|e| match e {
                 EntityType::Extended(x) if x.common.handle.value() == handle => match &x.data {
-                    ExtendedEntityData::Arch(a) => a.decode().handles.iter().copied().find(|r| *r != 0),
+                    ExtendedEntityData::Civil(a) => a.decode().handles.iter().copied().find(|r| *r != 0),
                     _ => None,
                 },
                 _ => None,
@@ -426,7 +426,7 @@ mod tests {
             .expect("the captured group writes");
         assert_ne!(written.value(), handle, "the rebuilt record is a new one");
         let EntityType::Extended(x) = doc.get_entity(written).unwrap() else { panic!("expected EntityType::Extended") };
-        let ExtendedEntityData::Arch(a) = &x.data else { panic!("expected ExtendedEntityData::Arch") };
+        let ExtendedEntityData::Civil(a) = &x.data else { panic!("expected ExtendedEntityData::Civil") };
         let (raw, start, end) = a.main_stream().expect("the written band's record");
         let mut a_bits = Bits::new(&oraw, ostart, oend);
         let mut b_bits = Bits::new(raw, start, end);
@@ -455,7 +455,7 @@ mod tests {
         let mut groups = Vec::new();
         for e in oracle.entities() {
             if let EntityType::Extended(x) = e {
-                if let ExtendedEntityData::Arch(a) = &x.data {
+                if let ExtendedEntityData::Civil(a) = &x.data {
                     if a.dxf_name == "AECC_SECTIONDATABAND_LABELGROUP" {
                         let g = a.section_data_band_group().expect("an oracle band decodes");
                         let (raw, start, end) = a.main_stream().expect("an oracle band's record");
@@ -473,7 +473,7 @@ mod tests {
         let mut written = Vec::new();
         for e in back.entities() {
             if let EntityType::Extended(x) = e {
-                if let ExtendedEntityData::Arch(a) = &x.data {
+                if let ExtendedEntityData::Civil(a) = &x.data {
                     if a.dxf_name == "AECC_SECTIONDATABAND_LABELGROUP" {
                         let (raw, start, end) = a.main_stream().expect("a written band's record");
                         written.push((raw.to_vec(), start, end));

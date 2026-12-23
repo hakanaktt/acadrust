@@ -10,6 +10,7 @@
 //! reader's framing); and the rebalanced display curve the save stores is
 //! [`balance_display_curve`] over the stored curve — reproduced here over
 //! the full captured 132-point curve.
+#![cfg(feature = "civil")]
 use acadrust::classes::civil::create::{balance_display_curve, curve_interpolation};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::DwgReader;
@@ -39,9 +40,9 @@ fn arch(doc: &acadrust::CadDocument, handle: u64) -> &ExtendedEntityData {
     }
 }
 
-fn arch_data(doc: &acadrust::CadDocument, handle: u64) -> &acadrust::classes::arch::ArchEntityData {
+fn arch_data(doc: &acadrust::CadDocument, handle: u64) -> &acadrust::classes::ToolsetEntity {
     match arch(doc, handle) {
-        ExtendedEntityData::Arch(a) => a,
+        ExtendedEntityData::Civil(a) => a,
         other => panic!("handle {handle:#x} is not an arch entity: {other:?}"),
     }
 }

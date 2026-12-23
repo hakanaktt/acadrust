@@ -13,8 +13,9 @@
 //! at the edge id — pinned as refused, not silently dropped.
 
 #![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
+#![cfg(feature = "civil")]
 
-use acadrust::classes::arch::ArchEntityData;
+use acadrust::classes::ToolsetEntity;
 use acadrust::types::{DxfVersion, Handle};
 
 /// The application's auto feature line "Feature 1" (creator
@@ -43,14 +44,13 @@ const AUTO_FL: &str = "a040c084be2ab802b802000008000000b0000000240000009aa3a5ef0
     400ca009800d200dc00ca01486a0803200368034803700348039803a00390030803a003780390021\
     28c00ca00c200e800ea00e400ca0040006201c4055212f6405213065213064052082d5050f";
 
-fn record(dxf: &str) -> ArchEntityData {
+fn record(dxf: &str) -> ToolsetEntity {
     let bytes: Vec<u8> = (0..AUTO_FL.len() / 2)
         .map(|i| u8::from_str_radix(&AUTO_FL[2 * i..2 * i + 2], 16).expect("hex"))
         .collect();
-    ArchEntityData {
+    ToolsetEntity {
         dxf_name: dxf.to_string(),
         cpp_class_name: "AeccDbAutoFeatureLine".to_string(),
-        kind: acadrust::classes::arch::ArchKind::Other,
         profiles: Vec::new(),
         dwg_type_code: 897,
         dwg_handle_bits: 132,
@@ -109,7 +109,7 @@ const CORRIDOR_CONTAINER: &str = "650084c1aa2f812a481d20320300200010083a0a808014
 
 #[test]
 fn the_corridor_site_container_s_count_form_edges_head_reads() {
-    let mut o = acadrust::classes::arch::ArchObject::new(
+    let mut o = acadrust::classes::ToolsetObject::new(
         "AECC_FEATURE_STYLE",
         Handle::new(0x1306),
         Handle::new(0x1305),
@@ -144,10 +144,10 @@ fn the_corridor_feature_line_s_vertices_are_the_container_edge_s_nodes() {
     let fl = doc
         .add_entity(acadrust::entities::EntityType::Extended(Box::new(acadrust::entities::ExtendedEntity {
             common,
-            data: acadrust::entities::ExtendedEntityData::Arch(record("AECC_AUTO_FEATURE_LINE")),
+            data: acadrust::entities::ExtendedEntityData::Civil(record("AECC_AUTO_FEATURE_LINE")),
         })))
         .expect("the auto feature line entity");
-    let mut o = acadrust::classes::arch::ArchObject::new(
+    let mut o = acadrust::classes::ToolsetObject::new(
         "AECC_FEATURE_STYLE",
         Handle::new(0x1306),
         Handle::new(0x1305),
@@ -158,7 +158,7 @@ fn the_corridor_feature_line_s_vertices_are_the_container_edge_s_nodes() {
             .collect(),
     );
     o.raw_dwg_handle_bits = 75;
-    doc.objects.insert(Handle::new(0x1306), acadrust::objects::ObjectType::Arch(o));
+    doc.objects.insert(Handle::new(0x1306), acadrust::objects::ObjectType::Civil(o));
 
     let verts = acadrust::classes::civil::auto_feature_line_vertices(&doc, fl)
         .expect("the corridor feature line's vertices via its container edge");
@@ -188,7 +188,7 @@ fn the_vertices_read_refuses_without_the_container_or_the_class() {
     let fl = doc
         .add_entity(acadrust::entities::EntityType::Extended(Box::new(acadrust::entities::ExtendedEntity {
             common,
-            data: acadrust::entities::ExtendedEntityData::Arch(record("AECC_AUTO_FEATURE_LINE")),
+            data: acadrust::entities::ExtendedEntityData::Civil(record("AECC_AUTO_FEATURE_LINE")),
         })))
         .expect("the auto feature line entity");
     assert!(acadrust::classes::civil::auto_feature_line_vertices(&doc, fl).is_none());
@@ -198,10 +198,10 @@ fn the_vertices_read_refuses_without_the_container_or_the_class() {
     let not_auto = doc
         .add_entity(acadrust::entities::EntityType::Extended(Box::new(acadrust::entities::ExtendedEntity {
             common,
-            data: acadrust::entities::ExtendedEntityData::Arch(record("AECC_FEATURE_LINE")),
+            data: acadrust::entities::ExtendedEntityData::Civil(record("AECC_FEATURE_LINE")),
         })))
         .expect("the regular feature line entity");
-    let mut o = acadrust::classes::arch::ArchObject::new(
+    let mut o = acadrust::classes::ToolsetObject::new(
         "AECC_FEATURE_STYLE",
         Handle::new(0x1306),
         Handle::new(0x1305),
@@ -212,7 +212,7 @@ fn the_vertices_read_refuses_without_the_container_or_the_class() {
             .collect(),
     );
     o.raw_dwg_handle_bits = 75;
-    doc.objects.insert(Handle::new(0x1306), acadrust::objects::ObjectType::Arch(o));
+    doc.objects.insert(Handle::new(0x1306), acadrust::objects::ObjectType::Civil(o));
     assert!(acadrust::classes::civil::auto_feature_line_vertices(&doc, not_auto).is_none());
 }
 
@@ -220,7 +220,7 @@ fn the_vertices_read_refuses_without_the_container_or_the_class() {
 /// must carry the referencing line's own edge id.
 #[test]
 fn the_corridor_edge_read_refuses_another_edge_id() {
-    let mut o = acadrust::classes::arch::ArchObject::new(
+    let mut o = acadrust::classes::ToolsetObject::new(
         "AECC_FEATURE_STYLE",
         Handle::new(0x1306),
         Handle::new(0x1305),

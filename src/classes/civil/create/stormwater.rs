@@ -49,7 +49,7 @@
 
 use super::support::{bits, hard_pointer, invalid, put_entity, soft_pointer, Body, Ref};
 use super::label_group_edit::same_record_bits;
-use crate::classes::arch::ArchEntityData;
+use crate::classes::ToolsetEntity;
 use crate::entities::{EntityType, ExtendedEntityData};
 use crate::io::dwg::dwg_reference_type::DwgReferenceType;
 use crate::io::dwg::dwg_stream_writers::DwgMergedWriter;
@@ -310,8 +310,8 @@ fn stormwater_fields(w: &mut DwgMergedWriter, flags: &str, keys: &[(u32, &[i32])
 pub fn set_pond_style(doc: &mut CadDocument, entity: Handle, style: Option<Handle>) -> Result<Handle, DxfError> {
     let common = match doc.get_entity(entity) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_POND" => x.common.clone(),
-            ExtendedEntityData::Arch(_) => return Err(invalid("entity is not a pond")),
+            ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_POND" => x.common.clone(),
+            ExtendedEntityData::Civil(_) => return Err(invalid("entity is not a pond")),
             _ => return Err(invalid("entity is not an arch entity")),
         },
         _ => return Err(invalid("no pond to point at a style")),
@@ -338,7 +338,7 @@ fn qualify_pond_removal(doc: &CadDocument, handle: Handle) -> Result<(), DxfErro
     let Some(EntityType::Extended(x)) = doc.get_entity(handle) else {
         return Err(invalid("the pond was not found"));
     };
-    let ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Civil(a) = &x.data else {
         return Err(invalid("the record is not a pond"));
     };
     if a.dxf_name != "AECC_POND" {
@@ -411,10 +411,10 @@ pub fn remove_pond(doc: &mut CadDocument, pond: Handle) -> Result<(), DxfError> 
     // The naming entities, collected first (the scan's borrow ends
     // before anything is written), every record qualified before
     // anything is removed or written.
-    let mut repairs: Vec<(Handle, EntityCommon, ArchEntityData)> = Vec::new();
+    let mut repairs: Vec<(Handle, EntityCommon, ToolsetEntity)> = Vec::new();
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let ExtendedEntityData::Civil(a) = &x.data else { continue };
         if x.common.handle.value() == erased || !a.typed_handles().iter().any(|(h, _)| *h == erased) {
             continue;
         }
@@ -451,7 +451,7 @@ pub fn remove_pond(doc: &mut CadDocument, pond: Handle) -> Result<(), DxfError> 
         let Some(EntityType::Extended(x)) = doc.get_entity_mut(handle) else {
             continue;
         };
-        let ExtendedEntityData::Arch(a) = &mut x.data else {
+        let ExtendedEntityData::Civil(a) = &mut x.data else {
             continue;
         };
         data.raw_dwg_data = Some(raw);
@@ -666,7 +666,7 @@ pub fn stormwater_model_context(doc: &CadDocument, entity: Handle) -> Option<Sto
     };
     let is_stormwater = matches!(
         doc.get_entity(entity),
-        Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Arch(a)
+        Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Civil(a)
             if matches!(a.dxf_name.as_str(), "AECC_POND" | "AECC_UNDERGROUNDSTORAGE" | "AECC_CHANNEL"))
     );
     if !is_stormwater {
@@ -683,7 +683,7 @@ pub fn stormwater_model_context(doc: &CadDocument, entity: Handle) -> Option<Sto
             continue;
         }
         let (name, version) = match doc.objects.get(handle) {
-            Some(crate::objects::ObjectType::Arch(a)) if a.dxf_name == "AECC_COMPONENT" => {
+            Some(crate::objects::ObjectType::Civil(a)) if a.dxf_name == "AECC_COMPONENT" => {
                 match a.decode().strings.as_slice() {
                     [prefix, version, name, ..] if prefix.is_empty() => {
                         (Some(name.clone()), Some(version.clone()))
@@ -717,7 +717,7 @@ pub fn stormwater_component_versions(doc: &CadDocument) -> Vec<StormWaterCompone
         .iter()
         .map(|(class, record)| {
             let (app_version, components) = match doc.objects.get(record) {
-                Some(crate::objects::ObjectType::Arch(a)) => versions_of(a),
+                Some(crate::objects::ObjectType::Civil(a)) => versions_of(a),
                 _ => (None, Vec::new()),
             };
             StormWaterComponentVersions {
@@ -754,7 +754,7 @@ fn named_entry(doc: &CadDocument, key: &str) -> Option<Handle> {
 /// application's own version (recorded `2027.2.0`, per drawing
 /// `variants2027.dwg`) — between the empties and the groups; the 2026 form
 /// writes nothing there. A record of any other layout is unmapped.
-fn versions_of(a: &crate::classes::arch::ArchObject) -> (Option<String>, Vec<(String, [String; 3])>) {
+fn versions_of(a: &crate::classes::ToolsetObject) -> (Option<String>, Vec<(String, [String; 3])>) {
     let strings = a.decode().strings;
     let Some(rest) = strings.strip_prefix(["AeccImpEntityComponentVersions".to_string(), String::new(), String::new()].as_slice()) else {
         return (None, Vec::new());
@@ -794,10 +794,10 @@ mod tests {
         ]
     }
 
-    fn arch_of(doc: &CadDocument, handle: Handle) -> ArchEntityData {
+    fn arch_of(doc: &CadDocument, handle: Handle) -> ToolsetEntity {
         match doc.get_entity(handle) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.clone(),
+                ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!("not an arch entity"),
             },
             _ => panic!("entity missing"),

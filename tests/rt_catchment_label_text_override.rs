@@ -31,6 +31,7 @@
 //! The stage files' md5s are verified against the capture's
 //! `MANIFEST.md5` before anything is compared, so the tests fail
 //! against an empty folder. Skipped without `CATCHU_CAP_DIR`.
+#![cfg(feature = "civil")]
 use acadrust::classes::civil::{
     drag_catchment_area_label, flip_catchment_area_label, set_catchment_area_label_text_override, LabelValue,
 };
@@ -116,7 +117,7 @@ fn check_manifest(cap: &Path, names: &[&str]) {
 fn record_of(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.raw_dwg_data.clone(),
+            ExtendedEntityData::Civil(a) => a.raw_dwg_data.clone(),
             _ => None,
         },
         _ => None,
@@ -126,7 +127,7 @@ fn record_of(doc: &CadDocument, handle: u64) -> Option<Vec<u8>> {
 fn typed_of(doc: &CadDocument, handle: u64) -> acadrust::classes::civil::CatchmentAreaLabel {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.catchment_area_label().expect("the label decodes"),
+            ExtendedEntityData::Civil(a) => a.catchment_area_label().expect("the label decodes"),
             _ => panic!("label {handle:X}: not an architecture record"),
         },
         _ => panic!("label {handle:X}: missing"),
@@ -140,7 +141,7 @@ fn census_lines(doc: &CadDocument) -> BTreeSet<String> {
     doc.model_space_entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => Some(format!("{} {:X}", a.dxf_name, x.common.handle.value())),
+                ExtendedEntityData::Civil(a) => Some(format!("{} {:X}", a.dxf_name, x.common.handle.value())),
                 _ => None,
             },
             _ => None,

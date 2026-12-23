@@ -2068,8 +2068,9 @@ impl CadDocument {
                 raw_dwg_data: Some(_),
                 ..
             } => true,
-            ObjectType::Arch(value) => value.raw_dwg_data.is_some(),
-            _ => false,
+            other => other
+                .toolset_record()
+                .is_some_and(|(_, value)| value.raw_dwg_data.is_some()),
         });
         if raw_objects {
             return true;
@@ -2078,11 +2079,10 @@ impl CadDocument {
         let raw_entities = self.entities.iter().any(|e| {
             let raw = match e.as_ref() {
                 EntityType::Unknown(u) => u.raw_dwg_data.is_some(),
-                EntityType::Extended(entity) => matches!(
-                    &entity.data,
-                    crate::entities::ExtendedEntityData::Arch(data)
-                        if data.raw_dwg_data.is_some()
-                ),
+                EntityType::Extended(entity) => entity
+                    .data
+                    .toolset_record()
+                    .is_some_and(|(_, data)| data.raw_dwg_data.is_some()),
                 _ => false,
             };
             raw || !e.common().extended_data.raw_dwg_eed.is_empty()
@@ -4256,6 +4256,7 @@ impl CadDocument {
                 if !seen.insert(handle) {
                     continue;
                 }
+                #[cfg(feature = "arch")]
                 if crate::classes::arch::is_architecture_entity(self, handle) {
                     queue.extend(crate::classes::arch::entities_anchored_to(self, handle));
                 }
@@ -4270,7 +4271,7 @@ impl CadDocument {
         let mut roots = doomed.clone();
         roots.sort_unstable();
         let is_root = |owner: Handle| roots.binary_search(&owner).is_ok();
-        for owned in crate::classes::arch::objects_owned_by(self, is_root) {
+        for owned in objects_owned_by(self, is_root) {
             self.objects.remove(&owned);
             self.reactors_by_handle.remove(&owned);
         }
@@ -4920,9 +4921,10 @@ impl CadDocument {
             ObjectType::RegisteredClass(value) => Some(value.owner),
             ObjectType::DgnLineStyle(value) => Some(value.owner),
             ObjectType::ProxyObject(value) => Some(value.owner),
-            ObjectType::Arch(value) => Some(value.owner),
             ObjectType::Unknown { owner, .. } => Some(*owner),
             ObjectType::UnderlayDefinition(_) => None,
+            #[allow(unreachable_patterns)]
+            other => other.toolset_record().map(|(_, value)| value.owner),
         }
     }
 
@@ -7752,4 +7754,30 @@ fn valid_symbol_table_name(name: &str) -> bool {
                     '<' | '>' | '/' | '\\' | '"' | ':' | ';' | '?' | '*' | '|' | ',' | '=' | '`'
                 )
         })
+}
+
+/// Non-graphical objects whose owner chain reaches a handle `is_root` accepts.
+fn objects_owned_by(document: &CadDocument, is_root: impl Fn(Handle) -> bool) -> Vec<Handle> {
+    document
+        .objects
+        .keys()
+        .copied()
+        .filter(|handle| owned_by(document, *handle, &is_root))
+        .collect()
+}
+
+fn owned_by(document: &CadDocument, mut handle: Handle, is_root: &impl Fn(Handle) -> bool) -> bool {
+    for _ in 0..24 {
+        let Some(owner) = document.object_owner(handle) else {
+            return false;
+        };
+        if is_root(owner) {
+            return true;
+        }
+        if owner.is_null() || owner == handle {
+            return false;
+        }
+        handle = owner;
+    }
+    false
 }

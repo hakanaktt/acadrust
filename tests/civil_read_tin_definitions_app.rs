@@ -12,6 +12,7 @@
 //! Started at the created-by slot, every definition was assigned the
 //! previous definition's name (`Surface-3.dwg`'s boundary read
 //! "XGND-Breakline" where Civil 3D names it "XGND-Boundary").
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::{TinBoundaryType, TinOperation};
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -27,11 +28,11 @@ fn app_drawing(name: &str) -> Option<acadrust::CadDocument> {
     Some(DwgReader::from_file(&path).unwrap().read().unwrap())
 }
 
-fn surfaces(doc: &acadrust::CadDocument) -> Vec<acadrust::classes::arch::ArchEntityData> {
+fn surfaces(doc: &acadrust::CadDocument) -> Vec<acadrust::classes::ToolsetEntity> {
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(d) if d.dxf_name == "AECC_TIN_SURFACE" => Some(d.clone()),
+                ExtendedEntityData::Civil(d) if d.dxf_name == "AECC_TIN_SURFACE" => Some(d.clone()),
                 _ => None,
             },
             _ => None,

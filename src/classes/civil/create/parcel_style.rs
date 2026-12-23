@@ -481,7 +481,7 @@ mod marker_tests {
             .objects
             .iter()
             .find_map(|(h, o)| match o {
-                crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_ROADWAYMARKER_STYLE" && marker_style_settings(&doc, *h).is_some() => Some(*h),
+                crate::objects::ObjectType::Civil(a) if a.dxf_name == "AECC_ROADWAYMARKER_STYLE" && marker_style_settings(&doc, *h).is_some() => Some(*h),
                 _ => None,
             })
             .unwrap();
@@ -522,7 +522,7 @@ mod capture_tests {
         doc.objects
             .iter()
             .find_map(|(h, o)| match o {
-                ObjectType::Arch(a) if a.dxf_name == "AECC_PARCEL_STYLE" && a.decode().strings.first().map(String::as_str) == Some("Phase 1") => Some(*h),
+                ObjectType::Civil(a) if a.dxf_name == "AECC_PARCEL_STYLE" && a.decode().strings.first().map(String::as_str) == Some("Phase 1") => Some(*h),
                 _ => None,
             })
             .expect("the capture holds the parcel style Phase 1")
@@ -701,7 +701,7 @@ mod marker_capture_tests {
         doc.objects
             .iter()
             .find_map(|(h, o)| match o {
-                ObjectType::Arch(a) if a.dxf_name == "AECC_ROADWAYMARKER_STYLE" && a.decode().strings.first().map(String::as_str) == Some("Basic") => Some(*h),
+                ObjectType::Civil(a) if a.dxf_name == "AECC_ROADWAYMARKER_STYLE" && a.decode().strings.first().map(String::as_str) == Some("Basic") => Some(*h),
                 _ => None,
             })
             .expect("the capture holds the marker style Basic")

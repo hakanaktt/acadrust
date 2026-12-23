@@ -58,7 +58,7 @@ mod tests {
 
     fn refers_to(doc: &CadDocument, object: Handle, style: u64) -> bool {
         let Some(EntityType::Extended(x)) = doc.get_entity(object) else { return false };
-        let ExtendedEntityData::Arch(a) = &x.data else { return false };
+        let ExtendedEntityData::Civil(a) = &x.data else { return false };
         a.typed_handles().iter().any(|r| r.0 == style)
     }
 

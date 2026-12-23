@@ -39,7 +39,7 @@ fn main() {
     DwgWriter::write_to_file(std::path::Path::new(&out), &doc).expect("the file writes");
     let back = DwgReader::from_file(&out).expect("the file reopens").read().expect("the file parses");
     let read = |h: Handle| match back.objects.get(&h) {
-        Some(ObjectType::Arch(a)) => a.clone(),
+        Some(ObjectType::Civil(a)) => a.clone(),
         _ => panic!("object {h:?} missing from the written file"),
     };
     let s = read(style);

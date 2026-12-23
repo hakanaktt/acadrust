@@ -9,6 +9,7 @@
 //! Pipe Networks-3C: 22 pipe, 24 structure, 4 pipe profile and 2
 //! spanning pipe labels). Runs when `ACADRUST_CIVIL_TUTORIALS_DIR` is
 //! set.
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::NetworkPartLabel;
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -19,7 +20,7 @@ fn labels(doc: &acadrust::CadDocument) -> Vec<NetworkPartLabel> {
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.network_part_label(),
+                ExtendedEntityData::Civil(a) => a.network_part_label(),
                 _ => None,
             },
             _ => None,
@@ -32,7 +33,7 @@ fn counts(doc: &acadrust::CadDocument) -> [usize; 4] {
     let mut counts = [0usize; 4];
     for e in doc.entities() {
         if let EntityType::Extended(x) = e {
-            if let ExtendedEntityData::Arch(a) = &x.data {
+            if let ExtendedEntityData::Civil(a) = &x.data {
                 match a.dxf_name.as_str() {
                     "AECC_PIPE_LABEL" => counts[0] += 1,
                     "AECC_STRUCTURE_LABEL" => counts[1] += 1,
@@ -110,7 +111,7 @@ fn the_carrier_records_decode_by_their_fields_and_reencode_bit_for_bit() {
         assert_eq!(counts(&doc), expected, "{file} per-class record counts");
         for e in doc.entities() {
             let EntityType::Extended(x) = e else { continue };
-            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let ExtendedEntityData::Civil(a) = &x.data else { continue };
             let name = a.dxf_name.as_str();
             if !matches!(
                 name,
@@ -132,7 +133,7 @@ fn the_carrier_records_decode_by_their_fields_and_reencode_bit_for_bit() {
                 .map(|(h, _)| {
                     doc.get_entity(acadrust::types::Handle::new(*h)).map(|t| match t {
                         EntityType::Extended(x) => match &x.data {
-                            ExtendedEntityData::Arch(a) => a.dxf_name.clone(),
+                            ExtendedEntityData::Civil(a) => a.dxf_name.clone(),
                             _ => String::new(),
                         },
                         _ => String::new(),

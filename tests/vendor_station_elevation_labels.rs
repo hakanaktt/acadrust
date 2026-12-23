@@ -1,7 +1,7 @@
 //! The vendor sweep of the station elevation labels: every
 //! `AECC_STATION_ELEVATION_LABEL` (`AeccDbStaElevLabel`) record of the
 //! AutoCAD 2026 sample drawings decodes through the shared label
-//! grammar (`ArchEntityData::label_group_record_at` — the class is a
+//! grammar (`ToolsetEntity::label_group_record_at` — the class is a
 //! registered `CivilKind::Label`, no reader of its own) and re-encodes
 //! bit for bit.
 //!
@@ -9,6 +9,7 @@
 //! `0x1A46A`, `0x1A46B`), the only sample drawings that carry the
 //! class. Runs when `ACADRUST_VENDOR_SAMPLE_DIR` is set (the vendor
 //! `samples/` folder; the drawings are never committed).
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::{CivilKind, KeyValue};
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -37,7 +38,7 @@ fn vendor_station_elevation_labels_decode() {
         let doc = reader.read().expect("vendor drawing parses");
         for e in doc.entities() {
             let EntityType::Extended(x) = e else { continue };
-            let ExtendedEntityData::Arch(a) = &x.data else {
+            let ExtendedEntityData::Civil(a) = &x.data else {
                 continue;
             };
             if a.dxf_name != "AECC_STATION_ELEVATION_LABEL" {

@@ -213,7 +213,44 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                         continue;
                     }
                 }
+                #[cfg(feature = "arch")]
                 ObjectType::Arch(object) => {
+                    if object.raw_dxf_codes.is_none() {
+                        continue;
+                    }
+                }
+                #[cfg(feature = "mep")]
+                ObjectType::Mep(object) => {
+                    if object.raw_dxf_codes.is_none() {
+                        continue;
+                    }
+                }
+                #[cfg(feature = "civil")]
+                ObjectType::Civil(object) => {
+                    if object.raw_dxf_codes.is_none() {
+                        continue;
+                    }
+                }
+                #[cfg(feature = "mechanical")]
+                ObjectType::Mechanical(object) => {
+                    if object.raw_dxf_codes.is_none() {
+                        continue;
+                    }
+                }
+                #[cfg(feature = "plant")]
+                ObjectType::Plant(object) => {
+                    if object.raw_dxf_codes.is_none() {
+                        continue;
+                    }
+                }
+                #[cfg(feature = "map")]
+                ObjectType::Map(object) => {
+                    if object.raw_dxf_codes.is_none() {
+                        continue;
+                    }
+                }
+                #[cfg(feature = "raster")]
+                ObjectType::Raster(object) => {
                     if object.raw_dxf_codes.is_none() {
                         continue;
                     }
@@ -2640,7 +2677,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 return Ok(());
             }
         }
-        if let ExtendedEntityData::Arch(data) = &e.data {
+        if let Some((_, data)) = e.data.toolset_record() {
             if let Some(raw) = &data.raw_dxf_codes {
                 self.writer.write_entity_type(&data.dxf_name)?;
                 self.write_common_entity_data(&e.common, owner)?;
@@ -2902,7 +2939,20 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 self.write_semantic_properties(&data.properties)?;
                 self.write_proxy_references_dxf(&data.object_ids)?;
             }
+            #[cfg(feature = "arch")]
             ExtendedEntityData::Arch(_) => {}
+            #[cfg(feature = "mep")]
+            ExtendedEntityData::Mep(_) => {}
+            #[cfg(feature = "civil")]
+            ExtendedEntityData::Civil(_) => {}
+            #[cfg(feature = "mechanical")]
+            ExtendedEntityData::Mechanical(_) => {}
+            #[cfg(feature = "plant")]
+            ExtendedEntityData::Plant(_) => {}
+            #[cfg(feature = "map")]
+            ExtendedEntityData::Map(_) => {}
+            #[cfg(feature = "raster")]
+            ExtendedEntityData::Raster(_) => {}
         }
         Ok(())
     }
@@ -6576,7 +6626,62 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
                 ObjectType::RegisteredClass(obj) => self.write_registered_class_object_dxf(obj)?,
                 ObjectType::DgnLineStyle(obj) => self.write_dgn_line_style_object_dxf(obj)?,
                 ObjectType::ProxyObject(obj) => self.write_proxy_object_dxf(obj)?,
+                #[cfg(feature = "arch")]
                 ObjectType::Arch(obj) => {
+                    self.write_unknown_object(
+                        &obj.dxf_name,
+                        obj.handle,
+                        obj.owner,
+                        obj.raw_dxf_codes.as_deref(),
+                    )?;
+                }
+                #[cfg(feature = "mep")]
+                ObjectType::Mep(obj) => {
+                    self.write_unknown_object(
+                        &obj.dxf_name,
+                        obj.handle,
+                        obj.owner,
+                        obj.raw_dxf_codes.as_deref(),
+                    )?;
+                }
+                #[cfg(feature = "civil")]
+                ObjectType::Civil(obj) => {
+                    self.write_unknown_object(
+                        &obj.dxf_name,
+                        obj.handle,
+                        obj.owner,
+                        obj.raw_dxf_codes.as_deref(),
+                    )?;
+                }
+                #[cfg(feature = "mechanical")]
+                ObjectType::Mechanical(obj) => {
+                    self.write_unknown_object(
+                        &obj.dxf_name,
+                        obj.handle,
+                        obj.owner,
+                        obj.raw_dxf_codes.as_deref(),
+                    )?;
+                }
+                #[cfg(feature = "plant")]
+                ObjectType::Plant(obj) => {
+                    self.write_unknown_object(
+                        &obj.dxf_name,
+                        obj.handle,
+                        obj.owner,
+                        obj.raw_dxf_codes.as_deref(),
+                    )?;
+                }
+                #[cfg(feature = "map")]
+                ObjectType::Map(obj) => {
+                    self.write_unknown_object(
+                        &obj.dxf_name,
+                        obj.handle,
+                        obj.owner,
+                        obj.raw_dxf_codes.as_deref(),
+                    )?;
+                }
+                #[cfg(feature = "raster")]
+                ObjectType::Raster(obj) => {
                     self.write_unknown_object(
                         &obj.dxf_name,
                         obj.handle,
@@ -13226,7 +13331,7 @@ fn arch_written_as_proxy(entity: &EntityType) -> bool {
     let EntityType::Extended(e) = entity else {
         return false;
     };
-    let ExtendedEntityData::Arch(data) = &e.data else {
+    let Some((_, data)) = e.data.toolset_record() else {
         return false;
     };
     data.raw_dxf_codes.is_none()

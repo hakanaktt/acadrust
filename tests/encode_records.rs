@@ -1,4 +1,5 @@
 //! Single records are the ones a DWG file of the drawing holds.
+#![cfg(feature = "civil")]
 
 use std::io::Cursor;
 
@@ -31,7 +32,7 @@ fn an_encoded_record_is_the_one_in_the_file() {
     let Some(EntityType::Extended(entity)) = file.get_entity(point) else {
         panic!("the point is a civil entity");
     };
-    let ExtendedEntityData::Arch(data) = &entity.data else {
+    let ExtendedEntityData::Civil(data) = &entity.data else {
         panic!("the point is a civil entity");
     };
     assert_eq!(entity.common.layer, "Survey");
@@ -41,7 +42,7 @@ fn an_encoded_record_is_the_one_in_the_file() {
 
     let objects: Vec<_> = (file.objects.iter())
         .filter_map(|(handle, object)| match object {
-            ObjectType::Arch(object) => Some((handle, object)),
+            ObjectType::Civil(object) => Some((handle, object)),
             _ => None,
         })
         .collect();

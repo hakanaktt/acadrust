@@ -20,6 +20,7 @@
 //!   this writer does not claim;
 //! * the delete removes the label's record and nothing else — every
 //!   surviving record of the drawing is byte-identical.
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::{
     auto_corridor_feature_line_vertices, remove_general_segment_label,
@@ -60,7 +61,7 @@ fn labels(doc: &acadrust::CadDocument) -> Vec<(u64, LabelView)> {
     let mut out = Vec::new();
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let ExtendedEntityData::Civil(a) = &x.data else { continue };
         if a.dxf_name != "AECC_GENERAL_SEGMENT_LABEL" {
             continue;
         }
@@ -188,7 +189,7 @@ fn raws(doc: &acadrust::CadDocument) -> Vec<(u64, Vec<u8>)> {
         .entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => {
+                ExtendedEntityData::Civil(a) => {
                     a.raw_dwg_data.clone().map(|r| (x.common.handle.value(), r))
                 }
                 _ => None,
@@ -199,7 +200,7 @@ fn raws(doc: &acadrust::CadDocument) -> Vec<(u64, Vec<u8>)> {
     let mut objects: Vec<(u64, &ObjectType)> = doc.objects.iter().map(|(h, o)| (h.value(), o)).collect();
     objects.sort_by_key(|(h, _)| *h);
     for (h, o) in objects {
-        if let ObjectType::Arch(a) = o {
+        if let ObjectType::Civil(a) = o {
             if let Some(r) = &a.raw_dwg_data {
                 v.push((h, r.clone()));
             }
@@ -218,7 +219,7 @@ fn body_records(doc: &acadrust::CadDocument) -> Vec<(u64, Vec<u8>)> {
         .entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => {
+                ExtendedEntityData::Civil(a) => {
                     let (_, start, end) = a.main_stream()?;
                     let data = a.raw_dwg_data.as_deref()?;
                     Some((x.common.handle.value(), packed_body((start, end), data)))
@@ -231,7 +232,7 @@ fn body_records(doc: &acadrust::CadDocument) -> Vec<(u64, Vec<u8>)> {
     let mut objects: Vec<(u64, &ObjectType)> = doc.objects.iter().map(|(h, o)| (h.value(), o)).collect();
     objects.sort_by_key(|(h, _)| *h);
     for (h, o) in objects {
-        if let ObjectType::Arch(a) = o {
+        if let ObjectType::Civil(a) = o {
             if let Some((data, start, end)) = a.main_stream() {
                 v.push((h, packed_body((start, end), data)));
             }

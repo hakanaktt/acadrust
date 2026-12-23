@@ -763,7 +763,20 @@ pub(super) fn visit(key: Handle, o: &ObjectType, u: &mut HandleUsage) -> Result<
         ObjectType::RegisteredClass(_) => return Err(u.unsupported("object.RegisteredClass")),
         ObjectType::DgnLineStyle(_) => return Err(u.unsupported("object.DgnLineStyle")),
         ObjectType::ProxyObject(_) => return Err(u.unsupported("object.ProxyObject")),
+        #[cfg(feature = "arch")]
         ObjectType::Arch(_) => return Err(u.unsupported("object.Arch")),
+        #[cfg(feature = "mep")]
+        ObjectType::Mep(_) => return Err(u.unsupported("object.Mep")),
+        #[cfg(feature = "civil")]
+        ObjectType::Civil(_) => return Err(u.unsupported("object.Civil")),
+        #[cfg(feature = "mechanical")]
+        ObjectType::Mechanical(_) => return Err(u.unsupported("object.Mechanical")),
+        #[cfg(feature = "plant")]
+        ObjectType::Plant(_) => return Err(u.unsupported("object.Plant")),
+        #[cfg(feature = "map")]
+        ObjectType::Map(_) => return Err(u.unsupported("object.Map")),
+        #[cfg(feature = "raster")]
+        ObjectType::Raster(_) => return Err(u.unsupported("object.Raster")),
         ObjectType::Unknown { .. } => return Err(u.unsupported("object.Unknown")),
     }
     Ok(())
@@ -1364,7 +1377,8 @@ mod refusal_tests {
                 },
             }),
             ObjectType::ProxyObject(Box::new(ProxyObject::default())),
-            ObjectType::Arch(crate::classes::arch::ArchObject::new(
+            #[cfg(feature = "arch")]
+            ObjectType::Arch(crate::classes::ToolsetObject::new(
                 "PROBE",
                 Handle::NULL,
                 Handle::NULL,

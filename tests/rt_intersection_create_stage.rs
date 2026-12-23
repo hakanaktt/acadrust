@@ -2,6 +2,7 @@
 //! the crate's `add_intersection_with` on a synthetic two-road doc —
 //! the create mints the location label with the intersection. Skipped
 //! without `EW_STAGED_DIR`.
+#![cfg(feature = "civil")]
 use acadrust::classes::civil::{add_alignment, add_intersection_with, add_profile, IntersectionOffsets};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::{DwgReader, DwgWriter};
@@ -11,7 +12,7 @@ fn arch_census(doc: &acadrust::CadDocument) -> Vec<(String, usize)> {
     let mut counts = std::collections::BTreeMap::new();
     for e in doc.entities() {
         if let EntityType::Extended(x) = e {
-            if let ExtendedEntityData::Arch(a) = &x.data {
+            if let ExtendedEntityData::Civil(a) = &x.data {
                 if a.dxf_name.starts_with("AECC_") {
                     *counts.entry(a.dxf_name.clone()).or_insert(0usize) += 1;
                 }
@@ -55,12 +56,12 @@ fn staged_create_drawing() {
     let back = DwgReader::from_file(&path).unwrap().read().unwrap();
     println!("CENSUS-DUMP {:?}", arch_census(&back));
     let EntityType::Extended(x) = back.get_entity(i).unwrap() else { panic!("the intersection is missing") };
-    let ExtendedEntityData::Arch(ix) = &x.data else { panic!("the intersection is not a civil record") };
+    let ExtendedEntityData::Civil(ix) = &x.data else { panic!("the intersection is not a civil record") };
     assert_eq!(ix.dxf_name, "AECC_INTERSECTION");
     assert_eq!(ix.decode().strings[2], "ECAP Kreuzung");
     let labels = back
         .entities()
-        .filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Arch(l) if l.dxf_name == "AECC_INTERSECTION_LOCATION_LABEL")))
+        .filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Civil(l) if l.dxf_name == "AECC_INTERSECTION_LOCATION_LABEL")))
         .count();
     assert_eq!(labels, 1, "the create mints exactly one location label");
     println!("staged {}", path.display());

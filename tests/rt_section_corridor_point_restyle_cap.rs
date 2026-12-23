@@ -28,8 +28,9 @@
 //!
 //! Runs only when `LWR1_CAP_DIR` is set (the stages folder holding the
 //! labelcap1 captures; `probes/C-Temp-scratch/labelcap1`).
+#![cfg(feature = "civil")]
 
-use acadrust::classes::arch::ArchEntityData;
+use acadrust::classes::ToolsetEntity;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::{DwgReader, DwgWriter};
 use acadrust::types::Handle;
@@ -197,11 +198,11 @@ fn stage(dir: &std::path::Path, name: &str) -> CadDocument {
 
 /// The one corridor point label group of `doc`, with its raw record
 /// bytes and its reference list.
-fn the_group(doc: &CadDocument) -> (ArchEntityData, Vec<u8>, Vec<(u64, u8)>) {
+fn the_group(doc: &CadDocument) -> (ToolsetEntity, Vec<u8>, Vec<(u64, u8)>) {
     let mut found = None;
     for e in doc.entities() {
         if let EntityType::Extended(x) = e {
-            if let ExtendedEntityData::Arch(a) = &x.data {
+            if let ExtendedEntityData::Civil(a) = &x.data {
                 if a.dxf_name == "AECC_SECTION_CORRIDOR_POINT_LABEL_GROUP" {
                     assert!(found.is_none(), "one corridor point group per stage");
                     found = Some((a.clone(), a.raw_dwg_data.clone().expect("raw"), a.typed_handles()));
@@ -312,7 +313,7 @@ fn the_restyle_refuses_by_name() {
         .entities()
         .find_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a)
+                ExtendedEntityData::Civil(a)
                     if a.dxf_name == "AECC_SECTION_GRADEBREAK_LABEL_GROUP" =>
                 {
                     Some(x.common.handle)

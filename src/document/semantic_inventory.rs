@@ -466,8 +466,21 @@ fn classify_object(object: &ObjectType) -> SemanticObjectV1<'_> {
         | ObjectType::FieldList(_)
         | ObjectType::RegisteredClass(_)
         | ObjectType::DgnLineStyle(_)
-        | ObjectType::ProxyObject(_)
-        | ObjectType::Arch(_) => SemanticObjectV1::Typed(object),
+        | ObjectType::ProxyObject(_) => SemanticObjectV1::Typed(object),
+        #[cfg(feature = "arch")]
+        ObjectType::Arch(_) => SemanticObjectV1::Typed(object),
+        #[cfg(feature = "mep")]
+        ObjectType::Mep(_) => SemanticObjectV1::Typed(object),
+        #[cfg(feature = "civil")]
+        ObjectType::Civil(_) => SemanticObjectV1::Typed(object),
+        #[cfg(feature = "mechanical")]
+        ObjectType::Mechanical(_) => SemanticObjectV1::Typed(object),
+        #[cfg(feature = "plant")]
+        ObjectType::Plant(_) => SemanticObjectV1::Typed(object),
+        #[cfg(feature = "map")]
+        ObjectType::Map(_) => SemanticObjectV1::Typed(object),
+        #[cfg(feature = "raster")]
+        ObjectType::Raster(_) => SemanticObjectV1::Typed(object),
     }
 }
 

@@ -16,8 +16,9 @@
 //!
 //! Runs only when `S3FIX14_CAP_DIR` is set (the stages folder holding
 //! `appcheck3/` and `sectionedit/`).
+#![cfg(feature = "civil")]
 
-use acadrust::classes::arch::ArchEntityData;
+use acadrust::classes::ToolsetEntity;
 use acadrust::classes::civil::{
     add_alignment, add_sample_line, add_sample_line_group, add_section_offset_label_group, add_section_view,
     add_sections, add_tin_surface, ensure_civil, SectionGradeBreakGroup, SectionOffsetLabelGroup, SectionOffsetPosition,
@@ -192,11 +193,11 @@ fn stage(rel: &str) -> Option<acadrust::CadDocument> {
 }
 
 /// The arch entities of `doc` of one dxf name.
-fn arch_of<'a>(doc: &'a acadrust::CadDocument, dxf: &str) -> Vec<&'a ArchEntityData> {
+fn arch_of<'a>(doc: &'a acadrust::CadDocument, dxf: &str) -> Vec<&'a ToolsetEntity> {
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == dxf => Some(a),
+                ExtendedEntityData::Civil(a) if a.dxf_name == dxf => Some(a),
                 _ => None,
             },
             _ => None,
@@ -205,7 +206,7 @@ fn arch_of<'a>(doc: &'a acadrust::CadDocument, dxf: &str) -> Vec<&'a ArchEntityD
 }
 
 /// The one arch entity of `doc` of one dxf name.
-fn the_one(doc: &acadrust::CadDocument, dxf: &str) -> ArchEntityData {
+fn the_one(doc: &acadrust::CadDocument, dxf: &str) -> ToolsetEntity {
     let mut v = arch_of(doc, dxf);
     assert_eq!(v.len(), 1, "{dxf}: one record in the stage");
     v.swap_remove(0).clone()
@@ -388,7 +389,7 @@ fn the_app_saved_offset_group_rebuilds_field_for_field() {
     let refs: Vec<(u64, u8)> = {
         match work.get_entity(h) {
             Some(EntityType::Extended(x)) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.typed_handles().iter().map(|r| (r.0, r.1)).collect(),
+                ExtendedEntityData::Civil(a) => a.typed_handles().iter().map(|r| (r.0, r.1)).collect(),
                 _ => panic!("not arch"),
             },
             _ => panic!("the written entity is missing"),
@@ -407,7 +408,7 @@ fn the_app_saved_offset_group_rebuilds_field_for_field() {
     std::fs::remove_file(&path).unwrap();
     let written = match back.get_entity(h) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.clone(),
+            ExtendedEntityData::Civil(a) => a.clone(),
             _ => panic!("not arch"),
         },
         _ => panic!("the written entity is missing"),

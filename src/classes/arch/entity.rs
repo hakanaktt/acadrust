@@ -9,6 +9,7 @@ use crate::classes::arch::geometry::{
     decode_profiles, find_straight_wall_fields, native_record_layout, point_is_finite, positive,
     read_encoded_double, write_bit_doubles_at,
 };
+use crate::classes::toolset::ToolsetEntity;
 use crate::types::{DxfVersion, Vector3};
 use thiserror::Error;
 
@@ -98,28 +99,7 @@ pub enum ArchKind {
     Other,
 }
 
-/// Class body of an Arch entity.
-#[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct ArchEntityData {
-    pub dxf_name: String,
-    pub cpp_class_name: String,
-    pub kind: ArchKind,
-    /// Closed or open profiles in world coordinates. The first profile is the
-    /// one Arch stored in the proxy-graphics preview.
-    pub profiles: Vec<Vec<Vector3>>,
-    pub dwg_type_code: i16,
-    pub dwg_handle_bits: i64,
-    pub dwg_source_version: Option<DxfVersion>,
-    pub raw_dwg_data: Option<Vec<u8>>,
-    pub raw_dxf_codes: Option<Vec<(i32, String)>>,
-    /// Numbers pulled out of [`Self::raw_dwg_data`], filled by [`Self::decode_fields`].
-    pub fields: Vec<super::fields::StoredNumber>,
-    /// Preview records pulled out of the proxy-graphics blob.
-    pub preview: Vec<super::fields::PreviewRecord>,
-}
-
-impl ArchEntityData {
+impl ToolsetEntity {
     /// Whether this record uses the 2027 straight-wall parameter layout
     /// (start, unit direction, perpendicular, height, width, and length).
     pub fn has_straight_frame(&self) -> bool {
@@ -128,7 +108,7 @@ impl ArchEntityData {
 
     /// Baseline, thickness, and base height of a straight wall segment.
     pub fn straight_wall_geometry(&self) -> Option<StraightWallGeometry> {
-        if self.kind != ArchKind::Wall || self.dxf_name != "AEC_WALL" {
+        if self.arch_kind() != ArchKind::Wall || self.dxf_name != "AEC_WALL" {
             return None;
         }
         let raw = self.raw_dwg_data.as_deref()?;
@@ -153,36 +133,9 @@ impl ArchEntityData {
         })
     }
 
-    pub fn from_parts(
-        dxf_name: impl Into<String>,
-        cpp_class_name: impl Into<String>,
-        graphic_data: Option<&[u8]>,
-    ) -> Self {
-        let dxf_name = dxf_name.into();
-        let kind = crate::classes::arch::kind_of(&dxf_name).unwrap_or(ArchKind::Other);
-        let cpp_class_name = {
-            let given = cpp_class_name.into();
-            if given.is_empty() {
-                crate::classes::arch::cpp_class_name(&dxf_name)
-                    .unwrap_or("")
-                    .to_string()
-            } else {
-                given
-            }
-        };
-        Self {
-            profiles: decode_profiles(graphic_data),
-            dxf_name,
-            cpp_class_name,
-            kind,
-            dwg_type_code: 0,
-            dwg_handle_bits: 0,
-            dwg_source_version: None,
-            raw_dwg_data: None,
-            raw_dxf_codes: None,
-            fields: Vec::new(),
-            preview: super::fields::decode_preview(graphic_data),
-        }
+    /// Kind of the Arch entity this record's class names.
+    pub fn arch_kind(&self) -> ArchKind {
+        crate::classes::arch::kind_of(&self.dxf_name).unwrap_or(ArchKind::Other)
     }
 
     /// Fill [`Self::fields`] from the class bytes. Call this after `raw_dwg_data` is set.
@@ -264,7 +217,7 @@ impl ArchEntityData {
 /// Move a straight wall whose placement frame is known but whose class tail is not
 /// the center-justified segment layout `set_wall` edits.
 fn translate_plan_frame(
-    data: &mut ArchEntityData,
+    data: &mut ToolsetEntity,
     graphic_data: &mut Option<Vec<u8>>,
     delta: Vector3,
 ) -> Result<(), ArchEditError> {
@@ -295,16 +248,16 @@ fn translate_plan_frame(
 
 /// `set_wall` rewrites a center-justified preview, the layout of the -1
 /// justification it was measured on.
-pub(crate) fn editable_wall(data: &ArchEntityData) -> Option<StraightWallGeometry> {
+pub(crate) fn editable_wall(data: &ToolsetEntity) -> Option<StraightWallGeometry> {
     data.straight_wall_geometry().filter(|wall| {
         wall.justification == -1.0 && data.dwg_source_version == Some(DxfVersion::AC1032)
     })
 }
 
 pub(crate) fn transaction(
-    data: &mut ArchEntityData,
+    data: &mut ToolsetEntity,
     graphic_data: &mut Option<Vec<u8>>,
-    edit: impl FnOnce(&mut ArchEntityData, &mut Option<Vec<u8>>) -> Result<(), ArchEditError>,
+    edit: impl FnOnce(&mut ToolsetEntity, &mut Option<Vec<u8>>) -> Result<(), ArchEditError>,
 ) -> Result<(), ArchEditError> {
     // Edits rewrite bits in place; they are measured on AC1032 records only.
     if data.dwg_source_version != Some(DxfVersion::AC1032) {
@@ -322,7 +275,7 @@ pub(crate) fn transaction(
 /// Update only parsed type-6 records in the complete, validated cached metafile.
 /// Callers must also update the corresponding native parameters transactionally.
 pub(crate) fn rewrite_preview(
-    data: &mut ArchEntityData,
+    data: &mut ToolsetEntity,
     graphic_data: &mut Option<Vec<u8>>,
     mut map: impl FnMut(Vector3) -> Vector3,
 ) -> Result<(), ArchEditError> {
@@ -410,14 +363,14 @@ pub fn rectangle_profile(start: Vector3, end: Vector3, width: f64) -> Option<Vec
 /// rectangle around that baseline. A compact 0 or 1 direction component grows
 /// in place when the new direction needs a full number.
 pub fn set_wall(
-    data: &mut ArchEntityData,
+    data: &mut ToolsetEntity,
     graphic_data: &mut Option<Vec<u8>>,
     start: Vector3,
     end: Vector3,
     width: f64,
     height: f64,
 ) -> Result<(), ArchEditError> {
-    if data.kind != ArchKind::Wall || editable_wall(data).is_none() {
+    if data.arch_kind() != ArchKind::Wall || editable_wall(data).is_none() {
         return Err(ArchEditError::UnsupportedLayout);
     }
     let Some(current) = data.profiles.first() else {
@@ -483,7 +436,7 @@ pub fn set_wall(
 /// Resize the bounds of an axis-aligned wall with a decoded native baseline.
 /// Native geometry for other entity kinds must be edited with a typed setter.
 pub fn set_profile_bounds(
-    data: &mut ArchEntityData,
+    data: &mut ToolsetEntity,
     graphic_data: &mut Option<Vec<u8>>,
     min: Vector3,
     max: Vector3,
@@ -552,7 +505,7 @@ pub fn centered_wall_profile(start: Vector3, end: Vector3, width: f64) -> Option
 
 /// Reshape the first profile to a rectangle when it has the same point count.
 pub fn reshape_rectangle(
-    data: &mut ArchEntityData,
+    data: &mut ToolsetEntity,
     graphic_data: &mut Option<Vec<u8>>,
     start: Vector3,
     end: Vector3,

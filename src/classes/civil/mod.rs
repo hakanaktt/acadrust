@@ -2,8 +2,8 @@
 //!
 //! Alignments, profiles, surfaces, corridors, and their labels and styles are
 //! registered `AECC_*` classes built on the AEC base classes, so the DWG
-//! reader keeps them in the Arch containers ([`ArchEntityData`] and
-//! [`ArchObject`]) and same-version saves write the
+//! reader keeps them in the Arch containers ([`ToolsetEntity`] and
+//! [`ToolsetObject`]) and same-version saves write the
 //! native body back unchanged. This module names each class and reads the
 //! geometry the class body stores.
 
@@ -90,7 +90,7 @@ pub use topology::{ContainerFrame, ElementHead, FeatureStyleRoot, LotLineAttachm
 pub use grid::{grid_file_member, ElevationLimits, GridColumn, GridSurface, FILE_NODES};
 pub use tin::{TinBoundaryType, TinBreaklineType, TinCrossingElevation, TinDefinition, TinElevationRange, TinLines, TinOperation, TinSurface, TinTriangle, TinVertex};
 
-use super::arch::{ArchEntityData, ArchObject};
+use super::arch::{ToolsetEntity, ToolsetObject};
 pub(crate) use network::connector_count as network_connector_count;
 pub(crate) use network::{bd_at_span, pipe_slots, structure_slots, StructureSlots};
 pub(crate) use network::raw_at_span;
@@ -467,7 +467,7 @@ pub fn object_kind_of(dxf_name: &str) -> Option<CivilObjectKind> {
     Some(kind)
 }
 
-impl ArchEntityData {
+impl ToolsetEntity {
     /// Civil 3D kind of this entity, `None` for Arch entities.
     pub fn civil_kind(&self) -> Option<CivilKind> {
         kind_of(&self.dxf_name)
@@ -660,7 +660,7 @@ impl ArchEntityData {
         self.tin_definitions_of().map(|(_, _, auto_rebuild, list)| (list, auto_rebuild))
     }
 
-    /// [`ArchEntityData::tin_definitions`] with the record's own shape:
+    /// [`ToolsetEntity::tin_definitions`] with the record's own shape:
     /// which of the three definitions-head forms the block was read
     /// through, its elevation-range count, the filled definitions and
     /// whether the surface rebuilds itself.
@@ -1322,7 +1322,7 @@ impl ArchEntityData {
     }
 
     /// [`Self::label_group_record`] with the class body's bit range in
-    /// [`arch::ArchEntityData::raw_dwg_data`].
+    /// [`arch::ToolsetEntity::raw_dwg_data`].
     pub fn label_group_record_at(&self) -> Option<(LabelGroupRecord, usize, usize)> {
         if self.civil_kind() != Some(CivilKind::Label) {
             return None;
@@ -1535,7 +1535,7 @@ impl ArchEntityData {
     /// vertex and the ends of the overlap, placed on the centerline at its
     /// station with the profile's elevation. Station equations are not
     /// applied.
-    pub fn profile_over(&self, alignment: &ArchEntityData) -> Vec<Vec<crate::types::Vector3>> {
+    pub fn profile_over(&self, alignment: &ToolsetEntity) -> Vec<Vec<crate::types::Vector3>> {
         let Some(first) = alignment.alignment_start_station() else {
             return Vec::new();
         };
@@ -1854,7 +1854,7 @@ impl ArchEntityData {
     /// Site container (`AECC_FEATURE_STYLE`) of a Civil 3D feature line
     /// (`AECC_FEATURE_LINE`). The record keeps no geometry: its points are
     /// an edge of the container's [`Topology`], see
-    /// [`ArchObject::site_members`].
+    /// [`ToolsetObject::site_members`].
     pub fn feature_line_container(&self) -> Option<u64> {
         if self.dxf_name != "AECC_FEATURE_LINE" {
             return None;
@@ -2255,7 +2255,7 @@ impl ArchEntityData {
     }
 
     /// Number of the point a COGO point entity (`AECC_COGO_POINT`) shows;
-    /// the drawing's point database ([`ArchObject::cogo_points`]) holds it.
+    /// the drawing's point database ([`ToolsetObject::cogo_points`]) holds it.
     pub fn cogo_point_number(&self) -> Option<u32> {
         if self.dxf_name != "AECC_COGO_POINT" {
             return None;
@@ -2903,7 +2903,7 @@ impl ArchEntityData {
     }
 }
 
-impl ArchObject {
+impl ToolsetObject {
     /// Civil 3D kind of this dictionary object, `None` for Arch objects.
     pub fn civil_kind(&self) -> Option<CivilObjectKind> {
         object_kind_of(&self.dxf_name)
@@ -3579,7 +3579,7 @@ impl ArchObject {
 }
 
 /// Where a parcel's own fields start in its class body (see
-/// [`ArchEntityData::parcel_fields`]): the schema word after the class
+/// [`ToolsetEntity::parcel_fields`]): the schema word after the class
 /// header gates the prefix.
 pub(crate) fn parcel_fields_offset(data: &[u8], start: usize, end: usize) -> Option<usize> {
     let mut b = Bits::new(data, start, end);
@@ -3626,7 +3626,7 @@ fn parcel_word(word: i32) -> bool {
 }
 
 /// Whether a full parcel body parses at `at` (see
-/// [`ArchEntityData::parcel_fields`] for the grammar): the label location
+/// [`ToolsetEntity::parcel_fields`] for the grammar): the label location
 /// twice over, a face list, and the closing word to the record's exact end.
 fn parcel_body_ok(data: &[u8], at: usize, end: usize) -> Option<()> {
     let mut b = Bits::new(data, at, end);
@@ -3735,10 +3735,10 @@ mod pvi_reader_tests {
     use crate::types::Handle;
     use crate::CadDocument;
 
-    fn entity(doc: &CadDocument, h: Handle) -> ArchEntityData {
+    fn entity(doc: &CadDocument, h: Handle) -> ToolsetEntity {
         match doc.get_entity(h) {
             Some(EntityType::Extended(e)) => match &e.data {
-                ExtendedEntityData::Arch(a) => a.clone(),
+                ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
@@ -3780,7 +3780,7 @@ mod pvi_reader_tests {
             let mut n = 0;
             for e in doc.entities() {
                 let EntityType::Extended(x) = e else { continue };
-                let ExtendedEntityData::Arch(a) = &x.data else { continue };
+                let ExtendedEntityData::Civil(a) = &x.data else { continue };
                 if a.dxf_name != "AECC_VALIGNMENT_PVI_LABEL_GROUP" {
                     continue;
                 }

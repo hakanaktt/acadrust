@@ -14,6 +14,7 @@
 //! pipe label. The stages' file bytes are verified against the
 //! folder's `MANIFEST.md5` before anything reads them. Runs when
 //! `NETLABEL_CAP_DIR` is set.
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::{NetworkLabelKind, NetworkPartLabel};
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -151,7 +152,7 @@ fn counts(doc: &acadrust::CadDocument) -> [usize; 5] {
     let mut counts = [0usize; 5];
     for e in doc.entities() {
         if let EntityType::Extended(x) = e {
-            if let ExtendedEntityData::Arch(a) = &x.data {
+            if let ExtendedEntityData::Civil(a) = &x.data {
                 match a.dxf_name.as_str() {
                     "AECC_PIPE_LABEL" => counts[0] += 1,
                     "AECC_STRUCTURE_LABEL" => counts[1] += 1,
@@ -172,7 +173,7 @@ fn labels(doc: &acadrust::CadDocument) -> Vec<NetworkPartLabel> {
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.network_part_label(),
+                ExtendedEntityData::Civil(a) => a.network_part_label(),
                 _ => None,
             },
             _ => None,
@@ -189,7 +190,7 @@ fn ref_targets(doc: &acadrust::CadDocument, handles: &[(u64, u8)]) -> Vec<Option
         .map(|(h, _)| {
             doc.get_entity(Handle::new(*h)).map(|t| match t {
                 EntityType::Extended(x) => match &x.data {
-                    ExtendedEntityData::Arch(a) => a.dxf_name.clone(),
+                    ExtendedEntityData::Civil(a) => a.dxf_name.clone(),
                     _ => String::new(),
                 },
                 _ => String::new(),
@@ -205,7 +206,7 @@ fn label_of(doc: &acadrust::CadDocument, handle: u64) -> (NetworkPartLabel, Vec<
         if x.common.handle.value() != handle {
             continue;
         }
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             panic!("{handle:X} is not a civil record");
         };
         let label = a
@@ -309,7 +310,7 @@ fn assert_created(doc: &acadrust::CadDocument, stage: &str, handle: u64) {
 fn assert_reencodes(doc: &acadrust::CadDocument, stage: &str) {
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let ExtendedEntityData::Civil(a) = &x.data else { continue };
         if NetworkLabelKind::of_dxf_name(a.dxf_name.as_str()).is_none() {
             continue;
         }
@@ -480,7 +481,7 @@ fn record_of(doc: &acadrust::CadDocument, handle: u64) -> RecordFacts {
         if x.common.handle.value() != handle {
             continue;
         }
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             panic!("{handle:X} is not a civil record");
         };
         let (_, start, end) = a.label_group_record_at().unwrap_or_else(|| {
@@ -1047,7 +1048,7 @@ fn aecc_handles(doc: &acadrust::CadDocument) -> BTreeMap<u64, String> {
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name.starts_with("AECC_") => {
+                ExtendedEntityData::Civil(a) if a.dxf_name.starts_with("AECC_") => {
                     Some((x.common.handle.value(), a.dxf_name.clone()))
                 }
                 _ => None,
@@ -1062,7 +1063,7 @@ fn census_of(doc: &acadrust::CadDocument) -> BTreeMap<String, usize> {
     let mut census: BTreeMap<String, usize> = BTreeMap::new();
     for e in doc.entities() {
         if let EntityType::Extended(x) = e {
-            if let ExtendedEntityData::Arch(a) = &x.data {
+            if let ExtendedEntityData::Civil(a) = &x.data {
                 if a.dxf_name.starts_with("AECC_") {
                     *census.entry(a.dxf_name.clone()).or_default() += 1;
                 }
@@ -1083,7 +1084,7 @@ fn family_map(doc: &acadrust::CadDocument) -> BTreeMap<u64, FamilyRec> {
     let mut map = BTreeMap::new();
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let ExtendedEntityData::Civil(a) = &x.data else { continue };
         if !a.dxf_name.starts_with("AECC_") {
             continue;
         }

@@ -3,8 +3,9 @@
 //! reproduces the application's edited record bit for bit and the
 //! application's reference list — the dragged label's null anchor pair
 //! included. Skipped without `BANDCATCHEDIT_CAP_DIR`.
+#![cfg(feature = "civil")]
 use acadrust::classes::civil::{set_band_section_label_group, BandSectionLabelGroupUpdate, LabelOverrideProperty, LabelOverrideValue};
-use acadrust::classes::arch::ArchEntityData;
+use acadrust::classes::ToolsetEntity;
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::DwgReader;
 use acadrust::types::Handle;
@@ -12,10 +13,10 @@ use acadrust::types::Handle;
 const GROUP: u64 = 0x4964;
 const LABEL_INDEX: usize = 5;
 
-fn arch(doc: &acadrust::CadDocument, handle: u64) -> ArchEntityData {
+fn arch(doc: &acadrust::CadDocument, handle: u64) -> ToolsetEntity {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.clone(),
+            ExtendedEntityData::Civil(a) => a.clone(),
             _ => panic!("the handle is not an arch entity"),
         },
         _ => panic!("the handle is not in the drawing"),

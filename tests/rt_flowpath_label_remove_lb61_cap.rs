@@ -26,6 +26,7 @@
 //! against an empty folder. Skipped without `LB61_CAP_DIR`; with
 //! `LB61_CAP_OUT` the crate file is staged write-once as
 //! `LB61_delete_crate.dwg` and re-read.
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::create::remove_flow_path_label;
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -57,7 +58,7 @@ fn census_lines(doc: &CadDocument) -> BTreeSet<String> {
     doc.model_space_entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => Some(format!("{} {:X}", a.dxf_name, x.common.handle.value())),
+                ExtendedEntityData::Civil(a) => Some(format!("{} {:X}", a.dxf_name, x.common.handle.value())),
                 _ => None,
             },
             _ => None,
@@ -71,7 +72,7 @@ fn arch_raws(doc: &CadDocument) -> BTreeMap<u64, Option<Vec<u8>>> {
         .entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => Some((x.common.handle.value(), a.raw_dwg_data.clone())),
+                ExtendedEntityData::Civil(a) => Some((x.common.handle.value(), a.raw_dwg_data.clone())),
                 _ => None,
             },
             _ => None,
@@ -82,7 +83,7 @@ fn arch_raws(doc: &CadDocument) -> BTreeMap<u64, Option<Vec<u8>>> {
         entries.sort_by_key(|(h, _)| h.value());
         entries
     } {
-        if let acadrust::objects::ObjectType::Arch(a) = o {
+        if let acadrust::objects::ObjectType::Civil(a) = o {
             m.insert(h.value(), a.raw_dwg_data.clone());
         }
     }

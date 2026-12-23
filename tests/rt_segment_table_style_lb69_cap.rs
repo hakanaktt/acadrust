@@ -25,6 +25,7 @@
 //! The stage file's md5 is verified against the capture's
 //! `MANIFEST.md5` before anything is compared, so the test fails
 //! against an empty folder. Skipped without `LB69_CAP_DIR`.
+#![cfg(feature = "civil")]
 
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::security::md5;
@@ -41,10 +42,10 @@ fn md5_hex(b: &[u8]) -> String {
     md5(b).iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn arch_data(doc: &acadrust::CadDocument, handle: u64) -> Option<acadrust::classes::arch::ArchEntityData> {
+fn arch_data(doc: &acadrust::CadDocument, handle: u64) -> Option<acadrust::classes::ToolsetEntity> {
     match doc.get_entity(Handle::new(handle)) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => Some(a.clone()),
+            ExtendedEntityData::Civil(a) => Some(a.clone()),
             _ => None,
         },
         _ => None,

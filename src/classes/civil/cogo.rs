@@ -938,7 +938,7 @@ mod tests {
         "95224b95224b95224b95224b95224b95224b95224b95224b95224b95224b9420c0af",
         ]
         .concat();
-        let mut node = crate::classes::arch::ArchObject::new("AECC_POINT_NODE", crate::types::Handle::new(0x2A0), crate::types::Handle::new(0x1));
+        let mut node = crate::classes::ToolsetObject::new("AECC_POINT_NODE", crate::types::Handle::new(0x2A0), crate::types::Handle::new(0x1));
         node.raw_dwg_data = Some((0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()).collect());
         node.raw_dwg_handle_bits = 860;
         node.raw_dwg_version = Some(crate::types::DxfVersion::AC1032);
@@ -958,8 +958,8 @@ mod tests {
         assert_eq!(p(10).overrides.label_rotation, Some(0.5));
     }
 
-    fn node(hex: &str, handle_bits: i64) -> crate::classes::arch::ArchObject {
-        let mut node = crate::classes::arch::ArchObject::new("AECC_POINT_NODE", crate::types::Handle::new(0x2A0), crate::types::Handle::new(0x1));
+    fn node(hex: &str, handle_bits: i64) -> crate::classes::ToolsetObject {
+        let mut node = crate::classes::ToolsetObject::new("AECC_POINT_NODE", crate::types::Handle::new(0x2A0), crate::types::Handle::new(0x1));
         node.raw_dwg_data = Some((0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).unwrap()).collect());
         node.raw_dwg_handle_bits = handle_bits;
         node.raw_dwg_version = Some(crate::types::DxfVersion::AC1032);

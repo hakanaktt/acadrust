@@ -61,7 +61,7 @@ fn object_dxf(doc: &CadDocument, handle: Handle) -> Option<String> {
 fn is_section_view(doc: &CadDocument, view: Handle) -> bool {
     match doc.get_entity(view) {
         Some(crate::entities::EntityType::Extended(x)) => match &x.data {
-            crate::entities::ExtendedEntityData::Arch(a) => a.dxf_name == "AECC_GRAPH_SECTION_VIEW",
+            crate::entities::ExtendedEntityData::Civil(a) => a.dxf_name == "AECC_GRAPH_SECTION_VIEW",
             _ => false,
         },
         _ => false,
@@ -348,7 +348,7 @@ mod tests {
             .objects
             .iter()
             .find_map(|(h, o)| match o {
-                crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_LABEL_COLLECTOR_STYLE" => Some(*h),
+                crate::objects::ObjectType::Civil(a) if a.dxf_name == "AECC_LABEL_COLLECTOR_STYLE" => Some(*h),
                 _ => None,
             })
             .expect("the drawing carries a label collector style");
@@ -378,7 +378,7 @@ mod tests {
             .objects
             .iter()
             .find_map(|(h, o)| match o {
-                crate::objects::ObjectType::Arch(a)
+                crate::objects::ObjectType::Civil(a)
                     if a.dxf_name.ends_with("_STYLE") && a.dxf_name != "AECC_LABEL_COLLECTOR_STYLE" =>
                 {
                     Some(*h)
@@ -458,7 +458,7 @@ mod tests {
         let h = add_offset_elevation_label(&mut doc, view, collector, style, None, &label).unwrap();
         let back = match doc.get_entity(h) {
             Some(crate::entities::EntityType::Extended(x)) => match &x.data {
-                crate::entities::ExtendedEntityData::Arch(a) => a.offset_elevation_label().unwrap(),
+                crate::entities::ExtendedEntityData::Civil(a) => a.offset_elevation_label().unwrap(),
                 _ => panic!("not an arch entity"),
             },
             _ => panic!("missing"),
@@ -467,7 +467,7 @@ mod tests {
         let h = add_section_view_depth_label(&mut doc, view, collector, None, &depth).unwrap();
         let back = match doc.get_entity(h) {
             Some(crate::entities::EntityType::Extended(x)) => match &x.data {
-                crate::entities::ExtendedEntityData::Arch(a) => a.section_view_depth_label().unwrap(),
+                crate::entities::ExtendedEntityData::Civil(a) => a.section_view_depth_label().unwrap(),
                 _ => panic!("not an arch entity"),
             },
             _ => panic!("missing"),
@@ -479,7 +479,7 @@ mod tests {
     fn entity_body(doc: &CadDocument, h: Handle) -> (Vec<u8>, usize, usize) {
         match doc.get_entity(h) {
             Some(crate::entities::EntityType::Extended(x)) => match &x.data {
-                crate::entities::ExtendedEntityData::Arch(a) => {
+                crate::entities::ExtendedEntityData::Civil(a) => {
                     let reader = crate::classes::arch::decode::open_entity(a).unwrap();
                     let start = reader.position_in_bits().try_into().unwrap();
                     let len: usize = reader.main_remaining_bits().try_into().unwrap();
@@ -497,7 +497,7 @@ mod tests {
         let mut out = Vec::new();
         for e in doc.entities() {
             let crate::entities::EntityType::Extended(x) = e else { continue };
-            let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let crate::entities::ExtendedEntityData::Civil(a) = &x.data else { continue };
             if a.dxf_name != class {
                 continue;
             }
@@ -532,7 +532,7 @@ mod tests {
             let mut typed: Vec<(OffsetElevationLabel, Option<SectionViewDepthLabel>, Handle, Handle, Handle, String)> = Vec::new();
             for e in doc.entities() {
                 let crate::entities::EntityType::Extended(x) = e else { continue };
-                let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { continue };
+                let crate::entities::ExtendedEntityData::Civil(a) = &x.data else { continue };
                 if a.dxf_name != class {
                     continue;
                 }
@@ -590,7 +590,7 @@ mod tests {
             let mut read_back: Vec<Handle> = Vec::new();
             for e in back.entities() {
                 let crate::entities::EntityType::Extended(x) = e else { continue };
-                let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { continue };
+                let crate::entities::ExtendedEntityData::Civil(a) = &x.data else { continue };
                 if a.dxf_name == class {
                     read_back.push(x.common.handle);
                 }
@@ -599,7 +599,7 @@ mod tests {
             for (n, (off, dep, ..)) in typed.iter().enumerate() {
                 let reads = match back.get_entity(read_back[n]) {
                     Some(crate::entities::EntityType::Extended(x)) => match &x.data {
-                        crate::entities::ExtendedEntityData::Arch(a) => {
+                        crate::entities::ExtendedEntityData::Civil(a) => {
                             if depth {
                                 a.section_view_depth_label().map(|l| l == *dep.as_ref().unwrap())
                             } else {
@@ -632,7 +632,7 @@ mod tests {
             .entities()
             .filter_map(|e| match e {
                 crate::entities::EntityType::Extended(x) => match &x.data {
-                    crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_OFFSET_ELEVATION_LABEL" => {
+                    crate::entities::ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_OFFSET_ELEVATION_LABEL" => {
                         Some((x.common.handle, a.offset_elevation_label().expect("the at-birth record decodes")))
                     }
                     _ => None,
@@ -644,7 +644,7 @@ mod tests {
         for (handle, label) in added {
             let refs = match doc.get_entity(handle) {
                 Some(crate::entities::EntityType::Extended(x)) => match &x.data {
-                    crate::entities::ExtendedEntityData::Arch(a) => a.typed_handles(),
+                    crate::entities::ExtendedEntityData::Civil(a) => a.typed_handles(),
                     _ => panic!("not an arch entity"),
                 },
                 _ => panic!("missing"),
@@ -664,7 +664,7 @@ mod tests {
             .unwrap();
             let arch = |doc: &CadDocument, h: Handle| match doc.get_entity(h) {
                 Some(crate::entities::EntityType::Extended(x)) => match &x.data {
-                    crate::entities::ExtendedEntityData::Arch(a) => a.clone(),
+                    crate::entities::ExtendedEntityData::Civil(a) => a.clone(),
                     _ => panic!("not an arch entity"),
                 },
                 _ => panic!("missing"),

@@ -124,7 +124,7 @@ pub fn set_segment_label(doc: &mut CadDocument, label: Handle, update: &SegmentL
         let Some(EntityType::Extended(x)) = doc.get_entity(label) else {
             return Err(invalid("the segment label was not found"));
         };
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             return Err(invalid("the record is not a segment label"));
         };
         let dxf = segment_dxf(a.dxf_name.as_str()).ok_or_else(|| invalid("the record is not a segment label"))?;
@@ -176,7 +176,7 @@ pub fn set_segment_label(doc: &mut CadDocument, label: Handle, update: &SegmentL
 fn is_text_style(doc: &CadDocument, handle: u64) -> bool {
     matches!(
         doc.objects.get(&Handle::new(handle)),
-        Some(crate::objects::ObjectType::Arch(a)) if a.dxf_name == "AECC_LABEL_TEXT_STYLE"
+        Some(crate::objects::ObjectType::Civil(a)) if a.dxf_name == "AECC_LABEL_TEXT_STYLE"
     )
 }
 
@@ -209,7 +209,7 @@ fn text_style_anchor(doc: &CadDocument, refs: &[(u64, u8)]) -> Result<u64, DxfEr
                 "the label's style slots are all null; the application's text-style anchor is not derivable (capture: an application save of a text-overridden label with a null collector slot)",
             )
         })?;
-    let Some(crate::objects::ObjectType::Arch(style)) = doc.objects.get(&Handle::new(collector)) else {
+    let Some(crate::objects::ObjectType::Civil(style)) = doc.objects.get(&Handle::new(collector)) else {
         return Err(invalid(
             "the label's collector style is not a civil object this crate reads; the application's text-style anchor is not derivable",
         ));
@@ -250,7 +250,7 @@ pub fn remove_segment_label(doc: &mut CadDocument, label: Handle) -> Result<(), 
         let Some(EntityType::Extended(x)) = doc.get_entity(label) else {
             return Err(invalid("the segment label was not found"));
         };
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             return Err(invalid("the record is not a segment label"));
         };
         if segment_dxf(a.dxf_name.as_str()).is_none() {
@@ -295,7 +295,7 @@ mod tests {
         doc.entities()
             .find_map(|e| match e {
                 EntityType::Extended(x) if x.common.handle.value() == handle => match &x.data {
-                    ExtendedEntityData::Arch(a) => Some((
+                    ExtendedEntityData::Civil(a) => Some((
                         a.label_group_record_at().unwrap().0,
                         a.typed_handles().iter().map(|r| (r.0, r.1)).collect(),
                         a.decode().strings.join("|"),
@@ -334,7 +334,7 @@ mod tests {
             .entities()
             .find_map(|e| match e {
                 EntityType::Extended(x) if x.common.handle.value() == 0x396D => match &x.data {
-                    ExtendedEntityData::Arch(a) => Some(a.clone()),
+                    ExtendedEntityData::Civil(a) => Some(a.clone()),
                     _ => None,
                 },
                 _ => None,
@@ -356,7 +356,7 @@ mod tests {
             doc.entities()
                 .filter_map(|e| match e {
                     EntityType::Extended(x) => match &x.data {
-                        ExtendedEntityData::Arch(a) if a.dxf_name.contains("SEGMENT_LABEL") => Some(x.common.handle),
+                        ExtendedEntityData::Civil(a) if a.dxf_name.contains("SEGMENT_LABEL") => Some(x.common.handle),
                         _ => None,
                     },
                     _ => None,
@@ -448,7 +448,7 @@ mod tests {
         // The record's own carried blocks, as typed values.
         let carried: Vec<Vec<Vec<LabelOverrideProperty>>> = {
             let Some(EntityType::Extended(x)) = doc.get_entity(h) else { panic!("missing") };
-            let ExtendedEntityData::Arch(a) = &x.data else { panic!("not arch") };
+            let ExtendedEntityData::Civil(a) = &x.data else { panic!("not arch") };
             let (record, ..) = a.label_group_record_at().unwrap();
             record.labels[0]
                 .overrides
@@ -494,7 +494,7 @@ mod tests {
             d.entities()
                 .find_map(|e| match e {
                     EntityType::Extended(x) if x.common.handle.value() == handle => match &x.data {
-                        ExtendedEntityData::Arch(a) => Some(a.raw_dwg_data.clone().unwrap()),
+                        ExtendedEntityData::Civil(a) => Some(a.raw_dwg_data.clone().unwrap()),
                         _ => None,
                     },
                     _ => None,
@@ -529,7 +529,7 @@ mod tests {
         let after = open("NO2.dwg", Some(dir));
         let labels = |d: &CadDocument| {
             d.entities()
-                .filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_GENERAL_SEGMENT_LABEL")))
+                .filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_GENERAL_SEGMENT_LABEL")))
                 .count()
         };
         assert_eq!(labels(&doc), labels(&after), "NO2: the removal's note set");
@@ -551,7 +551,7 @@ mod tests {
             .entities()
             .find_map(|e| match e {
                 EntityType::Extended(x) => match &x.data {
-                    ExtendedEntityData::Arch(a) if !a.dxf_name.contains("SEGMENT_LABEL") => Some(x.common.handle),
+                    ExtendedEntityData::Civil(a) if !a.dxf_name.contains("SEGMENT_LABEL") => Some(x.common.handle),
                     _ => None,
                 },
                 _ => None,
@@ -568,7 +568,7 @@ mod tests {
             .entities()
             .find_map(|e| match e {
                 EntityType::Extended(x) if x.common.handle.value() == 0x396D => match &x.data {
-                    ExtendedEntityData::Arch(a) => Some(a.clone()),
+                    ExtendedEntityData::Civil(a) => Some(a.clone()),
                     _ => None,
                 },
                 _ => None,
@@ -580,7 +580,7 @@ mod tests {
         raw[bit / 8] ^= 1 << (7 - bit % 8);
         match doc.get_entity_mut(h) {
             Some(EntityType::Extended(x)) => match &mut x.data {
-                ExtendedEntityData::Arch(a) => a.raw_dwg_data = Some(raw),
+                ExtendedEntityData::Civil(a) => a.raw_dwg_data = Some(raw),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),

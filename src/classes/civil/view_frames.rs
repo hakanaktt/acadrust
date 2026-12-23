@@ -593,7 +593,7 @@ mod tests {
             let mut views = Vec::new();
             for e in doc.entities() {
                 let crate::entities::EntityType::Extended(x) = e else { continue };
-                let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { continue };
+                let crate::entities::ExtendedEntityData::Civil(a) = &x.data else { continue };
                 match a.dxf_name.as_str() {
                     "AECC_SHEET" => {
                         let before = a.raw_dwg_data.clone();

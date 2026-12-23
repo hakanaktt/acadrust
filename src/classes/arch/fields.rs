@@ -1,78 +1,16 @@
 //! Named numbers taken out of an Arch entity's class bytes and preview.
 
-use super::geometry::polyline_from_type6;
+pub use crate::classes::toolset::{NumberRole, PreviewRecord, StoredNumber};
+pub(crate) use crate::classes::toolset::decode_preview;
 use super::metrics::{door_size, member_size, opening_size, stair_size, window_size};
-use super::ArchEntityData;
-use crate::entities::{ProxyGraphicRecord, ProxyGraphics};
-use crate::types::Vector3;
+use super::ToolsetEntity;
 
-/// One number found in the class bytes, with the role it plays for this entity.
-#[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub struct StoredNumber {
-    pub bit: i64,
-    pub value: f64,
-    pub role: NumberRole,
-}
-
-/// What a stored number means.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum NumberRole {
-    ProfileX,
-    ProfileY,
-    /// Reserved for compatibility; no semantic marker layout has been decoded.
-    Marker,
-    Width,
-    Height,
-    Length,
-    /// Beam or column cross-section size.
-    Section,
-    Other,
-}
-
-/// One piece of the proxy-graphics preview.
-#[derive(Debug, Clone, PartialEq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-pub enum PreviewRecord {
-    Polyline(Vec<Vector3>),
-    Text(String),
-    FillOff,
-    Other(u32),
-}
-
-pub(crate) fn decode_preview(graphic_data: Option<&[u8]>) -> Vec<PreviewRecord> {
-    let Some(graphic_data) = graphic_data else {
-        return Vec::new();
-    };
-    let Some(graphics) = ProxyGraphics::decode(graphic_data) else {
-        return Vec::new();
-    };
-    graphics
-        .records
-        .into_iter()
-        .map(|record| match record {
-            ProxyGraphicRecord::FillOff => PreviewRecord::FillOff,
-            ProxyGraphicRecord::UnicodeText(text) => PreviewRecord::Text(text.text),
-            ProxyGraphicRecord::Unknown { record_type, data } => {
-                if record_type == 6 {
-                    polyline_from_type6(&data)
-                        .map(PreviewRecord::Polyline)
-                        .unwrap_or(PreviewRecord::Other(record_type))
-                } else {
-                    PreviewRecord::Other(record_type)
-                }
-            }
-        })
-        .collect()
-}
-
-pub(crate) fn decode_numbers(data: &ArchEntityData) -> Vec<StoredNumber> {
+pub(crate) fn decode_numbers(data: &ToolsetEntity) -> Vec<StoredNumber> {
     let Some(raw) = data.raw_dwg_data.as_deref() else {
         return Vec::new();
     };
     let mut named = Vec::new();
-    match data.kind {
+    match data.arch_kind() {
         super::ArchKind::Door => {
             if let Some(size) = door_size(data) {
                 named.push((size.width_bit, NumberRole::Width));
@@ -107,7 +45,7 @@ pub(crate) fn decode_numbers(data: &ArchEntityData) -> Vec<StoredNumber> {
         }
         _ => {}
     }
-    if data.kind == super::ArchKind::Wall && data.straight_wall_geometry().is_some() {
+    if data.arch_kind() == super::ArchKind::Wall && data.straight_wall_geometry().is_some() {
         if let Some(fields) = super::geometry::find_straight_wall_fields(data) {
             named.push((fields.start_x, NumberRole::ProfileX));
             named.push((fields.start_y, NumberRole::ProfileY));

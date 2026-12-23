@@ -1542,8 +1542,7 @@ pub(crate) fn transform_invalidates_raw_record(entity: &EntityType) -> bool {
                 | ExtendedEntityData::Legacy(_)
                 | ExtendedEntityData::DynamicBlock(_)
                 | ExtendedEntityData::RegisteredClass(_)
-                | ExtendedEntityData::Arch(_)
-        ),
+        ) && value.data.toolset_record().is_none(),
         _ => true,
     }
 }

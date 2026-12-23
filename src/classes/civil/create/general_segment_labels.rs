@@ -498,7 +498,7 @@ fn qualified_corridor_label(
     let Some(EntityType::Extended(x)) = doc.get_entity(label) else {
         return Err(invalid("the general segment label was not found"));
     };
-    let ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Civil(a) = &x.data else {
         return Err(invalid("the record is not a general segment label"));
     };
     if a.dxf_name != "AECC_GENERAL_SEGMENT_LABEL" {
@@ -672,7 +672,7 @@ fn check_scaffold(scaffold: &GeneralSegmentScaffold, tail_bits: usize) -> Result
 /// site-container edge (the capture's path).
 fn target_segments(doc: &CadDocument, target: Handle) -> Option<Vec<f64>> {
     let EntityType::Extended(x) = doc.get_entity(target)? else { return None };
-    let ExtendedEntityData::Arch(a) = &x.data else { return None };
+    let ExtendedEntityData::Civil(a) = &x.data else { return None };
     if a.dxf_name != "AECC_FEATURE_LINE" {
         return None;
     }
@@ -693,7 +693,7 @@ fn target_segments(doc: &CadDocument, target: Handle) -> Option<Vec<f64>> {
 pub(crate) fn target_figure_points(doc: &CadDocument, target: Handle) -> Option<Vec<(Vector2, f64)>> {
     if arch_of(doc, target).as_deref() == Some("AECC_SVFIGURE") {
         for (_, o) in crate::document::in_key_order(&doc.objects) {
-            let crate::objects::ObjectType::Arch(a) = o else { continue };
+            let crate::objects::ObjectType::Civil(a) = o else { continue };
             let Some(cache) = a.svfigure_curve_cache() else { continue };
             if cache.figure == target.value() {
                 return Some(
@@ -800,7 +800,7 @@ fn resolve(segments: &[f64], position: GeneralSegmentPosition) -> Result<(f64, f
 fn arch_of(doc: &CadDocument, handle: Handle) -> Option<String> {
     match doc.get_entity(handle) {
         Some(EntityType::Extended(e)) => match &e.data {
-            ExtendedEntityData::Arch(a) => Some(a.dxf_name.clone()),
+            ExtendedEntityData::Civil(a) => Some(a.dxf_name.clone()),
             _ => None,
         },
         _ => None,
@@ -832,7 +832,7 @@ mod tests {
         let EntityType::Extended(x) = doc.get_entity(handle).unwrap() else {
             panic!("no entity at {handle:?}")
         };
-        let ExtendedEntityData::Arch(a) = &x.data else { panic!("not an arch entity") };
+        let ExtendedEntityData::Civil(a) = &x.data else { panic!("not an arch entity") };
         let reader = crate::classes::arch::decode::open_entity(a).unwrap();
         let raw = a.raw_dwg_data.as_deref().unwrap();
         let start = usize::try_from(reader.position_in_bits()).unwrap();
@@ -947,7 +947,7 @@ mod tests {
         assert_eq!(post.len(), 833);
         // and it decodes back
         let EntityType::Extended(x) = doc.get_entity(h).unwrap() else { panic!() };
-        let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+        let ExtendedEntityData::Civil(a) = &x.data else { panic!() };
         assert_eq!(a.dxf_name, "AECC_GENERAL_SEGMENT_LABEL");
         assert_eq!(a.cpp_class_name, "AeccDbGeneralLabel");
         let GeneralSegmentBody::Attached(body) = a.general_segment_body().unwrap() else { panic!() };
@@ -971,7 +971,7 @@ mod tests {
         let (mut doc, target, style, alt_style) = stage();
         let read = |doc: &CadDocument, h: Handle| {
             let EntityType::Extended(x) = doc.get_entity(h).unwrap() else { panic!() };
-            let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+            let ExtendedEntityData::Civil(a) = &x.data else { panic!() };
             match a.general_segment_body().unwrap() {
                 GeneralSegmentBody::Attached(body) => body,
                 _ => panic!("attached"),
@@ -1004,7 +1004,7 @@ mod tests {
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
         std::fs::remove_file(&path).unwrap();
         let EntityType::Extended(x) = back.get_entity(h).unwrap() else { panic!("missing after round trip") };
-        let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+        let ExtendedEntityData::Civil(a) = &x.data else { panic!() };
         assert_eq!(a.dxf_name, "AECC_GENERAL_SEGMENT_LABEL");
         assert_eq!(a.cpp_class_name, "AeccDbGeneralLabel");
         let GeneralSegmentBody::Attached(body) = a.general_segment_body().unwrap() else { panic!("decodes as the attached form") };
@@ -1071,7 +1071,7 @@ mod tests {
         assert_eq!(&post[787..], &"0".repeat(174));
         // it decodes back as the figure-target form
         let EntityType::Extended(x) = doc.get_entity(h).unwrap() else { panic!() };
-        let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+        let ExtendedEntityData::Civil(a) = &x.data else { panic!() };
         let GeneralSegmentBody::FigureAttached(body) = a.general_segment_body().unwrap() else { panic!("figure form") };
         assert_eq!(body.ratio, 2.25);
         assert_eq!(body.anchor_point, [81.25, 150.0]);
@@ -1139,7 +1139,7 @@ mod tests {
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
         std::fs::remove_file(&path).unwrap();
         let EntityType::Extended(x) = back.get_entity(h).unwrap() else { panic!("missing after round trip") };
-        let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+        let ExtendedEntityData::Civil(a) = &x.data else { panic!() };
         assert_eq!(a.dxf_name, "AECC_GENERAL_SEGMENT_LABEL");
         let GeneralSegmentBody::FigureAttached(body) = a.general_segment_body().unwrap() else { panic!("decodes as the figure form") };
         assert_eq!(body.ratio, 2.25);
@@ -1173,7 +1173,7 @@ mod tests {
             let mut records = Vec::new();
             for e in doc.entities() {
                 let EntityType::Extended(x) = e else { continue };
-                let ExtendedEntityData::Arch(a) = &x.data else { continue };
+                let ExtendedEntityData::Civil(a) = &x.data else { continue };
                 if a.dxf_name != "AECC_GENERAL_SEGMENT_LABEL" {
                     continue;
                 }
@@ -1208,7 +1208,7 @@ mod tests {
                 // the anchor the writer derived equals the stored one to
                 // the bit (the map's T3), on the segment the ratio names
                 let EntityType::Extended(x) = doc.get_entity(h).unwrap() else { panic!() };
-                let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+                let ExtendedEntityData::Civil(a) = &x.data else { panic!() };
                 let GeneralSegmentBody::FigureAttached(computed) = a.general_segment_body().unwrap() else { panic!("figure form") };
                 assert_eq!(computed.anchor_point, body.anchor_point, "{name} {handle:?}: T3 to the bit");
                 // count the labels whose segment is an arc (the bulge
@@ -1248,7 +1248,7 @@ mod tests {
             let doc = DwgReader::from_file(dir.join(name)).unwrap().read().unwrap();
             for e in doc.entities() {
                 let EntityType::Extended(x) = e else { continue };
-                let ExtendedEntityData::Arch(a) = &x.data else { continue };
+                let ExtendedEntityData::Civil(a) = &x.data else { continue };
                 if a.dxf_name != "AECC_GENERAL_SEGMENT_LABEL" {
                     continue;
                 }
@@ -1273,10 +1273,10 @@ mod tests {
                 let site = add_site(&mut out, "SITE", "").unwrap();
                 let fl = doc.get_entity(Handle::new(label.labeled)).unwrap();
                 let EntityType::Extended(fx) = fl else { panic!() };
-                let ExtendedEntityData::Arch(fa) = &fx.data else { panic!() };
+                let ExtendedEntityData::Civil(fa) = &fx.data else { panic!() };
                 let vertices = {
                     let container = Handle::new(fa.feature_line_container().unwrap());
-                    let crate::objects::ObjectType::Arch(o) = &doc.objects[&container] else { panic!() };
+                    let crate::objects::ObjectType::Civil(o) = &doc.objects[&container] else { panic!() };
                     let topology = o.feature_line_topology().unwrap();
                     let edge = fa.feature_line_edge().unwrap();
                     let index = topology.edge_ids.iter().position(|id| *id == edge).unwrap();
@@ -1319,7 +1319,7 @@ mod tests {
             let mut records = Vec::new();
             for e in doc.entities() {
                 let EntityType::Extended(x) = e else { continue };
-                let ExtendedEntityData::Arch(a) = &x.data else { continue };
+                let ExtendedEntityData::Civil(a) = &x.data else { continue };
                 if a.dxf_name != "AECC_GENERAL_SEGMENT_LABEL" {
                     continue;
                 }
@@ -1389,7 +1389,7 @@ mod tests {
         // in its slot 2 and its collector styles)
         let (labeled, style, alt_style) = doc.entities().find_map(|e| {
             let EntityType::Extended(x) = e else { return None };
-            let ExtendedEntityData::Arch(a) = &x.data else { return None };
+            let ExtendedEntityData::Civil(a) = &x.data else { return None };
             let Some(GeneralSegmentBody::Note(_)) = a.general_segment_body() else { return None };
             let label = a.segment_label()?;
             Some((Handle::new(label.labeled), Handle::new(label.label_style), Handle::new(label.alt_label_style)))
@@ -1418,7 +1418,7 @@ mod tests {
         // note layout (the written record decodes to the same values)
         let h = add_general_segment_note(&mut doc, labeled, &note(183), style, alt_style, None).unwrap();
         let EntityType::Extended(x) = doc.get_entity(h).unwrap() else { panic!("written note missing") };
-        let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+        let ExtendedEntityData::Civil(a) = &x.data else { panic!() };
         let GeneralSegmentBody::Note(back) = a.general_segment_body().unwrap() else { panic!("reads back as the note form") };
         assert_eq!(back.ratio, 0.5);
         assert_eq!(back.inserted_bits, 84);
@@ -1442,7 +1442,7 @@ mod tests {
             let doc = DwgReader::from_file(dir.join(name)).unwrap().read().unwrap();
             for e in doc.entities() {
                 let EntityType::Extended(x) = e else { continue };
-                let ExtendedEntityData::Arch(a) = &x.data else { continue };
+                let ExtendedEntityData::Civil(a) = &x.data else { continue };
                 if a.dxf_name != "AECC_GENERAL_SEGMENT_LABEL" {
                     continue;
                 }
@@ -1516,7 +1516,7 @@ mod tests {
             let (mut a_count, mut f_count, mut n_count, mut i_count, mut u_count) = (0, 0, 0, 0, 0);
             for e in doc.entities() {
                 let EntityType::Extended(x) = e else { continue };
-                let ExtendedEntityData::Arch(a) = &x.data else { continue };
+                let ExtendedEntityData::Civil(a) = &x.data else { continue };
                 if a.dxf_name != "AECC_GENERAL_SEGMENT_LABEL" {
                     continue;
                 }
@@ -1563,14 +1563,14 @@ mod corridor_capture_tests {
         let mut labels = Vec::new();
         for e in doc.entities() {
             let EntityType::Extended(x) = e else { continue };
-            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let ExtendedEntityData::Civil(a) = &x.data else { continue };
             if a.dxf_name == "AECC_GENERAL_SEGMENT_LABEL" {
                 labels.push(x.common.handle);
             }
         }
         let [h] = labels.as_slice() else { panic!("the capture holds one general label, not {}", labels.len()) };
         let EntityType::Extended(x) = doc.get_entity(*h).unwrap() else { panic!("expected EntityType::Extended") };
-        let ExtendedEntityData::Arch(a) = &x.data else { panic!("expected ExtendedEntityData::Arch") };
+        let ExtendedEntityData::Civil(a) = &x.data else { panic!("expected ExtendedEntityData::Civil") };
         let label = a.segment_label().expect("the label decodes");
         let GeneralSegmentBody::FigureAttached(body) = a.general_segment_body().expect("the body decodes") else {
             panic!("the body is not the figure-attached form");
@@ -1604,7 +1604,7 @@ mod corridor_capture_tests {
         let mut labels = Vec::new();
         for e in doc.entities() {
             let EntityType::Extended(x) = e else { continue };
-            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let ExtendedEntityData::Civil(a) = &x.data else { continue };
             if a.dxf_name == "AECC_GENERAL_SEGMENT_LABEL" {
                 labels.push(x.common.handle);
             }
@@ -1612,7 +1612,7 @@ mod corridor_capture_tests {
         let [h] = labels.as_slice() else { panic!("the capture holds one general label, not {}", labels.len()) };
         let (layer, label, body) = {
             let EntityType::Extended(x) = doc.get_entity(*h).unwrap() else { panic!("expected EntityType::Extended") };
-            let ExtendedEntityData::Arch(a) = &x.data else { panic!("expected ExtendedEntityData::Arch") };
+            let ExtendedEntityData::Civil(a) = &x.data else { panic!("expected ExtendedEntityData::Civil") };
             (
                 x.common.layer.clone(),
                 a.segment_label().expect("the captured label decodes"),

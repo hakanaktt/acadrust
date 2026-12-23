@@ -148,7 +148,7 @@ mod tests {
         let mut count = 0;
         for e in doc.entities() {
             let EntityType::Extended(x) = e else { continue };
-            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let ExtendedEntityData::Civil(a) = &x.data else { continue };
             if a.dxf_name != "AECC_CATCHMENTAREA_LABEL" {
                 continue;
             }
@@ -182,7 +182,7 @@ mod tests {
             let catchment = crate::types::Handle::new(refs[2].0);
             match doc.get_entity(catchment) {
                 Some(EntityType::Extended(cx)) => match &cx.data {
-                    ExtendedEntityData::Arch(ca) => assert_eq!(ca.dxf_name, "AECC_CATCHMENT", "the join names the catchment"),
+                    ExtendedEntityData::Civil(ca) => assert_eq!(ca.dxf_name, "AECC_CATCHMENT", "the join names the catchment"),
                     _ => panic!("the join is not an arch entity"),
                 },
                 _ => panic!("the catchment the record names is not in the drawing"),

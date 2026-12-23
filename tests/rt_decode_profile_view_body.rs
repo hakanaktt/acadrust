@@ -5,6 +5,7 @@
 //! first bit: the graph-list count reads 5 before a deletion and 4 after
 //! one, the tail closes on `bit_short` 607, and the walk ends exactly at
 //! the class body's last bit. Skipped without `ENTDEL_CAP_DIR`.
+#![cfg(feature = "civil")]
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::DwgReader;
 use acadrust::types::Handle;
@@ -33,7 +34,7 @@ fn the_profile_view_class_body_walks_to_its_graph_list_count() {
         let EntityType::Extended(x) = doc.get_entity(Handle::new(VIEW)).expect("the view is in the record") else {
             panic!("{name}: the view is not an extended entity");
         };
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             panic!("{name}: the view is not an application record");
         };
         let body = a.profile_view_body().unwrap_or_else(|| panic!("{name}: the view body does not walk"));

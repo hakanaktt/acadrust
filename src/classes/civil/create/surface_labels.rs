@@ -76,7 +76,7 @@ fn add(
     if label.kind != kind {
         return Err(invalid("the label's kind is not the writer's class"));
     }
-    let is_surface = matches!(doc.get_entity(surface), Some(EntityType::Extended(e)) if matches!(&e.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_TIN_SURFACE"));
+    let is_surface = matches!(doc.get_entity(surface), Some(EntityType::Extended(e)) if matches!(&e.data, ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_TIN_SURFACE"));
     if !is_surface {
         return Err(invalid("the label's surface is not an AECC_TIN_SURFACE (the captured form; a grid surface's records are not captured)"));
     }
@@ -343,7 +343,7 @@ fn set_position(doc: &mut CadDocument, kind: SurfaceLabelKind, label: Handle, an
         let Some(EntityType::Extended(x)) = doc.get_entity(label) else {
             return Err(invalid("the surface label was not found"));
         };
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             return Err(invalid("the record is not a surface label"));
         };
         if SurfaceLabelKind::of_dxf_name(&a.dxf_name) != Some(kind) {
@@ -379,7 +379,7 @@ fn set_position(doc: &mut CadDocument, kind: SurfaceLabelKind, label: Handle, an
         .ok_or_else(|| invalid("the record names no surface (its reference stream is shorter than the captured form)"))?;
     let surface = match doc.get_entity(surface_handle) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.tin_snapshot(),
+            ExtendedEntityData::Civil(a) => a.tin_snapshot(),
             _ => None,
         },
         _ => None,
@@ -436,7 +436,7 @@ fn remove(doc: &mut CadDocument, kind: SurfaceLabelKind, label: Handle) -> Resul
         let Some(EntityType::Extended(x)) = doc.get_entity(label) else {
             return Err(invalid("the surface label was not found"));
         };
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             return Err(invalid("the record is not a surface label"));
         };
         if SurfaceLabelKind::of_dxf_name(&a.dxf_name) != Some(kind) {

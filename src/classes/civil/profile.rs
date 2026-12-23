@@ -2497,7 +2497,7 @@ const VIEW_BODY_SPAN_BITS: usize = 1420;
 const VIEW_TAIL_RUN: [i16; 13] = [0, 0, 0, 0, 1, 0, 2, 0, 3, 0, 4, 0, 0];
 
 /// The typed model of one `AECC_PROFILE_VIEW` class body; see
-/// [`ArchEntityData::profile_view_body`].
+/// [`ToolsetEntity::profile_view_body`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct ProfileViewBody {
     /// The class body's first bit (the head's first `bit_short`).
@@ -2545,7 +2545,7 @@ fn view_row(bits: &mut Bits<'_>, row: ViewBodyRow) -> Option<()> {
     (bits.pos - at == usize::from(row.0) && value == row.1).then_some(())
 }
 
-impl crate::classes::arch::ArchEntityData {
+impl crate::classes::ToolsetEntity {
     /// The record's [`ProfileViewBody`] — the typed walk of an
     /// `AECC_PROFILE_VIEW` class body from its first bit to the
     /// graph-list count and the tail. `None` for any other class or a

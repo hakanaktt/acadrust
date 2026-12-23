@@ -22,6 +22,7 @@
 //! guarded folder is read only), and the whole-file model-space census
 //! is compared. Skipped without `P68_CAP_DIR`; fails on an empty
 //! folder.
+#![cfg(feature = "civil")]
 use acadrust::classes::civil::{cogo_points, remove_cogo_point_label};
 use acadrust::entities::{EntityType, ExtendedEntityData};
 use acadrust::io::dwg::security::md5;
@@ -60,7 +61,7 @@ fn open(p: &PathBuf) -> CadDocument {
 /// The handle's Arch record (entity or object) as (class, md5, len).
 fn record_of(doc: &CadDocument, handle: u64) -> Option<(String, String, usize)> {
     if let Some(EntityType::Extended(x)) = doc.get_entity(Handle::new(handle)) {
-        if let ExtendedEntityData::Arch(a) = &x.data {
+        if let ExtendedEntityData::Civil(a) = &x.data {
             return Some((
                 a.dxf_name.clone(),
                 a.raw_dwg_data.as_ref().map(|b| md5_hex(b)).unwrap_or_default(),
@@ -70,7 +71,7 @@ fn record_of(doc: &CadDocument, handle: u64) -> Option<(String, String, usize)> 
         return None;
     }
     match doc.objects.get(&Handle::new(handle)) {
-        Some(ObjectType::Arch(a)) => Some((
+        Some(ObjectType::Civil(a)) => Some((
             a.dxf_name.clone(),
             a.raw_dwg_data.as_ref().map(|b| md5_hex(b)).unwrap_or_default(),
             a.raw_dwg_data.as_ref().map(|b| b.len()).unwrap_or(0),
@@ -97,7 +98,7 @@ fn record_md5s(doc: &CadDocument) -> BTreeMap<u64, String> {
     let mut out = BTreeMap::new();
     for e in doc.entities() {
         if let EntityType::Extended(x) = e {
-            if let ExtendedEntityData::Arch(a) = &x.data {
+            if let ExtendedEntityData::Civil(a) = &x.data {
                 out.insert(
                     x.common.handle.value(),
                     a.raw_dwg_data.as_ref().map(|b| md5_hex(b)).unwrap_or_default(),
@@ -110,7 +111,7 @@ fn record_md5s(doc: &CadDocument) -> BTreeMap<u64, String> {
     let mut keys: Vec<u64> = doc.objects.keys().map(|h| h.value()).collect();
     keys.sort_unstable();
     for h in keys {
-        if let Some(ObjectType::Arch(a)) = doc.objects.get(&Handle::new(h)) {
+        if let Some(ObjectType::Civil(a)) = doc.objects.get(&Handle::new(h)) {
             out.entry(h)
                 .or_insert_with(|| a.raw_dwg_data.as_ref().map(|b| md5_hex(b)).unwrap_or_default());
         }
@@ -122,7 +123,7 @@ fn census(doc: &CadDocument) -> (BTreeSet<String>, usize) {
     let mut lines = BTreeSet::new();
     for e in doc.model_space_entities() {
         if let EntityType::Extended(x) = e {
-            if let ExtendedEntityData::Arch(a) = &x.data {
+            if let ExtendedEntityData::Civil(a) = &x.data {
                 if a.dxf_name.starts_with("AECC_") {
                     lines.insert(format!("{} {:X}", a.dxf_name, x.common.handle.value()));
                 }

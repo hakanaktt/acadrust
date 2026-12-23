@@ -821,7 +821,7 @@ pub fn add_curb_return_with_profile(doc: &mut CadDocument, name: &str, incoming:
     if profile.curves.len() + 2 != profile.pvis.len() {
         return Err(invalid("a curb return profile needs one curve (or none) per inner PVI"));
     }
-    let is_profile = |h: Handle| matches!(doc.get_entity(h), Some(crate::entities::EntityType::Extended(x)) if matches!(&x.data, crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PROFILE"));
+    let is_profile = |h: Handle| matches!(doc.get_entity(h), Some(crate::entities::EntityType::Extended(x)) if matches!(&x.data, crate::entities::ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_PROFILE"));
     if !is_profile(profile.incoming) || !is_profile(profile.outgoing) {
         return Err(invalid("a curb return profile joins two profiles"));
     }
@@ -2385,7 +2385,7 @@ pub fn set_alignment_elements(doc: &mut CadDocument, alignment: Handle, vertices
     }
     let followed = doc.entities().any(|e| match e {
         crate::entities::EntityType::Extended(x) if x.common.handle != alignment => {
-            matches!(&x.data, crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_ALIGNMENT" && a.typed_handles().iter().any(|r| r.0 == alignment.value()))
+            matches!(&x.data, crate::entities::ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_ALIGNMENT" && a.typed_handles().iter().any(|r| r.0 == alignment.value()))
         }
         _ => false,
     });
@@ -2440,7 +2440,7 @@ fn checked_original(doc: &mut CadDocument, alignment: Handle, w: &Written, profi
     let bits_of = |doc: &CadDocument| -> Option<Vec<u8>> {
         match doc.get_entity(alignment)? {
             crate::entities::EntityType::Extended(x) => match &x.data {
-                crate::entities::ExtendedEntityData::Arch(a) => {
+                crate::entities::ExtendedEntityData::Civil(a) => {
                     let (data, start, end) = a.main_stream()?;
                     Some((start..end).map(|i| data[i / 8] >> (7 - i % 8) & 1).collect())
                 }
@@ -2469,7 +2469,7 @@ fn referrers(doc: &CadDocument, record: Handle, except: &[Handle]) -> (Vec<Handl
     let mut companions = Vec::new();
     for e in doc.entities() {
         if let crate::entities::EntityType::Extended(x) = e {
-            if let crate::entities::ExtendedEntityData::Arch(a) = &x.data {
+            if let crate::entities::ExtendedEntityData::Civil(a) = &x.data {
                 if x.common.handle != record && !except.contains(&x.common.handle) && a.typed_handles().iter().any(|r| r.0 == record.value()) {
                     others.push(x.common.handle);
                 }
@@ -2480,7 +2480,7 @@ fn referrers(doc: &CadDocument, record: Handle, except: &[Handle]) -> (Vec<Handl
     let mut handles: Vec<Handle> = doc.objects.keys().copied().collect();
     handles.sort();
     for h in &handles {
-        if let Some(crate::objects::ObjectType::Arch(a)) = doc.objects.get(h) {
+        if let Some(crate::objects::ObjectType::Civil(a)) = doc.objects.get(h) {
             if *h == record || except.contains(h) || a.owner == record || !a.typed_handles().iter().any(|r| r.0 == record.value()) {
                 continue;
             }
@@ -2504,7 +2504,7 @@ fn drop_record(doc: &mut CadDocument, record: Handle, companions: &[Handle]) -> 
         }
         doc.objects.remove(c);
     }
-    let mut owned: Vec<Handle> = doc.objects.iter().filter_map(|(h, o)| matches!(o, crate::objects::ObjectType::Arch(a) if a.owner == record).then_some(*h)).collect();
+    let mut owned: Vec<Handle> = doc.objects.iter().filter_map(|(h, o)| matches!(o, crate::objects::ObjectType::Civil(a) if a.owner == record).then_some(*h)).collect();
     owned.sort();
     for h in owned {
         doc.objects.remove(&h);
@@ -2524,7 +2524,7 @@ fn drop_record(doc: &mut CadDocument, record: Handle, companions: &[Handle]) -> 
 pub fn remove_profile(doc: &mut CadDocument, profile: Handle) -> Result<(), DxfError> {
     let alignment = match doc.get_entity(profile) {
         Some(crate::entities::EntityType::Extended(x)) => match &x.data {
-            crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PROFILE" => a.typed_handles().get(12).map(|r| Handle::new(r.0)),
+            crate::entities::ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_PROFILE" => a.typed_handles().get(12).map(|r| Handle::new(r.0)),
             _ => None,
         },
         _ => None,
@@ -3389,7 +3389,7 @@ pub(super) struct Written {
 /// nothing the application stores is lost). Returns it with its profiles.
 pub(super) fn rewritable(doc: &CadDocument, alignment: Handle, profile_id: impl Fn(u64) -> Option<[u8; 16]>) -> Option<(Written, Vec<ProfileRef>)> {
     let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(alignment) else { return None };
-    let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { return None };
+    let crate::entities::ExtendedEntityData::Civil(a) = &x.data else { return None };
     (a.dxf_name == "AECC_ALIGNMENT").then_some(())?;
     let elements = a.alignment_elements()?;
     let offset = match a.alignment_offset_parameters() {
@@ -3410,7 +3410,7 @@ pub(super) fn rewritable(doc: &CadDocument, alignment: Handle, profile_id: impl 
     let refs = a.typed_handles();
     let parent_refs = usize::from(offset.is_some());
     (refs.len() >= 6 + parent_refs).then_some(())?;
-    let is = |h: u64, dxf: &str| matches!(doc.get_entity(Handle::new(h)), Some(crate::entities::EntityType::Extended(x)) if matches!(&x.data, crate::entities::ExtendedEntityData::Arch(v) if v.dxf_name == dxf));
+    let is = |h: u64, dxf: &str| matches!(doc.get_entity(Handle::new(h)), Some(crate::entities::EntityType::Extended(x)) if matches!(&x.data, crate::entities::ExtendedEntityData::Civil(v) if v.dxf_name == dxf));
     let superelevation = a.alignment_superelevation()?;
     (offset.is_none() || superelevation.is_empty()).then_some(())?;
     let tail_end = refs.len().checked_sub(parent_refs + superelevation_refs(&superelevation, 0).len())?.max(6);
@@ -3469,7 +3469,7 @@ pub(super) fn rewritable(doc: &CadDocument, alignment: Handle, profile_id: impl 
 
 /// An offset alignment's block as the writer takes it (linear transitions
 /// only; the own anchor is the alignment's start anchor).
-fn offset_record(a: &crate::classes::arch::ArchEntityData, o: crate::classes::civil::OffsetParameters) -> Option<OffsetRecord> {
+fn offset_record(a: &crate::classes::ToolsetEntity, o: crate::classes::civil::OffsetParameters) -> Option<OffsetRecord> {
     o.transitions.iter().all(|t| t.kind == 1 && t.radii.is_empty()).then_some(())?;
     let own = a.alignment_anchors()?.into_iter().find(|x| x.kind == OWN_START_ANCHOR)?.id;
     let speed = a.alignment_timing_with_ids()?.1.iter().find(|(_, id)| *id == own).map_or(0.0, |(s, _)| s.speed);
@@ -3514,7 +3514,7 @@ pub(super) struct StationRow {
 pub(super) fn offset_station_map(doc: &CadDocument, alignment: Handle) -> Option<(u64, Vec<StationRow>)> {
     let arch = |h: Handle| match doc.get_entity(h)? {
         crate::entities::EntityType::Extended(x) => match &x.data {
-            crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_ALIGNMENT" => Some(a),
+            crate::entities::ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_ALIGNMENT" => Some(a),
             _ => None,
         },
         _ => None,
@@ -3596,7 +3596,7 @@ fn rewrite_with_timing(doc: &mut CadDocument, alignment: Handle, w: Written, bef
     let bits_of = |doc: &CadDocument| -> Option<Vec<u8>> {
         match doc.get_entity(alignment)? {
             crate::entities::EntityType::Extended(x) => match &x.data {
-                crate::entities::ExtendedEntityData::Arch(a) => {
+                crate::entities::ExtendedEntityData::Civil(a) => {
                     let (data, start, end) = a.main_stream()?;
                     Some((start..end).map(|i| data[i / 8] >> (7 - i % 8) & 1).collect())
                 }
@@ -3681,7 +3681,7 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         let read = |h: Handle| match back.get_entity(h) {
             Some(crate::entities::EntityType::Extended(x)) => match &x.data {
-                crate::entities::ExtendedEntityData::Arch(a) => (a.alignment_name(), a.alignment_start_station(), a.alignment_polylines()),
+                crate::entities::ExtendedEntityData::Civil(a) => (a.alignment_name(), a.alignment_start_station(), a.alignment_polylines()),
                 _ => panic!(),
             },
             _ => panic!(),
@@ -3710,7 +3710,7 @@ mod tests {
         assert_eq!(read_node(&back, companion_node(&back).unwrap()).unwrap().children.len(), 1);
         match back.get_entity(h) {
             Some(crate::entities::EntityType::Extended(x)) => match &x.data {
-                crate::entities::ExtendedEntityData::Arch(a) => assert_eq!(a.alignment_polylines(), vec![v.to_vec()]),
+                crate::entities::ExtendedEntityData::Civil(a) => assert_eq!(a.alignment_polylines(), vec![v.to_vec()]),
                 _ => panic!(),
             },
             _ => panic!(),
@@ -3736,7 +3736,7 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         let a = match back.get_entity(h) {
             Some(crate::entities::EntityType::Extended(x)) => match &x.data {
-                crate::entities::ExtendedEntityData::Arch(a) => a.clone(),
+                crate::entities::ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!(),
             },
             _ => panic!(),
@@ -3762,7 +3762,7 @@ mod tests {
         // lines and solves to spiral, curve, spiral.
         let a = match back.get_entity(s) {
             Some(crate::entities::EntityType::Extended(x)) => match &x.data {
-                crate::entities::ExtendedEntityData::Arch(a) => a.clone(),
+                crate::entities::ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!(),
             },
             _ => panic!(),
@@ -3788,7 +3788,7 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         let arch = |h: Handle| match back.get_entity(h) {
             Some(crate::entities::EntityType::Extended(x)) => match &x.data {
-                crate::entities::ExtendedEntityData::Arch(a) => a.clone(),
+                crate::entities::ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!(),
             },
             _ => panic!(),
@@ -3835,7 +3835,7 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         let o = match back.get_entity(off) {
             Some(crate::entities::EntityType::Extended(x)) => match &x.data {
-                crate::entities::ExtendedEntityData::Arch(a) => a.clone(),
+                crate::entities::ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!(),
             },
             _ => panic!(),
@@ -3871,7 +3871,7 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         let read = |h: Handle| match back.get_entity(h) {
             Some(crate::entities::EntityType::Extended(x)) => match &x.data {
-                crate::entities::ExtendedEntityData::Arch(a) => (a.alignment_type(), a.alignment_track_gauge()),
+                crate::entities::ExtendedEntityData::Civil(a) => (a.alignment_type(), a.alignment_track_gauge()),
                 _ => panic!(),
             },
             _ => panic!(),
@@ -3898,7 +3898,7 @@ mod tests {
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
         std::fs::remove_file(&path).unwrap();
         let Some(crate::entities::EntityType::Extended(x)) = back.get_entity(a) else { panic!() };
-        let crate::entities::ExtendedEntityData::Arch(r) = &x.data else { panic!() };
+        let crate::entities::ExtendedEntityData::Civil(r) = &x.data else { panic!() };
         assert_eq!(r.alignment_design_speeds(), [DesignSpeed { station: 0.0, speed: 50.0 }, DesignSpeed { station: 60.0, speed: 30.0 }]);
         assert_eq!(r.alignment_station_equations(), [
             StationEquation { raw: 80.0, back: 80.0, ahead: 1000.0, increasing: true },
@@ -3925,7 +3925,7 @@ mod tests {
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
         std::fs::remove_file(&path).unwrap();
         let Some(crate::entities::EntityType::Extended(x)) = back.get_entity(a) else { panic!() };
-        let crate::entities::ExtendedEntityData::Arch(r) = &x.data else { panic!() };
+        let crate::entities::ExtendedEntityData::Civil(r) = &x.data else { panic!() };
         assert_eq!(r.alignment_start_station(), Some(1234.5));
         let equations = r.alignment_station_equations();
         assert_eq!((equations.len(), equations[0].raw, equations[0].back), (1, 1334.5, 1334.5));
@@ -3968,7 +3968,7 @@ mod tests {
         let p = add_profile(&mut doc, a, "P", &[Vector2::new(0.0, 10.0), Vector2::new(100.0, 12.0), Vector2::new(150.0, 11.0)], &[40.0], None).unwrap();
         let read = |doc: &CadDocument, h: Handle| match doc.get_entity(h) {
             Some(crate::entities::EntityType::Extended(x)) => match &x.data {
-                crate::entities::ExtendedEntityData::Arch(r) => r.clone(),
+                crate::entities::ExtendedEntityData::Civil(r) => r.clone(),
                 _ => panic!(),
             },
             _ => panic!(),
@@ -4014,7 +4014,7 @@ mod tests {
         add_station_equations(&mut doc, a, &[(150.0, 1000.0, true)]).unwrap();
         let bits = |doc: &CadDocument| match doc.get_entity(a) {
             Some(crate::entities::EntityType::Extended(x)) => match &x.data {
-                crate::entities::ExtendedEntityData::Arch(r) => r.main_stream().map(|(d, s, e)| (d.to_vec(), s, e)),
+                crate::entities::ExtendedEntityData::Civil(r) => r.main_stream().map(|(d, s, e)| (d.to_vec(), s, e)),
                 _ => None,
             },
             _ => None,
@@ -4046,14 +4046,14 @@ mod tests {
         let p2 = add_profile(&mut doc, a, "P2", &pvis, &[0.0], None).unwrap();
         let arch = |doc: &CadDocument, h: Handle| match doc.get_entity(h) {
             Some(crate::entities::EntityType::Extended(x)) => match &x.data {
-                crate::entities::ExtendedEntityData::Arch(r) => Some(r.clone()),
+                crate::entities::ExtendedEntityData::Civil(r) => Some(r.clone()),
                 _ => None,
             },
             _ => None,
         };
         let id = |doc: &CadDocument, h: Handle| super::super::profile::identifier(doc, h.value()).unwrap();
         let (id1, id2) = (id(&doc, p1), id(&doc, p2));
-        let owned = |doc: &CadDocument, h: Handle| doc.objects.values().filter(|o| matches!(o, crate::objects::ObjectType::Arch(a) if a.owner == h)).count();
+        let owned = |doc: &CadDocument, h: Handle| doc.objects.values().filter(|o| matches!(o, crate::objects::ObjectType::Civil(a) if a.owner == h)).count();
         assert_eq!(owned(&doc, p1), 7, "the profile's helper records");
         // The alignment with profiles is not removed.
         assert!(remove_alignment(&mut doc, a).is_err());
@@ -4124,7 +4124,7 @@ mod tests {
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
         std::fs::remove_file(&path).unwrap();
         let Some(crate::entities::EntityType::Extended(x)) = back.get_entity(a) else { panic!() };
-        let crate::entities::ExtendedEntityData::Arch(r) = &x.data else { panic!() };
+        let crate::entities::ExtendedEntityData::Civil(r) = &x.data else { panic!() };
         let curves = r.alignment_superelevation().unwrap();
         assert_eq!(curves.iter().map(|c| (c.element, c.stations.len())).collect::<Vec<_>>(), [(4, 1), (5, 2)]);
         let s = curves[1].stations[1];
@@ -4145,7 +4145,7 @@ mod tests {
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
         std::fs::remove_file(&path).unwrap();
         let Some(crate::entities::EntityType::Extended(x)) = back.get_entity(a) else { panic!() };
-        let crate::entities::ExtendedEntityData::Arch(r) = &x.data else { panic!() };
+        let crate::entities::ExtendedEntityData::Civil(r) = &x.data else { panic!() };
         let kinds: Vec<i32> = r.alignment_superelevation().unwrap()[0].stations.iter().map(|s| s.kind).collect();
         assert_eq!(kinds, [3, MANUAL_STATION, MANUAL_STATION]);
         // Each unit of a manual station is described, numbered within the
@@ -4173,7 +4173,7 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         let read = |h: Handle| match back.get_entity(h) {
             Some(crate::entities::EntityType::Extended(x)) => match &x.data {
-                crate::entities::ExtendedEntityData::Arch(r) => r.clone(),
+                crate::entities::ExtendedEntityData::Civil(r) => r.clone(),
                 _ => panic!(),
             },
             _ => panic!(),
@@ -4219,7 +4219,7 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         let read = |h: Handle| match back.get_entity(h) {
             Some(crate::entities::EntityType::Extended(x)) => match &x.data {
-                crate::entities::ExtendedEntityData::Arch(r) => r.clone(),
+                crate::entities::ExtendedEntityData::Civil(r) => r.clone(),
                 _ => panic!(),
             },
             _ => panic!(),
@@ -4272,7 +4272,7 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         let read = |h: Handle| match back.get_entity(h) {
             Some(crate::entities::EntityType::Extended(x)) => match &x.data {
-                crate::entities::ExtendedEntityData::Arch(r) => r.clone(),
+                crate::entities::ExtendedEntityData::Civil(r) => r.clone(),
                 _ => panic!(),
             },
             _ => panic!(),
@@ -4328,7 +4328,7 @@ mod tests {
         };
         let arch = |doc: &CadDocument, handle: Handle| match doc.get_entity(handle) {
             Some(crate::entities::EntityType::Extended(x)) => match &x.data {
-                crate::entities::ExtendedEntityData::Arch(a) => a.clone(),
+                crate::entities::ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!(),
             },
             _ => panic!(),
@@ -4384,7 +4384,7 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         let a = match back.get_entity(handle) {
             Some(crate::entities::EntityType::Extended(x)) => match &x.data {
-                crate::entities::ExtendedEntityData::Arch(a) => a.clone(),
+                crate::entities::ExtendedEntityData::Civil(a) => a.clone(),
                 _ => panic!(),
             },
             _ => panic!(),
@@ -4406,7 +4406,7 @@ mod subrow_update {
     fn record_bits(doc: &CadDocument, handle: Handle) -> Option<Vec<bool>> {
         match doc.get_entity(handle) {
             Some(crate::entities::EntityType::Extended(x)) => match &x.data {
-                crate::entities::ExtendedEntityData::Arch(a) => {
+                crate::entities::ExtendedEntityData::Civil(a) => {
                     let (data, start, end) = a.main_stream()?;
                     Some((start..end).map(|i| data[i / 8] >> (7 - i % 8) & 1 == 1).collect())
                 }
@@ -4500,7 +4500,7 @@ mod subrow_update {
         if let Some(dir) = &dump {
             for (tag, d) in [("ours", &doc), ("theirs", &app)] {
                 let Some(crate::entities::EntityType::Extended(x)) = d.get_entity(handle) else { continue };
-                let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { continue };
+                let crate::entities::ExtendedEntityData::Civil(a) = &x.data else { continue };
                 if let Some(bytes) = a.raw_dwg_data.as_deref() {
                     _ = std::fs::write(
                         std::path::Path::new(&dir).join(format!("{tag}.bin")),
@@ -4516,7 +4516,7 @@ mod subrow_update {
         // masked like the identifiers.
         let keys_span = |d: &CadDocument| -> Option<(usize, usize)> {
             let Some(crate::entities::EntityType::Extended(x)) = d.get_entity(handle) else { return None };
-            let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { return None };
+            let crate::entities::ExtendedEntityData::Civil(a) = &x.data else { return None };
             let (data, start, end) = a.main_stream()?;
             let mut b = crate::classes::civil::bits::Bits::new(data, start, end);
             for _ in 0..6 {
@@ -4539,7 +4539,7 @@ mod subrow_update {
         // record's anchors and timing-with-ids via a full read.
         let anchor_ids = |d: &CadDocument| -> Vec<[u8; 16]> {
             let Some(crate::entities::EntityType::Extended(x)) = d.get_entity(handle) else { return Vec::new() };
-            let Some(crate::entities::ExtendedEntityData::Arch(a)) = Some(&x.data) else { return Vec::new() };
+            let Some(crate::entities::ExtendedEntityData::Civil(a)) = Some(&x.data) else { return Vec::new() };
             a.alignment_anchors().map(|v| v.iter().map(|x| x.id).collect()).unwrap_or_default()
         };
         for id in anchor_ids(&app) {
@@ -4570,7 +4570,7 @@ mod subrow_update {
         // exactly, the geometry within 1e-9.
         let values = |d: &CadDocument| {
             let Some(crate::entities::EntityType::Extended(x)) = d.get_entity(handle) else { panic!("gone") };
-            let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { panic!("not arch") };
+            let crate::entities::ExtendedEntityData::Civil(a) = &x.data else { panic!("not arch") };
             (
                 a.alignment_anchors().map(|mut v| {
                     v.sort_by(|x, y| x.station.total_cmp(&y.station));
@@ -4586,7 +4586,7 @@ mod subrow_update {
         assert_eq!(values(&doc), values(&app), "{edit}: the edited values differ from the application's");
         let geometry = |d: &CadDocument| -> Vec<(i32, i64, f64, f64, [f64; 2])> {
             let Some(crate::entities::EntityType::Extended(x)) = d.get_entity(handle) else { panic!("gone") };
-            let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { panic!("not arch") };
+            let crate::entities::ExtendedEntityData::Civil(a) = &x.data else { panic!("not arch") };
             let mut v: Vec<_> = a.alignment_anchors().map(|v| v.iter().map(|x| (x.kind, (x.station * 1e9).round() as i64, x.along, x.remaining, [x.point.x, x.point.y])).collect()).unwrap_or_default();
             v.sort_by_key(|(k, s, ..)| (*k, *s));
             v
@@ -4610,7 +4610,7 @@ mod subrow_update {
                 let mut out = None;
                 for e in d.entities() {
                     let crate::entities::EntityType::Extended(x) = e else { continue };
-                    let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { continue };
+                    let crate::entities::ExtendedEntityData::Civil(a) = &x.data else { continue };
                     if a.alignment_offset_parent() == Some(handle.value()) {
                         out = Some((
                             a.alignment_elements().map(|v| v.iter().map(|e| (e.id, e.previous, e.next)).collect::<Vec<_>>()),
@@ -4661,7 +4661,7 @@ mod subrow_update {
         let back = read(path.to_str().unwrap());
         std::fs::remove_file(&path).unwrap();
         let Some(crate::entities::EntityType::Extended(x)) = back.get_entity(al) else { panic!("gone") };
-        let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { panic!("not arch") };
+        let crate::entities::ExtendedEntityData::Civil(a) = &x.data else { panic!("not arch") };
         let equations = a.alignment_station_equations();
         assert_eq!(equations.len(), 2);
         assert_eq!((equations[0].raw, equations[0].back, equations[0].ahead), (200.0, 200.0, 300.0));

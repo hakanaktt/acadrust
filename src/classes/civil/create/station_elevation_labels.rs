@@ -1,9 +1,9 @@
 //! The station elevation label writer — `AECC_STATION_ELEVATION_LABEL`
 //! (`AeccDbStaElevLabel`), the profile view's station-and-elevation
 //! label (read by the shared label grammar,
-//! [`label_group_record`](crate::classes::civil::ArchEntityData::label_group_record),
+//! [`label_group_record`](crate::classes::civil::ToolsetEntity::label_group_record),
 //! and the anchor by
-//! [`label_anchor`](crate::classes::civil::ArchEntityData::label_anchor);
+//! [`label_anchor`](crate::classes::civil::ToolsetEntity::label_anchor);
 //! no dedicated reader was needed). Four writers:
 //! [`add_station_elevation_label`], the application's create
 //! (`AeccDbStaElevLabel.Create(view, labelStyle, markerStyle, station,
@@ -139,7 +139,7 @@ pub fn add_station_elevation_label(
     let Some(EntityType::Extended(x)) = doc.get_entity(view) else {
         return Err(invalid("the label's view is not an AECC_PROFILE_VIEW"));
     };
-    let ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Civil(a) = &x.data else {
         return Err(invalid("the label's view is not an AECC_PROFILE_VIEW"));
     };
     if a.dxf_name != "AECC_PROFILE_VIEW" {
@@ -306,7 +306,7 @@ fn qualify_depth(doc: &CadDocument, label: Handle) -> Result<DepthQualified, Dxf
     let Some(EntityType::Extended(x)) = doc.get_entity(label) else {
         return Err(invalid("the depth label was not found"));
     };
-    let ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Civil(a) = &x.data else {
         return Err(invalid("the record is not a profile view depth label"));
     };
     if a.dxf_name != DEPTH_CLASS_DXF {
@@ -359,7 +359,7 @@ pub fn add_profile_view_depth_label(
     let Some(EntityType::Extended(x)) = doc.get_entity(view) else {
         return Err(invalid("the label's view is not an AECC_PROFILE_VIEW"));
     };
-    let ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Civil(a) = &x.data else {
         return Err(invalid("the label's view is not an AECC_PROFILE_VIEW"));
     };
     if a.dxf_name != "AECC_PROFILE_VIEW" {
@@ -573,7 +573,7 @@ fn qualify(
     let Some(EntityType::Extended(x)) = doc.get_entity(label) else {
         return Err(invalid("the station elevation label was not found"));
     };
-    let ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Civil(a) = &x.data else {
         return Err(invalid("the record is not a station elevation label"));
     };
     if a.dxf_name != CLASS_DXF {

@@ -28,7 +28,6 @@ mod geometry;
 mod host;
 mod metrics;
 pub mod mvblock;
-mod object;
 mod setters;
 
 pub use continuous::{
@@ -43,13 +42,14 @@ pub use display::{
 };
 pub use entity::{
     centered_wall_profile, reshape_rectangle, set_profile_bounds, set_wall, ArchEditError,
-    ArchEntityData, ArchKind, StraightWallGeometry,
+    ArchKind, StraightWallGeometry,
 };
 pub use fields::{NumberRole, PreviewRecord, StoredNumber};
 pub use geometry::{decode_profiles, map_profile_points, polyline_from_type6};
+#[cfg(feature = "civil")]
 pub(crate) use geometry::write_bytes_at_bit;
 pub use host::entities_anchored_to;
-pub(crate) use host::{is_architecture_entity, objects_owned_by};
+pub(crate) use host::is_architecture_entity;
 pub use metrics::{
     door_size, member_size, opening_size, stair_size, window_size, MemberSize, OpeningSize,
     StairSize,
@@ -58,7 +58,7 @@ pub use mvblock::{
     add_mv_block_def, add_mv_block_ref, ClassBody, MvBlockDef, MvBlockRef, MvBlockView,
     MV_BLOCK_DEF_SCHEMA, MV_BLOCK_REF_SCHEMA,
 };
-pub use object::ArchObject;
+pub use crate::classes::toolset::{ToolsetEntity, ToolsetObject};
 pub use setters::{
     set_ceiling_grid, set_column_grid, set_curtain_wall, set_display_theme, set_door,
     set_mass_element, set_member, set_opening, set_railing, set_roof, set_roof_slab, set_slab,
@@ -162,16 +162,6 @@ pub const ENTITY_CLASSES: &[(&str, &str, ArchKind)] = &[
     ),
     ("AECS_MEMBER", "AecsDbMember", ArchKind::StructuralMember),
 ];
-
-/// Whether `dxf_name` is an ACAD Arch / MEP class.
-///
-/// Matches the AEC, structural, and building-systems classes stored in the
-/// Arch sample drawings. Third-party classes are left untouched.
-pub fn is_architecture_name(dxf_name: &str) -> bool {
-    let name = dxf_name.trim();
-    let upper = name.to_ascii_uppercase();
-    upper.starts_with("AEC") || upper.starts_with("AAEC") || upper.starts_with("ABST_")
-}
 
 /// Entity kind for a known Arch DXF name.
 pub fn kind_of(dxf_name: &str) -> Option<ArchKind> {

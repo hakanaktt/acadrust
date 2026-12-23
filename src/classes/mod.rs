@@ -4,6 +4,8 @@
 //! model used to read, write, build, and modify those entities and objects.
 //! [`civil`] names the Civil 3D classes and decodes their stored geometry.
 //! [`map3d`] names the Map 3D display-management objects.
+//! [`toolset`] names the toolset of a registered class; each toolset module
+//! sits behind a cargo feature of the same name.
 
 //! Classes define custom object types registered in the DXF drawing.
 //! Each class maps a DXF entity/object name to its C++ class name and
@@ -11,9 +13,15 @@
 //!
 //! Corresponds to the classic `DxfClass` and `DxfClassCollection`.
 
+#[cfg(feature = "arch")]
 pub mod arch;
+#[cfg(feature = "civil")]
 pub mod civil;
+#[cfg(feature = "map")]
 pub mod map3d;
+pub mod toolset;
+
+pub use toolset::{toolset_of, Toolset, ToolsetEntity, ToolsetObject};
 
 use std::collections::HashMap;
 

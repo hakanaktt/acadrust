@@ -6,7 +6,7 @@
 //! string the class wrote, in order, and the handle stream holds the class
 //! body's references. Callers do not need a per-class layout to read those.
 
-use super::{ArchEntityData, ArchKind, ArchObject};
+use super::{ToolsetEntity, ArchKind, ToolsetObject};
 use crate::io::dwg::dwg_stream_readers::merged_reader::DwgMergedReader;
 use crate::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader;
 use crate::types::{DxfVersion, Vector3};
@@ -63,13 +63,13 @@ pub struct DecodedAec {
     pub handles: Vec<u64>,
 }
 
-impl ArchEntityData {
+impl ToolsetEntity {
     /// Read the shared Arch envelope from this entity.
     ///
     /// The result always carries the class name, kind, proxy profiles, text
     /// stream, and class-body handles. `schema` and `placement` are set when
     /// the record uses the standard entity tag. Typed readers such as
-    /// [`Self::straight_wall_geometry`](ArchEntityData::straight_wall_geometry)
+    /// [`Self::straight_wall_geometry`](ToolsetEntity::straight_wall_geometry)
     /// still interpret the class-specific fields that follow the envelope.
     pub fn decode(&self) -> DecodedAec {
         let mut decoded = identity(self.dxf_name.clone(), self.cpp_class_name.clone(), true);
@@ -81,7 +81,7 @@ impl ArchEntityData {
     }
 }
 
-impl ArchObject {
+impl ToolsetObject {
     /// Read the shared Arch envelope from this dictionary object.
     ///
     /// Styles, anchors, and display objects use the same opening tag as
@@ -122,7 +122,7 @@ fn finish(decoded: &mut DecodedAec, mut reader: DwgMergedReader, entity: bool) {
     }
 }
 
-pub(crate) fn open_entity(data: &ArchEntityData) -> crate::error::Result<DwgMergedReader> {
+pub(crate) fn open_entity(data: &ToolsetEntity) -> crate::error::Result<DwgMergedReader> {
     let raw = data.raw_dwg_data.as_deref().ok_or_else(|| {
         crate::error::DxfError::Parse("architecture entity has no DWG body".into())
     })?;
@@ -138,7 +138,8 @@ pub(crate) fn open_entity(data: &ArchEntityData) -> crate::error::Result<DwgMerg
 /// Raw bytes of an entity's graphic-image section (the `B`-flagged,
 /// bit-long-long-sized byte block of its common preamble the common
 /// entity reader isolates; empty for an entity without one).
-pub(crate) fn entity_graphic_data(data: &ArchEntityData) -> Option<Vec<u8>> {
+#[cfg_attr(not(feature = "civil"), allow(dead_code, reason = "the civil decoders read through it"))]
+pub(crate) fn entity_graphic_data(data: &ToolsetEntity) -> Option<Vec<u8>> {
     let raw = data.raw_dwg_data.as_deref()?;
     let version = data.dwg_source_version.unwrap_or(DxfVersion::AC1032);
     let objects = DwgObjectReader::new(Vec::new(), version, Default::default()).ok()?;
@@ -150,7 +151,7 @@ pub(crate) fn entity_graphic_data(data: &ArchEntityData) -> Option<Vec<u8>> {
 
 
 
-pub(crate) fn open_object(object: &ArchObject) -> crate::error::Result<DwgMergedReader> {
+pub(crate) fn open_object(object: &ToolsetObject) -> crate::error::Result<DwgMergedReader> {
     let raw = object.raw_dwg_data.as_deref().ok_or_else(|| {
         crate::error::DxfError::Parse("architecture object has no DWG body".into())
     })?;
@@ -179,7 +180,7 @@ fn read_strings(reader: &DwgMergedReader) -> Vec<String> {
     strings
 }
 
-impl ArchObject {
+impl ToolsetObject {
     /// Class-body references with their reference kind (2 soft owner,
     /// 3 hard owner, 4 soft pointer, 5 hard pointer), in stream order.
     pub fn typed_handles(&self) -> Vec<(u64, u8)> {
@@ -187,7 +188,7 @@ impl ArchObject {
     }
 }
 
-impl ArchEntityData {
+impl ToolsetEntity {
     /// Class-body references with their reference kind, in stream order.
     pub fn typed_handles(&self) -> Vec<(u64, u8)> {
         open_entity(self).map(|r| read_typed_handles(&r)).unwrap_or_default()

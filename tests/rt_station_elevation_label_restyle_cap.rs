@@ -29,6 +29,7 @@
 //! Gated by `PV24_CAP_DIR`; without the variable every test returns
 //! early, with a bogus folder every test fails at the capture's read.
 //! No captured byte ships in the tree.
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::create::{add_new_label_style, set_station_elevation_label, NewLabelKind};
 use acadrust::classes::civil::LabelGroupRecord;
@@ -180,10 +181,10 @@ fn save_and_reopen(doc: &CadDocument, tag: &str) -> CadDocument {
 
 // ---- the column helpers (the compare harness of the alignment file) ----
 
-fn arch(doc: &CadDocument, handle: u64) -> Option<acadrust::classes::arch::ArchEntityData> {
+fn arch(doc: &CadDocument, handle: u64) -> Option<acadrust::classes::ToolsetEntity> {
     doc.entities().find_map(|e| match e {
         EntityType::Extended(x) if x.common.handle.value() == handle => match &x.data {
-            ExtendedEntityData::Arch(a) => Some(a.clone()),
+            ExtendedEntityData::Civil(a) => Some(a.clone()),
             _ => None,
         },
         _ => None,
@@ -237,7 +238,7 @@ fn aecc_handles(doc: &CadDocument) -> BTreeMap<u64, String> {
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name.starts_with("AECC_") => {
+                ExtendedEntityData::Civil(a) if a.dxf_name.starts_with("AECC_") => {
                     Some((x.common.handle.value(), a.dxf_name.clone()))
                 }
                 _ => None,
@@ -252,7 +253,7 @@ fn census_of(doc: &CadDocument) -> BTreeMap<String, usize> {
     let mut census: BTreeMap<String, usize> = BTreeMap::new();
     for e in doc.entities() {
         if let EntityType::Extended(x) = e {
-            if let ExtendedEntityData::Arch(a) = &x.data {
+            if let ExtendedEntityData::Civil(a) = &x.data {
                 if a.dxf_name.starts_with("AECC_") {
                     *census.entry(a.dxf_name.clone()).or_default() += 1;
                 }
@@ -273,7 +274,7 @@ fn family_map(doc: &CadDocument) -> BTreeMap<u64, FamilyRec> {
     let mut map = BTreeMap::new();
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let ExtendedEntityData::Civil(a) = &x.data else { continue };
         if !a.dxf_name.starts_with("AECC_") {
             continue;
         }
@@ -505,7 +506,7 @@ fn the_label(doc: &CadDocument) -> u64 {
         .entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_STATION_ELEVATION_LABEL" => {
+                ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_STATION_ELEVATION_LABEL" => {
                     Some(x.common.handle.value())
                 }
                 _ => None,
@@ -522,7 +523,7 @@ fn a_non_label(doc: &CadDocument) -> u64 {
     doc.entities()
         .find_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name != "AECC_STATION_ELEVATION_LABEL" => {
+                ExtendedEntityData::Civil(a) if a.dxf_name != "AECC_STATION_ELEVATION_LABEL" => {
                     Some(x.common.handle.value())
                 }
                 _ => None,
@@ -539,7 +540,7 @@ fn the_style(doc: &CadDocument, name: &str) -> u64 {
         .objects
         .iter()
         .filter_map(|(h, o)| match o {
-            ObjectType::Arch(a)
+            ObjectType::Civil(a)
                 if a.dxf_name == "AECC_LABEL_COLLECTOR_STYLE" && a.label_style_name().as_deref() == Some(name) =>
             {
                 Some(h.value())

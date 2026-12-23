@@ -11,7 +11,7 @@ use super::tree::{ensure_point_tree, style, Component, Shared, Style, Value as S
 use crate::classes::civil::alignment::KeyValue;
 use crate::classes::civil::style::{view_key, view_settings_from};
 use crate::classes::civil::{ProfileViewStyleSettings, ProfileViewTicks};
-use crate::classes::arch::ArchEntityData;
+use crate::classes::ToolsetEntity;
 use crate::classes::civil::ProfilePiece;
 use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
@@ -775,10 +775,10 @@ fn ensure_view_style_tree(doc: &mut CadDocument) -> Result<(), DxfError> {
     add_node_child(doc, styles, KEY_PROFILE_VIEW_STYLES, head, "")
 }
 
-fn arch(doc: &CadDocument, h: u64) -> Option<&ArchEntityData> {
+fn arch(doc: &CadDocument, h: u64) -> Option<&ToolsetEntity> {
     match doc.get_entity(Handle::new(h))? {
         EntityType::Extended(x) => match &x.data {
-            ExtendedEntityData::Arch(a) => Some(a),
+            ExtendedEntityData::Civil(a) => Some(a),
             _ => None,
         },
         _ => None,
@@ -788,7 +788,7 @@ fn arch(doc: &CadDocument, h: u64) -> Option<&ArchEntityData> {
 /// The ids a profile's four groups label: its tangents (link order), its
 /// first and last tangent (the PVI labels), its sag curves and its crest
 /// curves. A curve is a crest where the grade falls across it.
-fn labelled(profile: &ArchEntityData) -> [Vec<i32>; 4] {
+fn labelled(profile: &ToolsetEntity) -> [Vec<i32>; 4] {
     let ids = profile.profile_entity_ids();
     let tangents: Vec<i32> = ids.iter().filter(|e| !e.1).map(|e| e.0).collect();
     let grades: Vec<f64> = profile
@@ -820,7 +820,7 @@ fn labelled(profile: &ArchEntityData) -> [Vec<i32>; 4] {
 /// The range a new view gives the alignment and its profiles (see
 /// [`STATION_MARGIN`]); WV01 (alignment 0-100, profile 10-20: -200-300,
 /// -10-40) and WV03 (0-300, 2-24.5: -200-500, -20-50).
-fn default_range(alignment: &ArchEntityData, profiles: &[&ArchEntityData], origin: Vector2, stations: Option<(f64, f64)>, vertical_scale: f64) -> Option<ProfileViewFrame> {
+fn default_range(alignment: &ToolsetEntity, profiles: &[&ToolsetEntity], origin: Vector2, stations: Option<(f64, f64)>, vertical_scale: f64) -> Option<ProfileViewFrame> {
     let start = alignment.alignment_start_station()?;
     let length: f64 = alignment.alignment_pieces().iter().map(|(_, p)| p.windows(2).map(|w| w[0].distance(&w[1])).sum::<f64>()).sum();
     let (s0, s1) = stations.unwrap_or((((start - STATION_MARGIN) / STATION_STEP).floor() * STATION_STEP, ((start + length + STATION_MARGIN) / STATION_STEP).ceil() * STATION_STEP));
@@ -978,7 +978,7 @@ fn add_view(doc: &mut CadDocument, alignment: Handle, name: &str, origin: Vector
         return Err(invalid("the alignment has no profile"));
     }
     let a = arch(doc, alignment.value()).ok_or_else(|| invalid("alignment not found"))?;
-    let shown: Vec<&ArchEntityData> = profiles.iter().filter_map(|p| arch(doc, p.handle)).collect();
+    let shown: Vec<&ToolsetEntity> = profiles.iter().filter_map(|p| arch(doc, p.handle)).collect();
     if stations.is_some_and(|(lo, hi)| !(lo.is_finite() && hi.is_finite() && lo < hi)) {
         return Err(invalid("a station range runs from a lower to a higher finite station"));
     }
@@ -1088,7 +1088,7 @@ pub struct ProfileViewBandUpdate {
 /// row another band style of its kind or reads other profiles of the
 /// view's alignment. The row is named by its number in the record's
 /// stored order (see
-/// [`ArchEntityData::profile_view_bands`](crate::classes::arch::ArchEntityData::profile_view_bands);
+/// [`ToolsetEntity::profile_view_bands`](crate::classes::ToolsetEntity::profile_view_bands);
 /// the application's display order, bottom bands first, differs). The
 /// record's other contents stand: its name, style and graph, its rows'
 /// private fields and band ids, and the row order the record keeps
@@ -1173,7 +1173,7 @@ pub struct ProfileViewBandRowValues {
 /// in the record and the members each row carries itself (the gap, the
 /// stored label intervals). The rows are named by their number in the
 /// record's stored order (see
-/// [`ArchEntityData::profile_view_bands`](crate::classes::arch::ArchEntityData::profile_view_bands);
+/// [`ToolsetEntity::profile_view_bands`](crate::classes::ToolsetEntity::profile_view_bands);
 /// the application's display order, bottom bands first, differs); the
 /// order is the new sequence as their current numbers. A row moved
 /// carries everything that belongs to it: its private fields and band
@@ -1323,7 +1323,7 @@ pub fn set_profile_view_style_vertical_exaggeration(doc: &mut CadDocument, style
     let mut on_style = Vec::new();
     for h in doc.entities().filter_map(|e| match e {
         EntityType::Extended(x) => match &x.data {
-            ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PROFILE_VIEW" => Some(x.common.handle),
+            ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_PROFILE_VIEW" => Some(x.common.handle),
             _ => None,
         },
         _ => None,
@@ -1363,7 +1363,7 @@ pub fn set_profile_view_style_vertical_exaggeration(doc: &mut CadDocument, style
     }
     let mut styled = o;
     styled.raw_dwg_data = Some(patched);
-    doc.objects.insert(style, crate::objects::ObjectType::Arch(styled));
+    doc.objects.insert(style, crate::objects::ObjectType::Civil(styled));
     for (_h, bits, at, to, dxf, strings, common, refs) in on_style {
         put_entity(doc, &dxf, common, |w| {
             bits[..at].iter().for_each(|b| w.write_bit(*b));
@@ -1590,7 +1590,7 @@ fn view_style_spans(data: &[u8], start: usize, end: usize) -> Option<StyleSpans>
 /// the new style must be a profile view style this crate reads whose
 /// title text, text height and border gap and axis titles equal the
 /// current style's. The written fields read back through
-/// [`ArchEntityData::profile_view_frame`](crate::classes::arch::ArchEntityData::profile_view_frame)
+/// [`ToolsetEntity::profile_view_frame`](crate::classes::ToolsetEntity::profile_view_frame)
 /// (a positive vertical scale, lo below hi, finite points) and the
 /// span walk this writer shares with its qualification; the writer
 /// refuses what they cannot read. All the record qualifies before
@@ -1737,7 +1737,7 @@ pub(super) fn qualify_civil_removal(doc: &CadDocument, handle: Handle, dxf: &str
     let Some(EntityType::Extended(x)) = doc.get_entity(handle) else {
         return Err(invalid(&format!("{what} was not found")));
     };
-    let ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Civil(a) = &x.data else {
         return Err(invalid(&format!("the record is not a {what}")));
     };
     if a.dxf_name != dxf {
@@ -1786,10 +1786,10 @@ pub fn remove_profile_view(doc: &mut CadDocument, view: Handle) -> Result<(), Dx
     // The cascade's labelings and the naming survivors, collected
     // first (the scan's borrow ends before anything is written).
     let mut labelings: Vec<Handle> = Vec::new();
-    let mut survivors: Vec<(Handle, EntityCommon, ArchEntityData)> = Vec::new();
+    let mut survivors: Vec<(Handle, EntityCommon, ToolsetEntity)> = Vec::new();
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let ExtendedEntityData::Civil(a) = &x.data else { continue };
         if x.common.handle.value() == erased || !a.typed_handles().iter().any(|(h, _)| *h == erased) {
             continue;
         }
@@ -1807,7 +1807,7 @@ pub fn remove_profile_view(doc: &mut CadDocument, view: Handle) -> Result<(), Dx
     // view dropped (the reference stream and its handle entry — the
     // crate's re-encode path), and every record qualifies before
     // anything is removed or written.
-    let mut repairs: Vec<(Handle, ArchEntityData, Vec<u8>, i64)> = Vec::new();
+    let mut repairs: Vec<(Handle, ToolsetEntity, Vec<u8>, i64)> = Vec::new();
     for (handle, common, data) in survivors {
         let mut writer = DwgObjectWriter::new(doc)?;
         let (raw0, _) = writer.encode_architecture_entity_with_references(&common, &data, |_| {})?;
@@ -1831,7 +1831,7 @@ pub fn remove_profile_view(doc: &mut CadDocument, view: Handle) -> Result<(), Dx
         let Some(EntityType::Extended(x)) = doc.get_entity_mut(handle) else {
             continue;
         };
-        let ExtendedEntityData::Arch(a) = &mut x.data else {
+        let ExtendedEntityData::Civil(a) = &mut x.data else {
             continue;
         };
         data.raw_dwg_data = Some(raw);
@@ -1847,7 +1847,7 @@ mod tests {
     use super::*;
     use crate::io::dwg::{DwgReader, DwgWriter};
 
-    fn entity(doc: &CadDocument, h: Handle) -> ArchEntityData {
+    fn entity(doc: &CadDocument, h: Handle) -> ToolsetEntity {
         arch(doc, h.value()).cloned().unwrap()
     }
 
@@ -1893,7 +1893,7 @@ mod tests {
         assert_eq!(entity(&back, first).typed_handles()[2].0, style);
         // A new drawing gets the default profile label set: four label
         // groups per view.
-        let groups = back.entities().filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name.contains("LABEL_GROUP")))).count();
+        let groups = back.entities().filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Civil(a) if a.dxf_name.contains("LABEL_GROUP")))).count();
         assert_eq!(groups, 8);
     }
 
@@ -1932,7 +1932,7 @@ mod tests {
         assert!(entity(&back, view).profile_view_frame().is_some());
         let groups: Vec<String> = back.entities().filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name.ends_with("BAND_LABELGROUP") => Some(a.dxf_name.clone()),
+                ExtendedEntityData::Civil(a) if a.dxf_name.ends_with("BAND_LABELGROUP") => Some(a.dxf_name.clone()),
                 _ => None,
             },
             _ => None,
@@ -1959,7 +1959,7 @@ mod tests {
         let view = add_profile_view_with_bands(&mut doc, al, "PV", v(0.0, -100.0), None, &[shown, hidden], None).unwrap();
         let back = round_trip(&doc, "hidden");
         assert!(entity(&back, view).profile_view_frame().is_some());
-        let groups = back.entities().filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name.ends_with("BAND_LABELGROUP")))).count();
+        let groups = back.entities().filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Civil(a) if a.dxf_name.ends_with("BAND_LABELGROUP")))).count();
         assert_eq!(groups, 1);
         let mut bad = ProfileViewBand::new(BandKind::ProfileData);
         bad.weeding = -1.0;
@@ -2071,7 +2071,7 @@ mod tests {
             back.entities()
                 .find_map(|e| match e {
                     EntityType::Extended(x) => match &x.data {
-                        ExtendedEntityData::Arch(a) if a.dxf_name == dxf => Some(a.clone()),
+                        ExtendedEntityData::Civil(a) if a.dxf_name == dxf => Some(a.clone()),
                         _ => None,
                     },
                     _ => None,
@@ -2165,7 +2165,7 @@ mod tests {
         // two; the style tree lists the first).
         let first = entity(&doc, view).profile_view_bands().unwrap()[0].style;
         let other = Handle::new(doc.objects.iter().find_map(|(h, o)| match o {
-            crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_PROFILE_VIEW_DATA_BAND_STYLE" && h.value() != first => Some(h.value()),
+            crate::objects::ObjectType::Civil(a) if a.dxf_name == "AECC_PROFILE_VIEW_DATA_BAND_STYLE" && h.value() != first => Some(h.value()),
             _ => None,
         }).expect("the drawing has a second data band style"));
         let before = record(&doc, view);
@@ -2270,7 +2270,7 @@ mod tests {
             let mut doc = DwgReader::from_file(&path).unwrap().read().unwrap();
             let view = doc.entities().find_map(|e| match e {
                 EntityType::Extended(x) => match &x.data {
-                    ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PROFILE_VIEW" => Some(x.common.handle),
+                    ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_PROFILE_VIEW" => Some(x.common.handle),
                     _ => None,
                 },
                 _ => None,
@@ -2302,7 +2302,7 @@ mod tests {
         let open = |name: &str| DwgReader::from_file(&dir.join(format!("{name}.dwg"))).unwrap().read().unwrap();
         let view_of = |doc: &CadDocument| doc.entities().find_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PROFILE_VIEW" => Some(x.common.handle),
+                ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_PROFILE_VIEW" => Some(x.common.handle),
                 _ => None,
             },
             _ => None,
@@ -2442,12 +2442,12 @@ mod tests {
     /// and the view on it.
     fn captured_style_and_view(doc: &CadDocument) -> (Handle, Handle) {
         let style = doc.objects.iter().find_map(|(h, o)| match o {
-            crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_PROFILE_VIEW_STYLE" && a.decode().strings.first().map(String::as_str) == Some("Major Grids") => Some(*h),
+            crate::objects::ObjectType::Civil(a) if a.dxf_name == "AECC_PROFILE_VIEW_STYLE" && a.decode().strings.first().map(String::as_str) == Some("Major Grids") => Some(*h),
             _ => None,
         }).unwrap();
         let view = doc.entities().find_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PROFILE_VIEW" => Some(x.common.handle),
+                ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_PROFILE_VIEW" => Some(x.common.handle),
                 _ => None,
             },
             _ => None,
@@ -2466,7 +2466,7 @@ mod tests {
     fn view_of(doc: &CadDocument) -> Handle {
         doc.entities().find_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_PROFILE_VIEW" => Some(x.common.handle),
+                ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_PROFILE_VIEW" => Some(x.common.handle),
                 _ => None,
             },
             _ => None,

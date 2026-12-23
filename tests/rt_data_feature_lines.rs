@@ -12,6 +12,7 @@
 //! and 0x400 crossing points.
 
 #![expect(clippy::string_slice, reason = "a test that cuts a character fails, as an index or an unwrap does")]
+#![cfg(feature = "civil")]
 
 #[path = "rt_data/mod.rs"]
 mod rt_data;
@@ -30,7 +31,7 @@ fn site_of(back: &acadrust::CadDocument, name: &str) -> Handle {
     panic!("site {name} missing");
 }
 
-fn container_of(back: &acadrust::CadDocument, site: Handle) -> acadrust::classes::arch::ArchObject {
+fn container_of(back: &acadrust::CadDocument, site: Handle) -> acadrust::classes::ToolsetObject {
     rt_data::rt_data_objects(back, "AECC_FEATURE_STYLE")
         .into_iter()
         .find(|c| c.owner == site)
@@ -232,8 +233,8 @@ fn the_feature_line_section_of_a_container_this_crate_writes_is_its_first() {
 const APP_PLAIN_PAIR: &str = "7c809cb46a2f812a481d20320300200010082a08808000000000000b2800000000000002ca049020000000000101fd000000000000005940920600000000006031200000000000000d28124100000000000207c400000000000001a50252068148086000020081526480a0280a0485205555204180000802054c120680a02812148255520480a0280a0c8120320722c80a0280a0280a0280a0280a0280a0280a03555010060109cb4d0109cb550109cb4101414148822d48821148820d4881f54882394882294881f948822548821d414882354881f14882054881fd4881ed48821548823148820148822148288bf";
 const APP_CROSSED_PAIR: &str = "7c809cb46a2f812a481d2032030020001008320a808000000000000b2800000000000002ca049020000000000101fd000000000000005940920600000000006031200000000000000928124100000000000207c400000000000001a5024828000000000080de800000000000002ca04a40d029012c000040103a4c90140501830040000415014050242902aaa9022c000040103a6c90340501830040000415014050242904aaa409014050141901406459014050140501405014050140501406aaa0200c0213969a021396aa0213968202828291045a91042291041a9103ea9104729104529103f291044a91043a8291046a9103e291040a9103fa9103da91042a910462910402910442905117";
 
-fn app_container(hex: &str, handle_bits: i64) -> acadrust::classes::arch::ArchObject {
-    let mut o = acadrust::classes::arch::ArchObject::new("AECC_FEATURE_STYLE", Handle::new(0x72D1), Handle::new(0x72D0));
+fn app_container(hex: &str, handle_bits: i64) -> acadrust::classes::ToolsetObject {
+    let mut o = acadrust::classes::ToolsetObject::new("AECC_FEATURE_STYLE", Handle::new(0x72D1), Handle::new(0x72D0));
     o.raw_dwg_data = Some((0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).expect("hex")).collect());
     o.raw_dwg_handle_bits = handle_bits;
     o

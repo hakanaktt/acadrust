@@ -22,6 +22,7 @@
 //! Point Group - (1)" (the group was renamed after the query was made)
 //! — which lets the proof set exactly that title and compare the whole
 //! record byte for byte.
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::create::{set_point_group_overrides, set_point_group_query};
 use acadrust::classes::civil::{
@@ -66,7 +67,7 @@ fn group_and_app_statement(doc: &CadDocument) -> (Handle, Vec<u8>, Vec<String>) 
         .objects
         .iter()
         .filter_map(|(h, o)| match o {
-            ObjectType::Arch(a) if a.dxf_name == "AECC_POINT_PG" => {
+            ObjectType::Civil(a) if a.dxf_name == "AECC_POINT_PG" => {
                 let d = a.decode();
                 (d.strings.first().map(String::as_str) == Some("Existing Ground Points")
                     && !d.strings.iter().any(|s| s == "AeccImpAllPointsPG"))
@@ -81,7 +82,7 @@ fn group_and_app_statement(doc: &CadDocument) -> (Handle, Vec<u8>, Vec<String>) 
     let stmt_h = d.handles[2];
     let stmt = doc.objects.get(&Handle::new(stmt_h)).expect("the group's query statement is present");
     match stmt {
-        ObjectType::Arch(a) => {
+        ObjectType::Civil(a) => {
             assert_eq!(a.dxf_name, "AECC_QUERY_STATEMENT");
             (h, a.raw_dwg_data.clone().expect("raw bytes"), a.decode().strings)
         }
@@ -111,12 +112,12 @@ fn write_made(doc: &CadDocument, name: &str) -> CadDocument {
 
 fn made_statement(doc: &CadDocument, group: Handle) -> (Vec<u8>, Vec<String>) {
     let d = match doc.objects.get(&group) {
-        Some(ObjectType::Arch(a)) => a.decode(),
+        Some(ObjectType::Civil(a)) => a.decode(),
         _ => panic!("the group object is present"),
     };
     let stmt = doc.objects.get(&Handle::new(d.handles[2])).expect("the statement is present");
     match stmt {
-        ObjectType::Arch(a) => {
+        ObjectType::Civil(a) => {
             assert_eq!(a.dxf_name, "AECC_QUERY_STATEMENT");
             (a.raw_dwg_data.clone().expect("raw bytes"), a.decode().strings)
         }
@@ -146,7 +147,7 @@ fn point_group_numbers_query_is_written_in_the_application_range_form() {
     let statements_of = |doc: &CadDocument| {
         doc.objects
             .iter()
-            .filter(|(_, o)| matches!(o, ObjectType::Arch(a) if a.dxf_name == "AECC_QUERY_STATEMENT"))
+            .filter(|(_, o)| matches!(o, ObjectType::Civil(a) if a.dxf_name == "AECC_QUERY_STATEMENT"))
             .count()
     };
     assert_eq!(statements_of(&doc), 3, "the stage's statements");
@@ -205,7 +206,7 @@ fn point_group_numbers_query_is_written_in_the_application_range_form() {
         matches!(point_group_query(&made_c, group), Some(PointQuery::Numbers(n)) if n == *numbers),
         "the query survives both writes"
     );
-    if let Some(ObjectType::Arch(a)) = made_c.objects.get(&group) {
+    if let Some(ObjectType::Civil(a)) = made_c.objects.get(&group) {
         let own = a.point_group_overrides().expect("the overrides read");
         assert_eq!(own.elevation, Some(elevation), "the fixed elevation round trips");
     } else {
@@ -228,7 +229,7 @@ fn point_group_numbers_query_is_written_in_the_application_range_form() {
         doc.objects
             .iter()
             .find_map(|(_, o)| match o {
-                ObjectType::Arch(a) if a.dxf_name == "AECC_POINT_GROUP_NODE"
+                ObjectType::Civil(a) if a.dxf_name == "AECC_POINT_GROUP_NODE"
                     && a.decode().strings.iter().any(|s| s == "Existing Ground Points") =>
                 {
                     Some(a.decode().handles[2])

@@ -1,7 +1,7 @@
 //! The pipe section label writer — `AECC_PIPE_SECTION_LABEL`
 //! (`AeccDbPipeSectionLabel`), the section view's label over one pipe
 //! (read by the shared label grammar,
-//! [`label_group_record`](crate::classes::civil::ArchEntityData::label_group_record)).
+//! [`label_group_record`](crate::classes::civil::ToolsetEntity::label_group_record)).
 //! Two writers: [`add_pipe_section_label`], the application's create
 //! (`PipeSectionLabel.Create(sectionView, pipe, partIndex, style)`),
 //! and [`remove_pipe_section_label`], the `Erase()` — proved against
@@ -93,7 +93,7 @@ fn qualify_pipe_section(doc: &CadDocument, label: Handle) -> Result<PipeSectionQ
     let Some(EntityType::Extended(x)) = doc.get_entity(label) else {
         return Err(invalid("the pipe section label was not found"));
     };
-    let ExtendedEntityData::Arch(a) = &x.data else {
+    let ExtendedEntityData::Civil(a) = &x.data else {
         return Err(invalid("the record is not a pipe section label"));
     };
     if a.dxf_name != PSL_CLASS_DXF {
@@ -151,7 +151,7 @@ pub fn add_pipe_section_label(
         let Some(EntityType::Extended(x)) = doc.get_entity(handle) else {
             return Err(invalid(&format!("{role} is not a civil entity")));
         };
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             return Err(invalid(&format!("{role} is not a civil entity")));
         };
         if a.dxf_name != dxf {

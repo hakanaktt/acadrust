@@ -3,7 +3,7 @@
 
 use super::super::profile::ProfileViewFrame;
 use super::support::*;
-use crate::classes::arch::ArchEntityData;
+use crate::classes::ToolsetEntity;
 use crate::classes::civil::AlignmentPiece;
 use crate::entities::EntityCommon;
 use crate::error::DxfError;
@@ -283,7 +283,7 @@ fn tail(kind: BandKind) -> (&'static str, &'static str) {
 /// arc's start (0x0400D053), middle (0x0400D08E) and end (0x0400D054),
 /// with the point's kind word (1 start, 2 end, 3 arc) and its fraction
 /// along its element.
-fn geometry_points(alignment: &ArchEntityData) -> Option<Vec<(f64, i32, i32, f64)>> {
+fn geometry_points(alignment: &ToolsetEntity) -> Option<Vec<(f64, i32, i32, f64)>> {
     let start = alignment.alignment_start_station()?;
     let pieces = alignment.alignment_pieces_with_curvature();
     let mut out = vec![(start, 0x0200_D004, 1, 0.0)];
@@ -353,7 +353,7 @@ fn data_labels(frame: &ProfileViewFrame, band: &ProfileViewBand, number: i32, po
 /// The labels of a vertical geometry band: one per profile entity in
 /// identifier order, keyed 0x01017807 plus its index. Every label stores
 /// its band's number (key 0x01015013).
-fn vertical_labels(profile: &ArchEntityData, number: i32) -> Vec<Label> {
+fn vertical_labels(profile: &ToolsetEntity, number: i32) -> Vec<Label> {
     let mut ids: Vec<i32> = profile.profile_entity_ids().iter().map(|e| e.0).collect();
     ids.sort_unstable();
     ids.into_iter()
@@ -383,7 +383,7 @@ fn vertical_labels(profile: &ArchEntityData, number: i32) -> Vec<Label> {
 /// and its points are coded 264 (tangent to spiral), 265 (spiral to
 /// tangent), 266 (curve to spiral), 267 (spiral to curve). `None` for an
 /// alignment of other elements or where two lines or two curves meet.
-fn horizontal_labels(alignment: &ArchEntityData, number: i32) -> Option<Vec<(f64, Label)>> {
+fn horizontal_labels(alignment: &ToolsetEntity, number: i32) -> Option<Vec<(f64, Label)>> {
     let all = alignment.alignment_elements()?;
     let elements = super::alignment::element_pieces(&all)?;
     if elements.windows(2).any(|w| w[0].0 == w[1].0) {
@@ -521,7 +521,7 @@ fn sectional_labels(doc: &CadDocument, group: Handle, number: i32) -> Option<Vec
 /// (0x02017837), 1.0 (0x02017838), 0.0 (0x02017839) and a zero byte
 /// (0x0301781D); a structure's its station (0x0200D020). Each refers to
 /// its part (key 0x0F01781C).
-fn network_labels(doc: &CadDocument, network: Handle, alignment: &ArchEntityData, station_min: f64, number: i32) -> Option<Vec<(Label, Vec<u64>)>> {
+fn network_labels(doc: &CadDocument, network: Handle, alignment: &ToolsetEntity, station_min: f64, number: i32) -> Option<Vec<(Label, Vec<u64>)>> {
     let n = super::network::read_network(doc, network)?;
     let elements = alignment.alignment_elements()?;
     let start = alignment.alignment_start_station()?;
@@ -570,7 +570,7 @@ fn network_labels(doc: &CadDocument, network: Handle, alignment: &ArchEntityData
 /// names its point: a critical station by kind code, ending and its curve
 /// element (two element nodes, at 0 and 1), the alignment's end by code
 /// 0, 2 and 0.5. `None` with a manual station (not sampled).
-fn superelevation_labels(alignment: &ArchEntityData, number: i32) -> Option<Vec<Label>> {
+fn superelevation_labels(alignment: &ToolsetEntity, number: i32) -> Option<Vec<Label>> {
     let curves = alignment.alignment_superelevation()?;
     let start = alignment.alignment_start_station()?;
     let (stations, end) = super::alignment::superelevation_stations(&alignment.alignment_elements()?, start, &curves)?;

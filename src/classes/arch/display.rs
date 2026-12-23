@@ -6,7 +6,7 @@
 
 use super::geometry::{native_plan_frame, point_is_finite, positive};
 use super::metrics::{member_frame, member_size, plan_frame, stair_size};
-use super::{door_size, opening_size, window_size, ArchEntityData, ArchKind};
+use super::{door_size, opening_size, window_size, ToolsetEntity, ArchKind};
 use crate::types::Vector3;
 
 /// A door, window, or opening placed on a wall.
@@ -89,8 +89,8 @@ pub struct MemberGeometry {
 }
 
 /// Placement and size of a door, window, or opening.
-pub fn opening_geometry(data: &ArchEntityData) -> Option<OpeningGeometry> {
-    let size = match data.kind {
+pub fn opening_geometry(data: &ToolsetEntity) -> Option<OpeningGeometry> {
+    let size = match data.arch_kind() {
         ArchKind::Door => door_size(data)?,
         ArchKind::Window => window_size(data)?,
         ArchKind::Opening => opening_size(data)?,
@@ -120,8 +120,8 @@ pub fn opening_geometry(data: &ArchEntityData) -> Option<OpeningGeometry> {
 }
 
 /// Placement and dimensions of a straight stair.
-pub fn stair_geometry(data: &ArchEntityData) -> Option<StairGeometry> {
-    if data.kind != ArchKind::Stair {
+pub fn stair_geometry(data: &ToolsetEntity) -> Option<StairGeometry> {
+    if data.arch_kind() != ArchKind::Stair {
         return None;
     }
     let size = stair_size(data)?;
@@ -142,8 +142,8 @@ pub fn stair_geometry(data: &ArchEntityData) -> Option<StairGeometry> {
 }
 
 /// Placement and dimensions of a straight railing.
-pub fn railing_geometry(data: &ArchEntityData) -> Option<RailingGeometry> {
-    if data.kind != ArchKind::Railing {
+pub fn railing_geometry(data: &ToolsetEntity) -> Option<RailingGeometry> {
+    if data.arch_kind() != ArchKind::Railing {
         return None;
     }
     let placement = data.decode().placement?;
@@ -180,8 +180,8 @@ pub fn railing_geometry(data: &ArchEntityData) -> Option<RailingGeometry> {
 }
 
 /// Placement and dimensions of a straight curtain-wall layout.
-pub fn curtain_wall_geometry(data: &ArchEntityData) -> Option<CurtainWallGeometry> {
-    if data.kind != ArchKind::CurtainWall {
+pub fn curtain_wall_geometry(data: &ToolsetEntity) -> Option<CurtainWallGeometry> {
+    if data.arch_kind() != ArchKind::CurtainWall {
         return None;
     }
     let placement = data.decode().placement?;
@@ -209,8 +209,8 @@ pub fn curtain_wall_geometry(data: &ArchEntityData) -> Option<CurtainWallGeometr
 }
 
 /// Placement and dimensions of a rectangular column or ceiling grid.
-pub fn grid_geometry(data: &ArchEntityData) -> Option<GridGeometry> {
-    if !matches!(data.kind, ArchKind::ColumnGrid | ArchKind::CeilingGrid) {
+pub fn grid_geometry(data: &ToolsetEntity) -> Option<GridGeometry> {
+    if !matches!(data.arch_kind(), ArchKind::ColumnGrid | ArchKind::CeilingGrid) {
         return None;
     }
     let placement = data.decode().placement?;
@@ -224,7 +224,7 @@ pub fn grid_geometry(data: &ArchEntityData) -> Option<GridGeometry> {
     if !positive(length) || !positive(width) {
         return None;
     }
-    let spacing = if data.kind == ArchKind::ColumnGrid {
+    let spacing = if data.arch_kind() == ArchKind::ColumnGrid {
         6000.0_f64.min(length.max(width)).max(1.0)
     } else {
         600.0_f64.min(length.max(width)).max(1.0)
@@ -240,8 +240,8 @@ pub fn grid_geometry(data: &ArchEntityData) -> Option<GridGeometry> {
 }
 
 /// Placement and rectangular cross-section of a structural member.
-pub fn member_geometry(data: &ArchEntityData) -> Option<MemberGeometry> {
-    if data.kind != ArchKind::StructuralMember {
+pub fn member_geometry(data: &ToolsetEntity) -> Option<MemberGeometry> {
+    if data.arch_kind() != ArchKind::StructuralMember {
         return None;
     }
     let size = member_size(data)?;
@@ -287,7 +287,7 @@ mod tests {
     use super::*;
     use crate::entities::{EntityType, ExtendedEntityData};
 
-    fn arch_data(doc: &crate::CadDocument, kind: ArchKind) -> &ArchEntityData {
+    fn arch_data(doc: &crate::CadDocument, kind: ArchKind) -> &ToolsetEntity {
         doc.entities()
             .find_map(|entity| {
                 let EntityType::Extended(entity) = entity else {
@@ -296,7 +296,7 @@ mod tests {
                 let ExtendedEntityData::Arch(data) = &entity.data else {
                     return None;
                 };
-                (data.kind == kind).then_some(data)
+                (data.arch_kind() == kind).then_some(data)
             })
             .expect("architecture entity")
     }

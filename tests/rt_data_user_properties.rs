@@ -6,6 +6,7 @@
 //! A property's key text is 32 identifier digits and the name; the digits
 //! come from the writer's serial, so the tests assert the name and that
 //! the keys are distinct, not the digits.
+#![cfg(feature = "civil")]
 
 #[path = "rt_data/mod.rs"]
 mod rt_data;

@@ -5,7 +5,8 @@
 //! dependency points at the host wall. Arch deletes those anchored
 //! entities when the wall is removed.
 
-use crate::entities::{EntityType, ExtendedEntityData};
+use crate::classes::Toolset;
+use crate::entities::EntityType;
 use crate::objects::{AssociativeData, ObjectType};
 use crate::types::Handle;
 use crate::CadDocument;
@@ -35,10 +36,10 @@ pub fn entities_anchored_to(document: &CadDocument, host: Handle) -> Vec<Handle>
     }
     #[expect(clippy::iter_over_hash_type, reason = "the result is sorted")]
     for object in document.objects.values() {
-        let ObjectType::Arch(value) = object else {
+        let Some((toolset, value)) = object.toolset_record() else {
             continue;
         };
-        if !value.dxf_name.contains("ANCHOR") || value.dxf_name.contains("DISP_REP") {
+        if !is_aec(toolset) || !value.dxf_name.contains("ANCHOR") || value.dxf_name.contains("DISP_REP") {
             continue;
         }
         if !anchor_points_at(value, host) {
@@ -57,7 +58,7 @@ pub fn entities_anchored_to(document: &CadDocument, host: Handle) -> Vec<Handle>
     anchored
 }
 
-fn anchor_points_at(object: &crate::classes::arch::ArchObject, host: Handle) -> bool {
+fn anchor_points_at(object: &crate::classes::ToolsetObject, host: Handle) -> bool {
     use crate::io::dwg::dwg_stream_readers::bit_reader::DwgBitReader;
     use crate::io::dwg::dwg_version::DwgVersion;
     use crate::io::dwg::DwgReferenceType;
@@ -95,16 +96,6 @@ fn anchor_points_at(object: &crate::classes::arch::ArchObject, host: Handle) -> 
     false
 }
 
-/// Non-graphical objects whose owner chain reaches a handle `is_root` accepts.
-pub fn objects_owned_by(document: &CadDocument, is_root: impl Fn(Handle) -> bool) -> Vec<Handle> {
-    document
-        .objects
-        .keys()
-        .copied()
-        .filter(|handle| owned_by(document, *handle, &is_root))
-        .collect()
-}
-
 fn dependency_target(data: &AssociativeData) -> Option<Handle> {
     match data {
         AssociativeData::Dependency(value) => Some(value.dependent_on),
@@ -127,26 +118,16 @@ fn owning_entity(document: &CadDocument, mut handle: Handle) -> Option<Handle> {
     None
 }
 
-fn owned_by(document: &CadDocument, mut handle: Handle, is_root: &impl Fn(Handle) -> bool) -> bool {
-    for _ in 0..24 {
-        let Some(owner) = document.object_owner(handle) else {
-            return false;
-        };
-        if is_root(owner) {
-            return true;
-        }
-        if owner.is_null() || owner == handle {
-            return false;
-        }
-        handle = owner;
-    }
-    false
+/// The toolsets built on the AEC object platform, whose entities anchor to
+/// one another.
+fn is_aec(toolset: Toolset) -> bool {
+    matches!(toolset, Toolset::Arch | Toolset::Mep | Toolset::Civil)
 }
 
 pub(crate) fn is_architecture_entity(document: &CadDocument, handle: Handle) -> bool {
     matches!(
         document.get_entity(handle),
         Some(EntityType::Extended(entity))
-            if matches!(entity.data, ExtendedEntityData::Arch(_))
+            if entity.data.toolset_record().is_some_and(|(toolset, _)| is_aec(toolset))
     )
 }

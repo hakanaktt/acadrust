@@ -7,6 +7,7 @@
 //! group's four keys, the standard settings, an automatic range and the
 //! band number. The reader refuses a record that stores any other form;
 //! the drawing carries none.
+#![cfg(feature = "civil")]
 
 use acadrust::classes::civil::SectionDataBandGroup;
 use acadrust::entities::{EntityType, ExtendedEntityData};
@@ -25,7 +26,7 @@ fn groups(doc: &acadrust::CadDocument) -> Vec<SectionDataBandGroup> {
     doc.entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) => a.section_data_band_group(),
+                ExtendedEntityData::Civil(a) => a.section_data_band_group(),
                 _ => None,
             },
             _ => None,
@@ -70,14 +71,14 @@ fn other_label_records_do_not_read_as_data_bands() {
     // records of other families: none reads as a section data band.
     let sample_line_labels = doc
         .entities()
-        .filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_SAMPLELINE_LABELING")))
+        .filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Civil(a) if a.dxf_name == "AECC_SAMPLELINE_LABELING")))
         .count();
     assert_eq!(sample_line_labels, 2);
     let wrong = doc
         .entities()
         .filter_map(|e| match e {
             EntityType::Extended(x) => match &x.data {
-                ExtendedEntityData::Arch(a) if a.dxf_name != "AECC_SECTIONDATABAND_LABELGROUP" => a.section_data_band_group(),
+                ExtendedEntityData::Civil(a) if a.dxf_name != "AECC_SECTIONDATABAND_LABELGROUP" => a.section_data_band_group(),
                 _ => None,
             },
             _ => None,

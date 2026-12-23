@@ -9,8 +9,9 @@
 //! Oracle: `probes/C-Temp-scratch/mcpwshed` `P1_contour_1.dwg` /
 //! `P2_contour_2.dwg`, group A (14 labels). Runs when
 //! `ACADRUST_CONTOUR_CAP_DIR` is set.
+#![cfg(feature = "civil")]
 
-use acadrust::classes::arch::ArchEntityData;
+use acadrust::classes::ToolsetEntity;
 use acadrust::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use acadrust::objects::ObjectType;
 use acadrust::types::Handle;
@@ -26,13 +27,13 @@ const GROUP_A: u64 = 0x742D;
 fn group_of(
     dir: &std::path::Path,
     file: &str,
-) -> (CadDocument, ArchEntityData, EntityCommon, Vec<(u64, u8)>) {
+) -> (CadDocument, ToolsetEntity, EntityCommon, Vec<(u64, u8)>) {
     let mut reader = DwgReader::from_file(dir.join(file)).expect("capture drawing opens");
     let doc = reader.read().expect("capture drawing parses");
-    let mut found: Option<(ArchEntityData, EntityCommon, Vec<(u64, u8)>)> = None;
+    let mut found: Option<(ToolsetEntity, EntityCommon, Vec<(u64, u8)>)> = None;
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
-        let ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Civil(a) = &x.data else {
             continue;
         };
         if a.dxf_name == "AECC_SURFACE_CONTOUR_LABEL_GROUP" && x.common.handle.value() == GROUP_A {
@@ -61,7 +62,7 @@ fn style_named(doc: &CadDocument, name: &str) -> u64 {
         doc.objects.iter().map(|(h, o)| (h.value(), o)).collect();
     objects.sort_by_key(|(h, _)| *h);
     for (h, o) in objects {
-        let ObjectType::Arch(a) = o else { continue };
+        let ObjectType::Civil(a) = o else { continue };
         if a.dxf_name != "AECC_LABEL_COLLECTOR_STYLE" {
             continue;
         }
@@ -130,7 +131,7 @@ fn contour_style_refs_live_in_the_handle_stream() {
     // The style objects themselves are unchanged by the restyle.
     let style_body = |doc: &CadDocument, handle: u64| -> Vec<u8> {
         match doc.objects.get(&Handle::new(handle)) {
-            Some(ObjectType::Arch(a)) => a.raw_dwg_data.clone().unwrap_or_default(),
+            Some(ObjectType::Civil(a)) => a.raw_dwg_data.clone().unwrap_or_default(),
             _ => panic!("style {handle:#X} missing"),
         }
     };
