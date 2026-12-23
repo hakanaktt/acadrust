@@ -250,7 +250,10 @@ fn read_definition(r: &mut Reader<'_>) -> Option<Hatch> {
             }
         }
         for _ in 0..r.count()? {
-            r.next()?;
+            let XDataValue::Handle(source) = r.next()? else {
+                return None;
+            };
+            path.add_boundary_handle(*source);
         }
         hatch.paths.push(path);
     }
