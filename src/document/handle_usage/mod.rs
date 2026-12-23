@@ -107,6 +107,7 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
         reactors_by_handle: _,
         block_entity_handles: _,
         dwg_source_version: _,
+        source_hatch_links: _,
         preview: _,
         raw_acds_data: _,
         r12_header_raw: _,
