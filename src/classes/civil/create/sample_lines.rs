@@ -14,6 +14,7 @@ use crate::error::DxfError;
 use crate::io::dwg::dwg_reference_type::DwgReferenceType;
 use crate::io::dwg::dwg_stream_writers::DwgMergedWriter;
 use crate::io::dwg::dwg_stream_writers::object_writer::DwgObjectWriter;
+use crate::objects::ProxyPayload;
 use crate::types::{Color, Handle};
 use crate::CadDocument;
 
@@ -915,6 +916,189 @@ const SECTION_GRADEBREAK_LABELING: &str = "AECC_SECTION_GRADEBREAK_LABEL_GROUP";
 /// with their handle bits.
 type SectionRepairs = Vec<(Handle, EntityCommon, ArchEntityData, Vec<u8>, i64)>;
 
+/// The packed sections count a surviving sample line carries, as a bit
+/// offset within its payload with the current value, or `None` when the
+/// record is not a sample line or its layout cannot be walked there
+/// (see `sample_lines::sections_count_at`; the reader self-aligns, so a
+/// record it cannot walk leaves no count to patch).
+fn sections_count_slot(data: &ArchEntityData) -> Option<(usize, i32)> {
+    let (stream, start, end) = if data.dxf_name == "AECC_SAMPLE_LINE" {
+        data.main_stream()?
+    } else {
+        return None;
+    };
+    crate::classes::civil::sample_lines::sections_count_at(&stream, start, end)
+}
+
+/// Decrements the packed `BL` at the payload's bit offset `at` by `by`,
+/// in place, keeping the form the bytes already use: the tag-1 byte
+/// form holds a count in 1..=255, the tag-0 raw-long form a larger one;
+/// the tag-2 zero form has nothing to take from. A count that would go
+/// negative or change form (below 256 out of the long form) is refused
+/// with the payload untouched — the caller then writes the record with
+/// the count the record's own bytes carry.
+fn decrement_packed_count(payload: &mut ProxyPayload, at: usize, by: i32) -> bool {
+    if by <= 0 {
+        return false;
+    }
+    let bytes = payload.data();
+    let bits: Vec<bool> = bytes
+        .iter()
+        .flat_map(|b| (0..8).rev().map(move |i| (b >> i) & 1 == 1))
+        .collect();
+    // The widest form (tag + raw long) bounds every read below.
+    if bits.len() < at + 2 + 32 {
+        return false;
+    }
+    let value = |v: &[bool], from: usize, n: usize| {
+        v[from..from + n]
+            .iter()
+            .fold(0u32, |acc, &bit| (acc << 1) | bit as u32)
+    };
+    let put = |v: &mut [bool], from: usize, n: usize, x: u64| {
+        for (i, bit) in v[from..from + n].iter_mut().enumerate() {
+            *bit = (x >> (n - 1 - i)) & 1 == 1;
+        }
+    };
+    let mut out = bits.clone();
+    match value(&bits, at, 2) {
+        0 => {
+            // Raw long, little-endian over the four bytes after the tag.
+            let mut old = [0u8; 4];
+            for (k, byte) in old.iter_mut().enumerate() {
+                *byte = value(&bits, at + 2 + k * 8, 8) as u8;
+            }
+            let Some(new) = i32::from_le_bytes(old).checked_sub(by) else {
+                return false;
+            };
+            if !(256..=i32::MAX).contains(&new) {
+                return false;
+            }
+            let word = u32::from_le_bytes(new.to_le_bytes());
+            for k in 0..4 {
+                put(&mut out, at + 2 + k * 8, 8, u64::from((word >> (k * 8)) & 0xff));
+            }
+        }
+        1 => {
+            let new = i32::from(value(&bits, at + 2, 8) as u8).checked_sub(by);
+            let Some(new) = new else {
+                return false;
+            };
+            if !(0..=255).contains(&new) {
+                return false;
+            }
+            put(&mut out, at + 2, 8, new as u64);
+        }
+        _ => return false,
+    }
+    let packed: Vec<u8> = out
+        .chunks(8)
+        .map(|chunk| chunk.iter().enumerate().fold(0u8, |acc, (i, &bit)| acc | ((bit as u8) << (7 - i))))
+        .collect();
+    *payload = ProxyPayload::from_bits(&packed, payload.bit_count);
+    true
+}
+
+
+/// The item list of a section view (`AECC_GRAPH_SECTION_VIEW`), as the
+/// count's bit offset, the items' bit offset and the count within the
+/// payload, or `None` when the record is not a section view or its
+/// layout cannot be walked there (see
+/// `section::section_view_items_at`; the reader self-aligns, so a
+/// record it cannot walk leaves no items to splice).
+fn sections_view_slot(data: &ArchEntityData) -> Option<(usize, usize)> {
+    let (stream, start, end) = if data.dxf_name == "AECC_GRAPH_SECTION_VIEW" {
+        data.main_stream()?
+    } else {
+        return None;
+    };
+    crate::classes::civil::section::section_view_items_at(stream, start, end).map(|(c, i, _)| (c, i))
+}
+
+/// Splices a section view's per-section item list: removes the five-bit
+/// item of each removed section (the ranks in `ranks`, the order the
+/// sections sit in the record's `section, 0, 0` triplets) and decrements
+/// the packed count by their number, keeping the form the bytes already
+/// use. A count that would go negative or change form is refused with
+/// the payload untouched — the caller then writes the record with the
+/// items the record's own bytes carry.
+fn splice_section_view_items(
+    payload: &mut ProxyPayload,
+    count_at: usize,
+    items_at: usize,
+    ranks: &[usize],
+) -> bool {
+    let by = i32::try_from(ranks.len()).unwrap_or(i32::MAX);
+    if by <= 0 {
+        return false;
+    }
+    let bytes = payload.data();
+    let mut bits: Vec<bool> = bytes
+        .iter()
+        .flat_map(|b| (0..8).rev().map(move |i| (b >> i) & 1 == 1))
+        .collect();
+    // The widest form (tag + raw long) bounds the count rewrite below.
+    if bits.len() < count_at + 2 + 32 {
+        return false;
+    }
+    let value = |v: &[bool], from: usize, n: usize| {
+        v[from..from + n]
+            .iter()
+            .fold(0u32, |acc, &bit| (acc << 1) | bit as u32)
+    };
+    let put = |v: &mut [bool], from: usize, n: usize, x: u64| {
+        for (i, bit) in v[from..from + n].iter_mut().enumerate() {
+            *bit = (x >> (n - 1 - i)) & 1 == 1;
+        }
+    };
+    match value(&bits, count_at, 2) {
+        0 => {
+            let mut old = [0u8; 4];
+            for (k, byte) in old.iter_mut().enumerate() {
+                *byte = value(&bits, count_at + 2 + k * 8, 8) as u8;
+            }
+            let Some(new) = i32::from_le_bytes(old).checked_sub(by) else {
+                return false;
+            };
+            if !(256..=i32::MAX).contains(&new) {
+                return false;
+            }
+            let word = u32::from_le_bytes(new.to_le_bytes());
+            for k in 0..4 {
+                put(&mut bits, count_at + 2 + k * 8, 8, u64::from((word >> (k * 8)) & 0xff));
+            }
+        }
+        1 => {
+            let Some(new) = i32::from(value(&bits, count_at + 2, 8) as u8).checked_sub(by) else {
+                return false;
+            };
+            if !(0..=255).contains(&new) {
+                return false;
+            }
+            put(&mut bits, count_at + 2, 8, new as u64);
+        }
+        _ => return false,
+    }
+    // The items go with the count: each rank's five bits, the highest
+    // rank first so the lower ranks' offsets stay put.
+    let mut ranks: Vec<usize> = ranks.to_vec();
+    ranks.sort_unstable();
+    for rank in ranks.iter().rev() {
+        let at = items_at + rank * 5;
+        if at + 5 > bits.len() {
+            return false;
+        }
+        bits.drain(at..at + 5);
+    }
+    let packed: Vec<u8> = bits
+        .chunks(8)
+        .map(|chunk| chunk.iter().enumerate().fold(0u8, |acc, (i, &bit)| acc | ((bit as u8) << (7 - i))))
+        .collect();
+    let bit_count = payload.bit_count - u32::try_from(5 * ranks.len()).unwrap_or(u32::MAX);
+    *payload = ProxyPayload::from_bits(&packed, bit_count);
+    true
+}
+
 /// The records that name any handle in `removed` back, and their
 /// repairs: every arch entity that is not one of the removed ones is
 /// written again without the entries — the removed handles' slots, and
@@ -948,28 +1132,88 @@ fn section_repairs(doc: &CadDocument, removed: &[u64]) -> Result<SectionRepairs,
             ));
         }
         common.reactors.retain(|r| !removed.contains(&r.value()));
-        let (raw, bits) = writer.encode_architecture_entity_with_references(&common, &data, |refs| {
-            let mut gone: Vec<bool> = refs.iter().map(|r| removed.contains(&r.handle.value())).collect();
-            // The view's per-section entry: a removed section's slot is
-            // followed by two null soft slots, and they go with it.
-            for i in 0..gone.len() {
-                if gone[i]
-                    && refs[i + 1..].len() >= 2
-                    && refs[i + 1].handle.value() == 0
-                    && refs[i + 2].handle.value() == 0
-                {
-                    gone[i + 1] = true;
-                    gone[i + 2] = true;
+        // The sample line's own sections count goes with its spliced
+        // slots: the application's rewrite decrements the packed `BL`
+        // by the removed sections the record named (the capture's byte
+        // 401: 4 to 3). Every other class's payload rides along
+        // untouched, as before.
+        let count_slot = sections_count_slot(&data);
+        let mut count_refused = false;
+        let (raw, bits) =
+            writer.encode_architecture_entity_with_reference_edits(&common, &data, |refs, _, payload| {
+                let mut gone: Vec<bool> = refs.iter().map(|r| removed.contains(&r.handle.value())).collect();
+                let taken = gone.iter().filter(|g| **g).count().try_into().unwrap_or(0);
+                // The view's per-section entry: a removed section's slot is
+                // followed by two null soft slots, and they go with it.
+                for i in 0..gone.len() {
+                    if gone[i]
+                        && refs[i + 1..].len() >= 2
+                        && refs[i + 1].handle.value() == 0
+                        && refs[i + 2].handle.value() == 0
+                    {
+                        gone[i + 1] = true;
+                        gone[i + 2] = true;
+                    }
                 }
-            }
-            let mut kept = Vec::new();
-            for (r, g) in refs.iter().zip(gone.iter()) {
-                if !g {
-                    kept.push(*r);
+                // The section view's own per-section items go with its
+                // spliced triplets: the application removes each removed
+                // section's five-bit item and decrements the packed count
+                // with them (the capture's byte 388: the count 4 to 3 and
+                // the item list 18/18/26/18 to 18/26/18). A section's rank
+                // is its triplet's order among the record's soft-pointer
+                // sections (the stream's code 4).
+                let mut view_refused = false;
+                let mut view_ranks: Vec<usize> = Vec::new();
+                if data.dxf_name == "AECC_GRAPH_SECTION_VIEW" {
+                    let mut seen: usize = 0;
+                    for (i, r) in refs.iter().enumerate() {
+                        // A section triplet opens with its soft-pointer
+                        // slot (the stream's code 4; the code-5 slots are
+                        // the graph's other pointers).
+                        let triplet = r.kind == crate::objects::ProxyReferenceKind::SoftPointer
+                            && r.handle.value() != 0
+                            && refs[i + 1..].len() >= 2
+                            && refs[i + 1].handle.value() == 0
+                            && refs[i + 2].handle.value() == 0;
+                        if triplet {
+                            if gone[i] {
+                                view_ranks.push(seen);
+                            }
+                            seen += 1;
+                        }
+                    }
                 }
-            }
-            *refs = kept;
-        })?;
+                if !view_ranks.is_empty() {
+                    match sections_view_slot(&data) {
+                        Some((count_at, items_at)) => {
+                            if !splice_section_view_items(payload, count_at, items_at, &view_ranks) {
+                                view_refused = true;
+                            }
+                        }
+                        None => view_refused = true,
+                    }
+                }
+                let mut kept = Vec::new();
+                for (r, g) in refs.iter().zip(gone.iter()) {
+                    if !g {
+                        kept.push(*r);
+                    }
+                }
+                *refs = kept;
+                if let Some((at, _)) = count_slot {
+                    if taken > 0 && !decrement_packed_count(payload, at, taken) {
+                        count_refused = true;
+                    }
+                }
+                if view_refused {
+                    count_refused = true;
+                }
+            })?;
+        if count_refused {
+            return Err(invalid(
+                "a packed sections count or section view item list is not in a form this crate splices",
+            ));
+        }
         repairs.push((handle, common, data, raw, bits));
     }
     Ok(repairs)
@@ -1002,23 +1246,22 @@ fn write_section_repairs(doc: &mut CadDocument, repairs: SectionRepairs) {
 /// and the two records that named it back are written again without it —
 /// its slot leaves the sample line's reference stream, and its whole
 /// per-section entry (its slot and the two null soft slots after it)
-/// leaves the section view's. Every record qualifies by a bit-for-bit
-/// re-encode before anything moves (all-or-nothing). No object is
-/// removed (the capture's object census stays 4240).
+/// leaves the section view's. The sample line's packed sections count
+/// goes with its slots: the rewrite decrements the bit-packed `BL` by
+/// the removed sections the record named (the capture's byte 401,
+/// `11` → `0d`), keeping the form the bytes already use. Every record
+/// qualifies by a bit-for-bit re-encode before anything moves
+/// (all-or-nothing). No object is removed (the capture's object census
+/// stays 4240).
 ///
-/// THREE named differences stay, each pinned by the proof test
+/// TWO named differences stay, each pinned by the proof test
 /// (`tests/rt_section_delete_cap.rs`):
-/// 1. the application's rewrite of the sample line also decrements the
-///    bit-packed value at byte 401 (`11` → `0d`) that its sections
-///    list's count keeps; the crate's re-encode shifts the body without
-///    it (the parsed records agree — twelve slots to eleven, the
-///    section's gone);
-/// 2. the application rewrites the section view's graph payload (947
+/// 1. the application rewrites the section view's graph payload (947
 ///    bytes move from byte 388 on, its per-section entries re-laid);
 ///    the crate's re-encode repairs the reference stream and carries
 ///    the payload as it was (the parsed records agree — twenty-seven
 ///    slots to the application's twenty-four);
-/// 3. the application's network part catalog def node `102A`'s bytes
+/// 2. the application's network part catalog def node `102A`'s bytes
 ///    change (it names no deleted handle — an app-only rewrite); an
 ///    AECC *object* repair the crate's object writer has no re-encode
 ///    for, so the rebuilt drawing keeps the before bytes.
@@ -1052,10 +1295,10 @@ pub fn remove_section(doc: &mut CadDocument, section: Handle) -> Result<(), DxfE
 /// the section view's whole per-section entry). Every record qualifies
 /// by a bit-for-bit re-encode before anything moves (all-or-nothing).
 /// No object is removed (the capture's object census stays 4240). The
-/// same THREE named differences as the section's stay, pinned by the
-/// proof test (`tests/rt_section_corridor_delete_cap.rs`): the sample
-/// line's packed count byte, the section view's graph payload re-pack,
-/// and the catalog def node's app-only rewrite.
+/// same TWO named differences as the section's stay, pinned by the
+/// proof test (`tests/rt_section_corridor_delete_cap.rs`): the section
+/// view's graph payload re-pack, and the catalog def node's app-only
+/// rewrite.
 ///
 /// Refused, by name: a `section` that is not a civil record; a record
 /// of another class; a labeling that names the section back of another

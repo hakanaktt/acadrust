@@ -247,6 +247,43 @@ pub(super) fn sample_line_station(data: &[u8], start: usize, end: usize) -> Opti
     line_station_and_sides(data, start, end).map(|(station, _)| station)
 }
 
+/// Where one sample line's sampled-sections count (`BL`) sits, as a bit
+/// offset within the stream, with its current value: the walk of
+/// [`line_station_and_sides`] (head, schema, station, sides) lands on
+/// it — the count the application decrements when one of the line's
+/// sections goes (the entdel capture's d13section pair: the packed
+/// byte at 401 carries 4 before and 3 after).
+pub(super) fn sections_count_at(data: &[u8], start: usize, end: usize) -> Option<(usize, i32)> {
+    let mut bits = Bits::new(data, start, end);
+    for want in [80, 0, 80, 80, 0] {
+        (bits.bit_long()? == want).then_some(())?;
+    }
+    (bits.bit_long()? as u32 == MAPPED).then_some(())?;
+    let at = bits.pos;
+    if bits.bit_long()? as u32 == LINE_WORD {
+        // The layout the codec writes: see [`line_station_and_sides`].
+        bits.skip(4 + 8 + 120)?;
+        for _ in 0..12 {
+            bits.bit_double()?;
+        }
+    } else {
+        bits.pos = at;
+        bits.skip(6 + 275)?;
+    }
+    let station = bits.bit_double()?;
+    (station.is_finite() && (0.0..1e7).contains(&station)).then_some(())?;
+    for _ in 0..2 {
+        for _ in 0..usize::try_from(bits.bit_long()?).ok()? {
+            (bits.bit_double()? == 0.0).then_some(())?;
+            bits.bit_double()?;
+            bits.bit_double()?;
+        }
+    }
+    let at = bits.pos - start;
+    let count = bits.bit_long()?;
+    Some((at, count))
+}
+
 /// The sources and placements after the class keys of a mapped record,
 /// then its station range (`bits` left after the keys).
 fn placements(bits: &mut Bits<'_>) -> Option<SampleLines> {
