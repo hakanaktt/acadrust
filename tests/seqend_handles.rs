@@ -207,12 +207,12 @@ fn dwg(doc: &CadDocument) -> Result<CadDocument, Box<dyn std::error::Error>> {
 #[test]
 fn an_empty_attribute_sequence_keeps_its_end_without_other_attributes() -> Res {
     let mut doc = drawing()?;
-    let mut empty = Insert::new("TITLE".into(), Vector3::ZERO);
+    let mut empty = Insert::new("TITLE", Vector3::ZERO);
     let end = doc.allocate_handle();
     empty.seqend_handle = Some(end);
     let owner = doc.add_entity(EntityType::Insert(empty))?;
-    let plain = doc.add_entity(EntityType::Insert(Insert::new("TITLE".into(), Vector3::ZERO)))?;
-    let mut null = Insert::new("TITLE".into(), Vector3::ZERO);
+    let plain = doc.add_entity(EntityType::Insert(Insert::new("TITLE", Vector3::ZERO)))?;
+    let mut null = Insert::new("TITLE", Vector3::ZERO);
     null.seqend_handle = Some(Handle::NULL);
     let null_owner = doc.add_entity(EntityType::Insert(null))?;
 
