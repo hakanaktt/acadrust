@@ -1047,7 +1047,13 @@ fn association_cascade(doc: &CadDocument, erased: u64) -> Result<Vec<u64>, DxfEr
 /// action bodies, their dependencies and dependency bodies in with
 /// them; the chain leaves the arch objects at the actions' owner, the
 /// drawing's association container `C55F`, which is no arch object,
-/// keeps its other twelve children and stays). The surviving records
+/// keeps its other twelve children and stays). The intersection's
+/// location label goes with them: a `AECC_INTERSECTION_LOCATION_LABEL`
+/// that names the erased intersection in its reference stream (the
+/// captured label names it soft and hard) is removed, not repaired —
+/// the entitycap1 ix_cap2 pair's after-census loses exactly the label
+/// with the cascade — while a location label of another intersection
+/// does not name this one and stays. The surviving records
 /// that named a deleted handle back are written again without the
 /// entries: the four curb-return alignments lose the intersection's
 /// entry from their reference streams and a deleted dependency from
@@ -1099,16 +1105,40 @@ pub fn remove_intersection(doc: &mut CadDocument, intersection: Handle) -> Resul
     // The cascade's objects and the naming survivors, collected first
     // (the scan's borrows end before anything is written).
     let deleted = association_cascade(doc, erased)?;
+    // The intersection's location label falls with it (the entitycap1
+    // ix_cap2 pair): a label of this class that names the erased
+    // intersection in its reference stream — the captured label names
+    // it soft and hard — is removed, not repaired; a label of another
+    // intersection does not name this one and stays.
+    let mut labels: Vec<Handle> = Vec::new();
+    for e in doc.entities() {
+        let EntityType::Extended(x) = e else { continue };
+        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        if a.dxf_name != "AECC_INTERSECTION_LOCATION_LABEL" {
+            continue;
+        }
+        let handle = x.common.handle;
+        let names_erased = a.typed_handles().iter().any(|(r, _)| *r == erased)
+            || x.common.reactors.iter().any(|r| r.value() == erased);
+        if names_erased {
+            labels.push(handle);
+        }
+    }
+    // Everything the erase takes down: the association cascade and the
+    // location labels. Surviving records are repaired against the whole
+    // fallen set (no capture pins a record that names a fallen label;
+    // the repair follows the erased-set rule the captures pin).
+    let fallen: BTreeSet<u64> = deleted.iter().copied().chain(labels.iter().map(|h| h.value())).collect();
     let mut survivors: Vec<(Handle, EntityCommon, ArchEntityData)> = Vec::new();
     for e in doc.entities() {
         let EntityType::Extended(x) = e else { continue };
         let ExtendedEntityData::Arch(a) = &x.data else { continue };
         let handle = x.common.handle;
-        if handle.value() == erased {
+        if handle.value() == erased || labels.contains(&handle) {
             continue;
         }
-        let names_deleted = a.typed_handles().iter().any(|(r, _)| *r == erased || deleted.contains(r))
-            || x.common.reactors.iter().any(|r| r.value() == erased || deleted.contains(&r.value()));
+        let names_deleted = a.typed_handles().iter().any(|(r, _)| *r == erased || fallen.contains(r))
+            || x.common.reactors.iter().any(|r| r.value() == erased || fallen.contains(&r.value()));
         if names_deleted {
             survivors.push((handle, x.common.clone(), a.clone()));
         }
@@ -1125,9 +1155,9 @@ pub fn remove_intersection(doc: &mut CadDocument, intersection: Handle) -> Resul
         if !same_record_bits(&raw0, data.raw_dwg_data.as_deref().unwrap_or(&Vec::new())) {
             return Err(invalid("a record that names the intersection's cascade back does not re-encode bit for bit"));
         }
-        common.reactors.retain(|r| !(r.value() == erased || deleted.contains(&r.value())));
+        common.reactors.retain(|r| !(r.value() == erased || fallen.contains(&r.value())));
         let (raw, bits) = writer.encode_architecture_entity_with_references(&common, &data, |refs| {
-            refs.retain(|r| !(r.handle.value() == erased || deleted.contains(&r.handle.value())));
+            refs.retain(|r| !(r.handle.value() == erased || fallen.contains(&r.handle.value())));
         })?;
         repairs.push((handle, common, data, raw, bits));
     }
@@ -1137,6 +1167,11 @@ pub fn remove_intersection(doc: &mut CadDocument, intersection: Handle) -> Resul
     for handle in &deleted {
         if doc.objects.remove(&Handle::new(*handle)).is_none() {
             return Err(invalid("an association object of the intersection's cascade was not found"));
+        }
+    }
+    for handle in &labels {
+        if doc.remove_entity(*handle).is_none() {
+            return Err(invalid("the intersection's location label was not found"));
         }
     }
     for (handle, common, mut data, raw, bits) in repairs {
@@ -1440,5 +1475,69 @@ mod tests {
         // A road 30 long: the curb returns' radius halved to 12.5 (arc end
         // at 24.5), their lines to 3.125; the rule's PVI at their end.
         same(pvis_of(30.0, 12.0), &[(0.0, 11.0), (12.0, 10.76), (27.625, 11.0725), (30.0, 12.0)]);
+    }
+
+    /// The erase takes the intersection's location label down with it
+    /// (the entitycap1 ix_cap2 pair's after-census: the label falls
+    /// with the cascade), and a location label naming another
+    /// intersection stays.
+    #[test]
+    fn erase_takes_the_location_label_down() {
+        fn location_labels(doc: &CadDocument) -> Vec<u64> {
+            doc.entities()
+                .filter_map(|e| match e {
+                    EntityType::Extended(x) => match &x.data {
+                        ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_INTERSECTION_LOCATION_LABEL" => {
+                            Some(x.common.handle.value())
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect()
+        }
+        let v = Vector2::new;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let a = add_alignment(&mut doc, "Road A", &[v(0.0, 0.0), v(200.0, 0.0)], None).unwrap();
+        let b = add_alignment(&mut doc, "Road B", &[v(100.0, -100.0), v(100.0, 100.0)], None).unwrap();
+        let t = add_alignment(&mut doc, "Road T", &[v(150.0, 0.0), v(150.0, 100.0)], None).unwrap();
+        let i = add_intersection_with_curb_returns(&mut doc, "I", a, Handle::NULL, b, Handle::NULL, ["", ""], IntersectionOffsets::default(), 25.0, None).unwrap();
+        let j = add_intersection_with_curb_returns(&mut doc, "J", a, Handle::NULL, t, Handle::NULL, ["", ""], IntersectionOffsets::default(), 25.0, None).unwrap();
+        let before = location_labels(&doc);
+        assert_eq!(before.len(), 2);
+        // Round-trip through a file (the create tests' pattern): the
+        // erase qualifies stored records against their stored bytes.
+        let path = std::env::temp_dir().join(format!("civil-intersection-erase-label-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        back.version = DxfVersion::AC1032;
+        remove_intersection(&mut back, i).unwrap();
+        let after = location_labels(&back);
+        assert_eq!(after.len(), 1, "the erased intersection's label falls, the other stays");
+        let kept = after[0];
+        assert!(back.get_entity(i).is_none(), "the erased intersection is gone");
+        assert!(back.get_entity(Handle::new(kept)).is_some());
+        // The surviving label names the surviving intersection, not the
+        // erased one.
+        let names = match back.get_entity(Handle::new(kept)) {
+            Some(EntityType::Extended(x)) => match &x.data {
+                ExtendedEntityData::Arch(a) => a.typed_handles().iter().any(|(r, _)| *r == j.value()),
+                _ => false,
+            },
+            _ => false,
+        };
+        assert!(names, "the kept label names the kept intersection");
+        // One intersection left in the drawing.
+        assert_eq!(
+            back.entities()
+                .filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_INTERSECTION")))
+                .count(),
+            1
+        );
+        // Erasing the second takes its label down too.
+        remove_intersection(&mut back, j).unwrap();
+        assert!(location_labels(&back).is_empty());
     }
 }
