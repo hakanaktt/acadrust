@@ -18,7 +18,7 @@
 //! ```
 
 use crate::classes::DxfClassCollection;
-use crate::entities::{EntityCommon, EntityType};
+use crate::entities::{Dimension, EntityCommon, EntityType};
 use crate::objects::{
     AssociativeData, BlockEvaluationEdge, BlockEvaluationGraph, BlockEvaluationNode,
     DataObjectData, DynamicBlockData, DynamicBlockObject, MaterialColor, MaterialTexture,
@@ -4018,20 +4018,30 @@ impl CadDocument {
         let mut parts = match entity {
             EntityType::MLine(mline) => self.explode_mline_with_context(mline),
             EntityType::MultiLeader(leader) => self.explode_multileader_with_context(leader),
-            EntityType::Dimension(dimension) => {
-                let base = dimension.base();
-                let style = self
-                    .dim_styles
-                    .get(&base.style_name)
-                    .map(|style| self.dim_style_in_effect(style, &base.common.extended_data));
-                let mut parts =
-                    crate::entities::modification::explode::explode_dimension_with_style(
-                        dimension,
-                        style.as_ref(),
-                    );
-                self.name_linetypes(&mut parts);
-                parts
-            }
+            // An angle's arc and arrows are those of the block it would
+            // draw, when that can be built as ACAD builds it.
+            EntityType::Dimension(dimension) => match matches!(
+                dimension.as_ref(),
+                Dimension::Angular2Ln(_) | Dimension::Angular3Pt(_)
+            )
+            .then(|| self.dimension_block_parts(dimension, &mut |_| None))
+            {
+                Some(Ok(parts)) => parts,
+                _ => {
+                    let base = dimension.base();
+                    let style = self
+                        .dim_styles
+                        .get(&base.style_name)
+                        .map(|style| self.dim_style_in_effect(style, &base.common.extended_data));
+                    let mut parts =
+                        crate::entities::modification::explode::explode_dimension_with_style(
+                            dimension,
+                            style.as_ref(),
+                        );
+                    self.name_linetypes(&mut parts);
+                    parts
+                }
+            },
             // The hook line is one arrow of the leader's dimension style.
             EntityType::Leader(leader) => {
                 use crate::entities::modification::explode as ex;

@@ -47,11 +47,32 @@ pub(crate) fn dimension_block_entities(
             }
             linear(&dim, style, arrows, ink)
         }
-        Dimension::Angular2Ln(_) | Dimension::Radius(_) | Dimension::Diameter(_) if !flat => {
+        Dimension::Angular2Ln(_)
+        | Dimension::Angular3Pt(_)
+        | Dimension::Radius(_)
+        | Dimension::Diameter(_)
+            if !flat =>
+        {
             Err("a dimension off the XY plane is not built")
         }
         _ if ticks => Err("tick arrows are built for linear and aligned dimensions only"),
-        Dimension::Angular2Ln(d) => angular(d, &dim, style, arrows, ink),
+        Dimension::Angular2Ln(d) => angular(
+            AngularFrame::of(d)?,
+            [(d.first_point, d.second_point), (d.angle_vertex, d.definition_point)],
+            &dim,
+            style,
+            arrows,
+            ink,
+        ),
+        // The extension lines of a three-point angle start at its points.
+        Dimension::Angular3Pt(d) => angular(
+            AngularFrame::of_points(d)?,
+            [(d.first_point, d.first_point), (d.second_point, d.second_point)],
+            &dim,
+            style,
+            arrows,
+            ink,
+        ),
         Dimension::Radius(d) => {
             radial(&dim, style, d.angle_vertex, d.definition_point, None, arrows, ink)
         }
@@ -64,7 +85,7 @@ pub(crate) fn dimension_block_entities(
             arrows,
             ink,
         ),
-        _ => Err("only linear, aligned, angular two-line, radius and diameter blocks are built"),
+        _ => Err("only linear, aligned, angular, radius and diameter blocks are built"),
     }?;
     // Arrows and text carry no lineweight of their own. The text's extents
     // (groups 42 and 43) are written as ACAD writes them, with the width its
@@ -90,6 +111,13 @@ pub(crate) fn dimension_block_entities(
             d.angle_vertex,
             d.second_point,
             d.definition_point,
+        ],
+        Dimension::Angular3Pt(d) => vec![
+            AngularFrame::of_points(d)
+                .map_or(d.definition_point, |frame| frame.at(frame.start + frame.sweep * 0.5)),
+            d.first_point,
+            d.second_point,
+            d.angle_vertex,
         ],
         Dimension::Radius(d) => vec![d.definition_point, d.angle_vertex],
         Dimension::Diameter(d) => vec![d.angle_vertex, d.definition_point],
@@ -407,6 +435,44 @@ impl AngularFrame {
         })
     }
 
+    /// A three-point angle: the rays from the vertex through its two
+    /// points, and of the two sectors between them the one the arc point
+    /// lies in, more than half a turn when it lies outside the smaller one.
+    fn of_points(d: &DimensionAngular3Pt) -> Result<Self, &'static str> {
+        let vertex = d.angle_vertex;
+        let flat = |v: Vector3| Vector3::new(v.x, v.y, 0.0);
+        let first = flat(d.first_point - vertex);
+        let second = flat(d.second_point - vertex);
+        let arc = flat(d.definition_point - vertex);
+        if first.length() <= 1.0e-12 || second.length() <= 1.0e-12 {
+            return Err("a point of the angle is its vertex");
+        }
+        let radius = arc.length();
+        if radius <= 1.0e-12 {
+            return Err("the arc point is the angle's vertex");
+        }
+        let rays = [first.normalize(), second.normalize()];
+        let angle = |v: Vector3| v.y.atan2(v.x);
+        let (a, b) = (angle(rays[0]), angle(rays[1]));
+        let between = (b - a).rem_euclid(2.0 * PI);
+        if between <= 1.0e-12 {
+            return Err("the angle's points lie on one ray");
+        }
+        let (start, sweep, arrow_order) = if (angle(arc) - a).rem_euclid(2.0 * PI) <= between {
+            (a, between, [0, 1])
+        } else {
+            (b, 2.0 * PI - between, [1, 0])
+        };
+        Ok(Self {
+            vertex,
+            rays,
+            radius,
+            start,
+            sweep,
+            arrow_order,
+        })
+    }
+
     fn at(&self, angle: f64) -> Vector3 {
         self.vertex + Vector3::new(angle.cos(), angle.sin(), 0.0) * self.radius
     }
@@ -416,14 +482,14 @@ impl AngularFrame {
 /// lines, broken at text standing on it (DIMTAD 0), extension lines where
 /// the arc misses a line.
 fn angular(
-    d: &DimensionAngular2Ln,
+    frame: AngularFrame,
+    lines: [(Vector3, Vector3); 2],
     dim: &Dimension,
     style: &DimStyle,
     arrows: &[DimensionArrow; 2],
     ink: TextInk<'_>,
 ) -> Built {
     let base = dim.base();
-    let frame = AngularFrame::of(d)?;
     let AngularFrame {
         vertex,
         rays,
@@ -448,7 +514,6 @@ fn angular(
 
     // Extension lines, from DIMEXO off the line's nearer end to DIMEXE past
     // the arc.
-    let lines = [(d.first_point, d.second_point), (d.angle_vertex, d.definition_point)];
     let suppressed = [style.dimse1, style.dimse2];
     for index in 0..2 {
         if suppressed[index] {
