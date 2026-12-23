@@ -1000,6 +1000,105 @@ fn decrement_packed_count(payload: &mut ProxyPayload, at: usize, by: i32) -> boo
 }
 
 
+/// The item list of a section view (`AECC_GRAPH_SECTION_VIEW`), as the
+/// count's bit offset, the items' bit offset and the count within the
+/// payload, or `None` when the record is not a section view or its
+/// layout cannot be walked there (see
+/// `section::section_view_items_at`; the reader self-aligns, so a
+/// record it cannot walk leaves no items to splice).
+fn sections_view_slot(data: &ArchEntityData) -> Option<(usize, usize)> {
+    let (stream, start, end) = if data.dxf_name == "AECC_GRAPH_SECTION_VIEW" {
+        data.main_stream()?
+    } else {
+        return None;
+    };
+    crate::classes::civil::section::section_view_items_at(stream, start, end).map(|(c, i, _)| (c, i))
+}
+
+/// Splices a section view's per-section item list: removes the five-bit
+/// item of each removed section (the ranks in `ranks`, the order the
+/// sections sit in the record's `section, 0, 0` triplets) and decrements
+/// the packed count by their number, keeping the form the bytes already
+/// use. A count that would go negative or change form is refused with
+/// the payload untouched — the caller then writes the record with the
+/// items the record's own bytes carry.
+fn splice_section_view_items(
+    payload: &mut ProxyPayload,
+    count_at: usize,
+    items_at: usize,
+    ranks: &[usize],
+) -> bool {
+    let by = i32::try_from(ranks.len()).unwrap_or(i32::MAX);
+    if by <= 0 {
+        return false;
+    }
+    let bytes = payload.data();
+    let mut bits: Vec<bool> = bytes
+        .iter()
+        .flat_map(|b| (0..8).rev().map(move |i| (b >> i) & 1 == 1))
+        .collect();
+    // The widest form (tag + raw long) bounds the count rewrite below.
+    if bits.len() < count_at + 2 + 32 {
+        return false;
+    }
+    let value = |v: &[bool], from: usize, n: usize| {
+        v[from..from + n]
+            .iter()
+            .fold(0u32, |acc, &bit| (acc << 1) | bit as u32)
+    };
+    let put = |v: &mut [bool], from: usize, n: usize, x: u64| {
+        for (i, bit) in v[from..from + n].iter_mut().enumerate() {
+            *bit = (x >> (n - 1 - i)) & 1 == 1;
+        }
+    };
+    match value(&bits, count_at, 2) {
+        0 => {
+            let mut old = [0u8; 4];
+            for (k, byte) in old.iter_mut().enumerate() {
+                *byte = value(&bits, count_at + 2 + k * 8, 8) as u8;
+            }
+            let Some(new) = i32::from_le_bytes(old).checked_sub(by) else {
+                return false;
+            };
+            if !(256..=i32::MAX).contains(&new) {
+                return false;
+            }
+            let word = u32::from_le_bytes(new.to_le_bytes());
+            for k in 0..4 {
+                put(&mut bits, count_at + 2 + k * 8, 8, u64::from((word >> (k * 8)) & 0xff));
+            }
+        }
+        1 => {
+            let Some(new) = i32::from(value(&bits, count_at + 2, 8) as u8).checked_sub(by) else {
+                return false;
+            };
+            if !(0..=255).contains(&new) {
+                return false;
+            }
+            put(&mut bits, count_at + 2, 8, new as u64);
+        }
+        _ => return false,
+    }
+    // The items go with the count: each rank's five bits, the highest
+    // rank first so the lower ranks' offsets stay put.
+    let mut ranks: Vec<usize> = ranks.to_vec();
+    ranks.sort_unstable();
+    for rank in ranks.iter().rev() {
+        let at = items_at + rank * 5;
+        if at + 5 > bits.len() {
+            return false;
+        }
+        bits.drain(at..at + 5);
+    }
+    let packed: Vec<u8> = bits
+        .chunks(8)
+        .map(|chunk| chunk.iter().enumerate().fold(0u8, |acc, (i, &bit)| acc | ((bit as u8) << (7 - i))))
+        .collect();
+    let bit_count = payload.bit_count - u32::try_from(5 * ranks.len()).unwrap_or(u32::MAX);
+    *payload = ProxyPayload::from_bits(&packed, bit_count);
+    true
+}
+
 /// The records that name any handle in `removed` back, and their
 /// repairs: every arch entity that is not one of the removed ones is
 /// written again without the entries — the removed handles' slots, and
@@ -1056,6 +1155,44 @@ fn section_repairs(doc: &CadDocument, removed: &[u64]) -> Result<SectionRepairs,
                         gone[i + 2] = true;
                     }
                 }
+                // The section view's own per-section items go with its
+                // spliced triplets: the application removes each removed
+                // section's five-bit item and decrements the packed count
+                // with them (the capture's byte 388: the count 4 to 3 and
+                // the item list 18/18/26/18 to 18/26/18). A section's rank
+                // is its triplet's order among the record's soft-pointer
+                // sections (the stream's code 4).
+                let mut view_refused = false;
+                let mut view_ranks: Vec<usize> = Vec::new();
+                if data.dxf_name == "AECC_GRAPH_SECTION_VIEW" {
+                    let mut seen: usize = 0;
+                    for (i, r) in refs.iter().enumerate() {
+                        // A section triplet opens with its soft-pointer
+                        // slot (the stream's code 4; the code-5 slots are
+                        // the graph's other pointers).
+                        let triplet = r.kind == crate::objects::ProxyReferenceKind::SoftPointer
+                            && r.handle.value() != 0
+                            && refs[i + 1..].len() >= 2
+                            && refs[i + 1].handle.value() == 0
+                            && refs[i + 2].handle.value() == 0;
+                        if triplet {
+                            if gone[i] {
+                                view_ranks.push(seen);
+                            }
+                            seen += 1;
+                        }
+                    }
+                }
+                if !view_ranks.is_empty() {
+                    match sections_view_slot(&data) {
+                        Some((count_at, items_at)) => {
+                            if !splice_section_view_items(payload, count_at, items_at, &view_ranks) {
+                                view_refused = true;
+                            }
+                        }
+                        None => view_refused = true,
+                    }
+                }
                 let mut kept = Vec::new();
                 for (r, g) in refs.iter().zip(gone.iter()) {
                     if !g {
@@ -1068,10 +1205,13 @@ fn section_repairs(doc: &CadDocument, removed: &[u64]) -> Result<SectionRepairs,
                         count_refused = true;
                     }
                 }
+                if view_refused {
+                    count_refused = true;
+                }
             })?;
         if count_refused {
             return Err(invalid(
-                "a sample line's packed sections count is not in a form this crate decrements",
+                "a packed sections count or section view item list is not in a form this crate splices",
             ));
         }
         repairs.push((handle, common, data, raw, bits));

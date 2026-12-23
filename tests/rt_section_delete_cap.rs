@@ -15,18 +15,18 @@
 //! anything (an app-only rewrite). The rebuilt drawing matches that
 //! shape at the parsed level — census equal, both repaired records'
 //! reference streams exactly the application's own, no entity naming
-//! the deleted section back — and the sample line's repair also
-//! decrements the packed sections count its slots leave behind, so the
-//! rebuilt sample line is the application's own byte for byte. The
-//! application's after-file carries two differences the writer does
-//! not make, each pinned by an assertion that turns red when someone
+//! the deleted section back — and both repairs are the application's
+//! own byte for byte: the sample line's packed sections count goes
+//! with its slots (byte 401: 4 to 3), and the section view's
+//! per-section item list goes with its triplets (byte 388: the packed
+//! count 4 to 3, the item list 18/18/26/18 losing the deleted
+//! section's own first item).
+//!
+//! The application's after-file carries one difference the writer does
+//! not make, pinned by an assertion that turns red when someone
 //! completes it:
-//! 1. the application rewrites the section view's graph payload (947
-//!    bytes move from byte 388 on, its per-section entries re-laid;
-//!    1557 → 1551 bytes where the crate's repair lands at 1552); the
-//!    crate's re-encode repairs the reference stream and carries the
-//!    payload as it was;
-//! 2. the catalog def node `102A` keeps the before bytes (the app-only
+//!
+//! 1. the catalog def node `102A` keeps the before bytes (the app-only
 //!    rewrite is an AECC *object* repair: the crate's object writer has
 //!    no reference-edit re-encode yet).
 //!
@@ -251,7 +251,8 @@ fn the_captured_delete_leaves_the_application_s_shape() {
         "the rebuilt sample line is the application's own byte for byte (the packed sections count goes with its slots)"
     );
     // The section view's repair: twenty-four slots (the whole
-    // per-section entry gone) and the graph payload as the named gap 1.
+    // per-section entry gone) and the graph payload's item list with
+    // them.
     assert_eq!(
         refs_of(&doc, SECTION_VIEW),
         refs_of(&after, SECTION_VIEW),
@@ -264,17 +265,16 @@ fn the_captured_delete_leaves_the_application_s_shape() {
     );
     let mine = record_of(&doc, SECTION_VIEW).expect("the rebuilt section view reads");
     let app = record_of(&after, SECTION_VIEW).expect("the application's section view reads");
-    assert_eq!(mine.len(), 1552, "named gap 1: the crate's repair lands one byte above the application's rewrite");
-    assert_eq!(app.len(), 1551, "named gap 1: the application's rewrite of the section view");
-    assert_eq!(
-        differing_bytes(&mine, &app).first(),
-        Some(&388),
-        "named gap 1: the rebuilt section view's graph payload differs from the application's re-pack from byte 388 on"
+    assert_eq!(mine.len(), 1551, "the rebuilt section view is the application's own length (the items go with the count)");
+    assert_eq!(app.len(), 1551, "the application's rewrite of the section view");
+    assert!(
+        differing_bytes(&mine, &app).is_empty(),
+        "the rebuilt section view is the application's own bytes (count 3, its per-section items re-laid)"
     );
-    assert_ne!(
+    assert_eq!(
         record_of(&doc, SECTION_VIEW).as_deref(),
         Some(app.as_slice()),
-        "named gap 1: the rebuilt section view keeps the graph payload the application re-laid (an io/ change)"
+        "the rebuilt section view carries the application's own graph payload"
     );
     // Every other entity record: the application's own bytes.
     for e in after.entities() {
@@ -293,11 +293,12 @@ fn the_captured_delete_leaves_the_application_s_shape() {
         naming(&doc, TARGET).is_empty(),
         "no entity of the rebuilt drawing names the deleted section back"
     );
-    // Named gap 3, pinned: the catalog def node keeps the before bytes.
+    // The remaining named gap, pinned: the catalog def node keeps the
+    // before bytes.
     assert_eq!(
         object_record_of(&doc, CATALOG_NODE),
         object_record_of(&before, CATALOG_NODE),
-        "the rebuilt catalog def node keeps the before-file's bytes (named gap 2: the app-only rewrite is an io/ change)"
+        "the rebuilt catalog def node keeps the before-file's bytes (the app-only rewrite is an AECC object repair, still open)"
     );
 
     // The crate file, written to the folder ENTDEL_CAP_OUT names (the
