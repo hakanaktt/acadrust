@@ -552,3 +552,50 @@ fn a_single_scale_object_goes_back_to_its_own_layer() {
         );
     }
 }
+
+#[test]
+fn an_unrelated_scale_layer_survives_recomposition() {
+    use acadrust::objects::{XRecord, XRecordEntry};
+    use acadrust::tables::Layer;
+
+    let mut doc = fixture("annotative_2007.dwg");
+    let scale = doc.objects.iter().find_map(|(handle, object)| {
+        matches!(object, ObjectType::Scale(_)).then_some(*handle)
+    }).unwrap();
+    let original = doc.layers.get("0").unwrap().handle;
+    let mut layer = Layer::new("Unused scale");
+    let handle = doc.allocate_handle();
+    layer.handle = handle;
+    doc.layers.add(layer).unwrap();
+    let key = "ASDK_XREC_ANNO_SCALE_INFO";
+    doc.ensure_xrecord(handle, key);
+    let info = doc.xrecord_mut(handle, key).unwrap();
+    info.add_entry(XRecordEntry::int16(70, 1));
+    info.add_entry(XRecordEntry::handle(340, scale));
+    info.add_entry(XRecordEntry::handle(340, original));
+    info.add_entry(XRecordEntry::int16(70, -1));
+    info.synchronize_object_references();
+
+    // The recompose list is shared by other objects. Its presence does
+    // not imply that this layer was ever used by a decomposed copy.
+    let list = "ACDB_RECOMPOSE_DATA";
+    let mut record = XRecord::named(list);
+    let id = doc.allocate_handle();
+    record.handle = id;
+    record.owner = doc.header.named_objects_dict_handle;
+    record.add_entry(XRecordEntry::int32(90, 1));
+    record.add_entry(XRecordEntry::handle(330, Handle::new(MTEXT)));
+    record.synchronize_object_references();
+    doc.objects.insert(id, ObjectType::XRecord(record));
+    doc.named_objects_dictionary_mut().unwrap().add_entry(list, id);
+
+    let bytes = DwgWriter::write_to_vec(&doc).unwrap();
+    let check = |drawing: &CadDocument| {
+        assert_eq!(drawing.layers.get("Unused scale").map(|l| l.handle), Some(handle));
+        assert_eq!(drawing.xrecord(handle, key).unwrap().entries.len(), 4);
+    };
+    check(&DwgReader::from_stream(Cursor::new(&bytes)).read().unwrap());
+    for shard in read_shards(&bytes) {
+        check(&shard);
+    }
+}
