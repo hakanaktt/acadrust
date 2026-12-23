@@ -1166,9 +1166,14 @@ impl Compiler<'_> {
             }
             EntityType::LwPolyline(poly) => {
                 if has_width(poly) {
-                    let triangles = world(transform, lwpolyline_wide_triangles(poly));
                     if self.doc.header.fill_mode {
-                        self.emit_fill(&triangles, entity, frame, source, false);
+                        let points = world(transform, lwpolyline_points(poly));
+                        let width = poly.vertices.first().map_or(0.0, |first| {
+                            segment_widths(first.start_width, first.end_width, poly.constant_width).0
+                        });
+                        let width = width * wide_scale(transform, poly.normal);
+                        let solid = world(transform, lwpolyline_wide_triangles(poly));
+                        self.emit_wide_polyline(&points, width, solid, entity, frame, source);
                     } else {
                         self.emit_lwpolyline(poly, transform, entity, frame, source);
                     }
@@ -1272,9 +1277,14 @@ impl Compiler<'_> {
             }
             EntityType::Polyline2D(poly) => {
                 if polyline2d_has_width(poly) {
-                    let triangles = world(transform, polyline2d_wide_triangles(poly));
                     if self.doc.header.fill_mode {
-                        self.emit_fill(&triangles, entity, frame, source, false);
+                        let points = world(transform, polyline2d_points(poly));
+                        let width = poly.vertices.first().map_or(0.0, |first| {
+                            segment_widths(first.start_width, first.end_width, poly.start_width).0
+                        });
+                        let width = width * wide_scale(transform, poly.normal);
+                        let solid = world(transform, polyline2d_wide_triangles(poly));
+                        self.emit_wide_polyline(&points, width, solid, entity, frame, source);
                     } else {
                         self.emit_polyline2d(poly, transform, entity, frame, source);
                     }
@@ -3565,6 +3575,55 @@ impl Compiler<'_> {
             let along = curve_polyline(curves, samples);
             self.place_complex(&along, &marks, entity, frame, source);
         }
+    }
+
+    /// A wide polyline along `points`, drawn with its linetype: the band
+    /// `solid` cut to one band `width` wide per dash, then the linetype's text
+    /// and shapes, placed as along a thin polyline. A continuous linetype, or
+    /// a first segment without width, leaves the band whole.
+    fn emit_wide_polyline(
+        &mut self,
+        points: &[Vector3],
+        width: f64,
+        solid: Vec<Vector3>,
+        entity: &EntityType,
+        frame: &Frame,
+        source: EntityRef,
+    ) {
+        let marks = pattern_elements(
+            self.doc,
+            entity.common(),
+            frame,
+            &self.visual,
+            self.pattern_scale,
+            self.block_scale,
+        );
+        let marks = self.drawable_marks(marks);
+        let marks = self.measured_marks(marks, || points.to_vec(), entity, frame, &source);
+        let lengths: Vec<f64> = marks.iter().map(|mark| mark.length).collect();
+        let triangles = if lengths.len() < 2 || width <= 1e-9 {
+            solid
+        } else {
+            // One chain per dash, however many segments it runs across.
+            let runs = fit_runs(polyline_length(points), &lengths);
+            let mut dashes: Vec<Vec<Vector3>> = Vec::new();
+            for piece in runs_on_segments(points, &runs) {
+                if let SegmentPiece::Dash { start, end } = piece {
+                    match dashes.last_mut() {
+                        Some(dash) if dash.last().is_some_and(|&p| (p - start).length() < 1e-9) => {
+                            dash.push(end)
+                        }
+                        _ => dashes.push(vec![start, end]),
+                    }
+                }
+            }
+            dashes
+                .iter()
+                .flat_map(|dash| wide_triangles(dash, width, width, Vector3::UNIT_Z))
+                .collect()
+        };
+        self.emit_fill(&triangles, entity, frame, source.clone(), false);
+        self.place_complex(points, &marks, entity, frame, source);
     }
 
     fn emit_lwpolyline(
@@ -7560,6 +7619,13 @@ fn segment_widths(start_width: f64, end_width: f64, constant: f64) -> (f64, f64)
         constant
     };
     (start.abs(), end.abs())
+}
+
+/// How much `transform` scales a width in the plane of `normal`.
+fn wide_scale(transform: &Transform, normal: Vector3) -> f64 {
+    let ocs = Matrix3::arbitrary_axis(normal);
+    let origin = transform.apply(ocs * Vector3::ZERO);
+    (transform.apply(ocs * Vector3::UNIT_X) - origin).length()
 }
 
 fn wide_triangles(
