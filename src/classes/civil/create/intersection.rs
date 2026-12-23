@@ -3,6 +3,7 @@
 use super::assoc::{add_action, ActionBody, Dependency};
 use super::default_styles::{ensure_intersection_label_style, ensure_intersection_styles, KEY_INTERSECTION_STYLES};
 use super::label_group_edit::same_record_bits;
+use super::network::{arch_entity, typed};
 use super::profile::VerticalCurve;
 use super::sample_lines::arch;
 use super::site::default_style_of;
@@ -1187,6 +1188,50 @@ pub fn remove_intersection(doc: &mut CadDocument, intersection: Handle) -> Resul
         x.common = common;
         *a = data;
     }
+    Ok(())
+}
+
+/// The description's slot in the record's text list: the class's own
+/// `AeccImp*` text at 0, an empty slot at 1, the name at 2, the
+/// description at 3 (the capture's stages read an empty description
+/// and `ECAP update edit` there — the edit writing exactly this slot).
+const DESCRIPTION_SLOT: usize = 3;
+
+/// Updates an intersection's description (`description`) — the
+/// application's Properties edit of an intersection (the ix_cap2
+/// capture, Civil 3D 2018, the German tutorial corpus's crossing:
+/// `"" -> "ECAP update edit"`).
+///
+/// The captured application form: the record grows by the new text —
+/// the class body's bits and the references carry bit for bit, the
+/// record's other texts carry, and only the description slot is
+/// written (an empty description writes the captured before-form
+/// back).
+///
+/// Refused, by name: an `intersection` that is not a civil record; a
+/// record of another class; a record without a main stream; and a
+/// record whose texts do not read as the captured layout (no
+/// `AeccImp*` class text first, no description slot).
+pub fn set_intersection_description(
+    doc: &mut CadDocument,
+    intersection: Handle,
+    description: &str,
+) -> Result<(), DxfError> {
+    let refused = || invalid("not an intersection this crate updates");
+    let a = arch_entity(doc, intersection)
+        .filter(|a| a.dxf_name == "AECC_INTERSECTION")
+        .ok_or_else(refused)?;
+    let (data, start, end) = a.main_stream().ok_or_else(refused)?;
+    let mut strings = a.decode().strings;
+    if strings.len() <= DESCRIPTION_SLOT || !strings[0].starts_with("AeccImp") {
+        return Err(invalid("the intersection's texts do not read as the captured layout"));
+    }
+    let dxf = a.dxf_name.clone();
+    strings[DESCRIPTION_SLOT] = description.to_string();
+    let refs: Vec<Ref> = a.typed_handles().into_iter().map(typed).collect();
+    let bits: Vec<bool> = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
+    let common = doc.get_entity(intersection).ok_or_else(refused)?.common().clone();
+    put_entity(doc, &dxf, common, |w| bits.iter().for_each(|b| w.write_bit(*b)), Body { refs, strings })?;
     Ok(())
 }
 
