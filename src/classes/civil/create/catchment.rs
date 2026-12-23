@@ -308,8 +308,8 @@ mod tests {
     fn refusals() {
         let mut doc = CadDocument::new();
         doc.version = DxfVersion::AC1032;
-        assert!(add_catchment(&mut doc, "  ", "G", None, None, None).is_err());
-        assert!(add_catchment(&mut doc, "C", "", None, None, None).is_err());
-        assert!(add_catchment(&mut doc, "C", "G", None, None, Some("NOLAYER")).is_err());
+        add_catchment(&mut doc, "  ", "G", None, None, None).unwrap_err();
+        add_catchment(&mut doc, "C", "", None, None, None).unwrap_err();
+        add_catchment(&mut doc, "C", "G", None, None, Some("NOLAYER")).unwrap_err();
     }
 }
