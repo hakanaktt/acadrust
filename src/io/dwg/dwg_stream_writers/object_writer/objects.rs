@@ -340,7 +340,7 @@ pub(crate) fn object_class_names(object: &ObjectType) -> Vec<std::borrow::Cow<'_
 
 const STALE_TABLE_STYLE_FLAG: i16 = 8;
 
-impl<'a> DwgObjectWriter<'a> {
+impl DwgObjectWriter<'_> {
     // ── Object dispatch ─────────────────────────────────────────────
 
     /// Whether an object has no class to take its type code from and no
@@ -375,7 +375,7 @@ impl<'a> DwgObjectWriter<'a> {
     }
 
     /// Write a single non-graphical object record.
-    pub(super) fn write_object(&mut self, obj: &ObjectType) {
+    pub(crate) fn write_object(&mut self, obj: &ObjectType) {
         if self.lacks_object_class(obj) || self.document.is_unwritten_object(obj) {
             return;
         }
@@ -503,7 +503,7 @@ impl<'a> DwgObjectWriter<'a> {
 
     fn write_registered_class_object(&mut self, value: &RegisteredClassObject) {
         if !value.properties.is_empty() {
-            let payload = crate::objects::semantic_property::encode_registered_class_envelope(
+            let payload = semantic_property::encode_registered_class_envelope(
                 &value.dxf_name,
                 &value.cpp_class_name,
                 &value.properties,
@@ -712,8 +712,8 @@ impl<'a> DwgObjectWriter<'a> {
 
     pub(super) fn write_registered_payload(
         &mut self,
-        payload: &crate::objects::ProxyPayload,
-        object_ids: &[crate::objects::ProxyObjectReference],
+        payload: &ProxyPayload,
+        object_ids: &[ProxyObjectReference],
     ) {
         self.write_registered_payload_with_forms(payload, object_ids, &[], 0);
     }
@@ -726,8 +726,8 @@ impl<'a> DwgObjectWriter<'a> {
     /// choice (the absolute form).
     pub(super) fn write_registered_payload_with_forms(
         &mut self,
-        payload: &crate::objects::ProxyPayload,
-        object_ids: &[crate::objects::ProxyObjectReference],
+        payload: &ProxyPayload,
+        object_ids: &[ProxyObjectReference],
         forms: &[Option<HandleRefForm>],
         base_handle: u64,
     ) {
@@ -739,15 +739,15 @@ impl<'a> DwgObjectWriter<'a> {
         }
         for (index, object_id) in object_ids.iter().enumerate() {
             let reference_type = match object_id.kind {
-                crate::objects::ProxyReferenceKind::Undefined => DwgReferenceType::Undefined,
-                crate::objects::ProxyReferenceKind::SoftOwnership => {
+                ProxyReferenceKind::Undefined => DwgReferenceType::Undefined,
+                ProxyReferenceKind::SoftOwnership => {
                     DwgReferenceType::SoftOwnership
                 }
-                crate::objects::ProxyReferenceKind::HardOwnership => {
+                ProxyReferenceKind::HardOwnership => {
                     DwgReferenceType::HardOwnership
                 }
-                crate::objects::ProxyReferenceKind::SoftPointer => DwgReferenceType::SoftPointer,
-                crate::objects::ProxyReferenceKind::HardPointer => DwgReferenceType::HardPointer,
+                ProxyReferenceKind::SoftPointer => DwgReferenceType::SoftPointer,
+                ProxyReferenceKind::HardPointer => DwgReferenceType::HardPointer,
             };
             match forms.get(index).copied().flatten() {
                 Some(form) => self.writer.write_handle_with_form(
@@ -783,7 +783,7 @@ impl<'a> DwgObjectWriter<'a> {
             return;
         }
         self.writer.write_bit_long(class_id);
-        if self.dxf_version > crate::types::DxfVersion::AC1015 {
+        if self.dxf_version > DxfVersion::AC1015 {
             let dxf_subclass = if dxf_subclass.is_empty() {
                 self.document
                     .classes
@@ -836,15 +836,15 @@ impl<'a> DwgObjectWriter<'a> {
         }
         for object_id in &value.object_ids {
             let reference_type = match object_id.kind {
-                crate::objects::ProxyReferenceKind::Undefined => DwgReferenceType::Undefined,
-                crate::objects::ProxyReferenceKind::SoftOwnership => {
+                ProxyReferenceKind::Undefined => DwgReferenceType::Undefined,
+                ProxyReferenceKind::SoftOwnership => {
                     DwgReferenceType::SoftOwnership
                 }
-                crate::objects::ProxyReferenceKind::HardOwnership => {
+                ProxyReferenceKind::HardOwnership => {
                     DwgReferenceType::HardOwnership
                 }
-                crate::objects::ProxyReferenceKind::SoftPointer => DwgReferenceType::SoftPointer,
-                crate::objects::ProxyReferenceKind::HardPointer => DwgReferenceType::HardPointer,
+                ProxyReferenceKind::SoftPointer => DwgReferenceType::SoftPointer,
+                ProxyReferenceKind::HardPointer => DwgReferenceType::HardPointer,
             };
             self.writer
                 .write_handle(reference_type, object_id.handle.value());
@@ -1075,10 +1075,10 @@ impl<'a> DwgObjectWriter<'a> {
         }
     }
 
-    fn visual_style_color(property: &VisualStyleProperty) -> crate::types::Color {
+    fn visual_style_color(property: &VisualStyleProperty) -> Color {
         match &property.value {
             VisualStylePropertyValue::Color(value) => *value,
-            _ => crate::types::Color::ByLayer,
+            _ => Color::ByLayer,
         }
     }
 
@@ -1291,7 +1291,7 @@ impl<'a> DwgObjectWriter<'a> {
                 value.modern_cell_style_handle.value(),
             );
             // The base "Table" cell style carries the table direction.
-            let flow_up = value.flow_direction == crate::objects::TableFlowDirection::Up;
+            let flow_up = value.flow_direction == TableFlowDirection::Up;
             if let Some(style) = &value.modern_style {
                 let mut style = style.clone();
                 if flow_up {
@@ -1494,7 +1494,7 @@ impl<'a> DwgObjectWriter<'a> {
     ) {
         let text_style = self.resolve_table_row_text_style(row);
         self.write_named_table_cell_style(&NamedTableCellStyle {
-            cell_style: crate::objects::row_cell_style(row, margins, text_style, merge_flags),
+            cell_style: row_cell_style(row, margins, text_style, merge_flags),
             id,
             style_type,
             name: name.to_string(),
@@ -1663,7 +1663,7 @@ impl<'a> DwgObjectWriter<'a> {
 
         // R2000+: Cloning flag (BS 281) + Hard-owner flag (RC)
         if self.version.r2000_plus() {
-            self.writer.write_bit_short(dict.duplicate_cloning as i16);
+            self.writer.write_bit_short(dict.duplicate_cloning);
             self.writer.write_byte(if dict.hard_owner { 1 } else { 0 });
         }
 
@@ -1708,7 +1708,7 @@ impl<'a> DwgObjectWriter<'a> {
         self.writer.write_bit_long(entries.len() as i32);
 
         // Unlike a plain DICTIONARY, these fields are present in R13/R14 too.
-        self.writer.write_bit_short(dict.duplicate_cloning as i16);
+        self.writer.write_bit_short(dict.duplicate_cloning);
         self.writer.write_byte(if dict.hard_owner { 1 } else { 0 });
 
         for (name, handle) in &entries {
@@ -1872,7 +1872,7 @@ impl<'a> DwgObjectWriter<'a> {
     ///
     /// Field order must match C# DwgObjectWriter.Objects.cs writePlotSettings()
     /// exactly.
-    fn write_plot_settings_data(&mut self, plot_flags: i32, layout: &crate::objects::Layout) {
+    fn write_plot_settings_data(&mut self, plot_flags: i32, layout: &Layout) {
         // Page setup name (TV 1)
         self.writer.write_variable_text(&layout.plot_page_name);
         // Printer / Config (TV 2)
@@ -2657,7 +2657,7 @@ impl<'a> DwgObjectWriter<'a> {
         self.register_object(obj.handle);
     }
 
-    fn write_hatch_scale_context_data(&mut self, value: &crate::objects::HatchScaleContext) {
+    fn write_hatch_scale_context_data(&mut self, value: &HatchScaleContext) {
         self.writer
             .write_bit_short(value.pattern_lines.len() as i16);
         for line in &value.pattern_lines {
@@ -3079,11 +3079,11 @@ impl<'a> DwgObjectWriter<'a> {
         if self.version.r2004_plus() {
             self.writer.write_bit_short(0);
             let true_color = match bc.color {
-                crate::types::Color::ByLayer => 0xC000_0000,
-                crate::types::Color::ByBlock => 0xC100_0000,
-                crate::types::Color::Index(index) => 0xC300_0000 | u32::from(index),
-                crate::types::Color::None => 0xC800_0000,
-                crate::types::Color::Rgb { r, g, b } => {
+                Color::ByLayer => 0xC000_0000,
+                Color::ByBlock => 0xC100_0000,
+                Color::Index(index) => 0xC300_0000 | u32::from(index),
+                Color::None => 0xC800_0000,
+                Color::Rgb { r, g, b } => {
                     0xC200_0000 | (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
                 }
             };
@@ -3127,8 +3127,7 @@ impl<'a> DwgObjectWriter<'a> {
 mod annotation_reference_tests {
     use super::*;
     use crate::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader;
-    use crate::objects::{HatchScaleContext, HatchViewContext};
-    use crate::types::{DxfVersion, Vector3};
+    use crate::types::Vector3;
     use crate::CadDocument;
 
     #[test]
@@ -3342,7 +3341,6 @@ mod proxy_object_layout_tests {
     use super::*;
     use crate::io::dwg::dwg_stream_readers::merged_reader::DwgMergedReader;
     use crate::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader;
-    use crate::objects::{ProxyObject, ProxyPayload};
     use crate::CadDocument;
 
     const CLASS: i32 = 511;

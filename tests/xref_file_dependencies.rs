@@ -34,6 +34,23 @@ fn dwg_dependency_identity_survives_offline_roundtrip() {
     }
 }
 
+/// A list longer than one 128-byte page is written as one page, as AutoCAD
+/// writes it, and reads back whole (#1629).
+#[test]
+fn long_dependency_list_survives_r2004() {
+    let mut doc = CadDocument::with_version(DxfVersion::AC1018);
+    for i in 0..16 {
+        let mut dep = dependency();
+        dep.feature = if i % 2 == 0 { "Acad:Text" } else { "Acad:PlotStyle" }.into();
+        dep.file_name = format!("synthetic_font_{i:02}.shx");
+        dep.found_path = format!("C:\\synthetic\\fonts\\dir_{i:02}\\");
+        doc.file_dependencies.push(dep);
+    }
+    let bytes = DwgWriter::write_to_vec(&doc).unwrap();
+    let read = DwgReader::from_stream(Cursor::new(bytes)).read().unwrap();
+    assert_eq!(read.file_dependencies, doc.file_dependencies);
+}
+
 #[test]
 fn unicode_dependency_location_survives_modern_dwg() {
     let mut doc = CadDocument::new();

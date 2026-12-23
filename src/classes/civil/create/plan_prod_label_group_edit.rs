@@ -250,7 +250,6 @@ pub fn remove_plan_prod_label_group(doc: &mut CadDocument, group: Handle) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::classes::civil::KeyValue;
     use crate::io::dwg::{DwgReader, DwgWriter};
 
     /// The matchlineedit lane's guarded capture stages (2026-12-13),
@@ -272,8 +271,8 @@ mod tests {
 
     fn arch(doc: &CadDocument, h: u64) -> crate::classes::arch::ArchEntityData {
         match doc.get_entity(Handle::new(h)) {
-            Some(crate::entities::EntityType::Extended(e)) => match &e.data {
-                crate::entities::ExtendedEntityData::Arch(a) => a.clone(),
+            Some(EntityType::Extended(e)) => match &e.data {
+                ExtendedEntityData::Arch(a) => a.clone(),
                 _ => panic!("handle {h:X} is not an arch entity"),
             },
             _ => panic!("handle {h:X} missing"),
@@ -283,12 +282,9 @@ mod tests {
     /// The record's bit range of one entity.
     fn record_bits(doc: &CadDocument, h: u64) -> (Vec<u8>, usize, usize) {
         let a = arch(doc, h);
-        let (start, end) = {
-            let raw = a.raw_dwg_data.clone().unwrap_or_default();
-            match a.label_group_record_at() {
-                Some((_, s, e)) => (s, e),
-                None => panic!("handle {h:X}: no record"),
-            }
+        let (start, end) = match a.label_group_record_at() {
+            Some((_, s, e)) => (s, e),
+            None => panic!("handle {h:X}: no record"),
         };
         (a.raw_dwg_data.unwrap_or_default(), start, end)
     }
@@ -302,18 +298,6 @@ mod tests {
         }
     }
 
-    fn keys_of(doc: &CadDocument, h: u64, label: usize) -> Vec<(u32, KeyValue)> {
-        let a = arch(doc, h);
-        let Some((rec, _, _)) = a.label_group_record_at() else { panic!("no record on {h:X}") };
-        rec.labels[label].node.keys.iter().map(|(k, v)| (*k, v.clone())).collect()
-    }
-
-    fn ids_of(doc: &CadDocument, h: u64, label: usize) -> Vec<u32> {
-        let a = arch(doc, h);
-        let Some((rec, _, _)) = a.label_group_record_at() else { panic!("no record on {h:X}") };
-        rec.labels[label].node.ids.iter().copied().collect()
-    }
-
     /// The captured match line drag (label 1 of the second group, the
     /// same-session pair L4b -> L4c) is reproduced: the written
     /// record's bits equal the captured record's bit for bit, the
@@ -325,7 +309,7 @@ mod tests {
         let captured = arch(&target, 0x4974);
         let offset = {
             let Some((rec, _, _)) = captured.label_group_record_at() else { panic!("target has no record") };
-            let crate::classes::civil::LabelValue::Offset(o) = rec.labels[1].overrides[0].blocks[0].properties[0].value.clone() else {
+            let LabelValue::Offset(o) = rec.labels[1].overrides[0].blocks[0].properties[0].value.clone() else {
                 panic!("the captured override is not an offset");
             };
             o
@@ -356,7 +340,7 @@ mod tests {
         let captured = arch(&target, 0x4970);
         let offset = {
             let Some((rec, _, _)) = captured.label_group_record_at() else { panic!("target has no record") };
-            let crate::classes::civil::LabelValue::Offset(o) = rec.labels[0].overrides[0].blocks[0].properties[0].value.clone() else {
+            let LabelValue::Offset(o) = rec.labels[0].overrides[0].blocks[0].properties[0].value.clone() else {
                 panic!("the captured override is not an offset");
             };
             o
@@ -393,7 +377,7 @@ mod tests {
             let mut doc = base;
             remove_plan_prod_label_group(&mut doc, Handle::new(0x4973)).expect("the remove writes");
             let counts = |d: &CadDocument, class: &str| {
-                d.entities().filter(|e| matches!(e, crate::entities::EntityType::Extended(x) if matches!(&x.data, crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name == class))).count()
+                d.entities().filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == class))).count()
             };
             assert_eq!(counts(&doc, "AECC_MATCHLINE_LABEL_GROUP"), counts(&target, "AECC_MATCHLINE_LABEL_GROUP"));
             assert_eq!(counts(&doc, "AECC_MATCHLINE"), counts(&target, "AECC_MATCHLINE"));
@@ -412,7 +396,7 @@ mod tests {
             let mut doc = base;
             remove_plan_prod_label_group(&mut doc, Handle::new(handle)).expect("the remove writes");
             let groups = |d: &CadDocument, class: &str| {
-                d.entities().filter(|e| matches!(e, crate::entities::EntityType::Extended(x) if matches!(&x.data, crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name == class))).count()
+                d.entities().filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == class))).count()
             };
             assert_eq!(groups(&doc, "AECC_MATCHLINE_LABEL_GROUP"), groups(&target, "AECC_MATCHLINE_LABEL_GROUP"), "{base_name}");
             assert_eq!(groups(&doc, "AECC_VIEWFRAME_LABEL_GROUP"), groups(&target, "AECC_VIEWFRAME_LABEL_GROUP"), "{base_name}");

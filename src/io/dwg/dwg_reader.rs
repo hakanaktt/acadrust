@@ -63,7 +63,12 @@ fn report_read_error(
     push_read_diagnostic(diagnostics, diagnostic);
 }
 
-fn parse_template(data: &[u8], version: crate::types::DxfVersion) -> Result<i16, DxfError> {
+/// The description and MEASUREMENT of a Template section.
+fn parse_template(
+    data: &[u8],
+    version: crate::types::DxfVersion,
+    encoding: crate::io::dxf::code_page::LegacyEncoding,
+) -> Result<(String, i16), DxfError> {
     let length_bytes = data
         .get(..2)
         .ok_or_else(|| DxfError::InvalidFormat("Truncated Template length".into()))?;
@@ -94,7 +99,17 @@ fn parse_template(data: &[u8], version: crate::types::DxfVersion) -> Result<i16,
             "Invalid MEASUREMENT value: {measurement}"
         )));
     }
-    Ok(measurement)
+    let bytes = &data[2..measurement_offset];
+    let description = if character_width == 2 {
+        let units: Vec<u16> = bytes
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        String::from_utf16_lossy(&units)
+    } else {
+        encoding.decode(bytes).0.into_owned()
+    };
+    Ok((description.trim_end_matches('\0').to_string(), measurement))
 }
 
 #[cfg(test)]
@@ -104,18 +119,20 @@ mod template_tests {
 
     #[test]
     fn parses_nonempty_description_and_rejects_malformed_payloads() {
+        let parse =
+            |data: &[u8], version| parse_template(data, version, encoding_rs::WINDOWS_1252.into());
         assert_eq!(
-            parse_template(&[3, 0, b'a', b'b', b'c', 1, 0], DxfVersion::AC1018).unwrap(),
-            1
+            parse(&[3, 0, b'a', b'b', b'c', 1, 0], DxfVersion::AC1018).unwrap(),
+            ("abc".to_string(), 1)
         );
         assert_eq!(
-            parse_template(&[1, 0, 0, 0, 1, 0], DxfVersion::AC1032).unwrap(),
-            1
+            parse(&[1, 0, b'a', 0, 1, 0], DxfVersion::AC1032).unwrap(),
+            ("a".to_string(), 1)
         );
-        parse_template(&[], DxfVersion::AC1032).unwrap_err();
-        parse_template(&[0xFF, 0xFF, 0, 0], DxfVersion::AC1032).unwrap_err();
-        parse_template(&[3, 0, b'a', b'b', b'c'], DxfVersion::AC1018).unwrap_err();
-        parse_template(&[0, 0, 2, 0], DxfVersion::AC1032).unwrap_err();
+        parse(&[], DxfVersion::AC1032).unwrap_err();
+        parse(&[0xFF, 0xFF, 0, 0], DxfVersion::AC1032).unwrap_err();
+        parse(&[3, 0, b'a', b'b', b'c'], DxfVersion::AC1018).unwrap_err();
+        parse(&[0, 0, 2, 0], DxfVersion::AC1032).unwrap_err();
     }
 }
 
@@ -571,7 +588,7 @@ fn acds_modeler_bodies(buf: &[u8]) -> Vec<(u64, Vec<u8>)> {
 
 /// The owner handle and body of the `_data_` record entry `entry` of segment
 /// `segment` (see [`acds_modeler_bodies`]).
-fn acds_record(segments: &AcdsSegments, segment: u32, entry: usize) -> Option<(u64, Vec<u8>)> {
+fn acds_record(segments: &AcdsSegments<'_>, segment: u32, entry: usize) -> Option<(u64, Vec<u8>)> {
     let data = segments.segment(segment, b"_data_")?;
     let at = ACDS_SEGMENT_HEADER_LEN.checked_add(entry)?;
     if le_u32(data, at)? != 20 {
@@ -598,7 +615,7 @@ fn acds_record(segments: &AcdsSegments, segment: u32, entry: usize) -> Option<(u
 /// index and u32 size. Every page must be a `blob01` segment whose frame
 /// agrees: the same total and page count, its own start offset, index and
 /// size. The sizes add up to the total.
-fn acds_blob_pages(segments: &AcdsSegments, reference: &[u8]) -> Option<Vec<u8>> {
+fn acds_blob_pages(segments: &AcdsSegments<'_>, reference: &[u8]) -> Option<Vec<u8>> {
     let total = le_u64(reference, 4)?;
     let count = le_u32(reference, 12)? as usize;
     if count == 0 || le_u32(reference, 16)? as usize != 32 + 8 * count {
@@ -645,7 +662,7 @@ fn attach_acds_record_blobs(
     // Finding a body's reference point parses the whole SAB,
     // and the blobs are independent: do that for all of them in parallel,
     // then hand the results to the document in record order.
-    let prepared = super::parallel::map_ordered(record_blobs, |(h, blob)| {
+    let prepared = map_ordered(record_blobs, |(h, blob)| {
         let mut acis = crate::entities::solid3d::AcisData::default();
         acds_fill(&mut acis, blob);
         // Deferred, the point is derived on request instead, so the SAB is
@@ -1083,7 +1100,7 @@ impl<R: Read + Seek> DwgReader<R> {
     ///
     /// In failsafe mode, file-header errors are caught and a partial
     /// document is returned instead of propagating the error.
-    pub fn read(&mut self) -> std::result::Result<crate::document::CadDocument, DxfError> {
+    pub fn read(&mut self) -> Result<crate::document::CadDocument, DxfError> {
         self.read_with_stats().map(|outcome| outcome.document)
     }
 
@@ -1144,7 +1161,7 @@ impl<R: Read + Seek> DwgReader<R> {
 
     /// Recover as much usable drawing data as possible and apply conservative
     /// document repairs. Recovery always enables failsafe parsing.
-    pub fn recover(&mut self) -> std::result::Result<crate::io::recover::RecoverOutcome, DxfError> {
+    pub fn recover(&mut self) -> Result<crate::io::recover::RecoverOutcome, DxfError> {
         self.options.failsafe = true;
         crate::io::recover::RecoverOutcome::from_read_outcome(self.read_with_stats()?)
     }
@@ -1155,7 +1172,7 @@ impl<R: Read + Seek> DwgReader<R> {
     pub fn read_visiting<F>(
         &mut self,
         mut visit: F,
-    ) -> std::result::Result<crate::document::CadDocument, DxfError>
+    ) -> Result<crate::document::CadDocument, DxfError>
     where
         F: FnMut(
             &crate::document::CadDocument,
@@ -1169,7 +1186,7 @@ impl<R: Read + Seek> DwgReader<R> {
     /// Read the file and return the document with source/decode statistics.
     pub fn read_with_stats(
         &mut self,
-    ) -> std::result::Result<crate::io::read::ReadOutcome, DxfError> {
+    ) -> Result<crate::io::read::ReadOutcome, DxfError> {
         self.read_with_optional_visitor(
             None::<
                 &mut dyn FnMut(
@@ -1191,7 +1208,9 @@ impl<R: Read + Seek> DwgReader<R> {
     /// records (attributes, vertices, faces and sequence end); a shard holds
     /// more than `max_entities` records only when one entity's children
     /// exceed the limit. Block contents and paper-space entities are read
-    /// with the first shard.
+    /// with the first shard, except the per-scale copies of a decomposed
+    /// annotative object, which are read with its INSERT so the object is
+    /// rebuilt in that shard.
     ///
     /// The handle map and the decompressed object section are read once and
     /// shared by every shard. A drawing whose model space fits in one shard,
@@ -1219,9 +1238,9 @@ impl<R: Read + Seek> DwgReader<R> {
         &mut self,
         max_entities: usize,
         mut each: F,
-    ) -> std::result::Result<usize, DxfError>
+    ) -> Result<usize, DxfError>
     where
-        F: FnMut(crate::io::read::ReadOutcome) -> std::result::Result<(), DxfError>,
+        F: FnMut(crate::io::read::ReadOutcome) -> Result<(), DxfError>,
     {
         self.shard = Some(ShardState::new(max_entities));
         let mut shards = 0;
@@ -1254,10 +1273,10 @@ impl<R: Read + Seek> DwgReader<R> {
         max_entities: usize,
         decoders: usize,
         mut each: F,
-    ) -> std::result::Result<usize, DxfError>
+    ) -> Result<usize, DxfError>
     where
         R: Clone + Send,
-        F: FnMut(crate::io::read::ReadOutcome) -> std::result::Result<(), DxfError>,
+        F: FnMut(crate::io::read::ReadOutcome) -> Result<(), DxfError>,
     {
         if decoders <= 1 {
             return self.read_sharded(max_entities, each);
@@ -1312,7 +1331,7 @@ impl<R: Read + Seek> DwgReader<R> {
                 crate::entities::EntityType,
             ) -> Option<crate::entities::EntityType>,
         >,
-    ) -> std::result::Result<crate::io::read::ReadOutcome, DxfError> {
+    ) -> Result<crate::io::read::ReadOutcome, DxfError> {
         // A decoder bug must reach the caller as `DxfError`, including when
         // failsafe is on. Record-level failures are handled inside the builder.
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.read_drawing(visit))) {
@@ -1336,7 +1355,7 @@ impl<R: Read + Seek> DwgReader<R> {
                 crate::entities::EntityType,
             ) -> Option<crate::entities::EntityType>,
         >,
-    ) -> std::result::Result<crate::io::read::ReadOutcome, DxfError> {
+    ) -> Result<crate::io::read::ReadOutcome, DxfError> {
         let failsafe = self.options.failsafe;
         let perf = std::env::var_os("PERF").is_some();
         let total_started = web_time::Instant::now();
@@ -1591,8 +1610,12 @@ impl<R: Read + Seek> DwgReader<R> {
         // MEASUREMENT is stored in the optional Template section, independently
         // of insertion units. Older files may omit the section entirely.
         if let Ok(template_buf) = self.get_section_buffer("AcDb:Template", &info) {
-            match parse_template(&template_buf, dxf_version) {
-                Ok(measurement) => document.header.measurement = measurement,
+            let encoding = crate::io::dxf::code_page::encoding_from_dwg_code_page(info.code_page);
+            match parse_template(&template_buf, dxf_version, encoding) {
+                Ok((description, measurement)) => {
+                    document.header.template_description = description;
+                    document.header.measurement = measurement;
+                }
                 Err(error) if failsafe => report_read_error(
                     &mut self.notifications,
                     &mut diagnostics,
@@ -1890,7 +1913,7 @@ impl<R: Read + Seek> DwgReader<R> {
         // Document summary information (Author/Title/Subject/… → the
         // Document-category dynamic-text fields).
         if let Ok(buf) = self.get_section_buffer("AcDb:SummaryInfo", &info) {
-            let utf16 = crate::io::dwg::dwg_version::DwgVersion::from_dxf_version(dxf_version)
+            let utf16 = DwgVersion::from_dxf_version(dxf_version)
                 .map(|v| v.r2007_plus())
                 .unwrap_or(true);
             let encoding = crate::io::dxf::code_page::encoding_from_dwg_code_page(info.code_page);
@@ -1913,7 +1936,7 @@ impl<R: Read + Seek> DwgReader<R> {
         // since turned off (native `is_gradient` = 0), painting a solid-fill
         // hatch as a spurious gradient. Only R2000/R14, whose object stream has
         // no gradient block, need the round-trip fallback.
-        let pre_r2004 = crate::io::dwg::dwg_version::DwgVersion::from_dxf_version(dxf_version)
+        let pre_r2004 = DwgVersion::from_dxf_version(dxf_version)
             .map(|v| !v.r2004_plus())
             .unwrap_or(false);
         if pre_r2004 {
@@ -1922,6 +1945,15 @@ impl<R: Read + Seek> DwgReader<R> {
             // instead of the native codes (dimension text fills, etc.).
             recover_mtext_bg_roundtrip(&mut document);
         }
+        // A down-saved MTEXT keeps its 2008+ contents in an
+        // `ACAD_MTEXT_2008_RT` XRecord next to the legacy text.
+        apply_mtext_2008_roundtrip(&mut document);
+        // An annotative object saved down to an older format is stored as
+        // one copy per scale; rebuild it as AutoCAD does on open.
+        crate::io::recompose_annotative_objects(&mut document);
+        // An R14 hatch is an INSERT of a block with its definition in the
+        // INSERT's XDATA; AutoCAD opens it as a HATCH.
+        crate::io::convert_r14_hatches(&mut document);
 
         // Transfer reader notifications to the document so callers can
         // inspect them via `document.notifications`.
@@ -4407,6 +4439,114 @@ pub(crate) fn recover_roundtrip_gradients(document: &mut crate::document::CadDoc
     }
 }
 
+/// The checksum an `ACAD_MTEXT_2008_RT` XRecord keeps of the legacy MTEXT
+/// contents it was written next to: the sum of each UTF-16 code unit times its
+/// 1-based position.
+fn mtext_roundtrip_checksum(text: &str) -> f64 {
+    text.encode_utf16()
+        .enumerate()
+        .map(|(i, unit)| (i as f64 + 1.0) * f64::from(unit))
+        .sum()
+}
+
+fn restored_text(
+    document: &crate::document::CadDocument,
+    m: &crate::entities::MText,
+    legacy: &str,
+) -> Option<String> {
+    use crate::objects::{ObjectType, XRecordValue};
+    use crate::types::Handle;
+
+    let field_text = |document: &crate::document::CadDocument, h: Handle| -> Option<String> {
+        let Some(ObjectType::Field(field)) = document.objects.get(&h) else {
+            return None;
+        };
+        let mut out = String::new();
+        let mut rest = field.code.as_str();
+        while let Some(p) = rest.find("%<\\_FldIdx ") {
+            out.push_str(rest.get(..p)?);
+            let after = rest.get(p + "%<\\_FldIdx ".len()..)?;
+            let end = after.find(">%")?;
+            let n: usize = after.get(..end)?.trim().parse().ok()?;
+            let Some(ObjectType::Field(child)) = document.objects.get(field.child_fields.get(n)?)
+            else {
+                return None;
+            };
+            out.push_str(&child.value_string.replace('\\', "\\\\"));
+            rest = after.get(end + 2..)?;
+        }
+        out.push_str(rest);
+        Some(out)
+    };
+
+    let Some(xd) = m.common.xdictionary_handle else { return None };
+    let Some(ObjectType::Dictionary(d)) = document.objects.get(&xd) else { return None };
+    let Some(rt) = d.get("ACAD_MTEXT_2008_RT") else { return None };
+    let Some(ObjectType::XRecord(xr)) = document.objects.get(&rt) else { return None };
+    let Some(XRecordValue::Double(sum)) = xr.entries.first().filter(|e| e.code == 40).map(|e| &e.value)
+    else {
+        return None;
+    };
+    if *sum != mtext_roundtrip_checksum(legacy) {
+        return None;
+    }
+    let rest = &xr.entries[1..];
+    match rest.first().map(|e| (e.code, &e.value)) {
+        Some((360, XRecordValue::Handle(h))) => field_text(document, *h),
+        Some((1, _)) => rest
+            .iter()
+            .map(|e| match (e.code, &e.value) {
+                (1, XRecordValue::String(s)) => Some(s.as_str()),
+                _ => None,
+            })
+            .collect::<Option<String>>(),
+        _ => None,
+    }
+}
+
+/// A changed value or changed round-trip record must not resurrect old text.
+pub(crate) fn stored_mtext<'a>(
+    document: &'a crate::document::CadDocument,
+    m: &'a crate::entities::MText,
+) -> &'a str {
+    if document.dwg_source_version == Some(document.version) {
+        if let Some(pair) = document.legacy_mtext.0.get(&m.common.handle) {
+            if m.value == pair.1 && restored_text(document, m, &pair.0).as_ref() == Some(&pair.1) {
+                return &pair.0;
+            }
+        }
+    }
+    &m.value
+}
+
+/// Apply the 2008+ contents that a down-save (R2007 and older) keeps in an
+/// MTEXT's `ACAD_MTEXT_2008_RT` XRecord: group 40 is the checksum of the legacy
+/// contents, then either the contents as group 1 strings (250-character
+/// pieces) or a 360 to the `_text` FIELD whose code is the contents with
+/// `%<\_FldIdx N>%` for each child field. The legacy text carries older
+/// paragraph codes and hard line breaks where the paragraph wrapped. Applied
+/// only while the checksum still matches, so a text an older program edited
+/// keeps its edit; the XRecord itself is kept.
+pub(crate) fn apply_mtext_2008_roundtrip(document: &mut crate::document::CadDocument) {
+    use crate::entities::EntityType;
+    use crate::types::Handle;
+
+    let mut applied: Vec<(Handle, String)> = Vec::new();
+    for e in document.entities() {
+        let EntityType::MText(m) = e else { continue };
+        let text = restored_text(document, m, &m.value);
+        if let Some(text) = text.filter(|t| *t != m.value) {
+            applied.push((m.common.handle, text));
+        }
+    }
+    for (h, text) in applied {
+        if let Some(EntityType::MText(m)) = document.get_entity_mut(h) {
+            let old = std::mem::replace(&mut m.value, text.clone());
+            document.legacy_mtext.0.insert(h, std::sync::Arc::new((old, text)));
+        }
+    }
+}
+
 /// Recover an MTEXT background fill that a pre-R2004 (R2000/R14) save stored as
 /// round-trip EED (`ACAD_MTEXT_BBRT` … `ACAD_MTEXT_BERT`) instead of the native
 /// codes (90 flags / 63|421 colour / 45 scale / 441 transparency), which those
@@ -4669,5 +4809,62 @@ mod roundtrip_gradient_tests {
             panic!("expected EntityType::Hatch");
         };
         assert!(!hatch.gradient_color.enabled, "no roundtrip XRecord, so the hatch stays solid");
+    }
+}
+
+#[cfg(test)]
+mod mtext_2008_roundtrip_tests {
+    use super::{apply_mtext_2008_roundtrip, mtext_roundtrip_checksum};
+    use crate::document::CadDocument;
+    use crate::entities::{EntityType, MText};
+    use crate::objects::{Dictionary, ObjectType, XRecord};
+
+    /// An MTEXT with `legacy` contents whose round-trip record has `checksum`.
+    fn read_back(legacy: &str, checksum: f64) -> String {
+        let mut document = CadDocument::new();
+        let xdictionary = document.allocate_handle();
+        let record = document.allocate_handle();
+        let mut dictionary = Dictionary::new();
+        dictionary.handle = xdictionary;
+        dictionary.entries.push(("ACAD_MTEXT_2008_RT".to_owned(), record));
+        document.objects.insert(xdictionary, ObjectType::Dictionary(dictionary));
+        let mut xrecord = XRecord::new();
+        xrecord.handle = record;
+        xrecord.add_double(40, checksum);
+        xrecord.add_string(1, "\\pxqc;PANIC BAR FIRE ");
+        xrecord.add_string(1, "EXIT\\PDOOR");
+        document.objects.insert(record, ObjectType::XRecord(xrecord));
+        let mut mtext = MText::new();
+        mtext.value = legacy.to_owned();
+        mtext.common.xdictionary_handle = Some(xdictionary);
+        let handle = document.add_entity(EntityType::MText(Box::new(mtext))).unwrap();
+
+        apply_mtext_2008_roundtrip(&mut document);
+
+        let Some(EntityType::MText(mtext)) = document.get_entity(handle) else {
+            panic!("expected EntityType::MText");
+        };
+        mtext.value.clone()
+    }
+
+    #[test]
+    fn the_checksum_is_the_position_weighted_sum_of_the_legacy_text() {
+        // ATMOS-DC22S.dwg (libredwg test data): 116634 for this legacy text.
+        let legacy = "\\pi102.25;{\\f@Arial Unicode MS|b1|i0|c0|p34;A T M O S}";
+        assert_eq!(mtext_roundtrip_checksum(legacy), 116634.0);
+    }
+
+    #[test]
+    fn a_matching_record_gives_the_2008_contents() {
+        let legacy = "PANIC BAR \\PFIRE \\PEXIT\\PDOOR";
+        let sum = mtext_roundtrip_checksum(legacy);
+        assert_eq!(read_back(legacy, sum), "\\pxqc;PANIC BAR FIRE EXIT\\PDOOR");
+    }
+
+    #[test]
+    fn a_legacy_text_edited_since_keeps_its_edit() {
+        let legacy = "PANIC BAR \\PFIRE \\PEXIT\\PDOOR";
+        let sum = mtext_roundtrip_checksum("an older text");
+        assert_eq!(read_back(legacy, sum), legacy);
     }
 }

@@ -256,6 +256,10 @@ const LEADER_LINEWEIGHT: u32 = 0x2000_0000;
 const LEADER_ATTACHMENT: u32 = 0x2;
 const READABLE_BIAS: u32 = 0x8;
 const FLIP_ANCHORS: u32 = 0x10;
+/// Set on each label style a band style's duplicate copies (measured on
+/// the #1480 captures, Civil 3D 2026: every copy has it, also where the
+/// source has not).
+const BAND_COPY: u32 = 0x20;
 // Mask C bits (a collector's dragged state).
 const STACKED: u32 = 0x1;
 const D_TEXT_HEIGHT: u32 = 0x2;
@@ -294,7 +298,7 @@ fn bit_string(data: &[u8], from: usize, to: usize) -> String {
     (from..to).map(|i| if data[i / 8] >> (7 - i % 8) & 1 == 1 { '1' } else { '0' }).collect()
 }
 
-fn read_value(b: &mut Bits, k: K) -> Option<V> {
+fn read_value(b: &mut Bits<'_>, k: K) -> Option<V> {
     Some(match k {
         K::B => V::B(b.bit()?),
         K::Bl => V::Bl(b.bit_long()?),
@@ -315,7 +319,7 @@ fn read_value(b: &mut Bits, k: K) -> Option<V> {
 }
 
 impl LabelFields {
-    fn read_list(&mut self, data: &[u8], b: &mut Bits, list: &[(&'static str, K)]) -> Option<()> {
+    fn read_list(&mut self, data: &[u8], b: &mut Bits<'_>, list: &[(&'static str, K)]) -> Option<()> {
         for (name, k) in list {
             let from = b.pos;
             let value = read_value(b, *k)?;
@@ -329,7 +333,7 @@ impl LabelFields {
     /// structure labels in plan, profile and section, which list two:
     /// 0x0405D122 and 0x0405D123 for a pipe, 0x0405D120 and 0x0405D121
     /// for a structure), then `BL` the dragged state's override mask.
-    fn read_base(&mut self, data: &[u8], b: &mut Bits) -> Option<()> {
+    fn read_base(&mut self, data: &[u8], b: &mut Bits<'_>) -> Option<()> {
         self.read_list(data, b, &BASE)?;
         self.read_list(data, b, &[("keys", K::Bl)])?;
         let n = usize::try_from(self.long("keys")?).ok().filter(|n| *n * 2 <= b.remaining())?;
@@ -367,6 +371,33 @@ impl LabelFields {
         } else {
             f.read_list(data, &mut b, &TEXT)?;
         }
+        (b.pos == end).then_some(f)
+    }
+
+    /// Reads a property-field text style's class data (the
+    /// `AECC_LABEL_TEXT_PROPFIELDOBJECT_STYLE` kind — the same BASE and
+    /// text-component fields, then the kind's trailing block): `None`
+    /// unless the fields end exactly at `end`.
+    ///
+    /// The trailing block is named from the recorded records (the
+    /// lbpack15 dump and sweep): a set bit, then a BL. Two BL forms are
+    /// in evidence — the byte form with the values 0x91, 0x92 and 0x93
+    /// (one per property-field style of a drawing, bit-identical across
+    /// drawings; 11-bit block) and the raw form with the value
+    /// 0x80000087 (the pnlabel corpus records; 35-bit block). An unset
+    /// bit, a BL of the third form or a block that does not end the
+    /// record refuses.
+    pub(super) fn read_propfield(data: &[u8], start: usize, end: usize) -> Option<Self> {
+        let mut b = Bits::new(data, start, end);
+        let mut f = LabelFields(Vec::new());
+        f.read_base(data, &mut b)?;
+        f.read_list(data, &mut b, &TEXT)?;
+        let flag_from = b.pos;
+        let flag = b.bit()?;
+        flag.then_some(())?;
+        f.0.push(Field { name: "pf_flag", value: V::B(flag), raw: bit_string(data, flag_from, b.pos) });
+        let value = b.bit_long()?;
+        f.0.push(Field { name: "pf_value", value: V::Bl(value), raw: bit_string(data, flag_from + 1, b.pos) });
         (b.pos == end).then_some(f)
     }
 
@@ -496,7 +527,7 @@ impl LabelFields {
     }
 }
 
-fn color_of(word: u32) -> Option<Color> {
+pub(super) fn color_of(word: u32) -> Option<Color> {
     let [b, g, r, method] = word.to_le_bytes();
     Some(match method {
         0xC0 => Color::ByLayer,
@@ -882,6 +913,11 @@ impl LabelFields {
     /// (1, 2, ...; LC00 to LC05: a component added or removed changes only
     /// their count), so the first one is repeated (a constant one when there
     /// is none).
+    /// Marks a label style as a band style duplicate's copy ([`BAND_COPY`]).
+    pub(super) fn set_band_copy(&mut self) {
+        self.set_mask("mask_b", BAND_COPY, true);
+    }
+
     pub(super) fn set_entries(&mut self, n: usize) {
         let Some(at) = self.0.iter().position(|f| f.name == "entries") else { return };
         let old = self.0[at + 1..].iter().take_while(|f| f.name == "entry").count();

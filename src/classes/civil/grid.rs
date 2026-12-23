@@ -198,7 +198,7 @@ impl GridSurface {
 }
 
 /// The definitions of a grid record: the TIN layout, or an empty grid's head.
-pub(super) fn definitions(bits: &mut Bits) -> Option<Definitions> {
+pub(super) fn definitions(bits: &mut Bits<'_>) -> Option<Definitions> {
     let at = bits.pos;
     if let Some(d) = tin::read_definitions(bits) {
         return Some(d);
@@ -210,7 +210,7 @@ pub(super) fn definitions(bits: &mut Bits) -> Option<Definitions> {
     let ranges = tin::elevation_ranges(bits)?;
     bits.bit_long()?;
     bits.skip(2)?;
-    Some(Definitions { list: Vec::new(), auto_rebuild: false, ranges, form: tin::DefinitionsForm::Counted })
+    Some(Definitions { list: Vec::new(), auto_rebuild: false, ranges, ranges_at: None, form: tin::DefinitionsForm::Counted })
 }
 
 /// The record up to the grid's orientation: the bits there, the origin,

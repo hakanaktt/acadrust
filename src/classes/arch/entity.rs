@@ -283,7 +283,7 @@ fn translate_plan_frame(
         let Some(raw) = next.raw_dwg_data.as_mut() else {
             return Err(ArchEditError::UnsupportedLayout);
         };
-        if !super::geometry::write_bit_doubles_at(
+        if !write_bit_doubles_at(
             raw,
             &[(frame.positions[0], x), (frame.positions[1], y)],
         ) {

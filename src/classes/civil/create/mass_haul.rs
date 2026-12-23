@@ -82,11 +82,15 @@
 //!   stamps the record's text stream with the login name (user data, never
 //!   emitted).
 
+use super::intersection::qualify_civil_removal;
+use super::label_group_edit::same_record_bits;
 use super::sample_lines::arch;
 use super::support::*;
-use crate::entities::EntityCommon;
+use crate::classes::arch::ArchEntityData;
+use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
 use crate::io::dwg::dwg_stream_writers::DwgMergedWriter;
+use crate::io::dwg::dwg_stream_writers::object_writer::DwgObjectWriter;
 use crate::types::Handle;
 use crate::CadDocument;
 
@@ -694,6 +698,185 @@ pub fn set_mass_haul_balance_points(doc: &mut CadDocument, handle: Handle, point
     Ok(())
 }
 
+/// The repairs of a mass haul deletion: each naming survivor's handle,
+/// the parsed common and record to write back, and the rebuilt bytes
+/// with their handle bits.
+type MassHaulRepairs = Vec<(Handle, EntityCommon, ArchEntityData, Vec<u8>, i64)>;
+
+/// The sample line group's class: the app writes its repair by splicing
+/// the removed handle's slot out of its reference stream (the capture's
+/// `18163 -> 18159` body, one slot gone).
+const SAMPLE_LINE_GROUP: &str = "AECC_SAMPLE_LINE_GROUP";
+
+/// The mass haul view's class: the app writes its repair by zeroing the
+/// removed handle's entries in place — the slots stay, their handles
+/// become handle zero (the capture's eleven slots stay eleven,
+/// `5D28/4` and `5D28/5` become `0/4` and `0/5`).
+const MASS_HAUL_VIEW: &str = "AECC_MASS_HAUL_VIEW";
+
+/// The records that name any handle in `removed` back, and their
+/// repairs, in the application's own per-holder style: a sample line
+/// group's slot is spliced out, a mass haul view's entries are zeroed
+/// in place (the slots stay). A dropped reactor entry goes with the
+/// rest. A naming holder of any other class refuses (nothing is
+/// removed or written until every naming record repairs the way the
+/// application's own deletions repair — all-or-nothing), and every
+/// record qualifies by a bit-for-bit re-encode before anything moves.
+fn mass_haul_repairs(doc: &CadDocument, removed: &[u64]) -> Result<MassHaulRepairs, DxfError> {
+    let mut survivors: Vec<(Handle, EntityCommon, ArchEntityData)> = Vec::new();
+    for e in doc.entities() {
+        let EntityType::Extended(x) = e else { continue };
+        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        if removed.contains(&x.common.handle.value()) {
+            continue;
+        }
+        let names = a.typed_handles().iter().any(|(r, _)| removed.contains(r))
+            || x.common.reactors.iter().any(|r| removed.contains(&r.value()));
+        if names {
+            survivors.push((x.common.handle, x.common.clone(), a.clone()));
+        }
+    }
+    let mut repairs = Vec::new();
+    for (handle, mut common, data) in survivors {
+        let splices = data.dxf_name == SAMPLE_LINE_GROUP;
+        let zeroes = data.dxf_name == MASS_HAUL_VIEW;
+        if !splices && !zeroes {
+            return Err(invalid(&format!(
+                "{} {} names the removed mass haul record back, and the application's own repair style for its class is not known",
+                data.dxf_name,
+                handle.value()
+            )));
+        }
+        let mut writer = DwgObjectWriter::new(doc)?;
+        let (raw0, _) = writer.encode_architecture_entity_with_references(&common, &data, |_| {})?;
+        if !same_record_bits(&raw0, data.raw_dwg_data.as_deref().unwrap_or(&Vec::new())) {
+            return Err(invalid(
+                "a record that names the mass haul record back does not re-encode bit for bit",
+            ));
+        }
+        common.reactors.retain(|r| !removed.contains(&r.value()));
+        let (raw, bits) = writer.encode_architecture_entity_with_references(&common, &data, |refs| {
+            if splices {
+                refs.retain(|r| !removed.contains(&r.handle.value()));
+            } else {
+                for r in refs.iter_mut() {
+                    if removed.contains(&r.handle.value()) {
+                        r.handle = Handle::new(0);
+                    }
+                }
+            }
+        })?;
+        repairs.push((handle, common, data, raw, bits));
+    }
+    Ok(repairs)
+}
+
+/// Writes the collected repairs back: the rebuilt records' bytes, their
+/// handle bits and source version, and the parsed common (whose
+/// reference stream and reactor list the repair filtered).
+fn write_mass_haul_repairs(doc: &mut CadDocument, repairs: MassHaulRepairs) {
+    let version = doc.version;
+    for (handle, common, mut data, raw, bits) in repairs {
+        let Some(EntityType::Extended(x)) = doc.get_entity_mut(handle) else {
+            continue;
+        };
+        let ExtendedEntityData::Arch(a) = &mut x.data else {
+            continue;
+        };
+        data.raw_dwg_data = Some(raw);
+        data.dwg_handle_bits = bits;
+        data.dwg_source_version = Some(version);
+        x.common = common;
+        *a = data;
+    }
+}
+
+/// Removes the mass haul line `line` the way the application's own
+/// deletion does (the entdel capture's d18masshaulline pair,
+/// `ENTDEL_d18masshaulline_1.dwg` → `ENTDEL_d18masshaulline_2.dwg`, the
+/// deletion of the mass haul line `Mass Haul Line Total Volume`,
+/// handle `5D28`): the line's record goes, and the two records that
+/// named it back are written again in the application's own style —
+/// the sample line group's `5D28/4` slot is spliced out of its
+/// reference stream (18163 → 18159 bytes), and the mass haul view's
+/// two `5D28` entries are zeroed in place (its slots stay, the handles
+/// become handle zero; the parsed reference stream is exactly the
+/// application's own: eleven slots). Every record qualifies by a
+/// bit-for-bit re-encode before anything moves (all-or-nothing). No
+/// object is removed (the capture's object census stays 4030).
+///
+/// THREE named differences stay, each pinned by the proof test
+/// (`tests/rt_mass_haul_line_delete_cap.rs`):
+/// 1. the application's splice of the sample line group also re-packs
+///    the body's packed counts (the parsed records agree — one slot,
+///    gone);
+/// 2. the application's zeroing of the mass haul view also re-packs
+///    its body (the parsed records agree — eleven slots with zeroed
+///    handles);
+/// 3. the root settings node `B8` drops the line's entry from its own
+///    reference stream (13058 → 13036 bytes) and the network part
+///    catalog def node `1138`'s bytes change without naming anything —
+///    two AECC *object* repairs the crate's object writer has no
+///    reference-edit re-encode for, so the rebuilt drawing keeps the
+///    before bytes.
+///
+/// Refused, by name: a `line` that is not a civil record; a record of
+/// another class; a naming holder whose class the application's repair
+/// style is not known for; a record (the line's, a naming survivor's)
+/// that is not one this crate re-encodes bit for bit — nothing is
+/// removed or written until every record qualifies (all-or-nothing).
+pub fn remove_mass_haul_line(doc: &mut CadDocument, line: Handle) -> Result<(), DxfError> {
+    let erased = line.value();
+    qualify_civil_removal(doc, line, "AECC_MASSHAULLINE", "mass haul line")?;
+    let repairs = mass_haul_repairs(doc, &[erased])?;
+    if doc.remove_entity(line).is_none() {
+        return Err(invalid("the mass haul line was not found"));
+    }
+    write_mass_haul_repairs(doc, repairs);
+    Ok(())
+}
+
+/// Removes the mass haul view `view` the way the application's own
+/// deletion does (the entdel capture's d18masshaulview pair,
+/// `ENTDEL_d18masshaulview_1.dwg` → `ENTDEL_d18masshaulview_2.dwg`, the
+/// deletion of the mass haul view `Mass Haul Balancing`, handle `5D29`):
+/// the view's record goes, and the sample line group that named it back
+/// is written again without it — its `5D29/4` slot is spliced out of
+/// its reference stream (18163 → 18159 bytes). The mass haul line the
+/// view showed SURVIVES (the capture's census removes the view's line
+/// alone): the application rewrites the surviving line's body in place
+/// — its balancing numbers zeroed, byte 24 on, the reference stream
+/// untouched — and the crate does not reproduce that body patch (the
+/// parsed reference stream never named the view; the app-only rewrite
+/// is a named gap). Every record qualifies by a bit-for-bit re-encode
+/// before anything moves (all-or-nothing). No object is removed (the
+/// capture's object census stays 4030).
+///
+/// THREE named differences stay, each pinned by the proof test
+/// (`tests/rt_mass_haul_view_delete_cap.rs`): the surviving line's
+/// app-only body patch (the crate keeps the before bytes), the sample
+/// line group's packed-count re-pack (the parsed records agree), and
+/// the root settings node's dropped entry plus the catalog def node's
+/// app-only rewrite (object repairs the crate's object writer has no
+/// reference-edit re-encode for).
+///
+/// Refused, by name: a `view` that is not a civil record; a record of
+/// another class; a naming holder whose class the application's repair
+/// style is not known for; a record (the view's, the sample line
+/// group's) that is not one this crate re-encodes bit for bit —
+/// nothing is removed or written until every record qualifies
+/// (all-or-nothing).
+pub fn remove_mass_haul_view(doc: &mut CadDocument, view: Handle) -> Result<(), DxfError> {
+    let erased = view.value();
+    qualify_civil_removal(doc, view, "AECC_MASS_HAUL_VIEW", "mass haul view")?;
+    let repairs = mass_haul_repairs(doc, &[erased])?;
+    if doc.remove_entity(view).is_none() {
+        return Err(invalid("the mass haul view was not found"));
+    }
+    write_mass_haul_repairs(doc, repairs);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -786,14 +969,14 @@ mod tests {
         assert_eq!((b.bit_long().unwrap(), b.bit_long().unwrap()), (1, 0));
         let n = cv.len();
         assert_eq!(b.bit_long().unwrap(), n as i32);
-        let point = |b: &mut Bits| (b.bit_double().unwrap(), b.bit_double().unwrap());
+        let point = |b: &mut Bits<'_>| (b.bit_double().unwrap(), b.bit_double().unwrap());
         for p in &cv {
             assert_eq!(point(&mut b), *p);
             assert_eq!(b.bit_double().unwrap(), 0.0);
         }
         // Table 1, polyline #1 (the curve again), table 2 with the last
         // row pointing at 0.
-        let table = |b: &mut Bits| {
+        let table = |b: &mut Bits<'_>| {
             assert_eq!(b.bit_long().unwrap(), n as i32 - 1);
             assert_eq!(b.bit_double().unwrap(), 0.0);
             for j in 1..n as i32 - 1 {
@@ -1109,8 +1292,7 @@ mod tests {
     }
 
     // --- The stamp-less balance-point update writer ---
-
-    use crate::entities::{EntityType, ExtendedEntityData};
+    // (the writers' EntityType/ExtendedEntityData come in with `super::*`)
 
     fn find_line(doc: &CadDocument) -> Handle {
         for e in doc.entities() {
@@ -1147,8 +1329,8 @@ mod tests {
         // reader is NOT claimed (the reader's framing stops at the
         // balance list); the record itself survives a file roundtrip.
         let path = std::env::temp_dir().join(format!("civil-mass-haul-balance-{}.dwg", std::process::id()));
-        crate::io::dwg::DwgWriter::write_to_file(&path, &doc).unwrap();
-        let back = crate::io::dwg::DwgReader::from_file(&path).unwrap().read().unwrap();
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let back = DwgReader::from_file(&path).unwrap().read().unwrap();
         std::fs::remove_file(&path).unwrap();
         assert_eq!(mass_haul_balance_points(&back, find_line(&back)), vec![(600.0, 12000.0)]);
     }
@@ -1207,8 +1389,8 @@ mod tests {
         let Some(dir) = std::env::var_os("MASSHAUL_REPEAT_CAP_DIR") else { return };
         let dir = std::path::PathBuf::from(dir);
         let mut before =
-            crate::io::dwg::DwgReader::from_file(dir.join("mhl_view1.dwg")).unwrap().read().unwrap();
-        let after = crate::io::dwg::DwgReader::from_file(dir.join("5_balance_repeat_done.dwg"))
+            DwgReader::from_file(dir.join("mhl_view1.dwg")).unwrap().read().unwrap();
+        let after = DwgReader::from_file(dir.join("5_balance_repeat_done.dwg"))
             .unwrap()
             .read()
             .unwrap();

@@ -69,6 +69,7 @@ impl DwgWriter {
             return Ok(());
         }
         let mut prepared = crate::io::loft_parameters::prepared(document);
+        prepare_multiline_attributes(&mut prepared);
         prepare_surface_classes(&mut prepared);
         prepare_map_image_class(&mut prepared);
         prepare_unique_seqends(&mut prepared);
@@ -76,6 +77,7 @@ impl DwgWriter {
         prepare_xdata_apps(&mut prepared);
         prepare_table_keys(&mut prepared);
         prepare_active_viewport_elevation(&mut prepared);
+        prepare_overall_viewports(&mut prepared);
         prepare_roundtrip_records(&mut prepared);
         solid_history::fold(&mut prepared);
         prepare_plot_style_name_dictionary(&mut prepared);
@@ -170,6 +172,7 @@ impl DwgWriter {
         validate_unknown_records(document)?;
         validate_version(document.version)?;
         let mut prepared = crate::io::loft_parameters::prepared(document);
+        prepare_multiline_attributes(&mut prepared);
         prepare_surface_classes(&mut prepared);
         prepare_map_image_class(&mut prepared);
         prepare_unique_seqends(&mut prepared);
@@ -177,6 +180,7 @@ impl DwgWriter {
         prepare_xdata_apps(&mut prepared);
         prepare_table_keys(&mut prepared);
         prepare_active_viewport_elevation(&mut prepared);
+        prepare_overall_viewports(&mut prepared);
         prepare_roundtrip_records(&mut prepared);
         solid_history::fold(&mut prepared);
         prepare_plot_style_name_dictionary(&mut prepared);
@@ -312,6 +316,95 @@ pub(crate) fn prepare_active_viewport_elevation(document: &mut std::borrow::Cow<
     }
 }
 
+/// Give each paper-space layout whose viewports all carry an ID above 1 (no
+/// overall viewport) an overall viewport the size of its paper, first in its viewport list.
+///
+/// A DWG keeps no viewport IDs: a reader takes the first viewport of the
+/// layout's list for the overall one. A layout written from a DXF that only
+/// holds the authored viewports would hand that role to the first of them,
+/// and its view would be lost. AutoCAD adds the overall viewport when it
+/// loads such a DXF; this does the same before the DWG is written (#1644).
+fn prepare_overall_viewports(document: &mut std::borrow::Cow<'_, CadDocument>) {
+    use crate::entities::{EntityType, Viewport, ViewportStatusFlags};
+    use crate::objects::ObjectType;
+    use crate::types::Vector3;
+    let mut missing = Vec::new();
+    for block in document.block_records.iter().filter(|block| block.is_paper_space()) {
+        let ids: Vec<i16> = block
+            .entity_handles
+            .iter()
+            .filter_map(|handle| match document.get_entity(*handle) {
+                Some(EntityType::Viewport(viewport)) => Some(viewport.id),
+                _ => None,
+            })
+            .collect();
+        // Only explicit IDs tell: an ID of 0 is unnumbered and may well be
+        // the overall viewport.
+        if ids.is_empty() || ids.iter().any(|id| *id <= 1) {
+            continue;
+        }
+        let layout = document.objects.iter().find_map(|(handle, object)| match object {
+            ObjectType::Layout(layout) if layout.block_record == block.handle => {
+                Some((*handle, layout))
+            }
+            _ => None,
+        });
+        let Some((layout_handle, layout)) = layout else {
+            continue;
+        };
+        missing.push((block.handle, layout_handle, paper_area(layout)));
+    }
+    if missing.is_empty() {
+        return;
+    }
+    let document = document.to_mut();
+    for (block_handle, layout_handle, (min, max)) in missing {
+        let mut viewport = Viewport::new();
+        viewport.common.owner_handle = block_handle;
+        viewport.id = 1;
+        viewport.status = ViewportStatusFlags::default_on();
+        viewport.center = Vector3::new((min.0 + max.0) / 2.0, (min.1 + max.1) / 2.0, 0.0);
+        viewport.width = max.0 - min.0;
+        viewport.height = max.1 - min.1;
+        viewport.view_center = viewport.center;
+        viewport.view_height = viewport.height;
+        let handle = document.push_entity(EntityType::Viewport(Box::new(viewport)));
+        if let Some(block) = document.block_records.iter_mut().find(|b| b.handle == block_handle) {
+            block.entity_handles.retain(|h| *h != handle);
+            block.entity_handles.insert(0, handle);
+        }
+        if let Some(ObjectType::Layout(layout)) = document.objects.get_mut(&layout_handle) {
+            layout.viewports.retain(|h| *h != handle);
+            layout.viewports.insert(0, handle);
+            if layout.viewport.is_null() {
+                layout.viewport = handle;
+            }
+        }
+    }
+}
+
+/// A layout's paper in paper units: its limits, or the paper size of its
+/// plot settings when the limits are empty.
+fn paper_area(layout: &crate::objects::Layout) -> ((f64, f64), (f64, f64)) {
+    let (min, max) = (layout.min_limits, layout.max_limits);
+    if max.0 > min.0 && max.1 > min.1 {
+        return (min, max);
+    }
+    let (mut width, mut height) = (layout.paper_width, layout.paper_height);
+    if layout.plot_rotation % 2 == 1 {
+        std::mem::swap(&mut width, &mut height);
+    }
+    if layout.plot_paper_units == 0 {
+        width /= 25.4;
+        height /= 25.4;
+    }
+    if width > 0.0 && height > 0.0 {
+        ((0.0, 0.0), (width, height))
+    } else {
+        ((0.0, 0.0), (297.0, 210.0))
+    }
+}
+
 /// A DWG XDATA block is framed by a signed 16-bit size, so one application's
 /// record on one entity holds at most 32,767 bytes. Refuse the save rather
 /// than drop a larger record from the file (#842).
@@ -408,7 +501,7 @@ fn validate_unknown_records(document: &CadDocument) -> Result<()> {
                         data.dxf_name, entity.common.handle, document.version
                     )));
                 }
-                crate::io::dwg::dwg_stream_writers::DwgObjectWriter::validate_architecture_record(
+                DwgObjectWriter::validate_architecture_record(
                     data,
                     document.version,
                 )?;
@@ -447,6 +540,10 @@ fn validate_unknown_records(document: &CadDocument) -> Result<()> {
         }
     }
     for (_, object) in objects_in_handle_order(document) {
+        // left out by the writer, so whatever its bytes are cannot matter
+        if document.is_unwritten_object(object) {
+            continue;
+        }
         if let crate::objects::ObjectType::Arch(object) = object {
             if object.raw_dwg_data.is_none()
                 || object
@@ -946,6 +1043,17 @@ fn prepare_map_image_class(document: &mut std::borrow::Cow<'_, CadDocument>) {
     }
 }
 
+/// Before R2018 a multiline attribute is stored the way AutoCAD down-saves
+/// it: one attribute per line plus an `ACAD_MLATT` record. The reader merges
+/// those back (#1525), so the writer must split them again.
+fn prepare_multiline_attributes(document: &mut std::borrow::Cow<'_, CadDocument>) {
+    if document.version < DxfVersion::AC1032
+        && crate::io::dxf::multiline_attributes::has_multiline_attributes(document)
+    {
+        crate::io::dxf::multiline_attributes::split(document.to_mut());
+    }
+}
+
 /// An INSERT's SEQEND is written under a handle no other record of the drawing has.
 /// A block reference copied within or between drawings keeps the SEQEND handle it had (the
 /// copy paths renew its ATTRIB handles only), so two records were written under one handle:
@@ -995,6 +1103,7 @@ fn prepare_unique_seqends(document: &mut std::borrow::Cow<'_, CadDocument>) {
     let clashes: Vec<Handle> = doc
         .entities()
         .filter(|e| match e {
+            EntityType::Polyline3D(p) => p.seqend_handle.is_some_and(|h| !claims(h)),
             EntityType::Insert(i) => i.seqend_handle.is_some_and(|h| !claims(h)),
             // A copied heavy 2D polyline keeps its source's VERTEX and SEQEND handles.
             EntityType::Polyline2D(p) => {
@@ -1012,6 +1121,7 @@ fn prepare_unique_seqends(document: &mut std::borrow::Cow<'_, CadDocument>) {
     let output = document.to_mut();
     for handle in clashes {
         match output.get_entity_mut(handle) {
+            Some(EntityType::Polyline3D(p)) => p.seqend_handle = None,
             Some(EntityType::Insert(i)) => i.seqend_handle = None,
             Some(EntityType::Polyline2D(p)) => {
                 for v in &mut p.vertices {
@@ -1414,12 +1524,13 @@ fn add_missing_classes(document: &mut CadDocument) {
 }
 
 mod down_level;
+mod records;
 mod solid_history;
 
 /// Bring a document into shape for a version older than the one it came from.
 ///
 /// R14 and older expect a VxTable record per viewport. Style dictionaries are
-/// removed before the version that introduced their objects.
+/// removed on down-conversion before the version that introduced their objects.
 fn prepare_legacy_document(document: &mut CadDocument) {
     if document.version <= DxfVersion::AC1014 {
         let missing: Vec<_> = document
@@ -1459,7 +1570,10 @@ fn prepare_legacy_document(document: &mut CadDocument) {
     // TABLESTYLE is an R2004 object. MLEADERSTYLE is an R2007 object.
     // R2004 saves keep ACAD_MLEADERSTYLE when that class is already declared,
     // in the pre-R2010 record layout. Older saves drop the dictionary and the
-    // style object it holds.
+    // style object it holds. A same-version DWG can already contain
+    // these dictionaries. Removing them would orphan the style handles
+    // stored by its entities, including MULTILEADER in R2000 files.
+    let same_version = document.dwg_source_version == Some(document.version);
     use crate::objects::ObjectType;
     let keep_mleader_style = document.version >= DxfVersion::AC1018
         && document.classes.get_by_name("MLEADERSTYLE").is_some();
@@ -1467,6 +1581,9 @@ fn prepare_legacy_document(document: &mut CadDocument) {
     let mut obsolete = Vec::new();
     if let Some(ObjectType::Dictionary(root)) = document.objects.get_mut(&root_handle) {
         root.entries.retain(|(name, handle)| {
+            if same_version {
+                return true;
+            }
             let remove = (name == "ACAD_MLEADERSTYLE"
                 && document.version < DxfVersion::AC1021
                 && !keep_mleader_style)
@@ -2011,10 +2128,9 @@ fn prepare_header(
 /// If multiple candidates exist (e.g., from `initialize_defaults` and
 /// from file data), prefer the one with more entries (the file's root dict).
 fn find_root_dict_handle(
-    objects: &std::collections::HashMap<crate::types::Handle, crate::objects::ObjectType>,
-) -> crate::types::Handle {
+    objects: &std::collections::HashMap<Handle, crate::objects::ObjectType>,
+) -> Handle {
     use crate::objects::ObjectType;
-    use crate::types::Handle;
 
     let mut best_handle = Handle::NULL;
     let mut best_entry_count = 0usize;
@@ -2111,7 +2227,7 @@ fn write_ac15<W: Write + Seek>(
     fhw.add_section(section_names::OBJ_FREE_SPACE, obj_free_space);
 
     // ── Section: Template ──
-    let template = build_template(&[], document.header.measurement)?;
+    let template = template_section(document)?;
     fhw.add_section(section_names::TEMPLATE, template);
 
     // ── Section: AuxHeader (uses corrected HANDSEED) ──
@@ -2233,7 +2349,7 @@ fn write_ac18<W: Write + Seek>(
     // it). `add_section` aligns via `write_magic_number` (pads by `pos % 0x20`)
     // then writes a 0x20 page header; the header's preview seeker points at
     // `page + 0x20`, which is where the container lands.
-    let cur = output.seek(std::io::SeekFrom::Current(0))? as u64;
+    let cur = output.seek(std::io::SeekFrom::Current(0))?;
     let preview_base = (cur + cur % 0x20) + 0x20;
     let preview_data =
         crate::io::dwg::preview::build_preview(document.preview.as_ref(), preview_base);
@@ -2267,7 +2383,8 @@ fn write_ac18<W: Write + Seek>(
         section_names::FILE_DEP_LIST,
         &file_dep_data,
         false,
-        SMALL_PAGE,
+        // One page, as AutoCAD and AppInfo above (#1629).
+        file_dep_data.len().max(1).next_multiple_of(SMALL_PAGE),
     )?;
 
     // ── Section: RevHistory ──
@@ -2324,7 +2441,7 @@ fn write_ac18<W: Write + Seek>(
     )?;
 
     // ── Section: Template ──
-    let template = build_template(&[], document.header.measurement)?;
+    let template = template_section(document)?;
     fhw.add_section(output, section_names::TEMPLATE, &template, true, PAGE_SIZE)?;
 
     // ── Section: Handles (last — needs objects data) ──
@@ -2366,6 +2483,12 @@ fn write_ac21_impl<W: Write + Seek>(
 ) -> Result<()> {
     // AC21 writer reserves 0x480 bytes at file start (0x80 metadata + 0x400 file header)
     let mut fhw = DwgFileHeaderWriterAC21::new(version, output)?;
+    // Readers use the AC1021 maintenance release to infer defaults such as
+    // MSLTSCALE when no explicit dictionary variable exists. Zero is valid.
+    if document.dwg_source_version == Some(version) {
+        fhw.maintenance_version = document.maintenance_version;
+    }
+    let maint = fhw.maintenance_version;
     fhw.skip_lz77 = skip_lz77;
 
     // ── Phase 1: Compute objects FIRST to get handle map ──
@@ -2404,7 +2527,7 @@ fn write_ac21_impl<W: Write + Seek>(
     // AC21 encoding=1 stores contiguous data followed by RS parity. The preview
     // stays in one page, so its image offsets address the data at this position.
     // Compute them before encoding, since the page CRC covers the final bytes.
-    let preview_base = output.seek(std::io::SeekFrom::Current(0))? as u64;
+    let preview_base = output.seek(std::io::SeekFrom::Current(0))?;
     let preview_data =
         crate::io::dwg::preview::build_preview(document.preview.as_ref(), preview_base);
     fhw.add_section(output, section_names::PREVIEW, &preview_data)?;
@@ -2437,7 +2560,7 @@ fn write_ac21_impl<W: Write + Seek>(
     fhw.add_section(output, section_names::OBJ_FREE_SPACE, &obj_free_space)?;
 
     // Template
-    let template = build_template(&[], document.header.measurement)?;
+    let template = template_section(document)?;
     fhw.add_section(output, section_names::TEMPLATE, &template)?;
 
     // Handles (needs objects data for offsets)
@@ -2449,7 +2572,6 @@ fn write_ac21_impl<W: Write + Seek>(
 
     // Classes
     let classes = reconciled_classes(document, &class_instance_counts, class_counts_complete);
-    let maint = document.maintenance_version;
     let header_encoding = crate::io::dxf::code_page::encoding_from_dwg_code_page(
         crate::io::dxf::code_page::dwg_code_page_index(&document.header.code_page),
     );
@@ -2458,7 +2580,11 @@ fn write_ac21_impl<W: Write + Seek>(
     fhw.add_section(output, section_names::CLASSES, &classes_data)?;
 
     // AuxHeader (uses corrected HANDSEED)
-    let aux_data = aux_header_writer::write_aux_header(version, &corrected_header);
+    let aux_data = aux_header_writer::write_aux_header_with_release(
+        version,
+        &corrected_header,
+        i16::from(maint),
+    );
     fhw.add_section(output, section_names::AUX_HEADER, &aux_data)?;
 
     // Header (uses corrected HANDSEED)
@@ -2533,12 +2659,25 @@ fn build_obj_free_space(
     data
 }
 
+/// The Template section of `document`: its description (UTF-16 from AC1021,
+/// the drawing's code page before) and MEASUREMENT.
+fn template_section(document: &CadDocument) -> Result<Vec<u8>> {
+    let text = &document.header.template_description;
+    let (description, width) = if document.version >= DxfVersion::AC1021 {
+        (text.encode_utf16().flat_map(u16::to_le_bytes).collect(), 2)
+    } else {
+        let encoding = summary_encoding(document);
+        (crate::io::dxf::code_page::encode_legacy_string(text, encoding), 1)
+    };
+    build_template(&description, width, document.header.measurement)
+}
+
 /// Build Template section data.
 ///
-/// Contains a two-byte description length, the encoded description, and the
-/// two-byte MEASUREMENT value.
-fn build_template(description: &[u8], measurement: i16) -> Result<Vec<u8>> {
-    let description_len = i16::try_from(description.len())
+/// Contains a two-byte description length (in characters of `width` bytes),
+/// the encoded description, and the two-byte MEASUREMENT value.
+fn build_template(description: &[u8], width: usize, measurement: i16) -> Result<Vec<u8>> {
+    let description_len = i16::try_from(description.len() / width)
         .map_err(|_out_of_range| DxfError::InvalidFormat("Template description is too long".into()))?;
     if !matches!(measurement, 0 | 1) {
         return Err(DxfError::InvalidFormat(format!(
@@ -3158,8 +3297,6 @@ const ACDS_SCHIDX_TEMPLATE: &[u8] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::document::CadDocument;
-    use crate::types::{DxfVersion, Handle};
 
     #[test]
     fn unchanged_history_keeps_source_bytes_without_hiding_edits() {
@@ -3588,7 +3725,7 @@ mod tests {
         document.raw_acds_data = Some(Arc::new(build_acds_prototype(&[])));
 
         let bytes = DwgWriter::write_to_vec(&document).expect("write drawing");
-        let mut reader = DwgReader::from_stream(std::io::Cursor::new(bytes));
+        let mut reader = DwgReader::from_stream(Cursor::new(bytes));
         let roundtripped = reader.read().expect("read drawing");
 
         assert!(roundtripped.raw_acds_data.is_some());
@@ -3597,18 +3734,18 @@ mod tests {
 
     #[test]
     fn test_build_template() {
-        let t = build_template(&[], 1).unwrap();
+        let t = build_template(&[], 1, 1).unwrap();
         assert_eq!(t.len(), 4);
         assert_eq!(t, [0, 0, 1, 0]);
     }
 
     #[test]
     fn test_build_template_with_description() {
-        let t = build_template(b"metric", 1).unwrap();
+        let t = build_template(b"metric", 1, 1).unwrap();
         assert_eq!(&t[..2], &6i16.to_le_bytes());
         assert_eq!(&t[2..8], b"metric");
         assert_eq!(&t[8..], &1i16.to_le_bytes());
-        build_template(&[], 2).unwrap_err();
+        build_template(&[], 1, 2).unwrap_err();
     }
 
     #[test]
@@ -3800,7 +3937,7 @@ mod tests {
         doc.version = DxfVersion::AC1015;
 
         let bytes = DwgWriter::write_to_vec(&doc).unwrap();
-        let mut reader = crate::io::dwg::DwgReader::from_stream(std::io::Cursor::new(bytes));
+        let mut reader = crate::io::dwg::DwgReader::from_stream(Cursor::new(bytes));
         let decoded = reader.read().unwrap();
 
         // Mirrors the compact profile in validated R2000 fixtures.
@@ -4048,7 +4185,7 @@ mod tests {
         let bytes = DwgWriter::write_to_vec(&doc).expect("write R2000 should succeed");
         assert!(bytes.len() > 200);
 
-        let mut reader = DwgReader::from_stream(std::io::Cursor::new(bytes));
+        let mut reader = DwgReader::from_stream(Cursor::new(bytes));
         let doc2 = reader.read().expect("read R2000 should succeed");
 
         let solids: Vec<&Solid3D> = doc2
@@ -4088,7 +4225,7 @@ mod tests {
         let bytes = DwgWriter::write_to_vec(&doc).expect("write R2004 should succeed");
         assert!(bytes.len() > 200);
 
-        let mut reader = DwgReader::from_stream(std::io::Cursor::new(bytes));
+        let mut reader = DwgReader::from_stream(Cursor::new(bytes));
         let doc2 = reader.read().expect("read R2004 should succeed");
 
         let solids: Vec<&Solid3D> = doc2
@@ -4121,7 +4258,7 @@ mod tests {
         let bytes = DwgWriter::write_to_vec(&doc).expect("write R2007 should succeed");
         assert!(bytes.len() > 200);
 
-        let mut reader = DwgReader::from_stream(std::io::Cursor::new(bytes));
+        let mut reader = DwgReader::from_stream(Cursor::new(bytes));
         let doc2 = reader.read().expect("read R2007 should succeed");
 
         let solids: Vec<&Solid3D> = doc2
@@ -4154,7 +4291,7 @@ mod tests {
 
         let bytes = DwgWriter::write_to_vec(&doc).expect("write R2000 should succeed");
 
-        let mut reader = DwgReader::from_stream(std::io::Cursor::new(bytes));
+        let mut reader = DwgReader::from_stream(Cursor::new(bytes));
         let doc2 = reader.read().expect("read R2000 should succeed");
 
         let regions: Vec<&Region> = doc2
@@ -4185,7 +4322,7 @@ mod tests {
 
         let bytes = DwgWriter::write_to_vec(&doc).expect("write R2004 should succeed");
 
-        let mut reader = DwgReader::from_stream(std::io::Cursor::new(bytes));
+        let mut reader = DwgReader::from_stream(Cursor::new(bytes));
         let doc2 = reader.read().expect("read R2004 should succeed");
 
         let bodies: Vec<&Body> = doc2
@@ -4218,7 +4355,7 @@ mod tests {
 
         let bytes = DwgWriter::write_to_vec(&doc).expect("write R2010 should succeed");
 
-        let mut reader = DwgReader::from_stream(std::io::Cursor::new(bytes));
+        let mut reader = DwgReader::from_stream(Cursor::new(bytes));
         let doc2 = reader.read().expect("read R2010 should succeed");
 
         let n_solid = doc2
@@ -4407,6 +4544,58 @@ mod tests {
             other => panic!("no round-trip record: {other:?}"),
         }
         (doc, handle, record)
+    }
+
+    fn legacy_style_with_sparse_record(version: DxfVersion) -> (CadDocument, Handle) {
+        use crate::objects::{VisualStyle, XRecordEntry, XRecordValue};
+        let (mut doc, handle, _) =
+            visual_style_with_roundtrip_record(VisualStyle::new().legacy_properties());
+        doc.version = version;
+        doc.dwg_source_version = Some(version);
+        let record = doc.xrecord_mut(handle, "ACAD_XREC_ROUNDTRIP").unwrap();
+        // A selector beyond the property bag is still part of the file.
+        record.entries.extend([
+            XRecordEntry::new(102, XRecordValue::String("RTVSPropertyOp62".into())),
+            XRecordEntry::new(70, XRecordValue::Int16(0)),
+        ]);
+        crate::objects::restore_visual_style_roundtrip(&mut doc);
+        (doc, handle)
+    }
+
+    #[test]
+    fn legacy_visual_style_keeps_the_source_record_on_an_unrelated_save() {
+        for version in [DxfVersion::AC1018, DxfVersion::AC1021] {
+            let (mut doc, handle) = legacy_style_with_sparse_record(version);
+            let before = doc.xrecord(handle, "ACAD_XREC_ROUNDTRIP").unwrap().entries.clone();
+            crate::objects::store_visual_style_roundtrip(&mut doc);
+            let saved = doc.xrecord(handle, "ACAD_XREC_ROUNDTRIP").unwrap();
+            assert_eq!(saved.entries.len(), before.len());
+            assert_eq!(saved.entries, before);
+        }
+    }
+
+    #[test]
+    fn legacy_visual_style_still_serializes_edited_flags_and_values() {
+        use crate::objects::{ObjectType, VisualStylePropertyValue};
+        for edit_flag in [false, true] {
+            let (mut doc, handle) = legacy_style_with_sparse_record(DxfVersion::AC1021);
+            let Some(ObjectType::VisualStyle(style)) = doc.objects.get_mut(&handle) else {
+                panic!("missing visual style");
+            };
+            if edit_flag {
+                style.properties[4].enabled = 0;
+            } else {
+                style.properties[28].value = VisualStylePropertyValue::Bool(true);
+            }
+            let expected = style.properties.clone();
+            crate::objects::store_visual_style_roundtrip(&mut doc);
+            let mut decoded = crate::objects::VisualStyle::new();
+            decoded.properties = decoded.legacy_properties();
+            let record = doc.xrecord(handle, "ACAD_XREC_ROUNDTRIP").unwrap();
+            assert!(decoded.restore_post_2010_properties(&record.entries));
+            assert_eq!(decoded.properties[4].enabled, expected[4].enabled);
+            assert_eq!(decoded.properties[28], expected[28]);
+        }
     }
 
     #[test]

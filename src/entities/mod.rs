@@ -298,30 +298,30 @@ pub trait Entity {
     }
 
     /// Rotate using one of the CAD axis-selection modes.
-    fn rotate_with_axis(&mut self, axis: crate::entities::rotate::RotationAxis, angle: f64) {
+    fn rotate_with_axis(&mut self, axis: RotationAxis, angle: f64) {
         match axis {
-            crate::entities::rotate::RotationAxis::TwoPoint { first, second } => {
+            RotationAxis::TwoPoint { first, second } => {
                 self.rotate_about_line(first, second, angle)
             }
-            crate::entities::rotate::RotationAxis::Entity { origin, direction }
-            | crate::entities::rotate::RotationAxis::Last { origin, direction }
-            | crate::entities::rotate::RotationAxis::View { origin, direction } => {
+            RotationAxis::Entity { origin, direction }
+            | RotationAxis::Last { origin, direction }
+            | RotationAxis::View { origin, direction } => {
                 self.rotate_about_axis(origin, direction, angle)
             }
-            crate::entities::rotate::RotationAxis::XAxis { origin } => {
+            RotationAxis::XAxis { origin } => {
                 self.rotate_about_axis(origin, Vector3::UNIT_X, angle)
             }
-            crate::entities::rotate::RotationAxis::YAxis { origin } => {
+            RotationAxis::YAxis { origin } => {
                 self.rotate_about_axis(origin, Vector3::UNIT_Y, angle)
             }
-            crate::entities::rotate::RotationAxis::ZAxis { origin } => {
+            RotationAxis::ZAxis { origin } => {
                 self.rotate_about_axis(origin, Vector3::UNIT_Z, angle)
             }
         }
     }
 
     /// Apply the 3D CAD rotation axis selector.
-    fn rotate3d(&mut self, axis: crate::entities::rotate::RotationAxis, angle: f64) {
+    fn rotate3d(&mut self, axis: RotationAxis, angle: f64) {
         self.rotate_with_axis(axis, angle);
     }
 
@@ -334,7 +334,7 @@ pub trait Entity {
     /// world XY plane.
     fn rotate_by_points(&mut self, center: Vector3, reference: Vector3, target: Vector3) {
         if let Some(angle) =
-            crate::entities::rotate::angle_from_points(center, Vector3::UNIT_Z, reference, target)
+            rotate::angle_from_points(center, Vector3::UNIT_Z, reference, target)
         {
             self.rotate_about_axis(center, Vector3::UNIT_Z, angle);
         }
@@ -349,7 +349,7 @@ pub trait Entity {
         target: Vector3,
     ) {
         if let Some(angle) =
-            crate::entities::rotate::angle_from_points(center, axis, reference, target)
+            rotate::angle_from_points(center, axis, reference, target)
         {
             self.rotate_about_axis(center, axis, angle);
         }
@@ -519,7 +519,7 @@ pub struct EntityCommon {
     /// Material flags (BB: 00=bylayer, 01=byblock, 10=reserved, 11=handle) — R2007+
     #[cfg_attr(feature = "serde", serde(default))]
     pub material_flags: u8,
-    /// Material handle (only valid when material_flags == 0b11) — R2007+
+    /// Material handle (only valid when material_flags == 0b11) — R2007+; DXF code 347.
     #[cfg_attr(feature = "serde", serde(default))]
     pub material_handle: Option<Handle>,
     /// Shadow flags (RC) — R2007+
@@ -976,7 +976,9 @@ mod storage_data_tests {
 
     #[test]
     fn entity_type_stays_narrow() {
-        let size = std::mem::size_of::<EntityType>();
-        assert!(size <= 856, "EntityType is {size} bytes");
+        let size = size_of::<EntityType>();
+        assert!(size <= 592, "EntityType is {size} bytes");
+        let size = size_of::<EntityCommon>();
+        assert!(size <= 328, "EntityCommon is {size} bytes");
     }
 }

@@ -127,15 +127,6 @@ pub(crate) fn point_chains(point: &Point, mode: i16, size: f64) -> Vec<Vec<Vecto
     chains
 }
 
-pub(crate) fn path_rings(hatch: &Hatch) -> Vec<Vec<Vector3>> {
-    hatch
-        .paths
-        .iter()
-        .map(|path| path_ring(hatch, path))
-        .filter(|ring| ring.len() >= 3)
-        .collect()
-}
-
 pub(crate) fn boundary_curves(hatch: &Hatch, path: &crate::entities::BoundaryPath) -> Vec<Curve> {
     let mut curves = Vec::new();
     for edge in &path.edges {
@@ -822,7 +813,7 @@ fn elliptic_bounds(
     let axes = [(u.x, v.x), (u.y, v.y), (u.z, v.z)];
     let mut low = [0.0; 3];
     let mut high = [0.0; 3];
-    if !start.is_finite() || !sweep.is_finite() || sweep.abs() >= std::f64::consts::TAU {
+    if !start.is_finite() || !sweep.is_finite() || sweep.abs() >= TAU {
         // A full turn (or more): each coordinate swings by its amplitude.
         for (axis, (a, b)) in axes.iter().enumerate() {
             let reach = a.hypot(*b);

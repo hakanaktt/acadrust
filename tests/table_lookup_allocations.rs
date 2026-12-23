@@ -16,10 +16,12 @@ unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         // An error means the thread is ending, with nothing left to count.
         let _counted = ALLOCATIONS.try_with(|n| n.set(n.get() + 1));
-        System.alloc(layout)
+        // SAFETY: the caller's guarantees for `alloc` are passed on unchanged.
+        unsafe { System.alloc(layout) }
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        System.dealloc(ptr, layout)
+        // SAFETY: the caller's guarantees for `dealloc` are passed on unchanged.
+        unsafe { System.dealloc(ptr, layout) }
     }
 }
 

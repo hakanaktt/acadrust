@@ -195,10 +195,14 @@ impl Insert {
     // ── Queries ─────────────────────────────────────────────────
 
     /// True when the insert has attribute entities attached.
-    ///
-    /// Corresponds to DXF group code 66.
     pub fn has_attributes(&self) -> bool {
         !self.attributes.is_empty()
+    }
+
+    /// DXF group 66 and the DWG sequence flag also cover an explicitly
+    /// terminated sequence whose last attribute has been removed.
+    pub(crate) fn has_attribute_sequence(&self) -> bool {
+        self.has_attributes() || self.seqend_handle.is_some_and(|h| !h.is_null())
     }
 
     /// Check if this is an array insert (MINSERT)
@@ -456,6 +460,7 @@ impl Insert {
                 polyline.seqend_handle = None;
             }
             EntityType::Polyline3D(polyline) => {
+                polyline.seqend_handle = None;
                 for vertex in &mut polyline.vertices {
                     vertex.handle = Handle::NULL;
                 }
@@ -788,11 +793,11 @@ impl Insert {
 }
 
 impl Entity for Insert {
-    fn common(&self) -> &super::EntityCommon {
+    fn common(&self) -> &EntityCommon {
         &self.common
     }
 
-    fn common_mut(&mut self) -> &mut super::EntityCommon {
+    fn common_mut(&mut self) -> &mut EntityCommon {
         &mut self.common
     }
 
@@ -993,7 +998,7 @@ mod tests {
         let mut insert = Insert::new("TestBlock", Vector3::ZERO);
         insert
             .attributes
-            .push(crate::entities::AttributeEntity::new(
+            .push(AttributeEntity::new(
                 "TAG".into(),
                 "instance value".into(),
             ));

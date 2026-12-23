@@ -122,18 +122,15 @@ fn translating_by_an_existing_coordinate_does_not_cascade() {
 
 #[test]
 fn opening_sizes_survive_repeated_edits_and_refresh_all_caches() {
-    for (document, kind, setter, reader) in [
+    type Setter =
+        fn(&mut ArchEntityData, &mut Option<Vec<u8>>, f64, f64) -> Result<(), ArchEditError>;
+    type Reader = fn(&ArchEntityData) -> Option<OpeningSize>;
+    let cases: [(_, _, Setter, Reader); 2] = [
         (
             door(1010.0, 2000.0, None).unwrap(),
             ArchKind::Door,
-            set_door
-                as fn(
-                    &mut ArchEntityData,
-                    &mut Option<Vec<u8>>,
-                    f64,
-                    f64,
-                ) -> Result<(), acadrust::classes::arch::ArchEditError>,
-            door_size as fn(&ArchEntityData) -> Option<OpeningSize>,
+            set_door,
+            door_size,
         ),
         (
             window(1010.0, 1510.0, None).unwrap(),
@@ -141,7 +138,8 @@ fn opening_sizes_survive_repeated_edits_and_refresh_all_caches() {
             set_window,
             window_size,
         ),
-    ] {
+    ];
+    for (document, kind, setter, reader) in cases {
         let (mut data, mut graphics) = first(&document, kind);
         for (width, height) in [
             (900.0, 2100.0),

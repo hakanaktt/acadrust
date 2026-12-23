@@ -184,7 +184,7 @@ fn table_section_to_dxf(
         out.push_str(if index == 0 {
             "BLOCK_RECORD"
         } else {
-            crate::io::dwg::r12::header::TABLE_NAMES[index]
+            header::TABLE_NAMES[index]
         });
         write!(out, "\n5\n{:X}", handles.control(index)).unwrap();
         out.push_str("\n70\n");
@@ -412,7 +412,7 @@ pub(crate) fn read_document(
         .map(|layer| (crate::tables::normalize_name(&layer.name), layer.handle))
         .collect();
     for entity in document.entities_mut_keep_raw() {
-        if let crate::entities::EntityType::Viewport(viewport) = entity {
+        if let EntityType::Viewport(viewport) = entity {
             crate::io::dwg::legacy_viewport::restore_r12(viewport, |name| {
                 layer_handles
                     .get(&crate::tables::normalize_name(name))
@@ -489,7 +489,7 @@ pub(crate) fn read_document(
             .and_then(|record| u64::from_str_radix(record.string(5), 16).ok())
             .map(Handle::new)
             .unwrap_or(Handle::NULL);
-        if let Some(crate::entities::EntityType::Viewport(viewport)) =
+        if let Some(EntityType::Viewport(viewport)) =
             document.get_entity_mut(vx.viewport)
         {
             viewport.status.is_on = vx.is_on;
@@ -592,7 +592,7 @@ fn adopt_distinct_block_names(
 ) -> HashMap<u32, String> {
     // Only duplicated table names lose their index identity. A unique name
     // stays as stored so a differing BLOCK string cannot rename another block.
-    let mut counts = std::collections::HashMap::<String, usize>::new();
+    let mut counts = HashMap::<String, usize>::new();
     for row in rows.iter() {
         *counts
             .entry(row.string(2).to_ascii_uppercase())
@@ -778,8 +778,8 @@ fn prepare_compound_handles(document: &CadDocument, records: &mut [EntityRecord]
         if matches!(record.kind.as_str(), "INSERT" | "POLYLINE") {
             let handle = u64::from_str_radix(record.string(5), 16).unwrap_or(0);
             seqend = match document.get_entity(Handle::new(handle)) {
-                Some(crate::entities::EntityType::Insert(insert)) => insert.seqend_handle,
-                Some(crate::entities::EntityType::PolyfaceMesh(mesh)) => mesh.seqend_handle,
+                Some(EntityType::Insert(insert)) => insert.seqend_handle,
+                Some(EntityType::PolyfaceMesh(mesh)) => mesh.seqend_handle,
                 _ => None,
             };
         } else if record.kind == "SEQEND" {
@@ -797,7 +797,7 @@ fn prepare_viewport_xdata(document: &CadDocument, records: &mut [EntityRecord]) 
         .filter(|record| record.kind == "VIEWPORT")
     {
         let handle = u64::from_str_radix(record.string(5), 16).unwrap_or(0);
-        if let Some(crate::entities::EntityType::Viewport(viewport)) =
+        if let Some(EntityType::Viewport(viewport)) =
             document.get_entity(Handle::new(handle))
         {
             let mut native = EntityRecord::new("VIEWPORT");

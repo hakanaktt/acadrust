@@ -335,7 +335,7 @@ pub fn set_valignment_entity_label_group_anchor(doc: &mut CadDocument, group: Ha
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::classes::civil::{add_profile, add_profile_view, ensure_civil};
+    use crate::classes::civil::{add_profile, add_profile_view};
     use crate::classes::civil::labels::record_full;
     use crate::io::dwg::{DwgReader, DwgWriter};
     use crate::types::{DxfVersion, Vector2};
@@ -721,7 +721,7 @@ mod tests {
             println!("PLABELS_CAP_DIR not set — nothing to compare");
             return;
         };
-        let stage = |name: &str| -> (crate::types::Handle, crate::classes::arch::ArchEntityData) {
+        let stage = |name: &str| -> (Handle, crate::classes::arch::ArchEntityData) {
             let doc = DwgReader::from_file(std::path::Path::new(&dir).join(name)).unwrap().read().unwrap();
             let found = doc.entities().find_map(|e| match e {
                 crate::entities::EntityType::Extended(x) => match &x.data {

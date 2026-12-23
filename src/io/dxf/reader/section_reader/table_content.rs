@@ -89,7 +89,7 @@ pub(super) fn data_map_from_pairs(pairs: &[(i32, String)]) -> Vec<TableCustomDat
     items
 }
 
-impl<'a> SectionReader<'a> {
+impl SectionReader<'_> {
     fn read_table_value_dxf(&mut self) -> Result<CellValue> {
         // A value written before AC1021 has no flags (93) first and no
         // ACVALUE_END after it: only its type (90) and that type's groups.

@@ -51,7 +51,7 @@ pub fn normalize_name(name: &str) -> String {
 
 /// `c` upper-cased, when that gives one letter and does not turn a letter outside ASCII into an
 /// ASCII one; `c` itself otherwise.
-fn upper_case(c: char) -> char {
+pub(crate) fn upper_case(c: char) -> char {
     let mut upper = c.to_uppercase();
     match (upper.next(), upper.next()) {
         (Some(u), None) if c.is_ascii() || !u.is_ascii() => u,
@@ -138,6 +138,11 @@ impl<T: TableEntry> Table<T> {
             entries: IndexMap::with_hasher(SeededState::default()),
             handle,
         }
+    }
+
+    /// Reorder entries stably without rebuilding keys for duplicate names.
+    pub(crate) fn sort_by_key(&mut self, key: impl Fn(&T) -> usize) {
+        self.entries.sort_by(|_, a, _, b| key(a).cmp(&key(b)));
     }
 
     /// Get the table's handle

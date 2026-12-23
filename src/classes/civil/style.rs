@@ -103,11 +103,21 @@ fn layout(data: &[u8], start: usize, end: usize) -> Option<Layout> {
     })
 }
 
+/// The keys of a style record in stored order, with the number of the
+/// record's references that precede the keys' own — the header's `n + m`
+/// (`None` when the record does not read as a style). A key that takes a
+/// reference keeps its reference at `preceding` + the key's position
+/// among the keys that take one.
+pub(super) fn style_keys(data: &[u8], start: usize, end: usize) -> Option<(usize, Vec<(u32, KeyValue)>)> {
+    let l = layout(data, start, end)?;
+    Some((l.header, l.keys))
+}
+
 /// The block some styles hold between their keys and the component lists
 /// (styles made new and their copies, not the ones a template brings):
 /// `B 1, B 1`, or `B 1, BL n, n x key, BL, B 1`. Returns the number of
 /// references its keys add.
-fn extra_keys(bits: &mut Bits) -> Option<usize> {
+fn extra_keys(bits: &mut Bits<'_>) -> Option<usize> {
     bits.bit()?.then_some(())?;
     let mut refs = 0;
     if !bits.bit()? {
@@ -170,7 +180,7 @@ pub(super) fn class_layout(data: &[u8], start: usize, end: usize) -> Option<(usi
 /// the end of the text stream.
 pub(super) fn code_set_entries(data: &[u8], start: usize, end: usize) -> Option<(usize, usize)> {
     let mut bits = Bits::new(data, class_data(data, start, end)?, end);
-    let mut entry = |bits: &mut Bits| -> Option<()> {
+    let entry = |bits: &mut Bits<'_>| -> Option<()> {
         (1..=3).contains(&bits.bit_long()?).then_some(())?;
         bits.bit_long()?;
         bits.bit_long()?;
@@ -219,7 +229,7 @@ fn component_lists(data: &[u8], pos: usize, end: usize) -> Option<(Vec<(bool, Co
 // ponytail: the 10 bits are `0101000101` in every sample (about 600
 // blocks), so they are skipped by length; name their fields once a drawing
 // varies them.
-fn hatch(bits: &mut Bits) -> Option<()> {
+fn hatch(bits: &mut Bits<'_>) -> Option<()> {
     (bits.bit_long()? == 80).then_some(())?;
     bits.bit_long()?;
     bits.bit_double()?;
@@ -231,7 +241,7 @@ fn hatch(bits: &mut Bits) -> Option<()> {
     Some(())
 }
 
-fn record(bits: &mut Bits) -> Option<(bool, Color, i16, f64)> {
+fn record(bits: &mut Bits<'_>) -> Option<(bool, Color, i16, f64)> {
     let tag = [bits.bit_short()?, bits.bit_short()?, bits.bit_short()?, bits.bit_short()?];
     (matches!(tag[0], 70 | 80) && tag == [tag[0], tag[0], 0, tag[0]]).then_some(())?;
     let visible = bits.bit()?;
@@ -293,8 +303,8 @@ pub(super) fn setting(data: &[u8], start: usize, end: usize, key: u32) -> Option
 /// Data band style height.
 pub(super) const BAND_HEIGHT: u32 = 0x0201_7001;
 /// Surface style contour intervals.
-const MINOR_INTERVAL: u32 = 0x0201_460C;
-const MAJOR_INTERVAL: u32 = 0x0201_4621;
+pub(super) const MINOR_INTERVAL: u32 = 0x0201_460C;
+pub(super) const MAJOR_INTERVAL: u32 = 0x0201_4621;
 
 /// `(minor, major)` contour intervals of a surface style.
 pub(super) fn contour_intervals(data: &[u8], start: usize, end: usize) -> Option<(f64, f64)> {
@@ -716,7 +726,9 @@ pub(crate) struct StyleSpans {
 pub(crate) struct ComponentSpan {
     pub list: usize,
     pub start: usize,
+    #[expect(dead_code, reason = "part of the component's parse; no caller needs it yet")]
     pub end: usize,
+    #[expect(dead_code, reason = "part of the component's parse; no caller needs it yet")]
     pub index: i32,
     pub visible: bool,
     pub color: Color,

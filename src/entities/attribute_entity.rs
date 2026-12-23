@@ -323,6 +323,94 @@ impl AttributeEntity {
     }
 }
 
+/// The single-line value a multiline attribute (or definition) stores in
+/// its own text field when its embedded MTEXT is written as well: the one
+/// the record was read with, else the contents without formatting codes
+/// (paragraph breaks kept as `\P`). A single-line one stores `value`.
+pub(crate) fn single_line_text<'a>(
+    value: &'a str,
+    single_line: Option<&'a str>,
+    embedded: Option<&'a crate::entities::MText>,
+    multiline: bool,
+) -> std::borrow::Cow<'a, str> {
+    if !multiline {
+        return value.into();
+    }
+    // An empty field supplied alongside matching embedded contents is an
+    // explicit fallback. Only synthesize one when it was absent or stale.
+    if single_line == Some("") && embedded.is_some_and(|m| m.value == value) {
+        return "".into();
+    }
+    let contents = embedded.map_or(value, |mtext| mtext.value.as_str());
+    let paragraphs = |text: &str| -> Vec<String> {
+        crate::entities::mtext_format::parse_mtext(text, true)
+            .paragraphs
+            .iter()
+            .map(|paragraph| paragraph.to_plain_text())
+            .collect()
+    };
+    let lines = paragraphs(contents);
+    let plain = lines.join("\\P");
+    // The stored one only while it still says what the contents say, all of
+    // it or its first line (it may break lines where the text wraps, or
+    // hold the first line only): an edited value makes it stale. Both are
+    // compared as shown, so `%%c70` in one and `Ø70` in the other agree.
+    let words = |text: &str| -> String {
+        text.replace("\\P", " ").split_whitespace().collect()
+    };
+    match single_line {
+        Some(single_line)
+            if words(&paragraphs(single_line).join(" ")) == words(&plain)
+                || lines.first().is_some_and(|first| {
+                    words(&paragraphs(single_line).join(" ")) == words(first)
+                }) =>
+        {
+            single_line.into()
+        }
+        _ => plain.into(),
+    }
+}
+
+/// The single-line placement of a multiline attribute whose own text part
+/// keeps the default one (left/baseline, no alignment point), as AutoCAD
+/// gives it from the embedded MTEXT: the attachment's column is the
+/// horizontal alignment, its row the vertical one, and the MTEXT point the
+/// alignment point. A left one's insertion point is that point moved down
+/// by the text height (top), half of it (middle) or nothing (bottom); a
+/// centred or right one's depends on the text width and stays as stored.
+pub(crate) fn multiline_attribute_placement(
+    mtext: &crate::entities::MText,
+    normal: Vector3,
+    rotation: f64,
+    height: f64,
+    insertion: Vector3,
+) -> (HorizontalAlignment, VerticalAlignment, Vector3, Vector3) {
+    let attachment = (mtext.attachment_point as i32 - 1).clamp(0, 8);
+    let (column, row) = (attachment % 3, attachment / 3);
+    let horizontal = match column {
+        0 => HorizontalAlignment::Left,
+        1 => HorizontalAlignment::Center,
+        _ => HorizontalAlignment::Right,
+    };
+    let (vertical, drop) = match row {
+        0 => (VerticalAlignment::Top, height),
+        1 => (VerticalAlignment::Middle, height / 2.0),
+        _ => (VerticalAlignment::Bottom, 0.0),
+    };
+    // The MTEXT point is in world coordinates, the attribute's in its OCS.
+    let alignment = crate::types::Matrix3::arbitrary_axis(normal).transpose() * mtext.insertion_point;
+    let insertion = if column == 0 {
+        Vector3::new(
+            alignment.x + rotation.sin() * drop,
+            alignment.y - rotation.cos() * drop,
+            alignment.z,
+        )
+    } else {
+        insertion
+    };
+    (horizontal, vertical, alignment, insertion)
+}
+
 impl Default for AttributeEntity {
     fn default() -> Self {
         Self::new("ATTRIBUTE".to_string(), String::new())
@@ -330,11 +418,11 @@ impl Default for AttributeEntity {
 }
 
 impl Entity for AttributeEntity {
-    fn common(&self) -> &super::EntityCommon {
+    fn common(&self) -> &EntityCommon {
         &self.common
     }
 
-    fn common_mut(&mut self) -> &mut super::EntityCommon {
+    fn common_mut(&mut self) -> &mut EntityCommon {
         &mut self.common
     }
 
@@ -386,6 +474,27 @@ impl Entity for AttributeEntity {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_multiline_attribute_keeps_its_single_line_value_until_edited() {
+        use super::single_line_text;
+        let formatted = "\\W0.6500;SO";
+        assert_eq!(single_line_text(formatted, Some("SO"), None, true), "SO");
+        // Without a stored one, the contents lose their formatting codes.
+        assert_eq!(single_line_text("{\\H2;A}\\PB", None, None, true), "A\\PB");
+        // Wrapped where the text wraps, or the first line only.
+        assert_eq!(
+            single_line_text("one two three", Some("one two\\Pthree"), None, true),
+            "one two\\Pthree"
+        );
+        assert_eq!(single_line_text("A\\PB", Some("A"), None, true), "A");
+        // A special character stored as its code still says the same.
+        assert_eq!(single_line_text("\u{d8}70", Some("%%C70"), None, true), "%%C70");
+        // Edited: the stored one is stale.
+        assert_eq!(single_line_text("SOX", Some("SO"), None, true), "SOX");
+        // A single-line attribute writes its value as it is.
+        assert_eq!(single_line_text(formatted, Some("SO"), None, false), formatted);
+    }
+
     use super::*;
     use crate::entities::AttributeDefinition;
 

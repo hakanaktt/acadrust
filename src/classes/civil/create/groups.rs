@@ -273,7 +273,7 @@ impl PointQuery {
                 if values.is_empty() || values.iter().any(|n| *n == 0 || *n > i32::MAX as u32) {
                     return Err(invalid("point group needs point numbers"));
                 }
-                Criteria { attribute: &POINT_NUMBER, comparison: Comparison::Equal, constants: values.into_iter().map(Constant::Number).collect() }
+                Criteria { attribute: &POINT_NUMBER, comparison: Comparison::Equal, constants: number_constants(&values) }
             }
             PointQuery::Elevation(c, v) => {
                 if !v.is_finite() {
@@ -1136,7 +1136,7 @@ pub fn set_point_group_styles(doc: &mut CadDocument, group: Handle, point_style:
 /// `BL id, BL 0, BL 0` (no override lists or keys), `a` = 0 in its byte
 /// form, 5 + 6 constant bits, `BL serial`, the numbers as `RL`, then two
 /// constant bits, `BD 0`, the extents (min, max) and [`GROUP_TAIL`].
-pub(super) fn write_group(doc: &mut CadDocument, handle: Handle, owner: Handle, g: &Group) -> Result<(), DxfError> {
+pub(super) fn write_group(doc: &mut CadDocument, handle: Handle, owner: Handle, g: &Group<'_>) -> Result<(), DxfError> {
     let (min, max) = g.extents.unwrap_or((Vector3::new(1e20, 1e20, 1e20), Vector3::new(-1e20, -1e20, -1e20)));
     let mut strings = match g.name {
         Some(name) => vec![name.to_string(), g.description.to_string(), "AeccImpPG".into()],
@@ -1208,6 +1208,41 @@ fn group_named(doc: &CadDocument, name: &str) -> Option<Handle> {
 
 /// Members of a query among `points` (sorted) and their extents; `groups`
 /// holds the members of the point groups it takes in.
+/// The constants of a number list: a maximal run of consecutive numbers
+/// becomes one range constant, the form the application itself stores (the
+/// tutorials group "Existing Ground Points" holds the numbers 1..=2405 and
+/// the application keeps them as the single range text `1-2405`, an AND of
+/// `>=` and `<=` comparisons; individual numbers stay individual). Numbers
+/// written as one comparison per point of a long run make a query statement
+/// record the application cannot load — it opens the drawing with the
+/// recovery prompt (the ent24u defect, md5 `41377ed1…`).
+fn number_constants(values: &[u32]) -> Vec<Constant> {
+    fn run(lo: u32, hi: u32) -> Constant {
+        if lo == hi {
+            Constant::Number(lo)
+        } else {
+            Constant::Range(f64::from(lo), f64::from(hi))
+        }
+    }
+    let mut out = Vec::new();
+    let mut open: Option<(u32, u32)> = None;
+    for &n in values {
+        match open {
+            Some((lo, hi)) if hi + 1 == n => open = Some((lo, n)),
+            some => {
+                if let Some((lo, hi)) = some {
+                    out.push(run(lo, hi));
+                }
+                open = Some((n, n));
+            }
+        }
+    }
+    if let Some((lo, hi)) = open {
+        out.push(run(lo, hi));
+    }
+    out
+}
+
 fn members(points: &[CogoPoint], query: &PointQuery, groups: &Members) -> (Vec<u32>, Option<(Vector3, Vector3)>) {
     let mut numbers: Vec<u32> = points.iter().filter(|p| query.selects(p, false, groups)).map(|p| p.number).collect();
     numbers.sort_unstable();
@@ -1688,8 +1723,8 @@ fn write_custom_query(doc: &mut CadDocument, handle: Handle, outer: Handle, tag:
 /// sentinel records (value type 7, flags 0xff, no comparison code and no
 /// leaf; the record or head before one carries the 0011111 marker —
 /// byte-verified against an application save, 2026-11-29).
-fn read_custom_query(b: &mut Bits, texts: &[String], k: usize) -> Option<QueryExpression> {
-    let header = |b: &mut Bits| -> Option<(Option<PointAttribute>, bool)> {
+fn read_custom_query(b: &mut Bits<'_>, texts: &[String], k: usize) -> Option<QueryExpression> {
+    let header = |b: &mut Bits<'_>| -> Option<(Option<PointAttribute>, bool)> {
         let (value_type, flags) = (b.bits_value(3)?, b.bits_value(8)?);
         let z8 = b.bits_value(8)?;
         let z4 = b.bits_value(4)?;
@@ -1762,7 +1797,7 @@ mod tests {
         let q = PointQuery::RawDescription(vec!["TR*".into()]);
         set_point_group_query(&mut doc, g, "B", Some("d"), &q).unwrap();
         assert_eq!(point_group_query(&doc, g), Some(q));
-        let all = super::super::points::support(&mut doc).unwrap().all_points;
+        let all = support(&mut doc).unwrap().all_points;
         assert_eq!(point_group_query(&doc, all), None);
     }
 
@@ -1800,7 +1835,7 @@ mod tests {
         crate::classes::civil::add_cogo_point(&mut doc, Some(1), Vector3::new(1.0, 2.0, 3.0), None, None, None).unwrap();
         let a = add_point_group(&mut doc, "A", None, &[1]).unwrap();
         let b = add_point_group(&mut doc, "B", Some("second"), &[1]).unwrap();
-        let all = super::super::points::support(&mut doc).unwrap().all_points;
+        let all = support(&mut doc).unwrap().all_points;
         let order = |doc: &CadDocument, h: Handle| match doc.objects.get(&h) {
             Some(crate::objects::ObjectType::Arch(o)) => o.point_group_draw_order(),
             _ => None,
@@ -1889,13 +1924,13 @@ mod tests {
         ];
         let mut doc = CadDocument::new();
         doc.version = crate::types::DxfVersion::AC1032;
-        crate::classes::civil::add_cogo_point(&mut doc, Some(1), crate::types::Vector3::new(0.0, 0.0, 0.0), None, None, None).unwrap();
+        crate::classes::civil::add_cogo_point(&mut doc, Some(1), Vector3::new(0.0, 0.0, 0.0), None, None, None).unwrap();
         for (i, (e, _, _, _)) in cases.iter().enumerate() {
             add_point_group_query(&mut doc, &format!("Q{i}"), None, &PointQuery::Custom(e.clone())).unwrap();
         }
         let path = std::env::temp_dir().join(format!("rq-sentinel-{}.dwg", std::process::id()));
         crate::DwgWriter::write_to_file(&path, &doc).unwrap();
-        let mut back = crate::DwgReader::from_file(&path).unwrap().read().unwrap();
+        let back = crate::DwgReader::from_file(&path).unwrap().read().unwrap();
         std::fs::remove_file(&path).unwrap();
         let mut statements: Vec<_> = back.objects.values().filter_map(|o| match o {
             crate::objects::ObjectType::Arch(a) if a.dxf_name == "AECC_QUERY_STATEMENT" => Some(a.clone()),

@@ -80,6 +80,8 @@ jobs:
         run: cargo check --lib --no-default-features --target wasm32-unknown-unknown
       - name: Check all features
         run: cargo check --lib --all-features --target wasm32-unknown-unknown
+      - name: Check the web viewer
+        run: cargo check --manifest-path web/Cargo.toml --target wasm32-unknown-unknown
 
   freebsd:
     name: Check FreeBSD (${{ matrix.target }})

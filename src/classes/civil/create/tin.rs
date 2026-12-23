@@ -1,6 +1,9 @@
 //! TIN surfaces built from points (`AECC_TIN_SURFACE`).
 
+use super::label_group_edit::same_record_bits;
 use super::support::*;
+use crate::classes::arch::ArchEntityData;
+use crate::io::dwg::dwg_stream_writers::object_writer::DwgObjectWriter;
 use super::tree::{ensure_surface_tree, KEY_SURFACE_STYLES};
 use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
@@ -504,7 +507,6 @@ pub(super) fn write_surface(doc: &mut CadDocument, common: EntityCommon, name: &
 /// application adds them when it rebuilds the surface); pasted surfaces
 /// are read by `add_surface`.
 pub(super) fn with_source_geometry(doc: &CadDocument, definitions: &[TinDefinition]) -> Result<Vec<TinDefinition>, DxfError> {
-    use crate::entities::EntityType;
     let shape = |h: u64, mid_ordinate: f64| -> Result<Vec<Vector3>, DxfError> {
         match doc.get_entity(Handle::new(h)) {
             Some(EntityType::Line(l)) => Ok(vec![l.start, l.end]),
@@ -722,8 +724,7 @@ pub fn add_tin_surface_with_crossing(doc: &mut CadDocument, props: &SurfacePrope
 /// Refused, with nothing changed: the surface is not a TIN surface; its
 /// definitions do not read (a surface without a definitions block, the
 /// application's shell, is not updated); its definitions head is one of
-/// the two alternate counts (a rewrite would re-lay the record); it keeps
-/// elevation analysis ranges; it holds 31 definitions already; a `lines`
+/// the two alternate counts (a rewrite would re-lay the record); it holds 31 definitions already; a `lines`
 /// entity is not a line, polyline, 3D polyline or feature line; another
 /// definition's sources no longer resolve; or the resulting surface
 /// cannot be built (fewer than three points, or a boundary that leaves
@@ -812,9 +813,11 @@ pub fn add_tin_surface_point_file(doc: &mut CadDocument, surface: Handle, path: 
 ///
 /// Refused under the conditions of [`add_tin_surface_boundary`], when
 /// `operation` is not one of those edits or has a coordinate that is not
-/// finite, and when a definition already there keeps its geometry outside
-/// the drawing (an import, a snapshot of stored triangles, a file ...):
-/// the rebuild would lose the triangles it stands for.
+/// finite, and when a definition after the surface's snapshot keeps its
+/// geometry outside the drawing (an import, a file ...): the rebuild would
+/// lose the triangles it stands for. A snapshot (a surface of given
+/// triangles, an import) is the start of the rebuild, as in the
+/// application: the edits after it apply to its stored triangles.
 pub fn add_tin_surface_edit(doc: &mut CadDocument, surface: Handle, operation: TinOperation) -> Result<(), DxfError> {
     let finite2 = |p: &Vector2| p.x.is_finite() && p.y.is_finite();
     let finite3 = |p: &Vector3| p.x.is_finite() && p.y.is_finite() && p.z.is_finite();
@@ -831,7 +834,10 @@ pub fn add_tin_surface_edit(doc: &mut CadDocument, surface: Handle, operation: T
     }
     let kept = match doc.get_entity(surface) {
         Some(EntityType::Extended(x)) => match &x.data {
-            ExtendedEntityData::Arch(a) => a.tin_definitions().map(|(defs, _)| defs.iter().all(|d| super::paste::rebuildable(&d.operation))),
+            ExtendedEntityData::Arch(a) => a.tin_definitions().map(|(defs, _)| {
+                let after = defs.iter().rposition(|d| matches!(d.operation, TinOperation::Kind40(_))).map_or(0, |k| k + 1);
+                defs[after..].iter().all(|d| super::paste::rebuildable(&d.operation))
+            }),
             _ => None,
         },
         _ => None,
@@ -849,7 +855,7 @@ pub fn add_tin_surface_edit(doc: &mut CadDocument, surface: Handle, operation: T
 /// the record in place, keeping its handle, common fields, name,
 /// description, style, identifier and the definitions before it.
 fn update_tin_surface(doc: &mut CadDocument, surface: Handle, operation: TinOperation, texts: Vec<String>, sources: Vec<u64>, build_points: &[Vector3]) -> Result<(), DxfError> {
-    let (common, style, name, description, auto_rebuild, form, ranges, mut definitions) = {
+    let (common, style, name, description, auto_rebuild, form, mut definitions, base) = {
         let Some(EntityType::Extended(entity)) = doc.get_entity(surface) else {
             return Err(invalid("surface not found"));
         };
@@ -859,7 +865,7 @@ fn update_tin_surface(doc: &mut CadDocument, surface: Handle, operation: TinOper
         if a.dxf_name != "AECC_TIN_SURFACE" {
             return Err(invalid("not a TIN surface"));
         }
-        let Some((form, ranges, auto_rebuild, definitions)) = a.tin_definitions_of() else {
+        let Some((form, _, auto_rebuild, definitions)) = a.tin_definitions_of() else {
             return Err(invalid("the surface's definitions do not read; a surface without a definitions block is not updated"));
         };
         let refs = a.typed_handles();
@@ -870,14 +876,22 @@ fn update_tin_surface(doc: &mut CadDocument, surface: Handle, operation: TinOper
         let (Some(name), Some(description)) = (strings.get(strings.len().wrapping_sub(3)), strings.get(strings.len().wrapping_sub(2))) else {
             return Err(invalid("the surface's name does not read"));
         };
-        (entity.common.clone(), style, name.clone(), description.clone(), auto_rebuild, form, ranges, definitions)
+        // The stored snapshot starts the rebuild when the definitions
+        // before it bring nothing this crate can rebuild (given triangles,
+        // an import).
+        let base = match definitions.iter().rposition(|d| matches!(d.operation, TinOperation::Kind40(_))) {
+            Some(k) if k == 0 || !definitions[..k].iter().all(|d| super::paste::rebuildable(&d.operation)) => {
+                let stored = a.tin_snapshot().ok_or_else(|| invalid("the surface's snapshot does not read"))?;
+                Some((k, stored))
+            }
+            _ => None,
+        };
+        (entity.common.clone(), style, name.clone(), description.clone(), auto_rebuild, form, definitions, base)
     };
     if form != super::super::tin::DefinitionsForm::Counted {
         return Err(invalid("only a surface whose definitions head is in the counted form is updated; the alternate counts would re-lay the record"));
     }
-    if ranges > 0 {
-        return Err(invalid("the surface keeps elevation analysis ranges; they are not rewritten by an edit"));
-    }
+    let ranges = super::elevation_ranges::kept_ranges(doc, surface);
     definitions.push(TinDefinition { operation, id: [0; 16], texts, sources });
     // A point file's points build but stay out of the recorded operation.
     let built = if build_points.is_empty() {
@@ -891,17 +905,38 @@ fn update_tin_surface(doc: &mut CadDocument, surface: Handle, operation: TinOper
         }
         with_points
     };
-    let (tin, hidden, snapshot) = rebuild(doc, &built, TinCrossingElevation::UseNone)?;
-    write_surface(doc, common, &name, &description, &definitions, auto_rebuild, &tin, &hidden, snapshot.as_ref().map(|(t, h)| (t, h.as_slice())), style, true).map(|_| ())
+    let (tin, hidden, snapshot) = match base {
+        Some((k, stored)) => {
+            let (tin, hidden) = rebuild_on_snapshot(doc, &stored, &built[k + 1..])?;
+            (tin, hidden, Some(stored_triangulation(&stored)?))
+        }
+        None => rebuild(doc, &built, TinCrossingElevation::UseNone)?,
+    };
+    write_surface(doc, common, &name, &description, &definitions, auto_rebuild, &tin, &hidden, snapshot.as_ref().map(|(t, h)| (t, h.as_slice())), style, true)?;
+    if !ranges.is_empty() {
+        super::elevation_ranges::put_ranges(doc, surface, &ranges)?;
+    }
+    Ok(())
 }
 
-/// Adds a static TIN surface that keeps a copy of `source`'s
-/// triangulation: one snapshot definition (kind 40, value 0) whose
-/// snapshot and the surface's own triangulation are both the copy, as the
-/// application writes a surface extracted from a corridor surface. The
-/// copy keeps every vertex and every triangle not deleted, the hidden ones
-/// hidden; `source` needs its four bounding corners and a triangle.
-pub fn add_tin_surface_copy(doc: &mut CadDocument, props: &SurfaceProperties, source: &crate::classes::civil::TinSurface) -> Result<Handle, DxfError> {
+/// The triangulation `definitions` build on a stored snapshot: its drawn
+/// triangles are the start (pasted in, so their edges stay), the
+/// definitions apply on top.
+fn rebuild_on_snapshot(doc: &CadDocument, snapshot: &crate::classes::civil::TinSurface, definitions: &[TinDefinition]) -> Result<(Triangulation, Vec<bool>), DxfError> {
+    let drawn: Vec<[Vector3; 3]> = snapshot.visible_triangles().filter(|[a, b, c]| super::merge::proper((a.x, a.y), (b.x, b.y), (c.x, c.y))).collect();
+    if drawn.is_empty() {
+        return Err(invalid("the surface's snapshot has no triangles"));
+    }
+    let start = TinDefinition { operation: TinOperation::PasteSurface, id: [0; 16], texts: Vec::new(), sources: Vec::new() };
+    let resolved: Vec<TinDefinition> = std::iter::once(start).chain(with_source_geometry(doc, definitions)?).collect();
+    let mut pasted = vec![vec![drawn]];
+    pasted.extend(super::paste::pasted_surfaces(doc, definitions)?);
+    engine()?.build(&resolved, TinCrossingElevation::UseNone, &pasted, super::merge::metres_per_unit(doc)).ok_or_else(|| invalid("the edit leaves the surface with fewer than three points"))
+}
+
+/// A stored triangulation in the form the writer takes: the four bounding
+/// corners first, the deleted triangles left out, the hidden ones flagged.
+fn stored_triangulation(source: &crate::classes::civil::TinSurface) -> Result<(Triangulation, Vec<bool>), DxfError> {
     // The corners first, as the writer stores them.
     let corners: Vec<usize> = source.corners.iter().map(|c| *c as usize).collect();
     if corners.iter().any(|c| *c >= source.vertices.len()) {
@@ -922,6 +957,17 @@ pub fn add_tin_surface_copy(doc: &mut CadDocument, props: &SurfaceProperties, so
         tin.triangles.push(t.vertices.map(|v| at[v as usize]));
         hidden.push(!t.is_visible());
     }
+    Ok((tin, hidden))
+}
+
+/// Adds a static TIN surface that keeps a copy of `source`'s
+/// triangulation: one snapshot definition (kind 40, value 0) whose
+/// snapshot and the surface's own triangulation are both the copy, as the
+/// application writes a surface extracted from a corridor surface. The
+/// copy keeps every vertex and every triangle not deleted, the hidden ones
+/// hidden; `source` needs its four bounding corners and a triangle.
+pub fn add_tin_surface_copy(doc: &mut CadDocument, props: &SurfaceProperties, source: &crate::classes::civil::TinSurface) -> Result<Handle, DxfError> {
+    let (tin, hidden) = stored_triangulation(source)?;
     if tin.triangles.is_empty() {
         return Err(invalid("the source surface has no triangles"));
     }
@@ -1146,6 +1192,66 @@ pub(super) fn triangulation_within(vertices: &[Vector3], triangles: &[[usize; 3]
     Ok((Triangulation { vertices: corners_and_points, triangles: all }, flags))
 }
 
+/// Removes a TIN surface the way the application's own deletion does —
+/// the entdel capture's d5 pair (`ENTDEL_d5_1.dwg` → `ENTDEL_d5_2.dwg`,
+/// the surface `EG`, handle `BB7`): the surface's record goes, and the
+/// model-space census is the before-file's minus exactly one line (the
+/// capture's census: `AeccDbSurfaceTin` 2→1, NO other class moves; the
+/// sibling surface `10C1` carries byte for bit). The records that named
+/// the surface back in the application's after-file are *objects* — the
+/// grading group `C85` drops its naming reference (118 → 115 bytes, its
+/// handle stream 24 bits shorter) and the grading criteria `C8C` keeps
+/// its first slot as a null (`BB7/04` → `0/04`, 136 → 134 bytes) — and
+/// the crate's object writer has no reference-edit re-encode yet, so
+/// they are left as the before-file carries them (the proof test pins
+/// that difference; completing it is an `src/io/` change, outside this
+/// lane's file set). An *entity* that names the surface back is written
+/// again with the reference dropped from its stream, its record
+/// qualified by a bit-for-bit re-encode first, all-or-nothing: nothing
+/// is removed until every record qualifies.
+///
+/// Refused, by name: a `surface` that is not a civil record; a record
+/// of another class; a naming entity's record that is not one this
+/// crate re-encodes bit for bit.
+pub fn remove_tin_surface(doc: &mut CadDocument, surface: Handle) -> Result<(), DxfError> {
+    let version = doc.version;
+    let erased = surface.value();
+    super::profile_view::qualify_civil_removal(doc, surface, "AECC_TIN_SURFACE", "TIN surface")?;
+    // The naming entities, collected first (the scan's borrow ends
+    // before anything is written), every record qualified before
+    // anything is removed or written.
+    let mut repairs: Vec<(Handle, EntityCommon, ArchEntityData)> = Vec::new();
+    for e in doc.entities() {
+        let EntityType::Extended(x) = e else { continue };
+        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        if x.common.handle.value() == erased || !a.typed_handles().iter().any(|(h, _)| *h == erased) {
+            continue;
+        }
+        let mut writer = DwgObjectWriter::new(doc)?;
+        let (raw0, _) = writer.encode_architecture_entity_with_references(&x.common, a, |_| {})?;
+        if !same_record_bits(&raw0, a.raw_dwg_data.as_deref().unwrap_or(&Vec::new())) {
+            return Err(invalid("a record that names the TIN surface back does not re-encode bit for bit"));
+        }
+        repairs.push((x.common.handle, x.common.clone(), a.clone()));
+    }
+    if doc.remove_entity(surface).is_none() {
+        return Err(invalid("the TIN surface was not found"));
+    }
+    for (handle, common, mut data) in repairs {
+        let mut writer = DwgObjectWriter::new(doc)?;
+        let (raw, bits) = writer.encode_architecture_entity_with_references(&common, &data, |refs| {
+            refs.retain(|r| r.handle.value() != erased);
+        })?;
+        let Some(EntityType::Extended(x)) = doc.get_entity_mut(handle) else { continue };
+        let ExtendedEntityData::Arch(a) = &mut x.data else { continue };
+        data.raw_dwg_data = Some(raw);
+        data.dwg_handle_bits = bits;
+        data.dwg_source_version = Some(version);
+        *a = data;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
@@ -1165,7 +1271,6 @@ pub(super) mod tests {
     /// 0x04 clear with the source linked.
     #[test]
     fn the_edit_operations_write_the_captured_form() {
-        use crate::classes::civil::bits::Bits;
         let zero_guid = "0".repeat(128);
         let lines = |objects: u32| TinLines { objects, polylines: Vec::new(), mid_ordinate: 1.0, maximum_distance: 0.0, weeding_distance: 0.0, weeding_angle: 0.0 };
         let cases: [(&str, TinOperation, String); 3] = [
@@ -1310,7 +1415,7 @@ pub(super) mod tests {
             "4000c200e8004000c200d800d8017500cc9c909444100c141489643f",
         ]
         .concat();
-        let mut a = crate::classes::arch::ArchEntityData::from_parts("AECC_TIN_SURFACE", "AeccDbSurfaceTin", None);
+        let mut a = ArchEntityData::from_parts("AECC_TIN_SURFACE", "AeccDbSurfaceTin", None);
         a.raw_dwg_data = Some((0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect());
         a.dwg_type_code = 730;
         a.dwg_handle_bits = 94;
@@ -1437,8 +1542,8 @@ pub(super) mod tests {
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
         std::fs::remove_file(&path).unwrap();
-        let Some(crate::entities::EntityType::Extended(x)) = back.get_entity(h) else { panic!() };
-        let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+        let Some(EntityType::Extended(x)) = back.get_entity(h) else { panic!() };
+        let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
         let tin = a.tin_surface().unwrap();
         assert_eq!(tin.vertices.len(), 7);
         let drawn: Vec<_> = tin.visible_triangles().collect();
@@ -1455,8 +1560,8 @@ pub(super) mod tests {
         let h = add_tin_surface_with_properties(&mut doc, &props, &defs, false).unwrap();
         let empty = add_tin_surface_with_properties(&mut doc, &SurfaceProperties { name: "E".into(), description: "Description".into(), ..props.clone() }, &[], false).unwrap();
         let read = |doc: &CadDocument, h: Handle| {
-            let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(h) else { panic!() };
-            let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+            let Some(EntityType::Extended(x)) = doc.get_entity(h) else { panic!() };
+            let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
             a.clone()
         };
         let source = read(&doc, h).tin_surface().unwrap();
@@ -1529,8 +1634,8 @@ pub(super) mod tests {
         DwgWriter::write_to_file(&path, &doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
         std::fs::remove_file(&path).unwrap();
-        let Some(crate::entities::EntityType::Extended(x)) = back.get_entity(h) else { panic!() };
-        let crate::entities::ExtendedEntityData::Arch(r) = &x.data else { panic!() };
+        let Some(EntityType::Extended(x)) = back.get_entity(h) else { panic!() };
+        let ExtendedEntityData::Arch(r) = &x.data else { panic!() };
         let (read, auto) = r.tin_definitions().unwrap();
         assert!(auto);
         assert_eq!(read.iter().map(|d| (&d.operation, &d.texts)).collect::<Vec<_>>(), defs.iter().map(|d| (&d.operation, &d.texts)).collect::<Vec<_>>());
@@ -1548,11 +1653,29 @@ pub(super) mod tests {
         let defs = [def(TinOperation::AddPoints(grid)), def(TinOperation::Kind40(0)), def(TinOperation::Raise(2.0))];
         add_tin_surface_with(&mut doc, "T", &[defs[0].clone(), defs[1].clone(), defs[1].clone()], false, None).unwrap_err();
         let h = add_tin_surface_with(&mut doc, "S", &defs, false, None).unwrap();
-        let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(h) else { panic!() };
-        let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+        let Some(EntityType::Extended(x)) = doc.get_entity(h) else { panic!() };
+        let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
         let (now, kept) = (a.tin_surface().unwrap(), a.tin_snapshot().unwrap());
         assert_eq!((now.vertices.len(), kept.vertices.len(), now.vertices[4].position.z, kept.vertices[4].position.z), (13, 13, 7.0, 5.0));
         assert_eq!(a.tin_definitions().unwrap().0.len(), 3);
+    }
+
+    /// An edit on a surface of given triangles (an import) starts from its
+    /// snapshot: the stored triangles plus the edit, the snapshot kept as
+    /// it was, the edit recorded after it (#5340 in OpenCADStudio).
+    #[test]
+    fn an_edit_on_given_triangles_builds_on_the_snapshot() {
+        let mut doc = drawing();
+        let v = [Vector3::new(0.0, 0.0, 1.0), Vector3::new(10.0, 0.0, 2.0), Vector3::new(10.0, 10.0, 3.0), Vector3::new(0.0, 10.0, 4.0)];
+        let h = add_tin_surface_from_triangles(&mut doc, "Imported", &v, &[[0, 1, 2], [0, 2, 3]], &[false; 2], None).unwrap();
+        add_tin_surface_edit(&mut doc, h, TinOperation::AddVertex(Vector3::new(5.0, 4.0, 9.0))).unwrap();
+        let Some(EntityType::Extended(x)) = doc.get_entity(h) else { panic!() };
+        let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+        let (now, kept) = (a.tin_surface().unwrap(), a.tin_snapshot().unwrap());
+        assert_eq!((now.vertices.len(), kept.vertices.len(), kept.visible_triangles().count()), (9, 8, 2));
+        assert!(now.vertices.iter().any(|p| p.position == Vector3::new(5.0, 4.0, 9.0)));
+        let ops: Vec<TinOperation> = a.tin_definitions().unwrap().0.into_iter().map(|d| d.operation).collect();
+        assert_eq!(ops, [TinOperation::Kind40(0), TinOperation::AddVertex(Vector3::new(5.0, 4.0, 9.0))]);
     }
 
     /// An imported surface's hidden regions ride in with the rebuild: a
@@ -1565,8 +1688,8 @@ pub(super) mod tests {
         let pts: Vec<Vector3> = [(0.0, 0.0, 0.0), (10.0, 0.0, 1.0), (0.0, 10.0, 2.0), (10.0, 10.0, 3.0), (20.0, 0.0, 1.5), (20.0, 10.0, 2.5), (5.0, 5.0, 4.0), (15.0, 5.0, 3.5), (0.0, 20.0, 2.0), (20.0, 20.0, 5.0)].iter().map(|p| Vector3::new(p.0, p.1, p.2)).collect();
         let built = |doc: &mut CadDocument| {
             let h = add_tin_surface(doc, "S", &pts, None).unwrap();
-            let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(h) else { panic!() };
-            let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+            let Some(EntityType::Extended(x)) = doc.get_entity(h) else { panic!() };
+            let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
             a.tin_surface().unwrap()
         };
         let t = built(&mut doc);
@@ -1575,8 +1698,8 @@ pub(super) mod tests {
         moved.reverse();
         let mut doc = drawing();
         let t = add_tin_surface_hidden(&mut doc, "S", &pts, &[moved], None).unwrap();
-        let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(t) else { panic!() };
-        let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+        let Some(EntityType::Extended(x)) = doc.get_entity(t) else { panic!() };
+        let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
         let tin = a.tin_surface().unwrap();
         let (corner, interior) = tin.triangles.iter().filter(|tr| tr.flags & 1 != 0).partition::<Vec<_>, _>(|tr| tr.vertices.iter().any(|v| *v < 4));
         assert_eq!(interior.len(), 1);
@@ -1586,8 +1709,8 @@ pub(super) mod tests {
         // A triple at plan positions no triangle holds is dropped.
         let mut doc = drawing();
         let t = add_tin_surface_hidden(&mut doc, "S", &pts, &[moved, [Vector3::new(-1.0, -1.0, 0.0), Vector3::new(-2.0, -1.0, 0.0), Vector3::new(-1.0, -2.0, 0.0)]], None).unwrap();
-        let Some(crate::entities::EntityType::Extended(x)) = doc.get_entity(t) else { panic!() };
-        let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+        let Some(EntityType::Extended(x)) = doc.get_entity(t) else { panic!() };
+        let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
         let tin = a.tin_surface().unwrap();
         assert_eq!(tin.triangles.iter().filter(|tr| tr.flags & 1 != 0 && tr.vertices.iter().all(|v| *v >= 4)).count(), 1);
     }
@@ -1598,7 +1721,7 @@ pub(super) mod tests {
     #[test]
     fn an_empty_surface_round_trips_as_a_shell() {
         let mut doc = drawing();
-        let h = crate::classes::civil::add_empty_tin_surface(&mut doc, "EG", None).unwrap();
+        let h = add_empty_tin_surface(&mut doc, "EG", None).unwrap();
         let snapshot_only = [TinDefinition { operation: TinOperation::Kind40(0), id: [0; 16], texts: Vec::new(), sources: Vec::new() }];
         let hs = add_tin_surface_with(&mut doc, "SNAP", &snapshot_only, false, None).unwrap();
         let path = std::env::temp_dir().join(format!("civil-tin-empty-{}.dwg", std::process::id()));
@@ -1606,8 +1729,8 @@ pub(super) mod tests {
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
         std::fs::remove_file(&path).unwrap();
         for (handle, snapshot) in [(h, false), (hs, true)] {
-            let Some(crate::entities::EntityType::Extended(x)) = back.get_entity(handle) else { panic!() };
-            let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+            let Some(EntityType::Extended(x)) = back.get_entity(handle) else { panic!() };
+            let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
             let shell = a.tin_surface().unwrap();
             assert_eq!(shell.vertices.len(), 4);
             assert!(shell.triangles.is_empty());
@@ -1629,8 +1752,8 @@ pub(super) mod tests {
         DwgWriter::write_to_file(&path, doc).unwrap();
         let back = DwgReader::from_file(&path).unwrap().read().unwrap();
         std::fs::remove_file(&path).unwrap();
-        let Some(crate::entities::EntityType::Extended(x)) = back.get_entity(h) else { panic!() };
-        let crate::entities::ExtendedEntityData::Arch(a) = &x.data else { panic!() };
+        let Some(EntityType::Extended(x)) = back.get_entity(h) else { panic!() };
+        let ExtendedEntityData::Arch(a) = &x.data else { panic!() };
         (a.tin_surface().unwrap(), a.tin_snapshot())
     }
 

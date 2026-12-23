@@ -136,7 +136,7 @@ fn record_at(data: &[u8], pos: usize, end: usize) -> Option<Record> {
     if id < 1 || !small(id) || !small(previous) || !small(next) {
         return None;
     }
-    let point = |bits: &mut Bits| {
+    let point = |bits: &mut Bits<'_>| {
         let p = Vector2::new(bits.raw_double()?, bits.raw_double()?);
         (p.x.is_finite() && p.y.is_finite() && p.x.abs() < 1e9 && p.y.abs() < 1e9).then_some(p)
     };
@@ -144,7 +144,7 @@ fn record_at(data: &[u8], pos: usize, end: usize) -> Option<Record> {
     // A curve's parameters open with a `BL` that is 0 in older records and
     // 1 in current ones (WR02); 0 has the same bits as the `BD 0` it was
     // read as.
-    let zero = |bits: &mut Bits| {
+    let zero = |bits: &mut Bits<'_>| {
         let v = bits.bit_long()?;
         matches!(v, 0 | 1).then_some(v)
     };
@@ -818,7 +818,7 @@ pub(super) fn after_entities(data: &[u8], start: usize, end: usize) -> Option<([
     bits.pos += OFFSET_PRE;
     bits.bit_double()?;
     bits.pos += OFFSET_MID;
-    let count = |bits: &mut Bits| usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining() / 2);
+    let count = |bits: &mut Bits<'_>| usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining() / 2);
     let regions = count(&mut bits)?;
     let mut length = None;
     for _ in 0..regions {
@@ -1443,7 +1443,7 @@ impl ProfileViewFrame {
 /// 2013 class records): `BL 0`, 128 bits. The two bits before the version
 /// are `01` in most records, so the pair reads like `BL version`; TIN
 /// surfaces of some tutorial drawings hold `00` there.
-pub(super) fn graph_head(bits: &mut Bits) -> Option<i32> {
+pub(super) fn graph_head(bits: &mut Bits<'_>) -> Option<i32> {
     (bits.bit_long()? == 80).then_some(())?;
     bits.pos += 2;
     bits.bit_long()?;
@@ -1473,7 +1473,7 @@ pub(super) fn graph_head(bits: &mut Bits) -> Option<i32> {
 fn view_frame_fields(data: &[u8], start: usize, end: usize) -> Option<(ProfileViewFrame, usize, usize)> {
     let mut bits = Bits::new(data, start, end);
     graph_head(&mut bits)?;
-    let point = |bits: &mut Bits| -> Option<Vector2> {
+    let point = |bits: &mut Bits<'_>| -> Option<Vector2> {
         let p = Vector2::new(bits.bit_double()?, bits.bit_double()?);
         (p.x.is_finite() && p.y.is_finite() && bits.bit_double()? == 0.0).then_some(p)
     };
@@ -1592,7 +1592,7 @@ pub struct ProfileViewBandRow {
 pub(super) fn view_band_rows(data: &[u8], start: usize, end: usize, refs: &[(u64, u8)]) -> Option<Vec<ProfileViewBandRow>> {
     let mut b = Bits::new(data, start, end);
     graph_head(&mut b)?;
-    let origin = |b: &mut Bits| -> Option<Vector2> {
+    let origin = |b: &mut Bits<'_>| -> Option<Vector2> {
         let p = Vector2::new(b.bit_double()?, b.bit_double()?);
         (p.x.is_finite() && p.y.is_finite() && b.bit_double()? == 0.0).then_some(p)
     };
@@ -1655,6 +1655,7 @@ pub(super) fn view_band_rows(data: &[u8], start: usize, end: usize, refs: &[(u64
 /// One band row's span in the record, its raw members, and the offsets
 /// the rows update needs ([`view_band_rows`](super::profile::view_band_rows)
 /// reads the same grammar).
+#[cfg_attr(not(test), expect(dead_code, reason = "read by `set_profile_view_band_rows`, which is not exported yet"))]
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct BandRowSpan {
     /// The row's bits, from its gap to its minor interval inclusive.
@@ -1680,10 +1681,11 @@ pub(super) struct BandRowSpan {
 /// The spans of a view record's band rows, in the record's stored order;
 /// `None` outside the grammar [`view_band_rows`](super::profile::view_band_rows)
 /// reads.
+#[cfg_attr(not(test), expect(dead_code, reason = "read by `set_profile_view_band_rows`, which is not exported yet"))]
 pub(super) fn view_band_row_spans(data: &[u8], start: usize, end: usize) -> Option<Vec<BandRowSpan>> {
     let mut b = Bits::new(data, start, end);
     graph_head(&mut b)?;
-    let origin = |b: &mut Bits| -> Option<Vector2> {
+    let origin = |b: &mut Bits<'_>| -> Option<Vector2> {
         let p = Vector2::new(b.bit_double()?, b.bit_double()?);
         (p.x.is_finite() && p.y.is_finite() && b.bit_double()? == 0.0).then_some(p)
     };
@@ -1807,6 +1809,795 @@ pub(super) fn curve_minimum_k(data: &[u8], start: usize, end: usize) -> Vec<Curv
             })
         })
         .collect()
+}
+
+/// The `AECC_PROFILE_VIEW` class body (`AeccDbGraphProfile`), read as a
+/// typed walk from the class body's first bit: the decode-model ruling of
+/// PR #1646. The walk arrives at the graph-list count by position; it is
+/// never scanned for.
+///
+/// The walk is pinned. Its fields are `bit_short`s whose length and value
+/// are fixed by the four captured delete records (the view at handle
+/// `476F` in `ENTDEL_d9pipe_1/2` and `ENTDEL_d9structure_1/2`): the
+/// records' selector bits are identical in all four, and every row's
+/// value but the graph-list count is constant. Fields whose meaning is
+/// not studied keep their measured shape and value; nothing is invented.
+/// The head is [`graph_head`]'s shape with one difference: these records
+/// close the head's second value in a 16-bit word (`bit_short`), where
+/// [`graph_head`] reads a 32-bit `bit_long` and fails. The run between
+/// the two row tables closes no field walk (every field form the crate
+/// reads dead-ends there), so it is skipped by length, the way
+/// `alignment::read_keys` skips its 65-bit run.
+
+/// One pinned row of the view body walk: a `bit_short` and the length
+/// and value it must take.
+type ViewBodyRow = (u8, i16);
+
+/// The view body's fields from the body start to the unnamed run: 344 pinned `bit_short`s.
+const VIEW_BODY_PREFIX: [ViewBodyRow; 344] = [
+    (2, 0),
+    (18, 24324),
+    (18, 16648),
+    (10, 66),
+    (18, -20991),
+    (2, 0),
+    (18, 12548),
+    (18, 4),
+    (18, 0),
+    (18, 0),
+    (18, 4098),
+    (18, 1028),
+    (18, 1024),
+    (18, -17915),
+    (18, 12548),
+    (18, 4),
+    (18, 0),
+    (18, 0),
+    (18, 4105),
+    (18, -15353),
+    (18, 5632),
+    (2, 0),
+    (18, 22280),
+    (10, 130),
+    (10, 171),
+    (2, 0),
+    (18, -32724),
+    (18, 31552),
+    (2, 0),
+    (2, 0),
+    (18, 11524),
+    (18, 518),
+    (18, 442),
+    (18, 1036),
+    (18, -6126),
+    (18, -15344),
+    (18, 16),
+    (18, 0),
+    (18, 0),
+    (18, 16404),
+    (18, -17910),
+    (18, 25860),
+    (18, 2308),
+    (2, 0),
+    (2, 256),
+    (2, 0),
+    (2, 0),
+    (18, 16644),
+    (18, 3096),
+    (18, 1800),
+    (2, 256),
+    (10, 2),
+    (2, 0),
+    (18, 16),
+    (2, 256),
+    (10, 0),
+    (2, 0),
+    (18, 16),
+    (2, 256),
+    (2, 0),
+    (18, 1026),
+    (18, -5887),
+    (10, 110),
+    (10, 23),
+    (2, 256),
+    (18, 25984),
+    (10, 146),
+    (18, 24832),
+    (2, 256),
+    (2, 0),
+    (18, -25000),
+    (2, 256),
+    (18, -2397),
+    (10, 160),
+    (10, 53),
+    (18, -24108),
+    (10, 230),
+    (18, 4162),
+    (2, 0),
+    (18, 4098),
+    (2, 0),
+    (18, 321),
+    (2, 0),
+    (18, 257),
+    (18, 0),
+    (18, 0),
+    (18, 0),
+    (18, 5632),
+    (10, 64),
+    (2, 0),
+    (2, 0),
+    (18, 0),
+    (18, 0),
+    (18, 0),
+    (18, 0),
+    (18, 0),
+    (18, 0),
+    (18, 0),
+    (18, 0),
+    (18, 0),
+    (18, 0),
+    (18, 0),
+    (18, 0),
+    (18, 0),
+    (18, 0),
+    (18, 16394),
+    (10, 0),
+    (18, 0),
+    (18, 0),
+    (18, -27643),
+    (18, 0),
+    (18, 0),
+    (18, 0),
+    (18, 741),
+    (10, 233),
+    (10, 110),
+    (10, 23),
+    (2, 256),
+    (18, 25984),
+    (10, 146),
+    (18, 24832),
+    (2, 256),
+    (2, 0),
+    (18, -25000),
+    (2, 256),
+    (18, -2397),
+    (10, 160),
+    (10, 32),
+    (10, 4),
+    (18, 18),
+    (10, 0),
+    (18, 0),
+    (18, 0),
+    (18, 2816),
+    (18, 224),
+    (18, 0),
+    (18, 0),
+    (10, 68),
+    (10, 200),
+    (18, 64),
+    (18, 0),
+    (18, 0),
+    (18, -32589),
+    (18, 0),
+    (18, 0),
+    (18, 4357),
+    (2, 256),
+    (18, 129),
+    (18, 0),
+    (18, 0),
+    (2, 0),
+    (18, -6127),
+    (18, 0),
+    (18, 0),
+    (18, -32512),
+    (18, 1146),
+    (18, 0),
+    (18, 0),
+    (18, 2816),
+    (18, 224),
+    (18, 0),
+    (18, 0),
+    (10, 68),
+    (10, 200),
+    (18, 64),
+    (18, 0),
+    (18, 0),
+    (18, -32589),
+    (18, 0),
+    (18, 0),
+    (18, 4357),
+    (2, 256),
+    (18, 129),
+    (18, 0),
+    (18, 0),
+    (2, 0),
+    (18, -6127),
+    (18, 0),
+    (18, 0),
+    (18, -32512),
+    (18, 1146),
+    (18, 1056),
+    (18, 512),
+    (10, 177),
+    (2, 256),
+    (2, 0),
+    (18, -18944),
+    (18, -20479),
+    (18, -8186),
+    (18, -32744),
+    (18, 114),
+    (10, 160),
+    (18, 7),
+    (18, 28),
+    (18, 102),
+    (10, 64),
+    (18, 16390),
+    (18, 26),
+    (18, 104),
+    (10, 200),
+    (18, 8197),
+    (18, -32722),
+    (18, 124),
+    (10, 0),
+    (18, 10),
+    (18, 41),
+    (18, 158),
+    (2, 0),
+    (18, 2496),
+    (18, 9856),
+    (18, -30208),
+    (18, 0),
+    (18, 16),
+    (18, 0),
+    (18, 1536),
+    (18, -24512),
+    (18, 0),
+    (18, 0),
+    (18, 516),
+    (18, 5160),
+    (18, -21846),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 256),
+    (18, -855),
+    (18, -21846),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 256),
+    (18, -599),
+    (18, 8324),
+    (18, 16800),
+    (18, -32764),
+    (18, 7744),
+    (2, 0),
+    (10, 91),
+    (2, 0),
+    (10, 23),
+    (2, 256),
+    (18, 25984),
+    (10, 146),
+    (18, 24832),
+    (2, 256),
+    (2, 0),
+    (18, -25000),
+    (2, 256),
+    (18, -2397),
+    (10, 160),
+    (10, 84),
+    (2, 0),
+    (18, 0),
+    (18, 0),
+    (18, 1024),
+    (2, 0),
+    (18, 16513),
+    (2, 0),
+    (18, 1),
+    (18, -25856),
+    (18, 120),
+    (2, 0),
+    (2, 256),
+    (10, 128),
+    (18, 108),
+    (10, 184),
+    (18, 8198),
+    (18, -32740),
+    (18, 104),
+    (10, 192),
+    (18, 7),
+    (18, -32743),
+    (18, 80),
+    (10, 144),
+    (18, -32762),
+    (18, 26),
+    (18, 114),
+    (10, 72),
+    (18, -24565),
+    (18, 31),
+    (18, 64),
+    (2, 0),
+    (2, 0),
+    (18, 10496),
+    (18, -25088),
+    (18, 12290),
+    (18, 8201),
+    (18, 38),
+    (18, 138),
+    (18, 1024),
+    (18, 0),
+    (18, 0),
+    (18, 4102),
+    (18, 160),
+    (18, 0),
+    (18, 256),
+    (18, 2562),
+    (18, 10772),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 256),
+    (18, -855),
+];
+
+/// The view body's fields from the unnamed run to the tail: 304 pinned `bit_short`s.
+const VIEW_BODY_SUFFIX: [ViewBodyRow; 304] = [
+    (2, 0),
+    (2, 0),
+    (18, 18453),
+    (18, -23928),
+    (18, 3488),
+    (2, 0),
+    (18, -13824),
+    (18, -20477),
+    (18, 8204),
+    (18, 58),
+    (18, 210),
+    (2, 256),
+    (10, 224),
+    (18, 55),
+    (18, 256),
+    (18, 0),
+    (18, 0),
+    (18, -31743),
+    (2, 0),
+    (18, 160),
+    (18, 0),
+    (18, 256),
+    (18, -30207),
+    (18, -22000),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 256),
+    (10, 169),
+    (2, 256),
+    (2, 256),
+    (2, 256),
+    (10, 19),
+    (18, -13108),
+    (2, 256),
+    (18, -13108),
+    (2, 256),
+    (18, -24636),
+    (2, 256),
+    (18, 27685),
+    (18, -25820),
+    (2, 256),
+    (2, 256),
+    (10, 144),
+    (2, 256),
+    (2, 256),
+    (2, 256),
+    (18, -24161),
+    (18, 4129),
+    (18, 0),
+    (18, 0),
+    (18, 8256),
+    (2, 0),
+    (2, 0),
+    (18, 16),
+    (18, 0),
+    (18, 1536),
+    (18, -24504),
+    (10, 64),
+    (18, 0),
+    (18, 0),
+    (18, 8801),
+    (2, 0),
+    (18, 21013),
+    (18, 8226),
+    (2, 0),
+    (2, 0),
+    (10, 128),
+    (18, 232),
+    (2, 256),
+    (18, 3616),
+    (2, 0),
+    (18, -11776),
+    (18, 30723),
+    (18, -16371),
+    (18, 0),
+    (10, 0),
+    (18, 0),
+    (18, 0),
+    (10, 132),
+    (18, 40),
+    (18, 0),
+    (18, 0),
+    (10, 0),
+    (2, 0),
+    (18, 5160),
+    (18, -21846),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 256),
+    (10, 169),
+    (2, 256),
+    (2, 256),
+    (2, 256),
+    (18, -21974),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 256),
+    (18, -599),
+    (18, 8836),
+    (18, 21845),
+    (10, 85),
+    (18, 129),
+    (18, 21761),
+    (10, 85),
+    (18, -23422),
+    (18, 84),
+    (18, 0),
+    (18, 256),
+    (2, 0),
+    (18, -24504),
+    (10, 64),
+    (18, 0),
+    (18, 0),
+    (18, 8801),
+    (2, 0),
+    (18, 21013),
+    (18, 8226),
+    (2, 0),
+    (2, 0),
+    (10, 128),
+    (18, 232),
+    (2, 256),
+    (18, 3616),
+    (2, 0),
+    (18, -11776),
+    (18, 30723),
+    (18, -16371),
+    (18, 0),
+    (10, 0),
+    (18, 0),
+    (18, 0),
+    (10, 132),
+    (18, 5416),
+    (18, -21974),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 256),
+    (10, 173),
+    (2, 256),
+    (2, 256),
+    (2, 256),
+    (18, -13236),
+    (2, 256),
+    (18, -13108),
+    (2, 256),
+    (18, -15156),
+    (2, 0),
+    (10, 253),
+    (18, 129),
+    (18, 0),
+    (18, 0),
+    (18, -12798),
+    (18, 0),
+    (18, 0),
+    (18, 5120),
+    (10, 28),
+    (2, 0),
+    (18, 16),
+    (18, 0),
+    (18, 0),
+    (18, -8148),
+    (18, 0),
+    (18, 0),
+    (18, 17409),
+    (10, 200),
+    (18, 64),
+    (18, 0),
+    (18, 8192),
+    (10, 30),
+    (2, 0),
+    (18, 0),
+    (18, 0),
+    (18, 8192),
+    (10, 30),
+    (2, 0),
+    (18, 18705),
+    (10, 1),
+    (18, 0),
+    (18, 0),
+    (18, 1280),
+    (2, 0),
+    (10, 192),
+    (18, -29992),
+    (2, 0),
+    (2, 256),
+    (18, 24056),
+    (10, 155),
+    (2, 0),
+    (18, 228),
+    (18, 0),
+    (18, 0),
+    (18, 16768),
+    (10, 2),
+    (18, -11158),
+    (2, 0),
+    (2, 0),
+    (2, 256),
+    (2, 0),
+    (18, -21846),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 256),
+    (10, 41),
+    (2, 256),
+    (2, 256),
+    (2, 0),
+    (10, 171),
+    (10, 74),
+    (2, 256),
+    (2, 0),
+    (18, -21846),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 256),
+    (10, 41),
+    (2, 256),
+    (2, 256),
+    (2, 0),
+    (10, 171),
+    (10, 74),
+    (2, 256),
+    (2, 0),
+    (18, -21846),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 256),
+    (10, 41),
+    (2, 256),
+    (2, 256),
+    (2, 0),
+    (10, 171),
+    (10, 74),
+    (2, 256),
+    (2, 0),
+    (18, -21846),
+    (2, 0),
+    (2, 0),
+    (2, 0),
+    (2, 256),
+    (10, 41),
+    (2, 256),
+    (2, 256),
+    (2, 256),
+];
+
+/// The unnamed run between the row tables, skipped by length.
+const VIEW_BODY_SPAN_BITS: usize = 1420;
+
+/// The 13 fixed `bit_short`s between the graph-list count and the
+/// closing word; the same values in all four captured records.
+const VIEW_TAIL_RUN: [i16; 13] = [0, 0, 0, 0, 1, 0, 2, 0, 3, 0, 4, 0, 0];
+
+/// The typed model of one `AECC_PROFILE_VIEW` class body; see
+/// [`ArchEntityData::profile_view_body`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProfileViewBody {
+    /// The class body's first bit (the head's first `bit_short`).
+    pub head_at: usize,
+    /// The head's 16-bit word, the read [`graph_head`] cannot make.
+    pub head_word: i16,
+    /// The version byte the head closes with (`0x50` in the corpus).
+    pub version: u8,
+    /// The body's first field, after the head.
+    pub body_at: usize,
+    /// The graph-list count the walk arrives at: how many
+    /// graph-profile network parts the view names (5 in a before
+    /// record, 4 in the after record of the captured deletes).
+    pub graph_list_count: i32,
+    /// The count's bit position.
+    pub count_at: usize,
+    /// The tail's closing word — `bit_short 607`, the same value the
+    /// `AECC_NETWORK` record closes with.
+    pub closing_word: i16,
+    /// The closing word's bit position.
+    pub closing_word_at: usize,
+    /// One past the tail's final pad bit: the class body's end.
+    pub end_at: usize,
+}
+
+/// The profile view's class head: `bit_short 80`, 2 bits, `bit_short`
+/// (the head word), `bit_short 80`, 2 bits, the `0x50` version byte.
+/// [`graph_head`] reads the second value as a `bit_long`, which needs a
+/// 32-bit payload; these records close it in 16 bits and fail there.
+fn graph_view_head(bits: &mut Bits<'_>) -> Option<(i16, u8)> {
+    (bits.bit_short()? == 80).then_some(())?;
+    bits.skip(2)?;
+    let word = bits.bit_short()?;
+    (bits.bit_short()? == 80).then_some(())?;
+    bits.skip(2)?;
+    let version = bits.bits_value(8)?;
+    (version == 0x50).then_some(())?;
+    Some((word, version))
+}
+
+/// One pinned row: a `bit_short` of exactly the row's length and value.
+fn view_row(bits: &mut Bits<'_>, row: ViewBodyRow) -> Option<()> {
+    let at = bits.pos;
+    let value = bits.bit_short()?;
+    (bits.pos - at == usize::from(row.0) && value == row.1).then_some(())
+}
+
+impl crate::classes::arch::ArchEntityData {
+    /// The record's [`ProfileViewBody`] — the typed walk of an
+    /// `AECC_PROFILE_VIEW` class body from its first bit to the
+    /// graph-list count and the tail. `None` for any other class or a
+    /// body the pinned walk does not fit.
+    pub fn profile_view_body(&self) -> Option<ProfileViewBody> {
+        if self.dxf_name != "AECC_PROFILE_VIEW" {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        let mut bits = Bits::new(data, start, end);
+        let head_at = bits.pos;
+        let (head_word, version) = graph_view_head(&mut bits)?;
+        let body_at = bits.pos;
+        for &row in &VIEW_BODY_PREFIX {
+            view_row(&mut bits, row)?;
+        }
+        bits.skip(VIEW_BODY_SPAN_BITS)?;
+        for &row in &VIEW_BODY_SUFFIX {
+            view_row(&mut bits, row)?;
+        }
+        // The tail: one clear bit, a two-bit zero `bit_long`, the
+        // graph-list count (a byte-form `bit_long`), the fixed run, the
+        // closing word (a 16-bit `bit_short`), one pad bit.
+        (!(bits.bit()?)).then_some(())?;
+        let zero_at = bits.pos;
+        let zero = bits.bit_long()?;
+        (zero == 0 && bits.pos - zero_at == 2).then_some(())?;
+        let count_at = bits.pos;
+        let count_len_at = bits.pos;
+        let count = bits.bit_long()?;
+        (count != 0 && bits.pos - count_len_at == 10).then_some(())?;
+        for &value in &VIEW_TAIL_RUN {
+            (bits.bit_short()? == value).then_some(())?;
+        }
+        let closing_word_at = bits.pos;
+        let closing_len_at = bits.pos;
+        let closing_word = bits.bit_short()?;
+        (closing_word != 0 && closing_word != 256 && bits.pos - closing_len_at == 18).then_some(())?;
+        (!(bits.bit()?)).then_some(())?;
+        (bits.pos == end).then_some(())?;
+        Some(ProfileViewBody {
+            head_at,
+            head_word,
+            version,
+            body_at,
+            graph_list_count: count,
+            count_at,
+            closing_word,
+            closing_word_at,
+            end_at: bits.pos,
+        })
+    }
 }
 
 #[cfg(test)]

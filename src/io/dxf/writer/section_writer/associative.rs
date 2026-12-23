@@ -5,7 +5,7 @@ use crate::types::Handle;
 
 use super::SectionWriter;
 
-impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
+impl<W: DxfStreamWriter> SectionWriter<'_, W> {
     fn write_assoc_header(&mut self, value: &AssociativeObject) -> Result<()> {
         self.writer.write_string(0, &value.dxf_name)?;
         self.writer.write_handle(5, value.handle)?;

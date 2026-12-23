@@ -8,7 +8,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-acadrust = { path = "..", default-features = false, features = ["render"] }
+acadrust = { path = "..", default-features = false, features = ["gpu"] }
 wasm-bindgen = "=0.2.121"
 wasm-bindgen-futures = "=0.4.71"
 wgpu = "=30.0.0"

@@ -144,7 +144,7 @@ pub const OBJ_DWFDEFINITION: i16 = 0x88; // 136 (class-based; sentinel fallback)
 pub const OBJ_DGNDEFINITION: i16 = 0x89; // 137 (class-based; sentinel fallback)
 
 // ── Methods on DwgObjectWriter ──────────────────────────────────────
-impl<'a> DwgObjectWriter<'a> {
+impl DwgObjectWriter<'_> {
     // ── register_object ─────────────────────────────────────────────
     /// Finalise the current object record in `self.writer` and append it
     /// to the output stream, recording the handle→offset mapping.
@@ -278,6 +278,42 @@ impl<'a> DwgObjectWriter<'a> {
         }
 
         // No need to reset writer — we didn't use it
+    }
+
+    /// The bytes and handle-stream bit count of the record `write` registers
+    /// for `handle`, `None` when it registers none.
+    pub(crate) fn encode_record(
+        &mut self,
+        handle: Handle,
+        write: impl FnOnce(&mut Self),
+    ) -> Option<(Vec<u8>, i64)> {
+        let known = self.handle_map.len();
+        write(self);
+        let (_, start) = *(self.handle_map.get(known..)?.iter())
+            .find(|(written, _)| *written == handle.value())?;
+        let mut record = self.output.get(start as usize..)?;
+        let mut size = 0usize;
+        for shift in (0..).step_by(15) {
+            let (word, rest) = record.split_first_chunk::<2>()?;
+            let word = u16::from_le_bytes(*word);
+            record = rest;
+            size |= usize::from(word & 0x7FFF) << shift;
+            if word & 0x8000 == 0 {
+                break;
+            }
+        }
+        let mut handle_bits = 0i64;
+        if self.version.r2010_plus() {
+            for shift in (0..).step_by(7) {
+                let (byte, rest) = record.split_first()?;
+                record = rest;
+                handle_bits |= i64::from(byte & 0x7F) << shift;
+                if byte & 0x80 == 0 {
+                    break;
+                }
+            }
+        }
+        Some((record.get(..size)?.to_vec(), handle_bits))
     }
 
     // ── write_common_data ───────────────────────────────────────────
@@ -1232,7 +1268,7 @@ impl<'a> DwgObjectWriter<'a> {
             self.writer.write_bit_short(raw_bytes.len() as i16);
             // Application handle — always in main stream (HardPointer reference type)
             self.writer.main_mut().write_handle(
-                crate::io::dwg::dwg_reference_type::DwgReferenceType::HardPointer,
+                DwgReferenceType::HardPointer,
                 *app_handle,
             );
             // Raw xdata bytes — to main stream byte-for-byte

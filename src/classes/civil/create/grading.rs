@@ -623,10 +623,112 @@ pub fn set_grading_criteria_values(doc: &mut CadDocument, criteria: Handle, valu
     }, Body { refs, strings })
 }
 
+/// The enumerated values and locks [`set_grading_criteria_flags`] gives
+/// a grading criteria; `None` keeps the stored one. Enumerations as
+/// [`crate::classes::civil::GradingCriteria`] stores them (slope format
+/// 0 slope, 1 grade; interior corner overlap 0 average slope, 1 hold
+/// slope as minimum, 2 as maximum; search order 0 cut first, 1 fill
+/// first).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GradingCriteriaFlags {
+    pub slope_format: Option<i32>,
+    pub cut_slope_format: Option<i32>,
+    pub fill_slope_format: Option<i32>,
+    pub interior_corner_overlap: Option<i32>,
+    pub search_order: Option<i32>,
+    /// Keys (by id, e.g. 0x3102 the cut slope) locked (`true`) or
+    /// unlocked.
+    pub locks: Vec<(u16, bool)>,
+}
+
+/// Sets the enumerated values (key type BL) and the lock bits of a
+/// grading criteria record in place, like [`set_grading_criteria_values`]
+/// its doubles: only the named keys' bits change. A lock is the key's
+/// 0x00400000 bit.
+///
+/// Refuses a value or lock the criteria has no key for, a value on a key
+/// that keeps none of its own (a locked default, 0x40000000), and
+/// unlocking such a key: the record would then need the key dropped,
+/// whose form is not mapped.
+pub fn set_grading_criteria_flags(doc: &mut CadDocument, criteria: Handle, flags: &GradingCriteriaFlags) -> Result<(), DxfError> {
+    use super::super::alignment::{read_key, KeyValue};
+    const LOCKED: u32 = 0x0040_0000;
+    const NO_VALUE: u32 = 0x4000_0000;
+    let unread = || invalid("grading criteria record cannot be read");
+    let o = object(doc, criteria).filter(|o| o.dxf_name == "AECC_GRADING_CRITERIA").ok_or_else(|| invalid("not a grading criteria record"))?;
+    let (data, start, end) = fields_of(o).ok_or_else(unread)?;
+    let refs = refs_of(o).ok_or_else(unread)?;
+    let strings = o.decode().strings;
+    let mut b = Bits::new(data, start, end);
+    b.bit_long().ok_or_else(unread)?;
+    for _ in 0..2 {
+        let n = usize::try_from(b.bit_long().ok_or_else(unread)?).ok().filter(|n| *n <= b.remaining() / 2).ok_or_else(unread)?;
+        for _ in 0..n {
+            b.bit_long().ok_or_else(unread)?;
+        }
+    }
+    (b.bit_long() == Some(0) && b.bit() == Some(true)).then_some(()).ok_or_else(unread)?;
+    // Per key: the whole key, its own bits, its value's bits and value.
+    let mut keys = Vec::new();
+    for _ in 0..b.bits_value(8).ok_or_else(unread)? {
+        let at = b.pos;
+        let key = b.bit_long().ok_or_else(unread)? as u32;
+        let value_at = b.pos;
+        let value = if key & NO_VALUE != 0 {
+            KeyValue::None
+        } else {
+            b.pos = at;
+            read_key(&mut b).ok_or_else(unread)?.1
+        };
+        keys.push((key, at..value_at, value_at..b.pos, value));
+    }
+    enum Edit {
+        Key(u32),
+        Long(i32),
+    }
+    let mut edits: Vec<(std::ops::Range<usize>, Edit)> = Vec::new();
+    for (id, name, value) in [
+        (0x3120, "slope format", flags.slope_format),
+        (0x3100, "cut slope format", flags.cut_slope_format),
+        (0x3110, "fill slope format", flags.fill_slope_format),
+        (0x3060, "interior corner overlap", flags.interior_corner_overlap),
+        (0x3090, "search order", flags.search_order),
+    ] {
+        let Some(value) = value else { continue };
+        let refused = || invalid(&format!("the grading criteria keeps no {name} of its own"));
+        let k = keys.iter().find(|k| k.0 & 0xFFFF == id).ok_or_else(refused)?;
+        let KeyValue::Long(_) = k.3 else { return Err(refused()) };
+        edits.push((k.2.clone(), Edit::Long(value)));
+    }
+    for (id, lock) in &flags.locks {
+        let k = keys.iter().find(|k| k.0 & 0xFFFF == u32::from(*id)).ok_or_else(|| invalid("the grading criteria keeps no key to lock"))?;
+        if !lock && k.0 & NO_VALUE != 0 {
+            return Err(invalid("a locked default of the grading criteria cannot be unlocked"));
+        }
+        let key = if *lock { k.0 | LOCKED } else { k.0 & !LOCKED };
+        if key != k.0 {
+            edits.push((k.1.clone(), Edit::Key(key)));
+        }
+    }
+    edits.sort_by_key(|e| e.0.start);
+    let raw: Vec<bool> = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
+    rewrite_object(doc, criteria, |w| {
+        let mut at = start;
+        for (range, edit) in &edits {
+            raw[at - start..range.start - start].iter().for_each(|b| w.write_bit(*b));
+            match edit {
+                Edit::Key(k) => w.write_bit_long(*k as i32),
+                Edit::Long(v) => w.write_bit_long(*v),
+            }
+            at = range.end;
+        }
+        raw[at - start..].iter().for_each(|b| w.write_bit(*b));
+    }, Body { refs, strings })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::classes::civil::GradingGroupRecord;
     use crate::io::dwg::{DwgReader, DwgWriter};
     use crate::types::DxfVersion;
     use std::fmt::Write as _;
@@ -757,9 +859,9 @@ mod tests {
         assert_eq!(record.handle, made);
         assert_eq!(record.cpp_class_name, "AeccDbGradingGroup");
         // Owned by the root tree node, listed under key 259.
-        let root = crate::classes::civil::create::support::root(&doc).unwrap();
+        let root = root(&doc).unwrap();
         assert_eq!(record.owner, root);
-        let entries = crate::classes::civil::create::support::root_entries(&doc).unwrap();
+        let entries = root_entries(&doc).unwrap();
         assert!(entries.contains(&(259, made)));
         // The handle stream: one null soft pointer; the text stream: the
         // root's empty name.
@@ -796,10 +898,10 @@ mod tests {
         assert_eq!(end - start, 195);
         // The root still lists it under key 259, after its other keys of
         // the same hash bucket (259 % 8 = 3).
-        let root = crate::classes::civil::create::support::root(&back).unwrap();
-        let entries = crate::classes::civil::create::support::root_entries(&back).unwrap();
+        let root = root(&back).unwrap();
+        let entries = root_entries(&back).unwrap();
         assert_eq!(entries.iter().find(|e| e.0 == 259).map(|e| e.1), Some(made));
-        assert!(root != crate::types::Handle::NULL);
+        assert!(root != Handle::NULL);
         let buckets: Vec<i32> = entries.iter().map(|e| e.0 % 8).collect();
         let mut sorted = buckets.clone();
         sorted.sort_unstable();
@@ -818,7 +920,7 @@ mod tests {
         for b in 0x04BEu16.to_le_bytes() {
             write!(bits, "{b:08b}").unwrap();
         }
-        bits.push_str(&bl((0x8000_0000u32 | tag) as u32));
+        bits.push_str(&bl(0x8000_0000u32 | tag));
         bits.push_str("10");
         bits.push_str("10");
         bits.push_str(&bl_byte(0x20));
@@ -826,7 +928,7 @@ mod tests {
         for b in 0x80u32.to_le_bytes() {
             write!(bits, "{b:08b}").unwrap();
         }
-        bits.push_str(super::GROUP_TAIL);
+        bits.push_str(GROUP_TAIL);
         bits
     }
 
@@ -839,7 +941,7 @@ mod tests {
         }
         bits.push_str(&bl(259));
         bits.push_str(&bl_byte(1));
-        bits.push_str(&bl((0x8000_0000u32 | tag) as u32));
+        bits.push_str(&bl(0x8000_0000u32 | tag));
         bits.push_str("10");
         bits.push_str(TREE_TAIL);
         bits
@@ -850,7 +952,7 @@ mod tests {
         (start..end).map(|i| if data[i / 8] >> (7 - i % 8) & 1 == 1 { '1' } else { '0' }).collect()
     }
 
-    fn arch(doc: &CadDocument, handle: crate::types::Handle) -> crate::classes::arch::ArchObject {
+    fn arch(doc: &CadDocument, handle: Handle) -> crate::classes::arch::ArchObject {
         match doc.objects.get(&handle) {
             Some(crate::objects::ObjectType::Arch(a)) => a.clone(),
             _ => panic!("not a civil object"),
@@ -864,7 +966,7 @@ mod tests {
         let first = add_grading_group_named(&mut doc, "PARITY-GGW-01").unwrap();
         add_grading_group_named(&mut doc, "").unwrap_err();
         let second = add_grading_group_named(&mut doc, "PARITY-GGW-02").unwrap();
-        let tree = crate::classes::civil::create::support::root_node(&doc, 259).unwrap();
+        let tree = root_node(&doc, 259).unwrap();
         // The tree lists both groups under their name tags.
         let record = arch(&doc, tree);
         assert_eq!(
@@ -890,7 +992,7 @@ mod tests {
         // The tags are the smallest unused ones, and distinct.
         assert_eq!(tags, vec![1, 2]);
         // The tree's member entries carry the same tags.
-        let members = super::tree_members(&doc, tree).unwrap().members;
+        let members = tree_members(&doc, tree).unwrap().members;
         assert_eq!(members.iter().map(|m| m.0).collect::<Vec<_>>(), tags);
     }
 
@@ -924,7 +1026,7 @@ mod tests {
         assert_eq!(record.typed_handles(), [(0u64, 4u8)]);
         assert_eq!(record.decode().strings, ["PARITY-GGW-01".to_string(), String::new()]);
         // The tree record carries the member triple: 237 main bits.
-        let tree = super::super::support::root_node(&back, 259).unwrap();
+        let tree = root_node(&back, 259).unwrap();
         let tree_record = arch(&back, tree);
         assert_eq!(main_bits(&tree_record), expected_tree_bits(1));
         assert_eq!(main_bits(&tree_record).len(), 237);
@@ -949,7 +1051,7 @@ mod tests {
             layer_handle: Some(doc.layers.get("0").map(|l| l.handle).unwrap_or_default()),
             ..crate::entities::EntityCommon::default()
         };
-        super::put_entity(
+        put_entity(
             doc,
             "AECC_GRADING",
             common,
@@ -1010,7 +1112,7 @@ mod tests {
             write!(b, "{x:08b}").unwrap();
         }
         b.push_str("0000000000000100");
-        b.push_str(super::CLASS_TAIL);
+        b.push_str(CLASS_TAIL);
         b
     }
 
@@ -1078,8 +1180,8 @@ mod tests {
 
     #[test]
     fn the_class_tails_agree() {
-        assert_eq!(&super::GROUP_TAIL[super::GROUP_TAIL.len() - 77..], super::CLASS_TAIL);
-        assert!(super::TREE_TAIL.ends_with(super::CLASS_TAIL));
+        assert_eq!(&GROUP_TAIL[GROUP_TAIL.len() - 77..], CLASS_TAIL);
+        assert!(TREE_TAIL.ends_with(CLASS_TAIL));
     }
 
     #[test]
@@ -1107,8 +1209,8 @@ mod tests {
         assert_eq!(record.typed_handles(), [(site.value(), 4u8), (g1.value(), 4u8), (g2.value(), 4u8)]);
         assert_eq!(record.decode().strings, ["PARITY-GGM-01".to_string(), String::new()]);
         // The tree lists the group under its tag: 237 bits, one member.
-        let tree = super::root_node(&doc, 259).unwrap();
-        let members = super::tree_members(&doc, tree).unwrap();
+        let tree = root_node(&doc, 259).unwrap();
+        let members = tree_members(&doc, tree).unwrap();
         assert_eq!(members.names, ["PARITY-GGM-01"]);
         // The saved bits are the capture's fresh forms.
         let path = std::env::temp_dir().join(format!("civil-grading-members-{}.dwg", std::process::id()));
@@ -1149,8 +1251,8 @@ mod tests {
         }
         assert_eq!(found, 2);
         // The tree still reads: the group is its one member.
-        let tree = super::root_node(&back, 259).unwrap();
-        let members = super::tree_members(&back, tree).unwrap();
+        let tree = root_node(&back, 259).unwrap();
+        let members = tree_members(&back, tree).unwrap();
         assert_eq!(members.names, ["PARITY-GGM-01"]);
         assert_eq!(members.members, [(tag, made.value())]);
     }
@@ -1168,12 +1270,12 @@ mod tests {
         }
         b.push_str(&bl(0x8000_0000u32 | tag));
         b.push_str("10101010");
-        b.push_str(super::SET_OPEN);
+        b.push_str(SET_OPEN);
         b.push_str(carrier);
-        b.push_str(super::SET_BETWEEN);
+        b.push_str(SET_BETWEEN);
         b.push_str(carrier);
-        b.push_str(super::SET_CLOSE);
-        b.push_str(super::SET_TAIL);
+        b.push_str(SET_CLOSE);
+        b.push_str(SET_TAIL);
         b
     }
 
@@ -1185,15 +1287,15 @@ mod tests {
         for x in 0x04BEu16.to_le_bytes() {
             write!(b, "{x:08b}").unwrap();
         }
-        b.push_str(&bl_byte(super::WRAPPER_ID));
+        b.push_str(&bl_byte(WRAPPER_ID));
         b.push_str(&bl_byte(1));
         b.push_str(&bl(0x8000_0000u32 | tag));
         b.push_str("101010");
-        b.push_str(super::SET_OPEN);
+        b.push_str(SET_OPEN);
         b.push_str(carrier);
-        b.push_str(super::SET_BETWEEN);
+        b.push_str(SET_BETWEEN);
         b.push_str(carrier);
-        b.push_str(super::SET_CLOSE);
+        b.push_str(SET_CLOSE);
         b.push_str("10");
         b
     }
@@ -1207,9 +1309,9 @@ mod tests {
     /// The record's two carrier slots — created, then modified — cut
     /// out from between the constant runs.
     fn carrier_slots(bits: &str) -> (String, String) {
-        let from = bits.find(super::SET_OPEN).unwrap() + super::SET_OPEN.len();
-        let mid = bits.find(super::SET_BETWEEN).unwrap();
-        let second = mid + super::SET_BETWEEN.len();
+        let from = bits.find(SET_OPEN).unwrap() + SET_OPEN.len();
+        let mid = bits.find(SET_BETWEEN).unwrap();
+        let second = mid + SET_BETWEEN.len();
         (bits[from..mid].to_string(), bits[second..second + 56].to_string())
     }
 
@@ -1238,7 +1340,7 @@ mod tests {
         add_grading_criteria_set(&mut doc, "Other").unwrap_err();
         let records = criteria_records(&doc);
         assert_eq!(records.len(), 2);
-        let root = crate::classes::civil::create::support::root(&doc).unwrap();
+        let root = root(&doc).unwrap();
         // The wrapper (lower handle) soft-owns the set record and keeps
         // one null soft pointer; the set record opens its stream with
         // one null soft pointer. The wrapper is owned by the root tree
@@ -1348,7 +1450,7 @@ mod tests {
         // slots themselves carry each write's time.
         let body = |bits: &str, carrier: &str| {
             let at = bits.find(carrier).unwrap();
-            let before = &bits[bits.find(super::SET_OPEN).unwrap()..at];
+            let before = &bits[bits.find(SET_OPEN).unwrap()..at];
             let from = at + carrier.len();
             let rest = &bits[from..];
             let second_at = rest.find(carrier).unwrap() + from;

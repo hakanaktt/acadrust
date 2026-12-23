@@ -2,16 +2,21 @@
 
 use super::assoc::{add_action, ActionBody, Dependency};
 use super::default_styles::{ensure_intersection_label_style, ensure_intersection_styles, KEY_INTERSECTION_STYLES};
+use super::label_group_edit::same_record_bits;
 use super::profile::VerticalCurve;
 use super::sample_lines::arch;
 use super::site::default_style_of;
 use super::support::*;
+use crate::classes::arch::ArchEntityData;
 use crate::classes::civil::AlignmentPiece;
-use crate::entities::EntityCommon;
+use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
 use crate::io::dwg::dwg_stream_writers::DwgMergedWriter;
+use crate::io::dwg::dwg_stream_writers::object_writer::DwgObjectWriter;
+use crate::objects::ObjectType;
 use crate::types::{Handle, Vector2};
 use crate::CadDocument;
+use std::collections::BTreeSet;
 
 /// The class word after the class head (0x4000836B or 0x4000836C in the
 /// samples, by session).
@@ -863,7 +868,7 @@ fn build_intersection(doc: &mut CadDocument, name: &str, main: Handle, main_prof
                     let cr_name = format!("{name} - {} - Profile", REGION_NAMES[region.quadrant]);
                     let (incoming, outgoing) = (lane(0).2, lane(1).2);
                     let (ph, pid) = profile_ids[g].ok_or_else(|| invalid("no curb return profile handle"))?;
-                    let profile = super::profile::write_curb_return_profile(doc, ph, &pid, h, &cr_name, &pvis, &vec![super::profile::VerticalCurve::None; pvis.len() - 2], incoming, outgoing, styles.profiles, layer)?;
+                    let profile = super::profile::write_curb_return_profile(doc, ph, &pid, h, &cr_name, &pvis, &vec![VerticalCurve::None; pvis.len() - 2], incoming, outgoing, styles.profiles, layer)?;
                     add_action(
                         doc,
                         ActionBody { dxf: "AECC_ASSOC_CURBRETURN_VALIGNMENT_ACTION_BODY", refs: vec![profile], tail: "" },
@@ -873,7 +878,7 @@ fn build_intersection(doc: &mut CadDocument, name: &str, main: Handle, main_prof
                 }
                 // The record again, naming the curb return profiles.
                 let common = match doc.get_entity(handle) {
-                    Some(crate::entities::EntityType::Extended(x)) => x.common.clone(),
+                    Some(EntityType::Extended(x)) => x.common.clone(),
                     _ => return Err(invalid("the intersection was not written")),
                 };
                 let style = arch(doc, handle).and_then(|a| a.typed_handles().get(1).map(|r| r.0)).unwrap_or(0);
@@ -909,6 +914,280 @@ fn write_location_label(doc: &mut CadDocument, intersection: Handle, style: u64,
     let refs = vec![soft_pointer(0), soft_pointer(0), soft_pointer(intersection.value()), hard_pointer(style), hard_pointer(intersection.value())];
     let strings = ["AeccImpIntersectionLocationLabel", "", "", ""].map(String::from).to_vec();
     put_entity(doc, "AECC_INTERSECTION_LOCATION_LABEL", common, |w| super::templates::run(w, LABEL.0, LABEL.1), Body { refs, strings })
+}
+
+/// The application's `IntersectionLocationLabel.Create(ObjectId)` over
+/// an existing intersection: a location label entity in model space
+/// naming the intersection (soft and hard) and the drawing's default
+/// intersection label style (hard), on layer 0 unless a layer is given.
+/// The capture's stage pair `LB75_create_1`/`LB75_create_2` (guard
+/// `probes/C-Temp-scratch/labelcap2/`; lane crudcap, RECORD_LABELCAP2):
+/// on a copy of the tutorial's `Align-5.dwg` (intersection `0xC55B`, no
+/// location labels) the one-argument create minted exactly `0xCF6A` —
+/// layer 0, style `0x4593` "Basic", references soft 0, soft 0, the
+/// intersection (soft), the style and the intersection (hard), texts
+/// "AeccImpIntersectionLocationLabel" and three empty ones — and no
+/// other record of the drawing changed. This writer reuses the
+/// intersection create's own location-label writer (the form the
+/// application reads in its checks of crate-made intersections).
+/// Refused when `intersection` names no `AECC_INTERSECTION` record.
+pub fn add_intersection_location_label(doc: &mut CadDocument, intersection: Handle, layer: Option<&str>) -> Result<Handle, DxfError> {
+    arch(doc, intersection).filter(|a| a.dxf_name == "AECC_INTERSECTION").ok_or_else(|| invalid("the handle names no AECC_INTERSECTION record"))?;
+    let style = ensure_intersection_label_style(doc)?;
+    write_location_label(doc, intersection, style, layer)
+}
+
+/// Qualifies one civil record for a removal: a present arch entity of
+/// `dxf` whose whole record (references included) re-encodes bit for
+/// bit — the erase writers' all-or-nothing bound ("one this crate
+/// reads" where the class has no typed reader of its own).
+pub(super) fn qualify_civil_removal(doc: &CadDocument, handle: Handle, dxf: &str, what: &str) -> Result<(), DxfError> {
+    let Some(EntityType::Extended(x)) = doc.get_entity(handle) else {
+        return Err(invalid(&format!("{what} was not found")));
+    };
+    let ExtendedEntityData::Arch(a) = &x.data else {
+        return Err(invalid(&format!("the record is not a {what}")));
+    };
+    if a.dxf_name != dxf {
+        return Err(invalid(&format!("the record is not a {what}")));
+    }
+    let mut writer = DwgObjectWriter::new(doc)?;
+    let (raw0, _) = writer.encode_architecture_entity_with_references(&x.common, a, |_| {})?;
+    if !same_record_bits(&raw0, a.raw_dwg_data.as_deref().unwrap_or(&Vec::new())) {
+        return Err(invalid(&format!("the {what} does not re-encode bit for bit")));
+    }
+    Ok(())
+}
+
+/// One arch object's removal facts: its handle, its owner and the
+/// handles its reference stream names.
+struct AssocObject {
+    handle: u64,
+    owner: u64,
+    refs: Vec<u64>,
+    dxf: String,
+}
+
+/// The association classes the intersection's cascade stays inside:
+/// the d19 capture's 68 removed objects are all `AECC_ASSOC_*`.
+const ASSOC_PREFIX: &str = "AECC_ASSOC_";
+
+/// The intersection's association cascade: the arch objects that name
+/// `erased` back in their reference streams, plus — transitively — the
+/// arch objects owned by any of them AND the arch objects that own any
+/// of them (the d19 capture's rule: the six dependencies that name the
+/// intersection back pull their actions in — each action owns one of
+/// them — and the actions pull their whole trees in, 68 objects; the
+/// chain stops where it leaves the arch objects, at the drawing's
+/// association container, which keeps its other twelve children).
+/// Refused if any member leaves the association classes.
+fn association_cascade(doc: &CadDocument, erased: u64) -> Result<Vec<u64>, DxfError> {
+    let facts: Vec<AssocObject> = doc
+        .objects
+        .iter()
+        .filter_map(|(h, o)| match o {
+            ObjectType::Arch(a) => Some(AssocObject {
+                handle: h.value(),
+                owner: a.owner.value(),
+                refs: a.typed_handles().iter().map(|(r, _)| *r).collect(),
+                dxf: a.dxf_name.clone(),
+            }),
+            _ => None,
+        })
+        .collect();
+    let mut deleted: BTreeSet<u64> = BTreeSet::new();
+    for f in &facts {
+        if f.dxf.starts_with(ASSOC_PREFIX) && f.refs.contains(&erased) {
+            deleted.insert(f.handle);
+        }
+    }
+    let mut owned_by: std::collections::HashMap<u64, Vec<u64>> = std::collections::HashMap::new();
+    for f in &facts {
+        owned_by.entry(f.owner).or_default().push(f.handle);
+    }
+    loop {
+        let mut grew = false;
+        for f in &facts {
+            if deleted.contains(&f.handle) {
+                continue;
+            }
+            // Owned by a member, or owns one (the owning action of a
+            // naming dependency; the chain leaves the arch objects at
+            // the association container, which is no arch object).
+            let owns_a_member = owned_by
+                .get(&f.handle)
+                .is_some_and(|children| children.iter().any(|c| deleted.contains(c)));
+            if deleted.contains(&f.owner) || owns_a_member {
+                deleted.insert(f.handle);
+                grew = true;
+            }
+        }
+        if !grew {
+            break;
+        }
+    }
+    for f in &facts {
+        if deleted.contains(&f.handle) && !f.dxf.starts_with(ASSOC_PREFIX) {
+            return Err(invalid("the intersection's cascade leaves the association classes"));
+        }
+    }
+    Ok(deleted.into_iter().collect())
+}
+
+/// Removes the intersection `intersection` the way the application's
+/// own deletion does (the entdel capture's d19 pair, `ENTDEL_d19_1.dwg`
+/// → `ENTDEL_d19_2.dwg`, the deletion of `Intersection - (1)`, handle
+/// `C55B`): the intersection's record goes, and with it the
+/// association cascade — every association object that names the
+/// intersection back in its reference stream, plus, transitively, every
+/// association object owned by one of them AND every association object
+/// that owns one of them (the capture's 68 objects: the six naming
+/// dependencies and the two naming bodies pull their owning
+/// `AECC_ASSOC_ACTION`s in, and the actions pull their four curb-return
+/// action bodies, their dependencies and dependency bodies in with
+/// them; the chain leaves the arch objects at the actions' owner, the
+/// drawing's association container `C55F`, which is no arch object,
+/// keeps its other twelve children and stays). The intersection's
+/// location label goes with them: a `AECC_INTERSECTION_LOCATION_LABEL`
+/// that names the erased intersection in its reference stream (the
+/// captured label names it soft and hard) is removed, not repaired —
+/// the entitycap1 ix_cap2 pair's after-census loses exactly the label
+/// with the cascade — while a location label of another intersection
+/// does not name this one and stays. The surviving records
+/// that named a deleted handle back are written again without the
+/// entries: the four curb-return alignments lose the intersection's
+/// entry from their reference streams and a deleted dependency from
+/// their reactors, the ten further alignments and profiles lose deleted
+/// handles from their reactors — every record qualified by a bit-for-
+/// bit re-encode before anything moves (all-or-nothing).
+///
+/// FOUR named differences stay, each pinned by the proof test
+/// (`tests/rt_intersection_delete_cap.rs`):
+/// 1. the application's after-file re-encodes eight alignment and
+///    profile records it recomputed once the intersection's locking
+///    left (four profiles grow by 62–743 bytes, two change in place,
+///    two grow by one byte) — geometry the crate does not recompute,
+///    so the rebuilt drawing keeps their before bytes;
+/// 2. the application's root settings node `8C` drops the
+///    intersection's entry and its network part catalog def node
+///    `DFB`'s bytes change (it names no deleted handle — an app-only
+///    rewrite); both are AECC *object* repairs, and the crate's object
+///    writer has no reference-edit re-encode yet, so the rebuilt
+///    drawing keeps the before bytes (the node still names the deleted
+///    intersection back);
+/// 3. the application spliced the dependency chains of the 18
+///    surviving `AECC_ASSOC_DEPENDENCY` objects whose streams named a
+///    deleted dependency (each dropped entry rewritten to the nearest
+///    surviving dependency, or zero at the chain's end) — the same
+///    object-side repair, still to come;
+/// 4. six of the fourteen repaired records are not byte for bit the
+///    application's rewrite: the application rewrites the four
+///    curb-return alignments' dropped reference entry to a null in
+///    place (the crate's re-encode drops the slot — its documented
+///    encoding choice), and its rewrite of the two profile records
+///    `C1C1`, `C1CE` encodes the reactor-handle diffs after the
+///    dropped entry one byte longer than the crate's. The parsed
+///    records agree everywhere — the reactors and the live reference
+///    streams are exactly the application's — and the other eight
+///    repairs reproduce the application's bytes bit for bit.
+///    Completing any of the four is a reader/`src/io/` change,
+///    outside this lane's file set.
+///
+/// Refused, by name: an `intersection` that is not a civil record; a
+/// record of another class; a cascade member outside the association
+/// classes; a record (the intersection's, a naming survivor's) that is
+/// not one this crate re-encodes bit for bit — nothing is removed or
+/// written until every record qualifies (all-or-nothing).
+pub fn remove_intersection(doc: &mut CadDocument, intersection: Handle) -> Result<(), DxfError> {
+    let version = doc.version;
+    let erased = intersection.value();
+    qualify_civil_removal(doc, intersection, "AECC_INTERSECTION", "intersection")?;
+    // The cascade's objects and the naming survivors, collected first
+    // (the scan's borrows end before anything is written).
+    let deleted = association_cascade(doc, erased)?;
+    // The intersection's location label falls with it (the entitycap1
+    // ix_cap2 pair): a label of this class that names the erased
+    // intersection in its reference stream — the captured label names
+    // it soft and hard — is removed, not repaired; a label of another
+    // intersection does not name this one and stays.
+    let mut labels: Vec<Handle> = Vec::new();
+    for e in doc.entities() {
+        let EntityType::Extended(x) = e else { continue };
+        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        if a.dxf_name != "AECC_INTERSECTION_LOCATION_LABEL" {
+            continue;
+        }
+        let handle = x.common.handle;
+        let names_erased = a.typed_handles().iter().any(|(r, _)| *r == erased)
+            || x.common.reactors.iter().any(|r| r.value() == erased);
+        if names_erased {
+            labels.push(handle);
+        }
+    }
+    // Everything the erase takes down: the association cascade and the
+    // location labels. Surviving records are repaired against the whole
+    // fallen set (no capture pins a record that names a fallen label;
+    // the repair follows the erased-set rule the captures pin).
+    let fallen: BTreeSet<u64> = deleted.iter().copied().chain(labels.iter().map(|h| h.value())).collect();
+    let mut survivors: Vec<(Handle, EntityCommon, ArchEntityData)> = Vec::new();
+    for e in doc.entities() {
+        let EntityType::Extended(x) = e else { continue };
+        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let handle = x.common.handle;
+        if handle.value() == erased || labels.contains(&handle) {
+            continue;
+        }
+        let names_deleted = a.typed_handles().iter().any(|(r, _)| *r == erased || fallen.contains(r))
+            || x.common.reactors.iter().any(|r| r.value() == erased || fallen.contains(&r.value()));
+        if names_deleted {
+            survivors.push((handle, x.common.clone(), a.clone()));
+        }
+    }
+    // The naming survivors' repairs, all-or-nothing: each qualifying
+    // record is written again with the deleted handles' entries dropped
+    // (the reference stream and its handle entry, the reactors and
+    // theirs — the crate's re-encode path), and every record qualifies
+    // before anything is removed or written.
+    let mut repairs: Vec<(Handle, EntityCommon, ArchEntityData, Vec<u8>, i64)> = Vec::new();
+    for (handle, mut common, data) in survivors {
+        let mut writer = DwgObjectWriter::new(doc)?;
+        let (raw0, _) = writer.encode_architecture_entity_with_references(&common, &data, |_| {})?;
+        if !same_record_bits(&raw0, data.raw_dwg_data.as_deref().unwrap_or(&Vec::new())) {
+            return Err(invalid("a record that names the intersection's cascade back does not re-encode bit for bit"));
+        }
+        common.reactors.retain(|r| !(r.value() == erased || fallen.contains(&r.value())));
+        let (raw, bits) = writer.encode_architecture_entity_with_references(&common, &data, |refs| {
+            refs.retain(|r| !(r.handle.value() == erased || fallen.contains(&r.handle.value())));
+        })?;
+        repairs.push((handle, common, data, raw, bits));
+    }
+    if doc.remove_entity(intersection).is_none() {
+        return Err(invalid("the intersection was not found"));
+    }
+    for handle in &deleted {
+        if doc.objects.remove(&Handle::new(*handle)).is_none() {
+            return Err(invalid("an association object of the intersection's cascade was not found"));
+        }
+    }
+    for handle in &labels {
+        if doc.remove_entity(*handle).is_none() {
+            return Err(invalid("the intersection's location label was not found"));
+        }
+    }
+    for (handle, common, mut data, raw, bits) in repairs {
+        let Some(EntityType::Extended(x)) = doc.get_entity_mut(handle) else {
+            continue;
+        };
+        let ExtendedEntityData::Arch(a) = &mut x.data else {
+            continue;
+        };
+        data.raw_dwg_data = Some(raw);
+        data.dwg_handle_bits = bits;
+        data.dwg_source_version = Some(version);
+        x.common = common;
+        *a = data;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1032,7 +1311,7 @@ mod tests {
         });
         assert_eq!(reactors(i).iter().map(order).collect::<Vec<_>>(), vec![Some(INTERSECTION_ORDER), Some(LOCKING_ORDER)]);
         assert_eq!(reactors(a).len(), 4);
-        let labels = back.entities().filter(|e| matches!(e, crate::entities::EntityType::Extended(x) if matches!(&x.data, crate::entities::ExtendedEntityData::Arch(l) if l.dxf_name == "AECC_INTERSECTION_LOCATION_LABEL"))).count();
+        let labels = back.entities().filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Arch(l) if l.dxf_name == "AECC_INTERSECTION_LOCATION_LABEL"))).count();
         assert_eq!(labels, 1);
     }
 
@@ -1137,8 +1416,8 @@ mod tests {
         let mut labels: Vec<(i32, Vector2)> = back
             .entities()
             .filter_map(|e| match e {
-                crate::entities::EntityType::Extended(x) => match &x.data {
-                    crate::entities::ExtendedEntityData::Arch(p) if p.parcel_site() == Some(s.value()) => p.parcel_face().map(|f| f.0).zip(p.parcel_label()),
+                EntityType::Extended(x) => match &x.data {
+                    ExtendedEntityData::Arch(p) if p.parcel_site() == Some(s.value()) => p.parcel_face().map(|f| f.0).zip(p.parcel_label()),
                     _ => None,
                 },
                 _ => None,
@@ -1196,5 +1475,69 @@ mod tests {
         // A road 30 long: the curb returns' radius halved to 12.5 (arc end
         // at 24.5), their lines to 3.125; the rule's PVI at their end.
         same(pvis_of(30.0, 12.0), &[(0.0, 11.0), (12.0, 10.76), (27.625, 11.0725), (30.0, 12.0)]);
+    }
+
+    /// The erase takes the intersection's location label down with it
+    /// (the entitycap1 ix_cap2 pair's after-census: the label falls
+    /// with the cascade), and a location label naming another
+    /// intersection stays.
+    #[test]
+    fn erase_takes_the_location_label_down() {
+        fn location_labels(doc: &CadDocument) -> Vec<u64> {
+            doc.entities()
+                .filter_map(|e| match e {
+                    EntityType::Extended(x) => match &x.data {
+                        ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_INTERSECTION_LOCATION_LABEL" => {
+                            Some(x.common.handle.value())
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .collect()
+        }
+        let v = Vector2::new;
+        let mut doc = CadDocument::new();
+        doc.version = DxfVersion::AC1032;
+        let a = add_alignment(&mut doc, "Road A", &[v(0.0, 0.0), v(200.0, 0.0)], None).unwrap();
+        let b = add_alignment(&mut doc, "Road B", &[v(100.0, -100.0), v(100.0, 100.0)], None).unwrap();
+        let t = add_alignment(&mut doc, "Road T", &[v(150.0, 0.0), v(150.0, 100.0)], None).unwrap();
+        let i = add_intersection_with_curb_returns(&mut doc, "I", a, Handle::NULL, b, Handle::NULL, ["", ""], IntersectionOffsets::default(), 25.0, None).unwrap();
+        let j = add_intersection_with_curb_returns(&mut doc, "J", a, Handle::NULL, t, Handle::NULL, ["", ""], IntersectionOffsets::default(), 25.0, None).unwrap();
+        let before = location_labels(&doc);
+        assert_eq!(before.len(), 2);
+        // Round-trip through a file (the create tests' pattern): the
+        // erase qualifies stored records against their stored bytes.
+        let path = std::env::temp_dir().join(format!("civil-intersection-erase-label-{}.dwg", std::process::id()));
+        DwgWriter::write_to_file(&path, &doc).unwrap();
+        let mut back = DwgReader::from_file(&path).unwrap().read().unwrap();
+        std::fs::remove_file(&path).unwrap();
+        back.version = DxfVersion::AC1032;
+        remove_intersection(&mut back, i).unwrap();
+        let after = location_labels(&back);
+        assert_eq!(after.len(), 1, "the erased intersection's label falls, the other stays");
+        let kept = after[0];
+        assert!(back.get_entity(i).is_none(), "the erased intersection is gone");
+        assert!(back.get_entity(Handle::new(kept)).is_some());
+        // The surviving label names the surviving intersection, not the
+        // erased one.
+        let names = match back.get_entity(Handle::new(kept)) {
+            Some(EntityType::Extended(x)) => match &x.data {
+                ExtendedEntityData::Arch(a) => a.typed_handles().iter().any(|(r, _)| *r == j.value()),
+                _ => false,
+            },
+            _ => false,
+        };
+        assert!(names, "the kept label names the kept intersection");
+        // One intersection left in the drawing.
+        assert_eq!(
+            back.entities()
+                .filter(|e| matches!(e, EntityType::Extended(x) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_INTERSECTION")))
+                .count(),
+            1
+        );
+        // Erasing the second takes its label down too.
+        remove_intersection(&mut back, j).unwrap();
+        assert!(location_labels(&back).is_empty());
     }
 }

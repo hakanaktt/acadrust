@@ -15,7 +15,7 @@ fn has_subentity_path(reference: &BreakPointReference) -> bool {
         || reference.subentity_reserved != 0
 }
 
-impl<'a> DwgObjectWriter<'a> {
+impl DwgObjectWriter<'_> {
     pub(super) fn write_data_object(&mut self, object: &DataObject) {
         let type_code = match &object.data {
             DataObjectData::Dummy => common::OBJ_DUMMY,
@@ -206,7 +206,7 @@ mod tests {
     use super::*;
     use crate::io::dwg::dwg_stream_readers::merged_reader::DwgMergedReader;
     use crate::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader;
-    use crate::objects::{BreakData, BreakPointReference};
+    use crate::objects::BreakData;
     use crate::types::{DxfVersion, Handle, Vector3};
     use crate::CadDocument;
 

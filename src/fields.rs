@@ -578,7 +578,7 @@ struct ExprParser<'a> {
     host: Handle,
 }
 
-impl<'a> ExprParser<'a> {
+impl ExprParser<'_> {
     fn parse_all(&mut self) -> ExprResult {
         let v = self.parse_expr()?;
         self.skip_ws();
@@ -1284,6 +1284,17 @@ fn object_property(doc: &CadDocument, e: &EntityType, prop: &str) -> Option<Prop
         },
         "InsUnitsFactor" => match e {
             EntityType::Insert(i) => PropVal::Num(insert_unit_factor(doc, i)),
+            _ => return None,
+        },
+        // A layout viewport's annotation scale, by its name (`1:100`).
+        "AnnotationScale" => match e {
+            EntityType::Viewport(_) => {
+                let scale = doc.viewport_annotation_scale(c.handle)?;
+                match doc.objects.get(&scale)? {
+                    ObjectType::Scale(scale) => PropVal::Text(scale.name.clone()),
+                    _ => return None,
+                }
+            }
             _ => return None,
         },
         // View/section-specific properties (StartIdentifier, EndIdentifier,
@@ -2954,7 +2965,7 @@ impl CadDocument {
                 match named {
                     Some((_, n)) if n.cell_style.content_format.text_height > 0.0 => (
                         n.cell_style.content_format.text_height,
-                        n.cell_style.content_format.cell_alignment as i32,
+                        n.cell_style.content_format.cell_alignment,
                     ),
                     _ => {
                         let rs = [&s.title_row_style, &s.header_row_style, &s.data_row_style][kind];

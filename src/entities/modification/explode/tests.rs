@@ -1,5 +1,4 @@
 use super::*;
-use crate::types::Vector2;
 
 #[test]
 fn test_atomic_entities_return_empty() {
@@ -151,7 +150,7 @@ fn test_explode_polyline2d_sits_at_its_elevation() {
 fn test_explode_hatch_clockwise_elliptic_edge_uses_geometric_parameters() {
     let mut path = BoundaryPath::new();
     path.edges.push(BoundaryEdge::EllipticArc(
-        crate::entities::hatch::EllipticArcEdge {
+        EllipticArcEdge {
             center: Vector2::ZERO,
             major_axis_endpoint: Vector2::new(4.0, 0.0),
             minor_axis_ratio: 0.5,
@@ -723,7 +722,7 @@ fn test_explode_dimension() {
 
 #[test]
 fn test_explode_region_preserves_acis_analytic_edges() {
-    let sat = crate::entities::acis::primitives::build_cylinder([0.0, 0.0, 0.0], 2.0, 3.0);
+    let sat = acis::primitives::build_cylinder([0.0, 0.0, 0.0], 2.0, 3.0);
     let region = Region::from_sat(&sat.to_sat_string());
     let parts = EntityType::Region(region).explode();
     let circles: Vec<_> = parts
@@ -807,7 +806,7 @@ fn test_explode_dimension_uses_dimstyle_geometry_and_formatting() {
     dimension.base.text_middle_point = Vector3::new(5.0, 5.0, 0.0);
     dimension.base.style_name = "CUSTOM".to_owned();
 
-    let mut style = crate::tables::DimStyle::new("CUSTOM");
+    let mut style = DimStyle::new("CUSTOM");
     style.dimscale = 1.0;
     style.dimasz = 1.0;
     style.dimexo = 1.0;
@@ -842,8 +841,10 @@ fn test_explode_dimension_uses_dimstyle_geometry_and_formatting() {
 
     let arrows = solids(&parts);
     assert_eq!(arrows.len(), 2);
-    let arrow_base = (arrows[0].second_corner + arrows[0].third_corner) * 0.5;
-    assert!((arrows[0].first_corner.distance(&arrow_base) - 1.0).abs() < 1e-12);
+    // The base corners first, the tip third and fourth, as ACAD lists them.
+    let arrow_base = (arrows[0].first_corner + arrows[0].second_corner) * 0.5;
+    assert_eq!(arrows[0].third_corner, arrows[0].fourth_corner);
+    assert!((arrows[0].third_corner.distance(&arrow_base) - 1.0).abs() < 1e-12);
     let text = parts
         .iter()
         .find_map(|part| match part {
@@ -862,7 +863,7 @@ fn test_explode_dimension_dimstyle_suppression_and_text_blank() {
     dimension.definition_point = Vector3::new(0.0, 5.0, 0.0);
     dimension.base.text_middle_point = Vector3::new(5.0, 5.0, 0.0);
     dimension.base.set_text_override(Some(" ".to_owned()));
-    let mut style = crate::tables::DimStyle::new("CUSTOM");
+    let mut style = DimStyle::new("CUSTOM");
     style.dimse1 = true;
     style.dimse2 = true;
     style.dimsd1 = true;
@@ -878,7 +879,7 @@ fn test_explode_dimension_dimstyle_suppression_and_text_blank() {
 #[test]
 fn test_document_explode_dimension_resolves_named_dimstyle() {
     let mut document = crate::document::CadDocument::new();
-    let mut style = crate::tables::DimStyle::new("DOC_STYLE");
+    let mut style = DimStyle::new("DOC_STYLE");
     style.dimtxt = 4.0;
     style.dimdec = 0;
     style.dimlfac = 3.0;
@@ -960,7 +961,7 @@ fn test_explode_polyface_low_vertex_faces() {
 
 #[test]
 fn test_explode_box_solid_into_planar_regions() {
-    let sat = crate::entities::acis::primitives::build_box([0.0, 0.0, 0.0], 10.0, 10.0, 10.0);
+    let sat = acis::primitives::build_box([0.0, 0.0, 0.0], 10.0, 10.0, 10.0);
     let solid = Solid3D::from_sat(&sat.to_sat_string());
     let parts = EntityType::Solid3D(solid).explode();
     assert_eq!(parts.len(), 6);
@@ -971,7 +972,7 @@ fn test_explode_box_solid_into_planar_regions() {
 
 #[test]
 fn test_explode_curved_cylinder_into_surface_and_planar_regions() {
-    let sat = crate::entities::acis::primitives::build_cylinder([0.0, 0.0, 0.0], 2.0, 3.0);
+    let sat = acis::primitives::build_cylinder([0.0, 0.0, 0.0], 2.0, 3.0);
     let solid = Solid3D::from_sat(&sat.to_sat_string());
     let parts = EntityType::Solid3D(solid).explode();
     assert_eq!(
@@ -1096,7 +1097,7 @@ fn test_document_explode_dimension_resolves_dimstyle() {
     use crate::document::CadDocument;
 
     let mut document = CadDocument::new();
-    let mut style = crate::tables::DimStyle::new("CUSTOM");
+    let mut style = DimStyle::new("CUSTOM");
     style.dimlfac = 2.0;
     style.dimdec = 1;
     style.dimtxt = 3.0;

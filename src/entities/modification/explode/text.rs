@@ -65,13 +65,13 @@ pub(super) fn mtext_column_layout(
 }
 
 pub(super) fn explode_mtext(mtext: &MText) -> Vec<EntityType> {
-    let formatted = crate::entities::mtext_format::parse_mtext(&mtext.value, false);
+    let formatted = mtext_format::parse_mtext(&mtext.value, false);
     if uses_formatted_layout(&formatted) {
         return explode_formatted_mtext(mtext, &formatted);
     }
     // One TEXT per line: formatting codes removed, paragraphs and (approximate)
     // word wrapping at the reference rectangle width, aligned by the attachment point.
-    let plain = crate::entities::mtext_format::parse_mtext(&mtext.value, true).to_plain_text();
+    let plain = mtext_format::parse_mtext(&mtext.value, true).to_plain_text();
     let height = if mtext.height > 0.0 {
         mtext.height
     } else {
@@ -143,7 +143,7 @@ pub(super) fn explode_mtext(mtext: &MText) -> Vec<EntityType> {
 
 pub(super) fn explode_formatted_mtext(
     mtext: &MText,
-    document: &crate::entities::mtext_format::MTextDocument,
+    document: &mtext_format::MTextDocument,
 ) -> Vec<EntityType> {
     use crate::entities::mtext_format::MTextColor;
     let base_height = if mtext.height > 0.0 {
@@ -211,7 +211,7 @@ pub(super) fn explode_formatted_mtext(
     result
 }
 
-fn span_height(span: &crate::entities::mtext_format::MTextSpan, base_height: f64) -> f64 {
+fn span_height(span: &mtext_format::MTextSpan, base_height: f64) -> f64 {
     use crate::entities::mtext_format::MTextScalar;
     match span.properties.height {
         Some(MTextScalar::Factor(factor)) => (base_height * factor).max(1e-9),
@@ -223,9 +223,10 @@ fn span_height(span: &crate::entities::mtext_format::MTextSpan, base_height: f64
 /// A run of one span's text on one wrapped line, `x` from the MTEXT's left
 /// edge. `tab`: the run starts at a tab stop.
 struct LinePiece<'a> {
-    span: &'a crate::entities::mtext_format::MTextSpan,
+    span: &'a mtext_format::MTextSpan,
     text: String,
     x: f64,
+    #[cfg_attr(not(feature = "render"), expect(dead_code, reason = "read by `mtext_tab_starts`, which only the renderer calls"))]
     tab: bool,
 }
 
@@ -244,7 +245,7 @@ fn next_tab(x: f64, stops: &[f64], left: f64, base_height: f64) -> f64 {
 
 /// Whether the paragraphs need the formatted layout for their indents,
 /// margins or tabs.
-fn has_paragraph_layout(document: &crate::entities::mtext_format::MTextDocument) -> bool {
+fn has_paragraph_layout(document: &mtext_format::MTextDocument) -> bool {
     document.paragraphs.iter().any(|paragraph| {
         let props = &paragraph.properties;
         props.first_line_indent.is_some_and(|v| v != 0.0)
@@ -258,8 +259,9 @@ fn has_paragraph_layout(document: &crate::entities::mtext_format::MTextDocument)
 /// Which of the TEXT parts `explode` makes of this MTEXT start at a tab
 /// stop, in their order: a renderer that measures the runs again moves those
 /// to the stop instead of packing them after the run before.
+#[cfg(feature = "render")]
 pub(crate) fn mtext_tab_starts(mtext: &MText) -> Vec<bool> {
-    let formatted = crate::entities::mtext_format::parse_mtext(&mtext.value, false);
+    let formatted = mtext_format::parse_mtext(&mtext.value, false);
     if !uses_formatted_layout(&formatted) {
         return Vec::new();
     }
@@ -271,7 +273,7 @@ pub(crate) fn mtext_tab_starts(mtext: &MText) -> Vec<bool> {
         .collect()
 }
 
-fn uses_formatted_layout(document: &crate::entities::mtext_format::MTextDocument) -> bool {
+fn uses_formatted_layout(document: &mtext_format::MTextDocument) -> bool {
     has_paragraph_layout(document)
         || document.paragraphs.iter().any(|paragraph| {
             paragraph.spans.len() > 1 || paragraph.spans.iter().any(|span| !span.is_plain())
@@ -287,7 +289,7 @@ fn uses_formatted_layout(document: &crate::entities::mtext_format::MTextDocument
 /// stop. Indents, margins and stops hold for later paragraphs until a code
 /// changes them, and once one code says `x` they are all in text heights.
 fn wrap_formatted_paragraphs(
-    document: &crate::entities::mtext_format::MTextDocument,
+    document: &mtext_format::MTextDocument,
     width: f64,
     base_height: f64,
 ) -> Vec<Vec<LinePiece<'_>>> {

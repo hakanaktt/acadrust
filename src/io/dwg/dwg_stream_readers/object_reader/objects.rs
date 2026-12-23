@@ -422,6 +422,7 @@ pub(super) fn read_table_cell_style_data(reader: &mut DwgMergedReader) -> TableC
                 color,
                 is_invisible: visible == 0,
                 double_line_spacing,
+                line_type: Handle::from(line_type),
             },
             line_type: Handle::from(line_type),
         });
@@ -757,20 +758,14 @@ pub struct WipeoutVariablesData {
 //  Reader functions
 // ════════════════════════════════════════════════════════════════════════
 
-/// Dictionary keys are ASCII identifiers ([A-Z0-9_:]). R13/R14 mis-sizes the
-/// key string, appending a few control/high bytes from the following field
-/// ("ACAD_FILTER\u{80}0…"), which broke exact-name lookups (xclip filters,
-/// gradient round-trip records). The trailing garbage is always non-printable
-/// or high-bit, so cut the key at the first such byte.
-/// Trim a dictionary key at the first control character.
-///
-/// Keys are arbitrary user text: material, page-setup, layer-state and
-/// dictionary-variable names routinely contain non-ASCII letters (Swedish
-/// "GRÅ", "LIMTRÄ", "VITMÅLAD" ...). Cutting at the first byte above 0x7E,
-/// as this used to do, collapsed such keys ("R" three times in one
-/// ACAD_MATERIAL dictionary) and the collision was then written back to the
-/// file. Only control characters can never be part of a key.
-fn clean_dict_key(name: String) -> String {
+/// R2007+ stores counted Unicode keys in the text stream. Embedded
+/// controls can be part of an existing key, including before a unique suffix.
+/// Keep the legacy inline-string workaround for older drawings only.
+fn read_dict_key(reader: &mut DwgMergedReader) -> String {
+    let name = reader.read_variable_text();
+    if reader.dxf_version() >= DxfVersion::AC1021 {
+        return name;
+    }
     match name.split_once(|c: char| (c as u32) < 0x20) {
         Some((key, _)) => key.to_string(),
         None => name,
@@ -793,7 +788,7 @@ pub fn read_dictionary(reader: &mut DwgMergedReader, version: DwgVersion) -> Dic
 
     let mut entries = Vec::with_capacity(num_entries as usize);
     for _ in 0..num_entries {
-        let name = clean_dict_key(reader.read_variable_text());
+        let name = read_dict_key(reader);
         let handle = reader.read_handle();
         entries.push(DictionaryEntry { name, handle });
     }
@@ -812,7 +807,7 @@ pub fn read_dictionary_with_default(reader: &mut DwgMergedReader) -> DictionaryW
 
     let mut entries = Vec::with_capacity(num_entries as usize);
     for _ in 0..num_entries {
-        let name = clean_dict_key(reader.read_variable_text());
+        let name = read_dict_key(reader);
         let handle = reader.read_handle();
         entries.push(DictionaryEntry { name, handle });
     }
@@ -866,7 +861,7 @@ pub fn read_block_visibility_parameter(
         1 => crate::objects::BlockEvalValue::Text(reader.read_variable_text()),
         90 => crate::objects::BlockEvalValue::Long(reader.read_bit_long()),
         91 => {
-            crate::objects::BlockEvalValue::Handle(crate::types::Handle::from(reader.read_handle()))
+            crate::objects::BlockEvalValue::Handle(Handle::from(reader.read_handle()))
         }
         70 => crate::objects::BlockEvalValue::Short(reader.read_bit_short()),
         _ => crate::objects::BlockEvalValue::None,
@@ -908,7 +903,7 @@ pub fn read_block_visibility_parameter(
     let num_blocks = safe_count(reader.read_bit_long(), reader); // BL num_blocks (93)
     for _ in 0..num_blocks {
         p.all_blocks
-            .push(crate::types::Handle::from(reader.read_handle()));
+            .push(Handle::from(reader.read_handle()));
     }
 
     let num_states = safe_count(reader.read_bit_long(), reader); // BL num_states (92)
@@ -920,12 +915,12 @@ pub fn read_block_visibility_parameter(
         let nb = safe_count(reader.read_bit_long(), reader); // BL (94)
         for _ in 0..nb {
             st.visible_blocks
-                .push(crate::types::Handle::from(reader.read_handle()));
+                .push(Handle::from(reader.read_handle()));
         }
         let np = safe_count(reader.read_bit_long(), reader); // BL (95)
         for _ in 0..np {
             st.visible_params
-                .push(crate::types::Handle::from(reader.read_handle()));
+                .push(Handle::from(reader.read_handle()));
         }
         p.states.push(st);
     }
@@ -939,9 +934,9 @@ pub fn read_block_visibility_parameter(
 /// anonymous evaluated block back to its dynamic block definition.
 ///
 /// Layout: BS flag (70), then the block handle from the handle stream.
-pub fn read_block_representation_data(reader: &mut DwgMergedReader) -> crate::types::Handle {
+pub fn read_block_representation_data(reader: &mut DwgMergedReader) -> Handle {
     let _flag = reader.read_bit_short(); // BS (70)
-    crate::types::Handle::from(reader.read_handle()) // H block (3, 340)
+    Handle::from(reader.read_handle()) // H block (3, 340)
 }
 
 /// Decoded leading portion of an `AcDbField`.
@@ -1209,7 +1204,7 @@ pub fn read_mlinestyle(
 pub fn read_multileader_style(
     reader: &mut DwgMergedReader,
     version: DwgVersion,
-    dxf_version: crate::types::DxfVersion,
+    dxf_version: DxfVersion,
 ) -> MultiLeaderStyleData {
     // R2010+: Version (BS, expected 2)
     if version.r2010_plus() {
@@ -1341,7 +1336,7 @@ pub fn read_multileader_style(
     }
 
     let mut unknown_flag_298 = false;
-    if dxf_version >= crate::types::DxfVersion::AC1027 {
+    if dxf_version >= DxfVersion::AC1027 {
         unknown_flag_298 = reader.read_bit();
     }
 
@@ -1928,8 +1923,6 @@ mod tests {
     use super::*;
     use crate::io::dwg::dwg_reference_type::DwgReferenceType;
     use crate::io::dwg::dwg_stream_writers::merged_writer::DwgMergedWriter;
-    use crate::io::dwg::dwg_version::DwgVersion;
-    use crate::types::DxfVersion;
 
     fn make_reader(
         dwg: DwgVersion,

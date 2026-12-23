@@ -1001,11 +1001,11 @@ impl Dimension {
 }
 
 impl super::Entity for Dimension {
-    fn common(&self) -> &super::EntityCommon {
+    fn common(&self) -> &EntityCommon {
         &self.base().common
     }
 
-    fn common_mut(&mut self) -> &mut super::EntityCommon {
+    fn common_mut(&mut self) -> &mut EntityCommon {
         &mut self.base_mut().common
     }
 

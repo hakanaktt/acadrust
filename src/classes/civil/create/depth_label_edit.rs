@@ -204,9 +204,8 @@ mod tests {
         ensure_civil, LabelGroupLabel, LabelGroupSettings, LabelNode, LabelOverrideBlock, LabelProperty, LabelValue,
     };
     use crate::io::dwg::{DwgReader, DwgWriter};
-    use crate::types::{DxfVersion};
+    use crate::types::DxfVersion;
 
-    use super::super::support::{hard_pointer, soft_pointer};
 
     /// A record of the reader's form (the corpus's shape, generic
     /// values — no capture bytes).

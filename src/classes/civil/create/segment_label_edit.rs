@@ -329,7 +329,7 @@ mod tests {
         let open = |name: &str| open(name, Some(&dir));
         // (1) the pre-edit record qualifies.
         let pre_doc = open("C_C0.dwg");
-        let (pre, pre_refs, pre_strings) = record_of(&pre_doc, 0x396D);
+        let (pre, _pre_refs, _pre_strings) = record_of(&pre_doc, 0x396D);
         let a = pre_doc
             .entities()
             .find_map(|e| match e {

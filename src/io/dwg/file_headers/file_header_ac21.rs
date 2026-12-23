@@ -447,6 +447,8 @@ fn rs_encode_data_page_interleaved(data: &[u8], _encoding: u64) -> Vec<u8> {
 pub struct DwgFileHeaderWriterAC21 {
     /// DXF version being written.
     version: DxfVersion,
+    /// Maintenance release used by this file and its auxiliary header.
+    pub(crate) maintenance_version: u8,
     /// Section info records, keyed by section name.
     sections: Vec<AC21SectionInfo>,
     /// Page map: all pages written so far.
@@ -475,6 +477,10 @@ impl DwgFileHeaderWriterAC21 {
 
         Ok(Self {
             version,
+            maintenance_version:
+                crate::io::dwg::dwg_stream_writers::aux_header_writer::dwg_maintenance_version(
+                    version,
+                ) as u8,
             sections: Vec::new(),
             page_records: Vec::new(),
             crc_seed: 0,
@@ -1254,8 +1260,8 @@ impl DwgFileHeaderWriterAC21 {
             // 0x06: 5 bytes of 0x00
             cursor.write_all(&[0u8; 5])?;
 
-            // 0x0B: Maintenance release version (0x19 matches ACAD 2007)
-            cursor.write_all(&[0x19u8])?;
+            // 0x0B: Maintenance release version
+            cursor.write_all(&[self.maintenance_version])?;
 
             // 0x0C: Byte 0x03 (constant, matches AC18 and ACAD reference files)
             cursor.write_all(&[0x03u8])?;
@@ -1269,7 +1275,7 @@ impl DwgFileHeaderWriterAC21 {
             cursor.write_all(&[0x1Bu8])?;
 
             // 0x12: Maintenance release version (app)
-            cursor.write_all(&[0x19u8])?;
+            cursor.write_all(&[self.maintenance_version])?;
 
             // 0x13: Codepage (2 bytes)
             cursor.write_u16::<LittleEndian>(30)?; // ANSI_1252
@@ -1351,7 +1357,6 @@ struct SystemPageResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
 
     // ─── CRC Random Encoder tests ───────────────────────────────────
 

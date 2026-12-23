@@ -73,11 +73,11 @@ impl Default for BlockEnd {
 
 // Implement Entity trait for Block
 impl Entity for Block {
-    fn common(&self) -> &super::EntityCommon {
+    fn common(&self) -> &EntityCommon {
         &self.common
     }
 
-    fn common_mut(&mut self) -> &mut super::EntityCommon {
+    fn common_mut(&mut self) -> &mut EntityCommon {
         &mut self.common
     }
 
@@ -100,11 +100,11 @@ impl Entity for Block {
 
 // Implement Entity trait for BlockEnd
 impl Entity for BlockEnd {
-    fn common(&self) -> &super::EntityCommon {
+    fn common(&self) -> &EntityCommon {
         &self.common
     }
 
-    fn common_mut(&mut self) -> &mut super::EntityCommon {
+    fn common_mut(&mut self) -> &mut EntityCommon {
         &mut self.common
     }
 

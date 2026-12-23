@@ -397,7 +397,7 @@ pub struct Row<'a> {
     address: RowAddress,
 }
 
-impl<'a> Row<'a> {
+impl Row<'_> {
     /// The row's `ColumnUnique` value — the in-DWG part definition's
     /// `BTRowID` (`None` for a cross-product row).
     pub fn unique_id(&self) -> Option<&str> {

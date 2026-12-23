@@ -981,7 +981,7 @@ fn circle_and_arc_sample_their_endpoints() {
         Vector3::new(20.0, 0.0, 0.0),
         5.0,
         0.0,
-        std::f64::consts::FRAC_PI_2,
+        FRAC_PI_2,
     )))
     .unwrap();
     let scene = compile(&doc, &CompileOptions::default());
@@ -1210,6 +1210,52 @@ fn open_chains_in_one_hatch_path_are_closed_each_on_itself() {
         .map(|t| ((t[1].x - t[0].x) * (t[2].y - t[0].y) - (t[2].x - t[0].x) * (t[1].y - t[0].y)).abs() / 2.0)
         .sum();
     assert!((area - 200.0).abs() < 1e-6, "filled {area}, the two squares are 200");
+}
+
+#[test]
+fn a_hatch_loop_flagged_not_closed_with_unordered_edges_is_one_loop() {
+    // Closed, then missing its last bit at one corner.
+    for corner in [10.0, 9.9] {
+        unordered_square_is_hatched(corner);
+    }
+}
+
+fn unordered_square_is_hatched(corner: f64) {
+    // A square whose sides are stored out of order and in either direction,
+    // as some files write their "not closed" paths.
+    let mut path = BoundaryPath::with_flags(crate::entities::BoundaryPathFlags::NOT_CLOSED);
+    for (a, b) in [
+        ((0.0, 10.0), (10.0, 10.0)),
+        ((0.0, 0.0), (10.0, 0.0)),
+        ((10.0, corner), (10.0, 0.0)),
+        ((0.0, 10.0), (0.0, 0.0)),
+    ] {
+        path.add_edge(BoundaryEdge::Line(crate::entities::LineEdge {
+            start: Vector2::new(a.0, a.1),
+            end: Vector2::new(b.0, b.1),
+        }));
+    }
+    // Horizontal pattern lines, one every unit.
+    let mut pattern = crate::entities::HatchPattern::new("LINES");
+    pattern.lines.push(crate::entities::HatchPatternLine {
+        angle: 0.0,
+        base_point: Vector2::new(0.0, 0.5),
+        offset: Vector2::new(0.0, 1.0),
+        dash_lengths: Vec::new(),
+    });
+    let mut hatch = Hatch::with_pattern(pattern);
+    hatch.paths.push(path);
+    let mut doc = doc();
+    doc.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap();
+
+    let scene = compile(&doc, &CompileOptions::default());
+    let drawn: f64 = scene
+        .strokes
+        .iter()
+        .flat_map(|stroke| stroke.points.windows(2))
+        .map(|pair| (pair[1] - pair[0]).length())
+        .sum();
+    assert!((drawn - 100.0).abs() < 1e-6, "{drawn} drawn, ten lines of 10 are 100 (corner {corner})");
 }
 
 #[test]
@@ -2167,7 +2213,7 @@ fn viewport_twist_rotates_model_geometry_counterclockwise() {
     )))
     .unwrap();
     let mut viewport = model_window(Vector3::new(10.0, 20.0, 0.0), 40.0, 40.0, 20.0);
-    viewport.twist_angle = std::f64::consts::FRAC_PI_2;
+    viewport.twist_angle = FRAC_PI_2;
     doc.add_entity_to_layout(EntityType::Viewport(Box::new(viewport)), "Layout1")
         .unwrap();
     let scene = compile(&doc, &layout("Layout1"));
@@ -3790,7 +3836,7 @@ fn closer_face_wins_the_depth_test() {
 
 #[test]
 fn arc_text_characters_follow_the_circle() {
-    let anchors = super::compile::arc_anchors(
+    let anchors = compile::arc_anchors(
         Vector3::ZERO,
         10.0,
         0.0,
@@ -3875,7 +3921,7 @@ trailer << /Root 1 0 R >>\n",
     let handle = definition.handle;
     doc.objects.insert(
         handle,
-        crate::objects::ObjectType::UnderlayDefinition(definition),
+        ObjectType::UnderlayDefinition(definition),
     );
     let mut underlay = crate::entities::Underlay::pdf();
     underlay.definition_handle = handle;
@@ -3899,9 +3945,9 @@ trailer << /Root 1 0 R >>\n",
 fn geo_marker_draws_its_circle() {
     let mut doc = doc();
     doc.add_entity(EntityType::Extended(Box::new(
-        crate::entities::ExtendedEntity {
-            common: crate::entities::EntityCommon::default(),
-            data: crate::entities::ExtendedEntityData::GeoPositionMarker(
+        ExtendedEntity {
+            common: EntityCommon::default(),
+            data: ExtendedEntityData::GeoPositionMarker(
                 crate::entities::GeoPositionMarkerData {
                     class_version: 0,
                     position: Vector3::new(3.0, 4.0, 0.0),
@@ -3938,7 +3984,7 @@ fn dwf_line_is_placed_at_the_underlay_insertion() {
     let handle = definition.handle;
     doc.objects.insert(
         handle,
-        crate::objects::ObjectType::UnderlayDefinition(definition),
+        ObjectType::UnderlayDefinition(definition),
     );
     let mut underlay = crate::entities::Underlay::dwf();
     underlay.definition_handle = handle;
@@ -3962,9 +4008,9 @@ fn dwf_line_is_placed_at_the_underlay_insertion() {
 fn point_cloud_draws_its_stored_extents() {
     let mut doc = doc();
     doc.add_entity(EntityType::Extended(Box::new(
-        crate::entities::ExtendedEntity {
-            common: crate::entities::EntityCommon::default(),
-            data: crate::entities::ExtendedEntityData::PointCloud(
+        ExtendedEntity {
+            common: EntityCommon::default(),
+            data: ExtendedEntityData::PointCloud(
                 crate::entities::PointCloudData {
                     class_version: 0,
                     origin: Vector3::ZERO,
@@ -4017,11 +4063,11 @@ fn coordination_model_draws_the_definition_box() {
     definition.handle = doc.allocate_handle();
     let handle = definition.handle;
     doc.objects
-        .insert(handle, crate::objects::ObjectType::ClassObject(definition));
+        .insert(handle, ObjectType::ClassObject(definition));
     doc.add_entity(EntityType::Extended(Box::new(
-        crate::entities::ExtendedEntity {
-            common: crate::entities::EntityCommon::default(),
-            data: crate::entities::ExtendedEntityData::CoordinationModel(
+        ExtendedEntity {
+            common: EntityCommon::default(),
+            data: ExtendedEntityData::CoordinationModel(
                 crate::entities::CoordinationModelData {
                     flags: 0,
                     definition_handle: handle,
@@ -4047,9 +4093,9 @@ fn coordination_model_draws_the_definition_box() {
 fn arch_profile_and_proxy_polyline_are_dedicated() {
     let mut doc = doc();
     doc.add_entity(EntityType::Extended(Box::new(
-        crate::entities::ExtendedEntity {
-            common: crate::entities::EntityCommon::default(),
-            data: crate::entities::ExtendedEntityData::Arch(crate::classes::arch::ArchEntityData {
+        ExtendedEntity {
+            common: EntityCommon::default(),
+            data: ExtendedEntityData::Arch(crate::classes::arch::ArchEntityData {
                 dxf_name: "AEC_WALL".to_string(),
                 cpp_class_name: String::new(),
                 kind: crate::classes::arch::ArchKind::Wall,
@@ -6138,4 +6184,45 @@ fn over_dense_hatch_fill_ignores_a_text_box_overlapping_another_hole() {
         // The L (1200) less the island (96) and the kept box (64).
         assert!((area - 1040.0).abs() < 1e-6, "{style:?}: the fill covers {area}");
     }
+}
+
+#[test]
+fn leader_hook_line_runs_one_arrow_toward_the_annotation() {
+    let mut doc = doc();
+    let style = doc.dim_styles.get_mut("Standard").unwrap();
+    style.dimasz = 2.0;
+    style.dimscale = 1.0;
+    let mut leader = crate::entities::Leader::new();
+    leader.add_vertex(Vector3::new(0.0, 0.0, 0.0));
+    leader.add_vertex(Vector3::new(10.0, 10.0, 0.0));
+    leader.hookline_enabled = true;
+    doc.add_entity(EntityType::Leader(leader)).unwrap();
+    let scene = compile(&doc, &CompileOptions::default());
+    let at = |p: Vector3, x: f64, y: f64| (p.x - x).abs() < 1e-6 && (p.y - y).abs() < 1e-6;
+    // How far a point is from the nearest stroke.
+    let off = |x: f64, y: f64| {
+        let mut nearest = f64::MAX;
+        for pair in scene.strokes.iter().flat_map(|stroke| stroke.points.windows(2)) {
+            let (ax, ay, bx, by) = (pair[0].x, pair[0].y, pair[1].x, pair[1].y);
+            let (dx, dy) = (bx - ax, by - ay);
+            let length = dx * dx + dy * dy;
+            let t = if length > 0.0 {
+                (((x - ax) * dx + (y - ay) * dy) / length).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            nearest = nearest.min((ax + dx * t - x).hypot(ay + dy * t - y));
+        }
+        nearest
+    };
+    // The last vertex is where the hook ends: the leader's last segment
+    // runs to one arrow before it, and nothing is drawn past it.
+    let hook = scene.strokes.iter().flat_map(|stroke| stroke.points.windows(2)).any(|pair| {
+        (at(pair[0], 8.0, 10.0) && at(pair[1], 10.0, 10.0))
+            || (at(pair[0], 10.0, 10.0) && at(pair[1], 8.0, 10.0))
+    });
+    assert!(hook, "no hook from (8, 10) to (10, 10)");
+    assert!(off(4.0, 5.0) < 1e-6, "the last segment does not run to the start of the hook");
+    assert!(off(9.5, 9.5) > 0.3, "the last segment runs to the last vertex");
+    assert!(off(11.0, 10.0) > 0.9, "something is drawn past the last vertex");
 }

@@ -379,7 +379,7 @@ impl TinDefinition {
     /// References the definition takes after the record's hard owner.
     pub fn source_count(&self) -> usize {
         match &self.operation {
-            TinOperation::PointGroup | TinOperation::PasteSurface | TinOperation::PointFile { .. } | TinOperation::CorridorSurface(_) => 1,
+            TinOperation::PointGroup | TinOperation::PasteSurface | TinOperation::PointFile { .. } | TinOperation::CorridorSurface(_) | TinOperation::GradingGroup => 1,
             TinOperation::TinVolume { .. } | TinOperation::GridVolume { .. } => 2,
             TinOperation::Breaklines(_, l) | TinOperation::Contours(l) | TinOperation::Boundary { lines: l, .. } | TinOperation::WallBreaklines { lines: l, .. } => l.objects as usize,
             _ => 0,
@@ -408,7 +408,9 @@ pub(super) struct Definitions {
     pub auto_rebuild: bool,
     /// The elevation analysis ranges (see [`elevation_ranges`]); each keeps
     /// two texts after the definitions' texts.
-    pub ranges: usize,
+    pub ranges: Vec<TinElevationRange>,
+    /// The bits the ranges block takes; `None` without a definitions block.
+    pub ranges_at: Option<(usize, usize)>,
     pub form: DefinitionsForm,
 }
 
@@ -429,7 +431,7 @@ pub(super) const AUTO_REBUILD: i32 = 0x0100_0000;
 /// ```
 // ponytail: the head's other bits, the two bits after it, the 0x0C field
 // and the bit are skipped here; the writer stores them as the samples show them.
-pub(super) fn read_definitions(bits: &mut Bits) -> Option<Definitions> {
+pub(super) fn read_definitions(bits: &mut Bits<'_>) -> Option<Definitions> {
     let start = bits.pos;
     if let Some(mut found) = read_counted_definitions(bits, 0) {
         found.form = DefinitionsForm::Counted;
@@ -460,7 +462,7 @@ pub(super) fn read_definitions(bits: &mut Bits) -> Option<Definitions> {
     Some(found)
 }
 
-fn read_counted_definitions(bits: &mut Bits, count_bias: usize) -> Option<Definitions> {
+fn read_counted_definitions(bits: &mut Bits<'_>, count_bias: usize) -> Option<Definitions> {
     let first = usize::from(bits.bits_value(2)?) << 8 | usize::from(bits.bits_value(8)?);
     let count = bits.raw_short_byte()?;
     bits.raw_short_byte()?;
@@ -492,12 +494,16 @@ fn read_counted_definitions(bits: &mut Bits, count_bias: usize) -> Option<Defini
 /// Below 256 both counts take the BL's one-byte form, which the counted
 /// form reads as the `RC 1, 5 bits` item `definitions_at` skips and the
 /// ten bits after it; from 256 definitions they take the 32-bit form
-/// (#1417: surfaces of 256 and 257 build operations). `bits` stands where
-/// `definitions_at` left it, five bits into the first count.
-fn read_long_count_definitions(bits: &mut Bits) -> Option<Definitions> {
+/// (#1417: surfaces of 256 and 257 build operations). A surface whose
+/// definitions were all removed keeps a count of 0 in the BL's two-bit
+/// form, the highest count as before (a surface made through the
+/// application's object model, its one breakline removed: `BL 0, BL 1, BL 1,
+/// BL 1, BL 1, BL 1, BL 1`). `bits` stands where `definitions_at` left it,
+/// five bits into the first count.
+fn read_long_count_definitions(bits: &mut Bits<'_>) -> Option<Definitions> {
     bits.pos = bits.pos.checked_sub(13)?;
     (bits.raw_short_byte()? == 1).then_some(())?;
-    let n = usize::try_from(bits.bit_long()?).ok().filter(|n| *n >= 256 && *n <= bits.remaining() / 128)?;
+    let n = usize::try_from(bits.bit_long()?).ok().filter(|n| *n == 0 || (*n >= 256 && *n <= bits.remaining() / 128))?;
     let highest = usize::try_from(bits.bit_long()?).ok()?;
     (highest >= n).then_some(())?;
     for _ in 0..2 {
@@ -511,7 +517,7 @@ fn read_long_count_definitions(bits: &mut Bits) -> Option<Definitions> {
 
 /// A wide count uses a zero packed field, the flag 0xA0, eight and five
 /// zero bits, the raw 32-bit count, and BL 2, 1, 1, 0, 1.
-fn read_wide_definitions(bits: &mut Bits) -> Option<Definitions> {
+fn read_wide_definitions(bits: &mut Bits<'_>) -> Option<Definitions> {
     (bits.bits_value(2)? == 0
         && bits.raw_short_byte()? == 0
         && bits.raw_short_byte()? == 0xA0
@@ -525,12 +531,14 @@ fn read_wide_definitions(bits: &mut Bits) -> Option<Definitions> {
     read_definition_records(bits, count)
 }
 
-fn read_definition_records(bits: &mut Bits, count: usize) -> Option<Definitions> {
+fn read_definition_records(bits: &mut Bits<'_>, count: usize) -> Option<Definitions> {
     let list = (0..count).map(|_| read_operation(bits)).collect::<Option<_>>()?;
+    let from = bits.pos;
     let ranges = elevation_ranges(bits)?;
+    let ranges_at = Some((from, bits.pos));
     let options = bits.bit_long()?;
     bits.skip(2)?;
-    Some(Definitions { list, auto_rebuild: options & AUTO_REBUILD != 0, ranges, form: DefinitionsForm::Counted })
+    Some(Definitions { list, auto_rebuild: options & AUTO_REBUILD != 0, ranges, ranges_at, form: DefinitionsForm::Counted })
 }
 
 /// The surface's elevation analysis ranges, after the definitions:
@@ -552,20 +560,22 @@ fn read_definition_records(bits: &mut Bits, count: usize) -> Option<Definitions>
 /// eight-range surfaces (Intro-2, Parcel-1E, Parcel-3A).
 // ponytail: the RC, the BD before the volume and the two colors' and
 // three BS' meanings are not named (constant in the samples).
-pub(super) fn elevation_ranges(bits: &mut Bits) -> Option<usize> {
+pub(super) fn elevation_ranges(bits: &mut Bits<'_>) -> Option<Vec<TinElevationRange>> {
     (bits.bits_value(2)? == 0).then_some(())?;
     let n = usize::from(bits.bits_value(6)?);
+    let mut ranges = Vec::with_capacity(n);
     for _ in 0..n {
         (bits.bits_value(2)? == 0b10).then_some(())?;
-        bits.bit_long()?;
+        let color = bits.bit_long()? as u32;
         bits.skip(8)?;
-        for _ in 0..4 {
-            bits.bit_double()?;
-        }
-        bits.skip(4 * 64)?;
-        bits.bit_long()?;
+        let min_elevation = bits.bit_double()?;
+        let max_elevation = bits.bit_double()?;
+        let area_2d = bits.bit_double()?;
+        let area_3d = bits.bit_double()?;
+        let extents = [bits.raw_double()?, bits.raw_double()?, bits.raw_double()?, bits.raw_double()?];
+        let triangles = bits.bit_long()?;
         bits.bit_double()?;
-        bits.bit_double()?;
+        let volume = bits.bit_double()?;
         for _ in 0..2 {
             bits.bit_short()?;
             bits.bit_long()?;
@@ -577,23 +587,65 @@ pub(super) fn elevation_ranges(bits: &mut Bits) -> Option<usize> {
         for _ in 0..2 {
             (bits.bit_long()? == 0).then_some(())?;
         }
+        ranges.push(TinElevationRange { color_word: color, min_elevation, max_elevation, area_2d, area_3d, extents, triangles, volume });
     }
     (bits.bits_value(2)? == 0).then_some(())?;
     for _ in 0..3 {
         (bits.bits_value(8)? == 0).then_some(())?;
     }
-    Some(n)
+    Some(ranges)
 }
 
-fn vector2(bits: &mut Bits) -> Option<Vector2> {
+/// One elevation analysis range of a surface (the surface's Analysis
+/// tab writes them; see [`elevation_ranges`]).
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct TinElevationRange {
+    /// The range's colour as stored (`0xC3000000 | colour index`, or
+    /// another colour method); [`TinElevationRange::color`] decodes it.
+    pub color_word: u32,
+    pub min_elevation: f64,
+    pub max_elevation: f64,
+    /// The range's area in plan and on the surface.
+    pub area_2d: f64,
+    pub area_3d: f64,
+    /// The range's extents in plan: minimum x, y, maximum x, y (`f64::MAX`
+    /// and `f64::MIN` when the surface has nothing in the range).
+    pub extents: [f64; 4],
+    /// The triangles the analysis counted in the range.
+    pub triangles: i32,
+    /// The surface's volume between the range's elevations.
+    pub volume: f64,
+}
+
+impl TinElevationRange {
+    /// The range's colour; `None` for a colour method not known here.
+    pub fn color(&self) -> Option<crate::types::Color> {
+        super::label_style::color_of(self.color_word)
+    }
+
+    /// `color` as [`Self::color_word`] stores it; `None` unless it is an
+    /// index or a true color.
+    pub fn word_of(color: crate::types::Color) -> Option<u32> {
+        use crate::types::Color;
+        let bytes = match color {
+            Color::Index(i) => [i, 0, 0, 0xC3],
+            Color::Rgb { r, g, b } => [b, g, r, 0xC2],
+            _ => return None,
+        };
+        Some(u32::from_le_bytes(bytes))
+    }
+}
+
+fn vector2(bits: &mut Bits<'_>) -> Option<Vector2> {
     Some(Vector2::new(bits.bit_double()?, bits.bit_double()?))
 }
 
-fn vector3(bits: &mut Bits) -> Option<Vector3> {
+fn vector3(bits: &mut Bits<'_>) -> Option<Vector3> {
     Some(Vector3::new(bits.bit_double()?, bits.bit_double()?, bits.bit_double()?))
 }
 
-fn points(bits: &mut Bits) -> Option<Vec<Vector3>> {
+fn points(bits: &mut Bits<'_>) -> Option<Vec<Vector3>> {
     let n = usize::try_from(bits.bit_long()?).ok().filter(|n| n * 6 <= bits.remaining())?;
     (0..n).map(|_| vector3(bits)).collect()
 }
@@ -602,7 +654,7 @@ fn points(bits: &mut Bits) -> Option<Vec<Vector3>> {
 /// (1 to k, one per object or held line; k is also the definition's
 /// `named` value), BD maximum distance, BD weeding distance, BD weeding
 /// angle`.
-fn lines(bits: &mut Bits) -> Option<TinLines> {
+fn lines(bits: &mut Bits<'_>) -> Option<TinLines> {
     let objects = u32::try_from(bits.bit_long()?).ok()?;
     let mid_ordinate = bits.bit_double()?;
     let m = usize::try_from(bits.bit_long()?).ok().filter(|m| *m <= bits.remaining())?;
@@ -620,7 +672,7 @@ fn lines(bits: &mut Bits) -> Option<TinLines> {
     })
 }
 
-fn guid(bits: &mut Bits) -> Option<[u8; 16]> {
+fn guid(bits: &mut Bits<'_>) -> Option<[u8; 16]> {
     let mut g = [0u8; 16];
     for b in &mut g {
         *b = bits.raw_short_byte()?;
@@ -666,14 +718,14 @@ fn guid(bits: &mut Bits) -> Option<[u8; 16]> {
 ///  7 DEM file:                  BL, BL (a FILETIME, high half first),
 ///                               [RL, RL: a value, low half first], 3 bits
 /// ```
-fn raw_vertices(bits: &mut Bits) -> Option<Vec<Vector2>> {
+fn raw_vertices(bits: &mut Bits<'_>) -> Option<Vec<Vector2>> {
     let n = usize::try_from(bits.bit_long()?).ok().filter(|n| n.checked_mul(128).is_some_and(|size| size <= bits.remaining()))?;
     (0..n).map(|_| Some(Vector2::new(bits.raw_double()?, bits.raw_double()?))).collect()
 }
 
 /// A DEM file's data (kinds 7 and 28): `BL, BL` a FILETIME, high half
 /// first, `[RL, RL]` a value, low half first, and 3 option bits.
-fn dem_file(bits: &mut Bits) -> Option<(u64, Option<u64>, u8)> {
+fn dem_file(bits: &mut Bits<'_>) -> Option<(u64, Option<u64>, u8)> {
     let high = bits.bit_long()? as u32;
     let low = bits.bit_long()? as u32;
     let file_time = (u64::from(high) << 32) | u64::from(low);
@@ -690,7 +742,7 @@ fn dem_file(bits: &mut Bits) -> Option<(u64, Option<u64>, u8)> {
     }
 }
 
-pub(super) fn read_operation(bits: &mut Bits) -> Option<TinDefinition> {
+pub(super) fn read_operation(bits: &mut Bits<'_>) -> Option<TinDefinition> {
     let kind = bits.bit_long()?;
     let flags = bits.bit_long()?;
     bits.bit_long()?;
@@ -851,7 +903,7 @@ pub(super) fn definitions_at(data: &[u8], start: usize, end: usize) -> Option<us
 /// read as `RS 0x05A2` (0x04A2); 1 once a region reactor is attached
 /// (the tutorials' "EG" in Corridor-5b and Corridor-5c, the same record
 /// as Corridor-5a's but for that reference).
-fn marker(bits: &mut Bits) -> Option<usize> {
+fn marker(bits: &mut Bits<'_>) -> Option<usize> {
     read_marker(bits, TrailerExpectation::Any)
 }
 
@@ -861,7 +913,7 @@ enum TrailerExpectation {
     WideCount,
 }
 
-fn read_marker(bits: &mut Bits, expectation: TrailerExpectation) -> Option<usize> {
+fn read_marker(bits: &mut Bits<'_>, expectation: TrailerExpectation) -> Option<usize> {
     let header = bits.raw_long()?;
     let reactors = usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining())?;
     let tag = (bits.bits_value(6)?, bits.raw_short_byte()?);
@@ -898,7 +950,7 @@ pub(super) fn definitions(data: &[u8], start: usize, end: usize) -> Option<Defin
     let mut bits = Bits::new(data, at, end);
     bits.skip(111)?;
     marker(&mut bits)?;
-    Some(Definitions { list: Vec::new(), auto_rebuild: false, ranges: 0, form: DefinitionsForm::Empty })
+    Some(Definitions { list: Vec::new(), auto_rebuild: false, ranges: Vec::new(), ranges_at: None, form: DefinitionsForm::Empty })
 }
 
 /// Where the triangulation starts: after the definitions, or (a surface
@@ -1120,7 +1172,13 @@ mod tests {
             let s = format!("00 {:06b} {} {tail} 1", n, format!("10 {range} ").repeat(n));
             let b = bits_of(&s);
             let mut bits = Bits::new(&b, 0, b.len() * 8);
-            assert_eq!(elevation_ranges(&mut bits), Some(n));
+            let ranges = elevation_ranges(&mut bits).expect("the ranges read");
+            assert_eq!(ranges.len(), n);
+            for r in &ranges {
+                assert_eq!(r.color(), Some(crate::types::Color::from_index(1)));
+                assert_eq!((r.min_elevation, r.max_elevation), (5.0, 13.0));
+                assert_eq!((r.area_2d, r.area_3d, r.triangles), (1600.0, 1627.5, 32));
+            }
             assert_eq!(bits.pos, s.chars().filter(|c| *c == '0' || *c == '1').count() - 1);
         }
     }

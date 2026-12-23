@@ -445,7 +445,11 @@ pub(super) fn visit(e: &EntityType, u: &mut HandleUsage) -> Result<()> {
                 elevation: _,
                 normal: _,
                 vertices: _,
+                seqend_handle: _,
             } = v;
+            if let Some(h) = v.seqend_handle.filter(|h| !h.is_null()) {
+                u.primary(h, "polyline3d.seqend_handle")?;
+            }
             for (index, p) in v.vertices.iter().enumerate() {
                 let Vertex3DPolyline {
                     handle: _,
@@ -1059,7 +1063,7 @@ mod refusal_tests {
             EntityType::Region(Region::default()),
             EntityType::Body(Body::default()),
             EntityType::Surface(Box::new(Surface::new(SurfaceKind::Generic))),
-            EntityType::Table(Box::new(crate::entities::Table::new(
+            EntityType::Table(Box::new(Table::new(
                 crate::types::Vector3::ZERO,
                 1,
                 1,
@@ -1070,7 +1074,7 @@ mod refusal_tests {
             EntityType::Shape(Shape::default()),
             EntityType::Underlay(Underlay::default()),
             EntityType::Ole2Frame(Box::default()),
-            EntityType::PolygonMesh(crate::entities::polygon_mesh::PolygonMesh::default()),
+            EntityType::PolygonMesh(polygon_mesh::PolygonMesh::default()),
             EntityType::Light(Box::default()),
             EntityType::SectionSymbol(SectionSymbol::default()),
             EntityType::ViewBorder(ViewBorder::default()),

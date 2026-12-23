@@ -4,7 +4,7 @@
 //! and [`EntityType`] exposes a convenience dispatch method.
 
 use crate::entities::*;
-use crate::types::{Matrix3, Transform, Vector3};
+use crate::types::Matrix3;
 
 // ── Point ────────────────────────────────────────────────────────────────────
 
@@ -389,7 +389,7 @@ pub(crate) fn translate_solid3d(e: &mut Solid3D, offset: Vector3) {
     e.point_of_reference = e.point_of_reference + offset;
     // The body geometry lives in the ACIS placement, so move it there too —
     // otherwise the solid keeps rendering at its original location.
-    super::transform::compose_acis_placement(
+    transform::compose_acis_placement(
         &mut e.acis_data,
         &Transform::from_translation(offset),
     );
@@ -415,7 +415,7 @@ pub(crate) fn translate_solid3d(e: &mut Solid3D, offset: Vector3) {
 pub(crate) fn translate_region(e: &mut Region, offset: Vector3) {
     e.resolve_deferred_reference_point();
     e.point_of_reference = e.point_of_reference + offset;
-    super::transform::compose_acis_placement(
+    transform::compose_acis_placement(
         &mut e.acis_data,
         &Transform::from_translation(offset),
     );
@@ -439,7 +439,7 @@ pub(crate) fn translate_region(e: &mut Region, offset: Vector3) {
 pub(crate) fn translate_body(e: &mut Body, offset: Vector3) {
     e.resolve_deferred_reference_point();
     e.point_of_reference = e.point_of_reference + offset;
-    super::transform::compose_acis_placement(
+    transform::compose_acis_placement(
         &mut e.acis_data,
         &Transform::from_translation(offset),
     );
@@ -458,10 +458,10 @@ pub(crate) fn translate_body(e: &mut Body, offset: Vector3) {
     }
 }
 
-pub(crate) fn translate_surface(e: &mut crate::entities::Surface, offset: Vector3) {
-    super::transform::transform_loft_placement(e, &Transform::from_translation(offset));
+pub(crate) fn translate_surface(e: &mut Surface, offset: Vector3) {
+    transform::transform_loft_placement(e, &Transform::from_translation(offset));
     e.point_of_reference = e.point_of_reference + offset;
-    super::transform::compose_acis_placement(
+    transform::compose_acis_placement(
         &mut e.acis_data,
         &Transform::from_translation(offset),
     );
@@ -529,7 +529,7 @@ pub(crate) fn translate_seqend(_e: &mut Seqend, _offset: Vector3) {
 pub(crate) fn translate_ole2frame(e: &mut Ole2Frame, offset: Vector3) {
     e.upper_left_corner = e.upper_left_corner + offset;
     e.lower_right_corner = e.lower_right_corner + offset;
-    if let crate::entities::OleFrameEnvelope::Geometry {
+    if let OleFrameEnvelope::Geometry {
         upper_right,
         lower_left,
         ..
@@ -643,7 +643,6 @@ impl EntityType {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::Vector3;
 
     #[test]
     fn test_translate_line() {

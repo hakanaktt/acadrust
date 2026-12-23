@@ -96,7 +96,7 @@ pub(super) fn criteria(data: &[u8], start: usize, end: usize, handles: &[u64]) -
     let mut bits = Bits::new(data, start, end);
     (bits.bit_short()? == 0x04BE).then_some(())?;
     bits.bit_long()?;
-    let list = |bits: &mut Bits| {
+    let list = |bits: &mut Bits<'_>| {
         let n = usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining() / 2)?;
         (0..n).map(|_| bits.bit_long()).collect::<Option<Vec<_>>>()
     };
@@ -235,13 +235,14 @@ pub struct GradingGroupTree {
 /// A named group of gradings.
 ///
 /// ```text
-/// BS 0x04BE, BL 0x80000000 | name tag, ... (unmapped settings the
-/// application recomputes, in two layouts: a short one without and a
-/// long one with two constant words 0x00202010, 0x00203e20)
+/// BS 0x04BE, BL 0x80000000 | name tag, BL 0, BL 0, the settings (see
+/// [`GradingGroupSettings`]), BD tessellation spacing, BD tessellation
+/// angle (radians), the record's end
 /// ```
 ///
 /// The record carries no style, criteria, or member data in the body:
-/// what it maps is its name texts and the body's references, which run
+/// what it maps is its texts (name, description), its settings and the
+/// body's references, which run
 /// the graded-from parcel, the member gradings, and then the group's
 /// automatic surface and the drawing's volume base surface when the
 /// group has them (a group without members stores no parcel and no
@@ -255,6 +256,9 @@ pub struct GradingGroup {
     /// Name of the group (`Building Pad`, `Ditch Drainage AB`, ...),
     /// the record's first text.
     pub name: String,
+    /// The group's description, the record's second text (empty when it
+    /// has none).
+    pub description: String,
     /// The user that created the group, when the record carries it
     /// (the texts then run name, empty, creator).
     pub creator: Option<String>,
@@ -268,6 +272,75 @@ pub struct GradingGroup {
     /// present. The body stores no count separating the members from
     /// the surfaces, so the split is by class at the document level.
     pub references: Vec<u64>,
+    /// The group's settings, when the body after the head reads as one
+    /// of the two observed layouts.
+    pub settings: Option<GradingGroupSettings>,
+}
+
+/// A named grading group's settings: its automatic surface's
+/// tessellation and, in the short layout, the two switches of the
+/// application's group dialog.
+///
+/// ```text
+/// short layout: BL 0, BL 0, 5 constant bits (0 1 0 1 0),
+///   B automatic surface creation, B volume base surface,
+///   BD spacing, BD angle
+/// long layout:  BL 0, BL 0, 7 bits, RC, BD spacing, BD angle
+/// ```
+///
+/// The short layout is the application-saved form of every group of the
+/// 2026-12-19 group harvest (one drawing, groups made with different
+/// descriptions, tessellations and switches: the spacing and angle
+/// follow the dialog's values with or without an automatic surface, the
+/// two bits follow the switches). The long layout is the one the
+/// crate's create writers store (the earlier captures' create form); its
+/// doubles read as the default tessellation (10 units, 3 degrees), its
+/// other bits carry no mapped field.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct GradingGroupSettings {
+    /// Automatic surface creation (short layout only).
+    pub automatic_surface: Option<bool>,
+    /// Volume base surface (short layout only).
+    pub volume_base: Option<bool>,
+    /// Tessellation spacing in drawing units.
+    pub spacing: f64,
+    /// Tessellation angle in radians.
+    pub angle: f64,
+    /// The bit offset of the spacing's `BD` code from the class body's
+    /// start (the writer replaces the two doubles in place).
+    pub doubles_at: usize,
+}
+
+/// The settings of a named group's body; `at` is the bit after the head
+/// `BL`, `start`/`end` the class body's range.
+fn group_settings(data: &[u8], at: usize, start: usize, end: usize) -> Option<GradingGroupSettings> {
+    let mut b = Bits::new(data, at, end);
+    (b.bit_long()? == 0).then_some(())?;
+    (b.bit_long()? == 0).then_some(())?;
+    let after = b.pos;
+    let doubles = |b: &mut Bits<'_>| -> Option<(f64, f64, usize)> {
+        let pos = b.pos;
+        let spacing = b.bit_double()?;
+        let angle = b.bit_double()?;
+        (b.remaining() == 0 && spacing.is_finite() && angle.is_finite()).then_some((spacing, angle, pos - start))
+    };
+    // The short layout.
+    let mut short = Bits::new(data, after, end);
+    let lead = short.bits_value(5)?;
+    let auto = short.bit()?;
+    let base = short.bit()?;
+    if lead == 0b01010 {
+        if let Some((spacing, angle, doubles_at)) = doubles(&mut short) {
+            return Some(GradingGroupSettings { automatic_surface: Some(auto), volume_base: Some(base), spacing, angle, doubles_at });
+        }
+    }
+    // The long layout.
+    let mut long = Bits::new(data, after, end);
+    long.skip(7)?;
+    long.byte()?;
+    let (spacing, angle, doubles_at) = doubles(&mut long)?;
+    Some(GradingGroupSettings { automatic_surface: None, volume_base: None, spacing, angle, doubles_at })
 }
 
 /// Reads a grading group record: `data`/`start`/`end` is its class
@@ -280,13 +353,14 @@ pub(super) fn group_record(data: &[u8], start: usize, end: usize, strings: &[Str
     match head {
         259 => tree(&mut bits, strings, handles).map(GradingGroupRecord::Tree),
         _ if head & 0x8000_0000 != 0 => {
-            group(head & 0x7FFF_FFFF, strings, handles).map(GradingGroupRecord::Group)
+            let settings = group_settings(data, bits.pos, start, end);
+            group(head & 0x7FFF_FFFF, strings, handles).map(|g| GradingGroupRecord::Group(GradingGroup { settings, ..g }))
         }
         _ => None,
     }
 }
 
-fn tree(bits: &mut Bits, strings: &[String], handles: &[u64]) -> Option<GradingGroupTree> {
+fn tree(bits: &mut Bits<'_>, strings: &[String], handles: &[u64]) -> Option<GradingGroupTree> {
     let n = usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining() / 2)?;
     for _ in 0..n {
         (bits.bit_long()? as u32 & 0x8000_0000 != 0).then_some(())?;
@@ -303,11 +377,11 @@ fn tree(bits: &mut Bits, strings: &[String], handles: &[u64]) -> Option<GradingG
 
 fn group(name_tag: u32, strings: &[String], handles: &[u64]) -> Option<GradingGroup> {
     let name = strings.first()?.clone();
-    (strings.get(1).map(String::is_empty).unwrap_or(true)).then_some(())?;
+    let description = strings.get(1).cloned().unwrap_or_default();
     let creator = (strings.len() >= 3).then(|| strings[2].clone());
     let parcel = handles.first().copied().filter(|h| *h != 0);
     let references = handles.iter().skip(1).copied().filter(|h| *h != 0).collect();
-    Some(GradingGroup { name_tag, name, creator, parcel, references })
+    Some(GradingGroup { name_tag, name, description, creator, parcel, references, settings: None })
 }
 
 #[cfg(test)]

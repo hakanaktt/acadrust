@@ -210,7 +210,7 @@ fn arch_of(doc: &CadDocument, handle: Handle) -> Option<String> {
 mod tests {
     use super::*;
     use crate::classes::civil::{
-        add_alignment, add_sample_line, add_sample_line_group, add_section_view, ensure_civil,
+        add_alignment, add_sample_line, add_sample_line_group, add_section_view,
     };
     use crate::entities::{EntityType, ExtendedEntityData};
     use crate::io::dwg::{DwgReader, DwgWriter};
@@ -234,8 +234,8 @@ mod tests {
 
     fn entity(doc: &CadDocument, h: Handle) -> crate::classes::arch::ArchEntityData {
         match doc.get_entity(h) {
-            Some(crate::entities::EntityType::Extended(e)) => match &e.data {
-                crate::entities::ExtendedEntityData::Arch(a) => a.clone(),
+            Some(EntityType::Extended(e)) => match &e.data {
+                ExtendedEntityData::Arch(a) => a.clone(),
                 _ => panic!("not arch"),
             },
             _ => panic!("missing"),
@@ -352,7 +352,7 @@ mod tests {
         let read = e.section_data_band_group().unwrap();
         assert_eq!(read.guid, group.guid);
         let common = match back.get_entity(h) {
-            Some(crate::entities::EntityType::Extended(e)) => e.common.clone(),
+            Some(EntityType::Extended(e)) => e.common.clone(),
             _ => panic!("missing"),
         };
         assert_eq!(common.layer, "C-SECT-BAND");

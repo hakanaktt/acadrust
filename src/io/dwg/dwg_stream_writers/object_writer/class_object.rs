@@ -5,7 +5,7 @@ use crate::objects::*;
 
 use super::DwgObjectWriter;
 
-impl<'a> DwgObjectWriter<'a> {
+impl DwgObjectWriter<'_> {
     pub(super) fn write_class_object(&mut self, object: &ClassObject) {
         if matches!(&object.data, ClassObjectData::VbaProject(_)) && !self.version.r2000_plus() {
             return;
@@ -53,19 +53,9 @@ impl<'a> DwgObjectWriter<'a> {
 
     /// `write_predefined_bit`: see `read_render_settings` in the reader; only
     /// plain RENDERSETTINGS carries the R2013+ flag right after
-    /// `display_index`, and only it stores its class version one higher.
-    fn write_render_settings_data(
-        &mut self,
-        value: &RenderSettings,
-        rapid_rt: bool,
-        write_predefined_bit: bool,
-    ) {
-        let class_version = if !rapid_rt && write_predefined_bit {
-            value.class_version + 1
-        } else {
-            value.class_version
-        };
-        self.writer.write_bit_long(class_version);
+    /// `display_index`. The class version is stored as is in every version.
+    fn write_render_settings_data(&mut self, value: &RenderSettings, write_predefined_bit: bool) {
+        self.writer.write_bit_long(value.class_version);
         self.writer.write_variable_text(&value.name);
         self.writer.write_bit(value.fog_enabled);
         self.writer.write_bit(value.fog_background_enabled);
@@ -508,10 +498,10 @@ impl<'a> DwgObjectWriter<'a> {
             }
             ClassObjectData::RenderSettings(value) => {
                 let predefined = self.version.r2013_plus(self.dxf_version);
-                self.write_render_settings_data(value, false, predefined);
+                self.write_render_settings_data(value, predefined);
             }
             ClassObjectData::MentalRayRenderSettings(value) => {
-                self.write_render_settings_data(&value.base, false, false);
+                self.write_render_settings_data(&value.base, false);
                 self.writer.write_bit_long(value.version);
                 self.writer.write_bit_long(value.sampling_min);
                 self.writer.write_bit_long(value.sampling_max);
@@ -561,7 +551,7 @@ impl<'a> DwgObjectWriter<'a> {
                 self.writer.write_bit_double(value.energy_multiplier);
             }
             ClassObjectData::RapidRtRenderSettings(value) => {
-                self.write_render_settings_data(&value.base, true, false);
+                self.write_render_settings_data(&value.base, false);
                 self.writer.write_bit_long(value.version);
                 self.writer.write_bit_long(value.render_target);
                 self.writer.write_bit_long(value.render_level);

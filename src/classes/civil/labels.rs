@@ -94,7 +94,7 @@ struct Record {
 }
 
 /// The record header (see the module docs).
-fn header(bits: &mut Bits) -> Option<()> {
+fn header(bits: &mut Bits<'_>) -> Option<()> {
     match super::alignment::class_header(bits)? {
         0b01_0010 => {}
         0b01_0110 => {
@@ -113,7 +113,7 @@ fn header(bits: &mut Bits) -> Option<()> {
 
 /// One property of an override block (see the module docs), and whether
 /// it is the block's last.
-fn property(bits: &mut Bits) -> Option<((u16, u8, Option<[f64; 3]>), bool)> {
+fn property(bits: &mut Bits<'_>) -> Option<((u16, u8, Option<[f64; 3]>), bool)> {
     let id = bits.raw_short_byte()?;
     let set = u16::from_le_bytes([bits.raw_short_byte()?, bits.raw_short_byte()?]);
     let mut value = None;
@@ -144,7 +144,7 @@ fn property(bits: &mut Bits) -> Option<((u16, u8, Option<[f64; 3]>), bool)> {
 }
 
 /// A label's fields up to its overrides; nested labels end there.
-fn node(bits: &mut Bits, depth: usize) -> Option<Label> {
+fn node(bits: &mut Bits<'_>, depth: usize) -> Option<Label> {
     (depth < NESTING).then_some(())?;
     let mut keys = Vec::new();
     for _ in 0..bits.bit_long()? {
@@ -168,7 +168,7 @@ fn node(bits: &mut Bits, depth: usize) -> Option<Label> {
     Some(Label { keys, properties: Vec::new() })
 }
 
-fn label(bits: &mut Bits) -> Option<Label> {
+fn label(bits: &mut Bits<'_>) -> Option<Label> {
     let mut label = node(bits, 0)?;
     for _ in 0..bits.bit_long()? {
         for _ in 0..bits.bit_long()? {
@@ -208,7 +208,7 @@ fn record(data: &[u8], start: usize, end: usize) -> Option<Record> {
 /// BL               label stagger: 0 none, 1 both sides, 2 right, 3 left
 /// BD, BD           the second is the stagger line height
 /// ```
-fn settings(bits: &mut Bits) -> Option<LabelDimensionAnchor> {
+fn settings(bits: &mut Bits<'_>) -> Option<LabelDimensionAnchor> {
     for _ in 0..bits.bit_long()? {
         read_key(bits)?;
     }
@@ -241,7 +241,7 @@ pub(super) fn dimension_anchor(data: &[u8], start: usize, end: usize) -> Option<
 
 /// The settings of a label group along an alignment, after [`settings`]:
 /// 3 bits, BD range start, BD range end.
-fn range(bits: &mut Bits) -> Option<()> {
+fn range(bits: &mut Bits<'_>) -> Option<()> {
     bits.bits_value(3)?;
     bits.bit_double()?;
     bits.bit_double()?;
@@ -249,7 +249,7 @@ fn range(bits: &mut Bits) -> Option<()> {
 }
 
 /// `B, BS 0x04BE` closing the record at its end.
-fn close(bits: &mut Bits) -> Option<()> {
+fn close(bits: &mut Bits<'_>) -> Option<()> {
     bits.bit()?;
     (bits.bit_short()? == 0x04BE && bits.remaining() == 0).then_some(())
 }
@@ -780,7 +780,7 @@ fn component_head(data: &[u8], start: usize, end: usize) -> Option<(f64, u32, us
 /// component's visibility), 8 flag bits, 32 bits more when flag 0x80 is
 /// clear, then the anchor point (4 bits) and 20 bits; then the block's
 /// fields open with `1000`. Returns the visibility and the anchor point.
-fn general_head(bits: &mut Bits) -> Option<(bool, u8)> {
+fn general_head(bits: &mut Bits<'_>) -> Option<(bool, u8)> {
     let lead = bits.bits_value(4)?;
     if bits.bits_value(8)? & 0x80 == 0 {
         bits.skip(32)?;
@@ -828,7 +828,7 @@ fn general_offsets(data: &[u8], at: usize, end: usize) -> Option<(f64, f64, f64,
 }
 
 /// A `CMC` color: BS, BL with the color method in its top byte, RC.
-fn color(bits: &mut Bits) -> Option<()> {
+fn color(bits: &mut Bits<'_>) -> Option<()> {
     bits.bit_short()?;
     let rgb = bits.bit_long()? as u32;
     matches!(rgb >> 24, 0xC0..=0xC3 | 0xC8).then_some(())?;
@@ -1131,10 +1131,10 @@ impl LabelGroupRecord {
 /// [`Bits::bit_double`]). The position is captured by the same read
 /// that returns the value: the record's grammar, not a scan.
 /// [`key_exact`] drops the position.
-fn key_exact_at(bits: &mut Bits) -> Option<(u32, usize, KeyValue)> {
+fn key_exact_at(bits: &mut Bits<'_>) -> Option<(u32, usize, KeyValue)> {
     let key = bits.bit_long()? as u32;
     let at = bits.pos;
-    let count = |bits: &mut Bits| usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining() / 2);
+    let count = |bits: &mut Bits<'_>| usize::try_from(bits.bit_long()?).ok().filter(|n| *n <= bits.remaining() / 2);
     let value = match key >> 24 {
         0x01 | 0x0A | 0x0D => KeyValue::Long(bits.bit_long()?),
         0x02 => KeyValue::Double(bits.bit_double()?),
@@ -1190,7 +1190,7 @@ fn key_exact_at(bits: &mut Bits) -> Option<(u32, usize, KeyValue)> {
 /// text value required to be UTF-16 and the color key's index word
 /// required to be 0 (the codec writes 0; the value word carries the
 /// color).
-fn key_exact(bits: &mut Bits) -> Option<(u32, KeyValue)> {
+fn key_exact(bits: &mut Bits<'_>) -> Option<(u32, KeyValue)> {
     let (key, _, value) = key_exact_at(bits)?;
     Some((key, value))
 }
@@ -1198,14 +1198,14 @@ fn key_exact(bits: &mut Bits) -> Option<(u32, KeyValue)> {
 /// The record header, lossless (see the module docs): the shared class
 /// header, the 16 residual bytes, the `80, 80, 0x04BE0000` words, the
 /// long between them and the trailing 3 bits.
-fn header_full(bits: &mut Bits) -> Option<(u8, Option<u8>, [u8; 16], u32, u8, u32)> {
+fn header_full(bits: &mut Bits<'_>) -> Option<(u8, Option<u8>, [u8; 16], u32, u8, u32)> {
     for want in [80, 0, 80, 80, 0] {
         (bits.bit_long()? == want).then_some(())?;
     }
     let class_word = bits.bit_long()? as u32;
     let (tag, tag_bits) = match bits.bits_value(6)? {
         0b01_0010 => (0b01_0010, None),
-        0b01_0110 => (0b01_0110, Some(bits.bits_value(3)? as u8)),
+        0b01_0110 => (0b01_0110, Some(bits.bits_value(3)?)),
         _ => return None,
     };
     let mut guid = [0u8; 16];
@@ -1216,7 +1216,7 @@ fn header_full(bits: &mut Bits) -> Option<(u8, Option<u8>, [u8; 16], u32, u8, u3
         (bits.bit_long()? == want).then_some(())?;
     }
     let word = bits.bit_long()? as u32;
-    let bits3 = bits.bits_value(3)? as u8;
+    let bits3 = bits.bits_value(3)?;
     Some((tag, tag_bits, guid, word, bits3, class_word))
 }
 
@@ -1225,7 +1225,7 @@ fn header_full(bits: &mut Bits) -> Option<(u8, Option<u8>, [u8; 16], u32, u8, u3
 /// (nested nodes' keys are the caller's business — the callers pass a
 /// fresh vector for them, so only top-level labels' keys are
 /// reported).
-fn node_full(bits: &mut Bits, depth: usize, keys_at: &mut Vec<(u32, usize)>) -> Option<LabelNode> {
+fn node_full(bits: &mut Bits<'_>, depth: usize, keys_at: &mut Vec<(u32, usize)>) -> Option<LabelNode> {
     (depth < NESTING).then_some(())?;
     let mut keys = Vec::new();
     for _ in 0..bits.bit_long()? {
@@ -1233,7 +1233,7 @@ fn node_full(bits: &mut Bits, depth: usize, keys_at: &mut Vec<(u32, usize)>) -> 
         keys.push((key, value));
         keys_at.push((key, at));
     }
-    let b2 = bits.bits_value(2)? as u8;
+    let b2 = bits.bits_value(2)?;
     let rc = bits.raw_short_byte()?;
     let flag = bits.bit_long()? as u32;
     let ids = (0..bits.bit_long()?).map(|_| bits.bit_long().map(|v| v as u32)).collect::<Option<Vec<_>>>()?;
@@ -1244,7 +1244,7 @@ fn node_full(bits: &mut Bits, depth: usize, keys_at: &mut Vec<(u32, usize)>) -> 
 }
 
 /// One override block's properties, lossless (see [`LabelOverrideBlock`]).
-fn property_full(bits: &mut Bits) -> Option<(LabelProperty, bool)> {
+fn property_full(bits: &mut Bits<'_>) -> Option<(LabelProperty, bool)> {
     let id = bits.raw_short_byte()?;
     let set = u16::from_le_bytes([bits.raw_short_byte()?, bits.raw_short_byte()?]);
     let value = match bits.bits_value(7)? {
@@ -1279,14 +1279,14 @@ fn property_full(bits: &mut Bits) -> Option<(LabelProperty, bool)> {
 
 /// A label with its overrides, lossless (see [`LabelGroupLabel`]);
 /// the label's own node keys' value positions go to `keys_at`.
-fn label_full(bits: &mut Bits, keys_at: &mut Vec<(u32, usize)>) -> Option<LabelGroupLabel> {
+fn label_full(bits: &mut Bits<'_>, keys_at: &mut Vec<(u32, usize)>) -> Option<LabelGroupLabel> {
     let node = node_full(bits, 0, keys_at)?;
     let mut overrides = Vec::new();
     for _ in 0..bits.bit_long()? {
         let mut blocks = Vec::new();
         for _ in 0..bits.bit_long()? {
             let words = (bits.bit_long()? as u32, bits.bit_long()? as u32);
-            let b2 = bits.bits_value(2)? as u8;
+            let b2 = bits.bits_value(2)?;
             let rc = bits.raw_short_byte()?;
             (rc != 0).then_some(())?;
             let mut properties = Vec::new();
@@ -1305,7 +1305,7 @@ fn label_full(bits: &mut Bits, keys_at: &mut Vec<(u32, usize)>) -> Option<LabelG
 }
 
 /// The settings, lossless (see [`LabelGroupSettings`]).
-fn settings_full(bits: &mut Bits) -> Option<LabelGroupSettings> {
+fn settings_full(bits: &mut Bits<'_>) -> Option<LabelGroupSettings> {
     let mut keys = Vec::new();
     for _ in 0..bits.bit_long()? {
         keys.push(key_exact(bits)?);
@@ -1391,7 +1391,7 @@ pub(super) fn contour_record_full(data: &[u8], start: usize, end: usize) -> Opti
 /// class's own residual run and the close; the close must fit before
 /// `end`.
 fn record_tail(
-    bits: &mut Bits,
+    bits: &mut Bits<'_>,
     end: usize,
     keys_at: &mut Vec<Vec<(u32, usize)>>,
 ) -> Option<(Vec<LabelGroupLabel>, LabelGroupSettings, Vec<u8>, usize, bool)> {
@@ -2064,7 +2064,9 @@ mod tests {
     struct CurveCapture {
         kind: &'static str,
         profile: u64,
+        #[expect(dead_code, reason = "recorded with the capture; the tests read its class body only")]
         style: u64,
+        #[expect(dead_code, reason = "recorded with the capture; the tests read its class body only")]
         view: u64,
         start: usize,
         end: usize,

@@ -48,9 +48,12 @@
 //! reference corpus.
 
 use super::support::{bits, hard_pointer, invalid, put_entity, soft_pointer, Body, Ref};
+use super::label_group_edit::same_record_bits;
+use crate::classes::arch::ArchEntityData;
 use crate::entities::{EntityType, ExtendedEntityData};
 use crate::io::dwg::dwg_reference_type::DwgReferenceType;
 use crate::io::dwg::dwg_stream_writers::DwgMergedWriter;
+use crate::io::dwg::dwg_stream_writers::object_writer::DwgObjectWriter;
 use crate::entities::EntityCommon;
 use crate::error::DxfError;
 use crate::types::Handle;
@@ -160,7 +163,7 @@ const CHANNEL_BODY_TAIL: &str = "01000000000000000000000000000000000000000000000
 /// writers beside it); the bisection showed they are payload, not gate.
 ///
 /// [`attach_extension_dictionary`]: super::stormwater_context::attach_extension_dictionary
-pub fn add_pond(doc: &mut CadDocument, origin: Vector3, outline: &[Vector3], style: Option<crate::types::Handle>, layer: Option<&str>) -> Result<crate::types::Handle, DxfError> {
+pub fn add_pond(doc: &mut CadDocument, origin: Vector3, outline: &[Vector3], style: Option<Handle>, layer: Option<&str>) -> Result<Handle, DxfError> {
     add_stormwater(
         doc,
         "AECC_POND",
@@ -182,7 +185,7 @@ pub fn add_pond(doc: &mut CadDocument, origin: Vector3, outline: &[Vector3], sty
 /// storage's recorded body is the pond's minus the pond's extra
 /// key-list block, tail included (see [`STORAGE_BODY_TAIL`]); the
 /// host-side construction legs are pending for this family.
-pub fn add_underground_storage(doc: &mut CadDocument, origin: Vector3, outline: &[Vector3], style: Option<crate::types::Handle>, layer: Option<&str>) -> Result<crate::types::Handle, DxfError> {
+pub fn add_underground_storage(doc: &mut CadDocument, origin: Vector3, outline: &[Vector3], style: Option<Handle>, layer: Option<&str>) -> Result<Handle, DxfError> {
     add_stormwater(
         doc,
         "AECC_UNDERGROUNDSTORAGE",
@@ -206,7 +209,7 @@ pub fn add_underground_storage(doc: &mut CadDocument, origin: Vector3, outline: 
 /// The body ends in the channel family's own recorded 150-bit tail
 /// (see [`CHANNEL_BODY_TAIL`]); the host-side construction legs are
 /// pending for this family.
-pub fn add_channel(doc: &mut CadDocument, origin: Vector3, outline: &[Vector3], style: Option<crate::types::Handle>, layer: Option<&str>) -> Result<crate::types::Handle, DxfError> {
+pub fn add_channel(doc: &mut CadDocument, origin: Vector3, outline: &[Vector3], style: Option<Handle>, layer: Option<&str>) -> Result<Handle, DxfError> {
     add_stormwater(
         doc,
         "AECC_CHANNEL",
@@ -234,10 +237,10 @@ fn add_stormwater(
     keys: &[(u32, &[i32])],
     origin: Vector3,
     outline: &[Vector3],
-    style: Option<crate::types::Handle>,
+    style: Option<Handle>,
     layer: Option<&str>,
     tail: &'static str,
-) -> Result<crate::types::Handle, DxfError> {
+) -> Result<Handle, DxfError> {
     if outline.len() < 3
         || outline
             .iter()
@@ -325,6 +328,138 @@ pub fn set_pond_style(doc: &mut CadDocument, entity: Handle, style: Option<Handl
         },
     )?;
     Ok(entity)
+}
+
+/// Qualifies the pond for the removal: a present arch entity of the
+/// pond's class whose whole record (references included) re-encodes bit
+/// for bit — the erase writers' all-or-nothing bound ("one this crate
+/// reads" where the class has no typed reader of its own).
+fn qualify_pond_removal(doc: &CadDocument, handle: Handle) -> Result<(), DxfError> {
+    let Some(EntityType::Extended(x)) = doc.get_entity(handle) else {
+        return Err(invalid("the pond was not found"));
+    };
+    let ExtendedEntityData::Arch(a) = &x.data else {
+        return Err(invalid("the record is not a pond"));
+    };
+    if a.dxf_name != "AECC_POND" {
+        return Err(invalid("the record is not a pond"));
+    }
+    let mut writer = DwgObjectWriter::new(doc)?;
+    let (raw0, _) = writer.encode_architecture_entity_with_references(&x.common, a, |_| {})?;
+    if !same_record_bits(&raw0, a.raw_dwg_data.as_deref().unwrap_or(&Vec::new())) {
+        return Err(invalid("the pond does not re-encode bit for bit"));
+    }
+    Ok(())
+}
+
+/// Removes the pond `pond` the way the application's own deletion does —
+/// the entdel capture's d16 pair (`ENTDEL_d16_1.dwg` → `ENTDEL_d16_2.dwg`,
+/// the pond at handle `71B4`, its class's only member): the pond's record
+/// goes, its extension dictionary — the handle after the entity's — goes
+/// with it, and the family records the dictionary names go with both: the
+/// capture's nine (six component records, the drainage connector and two
+/// schema-based records). The application's after-file holds zero
+/// `AECC_POND`, none of the nine family records, no dictionary, and no
+/// surviving record naming the pond or a family record back — the only
+/// record that names the pond back there, the drainage connector, is
+/// itself a family record. No other record moves (the capture's census:
+/// `AeccDbPond` 1→zero, no other class moves; every surviving record
+/// carries byte for bit except the network part catalog def node's
+/// volatile save-time stamps, which the crate leaves as the before-file
+/// carries them — named in the proof test).
+///
+/// An *entity* that names the pond back is written again with the
+/// reference dropped from its stream, its record qualified by a
+/// bit-for-bit re-encode first — none exists in the capture. A record of
+/// the pond's own family is removed whole, never re-encoded.
+///
+/// Refused, by name: a `pond` that is not a civil record; a record of
+/// another class; a record (the pond's, a naming entity's) that is not
+/// one this crate re-encodes bit for bit; a pond whose extension
+/// dictionary is absent or not one this crate reads (the captured delete
+/// is the dictionary-carrying full form — the family hangs there; the
+/// bare pond's own delete is not captured).
+pub fn remove_pond(doc: &mut CadDocument, pond: Handle) -> Result<(), DxfError> {
+    let version = doc.version;
+    let erased = pond.value();
+    qualify_pond_removal(doc, pond)?;
+    // The pond's extension dictionary: the family carrier (the readers
+    // at the bottom of this file map it; the capture's dictionary names
+    // nine records, all owned by it and reacting to it).
+    let xdict = match doc.get_entity(pond) {
+        Some(EntityType::Extended(x)) => x.common.xdictionary_handle,
+        _ => None,
+    }
+    .ok_or_else(|| invalid("the pond carries no extension dictionary (the captured delete's family hangs there)"))?;
+    let mut entries: Vec<Handle> = match doc.objects.get(&xdict) {
+        Some(crate::objects::ObjectType::Dictionary(d)) => {
+            d.entries.iter().map(|(_, h)| *h).collect()
+        }
+        _ => {
+            return Err(invalid(
+                "the pond's extension dictionary is not a dictionary this crate reads",
+            ))
+        }
+    };
+    entries.sort_unstable();
+    entries.dedup();
+    if entries.iter().any(|h| !doc.objects.contains_key(h)) {
+        return Err(invalid(
+            "the pond's extension dictionary names a record this crate does not hold",
+        ));
+    }
+    // The naming entities, collected first (the scan's borrow ends
+    // before anything is written), every record qualified before
+    // anything is removed or written.
+    let mut repairs: Vec<(Handle, EntityCommon, ArchEntityData)> = Vec::new();
+    for e in doc.entities() {
+        let EntityType::Extended(x) = e else { continue };
+        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        if x.common.handle.value() == erased || !a.typed_handles().iter().any(|(h, _)| *h == erased) {
+            continue;
+        }
+        let mut writer = DwgObjectWriter::new(doc)?;
+        let (raw0, _) = writer.encode_architecture_entity_with_references(&x.common, a, |_| {})?;
+        if !same_record_bits(&raw0, a.raw_dwg_data.as_deref().unwrap_or(&Vec::new())) {
+            return Err(invalid(
+                "a record that names the pond back does not re-encode bit for bit",
+            ));
+        }
+        repairs.push((x.common.handle, x.common.clone(), a.clone()));
+    }
+    // The removals, all-or-nothing: the family records, the dictionary,
+    // the pond's own record.
+    for h in &entries {
+        if doc.objects.remove(h).is_none() {
+            return Err(invalid("the pond's family record was not found"));
+        }
+    }
+    if doc.objects.remove(&xdict).is_none() {
+        return Err(invalid("the pond's extension dictionary was not found"));
+    }
+    if doc.remove_entity(pond).is_none() {
+        return Err(invalid("the pond was not found"));
+    }
+    // The naming entities' repairs (none in the capture): the record is
+    // written again with the references that name the erased pond
+    // dropped from its stream.
+    for (handle, common, mut data) in repairs {
+        let mut writer = DwgObjectWriter::new(doc)?;
+        let (raw, written) = writer.encode_architecture_entity_with_references(&common, &data, |refs| {
+            refs.retain(|r| r.handle.value() != erased);
+        })?;
+        let Some(EntityType::Extended(x)) = doc.get_entity_mut(handle) else {
+            continue;
+        };
+        let ExtendedEntityData::Arch(a) = &mut x.data else {
+            continue;
+        };
+        data.raw_dwg_data = Some(raw);
+        data.dwg_handle_bits = written;
+        data.dwg_source_version = Some(version);
+        *a = data;
+    }
+    Ok(())
 }
 
 /// Builds the stormwater graphic image from its fields:
@@ -462,8 +597,6 @@ pub(super) fn graphic_image(kind: u32, word: &str, nul_units: usize, origin: Vec
 const COMPONENT_VERSIONS_ENTRY: &str = "AECC_ENTITY_COMPONENT_VERSIONS";
 /// Named-objects entry of the drawing-level schema root.
 const SCHEMA_ROOT_ENTRY: &str = "AECC_SCHEMA_ROOT";
-/// Extension-dictionary key of the component record that carries the name.
-const IDENTITY_COMPONENT: &str = "IdentityComponent";
 /// Extension-dictionary key of the drainage connector record.
 const DRAINAGE_CONNECTOR_ENTRY: &str = "AeccDbDrainageConnector";
 
@@ -475,7 +608,7 @@ pub struct StormWaterComponentContext {
     /// (`IdentityComponent`, `ConnectionComponent`, ...).
     pub family: String,
     /// The record's handle.
-    pub handle: crate::types::Handle,
+    pub handle: Handle,
     /// The object's name — only the identity component writes one (as the
     /// third of its three texts, after the empty prefix and the version).
     pub name: Option<String>,
@@ -491,14 +624,14 @@ pub struct StormWaterComponentContext {
 pub struct StormWaterModelContext {
     /// The extension dictionary (recorded at the handle after the entity's
     /// own); its owner is the entity, its entries are hard owners.
-    pub extension_dictionary: crate::types::Handle,
+    pub extension_dictionary: Handle,
     /// The `AECC_COMPONENT` and `AECC_SCHEMA_BASED_OBJECT` records the
     /// dictionary names (a pond's: eight, a storage's: seven, a channel's:
     /// seven). Only the `AECC_COMPONENT` records write name/version texts.
     pub components: Vec<StormWaterComponentContext>,
     /// The drainage connector the dictionary names, when the entity has one
     /// (the recorded pond and storage do, the channel does not).
-    pub connector: Option<crate::types::Handle>,
+    pub connector: Option<Handle>,
 }
 
 /// One class's entry of the drawing-level component-versions table.
@@ -508,7 +641,7 @@ pub struct StormWaterComponentVersions {
     /// The entity class the entry versions (`AeccDbPond`, ...).
     pub class: String,
     /// The `AECC_ENTITY_COMPONENT_VERSIONS` record's handle.
-    pub record: crate::types::Handle,
+    pub record: Handle,
     /// The application-version text the 2027-form record writes between the
     /// two empty strings and the component groups (recorded: `2027.2.0`);
     /// the 2026 form writes nothing there.
@@ -522,7 +655,7 @@ pub struct StormWaterComponentVersions {
 /// The model context around a stormwater control entity: `None` when the
 /// entity is not one of the three families or carries no extension
 /// dictionary (a bare, context-less drawing).
-pub fn stormwater_model_context(doc: &CadDocument, entity: crate::types::Handle) -> Option<StormWaterModelContext> {
+pub fn stormwater_model_context(doc: &CadDocument, entity: Handle) -> Option<StormWaterModelContext> {
     let xdict = match doc.get_entity(entity) {
         Some(EntityType::Extended(x)) => x.common.xdictionary_handle,
         _ => None,
@@ -600,7 +733,7 @@ pub fn stormwater_component_versions(doc: &CadDocument) -> Vec<StormWaterCompone
 /// The drawing-level schema root (the named-objects entry
 /// `AECC_SCHEMA_ROOT`): the schema records the application's stormwater
 /// model data refers to, keyed by schema name. Empty without the entry.
-pub fn stormwater_schema_root(doc: &CadDocument) -> Vec<(String, crate::types::Handle)> {
+pub fn stormwater_schema_root(doc: &CadDocument) -> Vec<(String, Handle)> {
     named_entry(doc, SCHEMA_ROOT_ENTRY)
         .and_then(|h| match doc.objects.get(&h) {
             Some(crate::objects::ObjectType::Dictionary(d)) => Some(d.entries.clone()),
@@ -610,7 +743,7 @@ pub fn stormwater_schema_root(doc: &CadDocument) -> Vec<(String, crate::types::H
 }
 
 /// The named-objects dictionary entry `key`, `None` without one.
-fn named_entry(doc: &CadDocument, key: &str) -> Option<crate::types::Handle> {
+fn named_entry(doc: &CadDocument, key: &str) -> Option<Handle> {
     let d = doc.named_objects_dictionary()?;
     d.get(key)
 }
@@ -643,7 +776,6 @@ fn versions_of(a: &crate::classes::arch::ArchObject) -> (Option<String>, Vec<(St
 mod tests {
     use super::*;
     use crate::classes::civil::create::support::register;
-    use crate::entities::{EntityType, ExtendedEntityData};
     use crate::io::dwg::{DwgReader, DwgWriter};
     use crate::types::DxfVersion;
 
@@ -662,7 +794,7 @@ mod tests {
         ]
     }
 
-    fn arch_of(doc: &CadDocument, handle: crate::types::Handle) -> crate::classes::arch::ArchEntityData {
+    fn arch_of(doc: &CadDocument, handle: Handle) -> ArchEntityData {
         match doc.get_entity(handle) {
             Some(EntityType::Extended(x)) => match &x.data {
                 ExtendedEntityData::Arch(a) => a.clone(),
@@ -856,9 +988,8 @@ mod tests {
 
     // -- the adoption-context readers -------------------------------------
 
-    use crate::classes::civil::create::support::{put_object, put_plain_object, soft_pointer};
+    use crate::classes::civil::create::support::{put_object, put_plain_object};
     use crate::objects::{Dictionary, ObjectType};
-    use crate::types::Handle;
 
     /// Writes one `AECC_COMPONENT` record of the recorded layout: the
     /// version word, the recorded `BD 1.0` word, and the recorded texts.
@@ -891,7 +1022,7 @@ mod tests {
             put_component(doc, h, xdict, texts.clone(), refs);
             d.add_entry(*family, h);
         }
-        if let Some(c) = connector {
+        if connector.is_some() {
             let h = doc.allocate_handle();
             put_object(doc, "AECC_DRAINAGE_CONNECTOR", h, xdict, vec![], |w| {
                 w.write_bit_double(1.0);
@@ -926,16 +1057,16 @@ mod tests {
         let channel = add_channel(&mut doc, Vector3::new(5.0, 6.0, 473.9), &outline(473.9), None, None).unwrap();
 
         let pond_xdict = put_context(&mut doc, pond, &pond_components("RRB - 001"), None);
-        let storage_xdict = put_context(&mut doc, storage, &pond_components("Speicher - 001"), None);
+        put_context(&mut doc, storage, &pond_components("Speicher - 001"), None);
         let mut channel_components = pond_components("Kanal - 001");
         channel_components[1] = ("ConnectionComponent", vec!["1.0.0".into()]);
-        let channel_xdict = put_context(&mut doc, channel, &channel_components, None);
+        put_context(&mut doc, channel, &channel_components, None);
 
         // The drawing-level tables under the named-objects dictionary.
         let nod = doc.header.named_objects_dict_handle;
         let versions_dict = doc.allocate_handle();
         let schema_dict = doc.allocate_handle();
-        for (key, class, handle, owner) in [
+        for (key, _class, handle, owner) in [
             ("AECC_ENTITY_COMPONENT_VERSIONS", "AECC_ENTITY_COMPONENT_VERSIONS", versions_dict, nod),
             ("AECC_SCHEMA_ROOT", "AECC_SCHEMA_BASED_OBJECT", schema_dict, nod),
         ] {

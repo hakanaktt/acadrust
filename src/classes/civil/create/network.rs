@@ -7,16 +7,18 @@
 //! it writes when the drawing lacks them.
 
 use super::assembly::{ensure_name_template, entity_common, run};
+use super::label_group_edit::same_record_bits;
 use super::network_content::*;
 use super::network_families::{PIPES, STRUCTURES};
 use super::network_sizes::{PIPE_SIZES, SIZE_TEMPLATES};
 use super::network_structure_sizes::STRUCTURE_SIZES;
 use super::profile::new_identifier;
 use super::support::*;
-use crate::classes::arch::ArchEntityData;
+use crate::classes::arch::{ArchEntityData, write_bytes_at_bit};
 use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
 use crate::io::dwg::dwg_reference_type::DwgReferenceType;
+use crate::io::dwg::dwg_stream_writers::object_writer::DwgObjectWriter;
 use crate::objects::{Dictionary, ObjectType};
 use crate::types::{Handle, Vector3};
 use crate::CadDocument;
@@ -511,6 +513,7 @@ pub fn add_pipe_of_size(doc: &mut CadDocument, network: Handle, size: &str, star
     let (suffix, (bits, hex), template_strings) = match sized.template {
         Some(i) => {
             let t = &SIZE_TEMPLATES[i];
+            debug_assert_eq!(t.family, sized.family, "a size starts from a template of its own family");
             (t.key_suffix, t.definition, t.definition_strings)
         }
         None => (&family.key[64..], family.definition, family.definition_strings),
@@ -918,10 +921,10 @@ fn connected_pipe_ends(doc: &CadDocument, structure: Handle) -> Option<Vec<(Hand
     let mine = connectors_of(doc, structure, true)?;
     let mut out = Vec::new();
     for e in doc.entities() {
-        let crate::entities::EntityType::Extended(x) = e else {
+        let EntityType::Extended(x) = e else {
             continue;
         };
-        let crate::entities::ExtendedEntityData::Arch(a) = &x.data else {
+        let ExtendedEntityData::Arch(a) = &x.data else {
             continue;
         };
         if a.dxf_name != "AECC_PIPE" {
@@ -963,7 +966,7 @@ fn outline_slots(
     bits.skip(STRUCTURE_RECORD.0 - 4 + (count_after - count_at))?;
     bits.skip(130)?;
     bits.skip(OUTLINE.0)?;
-    let coord = |bits: &mut crate::classes::civil::Bits| {
+    let coord = |bits: &mut crate::classes::civil::Bits<'_>| {
         let at = bits.pos;
         bits.skip(2)?;
         bits.skip(64)?;
@@ -1690,6 +1693,681 @@ pub fn set_structure_part_size(doc: &mut CadDocument, structure: Handle, family:
     write_part_body(doc, structure, &before.bits, before.refs.iter().map(|r| typed(*r)).collect(), before.texts)?;
     Err(invalid("the structure's record does not re-encode bit for bit"))
 }
+
+/// A record a delete removes, qualified before anything moves: the
+/// record re-encodes bit for bit through this crate's own writer.
+struct RemovedRecord {
+    handle: Handle,
+    common: EntityCommon,
+    data: ArchEntityData,
+}
+
+/// A survivor's repair, pre-encoded before anything moves: the record is
+/// written again with every reference naming a removed handle either
+/// dropped (`RefDrop` — a naming slot leaves the stream) or nulled in
+/// place (`PairNull` — the slot and its kind stay, the handle goes to
+/// zero, the connector's paired-end form). `NetworkRefresh` carries the
+/// network's data-stream field refresh (see `NetworkRefreshFields`);
+/// `ViewSlotNull` carries the profile view's graph-list form (the gone
+/// graph part's slot nulled in place, the packed tail entry dropped).
+enum SurvivorRepair {
+    RefDrop {
+        handle: Handle,
+        common: EntityCommon,
+        data: ArchEntityData,
+    },
+    PairNull {
+        handle: Handle,
+        common: EntityCommon,
+        data: ArchEntityData,
+    },
+    NetworkRefresh {
+        handle: Handle,
+        common: EntityCommon,
+        data: ArchEntityData,
+        fields: NetworkRefreshFields,
+    },
+    ViewSlotNull {
+        handle: Handle,
+        common: EntityCommon,
+        data: ArchEntityData,
+    },
+}
+
+/// The network record's data-stream fields the application's own save
+/// refreshes when a part is deleted, decoded from the entdel d9 captures
+/// (the pipe pair `ENTDEL_d9pipe_1.dwg` → `ENTDEL_d9pipe_2.dwg` and the
+/// structure pair `ENTDEL_d9structure_1.dwg` → `ENTDEL_d9structure_2.dwg`).
+/// All edits are in place — the data-stream length never moves.
+///
+/// The fields are located by the record's own typed field walk
+/// ([`ArchEntityData::network_fields`], the decode model merged on
+/// main): the walk arrives at the deleted-pipe counter and the
+/// surviving-structure count by position, past the summary blob it
+/// names as a sized-but-uninterpreted span — never by an offset taken
+/// from one file and never by a value search, so a network with other
+/// parts or a longer name still lands on its own fields.
+///
+/// The two cached summary spans the application also rewrites on every
+/// part delete (a pipe's delete: bytes 740-742 and 767-774; a
+/// structure's: 740-743 and 766-774) stay a named gap: the walk places
+/// the summary blob as a named span and no model decodes its inside, so
+/// the rebuilt record keeps the before-file's bytes there and the proof
+/// tests pin the residual. On a structure's delete the application also
+/// re-caches the record's cached preview (its crown band, the display
+/// box's top edge, onto the first surviving structure's surface); no
+/// model says which structure each preview polyline draws, so the whole
+/// cached preview stays the before-file's bytes too — the same named
+/// gap, a display cache the application regenerates on its next open.
+#[derive(Clone, Copy)]
+struct NetworkRefreshFields {
+    /// `true` for a structure's delete, `false` for a pipe's.
+    structure_delete: bool,
+    /// The network's surviving `AECC_STRUCTURE` records (the count the
+    /// record's reference stream names after this delete).
+    structure_count: u8,
+}
+
+/// Writes `width` bits, MSB first, at an absolute bit position.
+fn write_bits_at(data: &mut [u8], bit: usize, width: usize, value: u64) {
+    for index in 0..width {
+        let at = bit + index;
+        let set = (value >> (width - 1 - index)) & 1 == 1;
+        let mask = 0x80 >> (at % 8);
+        if set {
+            data[at / 8] |= mask;
+        } else {
+            data[at / 8] &= !mask;
+        }
+    }
+}
+
+/// Writes one BD value at a bit position: `10` for 0.0, `01` for 1.0,
+/// `00` plus the raw little-endian f64 otherwise.
+fn write_bd_at(data: &mut [u8], bit: usize, value: f64, what: &str) -> Result<(), DxfError> {
+    if data.len() * 8 < bit + 2 {
+        return Err(invalid(&format!("the {what} field sits past the record's end")));
+    }
+    if value == 0.0 {
+        write_bits_at(data, bit, 2, 0b10);
+        return Ok(());
+    }
+    if value == 1.0 {
+        write_bits_at(data, bit, 2, 0b01);
+        return Ok(());
+    }
+    write_bits_at(data, bit, 2, 0b00);
+    if !write_bytes_at_bit(data, (bit + 2) as i64, &value.to_le_bytes()) {
+        return Err(invalid(&format!("the {what} field sits past the record's end")));
+    }
+    Ok(())
+}
+
+/// Applies the network's mapped field refresh to its encoded record:
+/// the deleted-pipe counter and the structure count, at the spans the
+/// record's own typed field walk located
+/// ([`ArchEntityData::network_fields`]).
+fn write_network_fields(
+    raw: &mut [u8],
+    fields: &NetworkRefreshFields,
+    before_counter: f64,
+    counter_at: usize,
+    count_at: usize,
+) -> Result<(), DxfError> {
+    if raw.len() * 8 < counter_at + 2 || raw.len() * 8 < count_at + 10 {
+        return Err(invalid("the network record is shorter than its field walk"));
+    }
+    // The deleted-pipe counter: the change relative to what the
+    // before-record's own walk reads — a pipe's delete adds one. The
+    // write lands when the value fits the field's walked form: the
+    // record carries the counter as the two-bit BD whose in-place
+    // constants are 0.0 and 1.0 (the decode model pins the two bits and
+    // reads no other value), so one deleted pipe writes one, and a
+    // counter past one — the raw BD form, sixty-six bits, the data
+    // stream shifted behind it — has no captured leg to follow and no
+    // in-place write: the before bytes carry then, and the residue is
+    // named in the proof test. A structure's delete writes nothing to
+    // the field: the before bytes carry, for a reset to zero would need
+    // the record's own explanation (the captures' structure deletes
+    // show the counter already at zero and no write of it).
+    if !fields.structure_delete {
+        let next = before_counter + 1.0;
+        if next == 0.0 || next == 1.0 {
+            write_bd_at(raw, counter_at, next, "deleted-pipe counter")?;
+        }
+    }
+    write_bits_at(raw, count_at, 2, 0b01);
+    write_bits_at(raw, count_at + 2, 8, u64::from(fields.structure_count));
+    Ok(())
+}
+
+fn qualify_removed(doc: &CadDocument, handle: Handle, dxf: &str, what: &str) -> Result<RemovedRecord, DxfError> {
+    let Some(EntityType::Extended(x)) = doc.get_entity(handle) else {
+        return Err(invalid(&format!("the {what} was not found")));
+    };
+    let ExtendedEntityData::Arch(a) = &x.data else {
+        return Err(invalid(&format!("the {what} is not a civil record")));
+    };
+    if a.dxf_name != dxf {
+        return Err(invalid(&format!("the {what} is not a record of class {dxf}")));
+    }
+    let mut writer = DwgObjectWriter::new(doc)?;
+    let (raw, _) = writer.encode_architecture_entity_with_references(&x.common, a, |_| {})?;
+    if !same_record_bits(&raw, a.raw_dwg_data.as_deref().unwrap_or(&Vec::new())) {
+        return Err(invalid(&format!("the {what} does not re-encode bit for bit")));
+    }
+    Ok(RemovedRecord { handle, common: x.common.clone(), data: a.clone() })
+}
+
+/// The connector records of a part, qualified (the part's own connector
+/// slots, the count the record's own layout pins, `None` for a record
+/// that is not laid out as the class).
+fn qualified_connectors(doc: &CadDocument, part: Handle, structure: bool, what: &str) -> Result<Vec<RemovedRecord>, DxfError> {
+    let Some(handles) = connectors_of(doc, part, structure) else {
+        return Err(invalid(&format!("the {what}'s record is not laid out as a {what}")));
+    };
+    handles
+        .into_iter()
+        .map(|h| qualify_removed(doc, Handle::new(h), "AECC_NETWORK_PART_CONNECTOR", "connector of the part"))
+        .collect()
+}
+
+/// One part's delete pieces: the part, its connectors, and the
+/// `AECC_GRAPH_PROFILE_NETWORK_PART` records that name it — every record
+/// qualified; `network_erased` tells the scan that the part's network
+/// goes with this delete too, so its naming the part asks no repair.
+fn collect_part_cascade(
+    doc: &CadDocument,
+    part: Handle,
+    structure: bool,
+    erased_extra: &[u64],
+) -> Result<(Vec<RemovedRecord>, Vec<SurvivorRepair>), DxfError> {
+    let what = if structure { "structure" } else { "pipe" };
+    let dxf = if structure { "AECC_STRUCTURE" } else { "AECC_PIPE" };
+    let mut removed = vec![qualify_removed(doc, part, dxf, what)?];
+    removed.extend(qualified_connectors(doc, part, structure, what)?);
+    let repairs = collect_namers(doc, erased_extra, &mut removed, structure)?;
+    Ok((removed, repairs))
+}
+
+/// One network survivor repair, its record qualified first and its
+/// data-stream field refresh computed from the surviving structures it
+/// still names (the delete kind picks the deleted-pipe counter).
+fn network_repair(
+    doc: &CadDocument,
+    handle: Handle,
+    erased_extra: &[u64],
+    removed: &[RemovedRecord],
+    structure: bool,
+) -> Result<SurvivorRepair, DxfError> {
+    let r = qualify_removed(doc, handle, "AECC_NETWORK", "network of the removed part")?;
+    let fields = network_refresh_fields(doc, &r.data, erased_extra, removed, structure)?;
+    Ok(SurvivorRepair::NetworkRefresh {
+        handle: r.handle,
+        common: r.common,
+        data: r.data,
+        fields,
+    })
+}
+
+/// One profile-view survivor repair, its record qualified first: the
+/// view's graph-list form (the gone graph part's slot nulled in place,
+/// its packed tail entry dropped) instead of a plain reference drop.
+fn view_slot_repair(doc: &CadDocument, handle: Handle) -> Result<SurvivorRepair, DxfError> {
+    let r = qualify_removed(doc, handle, "AECC_PROFILE_VIEW", "profile view of the removed graph part")?;
+    Ok(SurvivorRepair::ViewSlotNull {
+        handle: r.handle,
+        common: r.common,
+        data: r.data,
+    })
+}
+
+/// One survivor repair, its record qualified first: `null` chooses the
+/// pair-slot form (the handle goes to zero, the slot and its kind stay)
+/// over the reference-dropping form.
+fn survivor_repair(doc: &CadDocument, handle: Handle, dxf: &str, what: &str, null: bool) -> Result<SurvivorRepair, DxfError> {
+    let r = qualify_removed(doc, handle, dxf, what)?;
+    let (common, data) = (r.common, r.data);
+    Ok(match null {
+        true => SurvivorRepair::PairNull { handle: r.handle, common, data },
+        false => SurvivorRepair::RefDrop { handle: r.handle, common, data },
+    })
+}
+
+/// The survivors that name any record of `removed` — the list grows as
+/// the scan runs: an `AECC_GRAPH_PROFILE_NETWORK_PART` namer goes with
+/// the part (qualified, pushed onto `removed`, its own namers scanned
+/// in turn), a connector's paired connector is repaired by nulling its
+/// pair slot in place, an `AECC_NETWORK` or `AECC_PROFILE_VIEW` namer by
+/// dropping its references; any other namer is refused by name.
+fn collect_namers(
+    doc: &CadDocument,
+    erased_extra: &[u64],
+    removed: &mut Vec<RemovedRecord>,
+    structure: bool,
+) -> Result<Vec<SurvivorRepair>, DxfError> {
+    let mut repairs: Vec<SurvivorRepair> = Vec::new();
+    let is_removed = |removed: &Vec<RemovedRecord>, h: u64| erased_extra.contains(&h) || removed.iter().any(|r| r.handle.value() == h);
+    // Every removed record's namers, one scan per record; the records a
+    // scan pushes (the graph parts) get their own scan when the walk
+    // reaches them.
+    let mut index = 0;
+    while index < removed.len() {
+        let named = removed[index].handle.value();
+        index += 1;
+        for e in doc.entities() {
+            let EntityType::Extended(x) = e else { continue };
+            let ExtendedEntityData::Arch(a) = &x.data else { continue };
+            let handle = x.common.handle;
+            if is_removed(removed, handle.value()) || !a.typed_handles().iter().any(|(h, _)| *h == named) {
+                continue;
+            }
+            match a.dxf_name.as_str() {
+                "AECC_GRAPH_PROFILE_NETWORK_PART" => removed.push(qualify_removed(
+                    doc,
+                    handle,
+                    "AECC_GRAPH_PROFILE_NETWORK_PART",
+                    "graph part of the removed part",
+                )?),
+                "AECC_NETWORK" => repairs.push(network_repair(doc, handle, erased_extra, removed, structure)?),
+                "AECC_NETWORK_PART_CONNECTOR" => {
+                    repairs.push(survivor_repair(doc, handle, "AECC_NETWORK_PART_CONNECTOR", "paired connector", true)?)
+                }
+                "AECC_PROFILE_VIEW" => repairs.push(view_slot_repair(doc, handle)?),
+                other => {
+                    return Err(invalid(&format!(
+                        "a record of class {other} names the removed record {named:X} back"
+                    )))
+                }
+            }
+        }
+    }
+    repairs.sort_by_key(repair_handle);
+    repairs.dedup_by_key(|r| repair_handle(r));
+    Ok(repairs)
+}
+
+fn repair_handle(r: &SurvivorRepair) -> u64 {
+    match r {
+        SurvivorRepair::RefDrop { handle, .. } | SurvivorRepair::PairNull { handle, .. } => handle.value(),
+        SurvivorRepair::NetworkRefresh { handle, .. } | SurvivorRepair::ViewSlotNull { handle, .. } => handle.value(),
+    }
+}
+
+/// The length of the profile view's packed tail list — the final run of
+/// the record's own references naming graph-part records — the value its
+/// graph-list count field carries before the delete. `None` when the
+/// view names no graph part or more than the byte-form count carries.
+fn graph_list_tail_run(doc: &CadDocument, data: &ArchEntityData) -> Option<u8> {
+    let is_graph_part = |h: u64| {
+        matches!(
+            doc.get_entity(Handle::new(h)),
+            Some(EntityType::Extended(x)) if matches!(
+                &x.data,
+                ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_GRAPH_PROFILE_NETWORK_PART"
+            )
+        )
+    };
+    let mut run = 0usize;
+    for (h, _) in data.typed_handles().iter().rev() {
+        if !is_graph_part(*h) {
+            break;
+        }
+        run += 1;
+    }
+    u8::try_from(run).ok().filter(|run| *run > 0)
+}
+
+/// The profile view's graph-list count slot and its after value: the
+/// slot located by the record's own typed class-body walk
+/// ([`ArchEntityData::profile_view_body`], the decode model merged on
+/// main), the after value the packed tail list's before length minus
+/// the nulled slots. The walked count must read the packed tail
+/// list's before length — the value the record's own references
+/// carry — or the walk and the reference stream disagree and the byte
+/// stays. `None` when the body does not fit the walk, the view names
+/// no graph part, or the nulled count outgrows the list.
+fn graph_list_count_slot(
+    doc: &CadDocument,
+    data: &ArchEntityData,
+    nulled: usize,
+) -> Option<(usize, u8)> {
+    let expected = graph_list_tail_run(doc, data)?;
+    let after = expected.checked_sub(u8::try_from(nulled).ok()?)?;
+    let body = data.profile_view_body()?;
+    (body.graph_list_count == i32::from(expected)).then_some((body.count_at, after))
+}
+
+/// The network's data-stream field refresh, from the surviving structures
+/// the network itself names (its own typed reference stream): the
+/// structure count the count field follows.
+fn network_refresh_fields(
+    doc: &CadDocument,
+    network: &ArchEntityData,
+    erased_extra: &[u64],
+    removed: &[RemovedRecord],
+    structure: bool,
+) -> Result<NetworkRefreshFields, DxfError> {
+    let is_removed =
+        |h: u64| erased_extra.contains(&h) || removed.iter().any(|r| r.handle.value() == h);
+    let survivors: Vec<u64> = network
+        .typed_handles()
+        .iter()
+        .map(|(h, _)| *h)
+        .filter(|h| *h != 0 && !is_removed(*h))
+        .filter(|h| matches!(doc.get_entity(Handle::new(*h)), Some(EntityType::Extended(x)) if matches!(&x.data, ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_STRUCTURE")))
+        .collect();
+    let count = survivors.len();
+    u8::try_from(count)
+        .map(|structure_count| NetworkRefreshFields { structure_delete: structure, structure_count })
+        .map_err(|_out_of_range| invalid("the network names more surviving structures than its count field carries"))
+}
+
+/// Encodes every repair against the drawing as it stands (before
+/// anything is removed): a `RefDrop` drops the references naming a
+/// removed handle, a `PairNull` nulls their handles in place, a
+/// `NetworkRefresh` drops them and refreshes the network's mapped
+/// data-stream fields on the encoded record, and a `ViewSlotNull`
+/// writes the profile view's graph-list form (the first naming
+/// reference of each removed handle — the slot table's entry — nulled
+/// in place with its payload byte count zeroed, every later naming
+/// reference — the packed tail list's entry — dropped; the graph-list
+/// count byte follows the part down, located by the record's own
+/// typed class-body walk — see [`graph_list_count_slot`]; a body the
+/// walk does not fit keeps the before-file's bytes there).
+fn encode_repairs(doc: &CadDocument, removed: &[u64], repairs: &[SurvivorRepair]) -> Result<Vec<(Handle, Vec<u8>, i64)>, DxfError> {
+    let named = |h: u64| removed.contains(&h);
+    repairs
+        .iter()
+        .map(|r| {
+            match r {
+                SurvivorRepair::RefDrop { handle, common, data } | SurvivorRepair::PairNull { handle, common, data } => {
+                    let null = matches!(r, SurvivorRepair::PairNull { .. });
+                    let mut writer = DwgObjectWriter::new(doc)?;
+                    let (raw, written) = writer.encode_architecture_entity_with_references(common, data, |refs| {
+                        if null {
+                            for r in refs.iter_mut() {
+                                if named(r.handle.value()) {
+                                    r.handle = Handle::new(0);
+                                }
+                            }
+                        } else {
+                            refs.retain(|r| !named(r.handle.value()));
+                        }
+                    })?;
+                    Ok((*handle, raw, written))
+                }
+                SurvivorRepair::NetworkRefresh { handle, common, data, fields } => {
+                    let mut writer = DwgObjectWriter::new(doc)?;
+                    let (mut raw, written) = writer.encode_architecture_entity_with_references(common, data, |refs| {
+                        refs.retain(|r| !named(r.handle.value()));
+                    })?;
+                    // The deleted-pipe counter and the structure count,
+                    // located by the record's own typed field walk (the
+                    // decode models merged on main): the walk arrives at
+                    // both by position, past the summary blob it names as
+                    // a sized span. A body the walk does not fit, or whose
+                    // walked count disagrees with the surviving structures
+                    // the record's reference stream names, keeps its
+                    // bytes: the fields stay a named gap then.
+                    if let Some(fields_walk) = data.network_fields() {
+                        if i32::from(fields.structure_count) + i32::from(fields.structure_delete)
+                            == fields_walk.structure_count
+                        {
+                            write_network_fields(&mut raw, fields, fields_walk.deleted_pipe_counter, fields_walk.counter_at, fields_walk.count_at)?;
+                        }
+                    }
+                    Ok((*handle, raw, written))
+                }
+                SurvivorRepair::ViewSlotNull { handle, common, data } => {
+                    let mut writer = DwgObjectWriter::new(doc)?;
+                    let mut nulled: Vec<u64> = Vec::new();
+                    let (mut raw, written) = writer.encode_architecture_entity_with_reference_edits(common, data, |refs, forms, _| {
+                        let mut index = 0;
+                        while index < refs.len() {
+                            let target = refs[index].handle.value();
+                            if named(target) {
+                                if nulled.contains(&target) {
+                                    // The packed tail list's entry leaves the stream.
+                                    refs.remove(index);
+                                    forms.remove(index);
+                                    continue;
+                                }
+                                // The slot table's entry nulls in place,
+                                // the payload byte count zeroed with the
+                                // handle.
+                                nulled.push(target);
+                                refs[index].handle = Handle::new(0);
+                                if let Some(form) = forms[index].as_mut() {
+                                    form.byte_count = 0;
+                                }
+                            }
+                            index += 1;
+                        }
+                    })?;
+                    // The graph-list count follows the gone part down:
+                    // the record's own typed class-body walk (the decode
+                    // model merged on main) locates the byte-form `BL`
+                    // of the packed tail list's before length (the value
+                    // the record still carries — see
+                    // [`graph_list_count_slot`]), and the write is that
+                    // value minus the nulled slots. A body the walk does
+                    // not fit, or whose walked count disagrees with the
+                    // packed tail list the record's own references
+                    // carry, keeps its bytes: the count stays the
+                    // before-file's then, never an offset or a value
+                    // search.
+                    if let Some((count_at, after)) = graph_list_count_slot(doc, data, nulled.len()) {
+                        if raw.len() * 8 < count_at + 10 {
+                            return Err(invalid("the view's graph-list count sits past the record's end"));
+                        }
+                        write_bits_at(&mut raw, count_at + 2, 8, u64::from(after));
+                    }
+                    Ok((*handle, raw, written))
+                }
+            }
+        })
+        .collect()
+}
+
+/// Writes a pre-encoded repair back into its record.
+fn apply_repair(doc: &mut CadDocument, version: crate::types::DxfVersion, repair: (Handle, Vec<u8>, i64)) -> Result<(), DxfError> {
+    let (handle, raw, written) = repair;
+    let Some(EntityType::Extended(x)) = doc.get_entity_mut(handle) else {
+        return Err(invalid("a repaired record was not found"));
+    };
+    let ExtendedEntityData::Arch(a) = &mut x.data else {
+        return Err(invalid("a repaired record is not a civil record"));
+    };
+    a.raw_dwg_data = Some(raw);
+    a.dwg_handle_bits = written;
+    a.dwg_source_version = Some(version);
+    Ok(())
+}
+
+/// Removes the pipe `pipe` the way the application's own deletion does —
+/// the entdel capture's d9pipe pair (`ENTDEL_d9pipe_1.dwg` →
+/// `ENTDEL_d9pipe_2.dwg`, the pipe at handle `4778`): the pipe's record
+/// goes, its two connector records (`AECC_NETWORK_PART_CONNECTOR`, the
+/// slots its own layout lists) go with it, and the
+/// `AECC_GRAPH_PROFILE_NETWORK_PART` record that names it hard goes too.
+/// The capture's census: `AeccDbPipe` 2→1, `AeccDbGraphProfileNetworkPart`
+/// 5→4, `AeccDbNetworkPartConnector` 8→6 — pure removals, the application
+/// added nothing. The survivors repair their naming references: the
+/// network drops the pipe from its parts list, the paired connectors
+/// (the meeting ends' own connectors) null their pair slots in place —
+/// the slot and its kind stay, the handle goes to zero, the rebuilt
+/// record is the application's bit for bit — and the profile view drops
+/// the references naming the gone graph part.
+///
+/// Two residuals of the application's save stay named, pinned by the
+/// proof test: the network's rebuilt record carries the reference-
+/// stream repair only — its length and its strings are the
+/// application's, but the payload byte at offset 740 stays at the
+/// before-file's value where the application's save moves it one down
+/// (a field this crate's reader does not map) — and the profile view's
+/// two slot groups treat the gone graph part differently (the
+/// application nulls its graph-list slot in place and drops the tail
+/// entry, one reference longer than the rebuilt record; the crate's
+/// reader does not name either slot group, so the rebuilt record drops
+/// both references). The application also regenerates a part-definition
+/// object at a fresh handle on that save (`AECC_NETWORK_PART_DEF`, new
+/// children, the surviving structure and its dictionary re-pointed);
+/// the rebuilt file keeps the before-file's definition chain.
+///
+/// Refused, by name: a `pipe` that is not a civil record or is a record
+/// of another class; a record that is not laid out as a pipe; the pipe's,
+/// a connector's or a naming record's failing the bit-for-bit
+/// re-encode; any entity of another class naming the pipe, a connector
+/// or a graph part back.
+pub fn remove_pipe(doc: &mut CadDocument, pipe: Handle) -> Result<(), DxfError> {
+    remove_network_part(doc, pipe, false)
+}
+
+/// Removes the structure `structure` the way the application's own
+/// deletion does — the entdel capture's d9structure pair
+/// (`ENTDEL_d9structure_1.dwg` → `ENTDEL_d9structure_2.dwg`, the
+/// structure at handle `4773`): the structure's record goes, its two
+/// connector records go with it, and the graph part that names it goes
+/// too. The capture's census: `AeccDbStructure` 3→2,
+/// `AeccDbGraphProfileNetworkPart` 5→4, `AeccDbNetworkPartConnector`
+/// 8→6 — pure removals. The survivors repair as the pipe's delete does
+/// (the network drops the structure from its parts list, the paired
+/// connectors null their pair slots, the profile view drops the gone
+/// graph part's references); the same two residuals stay named and
+/// pinned by the proof tests, and the object census does not move.
+///
+/// Refused, by name: as [`remove_pipe`], for a structure.
+pub fn remove_structure(doc: &mut CadDocument, structure: Handle) -> Result<(), DxfError> {
+    remove_network_part(doc, structure, true)
+}
+
+fn remove_network_part(doc: &mut CadDocument, part: Handle, structure: bool) -> Result<(), DxfError> {
+    let version = doc.version;
+    let (removed, repairs) = collect_part_cascade(doc, part, structure, &[])?;
+    // The closed family: every entity naming a removed record is either
+    // removed itself or a collected repair.
+    let removed_handles: Vec<u64> = removed.iter().map(|r| r.handle.value()).collect();
+    for e in doc.entities() {
+        let EntityType::Extended(x) = e else { continue };
+        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let h = x.common.handle.value();
+        if removed_handles.contains(&h) || repairs.iter().any(|r| repair_handle(r) == h) {
+            continue;
+        }
+        if a.typed_handles().iter().any(|(rh, _)| removed_handles.contains(rh)) {
+            return Err(invalid(&format!(
+                "a record of class {} names the removed records back",
+                a.dxf_name
+            )));
+        }
+    }
+    // Every repair is encoded before anything moves, then the removals,
+    // all-or-nothing: the connectors, the graph parts, the part.
+    let encoded = encode_repairs(doc, &removed_handles, &repairs)?;
+    for r in &removed {
+        if doc.remove_entity(r.handle).is_none() {
+            return Err(invalid("a removed record was not found"));
+        }
+    }
+    for (handle, raw, written) in encoded {
+        apply_repair(doc, version, (handle, raw, written))?;
+    }
+    Ok(())
+}
+
+/// Removes the pipe network `network` the way the application's own
+/// deletion does — the entdel capture's d9network pair
+/// (`ENTDEL_d9network_1.dwg` → `ENTDEL_d9network_2.dwg`, the network at
+/// handle `4C68`, "Storm Sewer Network"): the network's record goes and
+/// its whole family goes with it — every pipe, every structure, every
+/// connector and every graph part. The capture's census:
+/// `AeccDbNetwork` 1→0, `AeccDbNetworkPartConnector` 28→0, `AeccDbPipe`
+/// 7→0, `AeccDbStructure` 8→0 — the forty-four records the network
+/// names and they name each other, a pure removal, the application
+/// added nothing, and no survivor entity names any of them back (the
+/// only record of the application's after-file that named them, the
+/// root settings node `8C`, is an object whose reference repair this
+/// crate's writer cannot make yet — named and pinned by the proof test,
+/// the entdel35 §3 pattern).
+///
+/// Refused, by name: a `network` that is not a civil record or not a
+/// pipe network this crate reads; a record that does not re-encode bit
+/// for bit; a part region holding a record that is not a pipe or a
+/// structure; any entity of another class naming a removed record back;
+/// a paired connector of a removed connector surviving (the pair holder
+/// must go with its part).
+pub fn remove_network(doc: &mut CadDocument, network: Handle) -> Result<(), DxfError> {
+    let version = doc.version;
+    let erased = network.value();
+    // The network record, qualified; its parts, read back by class.
+    let net = qualify_removed(doc, network, "AECC_NETWORK", "network")?;
+    let Some(read) = read_network(doc, network) else {
+        return Err(invalid("the record is not a pipe network this crate reads"));
+    };
+    // The part region must be pipes and structures and nothing else
+    // (the null references the list carries hold no record).
+    let region: Vec<u64> = net
+        .data
+        .typed_handles()
+        .iter()
+        .skip(8)
+        .map(|(h, _)| *h)
+        .filter(|h| *h != 0)
+        .collect();
+    for h in &region {
+        let class = match doc.get_entity(Handle::new(*h)) {
+            Some(EntityType::Extended(x)) => match &x.data {
+                ExtendedEntityData::Arch(a) => a.dxf_name.as_str(),
+                _ => "",
+            },
+            _ => "",
+        };
+        if class != "AECC_PIPE" && class != "AECC_STRUCTURE" {
+            return Err(invalid(&format!("the network's parts hold a record of class {class}")));
+        }
+    }
+    let mut removed: Vec<RemovedRecord> = vec![net];
+    let mut repairs: Vec<SurvivorRepair> = Vec::new();
+    for h in read.pipes.iter().chain(read.structures.iter()) {
+        let structure = read.structures.contains(h);
+        let (mut part_removed, mut part_repairs) = collect_part_cascade(doc, Handle::new(*h), structure, &[erased])?;
+        removed.append(&mut part_removed);
+        repairs.append(&mut part_repairs);
+    }
+    repairs.sort_by_key(repair_handle);
+    repairs.dedup_by_key(|r| repair_handle(r));
+    // The closed family over everything this delete removes; a repair
+    // whose record a later part's scan removed goes (the pair slot of a
+    // connector that goes with its own part is no repair).
+    let removed_handles: Vec<u64> = removed.iter().map(|r| r.handle.value()).collect();
+    repairs.retain(|r| !removed_handles.contains(&repair_handle(r)));
+    for e in doc.entities() {
+        let EntityType::Extended(x) = e else { continue };
+        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        let h = x.common.handle.value();
+        if removed_handles.contains(&h) || repairs.iter().any(|r| repair_handle(r) == h) {
+            continue;
+        }
+        if a.typed_handles().iter().any(|(rh, _)| removed_handles.contains(rh)) {
+            return Err(invalid(&format!(
+                "a record of class {} names the removed records back",
+                a.dxf_name
+            )));
+        }
+    }
+    let encoded = encode_repairs(doc, &removed_handles, &repairs)?;
+    for r in &removed {
+        if doc.remove_entity(r.handle).is_none() {
+            return Err(invalid("a removed record was not found"));
+        }
+    }
+    for (handle, raw, written) in encoded {
+        apply_repair(doc, version, (handle, raw, written))?;
+    }
+    Ok(())
+}
+
 
 #[cfg(test)]
 mod tests {
@@ -2529,7 +3207,7 @@ mod tests {
             return;
         };
         let open = |name: &str| {
-            crate::io::dwg::DwgReader::from_file(dir.join(name))
+            DwgReader::from_file(dir.join(name))
                 .unwrap()
                 .read()
                 .unwrap()
@@ -2537,11 +3215,11 @@ mod tests {
         let part = |doc: &CadDocument, handle: u64| {
             doc.entities()
                 .find_map(|e| match e {
-                    crate::entities::EntityType::Extended(x)
+                    EntityType::Extended(x)
                         if x.common.handle.value() == handle =>
                     {
                         match &x.data {
-                            crate::entities::ExtendedEntityData::Arch(a) => Some(a.clone()),
+                            ExtendedEntityData::Arch(a) => Some(a.clone()),
                             _ => None,
                         }
                     }
@@ -2565,10 +3243,10 @@ mod tests {
             let doc = open(name);
             let mut parts = 0;
             for e in doc.entities() {
-                let crate::entities::EntityType::Extended(x) = e else {
+                let EntityType::Extended(x) = e else {
                     continue;
                 };
-                let crate::entities::ExtendedEntityData::Arch(a) = &x.data else {
+                let ExtendedEntityData::Arch(a) = &x.data else {
                     continue;
                 };
                 let structure = match a.dxf_name.as_str() {
@@ -2592,7 +3270,7 @@ mod tests {
                 let record: Vec<bool> = (start..end)
                     .map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1)
                     .collect();
-                super::write_part_bits(&mut copy, h, &record).unwrap();
+                write_part_bits(&mut copy, h, &record).unwrap();
                 let back = part(&copy, h.value());
                 let (bdata, bstart, bend) = back.main_stream().unwrap();
                 assert_eq!(
@@ -2653,7 +3331,7 @@ mod tests {
         let h = doc
             .entities()
             .find_map(|e| match e {
-                crate::entities::EntityType::Extended(x) if x.common.handle.value() == 0xEEC => {
+                EntityType::Extended(x) if x.common.handle.value() == 0xEEC => {
                     Some(x.common.handle)
                 }
                 _ => None,
@@ -2861,7 +3539,7 @@ mod tests {
             return;
         };
         let open = |name: &str| {
-            crate::io::dwg::DwgReader::from_file(dir.join(name))
+            DwgReader::from_file(dir.join(name))
                 .unwrap()
                 .read()
                 .unwrap()
@@ -2869,8 +3547,8 @@ mod tests {
         let part = |doc: &CadDocument, handle: u64| {
             doc.entities()
                 .find_map(|e| match e {
-                    crate::entities::EntityType::Extended(x) if x.common.handle.value() == handle => match &x.data {
-                        crate::entities::ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_STRUCTURE" => Some(a.clone()),
+                    EntityType::Extended(x) if x.common.handle.value() == handle => match &x.data {
+                        ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_STRUCTURE" => Some(a.clone()),
                         _ => None,
                     },
                     _ => None,
@@ -2886,7 +3564,7 @@ mod tests {
             crate::classes::civil::structure_slots(data, start, end).unwrap();
             let mut copy = doc.clone();
             let record: Vec<bool> = (start..end).map(|p| data[p / 8] >> (7 - p % 8) & 1 == 1).collect();
-            super::write_part_bits(&mut copy, Handle::new(0x1007), &record).unwrap();
+            write_part_bits(&mut copy, Handle::new(0x1007), &record).unwrap();
             let back = part(&copy, 0x1007);
             let (bdata, bstart, bend) = back.main_stream().unwrap();
             assert_eq!(bend - bstart, end - start, "{name} re-encode length");

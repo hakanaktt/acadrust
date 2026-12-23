@@ -273,15 +273,9 @@ fn read_history_entity(
     // ACIS/ASM signature, so that form stays on the path below.
     if matches!(type_code, 37 | 38 | 39) {
         if let Some(acis_data) = read_inline_history_modeler(reader) {
-            return Some(if type_code == 37 {
-                let mut region = crate::entities::Region::new();
-                region.acis_data = acis_data;
-                crate::entities::EmbeddedEntity::Region(region)
-            } else {
-                crate::entities::EmbeddedEntity::Body {
-                    type_code,
-                    acis_data,
-                }
+            return Some(crate::entities::EmbeddedEntity::Body {
+                type_code,
+                acis_data,
             });
         }
     }
@@ -612,7 +606,7 @@ pub fn read_solid_history_data(
                 guides,
                 parameters: None,
                 path_entity,
-                options: crate::objects::SolidHistoryLoftOptions {
+                options: SolidHistoryLoftOptions {
                     surface_option,
                     start_draft_angle,
                     end_draft_angle,
@@ -1224,10 +1218,15 @@ mod tests {
         writer.write_bit_long(0); // no path entity
         let mut reader = DwgMergedReader::new(writer.merge(), dxf, writer.handle_start_bits());
         let profile = read_history_entity(&mut reader, dwg, dxf).expect("profile");
-        let EmbeddedEntity::Region(region) = profile else {
-            panic!("profile should be a region");
+        // `Region` would be saved in the sized form this record does not use.
+        let EmbeddedEntity::Body {
+            type_code: 37,
+            acis_data,
+        } = profile
+        else {
+            panic!("profile should keep the bare modeler body form");
         };
-        assert_eq!(region.acis_data.sab_data, sab);
+        assert_eq!(acis_data.sab_data, sab);
         assert!(read_history_entity(&mut reader, dwg, dxf).is_none());
         reader.check_error().expect("history profile");
     }

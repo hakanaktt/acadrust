@@ -4,7 +4,6 @@ use super::support::*;
 use super::templates::{write_templates, Piece::{Children, Run, Time}, Target, Template};
 use super::tree::{ensure_point_tree, file_time, DEFAULT_STYLE_ID, KEY_STYLES};
 use crate::error::DxfError;
-use crate::io::dwg::dwg_reference_type::DwgReferenceType;
 use crate::io::dwg::dwg_reference_type::DwgReferenceType::{HardOwnership, HardPointer, SoftPointer};
 use crate::types::Handle;
 use crate::CadDocument;
@@ -78,10 +77,10 @@ pub(super) fn write_label_node(doc: &mut CadDocument, key: i32, parent: Handle, 
 pub(super) fn write_label_node_record(doc: &mut CadDocument, handle: Handle, key: i32, parent: Handle, sp: u64, unitless: bool, by_block: u64) -> Result<(), DxfError> {
     let class = if unitless { NODE_CLASS_UNITLESS } else { NODE_CLASS };
     let now = file_time().to_le_bytes();
-    let mut refs: Vec<Ref> = vec![Ref(DwgReferenceType::SoftPointer, sp)];
-    refs.extend([0, 0, 0, 0, 0].into_iter().map(|v| Ref(DwgReferenceType::HardPointer, v)));
-    refs.push(Ref(DwgReferenceType::HardPointer, by_block));
-    refs.extend([0, 0, 0].into_iter().map(|v| Ref(DwgReferenceType::HardPointer, v)));
+    let mut refs: Vec<Ref> = vec![Ref(SoftPointer, sp)];
+    refs.extend([0, 0, 0, 0, 0].into_iter().map(|v| Ref(HardPointer, v)));
+    refs.push(Ref(HardPointer, by_block));
+    refs.extend([0, 0, 0].into_iter().map(|v| Ref(HardPointer, v)));
     let (run_a_len, run_a) = NODE_RUN_A;
     let (run_b_len, run_b) = NODE_RUN_B;
     put_object(doc, "AECC_LABEL_COLLECTOR_STYLE", handle, parent, Vec::new(), |w| {
@@ -103,7 +102,12 @@ pub(super) fn default_label_style(doc: &CadDocument, path: [i32; 3]) -> Option<u
         node = node.and_then(|n| read_node(doc, n)).and_then(|n| {
             let child = |k: i32| n.children.iter().find(|c| c.0 == k).map(|c| Handle::new(c.1));
             child(key).or_else(|| {
-                if key != DEFAULT_STYLE_ID {
+                // A default style names itself by `DEFAULT_STYLE_ID` or,
+                // on the application's own trees, by a text key of the
+                // application's choosing (the capture here: the
+                // intersection collection's leaf reads 0x8000_01D7 where
+                // the crate writes 0x8000_01D5) — both are the leaf.
+                if key != DEFAULT_STYLE_ID && key >= 0 {
                     return None;
                 }
                 // A collection whose styles are all named lists its default

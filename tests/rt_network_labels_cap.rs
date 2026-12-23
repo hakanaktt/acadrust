@@ -84,15 +84,15 @@ fn md5_hex(bytes: &[u8]) -> String {
 
 /// The stage folder; `None` without `NETLABEL_CAP_DIR` (the gate's
 /// early ok).
-fn cap_dir() -> Option<std::path::PathBuf> {
-    std::env::var_os("NETLABEL_CAP_DIR").map(std::path::PathBuf::from)
+fn cap_dir() -> Option<PathBuf> {
+    std::env::var_os("NETLABEL_CAP_DIR").map(PathBuf::from)
 }
 
 /// Verifies the pipelabels stages' md5s against the folder's
 /// `MANIFEST.md5` — before anything reads them. A missing manifest or
 /// entry, or a differing digest, is the failure (the folder's capture
 /// is the oracle; a test that reads other bytes proves nothing).
-fn check_manifest(dir: &std::path::Path) {
+fn check_manifest(dir: &Path) {
     let manifest_path = dir.join("MANIFEST.md5");
     let manifest = std::fs::read_to_string(&manifest_path)
         .unwrap_or_else(|e| panic!("{}: no MANIFEST.md5 to verify the stages against: {e}", manifest_path.display()));
@@ -117,7 +117,7 @@ fn check_manifest(dir: &std::path::Path) {
 /// and the leg's application stage against `MANIFEST.md5` — before
 /// anything reads them (`check_manifest` names the P0–P3 run's four
 /// files; this one serves the per-class erase legs).
-fn check_erase_manifest(dir: &std::path::Path, stage: &str) {
+fn check_erase_manifest(dir: &Path, stage: &str) {
     let manifest_path = dir.join("MANIFEST.md5");
     let manifest = std::fs::read_to_string(&manifest_path)
         .unwrap_or_else(|e| panic!("{}: no MANIFEST.md5 to verify the stages against: {e}", manifest_path.display()));
@@ -138,7 +138,7 @@ fn check_erase_manifest(dir: &std::path::Path, stage: &str) {
     }
 }
 
-fn open(dir: &std::path::Path, name: &str) -> acadrust::CadDocument {
+fn open(dir: &Path, name: &str) -> acadrust::CadDocument {
     DwgReader::from_file(dir.join(name))
         .unwrap_or_else(|e| panic!("{name}: open: {e}"))
         .read()
@@ -1213,7 +1213,7 @@ fn assert_erase_pair(
 /// parent P2, the erase, written and re-opened from disk) read against
 /// the application's own erase stage `stage` by the pair rules.
 fn erase_the_application_way(
-    dir: &std::path::Path,
+    dir: &Path,
     work: &Path,
     stage: &str,
     src_name: &str,

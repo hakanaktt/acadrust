@@ -1,4 +1,3 @@
-use super::super::transform;
 use super::*;
 
 pub(crate) fn mirror_hatch(e: &mut Hatch, transform: &Transform) {

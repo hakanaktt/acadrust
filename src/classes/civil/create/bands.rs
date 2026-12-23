@@ -783,11 +783,11 @@ mod tests {
     /// each followed by the step from the line before.
     #[test]
     fn sectional_data_labels_of_a_group() {
-        use super::super::alignment::{add_alignment_with_curves, VertexCurve};
+        use super::super::alignment::add_alignment_with_curves;
         use super::super::sample_lines::{add_sample_line, add_sample_line_group};
         let v = crate::types::Vector2::new;
         let mut doc = CadDocument::new();
-        let a = add_alignment_with_curves(&mut doc, "AL1", &[v(0.0, 0.0), v(100.0, 0.0)], &[] as &[VertexCurve], None).unwrap();
+        let a = add_alignment_with_curves(&mut doc, "AL1", &[v(0.0, 0.0), v(100.0, 0.0)], &[], None).unwrap();
         let g = add_sample_line_group(&mut doc, a, "SLG1", None).unwrap();
         let far = add_sample_line(&mut doc, g, "SL1", 50.0, 10.0, 10.0, None).unwrap();
         let near = add_sample_line(&mut doc, g, "SL2", 20.0, 5.0, 7.0, None).unwrap();

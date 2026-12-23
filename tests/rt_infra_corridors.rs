@@ -112,7 +112,7 @@ fn unbuilt_corridor_definition_survives_save_reopen() {
     )
     .unwrap();
     let p1 = add_profile(&mut doc, al1, "PF1", &[v2(0.0, 10.0), v2(150.0, 20.0), v2(300.0, 15.0)], &[0.0], None).unwrap();
-    let al2 = add_alignment_with_curves(&mut doc, "AL2", &[v2(0.0, 0.0), v2(100.0, 0.0)], &[] as &[_], None).unwrap();
+    let al2 = add_alignment_with_curves(&mut doc, "AL2", &[v2(0.0, 0.0), v2(100.0, 0.0)], &[], None).unwrap();
     let p2 = add_profile(&mut doc, al2, "PF2", &[v2(0.0, 5.0), v2(100.0, 8.0)], &[], None).unwrap();
     let asm1 = add_assembly(&mut doc, "ASM_LANE", v3(0.0, -50.0, 0.0), None).unwrap();
     let asm2 = add_assembly(&mut doc, "ASM_TRANS", v3(0.0, -60.0, 0.0), None).unwrap();
@@ -269,7 +269,7 @@ fn pkt_package_and_assembly_of_packages_survive() {
     assert_eq!(write_pkt(&read_pkt(&bytes).unwrap()).unwrap(), bytes);
 
     // The layout runs the flowchart: the lane's four points and its codes.
-    let lay = layout(&pkg, PktSide::Right, &[] as &[(String, PktValue)]).unwrap();
+    let lay = layout(&pkg, PktSide::Right, &[]).unwrap();
     assert_eq!(lay.points.len(), 4);
     assert_eq!(lay.links.len(), 4);
     assert_eq!(lay.shapes.len(), 1);

@@ -1,9 +1,9 @@
 use super::*;
-use crate::types::{Matrix4, Transform};
+use crate::types::Matrix4;
 
 pub(super) fn sat_face_points(
-    doc: &crate::entities::acis::SatDocument,
-    face: &crate::entities::acis::SatFace<'_>,
+    doc: &acis::SatDocument,
+    face: &acis::SatFace<'_>,
 ) -> Vec<Vector3> {
     use crate::entities::acis::{SatCoedge, SatEdge, SatLoop, SatPoint, SatVertex};
     let Some(loop_record) = doc
@@ -40,7 +40,7 @@ pub(super) fn sat_face_points(
 
 pub(super) fn modeler_regions(
     common: &EntityCommon,
-    sat: Option<crate::entities::acis::SatDocument>,
+    sat: Option<acis::SatDocument>,
 ) -> Vec<EntityType> {
     let Some(doc) = sat else { return Vec::new() };
     doc.faces()
@@ -76,8 +76,8 @@ pub(super) fn modeler_regions(
 }
 
 pub(super) fn sat_point_entity(
-    doc: &crate::entities::acis::SatDocument,
-    pointer: crate::entities::acis::SatPointer,
+    doc: &acis::SatDocument,
+    pointer: acis::SatPointer,
 ) -> Option<Vector3> {
     use crate::entities::acis::{SatPoint, SatVertex};
     let vertex = doc.resolve(pointer).and_then(SatVertex::from_record)?;
@@ -90,9 +90,9 @@ pub(super) fn sat_point_entity(
 }
 
 pub(super) fn sat_edge_entity(
-    doc: &crate::entities::acis::SatDocument,
-    coedge: &crate::entities::acis::SatCoedge<'_>,
-    edge: &crate::entities::acis::SatEdge<'_>,
+    doc: &acis::SatDocument,
+    coedge: &acis::SatCoedge<'_>,
+    edge: &acis::SatEdge<'_>,
     common: &EntityCommon,
 ) -> Option<EntityType> {
     use crate::entities::acis::{SatEllipseCurve, SatIntCurve, SatStraightCurve, Sense};
@@ -215,8 +215,8 @@ pub(super) fn sat_edge_entity(
 
 pub(super) fn sat_region_curves(
     common: &EntityCommon,
-    doc: &crate::entities::acis::SatDocument,
-    face: &crate::entities::acis::SatFace<'_>,
+    doc: &acis::SatDocument,
+    face: &acis::SatFace<'_>,
 ) -> Vec<EntityType> {
     use crate::entities::acis::{SatCoedge, SatEdge, SatLoop};
     let mut result = Vec::new();
@@ -246,7 +246,7 @@ pub(super) fn sat_region_curves(
 
 /// The body's `transform` record as a world transform (`world = scale·(p·M)
 /// + T`, row vectors), `None` when the body has none.
-fn body_placement(doc: &crate::entities::acis::SatDocument) -> Option<Transform> {
+fn body_placement(doc: &acis::SatDocument) -> Option<Transform> {
     if !doc.records.iter().any(|r| r.entity_type == "transform") {
         return None;
     }

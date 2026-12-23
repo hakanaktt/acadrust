@@ -1,10 +1,8 @@
 use super::*;
-use crate::tables::DimStyle;
-use crate::types::{Color, LineWeight};
 
 /// The factor DIMSCALE puts on a style's sizes. 0 asks for the scale to be
 /// worked out, which in model space is 1.
-pub(super) fn dimension_scale(style: &DimStyle) -> f64 {
+pub(crate) fn dimension_scale(style: &DimStyle) -> f64 {
     if style.dimscale.is_finite() && style.dimscale != 0.0 {
         style.dimscale.abs()
     } else {
@@ -71,12 +69,12 @@ pub(super) fn format_dimension_value(dim: &Dimension, style: &DimStyle) -> Strin
         return text;
     }
     let postfix = &style.dimpost;
-    // A prefix given in DIMPOST takes the place of the radius or diameter sign.
-    let prefixed = postfix.find("<>").is_some_and(|at| at > 0);
-    if !prefixed {
+    // ACAD signs a radius or diameter only when DIMPOST holds no `<>`: an
+    // empty DIMPOST gives `R5`, a DIMPOST of `<>` gives `5`.
+    if !postfix.contains("<>") {
         match dim {
             Dimension::Radius(_) | Dimension::LargeRadial(_) => text.insert(0, 'R'),
-            Dimension::Diameter(_) => text.insert(0, '\u{d8}'),
+            Dimension::Diameter(_) => text.insert(0, '\u{2205}'),
             _ => {}
         }
     }
@@ -267,7 +265,7 @@ pub(crate) fn explode_dimension_with_style(
 
 /// Measures the ink of a dimension's text, laid out unturned: its width and
 /// height. `None` when the caller has no fonts to measure with.
-pub(crate) type TextInk<'a> = &'a mut dyn FnMut(&crate::entities::MText) -> Option<(f64, f64)>;
+pub(crate) type TextInk<'a> = &'a mut dyn FnMut(&MText) -> Option<(f64, f64)>;
 
 /// [`explode_dimension_with_style`], with the dimension line broken for the
 /// text as `ink` measures it.
@@ -295,14 +293,22 @@ pub(crate) fn explode_dimension_measured(
             .map(|style| exact(style).unwrap_or_else(|| Color::from_index(index(style))))
             .filter(|color| *color != Color::ByBlock)
     };
-    let part = |color: Option<Color>, weight: fn(&DimStyle) -> i16| {
+    // DIMLTYPE, DIMLTEX1 and DIMLTEX2 are handles: the part carries the
+    // handle, and the caller that has the drawing names the linetype.
+    let part = |color: Option<Color>,
+                weight: fn(&DimStyle) -> i16,
+                linetype: fn(&DimStyle) -> Handle| {
         let weight = style
             .map(|style| LineWeight::from_value(weight(style)))
             .filter(|weight| *weight != LineWeight::ByBlock);
-        if color.is_none() && weight.is_none() {
+        let linetype = style.map(linetype).filter(|handle| !handle.is_null());
+        if color.is_none() && weight.is_none() && linetype.is_none() {
             return None;
         }
         let mut own = common.clone();
+        if let Some(linetype) = linetype {
+            in_linetype(&mut own, linetype);
+        }
         if let Some(color) = color {
             own.color = color;
             own.color_name = None;
@@ -313,9 +319,16 @@ pub(crate) fn explode_dimension_measured(
         }
         Some(own)
     };
-    let extension_part = part(coloured(|s| s.dimclre, |s| s.dimclre_true_color), |s| s.dimlwe);
-    let extension_common = extension_part.as_ref().unwrap_or(common);
-    let line_part = part(coloured(|s| s.dimclrd, |s| s.dimclrd_true_color), |s| s.dimlwd);
+    let extension_colour = coloured(|s| s.dimclre, |s| s.dimclre_true_color);
+    let first_extension_part = part(extension_colour, |s| s.dimlwe, |s| s.dimltex1_handle);
+    let first_extension_common = first_extension_part.as_ref().unwrap_or(common);
+    let second_extension_part = part(extension_colour, |s| s.dimlwe, |s| s.dimltex2_handle);
+    let second_extension_common = second_extension_part.as_ref().unwrap_or(common);
+    let line_part = part(
+        coloured(|s| s.dimclrd, |s| s.dimclrd_true_color),
+        |s| s.dimlwd,
+        |s| s.dimltex_handle,
+    );
     let line_common = line_part.as_ref().unwrap_or(common);
     let text_colour = coloured(|s| s.dimclrt, |s| s.dimclrt_true_color);
 
@@ -389,12 +402,12 @@ pub(crate) fn explode_dimension_measured(
                 if !style.dimse1 {
                     let (start, end) =
                         dimension_extension_points(d.first_point, first_on_line, style);
-                    result.push(line_entity(start, end, 0.0, base.normal, extension_common));
+                    result.push(line_entity(start, end, 0.0, base.normal, first_extension_common));
                 }
                 if !style.dimse2 {
                     let (start, end) =
                         dimension_extension_points(d.second_point, second_on_line, style);
-                    result.push(line_entity(start, end, 0.0, base.normal, extension_common));
+                    result.push(line_entity(start, end, 0.0, base.normal, second_extension_common));
                 }
                 if !style.dimsd1 || !style.dimsd2 {
                     for (start, end) in styled_dimension_line_segments(
@@ -449,12 +462,12 @@ pub(crate) fn explode_dimension_measured(
                 if !style.dimse1 {
                     let (start, end) =
                         dimension_extension_points(d.first_point, first_on_line, style);
-                    result.push(line_entity(start, end, 0.0, base.normal, extension_common));
+                    result.push(line_entity(start, end, 0.0, base.normal, first_extension_common));
                 }
                 if !style.dimse2 {
                     let (start, end) =
                         dimension_extension_points(d.second_point, second_on_line, style);
-                    result.push(line_entity(start, end, 0.0, base.normal, extension_common));
+                    result.push(line_entity(start, end, 0.0, base.normal, second_extension_common));
                 }
                 if !style.dimsd1 || !style.dimsd2 {
                     for (start, end) in styled_dimension_line_segments(

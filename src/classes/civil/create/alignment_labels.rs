@@ -294,6 +294,82 @@ fn header(w: &mut crate::io::dwg::dwg_stream_writers::merged_writer::DwgMergedWr
     bits(w, "010");
 }
 
+/// The graphic-image section the application's created records of these
+/// kinds open with (the enabler block): B(1) + BLL + a payload the
+/// envelope encoder writes from [`EntityCommon::graphic_data`], where the
+/// application's own created records carry the same section (B(1) at
+/// record bit 44 — bit 60 for the cant kind's 4-byte record handle — the
+/// payload byte-aligned at bit 64, the rest of the common data 37 bits
+/// after it). The payload: u32 size, u32 3, u32 (string-region end − 8),
+/// u32 36, 12 head doubles, the label style's DB class word UTF-16LE
+/// NUL-terminated and zero-padded to a 4-byte boundary, u32 132, 6, 5,
+/// 15 tail doubles, u32 8, 21. The head/tail settings doubles are the
+/// recorded per-kind form (they vary by kind over the recorded captures
+/// and their derivation from the drawing's inputs is not mapped), written
+/// as the recorded constants; the kinds the recorded creates carry no
+/// block for return `None`.
+fn label_group_graphic(kind: AlignmentLabelGroupKind) -> Option<Vec<u8>> {
+    /// One payload: the head ints, the 12 head doubles, the DB class
+    /// word, the ints 132/6/5, the 15 tail doubles and 8/21.
+    fn payload(word: &str, head: &[f64; 12], tail: &[f64; 15]) -> Vec<u8> {
+        let mut units: Vec<u16> = word.encode_utf16().collect();
+        units.push(0);
+        units.resize((units.len() * 2).div_ceil(4) * 4 / 2, 0);
+        let tail_start = 112 + units.len() * 2;
+        let mut v = Vec::with_capacity(tail_start + 140);
+        for x in [(tail_start + 140) as u32, 3, (tail_start - 8) as u32, 36] {
+            v.extend_from_slice(&x.to_le_bytes());
+        }
+        for d in head {
+            v.extend_from_slice(&d.to_le_bytes());
+        }
+        for u in &units {
+            v.extend_from_slice(&u.to_le_bytes());
+        }
+        for x in [132u32, 6, 5] {
+            v.extend_from_slice(&x.to_le_bytes());
+        }
+        for d in tail {
+            v.extend_from_slice(&d.to_le_bytes());
+        }
+        for x in [8u32, 21] {
+            v.extend_from_slice(&x.to_le_bytes());
+        }
+        v
+    }
+    match kind {
+        AlignmentLabelGroupKind::StaEqu => Some(payload(
+            "AeccDbAlignmentStaEquLabeling (AeccLand130)",
+            &[0.1, 0.1, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.2, 1.0, 0.0],
+            &[
+                0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.4, 0.0, 0.0, 0.4, 0.0, 0.0, 0.0, 0.0,
+            ],
+        )),
+        AlignmentLabelGroupKind::DesignSpeed => Some(payload(
+            "AeccDbAlignmentDesignSpeedLabeling (AeccLand130)",
+            &[0.1, 0.1, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.2, 1.0, 0.0],
+            &[
+                0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.4, 0.0, 0.0, 0.4, 0.0, 0.0, 0.0, 0.0,
+            ],
+        )),
+        AlignmentLabelGroupKind::SuperElevation => Some(payload(
+            "AeccDbAlignmentSuperelevationLabeling (AeccLand130)",
+            &[0.1, 0.1, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.2, 1.0, 0.0],
+            &[
+                0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.4, 0.0, 0.0, 0.4, 0.0, 0.0, 0.0, 0.0,
+            ],
+        )),
+        AlignmentLabelGroupKind::Cant => Some(payload(
+            "AeccDbAlignmentCantLabeling (AeccLand130)",
+            &[1.25, 1.25, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 2.5, 1.0, 0.0],
+            &[
+                0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 5.0, 0.0, 0.0, 5.0, 0.0, 0.0, 0.0, 0.0,
+            ],
+        )),
+        _ => None,
+    }
+}
+
 fn key_value(w: &mut crate::io::dwg::dwg_stream_writers::merged_writer::DwgMergedWriter, value: &LabelKeyValue) {
     match value {
         LabelKeyValue::Double(v) => w.write_bit_double(*v),
@@ -529,6 +605,7 @@ fn add_label_group(
         owner_handle: owner,
         layer: layer.into(),
         layer_handle: Some(layer_handle),
+        graphic_data: label_group_graphic(group.kind),
         ..EntityCommon::default()
     };
     let mut refs = vec![soft_pointer(0), soft_pointer(0), soft_pointer(alignment.value()), hard_pointer(style.value())];
@@ -1015,11 +1092,45 @@ fn typed_pointer(value: u64, code: u8) -> Result<Ref, DxfError> {
     Ok(Ref(kind, value))
 }
 
+/// The application's saved bag order — the record's own form on every
+/// restyle save the capture holds, verified bag by bag on the 34 bags of
+/// the `almingeo` stage pair (`UPDATE_ALGUPD14.md`): from the first
+/// double key on, the double keys lead in read order and the remaining
+/// keys follow reversed; keys BEFORE the first double stay in place —
+/// the station groups' begin/end marks (`0x0300D622/23`, byte 1) sit
+/// before the label's station double in the application's own records
+/// (the ln3 series' station group `4B9D`, 42 labels, byte-identical
+/// across the `_0`→`_3` saves; the tutorial records the create writer
+/// rebuilds bit for bit) and an all-double bag is unchanged.
+fn application_bag_order(keys: &mut [(u32, super::super::alignment::KeyValue)]) {
+    let Some(lead) = keys
+        .iter()
+        .position(|(_, v)| matches!(v, super::super::alignment::KeyValue::Double(_)))
+    else {
+        return; // no double key: no recorded rewrite form — the keys stay.
+    };
+    let rest = &mut keys[lead..];
+    rest.sort_by_key(|(_, v)| !matches!(v, super::super::alignment::KeyValue::Double(_)));
+    let split =
+        rest.partition_point(|(_, v)| matches!(v, super::super::alignment::KeyValue::Double(_)));
+    rest[split..].reverse();
+}
+
 /// The update's label set as the record's own lossless labels (the
 /// create form's constant node head; one block per input block, in the
 /// create form's constant block shape `words (0, 0), 2 bits 00,
-/// RC 8 x property count` — the shape the application records).
-fn labels_in(kind: AlignmentLabelGroupKind, labels: &[AlignmentUpdateLabel]) -> Vec<crate::classes::civil::LabelGroupLabel> {
+/// RC 8 x property count` — the shape the application records). Each
+/// bag's keys are written in the application's saved order
+/// ([`application_bag_order`]): on a restyle save the application
+/// rewrites the bag from its first double key on (the double keys lead
+/// in read order, the remaining keys follow reversed; keys before the
+/// first double — the station groups' begin/end marks — stay), and the crate's restyled records
+/// reproduce it — the geometry-point records come out byte for byte the
+/// application's P2 records' (the lane's proof test).
+fn labels_in(
+    kind: AlignmentLabelGroupKind,
+    labels: &[AlignmentUpdateLabel],
+) -> Vec<crate::classes::civil::LabelGroupLabel> {
     const NO_IDS: &[u32] = &[];
     let (flag, default_ids): (u32, &[u32]) = if labels.is_empty() {
         (0, NO_IDS)
@@ -1030,22 +1141,36 @@ fn labels_in(kind: AlignmentLabelGroupKind, labels: &[AlignmentUpdateLabel]) -> 
         .iter()
         .map(|label| crate::classes::civil::LabelGroupLabel {
             node: crate::classes::civil::LabelNode {
-                keys: label
-                    .keys
-                    .iter()
-                    .map(|(k, v)| {
-                        (
-                            *k,
-                            match v {
-                                LabelKeyValue::Double(v) => super::super::alignment::KeyValue::Double(*v),
-                                LabelKeyValue::Long(v) => super::super::alignment::KeyValue::Long(*v as i32),
-                                LabelKeyValue::Byte(v) => super::super::alignment::KeyValue::Byte(*v),
-                            },
-                        )
-                    })
-                    .collect(),
+                keys: {
+                    let mut keys: Vec<(u32, super::super::alignment::KeyValue)> = label
+                        .keys
+                        .iter()
+                        .map(|(k, v)| {
+                            (
+                                *k,
+                                match v {
+                                    LabelKeyValue::Double(v) => {
+                                        super::super::alignment::KeyValue::Double(*v)
+                                    }
+                                    LabelKeyValue::Long(v) => {
+                                        super::super::alignment::KeyValue::Long(*v as i32)
+                                    }
+                                    LabelKeyValue::Byte(v) => {
+                                        super::super::alignment::KeyValue::Byte(*v)
+                                    }
+                                },
+                            )
+                        })
+                        .collect();
+                    application_bag_order(&mut keys);
+                    keys
+                },
                 head: (0b00, 1, flag),
-                ids: if label.ids.is_empty() { default_ids.to_vec() } else { label.ids.clone() },
+                ids: if label.ids.is_empty() {
+                    default_ids.to_vec()
+                } else {
+                    label.ids.clone()
+                },
                 nested: Vec::new(),
             },
             overrides: label
@@ -1092,12 +1217,21 @@ fn reencodes(data: &[u8], record: &crate::classes::civil::LabelGroupRecord, star
 }
 
 /// Rewrites the labels of an existing alignment label group (`group`, a
-/// station, minor station or geometry point group) with `update` — the
-/// application's edits of such a group: which labels the group places
-/// (the rows), each label's overrides (a visibility toggle, a text
-/// override, a drag — the properties the 2026-12-07 captures record),
-/// the settings' words and doubles, the band range and the kind's tail
-/// (the increment, or the geometry point kinds).
+/// station, minor station, geometry point, station equation or design
+/// speed group) with `update` — the application's edits of such a group:
+/// which labels the group places (the rows), each label's overrides (a
+/// visibility toggle, a text override, a drag — the properties the
+/// 2026-12-07 captures record), the settings' words and doubles, the
+/// band range and the kind's tail (the increment, or the geometry point
+/// kinds).
+///
+/// The station equation and design speed groups' recorded form is an
+/// EMPTY group — the mapped path does not apply, and their updates are
+/// served through the raw-run form: the labels stay the record's own
+/// (empty) and the class run's bits are carried verbatim, the style slot
+/// alone changes (the lane's inverse-restyle oracle: the application's
+/// own `_2` → `_1` restyles of the `LN_ln3`/`LN_ln4` stage pairs, proven
+/// byte for byte).
 ///
 /// The record is qualified first: it must decode losslessly and re-encode
 /// bit for bit, its class run must be the kind's own (a station group's
@@ -1173,12 +1307,8 @@ pub fn set_alignment_label_group(doc: &mut CadDocument, group: Handle, update: &
             "AECC_ALIGNMENT_STATION_LABEL_GROUP" => AlignmentLabelGroupKind::Station,
             "AECC_ALIGNMENT_MINOR_STATION_LABEL_GROUP" => AlignmentLabelGroupKind::MinorStation,
             "AECC_ALIGNMENT_GEOMPOINT_LABEL_GROUP" => AlignmentLabelGroupKind::GeomPoint,
-            "AECC_ALIGNMENT_STAEQU_LABEL_GROUP" => {
-                return Err(invalid("the station-equation label group takes no update"))
-            }
-            "AECC_ALIGNMENT_DESIGNSPEED_LABEL_GROUP" => {
-                return Err(invalid("the design-speed label group takes no update"))
-            }
+            "AECC_ALIGNMENT_STAEQU_LABEL_GROUP" => AlignmentLabelGroupKind::StaEqu,
+            "AECC_ALIGNMENT_DESIGNSPEED_LABEL_GROUP" => AlignmentLabelGroupKind::DesignSpeed,
             "AECC_ALIGNMENT_SUPERELEVATION_LABEL_GROUP" => AlignmentLabelGroupKind::SuperElevation,
             "AECC_ALIGNMENT_VAGEOMPOINT_LABELING" => AlignmentLabelGroupKind::VerticalGeomPoint,
             "AECC_ALIGNMENT_CANT_LABEL_GROUP" => {
@@ -1373,7 +1503,7 @@ pub fn remove_alignment_label_group(doc: &mut CadDocument, group: Handle) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::classes::civil::{add_alignment, ensure_civil};
+    use crate::classes::civil::add_alignment;
     use crate::io::dwg::{DwgReader, DwgWriter};
     use crate::types::{DxfVersion, Vector2};
 
@@ -1566,7 +1696,7 @@ mod tests {
     #[test]
     fn overrides_and_layers_round_trip() {
         let mut doc = drawing();
-        doc.layers.add(crate::tables::Layer::new("C-ROAD-TEXT"));
+        doc.layers.add(crate::tables::Layer::new("C-ROAD-TEXT")).unwrap();
         let al = add_alignment(&mut doc, "AL-O", &[Vector2::new(0.0, 0.0), Vector2::new(600.0, 0.0)], None).unwrap();
         let style = crate::classes::civil::add_point_label_style(&mut doc, "GROUP LABEL", |_| {}).unwrap();
         // The Parcel-1A form: the end label flipped (a type 3 override in
@@ -1872,11 +2002,11 @@ mod tests {
             },
             _ => panic!("missing"),
         }
-        let mut u = good.clone();
+        let u = good.clone();
         assert!(set_alignment_label_group(&mut doc, h, &u).is_err());
         // restore, then: settings that do not name the kind's label set,
         // and a class run that is not the kind's form
-        let mut rewrite = |doc: &mut CadDocument, r: LabelGroupRecord| {
+        let rewrite = |doc: &mut CadDocument, r: LabelGroupRecord| {
             let common = match doc.get_entity(h) {
                 Some(crate::entities::EntityType::Extended(x)) => x.common.clone(),
                 _ => panic!("missing"),
@@ -1905,7 +2035,7 @@ mod tests {
     fn captured_application_records_update_to_the_application_edited_records() {
         let Some(dir) = std::env::var_os("LABELTEXT_CAP_DIR").map(std::path::PathBuf::from) else { return };
         let open = |name: &str| {
-            crate::io::dwg::DwgReader::from_file(dir.join(name)).unwrap().read().unwrap()
+            DwgReader::from_file(dir.join(name)).unwrap().read().unwrap()
         };
         let group = |doc: &CadDocument, handle: u64| {
             doc.entities()
@@ -1942,7 +2072,6 @@ mod tests {
                 .unwrap()
         };
         let pre_doc = open("stage1.dwg");
-        let hp = handle_of(&pre_doc, 0x1043);
         let (pre, _, _) = group(&pre_doc, 0x1043).label_group_record_at().unwrap();
         let toggle = |vis: u8| {
             let mut u = update_of(&pre, AlignmentLabelGroupKind::Station, (7, 0.0, 0.0), Some(20.0), &[]);
@@ -2149,7 +2278,7 @@ mod tests {
         let style = crate::classes::civil::add_point_label_style(&mut doc, "REMOVE LABEL", |_| {}).unwrap();
         let hs = add_alignment_label_group(&mut doc, al, style, None, &align2_station()).unwrap();
         let hp = add_alignment_label_group(&mut doc, al, style, None, &align2_geompoint()).unwrap();
-        let (station_before, point_before) = (entity(&doc, hs), entity(&doc, hp));
+        let (_station_before, point_before) = (entity(&doc, hs), entity(&doc, hp));
         remove_alignment_label_group(&mut doc, hs).unwrap();
         assert!(doc.get_entity(hs).is_none());
         let back = roundtrip(&doc, "remove");
@@ -2209,7 +2338,7 @@ mod tests {
     #[test]
     fn captured_application_records_remove_and_edit_like_the_application() {
         let Some(dir) = std::env::var_os("LABELCRUD_CAP_DIR").map(std::path::PathBuf::from) else { return };
-        let open = |name: &str| crate::io::dwg::DwgReader::from_file(dir.join(name)).unwrap().read().unwrap();
+        let open = |name: &str| DwgReader::from_file(dir.join(name)).unwrap().read().unwrap();
         let group = |doc: &CadDocument, handle: u64| {
             doc.entities()
                 .find_map(|e| match e {

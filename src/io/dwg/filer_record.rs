@@ -174,7 +174,7 @@ const TOKENS: [u8; 6] = [0, 1, 2, 3, 4, 5];
 /// tests hold the search to. 0: BL 0 / 1: BL 1..255 / 2: BD 1.0 / 3: BL other /
 /// 4: BD other / 5: bit.
 #[cfg(test)]
-fn token(bits: &Bits, pos: usize, kind: u8) -> Option<(usize, FilerValue, f32)> {
+fn token(bits: &Bits<'_>, pos: usize, kind: u8) -> Option<(usize, FilerValue, f32)> {
     let mut c = Bits::new(bits.data, pos, bits.end);
     match kind {
         0 => (c.bits(2)? == 2).then_some((2, FilerValue::Long(0), 0.3)),
@@ -406,7 +406,7 @@ impl<'a> Search<'a> {
 /// stream, and the token that ends it in four bits. A multi-megabyte stream
 /// then costs half a byte per bit, where two full entries per bit made
 /// reading a large record's fields take half a minute in the application.
-fn tokenize(bits: &Bits) -> Vec<FilerValue> {
+fn tokenize(bits: &Bits<'_>) -> Vec<FilerValue> {
     let mut search = Search::new(bits.data, bits.pos, bits.left());
     search.advance();
     let mut out = Vec::new();
@@ -754,7 +754,7 @@ mod tests {
 
     /// The search as a table over every stream bit: the tokenization the
     /// streaming one in `tokenize` must reproduce exactly.
-    fn tokenize_by_table(bits: &Bits) -> Vec<FilerValue> {
+    fn tokenize_by_table(bits: &Bits<'_>) -> Vec<FilerValue> {
         let (start, n) = (bits.pos, bits.left());
         let mut cost = vec![f32::INFINITY; n + 1];
         let mut back = vec![(0u32, 0u8); n + 1];
@@ -845,7 +845,7 @@ mod tests {
         for seed in 1..=400 {
             let mut data = random_bytes(seed, (seed % 97) as usize + (seed % 7) as usize * 257);
             let chosen = (seed % 9 == 0).then(|| random_bytes(seed ^ 0x51, 23));
-            for other in chosen {
+            if let Some(other) = chosen {
                 data.extend_from_slice(&other);
             }
             for offset in [0, 1, 5, 7] {

@@ -9,11 +9,13 @@ use super::super::corridor::{
 };
 use super::profile::new_identifier;
 use super::site::default_style_of;
+use super::label_group_edit::same_record_bits;
 use super::support::*;
 use crate::classes::arch::ArchEntityData;
 use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
 use crate::io::dwg::dwg_stream_writers::DwgMergedWriter;
+use crate::io::dwg::dwg_stream_writers::object_writer::DwgObjectWriter;
 use crate::types::Handle;
 use crate::CadDocument;
 
@@ -864,10 +866,60 @@ pub fn set_corridor_region_targets(doc: &mut CadDocument, corridor: Handle, regi
     Ok(())
 }
 
+/// Qualifies the corridor for the removal: a present arch entity of the
+/// corridor's class whose whole record (references included) re-encodes
+/// bit for bit — the erase writers' all-or-nothing bound ("one this
+/// crate reads" where the class has no typed reader of its own).
+fn qualify_corridor_removal(doc: &CadDocument, handle: Handle) -> Result<(), DxfError> {
+    let Some(EntityType::Extended(x)) = doc.get_entity(handle) else {
+        return Err(invalid("the corridor was not found"));
+    };
+    let ExtendedEntityData::Arch(a) = &x.data else {
+        return Err(invalid("the record is not a corridor"));
+    };
+    if a.dxf_name != "AECC_CORRIDOR" {
+        return Err(invalid("the record is not a corridor"));
+    }
+    let mut writer = DwgObjectWriter::new(doc)?;
+    let (raw0, _) = writer.encode_architecture_entity_with_references(&x.common, a, |_| {})?;
+    if !same_record_bits(&raw0, a.raw_dwg_data.as_deref().unwrap_or(&Vec::new())) {
+        return Err(invalid("the corridor does not re-encode bit for bit"));
+    }
+    Ok(())
+}
+
+/// Removes the corridor `corridor` the way the application's own
+/// deletion does — the entdel capture's d11corridor pair
+/// (`ENTDEL_d11corridor_1.dwg` → `ENTDEL_d11corridor_2.dwg`, the
+/// "Corridor - (1)" at handle `14DB`, its class's only member): the
+/// corridor's record goes and nothing else is removed or repaired on
+/// the entity side (the capture's census: `AeccDbCorridor` 1→0, no
+/// other class moves; the object census moves nothing; no surviving
+/// entity names the corridor back — its baselines and regions are not
+/// separate records, they live inside the corridor's own).
+///
+/// The application's save also carries two differences the writer
+/// cannot derive, each named and pinned in the proof test: the root
+/// settings node `B8` drops the corridor from its object-side
+/// reference stream (9970 → 9948 bytes) — a repair the crate's writer
+/// cannot make yet — and the catalog def node `1138` carries a
+/// same-length save-time stamp zone the application re-stamps on every
+/// save. The rebuilt file carries both as the before-file does.
+///
+/// Refused, by name: a `corridor` that is not a civil record; a record
+/// of another class; a record that does not re-encode bit for bit.
+pub fn remove_corridor(doc: &mut CadDocument, corridor: Handle) -> Result<(), DxfError> {
+    qualify_corridor_removal(doc, corridor)?;
+    if doc.remove_entity(corridor).is_none() {
+        return Err(invalid("the corridor was not found"));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::classes::civil::{CorridorBoundary, CorridorSurfaceDefinition, RegionTarget, TargetKind};
+    use crate::classes::civil::{CorridorSurfaceDefinition, RegionTarget};
     use crate::io::dwg::{DwgReader, DwgWriter};
     use crate::types::{DxfVersion, Vector2};
 

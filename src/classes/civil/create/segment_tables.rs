@@ -270,7 +270,6 @@ fn qualify_table(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entities::{EntityType, ExtendedEntityData};
     use crate::io::dwg::{DwgReader, DwgWriter};
     use crate::types::DxfVersion;
 

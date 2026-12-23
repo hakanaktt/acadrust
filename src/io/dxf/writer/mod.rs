@@ -205,7 +205,7 @@ impl<'a> DxfWriter<'a> {
     ///
     /// Requesting [`DxfVersion::AC1009`](crate::types::DxfVersion::AC1009)
     /// produces a genuine R12 file (no handles, no CLASSES/OBJECTS sections,
-    /// newer entities converted to R12 entities; ASCII only). A document that
+    /// newer entities converted to R12 entities). A document that
     /// merely *carries* `AC1009` without this call keeps being written as R13,
     /// because the R13 structure preserves everything the document holds.
     pub fn with_version(mut self, version: crate::types::DxfVersion) -> Self {
@@ -246,7 +246,7 @@ impl<'a> DxfWriter<'a> {
             .objects
             .iter()
             .filter_map(|(handle, object)| match object {
-                crate::objects::ObjectType::ProxyObject(proxy)
+                ObjectType::ProxyObject(proxy)
                     if proxy.from_dxf
                         && proxy.dxf_data.is_empty()
                         && super::proxy_dxf_filer::decode_proxy_dxf_data(
@@ -283,7 +283,7 @@ impl<'a> DxfWriter<'a> {
             return self.write_r12(writer);
         }
         for (handle, object) in crate::document::in_key_order(&self.document.objects) {
-            if let crate::objects::ObjectType::Unknown {
+            if let ObjectType::Unknown {
                 type_name,
                 raw_dxf_codes: None,
                 ..
@@ -479,19 +479,22 @@ impl<'a> DxfWriter<'a> {
 
     /// Genuine R12 output (see [`DxfWriter::with_version`]).
     fn write_r12<W: Write>(&self, writer: W) -> Result<()> {
+        let encoding =
+            crate::io::dxf::code_page::encoding_from_code_page(&self.document.header.code_page);
         if self.binary {
-            // R12 binary DXF uses one-byte group codes, which the binary writer does not emit
-            return Err(crate::error::DxfError::UnsupportedVersion(
-                "binary DXF R12 (AC1009); write R12 as ASCII DXF".into(),
-            ));
+            let mut stream_writer = DxfBinaryWriter::new(writer)?;
+            stream_writer.set_short_codes();
+            if let Some(encoding) = encoding {
+                stream_writer.set_encoding(encoding);
+            }
+            r12::write_r12(&mut stream_writer, self.document)?;
+            return stream_writer.flush();
         }
         let mut stream_writer = DxfTextWriter::new(writer);
         if let Some(places) = self.precision {
             stream_writer.set_precision(places);
         }
-        if let Some(encoding) =
-            crate::io::dxf::code_page::encoding_from_code_page(&self.document.header.code_page)
-        {
+        if let Some(encoding) = encoding {
             stream_writer.set_encoding(encoding);
         } else {
             stream_writer.set_legacy_utf8();
@@ -508,8 +511,6 @@ impl<'a> DxfWriter<'a> {
 }
 
 fn count_extra_handles(document: &CadDocument, version: crate::types::DxfVersion) -> u64 {
-    use crate::objects::ObjectType;
-
     let mut count = 0u64;
 
     for entity in document.entities() {
@@ -538,8 +539,9 @@ fn count_extra_handles(document: &CadDocument, version: crate::types::DxfVersion
                         count += 1;
                     }
                 }
-                // SEQEND always written
-                count += 1;
+                if polyline.seqend_handle.is_none_or(|h| h.is_null()) {
+                    count += 1;
+                }
             }
             EntityType::PolyfaceMesh(mesh) => {
                 for vertex in &mesh.vertices {

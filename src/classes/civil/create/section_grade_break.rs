@@ -2,24 +2,39 @@
 //!
 //! The record is the one
 //! [`section_grade_breaks.rs`](super::super::section_grade_breaks) reads
-//! (there for the grammar and the corpus's form): the label grammar's
-//! class header with the group's 16 residual bytes, an empty label list
-//! (the application generates the grade-break labels from the section —
-//! a record stores none), the settings with the label set's reference
-//! key, the class's own run, closed by `B, BS 0x04BE`. The section, the
-//! label style and the section view are the entity's references:
+//! (there for the grammar and the two recorded forms): the label grammar's
+//! class header, the group's stored labels, the settings with the label
+//! set's reference key, the class's own run, closed by `B, BS 0x04BE`.
+//! Two stored forms are recorded, and the writer writes both:
+//!
+//! * the corpus's **label-less** form — the corpus's five drawings (53
+//!   groups per drawing) store no stored labels (the application
+//!   generates the grade-break labels from the section when it lays the
+//!   view);
+//! * the app-saved stages' **stored-label** form — five labels of the
+//!   one keyed form (the node head `(0, 1, 0x3002)`, the long key
+//!   `0x0102C10E` and the byte key `0x1A02C10F`, the byte key's value
+//!   stored first), as the appcheck3 P1/P2 stages carry and the
+//!   labelcap1 capture's `LB34c3` create pair proves written: the
+//!   application's added group `0x26B6` there stores the five labels of
+//!   the model's pre-existing group `0x268C`, and each stored label
+//!   adds its own (section hard, view soft) pair to the reference
+//!   stream — fifteen slots over the label-less five.
+//!
+//! The section, the label style and the section view are the entity's
+//! references:
 //!
 //! ```text
 //! references: soft 0, soft 0, the section (soft), the label style
-//!   (hard), the section view (soft)
+//!   (hard), the section view (soft), then per stored label the
+//!   section (hard) and the view (soft)
 //! texts: the class text, four empty texts
 //! ```
-//!
-//! Groups the reader refuses are not writable: the typed fields cannot
-//! hold stored labels or a settings key block beyond the one reference
-//! key, and the writer leaves such a group as a gap.
 
 use super::support::*;
+use super::super::section_grade_breaks::{LABEL_BYTE_KEY, LABEL_LONG_KEY};
+use crate::classes::civil::labels::{LabelGroupLabel, LabelGroupRecord, LabelGroupSettings, LabelNode};
+use crate::classes::civil::KeyValue;
 use crate::classes::civil::SectionGradeBreakGroup;
 use crate::entities::EntityCommon;
 use crate::error::DxfError;
@@ -93,7 +108,7 @@ pub fn add_section_grade_break_label_group(
         layer_handle: Some(layer_handle),
         ..EntityCommon::default()
     };
-    let refs = vec![
+    let mut refs = vec![
         soft_pointer(0),
         soft_pointer(0),
         soft_pointer(section.value()),
@@ -104,6 +119,14 @@ pub fn add_section_grade_break_label_group(
         // hard slot was never capture-proven).
         soft_pointer(view.value()),
     ];
+    // Each stored label carries its own (section hard, view soft) pair:
+    // the labelcap1 LB34c3 create's added group 0x26B6 (five stored
+    // labels, five pairs over the head's five slots; the corpus's
+    // label-less groups stop at the view).
+    for _ in &group.labels {
+        refs.push(hard_pointer(section.value()));
+        refs.push(soft_pointer(view.value()));
+    }
     let strings = vec![
         "AeccImpSectionGradeBreakLabeling".to_string(),
         String::new(),
@@ -111,63 +134,55 @@ pub fn add_section_grade_break_label_group(
         String::new(),
         String::new(),
     ];
+    // The record, through the shared lossless writer — the label-less
+    // form stores no labels (`BL 0`), the stored-label form the keyed
+    // nodes the app-saved stages prove: each label's node is the head
+    // `(0, 1, 0x3002)` with the long key and the byte key in the ids
+    // and the byte key's value stored first (the LB34c3 create's added
+    // group `0x26B6` decodes so, field for field with the model's
+    // pre-existing `0x268C`).
+    let record = LabelGroupRecord {
+        tag: 0b01_0010,
+        tag_bits: None,
+        guid: group.guid,
+        word: 0x00FF_FFFF,
+        bits: 0b010,
+        form_byte: None,
+        class_word: 0x1002_5F04,
+        labels: group
+            .labels
+            .iter()
+            .map(|l| LabelGroupLabel {
+                node: LabelNode {
+                    keys: vec![
+                        (LABEL_BYTE_KEY, KeyValue::Byte(l.unknown_byte)),
+                        (LABEL_LONG_KEY, KeyValue::Long(l.unknown_long)),
+                    ],
+                    head: (0, 1, 0x3002),
+                    ids: vec![LABEL_LONG_KEY, LABEL_BYTE_KEY],
+                    nested: Vec::new(),
+                },
+                overrides: Vec::new(),
+            })
+            .collect(),
+        settings: LabelGroupSettings {
+            keys: vec![(group.style_key, KeyValue::None)],
+            words: group.words,
+            doubles: group.doubles,
+            stagger: group.stagger,
+        },
+        residual: group.run.clone(),
+        residual_bits: group.run_bits,
+        close: false,
+    };
     put_entity(
         doc,
         "AECC_SECTION_GRADEBREAK_LABEL_GROUP",
         common,
-        |w| {
-            header(w, &group.guid);
-            // No stored labels: the application generates the
-            // grade-break labels from the section.
-            w.write_bit_long(0);
-            // The settings: the one reference key, the two words, the
-            // anchor value and weeding, the stagger, the stagger line
-            // heights.
-            w.write_bit_long(1);
-            w.write_bit_long(group.style_key as i32);
-            w.write_bit_long(group.words.0 as i32);
-            w.write_bit_long(group.words.1 as i32);
-            w.write_bit_double(group.doubles[0]);
-            w.write_bit_double(group.doubles[1]);
-            w.write_bit_long(group.stagger as i32);
-            w.write_bit_double(group.doubles[2]);
-            w.write_bit_double(group.doubles[3]);
-            // The class's own run, byte-aligned from its start; the
-            // last byte contributes only its top `run_bits % 8` bits.
-            for (i, byte) in group.run.iter().enumerate() {
-                let n = 8.min(group.run_bits - i * 8);
-                if n == 8 {
-                    w.write_byte(*byte);
-                } else {
-                    bits(w, &format!("{:0width$b}", byte >> (8 - n), width = n));
-                }
-            }
-            // The close.
-            w.write_bit(false);
-            w.write_bit_short(0x04BE);
-        },
+        |w| crate::classes::civil::labels::write_record(w, &record),
         Body { refs, strings },
     )?;
     Ok(handle)
-}
-
-/// The class header every label record opens with (the samples' bit run:
-/// `BL 80, 0, 80, 80, 0, 0x10025F04`, the 6-bit class tag `0b010010`,
-/// the group's 16 residual bytes, `BL 80, 80, 0x04BE0000, 0xFFFFFF`,
-/// 3 bits).
-fn header(
-    w: &mut crate::io::dwg::dwg_stream_writers::merged_writer::DwgMergedWriter,
-    guid: &[u8; 16],
-) {
-    for v in [80u32, 0, 80, 80, 0, 0x1002_5F04] {
-        w.write_bit_long(v as i32);
-    }
-    bits(w, "010010");
-    w.write_bytes(guid);
-    for v in [80u32, 80, 0x04BE_0000, 0x00FF_FFFF] {
-        w.write_bit_long(v as i32);
-    }
-    bits(w, "010");
 }
 
 /// The dxf name of the entity at `handle`, when it is an Arch entity.
@@ -186,7 +201,7 @@ mod tests {
     use super::*;
     use crate::classes::civil::{
         add_alignment, add_sample_line, add_sample_line_group, add_section_view, add_sections,
-        add_tin_surface, ensure_civil,
+        add_tin_surface,
     };
     use crate::classes::civil::bits::Bits;
     use crate::io::dwg::{DwgReader, DwgWriter};
@@ -200,6 +215,7 @@ mod tests {
             words: (69, 1),
             doubles: [0.0, 5.0, 1.0 / 12.0, 1.0 / 6.0],
             stagger: 0,
+            labels: Vec::new(),
             guid: [0; 16],
             run: vec![0xF4, 0xA8, 0x2A, 0x00, 0x00, 0x05, 0xF0, 0x20],
             run_bits: 61,
@@ -266,6 +282,59 @@ mod tests {
         assert_eq!(g, group);
         // And the record re-encodes bit for bit (the update writers'
         // qualification holds for the create form too).
+        let data = entity(&back, h).raw_dwg_data.clone().unwrap_or_default();
+        let (record, start, end) = entity(&back, h).label_group_record_at().expect("the record decodes");
+        let out = record.encoded();
+        assert!((0..end - start).all(|i| (out[i / 8] >> (7 - i % 8)) & 1 == (data[(start + i) / 8] >> (7 - (start + i) % 8)) & 1));
+    }
+
+    /// The app-saved stages' stored-label form (the labelcap1 LB34c3
+    /// create's group `0x268C`/`0x26B6` fields): five stored labels over
+    /// the stage doubles — the weeding 100.0 where the corpus's
+    /// label-less groups carry 5.0 — and the stages' class run.
+    fn stored_group() -> SectionGradeBreakGroup {
+        SectionGradeBreakGroup {
+            style_key: 0x0F00_B451,
+            words: (69, 1),
+            doubles: [0.0, 100.0, 1.0 / 12.0, 1.0 / 6.0],
+            stagger: 0,
+            labels: vec![5, 9, 10, 5, 0]
+                .into_iter()
+                .map(|long| crate::classes::civil::SectionGradeBreakLabel { unknown_long: long, unknown_byte: 0 })
+                .collect(),
+            guid: [0; 16],
+            run: vec![0xF4, 0xA8, 0x2A, 0x00, 0x00, 0x05, 0xF0, 0x20],
+            run_bits: 61,
+        }
+    }
+
+    #[test]
+    fn the_stored_label_form_round_trips_by_its_fields() {
+        let (mut doc, section, view) = with_view("STORED");
+        let group = stored_group();
+        let style = Handle::new(0x1999);
+        let h = add_section_grade_break_label_group(&mut doc, view, section, style, None, &group).unwrap();
+        // The references: the head's five slots, then per stored label
+        // its own (section hard, view soft) pair — five labels, five
+        // pairs, fifteen slots (the LB34c3 create's added group).
+        let refs: Vec<(u64, u8)> = entity(&doc, h).typed_handles().iter().map(|r| (r.0, r.1)).collect();
+        let mut want = vec![
+            (0, 4),
+            (0, 4),
+            (section.value(), 4),
+            (style.value(), 5),
+            (view.value(), 4),
+        ];
+        for _ in &group.labels {
+            want.push((section.value(), 5));
+            want.push((view.value(), 4));
+        }
+        assert_eq!(refs, want);
+        // It survives a file round trip and reads back by its fields.
+        let back = roundtrip(&doc, "stored");
+        let g = entity(&back, h).section_grade_break_group().expect("the written group reads back");
+        assert_eq!(g, group);
+        // And the record re-encodes bit for bit.
         let data = entity(&back, h).raw_dwg_data.clone().unwrap_or_default();
         let (record, start, end) = entity(&back, h).label_group_record_at().expect("the record decodes");
         let out = record.encoded();

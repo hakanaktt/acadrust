@@ -37,7 +37,7 @@ use super::support::*;
 use crate::classes::civil::labels::{LabelGroupLabel, LabelGroupRecord, LabelGroupSettings, LabelNode};
 use crate::classes::civil::{
     KeyValue, SectionCorridorPointGroup, SectionCorridorPointLabel, SectionLabelSettings, SectionMinorOffsetLabelGroup,
-    SectionOffsetLabelGroup, SectionSegmentLabelGroup,
+    SectionOffsetLabelGroup, SectionOffsetPosition, SectionSegmentLabelGroup,
 };
 use crate::entities::EntityCommon;
 use crate::error::DxfError;
@@ -92,7 +92,9 @@ const POINT_REF_KEY: u32 = 0x0F04_D215;
 /// reader's own form, and a class run that is not in the reader's own
 /// byte form (a length other than `run_bits.div_ceil(8)` bytes, or
 /// padding bits in the last byte — a run the reader would read back as
-/// different bytes).
+/// different bytes). A label whose position rides the elevation's or
+/// grade's slot (see [`SectionOffsetPosition`]) writes the slot key
+/// with its byte — the application's own saved stages' form.
 pub fn add_section_offset_label_group(
     doc: &mut CadDocument,
     view: Handle,
@@ -107,13 +109,23 @@ pub fn add_section_offset_label_group(
         if label.ids != [OFFSET_KEY, ELEVATION_ID_KEY, GRADE_ID_KEY, BYTE_KEY] {
             return Err(invalid("an offset label's id list is not the reader's own form"));
         }
-        if !label.offset.is_finite() || !label.unknown_double.is_finite() {
+        let position_key = match label.position {
+            SectionOffsetPosition::Offset(d) => {
+                if !d.is_finite() {
+                    return Err(invalid("an offset label's double is not finite"));
+                }
+                (OFFSET_KEY, KeyValue::Double(d))
+            }
+            SectionOffsetPosition::Elevation(b) => (ELEVATION_ID_KEY, KeyValue::Byte(b)),
+            SectionOffsetPosition::Grade(b) => (GRADE_ID_KEY, KeyValue::Byte(b)),
+        };
+        if !label.unknown_double.is_finite() {
             return Err(invalid("an offset label's double is not finite"));
         }
         labels.push(LabelGroupLabel {
             node: LabelNode {
                 keys: vec![
-                    (OFFSET_KEY, KeyValue::Double(label.offset)),
+                    position_key,
                     (BYTE_KEY, KeyValue::Byte(label.unknown_byte)),
                     (EXTRA_DOUBLE_KEY, KeyValue::Double(label.unknown_double)),
                 ],
@@ -439,7 +451,7 @@ fn record_of(
 /// The leading five references (soft 0, soft 0, the section soft, the
 /// style hard, the view soft) plus a (section hard, view soft) pair
 /// per stored label.
-fn per_label_pairs(section: Handle, style: Handle, view: Handle, labels: usize) -> Vec<super::support::Ref> {
+fn per_label_pairs(section: Handle, style: Handle, view: Handle, labels: usize) -> Vec<Ref> {
     let mut refs = vec![
         soft_pointer(0),
         soft_pointer(0),
@@ -461,7 +473,7 @@ fn write_group(
     dxf: &str,
     class_text: &str,
     layer: Option<&str>,
-    refs: Vec<super::support::Ref>,
+    refs: Vec<Ref>,
     record: LabelGroupRecord,
 ) -> Result<Handle, DxfError> {
     let layer = layer.unwrap_or("0");
@@ -512,7 +524,7 @@ mod tests {
     use super::*;
     use crate::classes::civil::{
         add_alignment, add_assembly, add_pkt_subassembly, add_sample_line, add_sample_line_group, add_section_view,
-        add_sections, add_tin_surface, ensure_civil,
+        add_sections, add_tin_surface,
     };
     use crate::classes::civil::bits::Bits;
     use crate::classes::civil::pkt::{PktSide, PktValue};
@@ -521,13 +533,13 @@ mod tests {
     use crate::types::{DxfVersion, Vector2, Vector3};
 
     /// The capture drawing under `SECTIONLABELS_CAP_DIR`, opened.
-    fn cap(name: &str) -> Option<crate::CadDocument> {
+    fn cap(name: &str) -> Option<CadDocument> {
         let dir = std::env::var_os("SECTIONLABELS_CAP_DIR").map(std::path::PathBuf::from)?;
-        Some(crate::io::dwg::DwgReader::from_file(dir.join(name)).unwrap().read().unwrap())
+        Some(DwgReader::from_file(dir.join(name)).unwrap().read().unwrap())
     }
 
     /// The arch entities of `doc` of one dxf name.
-    fn arch_of<'a>(doc: &'a crate::CadDocument, dxf: &str) -> Vec<&'a crate::classes::arch::ArchEntityData> {
+    fn arch_of<'a>(doc: &'a CadDocument, dxf: &str) -> Vec<&'a crate::classes::arch::ArchEntityData> {
         doc.entities()
             .filter_map(|e| match e {
                 crate::entities::EntityType::Extended(x) => match &x.data {

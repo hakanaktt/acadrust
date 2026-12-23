@@ -8,7 +8,6 @@
 //! Ported from the reference `DwgObjectWriter.Entities.cs`.
 
 use crate::entities::multileader::LeaderLineBreakInfo;
-use crate::entities::raster_image::{ClipBoundary, ClipType};
 use crate::entities::*;
 use crate::io::dwg::dwg_reference_type::DwgReferenceType;
 use crate::types::{Color, Handle, LineWeight, Vector2, Vector3};
@@ -37,7 +36,7 @@ pub(super) struct ArchitectureRecordBody {
 }
 
 impl<'a> DwgObjectWriter<'a> {
-    pub(crate) fn architecture_record_body(
+    pub(super) fn architecture_record_body(
         data: &crate::classes::arch::ArchEntityData,
         version: crate::types::DxfVersion,
     ) -> crate::error::Result<ArchitectureRecordBody> {
@@ -134,7 +133,7 @@ impl<'a> DwgObjectWriter<'a> {
     // â”€â”€ Entity dispatch â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
     /// Write a single entity record.
-    pub(super) fn write_entity(&mut self, entity: &EntityType) {
+    pub(crate) fn write_entity(&mut self, entity: &EntityType) {
         // Already emitted verbatim (ACADRUST_RAW_ALL bisection aid): skip, so a
         // compound entity does not re-allocate handles for its children.
         if self
@@ -953,7 +952,7 @@ impl<'a> DwgObjectWriter<'a> {
         // from AutoCAD already holds that block and keeps it as it is.
         let column_xdata = (self.version.r2007_plus()
             && !self.version.r2018_plus(self.dxf_version)
-            && !crate::entities::mtext::MTextColumnData::in_acad_xdata(&e.common.extended_data))
+            && !MTextColumnData::in_acad_xdata(&e.common.extended_data))
         .then(|| e.column_data.to_acad_xdata())
         .flatten();
         if let Some(columns) = column_xdata {
@@ -1003,7 +1002,8 @@ impl<'a> DwgObjectWriter<'a> {
         self.writer.write_bit_double(e.extents_width);
 
         // Text TV 1
-        self.writer.write_variable_text(&e.value);
+        let text = crate::io::dwg::dwg_reader::stored_mtext(self.document, e);
+        self.writer.write_variable_text(text);
 
         // H 7 STYLE (hard pointer) — written BEFORE R2000+ block
         let style_handle = self
@@ -1266,10 +1266,10 @@ impl<'a> DwgObjectWriter<'a> {
         // Extrusion 3BD 210
         self.writer.write_3bit_double(e.normal);
         // Has ATTRIBs B 66
-        self.writer.write_bit(e.has_attributes());
+        self.writer.write_bit(e.has_attribute_sequence());
 
         // R2004+: owned object count when has_attribs
-        let (attrib_handles, seqend_handle) = if e.has_attributes() {
+        let (attrib_handles, seqend_handle) = if e.has_attribute_sequence() {
             // Preserve existing attribute handles and allocate only missing ones.
             let ahs: Vec<Handle> = e
                 .attributes
@@ -1320,7 +1320,7 @@ impl<'a> DwgObjectWriter<'a> {
         }
 
         // Attribute owned handles (if present)
-        if e.has_attributes() {
+        if e.has_attribute_sequence() {
             if self.version.r13_15_only() {
                 // R13-R2000: first attrib, last attrib
                 let first = attrib_handles.first().copied().unwrap_or(Handle::NULL);
@@ -1343,7 +1343,7 @@ impl<'a> DwgObjectWriter<'a> {
         self.register_object(e.common.handle);
 
         // Write child ATTRIB entities + SEQEND
-        if e.has_attributes() {
+        if e.has_attribute_sequence() {
             let saved_prev = self.prev_handle.take();
             let saved_next = self.next_handle.take();
 
@@ -1368,7 +1368,7 @@ impl<'a> DwgObjectWriter<'a> {
                 e.common.handle,
                 &e.common.layer,
                 &e.common.color,
-                &crate::types::LineWeight::ByLayer,
+                &LineWeight::ByLayer,
                 &crate::types::Transparency::default(),
                 false,
                 1.0,
@@ -1439,7 +1439,13 @@ impl<'a> DwgObjectWriter<'a> {
             att.rotation,
             att.height,
             att.width_factor,
-            &att.value,
+            &attribute_entity::single_line_text(
+                &att.value,
+                att.single_line_value.as_deref(),
+                att.embedded_mtext.as_deref(),
+                self.version.r2018_plus(self.dxf_version)
+                    && (att.embedded_mtext.is_some() || att.is_multiline),
+            ),
             att.text_generation_flags,
             att.horizontal_alignment as i16,
             att.vertical_alignment as i16,
@@ -1858,12 +1864,9 @@ impl<'a> DwgObjectWriter<'a> {
 
         // R13-R14 names this field arrowhead type.  R2000+ retains the same
         // stream slot as an undocumented bit-short.
+        // The hook line is in neither: a reader derives it from the geometry.
         let arrowhead_or_unknown = if self.version.r13_14_only() {
-            if e.hookline_enabled {
-                e.arrowhead_type | 8
-            } else {
-                e.arrowhead_type & !8
-            }
+            e.arrowhead_type
         } else {
             e.dwg_unknown_short1
         };
@@ -1900,14 +1903,61 @@ impl<'a> DwgObjectWriter<'a> {
 
     // â”€â”€ Tolerance â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
+    /// The text height and the gap an R13 or R14 record of `e` carries.
+    ///
+    /// Those versions keep the two sizes in the record and nowhere else. A
+    /// tolerance that stores none (0: a new one, one read from DXF or from
+    /// R2000 and later) gets what its dimension style gives, with the
+    /// `DSTYLE` overrides of the entity: DIMTXT and DIMGAP times DIMSCALE.
+    /// Without the style, or with a size that is not positive there, the
+    /// defaults of AutoCAD stand in: 0.18 and 0.09.
+    fn tolerance_record_sizes(&self, e: &Tolerance) -> (f64, f64) {
+        const DIMTXT: f64 = 0.18;
+        const DIMGAP: f64 = 0.09;
+        if e.text_height > 0.0 && e.dimension_gap > 0.0 {
+            return (e.text_height, e.dimension_gap);
+        }
+        let styles = &self.document.dim_styles;
+        let style = e
+            .dimension_style_handle
+            .and_then(|handle| styles.iter().find(|style| style.handle == handle))
+            .or_else(|| styles.get(&e.dimension_style_name))
+            .map(|style| {
+                style
+                    .with_overrides(&e.common.extended_data)
+                    .unwrap_or_else(|| style.clone())
+            });
+        let positive = |value: f64| value.is_finite() && value > 0.0;
+        // DIMSCALE 0 is "scale by the layout": no factor known here.
+        let scale = style
+            .as_ref()
+            .map_or(1.0, |style| style.dimscale)
+            .abs();
+        let scale = if positive(scale) { scale } else { 1.0 };
+        // DIMGAP below zero draws a box round dimension text; its size is
+        // the gap either way.
+        let sized = |own: f64, of_style: Option<f64>, default: f64| {
+            if own > 0.0 {
+                own
+            } else {
+                of_style.map(f64::abs).filter(|value| positive(*value)).unwrap_or(default) * scale
+            }
+        };
+        (
+            sized(e.text_height, style.as_ref().map(|style| style.dimtxt), DIMTXT),
+            sized(e.dimension_gap, style.as_ref().map(|style| style.dimgap), DIMGAP),
+        )
+    }
+
     fn write_tolerance(&mut self, e: &Tolerance) {
         self.entity_preamble(common::OBJ_TOLERANCE, &e.common);
 
         // R13-R14 Only:
         if self.version.r13_14_only() {
+            let (height, gap) = self.tolerance_record_sizes(e);
             self.writer.write_bit_short(e.dwg_unknown_short);
-            self.writer.write_bit_double(e.text_height); // Height BD
-            self.writer.write_bit_double(e.dimension_gap); // Dimgap BD
+            self.writer.write_bit_double(height); // Height BD
+            self.writer.write_bit_double(gap); // Dimgap BD
         }
 
         // Common:
@@ -2215,7 +2265,7 @@ impl<'a> DwgObjectWriter<'a> {
                     }
                     BoundaryEdge::Spline(se) => {
                         self.writer.write_byte(4);
-                        self.writer.write_bit_long(se.degree as i32);
+                        self.writer.write_bit_long(se.degree);
                         self.writer.write_bit(se.rational);
                         self.writer.write_bit(se.periodic);
 
@@ -2291,6 +2341,15 @@ impl<'a> DwgObjectWriter<'a> {
 
     // â”€â”€ Viewport entity â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
+    /// The VX (VPENT_HDR) record of a viewport, or NULL.
+    fn vx_record_of(&self, viewport: Handle) -> Handle {
+        self.document
+            .vx_table
+            .iter()
+            .find(|record| record.viewport == viewport)
+            .map_or(Handle::NULL, |record| record.handle)
+    }
+
     fn write_viewport_entity(&mut self, e: &Viewport) {
         if self.version.r13_14_only() {
             let mut common = e.common.clone();
@@ -2307,13 +2366,7 @@ impl<'a> DwgObjectWriter<'a> {
             self.writer.write_3bit_double(e.center);
             self.writer.write_bit_double(e.width);
             self.writer.write_bit_double(e.height);
-            let header = self
-                .document
-                .vx_table
-                .iter()
-                .find(|record| record.viewport == e.common.handle)
-                .map(|record| record.handle)
-                .unwrap_or(Handle::NULL);
+            let header = self.vx_record_of(e.common.handle);
             self.writer
                 .write_handle(DwgReferenceType::HardPointer, header.value());
             self.register_object(e.common.handle);
@@ -2419,9 +2472,12 @@ impl<'a> DwgObjectWriter<'a> {
             e.clip_boundary_handle.value(),
         );
 
-        // R2000 (AC1015) only: VIEWPORT ENT HEADER
+        // R2000 (AC1015) only: VIEWPORT ENT HEADER, the VX record of this
+        // viewport; ACAD stops with "VPORT 31" when the record has no way back
         if self.version == crate::io::dwg::dwg_version::DwgVersion::AC15 {
-            self.writer.write_handle(DwgReferenceType::HardPointer, 0);
+            let header = self.vx_record_of(e.common.handle);
+            self.writer
+                .write_handle(DwgReferenceType::HardPointer, header.value());
         }
 
         // Named UCS and Base UCS handles (written for all versions)
@@ -2719,7 +2775,7 @@ impl<'a> DwgObjectWriter<'a> {
             e.common.handle,
             &e.common.layer,
             &e.common.color,
-            &crate::types::LineWeight::ByLayer,
+            &LineWeight::ByLayer,
             &crate::types::Transparency::default(),
             false,
             1.0,
@@ -2755,7 +2811,7 @@ impl<'a> DwgObjectWriter<'a> {
             parent.handle,
             &parent.layer,
             &parent.color,
-            &crate::types::LineWeight::ByLayer,
+            &LineWeight::ByLayer,
             &crate::types::Transparency::default(),
             false,
             1.0,
@@ -2778,7 +2834,7 @@ impl<'a> DwgObjectWriter<'a> {
         );
 
         // Flags EC 70 NOT bit-pair-coded
-        self.writer.write_byte(v.flags.bits() as u8);
+        self.writer.write_byte(v.flags.bits());
 
         // Point 3BD 10; real files may carry per-vertex Z.
         self.writer.write_bit_double(v.location.x);
@@ -2832,7 +2888,9 @@ impl<'a> DwgObjectWriter<'a> {
                 }
             })
             .collect();
-        let seqend_handle = self.alloc_handle();
+        let seqend_handle = e.seqend_handle
+            .filter(|h| !h.is_null())
+            .unwrap_or_else(|| self.alloc_handle());
 
         if self.version.r2004_plus() {
             self.writer.write_bit_long(e.vertices.len() as i32);
@@ -2878,7 +2936,7 @@ impl<'a> DwgObjectWriter<'a> {
             e.common.handle,
             &e.common.layer,
             &e.common.color,
-            &crate::types::LineWeight::ByLayer,
+            &LineWeight::ByLayer,
             &crate::types::Transparency::default(),
             false,
             1.0,
@@ -2920,7 +2978,7 @@ impl<'a> DwgObjectWriter<'a> {
             parent.handle,
             layer,
             &parent.color,
-            &crate::types::LineWeight::ByLayer,
+            &LineWeight::ByLayer,
             &crate::types::Transparency::default(),
             false,
             1.0,
@@ -3074,7 +3132,7 @@ impl<'a> DwgObjectWriter<'a> {
             e.common.handle,
             &e.common.layer,
             &e.common.color,
-            &crate::types::LineWeight::ByLayer,
+            &LineWeight::ByLayer,
             &crate::types::Transparency::default(),
             false,
             1.0,
@@ -3107,7 +3165,7 @@ impl<'a> DwgObjectWriter<'a> {
     fn write_polygon_mesh(&mut self, e: &PolygonMeshEntity) {
         self.entity_preamble(common::OBJ_POLYLINE_MESH, &e.common);
 
-        self.writer.write_bit_short(e.flags.bits() as i16);
+        self.writer.write_bit_short(e.flags.bits());
         self.writer.write_bit_short(e.smooth_type as i16);
         self.writer.write_bit_short(e.m_vertex_count);
         self.writer.write_bit_short(e.n_vertex_count);
@@ -3184,7 +3242,7 @@ impl<'a> DwgObjectWriter<'a> {
             e.common.handle,
             &e.common.layer,
             &e.common.color,
-            &crate::types::LineWeight::ByLayer,
+            &LineWeight::ByLayer,
             &crate::types::Transparency::default(),
             false,
             1.0,
@@ -3596,7 +3654,7 @@ impl<'a> DwgObjectWriter<'a> {
             || content.format_value_unit_type != 0
             || content.alignment != 0
             || content.text_style_handle.is_some()
-            || content.color != crate::types::Color::ByBlock
+            || content.color != Color::ByBlock
             || content.rotation != 0.0
             || content.scale != 1.0
             || content.text_height != 0.18
@@ -3674,7 +3732,7 @@ impl<'a> DwgObjectWriter<'a> {
     }
 
     /// R2010+ AcDbLinkedTableData body.
-    pub(super) fn write_table_content(&mut self, e: &table::Table) {
+    pub(super) fn write_table_content(&mut self, e: &Table) {
         self.writer.write_variable_text(&e.name);
         self.writer.write_variable_text(&e.description);
         self.writer.write_bit_long(e.columns.len() as i32);
@@ -3999,7 +4057,7 @@ impl<'a> DwgObjectWriter<'a> {
         }
     }
 
-    fn write_table(&mut self, e: &table::Table) {
+    fn write_table(&mut self, e: &Table) {
         let type_code = self.class_type_code("ACAD_TABLE", common::OBJ_TABLE);
         self.entity_preamble(type_code, &e.common);
 
@@ -4164,7 +4222,7 @@ impl<'a> DwgObjectWriter<'a> {
         self.writer.write_3bit_double(e.u_vector);
         self.writer.write_3bit_double(e.v_vector);
         self.writer.write_2raw_double(e.size);
-        self.writer.write_bit_short(e.flags.bits() as i16);
+        self.writer.write_bit_short(e.flags.bits());
         self.writer.write_bit(e.clipping_enabled);
         self.writer.write_byte(e.brightness);
         self.writer.write_byte(e.contrast);
@@ -4228,7 +4286,7 @@ impl<'a> DwgObjectWriter<'a> {
         self.writer.write_3bit_double(e.u_vector);
         self.writer.write_3bit_double(e.v_vector);
         self.writer.write_2raw_double(e.size);
-        self.writer.write_bit_short(e.flags.bits() as i16);
+        self.writer.write_bit_short(e.flags.bits());
         self.writer.write_bit(e.clipping_enabled);
         self.writer.write_byte(e.brightness);
         self.writer.write_byte(e.contrast);
@@ -4236,13 +4294,13 @@ impl<'a> DwgObjectWriter<'a> {
 
         if self.version.r2010_plus() {
             self.writer
-                .write_bit(e.clip_mode == crate::entities::WipeoutClipMode::Inside);
+                .write_bit(e.clip_mode == WipeoutClipMode::Inside);
         }
 
         // Clip boundary
         self.writer.write_bit_short(e.clip_type as i16);
         match e.clip_type {
-            crate::entities::WipeoutClipType::Rectangular => {
+            WipeoutClipType::Rectangular => {
                 let defaults = [Vector2::new(-0.5, -0.5), Vector2::new(0.5, 0.5)];
                 for index in 0..2 {
                     self.writer.write_2raw_double(
@@ -4253,7 +4311,7 @@ impl<'a> DwgObjectWriter<'a> {
                     );
                 }
             }
-            crate::entities::WipeoutClipType::Polygonal => {
+            WipeoutClipType::Polygonal => {
                 self.writer
                     .write_bit_long(e.clip_boundary_vertices.len() as i32);
                 for v in &e.clip_boundary_vertices {
@@ -4330,7 +4388,9 @@ impl<'a> DwgObjectWriter<'a> {
         self.writer.write_bit_long(e.shadow_type);
         self.writer.write_bit_short(e.shadow_map_size);
         self.writer.write_byte(e.shadow_map_softness);
-        if e.photometric_mode {
+        // Same rule as the reader: the tail follows the drawing's
+        // LIGHTINGUNITS on R2007+, not the flag carried by the entity.
+        if self.version.r2007_plus() && photometric_lighting_units(self.document) {
             self.writer.write_bit(e.photometric_data.is_some());
             if let Some(data) = &e.photometric_data {
                 self.writer.write_bit(data.has_web_file);
@@ -4930,7 +4990,13 @@ impl<'a> DwgObjectWriter<'a> {
             e.rotation,
             e.height,
             e.width_factor,
-            &e.default_value,
+            &attribute_entity::single_line_text(
+                &e.default_value,
+                e.single_line_value.as_deref(),
+                e.embedded_mtext.as_deref(),
+                self.version.r2018_plus(self.dxf_version)
+                    && (e.embedded_mtext.is_some() || e.is_multiline),
+            ),
             e.text_generation_flags,
             e.horizontal_alignment as i16,
             e.vertical_alignment as i16,
@@ -5012,7 +5078,13 @@ impl<'a> DwgObjectWriter<'a> {
             e.rotation,
             e.height,
             e.width_factor,
-            &e.value,
+            &attribute_entity::single_line_text(
+                &e.value,
+                e.single_line_value.as_deref(),
+                e.embedded_mtext.as_deref(),
+                self.version.r2018_plus(self.dxf_version)
+                    && (e.embedded_mtext.is_some() || e.is_multiline),
+            ),
             e.text_generation_flags,
             e.horizontal_alignment as i16,
             e.vertical_alignment as i16,
@@ -5318,17 +5390,17 @@ impl<'a> DwgObjectWriter<'a> {
     }
 
     fn write_surface_matrix(&mut self, value: &[f64; 16]) {
-        for item in crate::entities::surface::transpose_matrix(*value) {
+        for item in surface::transpose_matrix(*value) {
             self.writer.write_bit_double(item);
         }
     }
 
     pub(super) fn write_surface_embedded_entity(
         &mut self,
-        entity: &crate::entities::EmbeddedEntity,
+        entity: &EmbeddedEntity,
         byte_aligned: bool,
     ) {
-        if let crate::entities::EmbeddedEntity::Body {
+        if let EmbeddedEntity::Body {
             type_code,
             acis_data,
         } = entity
@@ -5591,7 +5663,7 @@ impl<'a> DwgObjectWriter<'a> {
     /// Write the R2013+ modeler-geometry revision block (`COMMON_3DSOLID`).
     ///
     /// Layout: `B has_guid | BL major | BS minor1 | BS minor2 | RC×8 bytes | BL end_marker`.
-    fn write_acis_revision(&mut self, rev: &crate::entities::solid3d::AcisRevision) {
+    fn write_acis_revision(&mut self, rev: &solid3d::AcisRevision) {
         self.writer.write_bit(rev.has_guid);
         self.writer.write_bit_long(rev.major as i32);
         self.writer.write_bit_short(rev.minor1);
@@ -5671,10 +5743,10 @@ impl<'a> DwgObjectWriter<'a> {
         self.queue_sab_entry(acis, entity.common().handle);
     }
 
-    fn sab_from_sat(&self, sat: &crate::entities::acis::SatDocument) -> Vec<u8> {
+    fn sab_from_sat(&self, sat: &acis::SatDocument) -> Vec<u8> {
         let julian = self.document.header.update_date_julian;
         if !sat.header.date.is_empty() || julian <= 0.0 {
-            return crate::entities::acis::SabWriter::write(sat);
+            return acis::SabWriter::write(sat);
         }
         // Drawing dates count the fraction from midnight, not noon.
         let (year, month, day, hour, minute, second) = crate::fields::julian_parts(julian - 0.5);
@@ -5688,7 +5760,7 @@ impl<'a> DwgObjectWriter<'a> {
             "{weekday} {} {day:>2} {hour:02}:{minute:02}:{second:02} {year}",
             MONTHS[(month as usize).clamp(1, 12) - 1]
         );
-        crate::entities::acis::SabWriter::write(&dated)
+        acis::SabWriter::write(&dated)
     }
 
     /// Queue SAB data for writing into the AcDsPrototype_1b section.
@@ -5702,7 +5774,7 @@ impl<'a> DwgObjectWriter<'a> {
                 .push((entity_handle, acis.sab_for_save().into_owned()));
         } else if !acis.sat_data.is_empty() {
             // Convert SAT text → SAB binary via SatDocument
-            if let Ok(mut sat_doc) = crate::entities::acis::SatDocument::parse(&acis.sat_data) {
+            if let Ok(mut sat_doc) = acis::SatDocument::parse(&acis.sat_data) {
                 sat_doc.strip_for_sab();
                 let sab = self.sab_from_sat(&sat_doc);
                 self.sab_entries.push((entity_handle, sab));
@@ -5741,7 +5813,7 @@ impl<'a> DwgObjectWriter<'a> {
         if acis.has_data() {
             return self.write_acis_data(point, acis, wires, silhouettes);
         }
-        let empty_document = crate::entities::acis::SatDocument::new().to_sat_string();
+        let empty_document = acis::SatDocument::new().to_sat_string();
         let acis = AcisData {
             sat_data: AcisData::strip_sat_terminator(&empty_document),
             is_binary: false,
@@ -5758,7 +5830,7 @@ impl<'a> DwgObjectWriter<'a> {
         let converted;
         let acis = if acis.is_binary && !acis.sab_data.is_empty() {
             acis
-        } else if let Ok(sat) = crate::entities::acis::SatDocument::parse(&acis.sat_data) {
+        } else if let Ok(sat) = acis::SatDocument::parse(&acis.sat_data) {
             let mut binary = acis.clone();
             binary.is_binary = true;
             binary.sab_data = self.sab_from_sat(&sat);
@@ -5783,7 +5855,7 @@ impl<'a> DwgObjectWriter<'a> {
         inline: bool,
     ) -> bool {
         if self.version.r2004_plus() && !acis.is_binary && !acis.sat_data.is_empty() {
-            if let Ok(sat) = crate::entities::acis::SatDocument::parse(&acis.sat_data) {
+            if let Ok(sat) = acis::SatDocument::parse(&acis.sat_data) {
                 let mut binary = acis.clone();
                 binary.is_binary = true;
                 binary.sab_data = self.sab_from_sat(&sat);
@@ -5827,7 +5899,7 @@ impl<'a> DwgObjectWriter<'a> {
                     acis.sat_data.clone()
                 } else if !acis.sab_data.is_empty() {
                     // Convert SAB binary → SAT text via SabReader + SatDocument
-                    match crate::entities::acis::SabReader::read(&acis.sab_data) {
+                    match acis::SabReader::read(&acis.sab_data) {
                         Ok(sat_doc) => sat_doc.to_sat_string(),
                         Err(_) => String::new(),
                     }
@@ -5840,13 +5912,13 @@ impl<'a> DwgObjectWriter<'a> {
                 // terminated by BL(0).  Per LibreDWG dwg.spec.
                 let legacy_sat;
                 let sat_text = if self.version.r13_15_only() {
-                    legacy_sat = crate::entities::acis::SatDocument::parse(&sat_text)
+                    legacy_sat = acis::SatDocument::parse(&sat_text)
                         .ok()
                         // Only the classic SAT 700 schema is normalized here.
                         // Newer ASM schemas require a modeler-level conversion.
-                        .filter(|doc| doc.header.version == crate::entities::acis::SatVersion::V7_0)
+                        .filter(|doc| doc.header.version == acis::SatVersion::V7_0)
                         .map(|mut doc| {
-                            doc.header.version = crate::entities::acis::SatVersion::V4_0;
+                            doc.header.version = acis::SatVersion::V4_0;
                             doc.to_sat_string()
                         });
                     legacy_sat.as_deref().unwrap_or(&sat_text)
@@ -5974,9 +6046,9 @@ impl<'a> DwgObjectWriter<'a> {
         self.writer.write_byte(wire.wire_type as u8);
         self.writer.write_bit_long(wire.selection_marker);
         let color_val: i16 = match wire.color {
-            crate::types::Color::ByLayer => 256,
-            crate::types::Color::ByBlock => 0,
-            crate::types::Color::Index(idx) => idx as i16,
+            Color::ByLayer => 256,
+            Color::ByBlock => 0,
+            Color::Index(idx) => idx as i16,
             _ => 256,
         };
         self.writer.write_bit_short(color_val);
@@ -6002,10 +6074,37 @@ impl<'a> DwgObjectWriter<'a> {
 
 #[cfg(test)]
 mod tests {
+    /// An R2000 VIEWPORT names its VX (VPENT_HDR) record; with a null handle
+    /// there ACAD stops with "INTERNAL ERROR: VPORT 31".
+    #[test]
+    fn r2000_viewport_names_its_vx_record() {
+        use crate::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader;
+        let mut doc = CadDocument::with_version(DxfVersion::AC1015);
+        let mut viewport = Viewport::new();
+        viewport.common.handle = Handle::new(0x7000);
+        let mut record = crate::tables::VxTableRecord::new("1");
+        record.handle = Handle::new(0x7001);
+        record.viewport = viewport.common.handle;
+        doc.vx_table.add_allow_duplicate(record);
+
+        let mut writer = DwgObjectWriter::new(&doc).unwrap();
+        writer.write_viewport_entity(&viewport);
+        let offset = writer.handle_map[0].1 as usize;
+        let reader = DwgObjectReader::new(
+            writer.output.clone(),
+            DxfVersion::AC1015,
+            Default::default(),
+        )
+        .unwrap();
+        let (type_code, mut record) = reader.read_record_at(offset).unwrap();
+        reader.read_common_entity_data(&mut record, type_code);
+        let _clip_boundary = record.read_handle();
+        assert_eq!(record.read_handle(), 0x7001);
+    }
+
     use super::*;
     use crate::document::CadDocument;
-    use crate::entities::{EntityCommon, Line, Point};
-    use crate::types::{DxfVersion, Handle, Vector3};
+    use crate::types::DxfVersion;
 
     fn make_doc_with_entity(entity: EntityType) -> CadDocument {
         let mut doc = CadDocument::new();
@@ -6178,10 +6277,8 @@ mod tests {
     // These write one cell and hold the main stream to the bits that reading
     // expects, built field by field with a writer of the same version.
 
-    use crate::entities::table::{CellContent, CellStyle, TableCell};
     use crate::io::dwg::DwgVersion;
     use crate::io::dwg::dwg_stream_writers::bit_writer::DwgBitWriter;
-    use crate::types::Color;
 
     fn cell_main_stream(version: DxfVersion, cell: &TableCell) -> Vec<u8> {
         let doc = CadDocument::with_version(version);
@@ -6261,7 +6358,7 @@ mod tests {
         r.writer.write_bit_double(0.0); // rotation
         r.writer.write_bit(false); // no style
         r.writer.write_bit_long(0); // flag
-        r.write_table_cad_value(&crate::entities::table::CellValue::new());
+        r.write_table_cad_value(&CellValue::new());
         assert_eq!(
             cell_main_stream(DxfVersion::AC1021, &TableCell::new()),
             r.writer.main().to_bytes_snapshot()
@@ -6529,7 +6626,7 @@ mod polyline_vertex_linetype_tests {
     }
 
     /// Linetype flags of the polyline and of each vertex record written.
-    fn linetype_flags(w: &DwgObjectWriter, version: DxfVersion) -> (u8, Vec<u8>) {
+    fn linetype_flags(w: &DwgObjectWriter<'_>, version: DxfVersion) -> (u8, Vec<u8>) {
         let reader = DwgObjectReader::new(w.output.clone(), version, Default::default()).unwrap();
         let mut owner = None;
         let mut vertices = Vec::new();
@@ -6551,7 +6648,7 @@ mod polyline_vertex_linetype_tests {
         (owner.expect("polyline record"), vertices)
     }
 
-    fn assert_vertices_follow_owner(w: &DwgObjectWriter, version: DxfVersion, kind: &str) {
+    fn assert_vertices_follow_owner(w: &DwgObjectWriter<'_>, version: DxfVersion, kind: &str) {
         let (owner, vertices) = linetype_flags(w, version);
         assert_eq!(
             owner, 3,
@@ -6624,12 +6721,10 @@ mod proxy_entity_layout_tests {
     //! writes them so and reads the second BL as the class.
 
     use super::*;
-    use crate::entities::extended_entity::{ExtendedEntity, ExtendedEntityData, ProxyEntityData};
-    use crate::entities::EntityCommon;
     use crate::io::dwg::dwg_stream_readers::merged_reader::DwgMergedReader;
     use crate::io::dwg::dwg_stream_readers::object_reader::DwgObjectReader;
     use crate::objects::ProxyPayload;
-    use crate::types::{DxfVersion, Handle};
+    use crate::types::DxfVersion;
     use crate::CadDocument;
 
     const CLASS: i32 = 510;
@@ -6709,4 +6804,19 @@ mod proxy_entity_layout_tests {
         assert!(!record.read_bit(), "origin");
         assert_data(&mut record, version);
     }
+}
+
+/// True when the drawing's LIGHTINGUNITS dictionary variable is 2
+/// (photometric), which puts the IES tail on every LIGHT record.
+fn photometric_lighting_units(document: &crate::document::CadDocument) -> bool {
+    document.objects.values().any(|o| match o {
+        crate::objects::ObjectType::Dictionary(d) => d.entries.iter().any(|(k, h)| {
+            k.eq_ignore_ascii_case("LIGHTINGUNITS")
+                && matches!(
+                    document.objects.get(h),
+                    Some(crate::objects::ObjectType::DictionaryVariable(v)) if v.value.trim() == "2"
+                )
+        }),
+        _ => false,
+    })
 }

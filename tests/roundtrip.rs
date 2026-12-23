@@ -13,15 +13,6 @@
 
 use std::io::Cursor;
 
-use acadrust::entities::dimension::DimensionLinear;
-use acadrust::entities::hatch::{
-    BoundaryEdge, BoundaryPath, BoundaryPathFlags, CircularArcEdge, EllipticArcEdge, LineEdge,
-    PolylineEdge, SplineEdge,
-};
-use acadrust::entities::mesh::Mesh;
-use acadrust::entities::mline::{MLine, MLineFlags};
-use acadrust::entities::multileader::MultiLeader;
-use acadrust::entities::polyface_mesh::PolyfaceMesh;
 use acadrust::entities::*;
 use acadrust::tables::{LineType, LineTypeComplexContent, LineTypeElement};
 use acadrust::types::{Color, DxfVersion, Handle, Vector2, Vector3};
@@ -602,6 +593,15 @@ fn compare_single_entity(
     let mut rt_clone = rt.clone();
     normalize_entity_for_comparison(&mut orig_clone);
     normalize_entity_for_comparison(&mut rt_clone);
+    // A new polyline gets its first SEQEND on write. Keep comparing any
+    // pre-existing identity so a dropped or reassigned handle still fails.
+    if let (EntityType::Polyline3D(before), EntityType::Polyline3D(after)) =
+        (&orig_clone, &mut rt_clone)
+    {
+        if before.seqend_handle.is_none() && after.seqend_handle.is_some_and(|h| !h.is_null()) {
+            after.seqend_handle = None;
+        }
+    }
 
     if orig_clone != rt_clone {
         // Generate a detailed diff by comparing Debug output line by line
@@ -616,7 +616,7 @@ fn compare_single_entity(
 }
 
 /// Normalize an EntityCommon struct by zeroing out handle-related fields.
-fn normalize_entity_common(common: &mut acadrust::entities::EntityCommon) {
+fn normalize_entity_common(common: &mut EntityCommon) {
     common.handle = Handle::NULL;
     common.owner_handle = Handle::NULL;
     common.reactors.clear();
@@ -1006,10 +1006,10 @@ fn fake_sab_blob(tag: u8, body_len: usize) -> Vec<u8> {
 }
 
 fn solid_with_sab(sab: Vec<u8>) -> EntityType {
-    let mut s = acadrust::entities::solid3d::Solid3D::new();
+    let mut s = Solid3D::new();
     s.acis_data.sab_data = sab;
     s.acis_data.is_binary = true;
-    s.acis_data.version = acadrust::entities::solid3d::AcisVersion::Version2;
+    s.acis_data.version = AcisVersion::Version2;
     EntityType::Solid3D(s)
 }
 

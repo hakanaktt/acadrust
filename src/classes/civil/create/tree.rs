@@ -14,7 +14,7 @@ use crate::CadDocument;
 /// Root keys of the style tree, the class nodes and the settings.
 pub(super) const KEY_STYLES: i32 = 31;
 const KEY_CLASSES: i32 = 5;
-const KEY_SETTINGS: i32 = 45;
+pub(super) const KEY_SETTINGS: i32 = 45;
 /// Style tree key of the point style collection.
 const KEY_POINT_STYLES: i32 = 35;
 /// Id of a collection's unnamed default style.
@@ -172,7 +172,7 @@ pub(super) struct Style<'a> {
     pub class_refs: Vec<Ref>,
 }
 
-pub(super) fn style(doc: &mut CadDocument, handle: Handle, owner: Handle, st: Style, layer: u64, class: impl FnOnce(&mut DwgMergedWriter)) -> Result<(), DxfError> {
+pub(super) fn style(doc: &mut CadDocument, handle: Handle, owner: Handle, st: Style<'_>, layer: u64, class: impl FnOnce(&mut DwgMergedWriter)) -> Result<(), DxfError> {
     let count: usize = st.lists.iter().map(Vec::len).sum();
     let table = |s: Shared| -> u64 {
         match s {

@@ -124,10 +124,15 @@ fn r12_output_has_no_r13_structures() {
     let text = write_r12(&sample_document());
     let pairs = pairs(&text);
     assert_eq!(header_version(&pairs), "AC1009");
+    let mut record = "";
     for (code, value) in &pairs {
+        if *code == 0 {
+            record = value;
+        }
         // no handles, owners, subclass markers or application groups
+        // (in a DIMSTYLE record group 5 is DIMBLK)
         assert!(
-            ![5, 100, 102, 330, 360].contains(code),
+            (*code == 5 && record == "DIMSTYLE") || ![5, 100, 102, 330, 360].contains(code),
             "R13+ group {code} {value}"
         );
     }
@@ -270,10 +275,82 @@ fn an_r12_file_round_trips_as_genuine_r12() {
 }
 
 #[test]
-fn binary_r12_is_rejected() {
+fn binary_r12_has_one_byte_group_codes() {
     let doc = sample_document();
-    let result = DxfWriter::new_binary(&doc)
+    let bytes = DxfWriter::new_binary(&doc)
         .with_version(DxfVersion::AC1009)
-        .write_to_vec();
-    result.unwrap_err();
+        .write_to_vec()
+        .expect("binary R12 write");
+    // the sentinel, then group 0 as one byte and its string
+    assert!(bytes.starts_with(b"AutoCAD Binary DXF\r\n\x1a\0\0SECTION\0"));
+    let back = DxfReader::from_reader(Cursor::new(bytes))
+        .unwrap()
+        .read()
+        .unwrap();
+    let ascii = DxfReader::from_reader(Cursor::new(write_r12(&doc).into_bytes()))
+        .unwrap()
+        .read()
+        .unwrap();
+    assert_eq!(back.entities().count(), ascii.entities().count());
+}
+
+/// AutoCAD refuses an R12 file whose DIMSTYLE records lack groups 5, 6 and 7
+/// ("Omitted group 5"); they name the arrowhead blocks, without the leading `_`.
+#[test]
+fn r12_dimstyle_names_its_arrow_blocks() {
+    let mut doc = CadDocument::new();
+    let mut block = BlockRecord::new("_ARCHTICK");
+    block.handle = doc.allocate_handle();
+    let tick = block.handle;
+    doc.block_records.add(block).unwrap();
+    doc.dim_styles.iter_mut().next().expect("a dimstyle").dimblk = tick;
+
+    let p = pairs(&write_r12(&doc));
+    let start = p
+        .iter()
+        .position(|x| x == &(0, "DIMSTYLE".to_string()))
+        .expect("DIMSTYLE record");
+    let record: Vec<(i32, &str)> = p[start + 1..]
+        .iter()
+        .take_while(|x| x.0 != 0)
+        .filter(|x| (5..=7).contains(&x.0))
+        .map(|x| (x.0, x.1.as_str()))
+        .collect();
+    assert_eq!(record, [(5, "ARCHTICK"), (6, ""), (7, "")]);
+}
+
+/// ACAD keeps a layout's viewports in R12: a VIEWPORT in paper space with its
+/// view in the ACAD/MVIEW extended data, numbered from 1.
+#[test]
+fn r12_keeps_paper_space_viewports() {
+    let mut doc = CadDocument::new();
+    let mut viewport = Viewport::new();
+    viewport.center = Vector3::new(5.0, 4.0, 0.0);
+    viewport.width = 8.0;
+    viewport.height = 6.0;
+    doc.add_entity_to_layout(EntityType::Viewport(Box::new(viewport)), "Layout1")
+        .unwrap();
+
+    let text = write_r12(&doc);
+    let p = pairs(&text);
+    let start = p
+        .iter()
+        .position(|x| x == &(0, "VIEWPORT".to_string()))
+        .expect("VIEWPORT");
+    let record: Vec<&(i32, String)> = p[start + 1..].iter().take_while(|x| x.0 != 0).collect();
+    let has = |code, value: &str| record.iter().any(|x| x.0 == code && x.1 == value);
+    assert!(has(67, "1") && has(69, "1") && has(1001, "ACAD") && has(1000, "MVIEW"));
+
+    let back = DxfReader::from_reader(Cursor::new(text.into_bytes()))
+        .unwrap()
+        .read()
+        .unwrap();
+    let read = back
+        .entities()
+        .find_map(|e| match e {
+            EntityType::Viewport(v) => Some((v.width, v.height, v.center)),
+            _ => None,
+        })
+        .expect("the viewport reads back");
+    assert_eq!(read, (8.0, 6.0, Vector3::new(5.0, 4.0, 0.0)));
 }

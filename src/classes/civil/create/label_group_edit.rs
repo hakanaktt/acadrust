@@ -739,6 +739,7 @@ mod tests {
             words: (69, 1),
             doubles: [0.0, 5.0, 1.0 / 12.0, 1.0 / 6.0],
             stagger: 0,
+            labels: Vec::new(),
             guid: [0; 16],
             run: vec![0xF4, 0xA8, 0x2A, 0x00, 0x00, 0x05, 0xF0, 0x20],
             run_bits: 61,
@@ -824,21 +825,21 @@ mod tests {
         };
         let common = EntityCommon { handle: Handle::new(0x9001), ..EntityCommon::default() };
         let mut refs = vec![
-            super::super::support::soft_pointer(0),
-            super::super::support::soft_pointer(0),
-            super::super::support::soft_pointer(0x0C49),
-            super::super::support::soft_pointer(0),
+            soft_pointer(0),
+            soft_pointer(0),
+            soft_pointer(0x0C49),
+            soft_pointer(0),
         ];
         for _ in 0..3 {
-            refs.push(super::super::support::soft_pointer(0x3001));
-            refs.push(super::super::support::hard_pointer(0x3002));
+            refs.push(soft_pointer(0x3001));
+            refs.push(hard_pointer(0x3002));
         }
-        let group = super::super::support::put_entity(
+        let group = put_entity(
             &mut doc,
             "AECC_PIPENETWORKBAND_LABELGROUP",
             common,
             |w| super::super::super::labels::write_record(w, &record),
-            super::super::support::Body {
+            Body {
                 refs,
                 strings: vec!["AeccImpPipeNetworkBandLabeling".to_string(), String::new(), String::new(), String::new()],
             },

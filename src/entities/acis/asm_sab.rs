@@ -171,7 +171,7 @@ impl Default for AsmHeader {
             product_version: "ASM 229.2.0.65535 NT".to_string(),
             timestamp: "Thu Jan  1 00:00:00 2023".to_string(),
             tolerances: [25.4, 1e-06, 1e-10],
-            end_word: super::sab::ASM4_END_WORD,
+            end_word: ASM4_END_WORD,
         }
     }
 }

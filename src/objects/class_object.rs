@@ -673,7 +673,7 @@ pub struct CsacDocumentOptions {
     #[cfg_attr(feature = "serde", serde(default))]
     pub raw_dwg_handle_bits: i64,
     #[cfg_attr(feature = "serde", serde(skip))]
-    pub raw_dwg_version: Option<crate::types::DxfVersion>,
+    pub raw_dwg_version: Option<DxfVersion>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]

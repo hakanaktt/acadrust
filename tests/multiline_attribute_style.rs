@@ -116,3 +116,26 @@ fn legacy_multiline_tag_comes_from_the_roundtrip_record() {
     );
     assert!(loaded.xrecord(handle, "ACAD_MLATT").is_some());
 }
+
+#[test]
+fn an_explicitly_empty_single_line_field_is_distinct_from_an_absent_one() {
+    let mut doc = CadDocument::with_version(DxfVersion::AC1032);
+    let mut insert = Insert::new("*Model_Space", Vector3::ZERO);
+    for (tag, stored) in [("EMPTY", Some(String::new())), ("NEW", None)] {
+        let mut att = AttributeEntity::simple(tag, "Content");
+        att.is_multiline = true;
+        att.embedded_mtext = Some(Box::new(MText::with_value("Content", Vector3::ZERO)));
+        att.single_line_value = stored;
+        insert.attributes.push(att);
+    }
+    let owner = doc.add_entity(EntityType::Insert(insert)).unwrap();
+    let bytes = DwgWriter::write_to_vec(&doc).unwrap();
+    let loaded = DwgReader::from_stream(Cursor::new(bytes)).read().unwrap();
+    let Some(EntityType::Insert(i)) = loaded.get_entity(owner) else {
+        panic!("missing INSERT");
+    };
+    assert_eq!(i.attributes.len(), 2);
+    assert_eq!(i.attributes[0].value, "Content");
+    assert_eq!(i.attributes[0].single_line_value.as_deref(), Some(""));
+    assert_eq!(i.attributes[1].single_line_value.as_deref(), Some("Content"));
+}

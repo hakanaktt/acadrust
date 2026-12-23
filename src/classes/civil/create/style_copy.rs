@@ -48,6 +48,12 @@ const SIBLING_KINDS: [&str; 9] = [
     "AECC_ASSEMBLY_STYLE",
 ];
 
+/// A band style's keys whose label style its duplicate keeps (measured: a
+/// sectional data band lists its incremental label style under 0x1001B660
+/// and 0x1001700A; the copy's first key gets the copy, the second keeps
+/// the source's).
+const BAND_KEPT_KEYS: u32 = 0x1001_7000;
+
 /// The assembly style's keys of its own marker styles.
 const ASSEMBLY_MARKERS: std::ops::RangeInclusive<u32> = 0x1004_8001..=0x1004_8005;
 
@@ -185,15 +191,13 @@ fn new_guid() -> String {
 /// stamped with `user` at `now` (UTC seconds since 1970).
 ///
 /// Refused for any other kind, an empty name or one the collection has.
-/// Profile view band styles are refused: their duplicate copies the label
-/// styles they use and lists those in the root settings node, under a
-/// count this crate does not read.
+/// A profile view band style's duplicate uses copies of its label styles
+/// (and their components), each under a new GUID, listed with their text
+/// components in the root settings node.
 pub fn duplicate_style(doc: &mut CadDocument, style: Handle, name: &str, user: &str, now: f64) -> Result<Handle, DxfError> {
     let r = record(doc, style).ok_or_else(|| invalid("not a style record this crate reads"))?;
-    if r.dxf.starts_with("AECC_PROFILE_VIEW_") && r.dxf.ends_with("_BAND_STYLE") {
-        return Err(invalid("a band style's duplicate lists its label styles in the root settings under a count not read here"));
-    }
-    if !SIBLING_KINDS.contains(&r.dxf.as_str()) {
+    let band = r.dxf.starts_with("AECC_PROFILE_VIEW_") && r.dxf.ends_with("_BAND_STYLE");
+    if !band && !SIBLING_KINDS.contains(&r.dxf.as_str()) {
         return Err(invalid("not a style kind this crate duplicates"));
     }
     if name.trim().is_empty() {
@@ -209,6 +213,7 @@ pub fn duplicate_style(doc: &mut CadDocument, style: Handle, name: &str, user: &
     // assembly style's marker styles. Read all before writing anything.
     let mut owned = Vec::new();
     let mut markers = Vec::new();
+    let mut labels = Vec::new();
     for (key, at) in &keys {
         let Some(at) = at else { continue };
         let target = r.refs.get(*at).ok_or_else(|| invalid("style references cannot be read"))?;
@@ -226,7 +231,13 @@ pub fn duplicate_style(doc: &mut CadDocument, style: Handle, name: &str, user: &
             let m = record(doc, Handle::new(target.1)).filter(|m| m.dxf == "AECC_ROADWAYMARKER_STYLE").ok_or_else(|| invalid("an assembly style's marker is not a marker style"))?;
             name_in(doc, m.owner, Handle::new(target.1)).ok_or_else(|| invalid("an assembly style's marker is not listed in its collection"))?;
             markers.push((*at, m));
+        } else if band && key & 0xFFFF_F000 != BAND_KEPT_KEYS && object(doc, Handle::new(target.1)).is_some_and(|o| o.dxf_name == "AECC_LABEL_COLLECTOR_STYLE") {
+            labels.push((*at, Handle::new(target.1)));
         }
+    }
+    // Checked before anything is written.
+    if !labels.is_empty() {
+        root_list(doc)?;
     }
     let mut refs = r.refs.clone();
     for (at, mut o, times) in owned {
@@ -251,10 +262,109 @@ pub fn duplicate_style(doc: &mut CadDocument, style: Handle, name: &str, user: &
         add_node_child(doc, m.owner, id as i32, h, &guid)?;
         refs[at].1 = h.value();
     }
+    // A band style's copy uses copies of its label styles, each named by
+    // a new GUID in the label style's own collection, and the root
+    // settings list each of them and their text components.
+    let mut listed = Vec::new();
+    for (at, label) in labels {
+        let h = super::label_style::copy_label_style(doc, label, &new_guid(), true, |_| {})?;
+        listed.push(h.value());
+        let components = object(doc, h).map(|o| o.label_style_components()).unwrap_or_default();
+        for c in components {
+            stamp(doc, Handle::new(c), user, now)?;
+            if object(doc, Handle::new(c)).is_some_and(|o| o.dxf_name == "AECC_LABEL_TEXT_STYLE") {
+                listed.push(c);
+            }
+        }
+        refs[at].1 = h.value();
+    }
     let id = free_id(doc, collection, None, r.id)?;
     write_record(doc, handle, &r, collection, id, refs, named(&r, name))?;
     add_node_child(doc, collection, id as i32, handle, name)?;
+    if !listed.is_empty() {
+        list_in_root(doc, &listed)?;
+    }
     Ok(handle)
+}
+
+/// Marks a copied label style component made and last changed by `user`
+/// at `now` (measured: Civil 3D stamps each component of a band style
+/// duplicate's label styles, the label styles keep the source's).
+fn stamp(doc: &mut CadDocument, h: Handle, user: &str, now: f64) -> Result<(), DxfError> {
+    let bad = || invalid("a label style component cannot be read");
+    let mut o = record(doc, h).ok_or_else(bad)?;
+    let times = super::site::style_times(object(doc, h).ok_or_else(bad)?);
+    let at = if text_id(o.id) { 2 } else { 1 };
+    if times.len() != 2 || o.strings.len() < at + 2 {
+        return Err(bad());
+    }
+    for k in times {
+        super::site::set_time(&mut o.bits, k, now);
+    }
+    o.strings[at] = user.to_string();
+    o.strings[at + 1] = user.to_string();
+    let (owner, id, refs, strings) = (o.owner, o.id, o.refs.clone(), o.strings.clone());
+    write_record(doc, h, &o, owner, id, refs, strings)
+}
+
+/// Each entry of the root settings' list of label styles and their text
+/// components carries this value.
+const ROOT_LISTED: u32 = 0x0D03_43C1;
+
+/// The root settings node's list of label styles and their text
+/// components (measured on the #1480 captures, Civil 3D 2026): after the
+/// settings keys one bit, `BL n` and `n x BL 0x0D0343C1`, the list's soft
+/// pointers after the keys' references. Returns the node, its record, the
+/// bit the count starts at, the number of the keys' references and `n`.
+fn root_list(doc: &CadDocument) -> Result<(Handle, NodeTail, usize, usize, usize), DxfError> {
+    let bad = || invalid("the root settings' list of label styles cannot be read");
+    let node = root_node(doc, super::tree::KEY_SETTINGS).ok_or_else(bad)?;
+    let (tail, keys) = super::points::settings_keys(doc, node).ok_or_else(bad)?;
+    let at = keys.last().ok_or_else(bad)?.whole.end + 1;
+    let key_refs = keys.iter().filter(|k| k.reference.is_some()).count();
+    let bytes = super::points::bit_bytes(&tail.bits);
+    let mut b = Bits::new(&bytes, at, tail.bits.len());
+    let n = usize::try_from(b.bit_long().ok_or_else(bad)?).ok().ok_or_else(bad)?;
+    for _ in 0..n {
+        if b.bit_long().ok_or_else(bad)? as u32 != ROOT_LISTED {
+            return Err(bad());
+        }
+    }
+    if b.pos != tail.bits.len() || tail.refs.len() != key_refs + n {
+        return Err(bad());
+    }
+    Ok((node, tail, at, key_refs, n))
+}
+
+/// Adds `new` to the root settings' list, first and in falling handle
+/// order, as Civil 3D lists a style's new label styles.
+fn list_in_root(doc: &mut CadDocument, new: &[u64]) -> Result<(), DxfError> {
+    let (node, tail, at, key_refs, n) = root_list(doc)?;
+    let mut new = new.to_vec();
+    new.sort_unstable_by(|a, b| b.cmp(a));
+    let o = object(doc, node).ok_or_else(|| invalid("root settings lost"))?;
+    let (dxf, owner, reactors) = (o.dxf_name.clone(), o.owner, o.reactors.clone());
+    let mut refs: Vec<Ref> = tail.children.iter().map(|c| soft_owner(c.1)).collect();
+    refs.extend(tail.refs[..key_refs].iter().cloned());
+    refs.extend(new.iter().map(|h| soft_pointer(*h)));
+    refs.extend(tail.refs[key_refs..].iter().cloned());
+    let mut strings = tail.own.clone();
+    strings.extend(tail.names.iter().cloned());
+    strings.extend(tail.texts.iter().cloned());
+    let count = n + new.len();
+    let head: String = tail.bits.chars().take(at).collect();
+    put_object(doc, &dxf, node, owner, reactors, |w| {
+        w.write_bit_long(tail.key);
+        w.write_bit_long(tail.children.len() as i32);
+        for c in &tail.children {
+            w.write_bit_long(c.0);
+        }
+        bits(w, &head);
+        w.write_bit_long(count as i32);
+        for _ in 0..count {
+            w.write_bit_long(ROOT_LISTED as i32);
+        }
+    }, Body { refs, strings })
 }
 
 /// The keys leading from the style tree to the node `node`.
@@ -371,12 +481,14 @@ impl Export<'_> {
     /// Writes a copy of the source's style `h` into the target collection
     /// `to`.
     fn copy(&mut self, target: &mut CadDocument, h: Handle, to: Handle, name: &str) -> Result<u64, DxfError> {
-        let r = record(self.source, h).ok_or_else(|| invalid("a style the style uses cannot be read"))?;
+        let mut r = record(self.source, h).ok_or_else(|| invalid("a style the style uses cannot be read"))?;
         if r.dxf.starts_with("AECC_LABEL_") {
-            return Err(invalid("a label style the style uses is not in the target; copying one lists it in the root settings under a count not read here"));
+            return Err(invalid("a label style the style uses is not in the target; no capture shows how its copy is listed in the root settings"));
         }
-        if r.dxf.ends_with("_BAND_STYLE_SET") {
-            return Err(invalid("a band set's copy into another drawing changes a field of its bands not read here"));
+        if r.dxf == "AECC_PROFILE_VIEW_BAND_STYLE_SET" {
+            clear_band_ids(self.source, h, &mut r)?;
+        } else if r.dxf.ends_with("_BAND_STYLE_SET") {
+            return Err(invalid("a section view band set's copy into another drawing has no capture"));
         }
         let (_, template) = style_keys(self.source, h).ok_or_else(|| invalid("a style the style uses cannot be read"))?;
         let handle = target.allocate_handle();
@@ -417,6 +529,48 @@ impl Export<'_> {
     }
 }
 
+/// A profile view band set's class data: `BL n` and n band rows in the
+/// profile view's row grammar (gap, flags, weeding, stagger, height, 258
+/// bits, two `BL` lists, the row id, major and minor interval). A copy
+/// into another drawing writes each row's id 0 (measured on the #1480
+/// captures: rows 1, 2 and 3 of a three-band set and the row 1 of a
+/// one-band set; a set whose rows hold 0 is copied as it is).
+fn clear_band_ids(doc: &CadDocument, h: Handle, r: &mut Record) -> Result<(), DxfError> {
+    let bad = || invalid("a band set's rows cannot be read");
+    let o = object(doc, h).ok_or_else(bad)?;
+    let (data, start, end) = o.main_stream().ok_or_else(bad)?;
+    let (_, first, _) = fields_of(o).ok_or_else(bad)?;
+    let class = crate::classes::civil::style::class_layout(data, start, end).ok_or_else(bad)?.0;
+    let mut b = Bits::new(data, class, end);
+    let mut ids = Vec::new();
+    for _ in 0..b.bit_long().ok_or_else(bad)? {
+        b.bit_double().ok_or_else(bad)?;
+        b.bit_long().ok_or_else(bad)?;
+        b.bit_double().ok_or_else(bad)?;
+        b.bit_long().ok_or_else(bad)?;
+        b.bit_double().ok_or_else(bad)?;
+        b.pos += 258;
+        for _ in 0..2 {
+            for _ in 0..b.bit_long().ok_or_else(bad)? {
+                b.bit_long().ok_or_else(bad)?;
+            }
+        }
+        let at = b.pos;
+        b.bit_long().ok_or_else(bad)?;
+        ids.push(at - first..b.pos - first);
+        b.bit_double().ok_or_else(bad)?;
+        b.bit_double().ok_or_else(bad)?;
+    }
+    if b.pos > end {
+        return Err(bad());
+    }
+    // `BL 0` is the two bits 10.
+    for span in ids.into_iter().rev() {
+        r.bits.splice(span, [true, false]);
+    }
+    Ok(())
+}
+
 /// Copies the style `style` of `source` into the same collection of
 /// `target` with the styles, layers, linetypes and text styles it uses
 /// that `target` lacks (by name in the same collection, by key for a
@@ -427,7 +581,7 @@ impl Export<'_> {
 /// Refused, with `target` left as it was, when `target` has a style of
 /// that name in the collection, lacks the collection, or the copy would
 /// need a block, a material or a complex linetype it lacks, a label style
-/// it lacks or a band set (neither form is read here).
+/// it lacks or a section view band set (no capture shows either).
 pub fn copy_style_from(target: &mut CadDocument, source: &CadDocument, style: Handle) -> Result<Handle, DxfError> {
     let o = object(source, style).ok_or_else(|| invalid("not a style record of the source"))?;
     let (name, id) = name_in(source, o.owner, style).ok_or_else(|| invalid("the style is not listed in its collection"))?;
@@ -499,9 +653,9 @@ mod tests {
             }
         }
         // Refusals: the name taken, another kind.
-        assert!(duplicate_style(&mut doc, source, "basic 2", "me", 1.8e9).is_err());
+        duplicate_style(&mut doc, source, "basic 2", "me", 1.8e9).expect_err("a name the collection has");
         let marker = Handle::new(c.refs.iter().find(|r| r.1 != 0).unwrap().1);
-        assert!(duplicate_style(&mut doc, marker, "M", "me", 1.8e9).is_err());
+        duplicate_style(&mut doc, marker, "M", "me", 1.8e9).expect_err("not a kind duplicated");
         // It reads back.
         let doc = back(&doc);
         assert_eq!(name_in(&doc, record(&doc, copy).unwrap().owner, copy).unwrap().0, "Basic 2");
@@ -580,6 +734,70 @@ mod tests {
         (o.dxf_name.clone(), o.owner.value(), keys, tail, refs[at..].to_vec(), strings)
     }
 
+    /// The band style duplicates of the #1480 captures (`I1480_BANDS`
+    /// holds siblings-2/3.dwg and bands-1/2/3.dwg): the band style, its
+    /// label style copies and their components as Civil 3D's but for the
+    /// GUID names, and the root settings list them.
+    #[test]
+    #[ignore = "needs the Civil 3D captures in I1480_BANDS"]
+    fn band_style_duplicates_match_civil_3d_captures() {
+        let dir = std::env::var("I1480_BANDS").unwrap();
+        // GUID names left out, the references to new records as one.
+        let guidless = |old: &CadDocument, mut n: (String, u64, Vec<String>, Vec<bool>, Vec<(u64, u8)>, Vec<String>)| {
+            n.5.retain(|t| t.len() != 36);
+            if !old.objects.contains_key(&Handle::new(n.1)) {
+                n.1 = u64::MAX;
+            }
+            n.4.iter_mut().filter(|r| r.0 != 0 && !old.objects.contains_key(&Handle::new(r.0))).for_each(|r| r.0 = u64::MAX);
+            n
+        };
+        for (before, after, source, theirs) in [("siblings-2.dwg", "siblings-3.dwg", 0x317A, 0x70CD), ("bands-1.dwg", "bands-2.dwg", 0x3175, 0x709B), ("bands-2.dwg", "bands-3.dwg", 0x316A, 0x70C2)] {
+            let (one, two) = (read(&dir, before), read(&dir, after));
+            let mut doc = one.clone();
+            let name = name_in(&two, object(&two, Handle::new(theirs)).unwrap().owner, Handle::new(theirs)).unwrap().0;
+            let ours = duplicate_style(&mut doc, Handle::new(source), &name, "Dell", 1.8e9).unwrap().value();
+            assert_eq!(normal(&doc, &one, ours, true), normal(&two, &one, theirs, true), "{name}");
+            let (a, b) = (record(&doc, Handle::new(ours)).unwrap(), record(&two, Handle::new(theirs)).unwrap());
+            let mut listed = 0;
+            for (x, y) in a.refs.iter().zip(&b.refs).filter(|(x, y)| x.1 != y.1) {
+                assert_eq!(normal(&doc, &one, x.1, true).0, "AECC_LABEL_COLLECTOR_STYLE");
+                assert_eq!(guidless(&one, normal(&doc, &one, x.1, true)), guidless(&one, normal(&two, &one, y.1, true)), "{name}: {:X} / {:X}", x.1, y.1);
+                let (p, q) = (object(&doc, Handle::new(x.1)).unwrap().label_style_components(), object(&two, Handle::new(y.1)).unwrap().label_style_components());
+                assert_eq!(p.len(), q.len());
+                for (c, d) in p.iter().zip(&q) {
+                    // Stamped at the copy's time.
+                    assert_eq!(guidless(&one, normal(&doc, &one, *c, false)), guidless(&one, normal(&two, &one, *d, false)), "{name}: component {c:X} / {d:X}");
+                    listed += (normal(&doc, &one, *c, true).0 == "AECC_LABEL_TEXT_STYLE") as usize;
+                }
+                listed += 1;
+            }
+            let (_, _, _, _, n) = root_list(&doc).unwrap();
+            let (_, _, _, _, m) = root_list(&two).unwrap();
+            let (_, _, _, _, k) = root_list(&one).unwrap();
+            assert_eq!((n - k, listed), (m - k - if after == "siblings-3.dwg" { 2 } else { 0 }, n - k), "{name}");
+            back(&doc);
+        }
+    }
+
+    /// The band set exports of the #1480 captures (`I1480_BANDS` holds
+    /// export-bands-1/2.dwg and the stock template as src1.dwg): each set
+    /// as Civil 3D's, its rows' ids 0, and nothing else written.
+    #[test]
+    #[ignore = "needs the Civil 3D captures in I1480_BANDS"]
+    fn band_set_exports_match_civil_3d_captures() {
+        let dir = std::env::var("I1480_BANDS").unwrap();
+        let (src, target, after) = (read(&dir, "src1.dwg"), read(&dir, "export-bands-1.dwg"), read(&dir, "export-bands-2.dwg"));
+        let mut doc = target.clone();
+        for (source, theirs) in [(0x3DCF, 0x70BB), (0x4929, 0x70DF)] {
+            let ours = copy_style_from(&mut doc, &src, Handle::new(source)).unwrap();
+            let (o, t) = (record(&doc, ours).unwrap(), record(&after, Handle::new(theirs)).unwrap());
+            assert_eq!((o.id, o.owner, &o.bits), (t.id, t.owner, &t.bits), "{source:X}");
+            assert_eq!(normal(&doc, &target, ours.value(), true), normal(&after, &target, theirs, true), "{source:X}");
+        }
+        assert_eq!(doc.objects.len(), target.objects.len() + 2);
+        back(&doc);
+    }
+
     fn read(dir: &str, name: &str) -> CadDocument {
         crate::io::dwg::DwgReader::from_file(std::path::Path::new(dir).join(name)).unwrap().read().unwrap()
     }
@@ -618,7 +836,6 @@ mod tests {
             }
             assert_eq!(name_in(&doc, object(&doc, Handle::new(ours)).unwrap().owner, Handle::new(ours)).unwrap().0, name);
         }
-        assert!(duplicate_style(&mut doc, Handle::new(0x317A), "Fill Data 2", "Dell", 1.8e9).is_err());
         let read_back = back(&doc);
         for (source, _) in pairs {
             assert!(style_keys(&read_back, Handle::new(source)).is_some());
@@ -639,7 +856,7 @@ mod tests {
         // Nothing but the three styles came in.
         assert_eq!(doc.objects.len(), target.objects.len() + 3);
         assert_eq!(doc.layers.len(), target.layers.len());
-        assert!(copy_style_from(&mut doc, &one, Handle::new(0x200A)).is_err());
+        copy_style_from(&mut doc, &one, Handle::new(0x200A)).expect_err("the target has it");
 
         let clash = read(&dir, "export-clash-1.dwg");
         let mut doc = clash.clone();
@@ -648,8 +865,10 @@ mod tests {
         }
         assert_eq!(doc.layers.get("C-ROAD-PROF-GRID").map(|l| (l.handle, l.color)), clash.layers.get("C-ROAD-PROF-GRID").map(|l| (l.handle, l.color)));
         let before = doc.objects.len();
-        assert!(copy_style_from(&mut doc, &one, Handle::new(0x316F)).is_err());
-        assert_eq!(doc.objects.len(), before);
+        // A one-band set: its band styles are in the target, its row id goes.
+        copy_style_from(&mut doc, &one, Handle::new(0x316F)).unwrap();
+        assert_eq!(doc.objects.len(), before + 1);
         back(&doc);
     }
 }
+

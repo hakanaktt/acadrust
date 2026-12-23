@@ -188,12 +188,12 @@ impl SectionViewFrame {
 pub(super) fn view_frame(data: &[u8], start: usize, end: usize) -> Option<SectionViewFrame> {
     let mut bits = Bits::new(data, start, end);
     super::profile::graph_head(&mut bits)?;
-    let point = |bits: &mut Bits| -> Option<Vector2> {
+    let point = |bits: &mut Bits<'_>| -> Option<Vector2> {
         let p = Vector2::new(bits.bit_double()?, bits.bit_double()?);
         (p.x.is_finite() && p.y.is_finite() && bits.bit_double()? == 0.0).then_some(p)
     };
     // The origin keeps the view's elevation (0 for a section view).
-    let anchor = |bits: &mut Bits| -> Option<Vector2> {
+    let anchor = |bits: &mut Bits<'_>| -> Option<Vector2> {
         let p = Vector2::new(bits.bit_double()?, bits.bit_double()?);
         (p.x.is_finite() && p.y.is_finite() && bits.bit_double()?.is_finite()).then_some(p)
     };
@@ -253,6 +253,35 @@ pub(super) fn view_frame(data: &[u8], start: usize, end: usize) -> Option<Sectio
         elevation_max: high.y,
         vertical_scale,
     })
+}
+
+/// Where a section view's (`AECC_GRAPH_SECTION_VIEW`) per-section item
+/// list sits, as bit offsets within the stream: the packed count's own
+/// start, where its five-bit items begin, and the count — the walk of
+/// [`view_frame`] up to the items (head, origin, identity, count), with
+/// the frame's own full walk required to decode first, so a record the
+/// reader cannot walk leaves no items to splice. The application
+/// removes a deleted section's item and decrements the count with it
+/// (the entdel capture's d13section pair: byte 388 carries the count 4
+/// before and 3 after, and the item list 18/18/26/18 loses its first
+/// item, the deleted section's own).
+pub(super) fn section_view_items_at(
+    data: &[u8],
+    start: usize,
+    end: usize,
+) -> Option<(usize, usize, i32)> {
+    view_frame(data, start, end)?;
+    let mut bits = Bits::new(data, start, end);
+    super::profile::graph_head(&mut bits)?;
+    // The origin anchor's three `BD`s, then the identity's nine.
+    for _ in 0..12 {
+        bits.bit_double()?;
+    }
+    let count_at = bits.pos - start;
+    let count = bits.bit_long()?;
+    let items_at = bits.pos - start;
+    usize::try_from(count).ok().filter(|n| *n <= 1000)?;
+    Some((count_at, items_at, count))
 }
 
 // ponytail: the 2-bit runs, the flags and the BL closing each point and

@@ -463,7 +463,7 @@ pub fn set_lot_line(doc: &mut CadDocument, segment: Handle, runs: &[(Vec<(Vector
     let mi = members.iter().position(|m| m.handle == segment.value()).ok_or_else(|| invalid("the lot line is not a member of its site"))?;
     let old = arrangement_of(&members, next.outside)?;
     let node_ids = container_node_ids(&old, &members);
-    let id_at = |p: Vector2| old.nodes.iter().position(|(q, _)| crate::classes::civil::alignment::same_solved_point(*q, p)).map_or(0, |k| node_ids[k]);
+    let id_at = |p: Vector2| old.nodes.iter().position(|(q, _)| same_solved_point(*q, p)).map_or(0, |k| node_ids[k]);
     let mut parts: Vec<Part> = Vec::new();
     for (run, closed) in runs {
         if run.len() < 2 {
@@ -475,6 +475,26 @@ pub fn set_lot_line(doc: &mut CadDocument, segment: Handle, runs: &[(Vec<(Vector
         parts.push((path, vec![0.0; run.len()], ids, *closed && run.len() >= 3));
     }
     rebuild_lot_line(doc, segment, site, container, members, parcels, line_style, next, mi, parts, None, attach)
+}
+
+/// Raises (negative: lowers) the points of the lot line `segment` by
+/// `dz`, as Raise and Lower of a grading group graded from the line do:
+/// the points keep their node ids, the edge its flags and the site's
+/// faces stay as they were (measured: a parcel's lot line raised 1.000m
+/// and lowered again). Nodes other members' crossings put on the line
+/// keep their elevations.
+pub fn raise_lot_line(doc: &mut CadDocument, segment: Handle, dz: f64) -> Result<(), DxfError> {
+    if !dz.is_finite() {
+        return Err(invalid("the height is not a number"));
+    }
+    let (_, site, _) = lot_line_site(doc, segment).ok_or_else(|| invalid("the record is not a lot line of a site"))?;
+    let (container, mut members, parcels, line_style, next) = members_of(doc, site)?;
+    let member = members.iter_mut().find(|m| m.handle == segment.value()).ok_or_else(|| invalid("the lot line is not a member of its site"))?;
+    for z in &mut member.elevations {
+        *z += dz;
+    }
+    write_container(doc, container, site, &members, &parcels, line_style, next)?;
+    Ok(())
 }
 
 /// The attachment of the lot line `segment`, when the layout tools'

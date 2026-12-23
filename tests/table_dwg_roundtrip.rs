@@ -102,6 +102,30 @@ fn table_r2010_explicit_header_bit_is_preserved() {
     }
 }
 
+/// A DWG stores only the handle of the block a table is drawn with. The name is
+/// resolved on reading, as for an insert, so a table from a DWG and one from a
+/// DXF name their block alike.
+#[test]
+fn a_table_read_from_a_dwg_names_its_block() {
+    for version in [DxfVersion::AC1015, DxfVersion::AC1024, DxfVersion::AC1032] {
+        let mut doc = CadDocument::with_version(version);
+        let handle = doc
+            .add_entity(EntityType::Table(Box::new(sample_table())))
+            .unwrap();
+        let bytes = DwgWriter::write_to_vec(&doc).unwrap();
+        let loaded = DwgReader::from_stream(Cursor::new(bytes)).read().unwrap();
+        let Some(EntityType::Table(table)) = loaded.get_entity(handle) else {
+            panic!("{version:?}: table missing")
+        };
+        let record = loaded
+            .block_records
+            .iter()
+            .find(|record| Some(record.handle) == table.block_record_handle)
+            .expect("the table's block");
+        assert_eq!(table.block_name, record.name, "{version:?}");
+    }
+}
+
 #[test]
 fn r2018_standard_table_style_has_valid_legacy_row_text_styles() {
     let mut doc = CadDocument::with_version(DxfVersion::AC1032);

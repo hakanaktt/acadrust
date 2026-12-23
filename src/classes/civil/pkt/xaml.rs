@@ -26,7 +26,6 @@
 //!   x:TypeArguments="x:String, x:Object" > typed values with x:Key
 //! ```
 
-use super::xml::{Element, Node};
 use super::*;
 
 const HINT: &str = "sap:VirtualizedContainerService.HintSize";
@@ -538,7 +537,7 @@ fn read_member(p: &Element) -> Result<Option<(String, PktDirection, String, Vec<
 /// Reads the workflow into `pkg` (its arguments, variables, flowchart and
 /// document settings).
 pub(super) fn read(text: &str, pkg: &mut PktPackage) -> Result<(), DxfError> {
-    let root = super::xml::parse(text).map_err(err)?;
+    let root = xml::parse(text).map_err(err)?;
     if root.name != "Activity" || root.get("x:Class") != Some("Subassembly") {
         return Err(err("the root is not the subassembly activity"));
     }
@@ -689,7 +688,7 @@ pub(super) fn write(pkg: &PktPackage) -> Result<String, DxfError> {
     }
     root = root.child(f);
     let mut out = String::from("\u{feff}");
-    super::xml::write(&root, 0, true, &mut out);
+    xml::write(&root, 0, true, &mut out);
     Ok(out)
 }
 

@@ -41,7 +41,8 @@ DXF, use `DxfWriter::new_binary(&doc)`.
 | `parallel` | Yes | Rayon parallelism for native DWG reading and writing |
 | `serde` | No | `Serialize` and `Deserialize` implementations for document types |
 | `import` | No | STL, COLLADA, OBJ, glTF/GLB, and FBX importers; the `io::interchange` mesh scene and its GLB, glTF, OBJ, STL, COLLADA, and ASCII FBX writers |
-| `render` | No | Display compiler (`render::compile`) and wgpu renderer for AutoCAD-style views, including every built-in visual style |
+| `render` | No | Display compiler (`render::compile`) for AutoCAD-style views, including every built-in visual style: strokes, fills and glyph runs, no GPU |
+| `gpu` | No | The wgpu draw path (`render::Renderer`, `render_rgba`) on top of the compiler; enables `render` |
 | `export` | No | GLB (binary glTF 2.0) export of 3D solids and meshes; enables `render` |
 
 Enable optional features as needed:
@@ -280,7 +281,7 @@ fn main() -> acadrust::Result<()> {
 
 ```text
 cargo run --release --features export --example dwg2glb -- drawing.dwg out/
-cargo run --features render --example render_view -- drawing.dwg
+cargo run --features gpu --example render_view -- drawing.dwg
 ```
 
 `dwg2glb` writes `<name>.glb` and `<name>.report.json` for a drawing or a
@@ -293,6 +294,8 @@ entity to select it.
 - [API documentation](https://docs.rs/acadrust)
 - [Arch API](src/classes/arch/API.md)
 - [Blocks and dynamic blocks](docs/dynamic-blocks.md)
+- [Raster images](docs/raster-images.md)
+- [Underlays](docs/underlays.md)
 - [Read statistics and failsafe diagnostics](docs/reading-diagnostics.md)
 - [Paper-space viewport example](examples/viewport_layouts.rs)
 

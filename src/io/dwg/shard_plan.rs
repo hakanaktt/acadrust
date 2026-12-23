@@ -12,9 +12,10 @@ use std::sync::Arc;
 use crate::document::CadDocument;
 use crate::io::dwg::dwg_stream_readers::handle_reader::HandleMap;
 use crate::io::dwg::dwg_stream_readers::object_reader::common::{
-    is_entity_type, OBJ_BLOCK, OBJ_BLOCK_HEADER, OBJ_ENDBLK,
+    is_entity_type, OBJ_APPID, OBJ_BLOCK, OBJ_BLOCK_HEADER, OBJ_ENDBLK, OBJ_INSERT,
 };
-use crate::io::dwg::dwg_stream_readers::object_reader::{tables, DwgObjectReader};
+use crate::io::dwg::dwg_stream_readers::object_reader::{entities, tables, DwgObjectReader};
+use crate::io::annotative_recompose::DECOMPOSITION_APPS;
 use crate::io::dwg::parallel::map_slice;
 
 /// Owner chains longer than this are treated as broken and not followed.
@@ -107,6 +108,9 @@ impl ShardState {
 enum RecordKind {
     /// Decoded by every shard.
     Shared,
+    /// A registered application, decoded by every shard; true when it marks
+    /// a decomposition INSERT.
+    AppId(bool),
     /// A block record at this offset; decoded by every shard.
     BlockHeader(i64),
     /// An entity, with its common data when that reads.
@@ -118,6 +122,8 @@ struct EntityPlacement {
     in_model_space: bool,
     /// The owner when the record names it explicitly (entity mode 0).
     owner: Option<u64>,
+    /// For an INSERT with XDATA: its XDATA applications and its block.
+    insert: Option<(Vec<u64>, u64)>,
 }
 
 /// Split the records of the file into shards.
@@ -129,7 +135,10 @@ struct EntityPlacement {
 /// gets a shard of its own. Every non-entity record and every `BLOCK` and
 /// `ENDBLK` is in every shard; the remaining entities (block contents, paper
 /// space, unreadable records) are in the first shard only, so the first
-/// shard carries every block definition and layout.
+/// shard carries every block definition and layout. The exception is the
+/// block of a decomposition INSERT (an annotative object a down-save split into
+/// one copy per scale): its copies go with the INSERT, which is rebuilt from
+/// them.
 ///
 /// Returns the records every shard decodes and each shard's own records.
 /// There is one shard holding every record when model space fits in one, or
@@ -168,9 +177,17 @@ fn plan_shards(
     let mut entities = HashSet::new();
     let mut owned = Vec::new();
     let mut model_list = None;
+    let mut decomposition_apps = HashSet::new();
+    let mut model_inserts = Vec::new();
     for (&handle, kind) in handles.iter().zip(kinds) {
         match kind {
             RecordKind::Shared => shared.push(handle),
+            RecordKind::AppId(marks) => {
+                if marks {
+                    decomposition_apps.insert(handle);
+                }
+                shared.push(handle);
+            }
             RecordKind::BlockHeader(offset) => {
                 if model_list.is_none() {
                     model_list = model_space_entity_list(reader, offset);
@@ -182,9 +199,13 @@ fn plan_shards(
                 match placement {
                     Some(EntityPlacement {
                         in_model_space: true,
+                        insert,
                         ..
                     }) => {
                         model.insert(handle);
+                        if let Some((apps, block)) = insert {
+                            model_inserts.push((handle, apps, block));
+                        }
                     }
                     Some(EntityPlacement {
                         owner: Some(owner), ..
@@ -198,6 +219,24 @@ fn plan_shards(
         return whole(&handles);
     };
 
+    // The copies in the block of a model-space decomposition INSERT go with
+    // that INSERT, so its shard can rebuild the object.
+    let mut copy_of: HashMap<u64, u64> = HashMap::new();
+    for (insert, apps, block) in model_inserts {
+        if !apps.iter().any(|app| decomposition_apps.contains(app)) {
+            continue;
+        }
+        let Some(offset) = reader.offset_for(block).filter(|&offset| offset >= 0) else {
+            continue;
+        };
+        for copy in block_entity_list(reader, offset)
+            .map(|(_, list)| list)
+            .unwrap_or_default()
+        {
+            copy_of.insert(copy, insert);
+        }
+    }
+
     // A child record goes with the model-space entity at the top of its
     // owner chain; anything else owned (block contents) stays in the first
     // shard.
@@ -205,13 +244,22 @@ fn plan_shards(
     let mut children: HashMap<u64, Vec<u64>> = HashMap::new();
     for (handle, owner) in owned {
         let mut top = owner;
+        let mut with_insert = copy_of
+            .get(&handle)
+            .or_else(|| copy_of.get(&owner))
+            .copied();
         for _ in 0..MAX_OWNER_DEPTH {
             match owner_of.get(&top) {
-                Some(&up) => top = up,
+                Some(&up) => {
+                    with_insert = with_insert.or_else(|| copy_of.get(&up).copied());
+                    top = up;
+                }
                 None => break,
             }
         }
-        if entities.contains(&owner) && model.contains(&top) {
+        if let Some(insert) = with_insert {
+            children.entry(insert).or_default().push(handle);
+        } else if entities.contains(&owner) && model.contains(&top) {
             children.entry(top).or_default().push(handle);
         } else {
             first.push(handle);
@@ -280,6 +328,19 @@ fn classify(
     if type_code == OBJ_BLOCK_HEADER {
         return RecordKind::BlockHeader(offset);
     }
+    if type_code == OBJ_APPID {
+        let marks = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let (type_code, mut record) = reader.read_record_at(offset as usize).ok()?;
+            reader.read_common_non_entity_data(&mut record, type_code);
+            let app = tables::read_appid(&mut record, reader.version());
+            Some(
+                DECOMPOSITION_APPS
+                    .iter()
+                    .any(|name| app.name.eq_ignore_ascii_case(name)),
+            )
+        }));
+        return RecordKind::AppId(marks.ok().flatten().unwrap_or(false));
+    }
     let is_entity = if type_code >= 500 {
         class_is_entity.get(&type_code).copied().unwrap_or(false)
     } else {
@@ -293,10 +354,18 @@ fn classify(
     let placement = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let (type_code, mut record) = reader.read_record_at(offset as usize).ok()?;
         let common = reader.read_common_entity_data(&mut record, type_code);
+        let insert = (type_code == OBJ_INSERT && !common.common.eed_raw.is_empty()).then(|| {
+            let apps = common.common.eed_raw.iter().map(|(app, _)| *app).collect();
+            (
+                apps,
+                entities::read_insert(&mut record, reader.version()).block_handle,
+            )
+        });
         Some(EntityPlacement {
             in_model_space: common.entity_mode == 2,
             owner: (common.entity_mode == 0 && common.owner_handle != 0)
                 .then_some(common.owner_handle),
+            insert,
         })
     }));
     RecordKind::Entity(placement.ok().flatten())
@@ -304,14 +373,17 @@ fn classify(
 
 /// The entity list of the block record at `offset`, if it is model space's.
 fn model_space_entity_list(reader: &DwgObjectReader, offset: i64) -> Option<Vec<u64>> {
+    let (name, list) = block_entity_list(reader, offset)?;
+    name.eq_ignore_ascii_case("*Model_Space").then_some(list)
+}
+
+/// The name and entity list of the block record at `offset`.
+fn block_entity_list(reader: &DwgObjectReader, offset: i64) -> Option<(String, Vec<u64>)> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let (type_code, mut record) = reader.read_record_at(offset as usize).ok()?;
         reader.read_common_non_entity_data(&mut record, type_code);
         let block = tables::read_block_header(&mut record, reader.version());
-        block
-            .name
-            .eq_ignore_ascii_case("*Model_Space")
-            .then_some(block.entity_handles)
+        Some((block.name, block.entity_handles))
     }))
     .ok()
     .flatten()
