@@ -9,7 +9,11 @@
 //!   and the structure count, located by the record's own typed field
 //!   walk (`ArchEntityData::network_fields`, the decode model merged on
 //!   main) and written the application's way; the two cached summary
-//!   spans stay the before-file's bytes — the named gap.
+//!   spans stay the before-file's bytes — the named gap. On a
+//!   structure's delete the cached preview's crown band re-caches the
+//!   first surviving structure's own surface elevation, its points
+//!   picked by the (owner, index) identity the record gives every
+//!   point (the decode model's pinned band), never by their value.
 //!
 //! Needs the entdel capture folder in `ENTDEL_CAP_DIR` (the guarded
 //! `probes/C-Temp-scratch/entdel` stage); skipped without it.
@@ -26,6 +30,16 @@ const STRUCTURE: u64 = 0x4773;
 const NETWORK: u64 = 0x4774;
 const PIPE_PAIR: (&str, &str) = ("ENTDEL_d9pipe_1.dwg", "ENTDEL_d9pipe_2.dwg");
 const STRUCTURE_PAIR: (&str, &str) = ("ENTDEL_d9structure_1.dwg", "ENTDEL_d9structure_2.dwg");
+
+/// The capture's three structures, ascending.
+const STRUCTURES: [u64; 3] = [0x4773, 0x4775, 0x4776];
+
+/// The f64 a structure record carries as its reference elevation.
+const STRUCTURE_RECORD_ELEVATION_OFFSET: usize = 255;
+
+/// The nine BD payloads of the reference elevation in the network's
+/// record (the selector sits in the two bits before each payload).
+const ELEVATION_OFFSETS: [usize; 9] = [252, 276, 336, 408, 432, 468, 492, 648, 672];
 
 fn load(dir: &Path, name: &str) -> CadDocument {
     DwgReader::from_file(dir.join(name)).unwrap().read().unwrap()
@@ -58,21 +72,28 @@ fn arch_of(doc: &CadDocument, handle: u64) -> ArchEntityData {
 /// The two summary spans of the network's record, as `(from, to)` byte
 /// ranges: the named gap the delete writers keep at the before-file's
 /// bytes. A pipe's delete moves `740..743` and `767..775`, a
-/// structure's `740..744` and `766..775`. The structure's delete also
-/// moves the cached preview's crown band — nine elevation payloads the
-/// preview rewrite re-caches; carved here until that write lands.
-fn network_gap_spans(structure_delete: bool) -> Vec<(usize, usize)> {
-    let mut spans: Vec<(usize, usize)> = if structure_delete {
-        vec![(740, 744), (766, 775)]
-    } else {
-        vec![(740, 743), (767, 775)]
-    };
+/// structure's `740..744` and `766..775`.
+fn network_gap_spans(structure_delete: bool) -> [(usize, usize); 2] {
     if structure_delete {
-        for &at in &[252usize, 276, 336, 408, 432, 468, 492, 648, 672] {
-            spans.push((at, at + 8));
-        }
+        [(740, 744), (766, 775)]
+    } else {
+        [(740, 743), (767, 775)]
     }
-    spans
+}
+
+/// The first surviving structure of `doc` in ascending handle order.
+fn first_surviving_structure(doc: &CadDocument) -> u64 {
+    STRUCTURES
+        .into_iter()
+        .find(|h| doc.get_entity(Handle::new(*h)).is_some())
+        .expect("the drawing keeps a surviving structure")
+}
+
+/// A structure record's reference-elevation bytes.
+fn elevation_bytes(doc: &CadDocument, handle: u64) -> Vec<u8> {
+    let raw = record_of(doc, handle);
+    let from = STRUCTURE_RECORD_ELEVATION_OFFSET;
+    raw[from..from + 8].to_vec()
 }
 
 /// Pins one network record comparison: every byte outside `gaps` is the
@@ -138,6 +159,14 @@ fn the_named_gap_network_data_fields() {
     let app_network = record_of(&app, NETWORK);
     pin_network_gaps(&rebuilt, &app_network, &before_network, &network_gap_spans(false), "the pipe delete");
     assert_eq!(rebuilt[891], 0x50, "the rebuilt deleted-pipe counter byte at 891 is the application's");
+    let source = elevation_bytes(&doc, first_surviving_structure(&doc));
+    for &offset in &ELEVATION_OFFSETS {
+        assert_eq!(
+            rebuilt[offset..offset + 8],
+            source[..],
+            "the rebuilt elevation copy at {offset} is the first surviving structure's own bytes"
+        );
+    }
     let rebuilt_walk = arch_of(&doc, NETWORK)
         .network_fields()
         .expect("the rebuilt record's own field walk locates both fields");
@@ -160,6 +189,14 @@ fn the_named_gap_network_data_fields() {
     let app_network = record_of(&app, NETWORK);
     pin_network_gaps(&rebuilt, &app_network, &before_network, &network_gap_spans(true), "the structure delete");
     assert_eq!(rebuilt[892], 0x21, "the rebuilt structure-count byte at 892 is the application's");
+    let source = elevation_bytes(&doc, first_surviving_structure(&doc));
+    for &offset in &ELEVATION_OFFSETS {
+        assert_eq!(
+            rebuilt[offset..offset + 8],
+            source[..],
+            "the rebuilt elevation copy at {offset} is the first surviving structure's own bytes"
+        );
+    }
     let rebuilt_walk = arch_of(&doc, NETWORK)
         .network_fields()
         .expect("the rebuilt record's own field walk locates both fields");

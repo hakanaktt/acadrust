@@ -17,11 +17,14 @@
 //! object census does not move at all: no part definition is
 //! regenerated on this save (the pipe pair's save regenerates one).
 //!
-//! ONE difference of the application's save stays named and skipped,
-//! pinned by an assertion that turns red when someone completes it:
-//! the network's rebuilt record keeps the before-file's payload byte
-//! at offset 252 where the application's moves it (a field the reader
-//! does not map).
+//! One difference of the application's save stays named on this pair:
+//! the network's two cached summary spans stay the before-file's bytes
+//! — the named gaps, pinned red-when-fixed in `rt_named_gap_pins.rs`.
+//! The network's other data-stream fields and the cached preview's
+//! crown band (located by walking the record's own field sequence and
+//! the decode model's pinned preview points) are written the
+//! application's way, and no part definition is regenerated on this
+//! save.
 //!
 //! The stage files' md5s are verified against the capture's
 //! `MANIFEST.md5` before anything is compared, so the test fails over
@@ -300,11 +303,26 @@ fn the_captured_delete_leaves_the_application_s_shape() {
     let app_network = record_of(&after, NETWORK).expect("the application's network record");
     let before_network = record_of(&before, NETWORK).expect("the before-file's network record");
     assert_eq!(rebuilt_network.len(), app_network.len(), "the rebuilt network record is the application's length");
-    assert_ne!(rebuilt_network, app_network, "named skip: the rebuilt network record differs from the application's");
-    assert_eq!(
-        rebuilt_network[252], before_network[252],
-        "named skip: the rebuilt network record carries the before-file's payload byte at 252"
-    );
+    // Everywhere but the two cached summary spans the record is the
+    // application's bit for bit; in the spans the before-file's bytes —
+    // the named gap (`rt_named_gap_pins.rs` pins it red-when-fixed).
+    for index in 0..app_network.len() {
+        if (740..744).contains(&index) || (766..775).contains(&index) {
+            continue;
+        }
+        assert_eq!(
+            rebuilt_network[index], app_network[index],
+            "the rebuilt network byte {index} is the application's (but for the two named-gap summary spans)"
+        );
+    }
+    for &(from, to) in &[(740usize, 744usize), (766usize, 775usize)] {
+        assert_eq!(
+            &rebuilt_network[from..to],
+            &before_network[from..to],
+            "the rebuilt network keeps the before-file's payload bytes {from}..{to} (the named gap)"
+        );
+    }
+    assert_eq!(rebuilt_network[252], 0x8e, "the rebuilt network record carries the application's re-cached elevation byte at 252");
     assert_eq!(app_network[252], 0x8e, "the application's save moves the payload byte at 252");
     assert_eq!(before_network[252], 0x6f, "the before-file's payload byte at 252");
     let rebuilt_view = record_of(&doc, VIEW).expect("the profile view's rebuilt record");

@@ -14,14 +14,16 @@
 //! slots in place — the slot and its kind stay, the handle goes to
 //! zero — and the profile view `476F` loses the gone graph part.
 //!
-//! THREE differences of the application's save are named and skipped,
+//! TWO differences of the application's save are named and skipped,
 //! each pinned by an assertion that turns red when someone completes
-//! it: the network's rebuilt record keeps the before-file's payload
-//! byte at offset 740 where the application's moves one down (a field
-//! the reader does not map); and the application's save regenerates a
-//! part definition object at a fresh handle (`4F35` out, `523A` in,
-//! new children, the surviving structure `4773` re-pointed) — the
-//! rebuilt file keeps the before-file's definition chain.
+//! it: the network's rebuilt record keeps the before-file's bytes in
+//! its two cached summary spans where the application's save moves
+//! them (fields the reader does not map); and the application's save
+//! regenerates a part definition object at a fresh handle (`4F35` out,
+//! `523A` in, new children, the surviving structure `4773` re-pointed)
+//! — the rebuilt file keeps the before-file's definition chain. The
+//! network's data-stream fields and the cached preview's crown band
+//! are written the application's way.
 //!
 //! The stage files' md5s are verified against the capture's
 //! `MANIFEST.md5` before anything is compared, so the test fails over
@@ -341,13 +343,25 @@ fn the_captured_delete_leaves_the_application_s_shape() {
     let app_network = record_of(&after, NETWORK).expect("the application's network record");
     let before_network = record_of(&before, NETWORK).expect("the before-file's network record");
     assert_eq!(rebuilt_network.len(), app_network.len(), "the rebuilt network record is the application's length");
-    assert_ne!(rebuilt_network, app_network, "named skip: the rebuilt network record differs from the application's");
-    assert_eq!(
-        rebuilt_network[740], before_network[740],
-        "named skip: the rebuilt network record carries the before-file's payload byte at 740"
-    );
-    assert_eq!(app_network[740], 0x75, "the application's save moves the payload byte at 740 down");
-    assert_eq!(before_network[740], 0x76, "the before-file's payload byte at 740");
+    // Everywhere but the two cached summary spans the record is the
+    // application's bit for bit; in the spans the before-file's bytes —
+    // the named gap (`rt_named_gap_pins.rs` pins it red-when-fixed).
+    for index in 0..app_network.len() {
+        if (740..743).contains(&index) || (767..775).contains(&index) {
+            continue;
+        }
+        assert_eq!(
+            rebuilt_network[index], app_network[index],
+            "the rebuilt network byte {index} is the application's (but for the two named-gap summary spans)"
+        );
+    }
+    for &(from, to) in &[(740usize, 743usize), (767usize, 775usize)] {
+        assert_eq!(
+            &rebuilt_network[from..to],
+            &before_network[from..to],
+            "the rebuilt network keeps the before-file's payload bytes {from}..{to} (the named gap)"
+        );
+    }
     let rebuilt_view = record_of(&doc, VIEW).expect("the profile view's rebuilt record");
     let app_view = record_of(&after, VIEW).expect("the application's profile view record");
     assert_eq!(rebuilt_view.len(), 1558, "the rebuilt profile view is the application's length");
