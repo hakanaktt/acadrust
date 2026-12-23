@@ -8,10 +8,9 @@ use crate::xdata::ExtendedData;
 use std::collections::{BTreeMap, HashSet};
 
 /// Applications the writers derive extended data for from modelled fields
-/// (dimension overrides, annotative styles, layer transparency and
+/// (annotative styles, layer transparency and
 /// description), so they stay registered whether or not a record names them.
-const WRITER_APPS: [&str; 4] = [
-    "ACAD",
+const WRITER_APPS: [&str; 3] = [
     "AcadAnnotative",
     "AcCmTransparency",
     crate::tables::layer::LAYER_DESCRIPTION_APP,
@@ -28,6 +27,7 @@ impl CadDocument {
         let (mut handles, found) = self.app_usage();
         let mut names: HashSet<String> = found.into_keys().collect();
 
+        names.insert("ACAD".to_owned());
         names.extend(WRITER_APPS.iter().map(|name| name.to_uppercase()));
         // A record that owns objects (its extension dictionary) stays, or
         // they would name a missing owner.
@@ -132,11 +132,16 @@ impl CadDocument {
         (handles, names)
     }
 
-    /// Names of applications an entity's extended data names that have no APPID
-    /// record. A file with XDATA for one is not what AutoCAD writes (it
-    /// writes the record itself), and the DWG writer drops that XDATA.
+    /// Only for a freshly initialized DWG import target.
+    pub(crate) fn remove_default_writer_apps(&mut self) {
+        for name in WRITER_APPS {
+            self.app_ids.remove(name);
+        }
+    }
+
+    /// Missing APPIDs needed by entity XDATA or generated table XDATA.
     pub(crate) fn unregistered_xdata_apps(&self) -> Vec<String> {
-        // Entities only: an object the writers leave out (an index cache)
+        // An object the writers leave out (an index cache)
         // must not get a record for its extended data.
         let mut names = BTreeMap::new();
         self.each_entity_xdata(&mut |xdata: &ExtendedData| {
@@ -146,6 +151,38 @@ impl CadDocument {
                     .or_insert_with(|| record.application_name.clone());
             }
         });
+        // Both writers also generate XDATA from layer and style fields.
+        // Include explicit records on these entries even for default values.
+        let mut require = |handle, app: &str, generated| {
+            if generated
+                || self
+                    .object_xdata
+                    .get(&handle)
+                    .is_some_and(|data| data.get_record(app).is_some())
+            {
+                names
+                    .entry(app.to_uppercase())
+                    .or_insert_with(|| app.to_owned());
+            }
+        };
+        for layer in self.layers.iter() {
+            require(
+                layer.handle,
+                "AcCmTransparency",
+                !layer.transparency.is_opaque(),
+            );
+            require(
+                layer.handle,
+                crate::tables::layer::LAYER_DESCRIPTION_APP,
+                !layer.description.is_empty(),
+            );
+        }
+        for style in self.text_styles.iter() {
+            require(style.handle, "AcadAnnotative", style.annotative);
+        }
+        for style in self.dim_styles.iter() {
+            require(style.handle, "AcadAnnotative", style.annotative);
+        }
         names
             .into_values()
             .filter(|name| !self.app_ids.contains(name))

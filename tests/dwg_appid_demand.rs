@@ -53,3 +53,44 @@ fn derived_layer_and_style_data_survive_without_preseeded_apps() {
         .iter()
         .all(|name| read.app_ids.contains(name) && !d.app_ids.contains(name)));
 }
+
+#[test]
+fn explicit_xdata_and_generated_data_share_a_registration() {
+    use acadrust::xdata::{ExtendedDataRecord, XDataValue};
+    let mut d = sparse();
+    let mut line = Line::new();
+    let mut record = ExtendedDataRecord::new("accmtransparency");
+    record.add_value(XDataValue::Integer32(42));
+    line.common.extended_data.upsert_record(record);
+    let h = d.add_entity(EntityType::Line(line)).unwrap();
+    d.layers.get_mut("0").unwrap().transparency = Transparency::T_50;
+    let read = cycle(&d);
+    assert_eq!(read.app_ids.len(), d.app_ids.len() + 1);
+    assert_eq!(
+        read.layers.get("0").unwrap().transparency,
+        Transparency::T_50
+    );
+    assert_eq!(
+        read.get_entity(h)
+            .unwrap()
+            .common()
+            .extended_data
+            .get_record("AcCmTransparency")
+            .unwrap()
+            .values,
+        vec![XDataValue::Integer32(42)]
+    );
+}
+
+#[test]
+fn unused_source_app_keeps_its_extension_dictionary() {
+    let mut d = sparse();
+    let mut app = acadrust::tables::AppId::new("AcadAnnotative");
+    let h = d.allocate_handle();
+    app.handle = h;
+    d.app_ids.add(app).unwrap();
+    let dictionary = d.ensure_extension_dictionary(h);
+    let read = cycle(&d);
+    assert_eq!(read.app_ids.get("AcadAnnotative").unwrap().handle, h);
+    assert_eq!(read.extension_dictionary_handle(h), Some(dictionary));
+}
