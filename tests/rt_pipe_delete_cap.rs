@@ -14,17 +14,30 @@
 //! slots in place — the slot and its kind stay, the handle goes to
 //! zero — and the profile view `476F` loses the gone graph part.
 //!
-//! FOUR differences of the application's save are named and skipped,
-//! each pinned by an assertion that turns red when someone completes
-//! it: the network's rebuilt record keeps the before-file's payload
-//! byte at offset 740 where the application's moves one down (a field
-//! the reader does not map); the profile view's rebuilt record drops
-//! both of the gone graph part's references while the application nulls
-//! its graph-list slot in place and drops only the tail entry (one
-//! reference longer); and the application's save regenerates a part
-//! definition object at a fresh handle (`4F35` out, `523A` in, new
-//! children, the surviving structure `4773` re-pointed) — the rebuilt
-//! file keeps the before-file's definition chain.
+//! TWO differences of the application's save are named and skipped,
+//! pinned by assertions that turn red when someone completes them.
+//! The pipe-specific one: the application's save regenerates the part
+//! definition object at a fresh, application-allocated handle (`4F35`
+//! out, `523A` in — the record keeps its length but 51 bytes change
+//! inside the class body no record model decodes), re-keys the
+//! `AECC_NETWORK_PART_DEFS` dictionary entry from the old size key to
+//! the regenerated one (`…SRS78.488` -> `…SRS66.24`), and re-points
+//! the surviving structure `4773` (one hard-pointer reference in its
+//! typed stream plus ~116 further bytes across its record this decode
+//! does not model) — the rebuilt file keeps the before-file's
+//! definition chain. The regeneration is the application's
+//! parts-catalog logic, not a derivable byte map: the fresh handle is
+//! its allocator state (the structure delete's save allocates
+//! sequentially from the header seed, the pipe delete's skips nine
+//! handles the file does not explain), the changed body bytes are
+//! catalog state no record model decodes, the dictionary's new key is
+//! a catalog-computed string, and the trigger is delete-kind-dependent
+//! (the structure delete's save keeps `4F35` byte for byte). The other
+//! difference is the network's two cached summary spans, which stay
+//! the before-file's bytes where the application's save moves them
+//! (fields the reader does not map). The network's data-stream fields
+//! are written the application's way; the crate's writer keeps records
+//! it does not edit, so both skips stay.
 //!
 //! The stage files' md5s are verified against the capture's
 //! `MANIFEST.md5` before anything is compared, so the test fails over
@@ -344,17 +357,29 @@ fn the_captured_delete_leaves_the_application_s_shape() {
     let app_network = record_of(&after, NETWORK).expect("the application's network record");
     let before_network = record_of(&before, NETWORK).expect("the before-file's network record");
     assert_eq!(rebuilt_network.len(), app_network.len(), "the rebuilt network record is the application's length");
-    assert_ne!(rebuilt_network, app_network, "named skip: the rebuilt network record differs from the application's");
-    assert_eq!(
-        rebuilt_network[740], before_network[740],
-        "named skip: the rebuilt network record carries the before-file's payload byte at 740"
-    );
-    assert_eq!(app_network[740], 0x75, "the application's save moves the payload byte at 740 down");
-    assert_eq!(before_network[740], 0x76, "the before-file's payload byte at 740");
+    // Everywhere but the two cached summary spans the record is the
+    // application's bit for bit; in the spans the before-file's bytes —
+    // the named gap (`rt_named_gap_pins.rs` pins it red-when-fixed).
+    for index in 0..app_network.len() {
+        if (740..743).contains(&index) || (767..775).contains(&index) {
+            continue;
+        }
+        assert_eq!(
+            rebuilt_network[index], app_network[index],
+            "the rebuilt network byte {index} is the application's (but for the two named-gap summary spans)"
+        );
+    }
+    for &(from, to) in &[(740usize, 743usize), (767usize, 775usize)] {
+        assert_eq!(
+            &rebuilt_network[from..to],
+            &before_network[from..to],
+            "the rebuilt network keeps the before-file's payload bytes {from}..{to} (the named gap)"
+        );
+    }
     let rebuilt_view = record_of(&doc, VIEW).expect("the profile view's rebuilt record");
     let app_view = record_of(&after, VIEW).expect("the application's profile view record");
-    assert_eq!(rebuilt_view.len(), 1557, "the rebuilt profile view drops both of the gone graph part's references");
-    assert_ne!(rebuilt_view, app_view, "named skip: the rebuilt profile view differs from the application's");
+    assert_eq!(rebuilt_view.len(), 1558, "the rebuilt profile view is the application's length");
+    assert_eq!(rebuilt_view, app_view, "the rebuilt profile view is the application's record bit for bit");
     assert_eq!(
         strings_of(&doc, VIEW),
         strings_of(&after, VIEW),

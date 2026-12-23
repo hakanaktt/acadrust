@@ -47,6 +47,7 @@ pub use entity::{
 };
 pub use fields::{NumberRole, PreviewRecord, StoredNumber};
 pub use geometry::{decode_profiles, map_profile_points, polyline_from_type6};
+pub(crate) use geometry::write_bytes_at_bit;
 pub use host::entities_anchored_to;
 pub(crate) use host::{is_architecture_entity, objects_owned_by};
 pub use metrics::{
