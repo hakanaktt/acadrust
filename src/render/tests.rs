@@ -1705,6 +1705,7 @@ fn truetype_text_run_carries_the_decoded_string() {
     assert_eq!(scene.glyphs[0].text, "Ø25");
 }
 
+#[cfg(feature = "render")]
 #[test]
 fn truetype_text_underline_is_a_stroke_under_the_span() {
     // The glyphs stay a TrueType run; the underline is a scene stroke beside

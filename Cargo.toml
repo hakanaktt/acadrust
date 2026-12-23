@@ -17,12 +17,14 @@ default = ["parallel"]
 parallel = ["dep:rayon"]
 serde = ["dep:serde", "bitflags/serde", "indexmap/serde"]
 import = ["dep:quick-xml", "dep:serde_json"]
-# Scene compiler: resolves an entity tree into strokes, fills, and glyphs. No GPU.
-render = ["dep:earcut", "dep:fontdue", "dep:image"]
+# Pure scene compiler + SHX stroke geometry (no fontdue/image).
+render-compile = ["dep:earcut"]
+# Full scene compiler + TTF/image helpers (existing behavior).
+render = ["render-compile", "dep:fontdue", "dep:image"]
 # The wgpu draw path (`Renderer`, `render_rgba`) on top of the compiler.
 gpu = ["render", "dep:wgpu", "dep:pollster"]
 # GLB (binary glTF 2.0) export of 3D solids and meshes, built on the scene compiler.
-export = ["render", "dep:serde_json"]
+export = ["render-compile", "dep:serde_json"]
 # Vertical toolset classes. Off by default: without a toolset's feature its
 # records stay unknown entities and objects and are saved back unchanged.
 # `arch` also carries the AEC platform classes MEP and Civil build on.

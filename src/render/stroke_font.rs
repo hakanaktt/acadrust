@@ -1817,6 +1817,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "render")]
     #[test]
     fn write_specimen_when_requested() {
         if std::env::var_os("ACADRUST_FONT_SPECIMEN").is_none() {
@@ -1827,6 +1828,7 @@ mod tests {
         write_contact(&root.join("acadrust-font-contact-4.png"));
     }
 
+    #[cfg(feature = "render")]
     fn write_specimen(path: &std::path::Path) {
         let font = font();
         let scale = 1.05_f64;
@@ -1859,6 +1861,7 @@ mod tests {
         image.save(path).unwrap();
     }
 
+    #[cfg(feature = "render")]
     fn write_contact(path: &std::path::Path) {
         let font = font();
         let sample = "AaBbCcDdEeFfGgHhIiJjKkLlMmNnOoPpQqRrSsTtUuVvWwXxYyZz0123456789&@#$%";
@@ -1883,6 +1886,7 @@ mod tests {
         image.save(path).unwrap();
     }
 
+    #[cfg(feature = "render")]
     fn draw_line(
         image: &mut image::RgbaImage,
         font: &ShapeFont,
@@ -1909,6 +1913,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "render")]
     fn paint_segment(
         image: &mut image::RgbaImage,
         x0: f64,
@@ -1926,6 +1931,7 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "render")]
     fn paint_disk(image: &mut image::RgbaImage, x: f64, y: f64, radius: f64, ink: image::Rgba<u8>) {
         let reach = radius.ceil() as i32;
         let cx = x.round() as i32;
