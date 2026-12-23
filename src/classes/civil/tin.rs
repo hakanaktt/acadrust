@@ -379,7 +379,7 @@ impl TinDefinition {
     /// References the definition takes after the record's hard owner.
     pub fn source_count(&self) -> usize {
         match &self.operation {
-            TinOperation::PointGroup | TinOperation::PasteSurface | TinOperation::PointFile { .. } | TinOperation::CorridorSurface(_) => 1,
+            TinOperation::PointGroup | TinOperation::PasteSurface | TinOperation::PointFile { .. } | TinOperation::CorridorSurface(_) | TinOperation::GradingGroup => 1,
             TinOperation::TinVolume { .. } | TinOperation::GridVolume { .. } => 2,
             TinOperation::Breaklines(_, l) | TinOperation::Contours(l) | TinOperation::Boundary { lines: l, .. } | TinOperation::WallBreaklines { lines: l, .. } => l.objects as usize,
             _ => 0,
