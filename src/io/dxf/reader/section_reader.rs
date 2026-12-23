@@ -16038,14 +16038,14 @@ impl<'a> SectionReader<'a> {
                 dimension.set_definition_point(point);
             }
         }
-        if let Dimension::Ordinate(value) = &mut dimension {
-            value.refresh_measurement();
-        }
         // Without group 42 the measurement follows the geometry, which is
-        // only complete here: a linear dimension projects in its OCS.
+        // only complete here: a linear dimension projects in its OCS, an
+        // ordinate dimension measures from its datum along its own axes.
         if actual_measurement.is_none() {
-            if let Dimension::Linear(value) = &mut dimension {
-                value.refresh_measurement();
+            match &mut dimension {
+                Dimension::Linear(value) => value.refresh_measurement(),
+                Dimension::Ordinate(value) => value.refresh_measurement(),
+                _ => {}
             }
         }
 

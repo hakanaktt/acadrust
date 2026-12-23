@@ -5217,7 +5217,10 @@ impl DwgDocumentBuilder {
                     map_dimension_common(&mut dim.base, &data.common, &maps);
                     dim.definition_point = data.definition_point;
                     dim.base.definition_point = data.definition_point;
-                    dim.refresh_measurement();
+                    // R13/R14 do not store the measurement.
+                    if !self.obj_reader.version().r2000_plus() {
+                        dim.refresh_measurement();
+                    }
                     document
                         .push_entity(EntityType::Dimension(Box::new(Dimension::Ordinate(dim))));
                 }
