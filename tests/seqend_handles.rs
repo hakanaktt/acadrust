@@ -203,3 +203,26 @@ fn dwg(doc: &CadDocument) -> Result<CadDocument, Box<dyn std::error::Error>> {
     let bytes = DwgWriter::write_to_vec(doc)?;
     Ok(DwgReader::from_stream(Cursor::new(bytes)).read()?)
 }
+
+#[test]
+fn an_empty_attribute_sequence_keeps_its_end_without_other_attributes() -> Res {
+    let mut doc = drawing()?;
+    let mut empty = Insert::new("TITLE".into(), Vector3::ZERO);
+    let end = doc.allocate_handle();
+    empty.seqend_handle = Some(end);
+    let owner = doc.add_entity(EntityType::Insert(empty))?;
+    let plain = doc.add_entity(EntityType::Insert(Insert::new("TITLE".into(), Vector3::ZERO)))?;
+    let mut null = Insert::new("TITLE".into(), Vector3::ZERO);
+    null.seqend_handle = Some(Handle::NULL);
+    let null_owner = doc.add_entity(EntityType::Insert(null))?;
+
+    for _ in 0..2 {
+        let bytes = DwgWriter::write_to_vec(&doc)?;
+        doc = DwgReader::from_stream(Cursor::new(bytes)).read()?;
+        assert_eq!(seqend_of(&doc, owner), Some(end));
+        assert!(values(&doc, owner).is_empty());
+        assert_eq!(seqend_of(&doc, plain), None);
+        assert_eq!(seqend_of(&doc, null_owner), None);
+    }
+    Ok(())
+}
