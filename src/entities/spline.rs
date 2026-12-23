@@ -313,16 +313,31 @@ impl Spline {
 
     /// The clamped cubic NURBS through the fit points of a fit-point spline:
     /// knots at the fit parameters (chord, square-root chord or uniform, by
-    /// `knot_parameterization`), four times at each end. The two missing
-    /// conditions are the start/end tangents when set, else a zero second
-    /// derivative at that end; a closed fit spline is treated the same, its
-    /// last fit point repeating the first. `None` when there is nothing to
-    /// interpolate or two consecutive fit points coincide.
+    /// `knot_parameterization`), four times at each end. When `flags.closed` is
+    /// set and both endpoint tangents are unset, closes the loop (repeating the
+    /// first fit point if absent) and imposes periodic C1/C2 seam continuity;
+    /// otherwise uses the start/end tangents when set, else a zero second
+    /// derivative at that end. `None` when there is nothing to interpolate or
+    /// two consecutive fit points coincide.
     pub(crate) fn interpolate_fit_cubic(&self) -> Option<ClampedSpline> {
         let q = &self.fit_points;
         if self.degree != 3 || q.len() < 2 || !self.control_points.is_empty() {
             return None;
         }
+        let periodic = self.flags.closed
+            && self.begin_tangent == Vector3::ZERO
+            && self.end_tangent == Vector3::ZERO;
+        let closed_buf;
+        let q: &[Vector3] =
+            if periodic && q.len() >= 3 && (q[q.len() - 1] - q[0]).length() >= 1e-12 {
+                let mut closed = Vec::with_capacity(q.len() + 1);
+                closed.extend_from_slice(q);
+                closed.push(q[0]);
+                closed_buf = closed;
+                &closed_buf
+            } else {
+                q
+            };
         let n = q.len() - 1;
         let mut params = vec![0.0];
         let mut chord = 0.0;
@@ -356,9 +371,24 @@ impl Spline {
                 (row(u, 1), tangent.normalize() * speed)
             }
         };
-        let mut rows = vec![(unit(0), q[0]), end(u0, self.begin_tangent)];
-        rows.extend((1..n).map(|k| (row(params[k], 0), q[k])));
-        rows.push(end(un, self.end_tangent));
+        let mut rows = Vec::with_capacity(m);
+        rows.push((unit(0), q[0]));
+        if periodic && n >= 2 {
+            let diff = |d: usize| {
+                row(u0, d)
+                    .into_iter()
+                    .zip(row(un, d))
+                    .map(|(a, b)| a - b)
+                    .collect()
+            };
+            rows.push((diff(1), Vector3::ZERO));
+            rows.extend((1..n).map(|k| (row(params[k], 0), q[k])));
+            rows.push((diff(2), Vector3::ZERO));
+        } else {
+            rows.push(end(u0, self.begin_tangent));
+            rows.extend((1..n).map(|k| (row(params[k], 0), q[k])));
+            rows.push(end(un, self.end_tangent));
+        }
         rows.push((unit(m - 1), q[n]));
         let points = solve(rows)?;
         Some(ClampedSpline {
