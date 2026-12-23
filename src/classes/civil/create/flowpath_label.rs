@@ -41,7 +41,7 @@
 //! form and the zero guid.
 
 use super::support::*;
-use crate::classes::civil::labels::{LabelGroupLabel, LabelGroupRecord, LabelNode, LabelProperty, LabelValue};
+use crate::classes::civil::labels::{LabelGroupLabel, LabelGroupRecord, LabelNode, LabelOverride, LabelOverrideBlock, LabelProperty, LabelValue};
 use crate::entities::EntityCommon;
 use crate::error::DxfError;
 use crate::types::Handle;
@@ -99,7 +99,7 @@ pub struct NewFlowPathLabel {
     pub class_word: u32,
     /// The label's overrides (the recorded form carries none — the
     /// label's text is the style's; the writer refuses any).
-    pub overrides: Vec<crate::classes::civil::LabelOverride>,
+    pub overrides: Vec<LabelOverride>,
     /// The settings' reference keys (the label set; the create form
     /// carries the one key [`SET_KEY`]).
     pub keys: Vec<(u32, crate::classes::civil::KeyValue)>,
@@ -320,29 +320,48 @@ fn carried_refs(refs: &[(u64, u8)]) -> Vec<Ref> {
 
 /// Flips an existing catchment flow path label (`label`) — the
 /// application's flip of such a label (`flipped` true; clearing a flip
-/// is not a captured application form and is refused). The captured
-/// application form (the fpud20 capture, Civil 3D 2027, the guarded
-/// userclicks8 stages `P2_fpud20_2.dwg` → `P3_fpud20_3.dwg`, the flip
-/// of the label the earlier stages dragged and restyled; the cap19 stage
-/// reads, `parity_lanes/cap19/out/CMP19.txt` sections P2 and P3) stores
-/// the flip as the label's own override block's new first property —
-/// `{id 6, set C0 0C, byte 1}` prepended before the block's carried
-/// property — and the block's RC grows by the grammar's RC 8 × property
-/// count (8 → 16 over the dragged block). The reference stream, the
-/// texts, the settings, the node and the class run carry bit for bit;
-/// the application walks `Flipped = true` from the property's presence,
-/// no flag bit is written.
+/// is not a captured application form and is refused). The flip is
+/// captured in both of the label's own states, and the writer writes
+/// both:
 ///
-/// A flip of a flow path label that carries no override block is not a
-/// captured application stage (the capture's flip is the flip of the
-/// dragged label; the stages accumulate, so no stage shows the flip of
-/// an untouched flow path label) — refused by name, nothing written.
-/// So are, each by name: a second flip (the record already carries the
+/// * **from an untouched label** — the label carries no override block.
+///   The captured application form (the labelcap1 capture's guarded
+///   LB61_update stages, `LB61_update_1.dwg` → `LB61_update_2.dwg`, the
+///   flip of the Annotate command's own untouched label `0x2031`) gives
+///   the label its first override block — words `(0, 0)`, no preview
+///   bits, RC 8 — born carrying the flip property alone, `{id 6, set C0
+///   0C, byte 1}`, and appends the block's two null slots to the
+///   reference stream (soft 0, hard 0) — the same pair the fpud20
+///   capture's block was born with at its own creating stage (the P0 →
+///   P1 drag), so the pair rides the block's creation, not the flip.
+/// * **from a dragged label** — the label carries the one RC-8
+///   one-property override block. The captured application form (the
+///   fpud20 capture, Civil 3D 2027, the guarded userclicks8 stages
+///   `P2_fpud20_2.dwg` → `P3_fpud20_3.dwg`, the flip of the label the
+///   earlier stages dragged and restyled; the cap19 stage reads,
+///   `parity_lanes/cap19/out/CMP19.txt` sections P2 and P3) stores the
+///   flip as the block's new first property — `{id 6, set C0 0C,
+///   byte 1}` prepended before the block's carried property — and the
+///   block's RC grows by the grammar's RC 8 × property count (8 → 16).
+///   The reference stream carries verbatim (the fpud20 flip moved none
+///   of it).
+///
+/// In both forms the texts, the settings, the node and the class run
+/// carry bit for bit; the application walks `Flipped = true` from the
+/// property's presence, no flag bit is written. The application's flip
+/// also re-anchors the label — the captured LB61_update pair rewrites
+/// the unmapped anchor doubles of the label's raw (bytes 24..38 and
+/// 216..330 of 523) — zones no reader of this crate maps; the writer
+/// carries the opened entity's bytes there (see
+/// `tests/rt_flowpath_label_flip_lb61_cap.rs`).
+///
+/// Refused, each by name: a second flip (the record already carries the
 /// flip property), an override block that is not the grammar's RC-8
-/// one-property form, `flipped = false`, a `label` that is not a civil
-/// record, a record of another class, a record that is not one the
-/// record reader reads or does not re-encode bit for bit, and a record
-/// that stores not exactly the class's one label.
+/// one-property form, more than one override or more than one block,
+/// `flipped = false`, a `label` that is not a civil record, a record of
+/// another class, a record that is not one the record reader reads or
+/// does not re-encode bit for bit, and a record that stores not exactly
+/// the class's one label.
 ///
 /// The record is qualified first (all-or-nothing; nothing is written
 /// before the qualification).
@@ -354,35 +373,65 @@ pub fn flip_flow_path_label(doc: &mut CadDocument, label: Handle, flipped: bool)
     }
     let q = qualify(doc, label)?;
     let label_ = &q.record.labels[0];
-    if label_.overrides.len() != 1 {
-        return Err(invalid(
-            "the label does not carry exactly one override — the captured flip form is the flip of the dragged label's one block (the fpud20 capture's P2 → P3)",
-        ));
+    // The label's own state picks the captured form: no override block
+    // (the LB61_update from-untouched form) or the dragged label's one
+    // RC-8 one-property block (the fpud20 P2 → P3 form).
+    enum Flip {
+        Untouched,
+        Dragged,
     }
-    if label_.overrides[0].blocks.len() != 1 {
-        return Err(invalid(
-            "the label's override does not carry exactly one block — not a captured flip form",
-        ));
-    }
-    let block = &label_.overrides[0].blocks[0];
-    if block.rc != 8 || block.properties.len() != 1 {
-        return Err(invalid(
-            "the label's override block is not the grammar's RC-8 one-property form — not a captured flip form",
-        ));
-    }
-    if block.properties.iter().any(|p| p.id == 6) {
-        return Err(invalid(
-            "the label already carries the flip property — the application's second flip is not a captured form",
-        ));
+    let case = match label_.overrides.as_slice() {
+        [] => Flip::Untouched,
+        [one] if one.blocks.len() == 1 => Flip::Dragged,
+        [_one] => {
+            return Err(invalid(
+                "the label's override does not carry exactly one block — not a captured flip form",
+            ));
+        }
+        [..] => {
+            return Err(invalid(
+                "the label carries more than one override — not a captured flip form",
+            ));
+        }
+    };
+    if let Flip::Dragged = case {
+        let block = &label_.overrides[0].blocks[0];
+        if block.rc != 8 || block.properties.len() != 1 {
+            return Err(invalid(
+                "the label's override block is not the grammar's RC-8 one-property form — not a captured flip form",
+            ));
+        }
+        if block.properties.iter().any(|p| p.id == 6) {
+            return Err(invalid(
+                "the label already carries the flip property — the application's second flip is not a captured form",
+            ));
+        }
     }
     let mut record = q.record;
-    let block = &mut record.labels[0].overrides[0].blocks[0];
-    block.properties.insert(0, LabelProperty { id: 6, set: 0x0CC0, value: LabelValue::Byte(1) });
-    block.rc = (block.properties.len() as u8) * 8;
-    put_entity(doc, &q.dxf, q.common, |w| crate::classes::civil::labels::write_record(w, &record), Body {
-        refs: carried_refs(&q.refs),
-        strings: q.strings,
-    })?;
+    let mut refs = carried_refs(&q.refs);
+    match case {
+        Flip::Untouched => {
+            record.labels[0].overrides = vec![LabelOverride {
+                blocks: vec![LabelOverrideBlock {
+                    words: (0, 0),
+                    bits: 0b00,
+                    rc: 8,
+                    properties: vec![LabelProperty { id: 6, set: 0x0CC0, value: LabelValue::Byte(1) }],
+                }],
+            }];
+            // The block's two null slots ride its creation (the fpud20
+            // drag's P0 → P1 pair; the LB61_update flip's appended
+            // slots).
+            refs.push(soft_pointer(0));
+            refs.push(hard_pointer(0));
+        }
+        Flip::Dragged => {
+            let block = &mut record.labels[0].overrides[0].blocks[0];
+            block.properties.insert(0, LabelProperty { id: 6, set: 0x0CC0, value: LabelValue::Byte(1) });
+            block.rc = (block.properties.len() as u8) * 8;
+        }
+    }
+    put_entity(doc, &q.dxf, q.common, |w| crate::classes::civil::labels::write_record(w, &record), Body { refs, strings: q.strings })?;
     Ok(())
 }
 
@@ -527,7 +576,7 @@ mod tests {
         ));
         // overrides are out of the recorded form
         let mut overridden = NewFlowPathLabel::new();
-        overridden.overrides.push(crate::classes::civil::LabelOverride { blocks: Vec::new() });
+        overridden.overrides.push(LabelOverride { blocks: Vec::new() });
         assert!(matches!(
             add_flow_path_label(&mut doc, catchment, style, None, &overridden),
             Err(DxfError::Parse(_))
