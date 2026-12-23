@@ -15,15 +15,30 @@
 //! zero — and the profile view `476F` loses the gone graph part.
 //!
 //! TWO differences of the application's save are named and skipped,
-//! each pinned by an assertion that turns red when someone completes
-//! it: the network's rebuilt record keeps the before-file's bytes in
-//! its two cached summary spans where the application's save moves
-//! them (fields the reader does not map); and the application's save
-//! regenerates a part definition object at a fresh handle (`4F35` out,
-//! `523A` in, new children, the surviving structure `4773` re-pointed)
-//! — the rebuilt file keeps the before-file's definition chain. The
-//! network's data-stream fields and the cached preview's crown band
-//! are written the application's way.
+//! pinned by assertions that turn red when someone completes them.
+//! The pipe-specific one: the application's save regenerates the part
+//! definition object at a fresh, application-allocated handle (`4F35`
+//! out, `523A` in — the record keeps its length but 51 bytes change
+//! inside the class body no record model decodes), re-keys the
+//! `AECC_NETWORK_PART_DEFS` dictionary entry from the old size key to
+//! the regenerated one (`…SRS78.488` -> `…SRS66.24`), and re-points
+//! the surviving structure `4773` (one hard-pointer reference in its
+//! typed stream plus ~116 further bytes across its record this decode
+//! does not model) — the rebuilt file keeps the before-file's
+//! definition chain. The regeneration is the application's
+//! parts-catalog logic, not a derivable byte map: the fresh handle is
+//! its allocator state (the structure delete's save allocates
+//! sequentially from the header seed, the pipe delete's skips nine
+//! handles the file does not explain), the changed body bytes are
+//! catalog state no record model decodes, the dictionary's new key is
+//! a catalog-computed string, and the trigger is delete-kind-dependent
+//! (the structure delete's save keeps `4F35` byte for byte). The other
+//! difference is the network's two cached summary spans, which stay
+//! the before-file's bytes where the application's save moves them
+//! (fields the reader does not map). The network's data-stream fields
+//! and the cached preview's crown band are written the application's
+//! way; the crate's writer keeps records it does not edit, so both
+//! skips stay.
 //!
 //! The stage files' md5s are verified against the capture's
 //! `MANIFEST.md5` before anything is compared, so the test fails over
