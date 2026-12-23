@@ -102,7 +102,12 @@ pub(super) fn default_label_style(doc: &CadDocument, path: [i32; 3]) -> Option<u
         node = node.and_then(|n| read_node(doc, n)).and_then(|n| {
             let child = |k: i32| n.children.iter().find(|c| c.0 == k).map(|c| Handle::new(c.1));
             child(key).or_else(|| {
-                if key != DEFAULT_STYLE_ID {
+                // A default style names itself by `DEFAULT_STYLE_ID` or,
+                // on the application's own trees, by a text key of the
+                // application's choosing (the capture here: the
+                // intersection collection's leaf reads 0x8000_01D7 where
+                // the crate writes 0x8000_01D5) — both are the leaf.
+                if key != DEFAULT_STYLE_ID && key >= 0 {
                     return None;
                 }
                 // A collection whose styles are all named lists its default

@@ -232,8 +232,9 @@ pub use groups::{
     set_point_group_styles, Comparison, PointAttribute, PointQuery, QueryConstant, QueryExpression,
 };
 pub use intersection::{
-    add_intersection, add_intersection_with, add_intersection_with_curb_return_profiles,
-    add_intersection_with_curb_returns, remove_intersection, CurbReturnProfiles, IntersectionOffsets,
+    add_intersection, add_intersection_location_label, add_intersection_with,
+    add_intersection_with_curb_return_profiles, add_intersection_with_curb_returns, remove_intersection,
+    CurbReturnProfiles, IntersectionOffsets,
     CURB_RETURN_MARGIN,
 };
 pub use label_style::{
