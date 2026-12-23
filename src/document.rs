@@ -1338,6 +1338,15 @@ impl PartialEq for LastOwner {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub(crate) struct LegacyMText(pub(crate) HashMap<Handle, Arc<(String, String)>>);
+
+impl PartialEq for LegacyMText {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 /// A CAD document containing all drawing data
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -1435,6 +1444,11 @@ pub struct CadDocument {
     /// object handle → its `AcDbScale` handle (in `ACAD_SCALELIST`), so a
     /// consumer can resolve an annotative entity's applied annotation scale.
     pub context_scales: HashMap<Handle, Handle>,
+
+    // Original and restored text only for MTEXTs with a matching 2008
+    // round-trip record. Source provenance, not a drawing reference.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) legacy_mtext: LegacyMText,
 
     /// AcDbBlockRepresentationData link: representation-object handle → the
     /// dynamic block-definition handle it represents (group code 340). Lets a
@@ -1717,6 +1731,7 @@ impl CadDocument {
             objects: HashMap::new(),
             block_visibility_params: HashMap::new(),
             context_scales: HashMap::new(),
+            legacy_mtext: LegacyMText::default(),
             block_representations: HashMap::new(),
             fields: HashMap::new(),
             summary_info: SummaryInfo::default(),
