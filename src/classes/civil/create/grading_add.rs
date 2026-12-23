@@ -89,10 +89,13 @@ pub struct GradeToDistance {
     /// The slope, rise over run (2:1 = 0.5): above 0 upward, below 0
     /// downward, not 0.
     pub slope: f64,
-    /// The daylight's two ends, across from the footprint's start and
-    /// end: the footprint graded to `distance` at `slope` on the side. The
-    /// caller solves them; the record stores them as given.
-    pub daylight: [[f64; 3]; 2],
+    /// The daylight's points, from across the footprint's start to across
+    /// its end: the footprint graded to `distance` at `slope` on the side.
+    /// Two for a footprint of two points. With a corner, three on its
+    /// inside (the offsets' meeting point between) or four on its outside
+    /// (the ends of the arc about the corner between). The caller solves
+    /// them; the record stores them as given.
+    pub daylight: Vec<[f64; 3]>,
     /// The layer of the grading and its feature lines.
     pub layer: String,
     /// Who creates it (the criteria copy's creator and modifier).
@@ -264,7 +267,7 @@ pub fn grade_to_distance_of(doc: &CadDocument, grading: Handle) -> Option<GradeT
     let topology = c.topology()?;
     let points = |id: i32| topology.edge_ids.iter().position(|e| *e == id).map(|i| topology.edge_points(i));
     let (foot, day) = (points(site.footprint_edge)?, points(site.daylight_edge)?);
-    let (a, b, d0, d1) = (foot.first()?, foot.get(1)?, day.first()?, day.last()?);
+    let (a, b, d0) = (foot.first()?, foot.get(1)?, day.first()?);
     let left = (b.x - a.x) * (d0.y - a.y) - (b.y - a.y) * (d0.x - a.x) > 0.0;
     Some(GradeToDistance {
         feature_line,
@@ -274,7 +277,7 @@ pub fn grade_to_distance_of(doc: &CadDocument, grading: Handle) -> Option<GradeT
         left,
         distance: value(0x3004)?,
         slope: value(0x3122)?,
-        daylight: [[d0.x, d0.y, d0.z], [d1.x, d1.y, d1.z]],
+        daylight: day.iter().map(|p| [p.x, p.y, p.z]).collect(),
         layer,
         user: String::new(),
         now: 0.0,
@@ -1037,9 +1040,15 @@ impl Container {
         let length: f64 = points.windows(2).map(|w| span(w[0], w[1])).sum();
         // The daylight, as the caller solved it: `d` across from the
         // footprint's start, `c` across from its end.
-        let [d, c] = g.daylight;
-        if !d.iter().chain(c.iter()).all(|v| v.is_finite()) || (d[0] == c[0] && d[1] == c[1]) {
-            return Err(invalid("the daylight's ends must be two distinct finite points"));
+        let given = &g.daylight;
+        let (Some(&d), Some(&c)) = (given.first(), given.last()) else {
+            return Err(invalid("the daylight has no points"));
+        };
+        if !given.iter().flatten().all(|v| v.is_finite()) || given.windows(2).any(|w| w[0][0] == w[1][0] && w[0][1] == w[1][1]) {
+            return Err(invalid("the daylight's points must be distinct finite points"));
+        }
+        if count == 2 && given.len() != 2 {
+            return Err(invalid("the daylight of a footprint of two points has two points"));
         }
         let (a, b) = (points[0], points[count - 1]);
         let (quads, day, corner, corner_at, inner, anchor) = if count == 2 {
@@ -1052,43 +1061,48 @@ impl Container {
                 let k = span(p, q);
                 [(q[0] - p[0]) / k, (q[1] - p[1]) / k]
             };
-            let side = |u: [f64; 2]| if g.left { [-u[1], u[0]] } else { [u[1], -u[0]] };
             let (u1, u2) = (unit(a, p), unit(p, b));
-            let (s1, s2) = (side(u1), side(u2));
-            // The offset: the daylight's start from the footprint's start,
-            // its end from the footprint's end, at one elevation.
-            let h = span(a, d);
             let z = d[2];
-            if (span(b, c) - h).abs() > 1e-6 * h.max(1.0) || c[2] != z || h <= 0.0 {
-                return Err(invalid("the daylight's ends are not at one distance and elevation from the footprint"));
+            if given.iter().any(|q| q[2] != z) {
+                return Err(invalid("the daylight's points are not at one elevation"));
             }
-            let off = |q: [f64; 3], s: [f64; 2]| [q[0] + h * s[0], q[1] + h * s[1], z];
             let turn = u1[0] * u2[1] - u1[1] * u2[0];
             if turn.abs() < 1e-9 {
                 return Err(invalid("the footprint does not turn at its middle point"));
             }
-            let quads = vec![[a, p, off(p, s1), d], [p, b, c, off(p, s2)]];
-            let (q1, q2) = (off(p, s1), off(p, s2));
-            let (day, corner, inner) = if (turn > 0.0) != g.left {
+            // Each segment's face before the corner trims it ends where
+            // its daylight, run on along the segment, is across from the
+            // corner.
+            let along = |from: [f64; 3], to: [f64; 3], u: [f64; 2]| (to[0] - from[0]) * u[0] + (to[1] - from[1]) * u[1];
+            let run = |from: [f64; 3], u: [f64; 2], by: f64| [from[0] + by * u[0], from[1] + by * u[1], z];
+            let outside = (turn > 0.0) != g.left;
+            let (day, corner, inner, q1, q2) = if outside {
                 // ponytail: the stages grade the outside of a left turn on
                 // the right, the daylight above; the mirror and a falling
                 // daylight wait for their own stages.
                 if g.left || z <= foot {
                     return Err(invalid("the outside of a corner is measured only on the right of a left turn, the daylight above"));
                 }
-                let sweep = (s1[0] * s2[1] - s1[1] * s2[0]).atan2(s1[0] * s2[0] + s1[1] * s2[1]);
+                let [_, q1, q2, _] = given[..] else {
+                    return Err(invalid("the daylight round the outside of a corner has four points (the arc's ends between)"));
+                };
+                // The arc's sweep about the corner, as the record's bulge
+                // stores it.
+                let (r1, r2) = ([q1[0] - p[0], q1[1] - p[1]], [q2[0] - p[0], q2[1] - p[1]]);
+                let sweep = (r1[0] * r2[1] - r1[1] * r2[0]).atan2(r1[0] * r2[0] + r1[1] * r2[1]);
                 let inner = Inner { nodes: vec![p, q1, q2], edges: vec![(0x32, 1, 2), (0x80_0002, 1, 3)], entry: Some((1, entry_rank(p, q1, q2))) };
-                (vec![d, q1, q2, c], Corner::Arc(sweep), inner)
+                (vec![d, q1, q2, c], Corner::Arc(sweep), inner, q1, q2)
             } else {
-                let k = h / (1.0 + s1[0] * s2[0] + s1[1] * s2[1]);
-                let m = [p[0] + k * (s1[0] + s2[0]), p[1] + k * (s1[1] + s2[1]), z];
-                let along = |from: [f64; 3], to: [f64; 3], u: [f64; 2]| (to[0] - from[0]) * u[0] + (to[1] - from[1]) * u[1];
+                let [_, m, _] = given[..] else {
+                    return Err(invalid("the daylight on the inside of a corner has three points (the offsets' meeting point between)"));
+                };
                 if along(d, m, u1) <= 0.0 || along(m, c, u2) <= 0.0 {
                     return Err(invalid("the daylight's offsets cross before the corner (the footprint's segments are too short for the distance)"));
                 }
                 let inner = Inner { nodes: vec![m, p], edges: vec![(0x2, 1, 2)], entry: Some((1, 0)) };
-                (vec![d, m, c], Corner::Miter, inner)
+                (vec![d, m, c], Corner::Miter, inner, run(d, u1, span(a, p)), run(c, u2, -span(p, b)))
             };
+            let quads = vec![[a, p, q1, d], [p, b, c, q2]];
             // ponytail: the label on the last segment's face, at the
             // stages' elevations; one 90° stage puts it elsewhere on the
             // first segment (its rule not found).
