@@ -19,15 +19,39 @@ use std::path::PathBuf;
 const NET: u64 = 0x4774;
 
 /// The captured records, the deleted-pipe counter and surviving
-/// structure count each must arrive at, and the first position
-/// vector double's bit pattern (the second and third are the model's
-/// pinned constants). The counter compares by bit pattern: `0.0` and
-/// `1.0`.
-const RECORDS: [(&str, u64, i32, u64); 4] = [
-    ("ENTDEL_d9pipe_1.dwg", 0, 3, 829229450305),
-    ("ENTDEL_d9pipe_2.dwg", 4607182418800017408, 3, 829111878721),
-    ("ENTDEL_d9structure_1.dwg", 0, 3, 829229450305),
-    ("ENTDEL_d9structure_2.dwg", 0, 2, 141016590599233),
+/// structure count each must arrive at, the first position vector
+/// double's bit pattern (the second and third are the model's pinned
+/// constants), and the crown elevation the preview draws (compared by
+/// bit pattern). The counter compares by bit pattern: `0.0` and `1.0`.
+const RECORDS: [(&str, u64, i32, u64, u64); 4] = [
+    (
+        "ENTDEL_d9pipe_1.dwg",
+        0,
+        3,
+        829229450305,
+        CROWN_BITS,
+    ),
+    (
+        "ENTDEL_d9pipe_2.dwg",
+        4607182418800017408,
+        3,
+        829111878721,
+        CROWN_BITS,
+    ),
+    (
+        "ENTDEL_d9structure_1.dwg",
+        0,
+        3,
+        829229450305,
+        CROWN_BITS,
+    ),
+    (
+        "ENTDEL_d9structure_2.dwg",
+        0,
+        2,
+        141016590599233,
+        RECROWN_BITS,
+    ),
 ];
 
 /// The pinned second and third position-vector doubles.
@@ -37,9 +61,18 @@ const VECTOR_B2_BITS: u64 = 306807724631475265;
 /// The preview's points per polyline record.
 const POLY_COUNTS: [usize; 6] = [5, 5, 2, 2, 2, 2];
 
-/// The crown: the greatest elevation the preview draws, the same value
-/// in all four captures (compared by bit pattern).
+/// The crown: the greatest elevation the preview draws (compared by
+/// bit pattern). The removed structure's own surface in the three
+/// records whose save leaves the preview standing — the before
+/// records and the pipe pair's after (a pipe's delete moves no
+/// preview byte).
 const CROWN_BITS: u64 = 4662631138732900975;
+
+/// The crown of the structure pair's after record: the application's
+/// own save re-caches the crown band onto the first surviving
+/// structure's surface, so the preview's greatest elevation drops to
+/// it — the same nine (owner, index) positions, a lower payload.
+const RECROWN_BITS: u64 = 4662631137753384846;
 
 /// The crown band, named by (owner, index) alone: top edge and the two
 /// corner marks that close it.
@@ -61,7 +94,7 @@ fn the_network_class_body_walks_past_the_summary_blob_to_both_counts() {
         eprintln!("ENTDEL_CAP_DIR unset: the network field walk is skipped");
         return;
     };
-    for (name, want_counter, want_count, want_b0_bits) in RECORDS {
+    for (name, want_counter, want_count, want_b0_bits, _crown_bits) in RECORDS {
         let doc = DwgReader::from_file(cap.join(name)).unwrap().read().unwrap();
         let EntityType::Extended(x) = doc.get_entity(Handle::new(NET)).expect("the network is in the record") else {
             panic!("{name}: the network is not an extended entity");
@@ -102,7 +135,7 @@ fn the_preview_gives_every_point_an_owner_and_index() {
         eprintln!("ENTDEL_CAP_DIR unset: the preview owner/index walk is skipped");
         return;
     };
-    for (name, _, _, _) in RECORDS {
+    for (name, _counter, _count, _vector, crown_bits) in RECORDS {
         let doc = DwgReader::from_file(cap.join(name)).unwrap().read().unwrap();
         let EntityType::Extended(x) = doc.get_entity(Handle::new(NET)).expect("the network is in the record") else {
             panic!("{name}: the network is not an extended entity");
@@ -125,10 +158,10 @@ fn the_preview_gives_every_point_an_owner_and_index() {
             .iter()
             .map(|p: &NetworkPreviewPoint| p.point.y.to_bits())
             .fold(0u64, u64::max);
-        assert_eq!(crown, CROWN_BITS, "{name}: the crown elevation");
+        assert_eq!(crown, crown_bits, "{name}: the crown elevation");
         let band: Vec<(usize, usize)> = points
             .iter()
-            .filter(|p| p.point.y.to_bits() == CROWN_BITS)
+            .filter(|p| p.point.y.to_bits() == crown_bits)
             .map(|p| (p.owner, p.index))
             .collect();
         assert_eq!(band, CROWN_BAND, "{name}: the crown band's (owner, index) positions");
