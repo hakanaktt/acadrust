@@ -94,6 +94,7 @@ pub(super) fn census(d: &CadDocument) -> Result<u64> {
         block_visibility_params: _,
         context_scales: _,
         legacy_mtext: _,
+        recomposed_layers: _,
         block_representations: _,
         fields: _,
         summary_info: _,

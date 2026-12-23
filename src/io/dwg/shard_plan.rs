@@ -7,6 +7,7 @@
 //! `BLOCK`/`ENDBLK` markers, plus its own group of entity records.
 
 use foldhash::{HashMap, HashMapExt, HashSet, HashSetExt};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::document::CadDocument;
@@ -35,6 +36,8 @@ pub(crate) struct ShardState {
     pub(crate) shared: HandleMap,
     /// Each shard's own records, taken as the shard is read.
     pub(crate) plan: Vec<ShardRecords>,
+    /// (Decomposition INSERT, copy layer) pairs across all shards.
+    pub(crate) copy_layers: Arc<Vec<(u64, u64)>>,
     /// The shard being read.
     pub(crate) index: usize,
 }
@@ -45,6 +48,7 @@ impl ShardState {
             max_entities,
             objects: None,
             shared: HandleMap::default(),
+            copy_layers: Arc::default(),
             plan: Vec::new(),
             index: 0,
         }
@@ -63,6 +67,7 @@ impl ShardState {
             max_entities: self.max_entities,
             objects: self.objects.clone(),
             shared: self.shared.clone(),
+            copy_layers: Arc::clone(&self.copy_layers),
             plan: vec![own.unwrap_or_default()],
             index: 0,
         }
@@ -85,7 +90,7 @@ impl ShardState {
         handle_count: usize,
         document: &CadDocument,
     ) {
-        let (shared, plan) = plan_shards(reader, document, self.max_entities);
+        let (shared, plan) = plan_shards(reader, document, self.max_entities, Arc::make_mut(&mut self.copy_layers));
         self.objects = Some((objects, handle_count));
         self.shared = shared;
         self.plan = plan;
@@ -147,6 +152,7 @@ fn plan_shards(
     reader: &DwgObjectReader,
     document: &CadDocument,
     max_entities: usize,
+    copy_layers: &mut Vec<(u64, u64)>,
 ) -> (HandleMap, Vec<ShardRecords>) {
     let mut handles = reader.handles();
     handles.sort_unstable();
@@ -221,7 +227,7 @@ fn plan_shards(
 
     // The copies in the block of a model-space decomposition INSERT go with
     // that INSERT, so its shard can rebuild the object.
-    let mut copy_of: HashMap<u64, u64> = HashMap::new();
+    let mut copy_of = BTreeMap::new();
     for (insert, apps, block) in model_inserts {
         if !apps.iter().any(|app| decomposition_apps.contains(app)) {
             continue;
@@ -300,6 +306,15 @@ fn plan_shards(
         return whole(&handles);
     }
 
+    // Other shards lack these copies. Keep only their layer references,
+    // not a second copy of each entity or an index of all drawing entities.
+    for (copy, insert) in copy_of {
+        if let Some(layer) = copy_layer_handle(reader, copy) {
+            copy_layers.push((insert, layer));
+        }
+    }
+    copy_layers.sort_unstable();
+    copy_layers.dedup();
     let shared = with_offsets(&shared).into_iter().collect();
     let plan = groups
         .into_iter()
@@ -312,6 +327,18 @@ fn plan_shards(
         })
         .collect();
     (shared, plan)
+}
+
+fn copy_layer_handle(reader: &DwgObjectReader, copy: u64) -> Option<u64> {
+    let offset = reader.offset_for(copy).filter(|&offset| offset >= 0)?;
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let (kind, mut record) = reader.read_record_at(offset as usize).ok()?;
+        let common = reader.read_common_entity_data(&mut record, kind);
+        record.check_error().ok()?;
+        Some(common.layer_handle)
+    }))
+    .ok()
+    .flatten()
 }
 
 fn classify(
