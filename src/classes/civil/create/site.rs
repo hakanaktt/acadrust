@@ -1061,7 +1061,8 @@ pub(super) fn write_container_arranged(doc: &mut CadDocument, handle: Handle, si
     // and faces take new ids and their elements are rewritten), which
     // this crate does not do.
     if let Some((_, _, read)) = &next.elements {
-        if next.actor.is_some() || members.len() != next.edge_ids.len() || members.iter().any(|m| m.read.is_none()) || parcels != read.as_slice() {
+        let reelevated = matches!(next.marks, Marks::Reelevated);
+        if (next.actor.is_some() && !reelevated) || members.len() != next.edge_ids.len() || members.iter().any(|m| m.read.is_none()) || parcels != read.as_slice() {
             return Err(invalid("the site is graded: a change of its lines or parcels rebuilds its gradings, which is not written"));
         }
     }
@@ -2273,6 +2274,21 @@ fn parcel_numbers(doc: &CadDocument, parcels: &[u64]) -> Vec<i32> {
             _ => None,
         })
         .collect()
+}
+
+/// Whether member `i` of a graded site is lone: no grading keeps its edge
+/// (its key and closing lists are empty) and no other member shares or
+/// crosses its nodes.
+fn lone(members: &[Member], next: &NextIds, i: usize) -> bool {
+    let m = &members[i];
+    let edge = next.edge_ids.get(i).copied();
+    let kept = next.closing.iter().any(|(e, lists)| Some(*e) == edge && lists.iter().any(|l| !l.is_empty()));
+    let nodes: Vec<i32> = m.ids.iter().map(|x| x.0).filter(|n| *n != 0).collect();
+    let crossed = m.read.as_ref().is_some_and(|r| !r.inserted.is_empty());
+    let shared = members.iter().enumerate().filter(|(k, _)| *k != i).any(|(_, o)| {
+        o.ids.iter().any(|x| nodes.contains(&x.0)) || o.read.as_ref().is_some_and(|r| r.inserted.iter().any(|x| nodes.contains(&x.1)))
+    });
+    edge.is_some() && nodes.len() == m.ids.len() && !kept && !crossed && !shared
 }
 
 /// Refuses a change of a graded site's lines or parcels before anything
@@ -3610,7 +3626,6 @@ pub fn set_feature_line_vertices(doc: &mut CadDocument, feature_line: Handle, ve
     let container = a.typed_handles().get(1).map(|r| Handle::new(r.0)).ok_or_else(|| invalid("the feature line has no container"))?;
     let site = object(doc, container).map(|o| o.owner).ok_or_else(|| invalid("the feature line's container is missing"))?;
     let (container, mut members, parcels, line_style, next) = members_of(doc, site)?;
-    ungraded(&next)?;
     let i = members.iter().position(|m| m.handle == feature_line.value()).ok_or_else(|| invalid("the site does not list the feature line"))?;
     // A closed line stays closed; its first point repeated last (as
     // `feature_line_vertices` reads it) is the closing, not a vertex.
@@ -3640,6 +3655,14 @@ pub fn set_feature_line_vertices(doc: &mut CadDocument, feature_line: Handle, ve
     // Only the elevations changed: the application puts the line on the
     // site again (see [`Marks::Reelevated`]); else it is an edit in plan.
     let reelevated = old.path.len() == path.len() && old.path.iter().zip(&path).all(|(a, b)| a.0 == b.0 && a.1 == b.1) && old.elevation_points.iter().zip(vertices).all(|(a, v)| *a == v.elevation_point);
+    // A graded site takes an edit of the elevations of a lone line alone:
+    // no grading keeps it and no other member meets it, so its gradings
+    // stay as they are (measured: a lone line of a graded site raised, its
+    // nodes take the new elevations; the members keep their order and the
+    // gradings' lists, faces, nodes and edges are as read).
+    if next.elements.is_some() && !(reelevated && lone(&members, &next, i)) {
+        ungraded(&next)?;
+    }
     // The point after a PI the edit deleted loses its follow marks.
     let plain: Vec<usize> = (0..old.path.len().saturating_sub(1))
         .filter(|k| !path.iter().any(|p| p.0 == old.path[*k].0))
@@ -3674,13 +3697,17 @@ pub fn set_feature_line_vertices(doc: &mut CadDocument, feature_line: Handle, ve
                 r.inserted_z.retain(|_| *k.next().unwrap_or(&true));
             }
         }
-        let line = members.remove(i);
-        members.push(line);
-        if i < next.edge_ids.len() {
-            let id = next.edge_ids.remove(i);
-            next.edge_ids.push(id);
+        // A graded site keeps its members' order (its gradings' lists
+        // follow it); else the line becomes the newest member.
+        if next.elements.is_none() {
+            let line = members.remove(i);
+            members.push(line);
+            if i < next.edge_ids.len() {
+                let id = next.edge_ids.remove(i);
+                next.edge_ids.push(id);
+            }
+            next.actor = Some(members.len() - 1);
         }
-        next.actor = Some(members.len() - 1);
     }
     let mut after = arranged(&members, &next)?;
     // A parcel's face the edit leaves whole keeps its id, and the regions
@@ -3715,8 +3742,10 @@ pub fn set_feature_line_vertices(doc: &mut CadDocument, feature_line: Handle, ve
     }
     // A region the edit closes takes a grading, as one a new line closes
     // does (measured: a PI inserted so that a line crosses another twice);
-    // the gradings of the regions that stay follow them.
-    if let Some(before) = &before {
+    // the gradings of the regions that stay follow them. A graded site
+    // takes only a lone line's new elevations: its faces and their
+    // gradings stay as read.
+    if let Some(before) = before.as_ref().filter(|_| next.elements.is_none()) {
         let mut gradings = Vec::new();
         for (id, g) in &next.gradings {
             let Some(f) = before.face_number(*id) else { continue };

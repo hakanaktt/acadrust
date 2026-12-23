@@ -124,7 +124,7 @@ pub use assembly::{
     copy_assembly, name_counter, remove_assembly, remove_subassembly, set_name_counter,
     set_subassembly_cells, PktSource, SubassemblyUpdate, SURFACE_NAMES,
 };
-pub use catchment::set_catchment_name;
+pub use catchment::{add_catchment, set_catchment_name};
 pub use catchment_label::{add_catchment_area_label, NewCatchmentAreaLabel};
 pub use flowpath_label::{add_flow_path_label, flip_flow_path_label, remove_flow_path_label, NewFlowPathLabel};
 pub use catchment_label_edit::{
@@ -307,7 +307,7 @@ pub use sample_lines::{
     remove_sample_line, remove_sample_line_group, remove_section, remove_section_corridor,
     set_sample_line_stations, SampleLineUpdate,
 };
-pub use section_view::{add_section_view, add_section_view_group};
+pub use section_view::{add_section_view, add_section_view_group, set_section_view_location};
 pub use section_view_labels::{add_offset_elevation_label, add_section_view_depth_label};
 pub use segment_tables::{add_segment_table, remove_segment_table};
 pub use site::{

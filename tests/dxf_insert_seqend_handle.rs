@@ -71,3 +71,20 @@ fn an_insert_seqend_keeps_its_handle_in_dxf() {
     let dxf = String::from_utf8(DxfWriter::new(&back).write_to_vec().unwrap()).unwrap();
     assert_eq!(seqend_of(&dxf, insert), Some(seqend));
 }
+
+#[test]
+fn an_empty_sequence_keeps_its_owner_and_handle_in_dxf() {
+    let (mut doc, owner, end) = drawing();
+    let Some(EntityType::Insert(insert)) = doc.get_entity_mut(owner) else {
+        panic!("missing test INSERT");
+    };
+    insert.attributes.clear();
+    let bytes = DxfWriter::new(&doc).write_to_vec().unwrap();
+    assert_eq!(seqend_of(std::str::from_utf8(&bytes).unwrap(), owner), Some(end));
+    let back = DxfReader::from_reader(Cursor::new(bytes)).unwrap().read().unwrap();
+    let Some(EntityType::Insert(insert)) = back.get_entity(owner) else {
+        panic!("missing round-tripped INSERT");
+    };
+    assert_eq!(insert.seqend_handle, Some(end));
+    assert!(insert.attributes.is_empty());
+}

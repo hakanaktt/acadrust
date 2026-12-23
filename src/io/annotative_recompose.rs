@@ -697,7 +697,11 @@ fn unlist(document: &mut CadDocument, record: Handle, rebuilt: &HashSet<Handle>)
             xrecord.entries.retain(|entry| {
                 entry.code != 330 || !entry.value.as_handle().is_some_and(|h| rebuilt.contains(&h))
             });
-            xrecord.synchronize_object_references();
+            // A decoded DWG can store inline 330 handles with no translation
+            // vector. Removing rebuilt items must not create one for the rest.
+            if !xrecord.preserve_object_reference_stream || !xrecord.object_references.is_empty() {
+                xrecord.synchronize_object_references();
+            }
             !xrecord.entries.iter().any(|entry| entry.code == 330)
         }
         _ => false,
@@ -761,6 +765,54 @@ fn drop_unused_layers(document: &mut CadDocument, layers: &HashSet<Handle>) {
     for viewport in viewports {
         if let Some(EntityType::Viewport(viewport)) = document.get_entity_mut(viewport) {
             viewport.frozen_layers.retain(|layer| !unused.contains(layer));
+        }
+    }
+}
+
+#[cfg(test)]
+mod reference_stream_tests {
+    use super::*;
+    use crate::objects::{XRecord, XRecordEntry};
+
+    fn remaining_record(preserved: bool, with_references: bool) -> XRecord {
+        let mut doc = CadDocument::new();
+        let id = doc.allocate_handle();
+        let removed = doc.allocate_handle();
+        let kept = doc.allocate_handle();
+        let mut x = XRecord::named(RECOMPOSE_KEY);
+        x.handle = id;
+        x.entries = vec![
+            XRecordEntry::int32(90, 1),
+            XRecordEntry::handle(330, removed),
+            XRecordEntry::handle(330, kept),
+        ];
+        if with_references {
+            x.synchronize_object_references();
+        }
+        x.preserve_object_reference_stream = preserved;
+        doc.objects.insert(id, ObjectType::XRecord(x));
+        unlist(&mut doc, id, &HashSet::from([removed]));
+        let Some(ObjectType::XRecord(x)) = doc.objects.remove(&id) else {
+            panic!("the unrebuilt entry still needs its record");
+        };
+        assert_eq!(x.entries.len(), 2);
+        assert_eq!(x.entries[1].value.as_handle(), Some(kept));
+        x
+    }
+
+    #[test]
+    fn decoded_empty_stream_stays_empty_after_partial_recomposition() {
+        let x = remaining_record(true, false);
+        assert!(x.object_references.is_empty());
+        assert!(x.preserve_object_reference_stream);
+    }
+
+    #[test]
+    fn existing_and_generated_streams_still_track_the_surviving_target() {
+        for preserved in [false, true] {
+            let x = remaining_record(preserved, preserved);
+            assert_eq!(x.object_references.len(), 1);
+            assert_eq!(Some(x.object_references[0].handle), x.entries[1].value.as_handle());
         }
     }
 }

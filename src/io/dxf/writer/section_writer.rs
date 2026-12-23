@@ -5603,7 +5603,7 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         self.write_common_entity_data(&insert.common, owner)?;
         self.writer.write_subclass(insert.subclass_marker())?;
         // Has-attributes flag (group code 66)
-        if insert.has_attributes() {
+        if insert.has_attribute_sequence() {
             self.writer.write_i16(66, 1)?;
         }
         self.writer.write_string(2, &insert.block_name)?;
@@ -5642,8 +5642,8 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
         // XDATA precedes the child ATTRIB/SEQEND records.
         self.write_xdata(&insert.common.extended_data)?;
 
-        // Write child ATTRIB entities + SEQEND when attributes are present
-        if insert.has_attributes() {
+        // Write the sequence even if only its terminator remains
+        if insert.has_attribute_sequence() {
             let insert_handle = insert.handle();
             for att in &insert.attributes {
                 if att.common.handle.is_null() {
@@ -5768,7 +5768,9 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
 
         // SEQEND
         self.writer.write_entity_type("SEQEND")?;
-        let seqend_handle = self.allocate_handle();
+        let seqend_handle = polyline.seqend_handle
+            .filter(|h| !h.is_null())
+            .unwrap_or_else(|| self.allocate_handle());
         self.writer.write_handle(5, seqend_handle)?;
         self.writer.write_handle(330, polyline_handle)?;
         self.writer.write_subclass("AcDbEntity")?;

@@ -1338,6 +1338,15 @@ impl PartialEq for LastOwner {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub(crate) struct LegacyMText(pub(crate) HashMap<Handle, Arc<(String, String)>>);
+
+impl PartialEq for LegacyMText {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 // Read provenance is neither drawing content nor a live handle reference.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct RecompositionTrace(pub(crate) Vec<Handle>);
@@ -1446,6 +1455,10 @@ pub struct CadDocument {
     /// consumer can resolve an annotative entity's applied annotation scale.
     pub context_scales: HashMap<Handle, Handle>,
 
+    // Original and restored text only for MTEXTs with a matching 2008
+    // round-trip record. Source provenance, not a drawing reference.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub(crate) legacy_mtext: LegacyMText,
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) recomposed_layers: RecompositionTrace,
 
@@ -1602,7 +1615,6 @@ impl CadDocument {
         &self.recomposed_layers.0
     }
 
-
     fn active_entity_change_recorder(&self) -> Option<Arc<EntityChangeRecorder>> {
         let key = std::ptr::from_ref::<Self>(self) as usize;
         ENTITY_CHANGE_RECORDERS.with(|recorders| recorders.borrow().get(&key).cloned())
@@ -1738,6 +1750,7 @@ impl CadDocument {
             objects: HashMap::new(),
             block_visibility_params: HashMap::new(),
             context_scales: HashMap::new(),
+            legacy_mtext: LegacyMText::default(),
             recomposed_layers: RecompositionTrace::default(),
             block_representations: HashMap::new(),
             fields: HashMap::new(),

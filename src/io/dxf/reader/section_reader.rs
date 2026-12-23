@@ -1427,6 +1427,22 @@ fn dynamic_dxf_history_base(fields: &DynamicDxfFields) -> SolidHistoryNodeBase {
     }
 }
 
+/// Append a group 1 (new line) or 3 (continuation) of encrypted SAT text.
+fn push_sat_group(sat: &mut String, code: i32, value: &str) {
+    if code == 1 && !sat.is_empty() {
+        sat.push('\n');
+    }
+    sat.push_str(value);
+}
+
+/// A history profile written as a modeler body (SAT text), if there is any.
+fn sat_history_profile(type_code: i32, sat: &str) -> Option<EmbeddedEntity> {
+    (!sat.is_empty()).then(|| EmbeddedEntity::Body {
+        type_code,
+        acis_data: AcisData::from_sat(&AcisData::decode_sat_binary(sat)),
+    })
+}
+
 fn dynamic_dxf_history_sweep(
     fields: &DynamicDxfFields,
     dxf_version: DxfVersion,
@@ -1449,7 +1465,7 @@ fn dynamic_dxf_history_sweep(
     // Group 90 is reused for the operation version and both embedded body
     // sizes. Keep the profile/path boundaries explicit, including absent
     // entities, and accept the padded integer text emitted by DXF writers.
-    // A polyline the modeler keeps as a wire body writes its SAT version
+    // A polyline or region the modeler keeps as a body writes its SAT version
     // (group 70) and encrypted SAT text (groups 1/3) instead, as in surface
     // records; group 70 after group 290 is the alignment option.
     let mut bodies = [(0, 0usize, Vec::new()), (0, 0usize, Vec::new())];
@@ -1469,10 +1485,7 @@ fn dynamic_dxf_history_sweep(
             70 if options_started => align_option = value.trim().parse().unwrap_or(0),
             1 | 3 => {
                 if let Some(index) = current_body {
-                    if *code == 1 && !sats[index].is_empty() {
-                        sats[index].push('\n');
-                    }
-                    sats[index].push_str(value);
+                    push_sat_group(&mut sats[index], *code, value);
                 }
             }
             90 => {
@@ -1494,11 +1507,9 @@ fn dynamic_dxf_history_sweep(
         .unwrap_or(crate::io::dwg::DwgVersion::AC24);
     let [sweep_entity, path_entity] = [0, 1].map(|index| {
         let (type_code, bits, bytes) = std::mem::take(&mut bodies[index]);
-        if crate::io::dwg::embedded_entity::is_body_profile(type_code) {
-            return (!sats[index].is_empty()).then(|| EmbeddedEntity::Body {
-                type_code,
-                acis_data: AcisData::from_sat(&AcisData::decode_sat_binary(&sats[index])),
-            });
+        let body = sat_history_profile(type_code, &sats[index]);
+        if body.is_some() || crate::io::dwg::embedded_entity::is_body_profile(type_code) {
+            return body;
         }
         crate::io::dwg::embedded_entity::decode_embedded_entity(
             type_code,
@@ -4671,12 +4682,14 @@ impl<'a> SectionReader<'a> {
                 // Each body is its type (93 section, 96 guide, 98 path), its
                 // bit size (94/97/99) and its own 310 chunks. The chunks may
                 // carry a trailing byte beyond the bit size, so bodies cannot
-                // be cut out of the concatenated binary data.
-                let mut bodies: Vec<(i32, i32, usize, Vec<u8>)> = Vec::new();
+                // be cut out of the concatenated binary data. A modeler body
+                // has its SAT version (70) and text (1/3) instead.
+                let mut bodies: Vec<(i32, i32, usize, Vec<u8>, String)> = Vec::new();
                 for (code, value) in fields.sections.get(section).into_iter().flatten() {
                     match *code {
                         93 | 96 | 98 => {
-                            bodies.push((*code, value.trim().parse().unwrap_or(0), 0, Vec::new()))
+                            let type_code = value.trim().parse().unwrap_or(0);
+                            bodies.push((*code, type_code, 0, Vec::new(), String::new()))
                         }
                         94 | 97 | 99 => {
                             if let Some(body) = bodies.last_mut() {
@@ -4688,20 +4701,27 @@ impl<'a> SectionReader<'a> {
                                 append_hex_bytes(&mut body.3, value);
                             }
                         }
+                        1 | 3 => {
+                            if let Some(body) = bodies.last_mut() {
+                                push_sat_group(&mut body.4, *code, value);
+                            }
+                        }
                         _ => {}
                     }
                 }
                 let mut cross_sections = Vec::new();
                 let mut guides = Vec::new();
                 let mut path_entity = None;
-                for (kind, type_code, bit_length, bytes) in bodies {
-                    let entity = crate::io::dwg::embedded_entity::decode_embedded_entity(
-                        type_code,
-                        bit_length,
-                        bytes,
-                        dwg_version,
-                        dxf_version,
-                    );
+                for (kind, type_code, bit_length, bytes, sat) in bodies {
+                    let entity = sat_history_profile(type_code, &sat).or_else(|| {
+                        crate::io::dwg::embedded_entity::decode_embedded_entity(
+                            type_code,
+                            bit_length,
+                            bytes,
+                            dwg_version,
+                            dxf_version,
+                        )
+                    });
                     match kind {
                         93 => cross_sections.extend(entity),
                         96 => guides.extend(entity),
@@ -4751,13 +4771,21 @@ impl<'a> SectionReader<'a> {
                 }
                 let dwg_version = crate::io::dwg::DwgVersion::from_dxf_version(dxf_version)
                     .unwrap_or(crate::io::dwg::DwgVersion::AC24);
-                let sweep_entity = crate::io::dwg::embedded_entity::decode_embedded_entity(
-                    entity_type,
-                    bit_length,
-                    binary,
-                    dwg_version,
-                    dxf_version,
-                );
+                let mut sat = String::new();
+                for (code, value) in fields.sections.get(section).into_iter().flatten() {
+                    if matches!(*code, 1 | 3) {
+                        push_sat_group(&mut sat, *code, value);
+                    }
+                }
+                let sweep_entity = sat_history_profile(entity_type, &sat).or_else(|| {
+                    crate::io::dwg::embedded_entity::decode_embedded_entity(
+                        entity_type,
+                        bit_length,
+                        binary,
+                        dwg_version,
+                        dxf_version,
+                    )
+                });
                 DynamicBlockData::SolidHistoryNode(SolidHistoryOperation::Revolve(
                     Box::new(SolidHistoryRevolve {
                         base: dynamic_dxf_history_base(&fields),
@@ -13349,6 +13377,7 @@ impl<'a> SectionReader<'a> {
             Ok(Some(EntityType::PolygonMesh(mesh)))
         } else if (flags & 8) != 0 {
             let mut pl = Polyline3D::new();
+            pl.seqend_handle = seqend_handle;
             pl.common = common;
             pl.flags = Polyline3DFlags::from_bits(flags as i32);
             pl.smooth_type = SmoothSurface3D::from_value(smooth);

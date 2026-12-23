@@ -1213,6 +1213,52 @@ fn open_chains_in_one_hatch_path_are_closed_each_on_itself() {
 }
 
 #[test]
+fn a_hatch_loop_flagged_not_closed_with_unordered_edges_is_one_loop() {
+    // Closed, then missing its last bit at one corner.
+    for corner in [10.0, 9.9] {
+        unordered_square_is_hatched(corner);
+    }
+}
+
+fn unordered_square_is_hatched(corner: f64) {
+    // A square whose sides are stored out of order and in either direction,
+    // as some files write their "not closed" paths.
+    let mut path = BoundaryPath::with_flags(crate::entities::BoundaryPathFlags::NOT_CLOSED);
+    for (a, b) in [
+        ((0.0, 10.0), (10.0, 10.0)),
+        ((0.0, 0.0), (10.0, 0.0)),
+        ((10.0, corner), (10.0, 0.0)),
+        ((0.0, 10.0), (0.0, 0.0)),
+    ] {
+        path.add_edge(BoundaryEdge::Line(crate::entities::LineEdge {
+            start: Vector2::new(a.0, a.1),
+            end: Vector2::new(b.0, b.1),
+        }));
+    }
+    // Horizontal pattern lines, one every unit.
+    let mut pattern = crate::entities::HatchPattern::new("LINES");
+    pattern.lines.push(crate::entities::HatchPatternLine {
+        angle: 0.0,
+        base_point: Vector2::new(0.0, 0.5),
+        offset: Vector2::new(0.0, 1.0),
+        dash_lengths: Vec::new(),
+    });
+    let mut hatch = Hatch::with_pattern(pattern);
+    hatch.paths.push(path);
+    let mut doc = doc();
+    doc.add_entity(EntityType::Hatch(Box::new(hatch))).unwrap();
+
+    let scene = compile(&doc, &CompileOptions::default());
+    let drawn: f64 = scene
+        .strokes
+        .iter()
+        .flat_map(|stroke| stroke.points.windows(2))
+        .map(|pair| (pair[1] - pair[0]).length())
+        .sum();
+    assert!((drawn - 100.0).abs() < 1e-6, "{drawn} drawn, ten lines of 10 are 100 (corner {corner})");
+}
+
+#[test]
 fn sortents_draws_the_lower_handle_first() {
     let mut doc = doc();
     let mut first = Line::from_coords(0.0, 0.0, 0.0, 1.0, 0.0, 0.0);

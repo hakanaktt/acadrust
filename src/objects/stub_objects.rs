@@ -440,6 +440,25 @@ impl VisualStyle {
     }
 }
 
+/// A legacy style stores its core values directly. Its round-trip record
+/// contributes operation flags and extended properties, possibly sparsely.
+/// Replaying it from legacy defaults detects edits even to omitted fields.
+fn matches_visual_style_record(
+    style: &VisualStyle,
+    record: &crate::objects::XRecord,
+) -> bool {
+    let mut restored = VisualStyle::new();
+    let core_len = restored.core_properties().len();
+    restored.properties = restored.legacy_properties();
+    if !restored.restore_post_2010_properties(&record.entries) {
+        return false;
+    }
+    style.properties.iter().zip(&restored.properties)
+        .take(core_len)
+        .all(|(current, source)| current.enabled == source.enabled)
+        && style.properties.get(core_len..) == restored.properties.get(core_len..)
+}
+
 pub(crate) fn store_visual_style_roundtrip(document: &mut crate::document::CadDocument) {
     use crate::objects::{ObjectType, XRecordEntry, XRecordValue};
     use crate::types::DxfVersion;
@@ -451,6 +470,13 @@ pub(crate) fn store_visual_style_roundtrip(document: &mut crate::document::CadDo
         .iter()
         .filter_map(|(handle, object)| match object {
             ObjectType::VisualStyle(style) if style.properties.len() >= 58 => {
+                if document.dwg_source_version == Some(document.version)
+                    && style.restored_from_roundtrip
+                    && document.xrecord(*handle, "ACAD_XREC_ROUNDTRIP")
+                        .is_some_and(|record| matches_visual_style_record(style, record))
+                {
+                    return None;
+                }
                 Some((*handle, style.properties.clone()))
             }
             _ => None,
