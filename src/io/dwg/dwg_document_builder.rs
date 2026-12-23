@@ -3458,31 +3458,6 @@ impl DwgDocumentBuilder {
                 }
             }
         }
-        // ── TrueType typeface from `ACAD` EED (STYLE) ──
-        // The typeface lives in the field from here on; its EED block is
-        // dropped so a save writes the field back instead of the stale blob.
-        if let Some(acad) = document.app_ids.get("ACAD").map(|a| a.handle.value()) {
-            let wide = self.obj_reader.version().r2007_plus();
-            let handles: Vec<Handle> = document.text_styles.iter().map(|s| s.handle).collect();
-            for handle in handles {
-                let Some(blocks) = document.eed_by_handle.get_mut(&handle) else {
-                    continue;
-                };
-                let Some(index) = blocks.iter().position(|(app, _)| *app == acad) else {
-                    continue;
-                };
-                let Some((typeface, flags)) =
-                    crate::io::dwg::typeface_eed::decode(&blocks[index].1, wide)
-                else {
-                    continue;
-                };
-                blocks.remove(index);
-                if let Some(style) = document.text_styles.iter_mut().find(|s| s.handle == handle) {
-                    style.true_type_font = typeface;
-                    style.true_type_font_flags = flags;
-                }
-            }
-        }
         if perf {
             diagnostic!(
                 "[perf] dwg-build annotative={:.1}ms",
@@ -3618,6 +3593,33 @@ impl DwgDocumentBuilder {
                     }
                 }
                 document.object_xdata = object_xdata;
+            }
+        }
+        // ── TrueType typeface from `ACAD` EED (STYLE) ──
+        // The typeface lives in the fields from here on, and the raw block is
+        // dropped so a save writes the fields back instead of the stale blob.
+        // The decoded record stays in `object_xdata` above, the way a DXF read
+        // leaves it: the model does not depend on the input format.
+        if let Some(acad) = document.app_ids.get("ACAD").map(|a| a.handle.value()) {
+            let wide = self.obj_reader.version().r2007_plus();
+            let handles: Vec<Handle> = document.text_styles.iter().map(|s| s.handle).collect();
+            for handle in handles {
+                let Some(blocks) = document.eed_by_handle.get_mut(&handle) else {
+                    continue;
+                };
+                let Some(index) = blocks.iter().position(|(app, _)| *app == acad) else {
+                    continue;
+                };
+                let Some((typeface, flags)) =
+                    crate::io::dwg::typeface_eed::decode(&blocks[index].1, wide)
+                else {
+                    continue;
+                };
+                blocks.remove(index);
+                if let Some(style) = document.text_styles.iter_mut().find(|s| s.handle == handle) {
+                    style.true_type_font = typeface;
+                    style.true_type_font_flags = flags;
+                }
             }
         }
         if perf {
