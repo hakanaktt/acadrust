@@ -665,7 +665,11 @@ fn unlist(document: &mut CadDocument, record: Handle, rebuilt: &HashSet<Handle>)
             xrecord.entries.retain(|entry| {
                 entry.code != 330 || !entry.value.as_handle().is_some_and(|h| rebuilt.contains(&h))
             });
-            xrecord.synchronize_object_references();
+            // A decoded DWG can store inline 330 handles with no translation
+            // vector. Removing rebuilt items must not create one for the rest.
+            if !xrecord.preserve_object_reference_stream || !xrecord.object_references.is_empty() {
+                xrecord.synchronize_object_references();
+            }
             !xrecord.entries.iter().any(|entry| entry.code == 330)
         }
         _ => false,
