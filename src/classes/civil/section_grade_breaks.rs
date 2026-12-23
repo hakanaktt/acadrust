@@ -25,10 +25,10 @@ use super::labels::{self, LabelDimensionAnchor};
 /// The stored grade-break label's long key (`0x0102C10E` — the
 /// application's name for it is not on record; the value rides with the
 /// label).
-const LABEL_LONG_KEY: u32 = 0x0102_C10E;
+pub(super) const LABEL_LONG_KEY: u32 = 0x0102_C10E;
 /// The stored grade-break label's byte key (`0x1A02C10F` — the same key
 /// the offset labels carry).
-const LABEL_BYTE_KEY: u32 = 0x1A02_C10F;
+pub(super) const LABEL_BYTE_KEY: u32 = 0x1A02_C10F;
 
 /// The settings a section view grade label group carries after its (empty)
 /// label list: the label set's reference key, the two words (69 and the
