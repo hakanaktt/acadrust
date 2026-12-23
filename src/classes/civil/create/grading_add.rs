@@ -200,6 +200,82 @@ pub fn add_grading_to_distance(doc: &mut CadDocument, g: &GradeToDistance) -> Re
     Ok(grading)
 }
 
+/// The form a grading by Grade to Distance of a lone feature line was
+/// made with, read back from the drawing (the inverse of
+/// [`add_grading_to_distance`], whoever made it): its footprint, group,
+/// criteria, cut style, side, distance and slope (its criteria copy's),
+/// daylight ends and layer. `user`, `now`, `utc_offset` and `product` are
+/// left empty for the caller. `None` when `grading` is not a site's
+/// grading, or its footprint, group, criteria copy or keys do not read;
+/// whether it is of that form at all is [`remove_grading_to_distance`]'s
+/// check.
+pub fn grade_to_distance_of(doc: &CadDocument, grading: Handle) -> Option<GradeToDistance> {
+    let (container, site) = doc.objects.iter().filter(|(_, o)| matches!(o, ObjectType::Arch(a) if a.dxf_name == "AECC_FEATURE_STYLE")).find_map(|(h, _)| {
+        super::site::site_gradings(doc, *h).into_iter().find(|x| x.grading == grading).map(|x| (*h, x))
+    })?;
+    let layer = match doc.get_entity(grading)? {
+        EntityType::Extended(x) => x.common.layer.clone(),
+        _ => return None,
+    };
+    let feature_line = doc.entities().find_map(|e| match e {
+        EntityType::Extended(x) => match &x.data {
+            ExtendedEntityData::Arch(a) if a.dxf_name == "AECC_FEATURE_LINE" && a.feature_line_container() == Some(container.value()) && a.feature_line_edge() == Some(site.footprint_edge) => Some(x.common.handle),
+            _ => None,
+        },
+        _ => None,
+    })?;
+    let group = doc.objects.iter().find_map(|(h, o)| match o {
+        ObjectType::Arch(a) if a.dxf_name == "AECC_GRADING_GROUP" && a.typed_handles().iter().any(|r| r.0 == grading.value()) => Some(*h),
+        _ => None,
+    })?;
+    let c = object(doc, container)?;
+    let (data, start, end) = fields_of(c)?;
+    let parsed = Container::parse(data, start, end)?;
+    let refs = refs_of(c)?;
+    // The criteria copy: the second reference of the footprint's first
+    // key (the references the keys take, in key order).
+    let fp = parsed.edges.iter().find(|e| e.id == site.footprint_edge)?;
+    let k0 = *fp.lists[0].first()?;
+    let mut at = 0;
+    for k in &parsed.keys {
+        if k.key == k0 {
+            break;
+        }
+        at += match k.form {
+            22 => 2,
+            24 => 1,
+            _ => return None,
+        };
+    }
+    let copy = object(doc, Handle::new(refs.get(at + 1)?.1)).filter(|o| o.dxf_name == "AECC_GRADING_CRITERIA")?;
+    let (d, s0, e0) = fields_of(copy)?;
+    let body = CriteriaBody::parse(d, s0, e0)?;
+    let value = |id: u16| match body.keys.iter().find(|(k, _)| k & 0xFFFF == u32::from(id)) {
+        Some((_, KeyValue::Double(v))) => Some(*v),
+        _ => None,
+    };
+    let topology = c.topology()?;
+    let points = |id: i32| topology.edge_ids.iter().position(|e| *e == id).map(|i| topology.edge_points(i));
+    let (foot, day) = (points(site.footprint_edge)?, points(site.daylight_edge)?);
+    let (a, b, d0, d1) = (foot.first()?, foot.last()?, day.first()?, day.last()?);
+    let left = (b.x - a.x) * (d0.y - a.y) - (b.y - a.y) * (d0.x - a.x) > 0.0;
+    Some(GradeToDistance {
+        feature_line,
+        group,
+        criteria: copy.owner,
+        style: site.cut_style,
+        left,
+        distance: value(0x3004)?,
+        slope: value(0x3122)?,
+        daylight: [[d0.x, d0.y, d0.z], [d1.x, d1.y, d1.z]],
+        layer,
+        user: String::new(),
+        now: 0.0,
+        utc_offset: 0,
+        product: String::new(),
+    })
+}
+
 /// Takes back a grading [`add_grading_to_distance`] wrote with `g`: the
 /// container's keys, elements, nodes, edges and graph face go, the
 /// footprint's edge and the island's entry return to their form before,
