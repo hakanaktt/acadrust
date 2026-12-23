@@ -2882,10 +2882,12 @@ impl DwgDocumentBuilder {
         }
 
         // ── Post-pass: Attach pending attribute entities to parent INSERTs ──
-        if !pending_attributes.is_empty() {
+        if !pending_attributes.is_empty() || !pending.seqends.is_empty() {
             for entity in &mut document.entities {
-                let entity = std::sync::Arc::make_mut(entity);
-                if let EntityType::Insert(ref mut ins) = entity {
+                if !matches!(entity.as_ref(), EntityType::Insert(_)) {
+                    continue;
+                }
+                if let EntityType::Insert(ins) = std::sync::Arc::make_mut(entity) {
                     let insert_handle = ins.common.handle.value();
                     if let Some(attribs) = pending_attributes.remove(&insert_handle) {
                         ins.attributes = attribs;
