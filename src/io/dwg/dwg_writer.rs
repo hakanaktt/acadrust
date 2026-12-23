@@ -1095,6 +1095,9 @@ fn prepare_unique_seqends(document: &mut std::borrow::Cow<'_, CadDocument>) {
             EntityType::Insert(i) => {
                 used.extend(i.attributes.iter().map(|a| a.common.handle.value()))
             }
+            EntityType::PolygonMesh(mesh) => {
+                used.extend(mesh.vertices.iter().map(|v| v.common.handle.value()))
+            }
             EntityType::Polyline3D(p) => used.extend(p.vertices.iter().map(|v| v.handle.value())),
             _ => {}
         }
@@ -1104,6 +1107,7 @@ fn prepare_unique_seqends(document: &mut std::borrow::Cow<'_, CadDocument>) {
         .entities()
         .filter(|e| match e {
             EntityType::Polyline3D(p) => p.seqend_handle.is_some_and(|h| !claims(h)),
+            EntityType::PolygonMesh(mesh) => mesh.seqend_handle.is_some_and(|h| !claims(h)),
             EntityType::Insert(i) => i.seqend_handle.is_some_and(|h| !claims(h)),
             // A copied heavy 2D polyline keeps its source's VERTEX and SEQEND handles.
             EntityType::Polyline2D(p) => {
@@ -1122,6 +1126,7 @@ fn prepare_unique_seqends(document: &mut std::borrow::Cow<'_, CadDocument>) {
     for handle in clashes {
         match output.get_entity_mut(handle) {
             Some(EntityType::Polyline3D(p)) => p.seqend_handle = None,
+            Some(EntityType::PolygonMesh(mesh)) => mesh.seqend_handle = None,
             Some(EntityType::Insert(i)) => i.seqend_handle = None,
             Some(EntityType::Polyline2D(p)) => {
                 for v in &mut p.vertices {

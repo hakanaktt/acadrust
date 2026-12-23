@@ -13353,6 +13353,7 @@ impl<'a> SectionReader<'a> {
         } else if (flags & 16) != 0 {
             let mut mesh = PolygonMesh::new();
             mesh.common = common;
+            mesh.seqend_handle = seqend_handle;
             mesh.flags = PolygonMeshFlags::from_bits_truncate(flags);
             mesh.m_vertex_count = count_m;
             mesh.n_vertex_count = count_n;

@@ -201,6 +201,11 @@ impl<'a> DwgObjectWriter<'a> {
         // value is higher.
         let mut max_h = document.header.handle_seed;
         for entity in document.entities() {
+            if let EntityType::PolygonMesh(mesh) = entity {
+                for child in mesh.child_handles() {
+                    max_h = max_h.max(child.value().saturating_add(1));
+                }
+            }
             let h = entity.common().handle.value() + 1;
             if h > max_h {
                 max_h = h;
@@ -383,6 +388,9 @@ impl<'a> DwgObjectWriter<'a> {
             if let EntityType::Polyline3D(p) = e {
                 s.extend(p.vertices.iter().map(|v| v.handle.value()));
                 if let Some(h) = p.seqend_handle { s.insert(h.value()); }
+            }
+            if let EntityType::PolygonMesh(mesh) = e {
+                s.extend(mesh.child_handles().map(|h| h.value()));
             }
             if let EntityType::Polyline2D(p) = e {
                 s.extend(p.vertices.iter().map(|v| v.handle.value()));
