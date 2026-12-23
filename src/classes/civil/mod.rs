@@ -75,7 +75,7 @@ pub use surface_labels::{SurfaceLabel, SurfaceLabelKind};
 pub use label_style::{LabelArrowComponent, LabelBlockComponent, LabelBorder, LabelDraggedState, LabelIteratorComponent, LabelLeader, LabelLineComponent, LabelStyleSettings, LabelTextComponent, LabelTickComponent};
 pub use network::{NetworkFields, NetworkPreviewPoint, PartField, PressurePipe, PressurePort};
 pub use parameters::{Parameter, ParameterValue};
-pub use profile::{CurveMinimumK, OffsetProfile, ProfileCriteria, ProfileForm, ProfileHeader, ProfileLocking, ProfilePiece, ProfileViewBandRow, ProfileViewFrame, Pvi, StoredProfileDefinition, StoredProfileEntity};
+pub use profile::{CurveMinimumK, OffsetProfile, ProfileCriteria, ProfileForm, ProfileHeader, ProfileLocking, ProfilePiece, ProfileViewBandRow, ProfileViewBody, ProfileViewFrame, Pvi, StoredProfileDefinition, StoredProfileEntity};
 pub use parcel_segments::{ParcelEntry, ParcelSegmentGeometry};
 pub use segment_labels::{
     GeneralSegmentAttached, GeneralSegmentBody, GeneralSegmentFigureAttached, GeneralSegmentScaffold, ParcelSegmentLabelPlace, SegmentLabel, SegmentLabelKind, SegmentTable,
