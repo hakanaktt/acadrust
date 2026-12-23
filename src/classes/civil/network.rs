@@ -56,6 +56,7 @@
 use super::alignment::{class_header, key, KEYED};
 use super::bits::Bits;
 use crate::types::Vector3;
+use crate::entities::{ProxyGraphicRecord, ProxyGraphics};
 
 /// One number field of a pipe network part definition.
 #[derive(Debug, Clone, PartialEq)]
@@ -597,6 +598,395 @@ pub(crate) fn raw_at_span(data: &[u8], span: (usize, usize)) -> Option<f64> {
     Some(f64::from_le_bytes(bytes))
 }
 
+
+/// The `AECC_NETWORK` class body (`AeccDbNetwork`), read as a typed walk
+/// from the class body's first bit PAST the summary blob: the
+/// decode-model ruling of PR #1646. The walk arrives at the deleted-pipe
+/// counter and the surviving structure count by position; neither is
+/// scanned for.
+///
+/// The walk is pinned. Its fields take the lengths and values the four
+/// captured delete records (the network at handle `4774` in
+/// `ENTDEL_d9pipe_1/2` and `ENTDEL_d9structure_1/2`) fix: the records'
+/// selector bits are identical in all four, and every field but the two
+/// counts, the counter and the record's position vector is constant.
+/// Fields whose meaning is not studied keep their measured shape and
+/// value; nothing is invented. The summary blob itself is a named span:
+/// sized by the walk on both sides, its internal form is uninterpreted.
+///
+/// Unlike [`super::profile::graph_head`], whose bit-coded header this
+/// record's head does not fit (the head's words are 10-bit `bit_long`s
+/// closing a 16-bit `bit_short` word, and the tag is 6 bits), the head
+/// here is its own read.
+
+/// The network record's typed walk; see
+/// [`ArchEntityData::network_fields`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct NetworkFields {
+    /// The class body's first bit (the head's first `bit_long`).
+    pub head_at: usize,
+    /// The head's 16-bit word.
+    pub head_word: i16,
+    /// The body's first field, after the head's 6-bit tag.
+    pub body_at: usize,
+    /// The end of the head and prefix reads, where the pinned pre-blob
+    /// rows begin.
+    pub pre_blob_at: usize,
+    /// The record's position vector: the `bit_short` key that opens it.
+    pub vector_key_at: usize,
+    /// The position vector's three `bit_double`s. Only the first varies
+    /// across the captures (its payload carries the deleted part's
+    /// identity); the other two are pinned constants, read here as the
+    /// crate reads a `bit_double` — their meaning is not studied.
+    pub vector: [f64; 3],
+    /// One past the position vector: the walk's pinned rows place the
+    /// summary blob here exactly.
+    pub pre_blob_end: usize,
+    /// The summary blob's first bit: a named, sized-but-uninterpreted
+    /// span (the crate has no reader for its internal form).
+    pub blob_at: usize,
+    /// One past the summary blob.
+    pub blob_end: usize,
+    /// One past the pinned rows that walk the record on from the blob.
+    pub post_end: usize,
+    /// The deleted-pipe counter's bit position.
+    pub counter_at: usize,
+    /// The deleted-pipe counter: a 2-bit `bit_double` form, `0.0` when
+    /// the capture deletes no pipe and `1.0` when it deletes one (a
+    /// structure delete leaves it `0.0` in the captures).
+    pub deleted_pipe_counter: f64,
+    /// The surviving structure count's bit position.
+    pub count_at: usize,
+    /// The surviving structure count: a byte-form `bit_long` (3 before
+    /// a deletion, 2 after the structure pair's).
+    pub structure_count: i32,
+    /// The tail's closing word's bit position.
+    pub closing_word_at: usize,
+    /// The tail's closing word — `bit_short` 607, the same value the
+    /// `AECC_PROFILE_VIEW` record closes with.
+    pub closing_word: i16,
+    /// One past the tail's final pad bit: the class body's end.
+    pub end_at: usize,
+}
+
+/// One pinned row between the prefix and the position vector: a
+/// `bit_short` and the length and value it must take.
+type NetRow = (u8, i16);
+
+/// The pinned rows between the prefix's 4-bit read and the record's
+/// position vector: 15 `bit_short`s of fixed length and value.
+const PRE_BLOB_ROWS: [NetRow; 15] = [
+    (2, 256),
+    (2, 0),
+    (2, 256),
+    (18, 16705),
+    (18, 28679),
+    (10, 5),
+    (18, 6672),
+    (2, 256),
+    (18, 20496),
+    (10, 0),
+    (10, 112),
+    (10, 5),
+    (18, 4928),
+    (2, 256),
+    (18, 20752),
+];
+
+/// The pinned rows that walk the record on from the summary blob: kind
+/// 0 is a `bit_short`; kind 1 is the `bit_long` payload of one of the
+/// walk's two vector keys (an 18-bit key word, then a 34-bit payload).
+const POST_ROWS: [(u8, u8, i64); 77] = [
+    (0, 18, 33),
+    (0, 18, 20480),
+    (0, 10, 66),
+    (0, 10, 48),
+    (0, 10, 5),
+    (0, 18, 3856),
+    (0, 2, 256),
+    (0, 18, 20752),
+    (0, 18, 7170),
+    (0, 18, 16705),
+    (0, 18, 12291),
+    (0, 10, 5),
+    (0, 18, 8000),
+    (0, 18, 64),
+    (0, 10, 102),
+    (0, 18, 1046),
+    (0, 2, 0),
+    (0, 18, -21766),
+    (0, 18, -32724),
+    (0, 18, -5055),
+    (0, 18, 16705),
+    (0, 18, 28681),
+    (0, 10, 5),
+    (0, 18, 1542),
+    (0, 2, 256),
+    (0, 2, 256),
+    (0, 18, 20496),
+    (0, 10, 2),
+    (0, 18, 16816),
+    (0, 10, 1),
+    (0, 2, 0),
+    (0, 18, -24298),
+    (0, 18, 4116),
+    (0, 18, 1123),
+    (0, 18, 16464),
+    (0, 10, 252),
+    (0, 18, 16449),
+    (0, 10, 129),
+    (0, 10, 48),
+    (0, 10, 5),
+    (0, 18, 9792),
+    (0, 2, 256),
+    (0, 18, 20496),
+    (0, 10, 1),
+    (0, 2, 256),
+    (0, 18, 1473),
+    (0, 18, 2054),
+    (0, 2, 256),
+    (0, 2, 256),
+    (0, 18, 20496),
+    (0, 10, 1),
+    (0, 2, 0),
+    (0, 10, 193),
+    (0, 18, 1556),
+    (0, 18, -16114),
+    (0, 18, 16404),
+    (0, 18, 1155),
+    (0, 18, 17488),
+    (0, 2, 256),
+    (0, 2, 256),
+    (0, 2, 0),
+    (0, 2, 256),
+    (0, 2, 256),
+    (0, 2, 256),
+    (0, 2, 256),
+    (0, 2, 0),
+    (0, 2, 0),
+    (0, 10, 128),
+    (0, 2, 0),
+    (0, 18, 1),
+    (1, 34, 57672312),
+    (0, 2, 0),
+    (0, 2, 0),
+    (0, 2, 0),
+    (0, 18, 24579),
+    (0, 18, -32755),
+    (1, 34, -1596664748),
+];
+
+/// The position vector's pinned second and third `bit_double`s (read
+/// as the crate reads a `bit_double`; meaning not studied).
+const VECTOR_B1_BITS: u64 = 15852745735113277440;
+const VECTOR_B2_BITS: u64 = 306807724631475265;
+
+/// One pinned row: a `bit_short` of exactly the row's length and value.
+fn net_row(bits: &mut Bits<'_>, row: NetRow) -> Option<()> {
+    let at = bits.pos;
+    let value = bits.bit_short()?;
+    (bits.pos - at == usize::from(row.0) && value == row.1).then_some(())
+}
+
+/// One pinned 2-bit `bit_double` of exactly the value.
+fn net_zero_double(bits: &mut Bits<'_>) -> Option<()> {
+    let at = bits.pos;
+    let value = bits.bit_double()?;
+    (bits.pos - at == 2 && value == 0.0).then_some(())
+}
+
+/// One pinned `bit_long` of exactly the length and value.
+fn net_zero_long(bits: &mut Bits<'_>, len: usize, value: i32) -> Option<()> {
+    let at = bits.pos;
+    let got = bits.bit_long()?;
+    (bits.pos - at == len && got == value).then_some(())
+}
+
+/// The typed walk of one `AECC_NETWORK` class body from its first bit
+/// to the deleted-pipe counter, the surviving structure count and the
+/// tail. `None` for a body the pinned walk does not fit.
+pub fn network_fields(data: &[u8], start: usize, end: usize) -> Option<NetworkFields> {
+    let mut bits = Bits::new(data, start, end);
+    // Head: bit_long 80, bit_long 0, bit_long 80, bit_long 80, bit_long
+    // 0, bit_short word, a 6-bit zero tag.
+    let head_at = bits.pos;
+    net_zero_long(&mut bits, 10, 80)?;
+    net_zero_long(&mut bits, 2, 0)?;
+    net_zero_long(&mut bits, 10, 80)?;
+    net_zero_long(&mut bits, 10, 80)?;
+    net_zero_long(&mut bits, 2, 0)?;
+    let head_word = bits.bit_short()?;
+    let tag_at = bits.pos;
+    let tag = bits.bits_value(6)?;
+    (tag == 0 && bits.pos - tag_at == 6).then_some(())?;
+    let body_at = bits.pos;
+    // Prefix: a 2-bit zero bit_double, five pinned bit_shorts, a 4-bit
+    // two.
+    net_zero_double(&mut bits)?;
+    net_row(&mut bits, (18, 10816))?;
+    net_row(&mut bits, (2, 0))?;
+    net_row(&mut bits, (10, 32))?;
+    net_row(&mut bits, (18, 5136))?;
+    net_row(&mut bits, (10, 224))?;
+    let span_at = bits.pos;
+    let span = bits.bits_value(4)?;
+    (span == 2 && bits.pos - span_at == 4).then_some(())?;
+    let pre_blob_at = bits.pos;
+    for &row in &PRE_BLOB_ROWS {
+        net_row(&mut bits, row)?;
+    }
+    // The position vector: an 18-bit key, then three bit_doubles. The
+    // first carries the capture's variation; the other two are pinned.
+    let vector_key_at = bits.pos;
+    net_row(&mut bits, (18, 7177))?;
+    let b0 = bits.bit_double()?;
+    let b1 = bits.bit_double()?;
+    let b2 = bits.bit_double()?;
+    (b1.to_bits() == VECTOR_B1_BITS && b2.to_bits() == VECTOR_B2_BITS).then_some(())?;
+    let pre_blob_end = bits.pos;
+    // The summary blob: a byte-form zero bit_long opens the named span;
+    // the walk skips its 94 bits by length.
+    net_zero_long(&mut bits, 10, 0)?;
+    let blob_at = bits.pos;
+    bits.skip(94)?;
+    let blob_end = bits.pos;
+    for &(kind, len, value) in &POST_ROWS {
+        let at = bits.pos;
+        match kind {
+            0 => {
+                let got = bits.bit_short()?;
+                (bits.pos - at == usize::from(len) && i64::from(got) == value).then_some(())?;
+            }
+            1 => {
+                let got = bits.bit_long()?;
+                (bits.pos - at == usize::from(len) && i64::from(got) == value).then_some(())?;
+            }
+            _ => return None,
+        }
+    }
+    let post_end = bits.pos;
+    // Tail: one clear bit, the deleted-pipe counter (2-bit bit_double
+    // form, 0.0 or 1.0), the surviving structure count (byte-form
+    // bit_long), the closing bit_short 607, one pad bit.
+    (!(bits.bit()?)).then_some(())?;
+    let counter_at = bits.pos;
+    let counter = bits.bit_double()?;
+    let counter_len = bits.pos - counter_at;
+    (counter_len == 2 && (counter == 0.0 || counter == 1.0)).then_some(())?;
+    let count_at = bits.pos;
+    let count = bits.bit_long()?;
+    let count_len = bits.pos - count_at;
+    (count_len == 10 && count != 0).then_some(())?;
+    let closing_word_at = bits.pos;
+    let closing_word = bits.bit_short()?;
+    (closing_word == 607 && bits.pos - closing_word_at == 18).then_some(())?;
+    (!(bits.bit()?)).then_some(())?;
+    (bits.pos == end).then_some(())?;
+    Some(NetworkFields {
+        head_at,
+        head_word,
+        body_at,
+        pre_blob_at,
+        vector_key_at,
+        vector: [b0, b1, b2],
+        pre_blob_end,
+        blob_at,
+        blob_end,
+        post_end,
+        counter_at,
+        deleted_pipe_counter: counter,
+        count_at,
+        structure_count: count,
+        closing_word_at,
+        closing_word,
+        end_at: bits.pos,
+    })
+}
+
+/// One point of an `AECC_NETWORK` record's plan preview, with the
+/// identity its record gives it; see
+/// [`ArchEntityData::network_preview_points`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct NetworkPreviewPoint {
+    /// The preview polyline that draws the point: its position among
+    /// the preview's polyline records (0-based).
+    pub owner: usize,
+    /// The point's position within its polyline (0-based).
+    pub index: usize,
+    /// The point itself. The elevation is a payload value, not a
+    /// selector: it is the point's `y` inside the record's XYZ run.
+    pub point: Vector3,
+}
+
+/// The most points one preview polyline record may carry (the crate's
+/// own type-6 rule).
+const MAX_PREVIEW_POINTS: usize = 100_000;
+
+/// The preview's per-point identity: the preview's polyline records
+/// give each point its XYZ payload run exactly — a point count, then
+/// `count` 24-byte XYZ doubles, nothing else (measured: all 24 captured
+/// polyline records end exactly at their run, so the record carries no
+/// owner or index FIELD) — so the identity the record gives each point
+/// is its own ordering: which polyline record draws it, and where in
+/// the polyline it stands.
+pub fn network_preview_points(data: &crate::classes::arch::ArchEntityData) -> Option<Vec<NetworkPreviewPoint>> {
+    if data.dxf_name != "AECC_NETWORK" {
+        return None;
+    }
+    let graphic = crate::classes::arch::decode::entity_graphic_data(data)?;
+    let graphics = ProxyGraphics::decode(&graphic)?;
+    let mut out = Vec::new();
+    let mut owner = None;
+    for record in graphics.records {
+        let ProxyGraphicRecord::Unknown { record_type: 6, data } = record else {
+            continue;
+        };
+        owner = Some(owner.map_or(0, |n| n + 1));
+        let count = usize::try_from(u32::from_le_bytes(data.get(..4)?.try_into().ok()?)).ok()?;
+        if !(2..=MAX_PREVIEW_POINTS).contains(&count) {
+            return None;
+        }
+        // The strict form: nothing beyond the XYZ run. A record with
+        // extra bytes would carry per-point fields this model refuses
+        // to guess; the captures have none.
+        let needed = 4usize.checked_add(count.checked_mul(24)?)?;
+        (needed == data.len()).then_some(())?;
+        for (index, chunk) in data[4..].chunks_exact(24).enumerate() {
+            let le = |b: &[u8]| -> Option<f64> { Some(f64::from_le_bytes(b.try_into().ok()?)) };
+            let point = Vector3::new(le(&chunk[0..8])?, le(&chunk[8..16])?, le(&chunk[16..24])?);
+            (point.x.is_finite() && point.y.is_finite() && point.z.is_finite()).then_some(())?;
+            out.push(NetworkPreviewPoint {
+                owner: owner?,
+                index,
+                point,
+            });
+        }
+    }
+    Some(out)
+}
+
+impl crate::classes::arch::ArchEntityData {
+    /// The record's [`NetworkFields`] — the typed walk of an
+    /// `AECC_NETWORK` class body from its first bit past the summary
+    /// blob to the deleted-pipe counter and the surviving structure
+    /// count. `None` for any other class or a body the pinned walk does
+    /// not fit.
+    pub fn network_fields(&self) -> Option<NetworkFields> {
+        if self.dxf_name != "AECC_NETWORK" {
+            return None;
+        }
+        let (data, start, end) = self.main_stream()?;
+        network_fields(&data, start, end)
+    }
+
+    /// The record's [`NetworkPreviewPoint`]s — every point of the
+    /// `AECC_NETWORK` plan preview with the identity its record gives
+    /// it. `None` for any other class or a preview whose records do not
+    /// fit the strict polyline form.
+    pub fn network_preview_points(&self) -> Option<Vec<NetworkPreviewPoint>> {
+        network_preview_points(self)
+    }
+}
 
 #[cfg(test)]
 mod tests {
