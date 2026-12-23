@@ -270,7 +270,7 @@ pub use parcel_style::{
 };
 pub use paste::{
     add_tin_surface_composite, rebuild_surfaces_pasting, rebuild_tin_surface,
-    set_tin_surface_definitions,
+    set_tin_surface_definitions, set_tin_surface_triangles,
 };
 pub use pipe_section_labels::{
     add_pipe_section_label, remove_pipe_section_label, set_pipe_section_label,
