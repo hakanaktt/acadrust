@@ -13,9 +13,8 @@ fn ends(version: DxfVersion, bytes: &[u8]) -> Vec<(Handle, Handle)> {
     let mut r = DwgReader::from_stream(Cursor::new(bytes));
     let header = r.read_file_header().unwrap();
     let mut map = read_handles(&r.get_section_buffer("AcDb:Handles", &header).unwrap()).unwrap();
-    for offset in map.values_mut() {
-        *offset -= header.objects_base_offset;
-    }
+    map.values_mut()
+        .for_each(|offset| *offset -= header.objects_base_offset);
     let raw = DwgObjectReader::new(
         r.get_section_buffer("AcDb:AcDbObjects", &header).unwrap(),
         version,
