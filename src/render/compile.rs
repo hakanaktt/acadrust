@@ -70,7 +70,6 @@ pub(crate) fn compile(doc: &CadDocument, options: &CompileOptions) -> Scene {
         pattern_scale: 1.0,
         annotation: None,
         annotative_blocks: HashMap::new(),
-        dim_scale: 1.0,
         block_scale: 1.0,
         viewport_frozen: HashSet::new(),
         sort_tables: sort_tables_by_owner(doc),
@@ -291,8 +290,6 @@ struct Compiler<'a> {
     annotation: Option<super::annotation::AnnotationView>,
     /// Whether a block holds an annotative object, at any depth, by upper-case name.
     annotative_blocks: HashMap<String, bool>,
-    /// What DIMSCALE 0 stands for while an annotative object is drawn.
-    dim_scale: f64,
     /// Scale of the inserts around the entity being drawn, for its linetype:
     /// a block's linetype is generated in block space, so its dashes, gaps
     /// and mark offsets grow with the insert like the marks themselves (which
@@ -694,9 +691,6 @@ impl Compiler<'_> {
         false
     }
 
-    /// `true` when the viewport being drawn cannot show `handle`, a top-level
-    /// model entity: its measured extents, mapped to paper, miss the paper box
-    /// of the viewport's clip boundary.
     /// Whether `handle` is an annotative object, or an insert of a block that
     /// holds one: its measured extents are those of the stored representations.
     fn holds_annotative(&mut self, handle: Handle) -> bool {
@@ -723,6 +717,9 @@ impl Compiler<'_> {
         held
     }
 
+    /// `true` when the viewport being drawn cannot show `handle`, a top-level
+    /// model entity: its measured extents, mapped to paper, miss the paper box
+    /// of the viewport's clip boundary.
     fn outside_viewport(&self, handle: Handle) -> bool {
         self.measured_outside_viewport((handle, handle))
     }
@@ -1064,12 +1061,10 @@ impl Compiler<'_> {
                     insert_path: path.into(),
                 },
             }),
-            super::annotation::Shown::As { entity: drawn, dim_scale } => {
+            super::annotation::Shown::As(drawn) => {
                 // Its parts are already at this scale.
                 let view = self.annotation.take();
-                let outer = std::mem::replace(&mut self.dim_scale, dim_scale);
                 self.draw_inner(&drawn, frame, transform, path);
-                self.dim_scale = outer;
                 self.annotation = view;
             }
         }

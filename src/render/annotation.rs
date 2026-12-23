@@ -30,12 +30,7 @@ pub(crate) enum Shown {
     /// An annotative object with no representation at the viewport's scale.
     Hidden(String),
     /// The entity as its representation at the viewport's scale has it.
-    As {
-        entity: Box<EntityType>,
-        /// What DIMSCALE 0 stands for here: sizes taken from an annotative
-        /// dimension style are paper sizes.
-        dim_scale: f64,
-    },
+    As(Box<EntityType>),
 }
 
 fn ratio(doc: &CadDocument, handle: Handle) -> Option<(&str, f64)> {
@@ -196,7 +191,7 @@ pub(crate) fn resolve(doc: &CadDocument, view: &AnnotationView, entity: &EntityT
         _ => return Shown::AsStored,
     };
     drawn.common_mut().xdictionary_handle = None;
-    Shown::As { entity: Box::new(drawn), dim_scale: at }
+    Shown::As(Box::new(drawn))
 }
 
 fn text(t: &Text, factor: f64, rotation: f64, is_default: bool, insertion: crate::types::Vector2, alignment: crate::types::Vector2) -> Text {

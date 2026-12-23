@@ -521,15 +521,15 @@ fn a_leaders_dimscale_override_does_not_size_its_arrow() {
     leader.hookline_enabled = false;
     leader.arrow_size = 4.0;
     // As an editor stores them: the arrow as a paper size, and a DIMSCALE of 1.
-    let mut record = crate::xdata::ExtendedDataRecord::new("ACAD");
+    let mut record = ExtendedDataRecord::new("ACAD");
     for value in [
-        crate::xdata::XDataValue::String("DSTYLE".to_string()),
-        crate::xdata::XDataValue::ControlString("{".to_string()),
-        crate::xdata::XDataValue::Integer16(41),
-        crate::xdata::XDataValue::Real(4.0),
-        crate::xdata::XDataValue::Integer16(40),
-        crate::xdata::XDataValue::Real(1.0),
-        crate::xdata::XDataValue::ControlString("}".to_string()),
+        XDataValue::String("DSTYLE".to_string()),
+        XDataValue::ControlString("{".to_string()),
+        XDataValue::Integer16(41),
+        XDataValue::Real(4.0),
+        XDataValue::Integer16(40),
+        XDataValue::Real(1.0),
+        XDataValue::ControlString("}".to_string()),
     ] {
         record.add_value(value);
     }
