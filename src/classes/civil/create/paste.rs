@@ -191,6 +191,38 @@ pub fn set_tin_surface_definitions(doc: &mut CadDocument, surface: Handle, defin
     Ok(())
 }
 
+/// Rebuilds the triangles of a TIN surface whose definitions are kept
+/// elsewhere (a grading group's surface, made from its gradings) from
+/// `geometry`, the definitions the caller works out for it (the gradings'
+/// lines as breaklines, their areas as boundaries); the surface keeps its
+/// own definitions, automatic rebuild option, name, description, style and
+/// elevation ranges. Refused when the surface is not a TIN surface whose
+/// definitions are read, or `geometry` cannot be built (see
+/// [`set_tin_surface_definitions`]).
+pub fn set_tin_surface_triangles(doc: &mut CadDocument, surface: Handle, geometry: &[TinDefinition]) -> Result<(), DxfError> {
+    let (own, auto) = definitions_of(doc, surface).ok_or_else(|| invalid("not a TIN surface whose definitions are read"))?;
+    if !geometry.iter().all(|d| rebuildable(&d.operation)) || pasted(geometry).next().is_some() {
+        return Err(invalid("the surface's geometry is not built from lines and boundaries kept in the drawing"));
+    }
+    let Some(EntityType::Extended(x)) = doc.get_entity(surface) else { return Err(invalid("not a TIN surface")) };
+    let ExtendedEntityData::Arch(a) = &x.data else { return Err(invalid("not a TIN surface")) };
+    let common = x.common.clone();
+    let name = a.surface_name().unwrap_or_default();
+    let strings = a.decode().strings;
+    let description = if strings.len() >= 3 { strings[strings.len() - 2].clone() } else { String::new() };
+    let style = match a.typed_handles().last() {
+        Some((h, 5)) if *h != 0 => *h,
+        _ => default_style(doc).ok_or_else(|| invalid("drawing has no surface styles"))?,
+    };
+    let (tin, hidden, _) = rebuild(doc, geometry, TinCrossingElevation::UseNone)?;
+    let ranges = kept_ranges(doc, surface);
+    write_surface(doc, common, &name, &description, &own, auto, &tin, &hidden, None, style, true)?;
+    if !ranges.is_empty() {
+        put_ranges(doc, surface, &ranges)?;
+    }
+    Ok(())
+}
+
 /// Rebuilds a TIN surface in place from its own definitions and the
 /// drawing as it is now (see [`set_tin_surface_definitions`], which
 /// refuses the same surfaces), for example after a pasted surface changed.

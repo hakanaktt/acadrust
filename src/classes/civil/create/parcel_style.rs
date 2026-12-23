@@ -66,7 +66,7 @@ fn text_index(keys: &[(u32, KeyValue, usize, usize)], key: u32) -> Option<usize>
     keys.iter().filter(|k| k.0 >> 24 == 0x04).position(|k| k.0 == key).map(|i| 2 + i)
 }
 
-fn reference_index(keys: &[(u32, KeyValue, usize, usize)], header: usize, key: u32) -> Option<usize> {
+pub(super) fn reference_index(keys: &[(u32, KeyValue, usize, usize)], header: usize, key: u32) -> Option<usize> {
     keys.iter().filter(|k| KeyValue::has_reference(k.0)).position(|k| k.0 == key).map(|i| header + i)
 }
 
@@ -117,7 +117,8 @@ fn color_word(c: Color) -> u32 {
 }
 
 /// A run of the rewritten record: original bits or a new field.
-enum Piece {
+#[derive(Clone, Copy)]
+pub(super) enum Piece {
     Bits(usize, usize),
     Bit(bool),
     Long(i32),
@@ -138,12 +139,20 @@ pub fn set_parcel_style_settings(doc: &mut CadDocument, style: Handle, settings:
     if object(doc, style).map(|o| o.dxf_name.as_str()) != Some("AECC_PARCEL_STYLE") {
         return Err(invalid("not a parcel style this crate writes"));
     }
-    write_style(doc, style, settings, None, user, now)
+    write_style(doc, style, settings, None, &[], user, now)
+}
+
+/// A key's new value: a field, or a reference (`Ref`).
+#[derive(Clone, Copy)]
+pub(super) enum KeyEdit {
+    Field(Piece),
+    Ref(Handle),
 }
 
 /// Writes a style's components and keys (and, for a marker style, its
-/// marker after the component lists).
-fn write_style(doc: &mut CadDocument, style: Handle, settings: &ParcelStyleSettings, marker: Option<&MarkerShape>, user: &str, now: f64) -> Result<(), DxfError> {
+/// marker after the component lists); `extra` are other keys' new values
+/// (those the record has).
+pub(super) fn write_style(doc: &mut CadDocument, style: Handle, settings: &ParcelStyleSettings, marker: Option<&MarkerShape>, extra: &[(u32, KeyEdit)], user: &str, now: f64) -> Result<(), DxfError> {
     let bad = || invalid("not a parcel style this crate writes");
     let o = object(doc, style).ok_or_else(bad)?;
     let (data, start, end) = o.main_stream().ok_or_else(bad)?;
@@ -168,7 +177,10 @@ fn write_style(doc: &mut CadDocument, style: Handle, settings: &ParcelStyleSetti
         let value = match *key {
             OBSERVE_FILL => Piece::Byte(u8::from(settings.observe_fill)),
             FILL_DISTANCE => Piece::Double(settings.fill_distance),
-            _ => continue,
+            k => match extra.iter().find(|e| e.0 == k) {
+                Some((_, KeyEdit::Field(p))) => *p,
+                _ => continue,
+            },
         };
         copy_to(&mut pieces, *vs, &mut at);
         pieces.push(value);
@@ -257,6 +269,11 @@ fn write_style(doc: &mut CadDocument, style: Handle, settings: &ParcelStyleSetti
     }
     if let Some(i) = reference_index(&s.keys, s.header, MARKER_STYLE) {
         refs.get_mut(i).ok_or_else(bad)?.1 = settings.marker_style.value();
+    }
+    for (key, edit) in extra {
+        if let (KeyEdit::Ref(h), Some(i)) = (edit, reference_index(&s.keys, s.header, *key)) {
+            refs.get_mut(i).ok_or_else(bad)?.1 = h.value();
+        }
     }
     if let Some(i) = text_index(&s.keys, NAME_TEMPLATE) {
         *strings.get_mut(i).ok_or_else(bad)? = settings.name_template.clone();
@@ -382,7 +399,7 @@ pub fn set_marker_style_settings(doc: &mut CadDocument, style: Handle, settings:
         marker_style: Handle::new(0),
         lists: settings.lists.iter().map(|l| l.iter().map(|c| (*c, None)).collect()).collect(),
     };
-    write_style(doc, style, &st, Some(&settings.marker), user, now)
+    write_style(doc, style, &st, Some(&settings.marker), &[], user, now)
 }
 
 /// A marker style made new (Create New) in the collection of `source`:

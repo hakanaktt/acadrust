@@ -7067,18 +7067,13 @@ impl<'a, W: DxfStreamWriter> SectionWriter<'a, W> {
     /// `write_has_predefined`: only plain RENDERSETTINGS carries the R2013+
     /// flag after `display_index` (MENTALRAYRENDERSETTINGS has none there;
     /// RAPIDRT writes it after its own fields). The class version is stored
-    /// the same way as in DWG (see the DWG class-object reader/writer).
+    /// as is in every version, as in DWG.
     fn write_render_settings_dxf(
         &mut self,
         value: &crate::objects::RenderSettings,
         write_has_predefined: bool,
     ) -> Result<()> {
-        let class_version = if write_has_predefined && self.dxf_version >= DxfVersion::AC1027 {
-            value.class_version + 1
-        } else {
-            value.class_version
-        };
-        self.writer.write_i32(90, class_version)?;
+        self.writer.write_i32(90, value.class_version)?;
         self.writer.write_string(1, &value.name)?;
         self.writer.write_bool(290, value.fog_enabled)?;
         self.writer.write_bool(290, value.fog_background_enabled)?;

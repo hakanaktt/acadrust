@@ -971,7 +971,13 @@ impl DwgDocumentBuilder {
                 }
                 _ => None,
             });
+            // R2004+ lists the layout's viewports: a layout that was never
+            // activated lists none and links none, and its viewports are
+            // all authored ones, numbered from 2 (#1644).
+            let never_activated = document.version >= crate::types::DxfVersion::AC1018
+                && layout.is_some_and(|layout| layout.viewports.is_empty() && layout.viewport.is_null());
             let overall = layout
+                .filter(|_| !never_activated)
                 .and_then(|layout| {
                     layout
                         .viewports
@@ -981,14 +987,17 @@ impl DwgDocumentBuilder {
                         .chain((!has_viewport_lists).then_some(layout.viewport))
                         .find(|handle| viewports.contains(handle))
                 })
-                .or_else(|| viewports.first().copied());
-            let used_ids: HashSet<i16> = viewports
+                .or_else(|| viewports.first().copied().filter(|_| !never_activated));
+            let mut used_ids: HashSet<i16> = viewports
                 .iter()
                 .filter_map(|handle| match document.get_entity(*handle) {
                     Some(EntityType::Viewport(viewport)) if viewport.id > 0 => Some(viewport.id),
                     _ => None,
                 })
                 .collect();
+            if never_activated {
+                used_ids.insert(1);
+            }
             let mut available_ids = (1..=i16::MAX).filter(|id| !used_ids.contains(id));
             let order: Vec<Handle> = overall
                 .into_iter()
@@ -2372,12 +2381,16 @@ impl DwgDocumentBuilder {
             }
             variable_entries.extend(entries.into_iter().map(|entry| (entry.name, entry.handle)));
         }
-        let photometric_lighting = variable_entries.iter().any(|(name, handle)| {
-            name.eq_ignore_ascii_case("LIGHTINGUNITS")
-                && variable_values
-                    .get(handle)
-                    .is_some_and(|value| value.trim() == "2")
-        });
+        // The tail exists from R2007 only: a light saved down to an older
+        // version (an R14 file from a newer release) ends at the shadow
+        // map softness even when LIGHTINGUNITS is 2.
+        let photometric_lighting = document.version >= crate::types::DxfVersion::AC1021
+            && variable_entries.iter().any(|(name, handle)| {
+                name.eq_ignore_ascii_case("LIGHTINGUNITS")
+                    && variable_values
+                        .get(handle)
+                        .is_some_and(|value| value.trim() == "2")
+            });
         document.reserve_loaded_entities(pass2_records.len());
         // Pass 2 also contains graphical entities. Reserve non-entity storage
         // from decoded object batches below, rather than from all record handles.

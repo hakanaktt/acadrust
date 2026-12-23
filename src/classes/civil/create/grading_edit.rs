@@ -92,25 +92,25 @@ const VALUE_KEYS: &[(u16, u16, fn(&GradingCriteriaUpdate) -> Option<f64>)] = &[
 /// A criteria record's class body: the head the reader
 /// ([`super::super::grading::criteria`]) pins, then the record's keys.
 #[derive(Debug, Clone, PartialEq)]
-struct CriteriaBody {
-    head: i32,
+pub(super) struct CriteriaBody {
+    pub(super) head: i32,
     /// The two id lists after the head (a criteria's derived ids and a
     /// second list), carried as read.
-    first: Vec<i32>,
-    second: Vec<i32>,
+    pub(super) first: Vec<i32>,
+    pub(super) second: Vec<i32>,
     /// The bit after the zero long that closes the lists.
-    tail_bit: bool,
+    pub(super) tail_bit: bool,
     /// The record's tail after the walked keys: 29 bits in every
     /// captured criteria record and stage (a bit-short word then an
     /// alternating filler run), byte-identical across every captured
     /// criteria edit — carried verbatim, never derived.
-    tail: Vec<bool>,
+    pub(super) tail: Vec<bool>,
     /// The keys: full key words (flags carried) with their values.
-    keys: Vec<(u32, KeyValue)>,
+    pub(super) keys: Vec<(u32, KeyValue)>,
 }
 
 impl CriteriaBody {
-    fn parse(data: &[u8], start: usize, end: usize) -> Option<Self> {
+    pub(super) fn parse(data: &[u8], start: usize, end: usize) -> Option<Self> {
         let mut b = Bits::new(data, start, end);
         let head = b.bit_long()?;
         let list = |b: &mut Bits<'_>| {
@@ -144,7 +144,7 @@ impl CriteriaBody {
         w.main().to_bytes_snapshot()
     }
 
-    fn write(&self, w: &mut DwgMergedWriter) {
+    pub(super) fn write(&self, w: &mut DwgMergedWriter) {
         w.write_bit_long(self.head);
         for list in [&self.first, &self.second] {
             w.write_bit_long(list.len() as i32);
@@ -177,7 +177,7 @@ impl CriteriaBody {
     }
 
     /// Sets every key of `id` to `value`; the number of keys set.
-    fn set_value_keys(&mut self, ids: &[u16], value: f64) -> usize {
+    pub(super) fn set_value_keys(&mut self, ids: &[u16], value: f64) -> usize {
         let mut set = 0;
         for (key, at) in self.keys.iter_mut() {
             let k = *key;
@@ -192,7 +192,7 @@ impl CriteriaBody {
 
 /// The criteria record at `handle`, qualified: parsed and re-encoded
 /// bit for bit.
-fn qualified_criteria(doc: &CadDocument, handle: Handle) -> Result<(ArchObject, CriteriaBody), DxfError> {
+pub(super) fn qualified_criteria(doc: &CadDocument, handle: Handle) -> Result<(ArchObject, CriteriaBody), DxfError> {
     let Some(a) = object(doc, handle) else {
         return Err(invalid("the grading criteria was not found"));
     };
@@ -358,6 +358,123 @@ pub fn rename_grading_criteria_set(doc: &mut CadDocument, set: Handle, name: &st
                 w.write_bit(c == '1');
             }
         }, Body { refs, strings })?;
+    }
+    Ok(())
+}
+
+/// The Grading Creation Tools settings node's key (a text id).
+const GRADING_TOOLS_KEY: u32 = 0x8000_04E2;
+
+/// The drawing's Grading Creation Tools settings node: the
+/// `AECC_SETTINGS_NODE` whose first text is `AeccGradingTools`.
+fn grading_tools_node(doc: &CadDocument) -> Option<Handle> {
+    doc.objects.iter().find_map(|(h, o)| match o {
+        ObjectType::Arch(a) if a.dxf_name == "AECC_SETTINGS_NODE" && a.decode().strings.first().is_some_and(|s| s == "AeccGradingTools") => Some(*h),
+        _ => None,
+    })
+}
+
+/// The criteria set and criteria the Grading Creation Tools show when the
+/// drawing is opened: the ones its `AeccGradingTools` settings node names
+/// (measured: the criteria picked in the tools is written there and shown
+/// again when the drawing is opened; a grading made or removed does not
+/// change it). `None` when the drawing keeps no such node or it names no
+/// criteria.
+pub fn grading_tools_criteria(doc: &CadDocument) -> Option<(Handle, Handle)> {
+    let node = object(doc, grading_tools_node(doc)?)?;
+    let of = |dxf: &str| node.typed_handles().into_iter().map(|r| Handle::new(r.0)).find(|h| object(doc, *h).is_some_and(|o| o.dxf_name == dxf));
+    Some((of("AECC_GRADING_CRITERIA_SET")?, of("AECC_GRADING_CRITERIA")?))
+}
+
+/// Makes `criteria` the one the Grading Creation Tools show (see
+/// [`grading_tools_criteria`]): the settings node's criteria reference and
+/// its criteria set reference (the set listing the criteria) are
+/// replaced; the rest of the record is carried over bit for bit.
+///
+/// A drawing without the node gets the one the application makes when
+/// the tools are first opened (measured on a drawing without grading
+/// settings): key `0x800004E2`, no children, two setting keys
+/// (`0x1E06A20C` and a 0 bit, `0x1E06A20A`) with the set and the criteria as soft
+/// pointers, texts `AeccGradingTools`, two empty. It is added as a child
+/// of the drawing's `AeccGrading` settings node.
+///
+/// Refused, by name: a handle that is not a grading criteria; a criteria
+/// no set lists; a drawing without the node and without the `AeccGrading`
+/// node to put one under; a node without both references; a rewritten
+/// node that does not read back.
+pub fn set_grading_tools_criteria(doc: &mut CadDocument, criteria: Handle) -> Result<(), DxfError> {
+    if !object(doc, criteria).is_some_and(|o| o.dxf_name == "AECC_GRADING_CRITERIA") {
+        return Err(invalid("the record is not a grading criteria"));
+    }
+    let set = doc
+        .objects
+        .iter()
+        .find_map(|(h, o)| match o {
+            ObjectType::Arch(a) if a.dxf_name == "AECC_GRADING_CRITERIA_SET" && a.typed_handles().iter().any(|r| r.0 == criteria.value()) => Some(*h),
+            _ => None,
+        })
+        .ok_or_else(|| invalid("no grading criteria set lists the criteria"))?;
+    let Some(node) = grading_tools_node(doc) else {
+        let parent = doc
+            .objects
+            .iter()
+            .find_map(|(h, o)| match o {
+                ObjectType::Arch(a) if a.dxf_name == "AECC_SETTINGS_NODE" && a.decode().strings.first().is_some_and(|s| s == "AeccGrading") => Some(*h),
+                _ => None,
+            })
+            .ok_or_else(|| invalid("the drawing keeps no grading settings to put the grading tools' under"))?;
+        let node = doc.allocate_handle();
+        put_object(
+            doc,
+            "AECC_SETTINGS_NODE",
+            node,
+            parent,
+            Vec::new(),
+            |w| {
+                for v in [GRADING_TOOLS_KEY as i32, 0, 0] {
+                    w.write_bit_long(v);
+                }
+                // As the application writes it: the set's key carries one
+                // 0 bit before the criteria's.
+                w.write_bit(true);
+                w.write_bit_long(2);
+                w.write_bit_long(0x1E06_A20C);
+                w.write_bit(false);
+                w.write_bit_long(0x1E06_A20A);
+                w.write_bit_long(0);
+            },
+            Body { refs: vec![soft_pointer(set.value()), soft_pointer(criteria.value())], strings: vec!["AeccGradingTools".into(), String::new(), String::new()] },
+        )?;
+        add_node_child(doc, parent, GRADING_TOOLS_KEY as i32, node, "AeccGradingTools")?;
+        if grading_tools_criteria(doc) != Some((set, criteria)) {
+            return Err(invalid("the new grading tools settings do not read back"));
+        }
+        return Ok(());
+    };
+    if grading_tools_criteria(doc) == Some((set, criteria)) {
+        return Ok(());
+    }
+    let a = object(doc, node).ok_or_else(|| invalid("the drawing keeps no grading tools settings"))?.clone();
+    let mut refs = refs_of(&a).ok_or_else(|| invalid("the grading tools settings' references do not read"))?;
+    let mut put = |dxf: &str, to: Handle| -> Result<(), DxfError> {
+        let slot = refs
+            .iter_mut()
+            .find(|r| object(doc, Handle::new(r.1)).is_some_and(|o| o.dxf_name == dxf))
+            .ok_or_else(|| invalid("the grading tools settings name no criteria"))?;
+        slot.1 = to.value();
+        Ok(())
+    };
+    put("AECC_GRADING_CRITERIA_SET", set)?;
+    put("AECC_GRADING_CRITERIA", criteria)?;
+    let (data, start, end) = fields_of(&a).ok_or_else(|| invalid("the grading tools settings do not read"))?;
+    let kept: Vec<bool> = (start..end).map(|i| data[i / 8] >> (7 - i % 8) & 1 == 1).collect();
+    rewrite_object_keeping_handle_tail(doc, node, |w| {
+        for bit in &kept {
+            w.write_bit(*bit);
+        }
+    }, Body { refs, strings: a.decode().strings })?;
+    if grading_tools_criteria(doc) != Some((set, criteria)) {
+        return Err(invalid("the rewritten grading tools settings do not read back"));
     }
     Ok(())
 }

@@ -2,6 +2,7 @@
 
 use super::super::profile::ProfileViewFrame;
 use super::alignment::{rewritable, rewrite_with_views};
+use super::label_group_edit::same_record_bits;
 use super::profile::identifier;
 use super::site::default_style_of;
 use super::support::*;
@@ -16,6 +17,7 @@ use crate::entities::{EntityCommon, EntityType, ExtendedEntityData};
 use crate::error::DxfError;
 use crate::io::dwg::dwg_reference_type::DwgReferenceType;
 use crate::io::dwg::dwg_stream_writers::DwgMergedWriter;
+use crate::io::dwg::dwg_stream_writers::object_writer::DwgObjectWriter;
 use crate::types::{Color, DxfVersion, Handle, Vector2};
 use crate::CadDocument;
 
@@ -1719,6 +1721,126 @@ pub fn set_profile_view_style(doc: &mut CadDocument, view: Handle, style: Handle
     Ok(())
 }
 
+
+/// The record class of the profile data band labeling that goes with a
+/// profile view: the entdel capture's d3 pair (the application's own
+/// deletion of the profile view `First Street1`, handle `493D`) moves
+/// `AeccDbGraphProfile` 2→1 AND `AeccDbProfileDataBandLabeling` 2→1 —
+/// the labeling whose record names the view back goes with it.
+const PROFILE_VIEW_DATA_BAND_LABELING: &str = "AECC_PROFILEDATABAND_LABELGROUP";
+
+/// Qualifies one civil record for a removal: a present arch entity of
+/// `dxf` whose whole record (references included) re-encodes bit for
+/// bit — the erase writers' all-or-nothing bound ("one this crate
+/// reads" where the class has no typed reader of its own).
+pub(super) fn qualify_civil_removal(doc: &CadDocument, handle: Handle, dxf: &str, what: &str) -> Result<(), DxfError> {
+    let Some(EntityType::Extended(x)) = doc.get_entity(handle) else {
+        return Err(invalid(&format!("{what} was not found")));
+    };
+    let ExtendedEntityData::Arch(a) = &x.data else {
+        return Err(invalid(&format!("the record is not a {what}")));
+    };
+    if a.dxf_name != dxf {
+        return Err(invalid(&format!("the record is not a {what}")));
+    }
+    let mut writer = DwgObjectWriter::new(doc)?;
+    let (raw0, _) = writer.encode_architecture_entity_with_references(&x.common, a, |_| {})?;
+    if !same_record_bits(&raw0, a.raw_dwg_data.as_deref().unwrap_or(&Vec::new())) {
+        return Err(invalid(&format!("the {what} does not re-encode bit for bit")));
+    }
+    Ok(())
+}
+
+/// Removes the profile view `view` (one this crate re-encodes) the way
+/// the application's own deletion does (the entdel capture's d3 pair,
+/// `ENTDEL_d3_1.dwg` → `ENTDEL_d3_2.dwg`): the view's record goes, and
+/// the profile data band labeling record that names it back goes with
+/// it — the capture's census cascade (`AeccDbGraphProfile` 2→1,
+/// `AeccDbProfileDataBandLabeling` 2→1; the sibling view `4949` and its
+/// own labeling `494A` carry byte for bit). The surviving records that
+/// named the view back are written again with the references that name
+/// it dropped from their streams — the parent alignment `4926`'s hard
+/// pointer to the view leaves its reference stream, and no entity of
+/// the rebuilt drawing names the deleted view or labeling back. TWO
+/// named differences stay, asserted as the gaps (the proof test pins
+/// both): the application's d3_2 also re-encodes a field of the
+/// alignment's main stream (its payload byte 672: `90 19` → `A9`,
+/// 947 → 943 bytes) that the crate's alignment reader does not map
+/// (`alignment_superelevation` returns `None` for this vintage, so the
+/// typed rewrite is refused and a guessed bit splice is not made), and
+/// the application's after-file repaired the root settings node `8C`
+/// (an AECC *object*: three hard-pointer references to the view are
+/// dropped, 10304 → 10283 bytes), while the crate's object writer has
+/// no reference-edit re-encode yet — completing either repair is a
+/// reader/`src/io/` change, outside this lane's file set.
+///
+/// Refused, by name: a `view` that is not a civil record; a record of
+/// another class; a record (the view's, a labeling's, a naming
+/// survivor's) that is not one this crate re-encodes bit for bit —
+/// nothing is removed or written until every record qualifies
+/// (all-or-nothing).
+pub fn remove_profile_view(doc: &mut CadDocument, view: Handle) -> Result<(), DxfError> {
+    let version = doc.version;
+    let erased = view.value();
+    qualify_civil_removal(doc, view, "AECC_PROFILE_VIEW", "profile view")?;
+    // The cascade's labelings and the naming survivors, collected
+    // first (the scan's borrow ends before anything is written).
+    let mut labelings: Vec<Handle> = Vec::new();
+    let mut survivors: Vec<(Handle, EntityCommon, ArchEntityData)> = Vec::new();
+    for e in doc.entities() {
+        let EntityType::Extended(x) = e else { continue };
+        let ExtendedEntityData::Arch(a) = &x.data else { continue };
+        if x.common.handle.value() == erased || !a.typed_handles().iter().any(|(h, _)| *h == erased) {
+            continue;
+        }
+        if a.dxf_name == PROFILE_VIEW_DATA_BAND_LABELING {
+            labelings.push(x.common.handle);
+        } else {
+            survivors.push((x.common.handle, x.common.clone(), a.clone()));
+        }
+    }
+    for h in &labelings {
+        qualify_civil_removal(doc, *h, PROFILE_VIEW_DATA_BAND_LABELING, "the profile view's band labeling")?;
+    }
+    // The naming survivors' repairs, all-or-nothing: each qualifying
+    // record is written again with the references that name the erased
+    // view dropped (the reference stream and its handle entry — the
+    // crate's re-encode path), and every record qualifies before
+    // anything is removed or written.
+    let mut repairs: Vec<(Handle, ArchEntityData, Vec<u8>, i64)> = Vec::new();
+    for (handle, common, data) in survivors {
+        let mut writer = DwgObjectWriter::new(doc)?;
+        let (raw0, _) = writer.encode_architecture_entity_with_references(&common, &data, |_| {})?;
+        if !same_record_bits(&raw0, data.raw_dwg_data.as_deref().unwrap_or(&Vec::new())) {
+            return Err(invalid("a record that names the profile view back does not re-encode bit for bit"));
+        }
+        let (raw, bits) = writer.encode_architecture_entity_with_references(&common, &data, |refs| {
+            refs.retain(|r| r.handle.value() != erased);
+        })?;
+        repairs.push((handle, data, raw, bits));
+    }
+    if doc.remove_entity(view).is_none() {
+        return Err(invalid("the profile view was not found"));
+    }
+    for labeling in labelings {
+        if doc.remove_entity(labeling).is_none() {
+            return Err(invalid("the profile view's band labeling was not found"));
+        }
+    }
+    for (handle, mut data, raw, bits) in repairs {
+        let Some(EntityType::Extended(x)) = doc.get_entity_mut(handle) else {
+            continue;
+        };
+        let ExtendedEntityData::Arch(a) = &mut x.data else {
+            continue;
+        };
+        data.raw_dwg_data = Some(raw);
+        data.dwg_handle_bits = bits;
+        data.dwg_source_version = Some(version);
+        *a = data;
+    }
+    Ok(())
+}
 
 #[cfg(test)]
 mod tests {

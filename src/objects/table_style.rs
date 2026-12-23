@@ -247,6 +247,10 @@ pub struct TableCellBorder {
 
     /// Spacing for double line borders.
     pub double_line_spacing: f64,
+
+    /// Linetype of the border (the R2010+ grid format's); null: ByBlock.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub line_type: Handle,
 }
 
 impl TableCellBorder {
@@ -259,6 +263,7 @@ impl TableCellBorder {
             color: Color::ByBlock,
             is_invisible: false,
             double_line_spacing: 0.0,
+            line_type: Handle::NULL,
         }
     }
 
@@ -332,6 +337,11 @@ pub struct RowCellStyle {
     /// DXF code: 1
     pub format_string: String,
 
+    /// Text angle in radians: the rotation of the R2010+ cell style's
+    /// content format (the table style dialog's "Text angle").
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub rotation: f64,
+
     // Borders
     /// Left border.
     pub left_border: TableCellBorder,
@@ -361,6 +371,7 @@ impl RowCellStyle {
             data_type: 512,
             unit_type: 0,
             format_string: String::new(),
+            rotation: 0.0,
             left_border: TableCellBorder::new(),
             right_border: TableCellBorder::new(),
             top_border: TableCellBorder::new(),
@@ -632,7 +643,7 @@ pub(crate) fn row_cell_style(
             is_invisible: !border.is_invisible,
             ..border.clone()
         },
-        line_type: Handle::NULL,
+        line_type: border.line_type,
     })
     .collect();
     TableCellStyleData {
@@ -649,6 +660,7 @@ pub(crate) fn row_cell_style(
             value_data_type: row.data_type,
             value_unit_type: row.unit_type,
             value_format_string: row.format_string.clone(),
+            rotation: row.rotation,
             block_scale: 1.0,
             cell_alignment: row.alignment as i32,
             content_color: row.text_color,
@@ -674,6 +686,7 @@ pub(crate) fn apply_cell_style_to_row(row: &mut RowCellStyle, style: &TableCellS
     row.data_type = format.value_data_type;
     row.unit_type = format.value_unit_type;
     row.format_string = format.value_format_string.clone();
+    row.rotation = format.rotation;
     row.alignment = CellAlignment::from(format.cell_alignment as i16);
     row.text_color = format.content_color;
     row.text_style_handle = (!format.text_style.is_null()).then_some(format.text_style);
@@ -690,6 +703,7 @@ pub(crate) fn apply_cell_style_to_row(row: &mut RowCellStyle, style: &TableCellS
     for grid in &style.borders {
         let mut border = grid.border.clone();
         border.is_invisible = !border.is_invisible;
+        border.line_type = grid.line_type;
         match grid.index_mask {
             1 => row.top_border = border,
             2 => row.horizontal_inside_border = border,

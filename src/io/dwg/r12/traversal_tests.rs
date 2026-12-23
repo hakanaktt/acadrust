@@ -194,6 +194,61 @@ fn block_seqend_accepts_section_tagged_owner_address() {
 }
 
 #[test]
+fn inline_block_polyline_seqend_accepts_untagged_blocks_offset() {
+    // Some R12 writers name an inline BLOCKS-section SEQEND's owner by its
+    // offset in the BLOCKS section, with no 0x40000000 marker.
+    let mut blocks = common(12, 0, &[0; 16]);
+    let owner = blocks.len() as u32;
+    blocks.extend(common(19, 128, &[]));
+    blocks.extend(vertex(6.));
+    blocks.extend(seqend(owner));
+    blocks.extend(common(13, 0, &[]));
+    let (entities, blocks) = assemble(point(1.), blocks, Vec::new()).unwrap();
+    assert_eq!(kinds(&entities), ["POINT"]);
+    assert_eq!(
+        kinds(&blocks),
+        ["BLOCK", "POLYLINE", "VERTEX", "SEQEND", "ENDBLK"]
+    );
+    assert_eq!(blocks[2].number(10, 0.), 6.);
+}
+
+#[test]
+fn inline_block_insert_seqend_accepts_untagged_blocks_offset() {
+    let mut blocks = common(12, 0, &[0; 16]);
+    let owner = blocks.len() as u32;
+    blocks.extend(insert());
+    blocks.extend(attrib());
+    blocks.extend(seqend(owner));
+    blocks.extend(common(13, 0, &[]));
+    let (entities, blocks) = assemble(point(1.), blocks, Vec::new()).unwrap();
+    assert_eq!(kinds(&entities), ["POINT"]);
+    assert_eq!(
+        kinds(&blocks),
+        ["BLOCK", "INSERT", "ATTRIB", "SEQEND", "ENDBLK"]
+    );
+    assert_eq!(blocks[2].string(1), "V");
+}
+
+#[test]
+fn inline_block_seqend_rejects_untagged_offset_of_another_record() {
+    let mut blocks = common(12, 0, &[0; 16]);
+    let owner = blocks.len() as u32;
+    blocks.extend(common(19, 128, &[]));
+    blocks.extend(vertex(6.));
+    // Names the BLOCK record at offset 0, not the POLYLINE that opened the
+    // sequence.
+    blocks.extend(seqend(0));
+    blocks.extend(common(13, 0, &[]));
+    let error = assemble(point(1.), blocks, Vec::new()).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains(&format!("expected {:#x}", BLOCK_BASE + owner)),
+        "{error}"
+    );
+}
+
+#[test]
 fn deleted_bit_jump_is_still_followed() {
     let target = jump(0, 0).len() as u32;
     let mut marked = jump(target, 0);

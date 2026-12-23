@@ -255,6 +255,35 @@ pub(super) fn view_frame(data: &[u8], start: usize, end: usize) -> Option<Sectio
     })
 }
 
+/// Where a section view's (`AECC_GRAPH_SECTION_VIEW`) per-section item
+/// list sits, as bit offsets within the stream: the packed count's own
+/// start, where its five-bit items begin, and the count — the walk of
+/// [`view_frame`] up to the items (head, origin, identity, count), with
+/// the frame's own full walk required to decode first, so a record the
+/// reader cannot walk leaves no items to splice. The application
+/// removes a deleted section's item and decrements the count with it
+/// (the entdel capture's d13section pair: byte 388 carries the count 4
+/// before and 3 after, and the item list 18/18/26/18 loses its first
+/// item, the deleted section's own).
+pub(super) fn section_view_items_at(
+    data: &[u8],
+    start: usize,
+    end: usize,
+) -> Option<(usize, usize, i32)> {
+    view_frame(data, start, end)?;
+    let mut bits = Bits::new(data, start, end);
+    super::profile::graph_head(&mut bits)?;
+    // The origin anchor's three `BD`s, then the identity's nine.
+    for _ in 0..12 {
+        bits.bit_double()?;
+    }
+    let count_at = bits.pos - start;
+    let count = bits.bit_long()?;
+    let items_at = bits.pos - start;
+    usize::try_from(count).ok().filter(|n| *n <= 1000)?;
+    Some((count_at, items_at, count))
+}
+
 // ponytail: the 2-bit runs, the flags and the BL closing each point and
 // link are skipped (the flags are 0 in every sample, the BLs 0 or 1); the
 // frame is read past, it is the identity in every sample.
