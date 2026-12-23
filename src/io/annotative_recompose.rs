@@ -57,6 +57,7 @@ const MODEL_VIEW: i32 = -2;
 
 /// One copy of a decomposed object, as its layer's scale record names it.
 struct Copy {
+    copy_layer: Handle,
     handle: Handle,
     scale: Handle,
     layer: Handle,
@@ -67,7 +68,10 @@ struct Copy {
 /// `ACDB_RECOMPOSE_DATA`. An object whose copies are not all described by
 /// their layers' scale records, or of a kind without an annotation context
 /// here, is left as stored.
-pub(crate) fn recompose_annotative_objects(document: &mut CadDocument) {
+pub(crate) fn recompose_annotative_objects(
+    document: &mut CadDocument,
+    shard_copies: &[(u64, u64)],
+) {
     let Some((record, listed)) = recompose_list(document) else {
         return;
     };
@@ -76,25 +80,50 @@ pub(crate) fn recompose_annotative_objects(document: &mut CadDocument) {
     // stored in place frees none for its context, and every shard of a
     // sharded read keeps the same ones.
     let kept: Vec<Handle> = listed.iter().map(|_| document.allocate_handle()).collect();
+    let mut consumed = HashSet::new();
+    if !shard_copies.is_empty() {
+        let listed_handles: HashSet<_> = listed.iter().copied().collect();
+        for &(insert, layer) in shard_copies {
+            let insert = Handle::new(insert);
+            if listed_handles.contains(&insert) && document.get_entity(insert).is_none() {
+                if scale_info(document, &owned, Handle::new(layer)).is_some() {
+                    consumed.insert(Handle::new(layer));
+                }
+            }
+        }
+    }
     let rebuilt: HashSet<Handle> = listed
         .into_iter()
         .zip(kept)
-        .filter(|&(handle, kept)| recompose(document, &owned, handle, kept).is_some())
+        .filter(|&(handle, kept)| recompose(document, &owned, handle, kept, &mut consumed).is_some())
         .map(|(handle, _)| handle)
         .collect();
     if !rebuilt.is_empty() {
         unlist(document, record, &rebuilt);
     }
-    // Every scale layer, also those of a scale that only had copies for
-    // single viewports, and those of a shard of a sharded read whose copies
-    // went with their INSERTs to other shards.
-    let scale_layers: HashSet<Handle> = document
-        .layers
+    // Scale metadata alone is not evidence that a layer belongs to a
+    // rebuilt object. The recompose record can also list unrelated objects.
+    // The general and viewport-specific layers of one representation
+    // share the same scale and original layer, including views with no copy.
+    if consumed.is_empty() {
+        return;
+    }
+    let split_views: HashSet<_> = consumed
         .iter()
-        .map(|layer| layer.handle)
-        .filter(|&layer| scale_info(document, &owned, layer).is_some())
+        .filter_map(|&layer| scale_info(document, &owned, layer))
+        .filter(|&(_, _, view)| view != ALL_VIEWS)
+        .map(|(scale, base, _)| (scale, base))
         .collect();
-    drop_unused_layers(document, &scale_layers);
+    if !split_views.is_empty() {
+        for layer in document.layers.iter() {
+            if let Some((scale, base, ALL_VIEWS)) = scale_info(document, &owned, layer.handle) {
+                if split_views.contains(&(scale, base)) {
+                    consumed.insert(layer.handle);
+                }
+            }
+        }
+    }
+    drop_unused_layers(document, &consumed);
 }
 
 /// The recompose record and the handles it lists (its 330 entries).
@@ -157,6 +186,7 @@ fn recompose(
     owned: &HashMap<Handle, Handle>,
     handle: Handle,
     kept: Handle,
+    consumed: &mut HashSet<Handle>,
 ) -> Option<()> {
     let entity = document.get_entity(handle)?;
     let block = match entity {
@@ -184,6 +214,7 @@ fn recompose(
         let copy_layer = document.layers.get(&entity.common().layer)?.handle;
         let (scale, layer, view) = scale_info(document, owned, copy_layer)?;
         copies.push(Copy {
+            copy_layer,
             handle: copy,
             scale,
             layer,
@@ -330,6 +361,7 @@ fn recompose(
         add_entry(document, manager, &format!("*A{}", index + 1), leaf);
     }
 
+    consumed.extend(copies.iter().map(|copy| copy.copy_layer));
     document.replace_entity_arc(handle, Arc::new(object));
     if block.is_some() {
         redirect_reactors(document, &gone, handle);
@@ -689,7 +721,10 @@ fn drop_unused_layers(document: &mut CadDocument, layers: &HashSet<Handle>) {
         .layers
         .iter()
         .filter(|layer| {
-            layers.contains(&layer.handle) && !used.contains(&layer.name.to_ascii_lowercase())
+            layers.contains(&layer.handle)
+                && !used.contains(&layer.name.to_ascii_lowercase())
+                // Removal by name must not resolve to a different record.
+                && document.layers.get(&layer.name).is_some_and(|entry| entry.handle == layer.handle)
         })
         .map(|layer| layer.name.clone())
         .collect();

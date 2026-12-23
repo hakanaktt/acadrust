@@ -434,7 +434,7 @@ impl DxfReader {
         document.restore_constraint_vertex_ids();
         // An annotative object saved down to an older format is stored as
         // one copy per scale; rebuild it as AutoCAD does on open.
-        crate::io::recompose_annotative_objects(&mut document);
+        crate::io::recompose_annotative_objects(&mut document, &[]);
         // An R14 hatch is an INSERT of a block with its definition in the
         // INSERT's XDATA; AutoCAD opens it as a HATCH.
         crate::io::convert_r14_hatches(&mut document);
