@@ -1103,6 +1103,7 @@ fn prepare_unique_seqends(document: &mut std::borrow::Cow<'_, CadDocument>) {
     let clashes: Vec<Handle> = doc
         .entities()
         .filter(|e| match e {
+            EntityType::Polyline3D(p) => p.seqend_handle.is_some_and(|h| !claims(h)),
             EntityType::Insert(i) => i.seqend_handle.is_some_and(|h| !claims(h)),
             // A copied heavy 2D polyline keeps its source's VERTEX and SEQEND handles.
             EntityType::Polyline2D(p) => {
@@ -1120,6 +1121,7 @@ fn prepare_unique_seqends(document: &mut std::borrow::Cow<'_, CadDocument>) {
     let output = document.to_mut();
     for handle in clashes {
         match output.get_entity_mut(handle) {
+            Some(EntityType::Polyline3D(p)) => p.seqend_handle = None,
             Some(EntityType::Insert(i)) => i.seqend_handle = None,
             Some(EntityType::Polyline2D(p)) => {
                 for v in &mut p.vertices {

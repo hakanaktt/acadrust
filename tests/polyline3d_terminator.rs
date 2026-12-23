@@ -44,3 +44,40 @@ fn an_unrelated_line_keeps_a_3d_polylines_sequence_handle() {
         .unwrap();
     assert_eq!(ends(&DwgWriter::write_to_vec(&doc).unwrap()), original);
 }
+
+#[test]
+fn a_collision_is_resolved_on_the_output_copy() {
+    let mut doc = CadDocument::with_version(DxfVersion::AC1032);
+    let mut line = Polyline3D::from_points(vec![Vector3::ZERO, Vector3::new(1., 2., 3.)]);
+    let marker = doc.allocate_handle();
+    line.seqend_handle = Some(marker);
+    let first = doc
+        .add_entity(EntityType::Polyline3D(line.clone()))
+        .unwrap();
+    let second = doc.add_entity(EntityType::Polyline3D(line)).unwrap();
+    let result = ends(&DwgWriter::write_to_vec(&doc).unwrap());
+    assert_eq!(result.len(), 2);
+    assert_eq!(result[0], (first, marker));
+    assert_eq!(result[1].0, second);
+    assert_ne!(result[1].1, marker);
+    assert!(
+        matches!(doc.get_entity(second), Some(EntityType::Polyline3D(p)) if p.seqend_handle == Some(marker))
+    );
+}
+
+#[test]
+fn dxf_keeps_the_explicit_marker() {
+    let mut doc = CadDocument::with_version(DxfVersion::AC1032);
+    let mut line = Polyline3D::from_points(vec![Vector3::ZERO, Vector3::new(1., 2., 3.)]);
+    let marker = doc.allocate_handle();
+    line.seqend_handle = Some(marker);
+    let owner = doc.add_entity(EntityType::Polyline3D(line)).unwrap();
+    let bytes = acadrust::DxfWriter::new(&doc).write_to_vec().unwrap();
+    let back = acadrust::DxfReader::from_reader(Cursor::new(bytes))
+        .unwrap()
+        .read()
+        .unwrap();
+    assert!(
+        matches!(back.get_entity(owner), Some(EntityType::Polyline3D(p)) if p.seqend_handle == Some(marker))
+    );
+}

@@ -456,6 +456,7 @@ impl Insert {
                 polyline.seqend_handle = None;
             }
             EntityType::Polyline3D(polyline) => {
+                polyline.seqend_handle = None;
                 for vertex in &mut polyline.vertices {
                     vertex.handle = Handle::NULL;
                 }

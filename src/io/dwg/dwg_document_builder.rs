@@ -2800,6 +2800,7 @@ impl DwgDocumentBuilder {
                         e.seqend_handle = pending.seqends.get(&poly_handle).copied();
                     }
                     EntityType::Polyline3D(ref mut e) => {
+                        e.seqend_handle = pending.seqends.get(&poly_handle).copied();
                         e.vertices = verts
                             .into_iter()
                             .filter_map(|v| {
